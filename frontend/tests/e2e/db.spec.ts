@@ -66,6 +66,19 @@ test.describe('DB process', () => {
       expect(queued.ok).toBe(true);
       await one.page.getByLabel('Message', { exact: true }).fill('current SQLite draft');
       expect(await one.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.saveDraft({ convId: 1, text: 'current SQLite draft' }))).toMatchObject({ ok: true, data: { saved: true } });
+      // The composer saves to IndexedDB after a debounce; the SQLite save above
+      // is a separate contract. Wait for its actual commit before quitting.
+      await expect.poll(() => one.page.evaluate(() => new Promise<string[]>((resolve, reject) => {
+        const request = indexedDB.open('deskflow-chat');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('drafts', 'readonly');
+          const rows = tx.objectStore('drafts').getAll();
+          tx.oncomplete = () => { db.close(); resolve((rows.result as { text: string }[]).map((row) => row.text)); };
+          tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+      }))).toEqual(['current SQLite draft']);
       const dir = await identityDir(one.userDataDir);
       await one.app.close();
       // Recreate the two import-only tables in a real encrypted profile to exercise the v2 upgrade.

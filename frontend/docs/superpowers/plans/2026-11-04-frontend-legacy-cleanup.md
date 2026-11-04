@@ -10,6 +10,14 @@
 
 **Status:** User approved full inline execution. Tasks 1–3 are committed; Task 4 verification remains in progress. See `../handoffs/2026-11-04-frontend-legacy-cleanup.md` for the handoff.
 
+**2026-11-04 follow-up:** Applied the supplied configure patch, fixed the additional
+automatic DAL publication race found in review, and verified 610 unit tests,
+20 standard Electron integration tests (including profile relaunch), real-backend
+ping-pong, packaging/ASAR contents, and native packaged send/ACK/quit/relaunch.
+Packaged Playwright remains blocked by the existing debug-switch guard; actual
+system-keychain access was unavailable. See `../../verification.md` for exact
+commands, failures, and the mock-keychain limitation. Task 4 is not fully complete.
+
 ## Proposed scope and decisions
 
 Branch: `refactor/frontend-legacy-cleanup`, based on Task 5 branch `refactor/frontend-architecture-05-session` at `17c980a4e1183afe6f9d77da5af26d3ba6e5ad07`.
@@ -107,13 +115,14 @@ Migration wiring spans `src/main/compose/chat.ts`, `src/main/ipc/handlers/chat.t
 **Interfaces:** Packaged app uses only the normal renderer and preload; tests verify current profile persistence through restart without migration helpers.
 
 - [ ] Extend packaged DB tests to open a pre-existing supported SQLite profile, preserve history/drafts/outbox, and send after relaunch. Cover sign-out and shutdown during queued persistence using existing fixtures. Run relevant new behavior assertions before implementation/fixture replacement.
-- [ ] Retire tests proving removed import behavior; retain and adapt encryption, reset, storage failure and current draft lifecycle coverage. Do not delete failing current-behavior tests to make the suite pass.
-- [ ] Update current documentation: remove claims of legacy import support, explain old source files are left alone, document supported current profile upgrades and interrupted-import recovery. Record actual verification commands/results only.
-- [ ] Run `corepack pnpm lint`, `corepack pnpm typecheck`, `corepack pnpm test`, `corepack pnpm test:transport`, `corepack pnpm stress`, `corepack pnpm web:build`, and `corepack pnpm exec vite build --config vite.renderer.config.ts --outDir .run/renderer-check`. All must exit 0; rerun loopback tests with escalation if sandbox EPERM blocks them.
+- Standard Electron profile coverage passed with all original assertions; native packaged history/composer draft relaunch passed. Automated packaged profile coverage remains blocked.
+- [x] Retire tests proving removed import behavior; retain and adapt encryption, reset, storage failure and current draft lifecycle coverage. Do not delete failing current-behavior tests to make the suite pass.
+- [x] Update current documentation: remove claims of legacy import support, explain old source files are left alone, document supported current profile upgrades and interrupted-import recovery. Record actual verification commands/results only.
+- [x] Run `corepack pnpm lint`, `corepack pnpm typecheck`, `corepack pnpm test`, `corepack pnpm test:transport`, `corepack pnpm stress`, `corepack pnpm web:build`, and `corepack pnpm exec vite build --config vite.renderer.config.ts --outDir .run/renderer-check`. All must exit 0; rerun loopback tests with escalation if sandbox EPERM blocks them.
 - [ ] With source edits finished, run `corepack pnpm package` once, then `corepack pnpm exec playwright test tests/e2e/db.spec.ts tests/e2e/chat.spec.ts tests/e2e/web-chat.spec.ts`. Use the documented installed browser path where needed; require zero failures and explicitly report skips. Check artifact build output for absence of preload-sqlite and sqlite.html.
-- [ ] Run the real-backend browser/desktop check with `DESKFLOW_WEB_E2E_SERVER=localhost:7001` only when that backend is available; these tests send messages. Record unavailable backend coverage as unverified, never infer success from fixture tests.
-- [ ] Search active source/build/docs for removed symbol names and inspect every remaining match. Run `bash scripts/codegraph.sh sync`, `bash scripts/codegraph.sh status`, `git diff --check` and inspect the staged diff for unrelated files.
-- [ ] Commit explicit task paths with message `test: verify chat after legacy removal`; summarize passed checks, unverified checks and retained compatibility boundaries.
+- [x] Run the real-backend browser/desktop check with `DESKFLOW_WEB_E2E_SERVER=localhost:7001` only when that backend is available; these tests send messages. Record unavailable backend coverage as unverified, never infer success from fixture tests.
+- [x] Search active source/build/docs for removed symbol names and inspect every remaining match. Run `bash scripts/codegraph.sh sync`, `bash scripts/codegraph.sh status`, `git diff --check` and inspect the staged diff for unrelated files.
+- [x] Commit explicit task paths with message `test: verify chat after legacy removal`; summarize passed checks, unverified checks and retained compatibility boundaries.
 
 ## Execution handoff
 

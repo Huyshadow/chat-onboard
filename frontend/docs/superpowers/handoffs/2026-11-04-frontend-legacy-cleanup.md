@@ -1,5 +1,12 @@
 # Legacy cleanup continuation handoff
 
+**Follow-up completed on 2026-11-04:** The supplied `8a8a837` patch was applied
+as `edd0b17`; review also reproduced and fixed stale DAL publication on automatic
+DB link-up. Current results and remaining packaged-automation limitations are in
+[the verification record](../../verification.md#legacy-cleanup-follow-up--2026-11-04)
+and [the current handoff](CODEX-PROMPT.md). The remaining-work list below is the
+historical handoff, superseded by those results.
+
 User requested pushing all current work so Claude Code can finish it. Continue on `refactor/frontend-legacy-cleanup`; do not redo Tasks 1–3. Read AGENTS.md, README.md, docs/message-flow.md, docs/codegraph.md and the approved plan at `docs/superpowers/plans/2026-11-04-frontend-legacy-cleanup.md`.
 
 ## Implemented
