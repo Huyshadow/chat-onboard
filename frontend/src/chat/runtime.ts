@@ -12,9 +12,10 @@ import { ToChat, type ChatIdentity, type ChatOp, type FromChat } from './port-pr
 import { ReplyError } from './reply-error';
 import { IpcError } from '../shared/ipc/errors';
 import { RECENT_REQUESTS } from '../shared/limits';
+import { createPersistenceCoordinator, type ChatPersistence, type PersistenceSnapshot } from './application/persistence';
 import type { ServedPort } from '../platform/port-router';
 import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/port-client';
-import { openDalStore, type ChatStore } from './dal-store';
+import { openChatPersistence } from './dal-store';
 
 import { createUploadManager, type UploadManager } from './upload-manager';
 
@@ -28,7 +29,7 @@ export type DalPortEnd = PortEnd & { onClose(listener: () => void): void };
 export interface ChatRuntimeDeps {
   post(message: FromChat): void;
   log: Logger;
-  openStore?(dal: PortClient): Promise<ChatStore>;
+  openStore?(dal: PortClient): Promise<ChatPersistence>;
   createClient?(opts: ClientOptions): ChatClient;
   createMediaClient?(opts: MediaClientOptions): MediaClient;
   upload?(opts: UploadOptions): Promise<{ mediaId: string }>;
@@ -54,7 +55,8 @@ interface Connection {
 interface Session {
   user: string;
   device: string;
-  store: ChatStore;
+  store: ReturnType<typeof createPersistenceCoordinator>;
+  ids: PersistenceSnapshot['ids'];
   clock: ClientIdClock;
   engine: Engine;
   client: ChatClient;
@@ -74,7 +76,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       const t = setTimeout(fn, ms);
       return () => clearTimeout(t);
     });
-  const openStore = deps.openStore ?? ((dal: PortClient) => openDalStore(dal, deps.log));
+  const openStore = deps.openStore ?? ((dal: PortClient) => openChatPersistence(dal, deps.log));
   let session: Session | null = null;
   let dal: PortClient | null = null;
   let wanted: ChatIdentity | null = null;
@@ -93,7 +95,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
 
   function pending(s: Session): number {
     let n = 0;
-    for (const e of s.store.outbox.values()) if (e.state !== 'failed') n++;
+    for (const e of s.engine.outbox.values()) if (e.state !== 'failed') n++;
     return n;
   }
 
@@ -113,7 +115,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
   /** The caller's queueSend persists ids with the outbox entry, before the id can reach the server. */
   function mint(s: Session, requestKey: string): string {
     const clientMsgId = s.clock.next();
-    const { ids } = s.store;
+    const { ids } = s;
     ids.last = s.clock.last;
     ids.recent.set(requestKey, clientMsgId);
     for (const key of ids.recent.keys()) {
@@ -145,7 +147,14 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     session = null;
     s.uploads.abort();
     s.client.stop();
-    await s.store.flush().catch((err: unknown) => deps.log.warn('chat.flush_failed', { err }));
+    try {
+      const durable = await s.store.flush();
+      if (!durable) deps.log.warn('chat.flush_failed', { reason: 'pending writes are not durable' });
+    } catch (err) {
+      deps.log.warn('chat.flush_failed', { err });
+    } finally {
+      s.store.invalidate();
+    }
   }
 
   async function start(identity: ChatIdentity, attempt = 0) {
@@ -154,9 +163,9 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       postOffline();
       return;
     }
-    let store: ChatStore;
+    let persistence: ChatPersistence;
     try {
-      store = await openStore(dal);
+      persistence = await openStore(dal);
     } catch (err) {
       deps.log.error('chat.store_unavailable', { err, attempt });
       const delay = STORE_RETRY_MS[attempt];
@@ -172,17 +181,27 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       }, delay);
       return;
     }
+    const restored = await persistence.load();
+    const held = [...restored.outbox.keys(), ...restored.ids.recent.values()].map(Number).filter(Number.isSafeInteger);
+    restored.ids.last = Math.max(restored.ids.last, ...held);
+    const { ids } = restored;
     const { user, device, host, port } = identity;
     const conn: Connection = { state: 'offline', node: null, mediaBase: null };
-    const clock = createClientIdClock({ now, last: store.ids.last });
+    const clock = createClientIdClock({ now, last: ids.last });
     let current: Session | null = null;
     let client: ChatClient | null = null;
+    let applicationEngine: Engine | null = null;
+    const store = createPersistenceCoordinator({ persistence, initial: restored,
+      capture: () => ({ convs: applicationEngine?.convs ?? restored.convs, outbox: applicationEngine?.outbox ?? restored.outbox, ids }),
+      recover: (convId, cursor) => applicationEngine?.recoverCursor(convId, cursor),
+    });
+    const saveApplicationState = () => store.saveState();
     const engine = createEngine(
       {
         user,
         send: (type, payload) => client?.send(type, payload),
         persistMessage: (m) => store.appendMessage(m),
-        persistState: () => store.saveState(),
+        persistState: saveApplicationState,
         observeServerTs: (ts) => clock.observe(ts),
         stage: (entry, stage, fields) => deps.log.info('chat.send_stage', { clientMsgId: entry.clientMsgId, stage, ...fields }),
         skipped: (convId, fromSeq, toSeq) => deps.log.warn('chat.log_hole_skipped', { convId, fromSeq, toSeq }),
@@ -190,8 +209,10 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
           // Only once what it reports is written: the window re-reads the DB when it hears this.
           void store
             .flush()
-            .catch(() => undefined)
-            .then(() => deps.post({ type: 'changed', convId }));
+            .then((durable) => {
+              if (durable !== false && session === current) deps.post({ type: 'changed', convId });
+            })
+            .catch(() => undefined);
           if (current) postStatus(current);
         },
         phase: (phase) => {
@@ -199,14 +220,15 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
           if (current) postStatus(current);
         },
       },
-      { convs: store.convs, outbox: store.outbox },
+      { convs: restored.convs, outbox: restored.outbox },
     );
+    applicationEngine = engine;
     const uploads = createUploadManager({
       user,
       device,
       engine,
       log: deps.log,
-      saveState: () => void store.saveState(),
+      saveState: () => void saveApplicationState(),
       isCurrent: () => current !== null && session === current,
       progress: (clientMsgId, done, total) => deps.post({ type: 'uploadProgress', clientMsgId, done, total }),
       makeMedia: deps.createMediaClient ?? createMediaClient,
@@ -236,7 +258,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       },
       onProtocolError: (reason) => deps.log.warn('chat.protocol_error', { reason }),
     });
-    current = { user, device, store, clock, engine, client, conn, uploads, stopping: false };
+    current = { user, device, store, ids, clock, engine, client, conn, uploads, stopping: false };
     session = current;
     lastStatus = '';
     postStatus(current);
@@ -246,7 +268,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
   async function answer(op: ChatOp, s: Session): Promise<unknown> {
     switch (op.op) {
       case 'send': {
-        const known = s.store.ids.recent.get(op.requestKey);
+        const known = s.ids.recent.get(op.requestKey);
         if (known) return { clientMsgId: known };
         const clientMsgId = mint(s, op.requestKey);
         await s.engine.queueSend({ clientMsgId, convId: op.convId, body: op.body, ts: Number(clientMsgId) });
@@ -268,7 +290,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         return { retried };
       }
       case 'attach': {
-        const known = s.store.ids.recent.get(op.requestKey);
+        const known = s.ids.recent.get(op.requestKey);
         if (known) return { clientMsgId: known };
         // Connected and the server offered no usable media URL: queuing would only wait forever.
         if (connected(s.conn) && !s.conn.mediaBase) throw new ReplyError('E_MEDIA_UNAVAILABLE');

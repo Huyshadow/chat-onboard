@@ -15,7 +15,7 @@ export const MAX_UPLOAD_RETRIES = 8;
 export interface UploadManagerDeps {
   user: string;
   device: string;
-  engine: Pick<ChatEngine, 'outbox' | 'uploaded' | 'uploadFailed'>;
+  engine: Pick<ChatEngine, 'outbox' | 'uploaded' | 'uploadFailed' | 'recordAttachmentHash'>;
   log: Logger;
   /** Saves the outbox once the first attempt recorded a file's sha256. */
   saveState(): void;
@@ -84,7 +84,7 @@ export function createUploadManager(deps: UploadManagerDeps): UploadManager {
       if (ctrl.signal.aborted) return;
       if (att.sha256 && sha256 !== att.sha256) throw new ReplyError('E_ATTACHMENT_UNREADABLE');
       if (!att.sha256) {
-        att.sha256 = sha256;
+        deps.engine.recordAttachmentHash(id, sha256);
         deps.saveState();
       }
       const api = deps.makeMedia({ base: mediaBase, user: deps.user, device: deps.device, signal: ctrl.signal });

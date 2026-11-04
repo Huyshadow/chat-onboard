@@ -18,14 +18,15 @@ function advance(c: ConvState): void {
 }
 
 export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState): ChatEngine {
-  const convs = initial?.convs ?? new Map<number, ConvState>();
-  const outbox = initial?.outbox ?? new Map<string, OutboxEntry>();
+  const convs = new Map<number, ConvState>([...(initial?.convs ?? [])].map(([id, state]) => [id, { ...state, above: new Set(state.above) }]));
+  const outbox = new Map<string, OutboxEntry>([...(initial?.outbox ?? [])].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }]));
   const syncing = new Set<number>();
   // Per-key serial queue: the server orders by arrival, so if two of one conversation's messages
   // were in flight and the first got 'retry', the second would land first. One at a time per conv.
   const inFlight = new Map<number, string>();
   // A transmitted head owns one rejection; backoff does not create another attempt.
   const awaitingSend = new Set<string>();
+  const unsaved = new Set<string>();
   const retryAttempts = new Map<string, number>();
   const retryTimers = new Set<() => void>();
   let catchUpAttempts = 0;
@@ -72,6 +73,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     if (!online || inFlight.has(convId)) return;
     for (const entry of outbox.values()) {
       if (entry.convId !== convId || entry.state === 'failed') continue;
+      if (unsaved.has(entry.clientMsgId)) return;
       if (entry.state === 'uploading') return;
       inFlight.set(convId, entry.clientMsgId);
       transmit(entry);
@@ -137,8 +139,14 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   }
 
   return {
-    convs,
-    outbox,
+    get convs() { return new Map([...convs].map(([id, state]) => [id, { ...state, above: new Set(state.above) }])); },
+    get outbox() { return new Map([...outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])); },
+    snapshot() {
+      return {
+        convs: new Map([...convs].map(([id, state]) => [id, { ...state, above: new Set(state.above) }])),
+        outbox: new Map([...outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
+      };
+    },
 
     onConnected() {
       connected = true;
@@ -293,13 +301,27 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
     },
 
+    recoverCursor(convId, cursor) {
+      const state = conv(convs, convId);
+      state.cursor = cursor;
+      state.above.clear();
+      syncing.delete(convId);
+      requestSync(convId);
+    },
+
     async queueSend(e) {
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
       if (outbox.has(e.clientMsgId)) return;
-      outbox.set(e.clientMsgId, { ...e, state: e.attachment && !e.attachment.mediaId ? 'uploading' : 'pending' });
+      outbox.set(e.clientMsgId, { ...e, ...(e.attachment && { attachment: { ...e.attachment } }), state: e.attachment && !e.attachment.mediaId ? 'uploading' : 'pending' });
+      unsaved.add(e.clientMsgId);
       const saved = deps.persistState();
       deps.changed(e.convId);
-      if (saved instanceof Promise) await saved;
+      let outcome: unknown = saved;
+      if (saved instanceof Promise) {
+        try { outcome = await saved; } catch { return; }
+      }
+      if (outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false)) return;
+      unsaved.delete(e.clientMsgId);
       const entry = outbox.get(e.clientMsgId);
       if (entry) deps.stage?.(entry, 'saved', { convId: e.convId });
       pump(e.convId);
@@ -343,6 +365,12 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       pump(entry.convId);
       return true;
     },
+
+    recordAttachmentHash(clientMsgId, sha256) {
+      const attachment = outbox.get(clientMsgId)?.attachment;
+      if (attachment) attachment.sha256 = sha256;
+    },
+
 
     markRead(convId) {
       const c = conv(convs, convId);

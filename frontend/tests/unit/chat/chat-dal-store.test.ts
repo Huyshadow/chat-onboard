@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DalError, openDalStore } from '../../../src/chat/dal-store';
+import { DalError, openChatPersistence } from '../../../src/chat/dal-store';
+import { openPersistenceHarness as openDalStore } from '../../helpers/persistence-harness';
 import { createLogger } from '../../../src/platform/logger';
 import { ChatSnapshot, type StoredMessage } from '../../../src/shared/ipc/dal';
 import { MAX_DAL_CONVS } from '../../../src/shared/limits';
@@ -50,6 +51,51 @@ const refused = { ok: false, error: { code: 'E_DB_UNAVAILABLE', message: 'Databa
 const empty: ChatSnapshot = { convs: [], outbox: [], lastClientId: 0, recentRequests: [] };
 
 describe('dal store', () => {
+  it('returns detached load snapshots and commits append metadata from its captured batch', async () => {
+    const t = scripted((channel) => {
+      if (channel === 'dal:appendPage') return { ok: true, data: { stored: 1 } };
+      return { ok: true, data: { ...empty, convs: [{ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 }] } };
+    });
+    const store = await openChatPersistence(t.client, logs().log);
+    const first = await store.load();
+    first.convs.get(1)!.cursor = 99;
+    const second = await store.load();
+    expect(second.convs.get(1)?.cursor).toBe(2);
+    const result = await store.append({ batchId: 4, generation: 3, observedConversationRevision: 7, convId: 1, messages: [msg(1, 3)], proposed: { cursor: 3, lastSeq: 3, readSeq: 0 } });
+    expect(result).toEqual({ batchId: 4, generation: 3, observedConversationRevision: 7, ok: true, committed: { cursor: 3, lastSeq: 3, readSeq: 0 } });
+    expect(t.requests.at(-1)?.envelope).toMatchObject({ payload: { meta: { cursor: 3, lastSeq: 3 } } });
+  });
+
+  it('forwards a detached save snapshot without owning cursor recovery policy', async () => {
+    let releaseAppend!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseAppend = resolve; });
+    const t = scripted((channel) => {
+      if (channel === 'dal:appendPage') return { ok: true, data: { stored: 1 } };
+      if (channel === 'dal:saveState') return { ok: true, data: { saved: true } };
+      return { ok: true, data: { ...empty, convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }] } };
+    }, { hold: (channel) => channel === 'dal:appendPage' ? gate : undefined });
+    const store = await openChatPersistence(t.client, logs().log);
+    const stale = await store.load();
+    const append = store.append({ batchId: 1, generation: 1, observedConversationRevision: 2, convId: 1, messages: [msg(1, 2)], proposed: { cursor: 2, lastSeq: 2, readSeq: 0 } });
+    const save = store.save(stale);
+    releaseAppend();
+    expect((await append).ok).toBe(true);
+    expect(await save).toEqual({ ok: true });
+    const saveRequest = t.requests.find((request) => request.channel === 'dal:saveState');
+    expect(saveRequest?.envelope).toMatchObject({ payload: { convs: [{ convId: 1, cursor: 1, lastSeq: 1 }] } });
+  });
+  it('maps a bounded append batch to the strict DAL contract', async () => {
+    const t = scripted((channel) => channel === 'dal:appendPage' ? { ok: true, data: { stored: 100 } } : { ok: true, data: { ...empty } });
+    const store = await openChatPersistence(t.client, logs().log);
+    const result = await store.append({ batchId: 5, generation: 1, observedConversationRevision: 8, convId: 1, messages: Array.from({ length: 100 }, (_, index) => msg(1, index + 1)), proposed: { cursor: 100, lastSeq: 100, readSeq: 0 } });
+    expect(result.ok).toBe(true);
+    const pages = t.requests.filter((request) => request.channel === 'dal:appendPage');
+    expect(pages).toHaveLength(1);
+    expect((pages[0]?.envelope as { payload: { meta: Record<string, unknown>; messages: unknown[] } }).payload).toEqual(
+      { convId: 1, meta: { convId: 1, cursor: 100, lastSeq: 100, readSeq: 0 }, messages: expect.any(Array) },
+    );
+    expect(pages[0]?.envelope).not.toHaveProperty('payload.meta.above');
+  });
   it('a saved cursor counts as on disk: a page refused after a save puts the conversation back at the saved cursor, never an older one', async () => {
     let refuse = false;
     const t = scripted((channel) => {
@@ -289,7 +335,7 @@ describe('dal store', () => {
       expect(metas(t)).toHaveLength(2);
       expect(metas(t).every((m) => (m as { cursor: number }).cursor === 0)).toBe(true);
       expect(store.convs.get(1)).toEqual({ cursor: 0, lastSeq: 500, readSeq: 3, above: new Set() });
-      expect(l.lines.filter((x) => x.event === 'chat.append_failed')).toEqual([expect.objectContaining({ convId: 1, count: 300, code: 'E_DB_UNAVAILABLE' })]);
+      expect(l.lines.filter((x) => x.event === 'chat.append_failed')).toEqual([expect.objectContaining({ convId: 1, count: 200, code: 'E_DB_UNAVAILABLE' })]);
     });
   });
 });

@@ -63,5 +63,8 @@ export interface ChatEngine {
   discard(clientMsgId: string): boolean;
   /** Puts a failed message back in its queue: an attachment with no media id uploads again, anything else resends. */
   retry(clientMsgId: string): boolean;
+  recordAttachmentHash(clientMsgId: string, sha256: string): void;
   markRead(convId: number): number;
+  snapshot(): ChatEngineState;
+  recoverCursor(convId: number, cursor: number): void;
 }

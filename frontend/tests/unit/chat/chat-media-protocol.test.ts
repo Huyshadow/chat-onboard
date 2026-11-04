@@ -4,6 +4,7 @@ import { FrameType } from '../../../src/chat/frame';
 import { mediaBaseUrl } from '../../../src/chat/media/base-url';
 import { parseInbound } from '../../../src/chat/protocol';
 import { createChatRuntime } from '../../../src/chat/runtime';
+import type { ChatPersistence } from '../../../src/chat/application/persistence';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { MAX_UPLOAD_BYTES } from '../../../src/shared/media';
@@ -85,7 +86,12 @@ describe('chat runtime: media base URL from HELLO_OK', () => {
     const runtime = createChatRuntime({
       post: () => undefined,
       log: createLogger([(l) => lines.push(l)]),
-      openStore: async () => ({ convs: new Map(), outbox: new Map(), ids: { last: 0, recent: new Map() }, appendMessage: () => undefined, saveState: async () => true, flush: async () => undefined }),
+      openStore: async () => ({
+        load: async () => ({ convs: new Map(), outbox: new Map(), ids: { last: 0, recent: new Map() } }),
+        append: async (batch) => ({ ...batch, ok: true, committed: { ...batch.proposed } }),
+        save: async () => ({ ok: true }),
+        flush: async () => undefined,
+      }) satisfies ChatPersistence,
       createClient: (opts) => {
         client = opts;
         return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createChatEngine } from '../../../src/chat/application/engine';
+import { clonePersistenceSnapshot, type PersistenceSnapshot } from '../../../src/chat/application/persistence';
 import type { ChatCommand, ChatEngineDeps } from '../../../src/chat/application/chat-engine';
 import type { StoredMessage } from '../../../src/shared/chat-domain';
 
@@ -28,6 +29,41 @@ function setup(overrides: Partial<ChatEngineDeps> = {}) {
 const message = (seq: number): StoredMessage => ({ convId: 1, seq, serverMsgId: `s${seq}`, sender: 'alice', body: `message ${seq}`, ts: seq });
 
 describe('chat application without protocol or storage adapters', () => {
+  it('detaches nested collections and entries in a persistence snapshot', () => {
+    const source: PersistenceSnapshot = {
+      convs: new Map([[1, { cursor: 2, lastSeq: 2, readSeq: 1, above: new Set([4]) }]]),
+      outbox: new Map([['a', { clientMsgId: 'a', convId: 1, body: 'hello', ts: 1, state: 'pending' }]]),
+      ids: { last: 1, recent: new Map([['request', 'a']]) },
+    };
+    const detached = clonePersistenceSnapshot(source);
+    source.convs.get(1)!.above.add(5);
+    source.outbox.get('a')!.body = 'changed';
+    source.ids.recent.set('other', 'a');
+    expect(detached.convs.get(1)?.above).toEqual(new Set([4]));
+    expect(detached.outbox.get('a')?.body).toBe('hello');
+    expect(detached.ids.recent.has('other')).toBe(false);
+  });
+  it('copies the supplied initial state so later owner mutation cannot rewrite engine state', () => {
+    const { engine } = setup();
+    const supplied = new Map([[9, { cursor: 3, lastSeq: 4, readSeq: 1, above: new Set([5]) }]]);
+    const outbox = new Map([['x', { clientMsgId: 'x', convId: 9, body: 'hello', ts: 1, state: 'pending' as const }]]);
+    const isolated = createChatEngine({
+      historyPageSize: 200, user: 'bob', send: () => undefined, persistMessage: () => undefined,
+      persistState: () => undefined, changed: () => undefined, phase: () => undefined,
+    }, { convs: supplied, outbox });
+    supplied.get(9)!.cursor = 99;
+    supplied.get(9)!.above.add(100);
+    outbox.get('x')!.body = 'mutated';
+    expect(isolated.convs.get(9)).toEqual({ cursor: 3, lastSeq: 4, readSeq: 1, above: new Set([5]) });
+    expect(isolated.outbox.get('x')?.body).toBe('hello');
+    const readConvs = isolated.convs;
+    const readOutbox = isolated.outbox;
+    readConvs.get(9)!.cursor = 123;
+    readOutbox.get('x')!.body = 'changed from read model';
+    expect(isolated.convs.get(9)?.cursor).toBe(3);
+    expect(isolated.outbox.get('x')?.body).toBe('hello');
+    expect(engine.convs.size).toBe(0);
+  });
   it('holds a new SEND until its outbox has been persisted', async () => {
     let finishSave!: () => void;
     const saved = new Promise<void>((resolve) => { finishSave = resolve; });
@@ -44,6 +80,17 @@ describe('chat application without protocol or storage adapters', () => {
     engine.handle({ type: 'accepted', convId: 1, clientMsgId: '10', serverMsgId: 's1', seq: 1, ts: 20 });
     expect(engine.outbox.size).toBe(0);
     expect(messages).toEqual([{ convId: 1, seq: 1, serverMsgId: 's1', sender: 'bob', body: 'hello', ts: 20, clientMsgId: '10' }]);
+  });
+
+  it('keeps a failed outbox save ineligible after reconnect and another pump', async () => {
+    const { engine, commands } = setup({ persistState: async () => ({ ok: false }) });
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [] });
+    await engine.queueSend({ convId: 1, clientMsgId: 'same-id', body: 'hello', ts: 10 });
+    engine.onDisconnected();
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [] });
+    expect(commands.some((command) => command.type === 'send')).toBe(false);
   });
 
   it('uses the supplied history page size and catches up before releasing the outbox', async () => {
@@ -107,6 +154,14 @@ describe('chat application without protocol or storage adapters', () => {
 });
 
 describe('normalized application rejections', () => {
+  it('copies attachment input when accepting an outbox entry', async () => {
+    const { engine } = setup();
+    const attachment = { path: '/tmp/photo.jpg', name: 'photo.jpg', size: 4, mime: 'image/jpeg', sha256: undefined as string | undefined };
+    const input = { clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment };
+    await engine.queueSend(input);
+    attachment.path = '/tmp/changed.jpg';
+    expect(engine.outbox.get('p')?.attachment?.path).toBe('/tmp/photo.jpg');
+  });
   it('retries the same head identity before releasing the next send', async () => {
     const { engine, commands, timers } = setup();
     engine.onConnected();

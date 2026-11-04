@@ -44,10 +44,10 @@ Reviewed spec clarifications are incorporated into Tasks 1–5, 7 and 9 below. T
 
 **Interfaces:** Replace application `error` with `{ type: 'sendRejected'; clientMsgId: string; retryable: boolean }` and `{ type: 'catchUpRejected'; convId?: number; retryable: boolean }`. Keep `createEngine` as the wire adapter; raw codes/references stay outside application. The application retains catch-up activity, syncing conversations and stale-rejection relevance; the adapter must not duplicate that state.
 
-- [ ] Add direct application tests asserting retryable rejection keeps the head/ID, terminal send rejection releases the next send, terminal conversation rejection releases other catch-up, and retryable catch-up schedules one restart. Preserve adapter tests for null/absent fields and wire-code mappings.
-- [ ] Run `pnpm exec vitest run tests/unit/chat/chat-application.test.ts tests/unit/chat/chat-engine.test.ts`; confirm new event tests fail.
-- [ ] Translate wire errors in `engine.ts`; remove raw-code branching/reference inference from application, preserving diagnostic logs at the adapter.
-- [ ] Rerun that command, `pnpm lint`, `pnpm typecheck`; require exit 0. Commit `refactor: normalize chat failures at protocol boundary`.
+- [x] Add direct application tests asserting retryable rejection keeps the head/ID, terminal send rejection releases the next send, terminal conversation rejection releases other catch-up, and retryable catch-up schedules one restart. Preserve adapter tests for null/absent fields and wire-code mappings.
+- [x] Run `pnpm exec vitest run tests/unit/chat/chat-application.test.ts tests/unit/chat/chat-engine.test.ts`; confirm new event tests fail.
+- [x] Translate wire errors in `engine.ts`; remove raw-code branching/reference inference from application, preserving diagnostic logs at the adapter.
+- [x] Rerun that command, `pnpm lint`, `pnpm typecheck`; require exit 0. Commit `refactor: normalize chat failures at protocol boundary`.
 
 ## Task 2: Own persistence outcomes and messaging state in application
 
@@ -58,7 +58,7 @@ Reviewed spec clarifications are incorporated into Tasks 1–5, 7 and 9 below. T
 - [ ] Add tests asserting supplied snapshot mutation cannot change engine state; failed append recovers from committed cursor even after a newer live frame advanced memory; only newer proven durable commits obsolete old failures; failed save stays ineligible after reconnect/another pump; changed notification follows successful durable work. Add ACK-append/outbox-save failure and restart cases proving accepted messages recover through SYNC with their original identity and no newly minted send. Include timeout followed by late commit, same-ID resend, failed shutdown writes and old-session flush completion; no stale changed event or false durability claim is allowed.
 - [ ] Run `pnpm exec vitest run tests/unit/chat/chat-application.test.ts tests/unit/chat/chat-dal-store.test.ts tests/unit/chat/chat-runtime.test.ts`; confirm new ownership/failure tests red.
 - [ ] Replace shared DAL maps with detached requests/results. Move cursor recovery into application, preserve transactional append+cursor, proven holes, bounded batches and ordered flushes. Capture versions before writes; do not block inbound frames on DB latency. Update browser memory adapter for immediate success.
-- [ ] Run those tests, `pnpm exec vitest run tests/unit/chat/chat-storage-contracts.test.ts tests/unit/db`, `pnpm stress`, lint and typecheck. Commit `refactor: own persistence recovery in chat application`.
+- [x] Run those tests, `pnpm exec vitest run tests/unit/chat/chat-storage-contracts.test.ts tests/unit/db`, `pnpm stress`, lint and typecheck. Commit `refactor: own persistence recovery in chat application`.
 
 ## Task 3: Extract durable submission and request identity
 
