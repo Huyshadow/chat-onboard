@@ -1,5 +1,5 @@
 import { backoffDelay } from './backoff';
-import type { AttachmentDeps } from './attachment-ports';
+import type { AttachmentDeps, AttachmentUpload } from './attachment-ports';
 
 export const MAX_ATTACHMENT_RETRIES = 8;
 const PROGRESS_INTERVAL_MS = 100;
@@ -16,6 +16,8 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
   const running = new Map<string, AbortController>();
   const attempts = new Map<string, number>();
   const retries = new Map<string, () => void>();
+  // Retain terminal outcomes until explicit retry: recording them may need another save.
+  const outcomes = new Map<string, AttachmentUpload>();
   let mediaAvailable = false;
   let stopped = false;
 
@@ -32,6 +34,7 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
 
   function fail(id: string, reason: string) {
     attempts.delete(id);
+    outcomes.set(id, { ok: false, retryable: false, reason });
     deps.uploadFailed(id);
     deps.onFailed?.(id, reason);
   }
@@ -39,6 +42,12 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
   function run(id: string) {
     const entry = deps.entry(id);
     if (!entry || entry.state !== 'uploading' || !entry.attachment || stopped || !mediaAvailable || running.has(id) || retries.has(id)) return;
+    const outcome = outcomes.get(id);
+    if (outcome) {
+      if (outcome.ok) deps.uploaded(id, outcome.mediaId);
+      else deps.uploadFailed(id);
+      return;
+    }
     const controller = new AbortController();
     running.set(id, controller);
     let lastProgress = 0;
@@ -66,6 +75,7 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
         if (!isCurrent(id, controller)) return;
         if (result.ok) {
           attempts.delete(id);
+          outcomes.set(id, result);
           deps.uploaded(id, result.mediaId);
           deps.onUploaded?.(id);
           return;
@@ -105,6 +115,7 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
     retry(clientMsgId) {
       if (stopped || !deps.retryEntry(clientMsgId)) return false;
       attempts.delete(clientMsgId);
+      outcomes.delete(clientMsgId);
       if (mediaAvailable) kick(true);
       return true;
     },
@@ -112,12 +123,13 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
       cancelWork();
       for (const entry of deps.entries()) if (entry.state === 'uploading') fail(entry.clientMsgId, 'media_unavailable');
     },
-    resetAttempts(clientMsgId) { attempts.delete(clientMsgId); },
+    resetAttempts(clientMsgId) { attempts.delete(clientMsgId); outcomes.delete(clientMsgId); },
     stop() {
       stopped = true;
       mediaAvailable = false;
       cancelWork();
       attempts.clear();
+      outcomes.clear();
     },
   };
 }

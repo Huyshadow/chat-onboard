@@ -34,6 +34,23 @@ export function createChatSession(deps: SessionDeps): ChatSession {
   let wanted: SessionIdentity | null = null;
   let cancelRetry: (() => void) | null = null;
   let retryGeneration = 0;
+  let cancelInspection: (() => void) | null = null;
+
+  function invalidate() {
+    generation++;
+    cancelInspection?.();
+    dropRetry();
+  }
+
+  async function inspect(s: SessionResources, file: Extract<SessionCommand, { op: 'attach' }>['file']) {
+    let cancel!: () => void;
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      cancel = () => reject(new SessionFailure('unavailable'));
+    });
+    cancelInspection = cancel;
+    try { return await Promise.race([s.inspectAttachment(file), cancelled]); }
+    finally { if (cancelInspection === cancel) cancelInspection = null; }
+  }
 
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
     const run = chain.then(work);
@@ -133,7 +150,7 @@ export function createChatSession(deps: SessionDeps): ChatSession {
             body: entry?.body ?? command.body, ...(entry?.attachment && { attachment: entry.attachment }) });
         } else {
           if (s.connected() && !s.mediaAvailable()) throw new SessionFailure('mediaUnavailable');
-          const attachment = await s.inspectAttachment(command.file);
+          const attachment = await inspect(s, command.file);
           // DAL replacement may happen during inspection, outside this serial chain.
           if (active !== s || activeGeneration !== generation || !available) throw new SessionFailure('unavailable');
           if (!attachment) throw new SessionFailure('attachmentUnreadable');
@@ -146,23 +163,32 @@ export function createChatSession(deps: SessionDeps): ChatSession {
   }
 
   return {
-    start: (identity) => enqueue(async () => { wanted = identity; await open(identity); }),
-    execute: (command, signal) => enqueue(async () => {
-      if (signal?.aborted) throw signal.reason;
-      if (!active || !available || activeGeneration !== generation) throw new SessionFailure(wanted ? 'unavailable' : 'notConfigured', true);
-      try {
-        return await dispatch(command, active);
-      } catch (error) {
-        if (error instanceof MessageSubmissionUnavailable) throw new SessionFailure('unavailable');
-        throw error;
-      }
-    }),
-    stop: () => enqueue(async () => { wanted = null; await retire(); }),
+    start(identity) {
+      if (active) invalidate();
+      return enqueue(async () => { wanted = identity; await open(identity); });
+    },
+    execute(command, signal) {
+      const token = generation;
+      return enqueue(async () => {
+        if (signal?.aborted) throw signal.reason;
+        if (token !== generation || !active || !available || activeGeneration !== generation) throw new SessionFailure(wanted ? 'unavailable' : 'notConfigured', true);
+        try {
+          return await dispatch(command, active);
+        } catch (error) {
+          if (error instanceof MessageSubmissionUnavailable) throw new SessionFailure('unavailable');
+          throw error;
+        }
+      });
+    },
+    stop() {
+      invalidate();
+      return enqueue(async () => { wanted = null; await retire(); });
+    },
     reconnect: () => enqueue(async () => { if (active && activeGeneration === generation) active.reconnect(); }),
     storeChanged(next) {
       available = next;
-      const token = ++generation;
-      dropRetry();
+      invalidate();
+      const token = generation;
       return enqueue(async () => {
         if (token !== generation) return;
         if (next && active && activeGeneration === token) return;

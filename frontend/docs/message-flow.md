@@ -48,7 +48,10 @@ mark. Read `client-id.ts` and `dal-store.ts` alongside the application engine’
 
 `queueSend` waits for state persistence before releasing a newly queued message.
 Only one SEND per conversation is in flight. Catch-up runs before outbox resend;
-an uploading head holds that conversation's queue.
+an uploading head holds that conversation's queue. Upload outcomes also hold the
+queue until their save succeeds. A failed save restores the uploading state;
+the next attachment kick retries recording the cached outcome without another
+HTTP upload or a fresh retry budget.
 
 ## 3. TCP is a sequence of bytes, not a sequence of JSON objects
 
@@ -145,8 +148,12 @@ Read these in order:
 Each upload chunk is a separate bounded HTTP request. Network response chunks do
 not necessarily match application chunk boundaries. Range downloads validate
 Content-Range; final media verification compares the full file hash. A successful
-media upload is followed by a chat SEND carrying attachment metadata, which has
-its own chat ACK. The browser demo only shows attachment names.
+media upload is followed by a durable outbox save and then a chat SEND carrying
+attachment metadata, which has its own chat ACK. Session retirement cancels
+attachment inspection and permanently stops upload scheduling. Native I/O may
+finish later, but retired sessions cannot apply those outcomes. Source tokens
+remain available until accepted persistence writes drain, then disposal clears
+them. The browser demo only shows attachment names.
 
 ## 7. Suggested experiments
 

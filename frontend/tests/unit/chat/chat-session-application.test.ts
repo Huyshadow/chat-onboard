@@ -71,6 +71,44 @@ function rig() {
 }
 
 describe('worker session application', () => {
+  it('cancels an attachment queued during startup when stop is requested before opening finishes', async () => {
+    const t = rig();
+    const opening = gate<void>();
+    t.opening(opening.promise);
+    await t.app.storeChanged(true);
+    const start = t.app.start(identity);
+    const request = t.app.execute(attach).catch((error: unknown) => error);
+    await settle();
+    const stopping = t.app.stop();
+    opening.resolve();
+    await start;
+    await settle();
+    expect(t.events).not.toContain('start');
+    expect(await request).toMatchObject({ reason: 'unavailable' });
+    await stopping;
+    expect(t.events).toContain('dispose');
+  });
+
+  it.each(['stop', 'replace', 'storeChanged'] as const)('retires without waiting for attachment inspection (%s)', async (action) => {
+    const t = rig();
+    await t.begin();
+    const inspection = gate<typeof attach.file>();
+    t.resources[0]!.inspectAttachment = () => inspection.promise;
+    const request = t.app.execute(attach).catch((error: unknown) => error);
+    await settle();
+    const retiring = action === 'stop' ? t.app.stop()
+      : action === 'replace' ? t.app.start({ ...identity, user: 'alice' }) : t.app.storeChanged(false);
+    expect(t.generations[0]!()).toBe(false);
+    await settle();
+    expect(t.events).toContain('dispose');
+    expect(await request).toMatchObject({ reason: 'unavailable' });
+    await retiring;
+    inspection.resolve(attach.file);
+    await settle();
+    expect(t.engines[0]!.outbox.size).toBe(0);
+    expect(t.events).not.toContain('upload');
+  });
+
   it('serializes opening, commands and stop, and drains writes before stop resolves', async () => {
     const t = rig();
     const opening = gate<void>();
@@ -80,13 +118,13 @@ describe('worker session application', () => {
     await t.app.storeChanged(true);
     const start = t.app.start(identity);
     const submission = t.app.execute(send);
-    let stopped = false;
-    const stop = t.app.stop().then(() => { stopped = true; });
     await settle();
     expect(t.events).toEqual(['open']);
     opening.resolve();
     await start;
     expect(await submission).toEqual({ clientMsgId: '100' });
+    let stopped = false;
+    const stop = t.app.stop().then(() => { stopped = true; });
     await settle();
     expect(stopped).toBe(false);
     expect(t.events).toEqual(['open', 'start', 'halt', 'flush']);

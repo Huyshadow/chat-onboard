@@ -133,6 +133,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     const engine = createEngine(
       {
         user,
+        isCurrent,
         send: (type, payload) => client?.send(type, payload),
         persistMessage: (m) => store.appendMessage(m),
         persistState: saveApplicationState,
@@ -218,7 +219,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       kickAttachments: () => uploads.kick(conn.mediaBase),
       resetAttachment: (id) => uploads.resetAttempts(id),
       start: () => { lastStatus = ''; postStatus(s); s.client.start(); },
-      halt: () => { uploads.abort(); s.client.stop(); },
+      halt: () => { uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
       flush: () => store.flush(),
       dispose: () => { store.invalidate(); sources.clear(); },

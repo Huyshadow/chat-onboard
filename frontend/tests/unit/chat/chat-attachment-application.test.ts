@@ -44,6 +44,35 @@ function setup(overrides: Partial<AttachmentDeps> = {}) {
 }
 
 describe('attachment application', () => {
+  it('replays a successful upload outcome without uploading again if the outcome save needs retrying', async () => {
+    const upload = vi.fn<AttachmentDeps['upload']>(async () => ({ ok: true, mediaId: 'media-1' }));
+    const t = setup({ upload });
+    t.entries.set('1', entry('1'));
+    t.coordinator.kick(true);
+    await t.settle();
+    // The entry remains uploading when recording its outcome fails.
+    t.coordinator.kick(false);
+    t.coordinator.kick(true);
+    await t.settle();
+    expect(upload).toHaveBeenCalledOnce();
+    expect(t.done).toEqual([['1', 'media-1'], ['1', 'media-1']]);
+  });
+
+  it('replays an exhausted failure without resetting its upload budget when persistence needs retrying', async () => {
+    const upload = vi.fn<AttachmentDeps['upload']>(async () => ({ ok: false, retryable: true, reason: 'unavailable' }));
+    const t = setup({ upload });
+    t.entries.set('1', entry('1'));
+    t.coordinator.kick(true);
+    await t.settle();
+    for (let retry = 0; retry < 8; retry++) { t.schedule.runAll(); await t.settle(); }
+    expect(upload).toHaveBeenCalledTimes(9);
+    t.coordinator.kick(false);
+    t.coordinator.kick(true);
+    await t.settle();
+    expect(upload).toHaveBeenCalledTimes(9);
+    expect(t.failed).toEqual(['1', '1']);
+  });
+
   it('records the hash through the application and uploads only after durable hash confirmation', async () => {
     const recordHash = vi.fn(async () => true);
     const upload = vi.fn<AttachmentDeps['upload']>(async () => ({ ok: true, mediaId: 'media-1' }));

@@ -39,6 +39,8 @@ export interface ChatEngineDeps {
   persistState(hash?: { clientMsgId: string; sha256: string }): unknown;
   changed(convId: number): void;
   phase(phase: 'syncing' | 'online'): void;
+  /** Retired sessions may drain accepted writes, but cannot apply their late outcomes. */
+  isCurrent?(): boolean;
   /** Called with the server's clock from live frames only: SYNC pages carry old timestamps. */
   observeServerTs?(ts: number): void;
   /** One call per step of a send, so a stuck message shows which step it is stuck in. */
