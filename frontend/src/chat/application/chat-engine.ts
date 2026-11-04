@@ -13,7 +13,8 @@ export type ChatEvent =
   | { type: 'history'; convId: number; fromSeq?: number; messages: StoredMessage[] }
   | { type: 'message'; message: StoredMessage }
   | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number }
-  | { type: 'error'; code: string; ref?: string; convId?: number };
+  | { type: 'sendRejected'; clientMsgId: string; retryable: boolean }
+  | { type: 'catchUpRejected'; convId?: number; retryable: boolean };
 
 export interface ChatEngineState {
   convs?: Map<number, ConvState>;
@@ -25,7 +26,6 @@ export interface SendStageFields {
   convId: number;
   attempt?: number;
   seq?: number;
-  code?: string;
 }
 
 export interface ChatEngineDeps {

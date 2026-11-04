@@ -420,6 +420,18 @@ describe('send stages', () => {
       ['a', 'failed', { convId: 1, code: 'forbidden' }],
     ]);
   });
+
+  it('keeps raw rejection codes off the next message transmit stage', async () => {
+    const t = setup();
+    online(t);
+    await t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'first', ts: 1 });
+    await t.engine.queueSend({ clientMsgId: 'b', convId: 1, body: 'second', ts: 2 });
+    t.engine.handle(FrameType.Error, { code: 'forbidden', ref: 'a' });
+    expect(t.stages.slice(-2)).toEqual([
+      ['a', 'failed', { convId: 1, code: 'forbidden' }],
+      ['b', 'transmit', { convId: 1, attempt: 0 }],
+    ]);
+  });
 });
 
 describe('chat engine: holes in the server Log (C1)', () => {

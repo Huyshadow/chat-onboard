@@ -95,7 +95,7 @@ describe('chat application without protocol or storage adapters', () => {
     engine.onConnected();
     engine.handle({ type: 'inbox', items: [] });
     await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
-    engine.handle({ type: 'error', code: 'retry', ref: '10' });
+    engine.handle({ type: 'sendRejected', retryable: true, clientMsgId: '10' });
     engine.onDisconnected();
     expect(timers[0]?.cancelled).toBe(true);
     commands.length = 0;
@@ -103,5 +103,48 @@ describe('chat application without protocol or storage adapters', () => {
     expect(commands).toEqual([{ type: 'inbox' }]);
     engine.handle({ type: 'inbox', items: [] });
     expect(commands.at(-1)).toEqual({ type: 'send', convId: 1, clientMsgId: '10', body: 'hello' });
+  });
+});
+
+describe('normalized application rejections', () => {
+  it('retries the same head identity before releasing the next send', async () => {
+    const { engine, commands, timers } = setup();
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [] });
+    await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'first', ts: 10 });
+    await engine.queueSend({ convId: 1, clientMsgId: '11', body: 'second', ts: 11 });
+    commands.length = 0;
+    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
+    expect(timers).toHaveLength(1);
+    expect(commands).toEqual([]);
+    timers[0]!.run();
+    expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'first' }]);
+    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: false });
+    expect(engine.outbox.get('10')?.state).toBe('failed');
+    expect(commands.at(-1)).toEqual({ type: 'send', convId: 1, clientMsgId: '11', body: 'second' });
+  });
+
+  it('a terminal conversation rejection releases other conversations after their history', async () => {
+    const { engine, commands } = setup();
+    await engine.queueSend({ convId: 2, clientMsgId: '20', body: 'other', ts: 20 });
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [{ convId: 1, lastSeq: 1, readSeq: 0 }, { convId: 2, lastSeq: 1, readSeq: 0 }] });
+    engine.handle({ type: 'catchUpRejected', convId: 1, retryable: false });
+    expect(commands.some((command) => command.type === 'send')).toBe(false);
+    engine.handle({ type: 'history', convId: 2, fromSeq: 0, messages: [{ ...message(1), convId: 2 }] });
+    expect(commands.at(-1)).toEqual({ type: 'send', convId: 2, clientMsgId: '20', body: 'other' });
+  });
+
+  it('coalesces catch-up rejections into one restart and ignores them once online', () => {
+    const { engine, commands, timers } = setup();
+    engine.onConnected();
+    engine.handle({ type: 'catchUpRejected', retryable: true });
+    engine.handle({ type: 'catchUpRejected', convId: 1, retryable: true });
+    expect(timers).toHaveLength(1);
+    timers[0]!.run();
+    expect(commands).toEqual([{ type: 'inbox' }, { type: 'inbox' }]);
+    engine.handle({ type: 'inbox', items: [] });
+    engine.handle({ type: 'catchUpRejected', retryable: true });
+    expect(timers).toHaveLength(1);
   });
 });

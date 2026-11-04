@@ -37,13 +37,18 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
     case FrameType.Ack:
       return { type: 'accepted', convId: payload.conv_id, clientMsgId: payload.client_msg_id, serverMsgId: payload.server_msg_id, seq: payload.seq, ts: payload.ts };
     case FrameType.Error:
-      return { type: 'error', code: payload.code, ref: payload.ref, convId: payload.conv_id };
+      // Only SEND failures have a reference. The application decides catch-up relevance.
+      return payload.ref
+        ? { type: 'sendRejected', clientMsgId: payload.ref, retryable: payload.code === 'retry' }
+        : { type: 'catchUpRejected', convId: payload.conv_id, retryable: payload.code === 'retry' };
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
   }
 }
 
 export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engine {
+  let rejectionCode: string | undefined;
+  let rejectedClientMsgId: string | undefined;
   const application = createChatEngine({
     ...deps,
     historyPageSize: SYNC_PAGE_SIZE,
@@ -68,12 +73,23 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
           return;
       }
     },
+    stage(entry, stage, fields) {
+      const isRejectedSend = entry.clientMsgId === rejectedClientMsgId && (stage === 'retry' || stage === 'failed');
+      deps.stage?.(entry, stage, { ...fields, ...(isRejectedSend && rejectionCode !== undefined && { code: rejectionCode }) });
+    },
   }, initial);
   return {
     ...application,
     handle(...frame) {
       const event = eventFromFrame(...frame);
-      if (event) application.handle(event);
+      rejectionCode = frame[0] === FrameType.Error ? frame[1].code : undefined;
+      rejectedClientMsgId = event?.type === 'sendRejected' ? event.clientMsgId : undefined;
+      try {
+        if (event) application.handle(event);
+      } finally {
+        rejectionCode = undefined;
+        rejectedClientMsgId = undefined;
+      }
     },
   };
 }
