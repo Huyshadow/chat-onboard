@@ -73,7 +73,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
     dalSession: () => {
       const saved = settings.view().settings.chat;
       const target = db.openTarget();
-      if (!saved || target?.file !== path.join(chatDirFor(userDataDir, saved), 'chat.db')) return null;
+      if (!chat.dalReady() || !saved || target?.file !== path.join(chatDirFor(userDataDir, saved), 'chat.db')) return null;
       return `${saved.user}@${saved.server}@${saved.device}`;
     },
     log,

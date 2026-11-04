@@ -138,6 +138,10 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
   let started = false;
   let leaving = 0;
   let configuration = 0;
+  let dalConfiguration: number | null = null;
+  // DB link-up happens before open() resolves. Publish its ports only after this
+  // configuration has been accepted; later configure calls revoke it immediately.
+  const dalReady = () => dalConfiguration === configuration;
   const announce = () => deps.changed?.();
 
   // A database that is unavailable is read from the host, not remembered: it restarts and re-opens by itself.
@@ -163,6 +167,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
   // not when it reaches the front of the queue, so one that arrives during the settings write is still seen.
   // Resume and reset have no number of their own and serve whatever is current when they start running.
   async function signIn(chat: ChatSettings, generation: number = configuration): Promise<void> {
+    dalConfiguration = null;
     if (started) await stopChat();
     dbFailure = null;
     const dir = chatDirFor(deps.userDataDir, chat);
@@ -192,6 +197,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
       return;
     }
     if (generation === configuration && current()?.user === chat.user && current()?.device === chat.device && current()?.server === chat.server) {
+      dalConfiguration = generation;
       deps.ports.retargetDal();
       await startChat(chat);
     }
@@ -336,5 +342,5 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return { chat: ports.openWindowLink('chatPort', id), dal: ports.openWindowLink('dalPort', id) };
   };
 
-  return { status, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus };
+  return { status, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady };
 }
