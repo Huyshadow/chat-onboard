@@ -24,6 +24,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   // Per-key serial queue: the server orders by arrival, so if two of one conversation's messages
   // were in flight and the first got 'retry', the second would land first. One at a time per conv.
   const inFlight = new Map<number, string>();
+  // A transmitted head owns one rejection; backoff does not create another attempt.
+  const awaitingSend = new Set<string>();
   const retryAttempts = new Map<string, number>();
   const retryTimers = new Set<() => void>();
   let catchUpAttempts = 0;
@@ -61,6 +63,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function transmit(entry: OutboxEntry): void {
     // The transport needs only the completed attachment identity and display name.
     const attachment = entry.attachment?.mediaId ? { mediaId: entry.attachment.mediaId, name: entry.attachment.name } : undefined;
+    awaitingSend.add(entry.clientMsgId);
     deps.stage?.(entry, 'transmit', { convId: entry.convId, attempt: retryAttempts.get(entry.clientMsgId) ?? 0 });
     deps.send({ type: 'send', convId: entry.convId, clientMsgId: entry.clientMsgId, body: entry.body, ...(attachment && { attachment }) });
   }
@@ -82,6 +85,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
   function release(convId: number, clientMsgId: string): void {
     if (inFlight.get(convId) === clientMsgId) inFlight.delete(convId);
+    awaitingSend.delete(clientMsgId);
     retryAttempts.delete(clientMsgId);
     pump(convId);
   }
@@ -89,6 +93,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function cancelRetries(): void {
     for (const cancel of retryTimers) cancel();
     retryTimers.clear();
+    awaitingSend.clear();
     catchUpRetry = null;
   }
 
@@ -112,7 +117,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function restartCatchUp(): void {
     if (catchUpRetry) return;
     const cancel = schedule(() => {
-      retryTimers.delete(cancel);
+      if (!retryTimers.delete(cancel)) return;
       catchUpRetry = null;
       if (!connected || online) return;
       syncing.clear();
@@ -246,6 +251,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           return;
         }
         case 'catchUpRejected': {
+          if (!connected || online || catchUpRetry) return;
+          if (event.convId !== undefined && !syncing.has(event.convId)) return;
           // A terminal refusal for one syncing conversation must not hold the others offline.
           if (event.convId !== undefined && !event.retryable && syncing.delete(event.convId)) {
             maybeOnline();
@@ -257,7 +264,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         case 'sendRejected': {
           const e = event;
           const entry = outbox.get(e.clientMsgId);
-          if (!entry) return;
+          if (!entry || !connected || inFlight.get(entry.convId) !== e.clientMsgId || !awaitingSend.delete(e.clientMsgId)) return;
           if (e.retryable) {
             // Same head, same clientMsgId, after a jittered pause: dedupe makes the resend safe, and
             // the queue behind it keeps waiting so order holds.
@@ -265,7 +272,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
             retryAttempts.set(entry.clientMsgId, attempt + 1);
             deps.stage?.(entry, 'retry', { convId: entry.convId, attempt: attempt + 1 });
             const cancel = schedule(() => {
-              retryTimers.delete(cancel);
+              if (!retryTimers.delete(cancel)) return;
               if (inFlight.get(entry.convId) !== entry.clientMsgId || !outbox.has(entry.clientMsgId)) return;
               // Mid-resync: give the head back to the queue, so the pump after catching up resends it.
               if (online) transmit(entry);

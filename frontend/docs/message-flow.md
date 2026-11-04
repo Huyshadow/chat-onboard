@@ -156,3 +156,19 @@ its own chat ACK. The browser demo only shows attachment names.
 Use the tests' injected transports/schedulers for deterministic stepping. There
 is no claim that the current external backend was tested just because a fixture
 or an in-memory unit test passed.
+
+
+## Rejection ownership
+
+Only the currently transmitted conversation head can consume a SEND rejection.
+The first rejection consumes its response slot: duplicate retryable errors and
+terminal errors arriving during backoff have no effect. A retry timer is consumed
+once and cancelled callbacks cannot transmit after reconnect. Conversation-scoped
+catch-up errors apply only to active SYNC conversations; a scheduled restart owns
+the catch-up round until it runs or is cancelled.
+
+The current server ERROR contract carries only a message reference or conversation
+ID. It cannot distinguish a delayed error from an earlier attempt once a newer
+attempt of the same message or conversation has started. Full attempt correlation
+requires a server-echoed attempt ID (including INBOX/SYNC errors). The local guards
+do not claim that stronger guarantee.

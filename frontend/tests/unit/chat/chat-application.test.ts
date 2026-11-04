@@ -148,3 +148,72 @@ describe('normalized application rejections', () => {
     expect(timers).toHaveLength(1);
   });
 });
+
+describe('rejection ownership', () => {
+  const entry = (clientMsgId: string) => ({ convId: 1, clientMsgId, body: clientMsgId, ts: 1 });
+  it('schedules one resend for repeated retryable errors', async () => {
+    const { engine, commands, timers } = setup();
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [] });
+    await engine.queueSend(entry('10'));
+    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
+    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
+    timers.filter((timer) => !timer.cancelled).forEach((timer) => timer.run());
+    expect(commands.filter((command) => command.type === 'send')).toHaveLength(2);
+  });
+  it('ignores a rejection for a queued message that has not been sent', async () => {
+    const { engine, commands, timers } = setup();
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [] });
+    await engine.queueSend(entry('10'));
+    await engine.queueSend(entry('11'));
+    engine.handle({ type: 'sendRejected', clientMsgId: '11', retryable: false });
+    engine.handle({ type: 'sendRejected', clientMsgId: '11', retryable: true });
+    expect(engine.outbox.get('11')?.state).toBe('pending');
+    expect(timers).toHaveLength(0);
+    expect(commands.filter((command) => command.type === 'send')).toHaveLength(1);
+  });
+  it('ignores a late terminal error after a retryable error consumed that attempt', async () => {
+    const { engine } = setup();
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [] });
+    await engine.queueSend(entry('10'));
+    await engine.queueSend(entry('11'));
+    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
+    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: false });
+    expect(engine.outbox.get('10')?.state).toBe('pending');
+  });
+  it('ignores a named catch-up error for a conversation with no active sync', () => {
+    const { engine, timers } = setup();
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [{ convId: 1, lastSeq: 1, readSeq: 0 }] });
+    engine.handle({ type: 'catchUpRejected', convId: 2, retryable: true });
+    expect(timers).toHaveLength(0);
+  });
+  it('ignores a terminal catch-up error while a restart is already scheduled', () => {
+    const { engine, commands } = setup();
+    engine.onConnected();
+    engine.handle({ type: 'inbox', items: [{ convId: 1, lastSeq: 1, readSeq: 0 }] });
+    engine.handle({ type: 'catchUpRejected', convId: 1, retryable: true });
+    engine.handle({ type: 'catchUpRejected', convId: 1, retryable: false });
+    expect(commands.at(-1)?.type).toBe('sync');
+    // Remaining offline prevents the outbox from being released by the stale terminal error.
+    void engine.queueSend(entry('10'));
+    expect(commands.some((command) => command.type === 'send')).toBe(false);
+  });
+});
+
+
+it('does not let a cancelled retry callback resend a newer connection attempt', async () => {
+  const { engine, commands, timers } = setup();
+  engine.onConnected();
+  engine.handle({ type: 'inbox', items: [] });
+  await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 1 });
+  engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
+  engine.onDisconnected();
+  engine.onConnected();
+  engine.handle({ type: 'inbox', items: [] });
+  commands.length = 0;
+  timers[0]!.run();
+  expect(commands).toEqual([]);
+});
