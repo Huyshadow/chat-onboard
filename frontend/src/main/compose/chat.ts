@@ -3,7 +3,7 @@ import { copyFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, type BrowserWindow, MessageChannelMain, powerMonitor, protocol, safeStorage, webContents } from 'electron';
-import { chatLegacyDraftStatus, chatAttach, chatConfigure, chatOpenPort, chatResetData, chatSaveAttachment, chatStatus } from '../../shared/ipc/channels/chat';
+import { chatAttach, chatConfigure, chatOpenPort, chatResetData, chatSaveAttachment, chatStatus } from '../../shared/ipc/channels/chat';
 import { chatChanged, chatStatusChanged, chatUploadProgress } from '../../shared/ipc/events';
 import type { Logger } from '../../platform/logger';
 import { createChatHost } from '../chat/chat-host';
@@ -104,7 +104,6 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
   return {
     handlers: {
       [chatStatus.name]: chat.status,
-      [chatLegacyDraftStatus.name]: chat.legacyDraftStatus,
       [chatConfigure.name]: chat.configure,
       [chatAttach.name]: chat.attach,
       [chatSaveAttachment.name]: chat.saveAttachment,

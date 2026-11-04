@@ -89,10 +89,6 @@ function createFake() {
       loadDraft: unavailable,
       saveDraft: unavailable,
       search: unavailable,
-      importLegacyDrafts: unavailable,
-      finishLegacyDraftImport: unavailable,
-      legacyDraftState: unavailable,
-      legacyDraftStatus: unavailable,
 
       send: unavailable,
       markRead: unavailable,

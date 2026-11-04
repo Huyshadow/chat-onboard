@@ -23,20 +23,12 @@ export interface ChatDatabase {
   load(): ChatSnapshot;
   appendPage(page: { convId: number; messages: StoredMessage[]; meta: ConvMeta }): number;
   saveState(snapshot: ChatSnapshot): void;
-  /** Rows a user could see (messages, conversations or queued sends) and no unfinished migration over them. */
-  hasData(): boolean;
-  migrateBegin(): void;
-  migrateAppend(messages: StoredMessage[]): number;
-  migrateFinish(snapshot: ChatSnapshot): { convs: number; messages: number; clamped: number };
   conversations(): { items: Conversation[] };
   messages(user: string, req: { convId: number; beforeSeq?: number; limit: number }): { messages: ChatMessage[]; hasMore: boolean };
   search(query: string, signal?: AbortSignal): Promise<{ hits: ChatSearchHit[] }>;
   mediaInfo(mediaId: string): StoredAttachment | null;
   loadDraft(convId: number): { text: string };
   saveDraft(convId: number, text: string): { saved: true };
-  importDrafts(rows: readonly { convId: number; text: string }[]): { accepted: number[] };
-  legacyDraftState(): { complete: boolean };
-  finishLegacyDraftImport(): { complete: true };
   clearDrafts(): void;
   checkpoint(): void;
   close(): void;
@@ -49,8 +41,12 @@ export class KeyMismatchError extends Error {
   }
 }
 
+export class InterruptedImportError extends Error {
+  override name = 'InterruptedImportError';
+  constructor() { super('interrupted legacy import'); }
+}
+
 const CANARY_KEY = 'canary';
-const MIGRATING_KEY = 'migrating';
 const CANARY_AAD = 'deskflow:canary';
 const CANARY_TEXT = 'deskflow-db-canary-v1';
 
@@ -114,6 +110,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
     db.exec('PRAGMA foreign_keys = ON');
     applySchema(db);
     verifyCanary(db, key);
+    if (db.prepare("SELECT 1 FROM ids WHERE k = 'migrating'").get()) throw new InterruptedImportError();
   } catch (err) {
     db.close();
     throw err;
@@ -134,21 +131,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
   const selectOutbox = db.prepare(
     'SELECT client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM outbox ORDER BY position LIMIT ?',
   );
-  const deleteId = db.prepare('DELETE FROM ids WHERE k = ?');
   const selectId = db.prepare('SELECT v FROM ids WHERE k = ?');
-  const hasSeq = db.prepare('SELECT 1 FROM messages WHERE conv_id = ? AND seq = 1');
-  const firstRunEnd = db.prepare(
-    'SELECT MIN(a.seq) AS n FROM messages a WHERE a.conv_id = ? AND a.seq BETWEEN 1 AND ? AND NOT EXISTS (SELECT 1 FROM messages b WHERE b.conv_id = a.conv_id AND b.seq = a.seq + 1)',
-  );
-  const selectConv = db.prepare('SELECT cursor, last_seq, read_seq FROM conv_state WHERE conv_id = ?');
-  const maxSeq = db.prepare('SELECT MAX(seq) AS n FROM messages WHERE conv_id = ?');
-  const runEndFrom = db.prepare(
-    'SELECT MIN(a.seq) AS n FROM messages a WHERE a.conv_id = ? AND a.seq >= ? AND NOT EXISTS (SELECT 1 FROM messages b WHERE b.conv_id = a.conv_id AND b.seq = a.seq + 1)',
-  );
-  const anyRows = db.prepare(
-    'SELECT (EXISTS (SELECT 1 FROM messages) OR EXISTS (SELECT 1 FROM conv_state) OR EXISTS (SELECT 1 FROM outbox)) AS n',
-  );
-  const countMessages = db.prepare('SELECT COUNT(*) AS n FROM messages');
   const selectMessageMedia = db.prepare(
     'SELECT conv_id, seq, attachment_enc FROM messages WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
   );
@@ -201,12 +184,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
     for (const meta of snapshot.convs) putConv(meta);
     upsertId.run('lastClientId', String(snapshot.lastClientId));
     upsertId.run('recentRequests', JSON.stringify(snapshot.recentRequests));
-  }
-
-  function storedPrefix(convId: number, cursor: number): number {
-    if (cursor <= 0 || !hasSeq.get(convId)) return 0;
-    const end = (firstRunEnd.get(convId, cursor) as { n: number | null }).n;
-    return Math.min(cursor, end ?? cursor);
   }
 
   function putConv(meta: ConvMeta): void {
@@ -284,51 +261,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
     saveState(snapshot) {
       transaction(() => writeState(snapshot));
-    },
-
-    hasData() {
-      return (anyRows.get() as { n: number }).n === 1 && readId(MIGRATING_KEY) === undefined;
-    },
-
-    migrateBegin() {
-      transaction(() => {
-        db.exec('DELETE FROM messages');
-        db.exec('DELETE FROM conv_state');
-        db.exec('DELETE FROM outbox');
-        db.prepare('DELETE FROM ids WHERE k <> ?').run(CANARY_KEY);
-        upsertId.run(MIGRATING_KEY, '1');
-      });
-    },
-
-    // Until finish writes the real state, each conversation's cursor is the stored run from seq 1, so what has
-    // landed is already listed and readable.
-    migrateAppend(messages) {
-      return transaction(() => {
-        let inserted = 0;
-        for (const m of messages) inserted += storeMessage(m);
-        for (const convId of new Set(messages.map((m) => m.convId))) {
-          const kept = selectConv.get(convId) as { cursor: number; last_seq: number; read_seq: number } | undefined;
-          const before = kept?.cursor ?? 0;
-          const top = (maxSeq.get(convId) as { n: number | null }).n ?? 0;
-          const grown = before > 0 || hasSeq.get(convId) ? ((runEndFrom.get(convId, Math.max(before, 1)) as { n: number | null }).n ?? before) : 0;
-          putConv({ convId, cursor: grown, lastSeq: Math.max(kept?.last_seq ?? 0, top), readSeq: kept?.read_seq ?? 0 });
-        }
-        return inserted;
-      });
-    },
-
-    migrateFinish(snapshot) {
-      return transaction(() => {
-        let clamped = 0;
-        const convs = snapshot.convs.map((meta) => {
-          const cursor = storedPrefix(meta.convId, meta.cursor);
-          if (cursor < meta.cursor) clamped += 1;
-          return { ...meta, cursor, lastSeq: Math.max(meta.lastSeq, cursor) };
-        });
-        writeState({ ...snapshot, convs });
-        deleteId.run(MIGRATING_KEY);
-        return { convs: convs.length, messages: (countMessages.get() as { n: number }).n, clamped };
-      });
     },
 
     conversations() {

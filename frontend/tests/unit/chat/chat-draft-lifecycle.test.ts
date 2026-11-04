@@ -107,14 +107,11 @@ describe('draft cleanup during chat configuration', () => {
     expect(f.settings.view().settings.chat).toBeNull();
   });
 
-  it('derives import eligibility from main settings and clears warnings on successful configuration', async () => {
+  it('clears storage warnings on successful configuration', async () => {
     const f = await handlersFixture();
-    expect(await f.handlers.legacyDraftStatus(undefined, ctx)).toEqual({ identity: 'alice@localhost:7001', allowed: true });
     f.cleanup(false); await f.handlers.configure(null, ctx);
-    expect(await f.handlers.legacyDraftStatus(undefined, ctx)).toEqual({ identity: null, allowed: false });
     await f.handlers.configure({ user: 'alice', server: 'localhost:7001' }, ctx);
-    expect(f.targets.at(-1)).toMatchObject({ user: 'alice', allowLegacyDraftImport: false });
-    expect(await f.handlers.legacyDraftStatus(undefined, ctx)).toEqual({ identity: 'alice@localhost:7001', allowed: false });
+    expect(f.targets.at(-1)).toMatchObject({ user: 'alice' });
     expect(f.handlers.currentStatus().storageWarning).toBeUndefined();
   });
 });
@@ -132,7 +129,7 @@ function hostFixture() {
       return link;
     },
   });
-  const target = (user: string): DbTarget => ({ user, file: `/tmp/${user}.db`, key: randomBytes(32), allowLegacyDraftImport: true });
+  const target = (user: string): DbTarget => ({ user, file: `/tmp/${user}.db`, key: randomBytes(32) });
   const open = async (user: string) => { const result = host.open(target(user)); links.at(-1)!.message({ type: 'opened', ok: true }); await result; };
   return { host, links, clock, open };
 }

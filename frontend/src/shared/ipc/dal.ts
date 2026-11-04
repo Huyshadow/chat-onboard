@@ -1,7 +1,7 @@
 import type { ConvMeta as DomainConvMeta, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../chat-domain';
 import { z } from 'zod';
+import { chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
 import { defineChannel } from './contract';
-import { chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState } from './channels/chat';
 import { ClientMsgId, ConvId, Sha256Hex } from './primitives';
 import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_OUTBOX, RECENT_REQUESTS } from '../limits';
 import { MAX_UPLOAD_BYTES } from '../media';
@@ -92,6 +92,6 @@ export const dalSaveState = defineChannel({
 });
 
 export const DAL_CHAT_CHANNELS = [dalLoad, dalAppendPage, dalSaveState] as const;
-export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];
+export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch] as const;
 export type DalWindowChannel = (typeof DAL_WINDOW_CHANNELS)[number];

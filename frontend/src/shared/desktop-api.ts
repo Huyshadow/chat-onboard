@@ -1,5 +1,5 @@
 import type { appGetInfo, appTakeDeepLink } from './ipc/channels/app';
-import type { chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState, chatLegacyDraftStatus, chatAttach, chatConfigure, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatConfigure, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { filesList, filesRead, filesWrite } from './ipc/channels/files';
 import type { indexCancel, indexStart, indexStatus } from './ipc/channels/indexer';
 import type { perfRendererReady } from './ipc/channels/perf';
@@ -54,10 +54,6 @@ export interface DesktopApi {
     loadDraft(req: RequestIn<typeof chatLoadDraft>): Promise<ResultOf<typeof chatLoadDraft>>;
     saveDraft(req: RequestIn<typeof chatSaveDraft>): Promise<ResultOf<typeof chatSaveDraft>>;
     search(req: RequestIn<typeof chatSearch>): Promise<ResultOf<typeof chatSearch>>;
-    importLegacyDrafts(req: RequestIn<typeof chatImportLegacyDrafts>): Promise<ResultOf<typeof chatImportLegacyDrafts>>;
-    finishLegacyDraftImport(): Promise<ResultOf<typeof chatFinishLegacyDraftImport>>;
-    legacyDraftState(): Promise<ResultOf<typeof chatLegacyDraftState>>;
-    legacyDraftStatus(): Promise<ResultOf<typeof chatLegacyDraftStatus>>;
     send(req: RequestIn<typeof chatSend>): Promise<ResultOf<typeof chatSend>>;
     markRead(convId: number): Promise<ResultOf<typeof chatMarkRead>>;
     attach(req: RequestIn<typeof chatAttach>): Promise<ResultOf<typeof chatAttach>>;

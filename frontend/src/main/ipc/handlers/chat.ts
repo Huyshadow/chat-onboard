@@ -10,7 +10,6 @@ import {
   type chatSaveAttachment,
   type chatConfigure,
   type chatStatus,
-  type chatLegacyDraftStatus,
   type ChatStatus,
 } from '../../../shared/ipc/channels/chat';
 import type { ChatSettings } from '../../../shared/ipc/channels/settings';
@@ -150,12 +149,6 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
   }
 
   const status: Handler<typeof chatStatus> = async () => currentStatus();
-  const legacyDraftStatus: Handler<typeof chatLegacyDraftStatus> = async () => {
-    const chat = current();
-    const identity = chat ? `${chat.user}@${chat.server}` : null;
-    return { identity, allowed: identity !== null && !deps.settings.view().settings.legacyDraftSuppressed.includes(identity) };
-  };
-
   async function startChat(chat: ChatSettings): Promise<void> {
     await deps.host.configure({ identity: identityFor(chat) });
     started = true;
@@ -188,8 +181,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
       return;
     }
     keyState = null;
-    const opened = await deps.db.open({ file: path.join(dir, 'chat.db'), key: loaded.key, user: chat.user,
-      allowLegacyDraftImport: !deps.settings.view().settings.legacyDraftSuppressed.includes(`${chat.user}@${chat.server}`) });
+    const opened = await deps.db.open({ file: path.join(dir, 'chat.db'), key: loaded.key, user: chat.user });
     if (!opened.ok) {
       deps.log.warn('db.open_failed', { code: opened.code ?? 'unknown' });
       if (opened.code === 'E_DB_KEY') keyState = 'key_lost';
@@ -344,5 +336,5 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return { chat: ports.openWindowLink('chatPort', id), dal: ports.openWindowLink('dalPort', id) };
   };
 
-  return { status, legacyDraftStatus, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus };
+  return { status, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus };
 }

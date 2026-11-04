@@ -236,38 +236,3 @@ export const chatSearch = defineChannel({
   log: [],
 });
 
-export const chatImportLegacyDrafts = defineChannel({
-  name: CHANNELS.chatImportLegacyDrafts,
-  request: z.object({ rows: z.array(DraftRow).min(1).max(50) }).strict(),
-  response: z.object({ accepted: z.array(ConvId).max(50) }).strict(),
-  errors: storageErrors,
-  timeoutMs: 5_000,
-  log: [],
-});
-
-export const chatFinishLegacyDraftImport = defineChannel({
-  name: CHANNELS.chatFinishLegacyDraftImport,
-  request: z.undefined(),
-  response: z.object({ complete: z.literal(true) }).strict(),
-  errors: storageErrors,
-  timeoutMs: 5_000,
-  log: [],
-});
-
-export const chatLegacyDraftState = defineChannel({
-  name: CHANNELS.chatLegacyDraftState,
-  request: z.undefined(),
-  response: z.object({ complete: z.boolean() }).strict(),
-  errors: storageErrors,
-  timeoutMs: 3_000,
-  log: [],
-});
-
-export const chatLegacyDraftStatus = defineChannel({
-  name: CHANNELS.chatLegacyDraftStatus,
-  request: z.undefined(),
-  response: z.object({ identity: z.string().max(129).nullable(), allowed: z.boolean() }).strict(),
-  errors: [],
-  timeoutMs: 1_000,
-  log: [],
-});

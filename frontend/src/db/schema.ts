@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export class SchemaError extends Error {
   override name = 'SchemaError';
@@ -35,6 +35,7 @@ export function applySchema(db: DatabaseSync): void {
   try {
     if (version < 1) db.exec(DDL);
     if (version < 2) db.exec(V2_DDL);
+    if (version < 3) db.exec('DROP TABLE draft_tombstones; DROP TABLE draft_migration');
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

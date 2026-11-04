@@ -7,7 +7,7 @@ import { StoredAttachment } from '../shared/ipc/dal';
 
 export const ToDb = z.discriminatedUnion('type', [
   z
-    .object({ type: z.literal('open'), file: z.string().min(1).max(4_096), key: z.string().length(44), user: ChatName, allowLegacyDraftImport: z.boolean() })
+    .object({ type: z.literal('open'), file: z.string().min(1).max(4_096), key: z.string().length(44), user: ChatName })
     .strict(),
   z.object({ type: z.literal('close') }).strict(),
   z.object({ type: z.literal('clearDrafts'), requestId: z.string().max(64) }).strict(),
@@ -24,8 +24,7 @@ export const FromDb = z.discriminatedUnion('type', [
     .object({
       type: z.literal('opened'),
       ok: z.boolean(),
-      code: z.enum(['E_DB_OPEN_FAILED', 'E_DB_NEWER', 'E_DB_KEY']).optional(),
-      hasData: z.boolean().optional(),
+      code: z.enum(['E_DB_OPEN_FAILED', 'E_DB_NEWER', 'E_DB_KEY', 'E_DB_IMPORT_INCOMPLETE']).optional(),
     })
     .strict(),
   z.object({ type: z.literal('closed') }).strict(),

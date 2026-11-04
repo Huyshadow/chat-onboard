@@ -34,7 +34,7 @@ describe('db runtime', () => {
       },
     });
   const open = (rt: ReturnType<typeof make>, over: Record<string, unknown> = {}) =>
-    rt.handle({ type: 'open', file: join(dir, 'chat.db'), key, user: 'alice', allowLegacyDraftImport: true, ...over });
+    rt.handle({ type: 'open', file: join(dir, 'chat.db'), key, user: 'alice', ...over });
   const attach = (rt: ReturnType<typeof make>, role: 'window' | 'chat') => {
     const p = fakePort();
     const portId = randomUUID();
@@ -80,16 +80,6 @@ describe('db runtime', () => {
     expect((await answered(win))[0]!.result).toMatchObject({ ok: true, data: { saved: true } });
     win.request('load', 'chat:loadDraft', { convId: 1 });
     expect((await answered(win, 2))[1]!.result).toMatchObject({ ok: true, data: { text: '  unsent\n' } });
-  });
-
-  it('rejects imports and completion when main disables legacy import', async () => {
-    const rt = make();
-    open(rt, { allowLegacyDraftImport: false });
-    const win = attach(rt, 'window');
-    win.request('i', 'chat:importLegacyDrafts', { rows: [{ convId: 1, text: 'legacy' }] });
-    win.request('f', 'chat:finishLegacyDraftImport', undefined);
-    for (const reply of await answered(win, 2)) expect(reply.result).toMatchObject({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE' } });
-    expect(opened[0]!.legacyDraftState()).toEqual({ complete: false });
   });
 
   it('quiesces window ports before clearing while chat persistence stays available', async () => {
@@ -145,7 +135,7 @@ describe('db runtime', () => {
   it('answers chat:messages on a window port and dal:load on a chat port after open, in the channel shapes', async () => {
     const rt = make();
     open(rt);
-    expect(posted).toEqual([{ type: 'opened', ok: true, hasData: false }]);
+    expect(posted).toEqual([{ type: 'opened', ok: true }]);
     const chat = attach(rt, 'chat');
     chat.request('c1', 'dal:appendPage', { convId: 1, messages: [msg(1), msg(2)], meta: { convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 } });
     chat.request('c2', 'dal:load', undefined);

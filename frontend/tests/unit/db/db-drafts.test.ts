@@ -56,75 +56,28 @@ describe('encrypted chat drafts', () => {
     expect(db.loadDraft(1)).toEqual({ text: ' \n\t ' });
   });
 
-  it('keeps an empty save deleted across reopen and legacy import', () => {
+  it('keeps empty saves deleted across reopen and permits later typing', () => {
     const db = open();
     db.saveDraft(1, 'new draft');
     db.saveDraft(1, '');
     close(db);
     const again = open();
-    expect(again.importDrafts([{ convId: 1, text: 'stale legacy draft' }, { convId: 2, text: 'legacy draft' }])).toEqual({ accepted: [1, 2] });
     expect(again.loadDraft(1)).toEqual({ text: '' });
-    expect(again.loadDraft(2)).toEqual({ text: 'legacy draft' });
+    again.saveDraft(1, 'new typing');
+    expect(again.loadDraft(1)).toEqual({ text: 'new typing' });
   });
 
-  it('lets a later nonempty save replace a deletion marker', () => {
+  it('clears every draft durably without changing queued sends', () => {
     const db = open();
-    db.saveDraft(1, '');
-    db.saveDraft(1, 'new typing');
-    db.importDrafts([{ convId: 1, text: 'older typing' }]);
-    expect(db.loadDraft(1)).toEqual({ text: 'new typing' });
-  });
-
-  it('acknowledges existing SQLite drafts while keeping them ahead of legacy text', () => {
-    const db = open();
-    db.saveDraft(1, 'newer');
-    expect(db.importDrafts([{ convId: 1, text: 'older' }])).toEqual({ accepted: [1] });
-    expect(db.loadDraft(1)).toEqual({ text: 'newer' });
-  });
-
-  it('rejects an invalid import batch without retaining its valid rows', () => {
-    const db = open();
-    expect(() => db.importDrafts([{ convId: 1, text: 'valid' }, { convId: 2, text: 'x'.repeat(MAX_CHAT_BODY + 1) }])).toThrow();
-    expect(db.loadDraft(1)).toEqual({ text: '' });
-    expect(db.legacyDraftState()).toEqual({ complete: false });
-    expect(db.importDrafts([{ convId: 1, text: 'retry' }])).toEqual({ accepted: [1] });
-    expect(db.loadDraft(1)).toEqual({ text: 'retry' });
-  });
-
-  it('retries duplicate imports idempotently and acknowledges each conversation once', () => {
-    const db = open();
-    const rows = [{ convId: 1, text: 'original' }, { convId: 1, text: 'duplicate' }];
-    expect(db.importDrafts(rows)).toEqual({ accepted: [1] });
-    expect(db.importDrafts(rows)).toEqual({ accepted: [1] });
-    expect(db.loadDraft(1)).toEqual({ text: 'original' });
-  });
-
-  it('commits legacy import completion across reopen and rejects subsequent imports', () => {
-    const db = open();
-    expect(db.legacyDraftState()).toEqual({ complete: false });
-    expect(db.finishLegacyDraftImport()).toEqual({ complete: true });
-    close(db);
-    const again = open();
-    expect(again.legacyDraftState()).toEqual({ complete: true });
-    expect(() => again.importDrafts([{ convId: 1, text: 'old' }])).toThrow();
-    again.saveDraft(1, 'new');
-    expect(again.loadDraft(1)).toEqual({ text: 'new' });
-  });
-
-  it('clears drafts and deletion markers durably and prevents future legacy import', () => {
-    const db = open();
-    db.saveDraft(1, 'draft');
-    db.saveDraft(2, '');
+    db.saveState({ convs: [], outbox: [{ convId: 1, clientMsgId: 'c1', body: 'submitted', ts: 1, state: 'pending' }], lastClientId: 1, recentRequests: [] });
+    const before = db.load();
+    db.saveDraft(1, 'draft'); db.saveDraft(2, 'other');
     db.clearDrafts();
     close(db);
     const again = open();
     expect(again.loadDraft(1)).toEqual({ text: '' });
-    expect(again.legacyDraftState()).toEqual({ complete: true });
-    expect(() => again.importDrafts([{ convId: 1, text: 'stale' }])).toThrow();
-    const raw = new DatabaseSync(file);
-    try {
-      expect(raw.prepare('SELECT COUNT(*) AS n FROM draft_tombstones').get()).toEqual({ n: 0 });
-    } finally { raw.close(); }
+    expect(again.loadDraft(2)).toEqual({ text: '' });
+    expect(again.load()).toEqual(before);
   });
 
   it('rejects swapped ciphertext instead of returning another conversation text', () => {
