@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { createClientIdClock } from '../../../src/chat/application/client-id';
+import { createMessageSubmission } from '../../../src/chat/application/message-submission';
+import type { OutboxEntry } from '../../../src/shared/chat-domain';
+import { RECENT_REQUESTS } from '../../../src/shared/limits';
+
+const KEY = '99999999-0000-4000-8000-000000000001';
+
+function setup(opts: { last?: number; recent?: Map<string, string>; queue?: (entry: OutboxEntry) => Promise<boolean>; now?: () => number } = {}) {
+  const ids = { last: opts.last ?? 0, recent: opts.recent ?? new Map<string, string>() };
+  const queued: OutboxEntry[] = [];
+  const submission = createMessageSubmission({
+    clock: createClientIdClock({ now: opts.now ?? (() => 5_000), last: ids.last }),
+    ids,
+    recentLimit: RECENT_REQUESTS,
+    queue: async (entry) => { queued.push(entry as OutboxEntry); return opts.queue ? opts.queue(entry as OutboxEntry) : true; },
+  });
+  return { ids, queued, submission };
+}
+
+describe('message submission', () => {
+  it('deduplicates concurrent requests while the first durable submission is pending', async () => {
+    let release!: (saved: boolean) => void;
+    const gate = new Promise<boolean>((resolve) => { release = resolve; });
+    const t = setup({ queue: () => gate });
+    const first = t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
+    const second = t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
+    expect(t.queued).toHaveLength(1);
+    release(true);
+    await expect(first).resolves.toEqual({ clientMsgId: '5000' });
+    await expect(second).resolves.toEqual({ clientMsgId: '5000' });
+    expect(t.queued).toHaveLength(1);
+  });
+
+  it('reuses a sent request key and a restored request mapping', async () => {
+    const sent = setup();
+    const first = await sent.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
+    expect(await sent.submission.submit({ requestKey: KEY, convId: 1, body: 'changed' })).toEqual(first);
+    expect(sent.queued).toHaveLength(1);
+
+    const restored = setup({ last: 7000, recent: new Map([[KEY, '7000']]) });
+    expect(await restored.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).toEqual({ clientMsgId: '7000' });
+    expect(restored.queued).toHaveLength(0);
+  });
+
+  it('preserves a minted ID after save failure and confirms it with the same ID on retry', async () => {
+    const attempts: string[] = [];
+    const t = setup({ queue: async (entry) => (attempts.push(entry.clientMsgId), attempts.length > 1) });
+    await expect(t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).rejects.toThrow();
+    await expect(t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '5000' });
+    expect(attempts).toEqual(['5000', '5000']);
+    expect(t.ids.last).toBe(5000);
+  });
+
+  it('does not report duplicate success until an uncertain save is confirmed', async () => {
+    let ok = false;
+    let attempts = 0;
+    const t = setup({ queue: async () => (attempts++, ok) });
+    await expect(t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).rejects.toThrow();
+    await expect(t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).rejects.toThrow();
+    expect(attempts).toBe(2);
+    ok = true;
+    await expect(t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '5000' });
+    expect(attempts).toBe(3);
+  });
+
+  it('keeps the request identity when a caller times out before a late commit', async () => {
+    let release!: (saved: boolean) => void;
+    const gate = new Promise<boolean>((resolve) => { release = resolve; });
+    const t = setup({ queue: () => gate });
+    const submitted = t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
+    const timedOut = Promise.race([submitted, Promise.resolve().then(() => { throw new Error('caller timeout'); })]);
+    await expect(timedOut).rejects.toThrow('caller timeout');
+    release(true);
+    await expect(submitted).resolves.toEqual({ clientMsgId: '5000' });
+    await expect(t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '5000' });
+    expect(t.queued.map((entry) => entry.clientMsgId)).toEqual(['5000']);
+  });
+
+  it('persists observed server time and mints above the restored ID high-water mark', async () => {
+    const t = setup({ last: 9_000, now: () => 1_000 });
+    t.submission.observeServerTs(10_000);
+    await t.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
+    expect(t.queued[0]?.clientMsgId).toBe('10000');
+    expect(t.ids.last).toBe(10_000);
+    expect(t.ids.recent.get(KEY)).toBe('10000');
+  });
+
+  it('evicts old request keys at the configured limit', async () => {
+    const t = setup({ recent: new Map([['old', '1']]) });
+    for (let index = 0; index <= RECENT_REQUESTS; index += 1) {
+      await t.submission.submit({ requestKey: `request-${index}`, convId: 1, body: 'same' });
+    }
+    expect(t.ids.recent.size).toBe(RECENT_REQUESTS);
+    expect(t.ids.recent.has('old')).toBe(false);
+    expect(t.ids.recent.has('request-0')).toBe(false);
+    expect(t.ids.recent.has(`request-${RECENT_REQUESTS}`)).toBe(true);
+  });
+});

@@ -74,7 +74,7 @@ export const FromChat = z.discriminatedUnion('type', [
       requestId: z.string().max(64),
       ok: z.boolean(),
       data: z.unknown().optional(),
-      code: z.enum(['E_CHAT_NOT_CONFIGURED', 'E_INTERNAL', 'E_MEDIA_UNAVAILABLE', 'E_ATTACHMENT_UNREADABLE']).optional(),
+      code: z.enum(['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE', 'E_INTERNAL', 'E_MEDIA_UNAVAILABLE', 'E_ATTACHMENT_UNREADABLE']).optional(),
     })
     .strict(),
   z

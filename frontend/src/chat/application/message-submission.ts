@@ -1,0 +1,83 @@
+import type { OutboxAttachment, OutboxEntry } from '../../shared/chat-domain';
+import type { ClientIdClock } from './client-id';
+
+export interface MessageSubmissionInput {
+  requestKey: string;
+  convId: number;
+  body: string;
+  attachment?: OutboxAttachment;
+}
+
+export interface MessageSubmissionDeps {
+  clock: ClientIdClock;
+  ids: { last: number; recent: Map<string, string> };
+  recentLimit: number;
+  queue(entry: Omit<OutboxEntry, 'state'>): Promise<boolean>;
+}
+
+export interface MessageSubmission {
+  submit(input: MessageSubmissionInput): Promise<{ clientMsgId: string }>;
+  observeServerTs(ts: number): void;
+}
+
+/** Signals that durable admission did not complete; adapters map this to their existing reply error. */
+export class MessageSubmissionUnavailable extends Error {
+  constructor() {
+    super('The message could not be saved');
+    this.name = 'MessageSubmissionUnavailable';
+  }
+}
+
+export function createMessageSubmission(deps: MessageSubmissionDeps): MessageSubmission {
+  const confirmed = new Set(deps.ids.recent.keys());
+  const pending = new Map<string, Promise<{ clientMsgId: string }>>();
+
+  function enqueue(requestKey: string, clientMsgId: string, input: MessageSubmissionInput): Promise<{ clientMsgId: string }> {
+    const current = pending.get(requestKey);
+    if (current) return current;
+
+    const work = (async () => {
+      const saved = await deps.queue({
+        clientMsgId,
+        convId: input.convId,
+        body: input.body,
+        ts: Number(clientMsgId),
+        ...(input.attachment && { attachment: { ...input.attachment } }),
+      });
+      if (!saved) throw new MessageSubmissionUnavailable();
+      confirmed.add(requestKey);
+      return { clientMsgId };
+    })();
+    pending.set(requestKey, work);
+    void work.finally(() => {
+      if (pending.get(requestKey) === work) pending.delete(requestKey);
+    }).catch(() => undefined);
+    return work;
+  }
+
+  return {
+    submit(input) {
+      const active = pending.get(input.requestKey);
+      if (active) return active;
+      const known = deps.ids.recent.get(input.requestKey);
+      if (known !== undefined) {
+        if (confirmed.has(input.requestKey)) return Promise.resolve({ clientMsgId: known });
+        return enqueue(input.requestKey, known, input);
+      }
+
+      const clientMsgId = deps.clock.next();
+      deps.ids.last = Math.max(deps.ids.last, deps.clock.last);
+      deps.ids.recent.set(input.requestKey, clientMsgId);
+      while (deps.ids.recent.size > deps.recentLimit) {
+        const oldest = deps.ids.recent.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        deps.ids.recent.delete(oldest);
+        confirmed.delete(oldest);
+      }
+      return enqueue(input.requestKey, clientMsgId, input);
+    },
+    observeServerTs(ts) {
+      deps.clock.observe(ts);
+    },
+  };
+}

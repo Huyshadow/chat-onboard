@@ -55,7 +55,7 @@ export interface ChatEngine {
   onConnected(): void;
   onDisconnected(): void;
   handle(event: ChatEvent): void;
-  queueSend(entry: Omit<OutboxEntry, 'state'>): Promise<void>;
+  queueSend(entry: Omit<OutboxEntry, 'state'>): Promise<boolean>;
   /** Uploading entries hold their conversation's queue, so a caption-less text sent after a photo lands after it. */
   uploaded(clientMsgId: string, mediaId: string): void;
   uploadFailed(clientMsgId: string): void;
