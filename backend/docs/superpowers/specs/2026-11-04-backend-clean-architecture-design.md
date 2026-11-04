@@ -1,7 +1,7 @@
 # Whole-backend Clean Architecture design
 
 Date: 2026-11-04
-Status: Proposed for user review; architecture approach selected, document approval pending.
+Status: Proposed for joint spec and plan review; architecture approach selected, implementation approval pending.
 Repository: backend
 Worktree: `/Users/lap15231/.codex/worktrees/16e9/chat-onboard/backend`
 Branch: `refactor/backend-clean-architecture`
@@ -215,4 +215,4 @@ The author proposes phased migration, the exact directory names, application-own
 
 The implementation planner decides exact narrow signatures, file splits, test relocation, and commit sizes from inspected source. It must identify every method needed by the first migrated slice, preserve existing errors/behavior, and avoid introducing speculative ports. No new runtime dependencies or externally visible changes are authorized by this document.
 
-Next: independent builder check, user review of this design, then a separate implementation plan at docs/superpowers/plans/2026-11-04-backend-clean-architecture.md. Product implementation starts only after design and plan review.
+Independent builder check found no important unanswered planning questions. At the user’s request, the implementation plan has been drafted alongside this spec for joint review: [implementation plan](../plans/2026-11-04-backend-clean-architecture.md). Both documents remain proposals. Product implementation starts only after user review and authorization.
