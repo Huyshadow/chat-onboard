@@ -1,7 +1,7 @@
 # Whole-backend Clean Architecture design
 
 Date: 2026-11-04
-Status: Proposed for joint spec and plan review; architecture approach selected, implementation approval pending.
+Status: Spec and implementation plan accepted by the user on 2026-11-04 after review; implementation deferred to a new session.
 Repository: backend
 Worktree: `/Users/lap15231/.codex/worktrees/16e9/chat-onboard/backend`
 Branch: `refactor/backend-clean-architecture`
@@ -11,7 +11,7 @@ Base: `ebb46e1`
 
 Make the whole Go backend easier to read by separating entities, application services/use cases, repository interfaces, transport handling, and infrastructure. The user selected layers across the backend, rather than layers nested inside each feature. This covers every existing Go package and command role, including the client and operational tooling shipped by this repository. DeskFlow source is outside scope; its compatibility remains required.
 
-The layout and migration details below are the author's proposals for review. The user's agreement to the architectural direction does not yet approve implementation. No product code changes are part of this design task.
+The user accepted the layout and reviewed migration plan on 2026-11-04 after the partition-rule and client-state dependency corrections. Implementation is deferred to a new session. No product code changes are part of this design/handoff session.
 
 ## Current structure and concrete problems
 
@@ -56,12 +56,13 @@ cmd/zalo/                         command entry points, flags, composition, life
 internal/
   domain/
     chat/                         Message, Attachment, Receipt, ordering values/rules
-    conversation/                 membership and encryption-mode values/rules
+    conversation/                 membership, encryption-mode and shared partition values/rules
     media/                        Media, Job, step outcomes and state transitions
     identity/                     caller/device identities and public-key records
     audit/                        Event, verification report values
     delivery/                     session, inbox, outbox and committed-event values
     stats/                        conversation counters and pure update rules
+    client/                       pending-message and state snapshot records for client ports
   application/
     chat/                         send, sync, recall, receipts; sequencing and owner routing
     conversation/                 membership lookup/cache policy, encryption enablement
@@ -136,7 +137,7 @@ Delivery services depend on membership, inbox/session, publisher, outbox, lease,
 
 Direct mode schedules fast fanout (also for duplicate SEND) and deletes the outbox row only after success. Kafka mode wakes the partition pump, including on duplicate SEND, and does not run direct fast fanout. No promise that socket ACK transmission precedes background execution; the required ordering is database commit before ACK eligibility or delivery scheduling.
 
-Preserve 16 partitions and `conv_id % 16`, transactional producer identity/fencing, publish-before-delete, replay/DLQ policy, consumer dedupe and offset ordering, partition revocation handling, and stats restoration. Kafka SDK transaction operations and callbacks stay in infrastructure, with application-facing batch/assignment capabilities that retain their existing atomic grouping. Do not reduce Kafka transactions to independent publish and commit callbacks with weaker guarantees.
+The shared `conversation.Partitions = 16` and `conversation.PartitionOf(convID int64) int` rule (`int(convID % conversation.Partitions)`) live in domain/conversation. Sequencing, stats rules, Kafka codecs, replay and topic provisioning use that domain rule; no domain or infrastructure package imports application/chat for partition calculation. Extract this rule before moving stats pure transitions. Preserve transactional producer identity/fencing, publish-before-delete, replay/DLQ policy, consumer dedupe and offset ordering, partition revocation handling, and stats restoration. Kafka SDK transaction operations and callbacks stay in infrastructure, with application-facing batch/assignment capabilities that retain their existing atomic grouping. Do not reduce Kafka transactions to independent publish and commit callbacks with weaker guarantees.
 
 ### Media, identity, and audit
 
@@ -148,7 +149,7 @@ Identity services own public-key publication, atomic one-time-prekey consumption
 
 ### Client and tools
 
-Client application services own durable enqueue-before-SEND, retry state, sync progression, and encryption coordination. Filesystem infrastructure preserves current file names, JSON formats, permissions, Save versus SaveLazy behavior, group commit, and stored-ciphertext reuse. The existing internal/e2ee code becomes client-only security infrastructure; server import checks enforce that boundary. TCP/HTTP clients are adapters wired for the client by cmd.
+Client application services own durable enqueue-before-SEND, retry state, sync progression, and encryption coordination. Domain/client owns PendingMessage and StateSnapshot records crossing persistence ports; snapshots carry cursors, pending messages, per-conversation device sequences and incarnation, without wire tags or filesystem details. ClientStateStore Load/Save/SaveLazy methods exchange those domain snapshots. Application owns mutation, incarnation recovery, snapshot capture and write ordering; filesystem owns private JSON codecs and paths supplied by composition. Neither ports nor filesystem imports application/client, and ports never expose clientcrypto implementation types. Preserve existing concurrent-save guarantees when separating snapshots from persistence. Filesystem infrastructure preserves current file names, JSON formats, permissions, Save versus SaveLazy behavior, group commit, and stored-ciphertext reuse. The existing internal/e2ee code becomes client-only security infrastructure; server import checks enforce that boundary. TCP/HTTP clients are adapters wired for the client by cmd.
 
 Load and simulation application packages orchestrate scenarios through transport/control ports; executable flags and terminal output stay in cmd/CLI adapters. They may depend on the client application APIs but no server application imports them. Testenv remains test infrastructure. Operational commands use application audit/stats services and outer admin adapters as appropriate; schema embedding remains under migrations and is invoked by Postgres infrastructure.
 
@@ -158,7 +159,7 @@ Load and simulation application packages orchestrate scenarios through transport
 | --- | --- |
 | proto | contract/proto; domain copies only for genuine business values |
 | router | application/chat + conversation; adapter/http/chat; delivery orchestration extracted |
-| sequencer | application/chat sequencing + lease ports; infrastructure/redis and etcd |
+| sequencer | domain/conversation partition rule; application/chat sequencing + lease ports; infrastructure/redis and etcd |
 | store | domain models + application ports + focused infrastructure/postgres repositories |
 | fanout, relay | application/delivery; infrastructure Redis/Postgres effects |
 | bus | application/delivery + stats policies; adapter/kafka contracts/handlers; infrastructure/kafka SDK |
@@ -168,7 +169,7 @@ Load and simulation application packages orchestrate scenarios through transport
 | keys | domain/identity + application/identity + adapter/http/keys |
 | auth, tlsx | domain/identity values as needed; infrastructure/security; HTTP identity adapters |
 | e2ee | infrastructure/security/clientcrypto only; no server import |
-| cli | application/client + adapter/cli and transport clients + filesystem persistence |
+| cli | domain/client snapshots + application/client + adapter/cli and transport clients + filesystem persistence |
 | stats | domain/stats + application/stats + Kafka infrastructure/adapters |
 | load, sim | application/load and simulation + CLI/HTTP control adapters |
 | breaker, ring, httpx | platform utilities, subject to dependency rules above |
@@ -215,4 +216,4 @@ The author proposes phased migration, the exact directory names, application-own
 
 The implementation planner decides exact narrow signatures, file splits, test relocation, and commit sizes from inspected source. It must identify every method needed by the first migrated slice, preserve existing errors/behavior, and avoid introducing speculative ports. No new runtime dependencies or externally visible changes are authorized by this document.
 
-Independent builder check found no important unanswered planning questions. At the user’s request, the implementation plan has been drafted alongside this spec for joint review: [implementation plan](../plans/2026-11-04-backend-clean-architecture.md). Both documents remain proposals. Product implementation starts only after user review and authorization.
+Independent builder check found no important unanswered planning questions. At the user’s request, the implementation plan has been drafted alongside this spec for joint review: [implementation plan](../plans/2026-11-04-backend-clean-architecture.md). The user has now accepted both documents after review and requested a new-session handoff. Product implementation is deferred to that session; see [session handoff](../../qa/HANDOFF-2026-11-04-clean-architecture.md).
