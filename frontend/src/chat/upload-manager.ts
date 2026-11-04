@@ -1,6 +1,6 @@
 import type { Logger } from '../platform/logger';
-import { backoffDelay } from './backoff';
-import type { Engine } from './engine';
+import { backoffDelay } from './application/backoff';
+import type { ChatEngine } from './application/chat-engine';
 import type { OutboxEntry } from '../shared/ipc/dal';
 import { MediaError, type MediaClient, type MediaClientOptions } from './media/media-api';
 import { readChunk } from './media/read-chunks';
@@ -15,7 +15,7 @@ export const MAX_UPLOAD_RETRIES = 8;
 export interface UploadManagerDeps {
   user: string;
   device: string;
-  engine: Engine;
+  engine: Pick<ChatEngine, 'outbox' | 'uploaded' | 'uploadFailed'>;
   log: Logger;
   /** Saves the outbox once the first attempt recorded a file's sha256. */
   saveState(): void;

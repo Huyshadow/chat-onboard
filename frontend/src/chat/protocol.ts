@@ -48,8 +48,8 @@ export const InboxResult = z.object({
 // conv_id names the conversation of a failed SYNC; ref only ever names a failed SEND.
 export const ServerError = z.object({ code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional() });
 
-// Each inbound frame type and the schema its payload must pass. The engine's handler is typed from this
-// map, so a payload is only ever used as the shape its schema checked.
+// Each inbound frame type and the schema its payload must pass. The protocol adapter is typed from
+// this map, so a payload is only ever translated as the shape its schema checked.
 export const INBOUND = {
   [FrameType.HelloOK]: HelloOK,
   [FrameType.Ack]: Ack,

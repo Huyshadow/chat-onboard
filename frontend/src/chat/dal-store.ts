@@ -3,7 +3,7 @@ import { dalAppendPage, dalLoad, dalSaveState, type ChatSnapshot, type ConvMeta,
 import type { AnyChannel, ResultOf } from '../shared/ipc/contract';
 import type { PortClient } from '../shared/ipc/port-client';
 import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '../shared/limits';
-import type { ConvState } from './engine';
+import type { ConvState } from '../shared/chat-domain';
 
 export interface ChatStore {
   convs: Map<number, ConvState>;

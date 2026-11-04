@@ -55,6 +55,18 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/shared/chat-domain.ts'],
+    rules: {
+      'no-restricted-imports': restrict([{ regex: '.*', message: 'Chat domain values have no framework or adapter dependencies.' }]),
+    },
+  },
+  {
+    files: ['src/chat/application/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrict([{ regex: '^(?!\\./(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))|\\.\\./\\.\\./shared/chat-domain$)', message: 'The chat application imports only its own modules and the shared chat domain.' }]),
+    },
+  },
+  {
     files: ['src/db/**/*.ts'],
     rules: {
       'no-restricted-imports': restrict([{ group: ['**/main/**', '**/renderer/**', '**/preload/**', '**/chat/**', '**/indexer/**'], message: 'A worker imports neither main nor a sibling worker.' }]),
