@@ -290,7 +290,10 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         const known = s.ids.recent.get(op.requestKey);
         if (known !== undefined) {
           try {
-            return await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body, attachment: op.file });
+            const submitted = await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body, attachment: op.file });
+            const entry = s.engine.outbox.get(submitted.clientMsgId);
+            if (entry?.state === 'uploading' && s.conn.mediaBase) s.uploads.startOne(s.conn.mediaBase, entry);
+            return submitted;
           } catch (err) {
             if (err instanceof MessageSubmissionUnavailable) throw new ReplyError('E_CHAT_UNAVAILABLE');
             throw err;

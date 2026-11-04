@@ -3,7 +3,9 @@ import type { ClientOptions } from '../../../src/chat/client';
 import { FrameType } from '../../../src/chat/frame';
 import type { FromChat } from '../../../src/chat/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
-import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
+import type { ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
+import type { AppendBatch, AppendResult } from '../../../src/chat/application/persistence';
+import type { StoredMessage } from '../../../src/shared/chat-domain';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { fakePort } from '../../helpers/fake-port';
@@ -291,6 +293,7 @@ describe('chat runtime client ids', () => {
 
   it('recovers an ACKed message through SYNC after append and outbox-save failures, then reuses its ID after restart', async () => {
     let disk: PersistenceSnapshot = { convs: new Map(), outbox: new Map(), ids: { last: 0, recent: new Map() } };
+    const diskMessages: StoredMessage[] = [];
     let failAppend = false;
     let failSave = false;
     const store = memoryStore();
@@ -300,6 +303,10 @@ describe('chat runtime client ids', () => {
         failAppend = false;
         return { ...batch, ok: false };
       }
+      diskMessages.push(...batch.messages.map((message) => ({ ...message })));
+      const convs = new Map(disk.convs);
+      convs.set(batch.convId, { ...batch.proposed, above: new Set() });
+      disk = { ...disk, convs };
       return { ...batch, ok: true, committed: { ...batch.proposed } };
     });
     store.save.mockImplementation(async (snapshot) => {
@@ -334,6 +341,8 @@ describe('chat runtime client ids', () => {
       messages: [{ conv_id: 1, seq: 1, server_msg_id: 'srv-1', sender: 'bob', body: 'hi', ts: 5_010 }],
     });
     await t.settle();
+    expect(diskMessages).toEqual([expect.objectContaining({ convId: 1, seq: 1, serverMsgId: 'srv-1' })]);
+    expect(disk.convs.get(1)?.cursor).toBe(1);
     send(t, 'same-request');
     await t.settle();
     expect(t.replies().at(-1)).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
