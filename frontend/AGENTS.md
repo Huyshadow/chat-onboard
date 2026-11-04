@@ -14,6 +14,19 @@ Read `README.md` for commands and `docs/message-flow.md` for the message flow.
   This preference does not bypass tool permissions or authorize unrelated external actions.
 - Keep updates and final answers short. Report what changed and the checks that passed.
 
+## Code exploration
+
+- Read `docs/codegraph.md` and use the project CodeGraph wrapper for symbol lookup,
+  callers, callees and impact analysis, especially before removing legacy code or refactoring.
+- Run `bash scripts/codegraph.sh status` first; if changes are pending, run
+  `bash scripts/codegraph.sh sync` before relying on the graph. If it is not installed,
+  use the documented `setup` command, requesting tool escalation when required.
+- Use CodeGraph to trace dependencies and `rg` for text/file searches; do not rely
+  on text matches alone to decide that code is unused or safe to remove.
+- Inspect source and tests for dynamic IPC, dependency injection and runtime wiring
+  that static analysis may miss. CodeGraph does not replace verification.
+- Refresh the graph with `bash scripts/codegraph.sh sync` after code changes.
+
 ## Code organization and style
 
 - Follow existing TypeScript, React, CSS and ESLint conventions. Avoid unrelated reformatting.

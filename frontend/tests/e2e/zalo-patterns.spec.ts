@@ -183,7 +183,7 @@ test.describe('Zalo PC patterns in DeskFlow', () => {
     expect([...links].sort()).toEqual(['chatDal', 'chatPort', 'dalPort']);
     expect(page$.values.every((t) => t === 'function')).toBe(true);
     expect(page$.chatKeys).toEqual(
-      ['attach', 'configure', 'conversations', 'discard', 'finishLegacyDraftImport', 'importLegacyDrafts', 'legacyDraftState', 'legacyDraftStatus', 'loadDraft', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'send', 'status'].sort(),
+      ['attach', 'configure', 'conversations', 'discard', 'loadDraft', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'send', 'status'].sort(),
     );
 
     await app.close();

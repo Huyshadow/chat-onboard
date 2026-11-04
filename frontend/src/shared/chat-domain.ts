@@ -40,7 +40,7 @@ export interface OutboxAttachment {
   mediaId?: string;
 }
 
-/** Persisted DAL/legacy DTO. The native path remains unchanged on disk and IPC. */
+/** Persisted DAL DTO. The native path remains unchanged on disk and IPC. */
 export interface PersistedOutboxAttachment {
   path: string;
   name: string;

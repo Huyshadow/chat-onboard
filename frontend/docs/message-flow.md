@@ -130,6 +130,17 @@ SQLite browsing shows metadata and encrypted body blobs, not plaintext messages.
 Read `src/main/db/key-store.ts` for unavailable/lost key behavior. There is no
 plaintext fallback. Reset sets old data aside rather than deleting it.
 
+
+Current desktop profiles retain SQLite history, queued sends, IDs and drafts when
+upgraded from schema v1/v2 to v3. Settings through v5 upgrade to v6 while retaining
+identity, server, device and theme. Renderer IndexedDB cache upgrades remain supported.
+Old JSON/JSONL history files and IndexedDB-to-SQLite draft imports are no longer
+supported; old source files are left untouched, without importing or archiving them.
+A profile with an interrupted old import (`ids.migrating`) cannot open or start chat:
+it reports a database failure through the existing Try again / Reset chat data UI.
+Retry leaves the profile intact. Reset sets the old profile aside and starts fresh;
+partially imported history and queued sends are never silently trusted or resumed.
+
 Desktop renderer IndexedDB caches help display/search history. They are separate
 from the SQLite worker and do not replace its durable transactions. The browser
 bridge's Map-based storage is also separate and deliberately temporary.
