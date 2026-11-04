@@ -3,7 +3,7 @@ import type { ClientOptions } from '../../../src/chat/client';
 import { FrameType } from '../../../src/chat/frame';
 import type { FromChat } from '../../../src/chat/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
-import type { ChatPersistence, PersistenceSnapshot } from '../../../src/chat/application/persistence';
+import type { ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { fakePort } from '../../helpers/fake-port';
@@ -618,6 +618,23 @@ describe('chat runtime: a store that will not open', () => {
 });
 
 describe('chat runtime: changed waits for the write', () => {
+  it('does not publish an inbox change when its metadata save fails', async () => {
+    let releaseSave!: (saved: SaveResult) => void;
+    const gate = new Promise<SaveResult>((resolve) => { releaseSave = resolve; });
+    const store = memoryStore();
+    const t = setup({ store });
+    await t.start();
+    store.save.mockImplementationOnce(() => gate);
+    t.posts.length = 0;
+
+    t.client().engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 0, read_seq: 0, unread: 0 }] });
+    await t.settle();
+    expect(t.posts.filter((post) => post.type === 'changed')).toEqual([]);
+    releaseSave({ ok: false });
+    await t.settle();
+    expect(t.posts.filter((post) => post.type === 'changed')).toEqual([]);
+  });
+
   it('is posted only after the store has flushed what the change reports', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => (release = r));

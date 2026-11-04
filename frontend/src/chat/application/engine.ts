@@ -172,6 +172,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         case 'inbox': {
           const p = event;
           const items = p.items;
+          const changed: number[] = [];
           for (const item of items) {
             const known = convs.get(item.convId);
             const c = conv(convs, item.convId);
@@ -182,9 +183,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
             c.readSeq = Math.max(c.readSeq, item.readSeq);
             if (needsSync(item.convId)) requestSync(item.convId);
             // Every reconnect lists every conversation; announcing the unchanged ones made each page reload them all.
-            if (!known || c.lastSeq !== lastSeq || c.readSeq !== readSeq) deps.changed(item.convId);
+            if (!known || c.lastSeq !== lastSeq || c.readSeq !== readSeq) changed.push(item.convId);
           }
           deps.persistState();
+          for (const convId of changed) deps.changed(convId);
           maybeOnline();
           return;
         }

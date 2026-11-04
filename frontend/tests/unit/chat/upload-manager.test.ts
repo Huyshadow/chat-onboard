@@ -43,7 +43,12 @@ function setup(overrides: Partial<UploadManagerDeps> = {}) {
   const sched = createFakeScheduler();
   const saves = vi.fn();
   let clock = 0;
-  const engine = { outbox, uploaded: (id: string, mediaId: string) => uploaded.push([id, mediaId]), uploadFailed: (id: string) => failed.push(id) } as unknown as Engine;
+  const engine = {
+    outbox,
+    uploaded: (id: string, mediaId: string) => uploaded.push([id, mediaId]),
+    uploadFailed: (id: string) => failed.push(id),
+    recordAttachmentHash: (id: string, sha256: string) => { const attachment = outbox.get(id)?.attachment; if (attachment) attachment.sha256 = sha256; },
+  } as unknown as Engine;
   const upload = vi.fn<(o: UploadOptions) => Promise<{ mediaId: string }>>(async () => ({ mediaId: 'm-1' }));
   const manager = createUploadManager({
     user: 'bob',
@@ -76,7 +81,9 @@ describe('upload manager', () => {
       expect(chunk.sha256).toBe(sha('bcd'));
       return { mediaId: 'm-9' };
     });
-    t.manager.startOne(BASE, entry('1'));
+    const pending = entry('1');
+    t.outbox.set('1', pending);
+    t.manager.startOne(BASE, pending);
     // Reading a real file completes on the I/O pool, independently of event-loop turns.
     await vi.waitFor(() => expect(t.uploaded).toEqual([['1', 'm-9']]));
   });
@@ -84,9 +91,10 @@ describe('upload manager', () => {
   it('records the file hash on the first attempt and saves the outbox', async () => {
     const t = setup();
     const e = entry('1');
+    t.outbox.set('1', e);
     t.manager.startOne(BASE, e);
     await t.settle();
-    expect(e.attachment!.sha256).toBe(sha('abcdef'));
+    expect(t.outbox.get('1')!.attachment!.sha256).toBe(sha('abcdef'));
     expect(t.saves).toHaveBeenCalledTimes(1);
   });
 
