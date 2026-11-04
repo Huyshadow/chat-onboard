@@ -2,26 +2,27 @@ import * as fsp from 'node:fs/promises';
 import type { Logger } from '../platform/logger';
 import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from './client';
 import { createClientIdClock } from './application/client-id';
-import { createMessageSubmission, MessageSubmissionUnavailable, type MessageSubmission } from './application/message-submission';
+import { createMessageSubmission, type MessageSubmission } from './application/message-submission';
 import { createEngine, type Engine } from './engine';
 import { mediaBaseUrl } from './media/base-url';
 import { createMediaClient, type MediaClient, type MediaClientOptions } from './media/media-api';
 import { hashFile } from './media/read-chunks';
 import { uploadFile, type UploadOptions } from './media/uploader';
 import { createPortServer } from './port-server';
-import { ToChat, type ChatIdentity, type ChatOp, type FromChat } from './port-protocol';
-import { ReplyError } from './reply-error';
+import { ToChat, type ChatOp, type FromChat } from './port-protocol';
+import { createChatSession, SessionFailure, SessionOpenUnavailable } from './application/session';
+import type { SessionIdentity, SessionResources } from './application/session-ports';
 import { IpcError } from '../shared/ipc/errors';
 import { RECENT_REQUESTS } from '../shared/limits';
-import { createPersistenceCoordinator, type ChatPersistence, type PersistenceSnapshot } from './application/persistence';
+import { createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './attachment-source-registry';
 import type { ServedPort } from '../platform/port-router';
 import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/port-client';
 import { openChatPersistence } from './dal-store';
 
-import { createUploadManager, type UploadManager } from './upload-manager';
+import { createUploadManager } from './upload-manager';
 
-export const STORE_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
+export { STORE_RETRY_MS } from './application/session';
 
 export { MAX_UPLOAD_RETRIES } from './upload-manager';
 export type { RendererPort } from './port-server';
@@ -55,18 +56,10 @@ interface Connection {
 }
 
 interface Session {
-  user: string;
-  device: string;
-  store: ReturnType<typeof createPersistenceCoordinator>;
-  ids: PersistenceSnapshot['ids'];
-  sources: AttachmentSourceRegistry;
-  submission: MessageSubmission;
   engine: Engine;
   client: ChatClient;
   conn: Connection;
-  uploads: UploadManager;
-  /** Set the moment its DAL port is gone or replaced: no request may touch the store from then on. */
-  stopping: boolean;
+  isCurrent(): boolean;
 }
 
 export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
@@ -80,21 +73,8 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       return () => clearTimeout(t);
     });
   const openStore = deps.openStore ?? ((dal: PortClient, sources: AttachmentSourceRegistry) => openChatPersistence(dal, deps.log, sources));
-  let session: Session | null = null;
   let dal: PortClient | null = null;
-  let wanted: ChatIdentity | null = null;
-  let cancelStoreRetry: (() => void) | null = null;
-  // start/stop/requests are serialised so a request never sees a half-opened store.
-  let chain: Promise<void> = Promise.resolve();
-
-  function enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const run = chain.then(work);
-    chain = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  }
+  const selectedSources = new Map<string, string>();
 
   function pending(s: Session): number {
     let n = 0;
@@ -105,7 +85,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
   // A status rides along with every change so the pending count stays right; most changes leave it as it was.
   let lastStatus = '';
   function postStatus(s: Session) {
-    if (session !== s) return;
+    if (!s.isCurrent()) return;
     const status = { type: 'status', state: s.conn.state, node: s.conn.node, pending: pending(s), mediaBase: s.conn.mediaBase } as const;
     const key = `${status.state}|${status.node}|${status.pending}|${status.mediaBase}`;
     if (key === lastStatus) return;
@@ -125,54 +105,14 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     deps.post({ type: 'status', state: 'unavailable', node: null, pending: 0, mediaBase: null });
   }
 
-  function dropStoreRetry() {
-    cancelStoreRetry?.();
-    cancelStoreRetry = null;
-  }
-
-  async function stop() {
-    dropStoreRetry();
-    if (!session) return;
-    const s = session;
-    session = null;
-    s.uploads.abort();
-    s.client.stop();
-    try {
-      const durable = await s.store.flush();
-      if (!durable) deps.log.warn('chat.flush_failed', { reason: 'pending writes are not durable' });
-    } catch (err) {
-      deps.log.warn('chat.flush_failed', { err });
-    } finally {
-      s.store.invalidate();
-      s.sources.clear();
-    }
-  }
-
-  async function start(identity: ChatIdentity, attempt = 0) {
-    await stop();
-    if (!dal) {
-      postOffline();
-      return;
-    }
+  async function openSession(identity: SessionIdentity, isCurrent: () => boolean): Promise<SessionResources> {
     const sources = createAttachmentSourceRegistry();
     let persistence: ChatPersistence;
     try {
-      persistence = await openStore(dal, sources);
+      persistence = await openStore(dal!, sources);
     } catch (err) {
       sources.clear();
-      deps.log.error('chat.store_unavailable', { err, attempt });
-      const delay = STORE_RETRY_MS[attempt];
-      if (delay === undefined) {
-        postUnavailable();
-        return;
-      }
-      postOffline();
-      cancelStoreRetry = schedule(() => {
-        cancelStoreRetry = null;
-        if (wanted !== identity || session) return;
-        enqueue(() => start(identity, attempt + 1)).catch((e: unknown) => deps.log.error('chat.runtime_failed', { err: e }));
-      }, delay);
-      return;
+      throw new SessionOpenUnavailable(err);
     }
     const restored = await persistence.load();
     const held = [...restored.outbox.keys(), ...restored.ids.recent.values()].map(Number).filter(Number.isSafeInteger);
@@ -204,7 +144,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
           void store
             .flush()
             .then((durable) => {
-              if (durable !== false && session === current) deps.post({ type: 'changed', convId });
+              if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId });
             })
             .catch(() => undefined);
           if (current) postStatus(current);
@@ -230,7 +170,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       engine,
       resolveSource: (source) => sources.resolve(source),
       log: deps.log,
-      isCurrent: () => current !== null && session === current,
+      isCurrent: () => current !== null && isCurrent(),
       progress: (clientMsgId, done, total) => deps.post({ type: 'uploadProgress', clientMsgId, done, total }),
       makeMedia: deps.createMediaClient ?? createMediaClient,
       upload: deps.upload ?? uploadFile,
@@ -246,6 +186,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       device,
       engine,
       onState: (state, node, mediaUrl) => {
+        if (!isCurrent()) return;
         // 'syncing' and 'online' come from the engine's phase; the client only knows the socket.
         if (state !== 'offline' && state !== 'connecting' && state !== 'syncing') return;
         conn.state = state;
@@ -259,108 +200,86 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       },
       onProtocolError: (reason) => deps.log.warn('chat.protocol_error', { reason }),
     });
-    current = { user, device, store, ids, sources, submission: messageSubmission, engine, client, conn, uploads, stopping: false };
-    session = current;
-    lastStatus = '';
-    postStatus(current);
-    client.start();
+    current = { engine, client, conn, isCurrent };
+    const s = current;
+    return {
+      engine,
+      submission: messageSubmission,
+      knownRequest: (key) => ids.recent.get(key),
+      connected: () => connected(conn),
+      mediaAvailable: () => conn.mediaBase !== null,
+      inspectAttachment: async (file) => {
+        const path = selectedSources.get(file.source);
+        if (!path) return null;
+        const stat = await statFile(path).catch(() => null);
+        if (!stat?.isFile() || stat.size !== file.size || !isCurrent()) return null;
+        return { ...file, source: sources.register(path) };
+      },
+      kickAttachments: () => uploads.kick(conn.mediaBase),
+      resetAttachment: (id) => uploads.resetAttempts(id),
+      start: () => { lastStatus = ''; postStatus(s); s.client.start(); },
+      halt: () => { uploads.abort(); s.client.stop(); },
+      reconnect: () => s.client.reconnectNow(),
+      flush: () => store.flush(),
+      dispose: () => { store.invalidate(); sources.clear(); },
+    };
   }
 
-  async function answer(op: ChatOp, s: Session): Promise<unknown> {
-    switch (op.op) {
-      case 'send': {
-        try {
-          return await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body });
-        } catch (err) {
-          if (err instanceof MessageSubmissionUnavailable) throw new ReplyError('E_CHAT_UNAVAILABLE');
-          throw err;
-        }
-      }
-      case 'markRead':
-        return { readSeq: s.engine.markRead(op.convId) };
-      case 'discard':
-        return { discarded: s.engine.discard(op.clientMsgId) };
-      case 'retry': {
-        const att = s.engine.outbox.get(op.clientMsgId)?.attachment;
-        // Same rule as attach: an upload queued on a server that shares no files would hold its conversation.
-        if (att && !att.mediaId && connected(s.conn) && !s.conn.mediaBase) return { retried: false };
-        const retried = s.engine.retry(op.clientMsgId);
-        if (retried) {
-          s.uploads.resetAttempts(op.clientMsgId);
-          s.uploads.kick(s.conn.mediaBase);
-        }
-        return { retried };
-      }
-      case 'attach': {
-        const known = s.ids.recent.get(op.requestKey);
-        if (known !== undefined) {
-          try {
-            const current = s.engine.outbox.get(known);
-            const submitted = await s.submission.submit({ requestKey: op.requestKey, convId: current?.convId ?? op.convId, body: current?.body ?? op.body, ...(current?.attachment && { attachment: current.attachment }) });
-            const entry = s.engine.outbox.get(submitted.clientMsgId);
-            if (entry?.state === 'uploading' && s.conn.mediaBase) s.uploads.startOne(s.conn.mediaBase, entry);
-            return submitted;
-          } catch (err) {
-            if (err instanceof MessageSubmissionUnavailable) throw new ReplyError('E_CHAT_UNAVAILABLE');
-            throw err;
-          }
-        }
-        // Connected and the server offered no usable media URL: queuing would only wait forever.
-        if (connected(s.conn) && !s.conn.mediaBase) throw new ReplyError('E_MEDIA_UNAVAILABLE');
-        const st = await statFile(op.file.path).catch(() => null);
-        if (!st?.isFile() || st.size !== op.file.size) throw new ReplyError('E_ATTACHMENT_UNREADABLE');
-        const attachment = { source: s.sources.register(op.file.path), name: op.file.name, size: op.file.size, mime: op.file.mime };
-        // Minted only once the file checked out: a refused attach must leave no key that answers with an unsent id.
-        // No hash here: this runs on the request chain under main's 2.5 s reply timeout. The upload hashes.
-        let submitted: { clientMsgId: string };
-        try {
-          submitted = await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body, attachment });
-        } catch (err) {
-          if (err instanceof MessageSubmissionUnavailable) throw new ReplyError('E_CHAT_UNAVAILABLE');
-          throw err;
-        }
-        const { clientMsgId } = submitted;
-        const entry = s.engine.outbox.get(clientMsgId);
-        // A HELLO_OK during the save above may already have started it through kick.
-        if (entry?.state === 'uploading' && s.conn.mediaBase) s.uploads.startOne(s.conn.mediaBase, entry);
-        return { clientMsgId };
-      }
+  const application = createChatSession({
+    open: openSession,
+    schedule,
+    state: (state) => state === 'offline' ? postOffline() : postUnavailable(),
+    failed: (event, err, attempt) => {
+      if (event === 'openFailed') deps.log.error('chat.store_unavailable', { err, attempt });
+      else if (event === 'flushFailed') deps.log.warn('chat.flush_failed', err === undefined ? { reason: 'pending writes are not durable' } : { err });
+      else deps.log.error('chat.runtime_failed', { err });
+    },
+  });
+
+  async function answer(op: ChatOp, signal?: AbortSignal) {
+    if (op.op !== 'attach') return application.execute(op, signal);
+    // Selected paths remain in the adapter; the queued use case sees only an opaque token.
+    const source = crypto.randomUUID();
+    selectedSources.set(source, op.file.path);
+    try {
+      const { path: _path, ...file } = op.file;
+      return await application.execute({ ...op, file: { ...file, source } }, signal);
+    } finally {
+      selectedSources.delete(source);
     }
   }
 
   const ports = createPortServer({
     log: deps.log,
-    enqueue,
-    answer: (op) => {
-      if (!session) {
-        if (wanted) throw new IpcError('E_CHAT_UNAVAILABLE', 'Chat is not responding', true);
-        return null;
+    answer: async (op, signal) => {
+      try {
+        return await answer(op, signal);
+      } catch (err) {
+        if (err instanceof SessionFailure) {
+          if (err.reason === 'notConfigured') throw new IpcError('E_CHAT_NOT_CONFIGURED', 'Chat is not set up');
+          throw new IpcError('E_CHAT_UNAVAILABLE', 'Chat is not responding', true);
+        }
+        throw err;
       }
-      if (session.stopping) throw new IpcError('E_CHAT_UNAVAILABLE', 'Chat is not responding', true);
-      return answer(op, session);
     },
     ...(deps.timeoutSignal && { timeoutSignal: deps.timeoutSignal }),
   });
 
   async function request(msg: ToChat & { type: 'request' }) {
     const rlog = deps.log.child({ correlationId: msg.correlationId, op: msg.op.op });
-    if (!session) {
-      deps.post({ type: 'reply', requestId: msg.requestId, ok: false, code: wanted ? 'E_INTERNAL' : 'E_CHAT_NOT_CONFIGURED' });
-      return;
-    }
-    if (session.stopping) {
-      deps.post({ type: 'reply', requestId: msg.requestId, ok: false, code: 'E_INTERNAL' });
-      return;
-    }
     const started = performance.now();
     try {
-      const data = await answer(msg.op, session);
+      const data = await answer(msg.op);
       rlog.debug('chat.request', { durationMs: Math.round(performance.now() - started) });
       deps.post({ type: 'reply', requestId: msg.requestId, ok: true, data });
     } catch (err) {
-      if (err instanceof ReplyError) {
-        rlog.warn('chat.request_refused', { code: err.code });
-        deps.post({ type: 'reply', requestId: msg.requestId, ok: false, code: err.code });
+      if (err instanceof SessionFailure) {
+        const code = err.reason === 'notConfigured' ? 'E_CHAT_NOT_CONFIGURED'
+          : err.reason === 'mediaUnavailable' ? 'E_MEDIA_UNAVAILABLE'
+          : err.reason === 'attachmentUnreadable' ? 'E_ATTACHMENT_UNREADABLE'
+          : err.admission ? 'E_INTERNAL' : 'E_CHAT_UNAVAILABLE';
+        rlog.warn('chat.request_refused', { code });
+        deps.post({ type: 'reply', requestId: msg.requestId, ok: false, code });
         return;
       }
       rlog.error('chat.request_failed', { err });
@@ -390,7 +309,6 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         }
         const client = createPortClient({ requestPort: async () => (deps.post({ type: 'needDal' }), true), unavailable: { code: 'E_DB_UNAVAILABLE', message: 'Database is not responding' }, schedule });
         const old = dal;
-        if (session) session.stopping = true;
         // Closed before the restart's stop() flushes: a closed client fails every store call at once.
         old?.close();
         client.attach(end);
@@ -398,38 +316,29 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         end.onClose(() => {
           if (dal !== client) return;
           dal = null;
-          if (session) session.stopping = true;
           client.close();
-          enqueue(async () => {
-            if (dal !== null) return;
-            await stop();
-            postOffline();
-          }).catch((err: unknown) => deps.log.error('chat.runtime_failed', { err }));
+          void application.storeChanged(false).catch((err: unknown) => deps.log.error('chat.runtime_failed', { err }));
         });
-        if (wanted) {
-          const identity = wanted;
-          enqueue(() => start(identity)).catch((err: unknown) => deps.log.error('chat.runtime_failed', { err }));
-        }
+        void application.storeChanged(true).catch((err: unknown) => deps.log.error('chat.runtime_failed', { err }));
         return;
       }
-      enqueue(async () => {
-        switch (msg.type) {
-          case 'start':
-            wanted = msg.identity;
-            return start(msg.identity);
-          case 'stop':
-            wanted = null;
-            await stop();
-            // Main waits for this before killing the process: the outbox and pending appends are flushed.
-            deps.post({ type: 'stopped' });
-            return;
-          case 'reconnectNow':
-            session?.client.reconnectNow();
-            return;
-          case 'request':
-            return request(msg);
-        }
-      }).catch((err: unknown) => deps.log.error('chat.runtime_failed', { err }));
+      let work: Promise<unknown>;
+      switch (msg.type) {
+        case 'start':
+          work = application.start(msg.identity);
+          break;
+        case 'stop':
+          // Main waits until writes drain and outcomes apply before killing this process.
+          work = application.stop().then(() => deps.post({ type: 'stopped' }));
+          break;
+        case 'reconnectNow':
+          work = application.reconnect();
+          break;
+        case 'request':
+          work = request(msg);
+          break;
+      }
+      void work.catch((err: unknown) => deps.log.error('chat.runtime_failed', { err }));
     },
   };
 }

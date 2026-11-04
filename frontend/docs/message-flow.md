@@ -29,11 +29,17 @@ changed to `sent` after the engine processes the ACK.
 Read `src/renderer/features/chat/components/Composer.tsx` and
 `src/renderer/features/chat/hooks/useDraft.ts`, then
 `src/preload/preload.ts` → `src/chat/port-server.ts` → `port-ops.ts` →
-`runtime.ts` → `engine.ts` (protocol adapter) → `application/engine.ts` (business rules).
+`runtime.ts` → `application/session.ts` (session commands and lifecycle) →
+`application/message-submission.ts` (durable request identity) → `engine.ts`
+(protocol adapter) → `application/engine.ts` (messaging rules).
 
 The desktop renderer calls `window.desktop.chat.send`. Preload validates port
 responses; the worker validates requests. Main brokers the ports and supervises
-processes. It does not forward every message or execute every SQL read.
+processes. It does not forward every message or execute every SQL read. The session
+application serializes start, stop and requests from both entry paths. DAL loss
+invalidates its generation immediately; shutdown drains writes and applies their
+outcomes before runtime acknowledges `stopped`. A failed flush is logged rather
+than reported as durable, and old generations cannot publish changed events.
 
 `requestKey` identifies one UI submission across retries. `clientMsgId` identifies
 the protocol message across reconnects/resends. These are different identifiers.

@@ -1,0 +1,177 @@
+import { MessageSubmissionUnavailable } from './message-submission';
+import type { SessionCommand, SessionDeps, SessionIdentity, SessionReply, SessionResources } from './session-ports';
+
+export const STORE_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
+
+export class SessionFailure extends Error {
+  constructor(readonly reason: 'notConfigured' | 'unavailable' | 'mediaUnavailable' | 'attachmentUnreadable', readonly admission = false) {
+    super(reason);
+  }
+}
+
+/** Adapter reports an unavailable store separately from a composition/programming failure. */
+export class SessionOpenUnavailable extends Error {
+  constructor(readonly error: unknown) {
+    super('Session storage is unavailable');
+  }
+}
+
+export interface ChatSession {
+  start(identity: SessionIdentity): Promise<void>;
+  execute(command: SessionCommand, signal?: AbortSignal): Promise<SessionReply>;
+  stop(): Promise<void>;
+  reconnect(): Promise<void>;
+  /** Invalidates the old generation synchronously, before queued shutdown can begin. */
+  storeChanged(available: boolean): Promise<void>;
+}
+
+export function createChatSession(deps: SessionDeps): ChatSession {
+  let chain: Promise<unknown> = Promise.resolve();
+  let active: SessionResources | null = null;
+  let activeGeneration = -1;
+  let generation = 0;
+  let available = false;
+  let wanted: SessionIdentity | null = null;
+  let cancelRetry: (() => void) | null = null;
+  let retryGeneration = 0;
+
+  function enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = chain.then(work);
+    chain = run.catch(() => undefined);
+    return run;
+  }
+
+  function dropRetry() {
+    retryGeneration++;
+    cancelRetry?.();
+    cancelRetry = null;
+  }
+
+  async function drain(resource: SessionResources) {
+    try {
+      resource.halt();
+    } finally {
+      try {
+        if (!await resource.flush()) deps.failed('flushFailed');
+      } catch (error) {
+        deps.failed('flushFailed', error);
+      } finally {
+        resource.dispose();
+      }
+    }
+  }
+
+  async function retire() {
+    dropRetry();
+    const old = active;
+    active = null;
+    if (old) await drain(old);
+  }
+
+  async function open(identity: SessionIdentity, attempt = 0) {
+    await retire();
+    if (!available) {
+      deps.state('offline');
+      return;
+    }
+    const token = generation;
+    let resource: SessionResources;
+    try {
+      resource = await deps.open(identity, () => available && generation === token && active === resource);
+    } catch (error) {
+      if (!(error instanceof SessionOpenUnavailable)) throw error;
+      if (generation !== token) return;
+      deps.failed('openFailed', error.error, attempt);
+      const delay = STORE_RETRY_MS[attempt];
+      deps.state(delay === undefined ? 'unavailable' : 'offline');
+      if (delay !== undefined) {
+        const retryToken = retryGeneration;
+        const relevant = () => wanted === identity && !active && generation === token && retryGeneration === retryToken;
+        cancelRetry = deps.schedule(() => {
+          if (!relevant()) return;
+          cancelRetry = null;
+          void enqueue(async () => {
+            if (relevant()) await open(identity, attempt + 1);
+          }).catch((err: unknown) => deps.failed('runtimeFailed', err));
+        }, delay);
+      }
+      return;
+    }
+    if (generation !== token) {
+      await drain(resource);
+      return;
+    }
+    active = resource;
+    activeGeneration = token;
+    resource.start();
+  }
+
+  async function dispatch(command: SessionCommand, s: SessionResources): Promise<SessionReply> {
+    switch (command.op) {
+      case 'send':
+        return s.submission.submit(command);
+      case 'markRead':
+        return { readSeq: s.engine.markRead(command.convId) };
+      case 'discard':
+        return { discarded: s.engine.discard(command.clientMsgId) };
+      case 'retry': {
+        const attachment = s.engine.outbox.get(command.clientMsgId)?.attachment;
+        if (attachment && !attachment.mediaId && s.connected() && !s.mediaAvailable()) return { retried: false };
+        const retried = s.engine.retry(command.clientMsgId);
+        if (retried) {
+          s.resetAttachment(command.clientMsgId);
+          s.kickAttachments();
+        }
+        return { retried };
+      }
+      case 'attach': {
+        const known = s.knownRequest(command.requestKey);
+        let result: { clientMsgId: string };
+        if (known !== undefined) {
+          const entry = s.engine.outbox.get(known);
+          result = await s.submission.submit({ requestKey: command.requestKey, convId: entry?.convId ?? command.convId,
+            body: entry?.body ?? command.body, ...(entry?.attachment && { attachment: entry.attachment }) });
+        } else {
+          if (s.connected() && !s.mediaAvailable()) throw new SessionFailure('mediaUnavailable');
+          const attachment = await s.inspectAttachment(command.file);
+          // DAL replacement may happen during inspection, outside this serial chain.
+          if (active !== s || activeGeneration !== generation || !available) throw new SessionFailure('unavailable');
+          if (!attachment) throw new SessionFailure('attachmentUnreadable');
+          result = await s.submission.submit({ requestKey: command.requestKey, convId: command.convId, body: command.body, attachment });
+        }
+        if (active === s && activeGeneration === generation && s.engine.outbox.get(result.clientMsgId)?.state === 'uploading' && s.mediaAvailable()) s.kickAttachments();
+        return result;
+      }
+    }
+  }
+
+  return {
+    start: (identity) => enqueue(async () => { wanted = identity; await open(identity); }),
+    execute: (command, signal) => enqueue(async () => {
+      if (signal?.aborted) throw signal.reason;
+      if (!active || !available || activeGeneration !== generation) throw new SessionFailure(wanted ? 'unavailable' : 'notConfigured', true);
+      try {
+        return await dispatch(command, active);
+      } catch (error) {
+        if (error instanceof MessageSubmissionUnavailable) throw new SessionFailure('unavailable');
+        throw error;
+      }
+    }),
+    stop: () => enqueue(async () => { wanted = null; await retire(); }),
+    reconnect: () => enqueue(async () => { if (active && activeGeneration === generation) active.reconnect(); }),
+    storeChanged(next) {
+      available = next;
+      const token = ++generation;
+      dropRetry();
+      return enqueue(async () => {
+        if (token !== generation) return;
+        if (next && active && activeGeneration === token) return;
+        if (next && wanted) await open(wanted);
+        else {
+          await retire();
+          if (!next) deps.state('offline');
+        }
+      });
+    },
+  };
+}
