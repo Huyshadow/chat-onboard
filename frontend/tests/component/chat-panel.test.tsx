@@ -306,61 +306,6 @@ describe('ChatPanel message states', () => {
   });
 });
 
-describe('ChatPanel migration states', () => {
-  it('migrating shows the banner with progress, keeps the list, and disables send', async () => {
-    signedIn();
-    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'migrating', migration: { done: 3, total: 10 } }));
-    render(<ChatPanel />);
-    await openConversation(1);
-    const live = screen.getByRole('status');
-    expect(live.textContent).toBe('Moving your chat history into the encrypted store…');
-    expect(screen.getByTestId('chat-migration-count').textContent).toBe(' 3 of 10');
-    expect(live.contains(screen.getByTestId('chat-migration-count'))).toBe(false);
-    const banner = live.parentElement!;
-    expect(banner.textContent).toBe('Moving your chat history into the encrypted store… 3 of 10');
-    expect(convList().getByRole('button', { name: /Conversation 1\b/ })).toBeTruthy();
-    expect(composer().disabled).toBe(true);
-    expect(composer().getAttribute('aria-describedby')).toContain(banner.id);
-    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: /Attach/ }) as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('migrating without a total drops the count', async () => {
-    signedIn();
-    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'migrating', migration: { done: 0, total: 0 } }));
-    render(<ChatPanel />);
-    await flush();
-    expect(screen.getByRole('status').textContent).toBe('Moving your chat history into the encrypted store…');
-    expect(screen.queryByTestId('chat-migration-count')).toBeNull();
-  });
-
-  it('progress changes leave the live region untouched', async () => {
-    signedIn();
-    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'migrating', migration: { done: 3, total: 10 } }));
-    render(<ChatPanel />);
-    await flush();
-    const live = screen.getByRole('status');
-    const seen: string[] = [];
-    new MutationObserver((records) => records.forEach((r) => seen.push(r.type))).observe(live, { childList: true, characterData: true, subtree: true });
-    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'migrating', migration: { done: 7, total: 10 } }));
-    act(() => fakeDesktop.emit('chatStatus', { ...ONLINE, state: 'migrating', migration: { done: 7, total: 10 } }));
-    await flush();
-    expect(screen.getByTestId('chat-migration-count').textContent).toBe(' 7 of 10');
-    expect(seen).toEqual([]);
-  });
-
-  it('migration_failed shows the copy with Try again and Sign out; Try again calls configure with the saved identity', async () => {
-    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'migration_failed' }));
-    api.chat.configure.mockResolvedValue(ok({ ...ONLINE, state: 'migrating', migration: { done: 0, total: 0 } }));
-    render(<ChatPanel />);
-    expect(await screen.findByText('Your older chat history could not be moved. Try again — signing out leaves it behind.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Reset chat data' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith({ user: ONLINE.user, server: ONLINE.server }));
-  });
-});
-
 describe('ChatPanel keystore states', () => {
   const KEY_LOST =
     'The key that protects your chat data could not be read. Relaunch DeskFlow and try again first; a denied keychain prompt looks like this. If it stays missing, reset chat data to start again; unsent messages are lost.';

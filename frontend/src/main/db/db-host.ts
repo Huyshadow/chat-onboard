@@ -34,11 +34,9 @@ export interface DbHost {
   clearDrafts(): Promise<{ cleared: boolean }>;
   mediaInfo(mediaId: string): Promise<StoredAttachment | null>;
   /** Hands a channel end to the running worker; false when the database is not open. */
-  attachPort(port: unknown, role: 'window' | 'chat' | 'migrate', portId: string, peerId: number): boolean;
+  attachPort(port: unknown, role: 'window' | 'chat', portId: string, peerId: number): boolean;
   /** up: the database opened and ports may be attached. down: the process is gone or closed, and so is every port into it. */
   onLink(listener: (up: boolean) => void): () => void;
-  /** The migrate port `portId` committed a legacy import. */
-  onMigrated(listener: (m: { portId: string; convs: number; messages: number }) => void): () => void;
   state(): DbState;
   /** Whether the database that last opened held rows (and no unfinished migration) at that moment. */
   hasData(): boolean;
@@ -76,7 +74,6 @@ export function createDbHost(opts: DbHostOptions): DbHost {
   const listenerFailed = (err: unknown) => log.error('db.listener_failed', { err });
   const stateEvents = createEmitter<DbState>(listenerFailed);
   const linkEvents = createEmitter<boolean>(listenerFailed);
-  const migratedEvents = createEmitter<{ portId: string; convs: number; messages: number }>(listenerFailed);
 
   function setState(next: DbState) {
     if (next === current) return;
@@ -148,9 +145,6 @@ export function createDbHost(opts: DbHostOptions): DbHost {
           setUp(false);
           settleOpen({ ok: false, code: m.code ?? 'E_DB_OPEN_FAILED' });
         }
-        return;
-      case 'migrated':
-        migratedEvents.emit({ portId: m.portId, convs: m.convs, messages: m.messages });
         return;
       case 'draftsCleared':
         settleClear(m.requestId, m.cleared);
@@ -289,7 +283,6 @@ export function createDbHost(opts: DbHostOptions): DbHost {
     },
 
     onLink: linkEvents.on,
-    onMigrated: migratedEvents.on,
     state: () => current,
     openTarget: () => (target ? { file: target.file, user: target.user } : null),
     onState: stateEvents.on,

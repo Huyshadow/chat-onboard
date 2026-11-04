@@ -48,9 +48,6 @@ export const EVENTS = {
   chatUploadProgress: 'chat:uploadProgress',
   chatPort: 'chat:port',
   dalPort: 'dal:port',
-  // The window gets three ports in one message, in this order: [legacy, migrate, read].
-  sqlitePorts: 'sqlite:ports',
-  sqliteProxyPort: 'sqlite:proxyPort',
 } as const;
 
 export type EventName = (typeof EVENTS)[keyof typeof EVENTS];

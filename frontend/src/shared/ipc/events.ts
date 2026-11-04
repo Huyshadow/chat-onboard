@@ -71,14 +71,4 @@ export const dalPort = defineEvent({
   payload: z.object({ portId: z.uuid(), session: z.string().min(1).max(194) }).strict().nullable(),
 });
 
-export const sqlitePorts = defineEvent({
-  name: EVENTS.sqlitePorts,
-  payload: z.object({ portId: z.uuid() }).strict().nullable(),
-});
-
-export const sqliteProxyPort = defineEvent({
-  name: EVENTS.sqliteProxyPort,
-  payload: z.object({ portId: z.uuid() }).strict().nullable(),
-});
-
-export const ALL_EVENTS = [indexProgress, settingsChanged, appDeepLink, appMenuCommand, chatStatusChanged, chatChanged, chatUploadProgress, chatPort, dalPort, sqlitePorts, sqliteProxyPort] as const;
+export const ALL_EVENTS = [indexProgress, settingsChanged, appDeepLink, appMenuCommand, chatStatusChanged, chatChanged, chatUploadProgress, chatPort, dalPort] as const;

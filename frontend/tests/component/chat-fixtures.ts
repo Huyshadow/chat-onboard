@@ -6,7 +6,7 @@ import { fakeDesktop, ok } from '../helpers/fake-desktop';
 
 export const api = fakeDesktop.api;
 
-export const ONLINE: ChatStatus = { state: 'online', node: 'cs-1', user: 'bob', server: 'localhost:7001', pending: 0, migration: null };
+export const ONLINE: ChatStatus = { state: 'online', node: 'cs-1', user: 'bob', server: 'localhost:7001', pending: 0 };
 export const IDENTITY = 'bob@localhost:7001';
 
 export const msg = (seq: number, over: Partial<ChatMessage> = {}): ChatMessage => ({

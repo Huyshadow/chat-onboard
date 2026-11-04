@@ -26,7 +26,6 @@ const config: ForgeConfig = {
       build: [
         { entry: 'src/main/main.ts', config: 'vite.main.config.ts', target: 'main' },
         { entry: 'src/preload/preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
-        { entry: 'src/preload/preload-sqlite.ts', config: 'vite.preload.config.ts', target: 'preload' },
         { entry: 'src/chat/chat-worker.ts', config: 'vite.main.config.ts', target: 'main' },
         { entry: 'src/db/db-worker.ts', config: 'vite.main.config.ts', target: 'main' },
       ],

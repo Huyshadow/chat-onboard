@@ -20,7 +20,7 @@ export const ChatServer = z
     return LOOPBACK.has(match[1]!.toLowerCase()) && port >= 1 && port <= 65_535;
   }, 'must be localhost:<port>, 127.0.0.1:<port> or [::1]:<port>');
 
-export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed', 'migrating', 'migration_failed']);
+export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed']);
 export const ChatStatus = z
   .object({
     state: ChatState,
@@ -29,7 +29,6 @@ export const ChatStatus = z
     server: z.string().max(64).nullable(),
     pending: z.number().int().nonnegative(),
     storageWarning: z.literal('draft_cleanup_incomplete').optional(),
-    migration: z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict().nullable(),
   })
   .strict();
 export type ChatStatus = z.infer<typeof ChatStatus>;

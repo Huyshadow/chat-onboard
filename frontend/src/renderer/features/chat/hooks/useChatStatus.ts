@@ -3,7 +3,7 @@ import type { ChatStatus } from '../../../../shared/ipc/channels/chat';
 import { desktop } from '../../../lib/desktop';
 
 function sameStatus(a: ChatStatus, b: ChatStatus): boolean {
-  return a.state === b.state && a.node === b.node && a.user === b.user && a.server === b.server && a.pending === b.pending && a.migration?.done === b.migration?.done && a.migration?.total === b.migration?.total;
+  return a.state === b.state && a.node === b.node && a.user === b.user && a.server === b.server && a.pending === b.pending;
 }
 
 export function useChatStatus(): [ChatStatus | null, (next: ChatStatus) => void] {

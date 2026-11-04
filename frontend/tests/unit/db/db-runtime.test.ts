@@ -35,7 +35,7 @@ describe('db runtime', () => {
     });
   const open = (rt: ReturnType<typeof make>, over: Record<string, unknown> = {}) =>
     rt.handle({ type: 'open', file: join(dir, 'chat.db'), key, user: 'alice', allowLegacyDraftImport: true, ...over });
-  const attach = (rt: ReturnType<typeof make>, role: 'window' | 'chat' | 'migrate') => {
+  const attach = (rt: ReturnType<typeof make>, role: 'window' | 'chat') => {
     const p = fakePort();
     const portId = randomUUID();
     rt.handle({ type: 'port', role, portId, peerId: 1 }, [p.port]);
@@ -270,40 +270,5 @@ describe('db runtime', () => {
     expect(chat.closedByServer()).toBe(true);
   });
 
-  it('a migrate port runs migrate ops and posts migrated after finish', async () => {
-    const rt = make();
-    open(rt);
-    const mig = attach(rt, 'migrate');
-    mig.request('m1', 'migrate:begin', undefined);
-    mig.request('m2', 'migrate:appendLegacy', { messages: [msg(1), msg(2)] });
-    mig.request('m3', 'migrate:finish', {
-      convs: [{ convId: 1, cursor: 3, lastSeq: 3, readSeq: 0 }],
-      outbox: [],
-      lastClientId: 0,
-      recentRequests: [],
-    });
-    const replies = await answered(mig, 3);
-    expect(replies.find((r) => r.id === 'm1')!.result).toMatchObject({ ok: true, data: { ok: true } });
-    expect(replies.find((r) => r.id === 'm2')!.result).toMatchObject({ ok: true, data: { stored: 2 } });
-    expect(replies.find((r) => r.id === 'm3')!.result).toMatchObject({ ok: true, data: { convs: 1, messages: 2, clamped: 1 } });
-    expect(posted).toEqual([
-      { type: 'opened', ok: true, hasData: false },
-      { type: 'migrated', portId: mig.portId, convs: 1, messages: 2 },
-    ]);
-  });
 
-  it('a window or chat port asking migrate:begin gets E_VALIDATION; a migrate port asking dal:saveState gets E_VALIDATION', async () => {
-    const rt = make();
-    open(rt);
-    const win = attach(rt, 'window');
-    const chat = attach(rt, 'chat');
-    const mig = attach(rt, 'migrate');
-    win.request('w1', 'migrate:begin', undefined);
-    chat.request('c1', 'migrate:begin', undefined);
-    mig.request('m1', 'dal:saveState', { convs: [], outbox: [], lastClientId: 9, recentRequests: [] });
-    for (const p of [win, chat, mig]) {
-      const [reply] = await answered(p);
-      expect(reply!.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
-    }
-  });
 });

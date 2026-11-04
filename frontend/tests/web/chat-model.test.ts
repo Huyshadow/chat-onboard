@@ -48,7 +48,7 @@ describe('chat view model', () => {
   });
 
   it('names the identity and describes each state', () => {
-    const status = { state: 'online' as const, node: 'cs-2', user: 'bob', server: 'localhost:7001', pending: 0, migration: null };
+    const status = { state: 'online' as const, node: 'cs-2', user: 'bob', server: 'localhost:7001', pending: 0 };
     expect(identityOf(status)).toBe('bob@localhost:7001');
     expect(identityOf({ ...status, user: null })).toBeNull();
     expect(describeStatus(status)).toBe('Online · cs-2');

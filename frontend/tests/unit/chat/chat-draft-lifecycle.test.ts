@@ -44,12 +44,10 @@ async function handlersFixture() {
         expect(disk.legacyDraftSuppressed).toContain('alice@localhost:7001');
         actions.push('clear'); return { cleared };
       },
-      state: () => dbState, onState: () => () => {}, hasData: () => true,
+      state: () => dbState, onState: () => () => {},
     },
     keys: { load: async () => key, reset: async () => '' },
-    migration: { arm: () => {}, stop: async () => {}, progress: () => null, onProgress: () => () => {}, run: async () => ({ ok: true, convs: 0, messages: 0 }) },
     ports: { openWindowLink: () => false, retargetDal: () => {} },
-    hasLegacy: async () => false, archiveLegacy: async () => {},
     files: { pickFile: async () => null, pickSavePath: async () => null, stat: async () => ({ isFile: () => true, size: 1 }), copy: async () => {} },
     media: { resolve: async () => null }, newDevice: () => 'device-new',
   };

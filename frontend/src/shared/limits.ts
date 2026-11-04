@@ -13,9 +13,6 @@ export const PREVIEW_CHARS = 80;
 export const MAX_UNSENT_LISTED = 100;
 export const MAX_DAL_CONVS = 10_000;
 export const MAX_DAL_OUTBOX = 10_000;
-export const MIGRATE_BATCH = 500;
-export const MAX_LEGACY_LINE = 64 * 1024;
-export const MAX_LEGACY_STATE_BYTES = 64 * 1024 * 1024;
 
 export const CHAT_NAME_PATTERN = /^[a-z0-9._-]{1,64}$/;
 export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
