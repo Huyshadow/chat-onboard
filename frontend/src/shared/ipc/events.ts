@@ -1,10 +1,7 @@
 import { z } from 'zod';
 import { EVENTS } from './channel-names';
-import { MenuCommand } from './channels/app';
 import { ChatStatus } from './channels/chat';
-import { IndexStatus } from './channels/indexer';
 import { SettingsView } from './channels/settings';
-import { WorkspaceId } from './channels/workspace';
 import { ClientMsgId } from './primitives';
 
 export interface EventDef<Name extends string, Payload extends z.ZodType> {
@@ -21,25 +18,9 @@ export function defineEvent<const Name extends string, Payload extends z.ZodType
 export type AnyEvent = EventDef<string, z.ZodType>;
 export type PayloadOf<E extends AnyEvent> = z.output<E['payload']>;
 
-export const indexProgress = defineEvent({
-  name: EVENTS.indexProgress,
-  payload: z.object({ workspaceId: WorkspaceId, status: IndexStatus }).strict(),
-});
-
 export const settingsChanged = defineEvent({
   name: EVENTS.settingsChanged,
   payload: SettingsView,
-});
-
-/** A nudge only: the link itself is fetched with app:takeDeepLink so exactly one window consumes it. */
-export const appDeepLink = defineEvent({
-  name: EVENTS.appDeepLink,
-  payload: z.object({}).strict(),
-});
-
-export const appMenuCommand = defineEvent({
-  name: EVENTS.appMenuCommand,
-  payload: z.object({ command: MenuCommand }).strict(),
 });
 
 export const chatStatusChanged = defineEvent({
@@ -71,4 +52,4 @@ export const dalPort = defineEvent({
   payload: z.object({ portId: z.uuid(), session: z.string().min(1).max(194) }).strict().nullable(),
 });
 
-export const ALL_EVENTS = [indexProgress, settingsChanged, appDeepLink, appMenuCommand, chatStatusChanged, chatChanged, chatUploadProgress, chatPort, dalPort] as const;
+export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatPort, dalPort] as const;

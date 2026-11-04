@@ -117,12 +117,9 @@ async function transition<T>(work: () => Promise<T>, identity?: string | null): 
   } finally { configuring--; }
 }
 
-const desktop: Pick<DesktopApi, 'app' | 'perf' | 'settings' | 'chat'> = {
+const desktop: DesktopApi = {
   app: {
     getInfo: () => invoke(CHANNELS.appGetInfo, undefined),
-    takeDeepLink: () => invoke(CHANNELS.appTakeDeepLink, undefined),
-    onDeepLink: (listener) => subscribe(EVENTS.appDeepLink, () => listener()),
-    onMenuCommand: (listener) => subscribe(EVENTS.appMenuCommand, listener),
   },
   perf: {
     rendererReady: ({ firstRenderMs, interactiveMs }) => invoke(CHANNELS.perfRendererReady, { firstRenderMs, interactiveMs }),

@@ -10,7 +10,7 @@ function fixture() {
   const actions: string[] = [];
   const deps = {
     log, userDataDir: '/tmp/startup',
-    settings: { view: () => ({ settings: { chat, legacyDraftSuppressed: [] } }), setChat: async (value: ChatSettings | null) => { chat = value; }, suppressLegacyDraftImport: async () => {} },
+    settings: { view: () => ({ settings: { chat } }), setChat: async (value: ChatSettings | null) => { chat = value; } },
     keys: { load: async () => { actions.push('key'); return { status: 'ok', key: Buffer.alloc(32) }; }, reset: async () => '' },
     db: { open: async (target: unknown) => { actions.push(target ? 'open' : 'close'); return { ok: true }; }, state: () => 'open', onState: () => () => {}, clearDrafts: async () => ({ cleared: true }) },
     host: { configure: async (target: unknown) => { actions.push(target ? 'start' : 'stop'); }, status: () => ({ state: 'off', node: null, pending: 0, mediaBase: null }), request: async () => ({ ok: false, code: 'E_CHAT_UNAVAILABLE' }) },

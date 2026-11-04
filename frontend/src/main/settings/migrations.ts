@@ -11,4 +11,9 @@ export const SETTINGS_MIGRATIONS: Migrations = {
   2: (data) => ({ ...(data as object), chat: null }),
   3: (data) => data,
   4: (data) => ({ ...(data as object), legacyDraftSuppressed: [] }),
+  5: (data) => {
+    const previous = data as { appearance: unknown; chat: { user: unknown; server: unknown; device: unknown } | null };
+    const chat = previous.chat;
+    return { appearance: previous.appearance, chat: chat === null ? null : { user: chat.user, server: chat.server, device: chat.device } };
+  },
 };

@@ -37,7 +37,7 @@ export interface ChatHandlerDeps {
   log: Logger;
   /** The status a window sees changed without the chat process saying so (a key or database state). */
   changed?(): void;
-  settings: Pick<SettingsService, 'view' | 'setChat' | 'suppressLegacyDraftImport'>;
+  settings: Pick<SettingsService, 'view' | 'setChat'>;
   userDataDir: string;
   /** After sign-out: the identity's cached media goes with it (its messages stay, as before). */
   onSignedOut?(chatDir: string): Promise<void>;
@@ -219,7 +219,6 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
       const previous = current();
       let cleanup = { cleared: true };
       if (previous) {
-        await deps.settings.suppressLegacyDraftImport(`${previous.user}@${previous.server}`);
         cleanup = await deps.db.clearDrafts();
       }
       await stopChat();
@@ -236,7 +235,6 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     const kept = previous !== null && previous.user === req.user && sameServer(previous.server, req.server);
     const device = kept ? previous.device : newDevice();
     const chat: ChatSettings = { user: req.user, server: req.server, device };
-    if (kept && previous.migrateFullyDone !== undefined) chat.migrateFullyDone = previous.migrateFullyDone;
     await deps.settings.setChat(chat);
     await signIn(chat);
     return currentStatus();

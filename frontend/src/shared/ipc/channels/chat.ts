@@ -235,4 +235,3 @@ export const chatSearch = defineChannel({
   timeoutMs: 5_000,
   log: [],
 });
-
