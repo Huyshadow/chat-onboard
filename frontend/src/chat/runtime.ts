@@ -14,6 +14,7 @@ import { ReplyError } from './reply-error';
 import { IpcError } from '../shared/ipc/errors';
 import { RECENT_REQUESTS } from '../shared/limits';
 import { createPersistenceCoordinator, type ChatPersistence, type PersistenceSnapshot } from './application/persistence';
+import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './attachment-source-registry';
 import type { ServedPort } from '../platform/port-router';
 import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/port-client';
 import { openChatPersistence } from './dal-store';
@@ -30,7 +31,7 @@ export type DalPortEnd = PortEnd & { onClose(listener: () => void): void };
 export interface ChatRuntimeDeps {
   post(message: FromChat): void;
   log: Logger;
-  openStore?(dal: PortClient): Promise<ChatPersistence>;
+  openStore?(dal: PortClient, sources: AttachmentSourceRegistry): Promise<ChatPersistence>;
   createClient?(opts: ClientOptions): ChatClient;
   createMediaClient?(opts: MediaClientOptions): MediaClient;
   upload?(opts: UploadOptions): Promise<{ mediaId: string }>;
@@ -58,6 +59,7 @@ interface Session {
   device: string;
   store: ReturnType<typeof createPersistenceCoordinator>;
   ids: PersistenceSnapshot['ids'];
+  sources: AttachmentSourceRegistry;
   submission: MessageSubmission;
   engine: Engine;
   client: ChatClient;
@@ -77,7 +79,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       const t = setTimeout(fn, ms);
       return () => clearTimeout(t);
     });
-  const openStore = deps.openStore ?? ((dal: PortClient) => openChatPersistence(dal, deps.log));
+  const openStore = deps.openStore ?? ((dal: PortClient, sources: AttachmentSourceRegistry) => openChatPersistence(dal, deps.log, sources));
   let session: Session | null = null;
   let dal: PortClient | null = null;
   let wanted: ChatIdentity | null = null;
@@ -142,6 +144,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       deps.log.warn('chat.flush_failed', { err });
     } finally {
       s.store.invalidate();
+      s.sources.clear();
     }
   }
 
@@ -151,10 +154,12 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       postOffline();
       return;
     }
+    const sources = createAttachmentSourceRegistry();
     let persistence: ChatPersistence;
     try {
-      persistence = await openStore(dal);
+      persistence = await openStore(dal, sources);
     } catch (err) {
+      sources.clear();
       deps.log.error('chat.store_unavailable', { err, attempt });
       const delay = STORE_RETRY_MS[attempt];
       if (delay === undefined) {
@@ -184,7 +189,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       capture: () => ({ convs: applicationEngine?.convs ?? restored.convs, outbox: applicationEngine?.outbox ?? restored.outbox, ids }),
       recover: (convId, cursor) => applicationEngine?.recoverCursor(convId, cursor),
     });
-    const saveApplicationState = () => store.saveState();
+    const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
     const engine = createEngine(
       {
         user,
@@ -223,8 +228,8 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       user,
       device,
       engine,
+      resolveSource: (source) => sources.resolve(source),
       log: deps.log,
-      saveState: () => void saveApplicationState(),
       isCurrent: () => current !== null && session === current,
       progress: (clientMsgId, done, total) => deps.post({ type: 'uploadProgress', clientMsgId, done, total }),
       makeMedia: deps.createMediaClient ?? createMediaClient,
@@ -254,7 +259,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       },
       onProtocolError: (reason) => deps.log.warn('chat.protocol_error', { reason }),
     });
-    current = { user, device, store, ids, submission: messageSubmission, engine, client, conn, uploads, stopping: false };
+    current = { user, device, store, ids, sources, submission: messageSubmission, engine, client, conn, uploads, stopping: false };
     session = current;
     lastStatus = '';
     postStatus(current);
@@ -290,7 +295,8 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         const known = s.ids.recent.get(op.requestKey);
         if (known !== undefined) {
           try {
-            const submitted = await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body, attachment: op.file });
+            const current = s.engine.outbox.get(known);
+            const submitted = await s.submission.submit({ requestKey: op.requestKey, convId: current?.convId ?? op.convId, body: current?.body ?? op.body, ...(current?.attachment && { attachment: current.attachment }) });
             const entry = s.engine.outbox.get(submitted.clientMsgId);
             if (entry?.state === 'uploading' && s.conn.mediaBase) s.uploads.startOne(s.conn.mediaBase, entry);
             return submitted;
@@ -303,11 +309,12 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         if (connected(s.conn) && !s.conn.mediaBase) throw new ReplyError('E_MEDIA_UNAVAILABLE');
         const st = await statFile(op.file.path).catch(() => null);
         if (!st?.isFile() || st.size !== op.file.size) throw new ReplyError('E_ATTACHMENT_UNREADABLE');
+        const attachment = { source: s.sources.register(op.file.path), name: op.file.name, size: op.file.size, mime: op.file.mime };
         // Minted only once the file checked out: a refused attach must leave no key that answers with an unsent id.
         // No hash here: this runs on the request chain under main's 2.5 s reply timeout. The upload hashes.
         let submitted: { clientMsgId: string };
         try {
-          submitted = await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body, attachment: op.file });
+          submitted = await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body, attachment });
         } catch (err) {
           if (err instanceof MessageSubmissionUnavailable) throw new ReplyError('E_CHAT_UNAVAILABLE');
           throw err;

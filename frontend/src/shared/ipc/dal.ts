@@ -1,4 +1,4 @@
-import type { ConvMeta as DomainConvMeta, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, OutboxAttachment as DomainOutboxAttachment, OutboxEntry as DomainOutboxEntry } from '../chat-domain';
+import type { ConvMeta as DomainConvMeta, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../chat-domain';
 import { z } from 'zod';
 import { defineChannel } from './contract';
 import { chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState } from './channels/chat';
@@ -39,8 +39,8 @@ export const OutboxAttachment = z
     sha256: Sha256Hex.optional(),
     mediaId: z.uuid().optional(),
   })
-  .strict() satisfies z.ZodType<OutboxAttachment>;
-export type OutboxAttachment = DomainOutboxAttachment;
+  .strict() satisfies z.ZodType<PersistedOutboxAttachment>;
+export type OutboxAttachment = PersistedOutboxAttachment;
 
 export const OutboxEntry = z
   .object({
@@ -52,7 +52,7 @@ export const OutboxEntry = z
     attachment: OutboxAttachment.optional(),
   })
   .strict() satisfies z.ZodType<OutboxEntry>;
-export type OutboxEntry = DomainOutboxEntry;
+export type OutboxEntry = PersistedOutboxEntry;
 
 export const ChatSnapshot = z
   .object({

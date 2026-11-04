@@ -58,6 +58,7 @@ export function createPersistenceCoordinator(deps: PersistenceCoordinatorDeps) {
   let generation = 1;
   let retired = false;
   let saveFailed = false;
+  const pendingHashes = new Map<string, string>();
   const uncertain = new Map<number, Set<number>>();
   const revision = new Map<number, number>();
   const zero = () => ({ cursor: 0, lastSeq: 0, readSeq: 0 });
@@ -120,9 +121,15 @@ export function createPersistenceCoordinator(deps: PersistenceCoordinatorDeps) {
       }
       if (queued.size === 1 && !entries) queueMicrotask(() => { if (queued.size) drainQueued(); });
     },
-    saveState(): Promise<boolean> {
+    saveState(hash?: { clientMsgId: string; sha256: string }): Promise<boolean> {
+      if (hash) pendingHashes.set(hash.clientMsgId, hash.sha256);
       if (queued.size) drainQueued();
       const captured = clonePersistenceSnapshot(deps.capture());
+      for (const [id, sha256] of pendingHashes) {
+        const attachment = captured.outbox.get(id)?.attachment;
+        if (!attachment || attachment.sha256 === sha256) pendingHashes.delete(id);
+        else attachment.sha256 = sha256;
+      }
       const capturedGeneration = generation;
       const unsafe = new Set([...pending].filter(([, count]) => count > 0).map(([id]) => id));
       let resolve!: (ok: boolean) => void;
@@ -143,7 +150,10 @@ export function createPersistenceCoordinator(deps: PersistenceCoordinatorDeps) {
         if (ok) saveFailed = false;
         resolve(ok);
       });
-      return outcome;
+      return outcome.then((ok) => {
+        if (!ok && hash && pendingHashes.get(hash.clientMsgId) === hash.sha256) pendingHashes.delete(hash.clientMsgId);
+        return ok;
+      });
     },
     async flush(): Promise<boolean> {
       if (queued.size) drainQueued();

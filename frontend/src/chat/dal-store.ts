@@ -4,6 +4,7 @@ import type { AnyChannel, ResultOf } from '../shared/ipc/contract';
 import type { PortClient } from '../shared/ipc/port-client';
 import { MAX_DAL_CONVS, RECENT_REQUESTS } from '../shared/limits';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from './application/persistence';
+import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './attachment-source-registry';
 
 export class DalError extends Error {
   constructor(
@@ -16,12 +17,19 @@ export class DalError extends Error {
 }
 
 /** Detached DAL adapter. Accepted writes share one queue so a later save cannot rewind an append. */
-export async function openChatPersistence(dal: PortClient, log: Logger): Promise<ChatPersistence> {
+export async function openChatPersistence(dal: PortClient, log: Logger, sources: AttachmentSourceRegistry = createAttachmentSourceRegistry()): Promise<ChatPersistence> {
   const loaded = await dal.call(dalLoad, undefined, crypto.randomUUID());
   if (!loaded.ok) throw new DalError(loaded.error.code, loaded.error.message);
   const current: PersistenceSnapshot = {
     convs: new Map(loaded.data.convs.map(({ convId, ...meta }) => [convId, { ...meta, above: new Set<number>() }])),
-    outbox: new Map(loaded.data.outbox.map((entry) => [entry.clientMsgId, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
+    outbox: new Map(loaded.data.outbox.map((entry) => [entry.clientMsgId, {
+      clientMsgId: entry.clientMsgId,
+      convId: entry.convId,
+      body: entry.body,
+      ts: entry.ts,
+      state: entry.state,
+      ...(entry.attachment && { attachment: { source: sources.register(entry.attachment.path), name: entry.attachment.name, size: entry.attachment.size, mime: entry.attachment.mime, ...(entry.attachment.sha256 && { sha256: entry.attachment.sha256 }), ...(entry.attachment.mediaId && { mediaId: entry.attachment.mediaId }) } }),
+    }])),
     ids: { last: loaded.data.lastClientId, recent: new Map(loaded.data.recentRequests) },
   };
   let writes: Promise<unknown> = Promise.resolve();
@@ -56,7 +64,21 @@ export async function openChatPersistence(dal: PortClient, log: Logger): Promise
       const captured = copy(snapshot);
       return serialize(async () => {
         if (captured.convs.size > MAX_DAL_CONVS) log.warn('chat.convs_capped', { dropped: captured.convs.size - MAX_DAL_CONVS, cap: MAX_DAL_CONVS });
-        const payload: ChatSnapshot = { convs: [...captured.convs].slice(0, MAX_DAL_CONVS).map(([convId, c]) => ({ convId, cursor: c.cursor, lastSeq: c.lastSeq, readSeq: c.readSeq })), outbox: [...captured.outbox.values()], lastClientId: captured.ids.last, recentRequests: [...captured.ids.recent].slice(-RECENT_REQUESTS) };
+        const outbox: ChatSnapshot['outbox'] = [];
+        for (const entry of captured.outbox.values()) {
+          const attachment = entry.attachment;
+          if (!attachment) {
+            outbox.push({ clientMsgId: entry.clientMsgId, convId: entry.convId, body: entry.body, ts: entry.ts, state: entry.state });
+            continue;
+          }
+          const path = sources.resolve(attachment.source);
+          if (!path) {
+            log.error('chat.source_missing', { clientMsgId: entry.clientMsgId });
+            return { ok: false };
+          }
+          outbox.push({ ...entry, attachment: { path, name: attachment.name, size: attachment.size, mime: attachment.mime, ...(attachment.sha256 && { sha256: attachment.sha256 }), ...(attachment.mediaId && { mediaId: attachment.mediaId }) } });
+        }
+        const payload: ChatSnapshot = { convs: [...captured.convs].slice(0, MAX_DAL_CONVS).map(([convId, c]) => ({ convId, cursor: c.cursor, lastSeq: c.lastSeq, readSeq: c.readSeq })), outbox, lastClientId: captured.ids.last, recentRequests: [...captured.ids.recent].slice(-RECENT_REQUESTS) };
         const reply = await call(dalSaveState, payload);
         if (!reply.ok) { log.error('chat.state_save_failed', { code: reply.error.code }); return { ok: false }; }
         return { ok: true };

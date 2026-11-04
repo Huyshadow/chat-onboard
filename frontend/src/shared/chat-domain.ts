@@ -31,7 +31,17 @@ export interface StoredMessage {
 }
 
 export interface OutboxAttachment {
-  /** Opaque local source identifier; only the upload adapter reads the file. */
+  /** Opaque, session-scoped identifier; file mechanics stay in the chat adapter. */
+  source: string;
+  name: string;
+  size: number;
+  mime: string;
+  sha256?: string;
+  mediaId?: string;
+}
+
+/** Persisted DAL/legacy DTO. The native path remains unchanged on disk and IPC. */
+export interface PersistedOutboxAttachment {
   path: string;
   name: string;
   size: number;
@@ -47,4 +57,8 @@ export interface OutboxEntry {
   ts: number;
   state: 'uploading' | 'pending' | 'failed';
   attachment?: OutboxAttachment;
+}
+
+export interface PersistedOutboxEntry extends Omit<OutboxEntry, 'attachment'> {
+  attachment?: PersistedOutboxAttachment;
 }

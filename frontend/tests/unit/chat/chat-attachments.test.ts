@@ -7,10 +7,12 @@ import type { UploadOptions } from '../../../src/chat/media/uploader';
 import type { FromChat } from '../../../src/chat/port-protocol';
 import { createChatRuntime, MAX_UPLOAD_RETRIES, type ChatRuntimeDeps } from '../../../src/chat/runtime';
 import type { ChatPersistence, PersistenceSnapshot } from '../../../src/chat/application/persistence';
+import type { AttachmentSourceRegistry } from '../../../src/chat/attachment-source-registry';
 import { openPersistenceHarness as openDalStore } from '../../helpers/persistence-harness';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
+import type { OutboxEntry as ApplicationOutboxEntry } from '../../../src/shared/chat-domain';
 import { attachmentKind, mimeForName } from '../../../src/shared/media';
 import { openDalLink } from '../../helpers/dal-link';
 import { createPortAsk } from '../../helpers/port-ask';
@@ -42,7 +44,7 @@ function engineSetup() {
 describe('engine: attachments in the outbox', () => {
   it('holds the conversation while uploading, so text sent after a photo arrives after it', async () => {
     const t = engineSetup();
-    await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { ...file, sha256: SHA } });
+    await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
     await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'look', ts: 2 });
     await t.engine.queueSend({ clientMsgId: 'o', convId: 2, body: 'other conv', ts: 3 });
     expect(t.engine.outbox.get('p')!.state).toBe('uploading');
@@ -67,7 +69,7 @@ describe('engine: attachments in the outbox', () => {
 
   it('a failed upload stops holding the queue', async () => {
     const t = engineSetup();
-    await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { ...file, sha256: SHA } });
+    await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
     await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'after', ts: 2 });
     t.engine.uploadFailed('p');
     expect(t.engine.outbox.get('p')!.state).toBe('failed');
@@ -104,7 +106,7 @@ describe('dal store: attachments', () => {
     const link = openDalLink();
     try {
       const store = await openDalStore(link.client, createLogger([]));
-      const entry: OutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'uploading', attachment: { ...file, sha256: SHA } };
+      const entry: ApplicationOutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'uploading', attachment: { source: store.sources.register(file.path), name: file.name, size: file.size, mime: file.mime, sha256: SHA } };
       store.outbox.set('p', entry);
       store.convs.set(1, { cursor: 1, lastSeq: 1, readSeq: 0, above: new Set() });
       const line: StoredMessage = { convId: 1, seq: 1, serverMsgId: 's', sender: 'alice', body: '', ts: 2, attachment: { mediaId: MEDIA, name: 'a.png', size: 5, mime: 'image/png', sha256: SHA } };
@@ -112,7 +114,7 @@ describe('dal store: attachments', () => {
       void store.saveState();
       await store.flush();
       const reopened = await openDalStore(link.client, createLogger([]));
-      expect(reopened.outbox.get('p')).toEqual(entry);
+      expect(reopened.outbox.get('p')?.attachment && reopened.sources.resolve(reopened.outbox.get('p')!.attachment!.source)).toBe(file.path);
       expect(reopened.convs.get(1)!.cursor).toBe(1);
       expect(link.databases[0]!.mediaInfo(MEDIA)).toEqual(line.attachment);
     } finally {
@@ -142,10 +144,17 @@ describe('MIME from the extension', () => {
   });
 });
 
-function memoryStore(outbox: OutboxEntry[] = []): ChatPersistence {
+function memoryStore(outbox: OutboxEntry[] = [], sources?: AttachmentSourceRegistry): ChatPersistence {
   const snapshot: PersistenceSnapshot = {
     convs: new Map(),
-    outbox: new Map(outbox.map((e) => [e.clientMsgId, e])),
+    outbox: new Map(outbox.map((entry) => [entry.clientMsgId, {
+      clientMsgId: entry.clientMsgId,
+      convId: entry.convId,
+      body: entry.body,
+      ts: entry.ts,
+      state: entry.state,
+      ...(entry.attachment && { attachment: { source: sources?.register(entry.attachment.path) ?? entry.attachment.path, name: entry.attachment.name, size: entry.attachment.size, mime: entry.attachment.mime, ...(entry.attachment.sha256 && { sha256: entry.attachment.sha256 }), ...(entry.attachment.mediaId && { mediaId: entry.attachment.mediaId }) } }),
+    }])),
     ids: { last: 0, recent: new Map() },
   };
   return {
@@ -172,7 +181,7 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
   const deps: ChatRuntimeDeps = {
     post: (m) => posts.push(m),
     log: createLogger([(l) => lines.push(l)]),
-    openStore: async () => memoryStore(opts.outbox),
+    openStore: async (_dal, sources) => memoryStore(opts.outbox, sources),
     createClient: (o) => {
       client = o;
       return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: (type, payload) => (sent.push({ type, payload: payload as Record<string, unknown> }), true) };
@@ -222,6 +231,20 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
 }
 
 describe('runtime: attach and upload', () => {
+  it('does not upload after reconnect while the hash save is pending and fails', async () => {
+    let finish!: (value: { ok: false }) => void;
+    const gate = new Promise<{ ok: false }>((resolve) => { finish = resolve; });
+    const pending: OutboxEntry = { clientMsgId: '10', convId: 1, body: '', ts: 1, state: 'uploading', attachment: file };
+    const t = runtimeSetup({ deps: { openStore: async (_dal, sources) => { const store = memoryStore([pending], sources); store.save = async () => gate; return store; } } });
+    await t.start();
+    t.client().onState('offline', null, undefined);
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:8001');
+    await t.settle();
+    expect(t.uploads).toHaveLength(0);
+    finish({ ok: false });
+    await t.settle();
+    expect(t.uploads).toHaveLength(0);
+  });
   it('starts a pending attachment when a same-key retry confirms a previously failed save', async () => {
     let failNextSave = false;
     const store = memoryStore();

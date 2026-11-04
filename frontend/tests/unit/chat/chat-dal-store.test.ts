@@ -197,7 +197,7 @@ describe('dal store', () => {
     store.convs.set(1, { cursor: 2, lastSeq: 2, readSeq: 1, above: new Set() });
     store.appendMessage(msg(1, 1));
     store.appendMessage(msg(1, 2));
-    store.outbox.set('1700000000007', { clientMsgId: '1700000000007', convId: 1, body: 'queued', ts: 3, state: 'uploading', attachment: { path: '/a.png', name: 'a.png', size: 5, mime: 'image/png' } });
+    store.outbox.set('1700000000007', { clientMsgId: '1700000000007', convId: 1, body: 'queued', ts: 3, state: 'uploading', attachment: { source: store.sources.register('/a.png'), name: 'a.png', size: 5, mime: 'image/png' } });
     store.ids.last = 1_700_000_000_007;
     store.ids.recent.set(REQ, '1700000000007');
     void store.saveState();
@@ -205,7 +205,10 @@ describe('dal store', () => {
 
     const reopened = await openDalStore(l.client, logs().log);
     expect(reopened.convs.get(1)).toEqual({ cursor: 2, lastSeq: 2, readSeq: 1, above: new Set() });
-    expect([...reopened.outbox.values()]).toEqual([...store.outbox.values()]);
+    const restoredAttachment = reopened.outbox.get('1700000000007')!.attachment!;
+    expect(restoredAttachment).not.toHaveProperty('path');
+    expect(reopened.sources.resolve(restoredAttachment.source)).toBe('/a.png');
+    expect(restoredAttachment).toMatchObject({ name: 'a.png', size: 5, mime: 'image/png' });
     expect(reopened.ids.last).toBe(1_700_000_000_007);
     expect(reopened.ids.recent).toEqual(new Map([[REQ, '1700000000007']]));
   });

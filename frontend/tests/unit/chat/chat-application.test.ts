@@ -29,6 +29,28 @@ function setup(overrides: Partial<ChatEngineDeps> = {}) {
 const message = (seq: number): StoredMessage => ({ convId: 1, seq, serverMsgId: `s${seq}`, sender: 'alice', body: `message ${seq}`, ts: seq });
 
 describe('chat application without protocol or storage adapters', () => {
+  it('does not expose an attachment hash before its save succeeds', async () => {
+    let finish!: (ok: boolean) => void;
+    let calls = 0;
+    const { engine } = setup({ persistState: () => ++calls === 1 ? true : new Promise<boolean>((resolve) => { finish = resolve; }) });
+    await engine.queueSend({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
+    const saving = engine.recordAttachmentHash('hash', 'a'.repeat(64));
+    expect(engine.outbox.get('hash')?.attachment?.sha256).toBeUndefined();
+    finish(false);
+    expect(await saving).toBe(false);
+    expect(engine.outbox.get('hash')?.attachment?.sha256).toBeUndefined();
+  });
+  it('does not confirm a different hash while the first hash save is pending', async () => {
+    let finish!: (ok: boolean) => void;
+    let calls = 0;
+    const { engine } = setup({ persistState: () => ++calls === 1 ? true : new Promise<boolean>((resolve) => { finish = resolve; }) });
+    await engine.queueSend({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
+    const first = engine.recordAttachmentHash('hash', 'a'.repeat(64));
+    expect(await engine.recordAttachmentHash('hash', 'b'.repeat(64))).toBe(false);
+    finish(true);
+    expect(await first).toBe(true);
+    expect(engine.outbox.get('hash')?.attachment?.sha256).toBe('a'.repeat(64));
+  });
   it('detaches nested collections and entries in a persistence snapshot', () => {
     const source: PersistenceSnapshot = {
       convs: new Map([[1, { cursor: 2, lastSeq: 2, readSeq: 1, above: new Set([4]) }]]),
@@ -127,7 +149,7 @@ describe('chat application without protocol or storage adapters', () => {
     engine.onConnected();
     engine.handle({ type: 'inbox', items: [] });
     commands.length = 0;
-    await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'photo', ts: 10, attachment: { path: '/tmp/photo.png', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) } });
+    await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'photo', ts: 10, attachment: { source: 'photo-source', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) } });
     await engine.queueSend({ convId: 1, clientMsgId: '11', body: 'next', ts: 11 });
     expect(commands).toEqual([]);
     engine.uploaded('10', 'media-1');
@@ -156,11 +178,11 @@ describe('chat application without protocol or storage adapters', () => {
 describe('normalized application rejections', () => {
   it('copies attachment input when accepting an outbox entry', async () => {
     const { engine } = setup();
-    const attachment = { path: '/tmp/photo.jpg', name: 'photo.jpg', size: 4, mime: 'image/jpeg', sha256: undefined as string | undefined };
+    const attachment = { source: 'photo-source', name: 'photo.jpg', size: 4, mime: 'image/jpeg', sha256: undefined as string | undefined };
     const input = { clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment };
     await engine.queueSend(input);
-    attachment.path = '/tmp/changed.jpg';
-    expect(engine.outbox.get('p')?.attachment?.path).toBe('/tmp/photo.jpg');
+    attachment.source = 'changed-source';
+    expect(engine.outbox.get('p')?.attachment?.source).toBe('photo-source');
   });
   it('retries the same head identity before releasing the next send', async () => {
     const { engine, commands, timers } = setup();

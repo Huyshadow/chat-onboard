@@ -8,7 +8,7 @@ import { MediaError } from '../../../src/chat/media/media-api';
 import type { UploadOptions } from '../../../src/chat/media/uploader';
 import { createUploadManager, MAX_UPLOAD_RETRIES, type UploadManagerDeps } from '../../../src/chat/upload-manager';
 import { createLogger } from '../../../src/platform/logger';
-import type { OutboxEntry } from '../../../src/shared/ipc/dal';
+import type { OutboxEntry } from '../../../src/shared/chat-domain';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const BASE = 'http://127.0.0.1:9000';
@@ -31,7 +31,7 @@ const entry = (id: string, over: Partial<OutboxEntry['attachment'] & object> = {
   body: '',
   ts: Number(id),
   state: 'uploading',
-  attachment: { path: file, name: 'a.bin', size: 6, mime: 'application/octet-stream', ...over },
+  attachment: { source: file, name: 'a.bin', size: 6, mime: 'application/octet-stream', ...over },
 });
 
 function setup(overrides: Partial<UploadManagerDeps> = {}) {
@@ -47,15 +47,15 @@ function setup(overrides: Partial<UploadManagerDeps> = {}) {
     outbox,
     uploaded: (id: string, mediaId: string) => uploaded.push([id, mediaId]),
     uploadFailed: (id: string) => failed.push(id),
-    recordAttachmentHash: (id: string, sha256: string) => { const attachment = outbox.get(id)?.attachment; if (attachment) attachment.sha256 = sha256; },
+    recordAttachmentHash: async (id: string, sha256: string) => { const attachment = outbox.get(id)?.attachment; if (attachment) attachment.sha256 = sha256; saves(); return true; },
   } as unknown as Engine;
   const upload = vi.fn<(o: UploadOptions) => Promise<{ mediaId: string }>>(async () => ({ mediaId: 'm-1' }));
   const manager = createUploadManager({
     user: 'bob',
     device: 'pc',
     engine,
+    resolveSource: (source) => source,
     log: createLogger([(l) => lines.push(l)]),
-    saveState: saves,
     isCurrent: () => true,
     progress: (id, done, total) => progress.push([id, done, total]),
     makeMedia: () => ({}) as never,
@@ -66,6 +66,8 @@ function setup(overrides: Partial<UploadManagerDeps> = {}) {
     now: () => clock,
     ...overrides,
   });
+  const startOne = manager.startOne.bind(manager);
+  manager.startOne = (base, item) => { if (!outbox.has(item.clientMsgId)) outbox.set(item.clientMsgId, item); startOne(base, item); };
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
   };
@@ -73,6 +75,13 @@ function setup(overrides: Partial<UploadManagerDeps> = {}) {
 }
 
 describe('upload manager', () => {
+  it('never uploads when saving the first hash fails', async () => {
+    const outbox = new Map([['1', entry('1')]]);
+    const t = setup({ engine: { outbox, recordAttachmentHash: async () => false, uploaded: () => undefined, uploadFailed: () => undefined } });
+    t.manager.kick(BASE);
+    await t.settle();
+    expect(t.upload).not.toHaveBeenCalled();
+  });
   it('hands the uploader a reader that returns exactly the requested slice of the file with its hash', async () => {
     const t = setup();
     t.upload.mockImplementationOnce(async (o) => {
@@ -112,7 +121,7 @@ describe('upload manager', () => {
   it('fails the message when the file is gone or its size changed', async () => {
     const t = setup();
     t.manager.startOne(BASE, entry('1', { size: 7 }));
-    t.manager.startOne(BASE, entry('2', { path: path.join(dir, 'missing') }));
+    t.manager.startOne(BASE, entry('2', { source: path.join(dir, 'missing') }));
     await t.settle();
     expect(t.failed.sort()).toEqual(['1', '2']);
   });
