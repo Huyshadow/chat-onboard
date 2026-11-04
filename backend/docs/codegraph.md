@@ -40,7 +40,9 @@ the same wrapper:
 - Claude Code: `.mcp.json`; check `/mcp` for the `codegraph` server. The launcher
   uses Claude's `CLAUDE_PROJECT_DIR` server environment variable.
 - Codex: `.codex/config.toml`; check `codex mcp list` from this repo. Project config
-  is loaded for trusted projects. The launcher finds the repo root through Git.
+  is loaded for trusted projects. The launcher finds the repo root through Git and
+  checks its `backend/` directory for the wrapper, since this backend lives inside
+  the `chat-onboard` repository. It also supports a standalone backend checkout.
 
 If Codex reports `No MCP server named 'codegraph' found`, open this repo in Codex
 and complete its project trust flow, then check again. Parsing the config does not
