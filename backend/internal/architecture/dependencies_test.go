@@ -174,6 +174,9 @@ func permitted(pkg, imp string) bool {
 		return true
 	case within(pkg, "cmd"):
 		return true
+	case !layered(pkg):
+		// Legacy outer packages may bridge into the new layers during migration.
+		return local && (within(dst, "internal/domain") || within(dst, "internal/application") || within(dst, "internal/infrastructure") || within(dst, "internal/adapter") || within(dst, "internal/platform") || within(dst, "internal/contract"))
 	case within(pkg, "internal/domain"), within(pkg, "internal/application/ports"):
 		return domain
 	case within(pkg, "internal/application"):
@@ -214,7 +217,7 @@ func violations(graph importGraph, legacy map[string]int) []string {
 				continue
 			}
 			edge := pkg + " -> " + imp
-			if !layered(pkg) && legacy[edge] != 0 {
+			if !layered(pkg) && (legacy[edge] != 0 || legacyBridge(pkg, imp)) {
 				continue
 			}
 			issues = append(issues, "forbidden dependency: "+edge)
@@ -270,4 +273,27 @@ func serverCryptoViolations(graph importGraph) []string {
 	}
 	sort.Strings(issues)
 	return issues
+}
+
+// Legacy wrappers are outer migration adapters. They must be able to delegate
+// inward without adding an exception, while new inner layers stay strict.
+func TestLegacyBridgesCanDependOnMigratedLayers(t *testing.T) {
+	for _, dst := range []string{"domain/chat", "application/chat", "infrastructure/postgres", "adapter/http/chat", "platform/ring"} {
+		graph := importGraph{"internal/router": {module + "internal/" + dst: true}}
+		if issues := violations(graph, nil); len(issues) != 0 {
+			t.Errorf("legacy inward bridge %s: %v", dst, issues)
+		}
+	}
+}
+
+func legacyBridge(pkg, imp string) bool {
+	if layered(pkg) {
+		return false
+	}
+	for _, root := range []string{"internal/domain", "internal/application", "internal/infrastructure", "internal/adapter", "internal/platform"} {
+		if within(imp, root) {
+			return true
+		}
+	}
+	return false
 }

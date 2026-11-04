@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/store"
 )
 
@@ -26,7 +27,7 @@ const Partitions = 16
 // PartitionOf maps a conversation to its partition. Every core computes the same answer, so
 // any Router can find the owner without asking anyone.
 func PartitionOf(convID int64) int {
-	return int(convID % Partitions)
+	return conversation.PartitionOf(convID)
 }
 
 // convState is the in-memory counter for one conversation. Its mutex serializes
