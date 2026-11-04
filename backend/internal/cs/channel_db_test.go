@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/redis/go-redis/v9"
 )

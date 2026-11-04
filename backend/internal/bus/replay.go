@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"

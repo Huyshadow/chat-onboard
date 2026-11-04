@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

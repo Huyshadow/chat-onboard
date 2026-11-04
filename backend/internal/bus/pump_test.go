@@ -13,7 +13,7 @@ import (
 
 	"github.com/huydang/backend/internal/testenv"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/twmb/franz-go/pkg/kerr"
 )
 

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // postErr is post for a request that must fail: it returns the status and the ERROR body.

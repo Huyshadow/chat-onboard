@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 )

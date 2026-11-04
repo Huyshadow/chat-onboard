@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // transport is shared by every client this process builds. The default transport keeps only 2

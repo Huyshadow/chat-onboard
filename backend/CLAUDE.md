@@ -24,7 +24,7 @@ This repository is a small Go learning sandbox that models a distributed chat ba
 
 ```text
 cmd/zalo/       single binary and role wiring
-internal/proto  wire frames and message schemas
+internal/contract/proto  wire frames and message schemas
 internal/cs     client TCP sessions, compatibility, routing to cores
 internal/router HTTP handlers and conversation authorization
 internal/sequencer partition ownership and lease epochs

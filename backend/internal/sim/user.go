@@ -20,7 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/cli"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // user is one simulated person with one device: a socket that comes and goes, and the client

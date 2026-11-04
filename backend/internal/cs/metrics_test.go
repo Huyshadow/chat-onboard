@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestOutboxFullCounted (ZL-M6 WP3): cutting a slow client used to be silent. A full session

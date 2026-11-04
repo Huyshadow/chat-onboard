@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/testenv"
 )
 

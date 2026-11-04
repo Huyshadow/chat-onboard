@@ -1,0 +1,1 @@
+{"identity":{"sign_priv":"AAECAw==","dh_priv":"BAUGBw=="},"spk":{"id":1,"priv":"AAE=","pub":"AgM=","sig":"BAU="},"opks":{},"next_opk":2,"sessions":{},"own":{},"peers":{},"pinned":{"bob":["synthetic-fingerprint"]},"seen":["synthetic-ephemeral-hash"],"e2ee":{"7":3}}

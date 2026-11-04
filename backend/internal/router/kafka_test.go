@@ -14,7 +14,7 @@ import (
 	"github.com/huydang/backend/internal/bus"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/redis/go-redis/v9"

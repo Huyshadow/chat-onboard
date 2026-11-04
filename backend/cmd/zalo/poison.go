@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/bus"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/store"
 	"github.com/twmb/franz-go/pkg/kgo"
 )

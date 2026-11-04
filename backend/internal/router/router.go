@@ -30,7 +30,7 @@ import (
 	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/trace"

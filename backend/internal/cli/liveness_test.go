@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestSyncErrorUnsticks (ZL-M6, audit C1): one SYNC answered with ERROR used to leave the

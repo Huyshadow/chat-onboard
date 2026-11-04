@@ -1,0 +1,273 @@
+// Package architecture checks production imports without loading fixture packages.
+package architecture
+
+import (
+	"encoding/json"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// These fixtures name the regressions this checker must reject. Keeping them under
+// testdata lets us parse invalid dependencies without compiling them into the binary.
+func TestDependencyCheckerRejectsForbiddenFixtures(t *testing.T) {
+	for _, name := range []string{"domain-postgres", "application-proto", "server-crypto"} {
+		t.Run(name, func(t *testing.T) {
+			graph, err := readGraph("testdata/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := violations(graph, nil); len(got) == 0 {
+				t.Fatal("forbidden dependency was accepted")
+			}
+		})
+	}
+}
+
+func TestLayerDependencies(t *testing.T) {
+	graph, err := readGraph("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := readAllowances("legacy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, issue := range violations(graph, legacy) {
+		t.Error(issue)
+	}
+}
+
+func TestServerCannotImportClientCrypto(t *testing.T) {
+	graph, err := readGraph("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, issue := range serverCryptoViolations(graph) {
+		t.Error(issue)
+	}
+	fixture, err := readGraph("testdata/server-crypto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(serverCryptoViolations(fixture)) == 0 {
+		t.Fatal("server crypto fixture was accepted")
+	}
+}
+
+func TestLegacyAllowanceCannotGrow(t *testing.T) {
+	current, err := readAllowances("legacy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ceiling, err := readAllowances("testdata/legacy-ceiling.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for edge, task := range current {
+		if ceiling[edge] != task {
+			t.Errorf("new or reassigned legacy allowance: %s (task %d)", edge, task)
+		}
+	}
+}
+
+const module = "github.com/huydang/backend/"
+
+type importGraph map[string]map[string]bool
+type allowance struct {
+	Package string `json:"package"`
+	Import  string `json:"import"`
+	Task    int    `json:"task"`
+}
+
+// Parse every production file, including alternate build-tag implementations.
+// Tests may compose all layers; testdata fixtures must never enter the real graph.
+func readGraph(root string) (importGraph, error) {
+	graph := importGraph{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path != root && (strings.HasPrefix(entry.Name(), ".") || entry.Name() == "testdata" || entry.Name() == "vendor" || entry.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		pkg := filepath.ToSlash(rel)
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		if graph[pkg] == nil {
+			graph[pkg] = map[string]bool{}
+		}
+		for _, spec := range file.Imports {
+			imp, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				return err
+			}
+			graph[pkg][imp] = true
+		}
+		return nil
+	})
+	return graph, err
+}
+
+func readAllowances(path string) (map[string]int, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var rows []allowance
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&rows); err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, row := range rows {
+		edge := row.Package + " -> " + row.Import
+		if row.Task < 1 || row.Task > 14 || row.Package == "" || row.Import == "" || out[edge] != 0 {
+			return nil, fmt.Errorf("invalid or duplicate legacy edge: %+v", row)
+		}
+		out[edge] = row.Task
+	}
+	return out, nil
+}
+
+func within(path, parent string) bool { return path == parent || strings.HasPrefix(path, parent+"/") }
+func standard(imp string) bool        { return !strings.Contains(strings.Split(imp, "/")[0], ".") }
+
+// Keep the final matrix explicit. Legacy edges are accepted only for legacy
+// sources: a new domain/application package cannot borrow an old exception.
+func permitted(pkg, imp string) bool {
+	if standard(imp) {
+		return imp != "C"
+	}
+	dst := strings.TrimPrefix(imp, module)
+	local := strings.HasPrefix(imp, module)
+	if local && within(dst, "internal/testenv") {
+		return false
+	}
+	domain := local && within(dst, "internal/domain")
+	ports := local && within(dst, "internal/application/ports")
+	pure := local && (dst == "internal/platform/breaker" || dst == "internal/platform/ring")
+	switch {
+	case within(pkg, "internal/testenv"):
+		// Test fixture implementations remain I/O-capable; inbound production
+		// imports of testenv were rejected above.
+		return true
+	case within(pkg, "cmd"):
+		return true
+	case within(pkg, "internal/domain"), within(pkg, "internal/application/ports"):
+		return domain
+	case within(pkg, "internal/application"):
+		// Same-feature helpers and shared ports are allowed; cross-feature
+		// cooperation crosses a port instead of a concrete service import.
+		parts := strings.Split(pkg, "/")
+		return domain || ports || pure || (local && (within(pkg, "internal/application/load") || within(pkg, "internal/application/simulation")) && within(dst, "internal/application/client")) || (local && len(parts) >= 3 && within(dst, strings.Join(parts[:3], "/")))
+	case within(pkg, "internal/platform/httpx"):
+		return local && within(dst, "internal/contract")
+	case within(pkg, "internal/contract"), within(pkg, "internal/platform"):
+		return false
+	case within(pkg, "internal/adapter"):
+		return domain || (local && (within(dst, "internal/application") || within(dst, "internal/contract") || within(dst, "internal/platform") || within(dst, "internal/adapter")))
+	case within(pkg, "internal/infrastructure"):
+		return !local || domain || ports || (local && (within(dst, "internal/contract") || within(dst, "internal/infrastructure") || within(dst, "internal/platform") || dst == "migrations"))
+	case pkg == "migrations":
+		return false
+	default:
+		// Unmigrated packages may consume the new wire contract immediately.
+		return local && within(dst, "internal/contract")
+	}
+}
+
+func layered(pkg string) bool {
+	for _, root := range []string{"internal/domain", "internal/application", "internal/adapter", "internal/infrastructure", "internal/platform", "internal/contract"} {
+		if within(pkg, root) {
+			return true
+		}
+	}
+	return false
+}
+
+func violations(graph importGraph, legacy map[string]int) []string {
+	var issues []string
+	for pkg, imports := range graph {
+		for imp := range imports {
+			if permitted(pkg, imp) {
+				continue
+			}
+			edge := pkg + " -> " + imp
+			if !layered(pkg) && legacy[edge] != 0 {
+				continue
+			}
+			issues = append(issues, "forbidden dependency: "+edge)
+		}
+	}
+	issues = append(issues, serverCryptoViolations(graph)...)
+	sort.Strings(issues)
+	return issues
+}
+
+func serverRoot(pkg string) bool {
+	for _, root := range []string{
+		"internal/router", "internal/cs", "internal/store", "internal/sequencer", "internal/fanout", "internal/relay", "internal/bus", "internal/media", "internal/keys", "internal/members", "internal/inbox", "internal/registry", "internal/auth", "internal/stats",
+		"internal/application/chat", "internal/application/conversation", "internal/application/delivery", "internal/application/media", "internal/application/identity", "internal/application/audit", "internal/application/stats",
+		"internal/adapter/http/chat", "internal/adapter/http/media", "internal/adapter/http/keys", "internal/adapter/http/ops", "internal/adapter/tcp",
+	} {
+		if within(pkg, root) {
+			return true
+		}
+	}
+	return false
+}
+
+// Walk transitively: a wrapper around clientcrypto is still a crypto dependency.
+// cmd/zalo composes both CLI and server roles, so it is not a server root itself.
+func serverCryptoViolations(graph importGraph) []string {
+	var issues []string
+	for root := range graph {
+		if !serverRoot(root) {
+			continue
+		}
+		seen := map[string]bool{}
+		var visit func(string, []string)
+		visit = func(pkg string, path []string) {
+			if seen[pkg] {
+				return
+			}
+			seen[pkg] = true
+			for imp := range graph[pkg] {
+				dst := strings.TrimPrefix(imp, module)
+				if !strings.HasPrefix(imp, module) {
+					continue
+				}
+				next := append(append([]string{}, path...), dst)
+				if within(dst, "internal/e2ee") || within(dst, "internal/infrastructure/security/clientcrypto") {
+					issues = append(issues, "server imports client crypto: "+strings.Join(next, " -> "))
+				} else {
+					visit(dst, next)
+				}
+			}
+		}
+		visit(root, []string{root})
+	}
+	sort.Strings(issues)
+	return issues
+}

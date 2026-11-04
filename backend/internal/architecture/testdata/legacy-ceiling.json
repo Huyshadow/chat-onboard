@@ -1,0 +1,422 @@
+[
+  {
+    "package": "internal/auth",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 10
+  },
+  {
+    "package": "internal/bus",
+    "import": "github.com/huydang/backend/internal/metrics",
+    "task": 7
+  },
+  {
+    "package": "internal/bus",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 7
+  },
+  {
+    "package": "internal/bus",
+    "import": "github.com/huydang/backend/internal/sequencer",
+    "task": 7
+  },
+  {
+    "package": "internal/bus",
+    "import": "github.com/huydang/backend/internal/store",
+    "task": 7
+  },
+  {
+    "package": "internal/bus",
+    "import": "github.com/twmb/franz-go/pkg/kadm",
+    "task": 7
+  },
+  {
+    "package": "internal/bus",
+    "import": "github.com/twmb/franz-go/pkg/kerr",
+    "task": 7
+  },
+  {
+    "package": "internal/bus",
+    "import": "github.com/twmb/franz-go/pkg/kgo",
+    "task": 7
+  },
+  {
+    "package": "internal/cli",
+    "import": "github.com/google/uuid",
+    "task": 12
+  },
+  {
+    "package": "internal/cli",
+    "import": "github.com/huydang/backend/internal/e2ee",
+    "task": 12
+  },
+  {
+    "package": "internal/cli",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 12
+  },
+  {
+    "package": "internal/cli",
+    "import": "github.com/huydang/backend/internal/ring",
+    "task": 12
+  },
+  {
+    "package": "internal/cli",
+    "import": "github.com/huydang/backend/internal/router",
+    "task": 12
+  },
+  {
+    "package": "internal/cs",
+    "import": "github.com/huydang/backend/internal/auth",
+    "task": 11
+  },
+  {
+    "package": "internal/cs",
+    "import": "github.com/huydang/backend/internal/breaker",
+    "task": 11
+  },
+  {
+    "package": "internal/cs",
+    "import": "github.com/huydang/backend/internal/httpx",
+    "task": 11
+  },
+  {
+    "package": "internal/cs",
+    "import": "github.com/huydang/backend/internal/metrics",
+    "task": 11
+  },
+  {
+    "package": "internal/cs",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 11
+  },
+  {
+    "package": "internal/cs",
+    "import": "github.com/huydang/backend/internal/registry",
+    "task": 11
+  },
+  {
+    "package": "internal/cs",
+    "import": "github.com/huydang/backend/internal/trace",
+    "task": 11
+  },
+  {
+    "package": "internal/cs",
+    "import": "github.com/redis/go-redis/v9",
+    "task": 11
+  },
+  {
+    "package": "internal/fanout",
+    "import": "github.com/huydang/backend/internal/inbox",
+    "task": 6
+  },
+  {
+    "package": "internal/fanout",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 6
+  },
+  {
+    "package": "internal/fanout",
+    "import": "github.com/huydang/backend/internal/registry",
+    "task": 6
+  },
+  {
+    "package": "internal/fanout",
+    "import": "github.com/huydang/backend/internal/trace",
+    "task": 6
+  },
+  {
+    "package": "internal/fanout",
+    "import": "github.com/redis/go-redis/v9",
+    "task": 6
+  },
+  {
+    "package": "internal/httpx",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 14
+  },
+  {
+    "package": "internal/inbox",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 6
+  },
+  {
+    "package": "internal/inbox",
+    "import": "github.com/redis/go-redis/v9",
+    "task": 6
+  },
+  {
+    "package": "internal/keys",
+    "import": "github.com/huydang/backend/internal/auth",
+    "task": 10
+  },
+  {
+    "package": "internal/keys",
+    "import": "github.com/huydang/backend/internal/httpx",
+    "task": 10
+  },
+  {
+    "package": "internal/keys",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 10
+  },
+  {
+    "package": "internal/keys",
+    "import": "github.com/huydang/backend/internal/store",
+    "task": 10
+  },
+  {
+    "package": "internal/load",
+    "import": "github.com/google/uuid",
+    "task": 13
+  },
+  {
+    "package": "internal/load",
+    "import": "github.com/huydang/backend/internal/auth",
+    "task": 13
+  },
+  {
+    "package": "internal/load",
+    "import": "github.com/huydang/backend/internal/cli",
+    "task": 13
+  },
+  {
+    "package": "internal/load",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 13
+  },
+  {
+    "package": "internal/load",
+    "import": "github.com/jackc/pgx/v5",
+    "task": 13
+  },
+  {
+    "package": "internal/media",
+    "import": "github.com/google/uuid",
+    "task": 9
+  },
+  {
+    "package": "internal/media",
+    "import": "github.com/huydang/backend/internal/auth",
+    "task": 9
+  },
+  {
+    "package": "internal/media",
+    "import": "github.com/huydang/backend/internal/httpx",
+    "task": 9
+  },
+  {
+    "package": "internal/media",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 9
+  },
+  {
+    "package": "internal/media",
+    "import": "github.com/huydang/backend/internal/router",
+    "task": 9
+  },
+  {
+    "package": "internal/media",
+    "import": "github.com/huydang/backend/internal/store",
+    "task": 9
+  },
+  {
+    "package": "internal/members",
+    "import": "github.com/huydang/backend/internal/store",
+    "task": 5
+  },
+  {
+    "package": "internal/members",
+    "import": "golang.org/x/sync/singleflight",
+    "task": 5
+  },
+  {
+    "package": "internal/registry",
+    "import": "github.com/redis/go-redis/v9",
+    "task": 6
+  },
+  {
+    "package": "internal/relay",
+    "import": "github.com/huydang/backend/internal/fanout",
+    "task": 6
+  },
+  {
+    "package": "internal/relay",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 6
+  },
+  {
+    "package": "internal/relay",
+    "import": "github.com/huydang/backend/internal/store",
+    "task": 6
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/auth",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/breaker",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/fanout",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/httpx",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/inbox",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/metrics",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/sequencer",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/store",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "github.com/huydang/backend/internal/trace",
+    "task": 4
+  },
+  {
+    "package": "internal/router",
+    "import": "golang.org/x/sync/singleflight",
+    "task": 4
+  },
+  {
+    "package": "internal/sequencer",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 5
+  },
+  {
+    "package": "internal/sequencer",
+    "import": "github.com/huydang/backend/internal/store",
+    "task": 5
+  },
+  {
+    "package": "internal/sequencer",
+    "import": "github.com/redis/go-redis/v9",
+    "task": 5
+  },
+  {
+    "package": "internal/sim",
+    "import": "github.com/google/uuid",
+    "task": 13
+  },
+  {
+    "package": "internal/sim",
+    "import": "github.com/huydang/backend/internal/auth",
+    "task": 13
+  },
+  {
+    "package": "internal/sim",
+    "import": "github.com/huydang/backend/internal/cli",
+    "task": 13
+  },
+  {
+    "package": "internal/sim",
+    "import": "github.com/huydang/backend/internal/load",
+    "task": 13
+  },
+  {
+    "package": "internal/sim",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 13
+  },
+  {
+    "package": "internal/sim",
+    "import": "github.com/jackc/pgx/v5",
+    "task": 13
+  },
+  {
+    "package": "internal/stats",
+    "import": "github.com/huydang/backend/internal/bus",
+    "task": 7
+  },
+  {
+    "package": "internal/stats",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 7
+  },
+  {
+    "package": "internal/stats",
+    "import": "github.com/huydang/backend/internal/sequencer",
+    "task": 7
+  },
+  {
+    "package": "internal/stats",
+    "import": "github.com/twmb/franz-go/pkg/kadm",
+    "task": 7
+  },
+  {
+    "package": "internal/stats",
+    "import": "github.com/twmb/franz-go/pkg/kgo",
+    "task": 7
+  },
+  {
+    "package": "internal/store",
+    "import": "github.com/google/uuid",
+    "task": 3
+  },
+  {
+    "package": "internal/store",
+    "import": "github.com/huydang/backend/internal/proto",
+    "task": 3
+  },
+  {
+    "package": "internal/store",
+    "import": "github.com/huydang/backend/migrations",
+    "task": 3
+  },
+  {
+    "package": "internal/store",
+    "import": "github.com/jackc/pgx/v5",
+    "task": 3
+  },
+  {
+    "package": "internal/store",
+    "import": "github.com/jackc/pgx/v5/pgconn",
+    "task": 3
+  },
+  {
+    "package": "internal/store",
+    "import": "github.com/jackc/pgx/v5/pgxpool",
+    "task": 3
+  },
+  {
+    "package": "internal/testenv",
+    "import": "github.com/huydang/backend/migrations",
+    "task": 14
+  },
+  {
+    "package": "internal/testenv",
+    "import": "github.com/jackc/pgx/v5",
+    "task": 14
+  },
+  {
+    "package": "internal/testenv",
+    "import": "github.com/redis/go-redis/v9",
+    "task": 14
+  }
+]

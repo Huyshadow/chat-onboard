@@ -414,7 +414,7 @@ comment explaining what it does, why, and which artifact node or edge (①–⑭
 | Step | File | Read it for | Ask yourself |
 |---|---|---|---|
 | 0 | `migrations/001_init.sql` | The 3 tables. `PRIMARY KEY (conv_id, seq)`, the dedupe index on `(sender_user, sender_device, client_msg_id)`, `partition_epoch` | Why is the message stored once, not once per member? |
-| 1 | `internal/proto/frame.go`, `messages.go`, `envelope.go` | How bytes on a TCP stream become messages; every frame type; the core → CS envelope and identity headers (moved here in ZL-M6, so the CS no longer links the store or pgx) | What happens if `MaxFrame` is removed? |
+| 1 | `internal/contract/proto/frame.go`, `messages.go`, `envelope.go` | How bytes on a TCP stream become messages; every frame type; the core → CS envelope and identity headers (moved here in ZL-M6, so the CS no longer links the store or pgx) | What happens if `MaxFrame` is removed? |
 | 2 | `internal/cs/cs.go` → `handle`, `dispatch`, `call` (+ `internal/breaker`), `deliverLoop` | The socket lifecycle: HELLO → HELLO_OK queued → register → read loop → cleanup; a re-subscribed delivery channel closes every socket (ZL-M6) | Why is retrying `/send` on another core safe? Why must HELLO_OK be queued before `add`? Why does a silent Redis reconnect lose messages without that close? |
 | 3 | `internal/cs/session.go` | The outbox: one writer per socket, never block, cut slow clients | Why not just make `enqueue` block? |
 | 4 | `internal/registry/registry.go` | Who is on which CS: a hash with a TTL, plus compare-and-delete; HELLO `Register` claims, PING `Refresh` only keeps alive (ZL-M6) | Why must `Unregister` compare the node? What did a late PING from a dead socket do before `Refresh`? |

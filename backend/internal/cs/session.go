@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // outFrame is one frame waiting in a session's outbox.

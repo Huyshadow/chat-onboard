@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // ev builds an audit event for tests.

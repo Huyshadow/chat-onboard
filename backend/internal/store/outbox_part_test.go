@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // put appends one message for conv (partition conv%16) from alice's phone.

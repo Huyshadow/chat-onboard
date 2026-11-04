@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/testenv"
 )

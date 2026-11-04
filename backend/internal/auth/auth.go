@@ -31,7 +31,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // Issuer and Audience are the iss/aud every token must carry: a token minted for another

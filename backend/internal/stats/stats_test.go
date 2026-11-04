@@ -3,7 +3,7 @@ package stats
 import (
 	"testing"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // msg is a normal message of conv with seq.

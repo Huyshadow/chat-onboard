@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/cli"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // device is one simulated user with one socket, behaving like a well-mannered client: it keeps

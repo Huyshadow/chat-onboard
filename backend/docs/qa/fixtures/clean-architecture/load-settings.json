@@ -1,0 +1,53 @@
+{
+  "commands": [
+    [
+      "/private/tmp/backend-ca-zalo",
+      "core",
+      "--node",
+      "ca-baseline-core",
+      "--listen",
+      "127.0.0.1:58059",
+      "--media-dir",
+      "/private/tmp/backend-ca-load/media",
+      "--drain-delay",
+      "100ms"
+    ],
+    [
+      "/private/tmp/backend-ca-zalo",
+      "cs",
+      "--node",
+      "ca-baseline-cs",
+      "--listen",
+      "127.0.0.1:58060",
+      "--admin",
+      "127.0.0.1:58061",
+      "--core",
+      "http://127.0.0.1:58059",
+      "--drain-delay",
+      "100ms"
+    ],
+    [
+      "/private/tmp/backend-ca-zalo",
+      "load",
+      "--cs",
+      "127.0.0.1:58060",
+      "--steps",
+      "20",
+      "--step",
+      "1s",
+      "--drain",
+      "5s",
+      "--machine=false",
+      "--out",
+      "/private/tmp/backend-ca-load/load.json"
+    ]
+  ],
+  "env": {
+    "ZALO_PG": "isolated zalo_ca_test",
+    "ZALO_REDIS": "localhost:56379",
+    "ZALO_REDIS_DB": "11"
+  },
+  "bus": "direct",
+  "auth": false,
+  "tls": false
+}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // offlineClient is a Client with a real state file, no socket and its output captured.

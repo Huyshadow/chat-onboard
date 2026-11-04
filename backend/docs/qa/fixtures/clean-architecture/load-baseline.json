@@ -1,0 +1,51 @@
+{
+  "started": "2026-11-04T14:34:06.025215+07:00",
+  "cs": [
+    "127.0.0.1:58060"
+  ],
+  "users": 20,
+  "conv_size": 2,
+  "conv_base": 8776460000,
+  "steps": [
+    {
+      "target_per_s": 20,
+      "sent": 20,
+      "acked": 20,
+      "acked_per_s": 19.89874523487235,
+      "ack": {
+        "n": 20,
+        "p50_ns": 54798250,
+        "p95_ns": 59154916,
+        "p99_ns": 62184666,
+        "max_ns": 62184666
+      },
+      "deliver": {
+        "n": 20,
+        "p50_ns": 55592000,
+        "p95_ns": 60049000,
+        "p99_ns": 63654000,
+        "max_ns": 63654000
+      },
+      "backlog": 0,
+      "pass": true,
+      "duration_ns": 1005088500,
+      "clock_drift_ns": 16500
+    }
+  ],
+  "clock_drift_ns": 19584,
+  "knee_per_s": 20,
+  "check": {
+    "acked": 20,
+    "owed": 20,
+    "live": 20,
+    "via_sync": 0,
+    "lost": 0,
+    "duplicates": 0,
+    "unacked": 0,
+    "failed": 0,
+    "log_rows": 20,
+    "outbox_left": 0,
+    "disconnects": 0,
+    "ok": true
+  }
+}

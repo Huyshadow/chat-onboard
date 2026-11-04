@@ -34,7 +34,7 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 | `cmd/zalo/core.go`, `cs.go` | Core and Connection Server wiring; core shutdown order |
 | `cmd/zalo/config.go`, `migrate.go`, `ops.go` | Shared connection/logging configuration, schema setup, health/readiness/drain |
 | `cmd/zalo/cli.go`, `load.go`, `sim.go` | Interactive client, load runner and simulation setup |
-| `internal/proto` | Length-prefixed TCP frames, JSON payloads, identity headers and delivery envelopes |
+| `internal/contract/proto` | Length-prefixed TCP frames, JSON payloads, identity headers and delivery envelopes |
 | `internal/cs` | TCP sessions, core calls, rate limits and protocol compatibility (`compat.go`) |
 | `internal/router` | Core HTTP chat API, authorization and forwarding to the conversation owner |
 | `internal/sequencer` | Conversation ordering, 16 partitions, Redis/etcd leases and epochs |

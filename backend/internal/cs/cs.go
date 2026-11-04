@@ -32,7 +32,7 @@ import (
 	"github.com/huydang/backend/internal/breaker"
 	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/trace"
 	"github.com/redis/go-redis/v9"
