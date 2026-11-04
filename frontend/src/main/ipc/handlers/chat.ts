@@ -159,8 +159,10 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     await deps.host.configure(null);
   }
 
-  async function signIn(chat: ChatSettings): Promise<void> {
-    const generation = configuration;
+  // `generation` is the configure call this sign-in serves. A configure takes its number when it is called,
+  // not when it reaches the front of the queue, so one that arrives during the settings write is still seen.
+  // Resume and reset have no number of their own and serve whatever is current when they start running.
+  async function signIn(chat: ChatSettings, generation: number = configuration): Promise<void> {
     if (started) await stopChat();
     dbFailure = null;
     const dir = chatDirFor(deps.userDataDir, chat);
@@ -205,16 +207,16 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
   }
 
   const configure: Handler<typeof chatConfigure> = async (req) => {
-    configuration++;
+    const generation = ++configuration;
     leaving++;
     try {
-      return await serial(() => configureNow(req));
+      return await serial(() => configureNow(req, generation));
     } finally {
       leaving--;
     }
   };
 
-  const configureNow = async (req: z.output<typeof chatConfigure.request>): Promise<ChatStatus> => {
+  const configureNow = async (req: z.output<typeof chatConfigure.request>, generation: number): Promise<ChatStatus> => {
     if (req === null) {
       const previous = current();
       let cleanup = { cleared: true };
@@ -236,7 +238,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     const device = kept ? previous.device : newDevice();
     const chat: ChatSettings = { user: req.user, server: req.server, device };
     await deps.settings.setChat(chat);
-    await signIn(chat);
+    await signIn(chat, generation);
     return currentStatus();
   };
 
