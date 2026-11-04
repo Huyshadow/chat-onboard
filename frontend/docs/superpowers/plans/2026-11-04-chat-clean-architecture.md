@@ -113,10 +113,12 @@ Reviewed spec clarifications are incorporated into Tasks 1–5, 7 and 9 below. T
 
 **Interfaces:** `createWebSessionApplication(deps: WebSessionDeps): WebSessionApplication`; `snapshot(convId?: number): WebSnapshot`, `send({ convId, body, requestKey }): Promise<string>`, `retry(id: string): boolean`, `stop(): void`. Inject engine, clock, memory storage and stop callback. Plain snapshots conform to boundary schemas. Do not force desktop durable submission semantics onto browser sessions.
 
-- [ ] Test same-key/same-payload reuse, conflicting payload rejection, unknown conversation, stopped sessions, 200 outbox entries including failed entries/1000 request-key limits, 2000-message retention and existing 200-conversation/300-message snapshot behavior.
-- [ ] Run `pnpm exec vitest run tests/unit/scripts`; confirm new factory tests red.
-- [ ] Extract policy/snapshot mapping; leave cookies, validation, loopback mapping, device generation and sockets in adapters. Verify bridge restart clears temporary state.
-- [ ] Rerun script tests with loopback permission, lint/typecheck and `pnpm web:build`. Commit `refactor: isolate browser session application policies`.
+- [x] Test same-key/same-payload reuse, conflicting payload rejection, unknown conversation, stopped sessions, 200 outbox entries including failed entries/1000 request-key limits, 2000-message retention and existing 200-conversation/300-message snapshot behavior.
+- [x] Run `pnpm exec vitest run tests/unit/scripts`; confirm new factory tests red. (Red first: the new test file failed on the missing `web-session` module; then 15/15 green.)
+- [x] Extract policy/snapshot mapping; leave cookies, validation, loopback mapping, device generation and sockets in adapters. Verify bridge restart clears temporary state.
+- [x] Rerun script tests with loopback permission, lint/typecheck and `pnpm web:build`. Commit `refactor: isolate browser session application policies`. (Linux/Node 22: scripts 36/36, full suite 674 tests in 56 files, lint, typecheck and `web:build` exit 0; loopback worked without escalation.)
+
+**Adjusted scope (2026-11-05):** `WebSessionDeps` also takes `user`, `server` and a `connection()` getter, and the application exposes `recordMessage` for the adapter to wire into the engine's `persistMessage`. Failures are `WebSessionError` with a code and the same messages as before. Zod parsing of `send` input stays in the adapter and now runs before the stopped check, so an invalid payload on a closed session reports the validation error; the HTTP server already validated first. The chat-application lint allowlist now also admits `shared/chat-view`. `shared/web-chat.ts` schemas are checked against the plain types at compile time.
 
 ## Task 8: Inject renderer access and extract asynchronous data policy
 
