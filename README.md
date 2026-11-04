@@ -12,7 +12,8 @@ running with Docker Compose, and curl. Install pnpm with `npm install -g pnpm@10
 ```
 
 This builds the backend, starts PostgreSQL/Redis and two core/TCP nodes,
-applies migrations, waits for readiness, then builds and serves the browser frontend.
+applies migrations, waits for readiness, lists the empty demo Conversation 1 for
+Alice and Bob, then builds and serves the browser frontend.
 Open <http://127.0.0.1:4173> and sign in as `alice` with server `localhost:7001`.
 Use a separate browser profile for `bob`; Conversation 1 contains Alice and Bob.
 

@@ -28,6 +28,11 @@ case "${1:-up}" in
       sleep 1
     done
     [[ $backend_ready == true ]] || { echo 'Backend readiness timed out; inspect backend/.run/*.log.' >&2; exit 1; }
+    # Membership is seeded by migrate; INBOX also needs an entry to show an empty chat.
+    # NX preserves the ordering of an existing conversation without inserting a message.
+    for demo_user in alice bob; do
+      (cd backend && docker compose exec -T redis redis-cli ZADD "inbox:{$demo_user}" NX 0 1 >/dev/null)
+    done
     cd frontend
     if [[ ! -d node_modules ]]; then pnpm install --frozen-lockfile; fi
     echo 'Frontend: http://127.0.0.1:4173 · chat server: localhost:7001'
