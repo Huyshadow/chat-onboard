@@ -89,7 +89,7 @@ describe('chat attachment handlers', () => {
 
   it('tells not-found, download and copy failures apart', async () => {
     const f = fixture();
-    f.state.withFileError = new MediaError('not_found');
+    f.state.withFileError = new MediaError('not_found', 404);
     expect(await code(f.handlers.saveAttachment({ mediaId: 'm' }, ctx))).toBe('E_NOT_FOUND:That file is not available');
     f.state.withFileError = new Error('network');
     expect(await code(f.handlers.saveAttachment({ mediaId: 'm' }, ctx))).toBe('E_MEDIA_UNAVAILABLE:The file could not be downloaded');
