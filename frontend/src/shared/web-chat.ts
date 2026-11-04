@@ -1,0 +1,23 @@
+import { z } from 'zod/mini';
+import { MAX_CHAT_BODY } from './limits';
+
+const Id = z.number().check(z.int(), z.minimum(1));
+export const WebMessage = z.object({
+  key: z.string(), convId: Id, seq: z.nullable(Id), sender: z.string(),
+  body: z.string().check(z.maxLength(MAX_CHAT_BODY)), ts: z.number(),
+  state: z.enum(['sent', 'pending', 'failed']), attachment: z.nullable(z.string()),
+});
+export type WebMessage = z.infer<typeof WebMessage>;
+export const WebChatSnapshot = z.object({
+  state: z.enum(['off', 'offline', 'connecting', 'syncing', 'online']),
+  user: z.nullable(z.string()), server: z.nullable(z.string()), node: z.nullable(z.string()),
+  conversations: z.array(Id).check(z.maxLength(200)),
+  messages: z.array(WebMessage).check(z.maxLength(300)),
+});
+export type WebChatSnapshot = z.infer<typeof WebChatSnapshot>;
+export type WebAction =
+  | { type: 'configure'; user: string; server: string }
+  | { type: 'send'; convId: number; body: string; requestKey: string }
+  | { type: 'retry'; clientMsgId: string }
+  | { type: 'signOut' };
+export const SIGNED_OUT: WebChatSnapshot = { state: 'off', user: null, server: null, node: null, conversations: [], messages: [] };

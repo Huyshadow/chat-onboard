@@ -1,0 +1,193 @@
+# backend on Kubernetes (ZL-M8 A17, handbook ch14). A learning manifest for kind, not production:
+# Postgres and Redis run inside the cluster without persistence, and media is an emptyDir per core
+# (the README's "every core must share it" needs object storage in a real deployment).
+#
+#   scripts/k8s.sh up        build the image, create a kind cluster, apply this file
+#   scripts/k8s.sh drill     rolling restart of every core and CS while `zalo load` runs; 0 lost
+#   scripts/k8s.sh down      delete the cluster
+#
+# What each object teaches:
+#   core StatefulSet  stable names (core-0, core-1) because a core's --node must be unique and
+#                     stable, and other cores reach the lease owner at core-N.core:8001
+#   probes            readinessProbe → /readyz (fails the moment SIGTERM arrives: drainAfter),
+#                     livenessProbe → /healthz (never checks dependencies: a core whose Redis is
+#                     down is alive, killing it would not help)
+#   terminationGracePeriodSeconds  must exceed --drain-delay + HTTP drain (≤5s) + lease release
+#   PodDisruptionBudget            a voluntary disruption (node drain, rollout) keeps one up
+#   cs Deployment     CS pods are interchangeable; clients reconnect and SYNC when one goes
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: zalo}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: zalo}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - {name: POSTGRES_USER, value: zalo}
+            - {name: POSTGRES_PASSWORD, value: zalo}
+            - {name: POSTGRES_DB, value: zalo}
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: ["pg_isready", "-U", "zalo"]}
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: zalo}
+spec:
+  type: NodePort          # host 127.0.0.1:55532 (deploy/k8s/kind.yaml), for load's after-run check
+  selector: {app: postgres}
+  ports: [{port: 5432, nodePort: 30432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis, namespace: zalo}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis}}
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [{containerPort: 6379}]
+          readinessProbe:
+            exec: {command: ["redis-cli", "ping"]}
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis, namespace: zalo}
+spec:
+  selector: {app: redis}
+  ports: [{port: 6379}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: migrate, namespace: zalo}
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: backend:dev
+          imagePullPolicy: Never
+          args: ["migrate"]
+          env:
+            - {name: ZALO_PG, value: "postgres://zalo:zalo@postgres:5432/zalo"}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: core, namespace: zalo}
+spec:
+  clusterIP: None          # headless: gives each core pod a DNS name, core-N.core
+  selector: {app: core}
+  ports: [{name: http, port: 8001}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: core, namespace: zalo}
+spec:
+  serviceName: core
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: core}}
+  template:
+    metadata: {labels: {app: core}}
+    spec:
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: core
+          image: backend:dev
+          imagePullPolicy: Never
+          env:
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: ZALO_PG, value: "postgres://zalo:zalo@postgres:5432/zalo"}
+            - {name: ZALO_REDIS, value: "redis:6379"}
+            - {name: GOMEMLIMIT, value: "100MiB"}
+          args: ["core", "--node", "$(POD_NAME)", "--listen", "0.0.0.0:8001",
+                 "--advertise", "http://$(POD_NAME).core.zalo.svc.cluster.local:8001",
+                 "--media-dir", "/data/media", "--drain-delay", "3s"]
+          ports: [{containerPort: 8001, name: http}]
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8001}
+            periodSeconds: 1
+            failureThreshold: 1
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8001}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts: [{name: media, mountPath: /data/media}]
+      volumes: [{name: media, emptyDir: {}}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: core, namespace: zalo}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: core}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cs, namespace: zalo}
+spec:
+  replicas: 2
+  strategy: {rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app: cs}}
+  template:
+    metadata: {labels: {app: cs}}
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: cs
+          image: backend:dev
+          imagePullPolicy: Never
+          env:
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: ZALO_REDIS, value: "redis:6379"}
+            - {name: GOMEMLIMIT, value: "50MiB"}
+          args: ["cs", "--node", "$(POD_NAME)", "--listen", "0.0.0.0:7001", "--admin", "0.0.0.0:9101",
+                 "--core", "http://core-0.core.zalo.svc.cluster.local:8001,http://core-1.core.zalo.svc.cluster.local:8001",
+                 "--media", "http://core-0.core.zalo.svc.cluster.local:8001", "--drain-delay", "2s",
+                 "--send-rate", "-1"]
+          ports: [{containerPort: 7001, name: tcp}, {containerPort: 9101, name: admin}]
+          readinessProbe:
+            httpGet: {path: /readyz, port: 9101}
+            periodSeconds: 1
+            failureThreshold: 1
+          livenessProbe:
+            httpGet: {path: /healthz, port: 9101}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cs, namespace: zalo}
+spec:
+  type: NodePort          # host 127.0.0.1:17801; kube-proxy sends each new connection to a READY pod
+  selector: {app: cs}
+  ports: [{name: tcp, port: 7001, nodePort: 30701}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: cs, namespace: zalo}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: cs}}

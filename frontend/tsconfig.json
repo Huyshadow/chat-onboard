@@ -1,0 +1,28 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2023"
+    ],
+    "types": [
+      "node",
+      "@electron-forge/plugin-vite/forge-vite-env"
+    ]
+  },
+  "include": [
+    "src/main",
+    "src/preload",
+    "src/chat",
+    "src/db",
+    "src/platform",
+    "src/shared",
+    "tests/unit",
+    "tests/contract",
+    "tests/stress",
+    "scripts",
+    "*.config.ts",
+    "forge.config.ts",
+    "tests/lab"
+  ],
+  "exclude": []
+}

@@ -1,0 +1,161 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openChatDatabase, type ChatDatabase } from '../../../src/db/database';
+import { createLogger } from '../../../src/platform/logger';
+import { MAX_UNSENT_LISTED, PREVIEW_CHARS } from '../../../src/shared/limits';
+import { chatConversations, chatMessages } from '../../../src/shared/ipc/channels/chat';
+import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
+
+function msg(convId: number, seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
+  return { convId, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
+}
+
+describe('chat database queries', () => {
+  let dir: string;
+  let file: string;
+  let db: ChatDatabase;
+  const key = randomBytes(32);
+  let lines: string[] = [];
+  const log = createLogger([(line) => lines.push(line)]);
+  const warns = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l['event'] === 'db.row_unreadable');
+
+  const seed = (
+    convId: number,
+    seqs: number[],
+    meta: { cursor: number; lastSeq: number; readSeq: number },
+    make: (seq: number) => StoredMessage = (seq) => msg(convId, seq),
+  ) => db.appendPage({ convId, messages: seqs.map(make), meta: { convId, ...meta } });
+
+  beforeEach(() => {
+    lines = [];
+    dir = mkdtempSync(join(tmpdir(), 'deskflow-dbq-'));
+    file = join(dir, 'chat.db');
+    db = openChatDatabase({ file, key, log });
+  });
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('lists conversations newest first with an 80-char preview and unread from the state', () => {
+    seed(1, [1], { cursor: 1, lastSeq: 4, readSeq: 1 }, (s) => msg(1, s, { ts: 10, body: 'x'.repeat(200) }));
+    seed(
+      2,
+      [1],
+      { cursor: 1, lastSeq: 1, readSeq: 5 },
+      (s) => msg(2, s, { ts: 20, body: '', attachment: { mediaId: randomUUID(), name: 'pic.png', size: 3, mime: 'image/png', sha256: 'a'.repeat(64) } }),
+    );
+    seed(3, [1], { cursor: 1, lastSeq: 1, readSeq: 0 }, (s) => msg(3, s, { ts: 10 }));
+    const { items } = db.conversations();
+    expect(items.map((i) => i.convId)).toEqual([2, 1, 3]);
+    expect(items[0]).toMatchObject({ preview: 'pic.png', lastTs: 20, unread: 0 });
+    expect(items[1]).toMatchObject({ preview: 'x'.repeat(PREVIEW_CHARS), lastTs: 10, unread: 3, lastSeq: 4, readSeq: 1 });
+  });
+
+  it('lists a stored attachment as its id, name, size and kind, never its hash', () => {
+    const mediaId = randomUUID();
+    seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) =>
+      s === 2 ? msg(1, s, { attachment: { mediaId, name: 'clip.mp4', size: 9, mime: 'video/mp4', sha256: 'b'.repeat(64) } }) : msg(1, s),
+    );
+    const { messages } = db.messages('me', { convId: 1, limit: 10 });
+    expect(messages[0]?.attachment).toBeNull();
+    expect(messages[1]?.attachment).toEqual({ mediaId, name: 'clip.mp4', size: 9, kind: 'video' });
+  });
+
+  it('pages below the cursor, oldest first, hasMore while rows remain, and never above the cursor', () => {
+    seed(1, [1, 2, 3, 4, 5], { cursor: 3, lastSeq: 5, readSeq: 0 });
+    const first = db.messages('me', { convId: 1, limit: 10 });
+    expect(first.messages.map((m) => m.seq)).toEqual([1, 2, 3]);
+    expect(first.hasMore).toBe(false);
+    const small = db.messages('me', { convId: 1, limit: 2 });
+    expect(small.messages.map((m) => m.seq)).toEqual([2, 3]);
+    expect(small.hasMore).toBe(true);
+    const older = db.messages('me', { convId: 1, beforeSeq: 2, limit: 2 });
+    expect(older.messages.map((m) => m.seq)).toEqual([1]);
+    expect(older.hasMore).toBe(false);
+    expect(db.messages('me', { convId: 9, limit: 2 })).toEqual({ messages: [], hasMore: false });
+  });
+
+  it('the first page carries the newest 100 unsent entries after the history, marked by their state', () => {
+    seed(1, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
+    const lastIndex = MAX_UNSENT_LISTED + 4;
+    const outbox: OutboxEntry[] = Array.from({ length: MAX_UNSENT_LISTED + 5 }, (_, i) => ({
+      clientMsgId: `c-${i}`,
+      convId: 1,
+      body: `unsent ${i}`,
+      ts: 100 + i,
+      state: i === lastIndex ? 'uploading' : 'pending',
+      ...(i === lastIndex ? { attachment: { path: '/secret/file.png', name: 'f.png', size: 2, mime: 'image/png' } } : {}),
+    }));
+    db.saveState({ convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }], outbox, lastClientId: 0, recentRequests: [] });
+    const page = db.messages('me', { convId: 1, limit: 10 });
+    expect(page.messages).toHaveLength(1 + MAX_UNSENT_LISTED);
+    const unsent = page.messages.slice(1);
+    expect(unsent[0]).toMatchObject({ seq: null, clientMsgId: 'c-5', mine: true, state: 'pending', sender: 'me' });
+    expect(unsent[unsent.length - 1]).toMatchObject({ state: 'uploading', attachment: { mediaId: null, name: 'f.png', size: 2, kind: 'image' } });
+    expect(JSON.stringify(page)).not.toContain('/secret');
+    expect(db.messages('me', { convId: 1, beforeSeq: 5, limit: 10 }).messages.every((m) => m.seq !== null)).toBe(true);
+  });
+
+  it('skips a tampered row and logs db.row_unreadable once', () => {
+    seed(1, [1, 2, 3], { cursor: 9, lastSeq: 9, readSeq: 0 });
+    const raw = new DatabaseSync(file);
+    raw.exec('UPDATE messages SET seq = 9 WHERE seq = 2');
+    raw.close();
+    const page = db.messages('me', { convId: 1, limit: 10 });
+    expect(page.messages.map((m) => m.seq)).toEqual([1, 3]);
+    expect(warns()).toHaveLength(1);
+    expect(warns()[0]).toMatchObject({ convId: 1, seq: 9, skipped: 1 });
+  });
+
+  it('listMessages logs db.row_unreadable once when the stored cursor fails its schema', () => {
+    seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 });
+    const raw = new DatabaseSync(file);
+    raw.exec('UPDATE conv_state SET cursor = -5 WHERE conv_id = 1');
+    raw.close();
+    expect(db.messages('me', { convId: 1, limit: 10 }).messages).toEqual([]);
+    expect(warns()).toEqual([expect.objectContaining({ table: 'conv_state', convId: 1, skipped: 1 })]);
+  });
+
+  it('pages and the list answer with a tampered ts, sender, client id, state or cursor skipped, and still pass the channel schemas', () => {
+    seed(1, [1, 2, 3, 4], { cursor: 4, lastSeq: 4, readSeq: 0 });
+    seed(2, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
+    seed(3, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
+    db.saveState({
+      convs: [],
+      outbox: [
+        { clientMsgId: 'o1', convId: 1, body: 'x', ts: 1, state: 'pending' },
+        { clientMsgId: 'o2', convId: 1, body: 'y', ts: 2, state: 'pending' },
+      ],
+      lastClientId: 0,
+      recentRequests: [],
+    });
+    const raw = new DatabaseSync(file);
+    raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 1 AND seq = 1");
+    raw.exec(`UPDATE messages SET sender = '${'s'.repeat(70)}' WHERE conv_id = 1 AND seq = 2`);
+    raw.exec(`UPDATE messages SET client_msg_id = '${'c'.repeat(300)}' WHERE conv_id = 1 AND seq = 3`);
+    raw.exec("UPDATE outbox SET state = 'bogus' WHERE client_msg_id = 'o1'");
+    raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 2");
+    raw.exec('UPDATE conv_state SET cursor = -1 WHERE conv_id = 3');
+    raw.close();
+    const page = db.messages('me', { convId: 1, limit: 10 });
+    expect(chatMessages.response.safeParse(page).success).toBe(true);
+    expect(page.messages.map((m) => m.seq)).toEqual([4, null]);
+    expect(warns()).toHaveLength(1);
+    lines = [];
+    const list = db.conversations();
+    expect(chatConversations.response.safeParse(list).success).toBe(true);
+    expect(list.items.map((i) => i.convId).sort()).toEqual([1, 2, 3]);
+    expect(list.items.find((i) => i.convId === 2)?.preview).toBeNull();
+    expect(db.messages('me', { convId: 3, limit: 10 }).messages).toEqual([]);
+  });
+
+  it('mine is true for the signed-in user only', () => {
+    seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) => msg(1, s, { sender: s === 1 ? 'me' : 'bob' }));
+    expect(db.messages('me', { convId: 1, limit: 10 }).messages.map((m) => m.mine)).toEqual([true, false]);
+  });
+});

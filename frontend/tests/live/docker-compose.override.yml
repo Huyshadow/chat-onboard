@@ -1,0 +1,27 @@
+# A separate Docker project and host ports keep chaos tests away from the demo.
+services:
+  postgres:
+    ports: !override ["127.0.0.1:55442:5432"]
+  postgres-replica:
+    ports: !override ["127.0.0.1:55443:5432"]
+  redis:
+    ports: !override ["127.0.0.1:56389:6379"]
+  etcd:
+    ports: !override ["127.0.0.1:52389:2379"]
+  kafka-1:
+    ports: !override ["127.0.0.1:59102:59102"]
+    environment:
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59102,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,EXTERNAL://localhost:59102
+  kafka-2:
+    ports: !override ["127.0.0.1:59103:59103"]
+    environment:
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59103,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,EXTERNAL://localhost:59103
+  kafka-3:
+    ports: !override ["127.0.0.1:59104:59104"]
+    environment:
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59104,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,EXTERNAL://localhost:59104
+  kafka-ui:
+    ports: !override ["127.0.0.1:58090:8080"]

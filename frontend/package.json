@@ -1,0 +1,73 @@
+{
+  "name": "deskflow-chat-learning",
+  "productName": "Chat Learning",
+  "version": "0.1.0",
+  "description": "DeskFlow chat extraction: web, macOS Electron, TCP framing, HTTP media and encrypted SQLite",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "Huy Dang",
+  "main": ".vite/build/main.cjs",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "electron-forge start",
+    "web:build": "vite build --config vite.browser.config.ts && vite build --config vite.web-server.config.ts",
+    "web": "pnpm web:build && node .run/web-chat/server/main.mjs",
+    "package": "electron-forge package",
+    "make": "electron-forge make",
+    "test": "vitest run",
+    "test:transport": "DESKFLOW_TEST_TRANSPORT=tcp vitest run tests/unit/chat/chat-client.test.ts tests/unit/chat/media-client.test.ts",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json",
+    "e2e": "pnpm web:build && electron-forge package && playwright test",
+    "stress": "vitest run --config vitest.stress.config.ts",
+    "lint": "eslint .",
+    "e2e:quick": "playwright test",
+    "build:mac": "electron-forge make --platform=darwin",
+    "test:live": "bash scripts/test-live.sh"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "electron-winstaller",
+      "esbuild",
+      "fs-xattr",
+      "macos-alias"
+    ]
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron-forge/maker-dmg": "8.0.1",
+    "@electron-forge/maker-zip": "8.0.1",
+    "@electron-forge/plugin-fuses": "8.0.1",
+    "@electron-forge/plugin-vite": "8.0.1",
+    "@electron-forge/shared-types": "8.0.1",
+    "@electron/fuses": "2.1.3",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.63.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.0",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "@vitest/coverage-v8": "5.0.2",
+    "electron": "43.8.1",
+    "eslint": "10.12.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "fake-indexeddb": "6.2.5",
+    "globals": "17.12.0",
+    "happy-dom": "20.14.6",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.71.1",
+    "vite": "7.3.6",
+    "vitest": "5.0.2"
+  }
+}

@@ -1,0 +1,183 @@
+# Two containers are the whole data plane of this tiny clone.
+# Ports are shifted (55432, 56379) because a local Postgres and Redis already own 5432/6379.
+# Every port binds 127.0.0.1 only (ZL-M6): the demo password is zalo/zalo and Redis has none, so
+# nothing here may be reachable from the network. To open it on purpose, drop the prefix.
+# ZL-M5: a real 3-broker Kafka cluster, only with `docker compose --profile kafka up -d --wait`.
+# Combined KRaft mode: each node is broker AND controller (3-voter quorum). Two listeners per
+# broker: INTERNAL for containers (other brokers, kafka-ui), EXTERNAL for the cores and CLIs on
+# the host. No volume: `docker compose down` wipes Kafka; rerun `bin/zalo kafka init` after it.
+x-kafka-env: &kafka-env
+  KAFKA_PROCESS_ROLES: broker,controller
+  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+  KAFKA_MIN_INSYNC_REPLICAS: 2
+  KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"   # Kafka's default; explicit so it is visible
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"        # a typo in a topic name fails loudly
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+x-kafka-health: &kafka-health
+  test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+  interval: 5s
+  timeout: 10s
+  retries: 30
+  start_period: 10s
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: zalo
+      POSTGRES_PASSWORD: zalo
+      POSTGRES_DB: zalo
+    # ZL-M8: our own pg_hba.conf, the image's default plus replication for the `replica` profile.
+    command: ["postgres", "-c", "hba_file=/etc/zalo/pg_hba.conf"]
+    volumes: ["./deploy/pg_hba.conf:/etc/zalo/pg_hba.conf:ro"]
+    ports: ["127.0.0.1:55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zalo"]
+      interval: 2s
+      retries: 20
+  # ZL-M8 (handbook ch09 replication): a streaming read replica of `postgres`, cloned with
+  # pg_basebackup on first start, applying the primary's WAL 2 seconds late on purpose, so replica
+  # lag is something you can see: `docker compose --profile replica up -d --wait`, then core
+  # `--pg-replica postgres://zalo:zalo@localhost:55433/zalo`. Read-only; SYNC pages come from it.
+  postgres-replica:
+    image: postgres:17-alpine
+    profiles: ["replica"]
+    user: postgres
+    environment:
+      PGPASSWORD: zalo
+    entrypoint: ["sh", "-c", "if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then rm -rf /var/lib/postgresql/data/* && pg_basebackup -h postgres -U zalo -D /var/lib/postgresql/data -R -X stream && chmod 0700 /var/lib/postgresql/data; fi; exec postgres -c recovery_min_apply_delay=2s -c hba_file=/etc/zalo/pg_hba.conf"]
+    volumes: ["./deploy/pg_hba.conf:/etc/zalo/pg_hba.conf:ro"]
+    ports: ["127.0.0.1:55433:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zalo -h 127.0.0.1"]
+      interval: 2s
+      retries: 30
+    depends_on:
+      postgres: {condition: service_healthy}
+  # ZL-M8 (handbook ch10 consensus): etcd, a Raft-replicated store, for `zalo core --lease etcd`.
+  # One member is enough to learn the API and the fencing story; Raft's majority rule needs three
+  # to survive a failure (the same 2f+1 as the KRaft brokers). Clients use the v3 JSON gateway.
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.17
+    profiles: ["etcd"]
+    command: ["etcd", "--name", "etcd-1", "--data-dir", "/etcd-data",
+              "--listen-client-urls", "http://0.0.0.0:2379", "--advertise-client-urls", "http://etcd:2379"]
+    ports: ["127.0.0.1:52379:2379"]
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 2s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:56379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 20
+  kafka-1:
+    image: apache/kafka:4.1.2
+    profiles: ["kafka"]
+    hostname: kafka-1
+    ports: ["127.0.0.1:59092:59092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 1
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,EXTERNAL://localhost:59092
+    healthcheck: *kafka-health
+  kafka-2:
+    image: apache/kafka:4.1.2
+    profiles: ["kafka"]
+    hostname: kafka-2
+    ports: ["127.0.0.1:59093:59093"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 2
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59093,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,EXTERNAL://localhost:59093
+    healthcheck: *kafka-health
+  kafka-3:
+    image: apache/kafka:4.1.2
+    profiles: ["kafka"]
+    hostname: kafka-3
+    ports: ["127.0.0.1:59094:59094"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 3
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59094,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,EXTERNAL://localhost:59094
+    healthcheck: *kafka-health
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.4.2
+    profiles: ["kafka"]
+    ports: ["127.0.0.1:58080:8080"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: zalo
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+    depends_on: [kafka-1, kafka-2, kafka-3]
+
+  # ZL-M7 A17: the app itself in containers, with cgroup limits to drill (handbook ch04, ch14).
+  # `docker compose --profile app up -d --build --wait`. Run it INSTEAD of scripts/demo.sh, not
+  # beside it: it uses the same Postgres database (Redis DB 3 keeps its leases apart).
+  #   - cpus: 0.5   → Go ≥ 1.25 reads the cgroup quota: /debug/vars runtime.gomaxprocs is 2 (its floor), not
+  #                   the host's core count (older Go ran N threads into a 0.5-CPU quota: throttling)
+  #   - mem_limit   → the cgroup OOM-kills the process past it; GOMEMLIMIT (a bit below) makes the
+  #                   GC work harder first. Unset it and compare `docker stats` under `zalo load`.
+  #   - stop_grace_period must exceed --drain-delay (1s) + HTTP drain (≤5s) + lease release (≤2s),
+  #     the same rule as Kubernetes' terminationGracePeriodSeconds.
+  migrate-app:
+    build: .
+    profiles: ["app"]
+    command: ["migrate"]
+    environment: &app-env
+      ZALO_PG: postgres://zalo:zalo@postgres:5432/zalo
+      ZALO_REDIS: redis:6379
+      ZALO_REDIS_DB: "3"
+    depends_on:
+      postgres: {condition: service_healthy}
+  core-app:
+    build: .
+    profiles: ["app"]
+    command: ["core", "--node", "core-app", "--listen", "0.0.0.0:8001", "--advertise", "http://core-app:8001", "--media-dir", "/data/media"]
+    environment:
+      <<: *app-env
+      GOMEMLIMIT: 100MiB
+    mem_limit: 128m
+    cpus: 0.5
+    stop_grace_period: 10s
+    ports: ["127.0.0.1:18801:8001"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8001/readyz"]
+      interval: 2s
+      retries: 20
+    depends_on:
+      migrate-app: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+  cs-app:
+    build: .
+    profiles: ["app"]
+    command: ["cs", "--node", "cs-app", "--listen", "0.0.0.0:7001", "--core", "http://core-app:8001",
+              "--media", "http://127.0.0.1:18801", "--admin", "0.0.0.0:9101"]
+    environment:
+      <<: *app-env
+      GOMEMLIMIT: 50MiB
+    mem_limit: 64m
+    cpus: 0.5
+    stop_grace_period: 5s
+    ports: ["127.0.0.1:17701:7001", "127.0.0.1:19901:9101"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9101/readyz"]
+      interval: 2s
+      retries: 20
+    depends_on:
+      core-app: {condition: service_healthy}
+

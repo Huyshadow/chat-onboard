@@ -1,0 +1,47 @@
+# Chat Learning
+
+Standalone Electron and browser chat app for learning HTTP, TCP framing,
+ACK/DELIVER, and local persistence. Keep code easy to navigate and trace.
+Read `README.md` for commands and `docs/message-flow.md` for the message flow.
+
+## Working preferences
+
+- Act on clear requests and finish implementation and verification before reporting back.
+- Use relevant available skills without asking the user to select or enable them.
+- The user authorizes routine project skill configuration, formatting conventions,
+  and agent-rule updates as needed; make changes reviewable and summarize them afterward.
+- Keep configuration changes relevant to the task and preserve existing settings.
+  This preference does not bypass tool permissions or authorize unrelated external actions.
+- Keep updates and final answers short. Report what changed and the checks that passed.
+
+## Code organization and style
+
+- Follow existing TypeScript, React, CSS and ESLint conventions. Avoid unrelated reformatting.
+- Keep renderer chat components in `src/renderer/features/chat/components/`,
+  hooks in `hooks/`, IndexedDB code in `cache/`, worker search in `search/`,
+  and pure helpers in `utils/`. See `src/renderer/README.md` for the reading order.
+- Use descriptive filenames; distinguish UI copy, message models and display helpers.
+- Import modules directly. Avoid adding wrapper layers or barrel files just for file moves.
+- When moving files, update imports, test mocks, worker URLs and documentation together.
+- Keep behavior unchanged during organization-only refactors.
+
+## Runtime boundaries
+
+- `src/main/` owns Electron lifecycle, privileged APIs and worker composition.
+- `src/preload/` exposes validated desktop APIs to the sandboxed renderer.
+- `src/chat/` owns transport, framing, reconnect and the chat engine.
+- `src/db/` owns the desktop SQLite store. Renderer IndexedDB is a cache.
+- `scripts/web/` owns the browser HTTP bridge; its sessions use temporary memory.
+- The external backend backend is a separate repository.
+
+## Verification
+
+- Use pnpm with the versions documented in `README.md`.
+- Run `pnpm lint`, `pnpm typecheck`, and relevant existing tests for code changes.
+- For renderer restructuring, run `pnpm test`, `pnpm web:build`, and
+  `pnpm exec vite build --config vite.renderer.config.ts --outDir .run/renderer-check`.
+- HTTP server tests need loopback ports. If the sandbox blocks them with `EPERM`,
+  request the required tool escalation and rerun; do not describe blocked tests as passing.
+- Run packaged Electron or real-backend checks when the change affects those flows.
+  Fixture tests alone do not verify the external backend.
+- Do not add tests that only mirror file moves. Use the existing checks to catch broken paths.

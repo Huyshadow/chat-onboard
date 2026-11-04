@@ -1,0 +1,1022 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>backend + DeskFlow · QA and security report · 24 October 2026</title>
+<style>*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:#182939;background:#f3f6f9;font:16px/1.6 system-ui,-apple-system,sans-serif}header{background:#102c42;color:#fff;padding:58px max(24px,calc((100vw - 1140px)/2)) 46px}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-1.6px;line-height:1.12;max-width:850px;margin:15px 0}h2{font-size:27px;line-height:1.3;letter-spacing:-.6px;margin:0 0 18px}h3{font-size:20px;margin:28px 0 8px}.eyebrow{color:#b9d9ed;text-transform:uppercase;font-size:12px;letter-spacing:2px;font-weight:700}.subtitle{color:#cee0ec;max-width:800px}.pill{display:inline-block;border-radius:30px;padding:5px 13px;background:#fff0cd;color:#714c00;font-weight:750;font-size:13px}nav{background:white;border-bottom:1px solid #dce4eb;padding:14px max(24px,calc((100vw - 1140px)/2));display:flex;flex-wrap:wrap;gap:12px 25px}a{color:#086994;text-decoration-thickness:1px;text-underline-offset:3px}main{max-width:1188px;margin:auto;padding:28px 24px 65px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:24px}.card,section{background:white;border:1px solid #dce4eb;border-radius:12px}.card{padding:22px}.value{font-weight:750;font-size:30px;letter-spacing:-1px}.label,.muted{color:#577084;font-size:14px}section{padding:30px;margin:22px 0;scroll-margin-top:20px}.callout{border-left:4px solid #bd7b00;background:#fff7e6;padding:18px 20px}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px;margin:18px 0}th{text-align:left;background:#edf3f7;font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:#426074}td,th{padding:12px 14px;border-bottom:1px solid #e1e8ee;vertical-align:top}td:first-child{font-weight:650}code{font:13px ui-monospace,monospace;background:#edf2f6;border-radius:4px;padding:3px 5px;overflow-wrap:anywhere}details{border-top:1px solid #dce4eb;margin-top:20px;padding-top:16px}summary{cursor:pointer;font-weight:700}pre{background:#102c42;color:#dbeaf4;white-space:pre-wrap;overflow-wrap:anywhere;padding:20px;border-radius:8px;font:13px/1.6 ui-monospace,monospace}footer{color:#577084;font-size:13px}li{margin-bottom:9px}.bar{background:#e9eff4;height:9px;border-radius:5px;overflow:hidden}.bar span{display:block;height:100%;background:#177da1}@media(max-width:760px){.cards{grid-template-columns:repeat(2,1fr)}section{padding:20px}header{padding-top:36px}}@media(max-width:420px){.cards{grid-template-columns:1fr}}@media print{body{background:white;font-size:11px}header{padding:25px}nav{display:none}section{break-inside:auto;border:0;padding:15px 0}details{display:block}pre{background:#f1f4f7;color:#182939}.cards{grid-template-columns:repeat(4,1fr)}a{color:inherit}}</style>
+</head>
+<body>
+<header>
+<div class="eyebrow">Engineering assurance · 24 October 2026</div>
+<h1>backend + DeskFlow<br>QA &amp; security report</h1>
+<p class="subtitle">Service-backed verification, adversarial regressions, 1,000-user load and real crash recovery. Fresh results are distinguished from historical evidence.</p>
+<span class="pill">INCOMPLETE · release sign-off withheld</span>
+</header>
+<nav aria-label="Report sections">
+<a href="#decision">Decision</a>
+<a href="#verification">Verification</a>
+<a href="#findings">Findings &amp; fixes</a>
+<a href="#load">Load &amp; recovery</a>
+<a href="#coverage">Coverage</a>
+<a href="#next">Remaining work</a>
+<a href="#evidence">Evidence</a>
+</nav>
+<main>
+<div class="cards">
+<div class="card">
+<div class="value">1,000</div>
+<div class="label">Network users · 20 real DeskFlow runtimes</div>
+</div>
+<div class="card">
+<div class="value">1,834</div>
+<div class="label">DeskFlow tests after regression fix</div>
+</div>
+<div class="card">
+<div class="value">4</div>
+<div class="label">New fixes: logging and QA harnesses</div>
+</div>
+<div class="card">
+<div class="value">86.94%</div>
+<div class="label">DeskFlow function coverage · fresh V8 run</div>
+</div>
+</div>
+<section id="decision">
+<h2>Decision: further work is required</h2>
+<div class="callout">Do not infer release readiness from complete message recovery. Latency, media availability, packaged application behavior and coverage gaps are separate gates.</div>
+<p>The earlier cursor resource/lifecycle and fleet ACK fixes have service-backed regression coverage. This continuation repaired a real log-rotation defect and three test-harness defects. The first fresh load and chaos runs produced valid failures; their results remain included even if a later run improves.</p>
+<p>Baseline branches: <code>zl-m7-handbook @ 05b46c3</code> and <code>qa-1000-users @ d480737</code>. Local fix commits: server fbe5e8d / e703954; DeskFlow da004be / e151a7b. Nothing was pushed.</p>
+</section>
+<section id="verification">
+<h2>Verification matrix</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+<th>Evidence / scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Server vet + full race suite</td>
+<td>PASS</td>
+<td>Verbose service-backed run; Postgres, Redis, Kafka, replica, etcd; fresh coverage.</td>
+</tr>
+<tr>
+<td>DeskFlow lint / types / full suite</td>
+<td>PASS</td>
+<td>113 files; 1,834 tests including the 33 previously blocked TCP/HTTP cases.</td>
+</tr>
+<tr>
+<td>DeskFlow stress</td>
+<td>PASS</td>
+<td>67 tests; earlier expanded 300-seed results remain historical evidence.</td>
+</tr>
+<tr>
+<td>Server E2E + DeskFlow interop</td>
+<td>PASS</td>
+<td>31 passed, 0 failed, 0 skipped top-level tests.</td>
+</tr>
+<tr>
+<td>Live interop lab</td>
+<td>PASS</td>
+<td>All six real runtime / server interop cases.</td>
+</tr>
+<tr>
+<td>Healthy 1,000 users / 20 runtimes</td>
+<td>PASS</td>
+<td>Fresh ACK samples required; direct fan-out, auth disabled.</td>
+</tr>
+<tr>
+<td>Chaos 1,000 users / 20 runtimes</td>
+<td>FAIL</td>
+<td>Actual CS/core kills and restarts; final latency and correctness checks retained.</td>
+</tr>
+<tr>
+<td>Packaged Electron suite</td>
+<td>PASS</td>
+<td>61 passed; six opt-in skips subsequently passed in the separate live run.</td>
+</tr>
+<tr>
+<td>Packaged live chat</td>
+<td>PASS</td>
+<td>All six live-server cases passed (17.5s), serially against healthy infrastructure.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p class="muted">Raw logs: <a href="../../.run/qa/gate-final.log">Server vet + full race suite</a> · <a href="../../.run/qa/deskflow.log">DeskFlow lint / types / full suite</a> · <a href="../../.run/qa/deskflow.log">DeskFlow stress</a> · <a href="../../.run/qa/e2e.log">Server E2E + DeskFlow interop</a> · <a href="../../.run/qa/live.log">Live interop lab</a> · <a href="../../.run/qa/sim.log">Healthy 1,000 users / 20 runtimes</a> · <a href="../../.run/qa/chaos.log">Chaos 1,000 users / 20 runtimes</a> · <a href="../../.run/qa/electron.log">Packaged Electron suite</a> · <a href="../../.run/qa/electron-live.log">Packaged live chat</a>
+</p>
+</section>
+<section id="findings">
+<h2>Confirmed findings and corrections</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>State</th>
+<th>Evidence and behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SEC-1</td>
+<td>Fixed previously</td>
+<td>Pending READ/DELIVERED keys could grow without bound. The pending map is capped at 256 keys; overflow closes the session. Detached active work can hold another batch.</td>
+</tr>
+<tr>
+<td>SEC-2</td>
+<td>Fixed previously</td>
+<td>Disconnect did not cancel cursor work. Session cancellation now clears queued work and cancels an in-flight request.</td>
+</tr>
+<tr>
+<td>PERF-1</td>
+<td>Live verification</td>
+<td>Fast fleet ACKs were dropped before send-reply polling finished. Correlation now accepts either event order and samples each ID once; incomplete populations are rejected.</td>
+</tr>
+<tr>
+<td>LOG-1</td>
+<td>Fixed this continuation</td>
+<td>Rotation replay appended the entire queued burst without rechecking the file size. A deterministic burst produced 1,056 bytes against a 100-byte cap. Replay now passes through the normal admission/rotation path; all 30 retained records stay ordered.</td>
+</tr>
+<tr>
+<td>QA-1</td>
+<td>Fixed this continuation</td>
+<td>E2E inherited the demo read-replica URL while its primary used zalo_e2e. Isolated child processes now clear ZALO_PG_REPLICA; regression failed before and passed after.</td>
+</tr>
+<tr>
+<td>QA-2</td>
+<td>Fixed this continuation</td>
+<td>The live rate-limit lab flooded a port with 120 concurrent requests, exceeding its 64-request safety bound. Four conversation producers now await local replies while retaining 120 network sends and the server retry assertion.</td>
+</tr>
+<tr>
+<td>QA-3</td>
+<td>Fixed this continuation</td>
+<td>grep -q under pipefail gave a healthy demo status exit 141, triggered duplicate startup, then sleep masked startup failure. Status is now fully consumed and startup failure propagates; both shell behaviors have regressions.</td>
+</tr>
+<tr>
+<td>PERF-2</td>
+<td>Open evidence</td>
+<td>The first fresh healthy run missed four latency SLOs while other infrastructure remained active. A Kafka broker used about two CPU cores. Contention is a plausible contributor, not a proven root cause.</td>
+</tr>
+<tr>
+<td>RECOVERY-1</td>
+<td>Open evidence</td>
+<td>The first real chaos run recovered all messages but missed peak delivery p99 (14,027ms vs 10,000ms) and lost one media-read attempt. Media retries stay pinned to one core for about three seconds during a ten-second outage. Eleven upload attempts also failed.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="load">
+<h2>Load and crash recovery</h2>
+<p>Graph: 3,000 one-to-one chats and 111 groups, including one group of 200. Each full day includes login, steady traffic, peak, a 30% reconnect storm, cooldown, receipts, recalls and files. These are local direct-mode runs with authentication disabled; they do not establish Kafka or authenticated deployment capacity.</p>
+<h3>Latest healthy run</h3>
+<p>Run <code>c6369</code> · 2026-10-24T14:22:36.413213+07:00 · PASS</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Metric / promise</th>
+<th>Target</th>
+<th>Measured</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>connect (login storm + reconnects)</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 4ms (n=1426)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>ACK, normal traffic</td>
+<td>p99 ≤ 300ms</td>
+<td>p99 87ms (n=7866)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>ACK, peak</td>
+<td>p99 ≤ 500ms</td>
+<td>p99 37ms (n=8434)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>message on an online screen, normal</td>
+<td>p99 ≤ 500ms</td>
+<td>p99 101ms (n=89957)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>message on an online screen, peak</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 41ms (n=90197)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>catch-up after reconnect</td>
+<td>p99 ≤ 2000ms</td>
+<td>p99 77ms (n=132)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>catch-up after the reconnect storm</td>
+<td>p99 ≤ 2000ms</td>
+<td>p99 35ms (n=314)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>seen receipt</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 57ms (n=164194)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>recall gone from screens</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 97ms (n=185)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>file upload</td>
+<td>p99 ≤ 2000ms</td>
+<td>p99 83ms (n=161)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>send availability</td>
+<td>≥ 99.900%</td>
+<td>100.0000% (0 of 16300 failed)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>every ACK durable in the Log</td>
+<td>0 missing</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>every online device has every message after the drain</td>
+<td>0 missing</td>
+<td>0 of 199005 (lost even after SYNC: 0)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>no duplicate on screen</td>
+<td>0</td>
+<td>2 server re-deliveries, all dropped by seq</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>files openable by recipients</td>
+<td>0 failed</td>
+<td>0 failed of 334; 0 uploads failed</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>node logs: no panic, no data race</td>
+<td>0</td>
+<td>0 panics, 0 races</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>node logs: ERROR lines</td>
+<td>≤ 0</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>no socket cut for a full outbox</td>
+<td>0</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow fleet: history complete, no dupes, all ACKed</td>
+<td>ok</td>
+<td>ok=true missing=0 </td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow: ACK</td>
+<td>p99 ≤ 500ms</td>
+<td>p99 58ms</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow: message in its database</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 49ms</td>
+<td>PASS</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Correctness: 16300 Go ACKs; 199005 owed deliveries; 0 missing; 0 lost. DeskFlow: 284 sends, 284 ACK samples, 0 missing history entries.</p>
+<h3>Latest chaos run</h3>
+<p>Run <code>c6477</code> · 2026-10-24T14:27:06.288133+07:00 · FAIL</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Metric / promise</th>
+<th>Target</th>
+<th>Measured</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>connect (login storm + reconnects) (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 4ms (n=1902)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>ACK, normal traffic (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 73ms (n=7905)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>ACK, peak (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 3003ms (n=8731)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>message on an online screen, normal (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 91ms (n=87507)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>message on an online screen, peak (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 5290ms (n=99015)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>catch-up after reconnect (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 73ms (n=608)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>catch-up after the reconnect storm (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 89ms (n=314)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>seen receipt (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 880ms (n=169744)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>recall gone from screens (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 5628ms (n=139)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>file upload (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 209ms (n=164)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>send availability</td>
+<td>≥ 99.900%</td>
+<td>100.0000% (0 of 16636 failed)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>every ACK durable in the Log</td>
+<td>0 missing</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>every online device has every message after the drain</td>
+<td>0 missing</td>
+<td>0 of 205507 (lost even after SYNC: 0)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>no duplicate on screen</td>
+<td>0</td>
+<td>4 server re-deliveries, all dropped by seq</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>files openable by recipients</td>
+<td>0 failed</td>
+<td>0 failed of 430; 8 uploads failed</td>
+<td>FAIL</td>
+</tr>
+<tr>
+<td>node logs: no panic, no data race</td>
+<td>0</td>
+<td>0 panics, 0 races</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>node logs: ERROR lines (info under chaos)</td>
+<td>≤ 1000000</td>
+<td>0</td>
+<td>INFO (not a healthy-target pass)</td>
+</tr>
+<tr>
+<td>no socket cut for a full outbox</td>
+<td>0</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow fleet: history complete, no dupes, all ACKed</td>
+<td>ok</td>
+<td>ok=true missing=0 </td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow: ACK (info under chaos)</td>
+<td>p99 ≤ 500ms</td>
+<td>p99 17932ms</td>
+<td>INFO (not a healthy-target pass)</td>
+</tr>
+<tr>
+<td>DeskFlow: message in its database (info under chaos)</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 15937ms</td>
+<td>INFO (not a healthy-target pass)</td>
+</tr>
+<tr>
+<td>every chaos event took effect</td>
+<td>4 of 4</td>
+<td>0 failed</td>
+<td>PASS</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Correctness: 16636 Go ACKs; 205507 owed deliveries; 0 missing; 0 lost. DeskFlow: 287 sends, 287 ACK samples, 0 missing history entries.</p>
+<details>
+<summary>Earlier fresh run: competing infrastructure and startup-harness defect</summary>
+<h3>First healthy run — retained failing evidence</h3>
+<p>Run <code>c5d30</code> · 2026-10-24T13:56:03.679791+07:00 · FAIL</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Metric / promise</th>
+<th>Target</th>
+<th>Measured</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>connect (login storm + reconnects)</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 5ms (n=1426)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>ACK, normal traffic</td>
+<td>p99 ≤ 300ms</td>
+<td>p99 787ms (n=7836)</td>
+<td>FAIL</td>
+</tr>
+<tr>
+<td>ACK, peak</td>
+<td>p99 ≤ 500ms</td>
+<td>p99 309ms (n=8681)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>message on an online screen, normal</td>
+<td>p99 ≤ 500ms</td>
+<td>p99 507ms (n=84891)</td>
+<td>FAIL</td>
+</tr>
+<tr>
+<td>message on an online screen, peak</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 462ms (n=90717)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>catch-up after reconnect</td>
+<td>p99 ≤ 2000ms</td>
+<td>p99 267ms (n=132)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>catch-up after the reconnect storm</td>
+<td>p99 ≤ 2000ms</td>
+<td>p99 113ms (n=314)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>seen receipt</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 381ms (n=161761)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>recall gone from screens</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 1469ms (n=155)</td>
+<td>FAIL</td>
+</tr>
+<tr>
+<td>file upload</td>
+<td>p99 ≤ 2000ms</td>
+<td>p99 378ms (n=179)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>send availability</td>
+<td>≥ 99.900%</td>
+<td>100.0000% (0 of 16517 failed)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>every ACK durable in the Log</td>
+<td>0 missing</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>every online device has every message after the drain</td>
+<td>0 missing</td>
+<td>0 of 194842 (lost even after SYNC: 0)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>no duplicate on screen</td>
+<td>0</td>
+<td>316 server re-deliveries, all dropped by seq</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>files openable by recipients</td>
+<td>0 failed</td>
+<td>0 failed of 403; 0 uploads failed</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>node logs: no panic, no data race</td>
+<td>0</td>
+<td>0 panics, 0 races</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>node logs: ERROR lines</td>
+<td>≤ 0</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>no socket cut for a full outbox</td>
+<td>0</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow fleet: history complete, no dupes, all ACKed</td>
+<td>ok</td>
+<td>ok=true missing=0 </td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow: ACK</td>
+<td>p99 ≤ 500ms</td>
+<td>p99 567ms</td>
+<td>FAIL</td>
+</tr>
+<tr>
+<td>DeskFlow: message in its database</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 442ms</td>
+<td>PASS</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Correctness: 16517 Go ACKs; 194842 owed deliveries; 0 missing; 0 lost. DeskFlow: 290 sends, 290 ACK samples, 0 missing history entries.</p>
+<h3>First real chaos run — retained failing evidence</h3>
+<p>Run <code>c5e6c</code> · 2026-10-24T14:01:19.763722+07:00 · FAIL</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Metric / promise</th>
+<th>Target</th>
+<th>Measured</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>connect (login storm + reconnects) (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 16ms (n=1902)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>ACK, normal traffic (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 220ms (n=8004)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>ACK, peak (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 5839ms (n=8779)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>message on an online screen, normal (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 487ms (n=89709)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>message on an online screen, peak (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 14027ms (n=96466)</td>
+<td>FAIL</td>
+</tr>
+<tr>
+<td>catch-up after reconnect (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 435ms (n=608)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>catch-up after the reconnect storm (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 349ms (n=314)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>seen receipt (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 8893ms (n=161067)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>recall gone from screens (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 6048ms (n=163)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>file upload (chaos budget)</td>
+<td>p99 ≤ 10000ms</td>
+<td>p99 2740ms (n=171)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>send availability</td>
+<td>≥ 99.900%</td>
+<td>100.0000% (0 of 16783 failed)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>every ACK durable in the Log</td>
+<td>0 missing</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>every online device has every message after the drain</td>
+<td>0 missing</td>
+<td>0 of 207888 (lost even after SYNC: 0)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>no duplicate on screen</td>
+<td>0</td>
+<td>1454 server re-deliveries, all dropped by seq</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>files openable by recipients</td>
+<td>0 failed</td>
+<td>1 failed of 340; 11 uploads failed</td>
+<td>FAIL</td>
+</tr>
+<tr>
+<td>node logs: no panic, no data race</td>
+<td>0</td>
+<td>0 panics, 0 races</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>node logs: ERROR lines (info under chaos)</td>
+<td>≤ 1000000</td>
+<td>21</td>
+<td>INFO (not a healthy-target pass)</td>
+</tr>
+<tr>
+<td>no socket cut for a full outbox</td>
+<td>0</td>
+<td>0</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow fleet: history complete, no dupes, all ACKed</td>
+<td>ok</td>
+<td>ok=true missing=0 </td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>DeskFlow: ACK (info under chaos)</td>
+<td>p99 ≤ 500ms</td>
+<td>p99 17153ms</td>
+<td>INFO (not a healthy-target pass)</td>
+</tr>
+<tr>
+<td>DeskFlow: message in its database (info under chaos)</td>
+<td>p99 ≤ 1000ms</td>
+<td>p99 15538ms</td>
+<td>INFO (not a healthy-target pass)</td>
+</tr>
+<tr>
+<td>every chaos event took effect</td>
+<td>4 of 4</td>
+<td>0 failed</td>
+<td>PASS</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Correctness: 16783 Go ACKs; 207888 owed deliveries; 0 missing; 0 lost. DeskFlow: 311 sends, 311 ACK samples, 0 missing history entries.</p>
+</details>
+<p>Historical healthy load before this continuation: server ACK p99 29/65ms and delivery p99 34/85ms (normal/peak). Its DeskFlow ACK percentile used only four samples and remains invalid. The earlier stale-PID chaos report remains invalid as crash-recovery evidence.</p>
+<h3>Step-load experiment</h3>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Target rate</th>
+<th>ACK p99</th>
+<th>Delivery p99</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>300</td>
+<td>20ms</td>
+<td>22ms</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>500</td>
+<td>36ms</td>
+<td>41ms</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>700</td>
+<td>31ms</td>
+<td>33ms</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>1000</td>
+<td>516ms</td>
+<td>517ms</td>
+<td>FAIL</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Highest passing tested step: 700 messages/s. The 1,000 msg/s step failed the 500ms ACK target at 516ms; 1,400 was not run. All 50,000 sends and 200,000 deliveries were preserved. Steps lasted 20s; this is workload- and machine-specific.</p>
+</section>
+<section id="coverage">
+<h2>Coverage and limits</h2>
+<p>Fresh server statement coverage: <strong>82.6% overall</strong>, command package 80.0%, relay 92.9%. The verbose race suite passed 418 top-level tests with no skips. The per-package profile has 22 zero-covered functions; the continuation notes distinguish helper instrumentation gaps from separately executed CLI/live paths.</p>
+<p>
+<strong>Statements: 90.85%</strong> <span class="muted">6348 / 6987</span>
+</p>
+<div class="bar">
+<span style="width:90.85%">
+</span>
+</div>
+<p>
+<strong>Branches: 88.88%</strong> <span class="muted">3103 / 3491</span>
+</p>
+<div class="bar">
+<span style="width:88.88%">
+</span>
+</div>
+<p>
+<strong>Functions: 86.94%</strong> <span class="muted">1345 / 1547</span>
+</p>
+<div class="bar">
+<span style="width:86.94%">
+</span>
+</div>
+<p>
+<strong>Lines: 92.2%</strong> <span class="muted">5475 / 5938</span>
+</p>
+<div class="bar">
+<span style="width:92.2%">
+</span>
+</div>
+<p>Unit coverage does not prove Electron wiring. Main/preload/process spawning account for many remaining uncovered functions. Expanded engine stress (300 seeds / 327 tests) and real DAL recovery (300 seeds) passed in the previous session; they were not remeasured as network capacity in this continuation.</p>
+<details>
+<summary>Fresh server coverage totals</summary>
+<pre>ok  	github.com/huydang/backend/cmd/zalo	35.721s	coverage: 80.0% of statements
+ok  	github.com/huydang/backend/internal/auth	1.531s	coverage: 93.0% of statements
+ok  	github.com/huydang/backend/internal/breaker	1.519s	coverage: 100.0% of statements
+ok  	github.com/huydang/backend/internal/bus	102.446s	coverage: 89.1% of statements
+ok  	github.com/huydang/backend/internal/cli	15.004s	coverage: 85.3% of statements
+ok  	github.com/huydang/backend/internal/cs	11.953s	coverage: 94.2% of statements
+ok  	github.com/huydang/backend/internal/e2ee	2.560s	coverage: 86.3% of statements
+ok  	github.com/huydang/backend/internal/fanout	2.979s	coverage: 91.8% of statements
+ok  	github.com/huydang/backend/internal/httpx	1.713s	coverage: 100.0% of statements
+ok  	github.com/huydang/backend/internal/inbox	1.600s	coverage: 90.4% of statements
+ok  	github.com/huydang/backend/internal/keys	1.929s	coverage: 69.5% of statements
+ok  	github.com/huydang/backend/internal/load	6.022s	coverage: 81.9% of statements
+ok  	github.com/huydang/backend/internal/media	3.450s	coverage: 76.3% of statements
+ok  	github.com/huydang/backend/internal/members	3.052s	coverage: 89.6% of statements
+ok  	github.com/huydang/backend/internal/metrics	1.553s	coverage: 90.7% of statements
+ok  	github.com/huydang/backend/internal/proto	1.520s	coverage: 93.9% of statements
+ok  	github.com/huydang/backend/internal/registry	1.587s	coverage: 94.4% of statements
+ok  	github.com/huydang/backend/internal/relay	4.895s	coverage: 92.9% of statements
+ok  	github.com/huydang/backend/internal/ring	1.734s	coverage: 92.9% of statements
+ok  	github.com/huydang/backend/internal/router	30.252s	coverage: 87.7% of statements
+ok  	github.com/huydang/backend/internal/sequencer	9.236s	coverage: 88.2% of statements
+ok  	github.com/huydang/backend/internal/sim	13.875s	coverage: 74.8% of statements
+ok  	github.com/huydang/backend/internal/stats	12.763s	coverage: 85.2% of statements
+ok  	github.com/huydang/backend/internal/store	7.408s	coverage: 84.1% of statements
+ok  	github.com/huydang/backend/internal/tlsx	1.575s	coverage: 75.9% of statements
+ok  	github.com/huydang/backend/internal/trace	1.505s	coverage: 94.1% of statements
+?   	github.com/huydang/backend/migrations	[no test files]</pre>
+</details>
+</section>
+<section id="next">
+<h2>Remaining work and operational limits</h2>
+<ul>
+<li>Fix media upload failover/retry during the ten-second core outage; eight uploads still failed in the isolated rerun. Investigate the retained contended latency failures. Preserve zero-loss and authorization checks while making changes.</li>
+<li>Set and enforce a fleet recovery-latency target: the current chaos judge labels ACK/database p99 informational; the latest measurements were 17,932/15,937ms.</li>
+<li>Keep authenticated capacity, Kafka capacity and production deployment assurance separate from the auth-disabled direct-mode workload.</li>
+<li>Review the remaining uncovered server and Electron functions; passing unit tests do not establish every function is exercised.</li>
+</ul>
+<h3>Additional measurements</h3>
+<details>
+<summary>slo.log</summary>
+<pre>ack_ms over 30s: 739 events, 697 within 500ms
+SLI 0.9432 vs target 0.9990 → burn rate 56.8×  p99 now ≤ 1000ms
+PAGE (fast burn: the 30-day budget is gone in ~2 days at this rate)
+</pre>
+</details>
+<details>
+<summary>slo-isolated.log</summary>
+<pre>ack_ms over 30s: 752 events, 752 within 500ms
+SLI 1.0000 vs target 0.9990 → burn rate 0.0×  p99 now ≤ 50ms
+ok (within budget)
+</pre>
+</details>
+<details>
+<summary>audit.log</summary>
+<pre>ok: 5940 rows, head ff606922e55dfb8fdac37135f56024026036a5c2ea29077c8f079a57d460ed04
+</pre>
+</details>
+<details>
+<summary>ids.log</summary>
+<pre>
+&gt; deskflow@0.1.0 lab:zl-ids /Users/huydang/Desktop/Learning-SA/SRC/deskflow
+&gt; vitest run --config vitest.lab.config.ts tests/lab/zl-client-ids.lab.ts
+
+
+ RUN  v5.0.2 /Users/huydang/Desktop/Learning-SA/SRC/deskflow
+
+stdout | tests/lab/zl-client-ids.lab.ts &gt; lab: server-clock client ids against the live backend stack
+{
+  device: &#x27;lab-mvm32q86&#x27;,
+  stages: [ &#x27;saved&#x27;, &#x27;transmit&#x27;, &#x27;acked&#x27; ],
+  rows: [
+    { id: &#x27;1792827284664&#x27;, serverMs: 1792827284665, skewMs: -1 },
+    { id: &#x27;1792827284665&#x27;, serverMs: 1792827284880, skewMs: -215 }
+  ]
+}
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  14:34:44
+   Duration  1.10s (tests 79%, transform 15%, import 6%)
+
+</pre>
+</details>
+<details>
+<summary>electron.log</summary>
+<pre>(528ms)
+  ✓   4 tests/e2e/chat.spec.ts:150:7 › M8 chat › M8b: attach a photo, see it inline, read it back by range, and save it (1.6s)
+  ✓   5 tests/e2e/chat.spec.ts:228:7 › M8 chat › media:// still resolves through the DB right after a chat kill and once a replacement chat process is up (2.9s)
+  ✓   6 tests/e2e/db.spec.ts:53:7 › DB process › DeskFlow DB is its own process once signed in and is gone after sign-out (1.1s)
+  ✓   7 tests/e2e/db.spec.ts:70:7 › DB process › reads come back after the DB process is killed (3.2s)
+  ✓   8 tests/e2e/db.spec.ts:91:7 › DB process › a message sent before a DB kill is listed once after the DB restarts (3.3s)
+  ✓   9 tests/e2e/db.spec.ts:120:7 › DB process › reads keep answering across a chat kill, and commands work once a replacement chat process is up (3.0s)
+  ✓  10 tests/e2e/db.spec.ts:144:7 › DB process › chat.db holds no message body in plaintext (1.1s)
+  ✓  11 tests/e2e/db.spec.ts:169:7 › DB process › a lost key offers Reset chat data, and a reset signs in again without the old data (1.9s)
+  ✓  12 tests/e2e/db.spec.ts:207:7 › DB process › after switching identity the new user reads none of the old one&#x27;s conversations (1.3s)
+  ✓  13 tests/e2e/db.spec.ts:231:7 › DB process › both window ports are brokered and neither ever reaches the page (2.8s)
+  ✓  14 tests/e2e/files.spec.ts:51:7 › M3 files › lists notes and saves an edit to disk without exposing the root path (771ms)
+  ✓  15 tests/e2e/files.spec.ts:67:7 › M3 files › new note creates the file on disk (629ms)
+  ✓  16 tests/e2e/files.spec.ts:78:7 › M3 files › an unreadable note shows a message instead of content (610ms)
+  ✓  17 tests/e2e/files.spec.ts:94:7 › M3 files › a note changed on disk is a conflict; keep mine overwrites it (781ms)
+  ✓  18 tests/e2e/files.spec.ts:109:7 › M3 files › a CRLF note keeps its line endings after an edit (743ms)
+  ✓  19 tests/e2e/files.spec.ts:122:7 › M3 files › a slow save that lands after reopening the note does not revert the text (1.6s)
+  ✓  20 tests/e2e/files.spec.ts:141:7 › M3 files › editing while a new note is being created still asks before leaving the edited note (1.5s)
+  ✓  21 tests/e2e/files.spec.ts:157:7 › M3 files › closing with unsaved changes asks first; keep editing keeps the window (906ms)
+  ✓  22 tests/e2e/hardening.spec.ts:6:5 › Trusted Types: a string into innerHTML or new Worker() throws (474ms)
+  ✓  23 tests/e2e/hardening.spec.ts:30:5 › a page cannot save a file through a blob download (580ms)
+  ✓  24 tests/e2e/indexer.spec.ts:36:7 › M4 indexer › builds an index in a separate utility process (704ms)
+  ✓  25 tests/e2e/indexer.spec.ts:64:7 › M4 indexer › an indexer killed mid-job fails the job as retryable, and a rebuild respawns it (859ms)
+  ✓  26 tests/e2e/indexer.spec.ts:86:7 › M4 indexer › a renderer crash mid-job does not lose the job; a new window picks it up (994ms)
+  -  27 tests/e2e/live-zalo.spec.ts:93:7 › live backend stack › a: sign in, send, and a second client&#x27;s reply arrives
+  -  28 tests/e2e/live-zalo.spec.ts:119:7 › live backend stack › b: the DB process is killed mid-session, reads recover and a later send reaches the server once
+  -  29 tests/e2e/live-zalo.spec.ts:146:7 › live backend stack › c: a legacy store that matches the real history migrates, then live sync continues with no gap and no duplicate
+  -  30 tests/e2e/live-zalo.spec.ts:178:7 › live backend stack › d: a burst past the per-device rate limit commits every message once, in order
+  -  31 tests/e2e/live-zalo.spec.ts:209:7 › live backend stack › e: a member removed from a conversation gets forbidden, shown as a failed message, and the client stays usable
+  -  32 tests/e2e/live-zalo.spec.ts:250:7 › live backend stack › e2: removed before it ever synced, its inbox pointer still lists the conversation and SYNC is refused; the client still comes online
+  ✓  33 tests/e2e/migration.spec.ts:134:7 › legacy chat store migration › a seeded legacy store migrates on launch: every parsed message listed, torn line absent, outbox sent once, files archived, flag set (922ms)
+  ✓  34 tests/e2e/migration.spec.ts:161:7 › legacy chat store migration › a hidden sqlite window exists while migrating and is gone afterwards; the main window&#x27;s dal port goes to it, then to the DB (1.1s)
+  ✓  35 tests/e2e/migration.spec.ts:181:7 › legacy chat store migration › reads answer through the hidden window for as long as it runs (2.4s)
+  ✓  36 tests/e2e/migration.spec.ts:221:7 › legacy chat store migration › a relaunch after a completed migration never creates the hidden window, and history still lists (1.5s)
+  ✓  37 tests/e2e/migration.spec.ts:240:7 › legacy chat store migration › a fresh sign-in with no legacy files never creates the hidden window and sets the flag (803ms)
+  ✓  38 tests/e2e/migration.spec.ts:258:7 › legacy chat store migration › a crashed hidden window is replaced, the migration completes, and each message is listed exactly once (6.9s)
+  ✓  39 tests/e2e/migration.spec.ts:280:7 › legacy chat store migration › quitting mid-migration leaves the files in place; the next launch migrates from the top and archives once (6.3s)
+  ✓  40 tests/e2e/migration.spec.ts:304:7 › legacy chat store migration › signing out mid-migration closes the hidden window, leaves the legacy files, and leaves the flag unset (932ms)
+  ✓  41 tests/e2e/migration.spec.ts:324:7 › legacy chat store migration › no port object reaches page JS in the main window or the hidden window (3.9s)
+  ✓  42 tests/e2e/perf.spec.ts:4:5 › the renderer reports interactive once, and a second report is refused (518ms)
+  ✓  43 tests/e2e/search.spec.ts:36:7 › M5 search › finds a note without accents, highlights the original word, and opens it (971ms)
+  ✓  44 tests/e2e/search.spec.ts:48:7 › M5 search › a note containing HTML is shown as text and never runs (891ms)
+  ✓  45 tests/e2e/search.spec.ts:58:7 › M5 search › a saved edit is searchable without rebuilding the index (989ms)
+  ✓  46 tests/e2e/search.spec.ts:73:7 › M5 search › searching before an index exists says how to fix it (739ms)
+  ✓  47 tests/e2e/security.spec.ts:19:7 › M1 security invariants › loads from the app:// origin, not file:// (0ms)
+  ✓  48 tests/e2e/security.spec.ts:23:7 › M1 security invariants › renderer main world has no Node or Electron globals (6ms)
+  ✓  49 tests/e2e/security.spec.ts:45:7 › M1 security invariants › getInfo round-trips through the IPC pipeline (22ms)
+  ✓  50 tests/e2e/security.spec.ts:56:7 › M1 security invariants › CSP header is served and blocks injected inline scripts (56ms)
+  ✓  51 tests/e2e/security.spec.ts:80:7 › M1 security invariants › window.open never creates a window; only https goes to the system browser (31ms)
+  ✓  52 tests/e2e/security.spec.ts:104:7 › M1 security invariants › top-level navigation to a foreign origin is blocked (503ms)
+  ✓  53 tests/e2e/security.spec.ts:112:7 › M1 security invariants › IPC keeps working after a renderer reload (28ms)
+  ✓  54 tests/e2e/security.spec.ts:119:7 › M1 security invariants › a window re-opened via activate is trusted (236ms)
+  ✓  55 tests/e2e/settings.spec.ts:12:7 › M6 settings › choosing Dark flips prefers-color-scheme, the window background, and survives a relaunch (875ms)
+  ✓  56 tests/e2e/settings.spec.ts:29:7 › M6 settings › a v1 settings file is upgraded in memory and backed up on the first change (612ms)
+  ✓  57 tests/e2e/settings.spec.ts:46:7 › M6 settings › a settings file from a newer build is left alone and the user is told (544ms)
+  ✓  58 tests/e2e/shell.spec.ts:20:7 › M7 shell › a second launch with a deep link hands it to the first instance and exits (704ms)
+  ✓  59 tests/e2e/shell.spec.ts:40:7 › M7 shell › Edit › Find focuses the search box (521ms)
+  ✓  60 tests/e2e/workspaces.spec.ts:21:7 › M2 workspaces › choosing a folder lists it without exposing its path (560ms)
+  ✓  61 tests/e2e/workspaces.spec.ts:30:7 › M2 workspaces › the workspace survives a restart, then shows unavailable once deleted (503ms)
+  ✓  62 tests/e2e/workspaces.spec.ts:40:7 › M2 workspaces › the home directory is refused (514ms)
+  ✓  63 tests/e2e/workspaces.spec.ts:48:7 › M2 workspaces › forget removes the workspace for good (903ms)
+  ✓  64 tests/e2e/zalo-patterns.spec.ts:40:7 › Zalo PC patterns in DeskFlow › #send cliMsgId: ids come from the server clock, never go backwards, and a resend with the same request key reuses its id (845ms)
+  ✓  65 tests/e2e/zalo-patterns.spec.ts:69:7 › Zalo PC patterns in DeskFlow › #send stages: a send is logged stage by stage under its id, and its text never reaches the log (914ms)
+  ✓  66 tests/e2e/zalo-patterns.spec.ts:85:7 › Zalo PC patterns in DeskFlow › #send SAVE_TEMP_MSG: a message written offline survives a chat-process crash and reaches the server once (2.3s)
+  ✓  67 tests/e2e/zalo-patterns.spec.ts:113:7 › Zalo PC patterns in DeskFlow › #ipc port broker: chat and DB reads run over brokered ports, and neither port ever enters the page, even when it is replaced (2.2s)
+
+  6 skipped
+  61 passed (1.4m)
+</pre>
+</details>
+<details>
+<summary>electron-live.log</summary>
+<pre>
+Running 6 tests using 1 worker
+
+(node:97225) Warning: The &#x27;NO_COLOR&#x27; env is ignored due to the &#x27;FORCE_COLOR&#x27; env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests/e2e/live-zalo.spec.ts:93:7 › live backend stack › a: sign in, send, and a second client&#x27;s reply arrives (1.6s)
+  ✓  2 tests/e2e/live-zalo.spec.ts:119:7 › live backend stack › b: the DB process is killed mid-session, reads recover and a later send reaches the server once (3.5s)
+  ✓  3 tests/e2e/live-zalo.spec.ts:146:7 › live backend stack › c: a legacy store that matches the real history migrates, then live sync continues with no gap and no duplicate (1.4s)
+  ✓  4 tests/e2e/live-zalo.spec.ts:178:7 › live backend stack › d: a burst past the per-device rate limit commits every message once, in order (7.2s)
+  ✓  5 tests/e2e/live-zalo.spec.ts:209:7 › live backend stack › e: a member removed from a conversation gets forbidden, shown as a failed message, and the client stays usable (2.4s)
+  ✓  6 tests/e2e/live-zalo.spec.ts:250:7 › live backend stack › e2: removed before it ever synced, its inbox pointer still lists the conversation and SYNC is refused; the client still comes online (1.1s)
+
+  6 passed (17.5s)
+</pre>
+</details>
+</section>
+<section id="evidence">
+<h2>Evidence and reproducibility</h2>
+<p>Primary documents: <a href="QA-RESULTS.md">QA results</a>, <a href="SECURITY-REVIEW-2026-10-24.md">security review</a>, <a href="QA-PLAN.md">QA plan</a>, <a href="QA-CONTINUATION-2026-10-24.md">continuation notes</a>. Raw <code>.run/</code> artifacts are ignored by Git and links require this local checkout. Tables above preserve key measurements inside this standalone report.</p>
+<p>Commands: <code>go vet ./...</code>; <code>go test -p 1 -race -count=1 -v -coverprofile=.run/qa-cover-final.out ./...</code>; <code>scripts/qa.sh deskflow e2e</code>; <code>pnpm exec vitest run --coverage</code>; <code>scripts/qa.sh sim chaos</code>; packaged <code>pnpm e2e</code> and opt-in live spec.</p>
+</section>
+<footer>Generated locally 2026-10-24T14:38:40+07:00 · No external scripts, assets or tracking · Print-friendly HTML</footer>
+</main>
+</body>
+</html>

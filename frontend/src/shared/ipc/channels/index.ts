@@ -1,0 +1,23 @@
+import { appGetInfo } from './app';
+import { chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState, chatLegacyDraftStatus, chatAttach, chatConfigure, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatOpenPort, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './chat';
+import { perfRendererReady } from './perf';
+import { settingsGet, settingsUpdate } from './settings';
+
+export const IPC_CHANNELS = [
+  appGetInfo,
+  settingsGet,
+  settingsUpdate,
+  chatStatus,
+  chatLegacyDraftStatus,
+  chatConfigure,
+  chatAttach,
+  chatSaveAttachment,
+  chatOpenPort,
+  chatResetData,
+  perfRendererReady,
+] as const;
+
+/** Served over the chat and DAL ports; a window never reaches them over IPC. */
+export const PORT_ONLY_CHANNELS = [chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState, chatConversations, chatMessages, chatSend, chatMarkRead, chatDiscard, chatRetry] as const;
+
+export const ALL_CHANNELS = [...IPC_CHANNELS, ...PORT_ONLY_CHANNELS] as const;

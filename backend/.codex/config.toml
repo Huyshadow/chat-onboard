@@ -1,0 +1,5 @@
+[mcp_servers.codegraph]
+command = "bash"
+args = ["-c", 'exec bash "$(git rev-parse --show-toplevel)/scripts/codegraph.sh" serve --mcp']
+startup_timeout_sec = 60
+tool_timeout_sec = 60

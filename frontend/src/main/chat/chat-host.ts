@@ -1,0 +1,288 @@
+import { FromChat, type AttachOp, type ChatIdentity, type ToChat } from '../../chat/port-protocol';
+import { createCrashBreaker } from '../../platform/crash-breaker';
+import { createEmitter } from '../../platform/emitter';
+import { relayWorkerLog, type Logger } from '../../platform/logger';
+
+export interface ChatLink {
+  /** transfer: MessagePorts that travel with the message (Electron's MessagePortMain; opaque here). */
+  post(message: ToChat, transfer?: unknown[]): void;
+  onMessage(listener: (raw: unknown) => void): void;
+  onExit(listener: (code: number) => void): void;
+  kill(): void;
+}
+
+export type HostState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online' | 'unavailable';
+export interface HostStatus {
+  state: HostState;
+  node: string | null;
+  pending: number;
+  mediaBase: string | null;
+}
+export type ChatReplyCode = 'E_CHAT_NOT_CONFIGURED' | 'E_CHAT_UNAVAILABLE' | 'E_MEDIA_UNAVAILABLE' | 'E_ATTACHMENT_UNREADABLE';
+export type ChatReply = { ok: true; data: unknown } | { ok: false; code: ChatReplyCode };
+export interface UploadProgress {
+  clientMsgId: string;
+  done: number;
+  total: number;
+}
+
+export interface ChatHostOptions {
+  spawn(): ChatLink;
+  log: Logger;
+  newId?: () => string;
+  now?: () => number;
+  requestTimeoutMs?: number;
+  restartDelayMs?: number;
+  drainTimeoutMs?: number;
+  breaker?: { maxCrashes: number; windowMs: number };
+  changedCoalesceMs?: number;
+  schedule?(fn: () => void, ms: number): () => void;
+}
+
+export interface ChatHost {
+  configure(target: { identity: ChatIdentity } | null): Promise<void>;
+  request(op: AttachOp, correlationId: string): Promise<ChatReply>;
+  status(): HostStatus;
+  onStatus(listener: (status: HostStatus) => void): () => void;
+  onChanged(listener: (convId: number) => void): () => void;
+  onUploadProgress(listener: (progress: UploadProgress) => void): () => void;
+  /** The worker has no port into the DB process and wants one brokered. */
+  onNeedDal(listener: () => void): () => void;
+  reconnectNow(): void;
+  /** Hands a channel end to the running worker: a window's (peerId is its id) or the DB process's; false when there is none. */
+  attachPort(port: unknown, role: 'renderer' | 'dal', portId: string, peerId: number): boolean;
+  /** up: a new worker has its start and can take ports. down: the worker is gone, and so is every port into it. */
+  onLink(listener: (up: boolean) => void): () => void;
+  /** Stop the client, wait for the store to flush (bounded), then kill the process. */
+  dispose(): Promise<void>;
+}
+
+export function createChatHost(opts: ChatHostOptions): ChatHost {
+  const { log } = opts;
+  const newId = opts.newId ?? (() => crypto.randomUUID());
+  const now = opts.now ?? Date.now;
+  const requestTimeoutMs = opts.requestTimeoutMs ?? 2_500;
+  const restartDelayMs = opts.restartDelayMs ?? 1_000;
+  // No cooldown: a chat process that keeps dying stays down until the user signs in again.
+  const breaker = createCrashBreaker({ ...(opts.breaker ?? { maxCrashes: 3, windowMs: 60_000 }), now });
+  const drainTimeoutMs = opts.drainTimeoutMs ?? 2_000;
+  const changedCoalesceMs = opts.changedCoalesceMs ?? 40;
+  const schedule =
+    opts.schedule ??
+    ((fn: () => void, ms: number) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    });
+  const changedHeld = new Map<number, () => void>();
+  const drainWaiters = new Map<number, () => void>();
+  const draining = new Set<Promise<void>>();
+
+  let target: { identity: ChatIdentity } | null = null;
+  let link: ChatLink | null = null;
+  let generation = 0;
+  let disposed = false;
+  let restartTimer: NodeJS.Timeout | null = null;
+  let current: HostStatus = { state: 'off', node: null, pending: 0, mediaBase: null };
+  const pending = new Map<string, { resolve(reply: ChatReply): void; timer: NodeJS.Timeout }>();
+  const listenerFailed = (err: unknown) => log.error('chat.listener_failed', { err });
+  const statusEvents = createEmitter<HostStatus>(listenerFailed);
+  const changedEvents = createEmitter<number>(listenerFailed);
+  const progressEvents = createEmitter<UploadProgress>(listenerFailed);
+  const linkEvents = createEmitter<boolean>(listenerFailed);
+  const needDalEvents = createEmitter<void>(listenerFailed);
+  const announceLink = (up: boolean) => linkEvents.emit(up);
+  const announceChanged = (convId: number) => changedEvents.emit(convId);
+
+  function setStatus(next: HostStatus) {
+    current = next;
+    statusEvents.emit(next);
+  }
+
+  function settle(requestId: string, reply: ChatReply) {
+    const p = pending.get(requestId);
+    if (!p) return;
+    pending.delete(requestId);
+    clearTimeout(p.timer);
+    p.resolve(reply);
+  }
+
+  function failPending() {
+    for (const id of [...pending.keys()]) settle(id, { ok: false, code: 'E_CHAT_UNAVAILABLE' });
+  }
+
+  function onMessage(gen: number, raw: unknown) {
+    const parsed = FromChat.safeParse(raw);
+    if (!parsed.success) {
+      log.warn('chat.bad_worker_message');
+      return;
+    }
+    const m = parsed.data;
+    // A draining worker is already retired from `generation`, but its 'stopped' is exactly what we wait for.
+    if (m.type === 'stopped') {
+      drainWaiters.get(gen)?.();
+      return;
+    }
+    if (gen !== generation) return;
+    switch (m.type) {
+      case 'ready':
+        return;
+      case 'status': {
+        // The worker posts its status after every changed, so most of these repeat the last one.
+        const { mediaBase } = m;
+        if (m.state === current.state && m.node === current.node && m.pending === current.pending && mediaBase === current.mediaBase) return;
+        setStatus({ state: m.state, node: m.node, pending: m.pending, mediaBase });
+        return;
+      }
+      case 'changed': {
+        const { convId } = m;
+        if (changedHeld.has(convId)) return;
+        changedHeld.set(
+          convId,
+          schedule(() => {
+            changedHeld.delete(convId);
+            announceChanged(convId);
+          }, changedCoalesceMs),
+        );
+        return;
+      }
+      case 'needDal':
+        needDalEvents.emit();
+        return;
+      case 'uploadProgress':
+        progressEvents.emit({ clientMsgId: m.clientMsgId, done: m.done, total: m.total });
+        return;
+      case 'reply':
+        if (m.ok) settle(m.requestId, { ok: true, data: m.data });
+        // E_INTERNAL (or no code) stays the generic "chat is not responding"; the page never sees an internal code.
+        else settle(m.requestId, { ok: false, code: m.code === undefined || m.code === 'E_INTERNAL' ? 'E_CHAT_UNAVAILABLE' : m.code });
+        return;
+      case 'log':
+        relayWorkerLog(log, 'chat', m);
+        return;
+    }
+  }
+
+  function spawn() {
+    const gen = ++generation;
+    const l = opts.spawn();
+    link = l;
+    l.onMessage((raw) => onMessage(gen, raw));
+    l.onExit((code) => {
+      drainWaiters.get(gen)?.();
+      if (gen !== generation) return;
+      link = null;
+      generation++;
+      failPending();
+      announceLink(false);
+      if (disposed || target === null) return;
+      const tripped = breaker.record();
+      log.error('chat.worker_exited', { code, crashes: tripped ? opts.breaker?.maxCrashes ?? 3 : breaker.recent });
+      if (tripped) {
+        setStatus({ state: 'unavailable', node: null, pending: current.pending, mediaBase: null });
+        return;
+      }
+      setStatus({ state: 'offline', node: null, pending: current.pending, mediaBase: null });
+      // Restarting re-opens the store from disk, so unsent messages in the outbox are resent.
+      restartTimer = setTimeout(() => {
+        restartTimer = null;
+        if (target && !link && !disposed) start();
+      }, restartDelayMs);
+    });
+  }
+
+  function start() {
+    if (!target) return;
+    const fresh = !link;
+    if (fresh) spawn();
+    link!.post({ type: 'start', identity: target.identity });
+    // Ports go after start, so the worker never holds a port into a runtime with no session.
+    if (fresh) announceLink(true);
+  }
+
+  async function shutdown(): Promise<void> {
+    if (restartTimer) clearTimeout(restartTimer);
+    restartTimer = null;
+    for (const cancel of changedHeld.values()) cancel();
+    changedHeld.clear();
+    failPending();
+    if (!link) {
+      await Promise.all(draining);
+      return;
+    }
+    const l = link;
+    const gen = generation;
+    link = null;
+    generation++;
+    announceLink(false);
+    const drain = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, drainTimeoutMs);
+      drainWaiters.set(gen, () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      l.post({ type: 'stop' });
+    }).then(() => {
+      drainWaiters.delete(gen);
+      l.kill();
+    });
+    draining.add(drain);
+    try {
+      await drain;
+    } finally {
+      draining.delete(drain);
+    }
+  }
+
+  return {
+    async configure(next) {
+      target = next;
+      breaker.reset();
+      if (next === null) {
+        setStatus({ state: 'off', node: null, pending: 0, mediaBase: null });
+        await shutdown();
+        return;
+      }
+      setStatus({ state: 'connecting', node: null, pending: current.pending, mediaBase: null });
+      start();
+    },
+
+    request(op, correlationId) {
+      if (target === null) return Promise.resolve({ ok: false, code: 'E_CHAT_NOT_CONFIGURED' });
+      if (!link) return Promise.resolve({ ok: false, code: 'E_CHAT_UNAVAILABLE' });
+      const requestId = newId();
+      const l = link;
+      return new Promise<ChatReply>((resolve) => {
+        const timer = setTimeout(() => {
+          log.warn('chat.request_timeout', { correlationId, op: op.op, requestTimeoutMs });
+          settle(requestId, { ok: false, code: 'E_CHAT_UNAVAILABLE' });
+        }, requestTimeoutMs);
+        pending.set(requestId, { resolve, timer });
+        l.post({ type: 'request', correlationId, requestId, op });
+      });
+    },
+
+    status: () => current,
+
+    onStatus: statusEvents.on,
+    onChanged: changedEvents.on,
+    onUploadProgress: progressEvents.on,
+    onNeedDal: needDalEvents.on,
+
+    reconnectNow() {
+      link?.post({ type: 'reconnectNow' });
+    },
+
+    attachPort(port, role, portId, peerId) {
+      if (!link) return false;
+      link.post(role === 'renderer' ? { type: 'rendererPort', portId, windowId: peerId } : { type: 'dalPort', portId }, [port]);
+      return true;
+    },
+
+    onLink: linkEvents.on,
+
+    dispose() {
+      disposed = true;
+      return shutdown();
+    },
+  };
+}

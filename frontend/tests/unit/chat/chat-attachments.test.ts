@@ -1,0 +1,477 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { ClientOptions } from '../../../src/chat/client';
+import { createEngine } from '../../../src/chat/engine';
+import { FrameType } from '../../../src/chat/frame';
+import { MediaError, type MediaClient } from '../../../src/chat/media/media-api';
+import type { UploadOptions } from '../../../src/chat/media/uploader';
+import type { FromChat } from '../../../src/chat/port-protocol';
+import { createChatRuntime, MAX_UPLOAD_RETRIES, type ChatRuntimeDeps } from '../../../src/chat/runtime';
+import { openDalStore, type ChatStore } from '../../../src/chat/dal-store';
+import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
+import { createLogger } from '../../../src/platform/logger';
+import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
+import { attachmentKind, mimeForName } from '../../../src/shared/media';
+import { openDalLink } from '../../helpers/dal-link';
+import { createPortAsk } from '../../helpers/port-ask';
+
+const MEDIA = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f';
+const SHA = 'a'.repeat(64);
+const CID = '99999999-0000-4000-8000-000000000001';
+const file = { path: '/pics/cat.png', name: 'cat.png', size: 1234, mime: 'image/png' };
+
+function engineSetup() {
+  const sent: { type: number; payload: Record<string, unknown> }[] = [];
+  const persisted: StoredMessage[] = [];
+  const engine = createEngine({
+    user: 'bob',
+    schedule: () => () => undefined,
+    send: (type, payload) => sent.push({ type, payload: payload as Record<string, unknown> }),
+    persistMessage: (m) => persisted.push(m),
+    persistState: () => undefined,
+    changed: () => undefined,
+    phase: () => undefined,
+  });
+  engine.onConnected();
+  engine.handle(FrameType.InboxResult, { items: [] });
+  sent.length = 0;
+  const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => s.payload);
+  return { engine, sends, persisted };
+}
+
+describe('engine: attachments in the outbox', () => {
+  it('holds the conversation while uploading, so text sent after a photo arrives after it', async () => {
+    const t = engineSetup();
+    await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { ...file, sha256: SHA } });
+    await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'look', ts: 2 });
+    await t.engine.queueSend({ clientMsgId: 'o', convId: 2, body: 'other conv', ts: 3 });
+    expect(t.engine.outbox.get('p')!.state).toBe('uploading');
+    expect(t.sends().map((s) => s.client_msg_id)).toEqual(['o']);
+
+    t.engine.uploaded('p', MEDIA);
+    expect(t.sends().at(-1)).toEqual({ conv_id: 1, client_msg_id: 'p', body: '', attachment: { media_id: MEDIA, name: 'cat.png' } });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'p', server_msg_id: 'sp', conv_id: 1, seq: 1, ts: 10 });
+    expect(t.sends().at(-1)).toMatchObject({ client_msg_id: 't', body: 'look' });
+    expect(t.sends().at(-1)).not.toHaveProperty('attachment');
+    expect(t.persisted[0]).toEqual({
+      convId: 1,
+      seq: 1,
+      serverMsgId: 'sp',
+      sender: 'bob',
+      body: '',
+      ts: 10,
+      attachment: { mediaId: MEDIA, name: 'cat.png', size: 1234, mime: 'image/png', sha256: SHA },
+      clientMsgId: 'p',
+    });
+  });
+
+  it('a failed upload stops holding the queue', async () => {
+    const t = engineSetup();
+    await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { ...file, sha256: SHA } });
+    await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'after', ts: 2 });
+    t.engine.uploadFailed('p');
+    expect(t.engine.outbox.get('p')!.state).toBe('failed');
+    expect(t.sends().map((s) => s.client_msg_id)).toEqual(['t']);
+  });
+
+  it('ignores uploaded/uploadFailed for an entry that is not uploading', async () => {
+    const t = engineSetup();
+    await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'x', ts: 1 });
+    t.engine.uploaded('t', MEDIA);
+    t.engine.uploadFailed('t');
+    t.engine.uploaded('missing', MEDIA);
+    expect(t.engine.outbox.get('t')).toMatchObject({ state: 'pending' });
+    expect(t.engine.outbox.get('t')).not.toHaveProperty('attachment');
+  });
+
+  it('stores the attachment the server delivers', () => {
+    const t = engineSetup();
+    t.engine.handle(FrameType.Deliver, {
+      conv_id: 1,
+      seq: 1,
+      server_msg_id: 's1',
+      sender: 'alice',
+      body: '',
+      ts: 5,
+      attachment: { media_id: MEDIA, name: 'clip.mp4', size: 99, mime: 'video/mp4', sha256: SHA },
+    });
+    expect(t.persisted[0]!.attachment).toEqual({ mediaId: MEDIA, name: 'clip.mp4', size: 99, mime: 'video/mp4', sha256: SHA });
+  });
+});
+
+describe('dal store: attachments', () => {
+  it('round-trips an uploading entry and an attachment line', async () => {
+    const link = openDalLink();
+    try {
+      const store = await openDalStore(link.client, createLogger([]));
+      const entry: OutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'uploading', attachment: { ...file, sha256: SHA } };
+      store.outbox.set('p', entry);
+      store.convs.set(1, { cursor: 1, lastSeq: 1, readSeq: 0, above: new Set() });
+      const line: StoredMessage = { convId: 1, seq: 1, serverMsgId: 's', sender: 'alice', body: '', ts: 2, attachment: { mediaId: MEDIA, name: 'a.png', size: 5, mime: 'image/png', sha256: SHA } };
+      store.appendMessage(line);
+      void store.saveState();
+      await store.flush();
+      const reopened = await openDalStore(link.client, createLogger([]));
+      expect(reopened.outbox.get('p')).toEqual(entry);
+      expect(reopened.convs.get(1)!.cursor).toBe(1);
+      expect(link.databases[0]!.mediaInfo(MEDIA)).toEqual(line.attachment);
+    } finally {
+      link.close();
+    }
+  });
+});
+
+describe('MIME from the extension', () => {
+  it.each([
+    ['cat.PNG', 'image/png'],
+    ['a.b.jpeg', 'image/jpeg'],
+    ['clip.mp4', 'video/mp4'],
+    ['page.html', 'application/octet-stream'],
+    ['vector.svg', 'application/octet-stream'],
+    ['.png', 'application/octet-stream'],
+    ['noext', 'application/octet-stream'],
+  ])('%s → %s', (name, mime) => {
+    expect(mimeForName(name)).toBe(mime);
+  });
+
+  it('only the inline allowlist renders; everything else is a file', () => {
+    expect(attachmentKind('image/png')).toBe('image');
+    expect(attachmentKind('video/webm')).toBe('video');
+    expect(attachmentKind('image/svg+xml')).toBe('file');
+    expect(attachmentKind('application/pdf')).toBe('file');
+  });
+});
+
+function memoryStore(outbox: OutboxEntry[] = []): ChatStore {
+  return {
+    convs: new Map(),
+    outbox: new Map(outbox.map((e) => [e.clientMsgId, e])),
+    ids: { last: 0, recent: new Map() },
+    appendMessage: () => undefined,
+    saveState: async () => true,
+    flush: async () => undefined,
+  };
+}
+
+const KEY = '99999999-0000-4000-8000-0000000000aa';
+// The first id the runtime mints while the test clock reads 0: one above the empty high-water mark.
+const MINTED = '1';
+
+function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntimeDeps> } = {}) {
+  const posts: FromChat[] = [];
+  const lines: string[] = [];
+  let client!: ClientOptions;
+  const sent: { type: number; payload: Record<string, unknown> }[] = [];
+  const timers: { fn: () => void; cancelled: boolean }[] = [];
+  const uploads: { opts: UploadOptions; resolve(v: { mediaId: string }): void; reject(e: unknown): void }[] = [];
+  const mediaClients: unknown[] = [];
+  let clock = 0;
+  const deps: ChatRuntimeDeps = {
+    post: (m) => posts.push(m),
+    log: createLogger([(l) => lines.push(l)]),
+    openStore: async () => memoryStore(opts.outbox),
+    createClient: (o) => {
+      client = o;
+      return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: (type, payload) => (sent.push({ type, payload: payload as Record<string, unknown> }), true) };
+    },
+    createMediaClient: (o) => (mediaClients.push(o), {} as MediaClient),
+    upload: (o) => new Promise((resolve, reject) => uploads.push({ opts: o, resolve, reject })),
+    hashFile: async () => SHA,
+    statFile: async () => ({ isFile: () => true, size: file.size }),
+    schedule: (fn) => {
+      const t = { fn, cancelled: false };
+      timers.push(t);
+      return () => (t.cancelled = true);
+    },
+    now: () => clock,
+    ...opts.deps,
+  };
+  const runtime = createChatRuntime(deps);
+  const ask = createPortAsk(runtime, posts, CID);
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+  // null: a server whose HELLO_OK names no media service.
+  const start = async (media: string | null = 'http://127.0.0.1:8001') => {
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    await settle();
+    client.onState('syncing', 'cs-1', media ?? undefined);
+    client.engine.onConnected();
+    client.engine.handle(FrameType.InboxResult, { items: [] });
+    await settle();
+  };
+  let n = 0;
+  const attach = async (patch: Record<string, unknown> = {}) => {
+    const requestId = `r${++n}`;
+    runtime.handle({ type: 'request', correlationId: CID, requestId, op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file, ...patch } });
+    await settle();
+    return posts.find((p) => p.type === 'reply' && p.requestId === requestId);
+  };
+  const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => s.payload);
+  const events = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).map((l) => l.event);
+  const tick = (ms: number) => (clock += ms);
+  const fire = async () => {
+    for (const t of timers.splice(0)) if (!t.cancelled) t.fn();
+    await settle();
+  };
+  return { runtime, ask, posts, uploads, mediaClients, attach, start, settle, sends, events, tick, fire, client: () => client };
+}
+
+describe('runtime: attach and upload', () => {
+  it('uploads with the chat identity, then sends the reference over the socket', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    expect(await t.attach()).toEqual({ type: 'reply', requestId: 'r1', ok: true, data: { clientMsgId: MINTED } });
+    expect(t.mediaClients[0]).toMatchObject({ base: 'http://127.0.0.1:8001', user: 'bob', device: 'pc' });
+    expect(t.uploads[0]!.opts.file).toEqual({ size: 1234, sha256: SHA, mime: 'image/png', name: 'cat.png' });
+    expect(t.sends()).toEqual([]);
+    t.uploads[0]!.resolve({ mediaId: MEDIA });
+    await t.settle();
+    expect(t.sends()).toEqual([{ conv_id: 1, client_msg_id: MINTED, body: '', attachment: { media_id: MEDIA, name: 'cat.png' } }]);
+  });
+
+  it('answers E_MEDIA_UNAVAILABLE when connected to a server with no usable media URL', async () => {
+    const t = runtimeSetup();
+    await t.start('http://10.0.0.5:8001');
+    expect(await t.attach()).toMatchObject({ ok: false, code: 'E_MEDIA_UNAVAILABLE' });
+    expect(t.uploads).toHaveLength(0);
+  });
+
+  it('answers E_ATTACHMENT_UNREADABLE when the file is not the one main stat-ed', async () => {
+    const t = runtimeSetup({ deps: { statFile: async () => ({ isFile: () => true, size: 1 }) } });
+    await t.start();
+    expect(await t.attach()).toMatchObject({ ok: false, code: 'E_ATTACHMENT_UNREADABLE' });
+  });
+
+  it('mints no id for a refused attach, so retrying the same request key queues the file', async () => {
+    let size = 1;
+    const t = runtimeSetup({ deps: { statFile: async () => ({ isFile: () => true, size }) } });
+    await t.start();
+    expect(await t.attach()).toMatchObject({ ok: false, code: 'E_ATTACHMENT_UNREADABLE' });
+    size = file.size;
+    expect(await t.attach()).toMatchObject({ ok: true, data: { clientMsgId: MINTED } });
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('uploading');
+  });
+
+  it('throttles progress to one event per 100 ms, but always reports the last chunk', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    const progress = t.uploads[0]!.opts.onProgress!;
+    progress(0, 4);
+    progress(1, 4);
+    t.tick(100);
+    progress(2, 4);
+    progress(3, 4);
+    progress(4, 4);
+    expect(t.posts.filter((p) => p.type === 'uploadProgress').map((p) => (p as { done: number }).done)).toEqual([2, 4]);
+  });
+
+  it('waits out an unreachable media service and tries again', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    t.uploads[0]!.reject(new MediaError('unavailable', 503));
+    await t.settle();
+    expect(t.events()).toContain('chat.upload_retry');
+    await t.fire();
+    expect(t.uploads).toHaveLength(2);
+  });
+
+  it.each([
+    ['not ours', new MediaError('not_found', 404)],
+    ['too large', new MediaError('too_large', 413)],
+    ['refused after every round', new MediaError('rejected', 422)],
+    ['a file read error', new Error('file shrank while uploading')],
+  ])('fails the entry for %s', async (_, err) => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    t.uploads[0]!.reject(err);
+    await t.settle();
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('failed');
+  });
+
+  it('aborts uploads when the socket drops and resumes them on the next HELLO_OK', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    const first = t.uploads[0]!.opts.signal!;
+    t.client().onState('offline', null);
+    expect(first.aborted).toBe(true);
+    t.uploads[0]!.reject(new Error('upload aborted'));
+    await t.settle();
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('uploading');
+    t.client().onState('syncing', 'cs-2', 'http://[::1]:8002');
+    await t.settle();
+    expect(t.uploads).toHaveLength(2);
+    expect(t.mediaClients[1]).toMatchObject({ base: 'http://[::1]:8002' });
+  });
+
+  it('resumes an upload persisted before a restart, re-hashing the file first', async () => {
+    const hashFile = vi.fn(async () => SHA);
+    const entry: OutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'uploading', attachment: { ...file, sha256: SHA } };
+    const t = runtimeSetup({ outbox: [entry], deps: { hashFile } });
+    await t.start();
+    expect(hashFile).toHaveBeenCalledWith('/pics/cat.png');
+    expect(t.uploads).toHaveLength(1);
+  });
+
+  it('fails a resumed upload whose file changed or vanished', async () => {
+    const entry = (): OutboxEntry => ({ clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'uploading', attachment: { ...file, sha256: SHA } });
+    const changed = runtimeSetup({ outbox: [entry()], deps: { hashFile: async () => 'b'.repeat(64) } });
+    await changed.start();
+    expect(changed.client().engine.outbox.get('p')!.state).toBe('failed');
+    expect(changed.uploads).toHaveLength(0);
+
+    const gone = runtimeSetup({ outbox: [entry()], deps: { statFile: () => Promise.reject(new Error('ENOENT')) } });
+    await gone.start();
+    expect(gone.client().engine.outbox.get('p')!.state).toBe('failed');
+  });
+
+  it('counts uploading messages as pending in the status', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    expect(t.posts.filter((p) => p.type === 'status').at(-1)).toMatchObject({ pending: 1 });
+  });
+});
+
+describe('review fixes: attach reply, stuck uploads, discard', () => {
+  it('answers attach without hashing: the hash runs in the upload, off the request chain', async () => {
+    let finishHash!: (sha: string) => void;
+    const hashFile = vi.fn(() => new Promise<string>((r) => (finishHash = r)));
+    const t = runtimeSetup({ deps: { hashFile } });
+    await t.start();
+    expect(await t.attach()).toMatchObject({ ok: true });
+    // Another request is answered while the 200 MB hash is still running.
+    t.ask('conv', { op: 'markRead', convId: 1 });
+    await t.settle();
+    expect(t.posts.find((p) => p.type === 'reply' && p.requestId === 'conv')).toMatchObject({ ok: true });
+    expect(t.uploads).toHaveLength(0);
+    finishHash(SHA);
+    await t.settle();
+    expect(t.uploads[0]!.opts.file.sha256).toBe(SHA);
+    expect(t.client().engine.outbox.get(MINTED)!.attachment!.sha256).toBe(SHA);
+  });
+
+  it('a retry must hash to what the first attempt recorded', async () => {
+    const hashes = [SHA, 'b'.repeat(64)];
+    const t = runtimeSetup({ deps: { hashFile: async () => hashes.shift()! } });
+    await t.start();
+    await t.attach();
+    t.uploads[0]!.reject(new MediaError('unavailable', 503));
+    await t.settle();
+    await t.fire();
+    expect(t.uploads).toHaveLength(1);
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('failed');
+  });
+
+  it('fails waiting uploads when the server shares no files, so later text is not held behind them', async () => {
+    const entry: OutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'uploading', attachment: { ...file, sha256: SHA } };
+    const text: OutboxEntry = { clientMsgId: 't', convId: 1, body: 'after', ts: 2, state: 'pending' };
+    const t = runtimeSetup({ outbox: [entry, text] });
+    await t.start(null);
+    expect(t.client().engine.outbox.get('p')!.state).toBe('failed');
+    expect(t.sends()).toEqual([{ conv_id: 1, client_msg_id: 't', body: 'after' }]);
+  });
+
+  it('gives up on an unreachable media service after the retry cap', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    for (let i = 0; i <= MAX_UPLOAD_RETRIES; i++) {
+      t.uploads.at(-1)!.reject(new MediaError('unavailable', 503));
+      await t.settle();
+      await t.fire();
+    }
+    expect(t.uploads).toHaveLength(MAX_UPLOAD_RETRIES + 1);
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('failed');
+  });
+
+  it('discards only a failed message', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    const discard = async (requestId: string) => {
+      t.ask(requestId, { op: 'discard', clientMsgId: MINTED });
+      await t.settle();
+      return t.posts.find((p) => p.type === 'reply' && p.requestId === requestId);
+    };
+    expect(await discard('d1')).toMatchObject({ ok: true, data: { discarded: false } });
+    t.uploads[0]!.reject(new MediaError('not_found', 404));
+    await t.settle();
+    expect(await discard('d2')).toMatchObject({ ok: true, data: { discarded: true } });
+    expect(t.client().engine.outbox.has(MINTED)).toBe(false);
+  });
+});
+
+describe('runtime: retry', () => {
+  it('re-uploads a failed attachment from the start of its retry budget, and refuses anything not failed', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    const retry = async (requestId: string) => {
+      t.ask(requestId, { op: 'retry', clientMsgId: MINTED });
+      await t.settle();
+      return t.posts.find((p) => p.type === 'reply' && p.requestId === requestId);
+    };
+    expect(await retry('retry-1')).toMatchObject({ data: { retried: false } });
+    t.uploads[0]!.reject(new MediaError('not_found', 404));
+    await t.settle();
+    expect(await retry('retry-2')).toMatchObject({ data: { retried: true } });
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('uploading');
+    expect(t.uploads).toHaveLength(2);
+    t.uploads[1]!.resolve({ mediaId: MEDIA });
+    await t.settle();
+    expect(t.sends().at(-1)).toMatchObject({ client_msg_id: MINTED, attachment: { media_id: MEDIA } });
+  });
+
+  it('resends a failed text message', async () => {
+    const t = engineSetup();
+    await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'hi', ts: 1 });
+    t.engine.handle(FrameType.Error, { code: 'bad_request', ref: 't' });
+    expect(t.engine.outbox.get('t')!.state).toBe('failed');
+    expect(t.engine.retry('t')).toBe(true);
+    expect(t.sends().filter((s) => s.client_msg_id === 't')).toHaveLength(2);
+  });
+});
+
+describe('runtime: retry on a server that shares no files (C5)', () => {
+  it('keeps the attachment failed and answers retried: false, so the conversation is not held', async () => {
+    const entry: OutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'failed', attachment: { ...file, sha256: SHA } };
+    const t = runtimeSetup({ outbox: [entry] });
+    await t.start(null);
+    t.ask('r', { op: 'retry', clientMsgId: 'p' });
+    await t.settle();
+    expect(t.posts.find((p) => p.type === 'reply' && p.requestId === 'r')).toMatchObject({ ok: true, data: { retried: false } });
+    expect(t.client().engine.outbox.get('p')!.state).toBe('failed');
+    t.ask('s', { op: 'send', convId: 1, body: 'after', requestKey: '99999999-0000-4000-8000-0000000000bb' });
+    await t.settle();
+    expect(t.sends()).toContainEqual(expect.objectContaining({ body: 'after' }));
+  });
+
+  it('still retries a failed attachment that already uploaded: only the SEND is repeated', async () => {
+    const entry: OutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'failed', attachment: { ...file, sha256: SHA, mediaId: MEDIA } };
+    const t = runtimeSetup({ outbox: [entry] });
+    await t.start(null);
+    t.ask('r', { op: 'retry', clientMsgId: 'p' });
+    await t.settle();
+    expect(t.posts.find((p) => p.type === 'reply' && p.requestId === 'r')).toMatchObject({ data: { retried: true } });
+  });
+});
+
+describe('runtime: an empty node name (C14)', () => {
+  it('still takes the media base from HELLO_OK', async () => {
+    const t = runtimeSetup();
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    t.runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    await t.settle();
+    t.client().onState('syncing', '', 'http://127.0.0.1:8001');
+    t.client().engine.onConnected();
+    t.client().engine.handle(FrameType.InboxResult, { items: [] });
+    await t.settle();
+    expect(await t.attach()).toMatchObject({ ok: true });
+    expect(t.uploads).toHaveLength(1);
+  });
+});

@@ -1,0 +1,164 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { DesktopApi } from '../shared/desktop-api';
+import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
+import { chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState, chatConversations, chatDiscard, chatMarkRead, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
+import type { PortChannel } from '../shared/ipc/chat-port';
+import type { ResultOf } from '../shared/ipc/contract';
+import type { RequestEnvelopeShape } from '../shared/ipc/errors';
+import type { ChatStatus, chatStatus } from '../shared/ipc/channels/chat';
+import type { SettingsView } from '../shared/ipc/channels/settings';
+import type { DalWindowChannel } from '../shared/ipc/dal';
+import { createPortClient } from '../shared/ipc/port-client';
+
+function invoke<T>(channel: ChannelName, payload: unknown): Promise<T> {
+  const envelope: RequestEnvelopeShape = { correlationId: crypto.randomUUID(), payload };
+  return ipcRenderer.invoke(channel, envelope).catch(() => ({
+    ok: false,
+    error: { code: 'E_INTERNAL', message: 'IPC transport failure', retryable: false },
+    correlationId: envelope.correlationId,
+  })) as Promise<T>;
+}
+
+function subscribe<T>(event: EventName, listener: (payload: T) => void): () => void {
+  // The IpcRendererEvent is dropped: its .sender is ipcRenderer itself, which would hand the page raw IPC.
+  const wrapped = (_event: unknown, payload: T) => listener(payload);
+  ipcRenderer.on(event, wrapped);
+  return () => {
+    ipcRenderer.removeListener(event, wrapped);
+  };
+}
+
+const unavailable = { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding' };
+
+let opening: Promise<boolean> | null = null;
+function openPortOnce(): Promise<boolean> {
+  opening ??= invoke<{ ok: boolean }>(CHANNELS.chatOpenPort, undefined)
+    .then((reply) => reply.ok)
+    .finally(() => {
+      opening = null;
+    });
+  return opening;
+}
+
+// The ports stay in here: the page only ever sees window.desktop.
+const chatPort = createPortClient({ requestPort: openPortOnce, unavailable });
+let dalPort = createPortClient({ requestPort: openPortOnce, unavailable });
+let sessionGeneration = 0;
+let configuring = 0;
+let activeIdentity: string | null | undefined;
+let expectedSession: string | null | undefined;
+
+function invalidateDal(): void {
+  sessionGeneration++;
+  dalPort.close();
+  dalPort = createPortClient({ requestPort: openPortOnce, unavailable });
+}
+
+function observeIdentity(next: string | null): void {
+  const staleSession = expectedSession != null && (next === null || !expectedSession.startsWith(`${next}@`));
+  if ((activeIdentity !== undefined && activeIdentity !== next) || staleSession) {
+    invalidateDal();
+    expectedSession = next === null ? null : undefined;
+  }
+  activeIdentity = next;
+}
+
+// Observe main independently of the page's subscriptions: another window can configure chat.
+ipcRenderer.on(EVENTS.chatStatusChanged, (_event, status: ChatStatus) => {
+  observeIdentity(status.user && status.server ? `${status.user}@${status.server}` : null);
+});
+ipcRenderer.on(EVENTS.settingsChanged, (_event, view: SettingsView) => {
+  const chat = view.settings.chat;
+  const next = chat ? `${chat.user}@${chat.server}@${chat.device}` : null;
+  if (expectedSession !== next) invalidateDal();
+  expectedSession = next;
+  activeIdentity = chat ? `${chat.user}@${chat.server}` : null;
+});
+
+ipcRenderer.on(EVENTS.chatPort, (event, payload: unknown) => {
+  const port = event.ports[0];
+  if (payload !== null && port) chatPort.attach(port);
+  else chatPort.detach();
+});
+ipcRenderer.on(EVENTS.dalPort, (event, payload: unknown) => {
+  const port = event.ports[0];
+  if (payload === null || !port) { invalidateDal(); return; }
+  const session = (payload as { session?: unknown }).session;
+  const wrongIdentity = activeIdentity !== undefined && (activeIdentity === null || typeof session !== 'string' || !session.startsWith(`${activeIdentity}@`));
+  if (configuring > 0 || typeof session !== 'string' || wrongIdentity || (expectedSession !== undefined && session !== expectedSession)) {
+    port.close();
+    return;
+  }
+  expectedSession = session;
+  dalPort.attach(port);
+});
+
+function chatCall<C extends PortChannel>(channel: C, payload: unknown): Promise<ResultOf<C>> {
+  return chatPort.call(channel, payload, crypto.randomUUID());
+}
+
+async function dalCall<C extends DalWindowChannel>(channel: C, payload: unknown): Promise<ResultOf<C>> {
+  // Capture before entering the client's no-port queue; invalidation also discards that queue.
+  const generation = sessionGeneration;
+  const correlationId = crypto.randomUUID();
+  const failed = { ok: false as const, error: { ...unavailable, code: 'E_CHAT_UNAVAILABLE' as const, retryable: true }, correlationId };
+  if (configuring > 0) return failed;
+  const result = await dalPort.call(channel, payload, correlationId);
+  return generation === sessionGeneration ? result : failed;
+}
+
+async function transition<T>(work: () => Promise<T>, identity?: string | null): Promise<T> {
+  configuring++;
+  invalidateDal();
+  try {
+    const result = await work();
+    if ((result as { ok?: boolean }).ok && identity !== undefined) observeIdentity(identity);
+    return result;
+  } finally { configuring--; }
+}
+
+const desktop: Pick<DesktopApi, 'app' | 'perf' | 'settings' | 'chat'> = {
+  app: {
+    getInfo: () => invoke(CHANNELS.appGetInfo, undefined),
+    takeDeepLink: () => invoke(CHANNELS.appTakeDeepLink, undefined),
+    onDeepLink: (listener) => subscribe(EVENTS.appDeepLink, () => listener()),
+    onMenuCommand: (listener) => subscribe(EVENTS.appMenuCommand, listener),
+  },
+  perf: {
+    rendererReady: ({ firstRenderMs, interactiveMs }) => invoke(CHANNELS.perfRendererReady, { firstRenderMs, interactiveMs }),
+  },
+  settings: {
+    get: () => invoke(CHANNELS.settingsGet, undefined),
+    update: (patch) => invoke(CHANNELS.settingsUpdate, patch),
+    onChanged: (listener) => subscribe(EVENTS.settingsChanged, listener),
+  },
+  chat: {
+    status: async () => {
+      const result = await invoke<ResultOf<typeof chatStatus>>(CHANNELS.chatStatus, undefined);
+      if (result.ok) observeIdentity(result.data.user && result.data.server ? `${result.data.user}@${result.data.server}` : null);
+      return result;
+    },
+    configure: (req) => transition(() => invoke(CHANNELS.chatConfigure, req === null ? null : { user: req.user, server: req.server }), req ? `${req.user}@${req.server}` : null),
+    conversations: () => dalCall(chatConversations, undefined),
+    messages: ({ convId, beforeSeq, limit }) => dalCall(chatMessages, { convId, beforeSeq, limit }),
+    loadDraft: ({ convId }) => dalCall(chatLoadDraft, { convId }),
+    saveDraft: ({ convId, text }) => dalCall(chatSaveDraft, { convId, text }),
+    search: ({ query }) => dalCall(chatSearch, { query }),
+    importLegacyDrafts: ({ rows }) => dalCall(chatImportLegacyDrafts, { rows }),
+    finishLegacyDraftImport: () => dalCall(chatFinishLegacyDraftImport, undefined),
+    legacyDraftState: () => dalCall(chatLegacyDraftState, undefined),
+    legacyDraftStatus: () => invoke(CHANNELS.chatLegacyDraftStatus, undefined),
+    send: ({ convId, body, requestKey }) => chatCall(chatSend, { convId, body, requestKey }),
+    markRead: (convId) => chatCall(chatMarkRead, { convId }),
+    attach: ({ convId, requestKey, caption }) => invoke(CHANNELS.chatAttach, { convId, requestKey, caption }),
+    saveAttachment: (mediaId) => invoke(CHANNELS.chatSaveAttachment, { mediaId }),
+    discard: (clientMsgId) => chatCall(chatDiscard, { clientMsgId }),
+    retry: (clientMsgId) => chatCall(chatRetry, { clientMsgId }),
+    resetData: () => transition(() => invoke(CHANNELS.chatResetData, undefined)),
+    onUploadProgress: (listener) => subscribe(EVENTS.chatUploadProgress, listener),
+    onStatus: (listener) => subscribe(EVENTS.chatStatusChanged, listener),
+    onChanged: (listener) => subscribe(EVENTS.chatChanged, listener),
+  },
+};
+
+contextBridge.exposeInMainWorld('desktop', desktop);

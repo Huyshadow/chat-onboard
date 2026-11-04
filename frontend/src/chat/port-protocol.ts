@@ -1,0 +1,89 @@
+import { z } from 'zod';
+import { MAX_UPLOAD_BYTES } from '../shared/media';
+import { MAX_CHAT_BODY } from '../shared/limits';
+import { ChatName, ClientMsgId, ConvId } from '../shared/ipc/primitives';
+
+// main ↔ "DeskFlow Chat" utilityProcess. Both sides parse: the worker is a separate crash domain and
+// main treats its output like any other untrusted input.
+
+export const ChatIdentity = z
+  .object({
+    user: ChatName,
+    device: ChatName,
+    host: z.enum(['127.0.0.1', '::1']),
+    port: z.number().int().min(1).max(65_535),
+  })
+  .strict();
+export type ChatIdentity = z.infer<typeof ChatIdentity>;
+
+// Main ran the picker and stat'ed the file; the chat process hashes and uploads it. body may be empty.
+export const AttachOp = z
+  .object({
+    op: z.literal('attach'),
+    convId: ConvId,
+    body: z.string().max(MAX_CHAT_BODY),
+    requestKey: z.uuid(),
+    file: z
+      .object({
+        path: z.string().min(1).max(4_096),
+        name: z.string().min(1).max(255),
+        size: z.number().int().positive().max(MAX_UPLOAD_BYTES),
+        mime: z.string().min(1).max(127),
+      })
+      .strict(),
+  })
+  .strict();
+export type AttachOp = z.infer<typeof AttachOp>;
+
+export const ChatOp = z.discriminatedUnion('op', [
+  // requestKey is the renderer's idempotency key for the IPC call; the chat process mints client_msg_id.
+  z.object({ op: z.literal('send'), convId: ConvId, body: z.string().min(1).max(MAX_CHAT_BODY), requestKey: z.uuid() }).strict(),
+  z.object({ op: z.literal('markRead'), convId: ConvId }).strict(),
+  z.object({ op: z.literal('discard'), clientMsgId: ClientMsgId }).strict(),
+  z.object({ op: z.literal('retry'), clientMsgId: ClientMsgId }).strict(),
+  AttachOp,
+]);
+export type ChatOp = z.infer<typeof ChatOp>;
+
+export const ToChat = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('start'), identity: ChatIdentity }).strict(),
+  z.object({ type: z.literal('stop') }).strict(),
+  z.object({ type: z.literal('reconnectNow') }).strict(),
+  z.object({ type: z.literal('request'), correlationId: z.uuid(), requestId: z.string().max(64), op: AttachOp }).strict(),
+  // Arrives with a renderer's end of a channel main brokered; that page then calls the chat process directly.
+  z.object({ type: z.literal('rendererPort'), portId: z.uuid(), windowId: z.number().int().nonnegative() }).strict(),
+  // Arrives with this process's end of the channel main brokered to the DB process.
+  z.object({ type: z.literal('dalPort'), portId: z.uuid() }).strict(),
+]);
+export type ToChat = z.infer<typeof ToChat>;
+
+export const ConnState = z.enum(['offline', 'connecting', 'syncing', 'online', 'unavailable']);
+
+export const FromChat = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ready') }).strict(),
+  z.object({ type: z.literal('stopped') }).strict(),
+  z
+    .object({ type: z.literal('status'), state: ConnState, node: z.string().max(128).nullable(), pending: z.number().int().nonnegative(), mediaBase: z.string().max(2_048).nullable() })
+    .strict(),
+  z.object({ type: z.literal('changed'), convId: ConvId }).strict(),
+  z.object({ type: z.literal('needDal') }).strict(),
+  z.object({ type: z.literal('uploadProgress'), clientMsgId: ClientMsgId, done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict(),
+  z
+    .object({
+      type: z.literal('reply'),
+      requestId: z.string().max(64),
+      ok: z.boolean(),
+      data: z.unknown().optional(),
+      code: z.enum(['E_CHAT_NOT_CONFIGURED', 'E_INTERNAL', 'E_MEDIA_UNAVAILABLE', 'E_ATTACHMENT_UNREADABLE']).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('log'),
+      level: z.enum(['debug', 'info', 'warn', 'error']),
+      event: z.string().max(100),
+      fields: z.record(z.string(), z.union([z.string().max(500), z.number(), z.boolean(), z.null()])),
+    })
+    .strict(),
+]);
+export type FromChat = z.infer<typeof FromChat>;

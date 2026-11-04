@@ -1,0 +1,13 @@
+/**
+ * Every sealed column names its table and row in the aad, and a message body also carries the plaintext columns
+ * that give it meaning (who sent it, when, the server's id). A ciphertext moved to another row or table, or a
+ * row whose plaintext columns were edited, will not open.
+ */
+export const aad = {
+  draft: (convId: number): string => JSON.stringify(['draft', convId]),
+  message: (m: { convId: number; seq: number; sender: string; ts: number; serverMsgId: string }): string =>
+    JSON.stringify(['message', m.convId, m.seq, m.sender, m.ts, m.serverMsgId]),
+  messageAttachment: (convId: number, seq: number): string => JSON.stringify(['message-attachment', convId, seq]),
+  outbox: (clientMsgId: string, convId: number): string => JSON.stringify(['outbox', clientMsgId, convId]),
+  outboxAttachment: (clientMsgId: string): string => JSON.stringify(['outbox-attachment', clientMsgId]),
+};

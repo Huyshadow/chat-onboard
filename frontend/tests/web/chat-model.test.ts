@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { avatarInitial, continuesGroup, describeStatus, GROUP_GAP_MS, identityOf, mergeLatest, oldestSeq, prependOlder, rowKey, statusTone, type ViewMessage } from '../../src/renderer/features/chat/utils/model';
+
+const sent = (seq: number): ViewMessage => ({ convId: 1, seq, clientMsgId: null, sender: 'alice', body: `m${seq}`, ts: seq, mine: false, state: 'sent', attachment: null });
+const pending = (id: string): ViewMessage => ({ convId: 1, seq: null, clientMsgId: id, sender: 'bob', body: id, ts: 99, mine: true, state: 'pending', attachment: null });
+const ids = (messages: readonly ViewMessage[]) => messages.map((m) => m.seq ?? m.clientMsgId);
+
+describe('chat view model', () => {
+  it('a fresh page replaces its range, keeps older loaded history, and owns the pending tail', () => {
+    const current = [sent(1), sent(2), sent(3), pending('a')];
+    const latest = [sent(3), { ...sent(4), body: 'a', mine: true, sender: 'bob' }];
+    expect(ids(mergeLatest(current, latest).messages)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('a cached paint is replaced, not doubled, when the real page arrives', () => {
+    expect(ids(mergeLatest([sent(5), sent(6)], [sent(5), sent(6), pending('x')]).messages)).toEqual([5, 6, 'x']);
+  });
+
+  it('keeps an older range that ends right below the fresh page', () => {
+    expect(mergeLatest([sent(1), sent(2)], [sent(3), sent(4)])).toEqual({ messages: [sent(1), sent(2), sent(3), sent(4)], gap: false });
+  });
+
+  it('drops a current range that does not reach the fresh page, so the view never shows a hole', () => {
+    const cached = Array.from({ length: 50 }, (_, i) => sent(101 + i));
+    const fresh = Array.from({ length: 50 }, (_, i) => sent(251 + i));
+    const { messages, gap } = mergeLatest([...cached, pending('a')], [...fresh, pending('b')]);
+    expect(ids(messages)).toEqual([...fresh.map((m) => m.seq), 'b']);
+    expect(gap).toBe(true);
+  });
+
+  it('a current view with nothing sent, or a fresh page with nothing sent, is not a gap', () => {
+    expect(mergeLatest([pending('a')], [sent(9)]).gap).toBe(false);
+    expect(ids(mergeLatest([sent(1)], [pending('a')]).messages)).toEqual([1, 'a']);
+    expect(mergeLatest([sent(1)], [pending('a')]).gap).toBe(false);
+  });
+
+  it('keys a row by its client id when it has one, so the key survives the ACK', () => {
+    expect(rowKey(pending('17'))).toBe('c:17');
+    expect(rowKey({ seq: 4, clientMsgId: '17' })).toBe('c:17');
+    expect(rowKey(sent(17))).toBe('s:17');
+  });
+
+  it('prepends an older page without duplicates', () => {
+    const merged = prependOlder([sent(3), sent(4)], [sent(1), sent(2), sent(3)]);
+    expect(merged.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(oldestSeq(merged)).toBe(1);
+    expect(oldestSeq([pending('a')])).toBeNull();
+  });
+
+  it('names the identity and describes each state', () => {
+    const status = { state: 'online' as const, node: 'cs-2', user: 'bob', server: 'localhost:7001', pending: 0, migration: null };
+    expect(identityOf(status)).toBe('bob@localhost:7001');
+    expect(identityOf({ ...status, user: null })).toBeNull();
+    expect(describeStatus(status)).toBe('Online · cs-2');
+    expect(describeStatus({ ...status, state: 'syncing' })).toBe('Catching up on cs-2…');
+  });
+});
+
+describe('chat header helpers', () => {
+  it('takes one upper-case letter for an avatar, whole characters only', () => {
+    expect(avatarInitial('alice')).toBe('A');
+    expect(avatarInitial('  đức ')).toBe('Đ');
+    expect(avatarInitial('😀bob')).toBe('😀');
+    expect(avatarInitial('')).toBe('?');
+  });
+
+  it('maps connection states to a status tone', () => {
+    expect(statusTone('online')).toBe('ok');
+    expect(statusTone('syncing')).toBe('warn');
+    expect(statusTone('unavailable')).toBe('bad');
+    expect(statusTone('off')).toBe('idle');
+  });
+});
+
+describe('message grouping', () => {
+  const m = (sender: string, ts: number, state: ViewMessage['state'] = 'sent'): ViewMessage => ({
+    convId: 1,
+    seq: ts,
+    clientMsgId: null,
+    sender,
+    body: 'x',
+    ts,
+    mine: sender === 'bob',
+    state,
+    attachment: null,
+  });
+
+  it('groups consecutive sent messages from one sender within the gap', () => {
+    const list = [m('alice', 0), m('alice', 60_000), m('bob', 120_000), m('alice', 180_000), m('alice', 180_000 + GROUP_GAP_MS + 1)];
+    expect(list.map((_, i) => continuesGroup(list, i))).toEqual([false, true, false, false, false]);
+  });
+
+  it('never folds a pending or failed message into the one before, so its status line shows', () => {
+    const list = [m('bob', 0), m('bob', 1_000, 'failed')];
+    expect(continuesGroup(list, 1)).toBe(false);
+  });
+});

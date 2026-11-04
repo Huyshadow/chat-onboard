@@ -1,0 +1,72 @@
+import path from 'node:path';
+import { app, BrowserWindow, dialog } from 'electron';
+import { composeChat } from './compose/chat';
+import { composeIpc } from './compose/ipc';
+import { composeLogging } from './compose/logging';
+import { composeSecurity, registerSchemes } from './compose/security';
+import { composeSettings } from './compose/settings';
+import { composeWindows } from './compose/windows';
+import { createDisposableStack } from './lifecycle/disposables';
+import { installQuitFlush } from './lifecycle/quit-flush';
+import { APP_ORIGIN } from './security/origins';
+import { createDialogs } from './shell/dialogs';
+import { runPreReady } from './startup';
+import { isMigrationWindow } from './migration/migration-window';
+import { createWindowTracker } from './windows/window-tracker';
+
+const devServerUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined;
+const windows = createWindowTracker<BrowserWindow>({
+  allWindows: () => BrowserWindow.getAllWindows(),
+  focusedWindow: () => BrowserWindow.getFocusedWindow(),
+  isHidden: (win) => isMigrationWindow(win.webContents.id),
+});
+
+async function bootstrap(): Promise<void> {
+  // performance.now() in main counts from process start, so this includes Electron's own init.
+  const readyAt = performance.now();
+  const logging = await composeLogging();
+  const { log } = logging;
+  // Chat flushes before the log closes.
+  const shutdown = createDisposableStack();
+  shutdown.use(logging);
+  const services = shutdown.use(createDisposableStack());
+  installQuitFlush(app, () => shutdown.dispose());
+
+  const { origins } = composeSecurity({ log, devServerUrl, rendererDir: path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`) });
+  const ipc = composeIpc({ log, origins, windows });
+  const dialogs = createDialogs({ dialog, parent: () => windows.current(), downloadsDir: () => app.getPath('downloads') });
+  // Settings load before the first window so its background and first paint already use the saved theme.
+  const settings = await composeSettings({ log, broadcast: ipc.broadcast });
+  const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname, sqliteUrl: `${devServerUrl ?? APP_ORIGIN}/sqlite.html` }));
+  const shown = composeWindows({
+    log,
+    readyAt,
+    windows,
+    dialogs,
+    preloadPath: path.join(__dirname, 'preload.cjs'),
+    startUrl: devServerUrl ?? `${APP_ORIGIN}/index.html`,
+    shutdownMigration: chat.shutdownMigration,
+  });
+
+  ipc.register({
+    ...ipc.handlers,
+    ...shown.handlers,
+    ...settings.handlers,
+    ...chat.handlers,
+  });
+  shown.openFirst();
+  // Signing back in forks the chat process; the window is created first so the fork does not hold it up.
+  chat.resume();
+  log.info('app.ready', { packaged: app.isPackaged, dev: Boolean(devServerUrl) });
+}
+
+runPreReady({
+  app,
+  argv: process.argv,
+  platform: process.platform,
+  registerSchemes,
+  runSquirrel: () => app.quit(),
+  writeStderr: (text) => process.stderr.write(text),
+  listen: () => { app.on('second-instance', () => windows.show()); },
+  bootstrap,
+});

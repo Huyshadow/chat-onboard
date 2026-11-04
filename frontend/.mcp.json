@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "codegraph": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["-c", "exec bash \"$CLAUDE_PROJECT_DIR/scripts/codegraph.sh\" serve --mcp"]
+    }
+  }
+}

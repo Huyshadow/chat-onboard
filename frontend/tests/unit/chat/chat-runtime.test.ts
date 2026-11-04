@@ -1,0 +1,796 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ClientOptions } from '../../../src/chat/client';
+import { FrameType } from '../../../src/chat/frame';
+import type { FromChat } from '../../../src/chat/port-protocol';
+import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
+import type { ChatStore } from '../../../src/chat/dal-store';
+import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
+import { createLogger } from '../../../src/platform/logger';
+import { fakePort } from '../../helpers/fake-port';
+import { createPortAsk } from '../../helpers/port-ask';
+import { openDalLink, type DalLink } from '../../helpers/dal-link';
+import { openDalStore } from '../../../src/chat/dal-store';
+import { createFakeScheduler } from '../../helpers/fake-scheduler';
+
+const CID = '99999999-0000-4000-8000-000000000001';
+const KEY = '99999999-0000-4000-8000-0000000000aa';
+
+const IDENTITY = { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } as const;
+
+function memoryStore() {
+  return {
+    convs: new Map(),
+    outbox: new Map(),
+    ids: { last: 0, recent: new Map() },
+    appendMessage: () => undefined,
+    saveState: async () => true,
+    flush: vi.fn(async () => undefined),
+  } satisfies ChatStore;
+}
+
+function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; gate?: Promise<void>; timeoutSignal?: (ms: number) => AbortSignal } = {}) {
+  const posts: FromChat[] = [];
+  const lines: string[] = [];
+  let client!: ClientOptions;
+  const clients: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }[] = [];
+  const stores: ReturnType<typeof memoryStore>[] = [];
+  const sent: { type: number; payload: unknown }[] = [];
+  const openStore = vi.fn(async () => {
+    await opts.gate;
+    const store = opts.store ?? memoryStore();
+    stores.push(store);
+    return store;
+  });
+  const runtime = createChatRuntime({
+    post: (m) => posts.push(m),
+    log: createLogger([(l) => lines.push(l)]),
+    openStore,
+    ...(opts.now && { now: opts.now }),
+    ...(opts.timeoutSignal && { timeoutSignal: opts.timeoutSignal }),
+    createClient: (opts) => {
+      client = opts;
+      const made = { start: vi.fn(), stop: vi.fn() };
+      clients.push(made);
+      return { ...made, reconnectNow: vi.fn(), send: (type, payload) => (sent.push({ type, payload }), true) };
+    },
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const replies = () => posts.filter((p): p is Extract<FromChat, { type: 'reply' }> => p.type === 'reply');
+  const start = async (dal = fakeDalPort()) => {
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [dal.end]);
+    runtime.handle({ type: 'start', identity: IDENTITY });
+    await settle();
+    client.onState('syncing', 'cs-1');
+    client.engine.onConnected();
+    client.engine.handle(FrameType.InboxResult, { items: [] });
+  };
+  const ask = createPortAsk(runtime, posts, CID);
+  const logs = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+  return { runtime, ask, posts, sent, openStore, stores, clients, settle, replies, start, logs, client: () => client };
+}
+
+describe('chat runtime', () => {
+  it('reports offline and logs when the store cannot be opened, and keeps answering', async () => {
+    const posts: FromChat[] = [];
+    const lines: string[] = [];
+    const runtime = createChatRuntime({
+      post: (m) => posts.push(m),
+      log: createLogger([(l) => lines.push(l)]),
+      openStore: () => Promise.reject(new Error('no store')),
+    });
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(posts).toContainEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
+    expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>).some((l) => l.event === 'chat.store_unavailable')).toBe(true);
+    runtime.handle({ type: 'request', correlationId: CID, requestId: 'r1', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(posts.at(-1)).toMatchObject({ type: 'reply', requestId: 'r1', ok: false });
+  });
+
+  it('answers E_CHAT_NOT_CONFIGURED before start', async () => {
+    const t = setup();
+    t.ask('r1', { op: 'markRead', convId: 1 });
+    await t.settle();
+    expect(t.replies()).toEqual([{ type: 'reply', requestId: 'r1', ok: false, code: 'E_CHAT_NOT_CONFIGURED' }]);
+  });
+
+  it('ignores a malformed message from main', async () => {
+    const t = setup();
+    t.runtime.handle({ type: 'start', identity: { user: 'Bob!', device: 'pc', host: '10.0.0.5', port: 7001 } });
+    await t.settle();
+    expect(t.posts).toEqual([]);
+  });
+
+  it('reports the node and online state', async () => {
+    const t = setup();
+    await t.start();
+    expect(t.posts.filter((p) => p.type === 'status').at(-1)).toEqual({ type: 'status', state: 'online', node: 'cs-1', pending: 0, mediaBase: null });
+  });
+
+  it('no longer answers conversations, messages or mediaInfo (schema refuses them)', async () => {
+    const t = setup();
+    await t.start();
+    for (const [requestId, op] of [
+      ['c', { op: 'conversations' }],
+      ['m', { op: 'messages', convId: 1, limit: 10 }],
+      ['i', { op: 'mediaInfo', mediaId: '00000000-0000-4000-8000-000000000000' }],
+    ] as const) {
+      t.runtime.handle({ type: 'request', correlationId: CID, requestId, op });
+      await t.settle();
+    }
+    expect(t.replies()).toEqual([]);
+    expect(t.logs().filter((l) => l.event === 'chat.bad_message')).toHaveLength(3);
+  });
+
+  it('holds start until the DAL port arrives, then opens the store and dials', async () => {
+    const t = setup();
+    t.runtime.handle({ type: 'start', identity: IDENTITY });
+    await t.settle();
+    expect(t.openStore).not.toHaveBeenCalled();
+    expect(t.client()).toBeUndefined();
+    expect(t.posts).toEqual([{ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null }]);
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    await t.settle();
+    expect(t.openStore).toHaveBeenCalledOnce();
+    expect(t.client()).toBeDefined();
+    expect(t.posts.at(-1)).toEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
+    expect(t.clients[0]!.start).toHaveBeenCalledOnce();
+  });
+
+  it('opens nothing for a dalPort that arrives before any start', async () => {
+    const t = setup();
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    await t.settle();
+    expect(t.openStore).not.toHaveBeenCalled();
+    expect(t.posts).toEqual([]);
+  });
+
+  it('when the DAL port closes it stops the session, reports offline, and restarts on the next port', async () => {
+    const first = fakeDalPort();
+    const t = setup();
+    await t.start(first);
+    expect(t.openStore).toHaveBeenCalledTimes(1);
+    const store = t.stores[0]!;
+    store.flush.mockClear();
+    t.posts.length = 0;
+
+    first.drop();
+    await t.settle();
+    expect(t.clients[0]!.stop).toHaveBeenCalledOnce();
+    expect(store.flush).toHaveBeenCalledOnce();
+    expect(t.posts).toEqual([{ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null }]);
+    t.ask('r1', { op: 'markRead', convId: 1 });
+    await t.settle();
+    expect(t.replies()).toEqual([{ type: 'reply', requestId: 'r1', ok: false, code: 'E_CHAT_UNAVAILABLE' }]);
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    p.request('q1', 'chat:markRead', { convId: 1 });
+    await t.settle();
+    expect(p.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true }, correlationId: CID });
+
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    await t.settle();
+    expect(t.openStore).toHaveBeenCalledTimes(2);
+    expect(t.stores[1]).not.toBe(store);
+    expect(t.clients).toHaveLength(2);
+    expect(t.clients[1]!.start).toHaveBeenCalledOnce();
+  });
+
+  it('ignores the close of a DAL port that a newer port already replaced', async () => {
+    const old = fakeDalPort();
+    const t = setup();
+    await t.start(old);
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    await t.settle();
+    expect(t.openStore).toHaveBeenCalledTimes(2);
+    t.posts.length = 0;
+    old.drop();
+    await t.settle();
+    expect(t.clients[1]!.stop).not.toHaveBeenCalled();
+    expect(t.posts).toEqual([]);
+  });
+
+  it('does not restart after stop when a new DAL port arrives', async () => {
+    const t = setup();
+    await t.start();
+    t.runtime.handle({ type: 'stop' });
+    await t.settle();
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    await t.settle();
+    expect(t.openStore).toHaveBeenCalledTimes(1);
+  });
+
+  it('status carries the media base from HELLO_OK and null when offline', async () => {
+    const t = setup();
+    await t.start();
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:7002');
+    expect(t.posts.filter((p) => p.type === 'status').at(-1)).toMatchObject({ state: 'syncing', mediaBase: 'http://127.0.0.1:7002' });
+    t.client().onState('offline', null);
+    expect(t.posts.filter((p) => p.type === 'status').at(-1)).toEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
+  });
+
+  it('answers send, markRead, retry, discard and attach through the engine', async () => {
+    const t = setup({ now: () => 7_000 });
+    await t.start();
+    const ask = async (requestId: string, op: Record<string, unknown>) => {
+      t.ask(requestId, op);
+      await t.settle();
+      return t.replies().find((r) => r.requestId === requestId);
+    };
+    expect(await ask('s', { op: 'send', convId: 1, body: 'hi', requestKey: KEY })).toMatchObject({ ok: true, data: { clientMsgId: '7000' } });
+    expect([...t.client().engine.outbox.keys()]).toEqual(['7000']);
+    expect(await ask('m', { op: 'markRead', convId: 1 })).toMatchObject({ ok: true, data: { readSeq: 0 } });
+    expect(await ask('r', { op: 'retry', clientMsgId: '7000' })).toMatchObject({ ok: true, data: { retried: false } });
+    expect(await ask('d', { op: 'discard', clientMsgId: '7000' })).toMatchObject({ ok: true, data: { discarded: false } });
+    expect(t.client().engine.outbox.size).toBe(1);
+    const file = { path: '/nope/x.png', name: 'x.png', size: 10, mime: 'image/png' };
+    expect(await ask('a', { op: 'attach', convId: 1, body: '', requestKey: '99999999-0000-4000-8000-0000000000ab', file })).toMatchObject({ ok: false, code: 'E_MEDIA_UNAVAILABLE' });
+  });
+});
+
+describe('chat runtime client ids', () => {
+  const send = (t: ReturnType<typeof setup>, requestId: string, requestKey = KEY) =>
+    t.ask(requestId, { op: 'send', convId: 1, body: 'hi', requestKey });
+  const sends = (t: ReturnType<typeof setup>) => t.sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload as { client_msg_id: string });
+
+  it('mints the client id from the server clock it learned from a delivered message', async () => {
+    let now = 1_000;
+    const t = setup({ now: () => now });
+    await t.start();
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 61_000 });
+    now = 1_500;
+    send(t, 'r');
+    await t.settle();
+    expect(t.replies()[0]).toMatchObject({ ok: true, data: { clientMsgId: '61500' } });
+    expect(sends(t).map((p) => p.client_msg_id)).toEqual(['61500']);
+  });
+
+  it('answers a repeated request key with the same id and sends once', async () => {
+    const t = setup({ now: () => 5_000 });
+    await t.start();
+    send(t, 'a');
+    send(t, 'b');
+    await t.settle();
+    expect(t.replies().map((r) => (r.data as { clientMsgId: string }).clientMsgId)).toEqual(['5000', '5000']);
+    expect(sends(t)).toHaveLength(1);
+  });
+
+  it('still recognises a request key after its message was ACKed and left the outbox', async () => {
+    const t = setup({ now: () => 5_000 });
+    await t.start();
+    send(t, 'a');
+    await t.settle();
+    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, seq: 1, ts: 5_010 });
+    send(t, 'b');
+    await t.settle();
+    expect((t.replies()[1]!.data as { clientMsgId: string }).clientMsgId).toBe('5000');
+    expect(sends(t)).toHaveLength(1);
+  });
+
+  it('saves the minted id before the message can reach the server', async () => {
+    const store = memoryStore();
+    const saves: { last: number; sendsSoFar: number }[] = [];
+    const t = setup({ now: () => 5_000, store });
+    store.saveState = async () => (saves.push({ last: store.ids.last, sendsSoFar: sends(t).length }), true);
+    await t.start();
+    send(t, 'a');
+    await t.settle();
+    expect(sends(t)).toHaveLength(1);
+    expect(saves.find((x) => x.last === 5_000)).toEqual({ last: 5_000, sendsSoFar: 0 });
+  });
+
+  it('continues above the persisted high-water mark after a restart', async () => {
+    const store = memoryStore();
+    store.ids.last = 9_000;
+    const t = setup({ now: () => 1_000, store });
+    await t.start();
+    send(t, 'a');
+    await t.settle();
+    expect(sends(t).map((p) => p.client_msg_id)).toEqual(['9001']);
+  });
+
+  it('dates a pending message by its server-clock id', async () => {
+    const t = setup({ now: () => 5_000 });
+    await t.start();
+    send(t, 'a');
+    await t.settle();
+    expect(t.client().engine.outbox.get('5000')).toMatchObject({ clientMsgId: '5000', ts: 5_000 });
+  });
+});
+
+describe('chat runtime send stages', () => {
+  it('logs every stage of a send under its client id, and never the body', async () => {
+    const t = setup({ now: () => 5_000 });
+    await t.start();
+    t.ask('r', { op: 'send', convId: 1, body: 'secret words', requestKey: KEY });
+    await t.settle();
+    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, seq: 3, ts: 5_010 });
+    const stages = t.logs().filter((l) => l.event === 'chat.send_stage');
+    expect(stages.map((l) => [l.clientMsgId, l.stage])).toEqual([
+      ['5000', 'saved'],
+      ['5000', 'transmit'],
+      ['5000', 'acked'],
+    ]);
+    expect(JSON.stringify(t.logs())).not.toContain('secret words');
+  });
+});
+
+describe('chat runtime correlation', () => {
+  it('logs each answered request with the id of the call that asked', async () => {
+    const t = setup();
+    await t.start();
+    t.ask('r', { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/nope/a.png', name: 'a.png', size: 1, mime: 'image/png' } });
+    await t.settle();
+    expect(t.logs().find((l) => l.event === 'chat.request_refused')).toMatchObject({ correlationId: CID, op: 'attach' });
+  });
+
+  it('refuses a request that carries no correlation id', async () => {
+    const t = setup();
+    await t.start();
+    t.runtime.handle({ type: 'request', requestId: 'r', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
+    await t.settle();
+    expect(t.replies()).toEqual([]);
+    expect(t.logs().some((l) => l.event === 'chat.bad_message')).toBe(true);
+  });
+});
+
+const PORT_ID = '99999999-0000-4000-8000-0000000000b1';
+
+describe('chat runtime renderer port', () => {
+  it('answers on the port with exactly the envelope ipcRenderer.invoke would get', async () => {
+    const t = setup();
+    await t.start();
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 'a', sender: 'alice', body: 'hi', ts: 10 });
+    p.request('q1', 'chat:markRead', { convId: 1 });
+    await t.settle();
+    expect(p.replies).toEqual([{ id: 'q1', result: { ok: true, correlationId: CID, data: { readSeq: 1 } } }]);
+  });
+
+  it('checks the request against the channel schema before anything runs', async () => {
+    const t = setup();
+    await t.start();
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    p.request('q1', 'chat:send', { convId: 1, body: '   ', requestKey: KEY });
+    await t.settle();
+    expect(p.replies[0]!.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
+    expect(t.sent.filter((s) => s.type === FrameType.Send)).toEqual([]);
+  });
+
+  it.each(['chat:attach', 'mediaInfo'])('refuses %s on the port: it is not a channel the chat port serves', async (channel) => {
+    const t = setup();
+    await t.start();
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    p.request('q1', channel, {});
+    await t.settle();
+    expect(p.replies).toEqual([
+      { id: 'q1', result: { ok: false, error: { code: 'E_VALIDATION', message: 'Unknown channel', retryable: false }, correlationId: CID } },
+    ]);
+    expect(t.sent.filter((s) => s.type === FrameType.Send)).toEqual([]);
+  });
+
+  it('answers not-configured before start, like the IPC path', async () => {
+    const t = setup();
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    p.request('q1', 'chat:markRead', { convId: 1 });
+    await t.settle();
+    expect(p.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_NOT_CONFIGURED', message: 'Chat is not set up', retryable: false }, correlationId: CID });
+  });
+
+  it('a send retried on the other path gets the same client id: the request key lives below both', async () => {
+    const t = setup({ now: () => 1_792_487_376_881 });
+    await t.start();
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    p.request('q1', 'chat:send', { convId: 1, body: 'once', requestKey: KEY });
+    await t.settle();
+    t.ask('r', { op: 'send', convId: 1, body: 'once', requestKey: KEY });
+    await t.settle();
+    const viaPort = (p.replies[0]!.result as { data: { clientMsgId: string } }).data.clientMsgId;
+    expect(t.replies()[0]!.data).toEqual({ clientMsgId: viaPort });
+    expect(t.sent.filter((s) => s.type === FrameType.Send)).toHaveLength(1);
+  });
+
+  it('port and IPC requests share one queue: an IPC send after a port send sees its outbox entry', async () => {
+    const t = setup();
+    await t.start();
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    p.request('q1', 'chat:send', { convId: 4, body: 'queued first', requestKey: KEY });
+    t.ask('r', { op: 'markRead', convId: 4 });
+    await t.settle();
+    expect(t.replies()[0]).toMatchObject({ requestId: 'r', ok: true });
+    expect([...t.client().engine.outbox.values()]).toMatchObject([{ body: 'queued first', convId: 4 }]);
+  });
+
+  it('a port request sent right behind start waits for the store to open, like an IPC one', async () => {
+    const t = setup();
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    t.runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    p.request('q1', 'chat:markRead', { convId: 1 });
+    await t.settle();
+    await t.settle();
+    expect(p.replies[0]!.result).toMatchObject({ ok: true, data: { readSeq: 0 } });
+  });
+
+  it('logs the call with its correlation id and the path it came by, for pnpm trace', async () => {
+    const t = setup();
+    await t.start();
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    p.request('q1', 'chat:markRead', { convId: 1 });
+    await t.settle();
+    expect(t.logs().find((l) => l.event === 'ipc.call')).toMatchObject({ channel: 'chat:markRead', correlationId: CID, via: 'port', ok: true });
+  });
+
+  it('ignores a rendererPort message that arrives without a port', async () => {
+    const t = setup();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 });
+    await t.settle();
+    expect(t.logs().some((l) => l.event === 'chat.port_missing')).toBe(true);
+  });
+
+  it('answers output that breaks the response schema the way IPC does: retryable, not responding', async () => {
+    const t = setup();
+    await t.start();
+    const e = t.client().engine;
+    e.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
+    // Neither the wire nor the store lets a fractional cursor in; planting one is the only way to break the schema.
+    e.convs.get(1)!.cursor = 1.5;
+    const p = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
+    p.request('q1', 'chat:markRead', { convId: 1 });
+    await t.settle();
+    expect(p.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true }, correlationId: CID });
+    expect(t.logs().some((l) => l.event === 'ipc.response_invalid')).toBe(true);
+  });
+});
+
+describe('chat runtime: status posts (P3)', () => {
+  it('posts a status only when it differs from the last one', async () => {
+    const t = setup();
+    await t.start();
+    const statuses = () => t.posts.filter((p) => p.type === 'status').length;
+    const before = statuses();
+    const e = t.client().engine;
+    for (let seq = 1; seq <= 10; seq++) e.handle(FrameType.Deliver, { conv_id: 1, seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: seq });
+    expect(statuses()).toBe(before);
+    t.ask('s', { op: 'send', convId: 1, body: 'hi', requestKey: KEY });
+    await t.settle();
+    expect(t.posts.filter((p) => p.type === 'status').at(-1)).toMatchObject({ pending: 1 });
+    expect(statuses()).toBe(before + 1);
+  });
+});
+
+describe('chat runtime over a real DAL link', () => {
+  let links: DalLink[] = [];
+  afterEach(() => {
+    for (const l of links) l.close();
+    links = [];
+  });
+
+  function rig() {
+    const link = openDalLink();
+    links.push(link);
+    const posts: FromChat[] = [];
+    const log = createLogger([]);
+    let loads = 0;
+    let client!: ClientOptions;
+    const stops: ReturnType<typeof vi.fn>[] = [];
+    const runtime = createChatRuntime({
+      post: (m) => posts.push(m),
+      log,
+      openStore: (dal) => (loads++, openDalStore(dal, log)),
+      createClient: (o) => {
+        client = o;
+        const stop = vi.fn();
+        stops.push(stop);
+        return { start: vi.fn(), stop, reconnectNow: vi.fn(), send: () => true };
+      },
+    });
+    const ticks = async (n = 8) => {
+      for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
+    };
+    const begin = async () => {
+      runtime.handle({ type: 'start', identity: IDENTITY });
+      const port = link.openPort();
+      runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [port.end]);
+      await ticks();
+      client.onState('syncing', 'cs-1');
+      client.engine.onConnected();
+      client.engine.handle(FrameType.InboxResult, { items: [] });
+      return port;
+    };
+    const deliver = (from: number, n: number) => {
+      for (let seq = from; seq < from + n; seq++) client.engine.handle(FrameType.Deliver, { conv_id: 1, seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: 1_000 + seq });
+    };
+    return { link, posts, runtime, ticks, begin, deliver, loads: () => loads, stops, client: () => client };
+  }
+
+  it('a DAL close with appends in flight reports offline without waiting out the port timeout, and the next port reloads from dal:load', async () => {
+    const t = rig();
+    const port = await t.begin();
+    t.deliver(1, 5);
+    t.posts.length = 0;
+    port.kill();
+    await t.ticks();
+    expect(t.stops[0]).toHaveBeenCalledOnce();
+    expect(t.posts.at(-1)).toEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
+    expect(t.loads()).toBe(1);
+
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [t.link.openPort().end]);
+    await t.ticks();
+    expect(t.loads()).toBe(2);
+    expect(t.stops).toHaveLength(2);
+  });
+
+  it('a second DAL port while live closes the old port and restarts once', async () => {
+    const t = rig();
+    const first = await t.begin();
+    t.deliver(1, 3);
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [t.link.openPort().end]);
+    await t.ticks();
+    expect(first.closed()).toBe(true);
+    expect(t.loads()).toBe(2);
+    expect(t.stops).toHaveLength(2);
+    expect(t.stops[0]).toHaveBeenCalledOnce();
+    expect(t.stops[1]).not.toHaveBeenCalled();
+  });
+
+  it('between the DAL close and the stop job a port request is refused retryably', async () => {
+    const t = rig();
+    const port = await t.begin();
+    const page = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [page.port]);
+    page.request('q1', 'chat:send', { convId: 1, body: 'hi', requestKey: KEY });
+    port.kill();
+    await t.ticks();
+    expect(page.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true }, correlationId: CID });
+    expect([...t.client().engine.outbox.keys()]).toEqual([]);
+  });
+});
+
+describe('chat runtime: a store that will not open', () => {
+  const rig = (fail: () => boolean) => {
+    const posts: FromChat[] = [];
+    const sched = createFakeScheduler();
+    const openStore = vi.fn(async () => {
+      if (fail()) throw new Error('no store');
+      return memoryStore();
+    });
+    const runtime = createChatRuntime({
+      post: (m) => posts.push(m),
+      log: createLogger([]),
+      openStore,
+      schedule: sched.schedule,
+      createClient: () => ({ start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true }),
+    });
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    runtime.handle({ type: 'start', identity: IDENTITY });
+    return { posts, sched, openStore, runtime, settle };
+  };
+  const states = (posts: FromChat[]) => posts.filter((p) => p.type === 'status').map((p) => (p as { state: string }).state);
+
+  it('retries on a bounded backoff and goes live when the store opens', async () => {
+    let failing = true;
+    const t = rig(() => failing);
+    await t.settle();
+    expect(t.openStore).toHaveBeenCalledTimes(1);
+    expect(states(t.posts)).toEqual(['offline']);
+    t.sched.advance(STORE_RETRY_MS[0] - 1);
+    await t.settle();
+    expect(t.openStore).toHaveBeenCalledTimes(1);
+    failing = false;
+    t.sched.advance(1);
+    await t.settle();
+    expect(t.openStore).toHaveBeenCalledTimes(2);
+    expect(t.sched.pending()).toBe(0);
+  });
+
+  it('after the last retry it reports unavailable and stops trying', async () => {
+    const t = rig(() => true);
+    await t.settle();
+    for (const delay of STORE_RETRY_MS) {
+      t.sched.advance(delay);
+      await t.settle();
+    }
+    expect(t.openStore).toHaveBeenCalledTimes(STORE_RETRY_MS.length + 1);
+    expect(t.posts.at(-1)).toEqual({ type: 'status', state: 'unavailable', node: null, pending: 0, mediaBase: null });
+    expect(t.sched.pending()).toBe(0);
+    t.sched.advance(60_000);
+    await t.settle();
+    expect(t.openStore).toHaveBeenCalledTimes(STORE_RETRY_MS.length + 1);
+  });
+
+  it('a stop cancels the pending retry', async () => {
+    const t = rig(() => true);
+    await t.settle();
+    expect(t.sched.pending()).toBe(1);
+    t.runtime.handle({ type: 'stop' });
+    await t.settle();
+    expect(t.sched.pending()).toBe(0);
+  });
+});
+
+describe('chat runtime: changed waits for the write', () => {
+  it('is posted only after the store has flushed what the change reports', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const store = memoryStore();
+    const t = setup({ store });
+    await t.start();
+    store.flush.mockImplementation(() => gate.then(() => undefined));
+    t.posts.length = 0;
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
+    await t.settle();
+    expect(t.posts.filter((p) => p.type === 'changed')).toEqual([]);
+    release();
+    await t.settle();
+    expect(t.posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 1 }]);
+  });
+});
+
+describe('chat runtime: asking main for a DAL port', () => {
+  it('a port that stays silent is dropped, and the next call asks main to broker a new one', async () => {
+    const posts: FromChat[] = [];
+    const sched = createFakeScheduler();
+    const runtime = createChatRuntime({ post: (m) => posts.push(m), log: createLogger([]), schedule: sched.schedule });
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    runtime.handle({ type: 'start', identity: IDENTITY });
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    await settle();
+    expect(posts.filter((p) => p.type === 'needDal')).toEqual([]);
+    for (let i = 0; i < 8 && !posts.some((p) => p.type === 'needDal'); i++) {
+      sched.advance(20_000);
+      await settle();
+    }
+    expect(posts.filter((p) => p.type === 'needDal').length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('chat runtime: failures it must survive and log', () => {
+  const events = (t: ReturnType<typeof setup>) => t.logs().map((l) => l.event);
+
+  it('logs a failed flush on stop and still reports stopped', async () => {
+    const store = memoryStore();
+    store.flush.mockRejectedValue(new Error('disk full'));
+    const t = setup({ store });
+    await t.start();
+    t.runtime.handle({ type: 'stop' });
+    await t.settle();
+    expect(events(t)).toContain('chat.flush_failed');
+    expect(t.posts).toContainEqual({ type: 'stopped' });
+  });
+
+  it('still tells the window a conversation changed when the flush behind it failed', async () => {
+    const store = memoryStore();
+    store.flush.mockRejectedValue(new Error('disk full'));
+    const t = setup({ store });
+    await t.start();
+    t.posts.length = 0;
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 1 });
+    await t.settle();
+    expect(t.posts).toContainEqual({ type: 'changed', convId: 1 });
+  });
+
+  it('logs the range of a hole in the server log that catch-up skipped', async () => {
+    const t = setup();
+    await t.start();
+    const message = (seq: number) => ({ conv_id: 1, seq, server_msg_id: `s${seq}`, sender: 'alice', body: `m${seq}`, ts: seq });
+    t.client().engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [message(1), message(4)] });
+    expect(t.logs().find((l) => l.event === 'chat.log_hole_skipped')).toMatchObject({ convId: 1, fromSeq: 2, toSeq: 3 });
+  });
+
+  it('logs a protocol error the client reports', async () => {
+    const t = setup();
+    await t.start();
+    t.client().onProtocolError?.('second HELLO_OK');
+    expect(t.logs().find((l) => l.event === 'chat.protocol_error')).toMatchObject({ reason: 'second HELLO_OK' });
+  });
+
+  it('refuses an attach whose file cannot be stat-ed, once the server offers a media URL', async () => {
+    const t = setup();
+    await t.start();
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    const file = { path: '/definitely/not/here.png', name: 'here.png', size: 10, mime: 'image/png' };
+    t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file } });
+    await vi.waitFor(() => expect(t.replies().find((r) => r.requestId === 'a')).toMatchObject({ ok: false, code: 'E_ATTACHMENT_UNREADABLE' }));
+  });
+
+  it('logs and keeps serving when starting a session throws', async () => {
+    const posts: FromChat[] = [];
+    const lines: string[] = [];
+    const runtime = createChatRuntime({
+      post: (m) => posts.push(m),
+      log: createLogger([(l) => lines.push(l)]),
+      openStore: async () => memoryStore(),
+      createClient: () => {
+        throw new Error('no sockets');
+      },
+    });
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    runtime.handle({ type: 'start', identity: IDENTITY });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(lines.some((l) => l.includes('chat.runtime_failed'))).toBe(true);
+    runtime.handle({ type: 'request', correlationId: CID, requestId: 'r1', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(posts.at(-1)).toMatchObject({ type: 'reply', requestId: 'r1', ok: false });
+  });
+
+  it('logs and keeps serving when the restart after a store retry throws', async () => {
+    const sched = createFakeScheduler();
+    const lines: string[] = [];
+    let opens = 0;
+    const runtime = createChatRuntime({
+      post: () => undefined,
+      log: createLogger([(l) => lines.push(l)]),
+      openStore: async () => {
+        if (++opens === 1) throw new Error('no store');
+        return memoryStore();
+      },
+      schedule: sched.schedule,
+      createClient: () => {
+        throw new Error('no sockets');
+      },
+    });
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    runtime.handle({ type: 'start', identity: IDENTITY });
+    await new Promise((r) => setTimeout(r, 0));
+    sched.advance(STORE_RETRY_MS[0]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(opens).toBe(2);
+    expect(lines.filter((l) => l.includes('chat.runtime_failed'))).toHaveLength(1);
+  });
+
+  it('logs and keeps serving when a new DAL port restarts a wanted session that then throws', async () => {
+    const lines: string[] = [];
+    const runtime = createChatRuntime({
+      post: () => undefined,
+      log: createLogger([(l) => lines.push(l)]),
+      openStore: async () => memoryStore(),
+      createClient: () => {
+        throw new Error('no sockets');
+      },
+    });
+    runtime.handle({ type: 'start', identity: IDENTITY });
+    await new Promise((r) => setTimeout(r, 0));
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(lines.some((l) => l.includes('chat.runtime_failed'))).toBe(true);
+  });
+
+  it('logs and keeps serving when stopping after the DAL port closed throws', async () => {
+    const lines: string[] = [];
+    const clientStop = vi.fn(() => {
+      throw new Error('already gone');
+    });
+    const runtime = createChatRuntime({
+      post: () => undefined,
+      log: createLogger([(l) => lines.push(l)]),
+      openStore: async () => memoryStore(),
+      createClient: () => ({ start: vi.fn(), stop: clientStop, reconnectNow: vi.fn(), send: () => true }),
+    });
+    const dal = fakeDalPort();
+    runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [dal.end]);
+    runtime.handle({ type: 'start', identity: IDENTITY });
+    await new Promise((r) => setTimeout(r, 0));
+    dal.drop();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(clientStop).toHaveBeenCalled();
+    expect(lines.some((l) => l.includes('chat.runtime_failed'))).toBe(true);
+  });
+});

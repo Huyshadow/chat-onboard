@@ -1,0 +1,155 @@
+# Follow one message from typing to disk
+
+Read these paths relative to this directory. A useful first exercise is to search
+for `FrameType.Ack`, `FrameType.Deliver`, `queueSend` and `appendPage`.
+
+## 1. Browser HTTP and chat TCP are different connections
+
+```mermaid
+flowchart LR
+  Browser -->|HTTP JSON commands + snapshot polling| Bridge[Node bridge]
+  Bridge -->|TCP framed bytes| Server[External backend server]
+  Desktop[macOS chat worker] -->|TCP framed bytes| Server
+  Desktop -->|DAL MessagePort writes| DB[SQLite worker: encrypted chat.db]
+  DB -->|DAL MessagePort reads| UI[macOS renderer through preload]
+```
+
+Read `src/renderer/web/api.ts` → `scripts/web/server.ts` →
+`scripts/web/actions.ts` → `scripts/web/session.ts`. A browser cannot open the
+raw TCP socket directly. The bridge translates HTTP actions into engine calls.
+Its GET snapshots are ordinary polling responses. There is no SSE, WebSocket or
+streaming HTTP text-chat endpoint in this version.
+
+An HTTP success for the send action means the bridge queued the send. It does
+not mean the chat server ACK arrived. The UI later sees a snapshot whose state
+changed to `sent` after the engine processes the ACK.
+
+## 2. Desktop UI to durable outbox
+
+Read `src/renderer/features/chat/components/Composer.tsx` and
+`src/renderer/features/chat/hooks/useDraft.ts`, then
+`src/preload/preload.ts` → `src/chat/port-server.ts` → `port-ops.ts` →
+`runtime.ts` → `engine.ts`.
+
+The desktop renderer calls `window.desktop.chat.send`. Preload validates port
+responses; the worker validates requests. Main brokers the ports and supervises
+processes. It does not forward every message or execute every SQL read.
+
+`requestKey` identifies one UI submission across retries. `clientMsgId` identifies
+the protocol message across reconnects/resends. These are different identifiers.
+The desktop DAL persists the outbox, recent request-key mapping and ID high-water
+mark. Read `client-id.ts` and `dal-store.ts` alongside `engine.queueSend`.
+
+`queueSend` waits for state persistence before releasing a newly queued message.
+Only one SEND per conversation is in flight. Catch-up runs before outbox resend;
+an uploading head holds that conversation's queue.
+
+## 3. TCP is a sequence of bytes, not a sequence of JSON objects
+
+Read `src/chat/frame.ts` first, then `client.ts` and `protocol.ts`.
+
+```text
+[4-byte unsigned big-endian length][1-byte frame type][UTF-8 JSON bytes]
+length = 1 + number of JSON bytes
+```
+
+SEND has type 5, ACK 6, DELIVER 7, READ 8, SYNC 9 and SYNC_RESULT 10.
+`encodeFrame` creates that byte buffer; the client writes it to a TCP socket.
+TCP can split one frame across several reads or combine several frames into one
+read. `FrameDecoder.push` buffers incomplete bytes and extracts complete frames.
+A JavaScript string's character count is not its UTF-8 byte length.
+
+Try `tests/unit/chat/chat-frame.test.ts` to see fragmentation, coalescing and
+invalid lengths. A malformed frame drops the connection because the next frame
+boundary can no longer be trusted. `protocol.ts` validates each decoded payload.
+
+## 4. ACK, DELIVER and READ mean different things
+
+Read the corresponding switch cases in `src/chat/engine.ts`.
+
+| Signal | Meaning in this code |
+| --- | --- |
+| HTTP send response | Browser bridge queued the command |
+| SEND | Client asks the server to accept a chat message |
+| ACK | Server accepted a SEND and assigned sequence/server ID/time |
+| DELIVER | Server sends a message to a connected client |
+| SYNC_RESULT | Server returns history after a conversation cursor |
+| READ | Client reports its read position to the server |
+
+An ACK removes the matching outbox entry, stores the sender's accepted message,
+persists state and releases the next queued SEND. `sent` is the UI state for
+server acceptance. It does **not** prove the recipient has persisted or read it.
+DELIVER feeds the receiver's storage path. Replayed sequence numbers are deduped.
+A missing sequence can trigger SYNC. SYNC also repairs history after reconnect.
+The copied UI does not implement a recipient-delivery/read receipt badge.
+
+The server implementation is external; this copy contains the client behavior
+and test fixtures, not the authoritative backend ACK durability implementation.
+
+## 5. SQLite transaction and crash recovery
+
+Read `src/chat/dal-store.ts` → `src/shared/ipc/dal.ts` → `src/db/runtime.ts` →
+`src/db/database.ts`, `schema.ts`, `queries.ts` and `crypto.ts`.
+
+`persistMessage` queues messages in the DAL adapter. The adapter sends an append
+page containing messages and cursor metadata. `database.appendPage` commits both
+in one SQLite transaction. That prevents a committed cursor from claiming
+messages that never reached disk. If a write fails, the adapter restores its
+last persisted cursor so SYNC can recover the missing history.
+
+`saveState` persists conversation metadata, the outbox and IDs. ACK processing
+also schedules this save. Do not interpret an engine's temporary in-memory
+cursor or an emitted UI event as proof a SQL commit has completed.
+
+The database lives at:
+
+```text
+<app userData>/chat/<user>@<device>/chat.db
+```
+
+The device ID is saved in settings. To find the actual profile path while the
+app is running, inspect `app.getPath('userData')` in Electron main. `chat.db-wal`
+and `chat.db-shm` may accompany it. SQLite owns these files; copying only the main
+file while the app is running may miss WAL writes.
+
+Message bodies and attachment metadata are AES-256-GCM encrypted. Main uses
+macOS safeStorage to unwrap the per-identity key; the DB worker gets the key.
+SQLite browsing shows metadata and encrypted body blobs, not plaintext messages.
+Read `src/main/db/key-store.ts` for unavailable/lost key behavior. There is no
+plaintext fallback. Reset sets old data aside rather than deleting it.
+
+Desktop renderer IndexedDB caches help display/search history. They are separate
+from the SQLite worker and do not replace its durable transactions. The browser
+bridge's Map-based storage is also separate and deliberately temporary.
+
+## 6. HTTP byte transfers for attachments
+
+Read these in order:
+
+1. `src/chat/media/read-chunks.ts` and `chunks.ts`: read/hash file bytes.
+2. `uploader.ts`: create upload, check stored bitmap, send missing chunks, complete.
+3. `media-api.ts`: HTTP POST metadata, PUT `application/octet-stream` chunk bodies,
+   hash header, bounded response reads and HTTP Range downloads.
+4. `src/main/media/media-cache.ts` and `media-protocol.ts`: verify/cache media and
+   serve the allowlisted local `media://` resource to Electron.
+
+Each upload chunk is a separate bounded HTTP request. Network response chunks do
+not necessarily match application chunk boundaries. Range downloads validate
+Content-Range; final media verification compares the full file hash. A successful
+media upload is followed by a chat SEND carrying attachment metadata, which has
+its own chat ACK. The browser demo only shows attachment names.
+
+## 7. Suggested experiments
+
+- Run the frame unit tests and step through `FrameDecoder.push`.
+- Sign in as Alice/browser and Bob/macOS. Watch pending become sent, then inspect
+  the ACK case and the peer's DELIVER case in the debugger.
+- Disconnect/reconnect the backend and follow INBOX/SYNC before resend.
+- Run `pnpm test:transport` for real loopback TCP and HTTP tests.
+- Read `tests/stress/chat-dal.stress.ts` for refused writes, restart and catch-up.
+- Quit/relaunch the desktop and check history/outbox recovery. For a fresh test
+  profile, use `pnpm start -- --user-data-dir=/tmp/chat-learning-profile`.
+
+Use the tests' injected transports/schedulers for deterministic stepping. There
+is no claim that the current external backend was tested just because a fixture
+or an in-memory unit test passed.
