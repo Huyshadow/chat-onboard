@@ -3,7 +3,7 @@ import * as fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Engine } from '../../../src/chat/engine';
+import type { Engine } from '../../../src/chat/adapters/server/engine';
 import { MediaError } from '../../../src/chat/media/media-api';
 import type { UploadOptions } from '../../../src/chat/media/uploader';
 import { createUploadManager, MAX_UPLOAD_RETRIES, type UploadManagerDeps } from '../../../src/chat/upload-manager';

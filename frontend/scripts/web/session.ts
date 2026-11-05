@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from '../../src/chat/client';
+import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from '../../src/chat/adapters/server/client';
 import { createClientIdClock } from '../../src/chat/application/client-id';
 import { createWebSessionApplication } from '../../src/chat/application/web-session';
 import type { WebRequestRecord } from '../../src/chat/application/web-session-ports';
-import { createEngine } from '../../src/chat/engine';
+import { createEngine } from '../../src/chat/adapters/server/engine';
 import { ChatServer, ChatUser, chatSend } from '../../src/shared/ipc/channels/chat';
 import type { StoredMessage } from '../../src/shared/ipc/dal';
 import type { WebChatSnapshot } from '../../src/shared/web-chat';

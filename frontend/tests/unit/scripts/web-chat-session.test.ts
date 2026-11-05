@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ClientOptions } from '../../../src/chat/client';
-import { FrameType } from '../../../src/chat/frame';
+import type { ClientOptions } from '../../../src/chat/adapters/server/client';
+import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { WebChatAction } from '../../../scripts/web/actions';
 import { createWebChatSession } from '../../../scripts/web/session';
 

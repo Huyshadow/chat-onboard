@@ -1,5 +1,5 @@
 import net from 'node:net';
-import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/frame';
+import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/server/frame';
 import { listen } from './listen';
 
 /** A tiny stand-in for backend's CS: HELLO → HELLO_OK, INBOX, SYNC and SEND from fixed data. */

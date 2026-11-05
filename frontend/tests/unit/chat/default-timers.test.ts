@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEngine } from '../../../src/chat/engine';
-import { FrameType } from '../../../src/chat/frame';
+import { createEngine } from '../../../src/chat/adapters/server/engine';
+import { FrameType } from '../../../src/chat/adapters/server/frame';
 import type { FromChat } from '../../../src/chat/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
 import { createLogger } from '../../../src/platform/logger';

@@ -1,6 +1,6 @@
-import { FrameType } from '../../src/chat/frame';
-import { parseInbound, SYNC_PAGE_SIZE, type WireMessage } from '../../src/chat/protocol';
-import type { Engine } from '../../src/chat/engine';
+import { FrameType } from '../../src/chat/adapters/server/frame';
+import { parseInbound, SYNC_PAGE_SIZE, type WireMessage } from '../../src/chat/adapters/server/protocol';
+import type { Engine } from '../../src/chat/adapters/server/engine';
 
 // A model of backend's CS: a Log with holes, dedupe by client_msg_id, ERROR{retry} on SEND and SYNC, other users posting.
 

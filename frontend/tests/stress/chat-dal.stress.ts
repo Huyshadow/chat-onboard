@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openChatPersistence } from '../../src/chat/dal-store';
 import { createPersistenceCoordinator } from '../../src/chat/application/persistence';
-import { createEngine, type Engine } from '../../src/chat/engine';
+import { createEngine, type Engine } from '../../src/chat/adapters/server/engine';
 import { createLogger } from '../../src/platform/logger';
 import type { AnyChannel, ResultOf } from '../../src/shared/ipc/contract';
 import type { PortClient } from '../../src/shared/ipc/port-client';

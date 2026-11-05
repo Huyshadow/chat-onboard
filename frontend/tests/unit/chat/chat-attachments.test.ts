@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ClientOptions } from '../../../src/chat/client';
-import { createEngine } from '../../../src/chat/engine';
-import { FrameType } from '../../../src/chat/frame';
+import type { ClientOptions } from '../../../src/chat/adapters/server/client';
+import { createEngine } from '../../../src/chat/adapters/server/engine';
+import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { MediaError, type MediaClient } from '../../../src/chat/media/media-api';
 import type { UploadOptions } from '../../../src/chat/media/uploader';
 import type { FromChat } from '../../../src/chat/port-protocol';

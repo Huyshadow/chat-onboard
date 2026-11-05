@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { MAX_CHAT_BODY } from '../shared/limits';
-import { ConvId, Sha256Hex } from '../shared/ipc/primitives';
-import { MAX_UPLOAD_BYTES } from '../shared/media';
+import { MAX_CHAT_BODY } from '../../../shared/limits';
+import { ConvId, Sha256Hex } from '../../../shared/ipc/primitives';
+import { MAX_UPLOAD_BYTES } from '../../../shared/media';
 import { FrameType } from './frame';
 
 // Payload shapes from SRC/backend internal/proto/messages.go. Parsed loosely (extra keys allowed):

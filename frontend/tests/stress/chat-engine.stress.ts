@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createEngine, type Engine } from '../../src/chat/engine';
+import { createEngine, type Engine } from '../../src/chat/adapters/server/engine';
 import type { ConvState, OutboxEntry, StoredMessage } from '../../src/shared/domain/chat-domain';
-import { FrameType } from '../../src/chat/frame';
-import { SYNC_PAGE_SIZE } from '../../src/chat/protocol';
+import { FrameType } from '../../src/chat/adapters/server/frame';
+import { SYNC_PAGE_SIZE } from '../../src/chat/adapters/server/protocol';
 import { createServer, rng, type ServerMsg } from '../helpers/chat-model-server';
 
 // A seeded simulation of the chat engine against a model of backend's CS: a Log with holes, dedupe by

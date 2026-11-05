@@ -1,9 +1,9 @@
 import * as fsp from 'node:fs/promises';
 import type { Logger } from '../platform/logger';
-import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from './client';
+import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client';
 import { createClientIdClock } from './application/client-id';
 import { createMessageSubmission, type MessageSubmission } from './application/message-submission';
-import { createEngine, type Engine } from './engine';
+import { createEngine, type Engine } from './adapters/server/engine';
 import { mediaBaseUrl } from './media/base-url';
 import { createMediaClient, type MediaClient, type MediaClientOptions } from './media/media-api';
 import { hashFile } from './media/read-chunks';

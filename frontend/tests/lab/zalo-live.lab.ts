@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { afterEach, expect, it } from 'vitest';
-import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/frame';
+import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/server/frame';
 import type { FromChat } from '../../src/chat/port-protocol';
 import { openChatPersistence } from '../../src/chat/dal-store';
 import { createChatRuntime } from '../../src/chat/runtime';

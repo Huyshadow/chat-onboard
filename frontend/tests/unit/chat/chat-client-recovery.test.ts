@@ -1,8 +1,8 @@
 import net from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createChatClient } from '../../../src/chat/client';
-import { createEngine } from '../../../src/chat/engine';
-import { encodeFrame, FrameType } from '../../../src/chat/frame';
+import { createChatClient } from '../../../src/chat/adapters/server/client';
+import { createEngine } from '../../../src/chat/adapters/server/engine';
+import { encodeFrame, FrameType } from '../../../src/chat/adapters/server/frame';
 
 afterEach(() => vi.useRealTimers());
 
