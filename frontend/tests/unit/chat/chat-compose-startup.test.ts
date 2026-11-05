@@ -15,7 +15,7 @@ vi.mock('electron', () => ({
   webContents: { fromId: () => ({ isDestroyed: () => false, postMessage: (event: string, payload: unknown) => state.received.push({ event, payload }) }) },
   MessageChannelMain: class { port1 = { close() {} }; port2 = { close() {} }; },
 }));
-vi.mock('../../../src/main/db/db-host', () => ({ createDbHost: () => ({
+vi.mock('../../../src/main/adapters/db/db-host', () => ({ createDbHost: () => ({
   open: async (target: { file: string; user: string } | null) => {
     state.target = target;
     // The real DB host publishes its link before resolving open().
@@ -31,7 +31,7 @@ vi.mock('../../../src/main/adapters/chat/chat-host', () => ({ createChatHost: ()
   configure: async () => {}, status: () => ({ state: 'off', node: null, pending: 0, mediaBase: null }),
   onLink: () => () => {}, onChanged() {}, onNeedDal() {}, onStatus() {}, onUploadProgress() {}, dispose: async () => {},
 }) }));
-vi.mock('../../../src/main/db/key-store', () => ({ createKeyStore: () => ({ load: async () => ({ status: 'ok', key: Buffer.alloc(32) }) }) }));
+vi.mock('../../../src/main/adapters/db/key-store', () => ({ createKeyStore: () => ({ load: async () => ({ status: 'ok', key: Buffer.alloc(32) }) }) }));
 vi.mock('../../../src/main/adapters/chat/chat-media', () => ({ createChatMedia: () => ({ resolve: async () => null, signedOut: async () => {} }) }));
 vi.mock('../../../src/main/media/media-protocol', () => ({ registerMediaProtocol() {} }));
 

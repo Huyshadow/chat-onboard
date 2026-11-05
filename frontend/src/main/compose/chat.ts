@@ -8,9 +8,9 @@ import { chatChanged, chatStatusChanged, chatUploadProgress } from '../../shared
 import type { Logger } from '../../platform/logger';
 import { createChatHost } from '../adapters/chat/chat-host';
 import { createChatMedia } from '../adapters/chat/chat-media';
-import { createDbHost } from '../db/db-host';
-import { createKeyStore } from '../db/key-store';
-import { spawnDbWorker } from '../db/spawn-db';
+import { createDbHost } from '../adapters/db/db-host';
+import { createKeyStore } from '../adapters/db/key-store';
+import { spawnDbWorker } from '../adapters/db/spawn-db';
 import { createPortBroker } from '../ports/port-broker';
 import { spawnChatWorker } from '../adapters/chat/spawn-chat';
 import { chatDirFor, makeChatHandlers } from '../ipc/handlers/chat';

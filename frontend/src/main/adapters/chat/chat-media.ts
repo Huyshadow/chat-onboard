@@ -5,7 +5,7 @@ import type { Logger } from '../../../platform/logger';
 import { createMediaCache, removeMediaCache, type MediaCache } from '../../media/media-cache';
 import type { ResolvedMedia } from '../../media/media-protocol';
 import type { ChatHost } from './chat-host';
-import type { DbHost } from '../../db/db-host';
+import type { DbHost } from '../db/db-host';
 
 export interface ChatIdentityView {
   chatDir: string;

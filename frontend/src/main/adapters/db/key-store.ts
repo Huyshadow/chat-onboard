@@ -1,8 +1,8 @@
 import { randomUUID, randomBytes as nodeRandomBytes } from 'node:crypto';
 import * as realFs from 'node:fs/promises';
 import { join } from 'node:path';
-import { createKeyedQueue } from '../../platform/keyed-queue';
-import type { Logger } from '../../platform/logger';
+import { createKeyedQueue } from '../../../platform/keyed-queue';
+import type { Logger } from '../../../platform/logger';
 
 export interface SafeStorageLike {
   isEncryptionAvailable(): boolean;
