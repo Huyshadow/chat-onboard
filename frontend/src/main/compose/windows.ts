@@ -7,7 +7,7 @@ import { createStartupClock } from '../perf/startup-clock';
 import type { Dialogs } from '../shell/dialogs';
 import { windowBackground } from '../shell/theme';
 import { createMainWindow } from '../windows/main-window';
-import { createQuitPolicy } from '../lifecycle/quit-policy';
+import { createQuitPolicy } from '../adapters/lifecycle/quit-policy';
 import { installUnloadGuard } from '../windows/unload-guard';
 import type { WindowTracker } from '../windows/window-tracker';
 
