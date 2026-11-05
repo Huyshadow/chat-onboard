@@ -25,9 +25,10 @@ test.describe('measurement self-check', () => {
   test('idle page: no long tasks and >= 95% of windows at 50 fps', async () => {
     const page = await open('?idle');
     await page.waitForTimeout(3200);
-    const { frames, longTasks } = await readProbes(page);
+    const { frames, longTasks, longTaskSupported } = await readProbes(page);
     const start = frames[0] ?? 0;
     const rel = frames.map((t) => t - start);
+    expect(longTaskSupported).toBe(true);
     expect(longTasks).toHaveLength(0);
     expect(shareAtLeast(fpsWindows(rel, 0, 3000), 50)).toBeGreaterThanOrEqual(0.95);
   });

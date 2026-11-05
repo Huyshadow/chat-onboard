@@ -1,7 +1,6 @@
 // Standalone: no relative imports, erasable TypeScript only (runs with node --experimental-strip-types).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, join } from 'node:path';
 
 export type Row = 'animation' | 'spam' | 'sync' | 'o2o' | 'dal';
 export type CheckStatus = 'pass' | 'fail' | 'deferred';
@@ -64,10 +63,11 @@ function main(): void {
     // no reports yet: every row is missing
   }
   const checks = files.map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as Check);
-  const expected = JSON.parse(readFileSync(fileURLToPath(new URL('./kr1-checks.json', import.meta.url)), 'utf8')) as Record<Row, string[]>;
+  const expected = JSON.parse(readFileSync(join(dirname(process.argv[1] ?? ''), 'kr1-checks.json'), 'utf8')) as Record<Row, string[]>;
   const rows = summarize(checks, expected);
   process.stdout.write(renderMarkdown(rows));
   process.exit(rows.every((r) => r.status === 'pass' || r.status === 'deferred') ? 0 : 1);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+// No import.meta: Playwright loads this file as CommonJS when a spec imports recordCheck.
+if (basename(process.argv[1] ?? '') === 'report.ts') main();
