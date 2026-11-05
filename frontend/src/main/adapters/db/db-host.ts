@@ -4,7 +4,7 @@ import { createEmitter } from '../../../platform/emitter';
 import { relayWorkerLog, type Logger } from '../../../platform/logger';
 import { realScheduler, type Scheduler } from '../../../platform/scheduler';
 import type { StoredAttachment } from '../../../shared/ipc/dal';
-import type { UtilityLink } from '../../workers/spawn-utility';
+import type { UtilityLink } from '../workers/spawn-utility';
 
 export type DbLink = UtilityLink<ToDb>;
 export type DbState = 'off' | 'opening' | 'open' | 'unavailable';

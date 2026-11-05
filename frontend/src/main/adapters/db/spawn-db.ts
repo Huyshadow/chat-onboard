@@ -1,5 +1,5 @@
 import type { Logger } from '../../../platform/logger';
-import { spawnUtility } from '../../workers/spawn-utility';
+import { spawnUtility } from '../workers/spawn-utility';
 import type { DbLink } from './db-host';
 
 export const DB_SERVICE_NAME = 'DeskFlow DB';

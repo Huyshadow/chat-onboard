@@ -1,5 +1,5 @@
 import { MessageChannelMain, utilityProcess, type MessagePortMain } from 'electron';
-import type { Logger } from '../../platform/logger';
+import type { Logger } from '../../../platform/logger';
 
 export interface UtilityLink<T> {
   /** transfer: MessagePorts that travel with the message. */
