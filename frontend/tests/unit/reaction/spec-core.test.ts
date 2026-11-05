@@ -39,6 +39,12 @@ describe('createSpecCore', () => {
     core.seedMessages('c1', 5);
   });
 
+  it('reports membership per conversation', () => {
+    expect(core.isMember(u1, 'c1')).toBe(true);
+    expect(core.isMember(outsider, 'c1')).toBe(false);
+    expect(core.isMember(u1, 'nope')).toBe(false);
+  });
+
   it('applies a first select', () => {
     const { reply, event } = core.apply(u1, select('o1', 'love@1', '0'), 100);
     expect(reply).toEqual({

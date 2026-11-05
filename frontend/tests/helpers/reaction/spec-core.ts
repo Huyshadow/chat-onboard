@@ -28,6 +28,7 @@ interface Conversation {
 export interface SpecCore {
   addMember(convId: string, userId: string): void;
   seedMessages(convId: string, count: number): void;
+  isMember(actor: Actor, convId: string): boolean;
   apply(actor: Actor, op: WireOp, at: number): { reply: AckFrame | RejectFrame; event?: ServerEvent };
   eventsAfter(actor: Actor, convId: string, after: number, through: number, limit: number): ServerEvent[];
   highWater(convId: string): number;
@@ -189,6 +190,9 @@ export function createSpecCore(catalog: string[]): SpecCore {
           is_noop: false,
         });
       }
+    },
+    isMember(actor, convId) {
+      return conversations.get(convId)?.members.has(actor.userId) ?? false;
     },
     apply,
     eventsAfter(actor, convId, after, through, limit) {

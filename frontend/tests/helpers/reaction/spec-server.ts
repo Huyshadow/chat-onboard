@@ -123,11 +123,6 @@ export function createSpecServer(o: SpecServerOptions): SpecServer {
     });
   }
 
-  function isMember(actor: Actor, event: ServerEvent): boolean {
-    const seq = Number(event.event_seq);
-    return core.eventsAfter(actor, event.conversation_id, seq - 1, seq, 1).length > 0;
-  }
-
   function fetchLater<T>(compute: () => T, cb: (r: T | { ok: false }) => void) {
     fetchCount += 1;
     const fail = failing.delete(fetchCount);
@@ -152,7 +147,7 @@ export function createSpecServer(o: SpecServerOptions): SpecServer {
             const { reply, event } = core.apply(actor, sent, o.now());
             deliver(link, reply);
             if (!event) return;
-            for (const other of [...links]) if (isMember(other.actor, event)) deliver(other, event);
+            for (const other of [...links]) if (core.isMember(other.actor, event.conversation_id)) deliver(other, event);
           }, latency());
         },
         close() {
