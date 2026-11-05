@@ -1,0 +1,375 @@
+import type { createFakeScheduler } from '../fake-scheduler';
+import {
+  KR1,
+  type AckFrame,
+  type FrameChange,
+  type FrameView,
+  type ReactionHarnessClient,
+  type RejectFrame,
+  type ServerFrame,
+  type WireOp,
+} from './contract';
+import { messageKey, type MessageState, type OutboxOp, type ReferenceStore } from './reference-store';
+import type { Actor } from './spec-core';
+import type { SpecServer } from './spec-server';
+
+export type FakeClock = ReturnType<typeof createFakeScheduler>;
+
+export interface ReferenceDeps {
+  actor: Actor;
+  server: SpecServer;
+  store: ReferenceStore;
+  clock: FakeClock;
+  random: () => number;
+}
+
+const RETRY_FIRST_MS = 300;
+const RETRY_MAX_MS = 5000;
+const RETRY_JITTER = 0.2;
+const QUIESCE_ROUNDS = 10_000;
+
+/** Per-message send state (spec 7: coalesce + throttle per message). */
+interface Lane {
+  convId: string;
+  messageSeq: number;
+  key: string;
+  // The op awaiting its reply: transmitted, and retransmitted, whenever the throttle allows.
+  head: OutboxOp | null;
+  // The single unsent op queued behind it (latest tap wins).
+  next: OutboxOp | null;
+  // A FAILED op kept for this message until a later tap supersedes it.
+  failed: string | null;
+  sentAt: number;
+  timer: (() => void) | null;
+}
+
+type Link = ReturnType<SpecServer['connect']>;
+
+/**
+ * Correct-by-spec ReactionHarnessClient over the spec server. All logic runs synchronously inside
+ * calls, timer callbacks and link callbacks; only quiesce() awaits.
+ */
+export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient & { crashAndRestart(): void } {
+  const { actor, server, store, clock, random } = d;
+  const listeners = new Set<(c: FrameChange) => void>();
+  let wireFrames = 0;
+  let online = true;
+  let started = false;
+
+  // In-memory state: dropped by reload()/crashAndRestart() and rebuilt from the store.
+  let lanes = new Map<string, Lane>();
+  let confirmed = new Map<string, MessageState>();
+  let views = new Map<string, FrameView>();
+  let link: Link | null = null;
+  let generation = 0;
+
+  // ---------------------------------------------------------------- views
+
+  function confirmedOf(key: string): MessageState {
+    return confirmed.get(key) ?? { frameId: null, revision: 0 };
+  }
+
+  function mergeConfirmed(key: string, s: MessageState) {
+    const current = confirmed.get(key);
+    if (!current || s.revision > current.revision) confirmed.set(key, { frameId: s.frameId, revision: s.revision });
+  }
+
+  function show(lane: Lane, view: FrameView) {
+    views.set(lane.key, view);
+    for (const l of [...listeners]) l({ convId: lane.convId, messageSeq: lane.messageSeq, view: { ...view } });
+  }
+
+  const targetOf = (op: WireOp) => (op.type === 'FRAME_SELECT' ? op.frame_asset_id : null);
+  const pendingView = (lane: Lane, op: WireOp): FrameView => ({
+    frameId: targetOf(op),
+    revision: confirmedOf(lane.key).revision,
+    status: 'pending',
+  });
+  const settledView = (lane: Lane, status: 'confirmed' | 'failed'): FrameView => ({ ...confirmedOf(lane.key), status });
+
+  function laneOf(convId: string, messageSeq: number): Lane {
+    const key = messageKey(convId, messageSeq);
+    let lane = lanes.get(key);
+    if (!lane) {
+      lane = { convId, messageSeq, key, head: null, next: null, failed: null, sentAt: -Infinity, timer: null };
+      lanes.set(key, lane);
+    }
+    return lane;
+  }
+
+  const laneOfOp = (o: OutboxOp) => laneOf(o.op.conversation_id, Number(o.op.message_seq));
+
+  // ---------------------------------------------------------------- send path
+
+  function newOpId(): string {
+    // Two 32-bit draws from the seeded random: no counter, so a restart never reuses an id.
+    const word = () => Math.floor(random() * 2 ** 32).toString(36).padStart(7, '0');
+    return `${actor.deviceId}:${word()}${word()}`;
+  }
+
+  function wireOp(lane: Lane, target: string | null, baseRevision: number): WireOp {
+    const common = {
+      schema_version: 1 as const,
+      op_id: newOpId(),
+      conversation_id: lane.convId,
+      message_seq: String(lane.messageSeq),
+      base_revision: String(baseRevision),
+    };
+    return target === null ? { ...common, type: 'FRAME_REMOVE' } : { ...common, type: 'FRAME_SELECT', frame_asset_id: target };
+  }
+
+  function tap(convId: string, messageSeq: number, target: string | null) {
+    const lane = laneOf(convId, messageSeq);
+    const base = confirmedOf(lane.key);
+    show(lane, { frameId: target, revision: base.revision, status: 'pending' });
+    // Busy: an op is in flight, an unsent one is queued, or the throttle window is open.
+    const queued = lane.head !== null || lane.next !== null || clock.now() < lane.sentAt + KR1.frameOpThrottleMs;
+    const o: OutboxOp = {
+      op: wireOp(lane, target, base.revision),
+      status: 'PENDING',
+      attempts: 0,
+      dependsOn: lane.head?.op.op_id ?? null,
+    };
+    const replaces = lane.next?.op.op_id ?? lane.failed ?? undefined;
+    if (!store.putOp(o, replaces)) {
+      show(lane, settledView(lane, 'failed'));
+      return;
+    }
+    if (replaces !== undefined && replaces === lane.failed) lane.failed = null;
+    if (queued) lane.next = o;
+    else lane.head = o;
+    // With a head in flight its reply (or retry timer) drives the lane; otherwise start it now.
+    if (!lane.head || lane.head === o) pump(lane);
+  }
+
+  function backoff(attempts: number): number {
+    const base = Math.min(RETRY_FIRST_MS * 2 ** (attempts - 1), RETRY_MAX_MS);
+    return base * (1 + (random() * 2 - 1) * RETRY_JITTER);
+  }
+
+  function cancelTimer(lane: Lane) {
+    lane.timer?.();
+    lane.timer = null;
+  }
+
+  function arm(lane: Lane, ms: number) {
+    cancelTimer(lane);
+    lane.timer = clock.schedule(() => {
+      lane.timer = null;
+      pump(lane);
+    }, ms);
+  }
+
+  // Makes the queued op sendable: final base_revision, no dependency, and drops a FAILED op it supersedes.
+  // Only valid while nothing is in flight for the lane.
+  function finalize(lane: Lane): boolean {
+    const next = lane.next;
+    if (!next || (next.dependsOn === null && lane.failed === null)) return true;
+    const o: OutboxOp =
+      next.dependsOn === null
+        ? next
+        : { ...next, op: { ...next.op, base_revision: String(confirmedOf(lane.key).revision) }, dependsOn: null };
+    const ok = lane.failed !== null ? store.putOp(o, lane.failed) : store.updateOp(o.op.op_id, { op: o.op, dependsOn: null });
+    if (!ok) return false;
+    lane.next = o;
+    lane.failed = null;
+    return true;
+  }
+
+  // Sends the lane's head (promoting the queued op when idle) once the per-message throttle allows.
+  function pump(lane: Lane) {
+    cancelTimer(lane);
+    if (!link || (!lane.head && !lane.next)) return;
+    const wait = lane.sentAt + KR1.frameOpThrottleMs - clock.now();
+    if (wait > 0) {
+      arm(lane, wait);
+      return;
+    }
+    if (!lane.head) {
+      if (!finalize(lane)) {
+        arm(lane, backoff(1));
+        return;
+      }
+      lane.head = lane.next;
+      lane.next = null;
+    }
+    transmit(lane, lane.head as OutboxOp);
+  }
+
+  function transmit(lane: Lane, head: OutboxOp) {
+    const attempts = head.attempts + 1;
+    // A refused status write does not block the send: the op row itself is already durable.
+    if (store.updateOp(head.op.op_id, { status: 'SENDING', attempts })) lane.head = { ...head, status: 'SENDING', attempts };
+    (link as Link).send(head.op);
+    wireFrames += 1;
+    lane.sentAt = clock.now();
+    arm(lane, backoff(attempts));
+  }
+
+  function laneWithHead(opId: string): Lane | undefined {
+    for (const lane of lanes.values()) if (lane.head?.op.op_id === opId) return lane;
+    return undefined;
+  }
+
+  function onReply(f: AckFrame | RejectFrame) {
+    const lane = laneWithHead(f.op_id);
+    if (!lane) return; // a duplicate or stale reply
+    if (f.type === 'ACK') {
+      settle(lane, { frameId: f.frame_asset_id, revision: Number(f.frame_revision) }, false);
+    } else if (f.code === 'CONFLICT' && f.current) {
+      settle(lane, { frameId: f.current.frame_asset_id, revision: Number(f.current.frame_revision) }, true);
+    } else {
+      fail(lane);
+    }
+  }
+
+  // ACK, or CONFLICT with the server's current state. A refused write consumes nothing: the head stays
+  // in flight, its retry resends the same op and the server replays the same answer. Never touches a cursor.
+  function settle(lane: Lane, state: MessageState, conflict: boolean) {
+    const head = lane.head as OutboxOp;
+    // Spec: a conflict never silently rebases the queued intent; its dependent fails instead.
+    const orphan = conflict && lane.next?.dependsOn === head.op.op_id ? lane.next : null;
+    if (orphan && !store.updateOp(orphan.op.op_id, { status: 'FAILED' })) return;
+    if (!store.settleOp(head.op.op_id, lane.convId, lane.messageSeq, state)) return;
+    lane.head = null;
+    cancelTimer(lane);
+    mergeConfirmed(lane.key, state);
+    if (orphan) {
+      lane.next = null;
+      lane.failed = orphan.op.op_id;
+    }
+    if (lane.next) {
+      finalize(lane);
+      show(lane, pendingView(lane, lane.next.op));
+    } else {
+      show(lane, settledView(lane, orphan ? 'failed' : 'confirmed'));
+    }
+    pump(lane);
+  }
+
+  // Any other REJECT: the op is FAILED; a queued later tap supersedes it and carries on.
+  function fail(lane: Lane) {
+    const head = lane.head as OutboxOp;
+    if (!store.updateOp(head.op.op_id, { status: 'FAILED' })) return;
+    lane.head = null;
+    cancelTimer(lane);
+    lane.failed = head.op.op_id;
+    if (lane.next) finalize(lane);
+    else show(lane, settledView(lane, 'failed'));
+    pump(lane);
+  }
+
+  // ---------------------------------------------------------------- receive path
+
+  function onFrame(f: ServerFrame) {
+    if (f.type === 'EVENT') return; // live events: Task 5
+    onReply(f);
+  }
+
+  // ---------------------------------------------------------------- connection
+
+  function connect() {
+    if (link || !online || !started) return;
+    const gen = ++generation;
+    link = server.connect(
+      actor,
+      (f) => {
+        if (gen === generation) onFrame(f);
+      },
+      () => {
+        if (gen !== generation) return;
+        // Server-side close. Reconnect is Task 6; until then ops stay queued.
+        link = null;
+        for (const lane of lanes.values()) cancelTimer(lane);
+      },
+    );
+    for (const lane of lanes.values()) pump(lane);
+  }
+
+  function disconnect() {
+    generation += 1;
+    link?.close();
+    link = null;
+    for (const lane of lanes.values()) cancelTimer(lane);
+  }
+
+  // Drops all in-memory state and rebuilds views and the queue from the store alone.
+  function restart() {
+    disconnect();
+    lanes = new Map();
+    confirmed = new Map();
+    views = new Map();
+    const snap = store.snapshot();
+    for (const [key, s] of snap.messages) {
+      confirmed.set(key, s);
+      views.set(key, { ...s, status: 'confirmed' });
+    }
+    for (const o of snap.ops) {
+      if (o.status !== 'FAILED') continue;
+      const lane = laneOfOp(o);
+      lane.failed = o.op.op_id;
+      views.set(lane.key, settledView(lane, 'failed'));
+    }
+    // Store order puts a message's in-flight op before its dependent.
+    for (const o of snap.ops) {
+      if (o.status === 'FAILED') continue;
+      const lane = laneOfOp(o);
+      if (!lane.head && !lane.next && o.dependsOn === null) lane.head = o;
+      else lane.next = o;
+      views.set(lane.key, pendingView(lane, o.op));
+    }
+    connect();
+  }
+
+  function inFlight(): boolean {
+    if (!link) return false;
+    for (const lane of lanes.values()) if (lane.head || lane.next) return true;
+    return false;
+  }
+
+  return {
+    ready() {
+      started = true;
+      connect();
+      return Promise.resolve();
+    },
+    select(convId, messageSeq, frameId) {
+      tap(convId, messageSeq, frameId);
+    },
+    remove(convId, messageSeq) {
+      tap(convId, messageSeq, null);
+    },
+    frameOf(convId, messageSeq) {
+      const view = views.get(messageKey(convId, messageSeq));
+      return view ? { ...view } : null;
+    },
+    onFrameChange(l) {
+      listeners.add(l);
+      return () => void listeners.delete(l);
+    },
+    setOnline(next) {
+      online = next;
+      if (next) connect();
+      else disconnect();
+      return Promise.resolve();
+    },
+    reload() {
+      restart();
+      return Promise.resolve();
+    },
+    crashAndRestart() {
+      restart();
+    },
+    async quiesce() {
+      for (let round = 0; round < QUIESCE_ROUNDS; round += 1) {
+        clock.runAll();
+        await Promise.resolve();
+        if (clock.pending() === 0 && !inFlight()) return;
+      }
+      throw new Error('did not settle');
+    },
+    stats() {
+      return { wireFrames, playCalls: 0, outboxSize: store.snapshot().ops.length, eventCursor: 0 };
+    },
+  };
+}
