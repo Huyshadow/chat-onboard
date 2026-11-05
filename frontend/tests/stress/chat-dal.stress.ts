@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { openChatPersistence } from '../../src/chat/dal-store';
+import { openChatPersistence } from '../../src/chat/adapters/storage/dal-store';
 import { createPersistenceCoordinator } from '../../src/chat/application/persistence';
 import { createEngine, type Engine } from '../../src/chat/adapters/server/engine';
 import { createLogger } from '../../src/platform/logger';

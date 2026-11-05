@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DalError, openChatPersistence } from '../../../src/chat/dal-store';
+import { DalError, openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { openPersistenceHarness as openDalStore } from '../../helpers/persistence-harness';
 import { createLogger } from '../../../src/platform/logger';
 import { ChatSnapshot, type StoredMessage } from '../../../src/shared/ipc/dal';

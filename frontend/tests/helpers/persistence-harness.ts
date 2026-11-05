@@ -1,4 +1,4 @@
-import { openChatPersistence } from '../../src/chat/dal-store';
+import { openChatPersistence } from '../../src/chat/adapters/storage/dal-store';
 import { createPersistenceCoordinator, type PersistenceSnapshot } from '../../src/chat/application/persistence';
 import type { PortClient } from '../../src/shared/ipc/port-client';
 import type { Logger } from '../../src/platform/logger';

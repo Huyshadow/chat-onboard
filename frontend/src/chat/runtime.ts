@@ -18,7 +18,7 @@ import { createPersistenceCoordinator, type ChatPersistence } from './applicatio
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './attachment-source-registry';
 import type { ServedPort } from '../platform/port-router';
 import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/port-client';
-import { openChatPersistence } from './dal-store';
+import { openChatPersistence } from './adapters/storage/dal-store';
 
 import { createUploadManager } from './upload-manager';
 
