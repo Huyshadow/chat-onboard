@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composerHint, displayFor, fileBadge, formatSize, mediaUrl, percent, uploadLabel } from '../../src/renderer/features/chat/utils/attachment-display';
+import { composerHint, displayFor, fileBadge, formatSize, mediaUrl, percent, uploadLabel } from '../../src/renderer/features/chat/presentation/utils/attachment-display';
 
 const ID = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f';
 

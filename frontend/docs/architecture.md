@@ -22,12 +22,12 @@ Arrows show source dependencies. At runtime the application calls injected callb
 | Request identity and submission | `src/chat/application/message-submission.ts`, `client-id.ts` | `chat/runtime.ts`, `scripts/web/session.ts` |
 | Attachment queue, retries, cancellation | `src/chat/application/attachments.ts`, `attachment-ports.ts` | `chat/adapters/media/upload-manager.ts`, `chat/adapters/media/`, native file adapters |
 | Worker session operations and replacement | `src/chat/application/session.ts`, `session-ports.ts` | `chat/runtime.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts` |
-| Desktop sign-in/out, resume, blocked states, reset | `src/main/application/chat-session.ts`, `chat-session-ports.ts`; `src/shared/domain/chat-session-domain.ts` | `main/ipc/handlers/chat.ts`, `main/chat/chat-host.ts`, `main/db/db-host.ts`, `main/db/key-store.ts`, `main/compose/chat.ts` |
-| Attachment admission, dialog exclusion, export decisions | `src/main/application/attachment-actions.ts`, `attachment-action-ports.ts` | native dialogs, source/destination token maps, `main/media/media-cache.ts`, `main/chat/chat-media.ts` |
-| Settings patch, revision, read-only, failed-save rules | `src/main/application/settings.ts`, `settings-ports.ts`; `src/shared/domain/settings-domain.ts` | `main/settings/settings-service.ts`, `migrations.ts`, `main/compose/settings.ts` |
+| Desktop sign-in/out, resume, blocked states, reset | `src/main/application/chat-session.ts`, `chat-session-ports.ts`; `src/shared/domain/chat-session-domain.ts` | `main/adapters/ipc/handlers/chat.ts`, `main/adapters/chat/chat-host.ts`, `main/adapters/db/db-host.ts`, `main/adapters/db/key-store.ts`, `main/compose/chat.ts` |
+| Attachment admission, dialog exclusion, export decisions | `src/main/application/attachment-actions.ts`, `attachment-action-ports.ts` | native dialogs, source/destination token maps, `main/adapters/media/media-cache.ts`, `main/adapters/chat/chat-media.ts` |
+| Settings patch, revision, read-only, failed-save rules | `src/main/application/settings.ts`, `settings-ports.ts`; `src/shared/domain/settings-domain.ts` | `main/adapters/settings/settings-service.ts`, `migrations.ts`, `main/compose/settings.ts` |
 | Browser capacity, idempotency, temporary session | `src/chat/application/web-session.ts`, `web-session-ports.ts`; `src/shared/domain/chat-view.ts` | `scripts/web/session.ts` (transport and engine wiring), `server.ts` (cookies, HTTP, loopback), `actions.ts` (validation) |
-| Browser polling, action ordering, request keys, selection | `src/renderer/features/chat/application/browser-chat.ts` | `renderer/web/WebChat.tsx`, `web/api.ts`, `web/chat-access.ts`; composed in `renderer/web/main.tsx` |
-| Renderer history, cache and draft policy | `renderer/features/chat/application/conversation.ts`, `drafts.ts`, `history-model.ts`, `chat-access.ts` | hooks `useConversationMessages`, `useDraft`, `useChatCache`; `renderer/lib/desktop-chat-access.ts`; composed in `renderer/main.tsx` |
+| Browser polling, action ordering, request keys, selection | `src/renderer/features/chat/application/browser-chat.ts` | `renderer/web/WebChat.tsx`, `renderer/features/chat/adapters/web/api.ts`, `chat-access.ts`; composed in `renderer/web/main.tsx` |
+| Renderer history, cache and draft policy | `renderer/features/chat/application/conversation.ts`, `drafts.ts`, `history-model.ts`, `chat-access.ts` | hooks `useConversationMessages`, `useDraft`, `useChatCache` (`presentation/hooks/`); `renderer/features/chat/adapters/desktop/desktop-chat-access.ts`; composed in `renderer/main.tsx` |
 
 Source paths are under `src/` unless they start with `scripts/`. Each application folder is process-local: it imports its own modules and the plain shared values it names, so the chat worker, the main process and the renderer never share application code.
 
@@ -41,7 +41,7 @@ ESLint enforces the boundaries for every application folder (`src/chat/applicati
 
 Existing process rules still apply elsewhere.
 
-New work puts business rules behind application-owned ports and keeps I/O and validation at those boundaries, without moving renderer components or adding wrapper layers for naming alone. Pure presentation helpers (`utils/model.ts`, `scroll.ts`, `ui-copy.ts`) stay presentation code.
+New work puts business rules behind application-owned ports and keeps I/O and validation at those boundaries, without adding wrapper layers for naming alone. In the renderer, React components, hooks and pure display helpers (`presentation/utils/model.ts`, `scroll.ts`, `ui-copy.ts`) live in `presentation/` and are not application code.
 
 Desktop windows receive a direct SQLite worker port from the trusted port broker.
 There is no hidden import renderer or alternate database proxy. The broker checks
@@ -60,7 +60,7 @@ partially imported history and queued sends are never silently trusted or resume
 
 ## Desktop session, attachment and settings policies
 
-`src/main/application/` holds the main-process policies as plain modules: `chat-session.ts` (configure, resume, reset, blocked-state precedence, database-port publication), `attachment-actions.ts` (attach and save, one dialog at a time) and `settings.ts` (merge, revision, failed-save semantics). Each takes owned ports (`*-ports.ts`) and imports only plain values from `src/shared/domain/`. `ipc/handlers/chat.ts` and `settings/settings-service.ts` stay the adapters: they hold the hosts, key store, paths, dialogs, Zod parsing and the mapping of plain failures to channel errors.
+`src/main/application/` holds the main-process policies as plain modules: `chat-session.ts` (configure, resume, reset, blocked-state precedence, database-port publication), `attachment-actions.ts` (attach and save, one dialog at a time) and `settings.ts` (merge, revision, failed-save semantics). Each takes owned ports (`*-ports.ts`) and imports only plain values from `src/shared/domain/`. `adapters/ipc/handlers/chat.ts` and `adapters/settings/settings-service.ts` stay the adapters: they hold the hosts, key store, paths, dialogs, Zod parsing and the mapping of plain failures to channel errors.
 
 ## Browser bridge and renderer policies
 
@@ -74,13 +74,13 @@ These capabilities are adapters. They have no business-policy module of their ow
 
 | Capability | Implementation | Composition root | Application ports implemented or invoked |
 | --- | --- | --- | --- |
-| DB runtime and storage | `src/db/adapters/` (`sqlite/` SQL, transactions, search, drafts; `crypto/` encryption; `control/` main-to-worker messages), `main/db/db-host.ts`, `spawn-db.ts` | `main/compose/chat.ts` | Implements the persistence callbacks and database-open outcomes used by `chat/application/persistence.ts` and `main/application/chat-session-ports.ts` |
-| Key storage | `main/db/key-store.ts` | `main/compose/chat.ts` | Implements the key port of `chat-session-ports.ts` |
-| Preload and MessagePort clients | `src/preload/preload.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts`, `main/ports/port-broker.ts` | `main/compose/chat.ts`, `chat/runtime.ts` | Dispatch commands into the session that `chat/runtime.ts` builds from `chat/application/session.ts`; the broker checks identity and device before attaching |
-| Media cache and protocol | `main/media/`, `main/chat/chat-media.ts`, `chat/adapters/media/` | `main/compose/chat.ts`, `chat/runtime.ts` | Implement the source, destination and export ports of `attachment-action-ports.ts` and the attachment ports of `chat/application/attachment-ports.ts` |
-| Migration I/O | `main/settings/migrations.ts` and the DB schema upgrades in `src/db/` | `main/compose/settings.ts`, `main/compose/chat.ts` | Settings migration feeds `main/application/settings-ports.ts`; the old history and draft import was removed and an interrupted one reports a database failure |
-| Security and windows | `main/security/`, `main/windows/`, `main/lifecycle/` | `main/compose/security.ts`, `windows.ts`, `main/startup.ts` | None: navigation, permissions, CSP, quit flush and window recovery are platform policy outside the chat use cases |
-| Worker supervision | `main/workers/spawn-utility.ts`, `main/chat/spawn-chat.ts`, `chat-host.ts` | `main/compose/chat.ts` | Implements the host lifecycle ports of `chat-session-ports.ts` |
-| IPC validation | `src/shared/ipc/`, `main/ipc/` | `main/compose/ipc.ts` | Parses with Zod and maps plain failures to channel errors in front of every application module |
+| DB runtime and storage | `src/db/adapters/` (`sqlite/` SQL, transactions, search, drafts; `crypto/` encryption; `control/` main-to-worker messages), `main/adapters/db/db-host.ts`, `spawn-db.ts` | `main/compose/chat.ts` | Implements the persistence callbacks and database-open outcomes used by `chat/application/persistence.ts` and `main/application/chat-session-ports.ts` |
+| Key storage | `main/adapters/db/key-store.ts` | `main/compose/chat.ts` | Implements the key port of `chat-session-ports.ts` |
+| Preload and MessagePort clients | `src/preload/preload.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts`, `main/adapters/ports/port-broker.ts` | `main/compose/chat.ts`, `chat/runtime.ts` | Dispatch commands into the session that `chat/runtime.ts` builds from `chat/application/session.ts`; the broker checks identity and device before attaching |
+| Media cache and protocol | `main/adapters/media/`, `main/adapters/chat/chat-media.ts`, `chat/adapters/media/` | `main/compose/chat.ts`, `chat/runtime.ts` | Implement the source, destination and export ports of `attachment-action-ports.ts` and the attachment ports of `chat/application/attachment-ports.ts` |
+| Migration I/O | `main/adapters/settings/migrations.ts` and the DB schema upgrades in `src/db/` | `main/compose/settings.ts`, `main/compose/chat.ts` | Settings migration feeds `main/application/settings-ports.ts`; the old history and draft import was removed and an interrupted one reports a database failure |
+| Security and windows | `main/adapters/security/`, `main/adapters/windows/`, `main/adapters/lifecycle/` | `main/compose/security.ts`, `windows.ts`, `main/startup.ts` | None: navigation, permissions, CSP, quit flush and window recovery are platform policy outside the chat use cases |
+| Worker supervision | `main/adapters/workers/spawn-utility.ts`, `main/adapters/chat/spawn-chat.ts`, `chat-host.ts` | `main/compose/chat.ts` | Implements the host lifecycle ports of `chat-session-ports.ts` |
+| IPC validation | `src/shared/ipc/`, `main/adapters/ipc/` | `main/compose/ipc.ts` | Parses with Zod and maps plain failures to channel errors in front of every application module |
 
 The sections above describe the structure; `docs/verification-clean-architecture.md` records which checks were actually run and which were not.

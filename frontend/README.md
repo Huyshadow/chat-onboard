@@ -58,14 +58,14 @@ ID differ from DeskFlow so normal launches use a separate application profile.
 | `scripts/web` | HTTP server and temporary browser sessions |
 | `src/renderer/features/chat` | Original desktop chat UI, composer and history |
 | `src/preload` | Sandboxed bridge and validated MessagePort clients |
-| `src/main/compose/chat.ts`, `src/main/chat`, `src/main/ports` | Chat lifecycle, worker supervision and port links |
+| `src/main/compose/chat.ts`, `src/main/adapters/chat`, `src/main/adapters/ports` | Chat lifecycle, worker supervision and port links |
 | `src/chat` | TCP framing/client, engine, outbox, reconnect and HTTP media |
-| `src/db`, `src/main/db` | SQLite schema, transactions, encryption and key lifecycle |
+| `src/db`, `src/main/adapters/db` | SQLite schema, transactions, encryption and key lifecycle |
 | `src/shared`, `src/platform` | Contracts and supporting utilities reached by the copied paths |
 | `tests` | Related unit, component, stress and packaged integration tests |
 
 The browser and desktop load `src/renderer/styles.css`, which shares `src/renderer/app/theme.css` and
-`src/renderer/features/chat/chat.css`: sign-in, conversation sidebar (a compact strip on small screens),
+`src/renderer/features/chat/presentation/chat.css`: sign-in, conversation sidebar (a compact strip on small screens),
 message bubbles and composer use the same styling, including dark mode. The desktop composition was narrowed to chat; Forge builds only
 chat/DB workers and the necessary preloads. Workspace/notes/indexing, tray/menu
 composition and automatic updates are not started. The desktop API exposes chat, app information, settings and performance reporting. There is no workspace screen or indexing worker in this copy.

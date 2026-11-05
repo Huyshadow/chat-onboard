@@ -2,11 +2,11 @@ import { app, ipcMain, webContents, type BrowserWindow, type IpcMainInvokeEvent 
 import { appGetInfo, type AppInfo } from '../../shared/ipc/channels/app';
 import type { Logger } from '../../platform/logger';
 import type { RouterDeps } from '../../platform/router';
-import { createBroadcaster, createFocusedSender } from '../ipc/broadcast';
-import { makeAppGetInfoHandler } from '../ipc/handlers/app';
-import { registerAll, type HandlerMap } from '../ipc/register-all';
-import { isTrustedSender, senderInfoFromEvent } from '../security/sender';
-import type { WindowTracker } from '../windows/window-tracker';
+import { createBroadcaster, createFocusedSender } from '../adapters/ipc/broadcast';
+import { makeAppGetInfoHandler } from '../adapters/ipc/handlers/app';
+import { registerAll, type HandlerMap } from '../adapters/ipc/register-all';
+import { isTrustedSender, senderInfoFromEvent } from '../adapters/security/sender';
+import type { WindowTracker } from '../adapters/windows/window-tracker';
 
 export interface IpcDeps {
   log: Logger;

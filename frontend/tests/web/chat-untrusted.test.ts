@@ -1,8 +1,8 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
-import { openChatCache } from '../../src/renderer/features/chat/cache/cache-db';
-import { createChatSearch } from '../../src/renderer/features/chat/search/search-client';
-import { searchCache } from '../../src/renderer/features/chat/search/search-core';
+import { openChatCache } from '../../src/renderer/features/chat/adapters/cache/cache-db';
+import { createChatSearch } from '../../src/renderer/features/chat/adapters/search/search-client';
+import { searchCache } from '../../src/renderer/features/chat/adapters/search/search-core';
 
 // IndexedDB is storage the page shares with anything else running on its origin, and it outlives code
 // versions. A row is data from the past, not a value of the TypeScript type we wrote it with.

@@ -14,7 +14,7 @@ flowchart LR
   DB -->|DAL MessagePort reads| UI[macOS renderer through preload]
 ```
 
-Read `src/renderer/web/api.ts` → `scripts/web/server.ts` →
+Read `src/renderer/features/chat/adapters/web/api.ts` → `scripts/web/server.ts` →
 `scripts/web/actions.ts` → `scripts/web/session.ts` →
 `src/chat/application/web-session.ts` (the temporary-session rules). A browser cannot open the
 raw TCP socket directly. The bridge translates HTTP actions into engine calls.
@@ -27,8 +27,8 @@ changed to `sent` after the engine processes the ACK.
 
 ## 2. Desktop UI to durable outbox
 
-Read `src/renderer/features/chat/components/Composer.tsx` and
-`src/renderer/features/chat/hooks/useDraft.ts`, then
+Read `src/renderer/features/chat/presentation/components/Composer.tsx` and
+`src/renderer/features/chat/presentation/hooks/useDraft.ts`, then
 `src/preload/preload.ts` → `src/chat/adapters/port/port-server.ts` → `port-ops.ts` →
 `runtime.ts` → `application/session.ts` (session commands and lifecycle) →
 `application/message-submission.ts` (durable request identity) → `engine.ts`
@@ -129,7 +129,7 @@ file while the app is running may miss WAL writes.
 Message bodies and attachment metadata are AES-256-GCM encrypted. Main uses
 macOS safeStorage to unwrap the per-identity key; the DB worker gets the key.
 SQLite browsing shows metadata and encrypted body blobs, not plaintext messages.
-Read `src/main/db/key-store.ts` for unavailable/lost key behavior. There is no
+Read `src/main/adapters/db/key-store.ts` for unavailable/lost key behavior. There is no
 plaintext fallback. Reset sets old data aside rather than deleting it.
 
 
@@ -155,7 +155,7 @@ Read these in order:
 2. `uploader.ts`: create upload, check stored bitmap, send missing chunks, complete.
 3. `media-api.ts`: HTTP POST metadata, PUT `application/octet-stream` chunk bodies,
    hash header, bounded response reads and HTTP Range downloads.
-4. `src/main/media/media-cache.ts` and `media-protocol.ts`: verify/cache media and
+4. `src/main/adapters/media/media-cache.ts` and `media-protocol.ts`: verify/cache media and
    serve the allowlisted local `media://` resource to Electron.
 
 Each upload chunk is a separate bounded HTTP request. Network response chunks do

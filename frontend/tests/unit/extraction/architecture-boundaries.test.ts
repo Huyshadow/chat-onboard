@@ -32,10 +32,10 @@ const allowed = (filePath: string, label: string, code: string) =>
   });
 
 describe('the repository itself', () => {
-  it('has no boundary violation in any application folder, chat or db adapter folder or domain module', async () => {
+  it('has no boundary violation in any application folder, chat, db, desktop or renderer adapter folder or domain module', async () => {
     // This check runs first on purpose. The fixtures below lint other text at these same paths, and the linter can
     // keep the last text it saw for a path, so running it afterwards reported fixture imports as repository violations.
-    const folders = ['src/chat/application', 'src/chat/adapters', 'src/db/adapters', 'src/main/application', 'src/renderer/features/chat/application', 'src/shared/domain'];
+    const folders = ['src/chat/application', 'src/chat/adapters', 'src/db/adapters', 'src/main/application', 'src/main/adapters', 'src/renderer/features/chat/adapters', 'src/renderer/features/chat/application', 'src/shared/domain'];
     const files = folders.flatMap((folder) => readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts')).map((name) => `${folder}/${name}`));
     const results = await Promise.all(files.map(async (file) => (await eslint.lintText(readFileSync(file, 'utf8'), { filePath: file }))[0]!));
     const violations = results.flatMap((r) => r.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => `${r.filePath}: ${m.message}`));
@@ -92,6 +92,37 @@ describe('db adapters (src/db/adapters)', () => {
   allowed(adapter, 'a sibling adapter', `import { aad } from './aad';\nexport const a = aad;`);
   allowed(adapter, 'an adapter in another folder', `import { applySchema } from '../sqlite/schema';\nexport const a = applySchema;`);
   allowed(adapter, 'the plain shared values', `import { MAX_CHAT_BODY } from '../../../shared/limits';\nexport const a = MAX_CHAT_BODY;`);
+});
+
+describe('desktop adapters (src/main/adapters)', () => {
+  const adapter = 'src/main/adapters/lifecycle/disposables.ts';
+  forbidden(adapter, 'a composition module', `import { composeChat } from '../../compose/chat';\nexport const a = composeChat;`);
+  forbidden(adapter, 'a type-only composition import', `import type { ChatDeps } from '../../compose/chat';\nexport type A = ChatDeps;`);
+  forbidden(adapter, 'the main entry', `import '../../main';`);
+  forbidden(adapter, 'the startup module', `import { runPreReady } from '../../startup';\nexport const a = runPreReady;`);
+  forbidden(adapter, 'the renderer', `import { x } from '../../../renderer/lib/errors';\nexport const a = x;`);
+  forbidden(adapter, 'the preload script', `import '../../../preload/preload';`);
+  allowed(adapter, 'the desktop application', `import { createSettings } from '../../application/settings';\nexport const a = createSettings;`);
+  allowed(adapter, 'an adapter in another folder', `import { APP_ORIGIN } from '../security/origins';\nexport const a = APP_ORIGIN;`);
+  allowed(adapter, 'the plain session values', `import type { DesktopChatStatus } from '../../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
+  forbidden(MAIN_APPLICATION, 'an adapter folder', `import { createSettingsService } from '../adapters/settings/settings-service';\nexport const a = createSettingsService;`);
+});
+
+describe('renderer chat adapters (src/renderer/features/chat/adapters)', () => {
+  const adapter = 'src/renderer/features/chat/adapters/cache/cache-db.ts';
+  forbidden(adapter, 'the presentation layer', `import { useDraft } from '../../presentation/hooks/useDraft';\nexport const a = useDraft;`);
+  forbidden(adapter, 'a type-only presentation import', `import type { ChatPanelProps } from '../../presentation/components/ChatPanel';\nexport type A = ChatPanelProps;`);
+  forbidden(adapter, 'the renderer entry', `import '../../../../main';`);
+  forbidden(adapter, 'the browser entry', `import '../../../../web/main';`);
+  forbidden(adapter, 'the main process', `import { x } from '../../../../../main/adapters/ipc/handlers/chat';\nexport const a = x;`);
+  forbidden(adapter, 'the preload script', `import '../../../../../preload/preload';`);
+  forbidden(adapter, 'Electron', `import { ipcRenderer } from 'electron';\nexport const a = ipcRenderer;`);
+  forbidden(adapter, 'a Node builtin', `import { readFileSync } from 'node:fs';\nexport const a = readFileSync;`);
+  allowed(adapter, 'the renderer chat application', `import type { ChatCachePort } from '../../application/chat-access';\nexport type A = ChatCachePort;`);
+  allowed(adapter, 'the plain shared values', `import { foldTerm } from '../../../../../shared/text/fold';\nexport const a = foldTerm;`);
+  allowed(adapter, 'an adapter in another folder', `import { searchCache } from '../search/search-core';\nexport const a = searchCache;`);
+  allowed(adapter, 'a renderer library module', `import { trustedWorkerUrl } from '../../../../lib/trusted-worker';\nexport const a = trustedWorkerUrl;`);
+  forbidden(RENDERER_APPLICATION, 'an adapter folder', `import { openChatCache } from '../adapters/cache/cache-db';\nexport const a = openChatCache;`);
 });
 
 describe('desktop application (src/main/application)', () => {

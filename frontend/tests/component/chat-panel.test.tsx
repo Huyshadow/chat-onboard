@@ -3,16 +3,16 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fail, fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, bodies, composer, conv, convList, createFakeCache, deferred, flush, IDENTITY, msg, ONLINE, openConversation, page, rows, signedIn, toCached, type FakeCache, desktopAccess } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/components/ChatPanel';
-import type { SearchHit } from '../../src/renderer/features/chat/search/search-core';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
+import type { SearchHit } from '../../src/renderer/features/chat/adapters/search/search-core';
 
 const env = vi.hoisted(() => ({ cache: null as FakeCache | null, search: null as null | ((identity: string, query: string) => Promise<SearchHit[] | null>) }));
 
-vi.mock('../../src/renderer/features/chat/cache/cache-db', () => ({
+vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({
   openChatCache: () => (env.cache ? Promise.resolve(env.cache) : Promise.reject(new Error('no IndexedDB'))),
 }));
 
-vi.mock('../../src/renderer/features/chat/search/search-client', () => ({
+vi.mock('../../src/renderer/features/chat/adapters/search/search-client', () => ({
   createChatSearch: () => ({ search: (identity: string, query: string) => env.search!(identity, query), dispose: () => undefined }),
 }));
 

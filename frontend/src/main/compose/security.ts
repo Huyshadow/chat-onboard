@@ -1,14 +1,14 @@
 import { stat } from 'node:fs/promises';
 import { app, net, protocol, session } from 'electron';
 import type { Logger } from '../../platform/logger';
-import { APP_SCHEME_PRIVILEGES, registerAppProtocol } from '../security/app-protocol';
-import { applyCspHeader, buildCsp } from '../security/csp';
-import { applyDownloadPolicy } from '../security/downloads';
-import { MEDIA_SCHEME_PRIVILEGES } from '../media/media-protocol';
-import { applyNavigationPolicy } from '../security/navigation';
-import { openExternalChecked } from '../security/open-external';
-import { originOf, trustedOrigins } from '../security/origins';
-import { applyPermissionPolicy } from '../security/permissions';
+import { APP_SCHEME_PRIVILEGES, registerAppProtocol } from '../adapters/security/app-protocol';
+import { applyCspHeader, buildCsp } from '../adapters/security/csp';
+import { applyDownloadPolicy } from '../adapters/security/downloads';
+import { MEDIA_SCHEME_PRIVILEGES } from '../adapters/media/media-protocol';
+import { applyNavigationPolicy } from '../adapters/security/navigation';
+import { openExternalChecked } from '../adapters/security/open-external';
+import { originOf, trustedOrigins } from '../adapters/security/origins';
+import { applyPermissionPolicy } from '../adapters/security/permissions';
 
 export interface SecurityDeps {
   log: Logger;

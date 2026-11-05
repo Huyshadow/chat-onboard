@@ -2,9 +2,9 @@ import { app, BrowserWindow, nativeTheme } from 'electron';
 import { settingsGet, settingsUpdate } from '../../shared/ipc/channels/settings';
 import { settingsChanged } from '../../shared/ipc/events';
 import type { Logger } from '../../platform/logger';
-import { makeSettingsHandlers } from '../ipc/handlers/settings';
-import { createSettingsService } from '../settings/settings-service';
-import { applyThemeSource, syncWindowBackgrounds } from '../shell/theme';
+import { makeSettingsHandlers } from '../adapters/ipc/handlers/settings';
+import { createSettingsService } from '../adapters/settings/settings-service';
+import { applyThemeSource, syncWindowBackgrounds } from '../adapters/shell/theme';
 import type { Broadcast } from './ipc';
 
 export async function composeSettings({ log, broadcast }: { log: Logger; broadcast: Broadcast }) {

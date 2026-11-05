@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_RENDERED, trimOldest, type ViewMessage } from '../../src/renderer/features/chat/application/history-model';
-import { anchoredScrollTop, isNearBottom } from '../../src/renderer/features/chat/utils/scroll';
+import { anchoredScrollTop, isNearBottom } from '../../src/renderer/features/chat/presentation/utils/scroll';
 
 const sent = (seq: number): ViewMessage => ({ convId: 1, seq, clientMsgId: null, sender: 'a', body: `m${seq}`, ts: seq, mine: false, state: 'sent', attachment: null });
 const pending = (id: string): ViewMessage => ({ convId: 1, seq: null, clientMsgId: id, sender: 'b', body: id, ts: 9, mine: true, state: 'pending', attachment: null });

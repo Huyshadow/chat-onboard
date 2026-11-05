@@ -1,15 +1,15 @@
 import { app, BrowserWindow, nativeTheme, webContents } from 'electron';
 import { perfRendererReady } from '../../shared/ipc/channels/perf';
 import type { Logger } from '../../platform/logger';
-import { makePerfHandler } from '../ipc/handlers/perf';
-import { summarizeMemory } from '../perf/memory';
-import { createStartupClock } from '../perf/startup-clock';
-import type { Dialogs } from '../shell/dialogs';
-import { windowBackground } from '../shell/theme';
-import { createMainWindow } from '../windows/main-window';
-import { createQuitPolicy } from '../lifecycle/quit-policy';
-import { installUnloadGuard } from '../windows/unload-guard';
-import type { WindowTracker } from '../windows/window-tracker';
+import { makePerfHandler } from '../adapters/ipc/handlers/perf';
+import { summarizeMemory } from '../adapters/perf/memory';
+import { createStartupClock } from '../adapters/perf/startup-clock';
+import type { Dialogs } from '../adapters/shell/dialogs';
+import { windowBackground } from '../adapters/shell/theme';
+import { createMainWindow } from '../adapters/windows/main-window';
+import { createQuitPolicy } from '../adapters/lifecycle/quit-policy';
+import { installUnloadGuard } from '../adapters/windows/unload-guard';
+import type { WindowTracker } from '../adapters/windows/window-tracker';
 
 // Chromium tears a closed window's renderer down asynchronously; sampling at 'closed' would count it.
 const MEMORY_SAMPLE_DELAY_MS = 1_000;

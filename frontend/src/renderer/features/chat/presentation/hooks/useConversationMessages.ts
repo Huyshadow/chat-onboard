@@ -1,0 +1,80 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { trailing } from '../../../../lib/trailing';
+import type { ChatCachePort, DesktopChatAccess } from '../../application/chat-access';
+import { createConversationCoordinator, type ConversationCoordinator } from '../../application/conversation';
+import type { ViewMessage } from '../../application/history-model';
+import { chatMessageFor } from '../utils/ui-copy';
+import type { ScrollAnchor } from './useScrollAnchor';
+
+export interface ConversationMessages {
+  messages: ViewMessage[];
+  hasMore: boolean | null;
+  loadOlder(): Promise<void>;
+}
+
+/** React binding for the conversation coordinator: state, visibility and scroll refs stay here. */
+export function useConversationMessages({
+  access,
+  identity,
+  convId,
+  cache,
+  visible,
+  scroll,
+  onError,
+}: {
+  access: Pick<DesktopChatAccess, 'history' | 'read'>;
+  identity: string;
+  convId: number;
+  cache: Pick<ChatCachePort, 'recent' | 'putMessages'> | null;
+  visible: boolean;
+  scroll: Pick<ScrollAnchor, 'atBottom' | 'captureAnchor'>;
+  onError(message: string): void;
+}): ConversationMessages {
+  const [messages, setMessages] = useState<ViewMessage[]>([]);
+  const [hasMore, setHasMore] = useState<boolean | null>(null);
+  const shown = useRef({ messages, hasMore });
+  shown.current = { messages, hasMore };
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const coordinator = useRef<ConversationCoordinator | null>(null);
+
+  useEffect(() => {
+    const current = createConversationCoordinator({
+      identity,
+      convId,
+      history: access.history,
+      read: access.read,
+      cache,
+      initial: shown.current,
+      visible: visibleRef.current,
+      page: {
+        visible: () => document.visibilityState === 'visible',
+        onVisible: (listener) => {
+          document.addEventListener('visibilitychange', listener);
+          return () => document.removeEventListener('visibilitychange', listener);
+        },
+      },
+      scroll: { atBottom: () => scroll.atBottom.current, captureAnchor: () => scroll.captureAnchor() },
+      trailing,
+      publish: (state) => {
+        setMessages(state.messages);
+        setHasMore(state.hasMore);
+      },
+      onError: (code) => onError(chatMessageFor(code)),
+    });
+    coordinator.current = current;
+    void current.load();
+    return () => {
+      current.dispose();
+      if (coordinator.current === current) coordinator.current = null;
+    };
+  }, [access, identity, convId, cache, scroll, onError]);
+
+  useEffect(() => {
+    coordinator.current?.setVisible(visible);
+  }, [visible]);
+
+  const loadOlder = useCallback(() => coordinator.current?.loadOlder() ?? Promise.resolve(), []);
+
+  return { messages, hasMore, loadOlder };
+}

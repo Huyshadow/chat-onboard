@@ -6,12 +6,12 @@ import { composeLogging } from './compose/logging';
 import { composeSecurity, registerSchemes } from './compose/security';
 import { composeSettings } from './compose/settings';
 import { composeWindows } from './compose/windows';
-import { createDisposableStack } from './lifecycle/disposables';
-import { installQuitFlush } from './lifecycle/quit-flush';
-import { APP_ORIGIN } from './security/origins';
-import { createDialogs } from './shell/dialogs';
+import { createDisposableStack } from './adapters/lifecycle/disposables';
+import { installQuitFlush } from './adapters/lifecycle/quit-flush';
+import { APP_ORIGIN } from './adapters/security/origins';
+import { createDialogs } from './adapters/shell/dialogs';
 import { runPreReady } from './startup';
-import { createWindowTracker } from './windows/window-tracker';
+import { createWindowTracker } from './adapters/windows/window-tracker';
 
 const devServerUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined;
 const windows = createWindowTracker<BrowserWindow>({

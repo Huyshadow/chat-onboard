@@ -1,5 +1,5 @@
-import { squirrelAction, type SquirrelAction } from './app/squirrel';
-import { debugSwitchesIn } from './security/debug-switches';
+import { squirrelAction, type SquirrelAction } from './adapters/app/squirrel';
+import { debugSwitchesIn } from './adapters/security/debug-switches';
 
 export type StartupOutcome = 'squirrel' | 'refused' | 'second-instance' | 'primary';
 
