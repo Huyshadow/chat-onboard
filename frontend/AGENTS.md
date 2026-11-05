@@ -30,9 +30,9 @@ Read `README.md` for commands and `docs/message-flow.md` for the message flow.
 ## Code organization and style
 
 - Follow existing TypeScript, React, CSS and ESLint conventions. Avoid unrelated reformatting.
-- Keep renderer chat components in `src/renderer/features/chat/components/`,
-  hooks in `hooks/`, IndexedDB code in `cache/`, worker search in `search/`,
-  and pure helpers in `utils/`. See `src/renderer/README.md` for the reading order.
+- Keep renderer chat components in `src/renderer/features/chat/presentation/components/`,
+  hooks in `presentation/hooks/`, pure helpers in `presentation/utils/`, IndexedDB code in
+  `adapters/cache/` and worker search in `adapters/search/`. See `src/renderer/README.md` for the reading order.
 - Use descriptive filenames; distinguish UI copy, message models and display helpers.
 - Import modules directly. Avoid adding wrapper layers or barrel files just for file moves.
 - When moving files, update imports, test mocks, worker URLs and documentation together.

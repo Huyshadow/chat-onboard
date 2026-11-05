@@ -5,16 +5,17 @@
 | Folder | What belongs here |
 | --- | --- |
 | `app/` | Desktop app shell and shared web/desktop theme |
-| `web/` | Browser page and HTTP adapter; imports the shared theme and chat styles |
-| `features/chat/components/` | Chat UI; shared visual classes also used by the browser |
+| `web/` | Browser page and entry point; imports the shared theme and chat styles |
+| `features/chat/presentation/components/` | Chat UI; shared visual classes also used by the browser |
 | `features/chat/application/` | Plain asynchronous data policy: history, drafts and browser polling coordinators, their ports (`chat-access.ts`) and pure history rules. No React, DOM, desktop global, IndexedDB or IPC schema |
-| `features/chat/hooks/` | React bindings: state, visibility and scroll refs around the coordinators |
-| `features/chat/cache/` | IndexedDB cache and its schemas |
-| `features/chat/search/` | Search client, worker and matching logic |
-| `features/chat/utils/` | Message model, UI copy, attachment display and scroll calculations |
-| `lib/` | Renderer utilities used across features; `desktop-chat-access.ts` is the desktop composition root |
+| `features/chat/presentation/hooks/` | React bindings: state, visibility and scroll refs around the coordinators |
+| `features/chat/adapters/cache/` | IndexedDB cache and its schemas |
+| `features/chat/adapters/search/` | Search client, worker and matching logic |
+| `features/chat/adapters/desktop/`, `adapters/web/` | Desktop access (preload API, cache, search) and browser access (HTTP snapshot and actions) behind the application's `ChatAccess` ports |
+| `features/chat/presentation/utils/` | Message model, UI copy, attachment display and scroll calculations |
+| `lib/` | Renderer utilities used across features. `main.tsx` and `web/main.tsx` are the composition roots |
 
-Desktop reading order: `app/App.tsx` → `features/chat/components/ChatPanel.tsx`
+Desktop reading order: `app/App.tsx` → `features/chat/presentation/components/ChatPanel.tsx`
 → `ChatBody.tsx` → `ConversationView.tsx` → `MessageRow.tsx` and `Composer.tsx`.
 Each component imports the hooks and helpers it uses directly. Both entry points import `styles.css`,
 which loads `app/theme.css` followed by `features/chat/presentation/chat.css`. Keep visual changes in those source

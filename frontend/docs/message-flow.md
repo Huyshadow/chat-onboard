@@ -14,7 +14,7 @@ flowchart LR
   DB -->|DAL MessagePort reads| UI[macOS renderer through preload]
 ```
 
-Read `src/renderer/web/api.ts` → `scripts/web/server.ts` →
+Read `src/renderer/features/chat/adapters/web/api.ts` → `scripts/web/server.ts` →
 `scripts/web/actions.ts` → `scripts/web/session.ts` →
 `src/chat/application/web-session.ts` (the temporary-session rules). A browser cannot open the
 raw TCP socket directly. The bridge translates HTTP actions into engine calls.
@@ -27,8 +27,8 @@ changed to `sent` after the engine processes the ACK.
 
 ## 2. Desktop UI to durable outbox
 
-Read `src/renderer/features/chat/components/Composer.tsx` and
-`src/renderer/features/chat/hooks/useDraft.ts`, then
+Read `src/renderer/features/chat/presentation/components/Composer.tsx` and
+`src/renderer/features/chat/presentation/hooks/useDraft.ts`, then
 `src/preload/preload.ts` → `src/chat/adapters/port/port-server.ts` → `port-ops.ts` →
 `runtime.ts` → `application/session.ts` (session commands and lifecycle) →
 `application/message-submission.ts` (durable request identity) → `engine.ts`
