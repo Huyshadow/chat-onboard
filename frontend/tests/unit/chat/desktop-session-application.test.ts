@@ -213,12 +213,42 @@ describe('desktop chat session: resume, restart and port publication', () => {
     expect(f.session.status().state).toBe('db_failed');
     f.actions.length = 0;
     const before = f.announced.count;
+    f.state.down = false;
     f.session.databaseState(true);
     await new Promise((resolve) => setImmediate(resolve));
     expect(f.actions).toEqual(['start']);
+    expect(f.session.dalReady()).toBe(true);
+    expect(f.retargets).toEqual(['alice']);
     expect(f.announced.count).toBe(before + 1);
     // The recorded failure is gone: a later outage reads as plain unavailable, not db_failed.
+    f.state.down = true;
     expect(f.session.status().state).toBe('unavailable');
+  });
+
+  it('does not accept an old recovered database when a newer settings save fails', async () => {
+    const f = fixture();
+    f.state.open = { ok: false, code: 'E_DB_OPEN_FAILED' };
+    await f.session.configure(alice);
+    let settings = f.saved();
+    let reject!: (reason: Error) => void;
+    let entered!: () => void;
+    const saving = new Promise<void>((resolve) => { entered = resolve; });
+    f.deps.settings.current = () => settings;
+    f.deps.settings.save = async (value) => {
+      settings = value; // Ordinary settings writes retain the new in-memory view on failure.
+      entered();
+      await new Promise<void>((_resolve, fail) => { reject = fail; });
+    };
+    const configured = f.session.configure(bob);
+    const failed = expect(configured).rejects.toThrow('disk full');
+    await saving;
+    f.session.databaseState(true); // Alice's original DB target recovers while Bob's settings save waits.
+    reject(new Error('disk full'));
+    await failed;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(f.actions).not.toContain('start');
+    expect(f.retargets).toEqual([]);
+    expect(f.session.dalReady()).toBe(false);
   });
 
   it('a database state change starts nothing while a key blocks, the worker already runs, or the database is not open', async () => {
