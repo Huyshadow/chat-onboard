@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import type { DesktopRendererAccess } from '../../../lib/desktop-chat-access';
+import type { DesktopRendererAccess } from '../adapters/desktop/desktop-chat-access';
 import { composerHint } from '../utils/attachment-display';
 import type { ChatCachePort } from '../application/chat-access';
 import { chatMessageFor } from '../utils/ui-copy';

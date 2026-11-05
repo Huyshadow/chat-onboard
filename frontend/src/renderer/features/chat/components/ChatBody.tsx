@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import type { Conversation } from '../../../../shared/ipc/channels/chat';
-import type { DesktopRendererAccess } from '../../../lib/desktop-chat-access';
+import type { DesktopRendererAccess } from '../adapters/desktop/desktop-chat-access';
 import { trailing } from '../../../lib/trailing';
 import type { ChatCachePort } from '../application/chat-access';
 import { ConversationView } from './ConversationView';

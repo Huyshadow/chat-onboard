@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ChatStatus } from '../../../../shared/ipc/channels/chat';
 import type { IpcResult } from '../../../../shared/ipc/errors';
-import type { DesktopRendererAccess } from '../../../lib/desktop-chat-access';
+import type { DesktopRendererAccess } from '../adapters/desktop/desktop-chat-access';
 import type { UploadProgress } from '../utils/attachment-display';
 import type { ChatCachePort } from '../application/chat-access';
 import { Composer } from './Composer';

@@ -3,7 +3,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { desktop } from './lib/desktop';
-import { createDesktopChatAccess } from './lib/desktop-chat-access';
+import { createDesktopChatAccess } from './features/chat/adapters/desktop/desktop-chat-access';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root element missing');
