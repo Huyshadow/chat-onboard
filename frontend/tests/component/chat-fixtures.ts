@@ -2,9 +2,13 @@ import { act, screen, within } from '@testing-library/react';
 import { vi } from 'vitest';
 import type { ChatCache, CachedMessage } from '../../src/renderer/features/chat/cache/cache-db';
 import type { ChatMessage, ChatStatus, Conversation } from '../../src/shared/ipc/channels/chat';
+import { createDesktopChatAccess } from '../../src/renderer/lib/desktop-chat-access';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
 
 export const api = fakeDesktop.api;
+const access = createDesktopChatAccess(api);
+/** One stable object, as the app has: a new one per render would re-wire every effect that depends on it. */
+export const desktopAccess = () => access;
 
 export const ONLINE: ChatStatus = { state: 'online', node: 'cs-1', user: 'bob', server: 'localhost:7001', pending: 0 };
 export const IDENTITY = 'bob@localhost:7001';

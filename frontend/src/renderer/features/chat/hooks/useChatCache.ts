@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import { openChatCache, type ChatCache } from '../cache/cache-db';
+import type { ChatCachePort, DesktopChatAccess } from '../application/chat-access';
 
-export function useChatCache(): ChatCache | null {
-  const [cache, setCache] = useState<ChatCache | null>(null);
+export function useChatCache(access: Pick<DesktopChatAccess, 'cache'>): ChatCachePort | null {
+  const [cache, setCache] = useState<ChatCachePort | null>(null);
   useEffect(() => {
     let alive = true;
-    let opened: ChatCache | null = null;
+    let opened: ChatCachePort | null = null;
     // The cache is an optimisation: if IndexedDB is unavailable the panel still works, just slower.
-    openChatCache()
+    access.cache
+      .open()
       .then((c) => {
         opened = c;
         if (alive) setCache(c);
@@ -18,6 +19,6 @@ export function useChatCache(): ChatCache | null {
       alive = false;
       opened?.close();
     };
-  }, []);
+  }, [access]);
   return cache;
 }

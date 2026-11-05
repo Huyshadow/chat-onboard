@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop } from '../helpers/fake-desktop';
-import { api, bodies, createFakeCache, deferred, openConversation, page, range, rows, signedIn, toCached, type FakeCache } from './chat-fixtures';
+import { api, bodies, createFakeCache, deferred, openConversation, page, range, rows, signedIn, toCached, type FakeCache, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/components/ChatPanel';
 
 const env = vi.hoisted(() => ({ cache: null as FakeCache | null }));
@@ -29,7 +29,7 @@ describe('conversation history ranges', () => {
     cache.cached.set(1, range(101, 150).map(toCached));
     const fresh = deferred<ReturnType<typeof page>>();
     api.chat.messages.mockReturnValue(fresh.promise);
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     expect(bodies()).toEqual(seqs(101, 150));
     await act(async () => fresh.resolve(page(range(251, 300), true)));
@@ -40,7 +40,7 @@ describe('conversation history ranges', () => {
   it('a catch-up larger than a page while the conversation is open does not leave a hole (C2)', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page(range(1, 20), false));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     expect(loadOlder()).toBeNull();
     api.chat.messages.mockResolvedValue(page(range(200, 249), true));
@@ -52,7 +52,7 @@ describe('conversation history ranges', () => {
   it('an empty first page does not hide Load older once a later page says more exist (C4)', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([], false));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     expect(loadOlder()).toBeNull();
     api.chat.messages.mockResolvedValue(page(range(151, 200), true));
@@ -64,7 +64,7 @@ describe('conversation history ranges', () => {
   it('once every older page is loaded, a new message does not bring Load older back (C4)', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page(range(51, 100), true));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     api.chat.messages.mockResolvedValue(page(range(1, 50), false));
     act(() => loadOlder()!.click());
@@ -81,7 +81,7 @@ describe('row identity', () => {
     signedIn();
     const mine = { clientMsgId: 'c1', sender: 'bob', mine: true, body: 'hello' };
     api.chat.messages.mockResolvedValue(page([...range(1, 2), { ...range(0, 0)[0]!, ...mine, seq: null, state: 'pending' as const }]));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     const before = rows()[2]!;
     expect(before.dataset.state).toBe('pending');
@@ -95,7 +95,7 @@ describe('row identity', () => {
   it("other people's rows, keyed by seq, survive a reload too", async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page(range(1, 2)));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     const first = rows()[0]!;
     api.chat.messages.mockResolvedValue(page(range(1, 3)));

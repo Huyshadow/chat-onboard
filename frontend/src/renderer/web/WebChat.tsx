@@ -1,60 +1,47 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { MAX_CHAT_BODY } from '../../shared/limits';
-import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '../../shared/web-chat';
-import { createWebChatApi, type WebChatApi } from './api';
+import { SIGNED_OUT } from '../../shared/web-chat';
+import type { BrowserChatAccess } from '../features/chat/application/chat-access';
+import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '../features/chat/application/browser-chat';
 import { avatarInitial, statusTone } from '../features/chat/utils/model';
 
-const browserApi = createWebChatApi();
-export function WebChat({ api = browserApi, pollMs = 500 }: { api?: WebChatApi; pollMs?: number }) {
-  const [snapshot, setSnapshot] = useState<WebChatSnapshot>(SIGNED_OUT);
-  const [selected, setSelected] = useState<number | undefined>(1);
+const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, selected: 1, error: null, outage: null, busy: false };
+
+export function WebChat({ access, pollMs = 500 }: { access: BrowserChatAccess; pollMs?: number }) {
+  const [view, setView] = useState<BrowserChatView>(INITIAL_VIEW);
+  const [coordinator, setCoordinator] = useState<BrowserChatCoordinator | null>(null);
   const [user, setUser] = useState('');
   const [server, setServer] = useState('localhost:7001');
   const [draft, setDraft] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [outage, setOutage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const working = useRef(false);
-  const epoch = useRef(0);
-  const sendKey = useRef<{ convId: number; body: string; requestKey: string } | null>(null);
-  const apply = useCallback((next: WebChatSnapshot) => {
-    setSnapshot(next);
-    setSelected((current) => current !== undefined && next.conversations.includes(current) ? current : next.conversations.includes(1) ? 1 : next.conversations[0]);
-  }, []);
+  const { snapshot, selected, error, outage, busy } = view;
 
   useEffect(() => {
+    const next = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: setView, newRequestKey: () => crypto.randomUUID() });
+    setCoordinator(next);
+    return () => {
+      next.dispose();
+      setCoordinator(null);
+    };
+  }, [access]);
+
+  // The loop restarts when the selection changes, so a newly picked conversation is fetched at once.
+  useEffect(() => {
+    if (!coordinator) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
-      const started = epoch.current;
-      if (!working.current) {
-        try {
-          const next = await api.snapshot(selected);
-          if (alive && started === epoch.current) { apply(next); setOutage(null); }
-        } catch (err) {
-          if (alive && started === epoch.current) setOutage(err instanceof Error ? err.message : 'Bridge unavailable.');
-        }
-      }
+      await coordinator!.poll();
       if (alive) timer = setTimeout(() => { void poll(); }, pollMs);
     }
     void poll();
     return () => { alive = false; clearTimeout(timer); };
-  }, [api, selected, pollMs, apply]);
+  }, [coordinator, selected, pollMs]);
 
-  async function act(action: WebAction): Promise<boolean> {
-    if (working.current) return false;
-    working.current = true;
-    epoch.current++;
-    setBusy(true);
-    setError(null);
-    try {
-      const next = await api.action(action, selected);
-      apply(next);
-      setOutage(null);
-      if (action.type === 'signOut' || action.type === 'configure') { setDraft(''); sendKey.current = null; }
-      return true;
-    } catch (err) { setError(err instanceof Error ? err.message : 'Chat request failed.'); return false; }
-    finally { working.current = false; setBusy(false); }
+  async function act(action: BrowserAction): Promise<boolean> {
+    if (!coordinator) return false;
+    const accepted = await coordinator.act(action);
+    if (accepted && (action.type === 'signOut' || action.type === 'configure')) setDraft('');
+    return accepted;
   }
 
   async function signIn(event: FormEvent) {
@@ -63,10 +50,8 @@ export function WebChat({ api = browserApi, pollMs = 500 }: { api?: WebChatApi; 
   }
   async function send(event?: FormEvent) {
     event?.preventDefault();
-    if (working.current || selected === undefined || !draft.trim()) return;
-    const body = draft.trim();
-    if (!sendKey.current || sendKey.current.convId !== selected || sendKey.current.body !== body) sendKey.current = { convId: selected, body, requestKey: crypto.randomUUID() };
-    if (await act({ type: 'send', ...sendKey.current })) { setDraft(''); sendKey.current = null; }
+    if (busy || selected === undefined || !draft.trim()) return;
+    if (await act({ type: 'send', body: draft.trim() })) setDraft('');
   }
 
   const signedIn = snapshot.user !== null;
@@ -103,7 +88,7 @@ export function WebChat({ api = browserApi, pollMs = 500 }: { api?: WebChatApi; 
                 {snapshot.conversations.map((id) => (
                   <li key={id}>
                     <button type="button" aria-current={selected === id ? 'true' : undefined}
-                      onClick={() => { setSelected(id); setDraft(''); sendKey.current = null; }} disabled={busy}>
+                      onClick={() => { coordinator?.selectConversation(id); setDraft(''); }} disabled={busy}>
                       <span className="chat-avatar" aria-hidden="true">{id}</span>
                       <span className="chat-conv-title">Conversation {id}</span>
                       <span className="chat-meta chat-conv-preview" aria-hidden="true">Group conversation</span>

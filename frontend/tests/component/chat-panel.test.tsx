@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fail, fakeDesktop, ok } from '../helpers/fake-desktop';
-import { api, bodies, composer, conv, convList, createFakeCache, deferred, flush, IDENTITY, msg, ONLINE, openConversation, page, rows, signedIn, toCached, type FakeCache } from './chat-fixtures';
+import { api, bodies, composer, conv, convList, createFakeCache, deferred, flush, IDENTITY, msg, ONLINE, openConversation, page, rows, signedIn, toCached, type FakeCache, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/components/ChatPanel';
 import type { SearchHit } from '../../src/renderer/features/chat/search/search-core';
 
@@ -32,7 +32,7 @@ describe('ChatPanel sign-in', () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
     api.chat.configure.mockResolvedValue(ok(ONLINE));
     api.chat.conversations.mockResolvedValue(ok({ items: [] }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     expect(screen.getByText('Loading…')).toBeTruthy();
     fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: '  Bob ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -44,7 +44,7 @@ describe('ChatPanel sign-in', () => {
   it('shows a sign-in error', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
     api.chat.configure.mockResolvedValue(fail('E_VALIDATION'));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'bob' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/lowercase name/);
@@ -54,7 +54,7 @@ describe('ChatPanel sign-in', () => {
     const snapshot = deferred<ReturnType<typeof ok<typeof ONLINE>>>();
     api.chat.status.mockReturnValue(snapshot.promise);
     api.chat.conversations.mockResolvedValue(ok({ items: [] }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     act(() => fakeDesktop.emit('chatStatus', { ...ONLINE, pending: 2 }));
     await act(async () => snapshot.resolve(ok({ ...ONLINE, state: 'offline' })));
     const header = screen.getByTestId('chat-status');
@@ -67,7 +67,7 @@ describe('ChatPanel sign-in', () => {
   it('signs out and clears the cached identity', async () => {
     signedIn();
     api.chat.configure.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await flush();
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(cache.clearIdentity).toHaveBeenCalledWith(IDENTITY));
@@ -79,7 +79,7 @@ describe('ChatPanel sign-in', () => {
 describe('ChatPanel conversations', () => {
   it('lists conversations with unread counts and previews, and reloads on a change', async () => {
     signedIn([conv(1, { unread: 3, preview: 'hello there' }), conv(2)]);
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await flush();
     expect(await convList().findByText('hello there')).toBeTruthy();
     expect(convList().getByRole('button', { name: /Conversation 1/ }).textContent).toContain('3');
@@ -91,7 +91,7 @@ describe('ChatPanel conversations', () => {
   it('a first list load that failed is retried when chat comes online (final review #3)', async () => {
     signedIn();
     api.chat.conversations.mockResolvedValueOnce(fail('E_CHAT_UNAVAILABLE'));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await flush();
     expect(convList().queryByRole('button', { name: /Conversation 1/ })).toBeNull();
     api.chat.conversations.mockResolvedValue(ok({ items: [conv(1)] }));
@@ -103,7 +103,7 @@ describe('ChatPanel conversations', () => {
   it('opens a conversation: loads the newest page, marks it read, caches it', async () => {
     signedIn([conv(1), conv(2)]);
     api.chat.messages.mockResolvedValue(page([msg(1), msg(2, { sender: 'bob', mine: true })]));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     expect(await screen.findByText('Pick a conversation to start.')).toBeTruthy();
     await openConversation(1);
     expect(api.chat.messages).toHaveBeenCalledWith({ convId: 1, limit: 50 });
@@ -120,7 +120,7 @@ describe('ChatPanel conversations', () => {
     cache.cached.set(1, [msg(1, { body: 'cached' })].map(toCached));
     const fresh = deferred<ReturnType<typeof page>>();
     api.chat.messages.mockReturnValue(fresh.promise);
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     expect(bodies()).toEqual(['cached']);
     await act(async () => fresh.resolve(page([msg(1), msg(2)])));
@@ -130,7 +130,7 @@ describe('ChatPanel conversations', () => {
   it('reloads the open conversation when it changes', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1)]));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     api.chat.messages.mockResolvedValue(page([msg(1), msg(2)]));
     act(() => fakeDesktop.emit('chatChanged', { convId: 1 }));
@@ -140,7 +140,7 @@ describe('ChatPanel conversations', () => {
   it('loads older messages and hides the button when none remain', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(51), msg(52)], true));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     api.chat.messages.mockResolvedValue(page([msg(49), msg(50)], false));
     fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
@@ -152,7 +152,7 @@ describe('ChatPanel conversations', () => {
   it('shows search hits instead of the list while the box has text', async () => {
     signedIn();
     env.search = async () => [{ convId: 1, seq: 4, sender: 'alice', body: 'gặp nhé', ts: 4 }];
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await flush();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search messages' }), { target: { value: 'gap' } });
     expect(await convList().findByText('gặp nhé')).toBeTruthy();
@@ -167,7 +167,7 @@ describe('ChatPanel search', () => {
     const answer = deferred<SearchHit[] | null>();
     const search = vi.fn(() => answer.promise);
     env.search = search;
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await flush();
     const box = screen.getByRole('searchbox', { name: 'Search messages' });
     fireEvent.change(box, { target: { value: 'gap' } });
@@ -183,7 +183,7 @@ describe('ChatPanel composer', () => {
   it('sends on Enter, clears the draft, and reuses the request key after a failure', async () => {
     signedIn();
     api.chat.send.mockResolvedValueOnce(fail('E_CHAT_UNAVAILABLE')).mockResolvedValueOnce(ok({ clientMsgId: 'c1' }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: ' hi ' } });
     fireEvent.keyDown(composer(), { key: 'Enter' });
@@ -199,7 +199,7 @@ describe('ChatPanel composer', () => {
 
   it('Shift+Enter does not send', async () => {
     signedIn();
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: 'hi' } });
     fireEvent.keyDown(composer(), { key: 'Enter', shiftKey: true });
@@ -209,7 +209,7 @@ describe('ChatPanel composer', () => {
   it('Attach sends the draft as the caption and clears it once queued', async () => {
     signedIn();
     api.chat.attach.mockResolvedValue(ok({ clientMsgId: 'c1', queued: true }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: 'look' } });
     expect(screen.getByText('Attach sends this text as the caption.')).toBeTruthy();
@@ -221,7 +221,7 @@ describe('ChatPanel composer', () => {
   it('restores the saved draft and saves it again on leaving the conversation', async () => {
     signedIn([conv(1), conv(2)]);
     cache.drafts.set(`${IDENTITY}:1`, 'half typed');
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     await waitFor(() => expect(composer().value).toBe('half typed'));
     fireEvent.change(composer(), { target: { value: 'half typed more' } });
@@ -236,7 +236,7 @@ describe('ChatPanel under StrictMode', () => {
     cache.drafts.set(`${IDENTITY}:1`, 'half typed');
     const view = render(
       <StrictMode>
-        <ChatPanel />
+        <ChatPanel access={desktopAccess()} />
       </StrictMode>,
     );
     await openConversation(1);
@@ -255,7 +255,7 @@ describe('ChatPanel message states', () => {
     api.chat.messages.mockResolvedValue(page([msg(1), msg(0, { seq: null, clientMsgId: 'c9', sender: 'bob', mine: true, state: 'failed', body: 'oops' })]));
     api.chat.retry.mockResolvedValue(ok({ retried: true }));
     api.chat.discard.mockResolvedValue(fail('E_CHAT_UNAVAILABLE'));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     expect(rows()[1]!.textContent).toContain('not sent');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -268,7 +268,7 @@ describe('ChatPanel message states', () => {
   it('a sent message of mine has no Retry or Discard', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1, { clientMsgId: 'c1', sender: 'bob', mine: true })]));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     expect(rows()).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
@@ -278,7 +278,7 @@ describe('ChatPanel message states', () => {
     signedIn();
     const uploading = msg(0, { seq: null, clientMsgId: 'c1', sender: 'bob', mine: true, state: 'uploading', body: '', attachment: { mediaId: null, name: 'a.png', size: 1_000, kind: 'image' } });
     api.chat.messages.mockResolvedValue(page([msg(1), uploading]));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     const bar = () => screen.getByLabelText('Uploading a.png');
     expect(bar().getAttribute('aria-valuetext')).toBe('Preparing…');
@@ -295,7 +295,7 @@ describe('ChatPanel message states', () => {
       page([msg(1, { body: '', attachment: { mediaId: ID, name: 'a.png', size: 5, kind: 'image' } }), msg(2, { body: '', attachment: { mediaId: ID, name: 'r.pdf', size: 2048, kind: 'file' } })]),
     );
     api.chat.saveAttachment.mockResolvedValue(ok({ saved: true }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     expect(screen.getByRole<HTMLImageElement>('img', { name: 'a.png' }).getAttribute('src')).toBe(`media://m/${ID}`);
     const file = screen.getAllByTestId('chat-attachment').find((a) => a.dataset.kind === 'file')!;
@@ -312,7 +312,7 @@ describe('ChatPanel keystore states', () => {
 
   it('explains a missing keychain and offers no reset', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'keystore_unavailable' }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     expect(await screen.findByText('Chat needs the system keychain to protect its data, and it is not available on this computer.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reset chat data' })).toBeNull();
   });
@@ -322,7 +322,7 @@ describe('ChatPanel keystore states', () => {
       api.chat.status.mockResolvedValue(ok({ ...ONLINE, state }));
       api.chat.configure.mockClear();
       api.chat.configure.mockResolvedValue(ok({ ...ONLINE, state: 'online' }));
-      const view = render(<ChatPanel />);
+      const view = render(<ChatPanel access={desktopAccess()} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
       await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith({ user: ONLINE.user, server: ONLINE.server }));
       expect(api.chat.resetData).not.toHaveBeenCalled();
@@ -331,7 +331,7 @@ describe('ChatPanel keystore states', () => {
       api.chat.status.mockResolvedValue(ok({ ...ONLINE, state }));
       api.chat.configure.mockClear();
       api.chat.configure.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
-      render(<ChatPanel />);
+      render(<ChatPanel access={desktopAccess()} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
       await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith(null));
       cleanup();
@@ -340,7 +340,7 @@ describe('ChatPanel keystore states', () => {
 
   it('db_newer says to update the app, with Sign out and no Try again or Reset', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'db_newer' }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     expect(await screen.findByText('This chat data was written by a newer DeskFlow. Update DeskFlow to open it.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
@@ -349,7 +349,7 @@ describe('ChatPanel keystore states', () => {
 
   it('db_failed offers Try again, Reset and Sign out', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'db_failed' }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reset chat data' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
@@ -358,14 +358,14 @@ describe('ChatPanel keystore states', () => {
   it('unavailable keeps the history and offers Try again beside Sign out', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'unavailable' }));
     api.chat.conversations.mockResolvedValue(ok({ items: [] }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
   });
 
   it('Reset in db_failed asks for confirmation; cancelling calls nothing', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'db_failed' }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Reset chat data' }));
     expect(screen.getByText('Delete local chat data?')).toBeTruthy();
     expect(api.chat.resetData).not.toHaveBeenCalled();
@@ -380,7 +380,7 @@ describe('ChatPanel keystore states', () => {
     const reply = deferred<ReturnType<typeof ok<typeof ONLINE>>>();
     api.chat.resetData.mockReturnValue(reply.promise);
     api.chat.conversations.mockResolvedValue(ok({ items: [] }));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     expect(await screen.findByText(KEY_LOST)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Reset chat data' }));
     const button = screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement;
@@ -396,7 +396,7 @@ describe('ChatPanel keystore states', () => {
   it.each(['E_NOT_SAVED', 'E_CHAT_NOT_CONFIGURED', 'E_FORBIDDEN'] as const)('says the reset failed on %s and re-enables the button', async (code) => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'key_lost' }));
     api.chat.resetData.mockResolvedValue(fail(code));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Reset chat data' }));
     const button = screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement;
     fireEvent.click(button);

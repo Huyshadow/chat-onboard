@@ -67,6 +67,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/renderer/features/chat/application/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrict([{ regex: '^(?!\\./(?!\\.\\.(?:/|$))(?!.*?/\\.\\./|.*?/\\.\\.$)|\\.\\./\\.\\./\\.\\./\\.\\./shared/(?:chat-domain|chat-view)$)', message: 'Renderer chat application imports only its own modules and the plain shared chat modules.' }]),
+    },
+  },
+  {
     files: ['src/db/**/*.ts'],
     rules: {
       'no-restricted-imports': restrict([{ group: ['**/main/**', '**/renderer/**', '**/preload/**', '**/chat/**', '**/indexer/**'], message: 'A worker imports neither main nor a sibling worker.' }]),

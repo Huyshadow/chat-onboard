@@ -1,13 +1,14 @@
 import { useEffect } from 'react';
 import { ChatPanel } from '../features/chat/components/ChatPanel';
+import type { DesktopRendererAccess } from '../lib/desktop-chat-access';
 import { readyReporter } from '../lib/perf';
 
-export function App() {
+export function App({ access }: { access: DesktopRendererAccess }) {
   useEffect(() => {
     readyReporter.firstRender();
     void readyReporter.interactive().catch(() => undefined);
   }, []);
   return (
-    <main className="app-main" style={{display: "inline-block", overflow: "hidden"}}><ChatPanel /></main>
+    <main className="app-main" style={{display: "inline-block", overflow: "hidden"}}><ChatPanel access={access} /></main>
   );
 }

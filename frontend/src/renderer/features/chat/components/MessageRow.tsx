@@ -1,7 +1,8 @@
 import { memo } from 'react';
 import { AttachmentView } from './AttachmentView';
 import type { UploadProgress } from '../utils/attachment-display';
-import { avatarInitial, type ViewMessage } from '../utils/model';
+import type { ViewMessage } from '../application/history-model';
+import { avatarInitial } from '../utils/model';
 
 export interface RowActions {
   retry(clientMsgId: string): void;

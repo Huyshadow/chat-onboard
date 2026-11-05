@@ -1,34 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ChatCache } from '../cache/cache-db';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ChatCachePort } from '../application/chat-access';
+import { createDraftCoordinator, type DraftCoordinator } from '../application/drafts';
 
-export function useDraft(cache: ChatCache | null, identity: string, convId: number): [string, (text: string) => void] {
+/** React binding for the draft coordinator; the composer text stays React state. */
+export function useDraft(cache: Pick<ChatCachePort, 'loadDraft' | 'saveDraft'> | null, identity: string, convId: number): [string, (text: string) => void] {
   const [draft, setDraft] = useState('');
-  const loaded = useRef(false);
   const latest = useRef('');
   latest.current = draft;
+  const coordinator = useRef<DraftCoordinator | null>(null);
 
   useEffect(() => {
-    let alive = true;
-    void cache?.loadDraft(identity, convId).then((text) => {
-      // A run that was already cleaned up (StrictMode runs effects twice) must not mark the draft loaded:
-      // the live run would then skip it and the unmount would save the empty composer over it.
-      if (!alive) return;
-      // Never overwrite what was typed before the cache answered.
-      if (!loaded.current) setDraft((current) => (current === '' ? text : current));
-      loaded.current = true;
+    const current = createDraftCoordinator({
+      identity,
+      convId,
+      store: cache,
+      initial: latest.current,
+      schedule: (fn, ms) => {
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
+      },
+      publish: setDraft,
     });
+    coordinator.current = current;
+    void current.load();
     return () => {
-      alive = false;
-      // Leaving the conversation must not drop the last 300 ms of typing.
-      if (loaded.current) void cache?.saveDraft(identity, convId, latest.current);
+      if (coordinator.current === current) coordinator.current = null;
+      void current.dispose();
     };
   }, [identity, convId, cache]);
 
-  useEffect(() => {
-    if (!loaded.current) return;
-    const timer = setTimeout(() => void cache?.saveDraft(identity, convId, draft), 300);
-    return () => clearTimeout(timer);
-  }, [draft, identity, convId, cache]);
+  const edit = useCallback((text: string) => {
+    latest.current = text;
+    setDraft(text);
+    coordinator.current?.edit(text);
+  }, []);
 
-  return [draft, setDraft];
+  return [draft, edit];
 }
