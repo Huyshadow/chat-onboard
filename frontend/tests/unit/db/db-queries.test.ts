@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openChatDatabase, type ChatDatabase } from '../../../src/db/database';
+import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 import { MAX_UNSENT_LISTED, PREVIEW_CHARS } from '../../../src/shared/limits';
 import { chatConversations, chatMessages } from '../../../src/shared/ipc/channels/chat';

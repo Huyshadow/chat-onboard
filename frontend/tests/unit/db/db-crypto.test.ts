@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { CryptoError, KEY_BYTES, open, seal } from '../../../src/db/crypto';
+import { CryptoError, KEY_BYTES, open, seal } from '../../../src/db/adapters/crypto/crypto';
 
 describe('db crypto', () => {
   const key = randomBytes(KEY_BYTES);

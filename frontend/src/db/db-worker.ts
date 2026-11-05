@@ -1,6 +1,6 @@
 import { createPortLogger } from '../platform/port-logger';
 import { servedPort } from '../platform/port-router';
-import type { FromDb } from './control-protocol';
+import type { FromDb } from './adapters/control/control-protocol';
 import { createDbRuntime } from './runtime';
 
 // The first parent message carries the control port; everything after rides it.

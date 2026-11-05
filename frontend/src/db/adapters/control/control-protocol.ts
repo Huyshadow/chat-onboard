@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { ChatName } from '../shared/ipc/primitives';
-import { StoredAttachment } from '../shared/ipc/dal';
+import { ChatName } from '../../../shared/ipc/primitives';
+import { StoredAttachment } from '../../../shared/ipc/dal';
 
 // main ↔ "DeskFlow DB" utilityProcess. Both sides parse: the worker is a separate crash domain and
 // main treats its output like any other untrusted input.

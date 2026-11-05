@@ -9,7 +9,7 @@ import { createDbHost, type DbLink, type DbTarget } from '../../../src/main/db/d
 import { createLogger } from '../../../src/platform/logger';
 import type { HostStatus } from '../../../src/main/chat/chat-host';
 import type { KeyLoad } from '../../../src/main/db/key-store';
-import type { ToDb } from '../../../src/db/control-protocol';
+import type { ToDb } from '../../../src/db/adapters/control/control-protocol';
 import { createInvokeHandler } from '../../../src/platform/router';
 import { chatConfigure } from '../../../src/shared/ipc/channels/chat';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';

@@ -32,10 +32,10 @@ const allowed = (filePath: string, label: string, code: string) =>
   });
 
 describe('the repository itself', () => {
-  it('has no boundary violation in any application folder, chat adapter folder or domain module', async () => {
+  it('has no boundary violation in any application folder, chat or db adapter folder or domain module', async () => {
     // This check runs first on purpose. The fixtures below lint other text at these same paths, and the linter can
     // keep the last text it saw for a path, so running it afterwards reported fixture imports as repository violations.
-    const folders = ['src/chat/application', 'src/chat/adapters', 'src/main/application', 'src/renderer/features/chat/application', 'src/shared/domain'];
+    const folders = ['src/chat/application', 'src/chat/adapters', 'src/db/adapters', 'src/main/application', 'src/renderer/features/chat/application', 'src/shared/domain'];
     const files = folders.flatMap((folder) => readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts')).map((name) => `${folder}/${name}`));
     const results = await Promise.all(files.map(async (file) => (await eslint.lintText(readFileSync(file, 'utf8'), { filePath: file }))[0]!));
     const violations = results.flatMap((r) => r.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => `${r.filePath}: ${m.message}`));
@@ -80,6 +80,18 @@ describe('chat adapters (src/chat/adapters)', () => {
   allowed(adapter, 'the plain chat values', `import type { StoredMessage } from '../../../shared/domain/chat-domain';\nexport type A = StoredMessage;`);
   allowed(adapter, 'a sibling adapter', `import { encodeFrame } from '../server/frame';\nexport const a = encodeFrame;`);
   forbidden(CHAT_APPLICATION, 'an adapter folder', `import { createChatClient } from '../adapters/server/client';\nexport const a = createChatClient;`);
+});
+
+describe('db adapters (src/db/adapters)', () => {
+  const adapter = 'src/db/adapters/crypto/crypto.ts';
+  forbidden(adapter, 'the composition root', `import { createDbRuntime } from '../../runtime';\nexport const a = createDbRuntime;`);
+  forbidden(adapter, 'a type-only composition root import', `import type { DbRuntime } from '../../runtime';\nexport type A = DbRuntime;`);
+  forbidden(adapter, 'the worker entry', `import '../../db-worker';`);
+  forbidden(adapter, 'the main process', `import type { DbHost } from '../../../main/db/db-host';\nexport type A = DbHost;`);
+  forbidden(adapter, 'the chat worker', `import { createEngine } from '../../../chat/adapters/server/engine';\nexport const a = createEngine;`);
+  allowed(adapter, 'a sibling adapter', `import { aad } from './aad';\nexport const a = aad;`);
+  allowed(adapter, 'an adapter in another folder', `import { applySchema } from '../sqlite/schema';\nexport const a = applySchema;`);
+  allowed(adapter, 'the plain shared values', `import { MAX_CHAT_BODY } from '../../../shared/limits';\nexport const a = MAX_CHAT_BODY;`);
 });
 
 describe('desktop application (src/main/application)', () => {
