@@ -6,6 +6,45 @@ import tseslint from 'typescript-eslint';
 const restrict = (patterns) => ['error', { patterns }];
 const node = ['node:*', 'fs', 'fs/*', 'path', 'os', 'child_process', 'crypto', 'net', 'http', 'https', 'url', 'stream', 'worker_threads'];
 
+// Clean-architecture boundaries. An application module may import a sibling module or the plain shared
+// values it names, nothing else: no framework, Node, adapter, schema or other process's application, whether
+// by import, type-only import, re-export, dynamic import, import type expression or a path that escapes the
+// folder. Plain shared values import only each other, so schemas depend on them and never the reverse.
+// tests/unit/extraction/architecture-boundaries.test.ts runs fixtures through this exact configuration.
+const PLAIN_SHARED = ['chat-domain', 'chat-view', 'chat-session-domain', 'settings-domain'];
+const sibling = '\\./(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))';
+const noEscapingImports = (message) => [
+  'error',
+  { selector: 'ImportExpression', message },
+  { selector: 'TSImportType', message },
+  { selector: 'TSImportEqualsDeclaration', message },
+  { selector: "CallExpression[callee.name='require']", message },
+];
+const application = (files, up, shared, message) => ({
+  files,
+  rules: {
+    'no-restricted-imports': restrict([{ regex: `^(?!${sibling}|${'\\.\\./'.repeat(up)}shared/(?:${shared.join('|')})$)`, message }]),
+    'no-restricted-syntax': noEscapingImports(message),
+  },
+});
+const architectureBoundaries = [
+  application(['src/chat/application/**/*.ts'], 2, ['chat-domain', 'chat-view'], 'The chat application imports only its own modules and the plain shared chat values.'),
+  application(['src/main/application/**/*.ts'], 2, ['chat-session-domain', 'settings-domain'], 'The desktop application imports only its own modules and the plain session and settings values.'),
+  application(['src/renderer/features/chat/application/**/*.ts'], 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.'),
+  {
+    files: PLAIN_SHARED.map((name) => `src/shared/${name}.ts`),
+    rules: {
+      'no-restricted-imports': restrict([{ regex: `^(?!\\./(?:${PLAIN_SHARED.join('|')})$)`, message: 'Plain shared values import only each other: schemas depend on them, never the reverse.' }]),
+      'no-restricted-syntax': noEscapingImports('Plain shared values import only each other.'),
+    },
+  },
+  {
+    // The innermost values stay import-free.
+    files: ['src/shared/chat-domain.ts'],
+    rules: { 'no-restricted-imports': restrict([{ regex: '.*', message: 'Chat domain values have no framework or adapter dependencies.' }]) },
+  },
+];
+
 export default tseslint.config(
   { ignores: ['.vite/**', '.run/**', 'out/**', 'node_modules/**', 'test-results/**', 'playwright-report/**', '.claude/**', '.codex/**', '.superpowers/**'] },
   js.configs.recommended,
@@ -54,24 +93,7 @@ export default tseslint.config(
       'no-restricted-imports': restrict([{ group: ['**/main/**', '**/renderer/**', '**/preload/**', '**/indexer/**'], message: 'A worker imports neither main nor a sibling worker.' }]),
     },
   },
-  {
-    files: ['src/shared/chat-domain.ts'],
-    rules: {
-      'no-restricted-imports': restrict([{ regex: '.*', message: 'Chat domain values have no framework or adapter dependencies.' }]),
-    },
-  },
-  {
-    files: ['src/chat/application/**/*.ts'],
-    rules: {
-      'no-restricted-imports': restrict([{ regex: '^(?!\\./(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))|\\.\\./\\.\\./shared/(?:chat-domain|chat-view)$)', message: 'The chat application imports only its own modules and the plain shared chat modules.' }]),
-    },
-  },
-  {
-    files: ['src/renderer/features/chat/application/**/*.ts'],
-    rules: {
-      'no-restricted-imports': restrict([{ regex: '^(?!\\./(?!\\.\\.(?:/|$))(?!.*?/\\.\\./|.*?/\\.\\.$)|\\.\\./\\.\\./\\.\\./\\.\\./shared/(?:chat-domain|chat-view)$)', message: 'Renderer chat application imports only its own modules and the plain shared chat modules.' }]),
-    },
-  },
+  ...architectureBoundaries,
   {
     files: ['src/db/**/*.ts'],
     rules: {

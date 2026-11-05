@@ -94,6 +94,8 @@ Start with [the architecture guide](docs/architecture.md) and
 [the message-flow walkthrough](docs/message-flow.md), then
 [the verification record](docs/verification.md).
 
+Policy lives in three process-local `application/` folders (chat worker, desktop main, renderer) that ESLint keeps free of frameworks, Node, adapters and schemas; the architecture guide has the ownership table and the infrastructure inventory.
+
 Use [CodeGraph](docs/codegraph.md) for a local symbol and dependency index.
 
 ## Check

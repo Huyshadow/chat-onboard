@@ -139,10 +139,12 @@ Reviewed spec clarifications are incorporated into Tasks 1–5, 7 and 9 below. T
 
 **Interfaces:** Import allowlists cover every application folder and plain shared module. Boundary tests use the installed ESLint API with representative source fixtures at real module paths. Apply syntax restrictions for dynamic imports if the import rule does not cover them.
 
-- [ ] Add failing forbidden-import fixtures for frameworks/Node/adapters, cross-process application imports, path escapes, and forbidden dependencies through type-only imports, dynamic imports and re-exports; allowed same-process/domain fixtures, including valid type-only imports, must have no boundary errors. Include schema-to-plain-value imports as allowed and the reverse as forbidden.
-- [ ] Run `pnpm exec vitest run tests/unit/extraction/architecture-boundaries.test.ts`; confirm missing enforcement red.
-- [ ] Implement allowlists while preserving process rules. Document each ownership-table row, including browser renderer policy, concrete composition roots and existing compliant adapters. Inventory DB runtime/storage, preload/ports, media cache/protocol, migration I/O, security/windows and worker supervision; identify implemented/invoked application ports or explain why the capability needs no separate policy module. Remove stale direct dependencies and whole-project completion claims.
-- [ ] Rerun boundary tests, lint/typecheck. Commit `chore: enforce frontend clean architecture boundaries`.
+- [x] Add failing forbidden-import fixtures for frameworks/Node/adapters, cross-process application imports, path escapes, and forbidden dependencies through type-only imports, dynamic imports and re-exports; allowed same-process/domain fixtures, including valid type-only imports, must have no boundary errors. Include schema-to-plain-value imports as allowed and the reverse as forbidden.
+- [x] Run `pnpm exec vitest run tests/unit/extraction/architecture-boundaries.test.ts`; confirm missing enforcement red. (Red first: 17 of 55 failed: dynamic imports, `import()` types, `main/application` and plain shared modules had no rule.)
+- [x] Implement allowlists while preserving process rules. Document each ownership-table row, including browser renderer policy, concrete composition roots and existing compliant adapters. Inventory DB runtime/storage, preload/ports, media cache/protocol, migration I/O, security/windows and worker supervision; identify implemented/invoked application ports or explain why the capability needs no separate policy module. Remove stale direct dependencies and whole-project completion claims.
+- [x] Rerun boundary tests, lint/typecheck. Commit `chore: enforce frontend clean architecture boundaries`. (55/55 boundary tests; lint and typecheck exit 0.)
+
+**Adjusted scope (2026-11-05):** the three application folders and the four plain shared modules are generated from one helper in `eslint.config.mjs`, with `no-restricted-syntax` selectors for `ImportExpression`, `TSImportType`, `TSImportEqualsDeclaration` and `require`. The renderer application allowlist names only `chat-view` and the main one only the session and settings domains. `chat-domain.ts` stays import-free. The whole-project completion claims in `docs/architecture.md` were replaced by the ownership table and inventory.
 
 ## Task 10: Verify runtime compatibility and review the branch
 
