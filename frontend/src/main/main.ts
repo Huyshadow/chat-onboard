@@ -11,7 +11,7 @@ import { installQuitFlush } from './adapters/lifecycle/quit-flush';
 import { APP_ORIGIN } from './adapters/security/origins';
 import { createDialogs } from './adapters/shell/dialogs';
 import { runPreReady } from './startup';
-import { createWindowTracker } from './windows/window-tracker';
+import { createWindowTracker } from './adapters/windows/window-tracker';
 
 const devServerUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined;
 const windows = createWindowTracker<BrowserWindow>({

@@ -1,4 +1,4 @@
-import type { Logger } from '../../platform/logger';
+import type { Logger } from '../../../platform/logger';
 
 export interface UnloadGuardTarget {
   on(event: 'will-prevent-unload', listener: (event: { preventDefault(): void }) => void): void;

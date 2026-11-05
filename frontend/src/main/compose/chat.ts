@@ -18,7 +18,7 @@ import { registerMediaProtocol } from '../adapters/media/media-protocol';
 import { markAsDownloaded } from '../adapters/security/quarantine';
 import type { SettingsService } from '../adapters/settings/settings-service';
 import type { Dialogs } from '../adapters/shell/dialogs';
-import type { WindowTracker } from '../windows/window-tracker';
+import type { WindowTracker } from '../adapters/windows/window-tracker';
 import type { Broadcast } from './ipc';
 
 export interface ChatDeps {

@@ -6,10 +6,10 @@ import { summarizeMemory } from '../adapters/perf/memory';
 import { createStartupClock } from '../adapters/perf/startup-clock';
 import type { Dialogs } from '../adapters/shell/dialogs';
 import { windowBackground } from '../adapters/shell/theme';
-import { createMainWindow } from '../windows/main-window';
+import { createMainWindow } from '../adapters/windows/main-window';
 import { createQuitPolicy } from '../adapters/lifecycle/quit-policy';
-import { installUnloadGuard } from '../windows/unload-guard';
-import type { WindowTracker } from '../windows/window-tracker';
+import { installUnloadGuard } from '../adapters/windows/unload-guard';
+import type { WindowTracker } from '../adapters/windows/window-tracker';
 
 // Chromium tears a closed window's renderer down asynchronously; sampling at 'closed' would count it.
 const MEMORY_SAMPLE_DELAY_MS = 1_000;
