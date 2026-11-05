@@ -42,6 +42,8 @@ const QUIESCE_ROUNDS = 10_000;
 const EVENT_PAGE = 50;
 // Future events held per conversation while a gap before them is filled; past this the buffer is dropped.
 const EVENT_BUFFER_MAX = 1000;
+// `through` of a catch-up's first page, whose reply supplies the high-water mark H used by every later page.
+const THROUGH_UNKNOWN = Number.MAX_SAFE_INTEGER;
 
 /** Per-message send state (spec 7: coalesce + throttle per message). */
 interface Lane {
@@ -67,6 +69,9 @@ interface ConvSync {
   buffer: Map<number, ServerEvent>;
   // Highest event_seq known to exist (live events and fetch replies' high-water marks).
   target: number;
+  // The open catch-up's fixed high-water mark H: its pages are fetched through H and it ends once the
+  // events through H are held. Null when no catch-up is open, or until its first page reply sets H.
+  through: number | null;
   fetching: boolean;
   // fetchMessage is in flight for the event at cursor + 1 (its message is not in the store).
   waiting: boolean;
@@ -303,6 +308,11 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   // Cursor rule: only the event at cursor + 1 applies, in one store write together with its message state,
   // the new cursor and the reconcile of the own op it commits. Events at or below the cursor are duplicates;
   // later ones wait in the buffer while the gap is fetched. An ACK never moves the cursor.
+  //
+  // Catch-up (on every connect, and whenever a gap is seen): the first page is fetched through THROUGH_UNKNOWN
+  // and its reply fixes H; every later page of that catch-up is fetched through the same H. Live events
+  // arriving meanwhile wait in the buffer and drain in order once the events through H are applied. A failed
+  // or empty-handed page pauses the conversation at its contiguous cursor until the next connect.
 
   function onFrame(f: ServerFrame) {
     if (f.type !== 'EVENT') {
@@ -319,8 +329,9 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     const seq = Number(e.event_seq);
     if (seq <= sync.cursor) return; // a duplicate
     sync.target = Math.max(sync.target, seq);
-    // Overflow: drop what is held and refetch from the cursor instead.
-    if (sync.buffer.size >= EVENT_BUFFER_MAX && !sync.buffer.has(seq)) sync.buffer.clear();
+    // Overflow: drop what is held and refetch from the cursor instead. The event at cursor + 1 is exempt:
+    // it applies at once and never grows the buffer.
+    if (sync.buffer.size >= EVENT_BUFFER_MAX && !sync.buffer.has(seq) && seq !== sync.cursor + 1) sync.buffer.clear();
     sync.buffer.set(seq, e);
   }
 
@@ -331,20 +342,29 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     return end;
   }
 
-  function drain(sync: ConvSync) {
+  // Applies buffered events in order for as long as the one at cursor + 1 is held.
+  function applyReady(sync: ConvSync) {
     while (!sync.paused && !sync.waiting) {
       const e = sync.buffer.get(sync.cursor + 1);
       if (!e || !applyNext(sync, e)) break;
     }
-    if (!sync.fetching && !sync.paused && contiguousEnd(sync) < sync.target) fetchPage(sync);
   }
 
-  // Fetches the page after what is held; drain() asks for the next page until the high-water mark is reached.
+  // Applies what it can, then fetches the next page: of the open catch-up while its H is not yet held,
+  // otherwise of a new catch-up while a known event is missing.
+  function drain(sync: ConvSync) {
+    applyReady(sync);
+    if (sync.fetching || sync.paused || sync.waiting) return;
+    const end = contiguousEnd(sync);
+    if (sync.through !== null && end >= sync.through) sync.through = null;
+    if (sync.through !== null || end < sync.target) fetchPage(sync);
+  }
+
   function fetchPage(sync: ConvSync) {
     if (!link) return;
     const gen = generation;
     sync.fetching = true;
-    const req = { convId: sync.convId, after: contiguousEnd(sync), through: Number.MAX_SAFE_INTEGER, limit: EVENT_PAGE };
+    const req = { convId: sync.convId, after: contiguousEnd(sync), through: sync.through ?? THROUGH_UNKNOWN, limit: EVENT_PAGE };
     server.fetchEvents(actor, req, (r) => {
       if (gen !== generation) return;
       sync.fetching = false;
@@ -352,8 +372,19 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
         sync.paused = true;
         return;
       }
+      sync.through ??= r.highWater;
       sync.target = Math.max(sync.target, r.highWater);
-      for (const e of r.events) accept(sync, e);
+      // One at a time, so each page event lands at cursor + 1 and applies before the next is held.
+      for (const e of r.events) {
+        accept(sync, e);
+        applyReady(sync);
+      }
+      // A reply that leaves nothing new held while later events are known to exist would be requested
+      // again forever (target is at least H).
+      if (contiguousEnd(sync) <= req.after && req.after < sync.target) {
+        sync.paused = true;
+        return;
+      }
       drain(sync);
     });
   }
@@ -401,7 +432,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     }
     sync.cursor = seq;
     sync.buffer.delete(seq);
-    for (const m of fetched) mergeConfirmed(key, m.state);
+    for (const m of fetched) mergeConfirmed(messageKey(sync.convId, m.messageSeq), m.state);
     // A stale revision changes nothing here but has still consumed its event.
     mergeConfirmed(key, { frameId: e.frame_asset_id, revision: Number(e.frame_revision) });
     if (lane) {
@@ -425,11 +456,12 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     show(target, view);
   }
 
-  // On every connect: fetch each conversation's events after what is held, through the high-water mark.
+  // On every connect: a new catch-up from what is held, with a fresh H (also resumes a paused conversation).
   function resync(sync: ConvSync) {
     sync.paused = false;
     sync.waiting = false;
     sync.fetching = false;
+    sync.through = null;
     fetchPage(sync);
     drain(sync);
   }
@@ -446,7 +478,8 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       },
       () => {
         if (gen !== generation) return;
-        // Server-side close. Reconnect is Task 6; until then ops stay queued.
+        // Server-side close: ops stay queued and conversations stay where they are; the next
+        // setOnline(true) reconnects and runs the catch-up.
         link = null;
         for (const lane of lanes.values()) cancelTimer(lane);
       },
@@ -477,7 +510,16 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     syncs = new Map();
     for (const convId of convIds) {
       const cursor = snap.cursors.get(convId) ?? 0;
-      syncs.set(convId, { convId, cursor, buffer: new Map(), target: cursor, fetching: false, waiting: false, paused: false });
+      syncs.set(convId, {
+        convId,
+        cursor,
+        buffer: new Map(),
+        target: cursor,
+        through: null,
+        fetching: false,
+        waiting: false,
+        paused: false,
+      });
     }
     for (const [key, s] of snap.messages) {
       confirmed.set(key, s);
