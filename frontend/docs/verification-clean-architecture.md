@@ -117,3 +117,44 @@ Deferred minors (not fixed, by design):
 - `tests/web/browser-chat-application.test.ts` "only ever calls the browser access operations" checks the coordinator's keys, not which access methods it calls.
 - The web session adapter Zod-parses `send` before the stopped check and now throws synchronously; the server validates first, so users see no difference.
 
+## Mac verification and PR publication — 2026-11-05
+
+Checkout: `/private/tmp/chat-onboard-stack-verify/frontend`; macOS arm64,
+Node 24.22.2, pnpm 10.33.0. Verified tree: `f44bb01` (subsequent changes
+in this PR update documentation only). Logs: `.run/stack-verification/`.
+This section supersedes the Linux section's pending Mac checks where stated.
+
+| Fresh check | Result |
+| --- | --- |
+| Lint / typecheck | Passed; all three TypeScript projects |
+| `pnpm test --no-file-parallelism` | 60 files, 764 tests passed |
+| `pnpm test:transport` | 2 files, 33 tests passed |
+| `pnpm stress` | 2 files, 61 tests passed |
+| Browser/bridge and renderer production builds | Passed |
+| `pnpm package` | macOS arm64 package passed with a local pnpm shim on PATH |
+| Existing chat, zalo-patterns, web-chat, db and chat-layout Playwright specs | 23 passed after production packaging |
+| External-backend web-chat spec, `DESKFLOW_WEB_E2E_SERVER=localhost:7001` | 1 passed, including browser refresh and full desktop restart |
+| Packaged startup with disposable profile and mock keychain | `app.ready` reports `packaged:true`; window reports interactive; process stayed alive for eight seconds before termination |
+| CodeGraph setup, sync and status | Up to date: 276 files, 3,940 nodes, 11,817 edges |
+
+The initial sandboxed unit run had seven loopback EPERM failures; the complete
+rerun with loopback access passed. The first package attempt could not find
+`pnpm`; adding the local Corepack shim resolved that environment issue.
+The legacy cleanup removed `tests/e2e/migration.spec.ts`; supported SQLite
+profile/relaunch compatibility is covered by the passing `db.spec.ts`.
+The external backend was already running; it was not reset or reconfigured.
+
+Artifact: `out/Chat Learning-darwin-arm64/Chat Learning.app`. The full native
+packaged sign-in/send/attachment/quit/relaunch/history smoke remains unverified:
+computer-use access to Chat Learning was not approved. The startup check and
+production-output Playwright checks are separate evidence. Mock-keychain
+startup does not verify system-keychain access. Independent whole-branch review
+of Tasks 1–6 also remains outstanding; the earlier review covered Tasks 7–9.
+
+The frontend stack already contains current `origin/main` (`849f26f`), so no
+commit rewrite or force push was necessary. Stale local Tasks 0–4 pointers were
+backed up under `backup/2026-11-05-stack/` and aligned with origin. Task 6 now
+ends at `046e059`, including its existing MediaError test/typecheck fix; Task 7
+contains only its browser-session extraction. All five new branches were pushed.
+PRs 14–18 are stacked on PR 13 and each preceding task. See the published
+[stack handoff](superpowers/handoffs/2026-11-05-stacked-pr-handoff.md).
