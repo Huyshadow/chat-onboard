@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebChat } from '../../src/renderer/web/WebChat';
-import type { WebChatApi } from '../../src/renderer/web/api';
-import { createBrowserChatAccess } from '../../src/renderer/web/chat-access';
+import type { WebChatApi } from '../../src/renderer/features/chat/adapters/web/api';
+import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '../../src/shared/web-chat';
 
 afterEach(cleanup);
