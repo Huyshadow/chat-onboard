@@ -1,5 +1,5 @@
-import type { PortChannel } from '../shared/ipc/chat-port';
-import type { RequestOut } from '../shared/ipc/contract';
+import type { PortChannel } from '../../../shared/ipc/chat-port';
+import type { RequestOut } from '../../../shared/ipc/contract';
 import type { ChatOp } from './port-protocol';
 
 type OpTable = { [C in PortChannel as C['name']]: (req: RequestOut<C>) => ChatOp };

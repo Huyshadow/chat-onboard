@@ -1,5 +1,5 @@
 import { createPortLogger } from '../platform/port-logger';
-import type { FromChat } from './port-protocol';
+import type { FromChat } from './adapters/port/port-protocol';
 import { servedPort } from '../platform/port-router';
 import { createChatRuntime, type DalPortEnd } from './runtime';
 

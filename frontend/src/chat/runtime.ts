@@ -8,8 +8,8 @@ import { mediaBaseUrl } from './media/base-url';
 import { createMediaClient, type MediaClient, type MediaClientOptions } from './media/media-api';
 import { hashFile } from './media/read-chunks';
 import { uploadFile, type UploadOptions } from './media/uploader';
-import { createPortServer } from './port-server';
-import { ToChat, type ChatOp, type FromChat } from './port-protocol';
+import { createPortServer } from './adapters/port/port-server';
+import { ToChat, type ChatOp, type FromChat } from './adapters/port/port-protocol';
 import { createChatSession, SessionFailure, SessionOpenUnavailable } from './application/session';
 import type { SessionIdentity, SessionResources } from './application/session-ports';
 import { IpcError } from '../shared/ipc/errors';
@@ -25,7 +25,7 @@ import { createUploadManager } from './upload-manager';
 export { STORE_RETRY_MS } from './application/session';
 
 export { MAX_UPLOAD_RETRIES } from './upload-manager';
-export type { RendererPort } from './port-server';
+export type { RendererPort } from './adapters/port/port-server';
 
 export type DalPortEnd = PortEnd & { onClose(listener: () => void): void };
 

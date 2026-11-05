@@ -4,7 +4,7 @@ import { createEngine } from '../../../src/chat/adapters/server/engine';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { MediaError, type MediaClient } from '../../../src/chat/media/media-api';
 import type { UploadOptions } from '../../../src/chat/media/uploader';
-import type { FromChat } from '../../../src/chat/port-protocol';
+import type { FromChat } from '../../../src/chat/adapters/port/port-protocol';
 import { createChatRuntime, MAX_UPLOAD_RETRIES, type ChatRuntimeDeps } from '../../../src/chat/runtime';
 import type { ChatPersistence, PersistenceSnapshot } from '../../../src/chat/application/persistence';
 import type { AttachmentSourceRegistry } from '../../../src/chat/attachment-source-registry';

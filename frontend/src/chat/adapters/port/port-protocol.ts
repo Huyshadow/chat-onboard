@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { MAX_UPLOAD_BYTES } from '../shared/media';
-import { MAX_CHAT_BODY } from '../shared/limits';
-import { ChatName, ClientMsgId, ConvId } from '../shared/ipc/primitives';
+import { MAX_UPLOAD_BYTES } from '../../../shared/media';
+import { MAX_CHAT_BODY } from '../../../shared/limits';
+import { ChatName, ClientMsgId, ConvId } from '../../../shared/ipc/primitives';
 
 // main ↔ "DeskFlow Chat" utilityProcess. Both sides parse: the worker is a separate crash domain and
 // main treats its output like any other untrusted input.
