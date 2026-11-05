@@ -33,7 +33,7 @@ vi.mock('../../../src/main/adapters/chat/chat-host', () => ({ createChatHost: ()
 }) }));
 vi.mock('../../../src/main/adapters/db/key-store', () => ({ createKeyStore: () => ({ load: async () => ({ status: 'ok', key: Buffer.alloc(32) }) }) }));
 vi.mock('../../../src/main/adapters/chat/chat-media', () => ({ createChatMedia: () => ({ resolve: async () => null, signedOut: async () => {} }) }));
-vi.mock('../../../src/main/media/media-protocol', () => ({ registerMediaProtocol() {} }));
+vi.mock('../../../src/main/adapters/media/media-protocol', () => ({ registerMediaProtocol() {} }));
 
 import { composeChat, type ChatDeps } from '../../../src/main/compose/chat';
 

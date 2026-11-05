@@ -14,7 +14,7 @@ import { spawnDbWorker } from '../adapters/db/spawn-db';
 import { createPortBroker } from '../ports/port-broker';
 import { spawnChatWorker } from '../adapters/chat/spawn-chat';
 import { chatDirFor, makeChatHandlers } from '../adapters/ipc/handlers/chat';
-import { registerMediaProtocol } from '../media/media-protocol';
+import { registerMediaProtocol } from '../adapters/media/media-protocol';
 import { markAsDownloaded } from '../security/quarantine';
 import type { SettingsService } from '../settings/settings-service';
 import type { Dialogs } from '../shell/dialogs';

@@ -4,7 +4,7 @@ import type { Logger } from '../../platform/logger';
 import { APP_SCHEME_PRIVILEGES, registerAppProtocol } from '../security/app-protocol';
 import { applyCspHeader, buildCsp } from '../security/csp';
 import { applyDownloadPolicy } from '../security/downloads';
-import { MEDIA_SCHEME_PRIVILEGES } from '../media/media-protocol';
+import { MEDIA_SCHEME_PRIVILEGES } from '../adapters/media/media-protocol';
 import { applyNavigationPolicy } from '../security/navigation';
 import { openExternalChecked } from '../security/open-external';
 import { originOf, trustedOrigins } from '../security/origins';
