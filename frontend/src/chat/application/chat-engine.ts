@@ -36,7 +36,7 @@ export interface ChatEngineDeps {
   persistMessage(message: StoredMessage): void;
   /** Persist outbox + per-conv read/last seqs (coalesced by the caller). A returned promise is awaited
    * before a newly queued message is transmitted, so it is on disk before it can reach the server. */
-  persistState(): unknown;
+  persistState(hash?: { clientMsgId: string; sha256: string }): unknown;
   changed(convId: number): void;
   phase(phase: 'syncing' | 'online'): void;
   /** Called with the server's clock from live frames only: SYNC pages carry old timestamps. */
@@ -63,7 +63,7 @@ export interface ChatEngine {
   discard(clientMsgId: string): boolean;
   /** Puts a failed message back in its queue: an attachment with no media id uploads again, anything else resends. */
   retry(clientMsgId: string): boolean;
-  recordAttachmentHash(clientMsgId: string, sha256: string): void;
+  recordAttachmentHash(clientMsgId: string, sha256: string): Promise<boolean>;
   markRead(convId: number): number;
   snapshot(): ChatEngineState;
   recoverCursor(convId: number, cursor: number): void;

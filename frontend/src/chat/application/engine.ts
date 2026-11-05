@@ -27,6 +27,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   // A transmitted head owns one rejection; backoff does not create another attempt.
   const awaitingSend = new Set<string>();
   const unsaved = new Set<string>();
+  const hashSaves = new Map<string, { sha256: string; promise: Promise<boolean> }>();
   const retryAttempts = new Map<string, number>();
   const retryTimers = new Set<() => void>();
   let catchUpAttempts = 0;
@@ -372,9 +373,23 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       return true;
     },
 
-    recordAttachmentHash(clientMsgId, sha256) {
-      const attachment = outbox.get(clientMsgId)?.attachment;
-      if (attachment) attachment.sha256 = sha256;
+    async recordAttachmentHash(clientMsgId, sha256) {
+      const pending = hashSaves.get(clientMsgId);
+      if (pending) return pending.sha256 === sha256 ? pending.promise : false;
+      const entry = outbox.get(clientMsgId);
+      const attachment = entry?.attachment;
+      if (!entry || !attachment) return false;
+      const promise = (async () => {
+        let outcome: unknown;
+        try { outcome = await deps.persistState({ clientMsgId, sha256 }); } catch { return false; }
+        if (outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false)) return false;
+        if (outbox.get(clientMsgId) !== entry || entry.attachment !== attachment || entry.state !== 'uploading') return false;
+        attachment.sha256 = sha256;
+        deps.changed(entry.convId);
+        return true;
+      })();
+      hashSaves.set(clientMsgId, { sha256, promise });
+      try { return await promise; } finally { hashSaves.delete(clientMsgId); }
     },
 
 
