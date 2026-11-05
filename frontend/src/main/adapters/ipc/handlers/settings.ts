@@ -1,6 +1,6 @@
-import type { settingsGet, settingsUpdate } from '../../../shared/ipc/channels/settings';
-import type { SettingsService } from '../../settings/settings-service';
-import type { Handler } from '../../../platform/router';
+import type { settingsGet, settingsUpdate } from '../../../../shared/ipc/channels/settings';
+import type { SettingsService } from '../../../settings/settings-service';
+import type { Handler } from '../../../../platform/router';
 
 export interface SettingsHandlers {
   get: Handler<typeof settingsGet>;

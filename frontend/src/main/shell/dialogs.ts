@@ -8,7 +8,7 @@ import type {
   SaveDialogOptions,
   SaveDialogReturnValue,
 } from 'electron';
-import type { DialogPrompt } from '../ipc/handlers/chat';
+import type { DialogPrompt } from '../adapters/ipc/handlers/chat';
 
 /** Electron's dialog calls: sheet on a parent window, or free-standing without one. */
 export interface ParentedDialog<W, O, R> {

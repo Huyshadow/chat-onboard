@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeChatHandlers, type ChatHandlerDeps } from '../../../src/main/ipc/handlers/chat';
+import { makeChatHandlers, type ChatHandlerDeps } from '../../../src/main/adapters/ipc/handlers/chat';
 import { createLogger } from '../../../src/platform/logger';
 import type { ChatSettings } from '../../../src/shared/ipc/channels/settings';
 

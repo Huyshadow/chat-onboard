@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeChatHandlers, type ChatHandlerDeps } from '../../../src/main/ipc/handlers/chat';
+import { makeChatHandlers, type ChatHandlerDeps } from '../../../src/main/adapters/ipc/handlers/chat';
 import { createSettingsService } from '../../../src/main/settings/settings-service';
 import { createDbHost, type DbLink, type DbTarget } from '../../../src/main/adapters/db/db-host';
 import { createLogger } from '../../../src/platform/logger';

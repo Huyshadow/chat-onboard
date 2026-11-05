@@ -1,5 +1,5 @@
-import { IPC_CHANNELS } from '../../shared/ipc/channels';
-import { registerChannel, type Handler, type IpcMainLike, type RouterDeps } from '../../platform/router';
+import { IPC_CHANNELS } from '../../../shared/ipc/channels';
+import { registerChannel, type Handler, type IpcMainLike, type RouterDeps } from '../../../platform/router';
 
 type MainChannel = (typeof IPC_CHANNELS)[number];
 

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, nativeTheme, webContents } from 'electron';
 import { perfRendererReady } from '../../shared/ipc/channels/perf';
 import type { Logger } from '../../platform/logger';
-import { makePerfHandler } from '../ipc/handlers/perf';
+import { makePerfHandler } from '../adapters/ipc/handlers/perf';
 import { summarizeMemory } from '../perf/memory';
 import { createStartupClock } from '../perf/startup-clock';
 import type { Dialogs } from '../shell/dialogs';

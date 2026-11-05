@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { createDesktopAttachmentActions } from '../../application/attachment-actions';
-import { AttachmentActionError } from '../../application/attachment-action-ports';
-import { createDesktopChatSession } from '../../application/chat-session';
-import { ChatSessionError } from '../../../shared/domain/chat-session-domain';
-import { MediaError } from '../../../chat/adapters/media/media-api';
-import type { AttachOp } from '../../../chat/adapters/port/port-protocol';
+import { createDesktopAttachmentActions } from '../../../application/attachment-actions';
+import { AttachmentActionError } from '../../../application/attachment-action-ports';
+import { createDesktopChatSession } from '../../../application/chat-session';
+import { ChatSessionError } from '../../../../shared/domain/chat-session-domain';
+import { MediaError } from '../../../../chat/adapters/media/media-api';
+import type { AttachOp } from '../../../../chat/adapters/port/port-protocol';
 import {
   type chatAttach,
   type chatOpenPort,
@@ -15,19 +15,19 @@ import {
   type chatConfigure,
   type chatStatus,
   type ChatStatus,
-} from '../../../shared/ipc/channels/chat';
-import type { ChatSettings } from '../../../shared/ipc/channels/settings';
-import { IpcError } from '../../../shared/ipc/errors';
-import type { Logger } from '../../../platform/logger';
-import { MAX_UPLOAD_BYTES, mimeForName } from '../../../shared/media';
-import type { ChatHost } from '../../adapters/chat/chat-host';
-import type { DbHost } from '../../adapters/db/db-host';
-import type { KeyStore } from '../../adapters/db/key-store';
-import type { PortBroker } from '../../ports/port-broker';
-import type { ResolvedMedia } from '../../media/media-protocol';
-import type { SettingsService } from '../../settings/settings-service';
-import type { Handler, HandlerContext } from '../../../platform/router';
-import { ClientMsgId } from '../../../shared/ipc/primitives';
+} from '../../../../shared/ipc/channels/chat';
+import type { ChatSettings } from '../../../../shared/ipc/channels/settings';
+import { IpcError } from '../../../../shared/ipc/errors';
+import type { Logger } from '../../../../platform/logger';
+import { MAX_UPLOAD_BYTES, mimeForName } from '../../../../shared/media';
+import type { ChatHost } from '../../chat/chat-host';
+import type { DbHost } from '../../db/db-host';
+import type { KeyStore } from '../../db/key-store';
+import type { PortBroker } from '../../../ports/port-broker';
+import type { ResolvedMedia } from '../../../media/media-protocol';
+import type { SettingsService } from '../../../settings/settings-service';
+import type { Handler, HandlerContext } from '../../../../platform/router';
+import { ClientMsgId } from '../../../../shared/ipc/primitives';
 
 export interface DialogPrompt {
   title: string;
