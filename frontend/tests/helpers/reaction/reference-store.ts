@@ -22,6 +22,11 @@ export interface StoreSnapshot {
   messages: Map<string, MessageState>;
 }
 
+export interface FetchedMessage {
+  messageSeq: number;
+  state: MessageState;
+}
+
 export type WriteKind = 'putOp' | 'updateOp' | 'applyEvents' | 'settleOp';
 
 /**
@@ -35,8 +40,15 @@ export interface ReferenceStore {
   updateOp(opId: string, patch: Partial<OutboxOp>): boolean;
   // Merges the message state (never lowering its revision) and deletes the op: an ACK, or a CONFLICT's current state.
   settleOp(opId: string, convId: string, messageSeq: number, frame: MessageState): boolean;
-  // Merges the events' message states, sets the cursor and removes the reconciled ops in one write.
-  applyEvents(convId: string, events: ServerEvent[], nextCursor: number, reconcileOpIds: string[]): boolean;
+  // Merges fetched message rows and the events' message states, sets the cursor and removes the reconciled ops,
+  // all in one write. `fetched` carries a message the client had to fetch first (an uncached old message).
+  applyEvents(
+    convId: string,
+    events: ServerEvent[],
+    nextCursor: number,
+    reconcileOpIds: string[],
+    fetched?: FetchedMessage[],
+  ): boolean;
   failWrites(match: (kind: WriteKind) => boolean): void;
 }
 
@@ -44,11 +56,13 @@ export function messageKey(convId: string, messageSeq: number): string {
   return `${convId}:${messageSeq}`;
 }
 
-export function createReferenceStore(): ReferenceStore {
+/** `initial` seeds the store (copied), e.g. a cached cursor whose message rows were partly evicted. */
+export function createReferenceStore(initial: Partial<StoreSnapshot> = {}): ReferenceStore {
+  const seed = structuredClone(initial);
   // Insertion order is meaningful: a message's in-flight op always precedes its dependent.
-  const ops = new Map<string, OutboxOp>();
-  const cursors = new Map<string, number>();
-  const messages = new Map<string, MessageState>();
+  const ops = new Map<string, OutboxOp>((seed.ops ?? []).map((o) => [o.op.op_id, o]));
+  const cursors = new Map<string, number>(seed.cursors);
+  const messages = new Map<string, MessageState>(seed.messages);
   let refuse: (kind: WriteKind) => boolean = () => false;
 
   function mergeMessage(key: string, next: MessageState) {
@@ -78,8 +92,9 @@ export function createReferenceStore(): ReferenceStore {
       ops.delete(opId);
       return true;
     },
-    applyEvents(convId, events, nextCursor, reconcileOpIds) {
+    applyEvents(convId, events, nextCursor, reconcileOpIds, fetched = []) {
       if (refuse('applyEvents')) return false;
+      for (const m of fetched) mergeMessage(messageKey(convId, m.messageSeq), m.state);
       for (const e of events) {
         if (e.conversation_id !== convId) continue;
         mergeMessage(messageKey(convId, Number(e.message_seq)), {

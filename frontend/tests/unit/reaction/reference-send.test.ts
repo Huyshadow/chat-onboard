@@ -28,7 +28,8 @@ async function setup(seed = 1) {
   server.core.addMember('c1', 'u2');
   server.core.seedMessages('c1', 10);
   const store = createReferenceStore();
-  const client = createReferenceClient({ actor: me, server, store, clock, random: rng(seed + 1000) });
+  // The send path in isolation: no conversation is synced, so lost ACKs are repaired only by resends.
+  const client = createReferenceClient({ actor: me, server, store, clock, random: rng(seed + 1000), convIds: [] });
   await client.ready();
   return { clock, server, store, client };
 }

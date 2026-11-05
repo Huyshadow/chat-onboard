@@ -6,10 +6,17 @@ import {
   type FrameView,
   type ReactionHarnessClient,
   type RejectFrame,
+  type ServerEvent,
   type ServerFrame,
   type WireOp,
 } from './contract';
-import { messageKey, type MessageState, type OutboxOp, type ReferenceStore } from './reference-store';
+import {
+  messageKey,
+  type FetchedMessage,
+  type MessageState,
+  type OutboxOp,
+  type ReferenceStore,
+} from './reference-store';
 import type { Actor } from './spec-core';
 import type { SpecServer } from './spec-server';
 
@@ -21,6 +28,8 @@ export interface ReferenceDeps {
   store: ReferenceStore;
   clock: FakeClock;
   random: () => number;
+  // The conversations this client syncs; live events for any other conversation are ignored.
+  convIds: string[];
 }
 
 const RETRY_FIRST_MS = 300;
@@ -30,6 +39,9 @@ const RETRY_JITTER = 0.2;
 const QUIESCE_STEP_MS = 100;
 const QUIESCE_MAX_MS = 600_000;
 const QUIESCE_ROUNDS = 10_000;
+const EVENT_PAGE = 50;
+// Future events held per conversation while a gap before them is filled; past this the buffer is dropped.
+const EVENT_BUFFER_MAX = 1000;
 
 /** Per-message send state (spec 7: coalesce + throttle per message). */
 interface Lane {
@@ -46,14 +58,31 @@ interface Lane {
   timer: (() => void) | null;
 }
 
+/** Per-conversation receive state (spec seq 3: a contiguous event cursor). */
+interface ConvSync {
+  convId: string;
+  // Mirrors the stored cursor: the last event applied, with every event before it applied.
+  cursor: number;
+  // Events past cursor + 1, by event_seq, held until the gap before them is filled.
+  buffer: Map<number, ServerEvent>;
+  // Highest event_seq known to exist (live events and fetch replies' high-water marks).
+  target: number;
+  fetching: boolean;
+  // fetchMessage is in flight for the event at cursor + 1 (its message is not in the store).
+  waiting: boolean;
+  // A fetch or a store write failed: nothing applies until the next connect.
+  paused: boolean;
+}
+
 type Link = ReturnType<SpecServer['connect']>;
+type ViewTarget = Pick<Lane, 'convId' | 'messageSeq' | 'key'>;
 
 /**
  * Correct-by-spec ReactionHarnessClient over the spec server. All logic runs synchronously inside
  * calls, timer callbacks and link callbacks; only quiesce() awaits.
  */
 export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient & { crashAndRestart(): void } {
-  const { actor, server, store, clock, random } = d;
+  const { actor, server, store, clock, random, convIds } = d;
   const listeners = new Set<(c: FrameChange) => void>();
   let wireFrames = 0;
   let online = true;
@@ -63,6 +92,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   let lanes = new Map<string, Lane>();
   let confirmed = new Map<string, MessageState>();
   let views = new Map<string, FrameView>();
+  let syncs = new Map<string, ConvSync>();
   let link: Link | null = null;
   let generation = 0;
 
@@ -77,9 +107,9 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     if (!current || s.revision > current.revision) confirmed.set(key, { frameId: s.frameId, revision: s.revision });
   }
 
-  function show(lane: Lane, view: FrameView) {
-    views.set(lane.key, view);
-    for (const l of [...listeners]) l({ convId: lane.convId, messageSeq: lane.messageSeq, view: { ...view } });
+  function show(target: ViewTarget, view: FrameView) {
+    views.set(target.key, view);
+    for (const l of [...listeners]) l({ convId: target.convId, messageSeq: target.messageSeq, view: { ...view } });
   }
 
   const targetOf = (op: WireOp) => (op.type === 'FRAME_SELECT' ? op.frame_asset_id : null);
@@ -235,8 +265,13 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     if (orphan && !store.updateOp(orphan.op.op_id, { status: 'FAILED' })) return;
     if (!store.settleOp(head.op.op_id, lane.convId, lane.messageSeq, state)) return;
     lane.head = null;
-    cancelTimer(lane);
     mergeConfirmed(lane.key, state);
+    afterSettle(lane, orphan);
+  }
+
+  // The lane's head is settled (ACK, CONFLICT or its own event) and its state merged: move the lane on.
+  function afterSettle(lane: Lane, orphan: OutboxOp | null) {
+    cancelTimer(lane);
     if (orphan) {
       lane.next = null;
       lane.failed = orphan.op.op_id;
@@ -264,10 +299,139 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   }
 
   // ---------------------------------------------------------------- receive path
+  //
+  // Cursor rule: only the event at cursor + 1 applies, in one store write together with its message state,
+  // the new cursor and the reconcile of the own op it commits. Events at or below the cursor are duplicates;
+  // later ones wait in the buffer while the gap is fetched. An ACK never moves the cursor.
 
   function onFrame(f: ServerFrame) {
-    if (f.type === 'EVENT') return; // live events: Task 5
-    onReply(f);
+    if (f.type !== 'EVENT') {
+      onReply(f);
+      return;
+    }
+    const sync = syncs.get(f.conversation_id);
+    if (!sync) return;
+    accept(sync, f);
+    drain(sync);
+  }
+
+  function accept(sync: ConvSync, e: ServerEvent) {
+    const seq = Number(e.event_seq);
+    if (seq <= sync.cursor) return; // a duplicate
+    sync.target = Math.max(sync.target, seq);
+    // Overflow: drop what is held and refetch from the cursor instead.
+    if (sync.buffer.size >= EVENT_BUFFER_MAX && !sync.buffer.has(seq)) sync.buffer.clear();
+    sync.buffer.set(seq, e);
+  }
+
+  // The last event_seq held without a gap: applied or buffered.
+  function contiguousEnd(sync: ConvSync): number {
+    let end = sync.cursor;
+    while (sync.buffer.has(end + 1)) end += 1;
+    return end;
+  }
+
+  function drain(sync: ConvSync) {
+    while (!sync.paused && !sync.waiting) {
+      const e = sync.buffer.get(sync.cursor + 1);
+      if (!e || !applyNext(sync, e)) break;
+    }
+    if (!sync.fetching && !sync.paused && contiguousEnd(sync) < sync.target) fetchPage(sync);
+  }
+
+  // Fetches the page after what is held; drain() asks for the next page until the high-water mark is reached.
+  function fetchPage(sync: ConvSync) {
+    if (!link) return;
+    const gen = generation;
+    sync.fetching = true;
+    const req = { convId: sync.convId, after: contiguousEnd(sync), through: Number.MAX_SAFE_INTEGER, limit: EVENT_PAGE };
+    server.fetchEvents(actor, req, (r) => {
+      if (gen !== generation) return;
+      sync.fetching = false;
+      if (!r.ok) {
+        sync.paused = true;
+        return;
+      }
+      sync.target = Math.max(sync.target, r.highWater);
+      for (const e of r.events) accept(sync, e);
+      drain(sync);
+    });
+  }
+
+  // Applies the event at cursor + 1. False when it could not apply now (fetching its message, or paused).
+  function applyNext(sync: ConvSync, e: ServerEvent): boolean {
+    const messageSeq = Number(e.message_seq);
+    if (e.kind !== 'message_created' && !confirmed.has(messageKey(sync.convId, messageSeq))) {
+      fetchMissing(sync, e, messageSeq);
+      return false;
+    }
+    return commit(sync, e, []);
+  }
+
+  // An uncached old message: fetch it first, then store it with the event and the cursor in one write.
+  function fetchMissing(sync: ConvSync, e: ServerEvent, messageSeq: number) {
+    if (!link) {
+      sync.paused = true;
+      return;
+    }
+    const gen = generation;
+    sync.waiting = true;
+    server.fetchMessage(actor, { convId: sync.convId, seq: messageSeq }, (r) => {
+      if (gen !== generation) return;
+      sync.waiting = false;
+      if (!r.ok) {
+        sync.paused = true;
+        return;
+      }
+      if (commit(sync, e, [{ messageSeq, state: { frameId: r.frameId, revision: r.revision } }])) drain(sync);
+    });
+  }
+
+  function commit(sync: ConvSync, e: ServerEvent, fetched: FetchedMessage[]): boolean {
+    const seq = Number(e.event_seq);
+    const messageSeq = Number(e.message_seq);
+    const key = messageKey(sync.convId, messageSeq);
+    // This device's op, committed: reconcile it by op id here, whether or not its ACK has arrived.
+    const own = e.actor_user_id === actor.userId && e.actor_device_id === actor.deviceId;
+    const lane = own ? laneWithHead(e.op_id) : undefined;
+    if (!store.applyEvents(sync.convId, [e], seq, lane ? [e.op_id] : [], fetched)) {
+      // Nothing applied: re-synced from the stored cursor on the next connect.
+      sync.paused = true;
+      return false;
+    }
+    sync.cursor = seq;
+    sync.buffer.delete(seq);
+    for (const m of fetched) mergeConfirmed(key, m.state);
+    // A stale revision changes nothing here but has still consumed its event.
+    mergeConfirmed(key, { frameId: e.frame_asset_id, revision: Number(e.frame_revision) });
+    if (lane) {
+      lane.head = null;
+      afterSettle(lane, null);
+    } else {
+      refresh({ convId: sync.convId, messageSeq, key });
+    }
+    return true;
+  }
+
+  // Shows the confirmed state of a message after a received event, unless a local choice is still pending:
+  // then the pending view stays and the confirmed state has only been updated underneath.
+  function refresh(target: ViewTarget) {
+    const lane = lanes.get(target.key);
+    if (lane && (lane.head || lane.next)) return;
+    const failed = lane !== undefined && lane.failed !== null;
+    const view: FrameView = { ...confirmedOf(target.key), status: failed ? 'failed' : 'confirmed' };
+    const current = views.get(target.key);
+    if (current?.frameId === view.frameId && current.revision === view.revision && current.status === view.status) return;
+    show(target, view);
+  }
+
+  // On every connect: fetch each conversation's events after what is held, through the high-water mark.
+  function resync(sync: ConvSync) {
+    sync.paused = false;
+    sync.waiting = false;
+    sync.fetching = false;
+    fetchPage(sync);
+    drain(sync);
   }
 
   // ---------------------------------------------------------------- connection
@@ -288,6 +452,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       },
     );
     for (const lane of lanes.values()) pump(lane);
+    for (const sync of syncs.values()) resync(sync);
   }
 
   function disconnect() {
@@ -297,13 +462,23 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     for (const lane of lanes.values()) cancelTimer(lane);
   }
 
-  // Drops all in-memory state and rebuilds views and the queue from the store alone.
+  // Drops all in-memory state and rebuilds views, cursors and the queue from the store alone.
   function restart() {
     disconnect();
+    load();
+    connect();
+  }
+
+  function load() {
     lanes = new Map();
     confirmed = new Map();
     views = new Map();
     const snap = store.snapshot();
+    syncs = new Map();
+    for (const convId of convIds) {
+      const cursor = snap.cursors.get(convId) ?? 0;
+      syncs.set(convId, { convId, cursor, buffer: new Map(), target: cursor, fetching: false, waiting: false, paused: false });
+    }
     for (const [key, s] of snap.messages) {
       confirmed.set(key, s);
       views.set(key, { ...s, status: 'confirmed' });
@@ -328,8 +503,9 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       else lane.next = o;
       views.set(lane.key, pendingView(lane, o.op));
     }
-    connect();
   }
+
+  load();
 
   function inFlight(): boolean {
     if (!link) return false;
@@ -380,7 +556,10 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       throw new Error('did not settle');
     },
     stats() {
-      return { wireFrames, playCalls: 0, outboxSize: store.snapshot().ops.length, eventCursor: 0 };
+      const cursors = [...syncs.values()].map((s) => s.cursor);
+      const eventCursor = cursors.length === 0 ? 0 : Math.min(...cursors);
+      // Nothing plays on receive or catch-up: playCalls stays 0.
+      return { wireFrames, playCalls: 0, outboxSize: store.snapshot().ops.length, eventCursor };
     },
   };
 }
