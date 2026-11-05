@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS } from '../../limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
 export { CHAT_PAGE, MAX_CHAT_BODY };

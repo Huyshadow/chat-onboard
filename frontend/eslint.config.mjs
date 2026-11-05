@@ -3,7 +3,15 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-const restrict = (patterns) => ['error', { patterns }];
+// Cover aliases as well as relative spellings in process-boundary globs.
+const restrict = (patterns) => ['error', { patterns: patterns.map((pattern) => {
+  if (!pattern.group) return pattern;
+  const aliases = pattern.group.flatMap((item) => {
+    const match = /^(?:\*\*|\.\.)\/(chat|db|main|platform|preload|renderer|shared)\/(.*)$/.exec(item);
+    return match ? [`@${match[1]}/${match[2]}`] : [];
+  });
+  return { ...pattern, group: [...pattern.group, ...aliases] };
+}) }];
 const node = ['node:*', 'fs', 'fs/*', 'path', 'os', 'child_process', 'crypto', 'net', 'http', 'https', 'url', 'stream', 'worker_threads'];
 
 // Clean-architecture boundaries. An application module may import a sibling module or the plain shared
@@ -23,7 +31,7 @@ const noEscapingImports = (message) => [
 const application = (files, up, shared, message) => ({
   files,
   rules: {
-    'no-restricted-imports': restrict([{ regex: `^(?!${sibling}|${'\\.\\./'.repeat(up)}shared/domain/(?:${shared.join('|')})$)`, message }]),
+    'no-restricted-imports': restrict([{ regex: `^(?!${sibling}|(?:${'\\.\\./'.repeat(up)}shared|@shared)/domain/(?:${shared.join('|')})$)`, message }]),
     'no-restricted-syntax': noEscapingImports(message),
   },
 });
@@ -34,7 +42,7 @@ const adapters = (dir, otherProcesses, roots, message, extra = []) => ({
   rules: {
     'no-restricted-imports': restrict([
       { group: otherProcesses.map((name) => `**/${name}/**`), message },
-      { regex: `^(?:\\.\\./)+(?:${roots.join('|')})$`, message },
+      { regex: `^(?:(?:\\.\\./)+|@${dir.split('/')[1]}/)(?:${roots.join('|')})$`, message },
       ...extra,
     ]),
   },
@@ -50,7 +58,7 @@ const architectureBoundaries = [
   {
     files: ['src/shared/domain/**/*.ts'],
     rules: {
-      'no-restricted-imports': restrict([{ regex: `^(?!\\./(?:${PLAIN_SHARED.join('|')})$)`, message: 'Plain shared values import only each other: schemas depend on them, never the reverse.' }]),
+      'no-restricted-imports': restrict([{ regex: `^(?!(?:\\./|@shared/domain/)(?:${PLAIN_SHARED.join('|')})$)`, message: 'Plain shared values import only each other: schemas depend on them, never the reverse.' }]),
       'no-restricted-syntax': noEscapingImports('Plain shared values import only each other.'),
     },
   },

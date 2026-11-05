@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import type { Logger } from '../../../platform/logger';
+import type { Logger } from '@platform/logger';
 import { isSafeExternalUrl } from './external-links';
 import { isTrustedUrl, originOf } from './origins';
 

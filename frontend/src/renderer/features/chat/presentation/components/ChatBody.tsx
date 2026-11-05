@@ -1,10 +1,10 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { Conversation } from '../../../../../shared/ipc/channels/chat';
-import type { DesktopRendererAccess } from '../../adapters/desktop/desktop-chat-access';
-import { trailing } from '../../../../lib/trailing';
-import type { ChatCachePort } from '../../application/chat-access';
+import type { Conversation } from '@shared/ipc/channels/chat';
+import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import { trailing } from '@renderer/lib/trailing';
+import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import { ConversationView } from './ConversationView';
-import type { SearchHit } from '../../adapters/search/search-core';
+import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
 
 function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);

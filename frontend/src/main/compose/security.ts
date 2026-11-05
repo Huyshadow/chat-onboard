@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { app, net, protocol, session } from 'electron';
-import type { Logger } from '../../platform/logger';
+import type { Logger } from '@platform/logger';
 import { APP_SCHEME_PRIVILEGES, registerAppProtocol } from '../adapters/security/app-protocol';
 import { applyCspHeader, buildCsp } from '../adapters/security/csp';
 import { applyDownloadPolicy } from '../adapters/security/downloads';

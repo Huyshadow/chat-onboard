@@ -214,3 +214,19 @@ unverified because computer-use access to Chat Learning was not approved. The
 mock keychain does not verify system-keychain access. These remain distinct
 from passing packaged startup and production-output integration tests. Logs and
 artifacts are under this checkout's `.run/stack-verification/`.
+
+## Layer folders — branches 12 to 16 (2026-11-05)
+
+Pure restructure: `src/chat`, `src/db`, `src/main` and `src/renderer/features/chat` gained `adapters/` (and `presentation/` in the renderer). No behaviour change is intended; each branch is a stack of single-folder renames whose only edits are import paths, path assertions and the `styles.css` `@import`, plus the ESLint rules and fixtures below.
+
+| Check (Linux aarch64, Node 22, run on each of branches 12 to 15) | Result |
+| --- | --- |
+| `pnpm typecheck` after every folder move | Passed |
+| `pnpm exec eslint src tests scripts eslint.config.mjs` | Passed |
+| Serial `vitest run` in two parts (`tests/{unit/extraction,unit/scripts,unit/chat,web}` and the rest, including component tests) | 12: 774 passed. 13: 782. 14: 792. 15: 805 |
+| `pnpm web:build` and the renderer `vite build` (branch 15) | Passed; search worker and chat styles are in the output |
+| Diff of each move commit | Only import, path-assertion and `@import` lines changed |
+
+Test-first record: for each process, the fixtures were written against a real moved file before the ESLint rule existed and failed for the intended reason (chat 4, db 3, main 6, renderer 6 failures), then passed once the rule was added. One db rule was first placed above an older `src/db/**` block that replaced it; the test caught that before any commit was kept.
+
+Not run: `pnpm test` as one invocation (it did not finish in this VM, so the suite ran in the two serial parts above), `pnpm package`, the Electron Playwright specs, a packaged-app launch, the real-backend `web-chat` spec, database migration integration, the CodeGraph refresh, and Node 24. Run those on the Mac before merging the stack. `upload-manager.test.ts` failed once under load on branch 13 and passed alone three times and in the next full serial run, as it has on unchanged code.

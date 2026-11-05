@@ -1,6 +1,15 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "paths": {
+      "@chat/*": ["./src/chat/*"],
+      "@db/*": ["./src/db/*"],
+      "@main/*": ["./src/main/*"],
+      "@platform/*": ["./src/platform/*"],
+      "@preload/*": ["./src/preload/*"],
+      "@renderer/*": ["./src/renderer/*"],
+      "@shared/*": ["./src/shared/*"]
+    },
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,

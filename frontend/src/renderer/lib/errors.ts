@@ -1,5 +1,5 @@
-import type { ALL_CHANNELS } from '../../shared/ipc/channels';
-import type { FrameworkErrorCode } from '../../shared/ipc/errors';
+import type { ALL_CHANNELS } from '@shared/ipc/channels';
+import type { FrameworkErrorCode } from '@shared/ipc/errors';
 
 /** Every code main can answer with: the framework's, each channel's declared ones. */
 export type ErrorCode = FrameworkErrorCode | (typeof ALL_CHANNELS)[number]['errors'][number];

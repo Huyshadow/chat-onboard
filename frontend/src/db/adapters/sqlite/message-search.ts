@@ -1,7 +1,7 @@
 import { setImmediate } from 'node:timers/promises';
-import { ChatSearchHit } from '../../../shared/ipc/channels/chat';
-import { CHAT_SEARCH_PAGE, MAX_CHAT_SEARCH_HITS } from '../../../shared/limits';
-import { foldTerm } from '../../../shared/text/fold';
+import { ChatSearchHit } from '@shared/ipc/channels/chat';
+import { CHAT_SEARCH_PAGE, MAX_CHAT_SEARCH_HITS } from '@shared/limits';
+import { foldTerm } from '@shared/text/fold';
 import { aad } from '../crypto/aad';
 import { open } from '../crypto/crypto';
 import type { QueryContext } from './queries';

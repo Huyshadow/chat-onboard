@@ -8,7 +8,7 @@ import {
   type DatabaseFailure,
   type DesktopChatStatus,
   type KeyState,
-} from '../../shared/domain/chat-session-domain';
+} from '@shared/domain/chat-session-domain';
 import type { DesktopChatSession, DesktopSessionDeps } from './chat-session-ports';
 
 export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatSession {

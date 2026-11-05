@@ -1,4 +1,4 @@
-import type { OutboxEntry } from '../../shared/domain/chat-domain';
+import type { OutboxEntry } from '@shared/domain/chat-domain';
 
 export type AttachmentUpload =
   | { ok: true; mediaId: string }

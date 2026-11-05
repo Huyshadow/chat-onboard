@@ -1,4 +1,4 @@
-import { isAllowedWorkerUrl, WORKER_POLICY_NAME } from '../../shared/trusted-types';
+import { isAllowedWorkerUrl, WORKER_POLICY_NAME } from '@shared/trusted-types';
 
 // TypeScript's DOM lib does not declare Trusted Types yet; this is the slice we use.
 interface ScriptUrlPolicy {

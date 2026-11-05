@@ -1,4 +1,4 @@
-import type { BrowserChatAccess } from '../../application/chat-access';
+import type { BrowserChatAccess } from '@renderer/features/chat/application/chat-access';
 import type { WebChatApi } from './api';
 
 /** Composition root for the browser page: the HTTP bridge is the only capability it owns. */

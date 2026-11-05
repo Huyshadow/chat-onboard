@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
-import { CHUNK_SIZE, planChunks } from '../../../chat/adapters/media/chunks';
-import type { Logger } from '../../../platform/logger';
-import { SHA256_PATTERN } from '../../../shared/limits';
+import { CHUNK_SIZE, planChunks } from '@chat/adapters/media/chunks';
+import type { Logger } from '@platform/logger';
+import { SHA256_PATTERN } from '@shared/limits';
 
 export const MEDIA_CACHE_CAP_BYTES = 1024 * 1024 * 1024;
 

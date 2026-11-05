@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { MAX_CHAT_BODY } from '../../../shared/limits';
+import { MAX_CHAT_BODY } from '@shared/limits';
 import { aad } from '../crypto/aad';
 import { open, seal } from '../crypto/crypto';
 

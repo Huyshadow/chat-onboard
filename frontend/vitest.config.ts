@@ -1,6 +1,8 @@
+import { sourceAliases } from './vite.paths.config';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: { alias: sourceAliases },
   test: {
     coverage: {
       provider: 'v8',
@@ -10,6 +12,7 @@ export default defineConfig({
     },
     projects: [
       {
+        resolve: { alias: sourceAliases },
         test: {
           name: 'node',
           include: ['tests/unit/**/*.test.ts', 'tests/contract/**/*.test.ts', 'tests/web/**/*.test.ts'],
@@ -17,6 +20,7 @@ export default defineConfig({
         },
       },
       {
+        resolve: { alias: sourceAliases },
         esbuild: { jsx: 'automatic' },
         test: {
           name: 'component',

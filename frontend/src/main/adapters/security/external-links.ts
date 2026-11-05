@@ -1,4 +1,4 @@
-import type { Logger } from '../../../platform/logger';
+import type { Logger } from '@platform/logger';
 
 export const EXTERNAL_URL_MAX_LENGTH = 2_048;
 

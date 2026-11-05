@@ -1,7 +1,7 @@
 import path from 'node:path';
-import { mediaBaseUrl } from '../../../chat/adapters/media/base-url';
-import { createMediaClient, MediaError, type MediaClient, type MediaClientOptions } from '../../../chat/adapters/media/media-api';
-import type { Logger } from '../../../platform/logger';
+import { mediaBaseUrl } from '@chat/adapters/media/base-url';
+import { createMediaClient, MediaError, type MediaClient, type MediaClientOptions } from '@chat/adapters/media/media-api';
+import type { Logger } from '@platform/logger';
 import { createMediaCache, removeMediaCache, type MediaCache } from '../media/media-cache';
 import type { ResolvedMedia } from '../media/media-protocol';
 import type { ChatHost } from './chat-host';

@@ -1,5 +1,5 @@
-import type { StoredMessage } from '../../shared/domain/chat-domain';
-import type { ChatViewMessage, ChatViewSnapshot } from '../../shared/domain/chat-view';
+import type { StoredMessage } from '@shared/domain/chat-domain';
+import type { ChatViewMessage, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { WebSessionDeps } from './web-session-ports';
 
 export const WEB_SESSION_LIMITS = {

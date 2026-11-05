@@ -34,7 +34,11 @@ Read `README.md` for commands and `docs/message-flow.md` for the message flow.
   hooks in `presentation/hooks/`, pure helpers in `presentation/utils/`, IndexedDB code in
   `adapters/cache/` and worker search in `adapters/search/`. See `src/renderer/README.md` for the reading order.
 - Use descriptive filenames; distinguish UI copy, message models and display helpers.
-- Import modules directly. Avoid adding wrapper layers or barrel files just for file moves.
+- Import modules directly. Use source aliases (`@chat/`, `@db/`, `@main/`, `@platform/`,
+  `@preload/`, `@renderer/`, `@shared/`) instead of imports traversing two or more parent
+  folders; keep nearby imports and resource URLs relative. Avoid barrels just to shorten paths.
+- Define aliases in `tsconfig.base.json`; Vite and Vitest share them through `vite.paths.config.ts`.
+  Keep ESLint architecture boundaries effective for both relative and aliased imports.
 - When moving files, update imports, test mocks, worker URLs and documentation together.
 - Keep behavior unchanged during organization-only refactors.
 

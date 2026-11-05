@@ -1,4 +1,4 @@
-import type { ConvState, OutboxEntry, StoredMessage } from '../../shared/domain/chat-domain';
+import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =

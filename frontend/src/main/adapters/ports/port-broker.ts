@@ -1,5 +1,5 @@
-import { EVENTS } from '../../../shared/ipc/channel-names';
-import type { Logger } from '../../../platform/logger';
+import { EVENTS } from '@shared/ipc/channel-names';
+import type { Logger } from '@platform/logger';
 
 interface ClosablePort {
   close(): void;

@@ -1,5 +1,5 @@
-import type { OutboxEntry, StoredMessage } from '../../shared/domain/chat-domain';
-import type { ChatViewState } from '../../shared/domain/chat-view';
+import type { OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
+import type { ChatViewState } from '@shared/domain/chat-view';
 import type { ChatEngine } from './chat-engine';
 
 export type WebSessionEngine = Pick<ChatEngine, 'convs' | 'outbox' | 'queueSend' | 'retry'>;

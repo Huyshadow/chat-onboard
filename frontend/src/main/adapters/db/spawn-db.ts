@@ -1,4 +1,4 @@
-import type { Logger } from '../../../platform/logger';
+import type { Logger } from '@platform/logger';
 import { spawnUtility } from '../workers/spawn-utility';
 import type { DbLink } from './db-host';
 

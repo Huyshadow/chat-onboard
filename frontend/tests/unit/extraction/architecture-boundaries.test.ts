@@ -166,3 +166,24 @@ describe('plain shared values and schemas', () => {
   allowed('src/shared/domain/settings-domain.ts', 'another plain module', `import type { ChatTarget } from './chat-session-domain';\nexport type A = ChatTarget;`);
   allowed(SCHEMA, 'a schema importing plain values', `import type { ChatViewSnapshot } from './domain/chat-view';\nexport type A = ChatViewSnapshot;`);
 });
+
+
+describe('path aliases preserve architecture boundaries', () => {
+  allowed(CHAT_APPLICATION, 'aliased plain chat values', `import type { StoredMessage } from '@shared/domain/chat-domain'; export type A = StoredMessage;`);
+  allowed(MAIN_APPLICATION, 'aliased settings values', `import type { SettingsValue } from '@shared/domain/settings-domain'; export type A = SettingsValue;`);
+  allowed(RENDERER_APPLICATION, 'aliased view values', `import type { ChatViewSnapshot } from '@shared/domain/chat-view'; export type A = ChatViewSnapshot;`);
+  allowed(PLAIN_SHARED, 'aliased plain values', `import type { StoredMessage } from '@shared/domain/chat-domain'; export type A = StoredMessage;`);
+  forbidden(CHAT_APPLICATION, 'an aliased schema', `import type { WebChatSnapshot } from '@shared/web-chat'; export type A = WebChatSnapshot;`);
+  forbidden(CHAT_APPLICATION, 'an aliased shared path escape', `import type { WebChatSnapshot } from '@shared/domain/../web-chat'; export type A = WebChatSnapshot;`);
+  forbidden('src/chat/adapters/server/client.ts', 'an aliased chat composition root', `import '@chat/runtime';`);
+  forbidden('src/chat/adapters/server/client.ts', 'an aliased database worker', `import '@db/runtime';`);
+  forbidden('src/db/adapters/crypto/crypto.ts', 'an aliased db composition root', `import '@db/runtime';`);
+  forbidden('src/main/adapters/lifecycle/disposables.ts', 'an aliased desktop composition root', `import '@main/compose/chat';`);
+  forbidden('src/main/adapters/lifecycle/disposables.ts', 'an aliased preload', `import '@preload/preload';`);
+  forbidden('src/renderer/features/chat/adapters/cache/cache-db.ts', 'an aliased presentation module', `import '@renderer/features/chat/presentation/hooks/useDraft';`);
+  forbidden('src/renderer/features/chat/adapters/cache/cache-db.ts', 'an aliased renderer entry', `import '@renderer/main';`);
+  forbidden('src/shared/web-chat.ts', 'an aliased platform module from shared', `import '@platform/logger';`);
+  forbidden('src/platform/logger.ts', 'an aliased chat module from platform', `import '@chat/application/engine';`);
+  allowed('src/chat/adapters/server/client.ts', 'an aliased chat application', `import '@chat/application/engine';`);
+  allowed('src/renderer/features/chat/adapters/cache/cache-db.ts', 'an aliased renderer library', `import '@renderer/lib/trusted-worker';`);
+});
