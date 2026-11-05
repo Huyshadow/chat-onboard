@@ -323,13 +323,20 @@ describe('reference client receive path', () => {
     expect(b.stats().eventCursor).toBe(SEEDED + 2);
   });
 
-  it('pauses the conversation when fetching an uncached message fails, and resumes on the next connect', async () => {
+  it('pauses the conversation when fetching an uncached message fails, and resumes on its own after a backoff', async () => {
     const clock = createFakeScheduler();
     const server = createServer(1, clock);
     const messages = new Map<string, MessageState>();
     for (let seq = 1; seq <= SEEDED; seq += 1) if (seq !== 5) messages.set(messageKey('c1', seq), { frameId: null, revision: 0 });
     const store = createReferenceStore({ cursors: new Map([['c1', SEEDED]]), messages });
     const applied = spyApply(store);
+    const messageReplies: boolean[] = [];
+    const fetchMessage = server.fetchMessage;
+    server.fetchMessage = (actor, req, cb) =>
+      fetchMessage(actor, req, (r) => {
+        messageReplies.push(r.ok);
+        cb(r);
+      });
     const b = createReferenceClient({ actor: devB, server, store, clock, random: rng(7), convIds: ['c1'] });
     await b.ready();
     await b.quiesce();
@@ -339,36 +346,38 @@ describe('reference client receive path', () => {
 
     await b.setOnline(true); // starts the catch-up fetch
     server.failFetch(1); // the next fetch is the message fetch
-    await b.quiesce();
+    for (let t = 0; t < 1000 && messageReplies.length === 0; t += 1) clock.advance(1);
+    expect(messageReplies).toEqual([false]);
     expect(b.stats().eventCursor).toBe(SEEDED);
     expect(applied).toEqual([]);
     expect(b.frameOf('c1', 5)).toBeNull();
     expect(b.frameOf('c1', 6)).toEqual({ frameId: null, revision: 0, status: 'confirmed' });
 
-    await b.setOnline(false);
-    await b.setOnline(true);
+    // The link is still up: the paused catch-up is re-run from the cursor without a reconnect.
     await b.quiesce();
+    expect(messageReplies).toEqual([false, true]);
     expect(b.stats().eventCursor).toBe(SEEDED + 2);
     expect(b.frameOf('c1', 5)).toEqual({ frameId: 'love@1', revision: 1, status: 'confirmed' });
     expect(b.frameOf('c1', 6)).toEqual({ frameId: 'fire@1', revision: 1, status: 'confirmed' });
     expect(applied.map((c) => c.seqs)).toEqual([['11'], ['12']]);
   });
 
-  it('a refused receiver write leaves cursor and view unchanged; after a reconnect the event applies once', async () => {
-    const { a, b, storeB, applyB } = await setup();
+  it('a refused receiver write leaves cursor and view unchanged; once writes work again the event applies once', async () => {
+    const { clock, a, b, storeB, applyB } = await setup();
     const seen = changesOf(b);
     const before = applyB.length;
     storeB.failWrites((k) => k === 'applyEvents');
     a.select('c1', 1, 'love@1');
-    await settle(a, b);
+    // B retries its paused catch-up with backoff while writes are refused, so neither can settle on the shared
+    // clock yet: advance virtual time instead.
+    clock.advance(3000);
+    expect(applyB.length).toBeGreaterThan(before + 1);
     expect(b.stats().eventCursor).toBe(SEEDED);
     expect(b.frameOf('c1', 1)).toEqual({ frameId: null, revision: 0, status: 'confirmed' });
     expect(storeB.snapshot().cursors.get('c1')).toBe(SEEDED);
     expect(seen).toEqual([]);
 
     storeB.failWrites(() => false);
-    await b.setOnline(false);
-    await b.setOnline(true);
     await settle(a, b);
     expect(b.stats().eventCursor).toBe(SEEDED + 1);
     expect(b.frameOf('c1', 1)).toEqual({ frameId: 'love@1', revision: 1, status: 'confirmed' });

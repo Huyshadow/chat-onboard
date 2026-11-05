@@ -75,8 +75,13 @@ interface ConvSync {
   fetching: boolean;
   // fetchMessage is in flight for the event at cursor + 1 (its message is not in the store).
   waiting: boolean;
-  // A fetch or a store write failed: nothing applies until the next connect.
+  // A fetch or a store write failed, or a page made no progress: nothing applies until the catch-up is re-run
+  // (by the retry timer while the link is up, or by the next connect).
   paused: boolean;
+  // Cancels the scheduled re-run of a paused conversation's catch-up.
+  retry: (() => void) | null;
+  // Consecutive pauses without an applied event: drives the retry backoff.
+  retries: number;
 }
 
 type Link = ReturnType<SpecServer['connect']>;
@@ -100,6 +105,9 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   let syncs = new Map<string, ConvSync>();
   let link: Link | null = null;
   let generation = 0;
+  // After a server-side close while online: the scheduled reconnect and the closes since the link last worked.
+  let reconnectTimer: (() => void) | null = null;
+  let reconnects = 0;
 
   // ---------------------------------------------------------------- views
 
@@ -312,7 +320,8 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   // Catch-up (on every connect, and whenever a gap is seen): the first page is fetched through THROUGH_UNKNOWN
   // and its reply fixes H; every later page of that catch-up is fetched through the same H. Live events
   // arriving meanwhile wait in the buffer and drain in order once the events through H are applied. A failed
-  // or empty-handed page pauses the conversation at its contiguous cursor until the next connect.
+  // fetch, a refused write or a page that makes no progress pauses the conversation at its contiguous cursor;
+  // while the link is up the catch-up is re-run from that cursor, with a fresh H, after a backoff.
 
   function onFrame(f: ServerFrame) {
     if (f.type !== 'EVENT') {
@@ -369,9 +378,10 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       if (gen !== generation) return;
       sync.fetching = false;
       if (!r.ok) {
-        sync.paused = true;
+        pause(sync);
         return;
       }
+      reconnects = 0;
       sync.through ??= r.highWater;
       sync.target = Math.max(sync.target, r.highWater);
       // One at a time, so each page event lands at cursor + 1 and applies before the next is held.
@@ -379,10 +389,11 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
         accept(sync, e);
         applyReady(sync);
       }
-      // A reply that leaves nothing new held while later events are known to exist would be requested
-      // again forever (target is at least H).
-      if (contiguousEnd(sync) <= req.after && req.after < sync.target) {
-        sync.paused = true;
+      // No progress although the reply itself says later events exist: asking again at once would loop.
+      // A reply built before a live event this client already holds (its high-water <= after) is only stale;
+      // drain() then simply asks again with a fresh H.
+      if (contiguousEnd(sync) <= req.after && req.after < Math.min(r.highWater, req.through)) {
+        pause(sync);
         return;
       }
       drain(sync);
@@ -402,7 +413,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   // An uncached old message: fetch it first, then store it with the event and the cursor in one write.
   function fetchMissing(sync: ConvSync, e: ServerEvent, messageSeq: number) {
     if (!link) {
-      sync.paused = true;
+      pause(sync);
       return;
     }
     const gen = generation;
@@ -411,7 +422,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       if (gen !== generation) return;
       sync.waiting = false;
       if (!r.ok) {
-        sync.paused = true;
+        pause(sync);
         return;
       }
       if (commit(sync, e, [{ messageSeq, state: { frameId: r.frameId, revision: r.revision } }])) drain(sync);
@@ -426,11 +437,12 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     const own = e.actor_user_id === actor.userId && e.actor_device_id === actor.deviceId;
     const lane = own ? laneWithHead(e.op_id) : undefined;
     if (!store.applyEvents(sync.convId, [e], seq, lane ? [e.op_id] : [], fetched)) {
-      // Nothing applied: re-synced from the stored cursor on the next connect.
-      sync.paused = true;
+      // Nothing applied: re-synced from the stored cursor by the retry or the next connect.
+      pause(sync);
       return false;
     }
     sync.cursor = seq;
+    sync.retries = 0;
     sync.buffer.delete(seq);
     for (const m of fetched) mergeConfirmed(messageKey(sync.convId, m.messageSeq), m.state);
     // A stale revision changes nothing here but has still consumed its event.
@@ -456,8 +468,27 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     show(target, view);
   }
 
-  // On every connect: a new catch-up from what is held, with a fresh H (also resumes a paused conversation).
+  // Stops applying at the contiguous cursor. While the link is up, the catch-up is re-run after a backoff;
+  // without a link, the next connect re-runs it.
+  function pause(sync: ConvSync) {
+    sync.paused = true;
+    cancelRetry(sync);
+    if (!link) return;
+    sync.retries += 1;
+    sync.retry = clock.schedule(() => {
+      sync.retry = null;
+      resync(sync);
+    }, backoff(sync.retries));
+  }
+
+  function cancelRetry(sync: ConvSync) {
+    sync.retry?.();
+    sync.retry = null;
+  }
+
+  // On every connect, and on a paused conversation's retry: a new catch-up from what is held, with a fresh H.
   function resync(sync: ConvSync) {
+    cancelRetry(sync);
     sync.paused = false;
     sync.waiting = false;
     sync.fetching = false;
@@ -469,30 +500,49 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   // ---------------------------------------------------------------- connection
 
   function connect() {
+    cancelReconnect();
     if (link || !online || !started) return;
     const gen = ++generation;
     link = server.connect(
       actor,
       (f) => {
-        if (gen === generation) onFrame(f);
+        if (gen !== generation) return;
+        reconnects = 0;
+        onFrame(f);
       },
       () => {
         if (gen !== generation) return;
-        // Server-side close: ops stay queued and conversations stay where they are; the next
-        // setOnline(true) reconnects and runs the catch-up.
+        // Server-side close while online: ops stay queued, conversations keep their cursors, and the client
+        // reconnects (running the catch-up) after a backoff.
         link = null;
-        for (const lane of lanes.values()) cancelTimer(lane);
+        stopTimers();
+        reconnects += 1;
+        reconnectTimer = clock.schedule(() => {
+          reconnectTimer = null;
+          connect();
+        }, backoff(reconnects));
       },
     );
     for (const lane of lanes.values()) pump(lane);
     for (const sync of syncs.values()) resync(sync);
   }
 
+  function cancelReconnect() {
+    reconnectTimer?.();
+    reconnectTimer = null;
+  }
+
+  function stopTimers() {
+    for (const lane of lanes.values()) cancelTimer(lane);
+    for (const sync of syncs.values()) cancelRetry(sync);
+  }
+
   function disconnect() {
     generation += 1;
+    cancelReconnect();
     link?.close();
     link = null;
-    for (const lane of lanes.values()) cancelTimer(lane);
+    stopTimers();
   }
 
   // Drops all in-memory state and rebuilds views, cursors and the queue from the store alone.
@@ -519,6 +569,8 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
         fetching: false,
         waiting: false,
         paused: false,
+        retry: null,
+        retries: 0,
       });
     }
     for (const [key, s] of snap.messages) {
@@ -549,9 +601,15 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
 
   load();
 
+  // Work this client still has to do: a reconnect pending, or with the link up, an op to send or a
+  // conversation that is catching up, paused with a retry scheduled, or holding buffered events.
   function inFlight(): boolean {
+    if (reconnectTimer) return true;
     if (!link) return false;
     for (const lane of lanes.values()) if (lane.head || lane.next) return true;
+    for (const sync of syncs.values()) {
+      if (sync.retry || sync.fetching || sync.waiting || sync.through !== null || sync.buffer.size > 0) return true;
+    }
     return false;
   }
 

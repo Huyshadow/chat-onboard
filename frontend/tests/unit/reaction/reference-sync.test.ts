@@ -18,13 +18,13 @@ const peer: Actor = { userId: 'u3', deviceId: 'd9' };
 type Clock = ReturnType<typeof createFakeScheduler>;
 type Client = ReturnType<typeof createReferenceClient>;
 
-function createServer(seed: number, clock: Clock, messages: number): SpecServer {
+function createServer(seed: number, clock: Clock, messages: number, jitterMs: number = KR1.latencyJitterMs): SpecServer {
   const server = createSpecServer({
     random: rng(seed),
     schedule: clock.schedule,
     now: clock.now,
     oneWayMs: KR1.latencyOneWayMs,
-    jitterMs: KR1.latencyJitterMs,
+    jitterMs,
     catalog: CATALOG,
   });
   for (const user of ['u1', 'u2', 'u3']) server.core.addMember('c1', user);
@@ -66,6 +66,7 @@ interface PageCall {
   after: number;
   through: number;
   limit: number;
+  sentAt: number;
   // Filled when the reply arrives.
   reply?: { at: number; ok: boolean; highWater?: number; seqs?: number[] };
 }
@@ -74,7 +75,7 @@ function spyPages(server: SpecServer, clock: Clock): PageCall[] {
   const calls: PageCall[] = [];
   const fetchEvents = server.fetchEvents;
   server.fetchEvents = (actor, req, cb) => {
-    const call: PageCall = { deviceId: actor.deviceId, after: req.after, through: req.through, limit: req.limit };
+    const call: PageCall = { deviceId: actor.deviceId, after: req.after, through: req.through, limit: req.limit, sentAt: clock.now() };
     calls.push(call);
     fetchEvents(actor, req, (r) => {
       call.reply = r.ok
@@ -143,11 +144,11 @@ async function settle(...clients: Client[]) {
   for (const c of clients) await c.quiesce();
 }
 
-async function setup(o: { seed?: number; messages?: number; withA?: boolean } = {}) {
+async function setup(o: { seed?: number; messages?: number; withA?: boolean; jitterMs?: number } = {}) {
   const seed = o.seed ?? 1;
   const messages = o.messages ?? 10;
   const clock = createFakeScheduler();
-  const server = createServer(seed, clock, messages);
+  const server = createServer(seed, clock, messages, o.jitterMs);
   const toB = intercept(server, clock, devB.deviceId);
   const connectsB = countConnects(server, devB.deviceId);
   const pages = spyPages(server, clock);
@@ -216,8 +217,8 @@ describe('reference client reconnect and catch-up', () => {
     expect(b.stats()).toMatchObject({ outboxSize: 0, eventCursor: server.core.highWater('c1') });
   });
 
-  it('Review Focus 3: a failed second page pauses at a contiguous cursor; the next connect resumes with no gap or duplicate', async () => {
-    const { clock, server, pages, storeB, appliedB, b } = await setup({ withA: false });
+  it('Review Focus 3: a failed second page pauses at a contiguous cursor, then resumes on its own with no gap or duplicate', async () => {
+    const { clock, server, connectsB, pages, storeB, appliedB, b } = await setup({ withA: false });
     const start = b.stats().eventCursor;
     await b.setOnline(false);
     peerChanges(server, clock, BACKLOG, range(1, 10));
@@ -227,19 +228,21 @@ describe('reference client reconnect and catch-up', () => {
     const from = pages.length;
     server.failFetch(2);
     await b.setOnline(true);
-    await b.quiesce();
-    const first = pagesOf(pages, devB.deviceId, from);
-    expect(first.map((p) => p.reply?.ok)).toEqual([true, false]);
+    const connects = connectsB();
+    const run = () => pagesOf(pages, devB.deviceId, from);
+    for (let t = 0; t < 1000 && run()[1]?.reply === undefined; t += 1) clock.advance(1);
+    expect(run().map((p) => p.reply?.ok)).toEqual([true, false]);
     expect(b.stats().eventCursor).toBe(start + PAGE);
     expect(storeB.snapshot().cursors.get('c1')).toBe(start + PAGE);
     expect(appliedB.filter((s) => s > start)).toEqual(range(start + 1, start + PAGE));
 
-    const resumedFrom = pages.length;
-    await b.setOnline(false);
-    await b.setOnline(true);
+    // The link is still up: after a backoff (300 ms +/- 20%) the catch-up re-runs from the cursor with a fresh H.
+    const failedAt = run()[1]?.reply?.at as number;
     await b.quiesce();
-    const resumed = pagesOf(pages, devB.deviceId, resumedFrom);
+    expect(connectsB()).toBe(connects);
+    const resumed = run().slice(2);
     expect(resumed[0]).toMatchObject({ after: start + PAGE, through: SENTINEL });
+    expect((resumed[0]?.sentAt as number) - failedAt).toBeGreaterThanOrEqual(240);
     expect(b.stats().eventCursor).toBe(high);
     expect(appliedB.filter((s) => s > start)).toEqual(range(start + 1, high));
     expect([...countsBySeq(appliedB).values()].every((n) => n === 1)).toBe(true);
@@ -384,8 +387,8 @@ describe('reference client reconnect and catch-up', () => {
     expect(b.frameOf('c1', 5)).toEqual({ ...top, status: 'confirmed' });
   });
 
-  it('pauses instead of re-requesting a page that makes no progress, and resumes on the next connect', async () => {
-    const { clock, server, pages, b } = await setup({ withA: false });
+  it('pauses instead of re-requesting a page that makes no progress, retrying with backoff until it does', async () => {
+    const { clock, server, connectsB, pages, b } = await setup({ withA: false });
     const start = b.stats().eventCursor;
     await b.setOnline(false);
     peerChanges(server, clock, 10, range(1, 10));
@@ -396,15 +399,64 @@ describe('reference client reconnect and catch-up', () => {
 
     const from = pages.length;
     await b.setOnline(true);
-    await b.quiesce();
-    expect(pagesOf(pages, devB.deviceId, from).length).toBe(1);
+    const connects = connectsB();
+    clock.advance(5000);
+    // Retries back off (300, 600, 1200, 2400 ms, +/- 20%) instead of re-requesting after every reply.
+    const tries = pagesOf(pages, devB.deviceId, from);
+    expect(tries.length).toBeGreaterThanOrEqual(3);
+    expect(tries.length).toBeLessThanOrEqual(5);
+    for (let i = 1; i < tries.length; i += 1) {
+      const gap = (tries[i]?.sentAt as number) - (tries[i - 1]?.reply?.at as number);
+      expect(gap).toBeGreaterThanOrEqual(300 * 2 ** (i - 1) * 0.8);
+    }
     expect(b.stats().eventCursor).toBe(start);
 
     lie = false;
-    await b.setOnline(false);
-    await b.setOnline(true);
     await b.quiesce();
+    expect(connectsB()).toBe(connects);
     expect(b.stats().eventCursor).toBe(server.core.highWater('c1'));
     expectViewsMatchServer(b, server, range(1, 10));
+  });
+
+  it('a page built before a live event B already holds is stale, not stuck: B keeps applying live events', async () => {
+    // No jitter, so the test controls when the server builds the page (one way = 50 ms).
+    const { clock, server, toB, pages, b } = await setup({ withA: false, jitterMs: 0 });
+    const start = b.stats().eventCursor;
+    const from = pages.length;
+    await b.setOnline(false);
+    await b.setOnline(true);
+    clock.advance(60); // the server has built an empty page with highWater = start
+    const [first, second] = peerChanges(server, clock, 2, [1, 2]) as [ServerEvent, ServerEvent];
+    toB.deliver(second); // jitter: the later live event arrives first
+    clock.advance(60); // the stale, empty reply arrives
+    expect(pagesOf(pages, devB.deviceId, from)[0]?.reply).toMatchObject({ ok: true, highWater: start, seqs: [] });
+    toB.deliver(first);
+    // Not paused: both apply at once, in order.
+    const high = server.core.highWater('c1');
+    expect(high).toBe(start + 2);
+    expect(b.stats().eventCursor).toBe(high);
+    await b.quiesce();
+    expect(b.stats().eventCursor).toBe(high);
+    expectViewsMatchServer(b, server, [1, 2]);
+  });
+
+  it('reconnects on its own after a server-side disconnect and converges without setOnline', async () => {
+    const { clock, server, connectsB, b, a } = await setup();
+    const connects = connectsB();
+    // Every delivery drawn while the op is applied closes its link: A's ACK and both devices' events.
+    server.faults.disconnectRate = 1;
+    a.select('c1', 1, 'love@1');
+    for (let t = 0; t < 1000 && server.core.inspect().received.length === 0; t += 1) clock.advance(1);
+    server.faults.disconnectRate = 0;
+    await settle(a, b);
+
+    expect(connectsB()).toBe(connects + 1);
+    const top = frameOn(server, 1);
+    expect(top).toEqual({ frameId: 'love@1', revision: 1 });
+    for (const c of [a, b]) {
+      expect(c.frameOf('c1', 1)).toEqual({ ...top, status: 'confirmed' });
+      expect(c.stats()).toMatchObject({ eventCursor: server.core.highWater('c1'), outboxSize: 0, playCalls: 0 });
+    }
+    expect([...server.core.inspect().ops.values()]).toEqual([1]);
   });
 });
