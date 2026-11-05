@@ -1,4 +1,4 @@
-import type { OutboxAttachment } from '../../shared/chat-domain';
+import type { OutboxAttachment } from '../../shared/domain/chat-domain';
 import type { ChatEngine } from './chat-engine';
 import type { MessageSubmission } from './message-submission';
 

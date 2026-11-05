@@ -1,4 +1,4 @@
-import { SettingsNotSavedError, type SettingsPatchValue, type SettingsValue, type SettingsViewValue } from '../../shared/settings-domain';
+import { SettingsNotSavedError, type SettingsPatchValue, type SettingsValue, type SettingsViewValue } from '../../shared/domain/settings-domain';
 import type { SettingsApplication, SettingsDeps } from './settings-ports';
 
 function changedSections(before: SettingsValue, after: SettingsValue): string[] {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BrowserChatAccess } from '../../src/renderer/features/chat/application/chat-access';
 import { createBrowserChatCoordinator, type BrowserChatView } from '../../src/renderer/features/chat/application/browser-chat';
-import type { ChatViewAction, ChatViewSnapshot } from '../../src/shared/chat-view';
+import type { ChatViewAction, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 const SIGNED_OUT: ChatViewSnapshot = { state: 'off', user: null, server: null, node: null, conversations: [], messages: [] };
 const online = (conversations: number[], body = ''): ChatViewSnapshot => ({ state: 'online', user: 'alice', server: 'localhost:7001', node: 'cs', conversations, messages: body ? [{ key: 'k', convId: 1, seq: 1, sender: 'bob', body, ts: 1, state: 'sent', attachment: null }] : [] });

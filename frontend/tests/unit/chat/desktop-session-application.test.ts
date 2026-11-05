@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDesktopChatSession } from '../../../src/main/application/chat-session';
 import type { DesktopSessionDeps, KeyResult } from '../../../src/main/application/chat-session-ports';
-import { ChatSessionError, type ChatTarget, type DatabaseOpenCode } from '../../../src/shared/chat-session-domain';
+import { ChatSessionError, type ChatTarget, type DatabaseOpenCode } from '../../../src/shared/domain/chat-session-domain';
 
 const alice = { user: 'alice', server: 'localhost:7001' };
 const bob = { user: 'bob', server: 'localhost:7001' };

@@ -1,5 +1,5 @@
 import { backoffDelay } from './backoff';
-import type { ConvState, OutboxEntry, StoredMessage } from '../../shared/chat-domain';
+import type { ConvState, OutboxEntry, StoredMessage } from '../../shared/domain/chat-domain';
 import type { ChatEngine, ChatEngineDeps, ChatEngineState } from './chat-engine';
 
 function conv(convs: Map<number, ConvState>, id: number): ConvState {

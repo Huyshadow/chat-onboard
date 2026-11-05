@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSettingsApplication } from '../../../src/main/application/settings';
 import type { SettingsDeps } from '../../../src/main/application/settings-ports';
-import { SettingsNotSavedError, type SettingsValue, type SettingsViewValue } from '../../../src/shared/settings-domain';
+import { SettingsNotSavedError, type SettingsValue, type SettingsViewValue } from '../../../src/shared/domain/settings-domain';
 
 const initial: SettingsValue = { appearance: { theme: 'system' }, chat: null };
 const alice = { user: 'alice', server: 'localhost:7001', device: 'd1' };

@@ -5,7 +5,7 @@ import type { FromChat } from '../../../src/chat/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
 import type { ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
 import type { AppendBatch, AppendResult } from '../../../src/chat/application/persistence';
-import type { StoredMessage } from '../../../src/shared/chat-domain';
+import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { fakePort } from '../../helpers/fake-port';
