@@ -1,10 +1,10 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import type { DesktopRendererAccess } from '../adapters/desktop/desktop-chat-access';
-import { composerHint } from '../utils/attachment-display';
-import type { ChatCachePort } from '../application/chat-access';
-import { chatMessageFor } from '../utils/ui-copy';
-import { useDraft } from '../hooks/useDraft';
-import { MAX_CHAT_BODY } from '../../../../shared/limits';
+import type { DesktopRendererAccess } from '../../adapters/desktop/desktop-chat-access';
+import { composerHint } from '../../utils/attachment-display';
+import type { ChatCachePort } from '../../application/chat-access';
+import { chatMessageFor } from '../../utils/ui-copy';
+import { useDraft } from '../../hooks/useDraft';
+import { MAX_CHAT_BODY } from '../../../../../shared/limits';
 
 export interface ComposerProps {
   access: Pick<DesktopRendererAccess, 'chat'>;

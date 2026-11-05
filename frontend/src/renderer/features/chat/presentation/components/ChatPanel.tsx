@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import type { ChatStatus } from '../../../../shared/ipc/channels/chat';
-import type { DesktopRendererAccess } from '../adapters/desktop/desktop-chat-access';
+import type { ChatStatus } from '../../../../../shared/ipc/channels/chat';
+import type { DesktopRendererAccess } from '../../adapters/desktop/desktop-chat-access';
 import { ChatBody } from './ChatBody';
-import { BLOCKED_STATES, chatMessageFor, chatStateCopy, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
-import { avatarInitial, describeStatus, identityOf, statusTone } from '../utils/model';
-import { useChatCache } from '../hooks/useChatCache';
-import { useChatStatus } from '../hooks/useChatStatus';
+import { BLOCKED_STATES, chatMessageFor, chatStateCopy, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../../utils/ui-copy';
+import { avatarInitial, describeStatus, identityOf, statusTone } from '../../utils/model';
+import { useChatCache } from '../../hooks/useChatCache';
+import { useChatStatus } from '../../hooks/useChatStatus';
 
 export function ChatPanel({ visible = true, access }: { visible?: boolean; access: DesktopRendererAccess }) {
   const [status, setStatus] = useChatStatus(access);
