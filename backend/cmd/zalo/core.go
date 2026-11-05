@@ -107,7 +107,6 @@ func runCore(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("--lease must be redis or etcd, not %q", *leaseKind)
 	}
-	leases.Mode = *busMode
 	if err := leases.Claim(ctx); err != nil {
 		return err
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// peersKey is the live-core directory (ZL-M6): a sorted set whose members are "node|addr|mode"
+// peersKey is the live-core directory (ZL-M6): a sorted set whose members are "node|addr"
 // and whose scores are the moment (unix ms) each entry stops counting. Every core re-adds itself
 // on every lease tick, so a core that dies drops out one LeaseTTL later, the same time its leases
 // expire. One key, read in one command, is all fair share needs: "how many of us are there?"
@@ -18,23 +18,25 @@ const peersKey = "seq:cores"
 type Peer struct {
 	Node string
 	Addr string
-	Mode string // bus mode: "direct" or "kafka"
 }
 
 // member encodes p as its sorted-set member.
-func (p Peer) member() string { return p.Node + "|" + p.Addr + "|" + p.Mode }
+func (p Peer) member() string { return p.Node + "|" + p.Addr }
 
-// parsePeer decodes a sorted-set member back into a Peer.
+// parsePeer decodes a sorted-set member back into a Peer. It also accepts the three-field form
+// "node|addr|mode" that builds from before the bus modes were removed wrote, ignoring the third
+// field, so a core restarting next to an old entry does not fail with "bad peer" until that entry
+// expires one LeaseTTL later.
 func parsePeer(s string) (Peer, error) {
 	parts := strings.Split(s, "|")
-	if len(parts) != 3 {
+	if len(parts) != 2 && len(parts) != 3 {
 		return Peer{}, fmt.Errorf("bad peer %q", s)
 	}
-	return Peer{Node: parts[0], Addr: parts[1], Mode: parts[2]}, nil
+	return Peer{Node: parts[0], Addr: parts[1]}, nil
 }
 
 // self is this core's own directory entry.
-func (l *Leases) self() Peer { return Peer{Node: l.node, Addr: l.addr, Mode: l.Mode} }
+func (l *Leases) self() Peer { return Peer{Node: l.node, Addr: l.addr} }
 
 // redisNowMs is the Lua snippet every directory script starts with: Redis' own clock in ms.
 // Until ZL-M7 (A20) the scores came from each core's wall clock, so on two machines whose clocks
@@ -88,12 +90,10 @@ func shares(n int) (floor, ceil int) {
 }
 
 // Claim checks, before this core starts, that no live core already uses its node name at a
-// different address, and that every live core runs the same bus mode (ZL-M6, audits A4 and A3).
-// Two cores sharing a name would both renew leases stored as "name|addr|epoch" and answer
-// "retry" to each other forever; a direct core next to a kafka core silently loses messages
-// from the counter and replay. Both used to be "not supported"; now they refuse to start. An
-// entry with this core's own name AND address is its previous life (a kill -9 a moment ago) and
-// is ignored, whatever mode it ran in.
+// different address (ZL-M6, audit A4). Two cores sharing a name would both renew leases stored
+// as "name|addr|epoch" and answer "retry" to each other forever; it used to be "not supported",
+// now it refuses to start. An entry with this core's own name AND address is its previous life
+// (a kill -9 a moment ago) and is ignored.
 func (l *Leases) Claim(ctx context.Context) error {
 	peers, err := l.LivePeers(ctx)
 	if err != nil {
@@ -105,9 +105,6 @@ func (l *Leases) Claim(ctx context.Context) error {
 		}
 		if p.Node == l.node {
 			return fmt.Errorf("core name %q is already used by a live core at %s; pick another --node", l.node, p.Addr)
-		}
-		if p.Mode != l.Mode {
-			return fmt.Errorf("core %s runs --bus %s and this one --bus %s; mixed bus modes are not supported (README: Switching modes)", p.Node, p.Mode, l.Mode)
 		}
 	}
 	return nil

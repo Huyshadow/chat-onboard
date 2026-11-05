@@ -407,18 +407,14 @@ func TestResubscribeResyncs(t *testing.T) {
 	bob.expect(`alice@phone: after-resubscribe`, 10*time.Second)
 }
 
-// TestStartupGuards (ZL-M6, audits A3 A4 A6): a duplicate core name, a kafka core next to direct
-// ones, a duplicate CS name and a chaos flag in the wrong mode all refuse to start.
+// TestStartupGuards (ZL-M6, audits A4 A6): a duplicate core name, a duplicate CS name and a chaos
+// flag in the wrong mode all refuse to start.
 func TestStartupGuards(t *testing.T) {
 	c := newCluster(t, "direct")
 	c.up()
 	if out := c.startFailing("dup-core", "core", "--node", "e2e-core-1", "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(3)),
 		"--media-dir", t.TempDir()); !strings.Contains(out, "already used") {
 		t.Fatalf("duplicate core name: %s", out)
-	}
-	if out := c.startFailing("mixed", "core", "--node", "e2e-core-3", "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(3)),
-		"--media-dir", t.TempDir(), "--bus", "kafka", "--topic-prefix", "e2e.mixed."); !strings.Contains(out, "mixed bus modes") {
-		t.Fatalf("mixed mode: %s", out)
 	}
 	if out := c.startFailing("dup-cs", "cs", "--node", "e2e-cs-1", "--listen", fmt.Sprintf("127.0.0.1:%d", csPort(3)),
 		"--core", coreURL(1)); !strings.Contains(out, "already uses node name") {

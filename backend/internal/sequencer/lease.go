@@ -171,9 +171,6 @@ type Leases struct {
 	addr    string
 	onLost  func(p int)
 
-	// Mode is the bus mode this core announces to its peers ("direct" or "kafka"), so a core
-	// started in the other mode can refuse to run next to it (ZL-M6).
-	Mode string
 
 	mu   sync.Mutex
 	held map[int]int64 // partition → epoch we were granted
@@ -202,7 +199,7 @@ func NewLeases(rdb *redis.Client, node, addr string, onLost func(p int)) *Leases
 
 // newLeases builds a lease manager over any backend.
 func newLeases(rdb *redis.Client, b leaseBackend, node, addr string, onLost func(p int)) *Leases {
-	return &Leases{rdb: rdb, backend: b, node: node, addr: addr, onLost: onLost, held: map[int]int64{}, ceil: Partitions, handedOff: map[int]time.Time{}, Mode: "direct", wall: time.Now}
+	return &Leases{rdb: rdb, backend: b, node: node, addr: addr, onLost: onLost, held: map[int]int64{}, ceil: Partitions, handedOff: map[int]time.Time{}, wall: time.Now}
 }
 
 // Run ticks every RenewEvery until ctx is cancelled. Call it in its own goroutine.
