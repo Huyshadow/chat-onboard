@@ -31,10 +31,6 @@ var (
 	FanoutCount = expvar.NewInt("fanout_count")
 	// SyncPagesCut counts SYNC pages cut by the byte budget (ZL-M6 WP1).
 	SyncPagesCut = expvar.NewInt("sync_pages_cut")
-	// PumpRetries and DeliveryRetries count kafka-mode retries after an outage.
-	PumpRetries = expvar.NewInt("pump_retries")
-	// DeliveryRetries: see PumpRetries.
-	DeliveryRetries = expvar.NewInt("delivery_retries")
 	// CSOutboxFull counts sockets cut because their outbox filled up (a client too slow to read).
 	CSOutboxFull = expvar.NewInt("cs_outbox_full")
 	// CSMaxConnsRejects counts sockets refused at the MaxConns cap.

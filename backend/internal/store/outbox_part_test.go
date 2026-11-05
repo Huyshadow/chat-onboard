@@ -48,8 +48,8 @@ func TestOutboxPartitionOrder(t *testing.T) {
 	}
 }
 
-// TestOutboxPartitionIgnoresBackoff (Review Focus 3): rows the direct-mode sweeper backed off
-// (attempts, next_try in the future) are still published when the core switches to kafka.
+// TestOutboxPartitionIgnoresBackoff: rows the sweeper backed off (attempts, next_try in the
+// future) are still listed; OutboxPartition shows what is in the outbox, not what is due.
 func TestOutboxPartitionIgnoresBackoff(t *testing.T) {
 	st := open(t)
 	put(t, st, 1, 1)

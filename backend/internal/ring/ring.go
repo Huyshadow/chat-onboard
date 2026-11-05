@@ -8,8 +8,8 @@
 //
 // Where the repo uses it: zcli picks its home CS with it (Order), so a user lands on the same CS
 // every time and adding a CS moves ~1/N of the users. Where it deliberately does NOT: the 16
-// sequencer partitions stay conv_id % 16, because that count never changes and the Kafka
-// partition mapping depends on it (README known limits).
+// sequencer partitions stay conv_id % 16, because that count never changes and lease and
+// epoch fencing depend on it (README known limits).
 package ring
 
 import (

@@ -76,11 +76,6 @@ func ValidFileName(s string) bool {
 	return len(s) <= maxFileName && !strings.ContainsRune(s, 0)
 }
 
-// Waker is the kafka-mode hook: "partition p has a new outbox row". bus.Pumps implements it.
-type Waker interface {
-	Wake(p int)
-}
-
 // Config holds the core's dependencies. Node and Addr identify this core to other cores.
 type Config struct {
 	Node   string
@@ -98,11 +93,6 @@ type Config struct {
 	// but never run the fast-path fan-out, exactly like a core that crashed right after its
 	// ACK. Only the outbox sweeper can deliver those messages. Never set in normal runs.
 	SkipFanout bool
-
-	// Bus is set in kafka mode (ZL-M5): after a commit the Router only wakes the local pump of
-	// the message's partition; the pump publishes the outbox row and the zalo-delivery consumer
-	// fans it out. nil = direct mode (fast-path fan-out + sweeper, ZL-M2..M4).
-	Bus Waker
 
 	// Members answers authorize. nil means Store, which asks Postgres every time; main passes the
 	// membership cache (internal/members, ZL-M6 WP8).
@@ -470,22 +460,12 @@ func (rt *Router) sequence(r *http.Request, user, device string, in proto.SendMs
 		return proto.AckMsg{}, err
 	}
 	slog.Debug("appended", "trace", trace.ID(trace.From(ctx)), "conv", msg.ConvID, "seq", msg.Seq)
-	rt.deliver(ctx, p, msg)
+	// Fan out now, even for a duplicate: if the first attempt committed but its fan-out never ran
+	// (core crashed right after COMMIT), this retry is the only thing that will bump the
+	// receivers' inbox pointers (repeats are harmless: Bump is a max-merge, clients drop known seqs).
+	rt.startFanout(trace.From(ctx), msg)
 	return proto.AckMsg{ClientMsgID: in.ClientMsgID, ServerMsgID: msg.ServerMsgID,
 		ConvID: msg.ConvID, Seq: msg.Seq, TS: msg.TS}, nil
-}
-
-// deliver starts delivery of a committed message. Direct mode fans out now, even for a
-// duplicate: if the first attempt committed but its fan-out never ran (core crashed right
-// after COMMIT), this retry is the only thing that will bump the receivers' inbox pointers
-// (repeats are harmless: Bump is a max-merge, clients drop known seqs). Kafka mode only wakes
-// the pump: the outbox row, or the Kafka record it became, already guarantees delivery (D16).
-func (rt *Router) deliver(ctx context.Context, p int, msg proto.Message) {
-	if rt.cfg.Bus != nil {
-		rt.cfg.Bus.Wake(p)
-		return
-	}
-	rt.startFanout(trace.From(ctx), msg)
 }
 
 // startFanout runs delivery after the ACK, on a context detached from the request: the CS

@@ -410,7 +410,7 @@ func TestPartitionCountMatches(t *testing.T) {
 	}
 }
 
-// TestSkipNotify (ZL-M6, audit A3): in kafka mode nobody LISTENs for outbox rows, and every
+// TestSkipNotify (ZL-M6, audit A3): cores poll the outbox and nobody LISTENs for outbox rows, and every
 // notifying commit queues on Postgres' global notification lock. With SkipNotify a commit sends
 // no notification; without it, it does.
 func TestSkipNotify(t *testing.T) {

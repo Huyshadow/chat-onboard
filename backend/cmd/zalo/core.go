@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/huydang/backend/internal/bus"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/keys"
@@ -38,8 +36,8 @@ const corePoolDefault = 24
 // Shutdown order matters, and each step waits for the previous one to really finish:
 //  1. srv.Shutdown: stop accepting, wait for in-flight handlers (appends) to return.
 //     ListenAndServe returns as soon as Shutdown STARTS, so we wait on a channel instead.
-//  2. by mode, the sweeper or the pumps and delivery consumer stop, and so does the media saga
-//     worker (ZL-M8; a step cut short is simply run again by another core), so none starts new work.
+//  2. the outbox sweeper stops, and so does the media saga worker (ZL-M8; a step cut short is
+//     simply run again by another core), so none starts new work.
 //  3. rt.Wait: background fan-outs of already-ACKed messages finish.
 //  4. the lease loop stops, and Release gives the partitions back at once instead of after the
 //     lease TTL. The lease loop has its OWN context (ZL-M6, audit shutdown (a)): until then it
@@ -53,18 +51,12 @@ func runCore(ctx context.Context, args []string) error {
 	advertise := fs.String("advertise", "", "URL other cores use to reach this one (default http://<listen>, 127.0.0.1 for a bare :port)")
 	chaosSkip := fs.Bool("chaos-skip-fanout", false, "demo only: ACK but never fan out, as if the core crashed right after COMMIT")
 	mediaDir := fs.String("media-dir", env("ZALO_MEDIA", ".run/media"), "where uploaded file bytes live; every core must share it")
-	busMode := fs.String("bus", "direct", "direct = fast-path fan-out + sweeper (ZL-M4); kafka = outbox pump → Kafka → zalo-delivery (ZL-M5)")
-	kafka := kafkaFlags(fs)
-	chaosPublish := fs.Bool("chaos-crash-after-publish", false, "demo only, kafka mode: exit right after a Kafka commit, before deleting the outbox rows")
 	drainDelay := fs.Duration("drain-delay", defaultDrainDelay, "after SIGTERM, fail /readyz and keep serving this long before shutting down (ZL-M7)")
 	leaseKind := fs.String("lease", "redis", "where partition leases live: redis, or etcd (Raft; ZL-M8)")
 	etcdURL := fs.String("etcd", env("ZALO_ETCD", "http://127.0.0.1:52379"), "etcd client URL for --lease etcd")
 	pgReplica := fs.String("pg-replica", env("ZALO_PG_REPLICA", ""), "read replica URL for SYNC pages (ZL-M8; read-your-writes checked against the primary)")
 	pgMax := fs.Int("pg-max-conns", corePoolDefault, "Postgres pool size (0: pgx default max(4, NumCPU)); see pg_pool on /debug/vars (ZL-M7)")
 	fs.Parse(args)
-	if err := validateCoreFlags(*busMode, *chaosSkip, *chaosPublish); err != nil {
-		return err
-	}
 	// From here on ctx is "SIGTERM + drain delay": every step of the shutdown order below starts
 	// that much later, and `draining` fails /readyz in between (see drainAfter).
 	ctx, draining := drainAfter(ctx, *drainDelay)
@@ -87,7 +79,7 @@ func runCore(ctx context.Context, args []string) error {
 		defer replica.Close()
 	}
 	// Per-message NOTIFY serializes commits on Postgres' global notification lock.
-	// Direct cores poll the durable outbox every 100ms; Kafka cores have their pumps.
+	// Cores poll the durable outbox every 100ms instead.
 	st.SkipNotify = true
 	rdb := redisClient()
 	defer rdb.Close()
@@ -122,27 +114,11 @@ func runCore(ctx context.Context, args []string) error {
 	fan := fanout.New(mem, reg, ib, rdb)
 	cfg := router.Config{Node: *node, Addr: *advertise, Store: st, Seq: seq,
 		Leases: leases, Fanout: fan, Inbox: ib, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret(), Replica: replica}
-	if *busMode == "direct" {
-		completed := store.NewOutboxBatcher(st)
-		defer completed.Close()
-		cfg.DoneOutbox = completed.Enqueue
-	}
-	var pumps *bus.Pumps
-	if *busMode == "kafka" {
-		k := kafka()
-		pumps = bus.NewPumps(leases, st, func(p int) (bus.Producer, error) { return bus.NewKafkaProducer(k.brokers, k.topics, p) })
-		if *chaosPublish {
-			pumps.AfterPublish = crashAfterPublish
-		}
-		// Assign only when set: a nil *bus.Pumps stored in the interface would not be nil, and
-		// the Router would think it is in kafka mode.
-		cfg.Bus = pumps
-	}
+	completed := store.NewOutboxBatcher(st)
+	defer completed.Close()
+	cfg.DoneOutbox = completed.Enqueue
 	rt := router.New(cfg)
-	background, kafkaReady, err := startBackground(ctx, *busMode, st, mem, fan, seq, pumps, kafka())
-	if err != nil {
-		return err
-	}
+	background := startBackground(ctx, st, mem, fan, seq)
 	metrics.Gauge("partitions_owned", func() any { return len(leases.Held()) })
 	metrics.Gauge("outbox_size", func() any {
 		c, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -155,9 +131,6 @@ func runCore(ctx context.Context, args []string) error {
 	})
 	checks := map[string]check{"postgres": st.Ping, "redis": func(c context.Context) error { return rdb.Ping(c).Err() },
 		"draining": draining}
-	if kafkaReady != nil {
-		checks["kafka"] = kafkaReady
-	}
 	// One port, two APIs: /media/* is the media service (ZL-M3), everything else the chat API.
 	// They share the process, not the code path: no file byte ever goes through the Router.
 	mux := http.NewServeMux()
@@ -201,21 +174,6 @@ func runCore(ctx context.Context, args []string) error {
 	return nil
 }
 
-// validateCoreFlags refuses flag combinations that would silently do nothing (ZL-M6, audit A3):
-// each chaos switch only exists in one bus mode, and a demo that "crashes after publish" in
-// direct mode, or "skips fan-out" in kafka mode, would show nothing while claiming to.
-func validateCoreFlags(bus string, chaosSkip, chaosPublish bool) error {
-	switch {
-	case bus != "direct" && bus != "kafka":
-		return fmt.Errorf("--bus must be direct or kafka, not %q", bus)
-	case chaosSkip && bus != "direct":
-		return errors.New("--chaos-skip-fanout only exists in --bus direct (kafka mode has no fast-path fan-out to skip)")
-	case chaosPublish && bus != "kafka":
-		return errors.New("--chaos-crash-after-publish only exists in --bus kafka (direct mode never publishes to Kafka)")
-	}
-	return nil
-}
-
 // advertiseFor turns a listen address into the URL other cores dial. A bare ":8001" listens on
 // every interface, and 127.0.0.1 is how a core on the same machine reaches it.
 func advertiseFor(listen string) string {
@@ -226,41 +184,18 @@ func advertiseFor(listen string) string {
 }
 
 // startBackground starts the loops that run beside the HTTP server: idle-counter eviction,
-// then the outbox sweeper (direct) or the pumps and the zalo-delivery consumer (kafka). The lease
-// loop is NOT here: it must outlive the HTTP drain (see runCore). Wait on
-// the returned group during shutdown, before releasing leases. In kafka mode it also returns the
-// readiness check for the brokers.
-func startBackground(ctx context.Context, mode string, st *store.Store, mem *members.Cache, fan *fanout.Fanout,
-	seq *sequencer.Sequencer, pumps *bus.Pumps, k kafkaEnv) (*sync.WaitGroup, check, error) {
+// membership cache invalidation and the outbox sweeper. The lease loop is NOT here: it must
+// outlive the HTTP drain (see runCore). Wait on the returned group during shutdown, before
+// releasing leases.
+func startBackground(ctx context.Context, st *store.Store, mem *members.Cache, fan *fanout.Fanout,
+	seq *sequencer.Sequencer) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	wg.Go(func() { seq.RunEviction(ctx, 10*time.Minute) })
 	wg.Go(func() { mem.Listen(ctx, nil) })
-	if mode == "direct" {
-		sweeper := relay.New(st, fan, relay.StaleAfter)
-		if !st.SkipNotify {
-			wg.Go(func() { sweeper.Listen(ctx, nil) })
-		}
-		wg.Go(func() { sweeper.Run(ctx) })
-		return &wg, nil, nil
+	sweeper := relay.New(st, fan, relay.StaleAfter)
+	if !st.SkipNotify {
+		wg.Go(func() { sweeper.Listen(ctx, nil) })
 	}
-	delivery, err := bus.NewDelivery(k.brokers, k.topics, fan, mem)
-	if err != nil {
-		return nil, nil, err
-	}
-	wg.Go(func() { pumps.Run(ctx) })
-	wg.Go(func() { delivery.Run(ctx) })
-	slog.Info("kafka mode: pumps and zalo-delivery consumer started", "brokers", k.brokers, "prefix", k.topics.Prefix)
-	return &wg, delivery.Ping, nil
+	wg.Go(func() { sweeper.Run(ctx) })
+	return &wg
 }
-
-// crashAfterPublish is the --chaos-crash-after-publish hook: exit between the Kafka commit and
-// the outbox DELETE, the dual-write gap (drill 4). The next owner republishes those rows.
-func crashAfterPublish() error {
-	slog.Warn("chaos: exiting after a Kafka commit, before DELETE; the next pump republishes these rows")
-	exitProcess(3)
-	return nil
-}
-
-// exitProcess is os.Exit behind a variable so a test can observe the chaos hook's exit code
-// without killing the test binary.
-var exitProcess = os.Exit

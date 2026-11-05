@@ -34,8 +34,8 @@ var ErrIDReused = errors.New("store: client_msg_id already used in another conve
 type Store struct {
 	pool *pgxpool.Pool
 
-	// SkipNotify leaves out Append's pg_notify. Running cores set it: direct mode polls
-	// the durable outbox and Kafka mode pumps it. Every notifying commit otherwise takes
+	// SkipNotify leaves out Append's pg_notify. Running cores set it: they poll the durable
+	// outbox (the sweeper). Every notifying commit otherwise takes
 	// Postgres' global notification-queue lock; the default retains the LISTEN/NOTIFY lab.
 	SkipNotify bool
 }
@@ -448,9 +448,8 @@ func (s *Store) ClaimStale(ctx context.Context, olderThan time.Duration, limit i
 type OutboxKey struct{ ConvID, Seq int64 }
 
 // OutboxPartition returns up to limit outbox rows of partition p as messages, ordered by
-// (conv_id, seq): the Kafka pump's unit of work (ZL-M5, D9). No row locks: only the lease
-// owner of p runs a pump for p, and a zombie owner is stopped by Kafka's producer fencing.
-// attempts/next_try are ignored on purpose; they belong to the direct-mode sweeper.
+// (conv_id, seq), for inspection: tests and diagnostics read the outbox through it. No row
+// locks, and attempts/next_try are ignored on purpose; they belong to the sweeper (ClaimStale).
 func (s *Store) OutboxPartition(ctx context.Context, p, limit int) ([]proto.Message, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT `+msgColumns+`
@@ -463,8 +462,8 @@ func (s *Store) OutboxPartition(ctx context.Context, p, limit int) ([]proto.Mess
 	return collectMessages(rows)
 }
 
-// DeleteOutbox removes completed rows in one statement, after direct fan-out succeeds or
-// the pump's Kafka transaction commits (D13). Rows already gone are skipped, so a retry is harmless.
+// DeleteOutbox removes completed rows in one statement, after fan-out succeeds (OutboxBatcher
+// batches the calls). Rows already gone are skipped, so a retry is harmless.
 func (s *Store) DeleteOutbox(ctx context.Context, keys []OutboxKey) error {
 	if len(keys) == 0 {
 		return nil
@@ -480,8 +479,8 @@ func (s *Store) DeleteOutbox(ctx context.Context, keys []OutboxKey) error {
 	return err
 }
 
-// OutboxSize counts rows still waiting to be published or fanned out. `zalo kafka status`
-// shows it: while Kafka is down it grows, and that's the backlog drill 3 watches drain.
+// OutboxSize counts rows still waiting to be fanned out: the outbox_size gauge on /debug/vars.
+// It grows while the sweeper cannot deliver, and drains once it can.
 func (s *Store) OutboxSize(ctx context.Context) (int64, error) {
 	var n int64
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM outbox`).Scan(&n)
@@ -490,7 +489,7 @@ func (s *Store) OutboxSize(ctx context.Context) (int64, error) {
 
 // PartitionCount returns how many fencing rows partition_epoch has. It must equal
 // sequencer.Partitions; the core checks that at startup (ZL-M6, audit A6), because the number 16
-// lives in Go, in the SQL seed and in Kafka, and only the Kafka topics were ever checked.
+// lives in both Go and the SQL seed.
 func (s *Store) PartitionCount(ctx context.Context) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM partition_epoch`).Scan(&n)

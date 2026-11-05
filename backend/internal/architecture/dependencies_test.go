@@ -78,6 +78,44 @@ func TestLegacyAllowanceCannotGrow(t *testing.T) {
 	}
 }
 
+// TestNoKafkaInProductionImports (Kafka removal): direct delivery is the only path, so no
+// production package may import the Kafka client or the packages that existed only for Kafka and
+// the stats counter, and those packages must be gone from the tree.
+func TestNoKafkaInProductionImports(t *testing.T) {
+	graph, err := readGraph("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, issue := range kafkaViolations(graph) {
+		t.Error(issue)
+	}
+}
+
+// removedPackages are the packages deleted with Kafka; none may exist or be imported again.
+var removedPackages = []string{"internal/bus", "internal/stats", "internal/adapter/kafka", "internal/domain/stats"}
+
+func kafkaViolations(graph importGraph) []string {
+	var issues []string
+	for pkg, imports := range graph {
+		for _, gone := range removedPackages {
+			if within(pkg, gone) {
+				issues = append(issues, "removed package still present: "+pkg)
+			}
+		}
+		for imp := range imports {
+			bad := strings.HasPrefix(imp, "github.com/twmb/franz-go/")
+			for _, gone := range removedPackages {
+				bad = bad || (strings.HasPrefix(imp, module) && within(strings.TrimPrefix(imp, module), gone))
+			}
+			if bad {
+				issues = append(issues, "kafka dependency: "+pkg+" -> "+imp)
+			}
+		}
+	}
+	sort.Strings(issues)
+	return issues
+}
+
 const module = "github.com/huydang/backend/"
 
 type importGraph map[string]map[string]bool
@@ -230,7 +268,7 @@ func violations(graph importGraph, legacy map[string]int) []string {
 
 func serverRoot(pkg string) bool {
 	for _, root := range []string{
-		"internal/router", "internal/cs", "internal/store", "internal/sequencer", "internal/fanout", "internal/relay", "internal/bus", "internal/media", "internal/keys", "internal/members", "internal/inbox", "internal/registry", "internal/auth", "internal/stats",
+		"internal/router", "internal/cs", "internal/store", "internal/sequencer", "internal/fanout", "internal/relay", "internal/media", "internal/keys", "internal/members", "internal/inbox", "internal/registry", "internal/auth",
 		"internal/application/chat", "internal/application/conversation", "internal/application/delivery", "internal/application/media", "internal/application/identity", "internal/application/audit", "internal/application/stats",
 		"internal/adapter/http/chat", "internal/adapter/http/media", "internal/adapter/http/keys", "internal/adapter/http/ops", "internal/adapter/tcp",
 	} {

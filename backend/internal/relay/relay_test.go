@@ -137,6 +137,31 @@ func TestRunDeliversRowsADeadCoreLeftBehind(t *testing.T) {
 	}
 }
 
+// TestRunDeliversRowsLeftByAFormerKafkaCore: a row a core running the removed Kafka mode left
+// behind (attempts > 0, backoff over) is delivered by the direct sweeper like any other.
+func TestRunDeliversRowsLeftByAFormerKafkaCore(t *testing.T) {
+	sw, pg, ch := relayFixture(t, 1, time.Hour)
+	ctx := context.Background()
+	if _, err := pg.Exec(ctx, `UPDATE outbox SET attempts = 3, next_try = now() - interval '1 minute'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("SweepOnce = %d, %v; want 1 delivered", n, err)
+	}
+	select {
+	case m := <-ch:
+		var env fanout.Envelope
+		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil || env.Msg.Seq != 1 {
+			t.Fatalf("delivered %+v (%v), want seq 1", env, err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the leftover row was not delivered")
+	}
+	if n := outboxCount(t, pg); n != 0 {
+		t.Fatalf("outbox rows left = %d, want 0", n)
+	}
+}
+
 // TestDrainClearsBacklogBeyondOneBatch: after Redis was down for a while the backlog can exceed
 // batchSize; drain must keep going until a short batch, not stop after 100 rows.
 func TestDrainClearsBacklogBeyondOneBatch(t *testing.T) {

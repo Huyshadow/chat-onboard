@@ -1,13 +1,13 @@
 //go:build e2e
 
-// Package e2e runs every README demo and Kafka drill against real processes (ZL-M6): the zalo
-// binary built from this tree, two or three cores, two CSes, the stats counter, and zcli driven
-// through its stdin and stdout exactly as a person would type. Nothing is faked.
+// Package e2e runs every README demo against real processes (ZL-M6): the zalo binary built from
+// this tree, two or three cores, two CSes, and zcli driven through its stdin and stdout exactly
+// as a person would type. Nothing is faked.
 //
 // It never touches demo data: its own Postgres database (zalo_e2e), Redis DB 2, node names
-// prefixed "e2e-" (pub/sub channels are global across Redis DBs), ports 17xxx/18xxx/19xxx, and a
-// random Kafka topic prefix per test. It does share the Docker brokers and Redis with everything
-// else, and some drills kill or pause them, so run it alone:
+// prefixed "e2e-" (pub/sub channels are global across Redis DBs) and ports 17xxx/18xxx/19xxx. It
+// does share the Docker Postgres and Redis with everything else, and some drills pause them, so
+// run it alone:
 //
 //	scripts/e2e.sh            # in the background, log in .run/e2e.log
 //	go test -tags e2e -p 1 -v -timeout 90m ./e2e/
@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,11 +33,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/bus"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
-	"github.com/twmb/franz-go/pkg/kadm"
-	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 const (
@@ -47,19 +43,18 @@ const (
 )
 
 var (
-	root    string // repository root
-	bin     string // the zalo binary built for this run
-	pgURL   string // the e2e database
-	brokers []string
-	rdb     *redis.Client
+	root  string // repository root
+	bin   string // the zalo binary built for this run
+	pgURL string // the e2e database
+	rdb   *redis.Client
 )
 
 // TestMain builds the binary once, creates and migrates the e2e database, and refuses to run
 // without the infrastructure: an e2e run that silently skipped would prove nothing.
 func TestMain(m *testing.M) {
-	for _, v := range []string{"ZALO_PG", "ZALO_REDIS", "ZALO_KAFKA"} {
+	for _, v := range []string{"ZALO_PG", "ZALO_REDIS"} {
 		if os.Getenv(v) == "" {
-			fmt.Fprintf(os.Stderr, "e2e: %s not set: the e2e suite did NOT run (start docker compose --profile kafka and export it)\n", v)
+			fmt.Fprintf(os.Stderr, "e2e: %s not set: the e2e suite did NOT run (start docker compose and export it)\n", v)
 			os.Exit(1)
 		}
 	}
@@ -86,7 +81,6 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "e2e: migrate: %v\n%s", err, out)
 		os.Exit(1)
 	}
-	brokers = strings.Split(os.Getenv("ZALO_KAFKA"), ",")
 	rdb = redis.NewClient(&redis.Options{Addr: os.Getenv("ZALO_REDIS"), DB: e2eRedisDB})
 	code := m.Run()
 	stopAll()
@@ -254,12 +248,10 @@ func launch(t *testing.T, dir, home, name string, args ...string) *proc {
 
 // cluster is one test's set of nodes on a clean slate.
 type cluster struct {
-	t      *testing.T
-	bus    string // "direct" or "kafka"
-	topics bus.Topics
-	dir    string // logs and media
-	home   string // HOME for zcli state files
-	nodes  map[string]*proc
+	t     *testing.T
+	dir   string // logs and media
+	home  string // HOME for zcli state files
+	nodes map[string]*proc
 }
 
 // corePort, csPort and adminPort place node N (1-based).
@@ -267,9 +259,9 @@ func corePort(n int) int  { return 18000 + n }
 func csPort(n int) int    { return 17000 + n }
 func adminPort(n int) int { return 19100 + n }
 
-// newCluster resets Postgres and Redis DB 2 and, in kafka mode, creates this test's topics. Every
-// process it starts is stopped when the test ends.
-func newCluster(t *testing.T, busMode string) *cluster {
+// newCluster resets Postgres and Redis DB 2. Every process it starts is stopped when the test
+// ends.
+func newCluster(t *testing.T) *cluster {
 	t.Helper()
 	stopAll()
 	ctx := context.Background()
@@ -283,12 +275,7 @@ func newCluster(t *testing.T, busMode string) *cluster {
 	if err := rdb.FlushDB(ctx).Err(); err != nil {
 		t.Fatal(err)
 	}
-	c := &cluster{t: t, bus: busMode, dir: t.TempDir(), home: t.TempDir(), nodes: map[string]*proc{}}
-	if busMode == "kafka" {
-		c.topics = bus.Topics{Prefix: fmt.Sprintf("e2e.%d.", rand.Int64())}
-		c.run(60*time.Second, "kafka", "init", "--topic-prefix", c.topics.Prefix)
-		t.Cleanup(func() { dropTopics(c.topics) })
-	}
+	c := &cluster{t: t, dir: t.TempDir(), home: t.TempDir(), nodes: map[string]*proc{}}
 	t.Cleanup(func() {
 		if t.Failed() {
 			for name, p := range c.nodes {
@@ -300,31 +287,13 @@ func newCluster(t *testing.T, busMode string) *cluster {
 	return c
 }
 
-// dropTopics deletes a kafka test's topics and groups.
-func dropTopics(tp bus.Topics) {
-	cl, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
-	if err != nil {
-		return
-	}
-	defer cl.Close()
-	adm := kadm.NewClient(cl)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	adm.DeleteTopics(ctx, tp.Committed(), tp.DLQ(), tp.Stats(), tp.DrillISR3())
-	adm.DeleteGroups(ctx, tp.Groups()...)
-}
-
 // args builds a node's command line.
 func (c *cluster) args(name string) []string {
 	n, _ := strconv.Atoi(name[len(name)-1:])
 	switch {
 	case strings.HasPrefix(name, "core-"):
-		a := []string{"core", "--node", "e2e-" + name, "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(n)),
-			"--media-dir", filepath.Join(c.dir, "media"), "--bus", c.bus}
-		if c.bus == "kafka" {
-			a = append(a, "--topic-prefix", c.topics.Prefix)
-		}
-		return a
+		return []string{"core", "--node", "e2e-" + name, "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(n)),
+			"--media-dir", filepath.Join(c.dir, "media")}
 	case strings.HasPrefix(name, "cs-"):
 		cores := []string{}
 		for _, k := range []int{n, 3 - n, 3} { // own core first, like demo.sh
@@ -334,8 +303,6 @@ func (c *cluster) args(name string) []string {
 		}
 		return []string{"cs", "--node", "e2e-" + name, "--listen", fmt.Sprintf("127.0.0.1:%d", csPort(n)),
 			"--admin", fmt.Sprintf("127.0.0.1:%d", adminPort(n)), "--core", strings.Join(cores, ",")}
-	case name == "stats":
-		return []string{"stats", "--topic-prefix", c.topics.Prefix, "--instance", "e2e"}
 	}
 	c.t.Fatalf("unknown node %s", name)
 	return nil
@@ -366,7 +333,7 @@ func (c *cluster) startFailing(name string, args ...string) string {
 	return p.log()
 }
 
-// readyURL is the node's /readyz, or "" for a node without one (stats).
+// readyURL is the node's /readyz, or "" for a node without one.
 func readyURL(name string) string {
 	n, _ := strconv.Atoi(name[len(name)-1:])
 	switch {
@@ -378,7 +345,7 @@ func readyURL(name string) string {
 	return ""
 }
 
-// waitReady polls the node's /readyz until 200 (stats: until it logs that it counts).
+// waitReady polls the node's /readyz until 200.
 func (c *cluster) waitReady(name string) {
 	c.t.Helper()
 	p := c.nodes[name]
@@ -387,22 +354,16 @@ func (c *cluster) waitReady(name string) {
 		if !p.alive() {
 			c.t.Fatalf("%s exited while starting: %v\n%s", name, p.err, tail(p.log(), 40))
 		}
-		if u == "" {
-			return strings.Contains(p.log(), "counting")
-		}
 		code, _ := httpGet(u, nil)
 		return code == http.StatusOK
 	})
 }
 
-// up starts the standard topology: core-1, core-2 (+ stats in kafka mode), cs-1, cs-2.
+// up starts the standard topology: core-1, core-2, cs-1, cs-2.
 func (c *cluster) up() {
 	c.t.Helper()
 	c.start("core-1")
 	c.start("core-2")
-	if c.bus == "kafka" {
-		c.start("stats")
-	}
 	c.start("cs-1")
 	c.start("cs-2")
 	c.waitBalanced(2)
@@ -415,20 +376,6 @@ func (c *cluster) waitBalanced(n int) {
 	eventually(c.t, 30*time.Second, fmt.Sprintf("partitions split %v", want), func() bool {
 		return fmt.Sprint(partitionCounts(c.t)) == fmt.Sprint(want)
 	})
-}
-
-// run executes a one-shot zalo command (kafka init/status, poison...) and returns its output.
-func (c *cluster) run(timeout time.Duration, args ...string) string {
-	c.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = env(c.home)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		c.t.Fatalf("zalo %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
-	return string(out)
 }
 
 // ---- partitions ------------------------------------------------------------------------------
@@ -764,7 +711,7 @@ func vars(t *testing.T, base, name string) int64 {
 // compose runs a docker compose command in the repository.
 func compose(t *testing.T, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("docker", append([]string{"compose", "--profile", "kafka"}, args...)...)
+	cmd := exec.Command("docker", append([]string{"compose"}, args...)...)
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {

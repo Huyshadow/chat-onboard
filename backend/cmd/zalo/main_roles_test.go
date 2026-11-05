@@ -54,22 +54,6 @@ func TestRunMigrateUnreachable(t *testing.T) {
 	}
 }
 
-// TestCrashAfterPublishExits3: the --chaos-crash-after-publish hook must end the process with
-// exit code 3, which is what scripts/demo.sh chaos-publish looks for. A hook that returned
-// normally would let the pump delete the outbox rows and the drill would show nothing.
-func TestCrashAfterPublishExits3(t *testing.T) {
-	var code = -1
-	old := exitProcess
-	exitProcess = func(c int) { code = c }
-	defer func() { exitProcess = old }()
-	if err := crashAfterPublish(); err != nil {
-		t.Fatal(err)
-	}
-	if code != 3 {
-		t.Fatalf("exit code = %d, want 3", code)
-	}
-}
-
 // csArgs returns runCS arguments for a node on free loopback ports, and its client and admin
 // addresses.
 func csArgs(node string, extra ...string) (args []string, addr, admin string) {

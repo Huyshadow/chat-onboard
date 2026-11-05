@@ -15,7 +15,7 @@ import (
 )
 
 // stdoutCapture collects everything the code under test prints to os.Stdout, which the role
-// functions (runMigrate, runCert, the kafka subcommands, ...) write to directly. It is a file,
+// functions (runMigrate, runCert, ...) write to directly. It is a file,
 // not a pipe, so a write that has returned is already visible to String.
 type stdoutCapture struct {
 	f   *os.File

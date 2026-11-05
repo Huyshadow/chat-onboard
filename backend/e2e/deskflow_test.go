@@ -25,7 +25,7 @@ func TestDeskFlowLive(t *testing.T) {
 	if _, err := os.Stat(lab); err != nil {
 		t.Skipf("DeskFlow lab not found at %s: the DeskFlow integration check did NOT run", lab)
 	}
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	cmd := exec.Command("pnpm", "exec", "vitest", "run", "--config", "vitest.lab.config.ts", "tests/lab/zalo-live.lab.ts")
 	cmd.Dir = dir
