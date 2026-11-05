@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
-import { encodeBitmap, planChunks } from '../../src/chat/media/chunks';
+import { encodeBitmap, planChunks } from '../../src/chat/adapters/media/chunks';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const headerRecord = (headers: Headers) => {
