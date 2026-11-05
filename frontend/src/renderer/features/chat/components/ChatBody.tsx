@@ -4,7 +4,7 @@ import type { DesktopRendererAccess } from '../../../lib/desktop-chat-access';
 import { trailing } from '../../../lib/trailing';
 import type { ChatCachePort } from '../application/chat-access';
 import { ConversationView } from './ConversationView';
-import type { SearchHit } from '../search/search-core';
+import type { SearchHit } from '../adapters/search/search-core';
 
 function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);

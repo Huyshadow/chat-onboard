@@ -2,8 +2,8 @@ import 'fake-indexeddb/auto';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openChatCache, type ChatCache } from '../../src/renderer/features/chat/adapters/cache/cache-db';
-import { createChatSearch } from '../../src/renderer/features/chat/search/search-client';
-import { searchCache } from '../../src/renderer/features/chat/search/search-core';
+import { createChatSearch } from '../../src/renderer/features/chat/adapters/search/search-client';
+import { searchCache } from '../../src/renderer/features/chat/adapters/search/search-core';
 
 type Handlers = { onsuccess?: () => void; onerror?: () => void; onblocked?: () => void; onupgradeneeded?: () => void; result?: unknown; error?: unknown };
 

@@ -1,5 +1,5 @@
-import { openChatCache, type ChatCache } from '../adapters/cache/cache-db';
-import { SearchRequest, type SearchReply } from '../adapters/cache/cache-schema';
+import { openChatCache, type ChatCache } from '../cache/cache-db';
+import { SearchRequest, type SearchReply } from '../cache/cache-schema';
 import { searchCache } from './search-core';
 
 // A dedicated Web Worker: no DOM, no Node (nodeIntegrationInWorker is false), same origin as the page,

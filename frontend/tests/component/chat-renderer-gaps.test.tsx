@@ -6,7 +6,7 @@ import { ChatPanel } from '../../src/renderer/features/chat/components/ChatPanel
 import { AttachmentView } from '../../src/renderer/features/chat/components/AttachmentView';
 import { useDraft } from '../../src/renderer/features/chat/hooks/useDraft';
 import { useScrollAnchor } from '../../src/renderer/features/chat/hooks/useScrollAnchor';
-import type { SearchHit } from '../../src/renderer/features/chat/search/search-core';
+import type { SearchHit } from '../../src/renderer/features/chat/adapters/search/search-core';
 
 const env = vi.hoisted(() => ({ cache: null as FakeCache | null, search: null as null | ((identity: string, query: string) => Promise<SearchHit[] | null>) }));
 
@@ -14,7 +14,7 @@ vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({
   openChatCache: () => (env.cache ? Promise.resolve(env.cache) : Promise.reject(new Error('no IndexedDB'))),
 }));
 
-vi.mock('../../src/renderer/features/chat/search/search-client', () => ({
+vi.mock('../../src/renderer/features/chat/adapters/search/search-client', () => ({
   createChatSearch: () => ({ search: (identity: string, query: string) => env.search!(identity, query), dispose: () => undefined }),
 }));
 
