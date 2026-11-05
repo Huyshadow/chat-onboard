@@ -11,7 +11,7 @@ import { createChatMedia } from '../adapters/chat/chat-media';
 import { createDbHost } from '../adapters/db/db-host';
 import { createKeyStore } from '../adapters/db/key-store';
 import { spawnDbWorker } from '../adapters/db/spawn-db';
-import { createPortBroker } from '../ports/port-broker';
+import { createPortBroker } from '../adapters/ports/port-broker';
 import { spawnChatWorker } from '../adapters/chat/spawn-chat';
 import { chatDirFor, makeChatHandlers } from '../adapters/ipc/handlers/chat';
 import { registerMediaProtocol } from '../adapters/media/media-protocol';

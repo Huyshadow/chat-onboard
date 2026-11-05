@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPortBroker, type HostEndpoint } from '../../../src/main/ports/port-broker';
+import { createPortBroker, type HostEndpoint } from '../../../src/main/adapters/ports/port-broker';
 import { createLogger } from '../../../src/platform/logger';
 import { EVENTS } from '../../../src/shared/ipc/channel-names';
 
