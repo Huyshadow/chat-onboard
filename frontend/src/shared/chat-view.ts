@@ -20,3 +20,9 @@ export interface ChatViewSnapshot {
   conversations: number[];
   messages: ChatViewMessage[];
 }
+
+export type ChatViewAction =
+  | { type: 'configure'; user: string; server: string }
+  | { type: 'send'; convId: number; body: string; requestKey: string }
+  | { type: 'retry'; clientMsgId: string }
+  | { type: 'signOut' };

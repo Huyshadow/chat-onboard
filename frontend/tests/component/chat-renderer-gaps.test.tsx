@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fail, fakeDesktop, ok } from '../helpers/fake-desktop';
-import { api, bodies, composer, conv, convList, createFakeCache, flush, msg, ONLINE, openConversation, page, signedIn, type FakeCache } from './chat-fixtures';
+import { api, bodies, composer, conv, convList, createFakeCache, flush, msg, ONLINE, openConversation, page, signedIn, type FakeCache, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/components/ChatPanel';
 import { AttachmentView } from '../../src/renderer/features/chat/components/AttachmentView';
 import { useDraft } from '../../src/renderer/features/chat/hooks/useDraft';
@@ -38,7 +38,7 @@ describe('ChatPanel controls', () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'unavailable' }));
     api.chat.conversations.mockResolvedValue(ok({ items: [] }));
     api.chat.configure.mockResolvedValueOnce(ok(ONLINE));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith({ user: 'bob', server: 'localhost:7001' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
@@ -47,7 +47,7 @@ describe('ChatPanel controls', () => {
   it('the sign-in server box is editable and sent as typed', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
     api.chat.configure.mockResolvedValue(fail('E_VALIDATION'));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'bob' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Server' }), { target: { value: 'localhost:7002' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -58,7 +58,7 @@ describe('ChatPanel controls', () => {
     signedIn([conv(1), conv(7)]);
     api.chat.messages.mockResolvedValue(page([msg(4, { convId: 7, body: 'gặp nhé' })]));
     env.search = async () => [{ convId: 7, seq: 4, sender: 'alice', body: 'gặp nhé', ts: 4 }];
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await flush();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search messages' }), { target: { value: 'gap' } });
     fireEvent.click(await convList().findByText('gặp nhé'));
@@ -69,7 +69,7 @@ describe('ChatPanel controls', () => {
   it('the Send button sends the trimmed draft', async () => {
     signedIn();
     api.chat.send.mockResolvedValue(ok({ seq: 1 } as never));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation();
     fireEvent.change(composer(), { target: { value: '  hello  ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -92,7 +92,7 @@ describe('ChatPanel controls', () => {
     signedIn();
     api.chat.messages.mockResolvedValueOnce(page([msg(5), msg(6)], true));
     api.chat.messages.mockResolvedValueOnce(page([msg(3), msg(4)], false));
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await openConversation();
     expect(bodies()).toEqual(['m5', 'm6']);
     await act(async () => callback([{ isIntersecting: false }] as IntersectionObserverEntry[], {} as IntersectionObserver));

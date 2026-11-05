@@ -1,0 +1,45 @@
+import type { ChatViewAction, ChatViewSnapshot } from '../../../../shared/chat-view';
+import type { CachedRow, ViewMessage } from './history-model';
+
+export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };
+
+export interface HistoryPage {
+  messages: ViewMessage[];
+  hasMore: boolean;
+}
+
+export interface HistoryQuery {
+  convId: number;
+  beforeSeq?: number;
+  limit: number;
+}
+
+/** The renderer-side cache as the coordinators and panel see it: an optimisation, never the source of truth. */
+export interface ChatCachePort {
+  recent(identity: string, convId: number, limit?: number): Promise<CachedRow[]>;
+  putMessages(identity: string, messages: readonly ViewMessage[]): Promise<void>;
+  loadDraft(identity: string, convId: number): Promise<string>;
+  saveDraft(identity: string, convId: number, text: string): Promise<void>;
+  clearIdentity(identity: string): Promise<void>;
+  close(): void;
+}
+
+/** Desktop only: durable history and read marking live in the chat process. */
+export interface DesktopChatAccess {
+  kind: 'desktop';
+  history: {
+    messages(query: HistoryQuery): Promise<AccessResult<HistoryPage>>;
+    onChanged(listener: (event: { convId: number }) => void): () => void;
+  };
+  read: { markRead(convId: number): Promise<unknown> };
+  cache: { open(): Promise<ChatCachePort> };
+}
+
+/** Browser only: a polled snapshot and a few actions; no history, cache, drafts or search. */
+export interface BrowserChatAccess {
+  kind: 'browser';
+  snapshot(convId?: number): Promise<ChatViewSnapshot>;
+  action(action: ChatViewAction, convId?: number): Promise<ChatViewSnapshot>;
+}
+
+export type ChatAccess = DesktopChatAccess | BrowserChatAccess;

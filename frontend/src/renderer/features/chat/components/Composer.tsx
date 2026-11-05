@@ -1,20 +1,21 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { desktop } from '../../../lib/desktop';
+import type { DesktopRendererAccess } from '../../../lib/desktop-chat-access';
 import { composerHint } from '../utils/attachment-display';
-import type { ChatCache } from '../cache/cache-db';
+import type { ChatCachePort } from '../application/chat-access';
 import { chatMessageFor } from '../utils/ui-copy';
 import { useDraft } from '../hooks/useDraft';
 import { MAX_CHAT_BODY } from '../../../../shared/limits';
 
 export interface ComposerProps {
+  access: Pick<DesktopRendererAccess, 'chat'>;
   identity: string;
   convId: number;
-  cache: ChatCache | null;
+  cache: ChatCachePort | null;
   sendBlockedBy?: string | undefined;
   onError(message: string | null): void;
 }
 
-export function Composer({ identity, convId, cache, sendBlockedBy, onError }: ComposerProps) {
+export function Composer({ access, identity, convId, cache, sendBlockedBy, onError }: ComposerProps) {
   const [draft, setDraft] = useDraft(cache, identity, convId);
   const [sending, setSending] = useState(false);
   // One idempotency key per draft: a retry of a send that timed out reuses it; editing makes a new one.
@@ -29,7 +30,7 @@ export function Composer({ identity, convId, cache, sendBlockedBy, onError }: Co
     onError(null);
     setSending(true);
     sendId.current ??= crypto.randomUUID();
-    const res = await desktop.chat.send({ convId, body, requestKey: sendId.current });
+    const res = await access.chat.send({ convId, body, requestKey: sendId.current });
     setSending(false);
     if (!res.ok) {
       onError(chatMessageFor(res.error.code));
@@ -46,7 +47,7 @@ export function Composer({ identity, convId, cache, sendBlockedBy, onError }: Co
     setSending(true);
     const caption = draft.trim();
     attachId.current ??= crypto.randomUUID();
-    const res = await desktop.chat.attach({ convId, requestKey: attachId.current, ...(caption && { caption }) });
+    const res = await access.chat.attach({ convId, requestKey: attachId.current, ...(caption && { caption }) });
     setSending(false);
     if (!res.ok) {
       onError(chatMessageFor(res.error.code));

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { memo } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop } from '../helpers/fake-desktop';
-import { api, composer, flush, msg, ONLINE, openConversation, page, range, signedIn } from './chat-fixtures';
+import { api, composer, flush, msg, ONLINE, openConversation, page, range, signedIn, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/components/ChatPanel';
 import { rowKey } from '../../src/renderer/features/chat/utils/model';
 import type { ChatBodyProps } from '../../src/renderer/features/chat/components/ChatBody';
@@ -48,7 +48,7 @@ async function openWithUploads() {
   signedIn();
   const uploading = (id: string) => msg(0, { seq: null, clientMsgId: id, sender: 'bob', mine: true, state: 'uploading', body: '', attachment: { ...IMAGE, name: `${id}.png` } });
   api.chat.messages.mockResolvedValue(page([...range(1, 100), uploading('c1'), uploading('c2')]));
-  render(<ChatPanel />);
+  render(<ChatPanel access={desktopAccess()} />);
   await openConversation(1);
   expect(renders.rows.size).toBe(102);
 }
@@ -73,7 +73,7 @@ describe('ChatPanel render cost (P2)', () => {
 
   it('a status event equal to the current one does not re-render the panel', async () => {
     signedIn();
-    render(<ChatPanel />);
+    render(<ChatPanel access={desktopAccess()} />);
     await flush();
     const before = renders.body;
     act(() => fakeDesktop.emit('chatStatus', { ...ONLINE }));

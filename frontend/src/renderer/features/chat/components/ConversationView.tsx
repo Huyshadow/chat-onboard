@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ChatStatus } from '../../../../shared/ipc/channels/chat';
 import type { IpcResult } from '../../../../shared/ipc/errors';
-import { desktop } from '../../../lib/desktop';
+import type { DesktopRendererAccess } from '../../../lib/desktop-chat-access';
 import type { UploadProgress } from '../utils/attachment-display';
-import type { ChatCache } from '../cache/cache-db';
+import type { ChatCachePort } from '../application/chat-access';
 import { Composer } from './Composer';
 import { MessageRow, type RowActions } from './MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
@@ -12,28 +12,29 @@ import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
 
 export interface ConversationViewProps {
+  access: DesktopRendererAccess;
   identity: string;
   convId: number;
-  cache: ChatCache | null;
+  cache: ChatCachePort | null;
   visible: boolean;
   sendBlockedBy?: string | undefined;
 }
 
-export function ConversationView({ identity, convId, cache, visible, sendBlockedBy }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy }: ConversationViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
   // Bumped each time chat comes back online: an image that failed while offline gets another try.
   const [onlineEpoch, setOnlineEpoch] = useState(0);
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
-  const { messages, hasMore, loadOlder } = useConversationMessages({ identity, convId, cache, visible, scroll, onError: setError });
+  const { messages, hasMore, loadOlder } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
 
   // Runs after React wrote the DOM but before the browser paints, so neither correction is visible.
   useLayoutEffect(() => scroll.settle(), [messages, scroll]);
 
   useEffect(
     () =>
-      desktop.chat.onUploadProgress(({ clientMsgId, done, total }) => {
+      access.chat.onUploadProgress(({ clientMsgId, done, total }) => {
         setProgress((current) => {
           const next = new Map(current);
           if (done >= total) next.delete(clientMsgId);
@@ -41,16 +42,16 @@ export function ConversationView({ identity, convId, cache, visible, sendBlocked
           return next;
         });
       }),
-    [],
+    [access],
   );
 
   useEffect(() => {
     let last: ChatStatus['state'] | null = null;
-    return desktop.chat.onStatus((status) => {
+    return access.chat.onStatus((status) => {
       if (status.state === 'online' && last !== 'online') setOnlineEpoch((n) => n + 1);
       last = status.state;
     });
-  }, []);
+  }, [access]);
 
   const actions = useMemo<RowActions>(() => {
     const report = async (call: Promise<IpcResult<unknown, string>>) => {
@@ -59,12 +60,12 @@ export function ConversationView({ identity, convId, cache, visible, sendBlocked
       if (!res.ok) setError(chatMessageFor(res.error.code));
     };
     return {
-      retry: (clientMsgId) => void report(desktop.chat.retry(clientMsgId)),
-      discard: (clientMsgId) => void report(desktop.chat.discard(clientMsgId)),
-      save: (mediaId) => void report(desktop.chat.saveAttachment(mediaId)),
+      retry: (clientMsgId) => void report(access.chat.retry(clientMsgId)),
+      discard: (clientMsgId) => void report(access.chat.discard(clientMsgId)),
+      save: (mediaId) => void report(access.chat.saveAttachment(mediaId)),
       onMediaLoad: scroll.onMediaLoad,
     };
-  }, [scroll]);
+  }, [access, scroll]);
 
   return (
     <section aria-label={`Conversation ${convId}`} className="chat-conv">
@@ -88,7 +89,7 @@ export function ConversationView({ identity, convId, cache, visible, sendBlocked
       </ol>
       <div className="chat-dock">
         {error && <p role="alert">{error}</p>}
-        <Composer identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} onError={setError} />
+        <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} onError={setError} />
       </div>
     </section>
   );

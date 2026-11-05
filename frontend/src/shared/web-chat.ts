@@ -1,5 +1,5 @@
 import { z } from 'zod/mini';
-import type { ChatViewMessage, ChatViewSnapshot } from './chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from './chat-view';
 import { MAX_CHAT_BODY } from './limits';
 
 const Id = z.number().check(z.int(), z.minimum(1));
@@ -20,9 +20,5 @@ export type WebChatSnapshot = ChatViewSnapshot;
 const snapshotConforms: z.ZodMiniType<ChatViewSnapshot> = WebChatSnapshot;
 void messageConforms;
 void snapshotConforms;
-export type WebAction =
-  | { type: 'configure'; user: string; server: string }
-  | { type: 'send'; convId: number; body: string; requestKey: string }
-  | { type: 'retry'; clientMsgId: string }
-  | { type: 'signOut' };
+export type WebAction = ChatViewAction;
 export const SIGNED_OUT: WebChatSnapshot = { state: 'off', user: null, server: null, node: null, conversations: [], messages: [] };

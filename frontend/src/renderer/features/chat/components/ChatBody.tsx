@@ -1,28 +1,27 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import type { Conversation } from '../../../../shared/ipc/channels/chat';
-import { desktop } from '../../../lib/desktop';
+import type { DesktopRendererAccess } from '../../../lib/desktop-chat-access';
 import { trailing } from '../../../lib/trailing';
-import type { ChatCache } from '../cache/cache-db';
+import type { ChatCachePort } from '../application/chat-access';
 import { ConversationView } from './ConversationView';
-import { createChatSearch } from '../search/search-client';
 import type { SearchHit } from '../search/search-core';
 
-function useConversations(identity: string): Conversation[] | null {
+function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   useEffect(() => {
     let alive = true;
     const load = () =>
-      void desktop.chat.conversations().then((res) => {
+      void access.chat.conversations().then((res) => {
         if (alive && res.ok) setConversations(res.data.items);
       });
     // A catch-up sends one change per conversation and per message; the list only needs the last state.
     const refresh = trailing(load, 50);
     // Subscribe, then load: a change in between still triggers a reload.
-    const off = desktop.chat.onChanged(() => refresh());
+    const off = access.chat.onChanged(() => refresh());
     // Coming (back) online also reloads: a reconnect announces only conversations that moved, so a first load
     // that failed (a worker still opening its store, or restarting) would otherwise never be retried.
     let wasOnline = false;
-    const offStatus = desktop.chat.onStatus((status) => {
+    const offStatus = access.chat.onStatus((status) => {
       const online = status.state === 'online';
       if (online && !wasOnline) refresh();
       wasOnline = online;
@@ -34,13 +33,13 @@ function useConversations(identity: string): Conversation[] | null {
       off();
       offStatus();
     };
-  }, [identity]);
+  }, [access, identity]);
   return conversations;
 }
 
-function useMessageSearch(identity: string, query: string): SearchHit[] | null {
+function useMessageSearch(access: DesktopRendererAccess, identity: string, query: string): SearchHit[] | null {
   const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const search = useMemo(() => createChatSearch(), []);
+  const search = useMemo(() => access.search.create(), [access]);
 
   useEffect(() => () => search.dispose(), [search]);
 
@@ -64,17 +63,18 @@ function useMessageSearch(identity: string, query: string): SearchHit[] | null {
 }
 
 export interface ChatBodyProps {
+  access: DesktopRendererAccess;
   identity: string;
-  cache: ChatCache | null;
+  cache: ChatCachePort | null;
   visible: boolean;
   sendBlockedBy?: string | undefined;
 }
 
-export const ChatBody = memo(function ChatBody({ identity, cache, visible, sendBlockedBy }: ChatBodyProps) {
-  const conversations = useConversations(identity);
+export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy }: ChatBodyProps) {
+  const conversations = useConversations(access, identity);
   const [selected, setSelected] = useState<number | null>(null);
   const [query, setQuery] = useState('');
-  const hits = useMessageSearch(identity, query);
+  const hits = useMessageSearch(access, identity, query);
 
   return (
     <div className="chat-layout">
@@ -119,7 +119,7 @@ export const ChatBody = memo(function ChatBody({ identity, cache, visible, sendB
           <p className="empty">Pick a conversation to start.</p>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} />
       )}
     </div>
   );

@@ -1,20 +1,20 @@
 import { useState, type FormEvent } from 'react';
 import type { ChatStatus } from '../../../../shared/ipc/channels/chat';
-import { desktop } from '../../../lib/desktop';
+import type { DesktopRendererAccess } from '../../../lib/desktop-chat-access';
 import { ChatBody } from './ChatBody';
 import { BLOCKED_STATES, chatMessageFor, chatStateCopy, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
 import { avatarInitial, describeStatus, identityOf, statusTone } from '../utils/model';
 import { useChatCache } from '../hooks/useChatCache';
 import { useChatStatus } from '../hooks/useChatStatus';
 
-export function ChatPanel({ visible = true }: { visible?: boolean }) {
-  const [status, setStatus] = useChatStatus();
+export function ChatPanel({ visible = true, access }: { visible?: boolean; access: DesktopRendererAccess }) {
+  const [status, setStatus] = useChatStatus(access);
   const [error, setError] = useState<string | null>(null);
-  const cache = useChatCache();
+  const cache = useChatCache(access);
 
   async function signOut() {
     const identity = status ? identityOf(status) : null;
-    const res = await desktop.chat.configure(null);
+    const res = await access.chat.configure(null);
     if (res.ok) {
       setStatus(res.data);
       if (identity) await cache?.clearIdentity(identity);
@@ -24,7 +24,7 @@ export function ChatPanel({ visible = true }: { visible?: boolean }) {
   async function tryAgain() {
     if (!status?.user || !status.server) return;
     setError(null);
-    const res = await desktop.chat.configure({ user: status.user, server: status.server });
+    const res = await access.chat.configure({ user: status.user, server: status.server });
     if (res.ok) setStatus(res.data);
     else setError(chatMessageFor(res.error.code));
   }
@@ -43,7 +43,7 @@ export function ChatPanel({ visible = true }: { visible?: boolean }) {
               Try again
             </button>
           )}
-          {(state === 'key_lost' || state === 'db_failed') && <ResetChatData onReset={setStatus} />}
+          {(state === 'key_lost' || state === 'db_failed') && <ResetChatData access={access} onReset={setStatus} />}
           <button type="button" className="btn-ghost" onClick={() => void signOut()}>
             Sign out
           </button>
@@ -56,7 +56,7 @@ export function ChatPanel({ visible = true }: { visible?: boolean }) {
   return (
     <section aria-label="Chat" className="chat">
       {status.state === 'off' || !identity ? (
-        <SignIn onSignedIn={setStatus} />
+        <SignIn access={access} onSignedIn={setStatus} />
       ) : (
         <>
           <header className="chat-header">
@@ -79,7 +79,7 @@ export function ChatPanel({ visible = true }: { visible?: boolean }) {
               Sign out
             </button>
           </header>
-          <ChatBody identity={identity} cache={cache} visible={visible} />
+          <ChatBody access={access} identity={identity} cache={cache} visible={visible} />
         </>
       )}
       {error && <p role="alert">{error}</p>}
@@ -91,7 +91,7 @@ function isBlocked(state: ChatStatus['state']): state is BlockedState {
   return (BLOCKED_STATES as readonly string[]).includes(state);
 }
 
-function ResetChatData({ onReset }: { onReset(status: ChatStatus): void }) {
+function ResetChatData({ access, onReset }: { access: DesktopRendererAccess; onReset(status: ChatStatus): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -100,7 +100,7 @@ function ResetChatData({ onReset }: { onReset(status: ChatStatus): void }) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const res = await desktop.chat.resetData();
+    const res = await access.chat.resetData();
     setBusy(false);
     if (res.ok) onReset(res.data);
     else setError(resetMessageFor(res.error.code));
@@ -128,7 +128,7 @@ function ResetChatData({ onReset }: { onReset(status: ChatStatus): void }) {
   );
 }
 
-function SignIn({ onSignedIn }: { onSignedIn(status: ChatStatus): void }) {
+function SignIn({ access, onSignedIn }: { access: DesktopRendererAccess; onSignedIn(status: ChatStatus): void }) {
   const [user, setUser] = useState('');
   const [server, setServer] = useState('localhost:7001');
   const [error, setError] = useState<string | null>(null);
@@ -136,7 +136,7 @@ function SignIn({ onSignedIn }: { onSignedIn(status: ChatStatus): void }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    const res = await desktop.chat.configure({ user: user.trim().toLowerCase(), server: server.trim() });
+    const res = await access.chat.configure({ user: user.trim().toLowerCase(), server: server.trim() });
     if (res.ok) onSignedIn(res.data);
     else setError(chatMessageFor(res.error.code));
   }
