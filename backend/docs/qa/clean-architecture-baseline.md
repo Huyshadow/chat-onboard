@@ -1,5 +1,7 @@
 # Clean Architecture baseline — Task 1
 
+> **Note 2026-11-05:** Kafka was removed from the backend ([design](../superpowers/specs/2026-11-05-remove-kafka-design.md)). The Kafka record and the skipped-test sections below describe the pre-removal baseline; post-removal results are in [kafka-removal-results.md](kafka-removal-results.md).
+
 ## Result and ownership
 
 Repository: `chat-onboard/backend`; task branch `refactor/backend-ca-01-baseline`, stacked on `refactor/backend-clean-architecture` ([documentation PR #2](https://github.com/Huyshadow/chat-onboard/pull/2)). Native execution selected by the user; one draft PR per task, targeting its predecessor. No merge, force-push or deployment authorized/performed.

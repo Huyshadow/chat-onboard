@@ -1,12 +1,12 @@
 # Whole-backend Clean Architecture Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Spec and plan accepted by the user on 2026-11-04. Native execution selected in the implementation session, with one draft stacked PR per task.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Spec and plan accepted by the user on 2026-11-04. Native execution selected in the implementation session, with one draft stacked PR per task. Kafka was removed first (see [Remove Kafka](2026-11-05-remove-kafka.md)), so this plan covers direct delivery only and Task 7 below is removed.
 
 **Goal:** Refactor every Go backend capability into explicit domain, application, adapter, and infrastructure layers while preserving current behavior.
 
 **Architecture:** Layers span the backend. Domain owns entities and pure rules; application owns use cases and narrow ports; adapters translate external contracts; infrastructure implements I/O. Migration proceeds through working slices, with atomic operations preserved and temporary bridges removed before completion.
 
-**Tech Stack:** Existing Go 1.26.10 module, pgx/Postgres, go-redis/Redis, franz-go/Kafka, existing etcd JSON gateway, filesystem, TCP and HTTP. No added runtime dependencies.
+**Tech Stack:** Existing Go 1.26.10 module, pgx/Postgres, go-redis/Redis, existing etcd JSON gateway, filesystem, TCP and HTTP. No added runtime dependencies.
 
 **Spec:** [Whole-backend design](../specs/2026-11-04-backend-clean-architecture-design.md)
 
@@ -25,7 +25,7 @@
 - CompleteMedia and initial job creation remain one database transaction.
 - Auth, E2EE, and TLS stay opt-in.
 - No schema changes are expected. Keep `migrations/001_init.sql` as the only schema system.
-- Preserve teaching comments, public contracts, Kafka records, client file formats, flags, defaults, metrics, and shutdown ordering.
+- Preserve teaching comments, public contracts, client file formats, flags, defaults, metrics, and shutdown ordering.
 - Test databases only: inspect ZALO_TEST_DB / ZALO_TEST_REDIS_DB; never truncate demo database `zalo` or Redis DB 0. Run integration packages serially with `-p 1`.
 - Every task includes wiring, corresponding moved tests, and removal of its obsolete bridges where consumers have migrated. Do not scaffold empty packages.
 
@@ -33,15 +33,15 @@
 
 1. An append commit succeeds but the reply is lost: retry returns the original identity/sequence, and delivery remains recoverable. Tasks 3, 4 and 6.
 2. An owner changes while a forwarded request is in flight: no forwarding loop or stale commit; sequence cache reloads safely. Tasks 3–5.
-3. An external effect completes before cancellation or crash: pump rows and saga jobs retain correct retry state without broken atomicity. Tasks 7 and 9.
+3. An external effect completes before cancellation or crash: saga jobs retain correct retry state without broken atomicity. Task 9.
 4. Type conversion changes a zero/nil field, timestamp, sealed byte slice, or error reference: old clients and stored state must still work. Tasks 1, 2, 4, 8 and 12.
-5. Shutdown overlaps background delivery, partition revocation, or cursor traffic: drain finishes before lease release, queues stay bounded, and no work is silently lost. Tasks 6–8 and 11.
+5. Shutdown overlaps background delivery or cursor traffic: drain finishes before lease release, queues stay bounded, and no work is silently lost. Tasks 6, 8 and 11.
 
 ## File and interface conventions
 
 Use the exact layer roots in the spec. The tables below list principal new files; a moved test keeps its basename next to the package under test, with cross-layer scenarios in an external `_test` package if needed. Where an old file contains multiple responsibilities, split it into the listed destination files rather than copying its whole body into each one.
 
-In signatures below, `chat`, `media`, `identity`, `delivery`, `conversation`, `audit`, and `stats` refer to `internal/domain/<name>`. `appchat` refers to `internal/application/chat`. Business records preserve all existing fields initially. Do not rename fields, alter units, change enum representations, or redesign SQL during extraction. A planned exported signature may be extended only when a real existing call requires it, with all consumers changed in the same task and the plan updated before committing.
+In signatures below, `chat`, `media`, `identity`, `delivery`, `conversation`, and `audit` refer to `internal/domain/<name>`. `appchat` refers to `internal/application/chat`. Business records preserve all existing fields initially. Do not rename fields, alter units, change enum representations, or redesign SQL during extraction. A planned exported signature may be extended only when a real existing call requires it, with all consumers changed in the same task and the plan updated before committing.
 
 Shared ports live in focused files under `internal/application/ports`; there is no all-purpose Repository or Services interface. Infrastructure constructors receive concrete pools/SDK clients from `cmd/zalo`, while use-case constructors receive ports. Expected domain-specific error mappings must be pinned before a concrete dependency is replaced.
 
@@ -60,14 +60,14 @@ Shared ports live in focused files under `internal/application/ports`; there is 
 
 ## Task 2: Extract domain entities and boundary mappings (phase 1)
 
-**Files:** Create `internal/domain/chat/{message,errors,validation}.go`, `internal/domain/conversation/{conversation,partition}.go`, `internal/domain/media/{media,job}.go`, `internal/domain/identity/{identity,keys}.go`, `internal/domain/delivery/{inbox,session,outbox}.go`, `internal/domain/audit/event.go`, `internal/domain/stats/counter.go`; create `internal/adapter/http/chat/mapping.go` and `internal/adapter/kafka/mapping.go`. Modify model consumers as each boundary is introduced; keep legacy wrappers outer-facing.
+**Files:** Create `internal/domain/chat/{message,errors,validation}.go`, `internal/domain/conversation/{conversation,partition}.go`, `internal/domain/media/{media,job}.go`, `internal/domain/identity/{identity,keys}.go`, `internal/domain/delivery/{inbox,session,outbox}.go`, `internal/domain/audit/event.go`; create `internal/adapter/http/chat/mapping.go`. Modify model consumers as each boundary is introduced; keep legacy wrappers outer-facing.
 
 **Consumes:** Contract records and existing store records.
-**Produces:** `chat.Message`, `chat.Attachment`, `chat.NewMessage`, `chat.Receipt`, `chat.OutOfOrderError`; `media.Media`, `media.Job`, `media.StepOutcome`; identity key/mail records; audit records; delivery inbox/session/outbox records; `stats.Counter`; `conversation.Partitions = 16` and `conversation.PartitionOf(convID int64) int` returning `int(convID % conversation.Partitions)`. The shared partition rule lives in domain, never application, so stats rules, sequencers, Kafka codecs and infrastructure can all use it without reversed dependencies. `chat.NewMessage` initially preserves `store.NewMessage` fields including sequence/epoch/partition; `chat.Message` preserves proto.Message fields. Domain records have no wire JSON tags or driver methods.
+**Produces:** `chat.Message`, `chat.Attachment`, `chat.NewMessage`, `chat.Receipt`, `chat.OutOfOrderError`; `media.Media`, `media.Job`, `media.StepOutcome`; identity key/mail records; audit records; delivery inbox/session/outbox records; `conversation.Partitions = 16` and `conversation.PartitionOf(convID int64) int` returning `int(convID % conversation.Partitions)`. The shared partition rule lives in domain, never application, so sequencers and infrastructure can both use it without reversed dependencies. `chat.NewMessage` initially preserves `store.NewMessage` fields including sequence/epoch/partition; `chat.Message` preserves proto.Message fields. Domain records have no wire JSON tags or driver methods.
 
 - [x] Add domain-rule tests for the existing identifier/body/filename/recall limits. Add mapper fixture tests for nil attachments, recalled originals, empty normal-kind values, millisecond timestamps and opaque sealed bytes; observe missing-function/test compilation failure before introducing each boundary.
-- [x] Extract pure rules and records; use explicit mappings in adapters and persistence codecs. Keep storage-specific records private to Postgres where they have no business meaning. Extract stats pure transitions from `internal/stats/stats.go` unchanged, replacing their sequencer helper dependency with `conversation.PartitionOf`. Move the partition rule in this task before extracting the counter; retain legacy sequencer constant/delegating function only for unmigrated callers until Task 14. Add `TestPartitionOfPreservesMapping` for every partition residue and representative conversation IDs, and retain `TestPartitionCountMatches` to check the database count against the domain constant.
-- [x] Run `go test -p 1 ./internal/domain/... ./internal/adapter/http/chat ./internal/adapter/kafka ./internal/contract/proto ./internal/architecture` and the existing affected legacy tests. Confirm round trips against Task 1 fixtures.
+- [x] Extract pure rules and records; use explicit mappings in adapters and persistence codecs. Keep storage-specific records private to Postgres where they have no business meaning. Move the partition rule in this task; retain legacy sequencer constant/delegating function only for unmigrated callers until Task 14. Add `TestPartitionOfPreservesMapping` for every partition residue and representative conversation IDs, and retain `TestPartitionCountMatches` to check the database count against the domain constant.
+- [x] Run `go test -p 1 ./internal/domain/... ./internal/adapter/http/chat ./internal/contract/proto ./internal/architecture` and the existing affected legacy tests. Confirm round trips against Task 1 fixtures.
 - [x] Commit as `refactor: separate business entities from wire and storage types`.
 
 ## Task 3: Preserve atomic append behind a repository port (phase 1)
@@ -118,17 +118,9 @@ Shared ports live in focused files under `internal/application/ports`; there is 
 - [ ] Run `go test -p 1 -race -v ./internal/application/delivery ./internal/infrastructure/redis ./internal/infrastructure/postgres ./internal/adapter/http/chat ./internal/architecture`; build core/CS roles. Verify notification-enabled lab and normal SkipNotify polling remain distinct.
 - [ ] Commit as `refactor: isolate direct delivery and outbox recovery`.
 
-## Task 7: Separate Kafka delivery and statistics (phase 3)
+## Task 7: Removed by the Kafka removal
 
-**Files:** Create `internal/application/delivery/{pump,pumps,consumer,replay,redrive}.go`, `internal/application/stats/{process,restore}.go`, `internal/application/ports/{broker,statistics}.go`, `internal/adapter/kafka/{delivery,stats,codec}.go`, `internal/infrastructure/kafka/{producer,consumer,topics,admin,restore}.go`; migrate `internal/bus` and remaining `internal/stats`; modify `cmd/zalo/{core,kafka,poison,slo}.go`.
-
-**Consumes:** Domain events/stats and Tasks 5–6 ports. **Produces:** `ports.EventProducer.Publish(context.Context,[]chat.Message) error`, `Close()`; `ports.PartitionOutbox.OutboxPartition(context.Context,int,int)([]chat.Message,error)` and `DeleteOutbox(context.Context,[]delivery.OutboxKey) error`; domain broker record/batch results for inbound handlers. EventProducer.Publish means one committed Kafka transaction for the whole batch. Stats processing exposes a whole consume-transform-produce-offset transaction capability implemented in Kafka infrastructure, not separate non-atomic methods.
-
-- [ ] Move existing bus/stats tests; add contract fixtures comparing Kafka key bytes, partition, headers and value JSON with Task 1. Retain current transactional IDs, consumer groups and topic names. Kafka record codecs, replay and topic provisioning use Task 2 `conversation.PartitionOf` / `conversation.Partitions`, not application/chat or a legacy sequencer helper.
-- [ ] Pin crash-after-publish-before-delete, cancellation after committed publish, fenced producer termination, rebalance/revocation, replay filtering, poison/DLQ and stats restore cases before replacing dependencies. Verify retry republishes retained rows and cannot acknowledge a later failed record early.
-- [ ] Extract application policy and SDK I/O without altering transaction/offset boundaries. Broker errors map to explicit port failure categories (fenced, transient, permanent) used by application decisions.
-- [ ] Run `go test -p 1 -race -v ./internal/application/delivery ./internal/application/stats ./internal/adapter/kafka ./internal/infrastructure/kafka ./internal/adapter/http/chat ./internal/architecture` with Kafka/Postgres/Redis; require `TestKafkaModeDelivers`, `TestKafkaModeDuplicateDeliveredOnce`, `TestKafkaModeRecallFlows` and `TestCounterExactAfterRestart` at moved paths.
-- [ ] Commit as `refactor: separate Kafka workflows and statistics from SDK operations`.
+Kafka delivery, the `zalo stats` role and the broker tooling were deleted before this migration continued; see [Remove Kafka](2026-11-05-remove-kafka.md). Direct delivery, the outbox and the sweeper are Task 6. Task numbers 8 to 14 are unchanged so references stay stable.
 
 ## Task 8: Extract media upload/download boundaries (phase 4)
 
@@ -188,9 +180,9 @@ Shared ports live in focused files under `internal/application/ports`; there is 
 
 ## Task 13: Migrate load, simulation, and remaining operational tooling (phase 7)
 
-**Files:** Create `internal/application/load/{run,check,device}.go`, `internal/application/simulation/{run,graph,user,observe,config}.go`, `internal/adapter/cli/{load,simulation,stats,audit,kafka}.go`, `internal/adapter/http/control/client.go`; migrate `internal/load`, `internal/sim`; modify `cmd/zalo/{load,sim,slo,kafka,poison,audit}.go` and applicable role tests.
+**Files:** Create `internal/application/load/{run,check,device}.go`, `internal/application/simulation/{run,graph,user,observe,config}.go`, `internal/adapter/cli/{load,simulation,audit}.go`, `internal/adapter/http/control/client.go`; migrate `internal/load`, `internal/sim`; modify `cmd/zalo/{load,sim,slo,audit}.go` and applicable role tests.
 
-**Consumes:** Client application, domain stats, broker/admin and control ports. **Produces:** Load/simulation orchestration APIs preserving current Run/config/result shapes except that external SDK/proto references become domain/application values. Terminal formatting, process-control transports and flag parsing remain outer-layer responsibilities; historical report JSON stays compatible.
+**Consumes:** Client application and control ports. **Produces:** Load/simulation orchestration APIs preserving current Run/config/result shapes except that external SDK/proto references become domain/application values. Terminal formatting, process-control transports and flag parsing remain outer-layer responsibilities; historical report JSON stays compatible.
 
 - [ ] Move existing load/sim tests including `internal/load/device_qa_test.go`, `internal/sim/fleet_report_test.go`, `media_failover_test.go` and `sim_test.go`. Add contract fixture checks for report JSON and command role/flag inventory.
 - [ ] Extract orchestration and presentation; use explicit clients/control ports and context cancellation. Retain scenario semantics; do not invoke destructive controls during planning or ordinary smoke validation.
@@ -199,7 +191,7 @@ Shared ports live in focused files under `internal/application/ports`; there is 
 
 ## Task 14: Remove bridges, refresh teaching material, and verify whole backend (phase 7)
 
-**Files:** Delete emptied legacy `internal/{proto,router,store,sequencer,fanout,relay,bus,inbox,registry,members,media,keys,auth,tlsx,e2ee,cli,stats,load,sim,breaker,ring,httpx,metrics,trace}` packages after caller migration; empty `internal/architecture/legacy.json`; update `README.md`, `docs/ONBOARDING.md`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills/zalo-backend/SKILL.md`, `.agents/skills/zalo-backend/SKILL.md` if separate copies, linked references, `docs/codegraph.md` in THIS worktree, `.github/workflows/gate.yml` and scripts with stale source paths. Keep migrations and internal/testenv in place, updating fixture imports only.
+**Files:** Delete emptied legacy `internal/{proto,router,store,sequencer,fanout,relay,inbox,registry,members,media,keys,auth,tlsx,e2ee,cli,load,sim,breaker,ring,httpx,metrics,trace}` packages after caller migration; empty `internal/architecture/legacy.json`; update `README.md`, `docs/ONBOARDING.md`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills/zalo-backend/SKILL.md`, `.agents/skills/zalo-backend/SKILL.md` if separate copies, linked references, `docs/codegraph.md` in THIS worktree, `.github/workflows/gate.yml` and scripts with stale source paths. Keep migrations and internal/testenv in place, updating fixture imports only.
 
 **Consumes:** All prior migrated capabilities. **Produces:** No legacy edges/aliases or dead implementations; accurate new package/request maps; final evidence report `docs/qa/clean-architecture-results.md` following docs/agent-output.md.
 
@@ -212,15 +204,15 @@ Shared ports live in focused files under `internal/application/ports`; there is 
 
 ## Common task finish and rollback rule
 
-For every task, run gofmt on touched Go files, relevant focused tests, architecture checks and `go build -o bin/zalo ./cmd/zalo` before committing. Temporary compatibility packages must delegate to one implementation. Update their task-owned allowance entries as consumers migrate. If tests fail, diagnose rather than weakening behavior checks. A whole atomic append, Kafka transaction or saga transition moves/reverts as one unit.
+For every task, run gofmt on touched Go files, relevant focused tests, architecture checks and `go build -o bin/zalo ./cmd/zalo` before committing. Temporary compatibility packages must delegate to one implementation. Update their task-owned allowance entries as consumers migrate. If tests fail, diagnose rather than weakening behavior checks. A whole atomic append or saga transition moves/reverts as one unit.
 
 ## Plan self-review
 
-Spec coverage: all eight design phases and all 26 original internal packages have an owner above. Contract/DTO separation is Tasks 1–2; durable message safety Tasks 3–7; media Tasks 8–9; identity/audit Task 10; CS/lifecycle Task 11; client/tools Tasks 12–13; cleanup/documentation/final evidence Task 14. The five review-focus cases have concrete tests or retained integration scenarios in their owning tasks.
+Spec coverage: all eight design phases and all 26 original internal packages have an owner above. Contract/DTO separation is Tasks 1–2; durable message safety Tasks 3–6; media Tasks 8–9; identity/audit Task 10; CS/lifecycle Task 11; client/tools Tasks 12–13; cleanup/documentation/final evidence Task 14. The five review-focus cases have concrete tests or retained integration scenarios in their owning tasks.
 
-Shared partition values/rules are defined in domain/conversation in Task 2, before their stats and Kafka consumers migrate. Task 12 persistence ports use domain/client snapshots; application owns mutations and infrastructure owns file codecs, so neither ports nor filesystem imports application/client.
+Shared partition values/rules are defined in domain/conversation in Task 2, before their consumers migrate. Task 12 persistence ports use domain/client snapshots; application owns mutations and infrastructure owns file codecs, so neither ports nor filesystem imports application/client.
 
-Domain and application ports never import use-case structs: Forwarder takes a domain request record, and Kafka capabilities describe whole transactions. Port methods retain current semantics and field shapes; implementation-specific constructors stay outside services. The plan deliberately preserves coarse atomic operations instead of introducing generic CRUD or a public unit-of-work abstraction.
+Domain and application ports never import use-case structs: Forwarder takes a domain request record. Port methods retain current semantics and field shapes; implementation-specific constructors stay outside services. The plan deliberately preserves coarse atomic operations instead of introducing generic CRUD or a public unit-of-work abstraction.
 
 ## Review and execution handoff
 

@@ -120,81 +120,6 @@ All additive: a field old clients don't know is ignored, and no v1 socket (DeskF
 | `ERROR` | code `rate_limited` + `retry_after_ms` | v2 only: this device sends faster than its per-device limit (20/s, burst 40); nothing was committed, resend after the wait. **A v1 socket gets plain `retry` instead** (`cs/compat.go` `errorForV1`), because a v1 client treats any code but `retry` as final. |
 | `SYNC_RESULT` | `more` | The page was cut: ask again from its last seq. A page is bounded by **200 rows and 512 KiB** encoded (`proto.SyncPageBytes`), so a short page can still be cut. A v1 client that ignores `more` keeps asking while INBOX's `last_seq` is ahead of its cursor. |
 
-## Kafka mode (ZL-M5)
-
-With `--bus=kafka`, every committed message (recalls included) goes outbox → pump → Kafka topic
-`msg.committed` → the `zalo-delivery` consumer group → the unchanged `Fanout.Deliver`. A counter
-(`zalo stats`) and a replay tool read the same topic. `--bus=direct` (the default) is exactly ZL-M4.
-Postgres stays the source of truth: the ACK still means "committed in Postgres", and Kafka only
-replaces the hop between "committed" and "delivered".
-
-```bash
-scripts/demo.sh up --bus=kafka   # Postgres, Redis, 3 Kafka brokers (:59092-59094), kafka-ui (:58080),
-                                 # `zalo kafka init`, core-1 core-2 (--bus kafka), zalo stats, cs-1 cs-2
-bin/zalo cli --user alice --device phone --cs 127.0.0.1:7001
-bin/zalo cli --user bob   --device pc    --cs 127.0.0.1:7002,127.0.0.1:7001
-# in alice:  send 1 hello via kafka
-bin/zalo kafka status            # brokers, leader/replicas/ISR per partition, group lag, DLQ size, outbox backlog
-scripts/demo.sh logs stats       # conv 1: 1 messages, 0 recalls, last seq 85
-open http://localhost:58080      # kafka-ui: topics, messages + headers, consumer groups
-```
-
-Other commands: `bin/zalo kafka poison [conv]`, `bin/zalo kafka dlq redrive`,
-`bin/zalo kafka replay --conv 1 [--since 10m] [--deliver]`, `scripts/demo.sh broker kill|start kafka-N`,
-`scripts/demo.sh freeze|thaw <node>`, `scripts/demo.sh chaos-publish <core>`.
-
-`docker compose down` wipes Kafka (the brokers have no volume): run `bin/zalo kafka init` again
-after it. `scripts/demo.sh down` only stops the containers and keeps the data.
-
-**Warning: a record typed into kafka-ui (or the console producer) lands in a different partition.**
-Our key is the conv id as 8 big-endian bytes and the pump sets the partition itself
-(`conv_id % 16`). A tool that hashes a text key with Kafka's default murmur2 partitioner picks some
-other partition, outside the per-conversation order. Such a record is also usually parked in the DLQ
-as poison (no `v` header, or a key that isn't 8 bytes; see `bus.Decode`). Use `bin/zalo kafka poison`
-to inject test records. It refuses a conversation that has members, since its fake message from
-"mallory" would reach real devices.
-
-### Switching modes
-
-- **kafka → direct is only safe once Kafka is drained.** A record the pump already published
-  (its outbox row is deleted) but `zalo-delivery` hasn't handled yet is never delivered by a
-  direct-mode core, because direct mode never reads Kafka. Recipients' inbox pointers aren't bumped
-  either, so SYNC/INBOX won't surface the message until the next message in that conversation, or
-  until kafka mode comes back. Procedure: stop sending, wait until `bin/zalo kafka status` shows
-  `outbox rows waiting: 0` and a `zalo-delivery` lag of at most one per partition (16 in total:
-  each partition's last commit marker, which consumers never see), then restart the last core in
-  direct mode.
-- **`docker compose down` with lag has the same risk**: it wipes the brokers (no volume), records
-  not yet delivered included. Drain first, as above.
-- **direct → kafka is safe.** Leftover outbox rows, even ones the sweeper backed off, are published
-  by the pump.
-- **Mixed mode (one core direct, one kafka) is refused at startup** (ZL-M6). Every core announces its bus
-  mode in the `seq:cores` directory, and a core whose mode differs from a live one exits with
-  "mixed bus modes are not supported". Before, it ran: delivery stayed safe (the direct core's sweeper
-  delivered and deleted rows of the kafka core's partitions, duplicates only), but those messages never
-  reached Kafka and the counter and replay came out short. To switch, stop every core first, as above.
-- **Other startup guards (ZL-M6):** a second core or CS with a `--node` name already live elsewhere refuses to
-  start (cores check `seq:cores`, a CS checks `PUBSUB NUMSUB cs:<node>`); `--chaos-skip-fanout` only runs in
-  direct mode and `--chaos-crash-after-publish` only in kafka mode; a core refuses a database whose
-  `partition_epoch` row count differs from `sequencer.Partitions`. Running cores skip per-message outbox `pg_notify`: direct mode polls the
-  durable rows every 100ms, while Kafka mode runs its pumps. Membership invalidations still use NOTIFY.
-
-### The nine Kafka drills
-
-Real output for each one is in `.run/drills.md` (gitignored) and the "Zalo Kafka Guide" artifact.
-
-| # | Do | You should see | Proves |
-|---|---|---|---|
-| 1 | `scripts/demo.sh broker kill kafka-2`, then send | `brokers alive: [1 3]`; every partition `isr` shrinks to 2; sends keep working. The first delivery after the kill took 5-20s (clients reconnect), later ones ~0.5s | Replication factor 3 + `min.insync.replicas` 2 survive one broker loss |
-| 2 | With kafka-2 still dead: `(echo x; sleep 8) \| docker compose exec -T kafka-1 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic drill.isr3 --producer-property acks=all` | `NOT_ENOUGH_REPLICAS` three times, then `NotEnoughReplicasException` in under a second. After `broker start kafka-2`, the same command works | `acks=all` + min ISR is checked at write time: the broker refuses a write it can't make durable |
-| 3 | `broker kill kafka-2` and `kafka-3`, send 5 messages | 5 × `✓ sent`, bob gets nothing; pump logs `records have timed out before they were able to be produced`, then `unable to initialize a producer ID`; `outbox rows waiting: 5`; `kafka status` still claims `brokers alive: [1 2 3]`. Start both: bob gets #88-#92 in order ~29s later | The outbox decouples "committed" from "published"; quorum loss freezes metadata. Afterwards check `docker compose exec kafka-1 /opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --replication`: Kafka 4.1 sometimes leaves the broker that survived alone at LogEndOffset -1, serving stale metadata (new topics look missing) until you `docker compose restart kafka-1` (ZL-M6 e2e finding) |
-| 4 | `scripts/demo.sh chaos-publish <owner of p1>`, then send in conv 1 | `chaos: exiting after a Kafka commit, before DELETE`; the other core republishes; the same seq sits at two offsets of `msg.committed` p1; bob shows it once; the counter +1. Bob got it 47s later (the dead core kept p1 in the group until the ~45s session timeout) | Dual-write gap + idempotent consumers |
-| 5 | `burst 1 200`, then `scripts/demo.sh freeze <owner>`; `sleep 6`; `thaw <owner>` | Usually `lease lost` × 16. On the 3rd try: `pump: ProducerFenced, a newer owner of this partition took over partition=1 epoch=33`. 600 messages, no gap, no duplicate; 6 aborted records visible only with `read_uncommitted` | Producer epoch fencing. Deterministic version: `go test -run TestOldOwnerIsFenced -v ./internal/bus/` |
-| 6 | `scripts/demo.sh kill core-2`, send in conv 1 and 2 | The group keeps 2 members for ~45s, then 1 member owns all 16 partitions; both messages arrive 45s after the kill, nothing lost | Consumer groups; failover time = session timeout (a graceful `stop` hands over at once) |
-| 7 | `bin/zalo kafka poison` (conv 17: no members, same partition as conv 1), then send in conv 1 | `delivery: poison record parked in the DLQ … reason="conversation 17 has no members"`; conv 1 keeps flowing; `dlq records: 1`. Add a member (`insert into conv_members values (17,'bob')`), `bin/zalo kafka dlq redrive` → `redrove 1 record(s)`, bob gets it; a second redrive → `redrove 0 record(s)`. To run it again, first `delete from conv_members where conv_id = 17` (poison refuses a conversation with members) | Poison vs outage: one bad record must not stop a partition |
-| 8 | `burst 1 200` a few times, watch `conv.stats` p1 | 602 records stay until one more write rolls the active segment (`segment.ms` 60s); then the cleaner runs and p1 drops to 3 records, offsets not renumbered | Compaction keeps the newest value per key, in closed segments only |
-| 9 | `scripts/demo.sh stop stats`; `docker compose exec kafka-1 /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group zalo-stats --reset-offsets --to-earliest --topic msg.committed --execute`; `start stats` | No new stats line: totals stay at 1212 after re-reading 1561 records; the next message makes it 1213 | Restore + the `seq <= last_seq` skip absorb a full replay. The counter is only as complete as the log (7-day retention) |
-
 ## Operating it (ZL-M6)
 
 Every core serves, on its own port (8001, 8002, 8003), and every CS on its `--admin` port (demo: 9101, 9102):
@@ -202,14 +127,19 @@ Every core serves, on its own port (8001, 8002, 8003), and every CS on its `--ad
 | Endpoint | Answers | Use it for |
 |---|---|---|
 | `GET /healthz` | 200 while the process runs | Liveness: restart the process if this fails |
-| `GET /readyz` | 200, or 503 with the failing dependency: `{"ok":false,"postgres":"ok","redis":"dial tcp …"}` | Readiness: send traffic only when 200. Core: Postgres, Redis (+ Kafka in kafka mode). CS: Redis and its delivery subscription |
-| `GET /debug/vars` | JSON counters (`internal/metrics`) | `sends` by result, `fanout_inflight`, `fanout_ms_sum`/`fanout_count`, `fanout_spilled`, `partitions_owned`, `outbox_size`, `sync_pages_cut`, `pump_retries`, `delivery_retries`, `cs_sessions`, `cs_outbox_full`, `cs_maxconns_rejects`, `cs_resubscribes`, `breaker_open`, `rate_limited` |
+| `GET /readyz` | 200, or 503 with the failing dependency: `{"ok":false,"postgres":"ok","redis":"dial tcp …"}` | Readiness: send traffic only when 200. Core: Postgres, Redis. CS: Redis and its delivery subscription |
+| `GET /debug/vars` | JSON counters (`internal/metrics`) | `sends` by result, `fanout_inflight`, `fanout_ms_sum`/`fanout_count`, `fanout_spilled`, `partitions_owned`, `outbox_size`, `sync_pages_cut`, `cs_sessions`, `cs_outbox_full`, `cs_maxconns_rejects`, `cs_resubscribes`, `breaker_open`, `rate_limited` |
 | `/debug/pprof/` | The Go profiler | `go tool pprof http://127.0.0.1:8001/debug/pprof/profile` |
 | ZL-M7 vars | `ack_ms` (CS) and `send_ms` (core) histograms with `le`, `p50_ms`, `p99_ms`; `pg_pool`; `runtime`; `members_loads`; `retry_budget_exhausted` | `bin/zalo slo --url http://127.0.0.1:9101 --window 30s` → SLI, burn rate, PAGE/TICKET/ok |
 
 `scripts/demo.sh status` prints each node's `/readyz`. Try `docker compose pause redis`, then `status`: every node is
 up but not ready, and the body names Redis. `docker compose unpause redis` and they recover. Every log line carries
 `node=` and `role=`.
+
+Startup guards (ZL-M6): a second core or CS with a `--node` name already live elsewhere refuses to start (cores check
+`seq:cores`, a CS checks `PUBSUB NUMSUB cs:<node>`), and a core refuses a database whose `partition_epoch` row count
+differs from `sequencer.Partitions`. Running cores skip the per-message outbox `pg_notify` and poll the durable rows
+every 100ms; membership invalidations still use NOTIFY.
 
 ## Security (ZL-M7)
 
@@ -297,7 +227,7 @@ The demos and drills are the **functional** tests: does each feature do the righ
 load` is the **non-functional** one: how fast, how much, and whether it stays correct while busy.
 
 ```bash
-scripts/demo.sh up                                   # or --bus=kafka
+scripts/demo.sh up
 bin/zalo load                                        # steps 50,100,200,400,800,1600 msg/s, 20s each, stop at the first failure
 bin/zalo load --steps 300,500,700,900 --keep-going   # measure every step even after one fails
 bin/zalo load --conv-size 5                          # groups of 5: each message is delivered 4 times
@@ -323,10 +253,9 @@ Three things in `internal/load` matter more than the numbers:
 **What one laptop does** (8-core Mac, 16 GB, Docker VM 8 CPU / 7.7 GB; 2 cores, 2 CS; 1-1 chats; load generator on the
 same machine):
 
-| Mode | Knee (3 runs) | What gives first | Correctness |
+| Delivery | Knee (3 runs) | What gives first | Correctness |
 |---|---|---|---|
-| `--bus=direct` | 800, 700, 400 msg/s | Tail latency, not throughput: most steps ACK the full target up to 700-800/s, but p99 jumps run to run | 198,000 messages, 0 lost |
-| `--bus=kafka` | none (300 msg/s already fails on delivery) | Delivery p99 10s at 300/s (outbox → pump → Kafka → consumer lags); above ~500/s ACK throughput *falls* (582 → 356 → 89 → 0/s) | 104,000 in the Log, 0 lost; 86 still unACKed after a 60s drain |
+| direct (fast fan-out + outbox sweeper) | 800, 700, 400 msg/s | Tail latency, not throughput: most steps ACK the full target up to 700-800/s, but p99 jumps run to run | 198,000 messages, 0 lost |
 
 Why, as far as measured (`pg_stat_activity` and `pg_locks` sampled during the runs):
 
@@ -337,14 +266,10 @@ Why, as far as measured (`pg_stat_activity` and `pg_locks` sampled during the ru
   (`SkipNotify`) and direct recovery uses a 100ms poll with a 500ms row-age threshold. The store
   retains the transactional-notification path for the teaching lab; fast fan-out and durable outbox
   writes remain unchanged. Fresh measurements are in `docs/qa/QA-RECOVERY-2026-10-24.md`.
-- **Kafka mode collapses under overload.** At 700 msg/s, `INSERT INTO outbox` waited on a *table* lock, and many
-  transactions sat open waiting on the app (`ClientRead`) while holding their partition's `partition_epoch` row.
-  The outbox gets heavy insert/delete churn (19 autovacuums, 12,839 dead rows against 84 live ones in one session). An
-  autovacuum truncating the table is a likely holder of that table lock; that is a guess the samples didn't prove.
 
 Exercises: compare the optional notification path with polling (commit contention versus recovery latency); count the round
 trips one `Append` makes while it holds the `partition_epoch` row lock; set `autovacuum_vacuum_truncate = off` on
-`outbox` and rerun kafka mode.
+`outbox` and rerun the load test.
 
 Direct cores also batch successful fast-path outbox cleanup: in steady state, flush at 128 hints
 or every 10ms, with a 1,024-hint queue and synchronous overflow fallback. This reduces extra cleanup
@@ -357,8 +282,7 @@ sleep while encoded delivery timestamps keep aging) invalidates the timing windo
 reported knee, and exits nonzero. Keep the saved report as diagnostic evidence, not a capacity pass.
 
 Laptop numbers are noisy: the same step passed in one run and failed in the next. Compare runs, not single numbers,
-and pause what you don't use (`docker compose pause kafka-1 kafka-2 kafka-3 kafka-ui` for a direct-mode run; Kafka's own
-background work took up to 2 CPUs while idle).
+and stop what you don't use.
 
 ## A day in the life (`zalo sim`)
 
@@ -368,7 +292,7 @@ SYNCs, dedupe, zcli's resend backoff). They live in a social graph rather than o
 100 small groups, 10 work groups of 20-50, and one group of 200. Twenty of them can be real DeskFlow chat runtimes.
 
 ```bash
-scripts/demo.sh up && docker compose pause kafka-1 kafka-2 kafka-3 kafka-ui   # direct mode; idle Kafka costs CPUs
+scripts/demo.sh up
 bin/zalo sim --users 1000 --deskflow 20                                        # ~6 min; report in .run/sim-*.json
 bin/zalo sim --chaos "8s:kill cs-2,16s:start cs-2,30s:kill core-1,40s:start core-1"   # failures mid-peak
 scripts/qa.sh                                                                  # every stage of docs/qa/QA-PLAN.md
@@ -439,14 +363,6 @@ comment explaining what it does, why, and which artifact node or edge (①–⑭
 | 20c | `migrations/001_init.sql` (trigger) → `internal/members/members.go` | Membership through a cache, invalidated by NOTIFY, backstopped by a TTL (ZL-M6) | Why drop the WHOLE cache on reconnect? Why must a load that overlapped an invalidation not be stored? |
 | 20b | `internal/router/router.go` → `pageByBytes`; `internal/cs/sync_test.go` | A SYNC page is cut by encoded bytes as well as rows, measured with the encoder the CS writes with (ZL-M6) | 200 bodies of 4000 `"`: why did this lock every member out of the conversation, and why must a page never be empty? |
 | 21 | `internal/cli/cli.go` → `render`, `scheduleDelivered`, `command` "recall" | The client side: debounced DELIVERED, recall display, receipt lines | Why one DELIVERED per burst, carrying the cursor at fire time? |
-| 22 | `internal/bus/topics.go`, `read.go` | Topic names + prefix, the 8-byte key, `Record`/`Decode` (every decode failure is a `PoisonError`), `Init`; `Bounds` and `ReadTo` (ZL-M5) | Why does `ReadTo` fail after 2s of silence instead of returning what it read, and why can compaction never remove the record at `to-1`? |
-| 23 | `internal/bus/pump.go` → `Once`, `Run` | One partition's outbox → one Kafka transaction → DELETE; retry the same rows, never skip | Why would skipping one failed row reorder a conversation? |
-| 24 | `internal/bus/producer.go` → `Publish`, `resetAfterFailure` | Transactional id `zalo-relay-p{p}`, `acks=all`; cleanup on its own context; a fence found during cleanup stops the pump | Why must a fenced producer never rebuild its client? |
-| 25 | `internal/bus/pumps.go` → `Tick`, `wasFenced` | One pump per partition this core holds the lease for; fenced cool-down of 4s | What goes wrong if the "fenced under this epoch" rule never expires? |
-| 26 | `internal/bus/delivery.go` → `handle`, `try`, `DeadLetter` | Per-record handling: skip repeats, outage = retry forever, poison = DLQ with four headers | Why is "conversation has no members" poison while "Postgres is down" is an outage? |
-| 27 | `internal/bus/consumer.go` → `work`, `dispatch`, `revoked`; `redrive.go` | The `zalo-delivery` group: one worker per partition, mark after `Deliver`, commit on revoke/close, drop batches polled before a reassign | Why is an offset marked only after `handle` returns nil? |
-| 28 | `internal/stats/stats.go`, `run.go`, `restore.go` | The exactly-once counter: `GroupTransactSession`, restore from compacted `conv.stats`, wait for the LSO first | Why does restore wait until the last stable offset reaches the high watermark? |
-| 28b | `internal/bus/replay.go` | Replay one conversation by offset or time with no group | Why must a replay tool not join a consumer group? |
 | 29 | `internal/load/load.go`, `device.go`, `check.go` | The stress test: open-loop schedule, per-step SLO verdict, a device that resends like zcli, the after-run accounting of every ACKed message | Why measure latency from the due time and not the send time? What would a 50ms fixed retry do to the numbers? |
 | 30 | `internal/cli/state.go` → `Save`, `saveDurably` | temp → fsync → rename → fsync dir (ZL-M7 A1) | What does `rename` alone survive, and what does it not? Why must a failed fsync stop before the rename? |
 | 31 | `cmd/zalo/ops.go` → `drainAfter` | SIGTERM fails `/readyz` first, serves for `--drain-delay`, then shuts down (A2) | What does a load balancer do with requests it routed during its probe interval if you shut down at once? |
@@ -492,7 +408,6 @@ Then read the tests as **specifications**: each test comment names the failure s
 | ⑮ media | `media.Service` (`/media/*` on every core sharing storage) ← `cli.UploadWithToken` (optional configured fallbacks); messages carry only `attachment` (ZL-M3) |
 | recall (on ⑥⑦ ⑪) | `store.Append` (`lockRecallable`, `blankRecalled`) → normal fan-out; v1 rewrite in `cs.deliverLoop` / `relay` (ZL-M4) |
 | receipts (on ③-style cursors + ⑪) | DELIVERED/READ → `router.moveReceipts` → `inbox.MoveReceipts` (`rcpt:{conv}`) → `notifyReceipt` → `fanout.DeliverReceipt` → `cs.deliverLoop` (ZL-M4) |
-| ⑧ event bus (`--bus=kafka`) | `store.Append` outbox row → `router.deliver` wakes `bus.Pumps` → `Pump.Once` → `msg.committed` → `bus.Delivery` → `fanout.Deliver`; `stats.Run` → `conv.stats` (ZL-M5) |
 | ③ device credential (ZL-M7) | HELLO `token` → `cs.authenticated` (`auth.Verify`); `/media` and `/keys` via `auth.Caller` |
 | ④ ⑤ signed identity (ZL-M7) | `cs.call` / `router.forward` → `auth.SignRequest`; `router.requireSigned` |
 | E2EE key directory (ZL-M7) | `keys.Service` (`/keys/*` on every core) ← `cli.Crypto`; sealed bytes ride ⑥⑦ ⑪ ⑭ unchanged |
@@ -552,13 +467,7 @@ fail" problems. A few are classic code-level (GoF) patterns. Each row names the 
 | **Tolerant reader / version negotiation** | New features without cutting off old clients | `HELLO.v` 1–2 stored per session; `cs/compat.go` `forV1` |
 | **Health check (liveness vs readiness)** | Restart what is dead, route around what is only unready | `/healthz` vs `/readyz` with the failing dependency named (`cmd/zalo/ops.go`, ZL-M6) |
 | **RED metrics** | See rate, errors and duration without a log search | `internal/metrics` (expvar): `sends` by result, `fanout_ms_sum`/`count`, gauges for in-flight work and backlog (ZL-M6) |
-| **Graceful drain** | Shutdown without losing in-flight work | `cmd/zalo/main.go` `runCore`: HTTP Shutdown → sweeper/pumps → fan-outs (`rt.Wait`, which also closes the bulkhead) → lease loop → `Release` (2s deadline). The lease loop runs on its own context so it keeps renewing through the drain (ZL-M6; `TestCoreDrainKeepsLeases`); `cs.Serve` waits for every socket's registry cleanup before returning |
-| **Single publisher per partition** | A partitioned log is only ordered if one writer feeds each partition | `bus.Pumps.Tick`: a pump only for partitions this core holds the sequencer lease for (ZL-M5) |
-| **Transactional producer + epoch fencing** | A batch is all-or-nothing, and a zombie owner can't commit after a new owner took over | `bus.KafkaProducer` (`zalo-relay-p{p}`); `bus.IsFenced` stops the pump; `Pumps.wasFenced` cool-down |
-| **Consumer group** | Share partitions across cores and move them on failure | `bus.Delivery` (`zalo-delivery`, cooperative-sticky, one worker per partition) |
-| **Dead-letter queue + redrive** | One record that can never succeed must not block its partition | `delivery.handle` → `DeadLetter` (headers `error`, `src.partition`, `src.offset`, `attempts`) → `bus.Redrive` |
-| **Compacted state topic** | Restore state from the latest value per key instead of the full history | `conv.stats` (`cleanup.policy=compact`) read by `stats.restore` |
-| **Exactly-once read-process-write** | Count each input once even across crashes and rebalances | `stats.Run`: `kgo.GroupTransactSession` commits `conv.stats` records and input offsets together |
+| **Graceful drain** | Shutdown without losing in-flight work | `cmd/zalo/main.go` `runCore`: HTTP Shutdown → sweeper → fan-outs (`rt.Wait`, which also closes the bulkhead) → lease loop → `Release` (2s deadline). The lease loop runs on its own context so it keeps renewing through the drain (ZL-M6; `TestCoreDrainKeepsLeases`); `cs.Serve` waits for every socket's registry cleanup before returning |
 
 ### Security patterns (ZL-M7)
 
@@ -607,8 +516,7 @@ fail" problems. A few are classic code-level (GoF) patterns. Each row names the 
 | **Monitor object** | `cli.State`, `sequencer.convState` | Data + its mutex together; callers never lock by hand |
 
 **Deliberately not used:** a Repository interface per store (there is one implementation, and
-the tests use real Postgres) and Singletons (dependencies are passed in). The event bus is built
-since ZL-M5 (`--bus=kafka`).
+the tests use real Postgres) and Singletons (dependencies are passed in).
 
 ## Known limits (good exercises)
 
@@ -618,20 +526,8 @@ since ZL-M5 (`--bus=kafka`).
   many cores run. That is the real price of fencing in Postgres; a real system fences per conversation range or
   in the log store itself.
 - **`pg_notify` serialises notifying commits** (L2): Postgres takes a global lock on its notification queue at
-  commit. Direct mode pays it for the ~0.5s crash recovery; kafka mode no longer does (`store.SkipNotify`).
-- **In direct mode the outbox is not a stream.** LISTEN/NOTIFY wakes sweepers (crash recovery ≈ 0.5s), but other consumers can't replay history from it. Kafka mode (ZL-M5) fixes that with `msg.committed`.
-- **Kafka down pauses live delivery** (kafka mode). Senders still get ACKs; recipients see nothing until Kafka returns or they reconnect and SYNC (inbox pointers are bumped by the consumer, so they lag too).
-- **Kafka's partition count is fixed at 16.** Changing it breaks the sequencer ↔ Kafka mapping and per-conversation order.
-- **One producer client per owned partition** (up to 16 per core): fine here, wasteful at scale.
-- **`lastSeq` is in memory**, so after a rebalance a few repeats reach `Deliver` (harmless: `Bump` is a max-merge and clients drop known seqs).
-- **A crashed core holds its consumer-group partitions for one session timeout (~45s)** before they move. A graceful stop hands them over at once.
-- **Group lag never reaches 0 on `msg.committed`**: each transaction ends with a commit marker that consumers never see but `kadm.Lag` counts.
-- **The counter counts what is in the log, not what is in Postgres.** It counted the drill-7 poison record, and it can only be rebuilt as far back as the 7-day retention reaches.
-- **No schema registry** (JSON + a `v` header) and **no TLS/SASL** on Kafka. A single `zalo stats` is the norm; a second one works (its own transactional id) and shares the partitions.
-- **`zalo stats --instance` defaults to the pid.** Two containerised instances are both pid 1, so they share a transactional id and fence each other. Pass a distinct `--instance` to each.
-- **`zalo-delivery` starts at the oldest record when it has no committed offsets.** If the group stays empty longer than the brokers' offsets retention (7 days by default), its offsets expire and the next start re-delivers the whole retained topic. That's harmless (clients drop seqs they already have), but it's a flood.
-- **A redriven record keeps its original seq.** If a later seq of that conversation was already delivered in the current assignment, the consumer's `lastSeq` check skips it silently, though `redrive` reports it as moved.
-- **Receipts and typing indicators stay off Kafka.**
+  commit. Running cores skip it (`store.SkipNotify`) and poll the outbox every 100ms instead.
+- **The outbox is not a stream.** LISTEN/NOTIFY wakes sweepers (crash recovery ≈ 0.5s), but other consumers can't replay history from it. A log store would fix that; this version deliberately has none.
 - **Membership is cached for up to 30s when a notification is lost** (ZL-M6). Normally a change reaches every core
   in milliseconds through the trigger's NOTIFY; if a core's listener was reconnecting at that moment, a removed
   member may still SYNC and receive the conversation until the entry's TTL ends.
@@ -679,8 +575,8 @@ since ZL-M5 (`--bus=kafka`).
 - **Recall is a courtesy, not a deletion guarantee.** The original's content may survive in Postgres WAL, backups and any client that stored it before the event arrived (real Zalo has the same property).
 - **The receipt sender query scans `(old, new]`**, so a device returning after a very long absence moves its cursor across a large range in one query. A real system bounds it or keeps a per-sender index.
 - **The SYNC receipt snapshot lists every member.** Fine for the seed groups; a 1,000-member community would send "seen by N" counts instead. Since ZL-M6 a snapshot that would push the final page past the 1 MiB frame is dropped (live RECEIPTs and the next SYNC still carry the cursors).
-- **Startup guards are check-then-act** (ZL-M6). Two cores started at the same instant under one name, or in different
-  bus modes, both pass the `seq:cores` check before either heartbeats. Start nodes one at a time.
+- **Startup guards are check-then-act** (ZL-M6). Two cores started at the same instant under one name both pass the
+  `seq:cores` check before either heartbeats. Start nodes one at a time.
 - **The core directory used to score entries with each core's wall clock** (fixed in ZL-M7, A20): it now uses Redis
   `TIME` in the heartbeat and live-peers scripts, like the lease TTLs. Clock skew between cores no longer changes who
   counts as alive (`TestDirectoryIgnoresWallClockSkew`). Wall clocks still time purely local things (the hand-off cool-down).
@@ -688,31 +584,24 @@ since ZL-M5 (`--bus=kafka`).
 - **Direct mode serializes commits on Postgres' NOTIFY lock.** One `pg_notify` per message makes every commit take the
   global notification-queue lock, so on a laptop the knee is ~400-800 msg/s whatever the partition count (see Load
   and stress test).
-- **Kafka mode collapses under overload** instead of leveling off: above ~500 msg/s on a laptop, ACKs per second fall
-  as the offered load rises, and delivery lags seconds behind the ACK even below that.
 
 ## Tests
 
 ```bash
-docker compose --profile kafka up -d --wait     # plain `docker compose up -d --wait` starts only Postgres + Redis
+docker compose up -d --wait                    # Postgres + Redis
 export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56379
-export ZALO_KAFKA=localhost:59092,localhost:59093,localhost:59094
 go vet ./... && go test -p 1 -race ./...
 ```
 `govulncheck ./...` (`go install golang.org/x/vuln/cmd/govulncheck@latest`) is part of the gate since ZL-M6 and must report
-no reachable vulnerability. `.github/workflows/gate.yml` runs the same gate in CI (one Kafka broker) and fails if any
+no reachable vulnerability. `.github/workflows/gate.yml` runs the same gate in CI and fails if any
 test printed "did NOT run".
-**End-to-end suite (ZL-M6).** `scripts/e2e.sh` runs every demo above and every Kafka drill against real processes
-(the binary built from this tree, real cores, CSes, the counter, zcli typed into through stdin), in the background:
+**End-to-end suite (ZL-M6).** `scripts/e2e.sh` runs every demo above against real processes
+(the binary built from this tree, real cores, CSes, zcli typed into through stdin), in the background:
 `scripts/e2e.sh status` shows progress, `.run/e2e.log` has everything. It uses its own database (`zalo_e2e`), Redis DB 2,
-`e2e-*` node names and ports 17xxx-19xxx, so demo data is safe, but some drills kill brokers or pause Redis/Postgres: don't
-run a demo at the same time. It takes ~15 minutes (drill 6 waits for a 45s session timeout, drill 8 for a segment roll).
+`e2e-*` node names and ports 17xxx-19xxx, so demo data is safe, but some drills pause Redis/Postgres: don't
+run a demo at the same time.
 The load test is not in the gate (it needs minutes and a quiet machine); `internal/load`'s own tests run a small load
 against an in-process core and CS.
 `TestDeskFlowLive` also runs DeskFlow's live lab (`SRC/deskflow/tests/lab/zalo-live.lab.ts`) against the same stack:
 DeskFlow's real chat runtime, protocol v1, end to end.
 `-p 1` is required because the tests share one database. Without the env vars, the integration tests skip.
-Without `ZALO_KAFKA` every Kafka test skips with "ZALO_KAFKA not set: this Kafka test did NOT run". Each
-Kafka test uses its own topic prefix (`test.<n>.`) and deletes its topics and consumer groups at the end, so it
-never touches demo data. Its transactional ids can't be deleted; the brokers expire them after
-`transactional.id.expiration.ms` (7 days by default).

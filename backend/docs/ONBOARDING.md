@@ -7,7 +7,7 @@ message through the code. [README.md](../README.md) contains the demos, mileston
 ## Run and explore
 
 Use Go **1.26.10** (see `go.mod`), Docker and Docker Compose. The Go module uses pgx for
-Postgres, go-redis for Redis, and franz-go for Kafka. CI lives in `.github/workflows/gate.yml`.
+Postgres and go-redis for Redis. CI lives in `.github/workflows/gate.yml`.
 
 ```bash
 scripts/demo.sh up
@@ -20,8 +20,8 @@ scripts/demo.sh down
 ```
 
 Conversation 1 contains alice and bob; conversation 2 adds carol. The demo keeps data when stopped.
-Local ports: Postgres 55432, Redis 56379, cores 8001/8002, CS sockets 7001/7002;
-optional Kafka brokers 59092–59094 and Kafka UI 58080. Logs and reports live in gitignored `.run/`.
+Local ports: Postgres 55432, Redis 56379, cores 8001/8002, CS sockets 7001/7002.
+Logs and reports live in gitignored `.run/`.
 
 ## Code map
 
@@ -41,7 +41,6 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 | `internal/store` | Postgres transactions: message log, dedupe, fencing, outbox, media jobs, keys and audit |
 | `internal/fanout`, `inbox`, `registry` | Redis inbox/cursor pointers, online-device hints and delivery to CS nodes |
 | `internal/relay` | Direct-mode recovery of committed outbox rows left by failed fast-path delivery |
-| `internal/bus`, `stats` | Optional Kafka pumps, delivery consumer, DLQ/replay and transactional counter |
 | `internal/media` | HTTP uploads/downloads and media processing saga; bytes bypass chat frames |
 | `internal/auth`, `keys`, `tlsx` | Optional identity verification, HTTP device-key directory/mailbox and TLS helpers |
 | `internal/e2ee`, `cli` | Client cryptography and durable client outbox, SYNC and upload behavior |
@@ -72,9 +71,8 @@ running cores disable per-message outbox NOTIFY to avoid Postgres notification-l
 Recipients detect sequence gaps and request SYNC pages from the Postgres log. Redis stores pointers,
 not message bodies; per-device catch-up cursors live in the client state file.
 
-In Kafka mode, delivery follows `outbox → bus pump → msg.committed → zalo-delivery → fanout`.
-ACK still means committed in Postgres. See README's mode-switch procedure before switching a
-running demo: published records must be drained before returning to direct mode.
+Delivery follows `commit → fast fan-out`, with the outbox sweeper (`relay`) as the durable backstop.
+ACK means committed in Postgres.
 
 ## Choose a reading path
 
@@ -82,7 +80,7 @@ running demo: published records must be drained before returning to direct mode.
 | --- | --- |
 | A frame or error | `proto`, `cs/compat.go` and compatibility tests; DeskFlow speaks v1 |
 | SEND, SYNC, recall or receipts | Matching README demo, `router`, `sequencer`, `store` and package tests |
-| Ownership or recovery | `sequencer`, `store.Append`, `relay` or `bus`; preserve fencing and outbox guarantees |
+| Ownership or recovery | `sequencer`, `store.Append` or `relay`; preserve fencing and outbox guarantees |
 | Files | `media`, `store/media.go`, `store/jobs.go`, `cli/upload.go` |
 | Security | `auth`, `keys`, `cli/crypto.go`, `e2ee/doc.go`; server code treats ciphertext as opaque |
 | Startup or shutdown | The role file in `cmd/zalo`, `ops.go`, role and drain tests |
@@ -102,7 +100,7 @@ in [CLAUDE.md](../CLAUDE.md). Use `-p 1`: packages reset the same test database.
 to demo DB `zalo` or Redis DB 0; tests TRUNCATE/FLUSHDB.
 
 Integration tests skip when their service variables are absent. A passing unit-only run does not
-prove Postgres, Redis, Kafka, replica or etcd behavior. Do not overlap chaos suites with demos or
+prove Postgres, Redis, replica or etcd behavior. Do not overlap chaos suites with demos or
 DeskFlow live E2E because they pause shared containers. Use [docs/agent-output.md](agent-output.md)
 for completion evidence and handoffs. Optional CodeGraph setup/search examples are in
 [docs/codegraph.md](codegraph.md).

@@ -4,8 +4,6 @@
     "core",
     "cs",
     "cli",
-    "kafka",
-    "stats",
     "load",
     "sim",
     "audit",
