@@ -23,7 +23,7 @@ const noEscapingImports = (message) => [
 const application = (files, up, shared, message) => ({
   files,
   rules: {
-    'no-restricted-imports': restrict([{ regex: `^(?!${sibling}|${'\\.\\./'.repeat(up)}shared/(?:${shared.join('|')})$)`, message }]),
+    'no-restricted-imports': restrict([{ regex: `^(?!${sibling}|${'\\.\\./'.repeat(up)}shared/domain/(?:${shared.join('|')})$)`, message }]),
     'no-restricted-syntax': noEscapingImports(message),
   },
 });
@@ -32,7 +32,7 @@ const architectureBoundaries = [
   application(['src/main/application/**/*.ts'], 2, ['chat-session-domain', 'settings-domain'], 'The desktop application imports only its own modules and the plain session and settings values.'),
   application(['src/renderer/features/chat/application/**/*.ts'], 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.'),
   {
-    files: PLAIN_SHARED.map((name) => `src/shared/${name}.ts`),
+    files: ['src/shared/domain/**/*.ts'],
     rules: {
       'no-restricted-imports': restrict([{ regex: `^(?!\\./(?:${PLAIN_SHARED.join('|')})$)`, message: 'Plain shared values import only each other: schemas depend on them, never the reverse.' }]),
       'no-restricted-syntax': noEscapingImports('Plain shared values import only each other.'),
@@ -40,7 +40,7 @@ const architectureBoundaries = [
   },
   {
     // The innermost values stay import-free.
-    files: ['src/shared/chat-domain.ts'],
+    files: ['src/shared/domain/chat-domain.ts'],
     rules: { 'no-restricted-imports': restrict([{ regex: '.*', message: 'Chat domain values have no framework or adapter dependencies.' }]) },
   },
 ];

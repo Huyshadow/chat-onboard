@@ -8,7 +8,7 @@ import { MediaError } from '../../../src/chat/media/media-api';
 import type { UploadOptions } from '../../../src/chat/media/uploader';
 import { createUploadManager, MAX_UPLOAD_RETRIES, type UploadManagerDeps } from '../../../src/chat/upload-manager';
 import { createLogger } from '../../../src/platform/logger';
-import type { OutboxEntry } from '../../../src/shared/chat-domain';
+import type { OutboxEntry } from '../../../src/shared/domain/chat-domain';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const BASE = 'http://127.0.0.1:9000';

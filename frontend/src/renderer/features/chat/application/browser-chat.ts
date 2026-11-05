@@ -1,4 +1,4 @@
-import type { ChatViewAction, ChatViewSnapshot } from '../../../../shared/chat-view';
+import type { ChatViewAction, ChatViewSnapshot } from '../../../../shared/domain/chat-view';
 import type { BrowserChatAccess } from './chat-access';
 
 export type BrowserAction =

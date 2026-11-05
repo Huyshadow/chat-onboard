@@ -1,5 +1,5 @@
-import type { SettingsPatchValue, SettingsValue, SettingsViewValue, ThemeName } from '../../shared/settings-domain';
-import type { ChatTarget } from '../../shared/chat-session-domain';
+import type { SettingsPatchValue, SettingsValue, SettingsViewValue, ThemeName } from '../../shared/domain/settings-domain';
+import type { ChatTarget } from '../../shared/domain/chat-session-domain';
 
 export interface SettingsDeps {
   initial: SettingsValue;

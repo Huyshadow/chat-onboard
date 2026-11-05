@@ -77,7 +77,7 @@ boundary can no longer be trusted. `protocol.ts` validates each decoded payload.
 
 Read `src/chat/engine.ts` for validated frame translation, then the corresponding
 semantic event cases in `src/chat/application/engine.ts`. Domain values and
-application ports live in `src/shared/chat-domain.ts` and
+application ports live in `src/shared/domain/chat-domain.ts` and
 `src/chat/application/chat-engine.ts`; see [the architecture guide](architecture.md).
 
 | Signal | Meaning in this code |

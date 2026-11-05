@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from 'node:fs';
 import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -8,7 +9,7 @@ const BOUNDARY_RULES = new Set(['no-restricted-imports', 'no-restricted-syntax']
 const CHAT_APPLICATION = 'src/chat/application/web-session.ts';
 const MAIN_APPLICATION = 'src/main/application/settings.ts';
 const RENDERER_APPLICATION = 'src/renderer/features/chat/application/conversation.ts';
-const PLAIN_SHARED = 'src/shared/chat-view.ts';
+const PLAIN_SHARED = 'src/shared/domain/chat-view.ts';
 const SCHEMA = 'src/shared/web-chat.ts';
 
 let eslint: ESLint;
@@ -30,6 +31,19 @@ const allowed = (filePath: string, label: string, code: string) =>
     expect(await boundaryErrors(filePath, code), code).toEqual([]);
   });
 
+describe('the repository itself', () => {
+  it('has no boundary violation in any application folder or domain module', async () => {
+    // This check runs first on purpose. The fixtures below lint other text at these same paths, and the linter can
+    // keep the last text it saw for a path, so running it afterwards reported fixture imports as repository violations.
+    const folders = ['src/chat/application', 'src/main/application', 'src/renderer/features/chat/application', 'src/shared/domain'];
+    const files = folders.flatMap((folder) => readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts')).map((name) => `${folder}/${name}`));
+    const results = await Promise.all(files.map(async (file) => (await eslint.lintText(readFileSync(file, 'utf8'), { filePath: file }))[0]!));
+    const violations = results.flatMap((r) => r.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => `${r.filePath}: ${m.message}`));
+    expect(violations).toEqual([]);
+    expect(results.length).toBeGreaterThan(20);
+  });
+});
+
 describe('chat application (src/chat/application)', () => {
   forbidden(CHAT_APPLICATION, 'a framework', `import { z } from 'zod';\nexport const a = z;`);
   forbidden(CHAT_APPLICATION, 'a Node builtin', `import { readFileSync } from 'node:fs';\nexport const a = readFileSync;`);
@@ -46,12 +60,12 @@ describe('chat application (src/chat/application)', () => {
   forbidden(CHAT_APPLICATION, 'a star re-export of an adapter', `export * from '../client';`);
   forbidden(CHAT_APPLICATION, 'a named re-export of a framework', `export { useState } from 'react';`);
   forbidden(CHAT_APPLICATION, 'a type re-export of an adapter', `export type { ChatClient } from '../client';`);
-  forbidden(CHAT_APPLICATION, 'a plain module of another process', `import type { DesktopChatStatus } from '../../shared/chat-session-domain';\nexport type A = DesktopChatStatus;`);
+  forbidden(CHAT_APPLICATION, 'a plain module of another process', `import type { DesktopChatStatus } from '../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
   allowed(CHAT_APPLICATION, 'a sibling application module', `import { createEngine } from './engine';\nexport const a = createEngine;`);
   allowed(CHAT_APPLICATION, 'a type-only sibling import', `import type { ChatEngine } from './chat-engine';\nexport type A = ChatEngine;`);
   allowed(CHAT_APPLICATION, 'a sibling type re-export', `export type { ChatEngine } from './chat-engine';`);
-  allowed(CHAT_APPLICATION, 'the chat domain', `import type { StoredMessage } from '../../shared/chat-domain';\nexport type A = StoredMessage;`);
-  allowed(CHAT_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../shared/chat-view';\nexport type A = ChatViewSnapshot;`);
+  allowed(CHAT_APPLICATION, 'the chat domain', `import type { StoredMessage } from '../../shared/domain/chat-domain';\nexport type A = StoredMessage;`);
+  allowed(CHAT_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
 });
 
 describe('desktop application (src/main/application)', () => {
@@ -62,10 +76,10 @@ describe('desktop application (src/main/application)', () => {
   forbidden(MAIN_APPLICATION, 'the chat worker application', `import type { ChatEngine } from '../../chat/application/chat-engine';\nexport type A = ChatEngine;`);
   forbidden(MAIN_APPLICATION, 'a dynamic import', `export const load = () => import('./settings-ports');`);
   forbidden(MAIN_APPLICATION, 'a re-export of an adapter', `export { createSettingsService } from '../settings/settings-service';`);
-  forbidden(MAIN_APPLICATION, 'the browser view values', `import type { ChatViewSnapshot } from '../../shared/chat-view';\nexport type A = ChatViewSnapshot;`);
+  forbidden(MAIN_APPLICATION, 'the browser view values', `import type { ChatViewSnapshot } from '../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
   allowed(MAIN_APPLICATION, 'a sibling module', `import type { SettingsPorts } from './settings-ports';\nexport type A = SettingsPorts;`);
-  allowed(MAIN_APPLICATION, 'the settings domain', `import type { SettingsValue } from '../../shared/settings-domain';\nexport type A = SettingsValue;`);
-  allowed(MAIN_APPLICATION, 'the chat session domain', `import type { ChatTarget } from '../../shared/chat-session-domain';\nexport type A = ChatTarget;`);
+  allowed(MAIN_APPLICATION, 'the settings domain', `import type { SettingsValue } from '../../shared/domain/settings-domain';\nexport type A = SettingsValue;`);
+  allowed(MAIN_APPLICATION, 'the chat session domain', `import type { ChatTarget } from '../../shared/domain/chat-session-domain';\nexport type A = ChatTarget;`);
 });
 
 describe('renderer application (src/renderer/features/chat/application)', () => {
@@ -79,31 +93,19 @@ describe('renderer application (src/renderer/features/chat/application)', () => 
   forbidden(RENDERER_APPLICATION, 'a dynamic import', `export const load = () => import('./history-model');`);
   forbidden(RENDERER_APPLICATION, 'a re-export of a hook', `export { useDraft } from '../hooks/useDraft';`);
   forbidden(RENDERER_APPLICATION, 'a path with an embedded escape', `import { x } from './sub/../../utils/model';\nexport const a = x;`);
-  forbidden(RENDERER_APPLICATION, 'the desktop session domain', `import type { DesktopChatStatus } from '../../../../shared/chat-session-domain';\nexport type A = DesktopChatStatus;`);
+  forbidden(RENDERER_APPLICATION, 'the desktop session domain', `import type { DesktopChatStatus } from '../../../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
   allowed(RENDERER_APPLICATION, 'a sibling module', `import type { ViewMessage } from './history-model';\nexport type A = ViewMessage;`);
   allowed(RENDERER_APPLICATION, 'a sibling type re-export', `export type { ViewMessage } from './history-model';`);
-  allowed(RENDERER_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../../../shared/chat-view';\nexport type A = ChatViewSnapshot;`);
+  allowed(RENDERER_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
 });
 
 describe('plain shared values and schemas', () => {
   forbidden(PLAIN_SHARED, 'a schema library', `import type { z } from 'zod/mini';\nexport type A = typeof z;`);
-  forbidden(PLAIN_SHARED, 'its own schema (the reverse direction)', `import type { WebChatSnapshot } from './web-chat';\nexport type A = WebChatSnapshot;`);
-  forbidden(PLAIN_SHARED, 'a dynamic import of its schema', `export type A = import('./web-chat').WebChatSnapshot;`);
-  forbidden(PLAIN_SHARED, 'a re-export of a schema', `export type { WebChatSnapshot } from './web-chat';`);
-  forbidden('src/shared/settings-domain.ts', 'an IPC schema', `import type { ChatStatus } from './ipc/channels/chat';\nexport type A = ChatStatus;`);
-  forbidden('src/shared/chat-domain.ts', 'any import', `import type { ChatViewSnapshot } from './chat-view';\nexport type A = ChatViewSnapshot;`);
-  allowed('src/shared/settings-domain.ts', 'another plain module', `import type { ChatTarget } from './chat-session-domain';\nexport type A = ChatTarget;`);
-  allowed(SCHEMA, 'a schema importing plain values', `import type { ChatViewSnapshot } from './chat-view';\nexport type A = ChatViewSnapshot;`);
-});
-
-describe('the repository itself', () => {
-  it('has no boundary violation in any application folder or plain shared module', async () => {
-    const results = await eslint.lintFiles([
-      'src/chat/application', 'src/main/application', 'src/renderer/features/chat/application',
-      'src/shared/chat-domain.ts', 'src/shared/chat-view.ts', 'src/shared/chat-session-domain.ts', 'src/shared/settings-domain.ts',
-    ]);
-    const violations = results.flatMap((r) => r.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => `${r.filePath}: ${m.message}`));
-    expect(violations).toEqual([]);
-    expect(results.length).toBeGreaterThan(20);
-  });
+  forbidden(PLAIN_SHARED, 'its own schema (the reverse direction)', `import type { WebChatSnapshot } from '../web-chat';\nexport type A = WebChatSnapshot;`);
+  forbidden(PLAIN_SHARED, 'a dynamic import of its schema', `export type A = import('../web-chat').WebChatSnapshot;`);
+  forbidden(PLAIN_SHARED, 'a re-export of a schema', `export type { WebChatSnapshot } from '../web-chat';`);
+  forbidden('src/shared/domain/settings-domain.ts', 'an IPC schema', `import type { ChatStatus } from '../ipc/channels/chat';\nexport type A = ChatStatus;`);
+  forbidden('src/shared/domain/chat-domain.ts', 'any import', `import type { ChatViewSnapshot } from './chat-view';\nexport type A = ChatViewSnapshot;`);
+  allowed('src/shared/domain/settings-domain.ts', 'another plain module', `import type { ChatTarget } from './chat-session-domain';\nexport type A = ChatTarget;`);
+  allowed(SCHEMA, 'a schema importing plain values', `import type { ChatViewSnapshot } from './domain/chat-view';\nexport type A = ChatViewSnapshot;`);
 });

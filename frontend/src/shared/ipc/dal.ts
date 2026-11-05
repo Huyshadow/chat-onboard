@@ -1,4 +1,4 @@
-import type { ConvMeta as DomainConvMeta, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../chat-domain';
+import type { ConvMeta as DomainConvMeta, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../domain/chat-domain';
 import { z } from 'zod';
 import { chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
 import { defineChannel } from './contract';

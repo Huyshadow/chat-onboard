@@ -1,4 +1,4 @@
-import type { ConvState, OutboxEntry, StoredMessage } from '../../shared/chat-domain';
+import type { ConvState, OutboxEntry, StoredMessage } from '../../shared/domain/chat-domain';
 
 export interface PersistenceSnapshot {
   convs: Map<number, ConvState>;

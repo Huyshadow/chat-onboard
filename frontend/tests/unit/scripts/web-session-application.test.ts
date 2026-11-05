@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createWebSessionApplication, WEB_SESSION_LIMITS, WebSessionError } from '../../../src/chat/application/web-session';
 import type { WebSessionDeps, WebSessionEngine } from '../../../src/chat/application/web-session-ports';
-import type { ConvState, OutboxEntry, StoredMessage } from '../../../src/shared/chat-domain';
+import type { ConvState, OutboxEntry, StoredMessage } from '../../../src/shared/domain/chat-domain';
 import { WebChatSnapshot } from '../../../src/shared/web-chat';
-import type { ChatViewState } from '../../../src/shared/chat-view';
+import type { ChatViewState } from '../../../src/shared/domain/chat-view';
 
 function conv(): ConvState {
   return { cursor: 0, lastSeq: 0, readSeq: 0, above: new Set() };

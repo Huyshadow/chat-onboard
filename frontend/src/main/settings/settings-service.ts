@@ -12,7 +12,7 @@ import { createVersionedFile, type VersionedFileFs } from '../../platform/versio
 import { SETTINGS_MIGRATIONS } from './migrations';
 import { createEmitter } from '../../platform/emitter';
 import { createSettingsApplication } from '../application/settings';
-import { SettingsNotSavedError } from '../../shared/settings-domain';
+import { SettingsNotSavedError } from '../../shared/domain/settings-domain';
 
 export const SETTINGS_FILE = 'settings.json';
 export const SETTINGS_VERSION = 6;

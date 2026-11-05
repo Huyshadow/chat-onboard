@@ -1,5 +1,5 @@
 import { z } from 'zod/mini';
-import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from './chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from './domain/chat-view';
 import { MAX_CHAT_BODY } from './limits';
 
 const Id = z.number().check(z.int(), z.minimum(1));

@@ -12,7 +12,7 @@ import { openPersistenceHarness as openDalStore } from '../../helpers/persistenc
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
-import type { OutboxEntry as ApplicationOutboxEntry } from '../../../src/shared/chat-domain';
+import type { OutboxEntry as ApplicationOutboxEntry } from '../../../src/shared/domain/chat-domain';
 import { attachmentKind, mimeForName } from '../../../src/shared/media';
 import { openDalLink } from '../../helpers/dal-link';
 import { createPortAsk } from '../../helpers/port-ask';

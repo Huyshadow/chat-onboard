@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEngine, type Engine } from '../../src/chat/engine';
-import type { ConvState, OutboxEntry, StoredMessage } from '../../src/shared/chat-domain';
+import type { ConvState, OutboxEntry, StoredMessage } from '../../src/shared/domain/chat-domain';
 import { FrameType } from '../../src/chat/frame';
 import { SYNC_PAGE_SIZE } from '../../src/chat/protocol';
 import { createServer, rng, type ServerMsg } from '../helpers/chat-model-server';

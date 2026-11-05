@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createClientIdClock } from '../../../src/chat/application/client-id';
 import { createMessageSubmission } from '../../../src/chat/application/message-submission';
-import type { OutboxEntry } from '../../../src/shared/chat-domain';
+import type { OutboxEntry } from '../../../src/shared/domain/chat-domain';
 import { RECENT_REQUESTS } from '../../../src/shared/limits';
 
 const KEY = '99999999-0000-4000-8000-000000000001';

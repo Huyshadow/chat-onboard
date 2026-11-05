@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { createDesktopAttachmentActions } from '../../application/attachment-actions';
 import { AttachmentActionError } from '../../application/attachment-action-ports';
 import { createDesktopChatSession } from '../../application/chat-session';
-import { ChatSessionError } from '../../../shared/chat-session-domain';
+import { ChatSessionError } from '../../../shared/domain/chat-session-domain';
 import { MediaError } from '../../../chat/media/media-api';
 import type { AttachOp } from '../../../chat/port-protocol';
 import {
