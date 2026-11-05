@@ -39,6 +39,7 @@ const adapters = (dir, otherProcesses, roots, message) => ({
   },
 });
 const architectureBoundaries = [
+  adapters('src/main', ['renderer', 'preload'], ['compose/.*', 'main', 'startup'], 'A desktop adapter imports the desktop application and plain shared values; never the renderer or preload, and never the compose modules, main entry or startup that wire it.'),
   adapters('src/chat', ['main', 'renderer', 'preload', 'indexer', 'db'], ['runtime', 'chat-worker'], 'A chat adapter imports the chat application and plain shared values only: no other process, and never the runtime or worker entry that composes it.'),
   application(['src/chat/application/**/*.ts'], 2, ['chat-domain', 'chat-view'], 'The chat application imports only its own modules and the plain shared chat values.'),
   application(['src/main/application/**/*.ts'], 2, ['chat-session-domain', 'settings-domain'], 'The desktop application imports only its own modules and the plain session and settings values.'),

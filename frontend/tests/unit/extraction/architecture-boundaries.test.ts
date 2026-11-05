@@ -94,6 +94,20 @@ describe('db adapters (src/db/adapters)', () => {
   allowed(adapter, 'the plain shared values', `import { MAX_CHAT_BODY } from '../../../shared/limits';\nexport const a = MAX_CHAT_BODY;`);
 });
 
+describe('desktop adapters (src/main/adapters)', () => {
+  const adapter = 'src/main/adapters/lifecycle/disposables.ts';
+  forbidden(adapter, 'a composition module', `import { composeChat } from '../../compose/chat';\nexport const a = composeChat;`);
+  forbidden(adapter, 'a type-only composition import', `import type { ChatDeps } from '../../compose/chat';\nexport type A = ChatDeps;`);
+  forbidden(adapter, 'the main entry', `import '../../main';`);
+  forbidden(adapter, 'the startup module', `import { runPreReady } from '../../startup';\nexport const a = runPreReady;`);
+  forbidden(adapter, 'the renderer', `import { x } from '../../../renderer/lib/errors';\nexport const a = x;`);
+  forbidden(adapter, 'the preload script', `import '../../../preload/preload';`);
+  allowed(adapter, 'the desktop application', `import { createSettings } from '../../application/settings';\nexport const a = createSettings;`);
+  allowed(adapter, 'an adapter in another folder', `import { APP_ORIGIN } from '../security/origins';\nexport const a = APP_ORIGIN;`);
+  allowed(adapter, 'the plain session values', `import type { DesktopChatStatus } from '../../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
+  forbidden(MAIN_APPLICATION, 'an adapter folder', `import { createSettingsService } from '../adapters/settings/settings-service';\nexport const a = createSettingsService;`);
+});
+
 describe('desktop application (src/main/application)', () => {
   forbidden(MAIN_APPLICATION, 'Electron', `import { app } from 'electron';\nexport const a = app;`);
   forbidden(MAIN_APPLICATION, 'a Node builtin', `import path from 'node:path';\nexport const a = path;`);
