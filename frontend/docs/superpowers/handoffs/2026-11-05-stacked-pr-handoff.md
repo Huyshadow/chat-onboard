@@ -1,6 +1,6 @@
 # Published frontend PR stack — 2026-11-05
 
-All frontend task branches are pushed. Each PR targets the preceding branch;
+All frontend task branches through Task 10 are pushed. Each PR targets the preceding branch;
 the bottom PR targets current `main` (`849f26f`). GitHub reported every frontend
 PR `MERGEABLE` / `CLEAN`. This is conflict status, not an approval or evidence
 that the remaining manual verification has passed.
@@ -32,29 +32,33 @@ handoff files in the original checkout were preserved.
 Task 6 now ends at `046e059`, which includes its existing MediaError status fix.
 Task 7 remains `8aa431e` and contains only browser-session extraction relative to
 Task 6. Tasks 8 and 9 remain `1672a31` and `8a9a451`. Task 10 adds the Mac
-verification/publication record after the original `f44bb01` handoff.
+verification/publication record and the independent-review recovery fixes after
+the original `f44bb01` handoff. The review fixes live in the top PR #18.
 
 ## Fresh Mac checks
 
-macOS arm64, Node 24.22.2, pnpm 10.33.0. Lint, typecheck, 764 unit/component/web
+macOS arm64, Node 24.22.2, pnpm 10.33.0. Lint, typecheck, 773 unit/component/web
 tests, 33 transport tests, 61 stress tests, both production builds, macOS
 packaging, 23 Electron/browser/DB/layout integration tests and one real-backend
-browser-to-Electron test passed. CodeGraph is current (276 files, 3,940 nodes,
-11,817 edges). SQLite supported-profile/relaunch integration passes; the old
+browser-to-Electron test passed. CodeGraph is current (276 files, 3,948 nodes,
+11,874 edges). SQLite supported-profile/relaunch integration passes; the old
 migration.spec.ts was removed by legacy cleanup.
 
 The native packaged app logged `packaged:true`, an interactive window, and
 remained running for eight seconds before termination using a disposable profile
 and mock keychain. Full native packaged sign-in/send/attachment/quit/relaunch/
 history smoke remains unverified because computer-use access was not approved.
-System-keychain access is not verified by mock-keychain startup. Independent
-review of Tasks 1–6 is also outstanding; earlier review covered Tasks 7–9.
+System-keychain access is not verified by mock-keychain startup. Independent review of Tasks 1–6 is complete; its two Important recovery
+findings were fixed test-first and approved on rereview. Earlier review covered
+Tasks 7–9. See the [review record](../../reviews/2026-11-05-frontend-tasks-1-6.md).
 Historical red-first gaps for Tasks 6 and 8 remain recorded in the plan.
 
 Evidence: [verification record](../../verification-clean-architecture.md).
-Logs/artifacts: `/private/tmp/chat-onboard-stack-verify/frontend/.run/stack-verification/`.
-Artifact: `/private/tmp/chat-onboard-stack-verify/frontend/out/Chat Learning-darwin-arm64/Chat Learning.app`.
+Logs/artifacts: `/private/tmp/chat-onboard-stack-followup/frontend/.run/stack-verification/`.
+Artifact: `/private/tmp/chat-onboard-stack-followup/frontend/out/Chat Learning-darwin-arm64/Chat Learning.app`.
 The verification checkout is retained on the Task 10 branch for follow-up.
+Newer unpublished Tasks 11–14 were left unchanged; they still descend from
+`48be408` and need to be restacked onto the updated Task 10 before publication.
 
 ## Merge order
 

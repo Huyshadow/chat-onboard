@@ -148,8 +148,8 @@ Artifact: `out/Chat Learning-darwin-arm64/Chat Learning.app`. The full native
 packaged sign-in/send/attachment/quit/relaunch/history smoke remains unverified:
 computer-use access to Chat Learning was not approved. The startup check and
 production-output Playwright checks are separate evidence. Mock-keychain
-startup does not verify system-keychain access. Independent whole-branch review
-of Tasks 1–6 also remains outstanding; the earlier review covered Tasks 7–9.
+startup does not verify system-keychain access. At that point, independent review of Tasks 1–6 was still outstanding; the
+follow-up review below addresses it. The earlier review covered Tasks 7–9.
 
 The frontend stack already contains current `origin/main` (`849f26f`), so no
 commit rewrite or force push was necessary. Stale local Tasks 0–4 pointers were
@@ -158,3 +158,59 @@ ends at `046e059`, including its existing MediaError test/typecheck fix; Task 7
 contains only its browser-session extraction. All five new branches were pushed.
 PRs 14–18 are stacked on PR 13 and each preceding task. See the published
 [stack handoff](superpowers/handoffs/2026-11-05-stacked-pr-handoff.md).
+
+## Follow-up independent review and recovery fixes — 2026-11-05
+
+The independent Tasks 1–6 review is complete. It found no Critical issue and
+two Important recovery defects; both were fixed test-first and approved on
+rereview, including follow-up reconnect and stale-database races. The review
+and evidence limits are in [the review record](reviews/2026-11-05-frontend-tasks-1-6.md).
+
+- Automatic DB reopening now restores DAL readiness/port publication only for
+  the configuration that actually requested the keyed database target. An old
+  target cannot be accepted after a newer identity's settings write fails.
+- Attachment hash and outcome persistence failures now receive up to eight
+  automatic storage retries, independently of the HTTP budget. The coordinator
+  retains the hash and completed media result, avoids retransferring completed
+  uploads, and handles reconnect while an outcome write is pending. Persistent
+  storage failure leaves the queue held and reports `persistence_unavailable`;
+  a later kick/reconnect can retry. Stop cancels scheduled recovery.
+
+Verification checkout: `/private/tmp/chat-onboard-stack-followup/frontend`.
+Runtime: macOS arm64, Node 24.22.2, pnpm 10.33.0. The following checks were rerun
+after the final runtime changes; later changes only update documentation.
+
+| Fresh check | Result |
+| --- | --- |
+| `pnpm lint` / `pnpm typecheck` | Passed |
+| `pnpm test --no-file-parallelism` | 60 files, 773 tests passed |
+| `pnpm test:transport` / `pnpm stress` | 33 / 61 tests passed |
+| Browser/bridge and renderer production builds | Passed |
+| `pnpm package` | macOS arm64 package passed |
+| Existing chat, zalo-patterns, web-chat, db and chat-layout Playwright specs | 23 passed |
+| External-backend web-chat, `DESKFLOW_WEB_E2E_SERVER=localhost:7001` | 1 passed |
+| Fresh packaged startup with disposable profile/mock keychain | `packaged:true`, interactive window; stayed alive eight seconds before termination |
+| CodeGraph setup/sync/status | Current: 276 files, 3,948 nodes, 11,874 edges |
+| `git diff --check` | Passed |
+
+Separately, the published Task 6 tip `046e059` was checked alone: typecheck,
+48 desktop policy/adapter tests, and all 658 tests in 55 files passed. This
+checks the original intermediate tip; the newly reviewed recovery fixes live
+in the top PR #18.
+
+The first fix-verification lint run exposed call sites that needed to explicitly
+ignore the new durability promises; those tests were updated, and the complete
+final verification above passed. Nine added regression cases were observed red
+before their fixes (eight attachment cases and one stale-database case); the
+existing DB recovery test also failed on missing DAL readiness before its fix.
+The reviewer independently reran 48 affected tests on the final fixes.
+
+One minor resource cleanup is deferred: a cancelled runner whose save succeeds
+can retain its hash/outcome cache until session stop. It cannot retransmit the
+already completed upload. No Critical or Important review finding remains open.
+
+Full native packaged sign-in/send/attachment/quit/relaunch/history smoke remains
+unverified because computer-use access to Chat Learning was not approved. The
+mock keychain does not verify system-keychain access. These remain distinct
+from passing packaged startup and production-output integration tests. Logs and
+artifacts are under this checkout's `.run/stack-verification/`.
