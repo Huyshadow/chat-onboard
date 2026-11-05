@@ -246,7 +246,7 @@ describe('worker session application', () => {
     t.readable(false);
     expect(await t.app.execute(attach)).toEqual({ clientMsgId: '100' });
     await expect(t.app.execute({ ...attach, requestKey: 'new' })).rejects.toMatchObject({ reason: 'mediaUnavailable' });
-    t.engines[0]!.uploadFailed('100');
+    void t.engines[0]!.uploadFailed('100');
     expect(await t.app.execute({ op: 'retry', clientMsgId: '100' })).toEqual({ retried: false });
     expect(await t.app.execute({ op: 'discard', clientMsgId: '100' })).toEqual({ discarded: true });
     expect(await t.app.execute({ op: 'markRead', convId: 1 })).toEqual({ readSeq: 0 });

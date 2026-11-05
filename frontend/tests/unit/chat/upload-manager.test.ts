@@ -45,8 +45,8 @@ function setup(overrides: Partial<UploadManagerDeps> = {}) {
   let clock = 0;
   const engine = {
     outbox,
-    uploaded: (id: string, mediaId: string) => uploaded.push([id, mediaId]),
-    uploadFailed: (id: string) => failed.push(id),
+    uploaded: (id: string, mediaId: string) => { uploaded.push([id, mediaId]); return true; },
+    uploadFailed: (id: string) => { failed.push(id); return true; },
     recordAttachmentHash: async (id: string, sha256: string) => { const attachment = outbox.get(id)?.attachment; if (attachment) attachment.sha256 = sha256; saves(); return true; },
   } as unknown as Engine;
   const upload = vi.fn<(o: UploadOptions) => Promise<{ mediaId: string }>>(async () => ({ mediaId: 'm-1' }));
@@ -106,7 +106,7 @@ describe('upload manager', () => {
 
   it('never uploads when saving the first hash fails', async () => {
     const outbox = new Map([['1', entry('1')]]);
-    const t = setup({ engine: { outbox, recordAttachmentHash: async () => false, uploaded: () => undefined, uploadFailed: () => undefined } });
+    const t = setup({ engine: { outbox, recordAttachmentHash: async () => false, uploaded: () => false, uploadFailed: () => false } });
     t.manager.kick(BASE);
     await t.settle();
     expect(t.upload).not.toHaveBeenCalled();

@@ -59,8 +59,8 @@ export interface ChatEngine {
   handle(event: ChatEvent): void;
   queueSend(entry: Omit<OutboxEntry, 'state'>): Promise<boolean>;
   /** Uploading entries hold their conversation's queue, so a caption-less text sent after a photo lands after it. */
-  uploaded(clientMsgId: string, mediaId: string): void;
-  uploadFailed(clientMsgId: string): void;
+  uploaded(clientMsgId: string, mediaId: string): boolean | Promise<boolean>;
+  uploadFailed(clientMsgId: string): boolean | Promise<boolean>;
   /** Drops a failed message from the outbox. Nothing else may be discarded: it could already be on the server. */
   discard(clientMsgId: string): boolean;
   /** Puts a failed message back in its queue: an attachment with no media id uploads again, anything else resends. */

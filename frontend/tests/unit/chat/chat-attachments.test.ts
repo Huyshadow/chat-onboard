@@ -50,7 +50,7 @@ describe('engine: attachments in the outbox', () => {
     expect(t.engine.outbox.get('p')!.state).toBe('uploading');
     expect(t.sends().map((s) => s.client_msg_id)).toEqual(['o']);
 
-    t.engine.uploaded('p', MEDIA);
+    void t.engine.uploaded('p', MEDIA);
     expect(t.sends().at(-1)).toEqual({ conv_id: 1, client_msg_id: 'p', body: '', attachment: { media_id: MEDIA, name: 'cat.png' } });
     t.engine.handle(FrameType.Ack, { client_msg_id: 'p', server_msg_id: 'sp', conv_id: 1, seq: 1, ts: 10 });
     expect(t.sends().at(-1)).toMatchObject({ client_msg_id: 't', body: 'look' });
@@ -71,7 +71,7 @@ describe('engine: attachments in the outbox', () => {
     const t = engineSetup();
     await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
     await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'after', ts: 2 });
-    t.engine.uploadFailed('p');
+    void t.engine.uploadFailed('p');
     expect(t.engine.outbox.get('p')!.state).toBe('failed');
     expect(t.sends().map((s) => s.client_msg_id)).toEqual(['t']);
   });
@@ -79,9 +79,9 @@ describe('engine: attachments in the outbox', () => {
   it('ignores uploaded/uploadFailed for an entry that is not uploading', async () => {
     const t = engineSetup();
     await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'x', ts: 1 });
-    t.engine.uploaded('t', MEDIA);
-    t.engine.uploadFailed('t');
-    t.engine.uploaded('missing', MEDIA);
+    void t.engine.uploaded('t', MEDIA);
+    void t.engine.uploadFailed('t');
+    void t.engine.uploaded('missing', MEDIA);
     expect(t.engine.outbox.get('t')).toMatchObject({ state: 'pending' });
     expect(t.engine.outbox.get('t')).not.toHaveProperty('attachment');
   });
@@ -243,7 +243,7 @@ describe('runtime: attach and upload', () => {
     await t.settle();
     expect(t.sends()).toEqual([]);
     expect(t.client().engine.outbox.get(MINTED)!.state).toBe('uploading');
-    await t.attach();
+    await t.fire();
     expect(t.uploads).toHaveLength(1);
     expect(t.sends().at(-1)).toMatchObject({ attachment: { media_id: MEDIA } });
   });

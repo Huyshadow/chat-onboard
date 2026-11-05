@@ -152,7 +152,7 @@ describe('chat application without protocol or storage adapters', () => {
     await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'photo', ts: 10, attachment: { source: 'photo-source', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) } });
     await engine.queueSend({ convId: 1, clientMsgId: '11', body: 'next', ts: 11 });
     expect(commands).toEqual([]);
-    engine.uploaded('10', 'media-1');
+    void engine.uploaded('10', 'media-1');
     expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'photo', attachment: { mediaId: 'media-1', name: 'photo.png' } }]);
     engine.handle({ type: 'accepted', convId: 1, clientMsgId: '10', serverMsgId: 's1', seq: 1, ts: 20 });
     expect(messages[0]?.attachment).toEqual({ mediaId: 'media-1', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) });

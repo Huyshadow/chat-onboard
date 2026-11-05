@@ -16,14 +16,27 @@ function setup(overrides: Partial<AttachmentDeps> = {}) {
   const progress: [string, number, number][] = [];
   const schedule = createFakeScheduler();
   let hash = SHA;
+  let saveOutcomes = true;
   let inspect: { isFile: boolean; size: number } | null = { isFile: true, size: 6 };
   let uploadResult: AttachmentUpload = { ok: true, mediaId: 'media-1' };
   const deps: AttachmentDeps = {
     entries: () => [...entries.values()].map((item) => ({ ...item, ...(item.attachment && { attachment: { ...item.attachment } }) })),
     entry: (id) => entries.get(id),
     recordHash: async (id, sha256) => (savedHashes.push([id, sha256]), true),
-    uploaded: (id, mediaId) => done.push([id, mediaId]),
-    uploadFailed: (id) => failed.push(id),
+    uploaded: (id, mediaId) => {
+      if (!saveOutcomes) return false;
+      done.push([id, mediaId]);
+      const item = entries.get(id);
+      if (item) item.state = 'pending';
+      return true;
+    },
+    uploadFailed: (id) => {
+      if (!saveOutcomes) return false;
+      failed.push(id);
+      const item = entries.get(id);
+      if (item) item.state = 'failed';
+      return true;
+    },
     retryEntry: (id) => {
       const item = entries.get(id);
       if (!item || item.state !== 'failed') return false;
@@ -40,7 +53,7 @@ function setup(overrides: Partial<AttachmentDeps> = {}) {
   };
   const coordinator = createAttachmentCoordinator(deps);
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
-  return { coordinator, entries, done, failed, savedHashes, progress, schedule, settle, setHash: (next: string) => { hash = next; }, setInspect: (next: typeof inspect) => { inspect = next; }, setUpload: (next: AttachmentUpload) => { uploadResult = next; } };
+  return { setOutcomePersistence: (value: boolean) => { saveOutcomes = value; }, coordinator, entries, done, failed, savedHashes, progress, schedule, settle, setHash: (next: string) => { hash = next; }, setInspect: (next: typeof inspect) => { inspect = next; }, setUpload: (next: AttachmentUpload) => { uploadResult = next; } };
 }
 
 describe('attachment application', () => {
@@ -48,29 +61,33 @@ describe('attachment application', () => {
     const upload = vi.fn<AttachmentDeps['upload']>(async () => ({ ok: true, mediaId: 'media-1' }));
     const t = setup({ upload });
     t.entries.set('1', entry('1'));
+    t.setOutcomePersistence(false);
     t.coordinator.kick(true);
     await t.settle();
     // The entry remains uploading when recording its outcome fails.
     t.coordinator.kick(false);
+    t.setOutcomePersistence(true);
     t.coordinator.kick(true);
     await t.settle();
     expect(upload).toHaveBeenCalledOnce();
-    expect(t.done).toEqual([['1', 'media-1'], ['1', 'media-1']]);
+    expect(t.done).toEqual([['1', 'media-1']]);
   });
 
   it('replays an exhausted failure without resetting its upload budget when persistence needs retrying', async () => {
     const upload = vi.fn<AttachmentDeps['upload']>(async () => ({ ok: false, retryable: true, reason: 'unavailable' }));
     const t = setup({ upload });
     t.entries.set('1', entry('1'));
+    t.setOutcomePersistence(false);
     t.coordinator.kick(true);
     await t.settle();
     for (let retry = 0; retry < 8; retry++) { t.schedule.runAll(); await t.settle(); }
     expect(upload).toHaveBeenCalledTimes(9);
     t.coordinator.kick(false);
+    t.setOutcomePersistence(true);
     t.coordinator.kick(true);
     await t.settle();
     expect(upload).toHaveBeenCalledTimes(9);
-    expect(t.failed).toEqual(['1', '1']);
+    expect(t.failed).toEqual(['1']);
   });
 
   it('records the hash through the application and uploads only after durable hash confirmation', async () => {
