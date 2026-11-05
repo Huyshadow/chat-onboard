@@ -66,7 +66,7 @@ test.describe('KR1 offline catch-up', () => {
   });
 
   test('50 peer changes while offline plus 5 local ops: converge, no replay, ops survive reload', async () => {
-    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b' };
+    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b', conversations: [CONV] };
     const { context, page } = await openDevice(browser, target, boot);
     try {
       await requireHarness(page);
@@ -147,7 +147,7 @@ test.describe('KR1 offline catch-up', () => {
   });
 
   test('with frame assets blocked, a local select and a received change still confirm', async () => {
-    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b-blocked' };
+    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b-blocked', conversations: [CONV_BLOCKED] };
     const { context, page } = await openDevice(browser, target, boot);
     try {
       await context.route(boot.assetBaseUrl + '**', (route) => route.abort());

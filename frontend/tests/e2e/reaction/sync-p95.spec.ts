@@ -34,8 +34,8 @@ test.describe('KR1 sync convergence', () => {
   });
 
   test('p95 of A-select to B-confirmed over 200 reactions is <= 1000 ms', async () => {
-    const bootA: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u1', deviceId: 'device-a' };
-    const bootB: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b' };
+    const bootA: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u1', deviceId: 'device-a', conversations: [CONV] };
+    const bootB: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b', conversations: [CONV] };
     const a = await openDevice(browser, target, bootA);
     const b = await openDevice(browser, target, bootB);
     try {

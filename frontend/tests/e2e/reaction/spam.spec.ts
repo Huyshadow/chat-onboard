@@ -33,7 +33,7 @@ test.describe('KR1 spam', () => {
   });
 
   test('20 taps/s for 10 s: throttled ops, last tap wins, 50 fps', async () => {
-    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: USER, deviceId: DEVICE };
+    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: USER, deviceId: DEVICE, conversations: [CONV] };
     const { context, page } = await openDevice(browser, target, boot);
     try {
       await requireHarness(page);

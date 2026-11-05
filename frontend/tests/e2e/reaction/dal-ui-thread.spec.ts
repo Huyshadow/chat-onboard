@@ -52,7 +52,7 @@ test.describe('KR1 DAL writes vs UI thread', () => {
   });
 
   test('1,000 received changes during catch-up cause no long task', async () => {
-    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b' };
+    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b', conversations: [CONV] };
     const { context, page } = await openDevice(browser, target, boot);
     try {
       await requireHarness(page);

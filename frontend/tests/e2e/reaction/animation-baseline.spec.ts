@@ -34,7 +34,7 @@ test.describe('animation baseline (noise scenario placeholder)', () => {
   });
 
   test('records fps and long tasks under chatter plus taps (deferred)', async () => {
-    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: USER, deviceId: DEVICE };
+    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: USER, deviceId: DEVICE, conversations: [CONV] };
     const { context, page } = await openDevice(browser, target, boot);
     try {
       await requireHarness(page);

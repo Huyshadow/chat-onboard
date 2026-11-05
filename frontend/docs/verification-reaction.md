@@ -38,14 +38,19 @@ The seam has two parts, both typed in `tests/helpers/reaction/contract.ts`.
 
 **In.** Before the app loads, the specs set `window.__REACTION_E2E__` with `serverUrl`
 (WebSocket URL of the bridge), `assetBaseUrl` (frames are `<assetBaseUrl><frameId>.svg`),
-`userId` and `deviceId`. When it is present the app must talk to that server as that user
-and device.
+`userId`, `deviceId` and `conversations`. When it is present the app must talk to that server as that
+user and device.
+
+`conversations` lists the conversation ids the app syncs, and exactly those. The wire protocol has no frame
+that tells a client which conversations exist, so a client that connects after seeding and goes offline
+straight away (the DAL spec's device B) could never learn them from the server. `ready()` resolves only after
+the app has caught up on all of them, and `stats().eventCursor` is the minimum cursor over them.
 
 **Out.** The app must expose `window.__reactionHarness` with these methods:
 
 | Method | Behavior |
 | --- | --- |
-| `ready()` | Resolves once the socket is connected and caught up. |
+| `ready()` | Resolves once the socket is connected and the app has caught up on every conversation in `conversations` (cursor at the server high-water mark). |
 | `select(convId, messageSeq, frameId)` | The user picks a frame for a message. |
 | `remove(convId, messageSeq)` | The user removes the frame. |
 | `frameOf(convId, messageSeq)` | Current `{ frameId, revision, status }` (`pending`, `confirmed` or `failed`), or `null`. |
@@ -53,7 +58,7 @@ and device.
 | `setOnline(online)` | Takes the app's own connection down or up. |
 | `reload()` | An in-app reload: drop all in-memory state and rebuild it from browser storage. Do not navigate. A real navigation cannot load while the browser context is offline. |
 | `quiesce()` | Resolves when nothing is in flight and the outbox is empty. |
-| `stats()` | `{ wireFrames, playCalls, outboxSize, eventCursor }`. |
+| `stats()` | `{ wireFrames, playCalls, outboxSize, eventCursor }`. `eventCursor` is the minimum over the synced conversations, so a spec that compares it with one conversation's high water gives the device only that conversation. |
 
 `playCalls` counts animation plays started for frames this device did not just select locally:
 received live, caught up after being offline, or loaded from history. It must stay 0. A play for the
