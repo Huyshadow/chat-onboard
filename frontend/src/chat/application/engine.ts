@@ -24,12 +24,13 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   // Per-key serial queue: the server orders by arrival, so if two of one conversation's messages
   // were in flight and the first got 'retry', the second would land first. One at a time per conv.
   const inFlight = new Map<number, string>();
+  // A transmitted head owns one rejection; backoff does not create another attempt.
+  const awaitingSend = new Set<string>();
   const retryAttempts = new Map<string, number>();
   const retryTimers = new Set<() => void>();
   let catchUpAttempts = 0;
   let catchUpRetry: (() => void) | null = null;
-  // READs this device owes the server (read here while offline), sent once caught up: during catch-up a
-  // ref-less ERROR must mean a failed SYNC or INBOX, or restartCatchUp would restart on a refused READ.
+  // READs made while offline are sent once caught up, keeping their rejections outside catch-up.
   const owedReads = new Map<number, number>();
   const schedule =
     deps.schedule ??
@@ -62,6 +63,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function transmit(entry: OutboxEntry): void {
     // The transport needs only the completed attachment identity and display name.
     const attachment = entry.attachment?.mediaId ? { mediaId: entry.attachment.mediaId, name: entry.attachment.name } : undefined;
+    awaitingSend.add(entry.clientMsgId);
     deps.stage?.(entry, 'transmit', { convId: entry.convId, attempt: retryAttempts.get(entry.clientMsgId) ?? 0 });
     deps.send({ type: 'send', convId: entry.convId, clientMsgId: entry.clientMsgId, body: entry.body, ...(attachment && { attachment }) });
   }
@@ -83,6 +85,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
   function release(convId: number, clientMsgId: string): void {
     if (inFlight.get(convId) === clientMsgId) inFlight.delete(convId);
+    awaitingSend.delete(clientMsgId);
     retryAttempts.delete(clientMsgId);
     pump(convId);
   }
@@ -90,6 +93,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function cancelRetries(): void {
     for (const cancel of retryTimers) cancel();
     retryTimers.clear();
+    awaitingSend.clear();
     catchUpRetry = null;
   }
 
@@ -109,13 +113,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     pumpAll();
   }
 
-  // The CS only names the request (`ref`) for a failed SEND. A ref-less ERROR is a failed SYNC, INBOX
-  // or READ; while catching up it must be one of the first two, and nothing else would ever finish
-  // the catch-up, so start it over (INBOX re-derives which conversations still need a SYNC).
+  // Catch-up failures restart discovery; the application alone owns whether a rejection is relevant.
   function restartCatchUp(): void {
     if (catchUpRetry) return;
     const cancel = schedule(() => {
-      retryTimers.delete(cancel);
+      if (!retryTimers.delete(cancel)) return;
       catchUpRetry = null;
       if (!connected || online) return;
       syncing.clear();
@@ -248,28 +250,29 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           release(a.convId, a.clientMsgId);
           return;
         }
-        case 'error': {
-          const e = event;
-          if (!e.ref) {
-            // A refusal that is final for one conversation (forbidden: removed from it while its inbox pointer
-            // lived on) must not hold every other conversation offline: asking again can only get the same answer.
-            if (e.convId !== undefined && e.code !== 'retry' && syncing.delete(e.convId)) {
-              maybeOnline();
-              return;
-            }
-            if (connected && !online) restartCatchUp();
+        case 'catchUpRejected': {
+          if (!connected || online || catchUpRetry) return;
+          if (event.convId !== undefined && !syncing.has(event.convId)) return;
+          // A terminal refusal for one syncing conversation must not hold the others offline.
+          if (event.convId !== undefined && !event.retryable && syncing.delete(event.convId)) {
+            maybeOnline();
             return;
           }
-          const entry = outbox.get(e.ref);
-          if (!entry) return;
-          if (e.code === 'retry') {
+          if (connected && !online) restartCatchUp();
+          return;
+        }
+        case 'sendRejected': {
+          const e = event;
+          const entry = outbox.get(e.clientMsgId);
+          if (!entry || !connected || inFlight.get(entry.convId) !== e.clientMsgId || !awaitingSend.delete(e.clientMsgId)) return;
+          if (e.retryable) {
             // Same head, same clientMsgId, after a jittered pause: dedupe makes the resend safe, and
             // the queue behind it keeps waiting so order holds.
             const attempt = retryAttempts.get(entry.clientMsgId) ?? 0;
             retryAttempts.set(entry.clientMsgId, attempt + 1);
-            deps.stage?.(entry, 'retry', { convId: entry.convId, attempt: attempt + 1, code: e.code });
+            deps.stage?.(entry, 'retry', { convId: entry.convId, attempt: attempt + 1 });
             const cancel = schedule(() => {
-              retryTimers.delete(cancel);
+              if (!retryTimers.delete(cancel)) return;
               if (inFlight.get(entry.convId) !== entry.clientMsgId || !outbox.has(entry.clientMsgId)) return;
               // Mid-resync: give the head back to the queue, so the pump after catching up resends it.
               if (online) transmit(entry);
@@ -279,7 +282,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
             return;
           }
           entry.state = 'failed';
-          deps.stage?.(entry, 'failed', { convId: entry.convId, code: e.code });
+          deps.stage?.(entry, 'failed', { convId: entry.convId });
           deps.persistState();
           deps.changed(entry.convId);
           release(entry.convId, entry.clientMsgId);
