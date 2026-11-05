@@ -8,8 +8,8 @@ import { Composer } from './Composer';
 import { MessageRow, type RowActions } from './MessageRow';
 import { chatMessageFor } from '../../utils/ui-copy';
 import { continuesGroup, rowKey } from '../../utils/model';
-import { useConversationMessages } from '../../hooks/useConversationMessages';
-import { useScrollAnchor } from '../../hooks/useScrollAnchor';
+import { useConversationMessages } from '../hooks/useConversationMessages';
+import { useScrollAnchor } from '../hooks/useScrollAnchor';
 
 export interface ConversationViewProps {
   access: DesktopRendererAccess;

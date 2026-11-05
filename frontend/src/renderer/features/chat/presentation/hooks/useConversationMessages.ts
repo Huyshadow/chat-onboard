@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { trailing } from '../../../lib/trailing';
-import type { ChatCachePort, DesktopChatAccess } from '../application/chat-access';
-import { createConversationCoordinator, type ConversationCoordinator } from '../application/conversation';
-import type { ViewMessage } from '../application/history-model';
-import { chatMessageFor } from '../utils/ui-copy';
+import { trailing } from '../../../../lib/trailing';
+import type { ChatCachePort, DesktopChatAccess } from '../../application/chat-access';
+import { createConversationCoordinator, type ConversationCoordinator } from '../../application/conversation';
+import type { ViewMessage } from '../../application/history-model';
+import { chatMessageFor } from '../../utils/ui-copy';
 import type { ScrollAnchor } from './useScrollAnchor';
 
 export interface ConversationMessages {

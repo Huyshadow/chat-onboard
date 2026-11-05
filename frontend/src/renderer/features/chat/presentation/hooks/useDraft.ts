@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChatCachePort } from '../application/chat-access';
-import { createDraftCoordinator, type DraftCoordinator } from '../application/drafts';
+import type { ChatCachePort } from '../../application/chat-access';
+import { createDraftCoordinator, type DraftCoordinator } from '../../application/drafts';
 
 /** React binding for the draft coordinator; the composer text stays React state. */
 export function useDraft(cache: Pick<ChatCachePort, 'loadDraft' | 'saveDraft'> | null, identity: string, convId: number): [string, (text: string) => void] {
