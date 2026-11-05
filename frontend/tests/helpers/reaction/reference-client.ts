@@ -26,6 +26,9 @@ export interface ReferenceDeps {
 const RETRY_FIRST_MS = 300;
 const RETRY_MAX_MS = 5000;
 const RETRY_JITTER = 0.2;
+// quiesce() steps virtual time and gives up past either bound, so a client that never settles fails instead of hanging.
+const QUIESCE_STEP_MS = 100;
+const QUIESCE_MAX_MS = 600_000;
 const QUIESCE_ROUNDS = 10_000;
 
 /** Per-message send state (spec 7: coalesce + throttle per message). */
@@ -361,8 +364,9 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       restart();
     },
     async quiesce() {
-      for (let round = 0; round < QUIESCE_ROUNDS; round += 1) {
-        clock.runAll();
+      const start = clock.now();
+      for (let round = 0; round < QUIESCE_ROUNDS && clock.now() - start <= QUIESCE_MAX_MS; round += 1) {
+        clock.advance(QUIESCE_STEP_MS);
         await Promise.resolve();
         if (clock.pending() === 0 && !inFlight()) return;
       }

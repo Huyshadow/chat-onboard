@@ -112,6 +112,18 @@ describe('reference client send path', () => {
     expect(client.stats().outboxSize).toBe(0);
   });
 
+  it('quiesce rejects in bounded virtual time when the client can never settle', async () => {
+    const { clock, client, server } = await setup();
+    server.faults.dropAckRate = 1;
+    client.select('c1', 1, 'love@1');
+    const wallStart = performance.now();
+    await expect(client.quiesce()).rejects.toThrow('did not settle');
+    expect(performance.now() - wallStart).toBeLessThan(5000);
+    expect(clock.now()).toBeGreaterThan(600_000);
+    expect(clock.now()).toBeLessThan(700_000);
+    expect(client.frameOf('c1', 1)?.status).toBe('pending');
+  });
+
   it('backs off retries (doubling from 300 ms) and never resends faster than the throttle', async () => {
     const { clock, client, server } = await setup();
     server.faults.dropAckRate = 1;
