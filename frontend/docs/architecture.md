@@ -15,17 +15,21 @@ flowchart TD
 
 Arrows show source dependencies. At runtime the application calls injected callbacks; it does not import concrete transport or storage implementations.
 
-| Responsibility | Source | Dependencies |
+| Capability | Policy and ports | Adapters and composition |
 | --- | --- | --- |
-| Conversation, message, attachment and outbox values | `src/shared/chat-domain.ts` | None |
-| Catch-up, queue ordering, ACK acceptance, deduplication, read and retry rules | `src/chat/application/engine.ts` | Domain, application ports and pure backoff |
-| Input events, output commands, persistence and notification callbacks | `src/chat/application/chat-engine.ts` | Domain |
-| Validated frames to events; commands to protocol payloads | `src/chat/engine.ts` | Application and wire protocol |
-| Socket lifecycle, heartbeat and framing | `src/chat/client.ts`, `frame.ts`, `protocol.ts` | Node TCP and boundary validation |
-| Durable outbox and transactional message appends | `src/chat/dal-store.ts`, `src/db/` | MessagePort DAL and SQLite |
-| Worker command dispatch, availability, store retries and replacement | `src/chat/application/session.ts`, `session-ports.ts` | Submission, attachment and lifecycle ports |
-| Session composition | `src/chat/runtime.ts`, `scripts/web/session.ts` | Concrete adapters and injected application dependencies |
-| UI, renderer cache, desktop access | `src/renderer/`, `src/preload/` | Validated public APIs |
+| Ordering, history, acceptance, retry, reads | `src/chat/application/engine.ts`, `chat-engine.ts`; `src/shared/chat-domain.ts` | `chat/engine.ts` (wire translation), `protocol.ts`, `client.ts`, `frame.ts` |
+| Persistence outcomes, cursor recovery | `src/chat/application/persistence.ts` | `chat/dal-store.ts`, `src/db/`, `chat/runtime.ts` |
+| Request identity and submission | `src/chat/application/message-submission.ts`, `client-id.ts` | `chat/runtime.ts`, `scripts/web/session.ts` |
+| Attachment queue, retries, cancellation | `src/chat/application/attachments.ts`, `attachment-ports.ts` | `chat/upload-manager.ts`, `chat/media/`, native file adapters |
+| Worker session operations and replacement | `src/chat/application/session.ts`, `session-ports.ts` | `chat/runtime.ts`, `port-server.ts`, `port-protocol.ts`, `port-ops.ts` |
+| Desktop sign-in/out, resume, blocked states, reset | `src/main/application/chat-session.ts`, `chat-session-ports.ts`; `src/shared/chat-session-domain.ts` | `main/ipc/handlers/chat.ts`, `main/chat/chat-host.ts`, `main/db/db-host.ts`, `main/db/key-store.ts`, `main/compose/chat.ts` |
+| Attachment admission, dialog exclusion, export decisions | `src/main/application/attachment-actions.ts`, `attachment-action-ports.ts` | native dialogs, source/destination token maps, `main/media/media-cache.ts`, `main/chat/chat-media.ts` |
+| Settings patch, revision, read-only, failed-save rules | `src/main/application/settings.ts`, `settings-ports.ts`; `src/shared/settings-domain.ts` | `main/settings/settings-service.ts`, `migrations.ts`, `main/compose/settings.ts` |
+| Browser capacity, idempotency, temporary session | `src/chat/application/web-session.ts`, `web-session-ports.ts`; `src/shared/chat-view.ts` | `scripts/web/session.ts` (transport and engine wiring), `server.ts` (cookies, HTTP, loopback), `actions.ts` (validation) |
+| Browser polling, action ordering, request keys, selection | `src/renderer/features/chat/application/browser-chat.ts` | `renderer/web/WebChat.tsx`, `web/api.ts`, `web/chat-access.ts`; composed in `renderer/web/main.tsx` |
+| Renderer history, cache and draft policy | `renderer/features/chat/application/conversation.ts`, `drafts.ts`, `history-model.ts`, `chat-access.ts` | hooks `useConversationMessages`, `useDraft`, `useChatCache`; `renderer/lib/desktop-chat-access.ts`; composed in `renderer/main.tsx` |
+
+Source paths are under `src/` unless they start with `scripts/`. Each application folder is process-local: it imports its own modules and the plain shared values it names, so the chat worker, the main process and the renderer never share application code.
 
 Read `chat-domain.ts` → `application/chat-engine.ts` → `application/engine.ts` to understand the rules without Electron, TCP, SQLite or Zod. Then read `chat/engine.ts` for the wire translation. `createEngine` is the actual protocol adapter, not a compatibility barrel. Consumers that need domain or application types import them directly.
 
@@ -33,9 +37,9 @@ The application receives semantic events such as `accepted`, `message`, `history
 
 Persistence callbacks retain their existing guarantees: a new queued send waits for its state save; message appends and cursor transactions remain the DAL's responsibility. The application persistence coordinator captures detached state and applies append/save outcomes; adapters do not mutate engine maps. Session generations guard notifications after asynchronous flushes, and shutdown distinguishes draining writes from proving durability. SQLite remains the durable desktop store; renderer IndexedDB is a cache, and browser sessions use temporary memory.
 
-ESLint prevents imports into the domain and restricts application imports to its own modules and the domain. Existing process boundary rules still apply elsewhere. Unit tests can construct the application directly with plain events; protocol, runtime, transport, stress and Electron tests exercise the concrete composition.
+ESLint enforces the boundaries for every application folder (`src/chat/application`, `src/main/application`, `src/renderer/features/chat/application`) and every plain shared module (`chat-domain`, `chat-view`, `chat-session-domain`, `settings-domain`). An application module may import a sibling or the plain shared values its folder names; frameworks, Node, adapters, IPC or HTTP schemas, and another process's application are rejected, whether by import, type-only import, re-export, dynamic import, `import()` type or a path that escapes and re-enters the folder. Plain shared values import only each other, so schemas (`web-chat.ts`, `ipc/`) depend on them and never the reverse; `chat-domain.ts` imports nothing. `tests/unit/extraction/architecture-boundaries.test.ts` runs fixtures through the real configuration. Existing process rules still apply elsewhere.
 
-This is an incremental architecture refactor of the messaging core. Worker session, submission, persistence recovery and attachment policies now use application-owned ports. Main-process desktop lifecycle, browser session limits and presentation still await their planned extractions; IPC validation and concrete I/O remain adapters. New work should put business rules behind application-owned ports and keep I/O and validation at those boundaries, without moving renderer components or adding wrapper layers for naming alone.
+New work puts business rules behind application-owned ports and keeps I/O and validation at those boundaries, without moving renderer components or adding wrapper layers for naming alone. Pure presentation helpers (`utils/model.ts`, `scroll.ts`, `ui-copy.ts`) stay presentation code.
 
 Desktop windows receive a direct SQLite worker port from the trusted port broker.
 There is no hidden import renderer or alternate database proxy. The broker checks
@@ -55,3 +59,26 @@ partially imported history and queued sends are never silently trusted or resume
 ## Desktop session, attachment and settings policies
 
 `src/main/application/` holds the main-process policies as plain modules: `chat-session.ts` (configure, resume, reset, blocked-state precedence, database-port publication), `attachment-actions.ts` (attach and save, one dialog at a time) and `settings.ts` (merge, revision, failed-save semantics). Each takes owned ports (`*-ports.ts`) and imports only plain values from `src/shared/chat-session-domain.ts` and `settings-domain.ts`. `ipc/handlers/chat.ts` and `settings/settings-service.ts` stay the adapters: they hold the hosts, key store, paths, dialogs, Zod parsing and the mapping of plain failures to channel errors.
+
+## Browser bridge and renderer policies
+
+`scripts/web/` is a Node host of chat application modules, not a dependency available to main or renderer application code. `createWebChatSession` validates input, owns the TCP client and wires the existing engine into `createWebSessionApplication`, which holds the temporary session's rules: one id per request key, a changed payload under a used key is refused, 200 outbox entries (failed ones count), 1000 request keys, 2000 retained messages, and snapshots of at most 200 conversations and 300 messages. Cookies, loopback mapping, device ids and sockets stay in the adapter. Browser sessions are temporary memory and die with the bridge; they do not use desktop durable submission.
+
+In the renderer, access is injected at the entry points. `renderer/main.tsx` builds `createDesktopChatAccess(desktop)` (history, read marking, cache, search and the preload chat API); `renderer/web/main.tsx` builds `createBrowserChatAccess(...)` (a snapshot and the configure, signOut, send and retry actions only). `ChatAccess` is a union discriminated by `kind`, and the browser never receives a desktop-only capability. Coordinators own the asynchronous policy and hooks keep only React state, visibility and scroll refs: the conversation coordinator (cache-first paint, 50 ms coalescing, newest-load-wins, visible-only reads, load-older races), the draft coordinator (300 ms debounce, typing before load, unmount flush) and the browser coordinator (poll versus action epochs, stable request keys across uncertain sends, selection fallback).
+
+## Infrastructure inventory
+
+These capabilities are adapters. They have no business-policy module of their own; the table names where each is composed and which application ports it implements or invokes.
+
+| Capability | Implementation | Composition root | Application ports implemented or invoked |
+| --- | --- | --- | --- |
+| DB runtime and storage | `src/db/` (SQL, transactions, encryption, search, drafts), `main/db/db-host.ts`, `spawn-db.ts` | `main/compose/chat.ts` | Implements the persistence callbacks and database-open outcomes used by `chat/application/persistence.ts` and `main/application/chat-session-ports.ts` |
+| Key storage | `main/db/key-store.ts` | `main/compose/chat.ts` | Implements the key port of `chat-session-ports.ts` |
+| Preload and MessagePort clients | `src/preload/preload.ts`, `chat/port-server.ts`, `port-protocol.ts`, `port-ops.ts`, `main/ports/port-broker.ts` | `main/compose/chat.ts`, `chat/runtime.ts` | Dispatch commands into the session that `chat/runtime.ts` builds from `chat/application/session.ts`; the broker checks identity and device before attaching |
+| Media cache and protocol | `main/media/`, `main/chat/chat-media.ts`, `chat/media/` | `main/compose/chat.ts`, `chat/runtime.ts` | Implement the source, destination and export ports of `attachment-action-ports.ts` and the attachment ports of `chat/application/attachment-ports.ts` |
+| Migration I/O | `main/settings/migrations.ts` and the DB schema upgrades in `src/db/` | `main/compose/settings.ts`, `main/compose/chat.ts` | Settings migration feeds `main/application/settings-ports.ts`; the old history and draft import was removed and an interrupted one reports a database failure |
+| Security and windows | `main/security/`, `main/windows/`, `main/lifecycle/` | `main/compose/security.ts`, `windows.ts`, `main/startup.ts` | None: navigation, permissions, CSP, quit flush and window recovery are platform policy outside the chat use cases |
+| Worker supervision | `main/workers/spawn-utility.ts`, `main/chat/spawn-chat.ts`, `chat-host.ts` | `main/compose/chat.ts` | Implements the host lifecycle ports of `chat-session-ports.ts` |
+| IPC validation | `src/shared/ipc/`, `main/ipc/` | `main/compose/ipc.ts` | Parses with Zod and maps plain failures to channel errors in front of every application module |
+
+The sections above describe the structure; `docs/verification-clean-architecture.md` records which checks were actually run and which were not.

@@ -15,7 +15,8 @@ flowchart LR
 ```
 
 Read `src/renderer/web/api.ts` → `scripts/web/server.ts` →
-`scripts/web/actions.ts` → `scripts/web/session.ts`. A browser cannot open the
+`scripts/web/actions.ts` → `scripts/web/session.ts` →
+`src/chat/application/web-session.ts` (the temporary-session rules). A browser cannot open the
 raw TCP socket directly. The bridge translates HTTP actions into engine calls.
 Its GET snapshots are ordinary polling responses. There is no SSE, WebSocket or
 streaming HTTP text-chat endpoint in this version.
