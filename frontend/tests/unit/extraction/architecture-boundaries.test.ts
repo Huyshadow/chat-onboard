@@ -68,6 +68,20 @@ describe('chat application (src/chat/application)', () => {
   allowed(CHAT_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
 });
 
+describe('chat adapters (src/chat/adapters)', () => {
+  const adapter = 'src/chat/adapters/server/client.ts';
+  forbidden(adapter, 'the composition root', `import { createChatRuntime } from '../../runtime';\nexport const a = createChatRuntime;`);
+  forbidden(adapter, 'a type-only composition root import', `import type { ChatRuntime } from '../../runtime';\nexport type A = ChatRuntime;`);
+  forbidden(adapter, 'the worker entry', `import '../../chat-worker';`);
+  forbidden(adapter, 'the main process', `import type { ChatHost } from '../../../main/chat/chat-host';\nexport type A = ChatHost;`);
+  forbidden(adapter, 'the renderer', `import { x } from '../../../renderer/lib/errors';\nexport const a = x;`);
+  forbidden(adapter, 'the database worker', `import { openDatabase } from '../../../db/database';\nexport const a = openDatabase;`);
+  allowed(adapter, 'the chat application', `import { createEngine } from '../../application/engine';\nexport const a = createEngine;`);
+  allowed(adapter, 'the plain chat values', `import type { StoredMessage } from '../../../shared/domain/chat-domain';\nexport type A = StoredMessage;`);
+  allowed(adapter, 'a sibling adapter', `import { encodeFrame } from '../server/frame';\nexport const a = encodeFrame;`);
+  forbidden(CHAT_APPLICATION, 'an adapter folder', `import { createChatClient } from '../adapters/server/client';\nexport const a = createChatClient;`);
+});
+
 describe('desktop application (src/main/application)', () => {
   forbidden(MAIN_APPLICATION, 'Electron', `import { app } from 'electron';\nexport const a = app;`);
   forbidden(MAIN_APPLICATION, 'a Node builtin', `import path from 'node:path';\nexport const a = path;`);

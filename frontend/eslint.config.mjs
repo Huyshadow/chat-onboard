@@ -27,7 +27,19 @@ const application = (files, up, shared, message) => ({
     'no-restricted-syntax': noEscapingImports(message),
   },
 });
+// An adapter may import its process's application and the plain shared values, never another process and never
+// the composition root or entry that wires it: dependencies point inward, wiring points at the adapters.
+const adapters = (dir, otherProcesses, roots, message) => ({
+  files: [`${dir}/adapters/**/*.ts`],
+  rules: {
+    'no-restricted-imports': restrict([
+      { group: otherProcesses.map((name) => `**/${name}/**`), message },
+      { regex: `^(?:\\.\\./)+(?:${roots.join('|')})$`, message },
+    ]),
+  },
+});
 const architectureBoundaries = [
+  adapters('src/chat', ['main', 'renderer', 'preload', 'indexer', 'db'], ['runtime', 'chat-worker'], 'A chat adapter imports the chat application and plain shared values only: no other process, and never the runtime or worker entry that composes it.'),
   application(['src/chat/application/**/*.ts'], 2, ['chat-domain', 'chat-view'], 'The chat application imports only its own modules and the plain shared chat values.'),
   application(['src/main/application/**/*.ts'], 2, ['chat-session-domain', 'settings-domain'], 'The desktop application imports only its own modules and the plain session and settings values.'),
   application(['src/renderer/features/chat/application/**/*.ts'], 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.'),
