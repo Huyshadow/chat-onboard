@@ -1,5 +1,5 @@
-import type { chatResetData, ChatStatus } from '../../../../shared/ipc/channels/chat';
-import { messagesFrom, type ErrorMessages } from '../../../lib/errors';
+import type { chatResetData, ChatStatus } from '../../../../../shared/ipc/channels/chat';
+import { messagesFrom, type ErrorMessages } from '../../../../lib/errors';
 
 const MESSAGES = {
   E_CHAT_NOT_CONFIGURED: 'Sign in to chat first.',

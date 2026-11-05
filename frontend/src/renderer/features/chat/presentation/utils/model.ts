@@ -1,5 +1,5 @@
-import type { ChatStatus } from '../../../../shared/ipc/channels/chat';
-import type { ViewMessage } from '../application/history-model';
+import type { ChatStatus } from '../../../../../shared/ipc/channels/chat';
+import type { ViewMessage } from '../../application/history-model';
 import { chatStateCopy } from './ui-copy';
 
 export function identityOf(status: ChatStatus): string | null {

@@ -3,7 +3,7 @@ import { MAX_CHAT_BODY } from '../../shared/limits';
 import { SIGNED_OUT } from '../../shared/web-chat';
 import type { BrowserChatAccess } from '../features/chat/application/chat-access';
 import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '../features/chat/application/browser-chat';
-import { avatarInitial, statusTone } from '../features/chat/utils/model';
+import { avatarInitial, statusTone } from '../features/chat/presentation/utils/model';
 
 const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, selected: 1, error: null, outage: null, busy: false };
 

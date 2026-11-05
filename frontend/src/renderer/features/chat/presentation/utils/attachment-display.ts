@@ -1,5 +1,5 @@
-import type { ChatAttachment, ChatMessage } from '../../../../shared/ipc/channels/chat';
-import { UUID_PATTERN } from '../../../../shared/limits';
+import type { ChatAttachment, ChatMessage } from '../../../../../shared/ipc/channels/chat';
+import { UUID_PATTERN } from '../../../../../shared/limits';
 
 export interface UploadProgress {
   done: number;

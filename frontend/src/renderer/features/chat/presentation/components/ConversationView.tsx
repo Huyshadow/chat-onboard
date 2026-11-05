@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import type { ChatStatus } from '../../../../../shared/ipc/channels/chat';
 import type { IpcResult } from '../../../../../shared/ipc/errors';
 import type { DesktopRendererAccess } from '../../adapters/desktop/desktop-chat-access';
-import type { UploadProgress } from '../../utils/attachment-display';
+import type { UploadProgress } from '../utils/attachment-display';
 import type { ChatCachePort } from '../../application/chat-access';
 import { Composer } from './Composer';
 import { MessageRow, type RowActions } from './MessageRow';
-import { chatMessageFor } from '../../utils/ui-copy';
-import { continuesGroup, rowKey } from '../../utils/model';
+import { chatMessageFor } from '../utils/ui-copy';
+import { continuesGroup, rowKey } from '../utils/model';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
 

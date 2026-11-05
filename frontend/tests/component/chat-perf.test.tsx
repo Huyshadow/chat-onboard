@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop } from '../helpers/fake-desktop';
 import { api, composer, flush, msg, ONLINE, openConversation, page, range, signedIn, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-import { rowKey } from '../../src/renderer/features/chat/utils/model';
+import { rowKey } from '../../src/renderer/features/chat/presentation/utils/model';
 import type { ChatBodyProps } from '../../src/renderer/features/chat/presentation/components/ChatBody';
 import type { MessageRowProps } from '../../src/renderer/features/chat/presentation/components/MessageRow';
 
