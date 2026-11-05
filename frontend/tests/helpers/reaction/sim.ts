@@ -2,7 +2,7 @@ import { rng } from '../chat-model-server';
 import { createFakeScheduler } from '../fake-scheduler';
 import { KR1 } from './contract';
 import { checkInvariants, watchRevisions, type OracleDevice } from './oracle';
-import { createReferenceClient } from './reference-client';
+import { createReferenceClient, type ReferenceFlags } from './reference-client';
 import { createReferenceStore, type WriteKind } from './reference-store';
 import type { Actor } from './spec-core';
 import { createSpecServer, type Faults } from './spec-server';
@@ -50,7 +50,13 @@ interface Device extends OracleDevice {
   failUntil: number;
 }
 
-export async function simulate(seed: number, steps: number, opts: { profile?: SimProfile } = {}): Promise<SimResult> {
+export interface SimOptions {
+  profile?: SimProfile;
+  // Mutants (mutants.stress.ts), applied to every client.
+  flags?: Partial<ReferenceFlags>;
+}
+
+export async function simulate(seed: number, steps: number, opts: SimOptions = {}): Promise<SimResult> {
   const profile = opts.profile ?? 'mixed';
   const random = rng(seed);
   const derive = () => rng(Math.floor(random() * 2 ** 32));
@@ -69,7 +75,7 @@ export async function simulate(seed: number, steps: number, opts: { profile?: Si
 
   const devices: Device[] = DEVICES.map((actor) => {
     const store = createReferenceStore();
-    const client = createReferenceClient({ actor, server, store, clock, random: derive(), convIds: [CONV] });
+    const client = createReferenceClient({ actor, server, store, clock, random: derive(), convIds: [CONV], flags: opts.flags });
     return { device: actor.deviceId, client, store, convIds: [CONV], watch: watchRevisions(client), online: true, failUntil: -1 };
   });
   const violations: string[] = [];

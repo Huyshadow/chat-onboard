@@ -30,7 +30,34 @@ export interface ReferenceDeps {
   random: () => number;
   // The conversations this client syncs; live events for any other conversation are ignored.
   convIds: string[];
+  // Mutants for mutants.stress.ts: each switches on one deliberate bug. Unset, the client is correct.
+  flags?: Partial<ReferenceFlags>;
 }
+
+/** Deliberate bugs the harness must catch, one behavior each. */
+export interface ReferenceFlags {
+  // Sends the op before the outbox commit, so a refused write leaves an unsaved op on the wire.
+  ackBeforeSave: boolean;
+  // Gives each retry a fresh op_id, so a lost ACK turns into a second action.
+  retryWithNewId: boolean;
+  // Sends every tap, one after another, with no coalescing and no throttle.
+  noCoalesce: boolean;
+  // Advances the cursor from an ACK alone, skipping events not yet applied.
+  cursorOnAck: boolean;
+  // Counts a play for every received and replayed frame_selected event.
+  autoplayOnCatchup: boolean;
+  // Applies a received event even when its revision is lower than the one shown.
+  downgradeRevision: boolean;
+}
+
+export const NO_FLAGS: ReferenceFlags = {
+  ackBeforeSave: false,
+  retryWithNewId: false,
+  noCoalesce: false,
+  cursorOnAck: false,
+  autoplayOnCatchup: false,
+  downgradeRevision: false,
+};
 
 const RETRY_FIRST_MS = 300;
 const RETRY_MAX_MS = 5000;
@@ -58,6 +85,8 @@ interface Lane {
   failed: string | null;
   sentAt: number;
   timer: (() => void) | null;
+  // Mutant noCoalesce only: every further tap, in tap order, waiting to become `next`. Otherwise always empty.
+  backlog: OutboxOp[];
 }
 
 /** Per-conversation receive state (spec seq 3: a contiguous event cursor). */
@@ -93,8 +122,10 @@ type ViewTarget = Pick<Lane, 'convId' | 'messageSeq' | 'key'>;
  */
 export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient & { crashAndRestart(): void } {
   const { actor, server, store, clock, random, convIds } = d;
+  const flags: ReferenceFlags = { ...NO_FLAGS, ...d.flags };
   const listeners = new Set<(c: FrameChange) => void>();
   let wireFrames = 0;
+  let playCalls = 0;
   let online = true;
   let started = false;
 
@@ -137,7 +168,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     const key = messageKey(convId, messageSeq);
     let lane = lanes.get(key);
     if (!lane) {
-      lane = { convId, messageSeq, key, head: null, next: null, failed: null, sentAt: -Infinity, timer: null };
+      lane = { convId, messageSeq, key, head: null, next: null, failed: null, sentAt: -Infinity, timer: null, backlog: [] };
       lanes.set(key, lane);
     }
     return lane;
@@ -169,20 +200,23 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     const base = confirmedOf(lane.key);
     show(lane, { frameId: target, revision: base.revision, status: 'pending' });
     // Busy: an op is in flight, an unsent one is queued, or the throttle window is open.
-    const queued = lane.head !== null || lane.next !== null || clock.now() < lane.sentAt + KR1.frameOpThrottleMs;
+    const throttled = !flags.noCoalesce && clock.now() < lane.sentAt + KR1.frameOpThrottleMs;
+    const queued = lane.head !== null || lane.next !== null || throttled;
     const o: OutboxOp = {
       op: wireOp(lane, target, base.revision),
       status: 'PENDING',
       attempts: 0,
       dependsOn: lane.head?.op.op_id ?? null,
     };
-    const replaces = lane.next?.op.op_id ?? lane.failed ?? undefined;
+    const replaces = (flags.noCoalesce ? undefined : lane.next?.op.op_id) ?? lane.failed ?? undefined;
+    if (flags.ackBeforeSave && link && !queued) transmit(lane, o);
     if (!store.putOp(o, replaces)) {
       show(lane, settledView(lane, 'failed'));
       return;
     }
     if (replaces !== undefined && replaces === lane.failed) lane.failed = null;
-    if (queued) lane.next = o;
+    if (queued && flags.noCoalesce) lane.backlog.push(o);
+    else if (queued) lane.next = o;
     else lane.head = o;
     // With a head in flight its reply (or retry timer) drives the lane; otherwise start it now.
     if (!lane.head || lane.head === o) pump(lane);
@@ -225,8 +259,9 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   // Sends the lane's head (promoting the queued op when idle) once the per-message throttle allows.
   function pump(lane: Lane) {
     cancelTimer(lane);
+    if (!lane.head && !lane.next) lane.next = lane.backlog.shift() ?? null;
     if (!link || (!lane.head && !lane.next)) return;
-    const wait = lane.sentAt + KR1.frameOpThrottleMs - clock.now();
+    const wait = flags.noCoalesce ? 0 : lane.sentAt + KR1.frameOpThrottleMs - clock.now();
     if (wait > 0) {
       arm(lane, wait);
       return;
@@ -242,7 +277,12 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     transmit(lane, lane.head as OutboxOp);
   }
 
-  function transmit(lane: Lane, head: OutboxOp) {
+  function transmit(lane: Lane, op: OutboxOp) {
+    let head = op;
+    if (flags.retryWithNewId && head.attempts > 0) {
+      const renamed: OutboxOp = { ...head, op: { ...head.op, op_id: newOpId() } };
+      if (store.putOp(renamed, head.op.op_id)) head = lane.head = renamed;
+    }
     const attempts = head.attempts + 1;
     // A refused status write does not block the send: the op row itself is already durable.
     if (store.updateOp(head.op.op_id, { status: 'SENDING', attempts })) lane.head = { ...head, status: 'SENDING', attempts };
@@ -261,6 +301,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     const lane = laneWithHead(f.op_id);
     if (!lane) return; // a duplicate or stale reply
     if (f.type === 'ACK') {
+      if (flags.cursorOnAck) jumpCursor(lane.convId, Number(f.event_seq));
       settle(lane, { frameId: f.frame_asset_id, revision: Number(f.frame_revision) }, false);
     } else if (f.code === 'CONFLICT' && f.current) {
       settle(lane, { frameId: f.current.frame_asset_id, revision: Number(f.current.frame_revision) }, true);
@@ -309,6 +350,15 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     if (lane.next) finalize(lane);
     else show(lane, settledView(lane, 'failed'));
     pump(lane);
+  }
+
+  // Mutant cursorOnAck: stores an ACK's event_seq as the cursor, so the events before it are never applied.
+  function jumpCursor(convId: string, seq: number) {
+    const sync = syncs.get(convId);
+    if (!sync || seq <= sync.cursor || !store.applyEvents(convId, [], seq, [])) return;
+    sync.cursor = seq;
+    sync.target = Math.max(sync.target, seq);
+    for (const held of [...sync.buffer.keys()]) if (held <= seq) sync.buffer.delete(held);
   }
 
   // ---------------------------------------------------------------- receive path
@@ -446,7 +496,10 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     sync.buffer.delete(seq);
     for (const m of fetched) mergeConfirmed(messageKey(sync.convId, m.messageSeq), m.state);
     // A stale revision changes nothing here but has still consumed its event.
-    mergeConfirmed(key, { frameId: e.frame_asset_id, revision: Number(e.frame_revision) });
+    const state = { frameId: e.frame_asset_id, revision: Number(e.frame_revision) };
+    if (flags.downgradeRevision) confirmed.set(key, state);
+    else mergeConfirmed(key, state);
+    if (flags.autoplayOnCatchup && e.kind === 'frame_selected') playCalls += 1;
     if (lane) {
       lane.head = null;
       afterSettle(lane, null);
@@ -594,6 +647,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       const lane = laneOfOp(o);
       const canLead = o.dependsOn === null && (lane.failed === null || orphanParents.has(o.op.op_id));
       if (!lane.head && !lane.next && canLead) lane.head = o;
+      else if (lane.next && flags.noCoalesce) lane.backlog.push(o);
       else lane.next = o;
       views.set(lane.key, pendingView(lane, o.op));
     }
@@ -658,8 +712,8 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     stats() {
       const cursors = [...syncs.values()].map((s) => s.cursor);
       const eventCursor = cursors.length === 0 ? 0 : Math.min(...cursors);
-      // Nothing plays on receive or catch-up: playCalls stays 0.
-      return { wireFrames, playCalls: 0, outboxSize: store.snapshot().ops.length, eventCursor };
+      // Nothing plays on receive or catch-up: playCalls stays 0 (unless the autoplayOnCatchup mutant is on).
+      return { wireFrames, playCalls, outboxSize: store.snapshot().ops.length, eventCursor };
     },
   };
 }
