@@ -46,10 +46,9 @@ beforeEach(async () => {
 });
 
 describe('preload draft session boundaries', () => {
-  it.each(['save', 'import'] as const)('does not replay queued %s into the next account', async (operation) => {
+  it('does not replay queued saves into the next account', async () => {
     expect(typeof api.saveDraft).toBe('function');
-    const old = operation === 'save' ? api.saveDraft({ convId: 1, text: 'alice draft' })
-      : api.importLegacyDrafts({ rows: [{ convId: 1, text: 'alice legacy' }] });
+    const old = api.saveDraft({ convId: 1, text: 'alice draft' });
     await api.configure({ user: 'bob', server: 'localhost:7001' });
     const next = portEnd(); emit(EVENTS.dalPort, { portId: 'next', session: 'bob@localhost:7001@device-b' }, next);
     expect(next.sent).toEqual([]);

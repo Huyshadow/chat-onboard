@@ -1,5 +1,6 @@
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { FrameType } from '../../src/chat/frame';
@@ -49,6 +50,71 @@ async function identityDir(userDataDir: string): Promise<string> {
 }
 
 test.describe('DB process', () => {
+  test('a supported SQLite profile preserves history, queued sends and drafts through relaunch and leaves old files untouched', async () => {
+    const history = new Map([[1, [{ seq: 1, body: 'existing encrypted history' }]]]);
+    const first = fakeServer('cs-1', history);
+    const port = await first.listen();
+    const one = await launchApp();
+    let active = one.app;
+    let server = first;
+    try {
+      await signIn(one.page, port);
+      await expect(one.page.getByTestId('chat-message')).toContainText(['existing encrypted history']);
+      await first.close();
+      await expect(one.page.getByTestId('chat-status')).not.toHaveAttribute('data-state', 'online');
+      const queued = await one.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.send({ convId: 1, body: 'durable queued send', requestKey: '99999999-0000-4000-8000-000000000001' }));
+      expect(queued.ok).toBe(true);
+      await one.page.getByLabel('Message', { exact: true }).fill('current SQLite draft');
+      expect(await one.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.saveDraft({ convId: 1, text: 'current SQLite draft' }))).toMatchObject({ ok: true, data: { saved: true } });
+      // The composer saves to IndexedDB after a debounce; the SQLite save above
+      // is a separate contract. Wait for its actual commit before quitting.
+      await expect.poll(() => one.page.evaluate(() => new Promise<string[]>((resolve, reject) => {
+        const request = indexedDB.open('deskflow-chat');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('drafts', 'readonly');
+          const rows = tx.objectStore('drafts').getAll();
+          tx.oncomplete = () => { db.close(); resolve((rows.result as { text: string }[]).map((row) => row.text)); };
+          tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+      }))).toEqual(['current SQLite draft']);
+      const dir = await identityDir(one.userDataDir);
+      await one.app.close();
+      // Recreate the two import-only tables in a real encrypted profile to exercise the v2 upgrade.
+      const raw = new DatabaseSync(path.join(dir, 'chat.db'));
+      try {
+        raw.exec('CREATE TABLE draft_tombstones (conv_id INTEGER PRIMARY KEY); CREATE TABLE draft_migration (id INTEGER PRIMARY KEY CHECK (id=1), complete INTEGER NOT NULL CHECK (complete IN (0,1))); PRAGMA user_version=2');
+      } finally { raw.close(); }
+      const oldState = '{"version":3,"convs":{},"outbox":[],"lastClientId":0,"recentRequests":[]}';
+      const oldHistory = '{"convId":1,"seq":1,"body":"old source stays alone"}\n';
+      await writeFile(path.join(dir, 'state.json'), oldState);
+      await writeFile(path.join(dir, 'conv-1.jsonl'), oldHistory);
+      const two = await launchApp({ userDataDir: one.userDataDir }); active = two.app;
+      await expect.poll(async () => {
+        const r = await messages(two.page, 1);
+        return r.ok ? r.data.messages.map((m) => [m.body, m.state]) : null;
+      }).toEqual([['existing encrypted history', 'sent'], ['durable queued send', 'pending']]);
+      expect(await two.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.loadDraft({ convId: 1 }))).toMatchObject({ ok: true, data: { text: 'current SQLite draft' } });
+      server = fakeServer('cs-2', history); await server.listen(port);
+      await expect(two.page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
+      await two.page.getByRole('button', { name: /Conversation 1/ }).click();
+      await expect(two.page.getByLabel('Message', { exact: true })).toHaveValue('current SQLite draft');
+      await expect.poll(() => history.get(1)!.filter((m) => m.body === 'durable queued send').length).toBe(1);
+      await sendAndSettle(two.page, 'send after relaunch');
+      expect(await readFile(path.join(dir, 'state.json'), 'utf8')).toBe(oldState);
+      expect(await readFile(path.join(dir, 'conv-1.jsonl'), 'utf8')).toBe(oldHistory);
+      const settings = JSON.parse(await readFile(path.join(one.userDataDir, 'settings.json'), 'utf8'));
+      expect(settings.version).toBe(6);
+      const upgraded = new DatabaseSync(path.join(dir, 'chat.db'));
+      try { expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 }); }
+      finally { upgraded.close(); }
+    } finally {
+      await active.close().catch(() => {});
+      await server.close();
+    }
+  });
+
   test('DeskFlow DB is its own process once signed in and is gone after sign-out', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
     const port = await server.listen();

@@ -39,7 +39,7 @@ export function openDalLink(dir = mkdtempSync(join(tmpdir(), 'deskflow-dal-')), 
       return db;
     },
   });
-  runtime.handle({ type: 'open', file: join(dir, 'chat.db'), key: key.toString('base64'), user: 'bob', allowLegacyDraftImport: true });
+  runtime.handle({ type: 'open', file: join(dir, 'chat.db'), key: key.toString('base64'), user: 'bob' });
 
   function openPort(role: 'chat' | 'window' | 'migrate' = 'chat'): DalPort {
     let toClient: (event: { data: unknown }) => void = () => undefined;

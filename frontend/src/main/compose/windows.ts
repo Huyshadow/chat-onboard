@@ -22,10 +22,9 @@ export interface WindowsDeps {
   dialogs: Pick<Dialogs<BrowserWindow>, 'confirmDiscard'>;
   preloadPath: string;
   startUrl: string;
-  shutdownMigration(): Promise<void>;
 }
 
-export function composeWindows({ log, readyAt, windows, dialogs, preloadPath, startUrl, shutdownMigration }: WindowsDeps) {
+export function composeWindows({ log, readyAt, windows, dialogs, preloadPath, startUrl }: WindowsDeps) {
   const startup = createStartupClock({ now: () => performance.now(), log });
   startup.appReady(readyAt);
 
@@ -35,13 +34,10 @@ export function composeWindows({ log, readyAt, windows, dialogs, preloadPath, st
   const quitPolicy = createQuitPolicy({
     platform: process.platform,
     visibleWindows: () => windows.trusted.size,
-    shutdownMigration,
     quit: () => app.quit(),
-    onError: (err) => log.warn('migration.stop_failed', { err }),
   });
   app.on('before-quit', () => {
     quitting = true;
-    quitPolicy.beforeQuit();
   });
 
   function sampleMemory() {

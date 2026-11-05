@@ -10,7 +10,6 @@ import {
   type chatSaveAttachment,
   type chatConfigure,
   type chatStatus,
-  type chatLegacyDraftStatus,
   type ChatStatus,
 } from '../../../shared/ipc/channels/chat';
 import type { ChatSettings } from '../../../shared/ipc/channels/settings';
@@ -18,8 +17,6 @@ import { IpcError } from '../../../shared/ipc/errors';
 import type { Logger } from '../../../platform/logger';
 import { MAX_UPLOAD_BYTES, mimeForName } from '../../../shared/media';
 import type { ChatHost, HostStatus } from '../../chat/chat-host';
-import { realScheduler, type Scheduler } from '../../../platform/scheduler';
-import type { MigrationHost } from '../../migration/migration-host';
 import type { DbHost } from '../../db/db-host';
 import type { KeyLoad, KeyStore } from '../../db/key-store';
 import type { PortBroker } from '../../ports/port-broker';
@@ -35,12 +32,12 @@ export interface DialogPrompt {
 
 export interface ChatHandlerDeps {
   host: Pick<ChatHost, 'configure' | 'request' | 'status'>;
-  db: Pick<DbHost, 'open' | 'state' | 'onState' | 'hasData' | 'clearDrafts'>;
+  db: Pick<DbHost, 'open' | 'state' | 'onState' | 'clearDrafts'>;
   keys: KeyStore;
   log: Logger;
   /** The status a window sees changed without the chat process saying so (a key or database state). */
   changed?(): void;
-  settings: Pick<SettingsService, 'view' | 'setChat' | 'suppressLegacyDraftImport'>;
+  settings: Pick<SettingsService, 'view' | 'setChat'>;
   userDataDir: string;
   /** After sign-out: the identity's cached media goes with it (its messages stay, as before). */
   onSignedOut?(chatDir: string): Promise<void>;
@@ -54,20 +51,15 @@ export interface ChatHandlerDeps {
   };
   media: { resolve(mediaId: string): Promise<ResolvedMedia | null> };
   ports: Pick<PortBroker, 'openWindowLink' | 'retargetDal'>;
-  migration: Pick<MigrationHost, 'run' | 'arm' | 'stop' | 'progress' | 'onProgress'>;
-  hasLegacy(dir: string): Promise<boolean>;
-  archiveLegacy(dir: string): Promise<void>;
-  schedule?: Scheduler;
   newDevice?: () => string;
 }
 
 export type KeyState = 'keystore_unavailable' | 'key_lost';
 
-export function toChatStatus(host: HostStatus, chat: ChatSettings | null, blocked: ChatStatus['state'] | null, migration: ChatStatus['migration'] = null): ChatStatus {
-  return { state: blocked ?? host.state, node: host.node, user: chat?.user ?? null, server: chat?.server ?? null, pending: host.pending, migration };
+export function toChatStatus(host: HostStatus, chat: ChatSettings | null, blocked: ChatStatus['state'] | null): ChatStatus {
+  return { state: blocked ?? host.state, node: host.node, user: chat?.user ?? null, server: chat?.server ?? null, pending: host.pending };
 }
 
-const PROGRESS_THROTTLE_MS = 250;
 const SAVE_NAME_MAX_CHARS = 120;
 // ZL-M3's ValidFileName counts UTF-8 bytes: 86 Vietnamese or CJK characters already pass 255.
 const UPLOAD_NAME_MAX_BYTES = 255;
@@ -117,7 +109,6 @@ export function chatDirFor(userDataDir: string, chat: ChatSettings): string {
 
 export function makeChatHandlers(deps: ChatHandlerDeps) {
   const newDevice = deps.newDevice ?? (() => `deskflow-${randomBytes(4).toString('hex')}`);
-  const schedule = deps.schedule ?? realScheduler;
   const current = () => deps.settings.view().settings.chat;
 
   // The chat process is a separate crash domain: what it says is checked against the same schema the
@@ -145,9 +136,12 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
   let keyState: KeyState | null = null;
   let dbFailure: 'E_DB_OPEN_FAILED' | 'E_DB_NEWER' | null = null;
   let started = false;
-  let migrating = false;
-  let migrationFailed = false;
   let leaving = 0;
+  let configuration = 0;
+  let dalConfiguration: number | null = null;
+  // DB link-up happens before open() resolves. Publish its ports only after this
+  // configuration has been accepted; later configure calls revoke it immediately.
+  const dalReady = () => dalConfiguration === configuration;
   const announce = () => deps.changed?.();
 
   // A database that is unavailable is read from the host, not remembered: it restarts and re-opens by itself.
@@ -155,18 +149,10 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     const chat = current();
     const dbDown = chat !== null && deps.db.state() === 'unavailable';
     const dbState = dbFailure === 'E_DB_NEWER' ? 'db_newer' : dbFailure === 'E_DB_OPEN_FAILED' ? 'db_failed' : 'unavailable';
-    const migration = migrating ? (deps.migration.progress() ?? { done: 0, total: 0 }) : null;
-    const migrationState = migrating ? 'migrating' : migrationFailed ? 'migration_failed' : null;
-    return { ...toChatStatus(deps.host.status(), chat, keyState ?? migrationState ?? (dbDown ? dbState : null), migration), ...(storageWarning && { storageWarning }) };
+    return { ...toChatStatus(deps.host.status(), chat, keyState ?? (dbDown ? dbState : null)), ...(storageWarning && { storageWarning }) };
   }
 
   const status: Handler<typeof chatStatus> = async () => currentStatus();
-  const legacyDraftStatus: Handler<typeof chatLegacyDraftStatus> = async () => {
-    const chat = current();
-    const identity = chat ? `${chat.user}@${chat.server}` : null;
-    return { identity, allowed: identity !== null && !deps.settings.view().settings.legacyDraftSuppressed.includes(identity) };
-  };
-
   async function startChat(chat: ChatSettings): Promise<void> {
     await deps.host.configure({ identity: identityFor(chat) });
     started = true;
@@ -177,42 +163,13 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     await deps.host.configure(null);
   }
 
-  // Progress arrives per batch; a window repaints at most four times a second for it.
-  async function migrate(dir: string): Promise<Awaited<ReturnType<MigrationHost['run']>>> {
-    let cooling = false;
-    let dirty = false;
-    let cancel: () => void = () => {};
-    const cool = () => {
-      cooling = true;
-      cancel = schedule(() => {
-        cooling = false;
-        if (!dirty) return;
-        dirty = false;
-        announce();
-        cool();
-      }, PROGRESS_THROTTLE_MS);
-    };
-    const off = deps.migration.onProgress(() => {
-      if (cooling) {
-        dirty = true;
-        return;
-      }
-      announce();
-      cool();
-    });
-    try {
-      return await deps.migration.run(dir);
-    } finally {
-      off();
-      cancel();
-    }
-  }
-
-  async function signIn(chat: ChatSettings): Promise<void> {
-    deps.migration.arm();
+  // `generation` is the configure call this sign-in serves. A configure takes its number when it is called,
+  // not when it reaches the front of the queue, so one that arrives during the settings write is still seen.
+  // Resume and reset have no number of their own and serve whatever is current when they start running.
+  async function signIn(chat: ChatSettings, generation: number = configuration): Promise<void> {
+    dalConfiguration = null;
     if (started) await stopChat();
     dbFailure = null;
-    migrationFailed = false;
     const dir = chatDirFor(deps.userDataDir, chat);
     let loaded: KeyLoad;
     try {
@@ -231,8 +188,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
       return;
     }
     keyState = null;
-    const opened = await deps.db.open({ file: path.join(dir, 'chat.db'), key: loaded.key, user: chat.user,
-      allowLegacyDraftImport: !deps.settings.view().settings.legacyDraftSuppressed.includes(`${chat.user}@${chat.server}`) });
+    const opened = await deps.db.open({ file: path.join(dir, 'chat.db'), key: loaded.key, user: chat.user });
     if (!opened.ok) {
       deps.log.warn('db.open_failed', { code: opened.code ?? 'unknown' });
       if (opened.code === 'E_DB_KEY') keyState = 'key_lost';
@@ -240,55 +196,12 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
       announce();
       return;
     }
-    await proceed(chat, dir);
-    if (started) storageWarning = undefined;
-  }
-
-  async function archive(dir: string): Promise<void> {
-    try {
-      await deps.archiveLegacy(dir);
-    } catch (err) {
-      deps.log.warn('chat.archive_failed', { err });
-    }
-  }
-
-  async function proceed(chat: ChatSettings, dir: string): Promise<void> {
-    if (chat.migrateFullyDone === true) {
-      if (await deps.hasLegacy(dir)) await archive(dir);
-      await startChat(chat);
-      return;
-    }
-    const migrated: ChatSettings = { ...chat, migrateFullyDone: true };
-    if (!(await deps.hasLegacy(dir))) {
-      await deps.settings.setChat(migrated);
-      await startChat(migrated);
-      return;
-    }
-    if (deps.db.hasData()) {
-      deps.log.warn('chat.migration_skipped_db_has_data');
-      await deps.settings.setChat(migrated);
-      await archive(dir);
-      await startChat(migrated);
-      return;
-    }
-    migrating = true;
-    announce();
-    let outcome: Awaited<ReturnType<MigrationHost['run']>>;
-    try {
-      outcome = await migrate(dir);
-    } finally {
-      migrating = false;
-    }
-    if (outcome.ok) {
-      await deps.settings.setChat(migrated);
-      await archive(dir);
+    if (generation === configuration && current()?.user === chat.user && current()?.device === chat.device && current()?.server === chat.server) {
+      dalConfiguration = generation;
       deps.ports.retargetDal();
-      await startChat(migrated);
-    } else if (outcome.reason === 'breaker') {
-      deps.log.error('chat.migration_failed');
-      migrationFailed = true;
+      await startChat(chat);
     }
-    announce();
+    if (started) storageWarning = undefined;
   }
 
   // Sign-out drains the worker for up to 2 s; a sign-in submitted in that window must not start beside it.
@@ -299,30 +212,26 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return run;
   }
 
-  // A running migration holds the queue until it settles; stopping it first is what lets this call in, and
-  // the stop is latched, so a run that has not begun yet (key, database, legacy check) is stopped as well.
   const configure: Handler<typeof chatConfigure> = async (req) => {
+    const generation = ++configuration;
     leaving++;
     try {
-      await deps.migration.stop();
-      return await serial(() => configureNow(req));
+      return await serial(() => configureNow(req, generation));
     } finally {
       leaving--;
     }
   };
 
-  const configureNow = async (req: z.output<typeof chatConfigure.request>): Promise<ChatStatus> => {
+  const configureNow = async (req: z.output<typeof chatConfigure.request>, generation: number): Promise<ChatStatus> => {
     if (req === null) {
       const previous = current();
       let cleanup = { cleared: true };
       if (previous) {
-        await deps.settings.suppressLegacyDraftImport(`${previous.user}@${previous.server}`);
         cleanup = await deps.db.clearDrafts();
       }
       await stopChat();
       await deps.db.open(null);
       keyState = null;
-      migrationFailed = false;
       await deps.settings.setChat(null);
       if (previous) await deps.onSignedOut?.(chatDirFor(deps.userDataDir, previous));
       storageWarning = cleanup.cleared ? undefined : 'draft_cleanup_incomplete';
@@ -334,9 +243,8 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     const kept = previous !== null && previous.user === req.user && sameServer(previous.server, req.server);
     const device = kept ? previous.device : newDevice();
     const chat: ChatSettings = { user: req.user, server: req.server, device };
-    if (kept && previous.migrateFullyDone !== undefined) chat.migrateFullyDone = previous.migrateFullyDone;
     await deps.settings.setChat(chat);
-    await signIn(chat);
+    await signIn(chat, generation);
     return currentStatus();
   };
 
@@ -347,7 +255,6 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     });
 
   const resetData: Handler<typeof chatResetData> = async () => {
-    if (migrating) throw new IpcError('E_FORBIDDEN', 'Chat data cannot be reset while it is being moved');
     return serial(async () => {
       const chat = current();
       if (!chat) throw new IpcError('E_CHAT_NOT_CONFIGURED', 'Chat is not set up');
@@ -369,7 +276,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     dbFailure = null;
     void serial(async () => {
       const chat = current();
-      if (chat && !started && keyState === null && !migrating && !migrationFailed && leaving === 0) await proceed(chat, chatDirFor(deps.userDataDir, chat));
+      if (chat && !started && keyState === null && leaving === 0) await startChat(chat);
     }).catch((err: unknown) => deps.log.error('chat.resume_failed', { err }));
   });
 
@@ -435,5 +342,5 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return { chat: ports.openWindowLink('chatPort', id), dal: ports.openWindowLink('dalPort', id) };
   };
 
-  return { status, legacyDraftStatus, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus };
+  return { status, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady };
 }

@@ -24,11 +24,6 @@ export interface PortBrokerOptions<P extends ClosablePort> {
   hosts: Record<HostName, HostEndpoint>;
   /** Trusted current identity/device; null prevents attaching a previous target during configuration. */
   dalSession?: () => string | null;
-  /** While non-null, window reads go through that (hidden) window instead of straight to the database;
-   * a null webContentsId means the window is between restarts, and the request waits for retargetDal(). */
-  dalTarget?: () => { webContentsId: number | null } | null;
-  /** Looks the dalTarget window up; it is never a trusted window, so `window` would not find it. */
-  dalWindow?: (webContentsId: number) => PortTarget<P> | null;
   log: Logger;
   newId?: () => string;
 }
@@ -39,7 +34,7 @@ export interface PortBroker {
   openWindowLink(link: WindowLink, webContentsId: number): boolean;
   /** The chat process lost its port into the DB while both are still running: broker a fresh one. */
   relinkHosts(): void;
-  /** The dalTarget changed (the migration ended): broker every window that wants a dalPort again. */
+  /** The active identity/session changed: broker every waiting DAL window again. */
   retargetDal(): void;
 }
 
@@ -76,41 +71,11 @@ export function createPortBroker<P extends ClosablePort>(opts: PortBrokerOptions
     }
   }
 
-  function connectViaWindow(id: number, t: PortTarget<P>, via: { webContentsId: number | null }, session: string | undefined): boolean {
-    if (via.webContentsId === null) return false;
-    const proxy = (opts.dalWindow ?? opts.window)(via.webContentsId);
-    if (!proxy || proxy.isDestroyed()) return false;
-    const { port1, port2 } = opts.newChannel();
-    const portId = newId();
-    const fields = { link: 'dalPort', webContentsId: id, portId };
-    try {
-      proxy.postMessage(EVENTS.sqliteProxyPort, { portId }, [port2]);
-    } catch (err) {
-      port1.close();
-      port2.close();
-      opts.log.warn('port.send_failed', { ...fields, err });
-      return false;
-    }
-    try {
-      t.postMessage(EVENTS.dalPort, { portId, session }, [port1]);
-    } catch (err) {
-      port1.close();
-      opts.log.warn('port.send_failed', { ...fields, err });
-      return false;
-    }
-    opts.log.info('port.brokered', { ...fields, target: 'sqliteWindow' });
-    return true;
-  }
-
   function connect(link: WindowLink, id: number): boolean {
     const t = live(link, id);
     if (!t) return false;
     const session = link === 'dalPort' ? opts.dalSession?.() : undefined;
     if (session === null) return false;
-    if (link === 'dalPort') {
-      const via = opts.dalTarget?.();
-      if (via) return connectViaWindow(id, t, via, session);
-    }
     const def = WINDOW_LINKS[link];
     const { port1, port2 } = opts.newChannel();
     const portId = newId();

@@ -6,9 +6,6 @@ type Fn = (...args: never[]) => unknown;
 export type MockedApi<T> = { [K in keyof T]: T[K] extends Fn ? Mock<T[K]> : MockedApi<T[K]> };
 
 type Listeners = {
-  deepLink: DesktopApi['app']['onDeepLink'];
-  menuCommand: DesktopApi['app']['onMenuCommand'];
-  indexProgress: DesktopApi['index']['onProgress'];
   settingsChanged: DesktopApi['settings']['onChanged'];
   chatUploadProgress: DesktopApi['chat']['onUploadProgress'];
   chatStatus: DesktopApi['chat']['onStatus'];
@@ -34,9 +31,6 @@ function stub<G extends object>(impls: G): MockedApi<G> {
 
 function createFake() {
   const listeners: { [K in keyof Listeners]: Set<Listener<K>> } = {
-    deepLink: new Set(),
-    menuCommand: new Set(),
-    indexProgress: new Set(),
     settingsChanged: new Set(),
     chatUploadProgress: new Set(),
     chatStatus: new Set(),
@@ -53,29 +47,8 @@ function createFake() {
   const api: MockedApi<DesktopApi> = {
     app: stub<DesktopApi['app']>({
       getInfo: unavailable,
-      takeDeepLink: unavailable,
-      onDeepLink: subscribe('deepLink'),
-      onMenuCommand: subscribe('menuCommand'),
-    }),
-    workspace: stub<DesktopApi['workspace']>({
-      choose: unavailable,
-      list: unavailable,
-      open: unavailable,
-      forget: unavailable,
-    }),
-    files: stub<DesktopApi['files']>({
-      list: () => Promise.resolve(ok({ files: [], truncated: false })),
-      read: unavailable,
-      write: unavailable,
-    }),
-    index: stub<DesktopApi['index']>({
-      start: unavailable,
-      cancel: unavailable,
-      status: () => Promise.resolve(ok({ state: 'idle' })),
-      onProgress: subscribe('indexProgress'),
     }),
     perf: stub<DesktopApi['perf']>({ rendererReady: unavailable }),
-    search: stub<DesktopApi['search']>({ query: () => Promise.resolve(ok({ results: [], total: 0, tookMs: 0 })) }),
     settings: stub<DesktopApi['settings']>({
       get: unavailable,
       update: unavailable,
@@ -89,10 +62,6 @@ function createFake() {
       loadDraft: unavailable,
       saveDraft: unavailable,
       search: unavailable,
-      importLegacyDrafts: unavailable,
-      finishLegacyDraftImport: unavailable,
-      legacyDraftState: unavailable,
-      legacyDraftStatus: unavailable,
 
       send: unavailable,
       markRead: unavailable,

@@ -62,16 +62,13 @@ ID differ from DeskFlow so normal launches use a separate application profile.
 | `src/chat` | TCP framing/client, engine, outbox, reconnect and HTTP media |
 | `src/db`, `src/main/db` | SQLite schema, transactions, encryption and key lifecycle |
 | `src/shared`, `src/platform` | Contracts and supporting utilities reached by the copied paths |
-| `src/main/migration`, `src/shared/migration` | Existing legacy-chat migration safety |
 | `tests` | Related unit, component, stress and packaged integration tests |
 
 The browser and desktop load `src/renderer/styles.css`, which shares `src/renderer/app/theme.css` and
 `src/renderer/features/chat/chat.css`: sign-in, conversation sidebar (a compact strip on small screens),
 message bubbles and composer use the same styling, including dark mode. The desktop composition was narrowed to chat; Forge builds only
 chat/DB workers and the necessary preloads. Workspace/notes/indexing, tray/menu
-composition and automatic updates are not started. A few original shared type
-contracts, settings helpers and test-fixture APIs remain because the copied code
-references them. There is no workspace screen or indexing worker in this copy.
+composition and automatic updates are not started. The desktop API exposes chat, app information, settings and performance reporting. There is no workspace screen or indexing worker in this copy.
 Chat attachments remain to show the actual HTTP byte-transfer implementation.
 
 **SQLite is the desktop's local chat database. The copied browser bridge uses
@@ -80,6 +77,17 @@ bridge/signing out loses its unsent messages. Accepted history can return from
 the backend through SYNC. The backend's own database services are outside this
 client extraction. Desktop IndexedDB is only a renderer cache, not the durable
 SQLite store; settings/key files also remain as supporting local files.
+
+
+Current desktop profiles retain SQLite history, queued sends, IDs and drafts when
+upgraded from schema v1/v2 to v3. Settings through v5 upgrade to v6 while retaining
+identity, server, device and theme. Renderer IndexedDB cache upgrades remain supported.
+Old JSON/JSONL history files and IndexedDB-to-SQLite draft imports are no longer
+supported; old source files are left untouched, without importing or archiving them.
+A profile with an interrupted old import (`ids.migrating`) cannot open or start chat:
+it reports a database failure through the existing Try again / Reset chat data UI.
+Retry leaves the profile intact. Reset sets the old profile aside and starts fresh;
+partially imported history and queued sends are never silently trusted or resumed.
 
 See [the renderer folder guide](src/renderer/README.md) for UI organization.
 Start with [the architecture guide](docs/architecture.md) and
@@ -98,6 +106,7 @@ pnpm exec playwright install chromium  # once, if not already installed
 pnpm e2e > /tmp/chat-learning-e2e.log 2>&1 &
 ```
 
+For the packaged binary, run tests after packaging with `DESKFLOW_E2E_PACKAGED=1 pnpm e2e:quick`.
 Electron checks run in the background. Do not run two packaging jobs together or
 edit source while packaging. The browser/desktop integration test uses a real
 TCP fixture by default; it is not proof of the external Go backend. To test an

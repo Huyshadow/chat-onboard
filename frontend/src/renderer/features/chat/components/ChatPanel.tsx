@@ -2,12 +2,10 @@ import { useState, type FormEvent } from 'react';
 import type { ChatStatus } from '../../../../shared/ipc/channels/chat';
 import { desktop } from '../../../lib/desktop';
 import { ChatBody } from './ChatBody';
-import { BLOCKED_STATES, chatMessageFor, chatStateCopy, MIGRATING_LEAD, migratingCount, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
+import { BLOCKED_STATES, chatMessageFor, chatStateCopy, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
 import { avatarInitial, describeStatus, identityOf, statusTone } from '../utils/model';
 import { useChatCache } from '../hooks/useChatCache';
 import { useChatStatus } from '../hooks/useChatStatus';
-
-const MIGRATION_BANNER_ID = 'chat-migration-banner';
 
 export function ChatPanel({ visible = true }: { visible?: boolean }) {
   const [status, setStatus] = useChatStatus();
@@ -33,7 +31,6 @@ export function ChatPanel({ visible = true }: { visible?: boolean }) {
 
   if (!status) return <p>Loading…</p>;
   const identity = identityOf(status);
-  const migrating = status.state === 'migrating';
 
   if (isBlocked(status.state)) {
     const state = status.state;
@@ -68,12 +65,10 @@ export function ChatPanel({ visible = true }: { visible?: boolean }) {
             </span>
             <span className="chat-header-text" data-testid="chat-status" data-state={status.state}>
               <strong>{status.user}</strong>
-              {!migrating && (
                 <span className="chat-meta">
                   <span className="status-dot" data-tone={statusTone(status.state)} /> {describeStatus(status)}
                   {status.pending > 0 && ` · ${status.pending} unsent`}
                 </span>
-              )}
             </span>
             {status.state === 'unavailable' && (
               <button type="button" className="btn-ghost" onClick={() => void tryAgain()}>
@@ -84,13 +79,7 @@ export function ChatPanel({ visible = true }: { visible?: boolean }) {
               Sign out
             </button>
           </header>
-          {migrating && (
-            <p id={MIGRATION_BANNER_ID} className="chat-meta chat-banner">
-              <span role="status">{MIGRATING_LEAD}</span>
-              {migratingCount(status.migration) && <span data-testid="chat-migration-count"> {migratingCount(status.migration)}</span>}
-            </p>
-          )}
-          <ChatBody identity={identity} cache={cache} visible={visible} sendBlockedBy={migrating ? MIGRATION_BANNER_ID : undefined} />
+          <ChatBody identity={identity} cache={cache} visible={visible} />
         </>
       )}
       {error && <p role="alert">{error}</p>}

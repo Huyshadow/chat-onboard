@@ -15,15 +15,12 @@ const MESSAGES = {
 
 export const chatMessageFor = messagesFrom(MESSAGES);
 
-const MIGRATION_FAILED = 'Your older chat history could not be moved. Try again — signing out leaves it behind.';
-
 const STATE_COPY = {
   keystore_unavailable: 'Chat needs the system keychain to protect its data, and it is not available on this computer.',
   key_lost:
     'The key that protects your chat data could not be read. Relaunch DeskFlow and try again first; a denied keychain prompt looks like this. If it stays missing, reset chat data to start again; unsent messages are lost.',
   db_newer: 'This chat data was written by a newer DeskFlow. Update DeskFlow to open it.',
   db_failed: 'The chat database could not be opened. Try again; if it keeps failing, reset chat data to start again. Unsent messages are lost.',
-  migration_failed: MIGRATION_FAILED,
 } as const satisfies Partial<Record<ChatStatus['state'], string>>;
 
 export type BlockedState = keyof typeof STATE_COPY;
@@ -31,20 +28,6 @@ export const BLOCKED_STATES = Object.keys(STATE_COPY) as BlockedState[];
 
 export function chatStateCopy(state: BlockedState): string {
   return STATE_COPY[state];
-}
-
-export const MIGRATING = 'Moving your chat history into the encrypted store… {done} of {total}';
-
-export const MIGRATING_LEAD = MIGRATING.slice(0, MIGRATING.indexOf('…') + 1);
-
-export function migratingCount(progress: ChatStatus['migration']): string | null {
-  if (!progress || progress.total === 0) return null;
-  return `${progress.done} of ${progress.total}`;
-}
-
-export function migratingCopy(progress: ChatStatus['migration']): string {
-  if (!progress || progress.total === 0) return MIGRATING.slice(0, MIGRATING.indexOf('…') + 1);
-  return MIGRATING.replace('{done}', String(progress.done)).replace('{total}', String(progress.total));
 }
 
 export const RESET_CONFIRM = 'Delete local chat data?';

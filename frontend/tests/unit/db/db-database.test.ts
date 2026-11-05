@@ -67,7 +67,7 @@ describe('chat database', () => {
     const upgraded = new DatabaseSync(file);
     try {
       applySchema(upgraded);
-      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
     } finally { upgraded.close(); }
     for (let n = 0; n < 2; n++) {
       const db = open();
@@ -82,12 +82,11 @@ describe('chat database', () => {
           { seq: 1, body: 'v1 history', state: 'sent' },
           { seq: null, body: 'v1 queued', state: 'pending' },
         ]);
-        expect(db.legacyDraftState()).toEqual({ complete: false });
       } finally { db.close(); }
     }
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
       expect(raw.prepare("SELECT name FROM sqlite_master WHERE name = 'messages_search_order'").get()).toEqual({ name: 'messages_search_order' });
     } finally { raw.close(); }
     expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
@@ -101,7 +100,7 @@ describe('chat database', () => {
     try { expect(again.loadDraft(1)).toEqual({ text: 'fresh' }); }
     finally { again.close(); }
     const raw = new DatabaseSync(file);
-    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 }); }
+    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 }); }
     finally { raw.close(); }
   });
 
@@ -437,117 +436,4 @@ describe('chat database', () => {
     expect(open).toThrow(SchemaError);
   });
 
-  it('migrateBegin empties messages, conv_state, outbox and ids but keeps the canary', () => {
-    const db = open();
-    db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
-    db.saveState({
-      convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }],
-      outbox: [{ clientMsgId: 'c1', convId: 1, body: 'x', ts: 1, state: 'pending' }],
-      lastClientId: 5,
-      recentRequests: [],
-    });
-    db.migrateBegin();
-    db.close();
-    const raw = new DatabaseSync(file);
-    expect(raw.prepare('SELECT COUNT(*) AS n FROM messages').get()).toEqual({ n: 0 });
-    expect(raw.prepare('SELECT COUNT(*) AS n FROM conv_state').get()).toEqual({ n: 0 });
-    expect(raw.prepare('SELECT COUNT(*) AS n FROM outbox').get()).toEqual({ n: 0 });
-    expect(raw.prepare('SELECT k FROM ids ORDER BY k').all()).toEqual([{ k: 'canary' }, { k: 'migrating' }]);
-    raw.close();
-    open().close();
-  });
-
-  it('migrateAppend twice with the same rows stores them once', () => {
-    const db = open();
-    expect(db.migrateAppend([msg(1, 1), msg(1, 2, { attachment: { mediaId: randomUUID(), name: 'a.png', size: 1, mime: 'image/png', sha256: sha } })])).toBe(2);
-    expect(db.migrateAppend([msg(1, 1), msg(1, 2)])).toBe(0);
-    expect(db.load().convs).toEqual([{ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 }]);
-    db.close();
-    const raw = new DatabaseSync(file);
-    expect(raw.prepare('SELECT seq FROM messages ORDER BY seq').all()).toEqual([{ seq: 1 }, { seq: 2 }]);
-    raw.close();
-  });
-
-  it('migrateFinish lowers a cursor that claims a seq it never stored, and reports it in clamped', () => {
-    const db = open();
-    db.migrateBegin();
-    db.migrateAppend([msg(1, 1), msg(1, 2), msg(1, 4), msg(2, 1), msg(2, 2), msg(3, 2), msg(4, 1)]);
-    const result = db.migrateFinish({
-      convs: [
-        { convId: 1, cursor: 4, lastSeq: 4, readSeq: 1 },
-        { convId: 2, cursor: 2, lastSeq: 2, readSeq: 0 },
-        { convId: 3, cursor: 2, lastSeq: 1, readSeq: 0 },
-        { convId: 4, cursor: 9, lastSeq: 3, readSeq: 0 },
-        { convId: 5, cursor: 3, lastSeq: 3, readSeq: 0 },
-      ],
-      outbox: [],
-      lastClientId: 7,
-      recentRequests: [],
-    });
-    expect(result).toEqual({ convs: 5, messages: 7, clamped: 4 });
-    expect(db.load().convs).toEqual([
-      { convId: 1, cursor: 2, lastSeq: 4, readSeq: 1 },
-      { convId: 2, cursor: 2, lastSeq: 2, readSeq: 0 },
-      { convId: 3, cursor: 0, lastSeq: 1, readSeq: 0 },
-      { convId: 4, cursor: 1, lastSeq: 3, readSeq: 0 },
-      { convId: 5, cursor: 0, lastSeq: 3, readSeq: 0 },
-    ]);
-    expect(db.load().lastClientId).toBe(7);
-    db.close();
-  });
-
-  it('migrateFinish with duplicate outbox clientMsgIds throws and commits nothing', () => {
-    const db = open();
-    db.migrateBegin();
-    db.migrateAppend([msg(1, 1)]);
-    const entry = { clientMsgId: 'dup', convId: 1, body: 'x', ts: 1, state: 'pending' as const };
-    expect(() =>
-      db.migrateFinish({ convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }], outbox: [entry, entry], lastClientId: 3, recentRequests: [] }),
-    ).toThrow();
-    expect(db.load()).toEqual({ convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }], outbox: [], lastClientId: 0, recentRequests: [] });
-    expect(db.hasData()).toBe(false);
-    db.close();
-  });
-
-  it('rows landed by migrateAppend are listed and readable before migrateFinish, and finish replaces the provisional meta', () => {
-    const db = open();
-    db.migrateBegin();
-    db.migrateAppend([msg(1, 1), msg(1, 2), msg(2, 1)]);
-    expect(db.conversations().items.map((c) => [c.convId, c.lastSeq, c.preview])).toEqual([
-      [1, 2, 'body 2'],
-      [2, 1, 'body 1'],
-    ]);
-    expect(db.messages('bob', { convId: 1, limit: 10 }).messages.map((m) => m.seq)).toEqual([1, 2]);
-    db.migrateAppend([msg(1, 3), msg(1, 5)]);
-    expect(db.load().convs).toContainEqual({ convId: 1, cursor: 3, lastSeq: 5, readSeq: 0 });
-    expect(db.messages('bob', { convId: 1, limit: 10 }).messages.map((m) => m.seq)).toEqual([1, 2, 3]);
-    db.migrateAppend([msg(1, 4)]);
-    expect(db.load().convs).toContainEqual({ convId: 1, cursor: 5, lastSeq: 5, readSeq: 0 });
-    db.migrateAppend([msg(3, 2)]);
-    expect(db.load().convs).toContainEqual({ convId: 3, cursor: 0, lastSeq: 2, readSeq: 0 });
-    db.migrateFinish({
-      convs: [{ convId: 1, cursor: 5, lastSeq: 7, readSeq: 4 }],
-      outbox: [],
-      lastClientId: 0,
-      recentRequests: [],
-    });
-    expect(db.conversations().items.find((c) => c.convId === 1)).toMatchObject({ lastSeq: 7, readSeq: 4, unread: 3 });
-    db.close();
-  });
-
-  it('hasData is true for a store with rows, false for an empty one and for one that is mid-migration', () => {
-    const db = open();
-    expect(db.hasData()).toBe(false);
-    db.migrateBegin();
-    db.migrateAppend([msg(1, 1)]);
-    expect(db.hasData()).toBe(false);
-    db.migrateFinish({ convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }], outbox: [], lastClientId: 0, recentRequests: [] });
-    expect(db.hasData()).toBe(true);
-    db.close();
-    expect(open().hasData()).toBe(true);
-    const outboxOnly = openChatDatabase({ file: join(dir, 'other.db'), key, log });
-    outboxOnly.saveState({ convs: [], outbox: [{ clientMsgId: 'c1', convId: 1, body: 'x', ts: 1, state: 'pending' }], lastClientId: 1, recentRequests: [] });
-    expect(outboxOnly.hasData()).toBe(true);
-    outboxOnly.close();
-  });
 });

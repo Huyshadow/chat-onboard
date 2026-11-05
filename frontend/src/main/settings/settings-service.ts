@@ -13,15 +13,13 @@ import { SETTINGS_MIGRATIONS } from './migrations';
 import { createEmitter } from '../../platform/emitter';
 
 export const SETTINGS_FILE = 'settings.json';
-export const SETTINGS_VERSION = 5;
+export const SETTINGS_VERSION = 6;
 
 export interface SettingsService {
   view(): SettingsView;
   update(patch: SettingsPatch): Promise<SettingsView>;
   /** Main-only: the renderer reaches this through chat:configure, which validates and mints the device id. */
   setChat(chat: ChatSettings | null): Promise<SettingsView>;
-  /** Main-only and durable: a failed write leaves suppression unchanged. */
-  suppressLegacyDraftImport(identity: string): Promise<SettingsView>;
   onChange(listener: (view: SettingsView) => void): () => void;
 }
 
@@ -98,19 +96,6 @@ export async function createSettingsService(opts: SettingsServiceOptions): Promi
     update: (patch) => serial(() => commit(merge(settings, patch))),
 
     setChat: (chat) => serial(() => commit(Settings.parse({ ...settings, chat }))),
-
-    suppressLegacyDraftImport: (identity) => serial(async () => {
-      if (readOnly) throw new IpcError('E_NOT_SAVED', 'Draft migration preferences could not be saved', true);
-      const keys = [...new Set([...settings.legacyDraftSuppressed, identity])];
-      const next = Settings.parse({ ...settings, legacyDraftSuppressed: keys });
-      if (JSON.stringify(settings.legacyDraftSuppressed) === JSON.stringify(keys)) return view();
-      if (!(await file.save(next))) throw new IpcError('E_NOT_SAVED', 'Draft migration preferences could not be saved', true);
-      settings = next;
-      revision += 1;
-      log.info('settings.updated', { sections: ['legacyDraftSuppressed'], persisted: true });
-      changes.emit(view());
-      return view();
-    }),
 
     onChange: changes.on,
   };

@@ -20,7 +20,7 @@ export const ChatServer = z
     return LOOPBACK.has(match[1]!.toLowerCase()) && port >= 1 && port <= 65_535;
   }, 'must be localhost:<port>, 127.0.0.1:<port> or [::1]:<port>');
 
-export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed', 'migrating', 'migration_failed']);
+export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed']);
 export const ChatStatus = z
   .object({
     state: ChatState,
@@ -29,7 +29,6 @@ export const ChatStatus = z
     server: z.string().max(64).nullable(),
     pending: z.number().int().nonnegative(),
     storageWarning: z.literal('draft_cleanup_incomplete').optional(),
-    migration: z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict().nullable(),
   })
   .strict();
 export type ChatStatus = z.infer<typeof ChatStatus>;
@@ -234,41 +233,5 @@ export const chatSearch = defineChannel({
   response: z.object({ hits: z.array(ChatSearchHit).max(MAX_CHAT_SEARCH_HITS) }).strict(),
   errors: storageErrors,
   timeoutMs: 5_000,
-  log: [],
-});
-
-export const chatImportLegacyDrafts = defineChannel({
-  name: CHANNELS.chatImportLegacyDrafts,
-  request: z.object({ rows: z.array(DraftRow).min(1).max(50) }).strict(),
-  response: z.object({ accepted: z.array(ConvId).max(50) }).strict(),
-  errors: storageErrors,
-  timeoutMs: 5_000,
-  log: [],
-});
-
-export const chatFinishLegacyDraftImport = defineChannel({
-  name: CHANNELS.chatFinishLegacyDraftImport,
-  request: z.undefined(),
-  response: z.object({ complete: z.literal(true) }).strict(),
-  errors: storageErrors,
-  timeoutMs: 5_000,
-  log: [],
-});
-
-export const chatLegacyDraftState = defineChannel({
-  name: CHANNELS.chatLegacyDraftState,
-  request: z.undefined(),
-  response: z.object({ complete: z.boolean() }).strict(),
-  errors: storageErrors,
-  timeoutMs: 3_000,
-  log: [],
-});
-
-export const chatLegacyDraftStatus = defineChannel({
-  name: CHANNELS.chatLegacyDraftStatus,
-  request: z.undefined(),
-  response: z.object({ identity: z.string().max(129).nullable(), allowed: z.boolean() }).strict(),
-  errors: [],
-  timeoutMs: 1_000,
   log: [],
 });

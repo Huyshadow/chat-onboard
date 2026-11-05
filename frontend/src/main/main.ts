@@ -11,14 +11,12 @@ import { installQuitFlush } from './lifecycle/quit-flush';
 import { APP_ORIGIN } from './security/origins';
 import { createDialogs } from './shell/dialogs';
 import { runPreReady } from './startup';
-import { isMigrationWindow } from './migration/migration-window';
 import { createWindowTracker } from './windows/window-tracker';
 
 const devServerUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined;
 const windows = createWindowTracker<BrowserWindow>({
   allWindows: () => BrowserWindow.getAllWindows(),
   focusedWindow: () => BrowserWindow.getFocusedWindow(),
-  isHidden: (win) => isMigrationWindow(win.webContents.id),
 });
 
 async function bootstrap(): Promise<void> {
@@ -37,7 +35,7 @@ async function bootstrap(): Promise<void> {
   const dialogs = createDialogs({ dialog, parent: () => windows.current(), downloadsDir: () => app.getPath('downloads') });
   // Settings load before the first window so its background and first paint already use the saved theme.
   const settings = await composeSettings({ log, broadcast: ipc.broadcast });
-  const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname, sqliteUrl: `${devServerUrl ?? APP_ORIGIN}/sqlite.html` }));
+  const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname }));
   const shown = composeWindows({
     log,
     readyAt,
@@ -45,7 +43,6 @@ async function bootstrap(): Promise<void> {
     dialogs,
     preloadPath: path.join(__dirname, 'preload.cjs'),
     startUrl: devServerUrl ?? `${APP_ORIGIN}/index.html`,
-    shutdownMigration: chat.shutdownMigration,
   });
 
   ipc.register({

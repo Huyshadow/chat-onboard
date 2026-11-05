@@ -36,3 +36,18 @@ Persistence callbacks retain their existing guarantees: a new queued send waits 
 ESLint prevents imports into the domain and restricts application imports to its own modules and the domain. Existing process boundary rules still apply elsewhere. Unit tests can construct the application directly with plain events; protocol, runtime, transport, stress and Electron tests exercise the concrete composition.
 
 This is an incremental architecture refactor of the messaging core. Worker session, submission, persistence recovery and attachment policies now use application-owned ports. Main-process desktop lifecycle, browser session limits and presentation still await their planned extractions; IPC validation and concrete I/O remain adapters. New work should put business rules behind application-owned ports and keep I/O and validation at those boundaries, without moving renderer components or adding wrapper layers for naming alone.
+
+Desktop windows receive a direct SQLite worker port from the trusted port broker.
+There is no hidden import renderer or alternate database proxy. The broker checks
+the active identity/device before attaching, and rebinds ports after worker restart.
+Ordinary quit still drains chat persistence before disposing the database.
+
+Current desktop profiles retain SQLite history, queued sends, IDs and drafts when
+upgraded from schema v1/v2 to v3. Settings through v5 upgrade to v6 while retaining
+identity, server, device and theme. Renderer IndexedDB cache upgrades remain supported.
+Old JSON/JSONL history files and IndexedDB-to-SQLite draft imports are no longer
+supported; old source files are left untouched, without importing or archiving them.
+A profile with an interrupted old import (`ids.migrating`) cannot open or start chat:
+it reports a database failure through the existing Try again / Reset chat data UI.
+Retry leaves the profile intact. Reset sets the old profile aside and starts fresh;
+partially imported history and queued sends are never silently trusted or resumed.

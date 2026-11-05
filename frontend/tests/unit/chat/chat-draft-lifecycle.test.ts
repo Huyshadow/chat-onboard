@@ -25,7 +25,7 @@ async function handlersFixture() {
     if (failSettings) throw new Error('disk failure');
     await fs.rename(from, to);
   } } });
-  await settings.setChat({ user: 'alice', server: 'localhost:7001', device: 'device-a', migrateFullyDone: true });
+  await settings.setChat({ user: 'alice', server: 'localhost:7001', device: 'device-a' });
   let status: HostStatus = { state: 'online', node: 'node-a', pending: 0, mediaBase: null };
   let key: KeyLoad = { status: 'ok', key: randomBytes(32) };
   let dbState: 'open' | 'off' | 'unavailable' = 'open';
@@ -40,16 +40,12 @@ async function handlersFixture() {
     db: {
       open: async (target) => { targets.push(target); actions.push(target ? 'open' : 'close'); dbState = target ? (openCode ? 'unavailable' : 'open') : 'off'; return openCode && target ? { ok: false, code: openCode } : { ok: true }; },
       clearDrafts: async () => {
-        const disk = JSON.parse(await fs.readFile(join(dir, 'settings.json'), 'utf8'));
-        expect(disk.legacyDraftSuppressed).toContain('alice@localhost:7001');
         actions.push('clear'); return { cleared };
       },
-      state: () => dbState, onState: () => () => {}, hasData: () => true,
+      state: () => dbState, onState: () => () => {},
     },
     keys: { load: async () => key, reset: async () => '' },
-    migration: { arm: () => {}, stop: async () => {}, progress: () => null, onProgress: () => () => {}, run: async () => ({ ok: true, convs: 0, messages: 0 }) },
     ports: { openWindowLink: () => false, retargetDal: () => {} },
-    hasLegacy: async () => false, archiveLegacy: async () => {},
     files: { pickFile: async () => null, pickSavePath: async () => null, stat: async () => ({ isFile: () => true, size: 1 }), copy: async () => {} },
     media: { resolve: async () => null }, newDevice: () => 'device-new',
   };
@@ -62,7 +58,7 @@ async function handlersFixture() {
 }
 
 describe('draft cleanup during chat configuration', () => {
-  it('persists suppression before clear and stops the session only after clearing', async () => {
+  it('clears drafts and stops the session only after clearing', async () => {
     const f = await handlersFixture();
     const result = await f.handlers.configure(null, ctx);
     expect(f.actions).toEqual(['clear', 'stop', 'close']);
@@ -73,7 +69,6 @@ describe('draft cleanup during chat configuration', () => {
 
   it('waits for cleanup and both worker drains before the configure IPC deadline', async () => {
     const f = await handlersFixture();
-    await f.settings.suppressLegacyDraftImport('alice@localhost:7001');
     const clock = createFakeScheduler();
     const phases: string[] = [];
     const wait = (phase: string, ms: number) => new Promise<void>((resolve) => { phases.push(phase); clock.schedule(resolve, ms); });
@@ -92,11 +87,11 @@ describe('draft cleanup during chat configuration', () => {
     expect(await response).toMatchObject({ ok: true, data: { user: null, storageWarning: 'draft_cleanup_incomplete' } });
   });
 
-  it('returns E_NOT_SAVED before touching a usable session if suppression cannot persist', async () => {
+  it('returns E_NOT_SAVED if sign-out settings cannot persist', async () => {
     const f = await handlersFixture(); f.failSettings();
     await expect(f.handlers.configure(null, ctx)).rejects.toMatchObject({ code: 'E_NOT_SAVED' });
-    expect(f.actions).toEqual([]);
-    expect(f.handlers.currentStatus()).toMatchObject({ state: 'online', user: 'alice' });
+    expect(f.actions).toEqual(['clear', 'stop', 'close']);
+    expect(f.handlers.currentStatus()).toMatchObject({ state: 'off', user: null });
   });
 
   it.each(['lost', 'unavailable', 'E_DB_NEWER', 'E_DB_OPEN_FAILED'] as const)('permits sign-out from %s and keeps an incomplete-cleanup warning', async (blocked) => {
@@ -109,14 +104,11 @@ describe('draft cleanup during chat configuration', () => {
     expect(f.settings.view().settings.chat).toBeNull();
   });
 
-  it('derives import eligibility from main settings and clears warnings on successful configuration', async () => {
+  it('clears storage warnings on successful configuration', async () => {
     const f = await handlersFixture();
-    expect(await f.handlers.legacyDraftStatus(undefined, ctx)).toEqual({ identity: 'alice@localhost:7001', allowed: true });
     f.cleanup(false); await f.handlers.configure(null, ctx);
-    expect(await f.handlers.legacyDraftStatus(undefined, ctx)).toEqual({ identity: null, allowed: false });
     await f.handlers.configure({ user: 'alice', server: 'localhost:7001' }, ctx);
-    expect(f.targets.at(-1)).toMatchObject({ user: 'alice', allowLegacyDraftImport: false });
-    expect(await f.handlers.legacyDraftStatus(undefined, ctx)).toEqual({ identity: 'alice@localhost:7001', allowed: false });
+    expect(f.targets.at(-1)).toMatchObject({ user: 'alice' });
     expect(f.handlers.currentStatus().storageWarning).toBeUndefined();
   });
 });
@@ -134,7 +126,7 @@ function hostFixture() {
       return link;
     },
   });
-  const target = (user: string): DbTarget => ({ user, file: `/tmp/${user}.db`, key: randomBytes(32), allowLegacyDraftImport: true });
+  const target = (user: string): DbTarget => ({ user, file: `/tmp/${user}.db`, key: randomBytes(32) });
   const open = async (user: string) => { const result = host.open(target(user)); links.at(-1)!.message({ type: 'opened', ok: true }); await result; };
   return { host, links, clock, open };
 }

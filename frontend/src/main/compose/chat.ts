@@ -3,7 +3,7 @@ import { copyFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, type BrowserWindow, MessageChannelMain, powerMonitor, protocol, safeStorage, webContents } from 'electron';
-import { chatLegacyDraftStatus, chatAttach, chatConfigure, chatOpenPort, chatResetData, chatSaveAttachment, chatStatus } from '../../shared/ipc/channels/chat';
+import { chatAttach, chatConfigure, chatOpenPort, chatResetData, chatSaveAttachment, chatStatus } from '../../shared/ipc/channels/chat';
 import { chatChanged, chatStatusChanged, chatUploadProgress } from '../../shared/ipc/events';
 import type { Logger } from '../../platform/logger';
 import { createChatHost } from '../chat/chat-host';
@@ -11,10 +11,6 @@ import { createChatMedia } from '../chat/chat-media';
 import { createDbHost } from '../db/db-host';
 import { createKeyStore } from '../db/key-store';
 import { spawnDbWorker } from '../db/spawn-db';
-import { archiveLegacy, hasLegacy } from '../migration/legacy-files';
-import { createLegacySource } from '../migration/legacy-source';
-import { createMigrationHost } from '../migration/migration-host';
-import { isMigrationWindow, openMigrationWindow } from '../migration/migration-window';
 import { createPortBroker } from '../ports/port-broker';
 import { spawnChatWorker } from '../chat/spawn-chat';
 import { chatDirFor, makeChatHandlers } from '../ipc/handlers/chat';
@@ -32,7 +28,6 @@ export interface ChatDeps {
   windows: WindowTracker<BrowserWindow>;
   dialogs: Pick<Dialogs<BrowserWindow>, 'pickFile' | 'pickSavePath'>;
   buildDir: string;
-  sqliteUrl: string;
 }
 
 // copyFile, never shell.openPath: the user gets the bytes where they chose, and nothing is launched.
@@ -51,7 +46,7 @@ async function copyAsDownload(from: string, to: string, log: Logger): Promise<vo
   }
 }
 
-export function composeChat({ log, settings, broadcast, windows, dialogs, buildDir, sqliteUrl }: ChatDeps) {
+export function composeChat({ log, settings, broadcast, windows, dialogs, buildDir }: ChatDeps) {
   const userDataDir = app.getPath('userData');
   const host = createChatHost({ spawn: () => spawnChatWorker(path.join(buildDir, 'chat-worker.cjs'), log), log });
   const db = createDbHost({ spawn: () => spawnDbWorker(path.join(buildDir, 'db-worker.cjs'), log), log });
@@ -70,29 +65,19 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
     },
   });
   registerMediaProtocol({ protocol, resolve: media.resolve, log });
-  const migration = createMigrationHost({
-    open: () => openMigrationWindow({ preloadPath: path.join(buildDir, 'preload-sqlite.cjs'), url: sqliteUrl, log }),
-    db,
-    source: (dir) => createLegacySource({ dir, log }),
-    newChannel: () => new MessageChannelMain(),
-    log,
-  });
   // A window that closed leaves the tracker, so the broker drops it the next time it looks.
   const ports = createPortBroker({
     hosts: { chat: host, db },
     newChannel: () => new MessageChannelMain(),
     window: (id) => (windows.trusted.has(id) ? (webContents.fromId(id) ?? null) : null),
-    dalTarget: () => migration.target(),
     dalSession: () => {
       const saved = settings.view().settings.chat;
       const target = db.openTarget();
-      if (!saved || target?.file !== path.join(chatDirFor(userDataDir, saved), 'chat.db')) return null;
+      if (!chat.dalReady() || !saved || target?.file !== path.join(chatDirFor(userDataDir, saved), 'chat.db')) return null;
       return `${saved.user}@${saved.server}@${saved.device}`;
     },
-    dalWindow: (id) => (isMigrationWindow(id) ? (webContents.fromId(id) ?? null) : null),
     log,
   });
-  migration.onActive(() => ports.retargetDal());
   host.onNeedDal(() => ports.relinkHosts());
   const announce = () => broadcast(chatStatusChanged, chat.currentStatus());
   const chat = makeChatHandlers({
@@ -112,9 +97,6 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
     },
     media,
     ports,
-    migration,
-    hasLegacy,
-    archiveLegacy: (dir) => archiveLegacy(dir, log),
   });
   host.onStatus(announce);
   host.onUploadProgress((progress) => broadcast(chatUploadProgress, progress));
@@ -122,7 +104,6 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
   return {
     handlers: {
       [chatStatus.name]: chat.status,
-      [chatLegacyDraftStatus.name]: chat.legacyDraftStatus,
       [chatConfigure.name]: chat.configure,
       [chatAttach.name]: chat.attach,
       [chatSaveAttachment.name]: chat.saveAttachment,
@@ -133,9 +114,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
     resume(): void {
       chat.resume().catch((err: unknown) => log.error('chat.resume_failed', { err }));
     },
-    shutdownMigration: () => migration.shutdown(),
     dispose: async () => {
-      await migration.shutdown();
       await host.dispose();
       await db.dispose();
     },

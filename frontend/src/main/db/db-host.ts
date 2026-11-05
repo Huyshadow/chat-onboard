@@ -8,12 +8,11 @@ import type { UtilityLink } from '../workers/spawn-utility';
 
 export type DbLink = UtilityLink<ToDb>;
 export type DbState = 'off' | 'opening' | 'open' | 'unavailable';
-export type DbOpenResult = { ok: boolean; code?: 'E_DB_OPEN_FAILED' | 'E_DB_NEWER' | 'E_DB_KEY'; hasData?: boolean };
+export type DbOpenResult = { ok: boolean; code?: 'E_DB_OPEN_FAILED' | 'E_DB_NEWER' | 'E_DB_KEY' | 'E_DB_IMPORT_INCOMPLETE' };
 export interface DbTarget {
   file: string;
   key: Buffer;
   user: string;
-  allowLegacyDraftImport: boolean;
 }
 
 export interface DbHostOptions {
@@ -34,14 +33,10 @@ export interface DbHost {
   clearDrafts(): Promise<{ cleared: boolean }>;
   mediaInfo(mediaId: string): Promise<StoredAttachment | null>;
   /** Hands a channel end to the running worker; false when the database is not open. */
-  attachPort(port: unknown, role: 'window' | 'chat' | 'migrate', portId: string, peerId: number): boolean;
+  attachPort(port: unknown, role: 'window' | 'chat', portId: string, peerId: number): boolean;
   /** up: the database opened and ports may be attached. down: the process is gone or closed, and so is every port into it. */
   onLink(listener: (up: boolean) => void): () => void;
-  /** The migrate port `portId` committed a legacy import. */
-  onMigrated(listener: (m: { portId: string; convs: number; messages: number }) => void): () => void;
   state(): DbState;
-  /** Whether the database that last opened held rows (and no unfinished migration) at that moment. */
-  hasData(): boolean;
   /** What the database is open (or opening) for; never the key. */
   openTarget(): { file: string; user: string } | null;
   onState(listener: (state: DbState) => void): () => void;
@@ -65,7 +60,6 @@ export function createDbHost(opts: DbHostOptions): DbHost {
   let generation = 0;
   let disposed = false;
   let up = false;
-  let openedWithData = false;
   let current: DbState = 'off';
   let cancelRestart: (() => void) | null = null;
   let openWaiters: ((result: DbOpenResult) => void)[] = [];
@@ -76,7 +70,6 @@ export function createDbHost(opts: DbHostOptions): DbHost {
   const listenerFailed = (err: unknown) => log.error('db.listener_failed', { err });
   const stateEvents = createEmitter<DbState>(listenerFailed);
   const linkEvents = createEmitter<boolean>(listenerFailed);
-  const migratedEvents = createEmitter<{ portId: string; convs: number; messages: number }>(listenerFailed);
 
   function setState(next: DbState) {
     if (next === current) return;
@@ -139,18 +132,14 @@ export function createDbHost(opts: DbHostOptions): DbHost {
         return;
       case 'opened':
         if (m.ok) {
-          openedWithData = m.hasData === true;
           setState('open');
           setUp(true);
-          settleOpen(m.hasData === undefined ? { ok: true } : { ok: true, hasData: m.hasData });
+          settleOpen({ ok: true });
         } else {
           setState('unavailable');
           setUp(false);
           settleOpen({ ok: false, code: m.code ?? 'E_DB_OPEN_FAILED' });
         }
-        return;
-      case 'migrated':
-        migratedEvents.emit({ portId: m.portId, convs: m.convs, messages: m.messages });
         return;
       case 'draftsCleared':
         settleClear(m.requestId, m.cleared);
@@ -195,7 +184,7 @@ export function createDbHost(opts: DbHostOptions): DbHost {
 
   function postOpen(t: DbTarget) {
     const l = link ?? spawn();
-    l.post({ type: 'open', file: t.file, key: t.key.toString('base64'), user: t.user, allowLegacyDraftImport: t.allowLegacyDraftImport });
+    l.post({ type: 'open', file: t.file, key: t.key.toString('base64'), user: t.user });
   }
 
   async function shutdown(): Promise<void> {
@@ -235,7 +224,6 @@ export function createDbHost(opts: DbHostOptions): DbHost {
     // A target can change inside the same worker generation. Retire its outstanding cleanup.
     failClears();
     target = next;
-    openedWithData = false;
     breaker.reset();
     if (next === null) {
       setState('off');
@@ -253,8 +241,6 @@ export function createDbHost(opts: DbHostOptions): DbHost {
 
   return {
     open,
-
-    hasData: () => openedWithData,
 
     clearDrafts() {
       if (!link || !up) return Promise.resolve({ cleared: false });
@@ -289,7 +275,6 @@ export function createDbHost(opts: DbHostOptions): DbHost {
     },
 
     onLink: linkEvents.on,
-    onMigrated: migratedEvents.on,
     state: () => current,
     openTarget: () => (target ? { file: target.file, user: target.user } : null),
     onState: stateEvents.on,

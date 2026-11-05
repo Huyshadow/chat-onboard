@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared/desktop-api';
 import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
-import { chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState, chatConversations, chatDiscard, chatMarkRead, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
+import { chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
 import type { PortChannel } from '../shared/ipc/chat-port';
 import type { ResultOf } from '../shared/ipc/contract';
 import type { RequestEnvelopeShape } from '../shared/ipc/errors';
@@ -117,12 +117,9 @@ async function transition<T>(work: () => Promise<T>, identity?: string | null): 
   } finally { configuring--; }
 }
 
-const desktop: Pick<DesktopApi, 'app' | 'perf' | 'settings' | 'chat'> = {
+const desktop: DesktopApi = {
   app: {
     getInfo: () => invoke(CHANNELS.appGetInfo, undefined),
-    takeDeepLink: () => invoke(CHANNELS.appTakeDeepLink, undefined),
-    onDeepLink: (listener) => subscribe(EVENTS.appDeepLink, () => listener()),
-    onMenuCommand: (listener) => subscribe(EVENTS.appMenuCommand, listener),
   },
   perf: {
     rendererReady: ({ firstRenderMs, interactiveMs }) => invoke(CHANNELS.perfRendererReady, { firstRenderMs, interactiveMs }),
@@ -144,10 +141,6 @@ const desktop: Pick<DesktopApi, 'app' | 'perf' | 'settings' | 'chat'> = {
     loadDraft: ({ convId }) => dalCall(chatLoadDraft, { convId }),
     saveDraft: ({ convId, text }) => dalCall(chatSaveDraft, { convId, text }),
     search: ({ query }) => dalCall(chatSearch, { query }),
-    importLegacyDrafts: ({ rows }) => dalCall(chatImportLegacyDrafts, { rows }),
-    finishLegacyDraftImport: () => dalCall(chatFinishLegacyDraftImport, undefined),
-    legacyDraftState: () => dalCall(chatLegacyDraftState, undefined),
-    legacyDraftStatus: () => invoke(CHANNELS.chatLegacyDraftStatus, undefined),
     send: ({ convId, body, requestKey }) => chatCall(chatSend, { convId, body, requestKey }),
     markRead: (convId) => chatCall(chatMarkRead, { convId }),
     attach: ({ convId, requestKey, caption }) => invoke(CHANNELS.chatAttach, { convId, requestKey, caption }),

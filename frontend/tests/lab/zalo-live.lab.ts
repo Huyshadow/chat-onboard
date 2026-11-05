@@ -98,7 +98,7 @@ async function boot(user = 'bob', existing?: LiveProfile) {
   const lines: Record<string, unknown>[] = [];
   const log = createLogger([(l) => lines.push(JSON.parse(l) as Record<string, unknown>)]);
   const link = openDalLink(dir, key);
-  const runtime = createChatRuntime({ post: (m) => posts.push(m), log, openStore: () => openChatPersistence(link.client, log) });
+  const runtime = createChatRuntime({ post: (m) => posts.push(m), log, openStore: (_dal, sources) => openChatPersistence(link.client, log, sources) });
   runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
   runtime.handle({ type: 'start', identity: { user, device, host: '127.0.0.1', port: CS_PORT } });
   const ask = createPortAsk(runtime, posts, randomUUID());

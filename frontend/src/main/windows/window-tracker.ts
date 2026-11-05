@@ -10,8 +10,6 @@ export interface TrackedWindow {
 export interface WindowTrackerDeps<W> {
   allWindows(): readonly W[];
   focusedWindow(): W | null;
-  /** Windows that exist but are not the user's (the hidden migration window): never current, never shown. */
-  isHidden?(win: W): boolean;
 }
 
 export interface WindowTracker<W> {
@@ -28,12 +26,6 @@ export interface WindowTracker<W> {
 export function createWindowTracker<W extends TrackedWindow>(deps: WindowTrackerDeps<W>): WindowTracker<W> {
   const trusted = new Set<number>();
   let open: (() => W) | null = null;
-  const isHidden = deps.isHidden ?? (() => false);
-  const visible = () => deps.allWindows().filter((w) => !isHidden(w));
-  const focused = () => {
-    const win = deps.focusedWindow();
-    return win && !isHidden(win) ? win : null;
-  };
   return {
     trusted,
     adopt(win) {
@@ -42,13 +34,13 @@ export function createWindowTracker<W extends TrackedWindow>(deps: WindowTracker
       win.once('closed', () => trusted.delete(id));
     },
     // With nothing focused (macOS, all windows closed or app in the background) fall back to the main window.
-    current: () => focused() ?? visible()[0],
+    current: () => deps.focusedWindow() ?? deps.allWindows()[0],
     openWith(next) {
       open = next;
     },
     show() {
       if (!open) return;
-      const win = visible()[0] ?? open();
+      const win = deps.allWindows()[0] ?? open();
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();

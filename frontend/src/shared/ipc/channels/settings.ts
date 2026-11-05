@@ -12,7 +12,6 @@ export const ChatSettings = z
     user: ChatName,
     server: ChatServer,
     device: ChatName,
-    migrateFullyDone: z.boolean().optional(),
   })
   .strict();
 export type ChatSettings = z.infer<typeof ChatSettings>;
@@ -21,12 +20,11 @@ export const Settings = z
   .object({
     appearance: z.object({ theme: ThemeSource }).strict(),
     chat: ChatSettings.nullable(),
-    legacyDraftSuppressed: z.array(z.string().min(1).max(129)).default([]),
   })
   .strict();
 export type Settings = z.infer<typeof Settings>;
 
-export const DEFAULT_SETTINGS: Settings = Object.freeze({ appearance: Object.freeze({ theme: 'system' }), chat: null, legacyDraftSuppressed: [] });
+export const DEFAULT_SETTINGS: Settings = Object.freeze({ appearance: Object.freeze({ theme: 'system' }), chat: null });
 
 const nonEmpty = (value: object) => Object.keys(value).length > 0;
 

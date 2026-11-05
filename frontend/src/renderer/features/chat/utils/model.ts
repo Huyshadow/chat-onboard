@@ -1,6 +1,6 @@
 import type { ChatMessage, ChatStatus } from '../../../../shared/ipc/channels/chat';
 import type { CachedMessage } from '../cache/cache-db';
-import { chatStateCopy, migratingCopy } from './ui-copy';
+import { chatStateCopy } from './ui-copy';
 
 export const PAGE = 50;
 
@@ -78,9 +78,7 @@ export function statusTone(state: ChatStatus['state']): 'ok' | 'warn' | 'bad' | 
     case 'connecting':
     case 'syncing':
     case 'offline':
-    case 'migrating':
       return 'warn';
-    case 'migration_failed':
     case 'unavailable':
     case 'keystore_unavailable':
     case 'key_lost':
@@ -106,10 +104,7 @@ export function describeStatus(status: ChatStatus): string {
       return `Online${status.node ? ` · ${status.node}` : ''}`;
     case 'unavailable':
       return 'Chat stopped after repeated failures. Try again, or sign out and in again.';
-    case 'migrating':
-      return migratingCopy(status.migration);
     case 'keystore_unavailable':
-    case 'migration_failed':
     case 'key_lost':
     case 'db_newer':
     case 'db_failed':
