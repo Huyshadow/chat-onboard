@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
-import { aad } from './aad';
+import { aad } from './adapters/crypto/aad';
 import type { Logger } from '../platform/logger';
 import type { ChatMessage, ChatSearchHit, Conversation } from '../shared/ipc/channels/chat';
 import {
@@ -13,7 +13,7 @@ import {
   type StoredMessage,
 } from '../shared/ipc/dal';
 import { MAX_DAL_CONVS, MAX_DAL_OUTBOX } from '../shared/limits';
-import { open, seal } from './crypto';
+import { open, seal } from './adapters/crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
 import { listConversations, listMessages } from './queries';

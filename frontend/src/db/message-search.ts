@@ -2,8 +2,8 @@ import { setImmediate } from 'node:timers/promises';
 import { ChatSearchHit } from '../shared/ipc/channels/chat';
 import { CHAT_SEARCH_PAGE, MAX_CHAT_SEARCH_HITS } from '../shared/limits';
 import { foldTerm } from '../shared/text/fold';
-import { aad } from './aad';
-import { open } from './crypto';
+import { aad } from './adapters/crypto/aad';
+import { open } from './adapters/crypto/crypto';
 import type { QueryContext } from './queries';
 
 interface SearchRow {

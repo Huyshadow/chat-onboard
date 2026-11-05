@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { MAX_CHAT_BODY } from '../shared/limits';
-import { aad } from './aad';
-import { open, seal } from './crypto';
+import { aad } from './adapters/crypto/aad';
+import { open, seal } from './adapters/crypto/crypto';
 
 function requireConvId(convId: number): void {
   if (!Number.isSafeInteger(convId) || convId <= 0) throw new Error('invalid draft conversation');

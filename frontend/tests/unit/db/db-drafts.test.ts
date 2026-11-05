@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CryptoError } from '../../../src/db/crypto';
+import { CryptoError } from '../../../src/db/adapters/crypto/crypto';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/database';
 import { createLogger } from '../../../src/platform/logger';
 import { MAX_CHAT_BODY } from '../../../src/shared/limits';
