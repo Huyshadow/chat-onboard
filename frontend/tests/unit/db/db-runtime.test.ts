@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FromDb } from '../../../src/db/control-protocol';
+import type { FromDb } from '../../../src/db/adapters/control/control-protocol';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createDbRuntime } from '../../../src/db/runtime';
 import { createLogger } from '../../../src/platform/logger';

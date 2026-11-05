@@ -1,4 +1,4 @@
-import { FromDb, type ToDb } from '../../db/control-protocol';
+import { FromDb, type ToDb } from '../../db/adapters/control/control-protocol';
 import { createCrashBreaker } from '../../platform/crash-breaker';
 import { createEmitter } from '../../platform/emitter';
 import { relayWorkerLog, type Logger } from '../../platform/logger';
