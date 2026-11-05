@@ -108,6 +108,23 @@ describe('desktop adapters (src/main/adapters)', () => {
   forbidden(MAIN_APPLICATION, 'an adapter folder', `import { createSettingsService } from '../adapters/settings/settings-service';\nexport const a = createSettingsService;`);
 });
 
+describe('renderer chat adapters (src/renderer/features/chat/adapters)', () => {
+  const adapter = 'src/renderer/features/chat/adapters/cache/cache-db.ts';
+  forbidden(adapter, 'the presentation layer', `import { useDraft } from '../../presentation/hooks/useDraft';\nexport const a = useDraft;`);
+  forbidden(adapter, 'a type-only presentation import', `import type { ChatPanelProps } from '../../presentation/components/ChatPanel';\nexport type A = ChatPanelProps;`);
+  forbidden(adapter, 'the renderer entry', `import '../../../../main';`);
+  forbidden(adapter, 'the browser entry', `import '../../../../web/main';`);
+  forbidden(adapter, 'the main process', `import { x } from '../../../../../main/adapters/ipc/handlers/chat';\nexport const a = x;`);
+  forbidden(adapter, 'the preload script', `import '../../../../../preload/preload';`);
+  forbidden(adapter, 'Electron', `import { ipcRenderer } from 'electron';\nexport const a = ipcRenderer;`);
+  forbidden(adapter, 'a Node builtin', `import { readFileSync } from 'node:fs';\nexport const a = readFileSync;`);
+  allowed(adapter, 'the renderer chat application', `import type { ChatCachePort } from '../../application/chat-access';\nexport type A = ChatCachePort;`);
+  allowed(adapter, 'the plain shared values', `import { foldTerm } from '../../../../../shared/text/fold';\nexport const a = foldTerm;`);
+  allowed(adapter, 'an adapter in another folder', `import { searchCache } from '../search/search-core';\nexport const a = searchCache;`);
+  allowed(adapter, 'a renderer library module', `import { trustedWorkerUrl } from '../../../../lib/trusted-worker';\nexport const a = trustedWorkerUrl;`);
+  forbidden(RENDERER_APPLICATION, 'an adapter folder', `import { openChatCache } from '../adapters/cache/cache-db';\nexport const a = openChatCache;`);
+});
+
 describe('desktop application (src/main/application)', () => {
   forbidden(MAIN_APPLICATION, 'Electron', `import { app } from 'electron';\nexport const a = app;`);
   forbidden(MAIN_APPLICATION, 'a Node builtin', `import path from 'node:path';\nexport const a = path;`);

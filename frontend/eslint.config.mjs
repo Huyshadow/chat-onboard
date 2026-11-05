@@ -29,16 +29,19 @@ const application = (files, up, shared, message) => ({
 });
 // An adapter may import its process's application and the plain shared values, never another process and never
 // the composition root or entry that wires it: dependencies point inward, wiring points at the adapters.
-const adapters = (dir, otherProcesses, roots, message) => ({
+const adapters = (dir, otherProcesses, roots, message, extra = []) => ({
   files: [`${dir}/adapters/**/*.ts`],
   rules: {
     'no-restricted-imports': restrict([
       { group: otherProcesses.map((name) => `**/${name}/**`), message },
       { regex: `^(?:\\.\\./)+(?:${roots.join('|')})$`, message },
+      ...extra,
     ]),
   },
 });
 const architectureBoundaries = [
+  // This block replaces the src/renderer/** import rule for these files, so it repeats the Node and Electron ban.
+  adapters('src/renderer/features/chat', ['presentation', 'main', 'preload'], ['main', 'web/main'], 'A renderer adapter imports the chat application, plain shared values and renderer libraries; never the presentation layer, another process, or the entry that wires it.', [{ group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' }]),
   adapters('src/main', ['renderer', 'preload'], ['compose/.*', 'main', 'startup'], 'A desktop adapter imports the desktop application and plain shared values; never the renderer or preload, and never the compose modules, main entry or startup that wire it.'),
   adapters('src/chat', ['main', 'renderer', 'preload', 'indexer', 'db'], ['runtime', 'chat-worker'], 'A chat adapter imports the chat application and plain shared values only: no other process, and never the runtime or worker entry that composes it.'),
   application(['src/chat/application/**/*.ts'], 2, ['chat-domain', 'chat-view'], 'The chat application imports only its own modules and the plain shared chat values.'),
