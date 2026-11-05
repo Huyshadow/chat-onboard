@@ -1,5 +1,5 @@
 import type { CustomScheme, Protocol } from 'electron';
-import { MediaError } from '../../chat/media/media-api';
+import { MediaError } from '../../chat/adapters/media/media-api';
 import { inlineMime } from '../../shared/media';
 import type { Logger } from '../../platform/logger';
 import type { FetchRange, MediaCache } from './media-cache';

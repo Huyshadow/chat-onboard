@@ -1,31 +1,31 @@
 import * as fsp from 'node:fs/promises';
 import type { Logger } from '../platform/logger';
-import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from './client';
+import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client';
 import { createClientIdClock } from './application/client-id';
 import { createMessageSubmission, type MessageSubmission } from './application/message-submission';
-import { createEngine, type Engine } from './engine';
-import { mediaBaseUrl } from './media/base-url';
-import { createMediaClient, type MediaClient, type MediaClientOptions } from './media/media-api';
-import { hashFile } from './media/read-chunks';
-import { uploadFile, type UploadOptions } from './media/uploader';
-import { createPortServer } from './port-server';
-import { ToChat, type ChatOp, type FromChat } from './port-protocol';
+import { createEngine, type Engine } from './adapters/server/engine';
+import { mediaBaseUrl } from './adapters/media/base-url';
+import { createMediaClient, type MediaClient, type MediaClientOptions } from './adapters/media/media-api';
+import { hashFile } from './adapters/media/read-chunks';
+import { uploadFile, type UploadOptions } from './adapters/media/uploader';
+import { createPortServer } from './adapters/port/port-server';
+import { ToChat, type ChatOp, type FromChat } from './adapters/port/port-protocol';
 import { createChatSession, SessionFailure, SessionOpenUnavailable } from './application/session';
 import type { SessionIdentity, SessionResources } from './application/session-ports';
 import { IpcError } from '../shared/ipc/errors';
 import { RECENT_REQUESTS } from '../shared/limits';
 import { createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
-import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './attachment-source-registry';
+import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './adapters/media/attachment-source-registry';
 import type { ServedPort } from '../platform/port-router';
 import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/port-client';
-import { openChatPersistence } from './dal-store';
+import { openChatPersistence } from './adapters/storage/dal-store';
 
-import { createUploadManager } from './upload-manager';
+import { createUploadManager } from './adapters/media/upload-manager';
 
 export { STORE_RETRY_MS } from './application/session';
 
-export { MAX_UPLOAD_RETRIES } from './upload-manager';
-export type { RendererPort } from './port-server';
+export { MAX_UPLOAD_RETRIES } from './adapters/media/upload-manager';
+export type { RendererPort } from './adapters/port/port-server';
 
 export type DalPortEnd = PortEnd & { onClose(listener: () => void): void };
 

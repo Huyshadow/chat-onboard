@@ -3,10 +3,10 @@ import * as fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { CHUNK_SIZE, decodeBitmap, encodeBitmap, missingChunks, planChunks } from '../../../src/chat/media/chunks';
-import { hashFile, readChunk } from '../../../src/chat/media/read-chunks';
-import { uploadFile, type MediaApi } from '../../../src/chat/media/uploader';
-import { MediaError } from '../../../src/chat/media/media-api';
+import { CHUNK_SIZE, decodeBitmap, encodeBitmap, missingChunks, planChunks } from '../../../src/chat/adapters/media/chunks';
+import { hashFile, readChunk } from '../../../src/chat/adapters/media/read-chunks';
+import { uploadFile, type MediaApi } from '../../../src/chat/adapters/media/uploader';
+import { MediaError } from '../../../src/chat/adapters/media/media-api';
 import { parseRange } from '../../../src/main/media/range';
 import { inlineKind, MAX_UPLOAD_BYTES } from '../../../src/shared/media';
 

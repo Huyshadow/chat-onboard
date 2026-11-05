@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeChatHandlers, type ChatHandlerDeps } from '../../../src/main/ipc/handlers/chat';
-import { MediaError } from '../../../src/chat/media/media-api';
+import { MediaError } from '../../../src/chat/adapters/media/media-api';
 import { createLogger } from '../../../src/platform/logger';
 
 const errors: unknown[][] = [];

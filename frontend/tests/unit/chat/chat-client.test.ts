@@ -1,9 +1,9 @@
 import { listen } from '../../helpers/listen';
 import type net from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createChatClient as realChatClient, type ClientOptions, type ConnState } from '../../../src/chat/client';
-import { createEngine } from '../../../src/chat/engine';
-import { encodeFrame, FrameType } from '../../../src/chat/frame';
+import { createChatClient as realChatClient, type ClientOptions, type ConnState } from '../../../src/chat/adapters/server/client';
+import { createEngine } from '../../../src/chat/adapters/server/engine';
+import { encodeFrame, FrameType } from '../../../src/chat/adapters/server/frame';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 import { fakeServer as socketServer } from '../../helpers/fake-cs';
 import { createTestNet } from '../../helpers/test-net';
@@ -229,7 +229,7 @@ describe('chat client against the fake CS: failures the real CS produces', () =>
     await listen(server);
     cleanup.push(() => new Promise<void>((r) => server.close(() => r())));
     const states: string[] = [];
-    const engine = (await import('../../../src/chat/engine')).createEngine({ user: 'b', send: () => undefined, persistMessage: () => undefined, persistState: async () => true, changed: () => undefined, phase: () => undefined });
+    const engine = (await import('../../../src/chat/adapters/server/engine')).createEngine({ user: 'b', send: () => undefined, persistMessage: () => undefined, persistState: async () => true, changed: () => undefined, phase: () => undefined });
     const client = createChatClient({
       host: '127.0.0.1',
       port: (server.address() as net.AddressInfo).port,

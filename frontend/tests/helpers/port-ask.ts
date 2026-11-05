@@ -1,4 +1,4 @@
-import type { FromChat } from '../../src/chat/port-protocol';
+import type { FromChat } from '../../src/chat/adapters/port/port-protocol';
 import type { ChatRuntime } from '../../src/chat/runtime';
 import type { ServedPort } from '../../src/platform/port-router';
 

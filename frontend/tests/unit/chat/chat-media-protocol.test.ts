@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ClientOptions } from '../../../src/chat/client';
-import { FrameType } from '../../../src/chat/frame';
-import { mediaBaseUrl } from '../../../src/chat/media/base-url';
-import { parseInbound } from '../../../src/chat/protocol';
+import type { ClientOptions } from '../../../src/chat/adapters/server/client';
+import { FrameType } from '../../../src/chat/adapters/server/frame';
+import { mediaBaseUrl } from '../../../src/chat/adapters/media/base-url';
+import { parseInbound } from '../../../src/chat/adapters/server/protocol';
 import { createChatRuntime } from '../../../src/chat/runtime';
 import type { ChatPersistence } from '../../../src/chat/application/persistence';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';

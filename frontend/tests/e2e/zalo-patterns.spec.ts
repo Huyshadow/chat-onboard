@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { FrameType } from '../../src/chat/frame';
+import { FrameType } from '../../src/chat/adapters/server/frame';
 import { fakeServer } from '../helpers/fake-cs';
 import { chatPid, collectLogs, launchApp, type DesktopWindow } from './helpers';
 

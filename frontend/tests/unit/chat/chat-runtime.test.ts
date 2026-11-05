@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ClientOptions } from '../../../src/chat/client';
-import { FrameType } from '../../../src/chat/frame';
-import type { FromChat } from '../../../src/chat/port-protocol';
+import type { ClientOptions } from '../../../src/chat/adapters/server/client';
+import { FrameType } from '../../../src/chat/adapters/server/frame';
+import type { FromChat } from '../../../src/chat/adapters/port/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
 import type { ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
 import type { AppendBatch, AppendResult } from '../../../src/chat/application/persistence';
@@ -11,7 +11,7 @@ import { createLogger } from '../../../src/platform/logger';
 import { fakePort } from '../../helpers/fake-port';
 import { createPortAsk } from '../../helpers/port-ask';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
-import { openChatPersistence } from '../../../src/chat/dal-store';
+import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const CID = '99999999-0000-4000-8000-000000000001';

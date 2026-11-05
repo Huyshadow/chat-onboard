@@ -5,8 +5,8 @@ import { createDesktopAttachmentActions } from '../../application/attachment-act
 import { AttachmentActionError } from '../../application/attachment-action-ports';
 import { createDesktopChatSession } from '../../application/chat-session';
 import { ChatSessionError } from '../../../shared/domain/chat-session-domain';
-import { MediaError } from '../../../chat/media/media-api';
-import type { AttachOp } from '../../../chat/port-protocol';
+import { MediaError } from '../../../chat/adapters/media/media-api';
+import type { AttachOp } from '../../../chat/adapters/port/port-protocol';
 import {
   type chatAttach,
   type chatOpenPort,

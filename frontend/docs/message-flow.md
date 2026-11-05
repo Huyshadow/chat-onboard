@@ -29,7 +29,7 @@ changed to `sent` after the engine processes the ACK.
 
 Read `src/renderer/features/chat/components/Composer.tsx` and
 `src/renderer/features/chat/hooks/useDraft.ts`, then
-`src/preload/preload.ts` → `src/chat/port-server.ts` → `port-ops.ts` →
+`src/preload/preload.ts` → `src/chat/adapters/port/port-server.ts` → `port-ops.ts` →
 `runtime.ts` → `application/session.ts` (session commands and lifecycle) →
 `application/message-submission.ts` (durable request identity) → `engine.ts`
 (protocol adapter) → `application/engine.ts` (messaging rules).
@@ -56,7 +56,7 @@ HTTP upload or a fresh retry budget.
 
 ## 3. TCP is a sequence of bytes, not a sequence of JSON objects
 
-Read `src/chat/frame.ts` first, then `client.ts` and `protocol.ts`.
+Read `src/chat/adapters/server/frame.ts` first, then `client.ts` and `protocol.ts`.
 
 ```text
 [4-byte unsigned big-endian length][1-byte frame type][UTF-8 JSON bytes]
@@ -75,7 +75,7 @@ boundary can no longer be trusted. `protocol.ts` validates each decoded payload.
 
 ## 4. ACK, DELIVER and READ mean different things
 
-Read `src/chat/engine.ts` for validated frame translation, then the corresponding
+Read `src/chat/adapters/server/engine.ts` for validated frame translation, then the corresponding
 semantic event cases in `src/chat/application/engine.ts`. Domain values and
 application ports live in `src/shared/domain/chat-domain.ts` and
 `src/chat/application/chat-engine.ts`; see [the architecture guide](architecture.md).
@@ -101,7 +101,7 @@ and test fixtures, not the authoritative backend ACK durability implementation.
 
 ## 5. SQLite transaction and crash recovery
 
-Read `src/chat/dal-store.ts` → `src/shared/ipc/dal.ts` → `src/db/runtime.ts` →
+Read `src/chat/adapters/storage/dal-store.ts` → `src/shared/ipc/dal.ts` → `src/db/runtime.ts` →
 `src/db/database.ts`, `schema.ts`, `queries.ts` and `crypto.ts`.
 
 `persistMessage` queues messages in the DAL adapter. The adapter sends an append
@@ -150,7 +150,7 @@ bridge's Map-based storage is also separate and deliberately temporary.
 
 Read these in order:
 
-1. `src/chat/media/read-chunks.ts` and `chunks.ts`: read/hash file bytes.
+1. `src/chat/adapters/media/read-chunks.ts` and `chunks.ts`: read/hash file bytes.
 2. `uploader.ts`: create upload, check stored bitmap, send missing chunks, complete.
 3. `media-api.ts`: HTTP POST metadata, PUT `application/octet-stream` chunk bodies,
    hash header, bounded response reads and HTTP Range downloads.

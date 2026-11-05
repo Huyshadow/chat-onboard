@@ -1,10 +1,10 @@
-import type { Logger } from '../platform/logger';
-import { dalAppendPage, dalLoad, dalSaveState, type ChatSnapshot } from '../shared/ipc/dal';
-import type { AnyChannel, ResultOf } from '../shared/ipc/contract';
-import type { PortClient } from '../shared/ipc/port-client';
-import { MAX_DAL_CONVS, RECENT_REQUESTS } from '../shared/limits';
-import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from './application/persistence';
-import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './attachment-source-registry';
+import type { Logger } from '../../../platform/logger';
+import { dalAppendPage, dalLoad, dalSaveState, type ChatSnapshot } from '../../../shared/ipc/dal';
+import type { AnyChannel, ResultOf } from '../../../shared/ipc/contract';
+import type { PortClient } from '../../../shared/ipc/port-client';
+import { MAX_DAL_CONVS, RECENT_REQUESTS } from '../../../shared/limits';
+import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '../../application/persistence';
+import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from '../media/attachment-source-registry';
 
 export class DalError extends Error {
   constructor(

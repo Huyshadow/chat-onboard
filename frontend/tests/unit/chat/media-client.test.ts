@@ -3,9 +3,9 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { planChunks } from '../../../src/chat/media/chunks';
-import { createMediaClient, MediaError } from '../../../src/chat/media/media-api';
-import { uploadFile } from '../../../src/chat/media/uploader';
+import { planChunks } from '../../../src/chat/adapters/media/chunks';
+import { createMediaClient, MediaError } from '../../../src/chat/adapters/media/media-api';
+import { uploadFile } from '../../../src/chat/adapters/media/uploader';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');

@@ -3,7 +3,7 @@ import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { FrameType } from '../../src/chat/frame';
+import { FrameType } from '../../src/chat/adapters/server/frame';
 import { fakeServer } from '../helpers/fake-cs';
 import { chatPid, collectLogs, dbPid, launchApp, type DesktopWindow } from './helpers';
 

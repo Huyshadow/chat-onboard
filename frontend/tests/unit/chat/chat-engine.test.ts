@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createEngine } from '../../../src/chat/engine';
+import { createEngine } from '../../../src/chat/adapters/server/engine';
 import type { SendStageFields } from '../../../src/chat/application/chat-engine';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
-import { FrameType } from '../../../src/chat/frame';
-import { parseInbound } from '../../../src/chat/protocol';
+import { FrameType } from '../../../src/chat/adapters/server/frame';
+import { parseInbound } from '../../../src/chat/adapters/server/protocol';
 
 const msg = (conv_id: number, seq: number, sender = 'alice') => ({
   conv_id,

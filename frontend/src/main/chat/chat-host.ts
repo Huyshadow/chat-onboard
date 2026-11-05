@@ -1,4 +1,4 @@
-import { FromChat, type AttachOp, type ChatIdentity, type ToChat } from '../../chat/port-protocol';
+import { FromChat, type AttachOp, type ChatIdentity, type ToChat } from '../../chat/adapters/port/port-protocol';
 import { createCrashBreaker } from '../../platform/crash-breaker';
 import { createEmitter } from '../../platform/emitter';
 import { relayWorkerLog, type Logger } from '../../platform/logger';

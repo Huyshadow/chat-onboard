@@ -4,7 +4,7 @@ The shared messaging path follows clean architecture through plain values, appli
 
 ```mermaid
 flowchart TD
-  Composition[Desktop runtime / browser session] --> Protocol[Protocol adapter: chat/engine.ts]
+  Composition[Desktop runtime / browser session] --> Protocol[Protocol adapter: chat/adapters/server/engine.ts]
   Composition --> TCP[TCP client and framing]
   Composition --> Persistence[SQLite DAL / temporary browser store]
   Protocol --> Application[Application engine and semantic ports]
@@ -17,11 +17,11 @@ Arrows show source dependencies. At runtime the application calls injected callb
 
 | Capability | Policy and ports | Adapters and composition |
 | --- | --- | --- |
-| Ordering, history, acceptance, retry, reads | `src/chat/application/engine.ts`, `chat-engine.ts`; `src/shared/domain/chat-domain.ts` | `chat/engine.ts` (wire translation), `protocol.ts`, `client.ts`, `frame.ts` |
-| Persistence outcomes, cursor recovery | `src/chat/application/persistence.ts` | `chat/dal-store.ts`, `src/db/`, `chat/runtime.ts` |
+| Ordering, history, acceptance, retry, reads | `src/chat/application/engine.ts`, `chat-engine.ts`; `src/shared/domain/chat-domain.ts` | `chat/adapters/server/engine.ts` (wire translation), `protocol.ts`, `client.ts`, `frame.ts` |
+| Persistence outcomes, cursor recovery | `src/chat/application/persistence.ts` | `chat/adapters/storage/dal-store.ts`, `src/db/`, `chat/runtime.ts` |
 | Request identity and submission | `src/chat/application/message-submission.ts`, `client-id.ts` | `chat/runtime.ts`, `scripts/web/session.ts` |
-| Attachment queue, retries, cancellation | `src/chat/application/attachments.ts`, `attachment-ports.ts` | `chat/upload-manager.ts`, `chat/media/`, native file adapters |
-| Worker session operations and replacement | `src/chat/application/session.ts`, `session-ports.ts` | `chat/runtime.ts`, `port-server.ts`, `port-protocol.ts`, `port-ops.ts` |
+| Attachment queue, retries, cancellation | `src/chat/application/attachments.ts`, `attachment-ports.ts` | `chat/adapters/media/upload-manager.ts`, `chat/adapters/media/`, native file adapters |
+| Worker session operations and replacement | `src/chat/application/session.ts`, `session-ports.ts` | `chat/runtime.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts` |
 | Desktop sign-in/out, resume, blocked states, reset | `src/main/application/chat-session.ts`, `chat-session-ports.ts`; `src/shared/domain/chat-session-domain.ts` | `main/ipc/handlers/chat.ts`, `main/chat/chat-host.ts`, `main/db/db-host.ts`, `main/db/key-store.ts`, `main/compose/chat.ts` |
 | Attachment admission, dialog exclusion, export decisions | `src/main/application/attachment-actions.ts`, `attachment-action-ports.ts` | native dialogs, source/destination token maps, `main/media/media-cache.ts`, `main/chat/chat-media.ts` |
 | Settings patch, revision, read-only, failed-save rules | `src/main/application/settings.ts`, `settings-ports.ts`; `src/shared/domain/settings-domain.ts` | `main/settings/settings-service.ts`, `migrations.ts`, `main/compose/settings.ts` |
@@ -31,7 +31,7 @@ Arrows show source dependencies. At runtime the application calls injected callb
 
 Source paths are under `src/` unless they start with `scripts/`. Each application folder is process-local: it imports its own modules and the plain shared values it names, so the chat worker, the main process and the renderer never share application code.
 
-Read `chat-domain.ts` → `application/chat-engine.ts` → `application/engine.ts` to understand the rules without Electron, TCP, SQLite or Zod. Then read `chat/engine.ts` for the wire translation. `createEngine` is the actual protocol adapter, not a compatibility barrel. Consumers that need domain or application types import them directly.
+Read `chat-domain.ts` → `application/chat-engine.ts` → `application/engine.ts` to understand the rules without Electron, TCP, SQLite or Zod. Then read `chat/adapters/server/engine.ts` for the wire translation. `createEngine` is the actual protocol adapter, not a compatibility barrel. Consumers that need domain or application types import them directly.
 
 The application receives semantic events such as `accepted`, `message`, `history`, and `inbox`. It emits commands such as `send`, `sync`, and `read` through its output port. Frame numbers, snake_case payloads, nullable wire lists and wire attachment names are translated by the protocol adapter. The adapter supplies the protocol history page size, so application pagination has no protocol import.
 
@@ -76,8 +76,8 @@ These capabilities are adapters. They have no business-policy module of their ow
 | --- | --- | --- | --- |
 | DB runtime and storage | `src/db/` (SQL, transactions, encryption, search, drafts), `main/db/db-host.ts`, `spawn-db.ts` | `main/compose/chat.ts` | Implements the persistence callbacks and database-open outcomes used by `chat/application/persistence.ts` and `main/application/chat-session-ports.ts` |
 | Key storage | `main/db/key-store.ts` | `main/compose/chat.ts` | Implements the key port of `chat-session-ports.ts` |
-| Preload and MessagePort clients | `src/preload/preload.ts`, `chat/port-server.ts`, `port-protocol.ts`, `port-ops.ts`, `main/ports/port-broker.ts` | `main/compose/chat.ts`, `chat/runtime.ts` | Dispatch commands into the session that `chat/runtime.ts` builds from `chat/application/session.ts`; the broker checks identity and device before attaching |
-| Media cache and protocol | `main/media/`, `main/chat/chat-media.ts`, `chat/media/` | `main/compose/chat.ts`, `chat/runtime.ts` | Implement the source, destination and export ports of `attachment-action-ports.ts` and the attachment ports of `chat/application/attachment-ports.ts` |
+| Preload and MessagePort clients | `src/preload/preload.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts`, `main/ports/port-broker.ts` | `main/compose/chat.ts`, `chat/runtime.ts` | Dispatch commands into the session that `chat/runtime.ts` builds from `chat/application/session.ts`; the broker checks identity and device before attaching |
+| Media cache and protocol | `main/media/`, `main/chat/chat-media.ts`, `chat/adapters/media/` | `main/compose/chat.ts`, `chat/runtime.ts` | Implement the source, destination and export ports of `attachment-action-ports.ts` and the attachment ports of `chat/application/attachment-ports.ts` |
 | Migration I/O | `main/settings/migrations.ts` and the DB schema upgrades in `src/db/` | `main/compose/settings.ts`, `main/compose/chat.ts` | Settings migration feeds `main/application/settings-ports.ts`; the old history and draft import was removed and an interrupted one reports a database failure |
 | Security and windows | `main/security/`, `main/windows/`, `main/lifecycle/` | `main/compose/security.ts`, `windows.ts`, `main/startup.ts` | None: navigation, permissions, CSP, quit flush and window recovery are platform policy outside the chat use cases |
 | Worker supervision | `main/workers/spawn-utility.ts`, `main/chat/spawn-chat.ts`, `chat-host.ts` | `main/compose/chat.ts` | Implements the host lifecycle ports of `chat-session-ports.ts` |
