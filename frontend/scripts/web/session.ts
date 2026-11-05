@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from '../../src/chat/client';
-import { createClientIdClock } from '../../src/chat/client-id';
+import { createClientIdClock } from '../../src/chat/application/client-id';
 import { createEngine } from '../../src/chat/engine';
 import { ChatServer, ChatUser, chatSend } from '../../src/shared/ipc/channels/chat';
 import type { StoredMessage } from '../../src/shared/ipc/dal';

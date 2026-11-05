@@ -313,20 +313,24 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
     async queueSend(e) {
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
-      if (outbox.has(e.clientMsgId)) return;
-      outbox.set(e.clientMsgId, { ...e, ...(e.attachment && { attachment: { ...e.attachment } }), state: e.attachment && !e.attachment.mediaId ? 'uploading' : 'pending' });
-      unsaved.add(e.clientMsgId);
+      const existing = outbox.get(e.clientMsgId);
+      if (existing && !unsaved.has(e.clientMsgId)) return true;
+      if (!existing) {
+        outbox.set(e.clientMsgId, { ...e, ...(e.attachment && { attachment: { ...e.attachment } }), state: e.attachment && !e.attachment.mediaId ? 'uploading' : 'pending' });
+        unsaved.add(e.clientMsgId);
+      }
       const saved = deps.persistState();
       deps.changed(e.convId);
       let outcome: unknown = saved;
       if (saved instanceof Promise) {
-        try { outcome = await saved; } catch { return; }
+        try { outcome = await saved; } catch { return false; }
       }
-      if (outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false)) return;
+      if (outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false)) return false;
       unsaved.delete(e.clientMsgId);
       const entry = outbox.get(e.clientMsgId);
       if (entry) deps.stage?.(entry, 'saved', { convId: e.convId });
       pump(e.convId);
+      return true;
     },
 
     uploaded(clientMsgId, mediaId) {

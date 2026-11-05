@@ -4,6 +4,8 @@ import { FrameType } from '../../../src/chat/frame';
 import type { FromChat } from '../../../src/chat/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
 import type { ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
+import type { AppendBatch, AppendResult } from '../../../src/chat/application/persistence';
+import type { StoredMessage } from '../../../src/shared/chat-domain';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { fakePort } from '../../helpers/fake-port';
@@ -22,10 +24,18 @@ function memoryStore() {
   return {
     ...initial,
     load: async () => initial,
-    append: async (batch) => ({ ...batch, ok: true, committed: { ...batch.proposed } }),
+    append: vi.fn(async (batch): Promise<AppendResult> => ({ ...batch, ok: true, committed: { ...batch.proposed } })),
     save: vi.fn(async (_snapshot): Promise<{ ok: true } | { ok: false }> => ({ ok: true })),
     flush: vi.fn(async (): Promise<void> => undefined),
   } satisfies ChatPersistence & PersistenceSnapshot;
+}
+
+function clonePersistence(snapshot: PersistenceSnapshot): PersistenceSnapshot {
+  return {
+    convs: new Map([...snapshot.convs].map(([id, state]) => [id, { ...state, above: new Set(state.above) }])),
+    outbox: new Map([...snapshot.outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
+    ids: { last: snapshot.ids.last, recent: new Map(snapshot.ids.recent) },
+  };
 }
 
 function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; gate?: Promise<void>; timeoutSignal?: (ms: number) => AbortSignal } = {}) {
@@ -254,6 +264,90 @@ describe('chat runtime client ids', () => {
     await t.settle();
     expect(t.replies().map((r) => (r.data as { clientMsgId: string }).clientMsgId)).toEqual(['5000', '5000']);
     expect(sends(t)).toHaveLength(1);
+  });
+
+  it('requires durable confirmation after a failed save and retries with the original id', async () => {
+    const store = memoryStore();
+    let failNextSave = false;
+    store.save.mockImplementation(async () => {
+      if (!failNextSave) return { ok: true };
+      failNextSave = false;
+      return { ok: false };
+    });
+    const t = setup({ now: () => 5_000, store });
+    await t.start();
+
+    failNextSave = true;
+    send(t, 'first');
+    await t.settle();
+    expect(t.replies()[0]).toMatchObject({ ok: false, code: 'E_CHAT_UNAVAILABLE' });
+    expect(sends(t)).toEqual([]);
+    expect(t.client().engine.outbox.has('5000')).toBe(true);
+
+    send(t, 'retry');
+    await t.settle();
+    expect(t.replies()[1]).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
+    expect(sends(t).map((p) => p.client_msg_id)).toEqual(['5000']);
+    expect(t.stores[0]?.ids.last).toBe(5_000);
+  });
+
+  it('recovers an ACKed message through SYNC after append and outbox-save failures, then reuses its ID after restart', async () => {
+    let disk: PersistenceSnapshot = { convs: new Map(), outbox: new Map(), ids: { last: 0, recent: new Map() } };
+    const diskMessages: StoredMessage[] = [];
+    let failAppend = false;
+    let failSave = false;
+    const store = memoryStore();
+    store.load = async () => clonePersistence(disk);
+    store.append.mockImplementation(async (batch: AppendBatch): Promise<AppendResult> => {
+      if (failAppend) {
+        failAppend = false;
+        return { ...batch, ok: false };
+      }
+      diskMessages.push(...batch.messages.map((message) => ({ ...message })));
+      const convs = new Map(disk.convs);
+      convs.set(batch.convId, { ...batch.proposed, above: new Set() });
+      disk = { ...disk, convs };
+      return { ...batch, ok: true, committed: { ...batch.proposed } };
+    });
+    store.save.mockImplementation(async (snapshot) => {
+      if (failSave) {
+        failSave = false;
+        return { ok: false };
+      }
+      disk = clonePersistence(snapshot);
+      return { ok: true };
+    });
+    const t = setup({ now: () => 5_000, store });
+    await t.start();
+
+    send(t, 'first');
+    await t.settle();
+    failAppend = true;
+    failSave = true;
+    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv-1', conv_id: 1, seq: 1, ts: 5_010 });
+    await t.settle();
+    expect(t.sent.filter((frame) => frame.type === FrameType.Sync)).toContainEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } });
+    expect(disk.outbox.has('5000')).toBe(true);
+    expect(disk.ids.recent.get(KEY)).toBe('5000');
+
+    t.runtime.handle({ type: 'stop' });
+    await t.settle();
+    await t.start();
+    t.client().engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 1, read_seq: 0, unread: 0 }] });
+    expect(t.sent.filter((frame) => frame.type === FrameType.Sync).at(-1)).toEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } });
+    t.client().engine.handle(FrameType.SyncResult, {
+      conv_id: 1,
+      from_seq: 0,
+      messages: [{ conv_id: 1, seq: 1, server_msg_id: 'srv-1', sender: 'bob', body: 'hi', ts: 5_010 }],
+    });
+    await t.settle();
+    expect(diskMessages).toEqual([expect.objectContaining({ convId: 1, seq: 1, serverMsgId: 'srv-1' })]);
+    expect(disk.convs.get(1)?.cursor).toBe(1);
+    send(t, 'same-request');
+    await t.settle();
+    expect(t.replies().at(-1)).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
+    expect(sends(t).map((item) => item.client_msg_id)).toEqual(['5000', '5000']);
+    expect(disk.ids.last).toBe(5_000);
   });
 
   it('still recognises a request key after its message was ACKed and left the outbox', async () => {

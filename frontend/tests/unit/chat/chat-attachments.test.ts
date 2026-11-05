@@ -222,6 +222,27 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
 }
 
 describe('runtime: attach and upload', () => {
+  it('starts a pending attachment when a same-key retry confirms a previously failed save', async () => {
+    let failNextSave = false;
+    const store = memoryStore();
+    const save = store.save.bind(store);
+    store.save = async (snapshot) => {
+      if (failNextSave) {
+        failNextSave = false;
+        return { ok: false };
+      }
+      return save(snapshot);
+    };
+    const t = runtimeSetup({ deps: { openStore: async () => store } });
+    await t.start();
+
+    failNextSave = true;
+    expect(await t.attach()).toMatchObject({ ok: false, code: 'E_CHAT_UNAVAILABLE' });
+    expect(t.uploads).toHaveLength(0);
+    expect(await t.attach()).toMatchObject({ ok: true, data: { clientMsgId: MINTED } });
+    expect(t.uploads).toHaveLength(1);
+  });
+
   it('uploads with the chat identity, then sends the reference over the socket', async () => {
     const t = runtimeSetup();
     await t.start();

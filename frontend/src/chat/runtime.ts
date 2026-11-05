@@ -1,7 +1,8 @@
 import * as fsp from 'node:fs/promises';
 import type { Logger } from '../platform/logger';
 import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from './client';
-import { createClientIdClock, type ClientIdClock } from './client-id';
+import { createClientIdClock } from './application/client-id';
+import { createMessageSubmission, MessageSubmissionUnavailable, type MessageSubmission } from './application/message-submission';
 import { createEngine, type Engine } from './engine';
 import { mediaBaseUrl } from './media/base-url';
 import { createMediaClient, type MediaClient, type MediaClientOptions } from './media/media-api';
@@ -57,7 +58,7 @@ interface Session {
   device: string;
   store: ReturnType<typeof createPersistenceCoordinator>;
   ids: PersistenceSnapshot['ids'];
-  clock: ClientIdClock;
+  submission: MessageSubmission;
   engine: Engine;
   client: ChatClient;
   conn: Connection;
@@ -111,19 +112,6 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
   }
 
   const connected = (conn: Connection) => conn.state !== 'offline' && conn.state !== 'connecting';
-
-  /** The caller's queueSend persists ids with the outbox entry, before the id can reach the server. */
-  function mint(s: Session, requestKey: string): string {
-    const clientMsgId = s.clock.next();
-    const { ids } = s;
-    ids.last = s.clock.last;
-    ids.recent.set(requestKey, clientMsgId);
-    for (const key of ids.recent.keys()) {
-      if (ids.recent.size <= RECENT_REQUESTS) break;
-      ids.recent.delete(key);
-    }
-    return clientMsgId;
-  }
 
   function postOffline() {
     lastStatus = '';
@@ -191,6 +179,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     let current: Session | null = null;
     let client: ChatClient | null = null;
     let applicationEngine: Engine | null = null;
+    let submission: MessageSubmission | null = null;
     const store = createPersistenceCoordinator({ persistence, initial: restored,
       capture: () => ({ convs: applicationEngine?.convs ?? restored.convs, outbox: applicationEngine?.outbox ?? restored.outbox, ids }),
       recover: (convId, cursor) => applicationEngine?.recoverCursor(convId, cursor),
@@ -202,7 +191,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         send: (type, payload) => client?.send(type, payload),
         persistMessage: (m) => store.appendMessage(m),
         persistState: saveApplicationState,
-        observeServerTs: (ts) => clock.observe(ts),
+        observeServerTs: (ts) => submission?.observeServerTs(ts),
         stage: (entry, stage, fields) => deps.log.info('chat.send_stage', { clientMsgId: entry.clientMsgId, stage, ...fields }),
         skipped: (convId, fromSeq, toSeq) => deps.log.warn('chat.log_hole_skipped', { convId, fromSeq, toSeq }),
         changed: (convId) => {
@@ -223,6 +212,13 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       { convs: restored.convs, outbox: restored.outbox },
     );
     applicationEngine = engine;
+    const messageSubmission = createMessageSubmission({
+      clock,
+      ids,
+      recentLimit: RECENT_REQUESTS,
+      queue: (entry) => engine.queueSend(entry),
+    });
+    submission = messageSubmission;
     const uploads = createUploadManager({
       user,
       device,
@@ -258,7 +254,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       },
       onProtocolError: (reason) => deps.log.warn('chat.protocol_error', { reason }),
     });
-    current = { user, device, store, ids, clock, engine, client, conn, uploads, stopping: false };
+    current = { user, device, store, ids, submission: messageSubmission, engine, client, conn, uploads, stopping: false };
     session = current;
     lastStatus = '';
     postStatus(current);
@@ -268,11 +264,12 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
   async function answer(op: ChatOp, s: Session): Promise<unknown> {
     switch (op.op) {
       case 'send': {
-        const known = s.ids.recent.get(op.requestKey);
-        if (known) return { clientMsgId: known };
-        const clientMsgId = mint(s, op.requestKey);
-        await s.engine.queueSend({ clientMsgId, convId: op.convId, body: op.body, ts: Number(clientMsgId) });
-        return { clientMsgId };
+        try {
+          return await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body });
+        } catch (err) {
+          if (err instanceof MessageSubmissionUnavailable) throw new ReplyError('E_CHAT_UNAVAILABLE');
+          throw err;
+        }
       }
       case 'markRead':
         return { readSeq: s.engine.markRead(op.convId) };
@@ -291,15 +288,31 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       }
       case 'attach': {
         const known = s.ids.recent.get(op.requestKey);
-        if (known) return { clientMsgId: known };
+        if (known !== undefined) {
+          try {
+            const submitted = await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body, attachment: op.file });
+            const entry = s.engine.outbox.get(submitted.clientMsgId);
+            if (entry?.state === 'uploading' && s.conn.mediaBase) s.uploads.startOne(s.conn.mediaBase, entry);
+            return submitted;
+          } catch (err) {
+            if (err instanceof MessageSubmissionUnavailable) throw new ReplyError('E_CHAT_UNAVAILABLE');
+            throw err;
+          }
+        }
         // Connected and the server offered no usable media URL: queuing would only wait forever.
         if (connected(s.conn) && !s.conn.mediaBase) throw new ReplyError('E_MEDIA_UNAVAILABLE');
         const st = await statFile(op.file.path).catch(() => null);
         if (!st?.isFile() || st.size !== op.file.size) throw new ReplyError('E_ATTACHMENT_UNREADABLE');
         // Minted only once the file checked out: a refused attach must leave no key that answers with an unsent id.
-        const clientMsgId = mint(s, op.requestKey);
         // No hash here: this runs on the request chain under main's 2.5 s reply timeout. The upload hashes.
-        await s.engine.queueSend({ clientMsgId, convId: op.convId, body: op.body, ts: Number(clientMsgId), attachment: { ...op.file } });
+        let submitted: { clientMsgId: string };
+        try {
+          submitted = await s.submission.submit({ requestKey: op.requestKey, convId: op.convId, body: op.body, attachment: op.file });
+        } catch (err) {
+          if (err instanceof MessageSubmissionUnavailable) throw new ReplyError('E_CHAT_UNAVAILABLE');
+          throw err;
+        }
+        const { clientMsgId } = submitted;
         const entry = s.engine.outbox.get(clientMsgId);
         // A HELLO_OK during the save above may already have started it through kick.
         if (entry?.state === 'uploading' && s.conn.mediaBase) s.uploads.startOne(s.conn.mediaBase, entry);
