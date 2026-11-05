@@ -150,14 +150,14 @@ Reviewed spec clarifications are incorporated into Tasks 1–5, 7 and 9 below. T
 
 **Files:** Update `docs/verification-clean-architecture.md` and completed checkboxes using fresh evidence; review fixes belong to their owning modules/tests.
 
-- [ ] Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:transport`, `pnpm stress`; require exit 0 and record counts. Escalate loopback EPERM and rerun.
-- [ ] Run `pnpm web:build`, `pnpm exec vite build --config vite.renderer.config.ts --outDir .run/renderer-check`, `pnpm package`; avoid overlapping output/packaging jobs.
+- [x] Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:transport`, `pnpm stress`; require exit 0 and record counts. Escalate loopback EPERM and rerun. (Linux/Node 22: lint and typecheck exit 0; 764 tests in 60 files, serial; transport 33; stress 61.)
+- [ ] Run `pnpm web:build`, `pnpm exec vite build --config vite.renderer.config.ts --outDir .run/renderer-check`, `pnpm package`; avoid overlapping output/packaging jobs. (Both builds pass; `pnpm package` is not run, so this stays unticked.)
 - [ ] Run `pnpm exec playwright test tests/e2e/chat.spec.ts tests/e2e/zalo-patterns.spec.ts tests/e2e/web-chat.spec.ts tests/e2e/db.spec.ts tests/e2e/migration.spec.ts tests/e2e/chat-layout.spec.ts` with the project's documented environment; require messaging, attachments, recovery, migration and layout compatibility.
 - [ ] Smoke-launch the packaged macOS artifact with a disposable profile; verify sign-in, messaging, attachment, quit/relaunch and history. Record artifact path; Vite integration launches are separate evidence.
 - [ ] Run `DESKFLOW_WEB_E2E_SERVER=localhost:7001 pnpm exec playwright test tests/e2e/web-chat.spec.ts --output .run/real-backend-results`; verify refresh/full desktop restart against the external backend. If unavailable, leave this unchecked and report missing verification.
-- [ ] Refresh CodeGraph following `docs/codegraph.md`; run `git diff --check`; obtain independent whole-branch review against every acceptance criterion. Resolve material findings and rerun affected checks.
-- [ ] Record actual results and task status, commit `docs: record whole-frontend architecture verification`. Update PR title/body to the final implemented scope and actual evidence when authorized; never publish future plan checks as passed.
+- [ ] Refresh CodeGraph following `docs/codegraph.md`; run `git diff --check`; obtain independent whole-branch review against every acceptance criterion. Resolve material findings and rerun affected checks. (`git diff --check` passes. The independent review covered Tasks 7–9 only; its one Important finding is fixed and rerun. CodeGraph is not refreshed, so this stays unticked.)
+- [x] Record actual results and task status, commit `docs: record whole-frontend architecture verification`. Update PR title/body to the final implemented scope and actual evidence when authorized; never publish future plan checks as passed.
 
 ## Handoff
 
-Tasks 1–10 are pending. The execution method remains inline implementation followed by independent review. Review this expanded design and plan before product-code changes. The architecture is complete only when all scoped capabilities and verification gates are accounted for.
+Tasks 6–9 are implemented and committed, one branch per task, and Task 10's record is in `docs/verification-clean-architecture.md`. The architecture is complete only when the unchecked gates (packaging, Electron Playwright, packaged smoke launch, real-backend run, DB/migration integration, CodeGraph refresh) have been run on the Mac and the review of Tasks 1–6 has been done.
