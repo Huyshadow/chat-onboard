@@ -91,6 +91,18 @@ func TestNoKafkaInProductionImports(t *testing.T) {
 	}
 }
 
+// TestGoModHasNoKafkaClient: nothing imports the Kafka client any more, so go mod tidy must have
+// dropped it from go.mod (and no one may add it back).
+func TestGoModHasNoKafkaClient(t *testing.T) {
+	data, err := os.ReadFile("../../go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "franz-go") {
+		t.Error("go.mod still requires franz-go; run go mod tidy")
+	}
+}
+
 // removedPackages are the packages deleted with Kafka; none may exist or be imported again.
 var removedPackages = []string{"internal/bus", "internal/stats", "internal/adapter/kafka", "internal/domain/stats"}
 

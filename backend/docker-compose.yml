@@ -2,32 +2,6 @@
 # Ports are shifted (55432, 56379) because a local Postgres and Redis already own 5432/6379.
 # Every port binds 127.0.0.1 only (ZL-M6): the demo password is zalo/zalo and Redis has none, so
 # nothing here may be reachable from the network. To open it on purpose, drop the prefix.
-# ZL-M5: a real 3-broker Kafka cluster, only with `docker compose --profile kafka up -d --wait`.
-# Combined KRaft mode: each node is broker AND controller (3-voter quorum). Two listeners per
-# broker: INTERNAL for containers (other brokers, kafka-ui), EXTERNAL for the cores and CLIs on
-# the host. No volume: `docker compose down` wipes Kafka; rerun `bin/zalo kafka init` after it.
-x-kafka-env: &kafka-env
-  KAFKA_PROCESS_ROLES: broker,controller
-  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
-  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
-  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
-  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
-  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
-  KAFKA_MIN_INSYNC_REPLICAS: 2
-  KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"   # Kafka's default; explicit so it is visible
-  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"        # a typo in a topic name fails loudly
-  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
-  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
-  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-
-x-kafka-health: &kafka-health
-  test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
-  interval: 5s
-  timeout: 10s
-  retries: 30
-  start_period: 10s
 
 services:
   postgres:
@@ -65,7 +39,7 @@ services:
       postgres: {condition: service_healthy}
   # ZL-M8 (handbook ch10 consensus): etcd, a Raft-replicated store, for `zalo core --lease etcd`.
   # One member is enough to learn the API and the fencing story; Raft's majority rule needs three
-  # to survive a failure (the same 2f+1 as the KRaft brokers). Clients use the v3 JSON gateway.
+  # to survive a failure (2f+1). Clients use the v3 JSON gateway.
   etcd:
     image: quay.io/coreos/etcd:v3.5.17
     profiles: ["etcd"]
@@ -83,47 +57,6 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       retries: 20
-  kafka-1:
-    image: apache/kafka:4.1.2
-    profiles: ["kafka"]
-    hostname: kafka-1
-    ports: ["127.0.0.1:59092:59092"]
-    environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 1
-      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,EXTERNAL://localhost:59092
-    healthcheck: *kafka-health
-  kafka-2:
-    image: apache/kafka:4.1.2
-    profiles: ["kafka"]
-    hostname: kafka-2
-    ports: ["127.0.0.1:59093:59093"]
-    environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 2
-      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59093,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,EXTERNAL://localhost:59093
-    healthcheck: *kafka-health
-  kafka-3:
-    image: apache/kafka:4.1.2
-    profiles: ["kafka"]
-    hostname: kafka-3
-    ports: ["127.0.0.1:59094:59094"]
-    environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 3
-      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:59094,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,EXTERNAL://localhost:59094
-    healthcheck: *kafka-health
-  kafka-ui:
-    image: kafbat/kafka-ui:v1.4.2
-    profiles: ["kafka"]
-    ports: ["127.0.0.1:58080:8080"]
-    environment:
-      KAFKA_CLUSTERS_0_NAME: zalo
-      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
-    depends_on: [kafka-1, kafka-2, kafka-3]
 
   # ZL-M7 A17: the app itself in containers, with cgroup limits to drill (handbook ch04, ch14).
   # `docker compose --profile app up -d --build --wait`. Run it INSTEAD of scripts/demo.sh, not

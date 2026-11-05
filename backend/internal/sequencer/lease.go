@@ -171,7 +171,6 @@ type Leases struct {
 	addr    string
 	onLost  func(p int)
 
-
 	mu   sync.Mutex
 	held map[int]int64 // partition → epoch we were granted
 	ceil int           // most partitions this core should hold, from the last tick (ZL-M6)
