@@ -25,7 +25,7 @@ import type { DbHost } from '../../db/db-host';
 import type { KeyStore } from '../../db/key-store';
 import type { PortBroker } from '../../ports/port-broker';
 import type { ResolvedMedia } from '../../media/media-protocol';
-import type { SettingsService } from '../../../settings/settings-service';
+import type { SettingsService } from '../../settings/settings-service';
 import type { Handler, HandlerContext } from '../../../../platform/router';
 import { ClientMsgId } from '../../../../shared/ipc/primitives';
 

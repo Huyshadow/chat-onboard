@@ -5,14 +5,14 @@ import {
   type SettingsPatch,
   type SettingsView,
   type ThemeSource,
-} from '../../shared/ipc/channels/settings';
-import { IpcError } from '../../shared/ipc/errors';
-import type { Logger } from '../../platform/logger';
-import { createVersionedFile, type VersionedFileFs } from '../../platform/versioned-file';
+} from '../../../shared/ipc/channels/settings';
+import { IpcError } from '../../../shared/ipc/errors';
+import type { Logger } from '../../../platform/logger';
+import { createVersionedFile, type VersionedFileFs } from '../../../platform/versioned-file';
 import { SETTINGS_MIGRATIONS } from './migrations';
-import { createEmitter } from '../../platform/emitter';
-import { createSettingsApplication } from '../application/settings';
-import { SettingsNotSavedError } from '../../shared/domain/settings-domain';
+import { createEmitter } from '../../../platform/emitter';
+import { createSettingsApplication } from '../../application/settings';
+import { SettingsNotSavedError } from '../../../shared/domain/settings-domain';
 
 export const SETTINGS_FILE = 'settings.json';
 export const SETTINGS_VERSION = 6;

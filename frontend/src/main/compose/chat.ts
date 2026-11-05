@@ -16,7 +16,7 @@ import { spawnChatWorker } from '../adapters/chat/spawn-chat';
 import { chatDirFor, makeChatHandlers } from '../adapters/ipc/handlers/chat';
 import { registerMediaProtocol } from '../adapters/media/media-protocol';
 import { markAsDownloaded } from '../adapters/security/quarantine';
-import type { SettingsService } from '../settings/settings-service';
+import type { SettingsService } from '../adapters/settings/settings-service';
 import type { Dialogs } from '../shell/dialogs';
 import type { WindowTracker } from '../windows/window-tracker';
 import type { Broadcast } from './ipc';

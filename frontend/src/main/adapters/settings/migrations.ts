@@ -1,5 +1,5 @@
-import { ThemeSource } from '../../shared/ipc/channels/settings';
-import type { Migrations } from '../../platform/versioned-file';
+import { ThemeSource } from '../../../shared/ipc/channels/settings';
+import type { Migrations } from '../../../platform/versioned-file';
 
 // Each step is frozen once released: a later schema change adds a step, it never edits an old one,
 // because an old step's input is a file that already exists on someone's disk.

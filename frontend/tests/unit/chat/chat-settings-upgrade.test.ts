@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createSettingsService } from '../../../src/main/settings/settings-service';
+import { createSettingsService } from '../../../src/main/adapters/settings/settings-service';
 import { createLogger } from '../../../src/platform/logger';
 
 const dirs: string[] = [];
