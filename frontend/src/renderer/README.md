@@ -17,7 +17,7 @@
 Desktop reading order: `app/App.tsx` → `features/chat/components/ChatPanel.tsx`
 → `ChatBody.tsx` → `ConversationView.tsx` → `MessageRow.tsx` and `Composer.tsx`.
 Each component imports the hooks and helpers it uses directly. Both entry points import `styles.css`,
-which loads `app/theme.css` followed by `features/chat/chat.css`. Keep visual changes in those source
+which loads `app/theme.css` followed by `features/chat/presentation/chat.css`. Keep visual changes in those source
 stylesheets so browser and desktop stay aligned.
 
 Access is injected, never imported: `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
