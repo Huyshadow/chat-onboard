@@ -143,6 +143,19 @@ describe('browser chat coordinator', () => {
     expect(f.last().selected).toBe(4);
   });
 
+  it('a poll for the previous conversation cannot replace the newly selected one', async () => {
+    const f = fixture();
+    const first = f.coordinator.poll();
+    f.coordinator.selectConversation(2);
+    const second = f.coordinator.poll();
+    f.snapshots[1]!.reply.resolve(online([1, 2], 'two'));
+    await second;
+    f.snapshots[0]!.reply.resolve(online([1, 2], 'one'));
+    await first;
+    expect(f.last().selected).toBe(2);
+    expect(f.last().snapshot.messages[0]?.body).toBe('two');
+  });
+
   it('polls and acts for the selected conversation', async () => {
     const f = fixture();
     f.coordinator.selectConversation(3);

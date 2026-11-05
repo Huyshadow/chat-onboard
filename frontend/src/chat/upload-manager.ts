@@ -40,8 +40,8 @@ export function createUploadManager(deps: UploadManagerDeps): UploadManager {
     entries: () => [...deps.engine.outbox.values()],
     entry: (id) => deps.engine.outbox.get(id),
     recordHash: (id, hash) => deps.isCurrent() ? deps.engine.recordAttachmentHash(id, hash) : Promise.resolve(false),
-    uploaded: (id, mediaId) => { if (deps.isCurrent()) deps.engine.uploaded(id, mediaId); },
-    uploadFailed: (id) => { if (deps.isCurrent()) deps.engine.uploadFailed(id); },
+    uploaded: (id, mediaId) => deps.isCurrent() ? deps.engine.uploaded(id, mediaId) : false,
+    uploadFailed: (id) => deps.isCurrent() ? deps.engine.uploadFailed(id) : false,
     retryEntry: () => false,
     inspect: async (source) => {
       const path = deps.resolveSource(source);

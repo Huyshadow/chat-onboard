@@ -8,8 +8,8 @@ export interface AttachmentDeps {
   entries(): readonly OutboxEntry[];
   entry(clientMsgId: string): OutboxEntry | undefined;
   recordHash(clientMsgId: string, sha256: string): Promise<boolean>;
-  uploaded(clientMsgId: string, mediaId: string): void;
-  uploadFailed(clientMsgId: string): void;
+  uploaded(clientMsgId: string, mediaId: string): boolean | Promise<boolean>;
+  uploadFailed(clientMsgId: string): boolean | Promise<boolean>;
   retryEntry(clientMsgId: string): boolean;
   inspect(source: string): Promise<{ isFile: boolean; size: number } | null>;
   hash(source: string): Promise<string | null>;

@@ -141,25 +141,26 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     return c.lastSeq > c.cursor;
   }
 
-  function persistAttachmentOutcome(entry: OutboxEntry, previous: OutboxEntry): void {
+  function persistAttachmentOutcome(entry: OutboxEntry, previous: OutboxEntry): boolean | Promise<boolean> {
     unsaved.add(entry.clientMsgId);
     const finish = (outcome: unknown) => {
-      if (!isCurrent() || outbox.get(entry.clientMsgId) !== entry) return;
+      if (!isCurrent() || outbox.get(entry.clientMsgId) !== entry) return false;
       const failed = outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false);
       if (failed) {
-        // A later kick can retry the idempotent upload. Keep the conversation held.
+        // The coordinator retains this outcome and retries its durability write.
         entry.state = previous.state;
         entry.attachment = previous.attachment;
       }
       unsaved.delete(entry.clientMsgId);
       deps.changed(entry.convId);
       if (!failed) pump(entry.convId);
+      return !failed;
     };
     try {
       const saved = deps.persistState();
-      if (saved instanceof Promise) void saved.then(finish, () => finish(false));
-      else finish(saved);
-    } catch { finish(false); }
+      if (saved instanceof Promise) return saved.then(finish, () => finish(false));
+      return finish(saved);
+    } catch { return finish(false); }
   }
 
   return {
@@ -361,19 +362,19 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
     uploaded(clientMsgId, mediaId) {
       const entry = outbox.get(clientMsgId);
-      if (!isCurrent() || !entry?.attachment || entry.state !== 'uploading' || unsaved.has(clientMsgId)) return;
+      if (!isCurrent() || !entry?.attachment || entry.state !== 'uploading' || unsaved.has(clientMsgId)) return false;
       const previous = { ...entry, attachment: { ...entry.attachment } };
       entry.attachment.mediaId = mediaId;
       entry.state = 'pending';
-      persistAttachmentOutcome(entry, previous);
+      return persistAttachmentOutcome(entry, previous);
     },
 
     uploadFailed(clientMsgId) {
       const entry = outbox.get(clientMsgId);
-      if (!isCurrent() || !entry || entry.state !== 'uploading' || unsaved.has(clientMsgId)) return;
+      if (!isCurrent() || !entry || entry.state !== 'uploading' || unsaved.has(clientMsgId)) return false;
       const previous = { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) };
       entry.state = 'failed';
-      persistAttachmentOutcome(entry, previous);
+      return persistAttachmentOutcome(entry, previous);
     },
 
     discard(clientMsgId) {

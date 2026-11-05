@@ -39,7 +39,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   let outage: string | null = null;
   let busy = false;
   let working = false;
-  // Bumped by every action: a poll that began earlier must not replace the action's newer result.
+  // Bumped by every action and every selection: a poll that began earlier must not replace the newer state.
   let epoch = 0;
   let disposed = false;
   // An uncertain send (a timeout) may still have gone through; retrying the same text reuses its key.
@@ -99,6 +99,8 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     selectConversation(convId) {
       selected = convId;
       sendKey = null;
+      // A poll already in flight asked for the previous conversation; its answer must not replace this one.
+      epoch++;
       publish();
     },
     dispose() {

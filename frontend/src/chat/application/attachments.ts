@@ -15,8 +15,10 @@ export interface AttachmentCoordinator {
 export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoordinator {
   const running = new Map<string, AbortController>();
   const attempts = new Map<string, number>();
+  const durabilityAttempts = new Map<string, number>();
   const retries = new Map<string, () => void>();
-  // Retain terminal outcomes until explicit retry: recording them may need another save.
+  // An uncertain save must retain the same hash or HTTP outcome when it is retried.
+  const hashes = new Map<string, string>();
   const outcomes = new Map<string, AttachmentUpload>();
   let mediaAvailable = false;
   let stopped = false;
@@ -32,22 +34,54 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
     return !stopped && !controller.signal.aborted && running.get(id) === controller;
   }
 
-  function fail(id: string, reason: string) {
+  function scheduleRetry(id: string, attempt: number) {
+    const cancel = deps.schedule(() => {
+      retries.delete(id);
+      if (!stopped && (mediaAvailable || outcomes.has(id))) run(id);
+    }, backoffDelay(attempt));
+    retries.set(id, cancel);
+  }
+
+  function retryDurability(id: string) {
+    const attempt = durabilityAttempts.get(id) ?? 0;
+    if (attempt < MAX_ATTACHMENT_RETRIES) {
+      durabilityAttempts.set(id, attempt + 1);
+      scheduleRetry(id, attempt);
+    } else {
+      // Keep the queue held and the outcome intact; a later kick may retry it.
+      deps.onFailed?.(id, 'persistence_unavailable');
+    }
+  }
+
+  async function persistOutcome(id: string, outcome: AttachmentUpload, controller: AbortController) {
+    let saved = false;
+    try { saved = await (outcome.ok ? deps.uploaded(id, outcome.mediaId) : deps.uploadFailed(id)); }
+    catch { /* The same outcome must be confirmed after an uncertain save. */ }
+    if (!isCurrent(id, controller)) {
+      // A reconnect can skip the temporarily pending/failed entry while this save
+      // is in flight. Its rollback must wake the current connection's runner.
+      if (!saved && !stopped && mediaAvailable && outcomes.get(id) === outcome) run(id);
+      return;
+    }
+    if (!saved) { retryDurability(id); return; }
+    durabilityAttempts.delete(id);
     attempts.delete(id);
-    outcomes.set(id, { ok: false, retryable: false, reason });
-    deps.uploadFailed(id);
-    deps.onFailed?.(id, reason);
+    hashes.delete(id);
+    outcomes.delete(id);
+    if (outcome.ok) deps.onUploaded?.(id);
+    else deps.onFailed?.(id, outcome.reason);
+  }
+
+  async function fail(id: string, reason: string, controller: AbortController) {
+    attempts.delete(id);
+    const outcome = { ok: false, retryable: false, reason } as const;
+    outcomes.set(id, outcome);
+    await persistOutcome(id, outcome, controller);
   }
 
   function run(id: string) {
     const entry = deps.entry(id);
-    if (!entry || entry.state !== 'uploading' || !entry.attachment || stopped || !mediaAvailable || running.has(id) || retries.has(id)) return;
-    const outcome = outcomes.get(id);
-    if (outcome) {
-      if (outcome.ok) deps.uploaded(id, outcome.mediaId);
-      else deps.uploadFailed(id);
-      return;
-    }
+    if (!entry || entry.state !== 'uploading' || !entry.attachment || stopped || (!mediaAvailable && !outcomes.has(id)) || running.has(id) || retries.has(id)) return;
     const controller = new AbortController();
     running.set(id, controller);
     let lastProgress = 0;
@@ -55,15 +89,24 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
     void (async () => {
       const attachment = entry.attachment!;
       try {
+        const outcome = outcomes.get(id);
+        if (outcome) { await persistOutcome(id, outcome, controller); return; }
         const stat = await deps.inspect(attachment.source);
         if (!isCurrent(id, controller)) return;
-        if (!stat?.isFile || stat.size !== attachment.size) { fail(id, 'E_ATTACHMENT_UNREADABLE'); return; }
+        if (!stat?.isFile || stat.size !== attachment.size) { await fail(id, 'E_ATTACHMENT_UNREADABLE', controller); return; }
 
         const sha256 = await deps.hash(attachment.source);
         if (!isCurrent(id, controller)) return;
-        if (!sha256 || (attachment.sha256 && sha256 !== attachment.sha256)) { fail(id, 'E_ATTACHMENT_UNREADABLE'); return; }
-        if (!attachment.sha256 && !(await deps.recordHash(id, sha256))) return;
+        const expected = attachment.sha256 ?? hashes.get(id);
+        if (!sha256 || (expected && sha256 !== expected)) { await fail(id, 'E_ATTACHMENT_UNREADABLE', controller); return; }
+        hashes.set(id, sha256);
+        if (!attachment.sha256) {
+          const saved = await deps.recordHash(id, sha256);
+          if (!isCurrent(id, controller)) return;
+          if (!saved) { retryDurability(id); return; }
+        }
         if (!isCurrent(id, controller)) return;
+        durabilityAttempts.delete(id);
 
         const result = await deps.upload({ ...entry, attachment: { ...attachment, sha256 } }, controller.signal, (done, total) => {
           if (!isCurrent(id, controller)) return;
@@ -76,28 +119,30 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
         if (result.ok) {
           attempts.delete(id);
           outcomes.set(id, result);
-          deps.uploaded(id, result.mediaId);
-          deps.onUploaded?.(id);
+          await persistOutcome(id, result, controller);
           return;
         }
         const attempt = attempts.get(id) ?? 0;
         if (result.retryable && attempt < MAX_ATTACHMENT_RETRIES) {
           attempts.set(id, attempt + 1);
           deps.onRetry?.(id, attempt + 1, result.reason);
-          const cancel = deps.schedule(() => {
-            retries.delete(id);
-            if (mediaAvailable && !stopped) run(id);
-          }, backoffDelay(attempt));
-          retries.set(id, cancel);
+          scheduleRetry(id, attempt);
           return;
         }
-        fail(id, result.reason);
+        await fail(id, result.reason, controller);
       } catch {
-        if (isCurrent(id, controller)) fail(id, 'io');
+        if (isCurrent(id, controller)) await fail(id, 'io', controller);
       } finally {
         if (running.get(id) === controller) running.delete(id);
       }
     })();
+  }
+
+  function resetAttempts(id: string) {
+    attempts.delete(id);
+    durabilityAttempts.delete(id);
+    hashes.delete(id);
+    outcomes.delete(id);
   }
 
   function kick(available: boolean) {
@@ -107,28 +152,38 @@ export function createAttachmentCoordinator(deps: AttachmentDeps): AttachmentCoo
       cancelWork();
       return;
     }
-    for (const entry of deps.entries()) if (entry.state === 'uploading') run(entry.clientMsgId);
+    for (const entry of deps.entries()) if (entry.state === 'uploading') {
+      if (!running.has(entry.clientMsgId) && !retries.has(entry.clientMsgId)) durabilityAttempts.delete(entry.clientMsgId);
+      run(entry.clientMsgId);
+    }
   }
 
   return {
     kick,
     retry(clientMsgId) {
       if (stopped || !deps.retryEntry(clientMsgId)) return false;
-      attempts.delete(clientMsgId);
-      outcomes.delete(clientMsgId);
+      resetAttempts(clientMsgId);
       if (mediaAvailable) kick(true);
       return true;
     },
     failUnavailable() {
+      if (stopped) return;
+      mediaAvailable = false;
       cancelWork();
-      for (const entry of deps.entries()) if (entry.state === 'uploading') fail(entry.clientMsgId, 'media_unavailable');
+      for (const entry of deps.entries()) if (entry.state === 'uploading') {
+        // An already completed HTTP upload retains its result even if media disappears.
+        if (!outcomes.has(entry.clientMsgId)) outcomes.set(entry.clientMsgId, { ok: false, retryable: false, reason: 'media_unavailable' });
+        run(entry.clientMsgId);
+      }
     },
-    resetAttempts(clientMsgId) { attempts.delete(clientMsgId); outcomes.delete(clientMsgId); },
+    resetAttempts,
     stop() {
       stopped = true;
       mediaAvailable = false;
       cancelWork();
       attempts.clear();
+      durabilityAttempts.clear();
+      hashes.clear();
       outcomes.clear();
     },
   };

@@ -20,6 +20,7 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
   let leaving = 0;
   let configuration = 0;
   let dalConfiguration: number | null = null;
+  let databaseConfiguration: number | null = null;
 
   function status(): DesktopChatStatus {
     const chat = current();
@@ -50,6 +51,7 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
   // Resume and reset have no number of their own and serve whatever is current when they start running.
   async function signIn(chat: ChatTarget, generation: number = configuration): Promise<void> {
     dalConfiguration = null;
+    databaseConfiguration = null;
     if (started) await stopChat();
     dbFailure = null;
     const dir = deps.storeDir(chat);
@@ -70,6 +72,7 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
       return;
     }
     keyState = null;
+    databaseConfiguration = generation;
     const opened = await deps.database.open({ dir, key: loaded.key, user: chat.user });
     if (!opened.ok) {
       deps.log.warn('db.open_failed', { code: opened.code ?? 'unknown' });
@@ -155,9 +158,14 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
       deps.announce();
       if (!open) return;
       dbFailure = null;
+      const generation = databaseConfiguration;
       void serial(async () => {
         const chat = current();
-        if (chat && !started && keyState === null && leaving === 0) await startChat(chat);
+        if (chat && !started && keyState === null && leaving === 0 && generation !== null && generation === configuration && !deps.database.unavailable()) {
+          dalConfiguration = generation;
+          deps.retargetDal();
+          await startChat(chat);
+        }
       }).catch((err: unknown) => deps.log.error('chat.resume_failed', { err }));
     },
   };
