@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openChatDatabase, type ChatDatabase } from '../../src/db/database';
+import { openChatDatabase, type ChatDatabase } from '../../src/db/adapters/sqlite/database';
 import { createDbRuntime } from '../../src/db/runtime';
 import { createLogger } from '../../src/platform/logger';
 import type { DalPortEnd } from '../../src/chat/runtime';

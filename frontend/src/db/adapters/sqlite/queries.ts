@@ -1,11 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { Logger } from '../platform/logger';
-import { CHAT_PAGE, ChatMessage, Conversation, type ChatAttachment } from '../shared/ipc/channels/chat';
-import { OutboxAttachment, StoredAttachment } from '../shared/ipc/dal';
-import { MAX_UNSENT_LISTED, PREVIEW_CHARS } from '../shared/limits';
-import { attachmentKind } from '../shared/media';
-import { open } from './adapters/crypto/crypto';
-import { aad } from './adapters/crypto/aad';
+import type { Logger } from '../../../platform/logger';
+import { CHAT_PAGE, ChatMessage, Conversation, type ChatAttachment } from '../../../shared/ipc/channels/chat';
+import { OutboxAttachment, StoredAttachment } from '../../../shared/ipc/dal';
+import { MAX_UNSENT_LISTED, PREVIEW_CHARS } from '../../../shared/limits';
+import { attachmentKind } from '../../../shared/media';
+import { open } from '../crypto/crypto';
+import { aad } from '../crypto/aad';
 
 export interface QueryContext {
   db: DatabaseSync;

@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { aad } from '../../../src/db/adapters/crypto/aad';
 import { seal } from '../../../src/db/adapters/crypto/crypto';
-import { openChatDatabase, type ChatDatabase } from '../../../src/db/database';
+import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 import { dalAppendPage, type StoredMessage } from '../../../src/shared/ipc/dal';
 

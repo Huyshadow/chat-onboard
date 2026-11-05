@@ -3,8 +3,8 @@ import { createPortRouter, type PortRouter, type ServedPort } from '../platform/
 import { IpcError } from '../shared/ipc/errors';
 import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConvMeta, type StoredMessage } from '../shared/ipc/dal';
 import { ToDb, type FromDb } from './control-protocol';
-import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase } from './database';
-import { SchemaError } from './schema';
+import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase } from './adapters/sqlite/database';
+import { SchemaError } from './adapters/sqlite/schema';
 
 export interface DbRuntimeDeps {
   post(message: FromDb): void;
