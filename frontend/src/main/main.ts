@@ -8,7 +8,7 @@ import { composeSettings } from './compose/settings';
 import { composeWindows } from './compose/windows';
 import { createDisposableStack } from './adapters/lifecycle/disposables';
 import { installQuitFlush } from './adapters/lifecycle/quit-flush';
-import { APP_ORIGIN } from './security/origins';
+import { APP_ORIGIN } from './adapters/security/origins';
 import { createDialogs } from './shell/dialogs';
 import { runPreReady } from './startup';
 import { createWindowTracker } from './windows/window-tracker';

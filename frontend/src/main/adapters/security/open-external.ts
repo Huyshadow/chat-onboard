@@ -1,5 +1,5 @@
 import { shell } from 'electron';
-import type { Logger } from '../../platform/logger';
+import type { Logger } from '../../../platform/logger';
 import { openExternalSafely } from './external-links';
 
 // The only line in src/ allowed to name shell's opener; tests/unit/shell.test.ts fails on any other.

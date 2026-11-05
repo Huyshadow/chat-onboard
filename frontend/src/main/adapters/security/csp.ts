@@ -1,5 +1,5 @@
 import type { Session } from 'electron';
-import { WORKER_POLICY_NAME } from '../../shared/trusted-types';
+import { WORKER_POLICY_NAME } from '../../../shared/trusted-types';
 import { originOf } from './origins';
 
 export function buildCsp(opts: { devServerUrl?: string | undefined }): string {

@@ -5,7 +5,7 @@ import type { RouterDeps } from '../../platform/router';
 import { createBroadcaster, createFocusedSender } from '../adapters/ipc/broadcast';
 import { makeAppGetInfoHandler } from '../adapters/ipc/handlers/app';
 import { registerAll, type HandlerMap } from '../adapters/ipc/register-all';
-import { isTrustedSender, senderInfoFromEvent } from '../security/sender';
+import { isTrustedSender, senderInfoFromEvent } from '../adapters/security/sender';
 import type { WindowTracker } from '../windows/window-tracker';
 
 export interface IpcDeps {

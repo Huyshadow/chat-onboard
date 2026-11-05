@@ -1,5 +1,5 @@
 import type { Session } from 'electron';
-import type { Logger } from '../../platform/logger';
+import type { Logger } from '../../../platform/logger';
 
 export function applyPermissionPolicy(ses: Session, log: Logger): void {
   ses.setPermissionRequestHandler((_webContents, permission, callback) => {
