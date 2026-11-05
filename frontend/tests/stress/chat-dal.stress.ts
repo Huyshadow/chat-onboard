@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { openDalStore, type ChatStore } from '../../src/chat/dal-store';
+import { openChatPersistence } from '../../src/chat/dal-store';
+import { createPersistenceCoordinator } from '../../src/chat/application/persistence';
 import { createEngine, type Engine } from '../../src/chat/engine';
 import { createLogger } from '../../src/platform/logger';
 import type { AnyChannel, ResultOf } from '../../src/shared/ipc/contract';
@@ -44,7 +45,7 @@ async function simulate(seed: number, steps: number) {
   const key = randomBytes(32);
   const log = createLogger([]);
   let link = null as DalLink | null;
-  let store!: ChatStore;
+  let store!: ReturnType<typeof createPersistenceCoordinator>;
   let engine!: Engine;
   let timers: { fn: () => void; cancelled: boolean }[] = [];
   let up = false;
@@ -53,7 +54,12 @@ async function simulate(seed: number, steps: number) {
   async function boot(faults: boolean) {
     link = openDalLink(dir, key);
     const client = faults ? flaky(link.client, random, { before: 0.08, after: 0.04 }) : link.client;
-    store = await openDalStore(client, log);
+    const persistence = await openChatPersistence(client, log);
+    const restored = await persistence.load();
+    store = createPersistenceCoordinator({ persistence, initial: restored,
+      capture: () => ({ convs: engine.convs, outbox: engine.outbox, ids: restored.ids }),
+      recover: (id, cursor) => engine.recoverCursor(id, cursor),
+    });
     const mine = ++generation;
     engine = createEngine(
       {
@@ -72,7 +78,7 @@ async function simulate(seed: number, steps: number) {
         },
         random,
       },
-      { convs: store.convs, outbox: store.outbox },
+      { convs: restored.convs, outbox: restored.outbox },
     );
   }
 

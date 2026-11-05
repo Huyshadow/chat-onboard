@@ -80,6 +80,9 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
   }, initial);
   return {
     ...application,
+    get convs() { return application.convs; },
+    get outbox() { return application.outbox; },
+    snapshot() { return application.snapshot(); },
     handle(...frame) {
       const event = eventFromFrame(...frame);
       rejectionCode = frame[0] === FrameType.Error ? frame[1].code : undefined;

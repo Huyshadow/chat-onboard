@@ -3,13 +3,13 @@ import type { ClientOptions } from '../../../src/chat/client';
 import { FrameType } from '../../../src/chat/frame';
 import type { FromChat } from '../../../src/chat/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
-import type { ChatStore } from '../../../src/chat/dal-store';
+import type { ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { fakePort } from '../../helpers/fake-port';
 import { createPortAsk } from '../../helpers/port-ask';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
-import { openDalStore } from '../../../src/chat/dal-store';
+import { openChatPersistence } from '../../../src/chat/dal-store';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const CID = '99999999-0000-4000-8000-000000000001';
@@ -18,14 +18,14 @@ const KEY = '99999999-0000-4000-8000-0000000000aa';
 const IDENTITY = { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } as const;
 
 function memoryStore() {
+  const initial: PersistenceSnapshot = { convs: new Map(), outbox: new Map(), ids: { last: 0, recent: new Map() } };
   return {
-    convs: new Map(),
-    outbox: new Map(),
-    ids: { last: 0, recent: new Map() },
-    appendMessage: () => undefined,
-    saveState: async () => true,
-    flush: vi.fn(async () => undefined),
-  } satisfies ChatStore;
+    ...initial,
+    load: async () => initial,
+    append: async (batch) => ({ ...batch, ok: true, committed: { ...batch.proposed } }),
+    save: vi.fn(async (_snapshot): Promise<{ ok: true } | { ok: false }> => ({ ok: true })),
+    flush: vi.fn(async (): Promise<void> => undefined),
+  } satisfies ChatPersistence & PersistenceSnapshot;
 }
 
 function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; gate?: Promise<void>; timeoutSignal?: (ms: number) => AbortSignal } = {}) {
@@ -272,7 +272,7 @@ describe('chat runtime client ids', () => {
     const store = memoryStore();
     const saves: { last: number; sendsSoFar: number }[] = [];
     const t = setup({ now: () => 5_000, store });
-    store.saveState = async () => (saves.push({ last: store.ids.last, sendsSoFar: sends(t).length }), true);
+    store.save.mockImplementation(async (snapshot) => (saves.push({ last: snapshot.ids.last, sendsSoFar: sends(t).length }), { ok: true }));
     await t.start();
     send(t, 'a');
     await t.settle();
@@ -437,19 +437,13 @@ describe('chat runtime renderer port', () => {
     expect(t.logs().some((l) => l.event === 'chat.port_missing')).toBe(true);
   });
 
-  it('answers output that breaks the response schema the way IPC does: retryable, not responding', async () => {
+  it('does not allow a mutated conversation read model to corrupt engine state', async () => {
     const t = setup();
     await t.start();
     const e = t.client().engine;
     e.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
-    // Neither the wire nor the store lets a fractional cursor in; planting one is the only way to break the schema.
     e.convs.get(1)!.cursor = 1.5;
-    const p = fakePort();
-    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    p.request('q1', 'chat:markRead', { convId: 1 });
-    await t.settle();
-    expect(p.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true }, correlationId: CID });
-    expect(t.logs().some((l) => l.event === 'ipc.response_invalid')).toBe(true);
+    expect(e.convs.get(1)!.cursor).toBe(1);
   });
 });
 
@@ -487,7 +481,7 @@ describe('chat runtime over a real DAL link', () => {
     const runtime = createChatRuntime({
       post: (m) => posts.push(m),
       log,
-      openStore: (dal) => (loads++, openDalStore(dal, log)),
+      openStore: (dal) => (loads++, openChatPersistence(dal, log)),
       createClient: (o) => {
         client = o;
         const stop = vi.fn();
@@ -624,6 +618,23 @@ describe('chat runtime: a store that will not open', () => {
 });
 
 describe('chat runtime: changed waits for the write', () => {
+  it('does not publish an inbox change when its metadata save fails', async () => {
+    let releaseSave!: (saved: SaveResult) => void;
+    const gate = new Promise<SaveResult>((resolve) => { releaseSave = resolve; });
+    const store = memoryStore();
+    const t = setup({ store });
+    await t.start();
+    store.save.mockImplementationOnce(() => gate);
+    t.posts.length = 0;
+
+    t.client().engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 0, read_seq: 0, unread: 0 }] });
+    await t.settle();
+    expect(t.posts.filter((post) => post.type === 'changed')).toEqual([]);
+    releaseSave({ ok: false });
+    await t.settle();
+    expect(t.posts.filter((post) => post.type === 'changed')).toEqual([]);
+  });
+
   it('is posted only after the store has flushed what the change reports', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => (release = r));
@@ -638,6 +649,28 @@ describe('chat runtime: changed waits for the write', () => {
     release();
     await t.settle();
     expect(t.posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 1 }]);
+  });
+
+  it('does not publish a delayed old-session flush after a replacement session starts', async () => {
+    let releaseOldFlush!: () => void;
+    const oldFlush = new Promise<undefined>((resolve) => { releaseOldFlush = () => resolve(undefined); });
+    const store = memoryStore();
+    let flushes = 0;
+    store.flush.mockImplementation(() => (++flushes === 1 ? oldFlush : Promise.resolve(undefined)));
+    const t = setup({ store });
+    await t.start();
+    t.posts.length = 0;
+
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 'old', sender: 'alice', body: 'old session', ts: 1 });
+    await t.settle();
+    t.runtime.handle({ type: 'stop' });
+    await t.settle();
+    t.runtime.handle({ type: 'start', identity: IDENTITY });
+    await t.settle();
+    releaseOldFlush();
+    await t.settle();
+
+    expect(t.posts.filter((p) => p.type === 'changed')).toEqual([]);
   });
 });
 
@@ -676,7 +709,20 @@ describe('chat runtime: failures it must survive and log', () => {
     expect(t.posts).toContainEqual({ type: 'stopped' });
   });
 
-  it('still tells the window a conversation changed when the flush behind it failed', async () => {
+  it('reports an undurable shutdown even when the persistence port settles normally', async () => {
+    const store = memoryStore();
+    store.save.mockImplementation(async () => ({ ok: false }));
+    const t = setup({ store });
+    await t.start();
+    t.ask('send', { op: 'send', convId: 1, body: 'pending', requestKey: KEY });
+    await t.settle();
+    t.runtime.handle({ type: 'stop' });
+    await t.settle();
+    expect(events(t)).toContain('chat.flush_failed');
+    expect(t.posts).toContainEqual({ type: 'stopped' });
+  });
+
+  it('does not notify the window when the flush behind a change failed', async () => {
     const store = memoryStore();
     store.flush.mockRejectedValue(new Error('disk full'));
     const t = setup({ store });
@@ -684,7 +730,7 @@ describe('chat runtime: failures it must survive and log', () => {
     t.posts.length = 0;
     t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 1 });
     await t.settle();
-    expect(t.posts).toContainEqual({ type: 'changed', convId: 1 });
+    expect(t.posts).not.toContainEqual({ type: 'changed', convId: 1 });
   });
 
   it('logs the range of a hole in the server log that catch-up skipped', async () => {

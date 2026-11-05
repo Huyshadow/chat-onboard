@@ -6,7 +6,8 @@ import { MediaError, type MediaClient } from '../../../src/chat/media/media-api'
 import type { UploadOptions } from '../../../src/chat/media/uploader';
 import type { FromChat } from '../../../src/chat/port-protocol';
 import { createChatRuntime, MAX_UPLOAD_RETRIES, type ChatRuntimeDeps } from '../../../src/chat/runtime';
-import { openDalStore, type ChatStore } from '../../../src/chat/dal-store';
+import type { ChatPersistence, PersistenceSnapshot } from '../../../src/chat/application/persistence';
+import { openPersistenceHarness as openDalStore } from '../../helpers/persistence-harness';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
@@ -141,13 +142,16 @@ describe('MIME from the extension', () => {
   });
 });
 
-function memoryStore(outbox: OutboxEntry[] = []): ChatStore {
-  return {
+function memoryStore(outbox: OutboxEntry[] = []): ChatPersistence {
+  const snapshot: PersistenceSnapshot = {
     convs: new Map(),
     outbox: new Map(outbox.map((e) => [e.clientMsgId, e])),
     ids: { last: 0, recent: new Map() },
-    appendMessage: () => undefined,
-    saveState: async () => true,
+  };
+  return {
+    load: async () => snapshot,
+    append: async (batch) => ({ ...batch, ok: true, committed: { ...batch.proposed } }),
+    save: async () => ({ ok: true }),
     flush: async () => undefined,
   };
 }

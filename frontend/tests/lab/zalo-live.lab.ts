@@ -7,7 +7,7 @@ import net from 'node:net';
 import { afterEach, expect, it } from 'vitest';
 import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/frame';
 import type { FromChat } from '../../src/chat/port-protocol';
-import { openDalStore } from '../../src/chat/dal-store';
+import { openChatPersistence } from '../../src/chat/dal-store';
 import { createChatRuntime } from '../../src/chat/runtime';
 import { createLogger } from '../../src/platform/logger';
 import { openDalLink } from '../helpers/dal-link';
@@ -98,7 +98,7 @@ async function boot(user = 'bob', existing?: LiveProfile) {
   const lines: Record<string, unknown>[] = [];
   const log = createLogger([(l) => lines.push(JSON.parse(l) as Record<string, unknown>)]);
   const link = openDalLink(dir, key);
-  const runtime = createChatRuntime({ post: (m) => posts.push(m), log, openStore: () => openDalStore(link.client, log) });
+  const runtime = createChatRuntime({ post: (m) => posts.push(m), log, openStore: () => openChatPersistence(link.client, log) });
   runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
   runtime.handle({ type: 'start', identity: { user, device, host: '127.0.0.1', port: CS_PORT } });
   const ask = createPortAsk(runtime, posts, randomUUID());
