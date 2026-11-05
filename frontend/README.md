@@ -58,9 +58,9 @@ ID differ from DeskFlow so normal launches use a separate application profile.
 | `scripts/web` | HTTP server and temporary browser sessions |
 | `src/renderer/features/chat` | Original desktop chat UI, composer and history |
 | `src/preload` | Sandboxed bridge and validated MessagePort clients |
-| `src/main/compose/chat.ts`, `src/main/chat`, `src/main/ports` | Chat lifecycle, worker supervision and port links |
+| `src/main/compose/chat.ts`, `src/main/adapters/chat`, `src/main/adapters/ports` | Chat lifecycle, worker supervision and port links |
 | `src/chat` | TCP framing/client, engine, outbox, reconnect and HTTP media |
-| `src/db`, `src/main/db` | SQLite schema, transactions, encryption and key lifecycle |
+| `src/db`, `src/main/adapters/db` | SQLite schema, transactions, encryption and key lifecycle |
 | `src/shared`, `src/platform` | Contracts and supporting utilities reached by the copied paths |
 | `tests` | Related unit, component, stress and packaged integration tests |
 
