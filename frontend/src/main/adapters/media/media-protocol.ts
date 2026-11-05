@@ -1,10 +1,10 @@
 import type { CustomScheme, Protocol } from 'electron';
-import { MediaError } from '../../../chat/adapters/media/media-api';
-import { inlineMime } from '../../../shared/media';
-import type { Logger } from '../../../platform/logger';
+import { MediaError } from '@chat/adapters/media/media-api';
+import { inlineMime } from '@shared/media';
+import type { Logger } from '@platform/logger';
 import type { FetchRange, MediaCache } from './media-cache';
 import { parseRange } from './range';
-import { UUID_PATTERN } from '../../../shared/limits';
+import { UUID_PATTERN } from '@shared/limits';
 
 export const MEDIA_SCHEME = 'media';
 const MEDIA_HOST = 'm';

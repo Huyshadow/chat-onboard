@@ -1,7 +1,7 @@
-import type { Logger } from '../../../platform/logger';
-import type { ChatEngine } from '../../application/chat-engine';
-import { createAttachmentCoordinator, MAX_ATTACHMENT_RETRIES } from '../../application/attachments';
-import type { OutboxEntry } from '../../../shared/domain/chat-domain';
+import type { Logger } from '@platform/logger';
+import type { ChatEngine } from '@chat/application/chat-engine';
+import { createAttachmentCoordinator, MAX_ATTACHMENT_RETRIES } from '@chat/application/attachments';
+import type { OutboxEntry } from '@shared/domain/chat-domain';
 import { MediaError, type MediaClient, type MediaClientOptions } from './media-api';
 import { readChunk } from './read-chunks';
 import type { UploadOptions } from './uploader';

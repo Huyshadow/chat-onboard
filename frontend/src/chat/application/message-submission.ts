@@ -1,4 +1,4 @@
-import type { OutboxAttachment, OutboxEntry } from '../../shared/domain/chat-domain';
+import type { OutboxAttachment, OutboxEntry } from '@shared/domain/chat-domain';
 import type { ClientIdClock } from './client-id';
 
 export interface MessageSubmissionInput {

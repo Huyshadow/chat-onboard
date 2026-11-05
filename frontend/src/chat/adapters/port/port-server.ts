@@ -1,8 +1,8 @@
-import { createPortRouter, type ServedPort } from '../../../platform/port-router';
-import type { Logger } from '../../../platform/logger';
-import { PORT_CHANNELS, type PortChannel } from '../../../shared/ipc/chat-port';
-import type { RequestOut } from '../../../shared/ipc/contract';
-import { IpcError } from '../../../shared/ipc/errors';
+import { createPortRouter, type ServedPort } from '@platform/port-router';
+import type { Logger } from '@platform/logger';
+import { PORT_CHANNELS, type PortChannel } from '@shared/ipc/chat-port';
+import type { RequestOut } from '@shared/ipc/contract';
+import { IpcError } from '@shared/ipc/errors';
 import { opFor } from './port-ops';
 import type { ChatOp } from './port-protocol';
 

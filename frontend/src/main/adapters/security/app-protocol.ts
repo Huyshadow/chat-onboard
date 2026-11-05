@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { CustomScheme, Protocol } from 'electron';
-import { isInside } from '../../../platform/paths';
-import type { Logger } from '../../../platform/logger';
+import { isInside } from '@platform/paths';
+import type { Logger } from '@platform/logger';
 import { APP_HOST, APP_SCHEME, originOf } from './origins';
 
 export const APP_SCHEME_PRIVILEGES: CustomScheme = {

@@ -4,8 +4,8 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { WebChatAction } from './actions';
 import { createWebChatSession, type WebChatSession } from './session';
-import { SIGNED_OUT, WebChatSnapshot } from '../../src/shared/web-chat';
-import { ConvId } from '../../src/shared/ipc/primitives';
+import { SIGNED_OUT, WebChatSnapshot } from '@shared/web-chat';
+import { ConvId } from '@shared/ipc/primitives';
 
 const TTL = 30 * 60 * 1000;
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };

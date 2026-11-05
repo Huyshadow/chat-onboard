@@ -1,4 +1,4 @@
-import { WebChatSnapshot, type WebAction } from '../../../../../shared/web-chat';
+import { WebChatSnapshot, type WebAction } from '@shared/web-chat';
 
 export interface WebChatApi {
   snapshot(convId?: number): Promise<WebChatSnapshot>;

@@ -1,4 +1,4 @@
-import type { ChatViewAction, ChatViewSnapshot } from '../../../../shared/domain/chat-view';
+import type { ChatViewAction, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { CachedRow, ViewMessage } from './history-model';
 
 export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };

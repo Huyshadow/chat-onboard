@@ -1,5 +1,5 @@
-import type { DesktopApi } from '../../../../../shared/desktop-api';
-import type { DesktopChatAccess } from '../../application/chat-access';
+import type { DesktopApi } from '@shared/desktop-api';
+import type { DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
 import { openChatCache } from '../cache/cache-db';
 import { createChatSearch } from '../search/search-client';
 

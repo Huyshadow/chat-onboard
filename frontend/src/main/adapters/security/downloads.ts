@@ -1,5 +1,5 @@
 import type { Session } from 'electron';
-import type { Logger } from '../../../platform/logger';
+import type { Logger } from '@platform/logger';
 import { originOf } from './origins';
 
 // DeskFlow never downloads. Without this a page can hand the native Save dialog bytes it chose

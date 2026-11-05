@@ -1,5 +1,5 @@
-import type { AnyEvent, PayloadOf } from '../../../shared/ipc/events';
-import type { Logger } from '../../../platform/logger';
+import type { AnyEvent, PayloadOf } from '@shared/ipc/events';
+import type { Logger } from '@platform/logger';
 
 export interface EventTarget {
   isDestroyed(): boolean;

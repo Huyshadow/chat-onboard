@@ -1,5 +1,5 @@
 import { chmodSync, createWriteStream, renameSync, rmSync, statSync, type WriteStream } from 'node:fs';
-import type { LogSink } from '../../../platform/logger';
+import type { LogSink } from '@platform/logger';
 
 export const stdoutSink: LogSink = (line) => {
   process.stdout.write(`${line}\n`);

@@ -1,6 +1,6 @@
-import { createChatEngine } from '../../application/engine';
-import type { ChatEngine, ChatEngineDeps, ChatEngineState, ChatEvent } from '../../application/chat-engine';
-import type { StoredMessage } from '../../../shared/domain/chat-domain';
+import { createChatEngine } from '@chat/application/engine';
+import type { ChatEngine, ChatEngineDeps, ChatEngineState, ChatEvent } from '@chat/application/chat-engine';
+import type { StoredMessage } from '@shared/domain/chat-domain';
 import { FrameType } from './frame';
 import { SYNC_PAGE_SIZE, type InboundFrame, type WireMessage } from './protocol';
 

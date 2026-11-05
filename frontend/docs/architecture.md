@@ -129,3 +129,18 @@ These capabilities are adapters. They have no business-policy module of their ow
 | IPC validation | `src/shared/ipc/`, `main/adapters/ipc/` | `main/compose/ipc.ts` | Parses with Zod and maps plain failures to channel errors in front of every application module |
 
 The sections above describe the structure; `docs/verification-clean-architecture.md` records which checks were actually run and which were not.
+
+
+## Import paths
+
+Import modules directly, keeping sibling and one-parent paths relative. For deeper
+module paths use `@chat/`, `@db/`, `@main/`, `@platform/`, `@preload/`,
+`@renderer/` or `@shared/`, each pointing to the matching `src/` folder. For example,
+`import type { Logger } from '@platform/logger'` names the source without counting
+parent folders. These aliases do not create public barrels or change dependency ownership.
+
+`tsconfig.base.json` defines the mapping. `vite.paths.config.ts` reads that mapping
+for all Vite builds and Vitest configurations, including the renderer search worker.
+ESLint checks both relative paths and aliases; application modules still import only
+siblings and their allowed plain shared values. Resource URLs remain relative so
+Vite and Electron can resolve assets and worker entry points correctly.

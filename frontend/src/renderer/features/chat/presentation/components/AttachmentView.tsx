@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { ChatAttachment, ChatMessage } from '../../../../../shared/ipc/channels/chat';
+import type { ChatAttachment, ChatMessage } from '@shared/ipc/channels/chat';
 import { displayFor, fileBadge, percent, uploadLabel, type UploadProgress } from '../utils/attachment-display';
 
 function FileCard({ kind, name, children }: { kind: 'uploading' | 'notSent' | 'file'; name: string; children: ReactNode }) {

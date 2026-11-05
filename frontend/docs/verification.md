@@ -133,3 +133,34 @@ learning build. No benchmark claim is made.
 The backend remains external and must be running separately; see the README.
 Browser sessions use memory; desktop history uses encrypted SQLite. No backend
 service was started, stopped, reset or migrated during verification.
+
+
+## Source aliases — 2026-11-05
+
+On PR #24, 212 module specifiers traversing two or more parent folders were
+replaced with direct source aliases. Nearby imports and resource URLs stay
+relative. TypeScript owns the mappings; Vite and Vitest read the same mappings.
+ESLint checks both path forms, with 17 additional boundary fixtures. A read-only
+review confirmed that all 92 changed source/script files retain their module
+targets and contain no other code changes.
+
+Fresh checks on macOS arm64, Node 24.22.2 and pnpm 10.33.0:
+
+- `pnpm lint` and `pnpm typecheck` passed.
+- `pnpm test --maxWorkers=2`: 831 tests passed. Loopback HTTP tests required
+  execution outside the sandbox after `EPERM` in the sandbox.
+- `pnpm test:transport`: 33 passed; `pnpm stress`: 61 passed.
+- `pnpm web:build` and the standalone renderer build passed, including the
+  search worker bundle.
+- `pnpm e2e:quick`: 23 browser/Electron integration tests passed, with seven
+  existing reaction placeholders skipped. These use development Electron and TCP
+  fixtures, including message exchange, attachments, recovery and relaunch.
+- `pnpm package` passed after allowing its network fetch; normal packaged
+  startup reached ready/interactive and stayed alive for eight seconds using a
+  disposable profile and mock keychain.
+
+`DESKFLOW_E2E_PACKAGED=1` cannot run the Playwright suite: the package correctly
+rejects Playwright's `--inspect` and `--remote-debugging-port` switches (21 launch
+failures, two browser passes, seven existing skips). This does not verify packaged
+messaging; normal packaged startup was checked separately as described above.
+External-backend messaging and the system keychain remain unverified.

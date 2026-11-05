@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { app } from 'electron';
-import { type Logger, parseLogLevel } from '../../platform/logger';
+import { type Logger, parseLogLevel } from '@platform/logger';
 import { createAppLogger } from '../adapters/logging/app-logger';
 import { createFileSink, stdoutSink } from '../adapters/logging/sinks';
 

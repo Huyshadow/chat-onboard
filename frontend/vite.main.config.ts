@@ -1,3 +1,4 @@
+import { sourceAliases } from './vite.paths.config';
 import { defineConfig } from 'vite';
 import { signingFrom, UPDATE_FEED } from './release.config';
 
@@ -10,6 +11,7 @@ const signed = process.platform === 'darwin' ? signing.mac === 'signed' : proces
 // Forge externalizes `builtinModules`, and Node 22 (CI) does not list node:sqlite there, so Rollup would try to
 // bundle it and fail; Node 24 lists it, which is why the build passes locally.
 export default defineConfig({
+  resolve: { alias: sourceAliases },
   define: { DESKFLOW_SIGNED: JSON.stringify(signed), DESKFLOW_UPDATE_FEED: JSON.stringify(UPDATE_FEED) },
   build: { rollupOptions: { external: ['node:sqlite'] } },
 });

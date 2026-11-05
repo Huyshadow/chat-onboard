@@ -1,4 +1,4 @@
-import type { ThemeSource } from '../../../shared/ipc/channels/settings';
+import type { ThemeSource } from '@shared/ipc/channels/settings';
 
 // Must match --bg in the renderer's theme.css; this is what shows before the page paints.
 export const WINDOW_BACKGROUND = { light: '#ffffff', dark: '#1e1e1e' } as const;

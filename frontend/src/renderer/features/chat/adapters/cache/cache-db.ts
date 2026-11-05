@@ -1,5 +1,5 @@
-import type { ChatMessage } from '../../../../../shared/ipc/channels/chat';
-import { foldTerm } from '../../../../../shared/text/fold';
+import type { ChatMessage } from '@shared/ipc/channels/chat';
+import { foldTerm } from '@shared/text/fold';
 import { CachedMessage, DraftRow } from './cache-schema';
 
 export { CachedMessage };

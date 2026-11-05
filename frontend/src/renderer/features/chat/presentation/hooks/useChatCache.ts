@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ChatCachePort, DesktopChatAccess } from '../../application/chat-access';
+import type { ChatCachePort, DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
 
 export function useChatCache(access: Pick<DesktopChatAccess, 'cache'>): ChatCachePort | null {
   const [cache, setCache] = useState<ChatCachePort | null>(null);

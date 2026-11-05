@@ -1,6 +1,6 @@
 import { app, BrowserWindow, nativeTheme, webContents } from 'electron';
-import { perfRendererReady } from '../../shared/ipc/channels/perf';
-import type { Logger } from '../../platform/logger';
+import { perfRendererReady } from '@shared/ipc/channels/perf';
+import type { Logger } from '@platform/logger';
 import { makePerfHandler } from '../adapters/ipc/handlers/perf';
 import { summarizeMemory } from '../adapters/perf/memory';
 import { createStartupClock } from '../adapters/perf/startup-clock';

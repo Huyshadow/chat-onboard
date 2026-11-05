@@ -5,7 +5,7 @@ import type {
   DatabaseOpenCode,
   DesktopChatStatus,
   WorkerState,
-} from '../../shared/domain/chat-session-domain';
+} from '@shared/domain/chat-session-domain';
 
 /** Opaque to the application: only the key store and the database adapter know what a key is. */
 export type StoreKey = object;

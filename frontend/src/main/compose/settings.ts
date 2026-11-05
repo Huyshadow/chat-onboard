@@ -1,7 +1,7 @@
 import { app, BrowserWindow, nativeTheme } from 'electron';
-import { settingsGet, settingsUpdate } from '../../shared/ipc/channels/settings';
-import { settingsChanged } from '../../shared/ipc/events';
-import type { Logger } from '../../platform/logger';
+import { settingsGet, settingsUpdate } from '@shared/ipc/channels/settings';
+import { settingsChanged } from '@shared/ipc/events';
+import type { Logger } from '@platform/logger';
 import { makeSettingsHandlers } from '../adapters/ipc/handlers/settings';
 import { createSettingsService } from '../adapters/settings/settings-service';
 import { applyThemeSource, syncWindowBackgrounds } from '../adapters/shell/theme';

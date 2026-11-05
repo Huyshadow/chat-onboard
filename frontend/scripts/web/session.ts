@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from '../../src/chat/adapters/server/client';
-import { createClientIdClock } from '../../src/chat/application/client-id';
-import { createWebSessionApplication } from '../../src/chat/application/web-session';
-import type { WebRequestRecord } from '../../src/chat/application/web-session-ports';
-import { createEngine } from '../../src/chat/adapters/server/engine';
-import { ChatServer, ChatUser, chatSend } from '../../src/shared/ipc/channels/chat';
-import type { StoredMessage } from '../../src/shared/ipc/dal';
-import type { WebChatSnapshot } from '../../src/shared/web-chat';
+import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from '@chat/adapters/server/client';
+import { createClientIdClock } from '@chat/application/client-id';
+import { createWebSessionApplication } from '@chat/application/web-session';
+import type { WebRequestRecord } from '@chat/application/web-session-ports';
+import { createEngine } from '@chat/adapters/server/engine';
+import { ChatServer, ChatUser, chatSend } from '@shared/ipc/channels/chat';
+import type { StoredMessage } from '@shared/ipc/dal';
+import type { WebChatSnapshot } from '@shared/web-chat';
 
 /** Adapter: validates input, owns the transport and wires the engine into the browser session policy. */
 export function createWebChatSession(

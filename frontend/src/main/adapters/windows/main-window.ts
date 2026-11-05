@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron';
-import type { Logger } from '../../../platform/logger';
+import type { Logger } from '@platform/logger';
 import { secureWebPreferences } from '../security/web-prefs';
 import { shouldReload } from './recovery';
 
