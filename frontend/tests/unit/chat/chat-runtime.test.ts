@@ -38,7 +38,7 @@ function clonePersistence(snapshot: PersistenceSnapshot): PersistenceSnapshot {
   };
 }
 
-function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; gate?: Promise<void>; timeoutSignal?: (ms: number) => AbortSignal } = {}) {
+function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; gate?: Promise<void>; statFile?: (file: string) => Promise<{ isFile(): boolean; size: number }>; timeoutSignal?: (ms: number) => AbortSignal } = {}) {
   const posts: FromChat[] = [];
   const lines: string[] = [];
   let client!: ClientOptions;
@@ -56,6 +56,7 @@ function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore
     log: createLogger([(l) => lines.push(l)]),
     openStore,
     ...(opts.now && { now: opts.now }),
+    ...(opts.statFile && { statFile: opts.statFile }),
     ...(opts.timeoutSignal && { timeoutSignal: opts.timeoutSignal }),
     createClient: (opts) => {
       client = opts;
@@ -849,6 +850,25 @@ describe('chat runtime: failures it must survive and log', () => {
     const file = { path: '/definitely/not/here.png', name: 'here.png', size: 10, mime: 'image/png' };
     t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file } });
     await vi.waitFor(() => expect(t.replies().find((r) => r.requestId === 'a')).toMatchObject({ ok: false, code: 'E_ATTACHMENT_UNREADABLE' }));
+  });
+
+  it('refuses an attachment if DAL loss occurs while inspecting its source', async () => {
+    let inspected!: (value: { isFile(): boolean; size: number }) => void;
+    const inspection = new Promise<{ isFile(): boolean; size: number }>((resolve) => { inspected = resolve; });
+    const t = setup({ statFile: () => inspection });
+    const dal = fakeDalPort();
+    await t.start(dal);
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: {
+      op: 'attach', convId: 1, body: '', requestKey: KEY,
+      file: { path: '/selected/a.png', name: 'a.png', size: 1, mime: 'image/png' },
+    } });
+    await t.settle();
+    dal.drop();
+    inspected({ isFile: () => true, size: 1 });
+    await t.settle();
+    expect(t.replies()).toContainEqual({ type: 'reply', requestId: 'a', ok: false, code: 'E_CHAT_UNAVAILABLE' });
+    expect(t.client().engine.outbox.size).toBe(0);
   });
 
   it('logs and keeps serving when starting a session throws', async () => {

@@ -28,6 +28,7 @@ export interface UploadManager {
   kick(base: string | null): void;
   startOne(base: string, entry: OutboxEntry): void;
   abort(): void;
+  stop(): void;
   failAll(): void;
   resetAttempts(clientMsgId: string): void;
 }
@@ -38,7 +39,7 @@ export function createUploadManager(deps: UploadManagerDeps): UploadManager {
   const coordinator = createAttachmentCoordinator({
     entries: () => [...deps.engine.outbox.values()],
     entry: (id) => deps.engine.outbox.get(id),
-    recordHash: (id, hash) => deps.engine.recordAttachmentHash(id, hash),
+    recordHash: (id, hash) => deps.isCurrent() ? deps.engine.recordAttachmentHash(id, hash) : Promise.resolve(false),
     uploaded: (id, mediaId) => { if (deps.isCurrent()) deps.engine.uploaded(id, mediaId); },
     uploadFailed: (id) => { if (deps.isCurrent()) deps.engine.uploadFailed(id); },
     retryEntry: () => false,
@@ -55,7 +56,7 @@ export function createUploadManager(deps: UploadManagerDeps): UploadManager {
     upload: async (entry, signal, progress) => {
       const attachment = entry.attachment!;
       const path = deps.resolveSource(attachment.source);
-      if (!path || !base || !attachment.sha256) return { ok: false, retryable: false, reason: 'E_ATTACHMENT_UNREADABLE' };
+      if (!deps.isCurrent() || signal.aborted || !path || !base || !attachment.sha256) return { ok: false, retryable: false, reason: 'E_ATTACHMENT_UNREADABLE' };
       try {
         const api = deps.makeMedia({ base, user: deps.user, device: deps.device, signal });
         const result = await deps.upload({
@@ -79,6 +80,7 @@ export function createUploadManager(deps: UploadManagerDeps): UploadManager {
     kick(next) { base = next; coordinator.kick(Boolean(next && deps.isCurrent())); },
     startOne(next) { base = next; coordinator.kick(Boolean(deps.isCurrent())); },
     abort() { base = null; coordinator.kick(false); },
+    stop() { base = null; coordinator.stop(); },
     failAll() { base = null; coordinator.failUnavailable(); },
     resetAttempts(id) { coordinator.resetAttempts(id); },
   };

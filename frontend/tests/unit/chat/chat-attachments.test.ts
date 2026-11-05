@@ -231,6 +231,88 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
 }
 
 describe('runtime: attach and upload', () => {
+  it('retries recording a completed upload without uploading the file again', async () => {
+    let failSave = false;
+    const store = memoryStore();
+    store.save = async () => { if (failSave) { failSave = false; return { ok: false }; } return { ok: true }; };
+    const t = runtimeSetup({ deps: { openStore: async () => store } });
+    await t.start();
+    await t.attach();
+    failSave = true;
+    t.uploads[0]!.resolve({ mediaId: MEDIA });
+    await t.settle();
+    expect(t.sends()).toEqual([]);
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('uploading');
+    await t.attach();
+    expect(t.uploads).toHaveLength(1);
+    expect(t.sends().at(-1)).toMatchObject({ attachment: { media_id: MEDIA } });
+  });
+
+  it('retries recording an exhausted upload failure without a tenth network attempt', async () => {
+    let failSave = false;
+    const store = memoryStore();
+    store.save = async () => { if (failSave) { failSave = false; return { ok: false }; } return { ok: true }; };
+    const t = runtimeSetup({ deps: { openStore: async () => store } });
+    await t.start();
+    await t.attach();
+    for (let retry = 0; retry < 8; retry++) {
+      t.uploads.at(-1)!.reject(new MediaError('unavailable', 503));
+      await t.settle();
+      await t.fire();
+    }
+    failSave = true;
+    t.uploads.at(-1)!.reject(new MediaError('unavailable', 503));
+    await t.settle();
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('uploading');
+    t.client().onState('offline', null);
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:8001');
+    await t.settle();
+    expect(t.uploads).toHaveLength(9);
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('failed');
+  });
+
+  it('retains source tokens through pending persistence and releases them after shutdown drains', async () => {
+    let sources!: AttachmentSourceRegistry;
+    let finish!: (result: { ok: true }) => void;
+    let captured!: PersistenceSnapshot;
+    const gate = new Promise<{ ok: true }>((resolve) => { finish = resolve; });
+    const pending: OutboxEntry = { clientMsgId: '10', convId: 1, body: '', ts: 1, state: 'uploading', attachment: file };
+    const t = runtimeSetup({ deps: { openStore: async (_dal, registry) => {
+      sources = registry;
+      const store = memoryStore([pending], registry);
+      store.save = async (snapshot) => { captured = snapshot; return gate; };
+      return store;
+    } } });
+    await t.start();
+    const token = captured.outbox.get('10')!.attachment!.source;
+    t.runtime.handle({ type: 'stop' });
+    await t.settle();
+    expect(sources.resolve(token)).toBe('/pics/cat.png');
+    expect(t.posts).not.toContainEqual({ type: 'stopped' });
+    finish({ ok: true });
+    await t.settle();
+    expect(t.posts).toContainEqual({ type: 'stopped' });
+    expect(sources.resolve(token)).toBeNull();
+    expect(t.client().engine.outbox.get('10')!.attachment!.sha256).toBeUndefined();
+    expect(t.uploads).toEqual([]);
+  });
+
+  it('stops during hashing without waiting or recording its late result', async () => {
+    let finish!: (hash: string) => void;
+    const t = runtimeSetup({ deps: { hashFile: () => new Promise((resolve) => { finish = resolve; }) } });
+    await t.start();
+    await t.attach();
+    t.runtime.handle({ type: 'stop' });
+    await t.settle();
+    expect(t.posts).toContainEqual({ type: 'stopped' });
+    const postCount = t.posts.length;
+    finish(SHA);
+    await t.settle();
+    expect(t.posts).toHaveLength(postCount);
+    expect(t.uploads).toEqual([]);
+    expect(t.client().engine.outbox.get(MINTED)!.attachment!.sha256).toBeUndefined();
+  });
+
   it('does not upload after reconnect while the hash save is pending and fails', async () => {
     let finish!: (value: { ok: false }) => void;
     const gate = new Promise<{ ok: false }>((resolve) => { finish = resolve; });

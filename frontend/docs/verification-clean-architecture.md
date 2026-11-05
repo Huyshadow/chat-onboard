@@ -34,3 +34,40 @@ New application contract tests initially failed because the new core module was 
 Independent read-only review found no blocking runtime issues. It identified an import-rule path escape using `./../protocol`; a failing behavioral lint probe reproduced it. The rule was tightened and probes, lint, typecheck and all 537 tests passed afterward. No review findings remain deferred.
 
 Dependencies and browser binaries were installed under the isolated worktree. A local ignored `.run/bin` pnpm shim was required because Forge spawns `pnpm` directly. Rollup emitted existing third-party Zod annotation warnings; builds succeeded. The original checkout and its backend edits were left untouched.
+
+## Task 5 — worker session extraction (2026-11-04)
+
+Base: `2336076`; branch: `refactor/frontend-architecture-04-attachments`.
+This section records Task 5 only; the earlier checks above are historical evidence
+for the original messaging-core extraction, not whole-frontend completion.
+
+`application/session.ts` now owns the shared start/stop/request queue, admission,
+store-open retry exhaustion, replacement generations and flush-before-stop policy.
+Runtime composes concrete resources and translates IPC replies; native paths and
+media URLs remain in adapters. Selected-file tokens are released after the queued
+request settles. The unused adapter `reply-error.ts` was removed.
+
+| Fresh check | Result |
+| --- | --- |
+| `pnpm exec vitest run tests/unit/chat/chat-session-application.test.ts tests/unit/chat/chat-runtime.test.ts tests/unit/chat/chat-client-recovery.test.ts` | 3 files, 69 tests passed |
+| `pnpm lint` / `pnpm typecheck` | Passed; all three TypeScript projects |
+| `pnpm test` | 45 files, 597 tests passed, with loopback permission |
+| `pnpm package` | macOS arm64 package built; local pnpm shim on PATH and download permission required |
+| `pnpm exec playwright test tests/e2e/chat.spec.ts --output .run/task-5-e2e-results` | 5 passed: messaging/reconnect, worker/renderer recovery, attachment upload/range/save and media after worker restart |
+| Packaged executable startup with a disposable profile | `app.ready` reports `packaged: true`; window became interactive and app remained running for 6 seconds before termination |
+| `git diff --check` | Passed |
+
+The initial session suite failed because the factory was absent. A cancelled store
+retry callback was also reproduced red, then fixed with retry generation checks.
+Existing DAL-link tests caught duplicate opening when start preceded the first DAL
+port; the application now recognizes a session already opened in that generation.
+Tests also cover stop waiting for write outcomes, failed writes, timed-out queued
+requests, DAL loss during file inspection, and late old-session flush publication.
+
+The Electron integration suite launches production Vite output against fixtures.
+The packaged artifact is `out/Chat Learning-darwin-arm64/Chat Learning.app`.
+Playwright's packaged messaging/restart attempt was rejected by the existing
+security guard because Playwright adds debugging flags; normal packaged startup
+was checked separately without those flags. Packaged messaging/restart and an
+external-backend run were not verified in this task. Whole-branch review and the
+remaining compatibility gates stay with Task 10.

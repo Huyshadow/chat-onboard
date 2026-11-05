@@ -88,10 +88,10 @@ Reviewed spec clarifications are incorporated into Tasks 1–5, 7 and 9 below. T
 
 **Interfaces:** `createChatSession(deps: SessionDeps): ChatSession`, `execute(command: SessionCommand): Promise<SessionReply>`, `stop(): Promise<void>`. Define plain send/attach/read/discard/retry command/reply unions matching existing semantics. Inject Task 3 submission, Task 4 attachments and owned lifecycle ports; no concrete `ChatClient`, `ChatStore`, transport schemas or IPC errors in application.
 
-- [ ] Test serialized start/stop/request order, immediate DAL-loss rejection, existing `STORE_RETRY_MS` exhaustion, replacement generation invalidation and stopped acknowledgement only after writes drain and outcomes apply. Failed writes are reported through existing error/logging paths without hanging shutdown or claiming durability; a flush from a replaced session cannot emit changed events into the new session.
-- [ ] Run `pnpm exec vitest run tests/unit/chat/chat-session-application.test.ts tests/unit/chat/chat-runtime.test.ts tests/unit/chat/chat-client-recovery.test.ts`; confirm new session tests red.
-- [ ] Extract session availability/dispatch/replacement policy. Keep message validation, port binding, dependency construction and reply/error translation in runtime/adapters. Remove duplicate business branches.
-- [ ] Rerun those tests, lint/typecheck. Commit `refactor: isolate worker session application policies`.
+- [x] Test serialized start/stop/request order, immediate DAL-loss rejection, existing `STORE_RETRY_MS` exhaustion, replacement generation invalidation and stopped acknowledgement only after writes drain and outcomes apply. Failed writes are reported through existing error/logging paths without hanging shutdown or claiming durability; a flush from a replaced session cannot emit changed events into the new session.
+- [x] Run `pnpm exec vitest run tests/unit/chat/chat-session-application.test.ts tests/unit/chat/chat-runtime.test.ts tests/unit/chat/chat-client-recovery.test.ts`; confirm new session tests red.
+- [x] Extract session availability/dispatch/replacement policy. Keep message validation, port binding, dependency construction and reply/error translation in runtime/adapters. Remove duplicate business branches.
+- [x] Rerun those tests, lint/typecheck. Commit `refactor: isolate worker session application policies`.
 
 ## Task 6: Extract desktop session and settings policies
 

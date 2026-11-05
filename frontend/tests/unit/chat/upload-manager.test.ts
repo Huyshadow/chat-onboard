@@ -75,6 +75,35 @@ function setup(overrides: Partial<UploadManagerDeps> = {}) {
 }
 
 describe('upload manager', () => {
+  it('does not record a hash or start HTTP after its session is invalidated during hashing', async () => {
+    let current = true;
+    let finish!: (value: string) => void;
+    const t = setup({ isCurrent: () => current, hash: () => new Promise((resolve) => { finish = resolve; }) });
+    t.manager.startOne(BASE, entry('1'));
+    await t.settle();
+    current = false;
+    finish(sha('abcdef'));
+    await t.settle();
+    expect(t.saves).not.toHaveBeenCalled();
+    expect(t.upload).not.toHaveBeenCalled();
+  });
+
+  it('permanently stops without waiting for an uncooperative upload', async () => {
+    const t = setup();
+    let finish!: (value: { mediaId: string }) => void;
+    let signal!: AbortSignal;
+    t.upload.mockImplementation((opts) => { signal = opts.signal!; return new Promise((resolve) => { finish = resolve; }); });
+    t.manager.startOne(BASE, entry('1'));
+    await t.settle();
+    t.manager.stop();
+    expect(signal.aborted).toBe(true);
+    t.manager.kick(BASE);
+    finish({ mediaId: 'late' });
+    await t.settle();
+    expect(t.uploaded).toEqual([]);
+    expect(t.upload).toHaveBeenCalledOnce();
+  });
+
   it('never uploads when saving the first hash fails', async () => {
     const outbox = new Map([['1', entry('1')]]);
     const t = setup({ engine: { outbox, recordAttachmentHash: async () => false, uploaded: () => undefined, uploadFailed: () => undefined } });

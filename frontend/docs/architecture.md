@@ -23,6 +23,7 @@ Arrows show source dependencies. At runtime the application calls injected callb
 | Validated frames to events; commands to protocol payloads | `src/chat/engine.ts` | Application and wire protocol |
 | Socket lifecycle, heartbeat and framing | `src/chat/client.ts`, `frame.ts`, `protocol.ts` | Node TCP and boundary validation |
 | Durable outbox and transactional message appends | `src/chat/dal-store.ts`, `src/db/` | MessagePort DAL and SQLite |
+| Worker command dispatch, availability, store retries and replacement | `src/chat/application/session.ts`, `session-ports.ts` | Submission, attachment and lifecycle ports |
 | Session composition | `src/chat/runtime.ts`, `scripts/web/session.ts` | Concrete adapters and injected application dependencies |
 | UI, renderer cache, desktop access | `src/renderer/`, `src/preload/` | Validated public APIs |
 
@@ -30,8 +31,8 @@ Read `chat-domain.ts` → `application/chat-engine.ts` → `application/engine.t
 
 The application receives semantic events such as `accepted`, `message`, `history`, and `inbox`. It emits commands such as `send`, `sync`, and `read` through its output port. Frame numbers, snake_case payloads, nullable wire lists and wire attachment names are translated by the protocol adapter. The adapter supplies the protocol history page size, so application pagination has no protocol import.
 
-Persistence callbacks retain their existing guarantees: a new queued send waits for its state save; message appends and cursor transactions remain the DAL's responsibility. The adapter passes the same state maps into the application so recovery and DAL cursor rollback continue to operate on shared session state. SQLite remains the durable desktop store; renderer IndexedDB is a cache, and browser sessions use temporary memory.
+Persistence callbacks retain their existing guarantees: a new queued send waits for its state save; message appends and cursor transactions remain the DAL's responsibility. The application persistence coordinator captures detached state and applies append/save outcomes; adapters do not mutate engine maps. Session generations guard notifications after asynchronous flushes, and shutdown distinguishes draining writes from proving durability. SQLite remains the durable desktop store; renderer IndexedDB is a cache, and browser sessions use temporary memory.
 
 ESLint prevents imports into the domain and restricts application imports to its own modules and the domain. Existing process boundary rules still apply elsewhere. Unit tests can construct the application directly with plain events; protocol, runtime, transport, stress and Electron tests exercise the concrete composition.
 
-This is an incremental architecture refactor of the messaging core. Media upload orchestration, desktop lifecycle, browser session limits, IPC validation and presentation remain in their existing runtime folders. New work should put business rules behind application-owned ports and keep I/O and validation at those boundaries, without moving renderer components or adding wrapper layers for naming alone.
+This is an incremental architecture refactor of the messaging core. Worker session, submission, persistence recovery and attachment policies now use application-owned ports. Main-process desktop lifecycle, browser session limits and presentation still await their planned extractions; IPC validation and concrete I/O remain adapters. New work should put business rules behind application-owned ports and keep I/O and validation at those boundaries, without moving renderer components or adding wrapper layers for naming alone.

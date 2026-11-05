@@ -42,6 +42,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     });
   let connected = false;
   let online = false;
+  const isCurrent = () => deps.isCurrent?.() ?? true;
 
   function store(message: StoredMessage, convId: number, seq: number): boolean {
     const c = conv(convs, convId);
@@ -71,10 +72,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   }
 
   function pump(convId: number): void {
-    if (!online || inFlight.has(convId)) return;
+    if (!isCurrent() || !online || inFlight.has(convId)) return;
     for (const entry of outbox.values()) {
-      if (entry.convId !== convId || entry.state === 'failed') continue;
+      if (entry.convId !== convId) continue;
       if (unsaved.has(entry.clientMsgId)) return;
+      if (entry.state === 'failed') continue;
       if (entry.state === 'uploading') return;
       inFlight.set(convId, entry.clientMsgId);
       transmit(entry);
@@ -137,6 +139,27 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function needsSync(convId: number): boolean {
     const c = conv(convs, convId);
     return c.lastSeq > c.cursor;
+  }
+
+  function persistAttachmentOutcome(entry: OutboxEntry, previous: OutboxEntry): void {
+    unsaved.add(entry.clientMsgId);
+    const finish = (outcome: unknown) => {
+      if (!isCurrent() || outbox.get(entry.clientMsgId) !== entry) return;
+      const failed = outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false);
+      if (failed) {
+        // A later kick can retry the idempotent upload. Keep the conversation held.
+        entry.state = previous.state;
+        entry.attachment = previous.attachment;
+      }
+      unsaved.delete(entry.clientMsgId);
+      deps.changed(entry.convId);
+      if (!failed) pump(entry.convId);
+    };
+    try {
+      const saved = deps.persistState();
+      if (saved instanceof Promise) void saved.then(finish, () => finish(false));
+      else finish(saved);
+    } catch { finish(false); }
   }
 
   return {
@@ -313,6 +336,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     },
 
     async queueSend(e) {
+      if (!isCurrent()) return false;
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
       const existing = outbox.get(e.clientMsgId);
       if (existing && !unsaved.has(e.clientMsgId)) return true;
@@ -327,6 +351,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         try { outcome = await saved; } catch { return false; }
       }
       if (outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false)) return false;
+      if (!isCurrent()) return false;
       unsaved.delete(e.clientMsgId);
       const entry = outbox.get(e.clientMsgId);
       if (entry) deps.stage?.(entry, 'saved', { convId: e.convId });
@@ -336,26 +361,24 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
     uploaded(clientMsgId, mediaId) {
       const entry = outbox.get(clientMsgId);
-      if (!entry?.attachment || entry.state !== 'uploading') return;
+      if (!isCurrent() || !entry?.attachment || entry.state !== 'uploading' || unsaved.has(clientMsgId)) return;
+      const previous = { ...entry, attachment: { ...entry.attachment } };
       entry.attachment.mediaId = mediaId;
       entry.state = 'pending';
-      deps.persistState();
-      deps.changed(entry.convId);
-      pump(entry.convId);
+      persistAttachmentOutcome(entry, previous);
     },
 
     uploadFailed(clientMsgId) {
       const entry = outbox.get(clientMsgId);
-      if (!entry || entry.state !== 'uploading') return;
+      if (!isCurrent() || !entry || entry.state !== 'uploading' || unsaved.has(clientMsgId)) return;
+      const previous = { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) };
       entry.state = 'failed';
-      deps.persistState();
-      deps.changed(entry.convId);
-      pump(entry.convId);
+      persistAttachmentOutcome(entry, previous);
     },
 
     discard(clientMsgId) {
       const entry = outbox.get(clientMsgId);
-      if (entry?.state !== 'failed') return false;
+      if (entry?.state !== 'failed' || unsaved.has(clientMsgId)) return false;
       outbox.delete(clientMsgId);
       deps.persistState();
       deps.changed(entry.convId);
@@ -364,7 +387,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
     retry(clientMsgId) {
       const entry = outbox.get(clientMsgId);
-      if (entry?.state !== 'failed') return false;
+      if (entry?.state !== 'failed' || unsaved.has(clientMsgId)) return false;
       entry.state = entry.attachment && !entry.attachment.mediaId ? 'uploading' : 'pending';
       retryAttempts.delete(clientMsgId);
       deps.persistState();
@@ -374,16 +397,18 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     },
 
     async recordAttachmentHash(clientMsgId, sha256) {
+      if (!isCurrent()) return false;
       const pending = hashSaves.get(clientMsgId);
       if (pending) return pending.sha256 === sha256 ? pending.promise : false;
       const entry = outbox.get(clientMsgId);
       const attachment = entry?.attachment;
       if (!entry || !attachment) return false;
+      if (attachment.sha256) return attachment.sha256 === sha256;
       const promise = (async () => {
         let outcome: unknown;
         try { outcome = await deps.persistState({ clientMsgId, sha256 }); } catch { return false; }
         if (outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false)) return false;
-        if (outbox.get(clientMsgId) !== entry || entry.attachment !== attachment || entry.state !== 'uploading') return false;
+        if (!isCurrent() || outbox.get(clientMsgId) !== entry || entry.attachment !== attachment || entry.state !== 'uploading') return false;
         attachment.sha256 = sha256;
         deps.changed(entry.convId);
         return true;
