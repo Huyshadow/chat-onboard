@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { createLogger, type Logger, type LogLevel, type LogSink } from '../../platform/logger';
+import { createLogger, type Logger, type LogLevel, type LogSink } from '../../../platform/logger';
 
 export interface AppLoggerDeps {
   logsDir: string;

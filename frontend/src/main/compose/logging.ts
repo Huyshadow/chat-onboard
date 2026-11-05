@@ -1,8 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import { app } from 'electron';
 import { type Logger, parseLogLevel } from '../../platform/logger';
-import { createAppLogger } from '../logging/app-logger';
-import { createFileSink, stdoutSink } from '../logging/sinks';
+import { createAppLogger } from '../adapters/logging/app-logger';
+import { createFileSink, stdoutSink } from '../adapters/logging/sinks';
 
 export async function composeLogging(): Promise<{ log: Logger; dispose(): Promise<void> }> {
   app.setAppLogsPath();
