@@ -1,3 +1,5 @@
+> **Superseded 2026-11-05:** Kafka was removed from the backend; see [2026-11-05-remove-kafka-design.md](2026-11-05-remove-kafka-design.md). This document is kept as history.
+
 # ZL-M5: Kafka event bus (`msg.committed`)
 
 **Builds on:** ZL-M4 on `main` (`f00f987`). Uses the transactional outbox (ZL-M2), the sequencer

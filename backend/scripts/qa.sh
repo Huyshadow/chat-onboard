@@ -8,9 +8,9 @@
 #   QA_USERS=1000 QA_DESKFLOW=20  size of the simulated day (defaults shown)
 #
 # Stages, in order:
-#   gate      go vet + go test -race on every package, with Kafka, the replica and etcd (no skips)
+#   gate      go vet + go test -race on every package, with the replica and etcd (no skips)
 #   deskflow  DeskFlow: lint, typecheck, unit tests, stress
-#   e2e       every README demo and Kafka drill against real processes, plus DeskFlow's live lab
+#   e2e       every README demo against real processes, plus DeskFlow's live lab
 #   live      DeskFlow's live lab against the demo cluster (protocol v1 interop)
 #   sim       a day in the life of QA_USERS people (QA_DESKFLOW of them DeskFlow runtimes), healthy cluster
 #   chaos     the same day with cs-2 and core-1 killed and restarted mid-peak
@@ -22,7 +22,6 @@ DESKFLOW=${DESKFLOW_DIR:-$(cd .. && pwd)/deskflow}
 OUT=.run/qa
 mkdir -p "$OUT"
 export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56379
-export ZALO_KAFKA=localhost:59092,localhost:59093,localhost:59094
 export ZALO_PG_REPLICA=postgres://zalo:zalo@localhost:55433/zalo ZALO_ETCD=http://127.0.0.1:52379
 USERS=${QA_USERS:-1000}
 DF=${QA_DESKFLOW:-20}
@@ -43,7 +42,7 @@ stage() { # stage <name> <command...>: run, log, record PASS/FAIL with the durat
 }
 
 gate() {
-  docker compose --profile kafka --profile replica --profile etcd up -d --wait
+  docker compose --profile replica --profile etcd up -d --wait
   go vet ./... && go test -p 1 -race -count=1 ./... 2>&1 | tee /dev/stderr | { ! grep -E '^(FAIL|--- SKIP)|SKIP:'; }
 }
 deskflow() { (cd "$DESKFLOW" && pnpm lint && pnpm typecheck && pnpm test && pnpm stress); }

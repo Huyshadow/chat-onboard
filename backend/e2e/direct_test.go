@@ -16,13 +16,13 @@ import (
 	"time"
 )
 
-// Every test here is one README demo (or a ZL-M6 addition) in --bus direct, run against real
-// processes. The test name says which.
+// Every test here is one README demo (or a ZL-M6 addition), run against real processes. The
+// test name says which.
 
 // TestDemo1IdempotentResend: alice sends, then resends the SAME client_msg_id. Both ACKs carry
 // the same seq, and bob shows the message once.
 func TestDemo1IdempotentResend(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	bob := c.cli("bob", "pc", []string{"cs-2", "cs-1"})
@@ -39,7 +39,7 @@ func TestDemo1IdempotentResend(t *testing.T) {
 // TestDirectCleanupSurvivesOwnerRestart exercises edge ⑦ cleanup after a pipelined burst.
 // Deleting completed outbox rows must preserve the message log's dedupe across a core restart.
 func TestDirectCleanupSurvivesOwnerRestart(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"}, "--window", "8")
 	bob := c.cli("bob", "pc", []string{"cs-2"})
@@ -73,7 +73,7 @@ func TestDirectCleanupSurvivesOwnerRestart(t *testing.T) {
 // TestDemo2CSFailover: bob's CS dies. He reconnects to the other one, and the 3 messages sent
 // meanwhile arrive through INBOX → SYNC: the registry is a hint, the Log is the truth.
 func TestDemo2CSFailover(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	bob := c.cli("bob", "pc", []string{"cs-2", "cs-1"})
@@ -91,7 +91,7 @@ func TestDemo2CSFailover(t *testing.T) {
 // TestDemo3CoreFailover: the owner of partition 2 is killed. A send in conv 2 gets "retry",
 // is retried automatically and commits; the survivor holds partition 2 with a higher epoch.
 func TestDemo3CoreFailover(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	alice.sendOK(2, "before")
@@ -108,7 +108,7 @@ func TestDemo3CoreFailover(t *testing.T) {
 // leases and leaves the directory, so the survivor owns all 16 partitions well inside the 3s
 // TTL a crash would cost.
 func TestGracefulStopHandsOverAtOnce(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	start := time.Now()
 	c.nodes["core-1"].stop(10 * time.Second)
@@ -121,7 +121,7 @@ func TestGracefulStopHandsOverAtOnce(t *testing.T) {
 // TestDemo4QuitMidFailover: alice queues A and B while conv 2's owner is dead and quits at
 // once. Started again, her saved outbox sends both, and they commit as A then B.
 func TestDemo4QuitMidFailover(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	victim, _ := ownerNode(t, 2)
@@ -142,7 +142,7 @@ func TestDemo4QuitMidFailover(t *testing.T) {
 // TestDemo5SweeperDeliversAfterSkippedFanout: both cores ACK but never fan out (chaos). bob
 // still gets the message, about 0.5s later, from the outbox sweeper woken by NOTIFY.
 func TestDemo5SweeperDeliversAfterSkippedFanout(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.start("core-1", "--chaos-skip-fanout")
 	c.start("core-2", "--chaos-skip-fanout")
 	c.start("cs-1")
@@ -162,7 +162,7 @@ func TestDemo5SweeperDeliversAfterSkippedFanout(t *testing.T) {
 // TestDemo6Pipelining: with 60ms of lag a window of 8 beats a window of 1 by a wide margin,
 // and dev_seq rises by one with seq, even when the owner is killed mid-burst.
 func TestDemo6Pipelining(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	burst := func(device, window string, n int) time.Duration {
 		z := c.cli("alice", device, []string{"cs-1"}, "--lag", "60ms", "--window", window)
@@ -193,7 +193,7 @@ func TestDemo6Pipelining(t *testing.T) {
 // the reference, can fetch a byte range (206) from either core, carol (not a member) gets 404,
 // and sending the same file again re-uses the same upload.
 func TestDemo7Files(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	bob := c.cli("bob", "pc", []string{"cs-2"})
@@ -229,7 +229,7 @@ func TestDemo7Files(t *testing.T) {
 // TestDemo8Recall: bob sees the recall event; a brand-new device syncing afterwards sees only
 // "(message recalled)", never the text.
 func TestDemo8Recall(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	bob := c.cli("bob", "pc", []string{"cs-2"})
@@ -249,7 +249,7 @@ func TestDemo8Recall(t *testing.T) {
 // TestDemo9Receipts: alice learns bob and carol have her message, then that bob read it. carol,
 // who sent nothing, gets no receipts at all.
 func TestDemo9Receipts(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	bob := c.cli("bob", "pc", []string{"cs-2"})
@@ -267,7 +267,7 @@ func TestDemo9Receipts(t *testing.T) {
 // TestDemo10FairShare (ZL-M6): a restarted core gets its share back (8/8), a third core takes
 // one (6/5/5), and a crashed core's partitions return to the survivors after the TTL.
 func TestDemo10FairShare(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	c.nodes["core-1"].kill()
 	c.waitBalanced(1)
@@ -285,7 +285,7 @@ func TestDemo10FairShare(t *testing.T) {
 // cs-1 still completes: the breakers stop sending to it after 3 timeouts, its lease expires, and
 // core-1 takes its partitions. cs-1 counts the skipped calls.
 func TestDemo11CircuitBreaker(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	c.nodes["core-2"].signal(syscallSTOP)
@@ -305,7 +305,7 @@ func TestDemo11CircuitBreaker(t *testing.T) {
 // served at once (the trigger's NOTIFY invalidated every core's cache); removed again, she stops
 // receiving.
 func TestDemo12MembershipCache(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	carol := c.cli("carol", "pc", []string{"cs-2"})
@@ -329,7 +329,7 @@ func TestDemo12MembershipCache(t *testing.T) {
 // 1/rate: at the default that is 50ms per send, and on a busy laptop (54ms per send) a burst of 100
 // finished without ever being limited.
 func TestDemo13RateLimit(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.start("core-1")
 	c.start("core-2")
 	c.start("cs-1", "--send-rate", "5", "--send-burst", "5")
@@ -348,7 +348,7 @@ func TestDemo13RateLimit(t *testing.T) {
 // ~1.6 MB, over the frame cap, and lock every catching-up member out of the conversation. A new
 // device now syncs all 200 over several pages without ever being disconnected.
 func TestQuoteHeavySync(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	sql(t, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device, client_msg_id, body, epoch)
 	        SELECT 1, g, gen_random_uuid(), 'alice', 'phone', 'q-' || g, repeat('"', 4000), 0 FROM generate_series(1, 200) g`)
@@ -368,7 +368,7 @@ func TestQuoteHeavySync(t *testing.T) {
 // TestReadinessFollowsRedis (ZL-M6): with Redis paused every node stays alive but stops being
 // ready, and says why; unpaused, all are ready again.
 func TestReadinessFollowsRedis(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	compose(t, "pause", "redis")
 	defer func() { // safety net if an assertion fails while paused; unpausing twice is an error
@@ -394,7 +394,7 @@ func TestReadinessFollowsRedis(t *testing.T) {
 // TestResubscribeResyncs (ZL-M6, audit C2): Redis drops every pub/sub connection. The CSes
 // re-subscribe and hang up their sockets; bob reconnects and still gets the next message.
 func TestResubscribeResyncs(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	bob := c.cli("bob", "pc", []string{"cs-2"})
@@ -407,33 +407,34 @@ func TestResubscribeResyncs(t *testing.T) {
 	bob.expect(`alice@phone: after-resubscribe`, 10*time.Second)
 }
 
-// TestStartupGuards (ZL-M6, audits A3 A4 A6): a duplicate core name, a kafka core next to direct
-// ones, a duplicate CS name and a chaos flag in the wrong mode all refuse to start.
+// TestStartupGuards (ZL-M6, audits A4 A6): a duplicate core name and a duplicate CS name refuse
+// to start, and so do the flags that went away with Kafka (--bus, --kafka): they must fail
+// loudly, not be silently ignored.
 func TestStartupGuards(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.up()
 	if out := c.startFailing("dup-core", "core", "--node", "e2e-core-1", "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(3)),
 		"--media-dir", t.TempDir()); !strings.Contains(out, "already used") {
 		t.Fatalf("duplicate core name: %s", out)
 	}
-	if out := c.startFailing("mixed", "core", "--node", "e2e-core-3", "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(3)),
-		"--media-dir", t.TempDir(), "--bus", "kafka", "--topic-prefix", "e2e.mixed."); !strings.Contains(out, "mixed bus modes") {
-		t.Fatalf("mixed mode: %s", out)
-	}
 	if out := c.startFailing("dup-cs", "cs", "--node", "e2e-cs-1", "--listen", fmt.Sprintf("127.0.0.1:%d", csPort(3)),
 		"--core", coreURL(1)); !strings.Contains(out, "already uses node name") {
 		t.Fatalf("duplicate CS name: %s", out)
 	}
-	if out := c.startFailing("chaos", "core", "--node", "e2e-core-3", "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(3)),
-		"--media-dir", t.TempDir(), "--chaos-crash-after-publish"); !strings.Contains(out, "only exists in --bus kafka") {
-		t.Fatalf("chaos flag in the wrong mode: %s", out)
+	if out := c.startFailing("removed-bus", "core", "--node", "e2e-core-3", "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(3)),
+		"--media-dir", t.TempDir(), "--bus", "direct"); !strings.Contains(out, "flag provided but not defined: -bus") {
+		t.Fatalf("removed --bus flag: %s", out)
+	}
+	if out := c.startFailing("removed-kafka", "core", "--node", "e2e-core-3", "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(3)),
+		"--media-dir", t.TempDir(), "--kafka", "localhost:1"); !strings.Contains(out, "flag provided but not defined: -kafka") {
+		t.Fatalf("removed --kafka flag: %s", out)
 	}
 }
 
 // TestBodyLimitsOverHTTP (ZL-M6, audit S2/S5) against a real core: a 2 MiB SYNC body and an
 // over-long client_msg_id are final 400s.
 func TestBodyLimitsOverHTTP(t *testing.T) {
-	c := newCluster(t, "direct")
+	c := newCluster(t)
 	c.start("core-1")
 	post := func(path, body string) int {
 		req, _ := http.NewRequest(http.MethodPost, coreURL(1)+path, strings.NewReader(body))

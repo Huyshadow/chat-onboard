@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestCursorQueueIsBounded: a slow cursor flusher must not let distinct conversation IDs

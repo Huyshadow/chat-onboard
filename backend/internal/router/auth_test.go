@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/auth"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/sequencer"
 )
 

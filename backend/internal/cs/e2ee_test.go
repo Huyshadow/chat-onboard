@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestPreV3SeesSealedAsPlaceholder (ZL-M7 E4): DeskFlow (v1) and v2 clients can't decrypt. For

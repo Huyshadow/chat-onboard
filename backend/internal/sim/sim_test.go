@@ -11,7 +11,7 @@ import (
 	"github.com/huydang/backend/internal/cs"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/router"
 	"github.com/huydang/backend/internal/sequencer"

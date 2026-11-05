@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/e2ee"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // sealedContent is the plaintext inside a sealed message: the text and, for a file, everything

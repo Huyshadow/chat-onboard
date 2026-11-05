@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestRecallCommand: `recall 1 7` queues a SEND with kind recall, ref 7, no body, numbered like

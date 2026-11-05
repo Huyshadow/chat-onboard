@@ -32,7 +32,7 @@ import (
 	"github.com/huydang/backend/internal/breaker"
 	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/trace"
 	"github.com/redis/go-redis/v9"
@@ -198,7 +198,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 //
 // Re-subscribe = resync (ZL-M6, audit C2). go-redis reconnects a dropped pub/sub connection and
 // subscribes again by itself. Every PUBLISH in between reached nobody, yet returned no error, so
-// the publisher deleted its outbox row (or committed its Kafka offset) and the sockets here,
+// the publisher deleted its outbox row and the sockets here,
 // still open, never noticed a gap. A subscription confirmation after the first one is the only
 // trace of that; on it we hang up every socket, and each client reconnects and runs INBOX → SYNC,
 // which finds the messages through the inbox pointers that were bumped before the PUBLISH.

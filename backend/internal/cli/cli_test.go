@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // fakeCS is a scripted Connection Server: it completes HELLO and hands every later frame to

@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/e2ee"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // Crypto is one device's end-to-end encryption (ZL-M7 A10, learning/zalo/E2EE.md): its keys, its

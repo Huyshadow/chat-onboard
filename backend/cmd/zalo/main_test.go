@@ -61,25 +61,3 @@ func TestReadyz(t *testing.T) {
 		t.Fatalf("all checks pass: readyz = %d, want 200", rec.Code)
 	}
 }
-
-// TestValidateCoreFlags (ZL-M6, audit A3): each chaos switch exists in one bus mode only; used in
-// the other it did nothing while the demo claimed it was crashing something.
-func TestValidateCoreFlags(t *testing.T) {
-	for _, c := range []struct {
-		bus                 string
-		chaosSkip, chaosPub bool
-		ok                  bool
-	}{
-		{"direct", false, false, true},
-		{"kafka", false, false, true},
-		{"direct", true, false, true},
-		{"kafka", false, true, true},
-		{"kafka", true, false, false},
-		{"direct", false, true, false},
-		{"redis", false, false, false},
-	} {
-		if err := validateCoreFlags(c.bus, c.chaosSkip, c.chaosPub); (err == nil) != c.ok {
-			t.Errorf("validateCoreFlags(%q, skip=%v, publish=%v) = %v, want ok=%v", c.bus, c.chaosSkip, c.chaosPub, err, c.ok)
-		}
-	}
-}

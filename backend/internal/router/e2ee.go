@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // offTTL is how long a core trusts "this conversation is NOT end-to-end encrypted" before asking

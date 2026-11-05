@@ -1,6 +1,6 @@
 // Package members caches conversation membership (ZL-M6 WP8), the input to authorize (every
-// request) and to fan-out (every message). Until ZL-M6 both went to Postgres every time, and kafka
-// delivery asked twice per record.
+// request) and to fan-out (every message). Until ZL-M6 both went to Postgres every time, and
+// delivery asked twice per message.
 //
 // It is cache-aside with two ways to forget:
 //   - invalidation: a trigger on conv_members NOTIFYs channel "members" with the conversation id

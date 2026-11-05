@@ -43,7 +43,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/httpx"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/router"
 	"github.com/huydang/backend/internal/store"
 )

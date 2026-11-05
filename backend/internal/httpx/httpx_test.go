@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestDecodeBodyIsCapped: a body larger than one frame must fail instead of being buffered

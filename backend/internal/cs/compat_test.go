@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestV1SeesRecallAsText (Review Focus #3): bob's client predates recall. He must see readable

@@ -11,7 +11,7 @@ import (
 
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/relay"
 	"github.com/huydang/backend/internal/sequencer"
@@ -272,6 +272,46 @@ func TestSweeperDeliversWhenFastPathDies(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("sweeper did not deliver")
 	}
+}
+
+// TestDuplicateSendStillStartsFanout: a retried SEND (same client_msg_id) is a duplicate at the
+// store, but direct mode must still start fan-out for it. If the first attempt committed and the
+// core died before fan-out, this retry is what bumps the receivers' inbox pointers.
+func TestDuplicateSendStillStartsFanout(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	srv, _ := e.startCore(t, "core-1")
+	must(t, e.reg.Register(ctx, "bob", "pc", "cs-9"))
+	sub := e.rdb.Subscribe(ctx, fanout.ChannelFor(e.rdb, "cs-9"))
+	defer sub.Close()
+	sub.Receive(ctx)
+
+	in := proto.SendMsg{ConvID: 1, ClientMsgID: "dup-1", Body: "hi"}
+	delivered := func(label string, seq int64) {
+		t.Helper()
+		select {
+		case m := <-sub.Channel():
+			var env fanout.Envelope
+			must(t, json.Unmarshal([]byte(m.Payload), &env))
+			if env.Msg.Seq != seq {
+				t.Fatalf("%s delivered seq %d, want %d", label, env.Msg.Seq, seq)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no delivery after the %s SEND", label)
+		}
+	}
+	var first, second proto.AckMsg
+	if code := post(t, srv.URL, "/send", "alice", "phone", in, &first); code != http.StatusOK {
+		t.Fatalf("first send status = %d", code)
+	}
+	delivered("first", first.Seq)
+	if code := post(t, srv.URL, "/send", "alice", "phone", in, &second); code != http.StatusOK {
+		t.Fatalf("duplicate send status = %d", code)
+	}
+	if second.ServerMsgID != first.ServerMsgID || second.Seq != first.Seq {
+		t.Fatalf("duplicate ack %+v differs from first %+v", second, first)
+	}
+	delivered("duplicate", second.Seq)
 }
 
 // TestOutOfOrderIs409: the Router maps OutOfOrderError to 409 with the expected dev_seq, which

@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -135,18 +134,6 @@ func Redis(t *testing.T) *redis.Client {
 	}
 	t.Cleanup(func() { rdb.Close() })
 	return rdb
-}
-
-// Kafka returns the brokers in ZALO_KAFKA, or skips the test. The skip message is loud on
-// purpose: an unset ZALO_PG once made integration tests print "ok" without running (HANDOFF).
-func Kafka(t *testing.T) []string {
-	t.Helper()
-	v := os.Getenv("ZALO_KAFKA")
-	if v == "" {
-		t.Skip("ZALO_KAFKA not set: this Kafka test did NOT run. Start `docker compose --profile kafka up -d --wait` " +
-			"and export ZALO_KAFKA=localhost:59092,localhost:59093,localhost:59094")
-	}
-	return strings.Split(v, ",")
 }
 
 // Eventually polls cond every 50ms until it holds or timeout passes, then fails the test with

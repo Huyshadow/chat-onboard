@@ -1,0 +1,35 @@
+{
+  "roles": [
+    "migrate",
+    "core",
+    "cs",
+    "cli",
+    "load",
+    "sim",
+    "audit",
+    "token",
+    "slo",
+    "cert"
+  ],
+  "routes": [
+    "GET /keys/conv/{id}",
+    "GET /keys/count",
+    "GET /keys/devices/{user}",
+    "GET /keys/mail",
+    "GET /media/{id}",
+    "GET /media/{id}/status",
+    "POST /delivered",
+    "POST /inbox",
+    "POST /keys/bundle",
+    "POST /keys/conv/{id}/enable",
+    "POST /keys/mail",
+    "POST /keys/mail/ack",
+    "POST /keys/publish",
+    "POST /media",
+    "POST /media/{id}/complete",
+    "POST /read",
+    "POST /send",
+    "POST /sync",
+    "PUT /media/{id}/chunks/{n}"
+  ]
+}

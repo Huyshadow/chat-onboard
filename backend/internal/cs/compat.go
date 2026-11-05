@@ -3,7 +3,7 @@ package cs
 import (
 	"fmt"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // forV1 rewrites a message for a v1 socket, which knows nothing of recalls. Without this an

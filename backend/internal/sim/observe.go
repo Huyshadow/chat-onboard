@@ -339,7 +339,7 @@ func (rep *Report) Print(w io.Writer) {
 	for node, d := range rep.Vars {
 		var parts []string
 		for _, k := range []string{"sends.ok", "rate_limited", "breaker_open", "cs_outbox_full", "retry_budget_exhausted",
-			"sync_pages_cut", "fanout_spilled", "delivery_retries", "cs_resubscribes"} {
+			"sync_pages_cut", "fanout_spilled", "cs_resubscribes"} {
 			if v, ok := d[k]; ok {
 				parts = append(parts, fmt.Sprintf("%s=%.0f", k, v))
 			}

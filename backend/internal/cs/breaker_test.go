@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestCallSkipsHangingCore (ZL-M6 WP5): one of two cores hangs (frozen, not dead: it accepts

@@ -16,9 +16,8 @@ For an unclear feature, trace the current request and ask only about a decision 
 answer. Compare plausible approaches and their tradeoffs when useful; an already specified bug fix
 does not need a separate design approval. State the observable success condition before implementing.
 
-Trace the affected path: `proto → cs → router → sequencer/store → fanout/relay` or Kafka pumps and
-consumers. Find an existing utility or convention before adding a layer. Keep protocol shape/compatibility
-in `internal/proto` and `internal/cs/compat.go`, not scattered throughout core handlers.
+Trace the affected path: `proto → cs → router → sequencer/store → fanout/relay`. Find an existing utility or convention before adding a layer. Keep protocol shape/compatibility
+in `internal/contract/proto` and `internal/cs/compat.go`, not scattered throughout core handlers.
 
 ## Preserve the durable guarantees
 

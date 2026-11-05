@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/huydang/backend/internal/proto"
+	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // TestE2EEConversationTakesOnlySealed (ZL-M7 E3): once a conversation is end-to-end encrypted,
