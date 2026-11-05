@@ -1,0 +1,67 @@
+import type { ConvState, OutboxEntry, StoredMessage } from '../../shared/chat-domain';
+
+/** Output port: semantic commands, independent of frame numbers and JSON field names. */
+export type ChatCommand =
+  | { type: 'inbox' }
+  | { type: 'sync'; convId: number; fromSeq: number }
+  | { type: 'send'; convId: number; clientMsgId: string; body: string; attachment?: { mediaId: string; name: string } }
+  | { type: 'read'; convId: number; upToSeq: number };
+
+/** Input port: values already validated and normalized by an outer adapter. */
+export type ChatEvent =
+  | { type: 'inbox'; items: { convId: number; lastSeq: number; readSeq: number }[] }
+  | { type: 'history'; convId: number; fromSeq?: number; messages: StoredMessage[] }
+  | { type: 'message'; message: StoredMessage }
+  | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number }
+  | { type: 'error'; code: string; ref?: string; convId?: number };
+
+export interface ChatEngineState {
+  convs?: Map<number, ConvState>;
+  outbox?: Map<string, OutboxEntry>;
+}
+
+export type SendStage = 'saved' | 'transmit' | 'acked' | 'retry' | 'failed';
+export interface SendStageFields {
+  convId: number;
+  attempt?: number;
+  seq?: number;
+  code?: string;
+}
+
+export interface ChatEngineDeps {
+  historyPageSize: number;
+  user: string;
+  send(command: ChatCommand): void;
+  /** Durable append of one message, queued in order; SYNC from the rebuilt cursor repairs a lost append. */
+  persistMessage(message: StoredMessage): void;
+  /** Persist outbox + per-conv read/last seqs (coalesced by the caller). A returned promise is awaited
+   * before a newly queued message is transmitted, so it is on disk before it can reach the server. */
+  persistState(): unknown;
+  changed(convId: number): void;
+  phase(phase: 'syncing' | 'online'): void;
+  /** Called with the server's clock from live frames only: SYNC pages carry old timestamps. */
+  observeServerTs?(ts: number): void;
+  /** One call per step of a send, so a stuck message shows which step it is stuck in. */
+  stage?(entry: OutboxEntry, stage: SendStage, fields: SendStageFields): void;
+  /** The server's Log has no fromSeq..toSeq: the cursor moved past them. */
+  skipped?(convId: number, fromSeq: number, toSeq: number): void;
+  schedule?(fn: () => void, ms: number): () => void;
+  random?: () => number;
+}
+
+export interface ChatEngine {
+  convs: Map<number, ConvState>;
+  outbox: Map<string, OutboxEntry>;
+  onConnected(): void;
+  onDisconnected(): void;
+  handle(event: ChatEvent): void;
+  queueSend(entry: Omit<OutboxEntry, 'state'>): Promise<void>;
+  /** Uploading entries hold their conversation's queue, so a caption-less text sent after a photo lands after it. */
+  uploaded(clientMsgId: string, mediaId: string): void;
+  uploadFailed(clientMsgId: string): void;
+  /** Drops a failed message from the outbox. Nothing else may be discarded: it could already be on the server. */
+  discard(clientMsgId: string): boolean;
+  /** Puts a failed message back in its queue: an attachment with no media id uploads again, anything else resends. */
+  retry(clientMsgId: string): boolean;
+  markRead(convId: number): number;
+}

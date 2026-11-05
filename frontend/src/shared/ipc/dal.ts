@@ -1,3 +1,4 @@
+import type { ConvMeta as DomainConvMeta, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, OutboxAttachment as DomainOutboxAttachment, OutboxEntry as DomainOutboxEntry } from '../chat-domain';
 import { z } from 'zod';
 import { defineChannel } from './contract';
 import { chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch, chatImportLegacyDrafts, chatFinishLegacyDraftImport, chatLegacyDraftState } from './channels/chat';
@@ -7,13 +8,13 @@ import { MAX_UPLOAD_BYTES } from '../media';
 
 const Count = z.number().int().nonnegative();
 
-export const ConvMeta = z.object({ convId: ConvId, cursor: Count, lastSeq: Count, readSeq: Count }).strict();
-export type ConvMeta = z.infer<typeof ConvMeta>;
+export const ConvMeta = z.object({ convId: ConvId, cursor: Count, lastSeq: Count, readSeq: Count }).strict() satisfies z.ZodType<ConvMeta>;
+export type ConvMeta = DomainConvMeta;
 
 export const StoredAttachment = z
   .object({ mediaId: z.uuid(), name: z.string().max(255), size: z.number().int().positive(), mime: z.string().max(255), sha256: Sha256Hex })
-  .strict();
-export type StoredAttachment = z.infer<typeof StoredAttachment>;
+  .strict() satisfies z.ZodType<StoredAttachment>;
+export type StoredAttachment = DomainStoredAttachment;
 
 export const StoredMessage = z
   .object({
@@ -26,8 +27,8 @@ export const StoredMessage = z
     attachment: StoredAttachment.optional(),
     clientMsgId: ClientMsgId.optional(),
   })
-  .strict();
-export type StoredMessage = z.infer<typeof StoredMessage>;
+  .strict() satisfies z.ZodType<StoredMessage>;
+export type StoredMessage = DomainStoredMessage;
 
 export const OutboxAttachment = z
   .object({
@@ -38,8 +39,8 @@ export const OutboxAttachment = z
     sha256: Sha256Hex.optional(),
     mediaId: z.uuid().optional(),
   })
-  .strict();
-export type OutboxAttachment = z.infer<typeof OutboxAttachment>;
+  .strict() satisfies z.ZodType<OutboxAttachment>;
+export type OutboxAttachment = DomainOutboxAttachment;
 
 export const OutboxEntry = z
   .object({
@@ -50,8 +51,8 @@ export const OutboxEntry = z
     state: z.enum(['uploading', 'pending', 'failed']),
     attachment: OutboxAttachment.optional(),
   })
-  .strict();
-export type OutboxEntry = z.infer<typeof OutboxEntry>;
+  .strict() satisfies z.ZodType<OutboxEntry>;
+export type OutboxEntry = DomainOutboxEntry;
 
 export const ChatSnapshot = z
   .object({

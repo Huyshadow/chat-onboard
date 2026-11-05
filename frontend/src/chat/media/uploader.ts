@@ -1,4 +1,4 @@
-import { backoffDelay } from '../backoff';
+import { backoffDelay } from '../application/backoff';
 import { missingChunks, planChunks, type ChunkRange } from './chunks';
 import { MediaError } from './media-api';
 

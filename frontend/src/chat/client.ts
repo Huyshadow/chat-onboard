@@ -1,5 +1,5 @@
 import net from 'node:net';
-import { backoffDelay } from './backoff';
+import { backoffDelay } from './application/backoff';
 import type { Engine } from './engine';
 import { encodeFrame, FrameDecoder, FrameType } from './frame';
 import { parseInbound, PROTOCOL_VERSION } from './protocol';

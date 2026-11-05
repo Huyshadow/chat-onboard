@@ -29,7 +29,7 @@ changed to `sent` after the engine processes the ACK.
 Read `src/renderer/features/chat/components/Composer.tsx` and
 `src/renderer/features/chat/hooks/useDraft.ts`, then
 `src/preload/preload.ts` → `src/chat/port-server.ts` → `port-ops.ts` →
-`runtime.ts` → `engine.ts`.
+`runtime.ts` → `engine.ts` (protocol adapter) → `application/engine.ts` (business rules).
 
 The desktop renderer calls `window.desktop.chat.send`. Preload validates port
 responses; the worker validates requests. Main brokers the ports and supervises
@@ -38,7 +38,7 @@ processes. It does not forward every message or execute every SQL read.
 `requestKey` identifies one UI submission across retries. `clientMsgId` identifies
 the protocol message across reconnects/resends. These are different identifiers.
 The desktop DAL persists the outbox, recent request-key mapping and ID high-water
-mark. Read `client-id.ts` and `dal-store.ts` alongside `engine.queueSend`.
+mark. Read `client-id.ts` and `dal-store.ts` alongside the application engine’s `queueSend`.
 
 `queueSend` waits for state persistence before releasing a newly queued message.
 Only one SEND per conversation is in flight. Catch-up runs before outbox resend;
@@ -65,7 +65,10 @@ boundary can no longer be trusted. `protocol.ts` validates each decoded payload.
 
 ## 4. ACK, DELIVER and READ mean different things
 
-Read the corresponding switch cases in `src/chat/engine.ts`.
+Read `src/chat/engine.ts` for validated frame translation, then the corresponding
+semantic event cases in `src/chat/application/engine.ts`. Domain values and
+application ports live in `src/shared/chat-domain.ts` and
+`src/chat/application/chat-engine.ts`; see [the architecture guide](architecture.md).
 
 | Signal | Meaning in this code |
 | --- | --- |

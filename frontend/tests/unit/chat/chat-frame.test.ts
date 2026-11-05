@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backoffDelay } from '../../../src/chat/backoff';
+import { backoffDelay } from '../../../src/chat/application/backoff';
 import { encodeFrame, FrameDecoder, FrameError, FrameType, MAX_FRAME } from '../../../src/chat/frame';
 
 const hello = encodeFrame(FrameType.Hello, { v: 1, user: 'bob', device: 'pc' });

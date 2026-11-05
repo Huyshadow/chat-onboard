@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createEngine, type SendStageFields } from '../../../src/chat/engine';
+import { createEngine } from '../../../src/chat/engine';
+import type { SendStageFields } from '../../../src/chat/application/chat-engine';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 import { FrameType } from '../../../src/chat/frame';
 import { parseInbound } from '../../../src/chat/protocol';

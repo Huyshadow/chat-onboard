@@ -82,8 +82,11 @@ client extraction. Desktop IndexedDB is only a renderer cache, not the durable
 SQLite store; settings/key files also remain as supporting local files.
 
 See [the renderer folder guide](src/renderer/README.md) for UI organization.
-Start with [the message-flow walkthrough](docs/message-flow.md), then
+Start with [the architecture guide](docs/architecture.md) and
+[the message-flow walkthrough](docs/message-flow.md), then
 [the verification record](docs/verification.md).
+
+Use [CodeGraph](docs/codegraph.md) for a local symbol and dependency index.
 
 ## Check
 
