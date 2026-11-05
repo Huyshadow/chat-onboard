@@ -74,7 +74,7 @@ These capabilities are adapters. They have no business-policy module of their ow
 
 | Capability | Implementation | Composition root | Application ports implemented or invoked |
 | --- | --- | --- | --- |
-| DB runtime and storage | `src/db/` (SQL, transactions, encryption, search, drafts), `main/db/db-host.ts`, `spawn-db.ts` | `main/compose/chat.ts` | Implements the persistence callbacks and database-open outcomes used by `chat/application/persistence.ts` and `main/application/chat-session-ports.ts` |
+| DB runtime and storage | `src/db/adapters/` (`sqlite/` SQL, transactions, search, drafts; `crypto/` encryption; `control/` main-to-worker messages), `main/db/db-host.ts`, `spawn-db.ts` | `main/compose/chat.ts` | Implements the persistence callbacks and database-open outcomes used by `chat/application/persistence.ts` and `main/application/chat-session-ports.ts` |
 | Key storage | `main/db/key-store.ts` | `main/compose/chat.ts` | Implements the key port of `chat-session-ports.ts` |
 | Preload and MessagePort clients | `src/preload/preload.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts`, `main/ports/port-broker.ts` | `main/compose/chat.ts`, `chat/runtime.ts` | Dispatch commands into the session that `chat/runtime.ts` builds from `chat/application/session.ts`; the broker checks identity and device before attaching |
 | Media cache and protocol | `main/media/`, `main/chat/chat-media.ts`, `chat/adapters/media/` | `main/compose/chat.ts`, `chat/runtime.ts` | Implement the source, destination and export ports of `attachment-action-ports.ts` and the attachment ports of `chat/application/attachment-ports.ts` |

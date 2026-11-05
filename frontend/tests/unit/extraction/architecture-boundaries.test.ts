@@ -32,10 +32,10 @@ const allowed = (filePath: string, label: string, code: string) =>
   });
 
 describe('the repository itself', () => {
-  it('has no boundary violation in any application folder, chat adapter folder or domain module', async () => {
+  it('has no boundary violation in any application folder, chat or db adapter folder or domain module', async () => {
     // This check runs first on purpose. The fixtures below lint other text at these same paths, and the linter can
     // keep the last text it saw for a path, so running it afterwards reported fixture imports as repository violations.
-    const folders = ['src/chat/application', 'src/chat/adapters', 'src/main/application', 'src/renderer/features/chat/application', 'src/shared/domain'];
+    const folders = ['src/chat/application', 'src/chat/adapters', 'src/db/adapters', 'src/main/application', 'src/renderer/features/chat/application', 'src/shared/domain'];
     const files = folders.flatMap((folder) => readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts')).map((name) => `${folder}/${name}`));
     const results = await Promise.all(files.map(async (file) => (await eslint.lintText(readFileSync(file, 'utf8'), { filePath: file }))[0]!));
     const violations = results.flatMap((r) => r.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => `${r.filePath}: ${m.message}`));

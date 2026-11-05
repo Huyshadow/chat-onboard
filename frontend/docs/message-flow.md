@@ -102,7 +102,8 @@ and test fixtures, not the authoritative backend ACK durability implementation.
 ## 5. SQLite transaction and crash recovery
 
 Read `src/chat/adapters/storage/dal-store.ts` → `src/shared/ipc/dal.ts` → `src/db/runtime.ts` →
-`src/db/database.ts`, `schema.ts`, `queries.ts` and `crypto.ts`.
+`src/db/adapters/sqlite/database.ts`, `schema.ts`, `queries.ts` and
+`src/db/adapters/crypto/crypto.ts`.
 
 `persistMessage` queues messages in the DAL adapter. The adapter sends an append
 page containing messages and cursor metadata. `database.appendPage` commits both
