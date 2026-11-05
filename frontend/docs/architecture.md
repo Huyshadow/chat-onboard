@@ -58,6 +58,51 @@ it reports a database failure through the existing Try again / Reset chat data U
 Retry leaves the profile intact. Reset sets the old profile aside and starts fresh;
 partially imported history and queued sends are never silently trusted or resumed.
 
+## Folder layout by layer
+
+Every process uses the same vocabulary, so the tree shows which file is a rule, which is a socket and which is wiring. `application/` holds the rules and the ports they own. `adapters/` holds everything that talks to the outside: the chat server, SQLite, Electron, IndexedDB, HTTP. Entry points and composition roots stay at the top of each process because the build and the process model point at them. The renderer adds a third folder, `presentation/`, for React components, hooks and pure display helpers.
+
+```text
+src/chat/                      chat worker
+  application/                 rules and ports (no I/O)
+  adapters/
+    server/                    client, frame, protocol, engine       (TCP to the chat server)
+    port/                      port-ops, port-protocol, port-server  (MessagePort to main)
+    storage/                   dal-store                             (DAL over the port)
+    media/                     media client, chunking, upload-manager, attachment-source-registry
+  chat-worker.ts               worker entry (forge.config.ts)
+  runtime.ts                   composition root
+
+src/db/                        database worker (no application/: it holds no business rules)
+  adapters/
+    control/                   control-protocol                      (messages from main)
+    sqlite/                    database, schema, queries, drafts, message-search
+    crypto/                    aad, crypto
+  db-worker.ts                 worker entry (forge.config.ts)
+  runtime.ts                   composition root
+
+src/main/                      Electron main process
+  application/                 desktop session, attachment and settings policies
+  adapters/                    app, chat, db, ipc, lifecycle, logging, media, perf, ports,
+                               security, settings, shell, windows, workers
+  compose/                     composition modules
+  main.ts, startup.ts          entry points
+
+src/renderer/                  window and browser UI
+  features/chat/
+    application/               history, draft and browser-polling policies and ports
+    adapters/                  cache/ (IndexedDB), search/ (worker), desktop/ and web/ (ChatAccess)
+    presentation/              components/, hooks/, utils/, chat.css
+  main.tsx, web/main.tsx       composition roots
+  app/, lib/                   app shell and renderer utilities
+
+src/shared/domain/             plain values every layer may import
+```
+
+ESLint enforces the direction of the arrows. `application/` imports only its own siblings and the plain shared values it names, so it cannot import `adapters/` (the application rules above). An adapter may import its process's application, plain shared values and other adapters, never the runtime or entry that composes it, never another process's code where a rule names it (`src/chat` and `src/db` adapters reject `main`, `renderer`, `preload` and each other; `src/main` adapters reject the renderer, preload, `compose/`, `main.ts` and `startup.ts`), and in the renderer never `presentation/`. The renderer adapter rule repeats the Node and Electron ban because a later `no-restricted-imports` entry replaces an earlier one for the same file. Fixtures in `tests/unit/extraction/architecture-boundaries.test.ts` lint real adapter paths, and the repository check lints every adapter folder.
+
+Known cross-process imports that these rules do not forbid, left as they were before the folders moved: `src/main` adapters import chat's `adapters/port/port-protocol` (`chat/chat-host.ts`, `ipc/handlers/chat.ts`), chat's media code (`adapters/media/media-api`, `base-url` and `chunks`, from `chat/chat-media.ts`, `ipc/handlers/chat.ts`, `media/media-cache.ts` and `media/media-protocol.ts`) and the db worker's `adapters/control/control-protocol` (`db/db-host.ts`); `scripts/web/session.ts` composes chat's `adapters/server/client` and `engine`. The first group is each worker's message contract and shared media code living inside an adapter folder. Moving them to `src/shared/` or a per-process contract folder would remove the cross-process path, and is a separate change because it changes who owns the code.
+
 ## Desktop session, attachment and settings policies
 
 `src/main/application/` holds the main-process policies as plain modules: `chat-session.ts` (configure, resume, reset, blocked-state precedence, database-port publication), `attachment-actions.ts` (attach and save, one dialog at a time) and `settings.ts` (merge, revision, failed-save semantics). Each takes owned ports (`*-ports.ts`) and imports only plain values from `src/shared/domain/`. `adapters/ipc/handlers/chat.ts` and `adapters/settings/settings-service.ts` stay the adapters: they hold the hosts, key store, paths, dialogs, Zod parsing and the mapping of plain failures to channel errors.
