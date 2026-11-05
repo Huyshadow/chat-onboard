@@ -8,7 +8,7 @@ import type { SearchHit } from '../../src/renderer/features/chat/search/search-c
 
 const env = vi.hoisted(() => ({ cache: null as FakeCache | null, search: null as null | ((identity: string, query: string) => Promise<SearchHit[] | null>) }));
 
-vi.mock('../../src/renderer/features/chat/cache/cache-db', () => ({
+vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({
   openChatCache: () => (env.cache ? Promise.resolve(env.cache) : Promise.reject(new Error('no IndexedDB'))),
 }));
 

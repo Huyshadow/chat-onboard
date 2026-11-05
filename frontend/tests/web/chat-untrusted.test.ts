@@ -1,6 +1,6 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
-import { openChatCache } from '../../src/renderer/features/chat/cache/cache-db';
+import { openChatCache } from '../../src/renderer/features/chat/adapters/cache/cache-db';
 import { createChatSearch } from '../../src/renderer/features/chat/search/search-client';
 import { searchCache } from '../../src/renderer/features/chat/search/search-core';
 

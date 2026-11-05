@@ -1,6 +1,6 @@
 import { act, screen, within } from '@testing-library/react';
 import { vi } from 'vitest';
-import type { ChatCache, CachedMessage } from '../../src/renderer/features/chat/cache/cache-db';
+import type { ChatCache, CachedMessage } from '../../src/renderer/features/chat/adapters/cache/cache-db';
 import type { ChatMessage, ChatStatus, Conversation } from '../../src/shared/ipc/channels/chat';
 import { createDesktopChatAccess } from '../../src/renderer/lib/desktop-chat-access';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';

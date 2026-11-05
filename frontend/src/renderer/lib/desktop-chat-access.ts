@@ -1,6 +1,6 @@
 import type { DesktopApi } from '../../shared/desktop-api';
 import type { DesktopChatAccess } from '../features/chat/application/chat-access';
-import { openChatCache } from '../features/chat/cache/cache-db';
+import { openChatCache } from '../features/chat/adapters/cache/cache-db';
 import { createChatSearch } from '../features/chat/search/search-client';
 
 /** Desktop access for the renderer: the application ports plus the operations the panel calls directly. */

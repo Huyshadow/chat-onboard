@@ -1,6 +1,6 @@
 import { foldTerm } from '../../../../shared/text/fold';
-import type { IdbEnv, StoredMessage } from '../cache/cache-db';
-import { CachedMessage, type SearchHit } from '../cache/cache-schema';
+import type { IdbEnv, StoredMessage } from '../adapters/cache/cache-db';
+import { CachedMessage, type SearchHit } from '../adapters/cache/cache-schema';
 
 export const MAX_SEARCH_HITS = 50;
 

@@ -10,7 +10,7 @@ import type { MessageRowProps } from '../../src/renderer/features/chat/component
 
 const renders = vi.hoisted(() => ({ rows: new Map<string, number>(), body: 0 }));
 
-vi.mock('../../src/renderer/features/chat/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
+vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
 
 vi.mock('../../src/renderer/features/chat/components/MessageRow', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/features/chat/components/MessageRow')>();

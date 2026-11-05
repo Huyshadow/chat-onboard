@@ -1,7 +1,7 @@
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CACHED_PER_CONV, DB_NAME, DB_VERSION, openChatCache } from '../../src/renderer/features/chat/cache/cache-db';
-import { CachedMessage } from '../../src/renderer/features/chat/cache/cache-schema';
+import { CACHED_PER_CONV, DB_NAME, DB_VERSION, openChatCache } from '../../src/renderer/features/chat/adapters/cache/cache-db';
+import { CachedMessage } from '../../src/renderer/features/chat/adapters/cache/cache-schema';
 import { createChatSearch } from '../../src/renderer/features/chat/search/search-client';
 import { bodyMatcher, searchCache } from '../../src/renderer/features/chat/search/search-core';
 import { foldTerm } from '../../src/shared/text/fold';

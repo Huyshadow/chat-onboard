@@ -1,5 +1,5 @@
 import { trustedWorkerUrl } from '../../../lib/trusted-worker';
-import { SearchReply, type SearchHit, type SearchRequest } from '../cache/cache-schema';
+import { SearchReply, type SearchHit, type SearchRequest } from '../adapters/cache/cache-schema';
 // `?worker&url` instead of `new Worker(new URL(…))`: Vite only bundles the worker for that exact syntax,
 // which leaves no place to pass the URL through the Trusted Types policy first.
 import searchWorkerUrl from './search.worker.ts?worker&url';
