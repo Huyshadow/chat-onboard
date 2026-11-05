@@ -63,7 +63,7 @@ export default tseslint.config(
   {
     files: ['src/chat/application/**/*.ts'],
     rules: {
-      'no-restricted-imports': restrict([{ regex: '^(?!\\./(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))|\\.\\./\\.\\./shared/chat-domain$)', message: 'The chat application imports only its own modules and the shared chat domain.' }]),
+      'no-restricted-imports': restrict([{ regex: '^(?!\\./(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))|\\.\\./\\.\\./shared/(?:chat-domain|chat-view)$)', message: 'The chat application imports only its own modules and the plain shared chat modules.' }]),
     },
   },
   {

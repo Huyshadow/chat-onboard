@@ -58,6 +58,15 @@ describe('loopback browser bridge', () => {
     expect(stops).toBe(1);
   });
 
+  it('forgets every session when the bridge restarts', async () => {
+    const cookie = (await post(configure)).headers.get('set-cookie')!.split(';')[0]!;
+    expect(await (await fetch(`${server.url}/api/chat`, { headers: { Cookie: cookie } })).json()).toMatchObject({ user: 'alice' });
+    await server.close();
+    server = await startWebServer({ port: 0, assetsDir: root, now: () => now, createSession: () => { throw new Error('unused'); } });
+    expect(await (await fetch(`${server.url}/api/chat`, { headers: { Cookie: cookie } })).json()).toEqual(SIGNED_OUT);
+    expect((await post({ type: 'send', convId: 1, body: 'hi', requestKey: crypto.randomUUID() }, cookie)).status).toBe(401);
+  });
+
   it('expires inactive sessions and disposes them before serving a snapshot', async () => {
     const cookie = (await post(configure)).headers.get('set-cookie')!;
     now += 30 * 60 * 1000 + 1;

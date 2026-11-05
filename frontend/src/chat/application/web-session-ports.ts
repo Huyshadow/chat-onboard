@@ -1,0 +1,31 @@
+import type { OutboxEntry, StoredMessage } from '../../shared/chat-domain';
+import type { ChatViewState } from '../../shared/chat-view';
+import type { ChatEngine } from './chat-engine';
+
+export type WebSessionEngine = Pick<ChatEngine, 'convs' | 'outbox' | 'queueSend' | 'retry'>;
+
+export interface WebRequestRecord {
+  id: string;
+  convId: number;
+  body: string;
+}
+
+/** Temporary, in-process state of one browser session; it dies with the bridge. */
+export interface WebSessionMemory {
+  messages: Map<string, StoredMessage>;
+  requests: Map<string, WebRequestRecord>;
+}
+
+export interface WebSessionDeps {
+  user: string;
+  server: string;
+  engine: WebSessionEngine;
+  clock: { next(): string };
+  memory: WebSessionMemory;
+  /** Current connection phase and server node as reported by the transport adapter. */
+  connection(): { state: ChatViewState; node: string | null };
+  /** Releases the transport; the application calls it at most once. */
+  stop(): void;
+}
+
+export type WebQueuedSend = Omit<OutboxEntry, 'state'>;
