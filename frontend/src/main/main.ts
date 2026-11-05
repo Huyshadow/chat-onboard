@@ -9,7 +9,7 @@ import { composeWindows } from './compose/windows';
 import { createDisposableStack } from './adapters/lifecycle/disposables';
 import { installQuitFlush } from './adapters/lifecycle/quit-flush';
 import { APP_ORIGIN } from './adapters/security/origins';
-import { createDialogs } from './shell/dialogs';
+import { createDialogs } from './adapters/shell/dialogs';
 import { runPreReady } from './startup';
 import { createWindowTracker } from './windows/window-tracker';
 
