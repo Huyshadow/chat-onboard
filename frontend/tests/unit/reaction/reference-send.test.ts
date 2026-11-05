@@ -168,6 +168,45 @@ describe('reference client send path', () => {
     expect(client.stats().outboxSize).toBe(0);
   });
 
+  it('keeps the conflict-orphan failure when settleOp was refused and the client crashed', async () => {
+    const { clock, client, server, store } = await setup();
+    server.core.apply(peer, peerSelect('peer-1', 'fire@1', 0), 0);
+    client.select('c1', 1, 'love@1');
+    client.select('c1', 1, 'clap@1');
+    store.failWrites((k) => k === 'settleOp');
+    clock.advance(200); // CONFLICT arrives: the orphan is marked FAILED, settling the head is refused
+    expect(store.snapshot().ops.map((o) => o.status)).toEqual(['SENDING', 'FAILED']);
+    client.crashAndRestart();
+    store.failWrites(() => false);
+    await client.quiesce();
+    const expected = { frameId: 'fire@1', revision: 1, status: 'failed' };
+    expect(client.frameOf('c1', 1)).toEqual(expected);
+    expect(store.snapshot().ops.map((o) => o.status)).toEqual(['FAILED']);
+    await client.reload();
+    await client.quiesce();
+    expect(client.frameOf('c1', 1)).toEqual(expected);
+  });
+
+  it('after a crash, a later tap queued beside a FAILED op drops it before sending', async () => {
+    const { clock, client, server, store } = await setup();
+    client.select('c1', 1, 'nope@1');
+    client.select('c1', 1, 'love@1');
+    store.failWrites((k) => k === 'putOp');
+    clock.advance(200); // UNKNOWN_FRAME arrives: head FAILED, dropping it for the queued tap is refused
+    store.failWrites(() => false);
+    client.select('c1', 1, 'clap@1'); // replaces the queued tap, not the FAILED op
+    expect(store.snapshot().ops.map((o) => o.status)).toEqual(['FAILED', 'PENDING']);
+    client.crashAndRestart();
+    await client.quiesce();
+    const expected = { frameId: 'clap@1', revision: 1, status: 'confirmed' };
+    expect(client.frameOf('c1', 1)).toEqual(expected);
+    expect(client.stats().outboxSize).toBe(0);
+    await client.reload();
+    await client.quiesce();
+    expect(client.frameOf('c1', 1)).toEqual(expected);
+    expect(arrivals(server).map((r) => r.outcome)).toEqual(['UNKNOWN_FRAME', 'APPLIED']);
+  });
+
   it('marks an op FAILED on a non-conflict REJECT and keeps it failed across a crash', async () => {
     const { client, server, store } = await setup();
     client.select('c1', 1, 'nope@1');

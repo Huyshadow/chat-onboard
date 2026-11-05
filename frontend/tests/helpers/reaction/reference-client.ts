@@ -245,7 +245,8 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       finalize(lane);
       show(lane, pendingView(lane, lane.next.op));
     } else {
-      show(lane, settledView(lane, orphan ? 'failed' : 'confirmed'));
+      // A FAILED op beside a head can only be that head's conflict orphan rebuilt after a crash (see restart).
+      show(lane, settledView(lane, orphan || lane.failed !== null ? 'failed' : 'confirmed'));
     }
     pump(lane);
   }
@@ -307,17 +308,23 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       confirmed.set(key, s);
       views.set(key, { ...s, status: 'confirmed' });
     }
+    // Ops whose dependent was failed by a CONFLICT that the crash interrupted before settleOp.
+    const orphanParents = new Set<string>();
     for (const o of snap.ops) {
       if (o.status !== 'FAILED') continue;
       const lane = laneOfOp(o);
       lane.failed = o.op.op_id;
+      if (o.dependsOn !== null) orphanParents.add(o.dependsOn);
       views.set(lane.key, settledView(lane, 'failed'));
     }
-    // Store order puts a message's in-flight op before its dependent.
+    // Store order puts a message's in-flight op before its dependent. Beside a FAILED op, only the orphan's
+    // conflicted parent is resent as head; any other live op is a later tap and goes through finalize(),
+    // which drops the FAILED op in the same write before anything is sent.
     for (const o of snap.ops) {
       if (o.status === 'FAILED') continue;
       const lane = laneOfOp(o);
-      if (!lane.head && !lane.next && o.dependsOn === null) lane.head = o;
+      const canLead = o.dependsOn === null && (lane.failed === null || orphanParents.has(o.op.op_id));
+      if (!lane.head && !lane.next && canLead) lane.head = o;
       else lane.next = o;
       views.set(lane.key, pendingView(lane, o.op));
     }
