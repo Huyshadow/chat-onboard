@@ -50,11 +50,13 @@ test.describe('KR1 offline catch-up', () => {
 
   test.beforeAll(async () => {
     bridge = await startSpecWsServer({ catalog: CATALOG, oneWayMs: KR1.latencyOneWayMs, jitterMs: KR1.latencyJitterMs, seed: 1 });
-    for (const conv of [CONV, CONV_BLOCKED]) {
-      bridge.core.addMember(conv, 'u1');
-      bridge.core.addMember(conv, 'u2');
-      bridge.core.seedMessages(conv, MESSAGES);
-    }
+    // Disjoint second members: the device under test syncs only its own conversation, so its eventCursor
+    // (the minimum over synced conversations) is compared with that conversation's high water alone.
+    bridge.core.addMember(CONV, 'u1');
+    bridge.core.addMember(CONV, 'u2');
+    bridge.core.addMember(CONV_BLOCKED, 'u1');
+    bridge.core.addMember(CONV_BLOCKED, 'u3');
+    for (const conv of [CONV, CONV_BLOCKED]) bridge.core.seedMessages(conv, MESSAGES);
     target = await startTarget();
     browser = await chromium.launch({ headless: true });
   });
@@ -147,7 +149,7 @@ test.describe('KR1 offline catch-up', () => {
   });
 
   test('with frame assets blocked, a local select and a received change still confirm', async () => {
-    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b-blocked', conversations: [CONV_BLOCKED] };
+    const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u3', deviceId: 'device-b-blocked', conversations: [CONV_BLOCKED] };
     const { context, page } = await openDevice(browser, target, boot);
     try {
       await context.route(boot.assetBaseUrl + '**', (route) => route.abort());
