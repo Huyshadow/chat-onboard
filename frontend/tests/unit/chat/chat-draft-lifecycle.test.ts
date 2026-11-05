@@ -7,7 +7,7 @@ import { makeChatHandlers, type ChatHandlerDeps } from '../../../src/main/ipc/ha
 import { createSettingsService } from '../../../src/main/settings/settings-service';
 import { createDbHost, type DbLink, type DbTarget } from '../../../src/main/db/db-host';
 import { createLogger } from '../../../src/platform/logger';
-import type { HostStatus } from '../../../src/main/chat/chat-host';
+import type { HostStatus } from '../../../src/main/adapters/chat/chat-host';
 import type { KeyLoad } from '../../../src/main/db/key-store';
 import type { ToDb } from '../../../src/db/adapters/control/control-protocol';
 import { createInvokeHandler } from '../../../src/platform/router';

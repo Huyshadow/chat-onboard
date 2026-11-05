@@ -27,12 +27,12 @@ vi.mock('../../../src/main/db/db-host', () => ({ createDbHost: () => ({
   onState: () => () => {}, attachPort: () => true,
   clearDrafts: async () => ({ cleared: true }), dispose: async () => {},
 }) }));
-vi.mock('../../../src/main/chat/chat-host', () => ({ createChatHost: () => ({
+vi.mock('../../../src/main/adapters/chat/chat-host', () => ({ createChatHost: () => ({
   configure: async () => {}, status: () => ({ state: 'off', node: null, pending: 0, mediaBase: null }),
   onLink: () => () => {}, onChanged() {}, onNeedDal() {}, onStatus() {}, onUploadProgress() {}, dispose: async () => {},
 }) }));
 vi.mock('../../../src/main/db/key-store', () => ({ createKeyStore: () => ({ load: async () => ({ status: 'ok', key: Buffer.alloc(32) }) }) }));
-vi.mock('../../../src/main/chat/chat-media', () => ({ createChatMedia: () => ({ resolve: async () => null, signedOut: async () => {} }) }));
+vi.mock('../../../src/main/adapters/chat/chat-media', () => ({ createChatMedia: () => ({ resolve: async () => null, signedOut: async () => {} }) }));
 vi.mock('../../../src/main/media/media-protocol', () => ({ registerMediaProtocol() {} }));
 
 import { composeChat, type ChatDeps } from '../../../src/main/compose/chat';

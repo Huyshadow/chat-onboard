@@ -20,7 +20,7 @@ import type { ChatSettings } from '../../../shared/ipc/channels/settings';
 import { IpcError } from '../../../shared/ipc/errors';
 import type { Logger } from '../../../platform/logger';
 import { MAX_UPLOAD_BYTES, mimeForName } from '../../../shared/media';
-import type { ChatHost } from '../../chat/chat-host';
+import type { ChatHost } from '../../adapters/chat/chat-host';
 import type { DbHost } from '../../db/db-host';
 import type { KeyStore } from '../../db/key-store';
 import type { PortBroker } from '../../ports/port-broker';

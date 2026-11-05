@@ -6,13 +6,13 @@ import { app, type BrowserWindow, MessageChannelMain, powerMonitor, protocol, sa
 import { chatAttach, chatConfigure, chatOpenPort, chatResetData, chatSaveAttachment, chatStatus } from '../../shared/ipc/channels/chat';
 import { chatChanged, chatStatusChanged, chatUploadProgress } from '../../shared/ipc/events';
 import type { Logger } from '../../platform/logger';
-import { createChatHost } from '../chat/chat-host';
-import { createChatMedia } from '../chat/chat-media';
+import { createChatHost } from '../adapters/chat/chat-host';
+import { createChatMedia } from '../adapters/chat/chat-media';
 import { createDbHost } from '../db/db-host';
 import { createKeyStore } from '../db/key-store';
 import { spawnDbWorker } from '../db/spawn-db';
 import { createPortBroker } from '../ports/port-broker';
-import { spawnChatWorker } from '../chat/spawn-chat';
+import { spawnChatWorker } from '../adapters/chat/spawn-chat';
 import { chatDirFor, makeChatHandlers } from '../ipc/handlers/chat';
 import { registerMediaProtocol } from '../media/media-protocol';
 import { markAsDownloaded } from '../security/quarantine';
