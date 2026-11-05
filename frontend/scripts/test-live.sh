@@ -7,13 +7,13 @@ export COMPOSE_PROJECT_NAME=chat-learning-live
 export COMPOSE_FILE="$BACKEND/docker-compose.yml:$APP/tests/live/docker-compose.override.yml"
 export ZALO_CLONE_DIR="$BACKEND" DESKFLOW_DIR="$APP"
 export ZALO_PG=postgres://zalo:zalo@127.0.0.1:55442/zalo
-export ZALO_REDIS=127.0.0.1:56389 ZALO_KAFKA=127.0.0.1:59102,127.0.0.1:59103,127.0.0.1:59104
+export ZALO_REDIS=127.0.0.1:56389
 export ZALO_PG_REPLICA=postgres://zalo:zalo@127.0.0.1:55443/zalo ZALO_ETCD=http://127.0.0.1:52389
 export ZALO_TEST_DB=zalo_test ZALO_TEST_REDIS_DB=1
 mkdir -p "$APP/.run/live"
 cd "$BACKEND"
 case ${1:-all} in
-  up) docker compose --profile kafka --profile replica --profile etcd up -d --wait ;;
+  up) docker compose --profile replica --profile etcd up -d --wait ;;
   gate)
     go vet ./...
     go test -p 1 -race -count=1 -json ./... > "$APP/.run/live/backend-gate.jsonl"
@@ -41,9 +41,7 @@ case ${1:-all} in
       if [[ -n $ui_core_pid ]]; then kill "$ui_core_pid" 2>/dev/null || true; wait "$ui_core_pid" 2>/dev/null || true; fi
     }
     trap cleanup EXIT INT TERM
-    ui_bus=${ZALO_LIVE_BUS:-direct}
-    if [[ $ui_bus == kafka ]]; then "$APP/.run/live/zalo" kafka init --topic-prefix ui. ; fi
-    "$APP/.run/live/zalo" core --node ui-core --listen 127.0.0.1:18001 --media-dir "$APP/.run/live/ui-media" --bus "$ui_bus" --topic-prefix ui. > "$APP/.run/live/ui-core.log" 2>&1 & ui_core_pid=$!
+    "$APP/.run/live/zalo" core --node ui-core --listen 127.0.0.1:18001 --media-dir "$APP/.run/live/ui-media" > "$APP/.run/live/ui-core.log" 2>&1 & ui_core_pid=$!
     "$APP/.run/live/zalo" cs --node ui-cs --listen 127.0.0.1:17001 --admin 127.0.0.1:19101 --core http://127.0.0.1:18001 > "$APP/.run/live/ui-cs.log" 2>&1 & ui_cs_pid=$!
     ui_ready=false
     for ((attempt=0; attempt<120; attempt++)); do
@@ -52,15 +50,14 @@ case ${1:-all} in
     done
     if [[ $ui_ready != true ]]; then echo 'UI backend failed readiness; inspect .run/live/ui-*.log' >&2; exit 1; fi
     cd "$APP"
-    DESKFLOW_WEB_E2E_SERVER=localhost:17001 pnpm exec playwright test > ".run/live/electron-$ui_bus-e2e.log" 2>&1
+    DESKFLOW_WEB_E2E_SERVER=localhost:17001 pnpm exec playwright test > ".run/live/electron-direct-e2e.log" 2>&1
     ;;
   all)
     bash "$APP/scripts/test-live.sh" up
     bash "$APP/scripts/test-live.sh" gate
     bash "$APP/scripts/test-live.sh" backend
     bash "$APP/scripts/test-live.sh" ui
-    ZALO_LIVE_BUS=kafka bash "$APP/scripts/test-live.sh" ui
     ;;
-  down) docker compose --profile kafka --profile replica --profile etcd stop ;;
+  down) docker compose --profile replica --profile etcd stop ;;
   *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui|all|down]' >&2; exit 2 ;;
 esac

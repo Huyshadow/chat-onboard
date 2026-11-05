@@ -35,7 +35,8 @@ inbox seed, the first live UI run timed out with an empty sidebar.
 | `bash scripts/test-live.sh backend` | 32 passed, no failed/skipped tests | `.run/live/backend-e2e.jsonl`; includes original 8-case client lab |
 | Targeted `TestDeskFlowLive` rerun with the runner environment | Expanded 11-case lab passed | `.run/live/backend-lab-qa.jsonl` |
 | `bash scripts/test-live.sh ui` | 28 passed | `.run/live/electron-direct-e2e.log` |
-| `ZALO_LIVE_BUS=kafka bash scripts/test-live.sh ui` | 28 passed | `.run/live/electron-kafka-e2e.log` |
+
+*2026-11-05: the Kafka live run (`ZALO_LIVE_BUS=kafka bash scripts/test-live.sh ui`, 28 passed on the earlier run) was retired because the backend no longer has a Kafka mode. Direct delivery is the only path, so `scripts/test-live.sh` no longer starts brokers.*
 
 The UI suite contains fixture-backed desktop cases as well as the browser ↔
 Electron test using the real backend selected by `DESKFLOW_WEB_E2E_SERVER`.
