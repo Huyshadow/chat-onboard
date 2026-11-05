@@ -82,6 +82,18 @@ describe('chat adapters (src/chat/adapters)', () => {
   forbidden(CHAT_APPLICATION, 'an adapter folder', `import { createChatClient } from '../adapters/server/client';\nexport const a = createChatClient;`);
 });
 
+describe('db adapters (src/db/adapters)', () => {
+  const adapter = 'src/db/adapters/crypto/crypto.ts';
+  forbidden(adapter, 'the composition root', `import { createDbRuntime } from '../../runtime';\nexport const a = createDbRuntime;`);
+  forbidden(adapter, 'a type-only composition root import', `import type { DbRuntime } from '../../runtime';\nexport type A = DbRuntime;`);
+  forbidden(adapter, 'the worker entry', `import '../../db-worker';`);
+  forbidden(adapter, 'the main process', `import type { DbHost } from '../../../main/db/db-host';\nexport type A = DbHost;`);
+  forbidden(adapter, 'the chat worker', `import { createEngine } from '../../../chat/adapters/server/engine';\nexport const a = createEngine;`);
+  allowed(adapter, 'a sibling adapter', `import { aad } from './aad';\nexport const a = aad;`);
+  allowed(adapter, 'an adapter in another folder', `import { applySchema } from '../sqlite/schema';\nexport const a = applySchema;`);
+  allowed(adapter, 'the plain shared values', `import { MAX_CHAT_BODY } from '../../../shared/limits';\nexport const a = MAX_CHAT_BODY;`);
+});
+
 describe('desktop application (src/main/application)', () => {
   forbidden(MAIN_APPLICATION, 'Electron', `import { app } from 'electron';\nexport const a = app;`);
   forbidden(MAIN_APPLICATION, 'a Node builtin', `import path from 'node:path';\nexport const a = path;`);

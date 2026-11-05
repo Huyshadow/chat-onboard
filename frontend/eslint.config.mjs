@@ -112,6 +112,8 @@ export default tseslint.config(
       'no-restricted-imports': restrict([{ group: ['**/main/**', '**/renderer/**', '**/preload/**', '**/chat/**', '**/indexer/**'], message: 'A worker imports neither main nor a sibling worker.' }]),
     },
   },
+  // After the src/db/** block above: a later no-restricted-imports entry replaces an earlier one for the same file.
+  adapters('src/db', ['main', 'renderer', 'preload', 'indexer', 'chat'], ['runtime', 'db-worker'], 'A db adapter imports plain shared values and other db adapters only: no other process, and never the runtime or worker entry that composes it.'),
   {
     files: ['src/indexer/**/*.ts'],
     rules: {
