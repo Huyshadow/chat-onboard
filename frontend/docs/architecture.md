@@ -51,3 +51,7 @@ A profile with an interrupted old import (`ids.migrating`) cannot open or start 
 it reports a database failure through the existing Try again / Reset chat data UI.
 Retry leaves the profile intact. Reset sets the old profile aside and starts fresh;
 partially imported history and queued sends are never silently trusted or resumed.
+
+## Desktop session, attachment and settings policies
+
+`src/main/application/` holds the main-process policies as plain modules: `chat-session.ts` (configure, resume, reset, blocked-state precedence, database-port publication), `attachment-actions.ts` (attach and save, one dialog at a time) and `settings.ts` (merge, revision, failed-save semantics). Each takes owned ports (`*-ports.ts`) and imports only plain values from `src/shared/chat-session-domain.ts` and `settings-domain.ts`. `ipc/handlers/chat.ts` and `settings/settings-service.ts` stay the adapters: they hold the hosts, key store, paths, dialogs, Zod parsing and the mapping of plain failures to channel errors.

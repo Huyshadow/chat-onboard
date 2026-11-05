@@ -1,0 +1,164 @@
+import {
+  blockedState,
+  ChatSessionError,
+  endpointFor,
+  sameServer,
+  type ChatConfiguration,
+  type ChatTarget,
+  type DatabaseFailure,
+  type DesktopChatStatus,
+  type KeyState,
+} from '../../shared/chat-session-domain';
+import type { DesktopChatSession, DesktopSessionDeps } from './chat-session-ports';
+
+export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatSession {
+  const current = () => deps.settings.current();
+  let storageWarning: DesktopChatStatus['storageWarning'];
+  let keyState: KeyState | null = null;
+  let dbFailure: DatabaseFailure | null = null;
+  let started = false;
+  let leaving = 0;
+  let configuration = 0;
+  let dalConfiguration: number | null = null;
+
+  function status(): DesktopChatStatus {
+    const chat = current();
+    const worker = deps.worker.status();
+    const blocked = blockedState(keyState, chat !== null && deps.database.unavailable(), dbFailure);
+    return {
+      state: blocked ?? worker.state,
+      node: worker.node,
+      user: chat?.user ?? null,
+      server: chat?.server ?? null,
+      pending: worker.pending,
+      ...(storageWarning && { storageWarning }),
+    };
+  }
+
+  async function startChat(chat: ChatTarget): Promise<void> {
+    await deps.worker.start(endpointFor(chat));
+    started = true;
+  }
+
+  async function stopChat(): Promise<void> {
+    started = false;
+    await deps.worker.stop();
+  }
+
+  // `generation` is the configure call this sign-in serves. A configure takes its number when it is called,
+  // not when it reaches the front of the queue, so one that arrives during the settings write is still seen.
+  // Resume and reset have no number of their own and serve whatever is current when they start running.
+  async function signIn(chat: ChatTarget, generation: number = configuration): Promise<void> {
+    dalConfiguration = null;
+    if (started) await stopChat();
+    dbFailure = null;
+    const dir = deps.storeDir(chat);
+    let loaded;
+    try {
+      loaded = await deps.keys.load(dir);
+    } catch (err) {
+      deps.log.error('db.key_load_failed', { code: (err as { code?: string }).code ?? 'unknown' });
+      keyState = 'keystore_unavailable';
+      await deps.database.open(null);
+      deps.announce();
+      return;
+    }
+    if (loaded.status !== 'ok') {
+      keyState = loaded.status === 'lost' ? 'key_lost' : 'keystore_unavailable';
+      await deps.database.open(null);
+      deps.announce();
+      return;
+    }
+    keyState = null;
+    const opened = await deps.database.open({ dir, key: loaded.key, user: chat.user });
+    if (!opened.ok) {
+      deps.log.warn('db.open_failed', { code: opened.code ?? 'unknown' });
+      if (opened.code === 'E_DB_KEY') keyState = 'key_lost';
+      else dbFailure = opened.code === 'E_DB_NEWER' ? 'E_DB_NEWER' : 'E_DB_OPEN_FAILED';
+      deps.announce();
+      return;
+    }
+    const now = current();
+    if (generation === configuration && now?.user === chat.user && now.device === chat.device && now.server === chat.server) {
+      dalConfiguration = generation;
+      deps.retargetDal();
+      await startChat(chat);
+    }
+    if (started) storageWarning = undefined;
+  }
+
+  // Sign-out drains the worker for up to 2 s; a sign-in submitted in that window must not start beside it.
+  let tail: Promise<unknown> = Promise.resolve();
+  function serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = tail.then(work);
+    tail = run.catch(() => undefined);
+    return run;
+  }
+
+  async function configureNow(input: ChatConfiguration | null, generation: number): Promise<void> {
+    if (input === null) {
+      const previous = current();
+      let cleanup = { cleared: true };
+      if (previous) cleanup = await deps.database.clearDrafts();
+      await stopChat();
+      await deps.database.open(null);
+      keyState = null;
+      await deps.settings.save(null);
+      if (previous) await deps.signedOut?.(previous);
+      storageWarning = cleanup.cleared ? undefined : 'draft_cleanup_incomplete';
+      return;
+    }
+    const previous = current();
+    // The device id names the local store, so it is kept only for the same user on the same server: a store
+    // carries the outbox and cursors of the server that issued them.
+    const kept = previous !== null && previous.user === input.user && sameServer(previous.server, input.server);
+    const chat: ChatTarget = { user: input.user, server: input.server, device: kept ? previous.device : deps.newDevice() };
+    await deps.settings.save(chat);
+    await signIn(chat, generation);
+  }
+
+  return {
+    status,
+    dalReady: () => dalConfiguration === configuration,
+
+    async configure(input) {
+      const generation = ++configuration;
+      leaving++;
+      try {
+        await serial(() => configureNow(input, generation));
+      } finally {
+        leaving--;
+      }
+    },
+
+    resume: () =>
+      serial(async () => {
+        const chat = current();
+        if (chat) await signIn(chat);
+      }),
+
+    reset: () =>
+      serial(async () => {
+        const chat = current();
+        if (!chat) throw new ChatSessionError('not_configured');
+        if (keyState !== 'key_lost' && dbFailure !== 'E_DB_OPEN_FAILED') throw new ChatSessionError('not_resettable');
+        const dir = deps.storeDir(chat);
+        await stopChat();
+        await deps.database.open(null);
+        await deps.keys.reset(dir);
+        keyState = null;
+        dbFailure = null;
+        await signIn(chat);
+      }),
+
+    databaseState(open) {
+      deps.announce();
+      if (!open) return;
+      dbFailure = null;
+      void serial(async () => {
+        const chat = current();
+        if (chat && !started && keyState === null && leaving === 0) await startChat(chat);
+      }).catch((err: unknown) => deps.log.error('chat.resume_failed', { err }));
+    },
+  };
+}

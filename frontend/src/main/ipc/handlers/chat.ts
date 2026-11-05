@@ -1,8 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
+import { createDesktopAttachmentActions } from '../../application/attachment-actions';
+import { AttachmentActionError } from '../../application/attachment-action-ports';
+import { createDesktopChatSession } from '../../application/chat-session';
+import { ChatSessionError } from '../../../shared/chat-session-domain';
 import { MediaError } from '../../../chat/media/media-api';
-import type { AttachOp, ChatIdentity } from '../../../chat/port-protocol';
+import type { AttachOp } from '../../../chat/port-protocol';
 import {
   type chatAttach,
   type chatOpenPort,
@@ -16,9 +20,9 @@ import type { ChatSettings } from '../../../shared/ipc/channels/settings';
 import { IpcError } from '../../../shared/ipc/errors';
 import type { Logger } from '../../../platform/logger';
 import { MAX_UPLOAD_BYTES, mimeForName } from '../../../shared/media';
-import type { ChatHost, HostStatus } from '../../chat/chat-host';
+import type { ChatHost } from '../../chat/chat-host';
 import type { DbHost } from '../../db/db-host';
-import type { KeyLoad, KeyStore } from '../../db/key-store';
+import type { KeyStore } from '../../db/key-store';
 import type { PortBroker } from '../../ports/port-broker';
 import type { ResolvedMedia } from '../../media/media-protocol';
 import type { SettingsService } from '../../settings/settings-service';
@@ -54,12 +58,6 @@ export interface ChatHandlerDeps {
   newDevice?: () => string;
 }
 
-export type KeyState = 'keystore_unavailable' | 'key_lost';
-
-export function toChatStatus(host: HostStatus, chat: ChatSettings | null, blocked: ChatStatus['state'] | null): ChatStatus {
-  return { state: blocked ?? host.state, node: host.node, user: chat?.user ?? null, server: chat?.server ?? null, pending: host.pending };
-}
-
 const SAVE_NAME_MAX_CHARS = 120;
 // ZL-M3's ValidFileName counts UTF-8 bytes: 86 Vietnamese or CJK characters already pass 255.
 const UPLOAD_NAME_MAX_BYTES = 255;
@@ -91,18 +89,6 @@ export function uploadNameFor(name: string): string {
   return capName(cleanFileName(name), UPLOAD_NAME_MAX_BYTES, (s) => Buffer.byteLength(s, 'utf8'));
 }
 
-/** The contract only lets through loopback names; the socket always dials an address, never a name. */
-export function identityFor(chat: ChatSettings): ChatIdentity {
-  const match = /^(.+):(\d+)$/.exec(chat.server)!;
-  const host = match[1]!.toLowerCase() === '[::1]' ? '::1' : '127.0.0.1';
-  return { user: chat.user, device: chat.device, host, port: Number(match[2]) };
-}
-
-function sameServer(a: string, b: string): boolean {
-  const [x, y] = [identityFor({ user: '', device: '', server: a }), identityFor({ user: '', device: '', server: b })];
-  return x.host === y.host && x.port === y.port;
-}
-
 export function chatDirFor(userDataDir: string, chat: ChatSettings): string {
   return path.join(userDataDir, 'chat', `${chat.user}@${chat.device}`);
 }
@@ -132,207 +118,111 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return parsed.data;
   }
 
-  let storageWarning: ChatStatus['storageWarning'];
-  let keyState: KeyState | null = null;
-  let dbFailure: 'E_DB_OPEN_FAILED' | 'E_DB_NEWER' | null = null;
-  let started = false;
-  let leaving = 0;
-  let configuration = 0;
-  let dalConfiguration: number | null = null;
-  // DB link-up happens before open() resolves. Publish its ports only after this
-  // configuration has been accepted; later configure calls revoke it immediately.
-  const dalReady = () => dalConfiguration === configuration;
-  const announce = () => deps.changed?.();
+  const session = createDesktopChatSession({
+    storeDir: (target) => chatDirFor(deps.userDataDir, target),
+    keys: { load: (dir) => deps.keys.load(dir), reset: (dir) => deps.keys.reset(dir) },
+    database: {
+      open: (request) => deps.db.open(request ? { file: path.join(request.dir, 'chat.db'), key: request.key as Buffer, user: request.user } : null),
+      unavailable: () => deps.db.state() === 'unavailable',
+      clearDrafts: () => deps.db.clearDrafts(),
+    },
+    worker: {
+      start: (endpoint) => deps.host.configure({ identity: endpoint }),
+      stop: () => deps.host.configure(null),
+      status: () => deps.host.status(),
+    },
+    settings: { current, save: async (target) => { await deps.settings.setChat(target); } },
+    retargetDal: () => deps.ports.retargetDal(),
+    announce: () => deps.changed?.(),
+    signedOut: deps.onSignedOut ? (previous) => deps.onSignedOut!(chatDirFor(deps.userDataDir, previous)) : undefined,
+    newDevice,
+    log: deps.log,
+  });
 
-  // A database that is unavailable is read from the host, not remembered: it restarts and re-opens by itself.
-  function currentStatus(): ChatStatus {
-    const chat = current();
-    const dbDown = chat !== null && deps.db.state() === 'unavailable';
-    const dbState = dbFailure === 'E_DB_NEWER' ? 'db_newer' : dbFailure === 'E_DB_OPEN_FAILED' ? 'db_failed' : 'unavailable';
-    return { ...toChatStatus(deps.host.status(), chat, keyState ?? (dbDown ? dbState : null)), ...(storageWarning && { storageWarning }) };
-  }
-
+  const currentStatus = (): ChatStatus => session.status();
   const status: Handler<typeof chatStatus> = async () => currentStatus();
-  async function startChat(chat: ChatSettings): Promise<void> {
-    await deps.host.configure({ identity: identityFor(chat) });
-    started = true;
-  }
-
-  async function stopChat(): Promise<void> {
-    started = false;
-    await deps.host.configure(null);
-  }
-
-  // `generation` is the configure call this sign-in serves. A configure takes its number when it is called,
-  // not when it reaches the front of the queue, so one that arrives during the settings write is still seen.
-  // Resume and reset have no number of their own and serve whatever is current when they start running.
-  async function signIn(chat: ChatSettings, generation: number = configuration): Promise<void> {
-    dalConfiguration = null;
-    if (started) await stopChat();
-    dbFailure = null;
-    const dir = chatDirFor(deps.userDataDir, chat);
-    let loaded: KeyLoad;
-    try {
-      loaded = await deps.keys.load(dir);
-    } catch (err) {
-      deps.log.error('db.key_load_failed', { code: (err as NodeJS.ErrnoException).code ?? 'unknown' });
-      keyState = 'keystore_unavailable';
-      await deps.db.open(null);
-      announce();
-      return;
-    }
-    if (loaded.status !== 'ok') {
-      keyState = loaded.status === 'lost' ? 'key_lost' : 'keystore_unavailable';
-      await deps.db.open(null);
-      announce();
-      return;
-    }
-    keyState = null;
-    const opened = await deps.db.open({ file: path.join(dir, 'chat.db'), key: loaded.key, user: chat.user });
-    if (!opened.ok) {
-      deps.log.warn('db.open_failed', { code: opened.code ?? 'unknown' });
-      if (opened.code === 'E_DB_KEY') keyState = 'key_lost';
-      else dbFailure = opened.code === 'E_DB_NEWER' ? 'E_DB_NEWER' : 'E_DB_OPEN_FAILED';
-      announce();
-      return;
-    }
-    if (generation === configuration && current()?.user === chat.user && current()?.device === chat.device && current()?.server === chat.server) {
-      dalConfiguration = generation;
-      deps.ports.retargetDal();
-      await startChat(chat);
-    }
-    if (started) storageWarning = undefined;
-  }
-
-  // Sign-out drains the worker for up to 2 s; a sign-in submitted in that window must not start beside it.
-  let configureTail: Promise<unknown> = Promise.resolve();
-  function serial<T>(work: () => Promise<T>): Promise<T> {
-    const run = configureTail.then(work);
-    configureTail = run.catch(() => undefined);
-    return run;
-  }
 
   const configure: Handler<typeof chatConfigure> = async (req) => {
-    const generation = ++configuration;
-    leaving++;
-    try {
-      return await serial(() => configureNow(req, generation));
-    } finally {
-      leaving--;
-    }
-  };
-
-  const configureNow = async (req: z.output<typeof chatConfigure.request>, generation: number): Promise<ChatStatus> => {
-    if (req === null) {
-      const previous = current();
-      let cleanup = { cleared: true };
-      if (previous) {
-        cleanup = await deps.db.clearDrafts();
-      }
-      await stopChat();
-      await deps.db.open(null);
-      keyState = null;
-      await deps.settings.setChat(null);
-      if (previous) await deps.onSignedOut?.(chatDirFor(deps.userDataDir, previous));
-      storageWarning = cleanup.cleared ? undefined : 'draft_cleanup_incomplete';
-      return currentStatus();
-    }
-    const previous = current();
-    // The device id names the local store, so it is kept only for the same user on the same server: a store
-    // carries the outbox and cursors of the server that issued them.
-    const kept = previous !== null && previous.user === req.user && sameServer(previous.server, req.server);
-    const device = kept ? previous.device : newDevice();
-    const chat: ChatSettings = { user: req.user, server: req.server, device };
-    await deps.settings.setChat(chat);
-    await signIn(chat, generation);
+    await session.configure(req);
     return currentStatus();
   };
 
-  const resume = (): Promise<void> =>
-    serial(async () => {
-      const chat = current();
-      if (chat) await signIn(chat);
-    });
+  const resume = (): Promise<void> => session.resume();
 
   const resetData: Handler<typeof chatResetData> = async () => {
-    return serial(async () => {
-      const chat = current();
-      if (!chat) throw new IpcError('E_CHAT_NOT_CONFIGURED', 'Chat is not set up');
-      if (keyState !== 'key_lost' && dbFailure !== 'E_DB_OPEN_FAILED') throw new IpcError('E_FORBIDDEN', 'Chat data can only be reset when it cannot be opened');
-      const dir = chatDirFor(deps.userDataDir, chat);
-      await stopChat();
-      await deps.db.open(null);
-      await deps.keys.reset(dir);
-      keyState = null;
-      dbFailure = null;
-      await signIn(chat);
-      return currentStatus();
-    });
+    try {
+      await session.reset();
+    } catch (err) {
+      if (err instanceof ChatSessionError) {
+        if (err.kind === 'not_configured') throw new IpcError('E_CHAT_NOT_CONFIGURED', 'Chat is not set up');
+        throw new IpcError('E_FORBIDDEN', 'Chat data can only be reset when it cannot be opened');
+      }
+      throw err;
+    }
+    return currentStatus();
   };
 
-  deps.db.onState((state) => {
-    announce();
-    if (state !== 'open') return;
-    dbFailure = null;
-    void serial(async () => {
-      const chat = current();
-      if (chat && !started && keyState === null && leaving === 0) await startChat(chat);
-    }).catch((err: unknown) => deps.log.error('chat.resume_failed', { err }));
+  deps.db.onState((state) => session.databaseState(state === 'open'));
+
+  const attachments = createDesktopAttachmentActions<HandlerContext>({
+    configured: () => current() !== null,
+    maxBytes: MAX_UPLOAD_BYTES,
+    pickSource: (convId) => deps.files.pickFile({ title: 'Send a file', message: `Choose a file to send in conversation ${convId}.` }),
+    inspect: async (file) => {
+      const st = await deps.files.stat(file).catch(() => null);
+      if (!st?.isFile()) return null;
+      const name = uploadNameFor(path.basename(file));
+      return { name, size: st.size, mime: mimeForName(name) };
+    },
+    submit: ({ convId, caption, requestKey, source, file }, ctx) =>
+      ask({ op: 'attach', convId, body: caption, requestKey, file: { path: source, name: file.name, size: file.size, mime: file.mime } }, z.object({ clientMsgId: ClientMsgId }), ctx),
+    resolveMedia: async (mediaId, ctx) => {
+      const media = await deps.media.resolve(mediaId);
+      if (!media) return null;
+      return {
+        name: saveNameFor(media.name),
+        export: async (target) => {
+          let copying = false;
+          try {
+            // The copy runs while the cache still holds the file, so an eviction cannot remove it mid-copy.
+            await media.cache.withFile({ sha256: media.sha256, size: media.size }, media.fetchRange, async (source) => {
+              copying = true;
+              await deps.files.copy(source, target);
+            });
+            return 'saved';
+          } catch (err) {
+            if (copying) {
+              ctx.log.error('chat.save_attachment_failed', { err });
+              return 'copy_failed';
+            }
+            return err instanceof MediaError && err.kind === 'not_found' ? 'not_found' : 'download_failed';
+          }
+        },
+      };
+    },
+    pickDestination: (name) => deps.files.pickSavePath(name, { title: 'Save attachment', message: `Choose where to save ${name}.` }),
   });
 
-  // A page can ask for a dialog without any user action; one at a time keeps it from stacking them.
-  let dialogOpen = false;
-  async function withDialog<T>(open: () => Promise<T>): Promise<T> {
-    if (dialogOpen) throw new IpcError('E_BUSY', 'A file dialog is already open');
-    dialogOpen = true;
+  // The adapter owns the wire: it turns the application's plain failures into the channel's errors.
+  async function mapped<T>(work: () => Promise<T>): Promise<T> {
     try {
-      return await open();
-    } finally {
-      dialogOpen = false;
+      return await work();
+    } catch (err) {
+      if (!(err instanceof AttachmentActionError)) throw err;
+      switch (err.kind) {
+        case 'not_configured': throw new IpcError('E_CHAT_NOT_CONFIGURED', 'Chat is not set up');
+        case 'busy': throw new IpcError('E_BUSY', 'A file dialog is already open');
+        case 'unreadable': throw new IpcError('E_ATTACHMENT_UNREADABLE', 'The file could not be read');
+        case 'too_large': throw new IpcError('E_ATTACHMENT_TOO_LARGE', 'Files up to 200 MB can be sent');
+        case 'not_found': throw new IpcError('E_NOT_FOUND', 'That file is not available');
+        case 'copy_failed': throw new IpcError('E_MEDIA_UNAVAILABLE', 'The file could not be saved');
+        case 'download_failed': throw new IpcError('E_MEDIA_UNAVAILABLE', 'The file could not be downloaded', true);
+      }
     }
   }
 
-  const attach: Handler<typeof chatAttach> = async (req, ctx) => {
-    if (!current()) throw new IpcError('E_CHAT_NOT_CONFIGURED', 'Chat is not set up');
-    const files = deps.files;
-    const file = await withDialog(() => files.pickFile({ title: 'Send a file', message: `Choose a file to send in conversation ${req.convId}.` }));
-    if (!file) return { clientMsgId: null, queued: false };
-    const st = await files.stat(file).catch(() => null);
-    if (!st?.isFile() || st.size < 1) throw new IpcError('E_ATTACHMENT_UNREADABLE', 'The file could not be read');
-    if (st.size > MAX_UPLOAD_BYTES) throw new IpcError('E_ATTACHMENT_TOO_LARGE', 'Files up to 200 MB can be sent');
-    const name = uploadNameFor(path.basename(file));
-    const { clientMsgId } = await ask(
-      { op: 'attach', convId: req.convId, body: req.caption ?? '', requestKey: req.requestKey, file: { path: file, name, size: st.size, mime: mimeForName(name) } },
-      z.object({ clientMsgId: ClientMsgId }),
-      ctx,
-    );
-    return { clientMsgId, queued: true };
-  };
-
-  const saveAttachment: Handler<typeof chatSaveAttachment> = async (req, ctx) => {
-    const media = await deps.media.resolve(req.mediaId);
-    if (!media) throw new IpcError('E_NOT_FOUND', 'That file is not available');
-    const name = saveNameFor(media.name);
-    const files = deps.files;
-    const target = await withDialog(() => files.pickSavePath(name, { title: 'Save attachment', message: `Choose where to save ${name}.` }));
-    if (!target) return { saved: false };
-    let copying = false;
-    try {
-      // The copy runs while the cache still holds the file, so an eviction cannot remove it mid-copy.
-      await media.cache.withFile({ sha256: media.sha256, size: media.size }, media.fetchRange, async (source) => {
-        copying = true;
-        await files.copy(source, target);
-      });
-    } catch (err) {
-      if (copying) {
-        ctx.log.error('chat.save_attachment_failed', { err });
-        throw new IpcError('E_MEDIA_UNAVAILABLE', 'The file could not be saved');
-      }
-      if (err instanceof MediaError && err.kind === 'not_found') throw new IpcError('E_NOT_FOUND', 'That file is not available');
-      throw new IpcError('E_MEDIA_UNAVAILABLE', 'The file could not be downloaded', true);
-    }
-    return { saved: true };
-  };
+  const attach: Handler<typeof chatAttach> = (req, ctx) => mapped(() => attachments.attach(req, ctx));
+  const saveAttachment: Handler<typeof chatSaveAttachment> = (req, ctx) => mapped(() => attachments.saveAttachment(req.mediaId, ctx));
 
   // The router already held the call to the main-window sender rule; the window it names is the one that gets the ports.
   const openPort: Handler<typeof chatOpenPort> = async (_req, ctx) => {
@@ -342,5 +232,5 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return { chat: ports.openWindowLink('chatPort', id), dal: ports.openWindowLink('dalPort', id) };
   };
 
-  return { status, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady };
+  return { status, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady: session.dalReady };
 }
