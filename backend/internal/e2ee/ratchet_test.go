@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-var testAD = []byte("zalo-e2ee/1|conv=1")
+var testAD = []byte("chat-e2ee/1|conv=1")
 
 // enc encrypts text or fails the test.
 func enc(t *testing.T, s *Session, text string) *Message {

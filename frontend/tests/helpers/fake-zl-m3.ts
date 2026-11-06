@@ -42,8 +42,8 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
     if (faults.redirect) return new Response(null, { status: 302, headers: { Location: '/elsewhere' } });
     const forced = faults.status.get(`${req.method} ${req.url!.replace(/[0-9a-f-]{36}/, ':id')}`);
     if (forced) return send(forced, { code: 'x' });
-    const user = req.headers['x-zalo-user'];
-    if (!user || !req.headers['x-zalo-device']) return send(400, { code: 'bad_request' });
+    const user = req.headers['x-chat-user'];
+    if (!user || !req.headers['x-chat-device']) return send(400, { code: 'bad_request' });
 
     const m = /^\/media(?:\/([^/]+)(?:\/(status|complete|chunks\/(\d+)))?)?$/.exec(req.url!);
     if (!m) return send(404);

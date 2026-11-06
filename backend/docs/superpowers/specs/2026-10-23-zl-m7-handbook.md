@@ -1,7 +1,7 @@
 # ZL-M7 "handbook": apply the CS-fundamentals handbook to the repo
 
-**Date:** 2026-10-23 · **Branch:** `zl-m7-handbook` · **Learning docs:** `SRC/learning/zalo/HANDBOOK-CHECKLIST.md`
-(chapter-by-chapter checklist, backlog A1–A20), `SRC/learning/zalo/E2EE.md` (E2EE design).
+**Date:** 2026-10-23 · **Branch:** `zl-m7-handbook` · **Learning docs:** `SRC/learning/chat/HANDBOOK-CHECKLIST.md`
+(chapter-by-chapter checklist, backlog A1–A20), `SRC/learning/chat/E2EE.md` (E2EE design).
 
 **Scope.** Six agents audited the repo against the 27 chapters of *Axon Senior CS Fundamentals Interview Handbook v2*
 (one per chapter group, every reference read in code). Their gaps became backlog items A1–A20. This milestone builds
@@ -20,8 +20,8 @@ replica, tracing) stay in the backlog with their designs in the checklist.
 | A5 | ch01/04 memory | `runtime` var: goroutines, GOMAXPROCS, GOMEMLIMIT, heap, GC count, last pause | `TestRuntimeGauge` |
 | A6 | ch08 isolation, indexes | tests only: READ COMMITTED assumed by `Append`; write skew under RC vs 40001 under SERIALIZABLE; EXPLAIN-pinned plans | `TestStoreRunsAtReadCommitted`, `TestWriteSkewNeedsAConstraintOrSerializable`, `TestHotQueriesUseTheirIndex` |
 | A7 | ch03/06 TCP stream | tests only: frame split byte by byte, two frames in one read, peer closes mid-frame | `TestFrameSplitAcrossReads`, `TestTwoFramesInOneRead`, `TestPeerClosesMidFrame` |
-| A8 | ch05.3/16/drill 4 audit | `audit_log`: hash chain, advisory-lock single writer, append-only trigger; recall audited in its own tx; media reads (allow + deny) audited fail-closed; `zalo audit verify/tail` | `TestAuditChainVerifies`, `TestTamperedRowIsDetected`, `TestDeletedRowIsDetected`, `TestConcurrentAuditKeepsChainLinear`, `TestRecallIsAudited`, `TestMediaReadsAreAudited`, `TestAuditCommand` |
-| A9 | ch16 authN | `internal/auth`: HS256 device tokens (`zalo token`), verified at HELLO (user AND device must match) and on `/media`, `/keys`; HMAC-signed CS→core identity, re-signed on forward; all behind `ZALO_AUTH_SECRET` | `TestTokenRefusals`, `TestSignedIdentityHeaders`, `TestHelloNeedsAToken`, `TestCoreRefusesUnsignedIdentity`, `TestForwardIsResigned`, `TestMediaTrustsTheTokenNotTheHeader` |
+| A8 | ch05.3/16/drill 4 audit | `audit_log`: hash chain, advisory-lock single writer, append-only trigger; recall audited in its own tx; media reads (allow + deny) audited fail-closed; `chat audit verify/tail` | `TestAuditChainVerifies`, `TestTamperedRowIsDetected`, `TestDeletedRowIsDetected`, `TestConcurrentAuditKeepsChainLinear`, `TestRecallIsAudited`, `TestMediaReadsAreAudited`, `TestAuditCommand` |
+| A9 | ch16 authN | `internal/auth`: HS256 device tokens (`chat token`), verified at HELLO (user AND device must match) and on `/media`, `/keys`; HMAC-signed CS→core identity, re-signed on forward; all behind `CHAT_AUTH_SECRET` | `TestTokenRefusals`, `TestSignedIdentityHeaders`, `TestHelloNeedsAToken`, `TestCoreRefusesUnsignedIdentity`, `TestForwardIsResigned`, `TestMediaTrustsTheTokenNotTheHeader` |
 | A10 | ch16 + E2EE | E1 primitives (`internal/e2ee`), E2 directory (`internal/keys`, `e2e_*` tables), E3 sealed messages + Sender Keys (`cli/crypto.go`, `messages.sealed`, router mode check), E4 protocol v3 + `forPreV3`, E5 encrypted media, E6 safety numbers | see E2EE.md §7; headline `TestServerNeverSeesPlaintext` (with a positive control) |
 | A20 | ch10 clocks | `seq:cores` heartbeat and live list scored by Redis `TIME` (Lua) | `TestDirectoryIgnoresWallClockSkew` |
 
@@ -50,9 +50,9 @@ rotation, authenticated recall, history transfer, resumable encrypted uploads, K
 
 ## Also built after the first pass
 
-A11 consistent-hash ring (`internal/ring`, zcli `--cs-pick ring`), A13 latency histograms + `zalo slo` burn rate,
+A11 consistent-hash ring (`internal/ring`, zcli `--cs-pick ring`), A13 latency histograms + `chat slo` burn rate,
 A14 CS retry budget, A17 Dockerfile + `app` compose profile with cgroup limits, A19 trace propagation
-(`internal/trace`, `ZALO_LOG=debug`). Measured: ring moves 18% of keys on 4→5 nodes vs 80% for `% n`; 128 vnodes give
+(`internal/trace`, `CHAT_LOG=debug`). Measured: ring moves 18% of keys on 4→5 nodes vs 80% for `% n`; 128 vnodes give
 max/min load 1.24 vs 13.7 with one; with every core answering 503 the CS makes 1.11 calls per request instead of 3.
 
 ## Fresh whole-branch review (Opus) and what changed

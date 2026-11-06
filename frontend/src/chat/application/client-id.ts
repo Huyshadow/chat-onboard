@@ -5,7 +5,7 @@ export interface ClientIdClock {
 }
 
 /**
- * client_msg_id as Zalo PC mints it: the server's millisecond, strictly increasing on this device.
+ * client_msg_id as Chat PC mints it: the server's millisecond, strictly increasing on this device.
  * The server dedupes on (user, device, client_msg_id), so an id this device already used would make a
  * new message answer with the old ACK and vanish. `last` must therefore be persisted before an id is
  * sent and passed back on restart; the wall clock alone can step backwards across a reboot.

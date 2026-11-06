@@ -1,43 +1,43 @@
 # Two containers are the whole data plane of this tiny clone.
 # Ports are shifted (55432, 56379) because a local Postgres and Redis already own 5432/6379.
-# Every port binds 127.0.0.1 only (ZL-M6): the demo password is zalo/zalo and Redis has none, so
+# Every port binds 127.0.0.1 only (ZL-M6): the demo password is chat/chat and Redis has none, so
 # nothing here may be reachable from the network. To open it on purpose, drop the prefix.
 
 services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: zalo
-      POSTGRES_PASSWORD: zalo
-      POSTGRES_DB: zalo
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: chat
+      POSTGRES_DB: chat
     # ZL-M8: our own pg_hba.conf, the image's default plus replication for the `replica` profile.
-    command: ["postgres", "-c", "hba_file=/etc/zalo/pg_hba.conf"]
-    volumes: ["./deploy/pg_hba.conf:/etc/zalo/pg_hba.conf:ro"]
+    command: ["postgres", "-c", "hba_file=/etc/chat/pg_hba.conf"]
+    volumes: ["./deploy/pg_hba.conf:/etc/chat/pg_hba.conf:ro"]
     ports: ["127.0.0.1:55432:5432"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U zalo"]
+      test: ["CMD-SHELL", "pg_isready -U chat"]
       interval: 2s
       retries: 20
   # ZL-M8 (handbook ch09 replication): a streaming read replica of `postgres`, cloned with
   # pg_basebackup on first start, applying the primary's WAL 2 seconds late on purpose, so replica
   # lag is something you can see: `docker compose --profile replica up -d --wait`, then core
-  # `--pg-replica postgres://zalo:zalo@localhost:55433/zalo`. Read-only; SYNC pages come from it.
+  # `--pg-replica postgres://chat:chat@localhost:55433/chat`. Read-only; SYNC pages come from it.
   postgres-replica:
     image: postgres:17-alpine
     profiles: ["replica"]
     user: postgres
     environment:
-      PGPASSWORD: zalo
-    entrypoint: ["sh", "-c", "if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then rm -rf /var/lib/postgresql/data/* && pg_basebackup -h postgres -U zalo -D /var/lib/postgresql/data -R -X stream && chmod 0700 /var/lib/postgresql/data; fi; exec postgres -c recovery_min_apply_delay=2s -c hba_file=/etc/zalo/pg_hba.conf"]
-    volumes: ["./deploy/pg_hba.conf:/etc/zalo/pg_hba.conf:ro"]
+      PGPASSWORD: chat
+    entrypoint: ["sh", "-c", "if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then rm -rf /var/lib/postgresql/data/* && pg_basebackup -h postgres -U chat -D /var/lib/postgresql/data -R -X stream && chmod 0700 /var/lib/postgresql/data; fi; exec postgres -c recovery_min_apply_delay=2s -c hba_file=/etc/chat/pg_hba.conf"]
+    volumes: ["./deploy/pg_hba.conf:/etc/chat/pg_hba.conf:ro"]
     ports: ["127.0.0.1:55433:5432"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U zalo -h 127.0.0.1"]
+      test: ["CMD-SHELL", "pg_isready -U chat -h 127.0.0.1"]
       interval: 2s
       retries: 30
     depends_on:
       postgres: {condition: service_healthy}
-  # ZL-M8 (handbook ch10 consensus): etcd, a Raft-replicated store, for `zalo core --lease etcd`.
+  # ZL-M8 (handbook ch10 consensus): etcd, a Raft-replicated store, for `chat core --lease etcd`.
   # One member is enough to learn the API and the fencing story; Raft's majority rule needs three
   # to survive a failure (2f+1). Clients use the v3 JSON gateway.
   etcd:
@@ -64,7 +64,7 @@ services:
   #   - cpus: 0.5   → Go ≥ 1.25 reads the cgroup quota: /debug/vars runtime.gomaxprocs is 2 (its floor), not
   #                   the host's core count (older Go ran N threads into a 0.5-CPU quota: throttling)
   #   - mem_limit   → the cgroup OOM-kills the process past it; GOMEMLIMIT (a bit below) makes the
-  #                   GC work harder first. Unset it and compare `docker stats` under `zalo load`.
+  #                   GC work harder first. Unset it and compare `docker stats` under `chat load`.
   #   - stop_grace_period must exceed --drain-delay (1s) + HTTP drain (≤5s) + lease release (≤2s),
   #     the same rule as Kubernetes' terminationGracePeriodSeconds.
   migrate-app:
@@ -72,9 +72,9 @@ services:
     profiles: ["app"]
     command: ["migrate"]
     environment: &app-env
-      ZALO_PG: postgres://zalo:zalo@postgres:5432/zalo
-      ZALO_REDIS: redis:6379
-      ZALO_REDIS_DB: "3"
+      CHAT_PG: postgres://chat:chat@postgres:5432/chat
+      CHAT_REDIS: redis:6379
+      CHAT_REDIS_DB: "3"
     depends_on:
       postgres: {condition: service_healthy}
   core-app:

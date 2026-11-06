@@ -2,8 +2,8 @@
 # backend on a local kind cluster (ZL-M8 A17, handbook ch14). Uses its own kubeconfig in .run/,
 # so your ~/.kube/config and current context are never touched.
 #
-#   scripts/k8s.sh up      build the image, create cluster "zalo", load images, apply deploy/k8s/zalo.yaml
-#   scripts/k8s.sh drill   `zalo load` for 90s while every core, then every CS, is rolling-restarted;
+#   scripts/k8s.sh up      build the image, create cluster "chat", load images, apply deploy/k8s/chat.yaml
+#   scripts/k8s.sh drill   `chat load` for 90s while every core, then every CS, is rolling-restarted;
 #                          passes only if nothing ACKed is lost (the load tool's after-run check)
 #   scripts/k8s.sh status  pods, and who owns which partition
 #   scripts/k8s.sh down    delete the cluster
@@ -13,10 +13,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN=.run
 mkdir -p "$RUN"
-export KUBECONFIG=${ZALO_KUBECONFIG:-$PWD/$RUN/kubeconfig}
+export KUBECONFIG=${CHAT_KUBECONFIG:-$PWD/$RUN/kubeconfig}
 KIND=${KIND:-go run sigs.k8s.io/kind@v0.27.0}
-CLUSTER=zalo
-k() { kubectl -n zalo "$@"; }
+CLUSTER=chat
+k() { kubectl -n chat "$@"; }
 
 case "${1:-}" in
   up)
@@ -27,15 +27,15 @@ case "${1:-}" in
     # Only our image is loaded; the node pulls postgres/redis itself (kind can't load the official
     # multi-platform images: ctr reports a missing digest for the other platforms).
     $KIND load docker-image backend:dev --name "$CLUSTER"
-    kubectl apply -f deploy/k8s/zalo.yaml
+    kubectl apply -f deploy/k8s/chat.yaml
     k wait --for=condition=complete job/migrate --timeout=240s
     k rollout status statefulset/core --timeout=240s
     k rollout status deployment/cs --timeout=240s
-    echo "Ready. zcli: bin/zalo cli --user alice --device phone --cs 127.0.0.1:17801"
+    echo "Ready. zcli: bin/chat cli --user alice --device phone --cs 127.0.0.1:17801"
     ;;
   drill)
-    export ZALO_PG=postgres://zalo:zalo@127.0.0.1:55532/zalo
-    bin/zalo load --cs 127.0.0.1:17801 --steps 40 --step 90s --users 8 --conv-size 2 --machine=false \
+    export CHAT_PG=postgres://chat:chat@127.0.0.1:55532/chat
+    bin/chat load --cs 127.0.0.1:17801 --steps 40 --step 90s --users 8 --conv-size 2 --machine=false \
       --drain 60s --out "$RUN/load-k8s-drill.json" >"$RUN/load-k8s-drill.out" 2>&1 &
     load=$!
     sleep 10

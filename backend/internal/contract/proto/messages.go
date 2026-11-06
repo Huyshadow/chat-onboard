@@ -23,10 +23,10 @@ const SealedPlaceholder = "(encrypted message: update your app to read it)"
 
 // HelloMsg is the first frame on every socket: who I am and which device I am.
 // The device id is what makes multi-device work (artifact §5): one user, many sockets.
-// Without ZALO_AUTH_SECRET there is no credential check; with it, Token is verified (edge ③).
+// Without CHAT_AUTH_SECRET there is no credential check; with it, Token is verified (edge ③).
 //
 // Token (ZL-M7 A9) is the device credential: a short-lived signed token naming this user and
-// device, minted by a login service (`zalo token` here). A CS started with ZALO_AUTH_SECRET
+// device, minted by a login service (`chat token` here). A CS started with CHAT_AUTH_SECRET
 // refuses a HELLO whose token doesn't verify or names someone else. Optional, so the protocol
 // version stays the same and a v1 client (DeskFlow) works against a CS without a secret.
 type HelloMsg struct {

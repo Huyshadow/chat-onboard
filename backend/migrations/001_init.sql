@@ -157,7 +157,7 @@ CREATE TRIGGER conv_members_notify AFTER INSERT OR UPDATE OR DELETE ON conv_memb
 
 -- Tamper-evident audit log (ZL-M7 A8, handbook ch16.3 and design drill 4). Every row stores the
 -- hash of the row before it, so editing or deleting any row breaks the chain from there on and
--- `zalo audit verify` names the first broken row. The triggers refuse UPDATE, DELETE and TRUNCATE
+-- `chat audit verify` names the first broken row. The triggers refuse UPDATE, DELETE and TRUNCATE
 -- through ordinary SQL; whoever owns the table can still disable them (the tests do, to reset),
 -- and the chain is what catches that. An emptied log still verifies, which is why the head hash
 -- is copied out of the database: a fresh chain no longer reaching it is the evidence.
@@ -187,7 +187,7 @@ DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log;
 CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log
     FOR EACH STATEMENT EXECUTE FUNCTION audit_log_append_only();
 
--- End-to-end encryption (ZL-M7 A10, learning/zalo/E2EE.md): the key directory, a mailbox for
+-- End-to-end encryption (ZL-M7 A10, learning/chat/E2EE.md): the key directory, a mailbox for
 -- sender-key distribution messages, the per-conversation mode, and the ciphertext column. The
 -- server stores public keys and opaque bytes only; it can't read a sealed message or a mail item.
 CREATE TABLE IF NOT EXISTS e2e_devices (

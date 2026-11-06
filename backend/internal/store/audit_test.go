@@ -96,7 +96,7 @@ func TestTamperedRowIsDetected(t *testing.T) {
 // TestDeletedRowIsDetected: deleting a row to hide an access breaks the link of the row after
 // it, whose prev_hash points at the hash that is now gone. Recomputing the deleted row's
 // successor to cover it would need every later hash recomputed too, and the head would no longer
-// match the copy anchored outside the database (`zalo audit verify` prints it).
+// match the copy anchored outside the database (`chat audit verify` prints it).
 func TestDeletedRowIsDetected(t *testing.T) {
 	st := open(t)
 	ctx := context.Background()

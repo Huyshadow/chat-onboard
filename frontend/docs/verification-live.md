@@ -1,16 +1,16 @@
-# Zalo live verification — 2026-10-27
+# Chat live verification — 2026-10-27
 
 Tested chat-learning `main` at `ec0d13a` and the external backend `main`
 at `c768ae6`, both with existing uncommitted changes. No remote fetch, commit
 or push was performed. Runtime: macOS arm64, Node 24.14.1, pnpm 10.33.0.
 
 The runner uses Docker project `chat-learning-live`, separate host ports,
-Postgres databases `zalo_test`, `zalo_e2e`, and `zalo_ui_test`, and Redis
+Postgres databases `chat_test`, `chat_e2e`, and `chat_ui_test`, and Redis
 databases 1, 2, and 4. Outage drills affect only this isolated stack.
 
 ## Added coverage
 
-`tests/lab/zalo-live.lab.ts` now has 11 real-backend cases. The three additions
+`tests/lab/chat-live.lab.ts` now has 11 real-backend cases. The three additions
 verify encrypted SQLite reopen with the same device/key, request-key deduplication
 after restart and missed-history catch-up; forbidden SEND rejection without
 blocking an allowed conversation; and forbidden stale inbox entries without
@@ -36,7 +36,7 @@ inbox seed, the first live UI run timed out with an empty sidebar.
 | Targeted `TestDeskFlowLive` rerun with the runner environment | Expanded 11-case lab passed | `.run/live/backend-lab-qa.jsonl` |
 | `bash scripts/test-live.sh ui` | 28 passed | `.run/live/electron-direct-e2e.log` |
 
-*2026-11-05: the Kafka live run (`ZALO_LIVE_BUS=kafka bash scripts/test-live.sh ui`, 28 passed on the earlier run) was retired because the backend no longer has a Kafka mode. Direct delivery is the only path, so `scripts/test-live.sh` no longer starts brokers.*
+*2026-11-05: the Kafka live run (`CHAT_LIVE_BUS=kafka bash scripts/test-live.sh ui`, 28 passed on the earlier run) was retired because the backend no longer has a Kafka mode. Direct delivery is the only path, so `scripts/test-live.sh` no longer starts brokers.*
 
 The UI suite contains fixture-backed desktop cases as well as the browser ↔
 Electron test using the real backend selected by `DESKFLOW_WEB_E2E_SERVER`.

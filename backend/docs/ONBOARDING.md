@@ -1,4 +1,4 @@
-# Zalo Clone: start here
+# Chat Clone: start here
 
 A Go learning sandbox for distributed chat. Start two clients, send a message, then follow that
 message through the code. [README.md](../README.md) contains the demos, milestone details and limits;
@@ -11,9 +11,9 @@ Postgres and go-redis for Redis. CI lives in `.github/workflows/gate.yml`.
 
 ```bash
 scripts/demo.sh up
-bin/zalo cli --user alice --device phone --cs 127.0.0.1:7001
+bin/chat cli --user alice --device phone --cs 127.0.0.1:7001
 # In a second terminal:
-bin/zalo cli --user bob --device pc --cs 127.0.0.1:7002
+bin/chat cli --user bob --device pc --cs 127.0.0.1:7002
 # In alice's terminal: send 1 hello bob
 scripts/demo.sh status
 scripts/demo.sh down
@@ -25,15 +25,15 @@ Logs and reports live in gitignored `.run/`.
 
 ## Code map
 
-One Go module builds one `zalo` binary. Roles run as separate processes; packages follow the
+One Go module builds one `chat` binary. Roles run as separate processes; packages follow the
 architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 
 | Area | Responsibility and starting point |
 | --- | --- |
-| `cmd/zalo/main.go` | Command dispatch and signal handling |
-| `cmd/zalo/core.go`, `cs.go` | Core and Connection Server wiring; core shutdown order |
-| `cmd/zalo/config.go`, `migrate.go`, `ops.go` | Shared connection/logging configuration, schema setup, health/readiness/drain |
-| `cmd/zalo/cli.go`, `load.go`, `sim.go` | Interactive client, load runner and simulation setup |
+| `cmd/chat/main.go` | Command dispatch and signal handling |
+| `cmd/chat/core.go`, `cs.go` | Core and Connection Server wiring; core shutdown order |
+| `cmd/chat/config.go`, `migrate.go`, `ops.go` | Shared connection/logging configuration, schema setup, health/readiness/drain |
+| `cmd/chat/cli.go`, `load.go`, `sim.go` | Interactive client, load runner and simulation setup |
 | `internal/contract/proto` | Length-prefixed TCP frames, JSON payloads, identity headers and delivery envelopes |
 | `internal/cs` | TCP sessions, core calls, rate limits and protocol compatibility (`compat.go`) |
 | `internal/router` | Core HTTP chat API, authorization and forwarding to the conversation owner |
@@ -83,10 +83,10 @@ ACK means committed in Postgres.
 | Ownership or recovery | `sequencer`, `store.Append` or `relay`; preserve fencing and outbox guarantees |
 | Files | `media`, `store/media.go`, `store/jobs.go`, `cli/upload.go` |
 | Security | `auth`, `keys`, `cli/crypto.go`, `e2ee/doc.go`; server code treats ciphertext as opaque |
-| Startup or shutdown | The role file in `cmd/zalo`, `ops.go`, role and drain tests |
+| Startup or shutdown | The role file in `cmd/chat`, `ops.go`, role and drain tests |
 | A milestone | Matching spec in `docs/superpowers/specs`; plans/QA reports are historical evidence |
 
-Keep existing packages as the responsibility boundaries. Shared role setup belongs in `cmd/zalo`;
+Keep existing packages as the responsibility boundaries. Shared role setup belongs in `cmd/chat`;
 protocol compatibility belongs in `cs/compat.go`; persistence belongs in `store`. Functions explain
 what they do, why and the relevant architecture node/edge; test comments name the failure scenario.
 Append guarded schema changes to the existing SQL file. Use the real-service fixtures instead of
@@ -94,10 +94,10 @@ adding repository mocks. Update README learning material when behavior changes.
 
 ## Verify a change
 
-Build with `go build -o bin/zalo ./cmd/zalo`. Run focused tests first, then the full gate documented
+Build with `go build -o bin/chat ./cmd/chat`. Run focused tests first, then the full gate documented
 in [CLAUDE.md](../CLAUDE.md). Use `-p 1`: packages reset the same test database. Fixtures default to
-`zalo_test` and Redis DB 1, with `ZALO_TEST_DB` / `ZALO_TEST_REDIS_DB` overrides. Never override them
-to demo DB `zalo` or Redis DB 0; tests TRUNCATE/FLUSHDB.
+`chat_test` and Redis DB 1, with `CHAT_TEST_DB` / `CHAT_TEST_REDIS_DB` overrides. Never override them
+to demo DB `chat` or Redis DB 0; tests TRUNCATE/FLUSHDB.
 
 Integration tests skip when their service variables are absent. A passing unit-only run does not
 prove Postgres, Redis, replica or etcd behavior. Do not overlap chaos suites with demos or

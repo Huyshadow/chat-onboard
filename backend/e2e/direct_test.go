@@ -211,12 +211,12 @@ func TestDemo7Files(t *testing.T) {
 	id := m[3]
 	for _, core := range []int{1, 2} {
 		code, body := httpGet(fmt.Sprintf("%s/media/%s", coreURL(core), id),
-			map[string]string{"X-Zalo-User": "bob", "X-Zalo-Device": "pc", "Range": "bytes=0-99"})
+			map[string]string{"X-Chat-User": "bob", "X-Chat-Device": "pc", "Range": "bytes=0-99"})
 		if code != http.StatusPartialContent || body != string(data[:100]) {
 			t.Fatalf("core-%d range GET: %d (%d bytes), want 206 with the first 100 bytes", core, code, len(body))
 		}
 	}
-	if code, _ := httpGet(fmt.Sprintf("%s/media/%s", coreURL(1), id), map[string]string{"X-Zalo-User": "carol", "X-Zalo-Device": "pc"}); code != http.StatusNotFound {
+	if code, _ := httpGet(fmt.Sprintf("%s/media/%s", coreURL(1), id), map[string]string{"X-Chat-User": "carol", "X-Chat-Device": "pc"}); code != http.StatusNotFound {
 		t.Fatalf("carol GET = %d, want 404", code)
 	}
 	alice.do("file 1 %s again", path)
@@ -438,8 +438,8 @@ func TestBodyLimitsOverHTTP(t *testing.T) {
 	c.start("core-1")
 	post := func(path, body string) int {
 		req, _ := http.NewRequest(http.MethodPost, coreURL(1)+path, strings.NewReader(body))
-		req.Header.Set("X-Zalo-User", "alice")
-		req.Header.Set("X-Zalo-Device", "phone")
+		req.Header.Set("X-Chat-User", "alice")
+		req.Header.Set("X-Chat-Device", "phone")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

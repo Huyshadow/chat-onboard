@@ -1,4 +1,4 @@
-# Zalo Clone — agent instructions
+# Chat Clone — agent instructions
 
 This repository is a small Go learning sandbox that models a distributed chat backend. Read
 [`docs/ONBOARDING.md`](docs/ONBOARDING.md) for the package map and request flows, and
@@ -7,7 +7,7 @@ This repository is a small Go learning sandbox that models a distributed chat ba
 ## Before changing code
 
 - Read [`AGENTS.md`](AGENTS.md) and the backend workflow in
-  [`.agents/skills/zalo-backend/SKILL.md`](.agents/skills/zalo-backend/SKILL.md).
+  [`.agents/skills/chat-backend/SKILL.md`](.agents/skills/chat-backend/SKILL.md).
 - Inspect `git status --short` first. Preserve existing dirty work and identify it separately in
   the final report.
 - Use CodeGraph first for symbol/caller exploration when it is available; otherwise use targeted
@@ -22,7 +22,7 @@ This repository is a small Go learning sandbox that models a distributed chat ba
 ## Project shape
 
 ```text
-cmd/zalo/       single binary and role wiring
+cmd/chat/       single binary and role wiring
 internal/contract/proto  wire frames and message schemas
 internal/cs     client TCP sessions, compatibility, routing to cores
 internal/router HTTP handlers and conversation authorization
@@ -54,19 +54,19 @@ deploy/, scripts/, migrations/ local infrastructure and operations
 - Auth, E2EE and TLS are opt-in. Server routing/store code must not import `internal/e2ee`.
 - Encrypted messages remain opaque; v1/v2 placeholders preserve sequence numbers. Client state
   persists before SEND; retries reuse stored ciphertext. Core shutdown drains HTTP/workers/fan-outs
-  before stopping renewal and releasing leases; see `cmd/zalo/core.go`.
+  before stopping renewal and releasing leases; see `cmd/chat/core.go`.
 - This is teaching material: preserve explanatory comments and update the relevant README/spec
   when behavior or a learning milestone changes.
 
 ## Commands
 
 ```bash
-go build -o bin/zalo ./cmd/zalo
+go build -o bin/chat ./cmd/chat
 scripts/demo.sh up                         # Postgres + Redis + core/CS demo
 scripts/demo.sh status
 scripts/demo.sh logs core-1
 scripts/demo.sh down
-bin/zalo cli --user alice --device phone --cs 127.0.0.1:7001
+bin/chat cli --user alice --device phone --cs 127.0.0.1:7001
 scripts/e2e.sh                             # background suite; scripts/e2e.sh status
 scripts/qa.sh gate                         # other stages: deskflow e2e live sim chaos electron
 ```
@@ -75,15 +75,15 @@ For integration tests, start the required Docker profiles and use test-only data
 
 ```bash
 docker compose --profile replica --profile etcd up -d --wait
-export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56379
-export ZALO_PG_REPLICA=postgres://zalo:zalo@localhost:55433/zalo ZALO_ETCD=http://127.0.0.1:52379
+export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379
+export CHAT_PG_REPLICA=postgres://chat:chat@localhost:55433/chat CHAT_ETCD=http://127.0.0.1:52379
 go vet ./... && go test -p 1 -race -v ./...
 ```
 
 `-p 1` is required because packages share a test database. Missing integration env vars cause
 tests to skip, so inspect output for skips before claiming coverage. Never point tests at the demo
-database; `internal/testenv` defaults to `zalo_test` / Redis DB 1 and TRUNCATEs/FLUSHDBs them.
-Check `ZALO_TEST_DB` / `ZALO_TEST_REDIS_DB` overrides first.
+database; `internal/testenv` defaults to `chat_test` / Redis DB 1 and TRUNCATEs/FLUSHDBs them.
+Check `CHAT_TEST_DB` / `CHAT_TEST_REDIS_DB` overrides first.
 Never overlap chaos suites with demos or DeskFlow live E2E; they share containers.
 
 ## Completion report

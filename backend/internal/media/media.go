@@ -42,8 +42,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/auth"
-	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/router"
 	"github.com/huydang/backend/internal/store"
 )
@@ -86,7 +86,7 @@ func New(st *store.Store, dir string) *Service {
 }
 
 // WithAuth makes the service take the caller's identity from a verified device token
-// ("Authorization: Bearer <token>", the one the CS checks at HELLO) and ignore X-Zalo-User,
+// ("Authorization: Bearer <token>", the one the CS checks at HELLO) and ignore X-Chat-User,
 // which the client sets itself. Clients call /media directly, not through a CS, so no CS can
 // vouch for them: the token is the only proof of who they are.
 func (s *Service) WithAuth(secret []byte) *Service {

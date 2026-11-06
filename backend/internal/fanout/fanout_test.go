@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"

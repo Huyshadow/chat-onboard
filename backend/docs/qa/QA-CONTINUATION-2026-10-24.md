@@ -16,8 +16,8 @@ useful background; this continuation records fresh evidence.
   checks file limits, ordering and retention of all 30 records with enough retained files.
   Evidence: `.run/qa/log-rotation-before.log`, `log-rotation-after.log`.
 - **QA-1 — isolated E2E inherited the demo replica.** `qa.sh` exports
-  `ZALO_PG_REPLICA` for the service gate; E2E child cores inherited that URL while their
-  primary used `zalo_e2e`. SYNC could read unrelated demo rows. `env` in the E2E harness
+  `CHAT_PG_REPLICA` for the service gate; E2E child cores inherited that URL while their
+  primary used `chat_e2e`. SYNC could read unrelated demo rows. `env` in the E2E harness
   now clears the replica setting. `TestEnvDoesNotUseDemoReplica` failed before and passed
   after. Evidence: `.run/qa/e2e-replica-before.log`, `e2e-replica-after.log`.
 - **QA-2 — live lab exceeded the renderer-port safety limit.** It submitted 120 requests
@@ -157,7 +157,7 @@ Evidence: `.run/qa/chaos.json`, `chaos.log`; first-run artifacts retained separa
 
 ## Step load, clock IDs and audit chain
 
-`bin/zalo load --users 1000 --conv-size 5 --steps 300,500,700,1000,1400 --step 20s`:
+`bin/chat load --users 1000 --conv-size 5 --steps 300,500,700,1000,1400 --step 20s`:
 
 | Rate (messages/s) | ACK p99 | Delivery p99 | Result |
 |---|---|---|---|
@@ -175,7 +175,7 @@ a failed latency step; the per-step verdict is the relevant capacity evidence.
 Postgres sampled at about 242% CPU during the failing step.
 
 `pnpm lab:zl-ids` passed its live server-clock / persisted-ID rollback case (1 test).
-`bin/zalo audit verify` passed: **5,940 rows**, head
+`bin/chat audit verify` passed: **5,940 rows**, head
 `ff606922e55dfb8fdac37135f56024026036a5c2ea29077c8f079a57d460ed04`.
 Evidence: `.run/qa/load-knee.json`, `load-knee.log`, `ids.log`, `audit.log`.
 
@@ -187,7 +187,7 @@ demo restart and kept all dependent stages inside the same long-running session.
 
 `pnpm e2e` packaged successfully and passed **61 tests** in **1.4 minutes**. Its six
 skips are the opt-in live-server cases. With healthy infrastructure restarted,
-`DESKFLOW_LIVE_ZALO=1 pnpm exec playwright test tests/e2e/live-zalo.spec.ts` passed
+`DESKFLOW_LIVE_CHAT=1 pnpm exec playwright test tests/e2e/live-chat.spec.ts` passed
 **all six** in **17.5s**, leaving no unexecuted live case from the standard run.
 Both commands ran as background jobs, serially, and did not overlap server drills or load.
 

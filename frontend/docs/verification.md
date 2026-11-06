@@ -24,7 +24,7 @@ code, then passed with the gate, including ordinary DB reconnects.
 | Renderer Vite build to `.run/renderer-check` | Passed |
 | `pnpm package` with Node 24 and local pnpm shim on PATH | Passed, unsigned macOS arm64 |
 | ASAR inspection | 14 entries; neither `sqlite.html` nor `preload-sqlite` present |
-| Standard Electron: `db.spec.ts`, `chat.spec.ts`, `web-chat.spec.ts`, `zalo-patterns.spec.ts` | 20 passed, zero skips |
+| Standard Electron: `db.spec.ts`, `chat.spec.ts`, `web-chat.spec.ts`, `chat-patterns.spec.ts` | 20 passed, zero skips |
 | `DESKFLOW_WEB_E2E_SERVER=localhost:7001` web-chat test | 1 passed, zero skips, standard Electron and Chromium |
 | Native packaged real-backend smoke test | Sign-in, history, send/ACK, normal quit/relaunch, history and composer draft retention passed |
 | Packaged Playwright fixture suites | 20 failed at launch; zero skips; details below |
@@ -68,11 +68,11 @@ at this common launch boundary, before its behavior assertions:
 | db | Isolation after identity switch |
 | db | Brokered ports never reach page |
 | web-chat | Browser/Electron ping-pong, refresh and bridge shutdown |
-| zalo-patterns | Monotonic IDs and request-key reuse |
-| zalo-patterns | Send stages and body-free logs |
-| zalo-patterns | Offline message survives chat-process crash |
-| zalo-patterns | Offline message survives full app restart |
-| zalo-patterns | Chat/DB brokered ports and replacement |
+| chat-patterns | Monotonic IDs and request-key reuse |
+| chat-patterns | Send stages and body-free logs |
+| chat-patterns | Offline message survives chat-process crash |
+| chat-patterns | Offline message survives full app restart |
+| chat-patterns | Chat/DB brokered ports and replacement |
 
 The native packaged check ran the unmodified artifact without debugging flags,
 using disposable `/private/tmp/chat-legacy-packaged-20261104` and
@@ -88,7 +88,7 @@ Local logs/artifacts are under ignored `.run/legacy-cleanup/mac-*.log`,
 `real-backend-packaged-results/`. Packaged Playwright coverage remains open;
 native smoke coverage and standard Electron tests are separate evidence.
 
-For the later real-backend runs, see [Zalo live verification](verification-live.md).
+For the later real-backend runs, see [Chat live verification](verification-live.md).
 
 Verified on 2026-10-26 on macOS arm64, Node v24.14.1 and pnpm 10.33.0.
 The standalone source was extracted from DeskFlow branch `feat/web-chat-pingpong`,

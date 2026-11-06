@@ -11,7 +11,7 @@ def context(event, message):
 def run(payload):
     event = payload.get("hook_event_name")
     if event in ("SessionStart", "SubagentStart"):
-        return context(event, "Read AGENTS.md and CLAUDE.md. Use .claude/skills/zalo-backend/SKILL.md for backend work. "
+        return context(event, "Read AGENTS.md and CLAUDE.md. Use .claude/skills/chat-backend/SKILL.md for backend work. "
                        "All agents report using docs/agent-output.md: result, changes, command evidence with counts/skips, "
                        "and remaining work. Preserve dirty changes. Test packages serially against the dedicated test DB; "
                        "never overlap shared container chaos or packaged Electron runs.")

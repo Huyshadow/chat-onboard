@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/huydang/backend/internal/metrics"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/metrics"
 )
 
 // outFrame is one frame waiting in a session's outbox.

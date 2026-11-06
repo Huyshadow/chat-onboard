@@ -1,4 +1,4 @@
-// The media service trusts the X-Zalo-User header, so like the chat socket it is only safe on this
+// The media service trusts the X-Chat-User header, so like the chat socket it is only safe on this
 // machine. Addresses only, never a name: "localhost" would go through the resolver.
 const BASE = /^http:\/\/(127\.0\.0\.1|\[::1\]):(\d{1,5})\/?$/;
 

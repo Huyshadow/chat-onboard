@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/redis/go-redis/v9"
@@ -124,7 +124,7 @@ func TestSnapshotOnFinalPageOnly(t *testing.T) {
 	}
 }
 
-// TestReceiptSendersLoadedOncePerRange (found by `zalo sim`, 1000 users): every DELIVERED and
+// TestReceiptSendersLoadedOncePerRange (found by `chat sim`, 1000 users): every DELIVERED and
 // READ asked Postgres "who sent the messages in (lo, hi]?". In a 200-member group the ~320
 // receipts one message brings back all ask about the same range, and each held a pool connection:
 // 83,000 receipts were shed in one run and "seen" p99 was 3.1s. The answer for a committed range

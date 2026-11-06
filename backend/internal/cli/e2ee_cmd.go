@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huydang/backend/internal/e2ee"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/e2ee"
 )
 
 // sealedContent is the plaintext inside a sealed message: the text and, for a file, everything

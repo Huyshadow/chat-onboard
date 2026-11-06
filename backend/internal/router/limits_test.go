@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/huydang/backend/internal/metrics"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/metrics"
 	"github.com/huydang/backend/internal/store"
 )
 

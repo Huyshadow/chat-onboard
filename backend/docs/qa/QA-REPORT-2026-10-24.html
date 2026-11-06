@@ -145,7 +145,7 @@
 <tr>
 <td>QA-1</td>
 <td>Fixed this continuation</td>
-<td>E2E inherited the demo read-replica URL while its primary used zalo_e2e. Isolated child processes now clear ZALO_PG_REPLICA; regression failed before and passed after.</td>
+<td>E2E inherited the demo read-replica URL while its primary used chat_e2e. Isolated child processes now clear CHAT_PG_REPLICA; regression failed before and passed after.</td>
 </tr>
 <tr>
 <td>QA-2</td>
@@ -837,7 +837,7 @@
 <p>Unit coverage does not prove Electron wiring. Main/preload/process spawning account for many remaining uncovered functions. Expanded engine stress (300 seeds / 327 tests) and real DAL recovery (300 seeds) passed in the previous session; they were not remeasured as network capacity in this continuation.</p>
 <details>
 <summary>Fresh server coverage totals</summary>
-<pre>ok  	github.com/huydang/backend/cmd/zalo	35.721s	coverage: 80.0% of statements
+<pre>ok  	github.com/huydang/backend/cmd/chat	35.721s	coverage: 80.0% of statements
 ok  	github.com/huydang/backend/internal/auth	1.531s	coverage: 93.0% of statements
 ok  	github.com/huydang/backend/internal/breaker	1.519s	coverage: 100.0% of statements
 ok  	github.com/huydang/backend/internal/bus	102.446s	coverage: 89.1% of statements
@@ -947,12 +947,12 @@ stdout | tests/lab/zl-client-ids.lab.ts &gt; lab: server-clock client ids agains
   ✓  24 tests/e2e/indexer.spec.ts:36:7 › M4 indexer › builds an index in a separate utility process (704ms)
   ✓  25 tests/e2e/indexer.spec.ts:64:7 › M4 indexer › an indexer killed mid-job fails the job as retryable, and a rebuild respawns it (859ms)
   ✓  26 tests/e2e/indexer.spec.ts:86:7 › M4 indexer › a renderer crash mid-job does not lose the job; a new window picks it up (994ms)
-  -  27 tests/e2e/live-zalo.spec.ts:93:7 › live backend stack › a: sign in, send, and a second client&#x27;s reply arrives
-  -  28 tests/e2e/live-zalo.spec.ts:119:7 › live backend stack › b: the DB process is killed mid-session, reads recover and a later send reaches the server once
-  -  29 tests/e2e/live-zalo.spec.ts:146:7 › live backend stack › c: a legacy store that matches the real history migrates, then live sync continues with no gap and no duplicate
-  -  30 tests/e2e/live-zalo.spec.ts:178:7 › live backend stack › d: a burst past the per-device rate limit commits every message once, in order
-  -  31 tests/e2e/live-zalo.spec.ts:209:7 › live backend stack › e: a member removed from a conversation gets forbidden, shown as a failed message, and the client stays usable
-  -  32 tests/e2e/live-zalo.spec.ts:250:7 › live backend stack › e2: removed before it ever synced, its inbox pointer still lists the conversation and SYNC is refused; the client still comes online
+  -  27 tests/e2e/live-chat.spec.ts:93:7 › live backend stack › a: sign in, send, and a second client&#x27;s reply arrives
+  -  28 tests/e2e/live-chat.spec.ts:119:7 › live backend stack › b: the DB process is killed mid-session, reads recover and a later send reaches the server once
+  -  29 tests/e2e/live-chat.spec.ts:146:7 › live backend stack › c: a legacy store that matches the real history migrates, then live sync continues with no gap and no duplicate
+  -  30 tests/e2e/live-chat.spec.ts:178:7 › live backend stack › d: a burst past the per-device rate limit commits every message once, in order
+  -  31 tests/e2e/live-chat.spec.ts:209:7 › live backend stack › e: a member removed from a conversation gets forbidden, shown as a failed message, and the client stays usable
+  -  32 tests/e2e/live-chat.spec.ts:250:7 › live backend stack › e2: removed before it ever synced, its inbox pointer still lists the conversation and SYNC is refused; the client still comes online
   ✓  33 tests/e2e/migration.spec.ts:134:7 › legacy chat store migration › a seeded legacy store migrates on launch: every parsed message listed, torn line absent, outbox sent once, files archived, flag set (922ms)
   ✓  34 tests/e2e/migration.spec.ts:161:7 › legacy chat store migration › a hidden sqlite window exists while migrating and is gone afterwards; the main window&#x27;s dal port goes to it, then to the DB (1.1s)
   ✓  35 tests/e2e/migration.spec.ts:181:7 › legacy chat store migration › reads answer through the hidden window for as long as it runs (2.4s)
@@ -984,10 +984,10 @@ stdout | tests/lab/zl-client-ids.lab.ts &gt; lab: server-clock client ids agains
   ✓  61 tests/e2e/workspaces.spec.ts:30:7 › M2 workspaces › the workspace survives a restart, then shows unavailable once deleted (503ms)
   ✓  62 tests/e2e/workspaces.spec.ts:40:7 › M2 workspaces › the home directory is refused (514ms)
   ✓  63 tests/e2e/workspaces.spec.ts:48:7 › M2 workspaces › forget removes the workspace for good (903ms)
-  ✓  64 tests/e2e/zalo-patterns.spec.ts:40:7 › Zalo PC patterns in DeskFlow › #send cliMsgId: ids come from the server clock, never go backwards, and a resend with the same request key reuses its id (845ms)
-  ✓  65 tests/e2e/zalo-patterns.spec.ts:69:7 › Zalo PC patterns in DeskFlow › #send stages: a send is logged stage by stage under its id, and its text never reaches the log (914ms)
-  ✓  66 tests/e2e/zalo-patterns.spec.ts:85:7 › Zalo PC patterns in DeskFlow › #send SAVE_TEMP_MSG: a message written offline survives a chat-process crash and reaches the server once (2.3s)
-  ✓  67 tests/e2e/zalo-patterns.spec.ts:113:7 › Zalo PC patterns in DeskFlow › #ipc port broker: chat and DB reads run over brokered ports, and neither port ever enters the page, even when it is replaced (2.2s)
+  ✓  64 tests/e2e/chat-patterns.spec.ts:40:7 › Chat PC patterns in DeskFlow › #send cliMsgId: ids come from the server clock, never go backwards, and a resend with the same request key reuses its id (845ms)
+  ✓  65 tests/e2e/chat-patterns.spec.ts:69:7 › Chat PC patterns in DeskFlow › #send stages: a send is logged stage by stage under its id, and its text never reaches the log (914ms)
+  ✓  66 tests/e2e/chat-patterns.spec.ts:85:7 › Chat PC patterns in DeskFlow › #send SAVE_TEMP_MSG: a message written offline survives a chat-process crash and reaches the server once (2.3s)
+  ✓  67 tests/e2e/chat-patterns.spec.ts:113:7 › Chat PC patterns in DeskFlow › #ipc port broker: chat and DB reads run over brokered ports, and neither port ever enters the page, even when it is replaced (2.2s)
 
   6 skipped
   61 passed (1.4m)
@@ -1000,12 +1000,12 @@ Running 6 tests using 1 worker
 
 (node:97225) Warning: The &#x27;NO_COLOR&#x27; env is ignored due to the &#x27;FORCE_COLOR&#x27; env being set.
 (Use `node --trace-warnings ...` to show where the warning was created)
-  ✓  1 tests/e2e/live-zalo.spec.ts:93:7 › live backend stack › a: sign in, send, and a second client&#x27;s reply arrives (1.6s)
-  ✓  2 tests/e2e/live-zalo.spec.ts:119:7 › live backend stack › b: the DB process is killed mid-session, reads recover and a later send reaches the server once (3.5s)
-  ✓  3 tests/e2e/live-zalo.spec.ts:146:7 › live backend stack › c: a legacy store that matches the real history migrates, then live sync continues with no gap and no duplicate (1.4s)
-  ✓  4 tests/e2e/live-zalo.spec.ts:178:7 › live backend stack › d: a burst past the per-device rate limit commits every message once, in order (7.2s)
-  ✓  5 tests/e2e/live-zalo.spec.ts:209:7 › live backend stack › e: a member removed from a conversation gets forbidden, shown as a failed message, and the client stays usable (2.4s)
-  ✓  6 tests/e2e/live-zalo.spec.ts:250:7 › live backend stack › e2: removed before it ever synced, its inbox pointer still lists the conversation and SYNC is refused; the client still comes online (1.1s)
+  ✓  1 tests/e2e/live-chat.spec.ts:93:7 › live backend stack › a: sign in, send, and a second client&#x27;s reply arrives (1.6s)
+  ✓  2 tests/e2e/live-chat.spec.ts:119:7 › live backend stack › b: the DB process is killed mid-session, reads recover and a later send reaches the server once (3.5s)
+  ✓  3 tests/e2e/live-chat.spec.ts:146:7 › live backend stack › c: a legacy store that matches the real history migrates, then live sync continues with no gap and no duplicate (1.4s)
+  ✓  4 tests/e2e/live-chat.spec.ts:178:7 › live backend stack › d: a burst past the per-device rate limit commits every message once, in order (7.2s)
+  ✓  5 tests/e2e/live-chat.spec.ts:209:7 › live backend stack › e: a member removed from a conversation gets forbidden, shown as a failed message, and the client stays usable (2.4s)
+  ✓  6 tests/e2e/live-chat.spec.ts:250:7 › live backend stack › e2: removed before it ever synced, its inbox pointer still lists the conversation and SYNC is refused; the client still comes online (1.1s)
 
   6 passed (17.5s)
 </pre>

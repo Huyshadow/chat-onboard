@@ -15,7 +15,7 @@ The user accepted the reviewed whole-backend Clean Architecture spec and impleme
 
 ## Decisions and changes
 
-Use layers across the whole backend: `domain` for entities/values/pure rules; `application` for use cases; `application/ports` for interfaces; `adapter` for controllers, transport mapping and clients; `infrastructure` for concrete I/O implementations; `cmd/zalo` for dependency wiring and process lifecycle. Controllers are inbound adapters, not a separate mandatory folder. Concrete repositories are outbound adapters located under infrastructure. The target covers client/load/simulation/operational Go code too; DeskFlow source remains outside scope.
+Use layers across the whole backend: `domain` for entities/values/pure rules; `application` for use cases; `application/ports` for interfaces; `adapter` for controllers, transport mapping and clients; `infrastructure` for concrete I/O implementations; `cmd/chat` for dependency wiring and process lifecycle. Controllers are inbound adapters, not a separate mandatory folder. Concrete repositories are outbound adapters located under infrastructure. The target covers client/load/simulation/operational Go code too; DeskFlow source remains outside scope.
 
 Two review findings were corrected in both documents:
 
@@ -48,5 +48,5 @@ No runtime version or service/environment availability was established in this h
 1. Confirm the working directory, branch and dirty state above. Read `AGENTS.md`, `CLAUDE.md`, the backend skill, `docs/agent-output.md`, the accepted spec and plan. Use the applicable execution workflow; document the execution method accurately. The documents have been accepted, so do not restart design approval.
 2. Preserve and checkpoint the accepted documentation before implementation so Task 1 changes can be reviewed separately. Do not discard existing modifications or sync/merge main without a request.
 3. Begin Task 1: record runtime/service availability and baseline contracts; add architecture guardrails; move wire codecs with compatible bridges; capture baseline tests and a healthy scenario. No tasks have already been executed.
-4. Inspect `ZALO_TEST_DB` / `ZALO_TEST_REDIS_DB` overrides before integration tests. Use test-only DBs and `-p 1`; report all skipped service coverage. Do not disrupt demos or run chaos/destructive drills without separately coordinated scope.
+4. Inspect `CHAT_TEST_DB` / `CHAT_TEST_REDIS_DB` overrides before integration tests. Use test-only DBs and `-p 1`; report all skipped service coverage. Do not disrupt demos or run chaos/destructive drills without separately coordinated scope.
 5. Keep roles buildable through every task, follow the plan's focused tests and commit boundaries, and report evidence using `docs/agent-output.md`. No push, merge or deployment is part of the accepted plan.

@@ -1,4 +1,4 @@
-// Package migrations ships the schema inside the binary, so `zalo migrate` works from any
+// Package migrations ships the schema inside the binary, so `chat migrate` works from any
 // directory and the tests can create the schema without knowing file paths.
 package migrations
 

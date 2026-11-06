@@ -1,0 +1,70 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"flag"
+	"net"
+	"net/http"
+	"strings"
+
+	"github.com/huydang/backend/internal/cs"
+	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/registry"
+	"github.com/huydang/backend/internal/tlsx"
+)
+
+// runCS starts a Connection Server.
+func runCS(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("cs", flag.ExitOnError)
+	node := fs.String("node", "cs-1", "node name (also its Redis channel cs:<node>)")
+	listen := fs.String("listen", "127.0.0.1:7001", "TCP listen address for clients (loopback by default)")
+	cores := fs.String("core", "http://127.0.0.1:8001", "comma-separated core URLs")
+	mediaURL := fs.String("media", "", "media base URL announced in HELLO_OK (default: the first --core)")
+	admin := fs.String("admin", "", "HTTP address for /healthz, /readyz, /debug/vars and pprof, e.g. 127.0.0.1:9101 (off if empty)")
+	sendRate := fs.Float64("send-rate", 0, "per-device SENDs per second (0: cs.DefaultSendRate; negative turns the limit off)")
+	sendBurst := fs.Int("send-burst", 0, "per-device burst above --send-rate (0: cs.DefaultSendBurst)")
+	drainDelay := fs.Duration("drain-delay", defaultDrainDelay, "after SIGTERM, fail /readyz and keep serving this long before closing sockets (ZL-M7)")
+	tlsCert := fs.String("tls-cert", "", "serve clients over TLS 1.3 with this certificate (ZL-M8; see `chat cert`)")
+	tlsKey := fs.String("tls-key", "", "the key for --tls-cert")
+	fs.Parse(args)
+	ctx, draining := drainAfter(ctx, *drainDelay)
+	coreList := strings.Split(*cores, ",")
+	if *mediaURL == "" {
+		*mediaURL = coreList[0]
+	}
+	setLogger(*node, "cs")
+
+	rdb := redisClient()
+	defer rdb.Close()
+	if err := cs.CheckNodeFree(ctx, rdb, *node); err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	if *tlsCert != "" {
+		conf, err := tlsx.ServerConfig(*tlsCert, *tlsKey)
+		if err != nil {
+			return err
+		}
+		ln = tls.NewListener(ln, conf)
+	}
+	srv := cs.New(cs.Config{Node: *node, Cores: coreList,
+		Registry: registry.New(rdb), Redis: rdb, MediaURL: *mediaURL, SendRate: *sendRate, SendBurst: *sendBurst,
+		AuthSecret: authSecret()})
+	metrics.Gauge("cs_sessions", func() any { return srv.Sessions() })
+	if *admin != "" {
+		mux := http.NewServeMux()
+		addOps(mux, map[string]check{
+			"redis":        func(c context.Context) error { return rdb.Ping(c).Err() },
+			"subscription": func(context.Context) error { return srv.Subscribed() },
+			"draining":     draining,
+		})
+		adm := newServer(*admin, mux)
+		go adm.ListenAndServe()
+		defer adm.Close()
+	}
+	return srv.Serve(ctx, ln)
+}

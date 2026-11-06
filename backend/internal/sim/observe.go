@@ -296,7 +296,7 @@ func sampleMachine(ctx context.Context, _ string) []string { return load.SampleM
 
 // Print writes the report a person reads: latency per phase, the SLO table, and the evidence.
 func (rep *Report) Print(w io.Writer) {
-	fmt.Fprintf(w, "\n== zalo sim %s: %d users, %d 1-1 chats, %d groups (biggest %d), %s ==\n",
+	fmt.Fprintf(w, "\n== chat sim %s: %d users, %d 1-1 chats, %d groups (biggest %d), %s ==\n",
 		rep.Run, rep.Graph.Users, rep.Graph.OneToOne, rep.Graph.Groups, rep.Graph.BigGroup, rep.Duration.Round(time.Second))
 	metrics := make([]string, 0, len(rep.Latency))
 	for m := range rep.Latency {

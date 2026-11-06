@@ -18,10 +18,10 @@ scripts/qa.sh electron              # DeskFlow's Electron e2e: opens windows, ru
 | `gate` | `go vet` and `go test -race` on every package with Postgres, Redis, Kafka, the replica and etcd (no skips) | U-Z* |
 | `deskflow` | `pnpm lint && pnpm typecheck && pnpm test && pnpm stress` | U-D*, S-D* |
 | `e2e` | `scripts/e2e.sh --fg`: every README demo and Kafka drill against real processes, plus `TestDeskFlowLive` | F*, K*, R*, I-1 |
-| `live` | DeskFlow's live lab (`tests/lab/zalo-live.lab.ts`) against the demo cluster | I* |
-| `sim` | `zalo sim`: 1000 people for a day, 20 of them DeskFlow runtimes, healthy cluster | P*, O*, I-7 |
+| `live` | DeskFlow's live lab (`tests/lab/chat-live.lab.ts`) against the demo cluster | I* |
+| `sim` | `chat sim`: 1000 people for a day, 20 of them DeskFlow runtimes, healthy cluster | P*, O*, I-7 |
 | `chaos` | the same day, cs-2 and core-1 killed and restarted mid-peak | C* |
-| `electron` | DeskFlow's packaged app under Playwright (`pnpm e2e`; `DESKFLOW_LIVE_ZALO=1` adds the live spec) | E* |
+| `electron` | DeskFlow's packaged app under Playwright (`pnpm e2e`; `DESKFLOW_LIVE_CHAT=1` adds the live spec) | E* |
 
 ## Unit (U)
 
@@ -40,7 +40,7 @@ Redis, Kafka through `internal/testenv`). Uncovered functions are listed with th
 | U-Z8 | Kafka pump, consumer, DLQ, exactly-once counter | `internal/bus`, `internal/stats` |
 | U-Z9 | Auth tokens, E2EE primitives, key directory, audit chain | `internal/auth`, `e2ee`, `keys`, `store/audit.go` |
 | U-Z10 | zcli: outbox persisted before write, window, go-back-N, gap SYNC | `internal/cli` |
-| U-Z11 | Every role's flags, startup, shutdown, ops endpoints | `cmd/zalo` |
+| U-Z11 | Every role's flags, startup, shutdown, ops endpoints | `cmd/chat` |
 | U-Z12 | Load and sim tools: open-loop schedule, cursor/dedupe logic, receipts, SLO judge, log audit | `internal/load`, `internal/sim` |
 | U-D1 | Chat engine, client, frame decoder, ids from the server clock, backoff | `tests/unit/chat-*.test.ts` |
 | U-D2 | Encrypted SQLite DAL, key store, migration of the legacy store | `tests/unit/db-*.test.ts`, `migrator`, `legacy-*` |
@@ -57,7 +57,7 @@ Redis, Kafka through `internal/testenv`). Uncovered functions are listed with th
 | S-D2 | Engine on the real DAL with refused writes and crashes | a cursor never claims a message not on disk |
 | S-D3 | 1 000 overlapping saves, 20 000 hostile router calls, a million ids | no torn file, no path leak, ids unique |
 | S-D4 | 12 writers on one note, rebuild during edits | etags won once, index matches the disk |
-| S-Z1 | `zalo load` step test (README "Load and stress test") | knee recorded, 0 lost |
+| S-Z1 | `chat load` step test (README "Load and stress test") | knee recorded, 0 lost |
 
 ## Functional (F): README demos against real processes (`e2e/direct_test.go`)
 
@@ -95,11 +95,11 @@ K-9 counter survives replay (`TestKafkaSendDeliverCount`, `TestDrill1…9`).
 | I-4 | A failed SYNC (ref-less ERROR + conv_id) restarts catch-up | live lab case 4 |
 | I-5 | Rate limit reaches v1 as `retry`; a 120-message burst all commits | live lab case 5 |
 | I-6 | File via the media URL from HELLO_OK; SEND carries only the reference | live lab case 6 |
-| I-7 | 20 DeskFlow runtimes in a 1000-user day: complete history, no dupes, all ACKed, latency SLOs | `sim` stage, `tests/lab/zalo-fleet.lab.ts` |
+| I-7 | 20 DeskFlow runtimes in a 1000-user day: complete history, no dupes, all ACKed, latency SLOs | `sim` stage, `tests/lab/chat-fleet.lab.ts` |
 | I-8 | Server-clock client ids across a restart with the clock rolled back | `pnpm lab:zl-ids` |
-| I-9 | The packaged app: send/receive, DB process kill, legacy migration, rate limit, removed member | `tests/e2e/live-zalo.spec.ts` (electron, `DESKFLOW_LIVE_ZALO=1`) |
+| I-9 | The packaged app: send/receive, DB process kill, legacy migration, rate limit, removed member | `tests/e2e/live-chat.spec.ts` (electron, `DESKFLOW_LIVE_CHAT=1`) |
 
-## Performance and SLOs (P): `zalo sim`, 1000 people
+## Performance and SLOs (P): `chat sim`, 1000 people
 
 The day: 20s login storm → 2 min steady (1 message / 20s per online person) → 1 min peak (1 / 5s) with 30% of sockets
 dropped at once halfway → 30s cooldown. 5%/min churn (offline 5-40s, back with INBOX→SYNC catch-up), 60% read what
@@ -150,8 +150,8 @@ send stages), perf budgets. Opens windows: run it with the screen free.
 
 | ID | Case | Where |
 |---|---|---|
-| L-1 | Node logs audited per run: lines per level, distinct WARN/ERROR messages, panics, races | `zalo sim` report `logs` |
+| L-1 | Node logs audited per run: lines per level, distinct WARN/ERROR messages, panics, races | `chat sim` report `logs` |
 | L-2 | `/debug/vars` counters diffed over the run (sends, rate_limited, breaker_open, cs_outbox_full, retries) | `vars_delta` |
-| L-3 | Server-side histograms and burn rate | `bin/zalo slo --url … --window 30s` |
+| L-3 | Server-side histograms and burn rate | `bin/chat slo --url … --window 30s` |
 | L-4 | DeskFlow: no `error` log line in the fleet, send stages logged, message text never in a log | fleet lab `log_levels`, `#send stages` e2e |
-| L-5 | Hash-chained audit log verifies | `bin/zalo audit verify` |
+| L-5 | Hash-chained audit log verifies | `bin/chat audit verify` |

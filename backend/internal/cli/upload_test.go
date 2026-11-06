@@ -45,7 +45,7 @@ func TestUploadResumes(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	data := bytes.Repeat([]byte("zalo"), (2*media.ChunkSize+100)/4)
+	data := bytes.Repeat([]byte("chat"), (2*media.ChunkSize+100)/4)
 	path := filepath.Join(t.TempDir(), "clip.mp4")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)

@@ -9,16 +9,16 @@ jobs:
     services:
       postgres:
         image: postgres:17-alpine
-        env: { POSTGRES_USER: zalo, POSTGRES_PASSWORD: zalo, POSTGRES_DB: zalo }
+        env: { POSTGRES_USER: chat, POSTGRES_PASSWORD: chat, POSTGRES_DB: chat }
         ports: ["55432:5432"]
-        options: --health-cmd "pg_isready -U zalo" --health-interval 2s --health-retries 30
+        options: --health-cmd "pg_isready -U chat" --health-interval 2s --health-retries 30
       redis:
         image: redis:7-alpine
         ports: ["56379:6379"]
         options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
     env:
-      ZALO_PG: postgres://zalo:zalo@localhost:55432/zalo
-      ZALO_REDIS: localhost:56379
+      CHAT_PG: postgres://chat:chat@localhost:55432/chat
+      CHAT_REDIS: localhost:56379
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

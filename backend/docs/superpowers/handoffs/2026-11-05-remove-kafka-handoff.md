@@ -23,7 +23,7 @@ Branch state: only `ca-01` and `ca-02` are on origin; `ca-03` and this branch ar
 ## Decisions already made (do not reopen)
 
 - Remove Kafka first, as the plan's Tasks 1 to 6; continue Clean Architecture Tasks 3 to 6 and 8 to 14 afterwards. Task 7 of the old plan becomes a "removed" stub; Tasks 8 to 14 keep their numbers.
-- Drop the `zalo stats` role (its only input was Kafka). Keep the schema untouched, including the outbox `partition` column.
+- Drop the `chat stats` role (its only input was Kafka). Keep the schema untouched, including the outbox `partition` column.
 - `parsePeer` accepts old three-field peer entries (`node|addr|mode`) and ignores the third field.
 - Old Kafka milestone docs stay as history with a "superseded" banner.
 - The frontend `tests/live` cleanup is a separate PR/branch (plan Task 7) and must land with or after the backend compose change.
@@ -40,7 +40,7 @@ The user has not chosen an execution method. Recommended was native, one task at
 ## Environment
 
 - Go 1.26.10. On the Mac the earlier sessions used `/private/tmp/backend-ca-toolchain/go/bin/go`.
-- `ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo`, `ZALO_REDIS=localhost:56379`, `ZALO_TEST_DB=zalo_ca_verify`, `ZALO_TEST_REDIS_DB=12`. Never touch the demo DB `zalo` or Redis DB 0. Run packages with `-p 1`.
+- `CHAT_PG=postgres://chat:chat@localhost:55432/chat`, `CHAT_REDIS=localhost:56379`, `CHAT_TEST_DB=chat_ca_verify`, `CHAT_TEST_REDIS_DB=12`. Never touch the demo DB `chat` or Redis DB 0. Run packages with `-p 1`.
 - Latest frontend branches were 14, 15 and 16 (`refactor/frontend-architecture-16-layer-docs`) and are moving because another session is active. Pin the SHA when you run the frontend e2e.
 - The Clean Architecture docs mention a worktree at `/Users/lap15231/.codex/worktrees/16e9/...`; it is not reachable from every session. Work from this branch in a fresh worktree.
 

@@ -51,7 +51,7 @@ describe('media client against a fake ZL-M3', () => {
     const f = file(CHUNK * 3 + 17);
     const { mediaId } = await uploadFile({ file: f.meta, api: t.client, read: f.read, delay: noDelay });
     expect(t.uploads.get(mediaId)!.data).toEqual(f.bytes);
-    expect(t.seen.every((r) => r.headers['x-zalo-user'] === 'bob' && r.headers['x-zalo-device'] === 'pc')).toBe(true);
+    expect(t.seen.every((r) => r.headers['x-chat-user'] === 'bob' && r.headers['x-chat-device'] === 'pc')).toBe(true);
     expect(await t.client.getRange(mediaId, CHUNK - 5, CHUNK + 5)).toEqual(f.bytes.subarray(CHUNK - 5, CHUNK + 5));
   });
 

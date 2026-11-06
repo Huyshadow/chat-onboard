@@ -292,7 +292,7 @@ func serverRoot(pkg string) bool {
 }
 
 // Walk transitively: a wrapper around clientcrypto is still a crypto dependency.
-// cmd/zalo composes both CLI and server roles, so it is not a server root itself.
+// cmd/chat composes both CLI and server roles, so it is not a server root itself.
 func serverCryptoViolations(graph importGraph) []string {
 	var issues []string
 	for root := range graph {

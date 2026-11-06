@@ -1,5 +1,5 @@
 # kind cluster for scripts/k8s.sh (ZL-M8 A17): one node; the CS and Postgres NodePorts are mapped
-# to the host (127.0.0.1 only) so `zalo load` and zcli reach whichever pod is ready, across a
+# to the host (127.0.0.1 only) so `chat load` and zcli reach whichever pod is ready, across a
 # rolling restart (a kubectl port-forward pins one pod and dies with it).
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4

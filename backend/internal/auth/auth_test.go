@@ -44,7 +44,7 @@ func TestTokenRefusals(t *testing.T) {
 	good := mint(t)
 	parts := strings.Split(good, ".")
 	none := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." + parts[1] + "."
-	forged := parts[0] + "." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"bob","dev":"phone","iss":"zalo-login","aud":"zalo","iat":1800000000,"exp":1800000600}`)) + "." + parts[2]
+	forged := parts[0] + "." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"bob","dev":"phone","iss":"chat-login","aud":"chat","iat":1800000000,"exp":1800000600}`)) + "." + parts[2]
 	cases := []struct {
 		name  string
 		token string
@@ -76,7 +76,7 @@ func signed(at time.Time) *http.Request {
 	return r
 }
 
-// TestSignedIdentityHeaders (ZL-M7 A9): the core used to trust X-Zalo-User from anyone who
+// TestSignedIdentityHeaders (ZL-M7 A9): the core used to trust X-Chat-User from anyone who
 // could reach its port. Now the CS signs user, device, method, path and time with the shared
 // secret, and the core refuses a call whose identity was edited, whose signature is missing, or
 // that is older than the replay window.

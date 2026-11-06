@@ -1,6 +1,6 @@
 # ZL-M8 "distributed-systems lab": saga, read replica, etcd leases, Kubernetes
 
-**Date:** 2026-10-24 · **Branch:** `zl-m7-handbook` (continues ZL-M7) · **Checklist:** `SRC/learning/zalo/HANDBOOK-CHECKLIST.md`
+**Date:** 2026-10-24 · **Branch:** `zl-m7-handbook` (continues ZL-M7) · **Checklist:** `SRC/learning/chat/HANDBOOK-CHECKLIST.md`
 items A15, A16, A17, A18.
 
 ## Work packages
@@ -10,7 +10,7 @@ items A15, A16, A17, A18.
 | A15 | ch11 §11.6 saga, drill 1 | Media processing saga: `media_jobs` started in `CompleteMedia`'s tx; `store.RunJob` claims (SKIP LOCKED) and commits one step with the next; scan → preview → done; permanent failure → compensation (delete preview, `media.state = rejected`, audit); quarantined files never served/attachable; worker on every core | `TestSagaHappyPath`, `TestSagaCompensatesOnScanFailure`, `TestSagaResumesAfterCrash`, `TestScannerFindsSignatureAcrossReads` (mutation-checked: a non-permanent scan failure fails the compensation test) |
 | A18 | ch09 replication, RYW | Compose profile `replica` (pg_basebackup -R, `recovery_min_apply_delay=2s`, own `pg_hba.conf`); `--pg-replica`; `router.syncRange` serves pages from the replica and re-reads a short page that stops below the primary's `MAX(seq)` | `TestSyncReadsYourWrites`, `TestSyncServedByReplicaWhenFresh` (wait on WAL LSN, not row counts) |
 | A16 | ch10 consensus, fencing | `leaseBackend` interface (redis = previous Lua scripts unchanged; etcd = v3 JSON gateway, no new dependency); epoch = 2^40 + create revision; one etcd lease per core kept alive per tick; `--lease etcd`; compose profile `etcd` | `TestEtcdEpochsOnlyGrow` (mutation-checked: dropping the compare fails it), `TestEtcdPausedOwnerIsFenced`, `TestEtcdFairShare`; every existing lease test unchanged on Redis; live two-core run |
-| A17 | ch14 | `deploy/k8s/zalo.yaml` (core StatefulSet, CS Deployment, probes, PDBs, grace periods, NodePorts), `deploy/k8s/kind.yaml`, `scripts/k8s.sh up/drill/status/down` with a private kubeconfig | Drill: rolling restart of all cores then all CS under `zalo load` → 3,600/3,600 ACKed, 0 lost, 0 duplicates |
+| A17 | ch14 | `deploy/k8s/chat.yaml` (core StatefulSet, CS Deployment, probes, PDBs, grace periods, NodePorts), `deploy/k8s/kind.yaml`, `scripts/k8s.sh up/drill/status/down` with a private kubeconfig | Drill: rolling restart of all cores then all CS under `chat load` → 3,600/3,600 ACKed, 0 lost, 0 duplicates |
 
 ## Decisions
 
@@ -36,7 +36,7 @@ items A15, A16, A17, A18.
   only honest "caught up".
 - `kind load` cannot load the official multi-platform `postgres`/`redis` images; the node pulls them itself.
 - **TLS on the client socket** (handbook ch07, the one chapter with no code until then): `internal/tlsx`
-  (TLS 1.3 server/client configs, self-signed P-256 certificates), `zalo cert`, CS `--tls-cert/--tls-key`, zcli
+  (TLS 1.3 server/client configs, self-signed P-256 certificates), `chat cert`, CS `--tls-cert/--tls-key`, zcli
   `--tls-ca`. Pinned by `TestTLSRoundTrip`, `TestTLSRefusesAnUntrustedServer`, `TestSendAckOverTLS`; checked live (a
   plain client is refused, a TLS client's message commits).
 - **ZL-M7's A1 fsync made the client slow**: every Save fsynced twice (F_FULLFSYNC on macOS), including cursor moves

@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Gate before every commit: `go vet ./... && go test -p 1 -race ./...` with `ZALO_PG`, `ZALO_REDIS`, `ZALO_KAFKA` set; no `did NOT run` lines.
+- Gate before every commit: `go vet ./... && go test -p 1 -race ./...` with `CHAT_PG`, `CHAT_REDIS`, `CHAT_KAFKA` set; no `did NOT run` lines.
 - Teaching comments: every new function says what, why, and which edge/node; every new test names the failure scenario it pins.
 - Schema changes are appended to `migrations/001_init.sql` under a `-- … (ZL-M6)` header, idempotent.
 - `sequencer.Partitions` stays 16; record key, `store.Append` step order and frame layout stay unchanged.
@@ -32,7 +32,7 @@
 
 ### Task 1 (WP0): Gate, toolchain, cheap security fixes
 
-**Files:** `go.mod`/`go.sum`; create `internal/httpx/httpx.go` + `httpx_test.go`; modify `internal/router/router.go`, `internal/media/media.go`, `internal/cs/cs.go`, `cmd/zalo/main.go`, `docker-compose.yml`, `scripts/demo.sh`, `migrations/001_init.sql`, `internal/testenv/testenv.go` (+`Eventually`), the four poll-helper call sites, `internal/bus/replay_test.go`, `internal/bus/pumps_test.go`, `.github/workflows/gate.yml`, README.
+**Files:** `go.mod`/`go.sum`; create `internal/httpx/httpx.go` + `httpx_test.go`; modify `internal/router/router.go`, `internal/media/media.go`, `internal/cs/cs.go`, `cmd/chat/main.go`, `docker-compose.yml`, `scripts/demo.sh`, `migrations/001_init.sql`, `internal/testenv/testenv.go` (+`Eventually`), the four poll-helper call sites, `internal/bus/replay_test.go`, `internal/bus/pumps_test.go`, `.github/workflows/gate.yml`, README.
 
 **Interfaces produced:**
 - `httpx.NewClient(timeout time.Duration) *http.Client` (shared `Transport`: MaxIdleConnsPerHost 100, IdleConnTimeout 90s)
@@ -82,9 +82,9 @@
 
 ### Task 5 (WP3): Operability baseline
 
-**Files:** create `internal/metrics/metrics.go` (expvar: `sends` map by code, `fanout_inflight`, `fanout_ms_sum`/`fanout_count`, `partitions_owned` func, `outbox_size` func, `cs_sessions`, `cs_outbox_full`, `cs_maxconns_rejects`, `sync_pages_cut`, `pump_retries`, `delivery_retries`, `rate_limited`); `cmd/zalo/main.go` (`/healthz`, `/readyz`, `/debug/vars`, `/debug/pprof/`, `slog.With("node","role")`); CS `--admin` flag; `scripts/demo.sh status` reads `/readyz`.
+**Files:** create `internal/metrics/metrics.go` (expvar: `sends` map by code, `fanout_inflight`, `fanout_ms_sum`/`fanout_count`, `partitions_owned` func, `outbox_size` func, `cs_sessions`, `cs_outbox_full`, `cs_maxconns_rejects`, `sync_pages_cut`, `pump_retries`, `delivery_retries`, `rate_limited`); `cmd/chat/main.go` (`/healthz`, `/readyz`, `/debug/vars`, `/debug/pprof/`, `slog.With("node","role")`); CS `--admin` flag; `scripts/demo.sh status` reads `/readyz`.
 
-- [ ] `TestReadyz` (cmd/zalo): handler with a Redis client on a closed port → 503 JSON `{"ok":false,"redis":"…"}`; with real infra → 200.
+- [ ] `TestReadyz` (cmd/chat): handler with a Redis client on a closed port → 503 JSON `{"ok":false,"redis":"…"}`; with real infra → 200.
 - [ ] `TestSendCounted`, `TestOutboxFullCounted` (cs): counter increments.
 - [ ] README "Operating it" section, Health check + RED metrics rows. Gate, commit `feat(ops): health, readiness, expvar metrics, pprof, node-tagged logs (ZL-M6 WP3)`.
 
@@ -110,14 +110,14 @@
 
 **Files:** `proto/envelope.go` (moved `Envelope`, `Target`, `Channel`, headers); `cs` drops `router`/`fanout` imports; `store.Store.SkipNotify`; `store.PartitionCount(ctx)`; `main.go` guards.
 
-- [ ] `TestDuplicateCoreRefused`, `TestMixedModeRefused` (sequencer `Claim`), `TestDuplicateCSRefused` (cs NUMSUB), `TestChaosFlagWrongMode` + `TestPartitionCountChecked` (cmd/zalo `validateCore`).
+- [ ] `TestDuplicateCoreRefused`, `TestMixedModeRefused` (sequencer `Claim`), `TestDuplicateCSRefused` (cs NUMSUB), `TestChaosFlagWrongMode` + `TestPartitionCountChecked` (cmd/chat `validateCore`).
 - [ ] README "Switching modes" (enforced), Known limits L1 + L2. Gate, commit `feat(guards): refuse duplicate nodes, mixed bus modes, wrong chaos flags (ZL-M6 WP6)`.
 
 ### Task 9 (WP7): Shutdown correctness
 
-**Files:** `main.go` (lease loop on its own context, cancelled after `rt.Wait`; `Release` with 2s deadline; `ZALO_REDIS_DB`), `router.Wait` sets closing, `cs.Serve` waits for sessions.
+**Files:** `main.go` (lease loop on its own context, cancelled after `rt.Wait`; `Release` with 2s deadline; `CHAT_REDIS_DB`), `router.Wait` sets closing, `cs.Serve` waits for sessions.
 
-- [ ] `TestCoreDrainKeepsLeases` (cmd/zalo, in-process `runCore` on test DB/Redis DB 1): a chunk PUT trickles for 4s across the shutdown; leases still ours at 3.5s; released at the end.
+- [ ] `TestCoreDrainKeepsLeases` (cmd/chat, in-process `runCore` on test DB/Redis DB 1): a chunk PUT trickles for 4s across the shutdown; leases still ours at 3.5s; released at the end.
 - [ ] `TestCSShutdownCleansRegistry`.
 - [ ] README Graceful drain row, step 12. Gate, commit `fix(shutdown): leases renew through the drain, CS cleans up before exit (ZL-M6 WP7)`.
 
@@ -141,14 +141,14 @@ D1–D4, D10–D12, Q1 (`statusFor`), Q2 (`convFlight`), Q6, Q8, Q10. Pure moves
 
 ### Task 13: End-to-end suite (all demos and drills)
 
-**Files:** create `e2e/harness_test.go` (build tag `e2e`: build binary, `zalo_e2e` DB, Redis DB 2, prefix `e2e.`, ports 17001/17002 CS, 18001–18003 core, process control, zcli driver with `expect(regexp, timeout)`), `e2e/direct_test.go` (demos 1–9 + ZL-M6 scenarios), `e2e/kafka_test.go` (drills 1–9), `scripts/e2e.sh` (runs in background, writes `.run/e2e.log`).
+**Files:** create `e2e/harness_test.go` (build tag `e2e`: build binary, `chat_e2e` DB, Redis DB 2, prefix `e2e.`, ports 17001/17002 CS, 18001–18003 core, process control, zcli driver with `expect(regexp, timeout)`), `e2e/direct_test.go` (demos 1–9 + ZL-M6 scenarios), `e2e/kafka_test.go` (drills 1–9), `scripts/e2e.sh` (runs in background, writes `.run/e2e.log`).
 
 - [ ] Every README demo and drill has a test named after it; long ones (drill 6: 45s session timeout, drill 8: compaction) are included.
 - [ ] Run in the background; all pass. Commit `test(e2e): every demo and drill against real processes (ZL-M6)`.
 
 ### Task 14: DeskFlow integration check
 
-**Files (DeskFlow repo, left uncommitted):** `tests/lab/zalo-live.lab.ts`.
+**Files (DeskFlow repo, left uncommitted):** `tests/lab/chat-live.lab.ts`.
 
 - [ ] DeskFlow's real `client.ts` + engine against a live stack: v1 HELLO, INBOX→SYNC across byte-cut pages (200 quote-heavy messages), send→ACK, DELIVER from zcli, recall shown as v1 text, ref-less SYNC error restarts catch-up, rate limit → retry not failed, `localhost` dial.
 - [ ] Report results; no commit in DeskFlow.

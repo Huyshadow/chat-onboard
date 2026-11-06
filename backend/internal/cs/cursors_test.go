@@ -58,7 +58,7 @@ func startSlowCursorCS(t *testing.T) (string, *slowCursorCore) {
 	return ln.Addr().String(), fc
 }
 
-// TestSendIsNotQueuedBehindCursorUpdates (found by `zalo sim`, 1000 users): a socket's frames
+// TestSendIsNotQueuedBehindCursorUpdates (found by `chat sim`, 1000 users): a socket's frames
 // were all relayed in order on its reader goroutine, so a SEND waited for every DELIVERED and READ
 // the device had sent before it. A busy group member sends a DELIVERED every 300ms, and at peak
 // those core calls put the "✓ sent" p99 at 600ms although the core answered SENDs in 5ms.

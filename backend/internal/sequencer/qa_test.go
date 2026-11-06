@@ -17,7 +17,7 @@ func TestNewEtcdLeasesUsesEtcdEpochs(t *testing.T) {
 	l := NewEtcdLeases(testenv.Redis(t), testenv.EtcdURL(t), "core-qa", "http://qa", nil)
 	e, ok, err := l.TryAcquire(ctx, 15)
 	if err != nil || !ok {
-		t.Skipf("partition 15 in the shared /zalo/seq/ namespace is taken or etcd is unhappy: %v %v", ok, err)
+		t.Skipf("partition 15 in the shared /chat/seq/ namespace is taken or etcd is unhappy: %v %v", ok, err)
 	}
 	defer l.Release(ctx)
 	if e <= EtcdEpochBase {
@@ -54,7 +54,7 @@ func TestEtcdFencedDropsOurKey(t *testing.T) {
 	l2.Release(ctx)
 }
 
-// TestLeasesRunAcquiresAndStops: Run is the loop cmd/zalo starts. It must tick immediately (a
+// TestLeasesRunAcquiresAndStops: Run is the loop cmd/chat starts. It must tick immediately (a
 // fresh core takes its partitions without waiting a RenewEvery) and return when ctx ends.
 func TestLeasesRunAcquiresAndStops(t *testing.T) {
 	rdb := testenv.Redis(t)

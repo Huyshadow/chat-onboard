@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// TestDeskFlowLive runs DeskFlow's live lab (SRC/deskflow/tests/lab/zalo-live.lab.ts) against this
+// TestDeskFlowLive runs DeskFlow's live lab (SRC/deskflow/tests/lab/chat-live.lab.ts) against this
 // suite's isolated stack: DeskFlow's real chat runtime, speaking protocol v1, through a real CS
 // and core. It is the integration check between the two repos: byte-cut SYNC pages, ref-less SYNC
 // errors, the v1 rewrite of rate_limited and of recalls, and the media URL from HELLO_OK.
@@ -21,20 +21,20 @@ func TestDeskFlowLive(t *testing.T) {
 	if dir == "" {
 		dir = filepath.Join(filepath.Dir(root), "deskflow")
 	}
-	lab := filepath.Join(dir, "tests", "lab", "zalo-live.lab.ts")
+	lab := filepath.Join(dir, "tests", "lab", "chat-live.lab.ts")
 	if _, err := os.Stat(lab); err != nil {
 		t.Skipf("DeskFlow lab not found at %s: the DeskFlow integration check did NOT run", lab)
 	}
 	c := newCluster(t)
 	c.up()
-	cmd := exec.Command("pnpm", "exec", "vitest", "run", "--config", "vitest.lab.config.ts", "tests/lab/zalo-live.lab.ts")
+	cmd := exec.Command("pnpm", "exec", "vitest", "run", "--config", "vitest.lab.config.ts", "tests/lab/chat-live.lab.ts")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
-		"ZALO_CLONE_DIR="+root,
-		"ZALO_CS_PORT="+strconv.Itoa(csPort(1)),
-		"ZALO_CORE_URL="+coreURL(1),
-		"ZALO_PSQL_DB="+e2eDB,
-		fmt.Sprintf("ZALO_REDIS_DB=%d", e2eRedisDB),
+		"CHAT_CLONE_DIR="+root,
+		"CHAT_CS_PORT="+strconv.Itoa(csPort(1)),
+		"CHAT_CORE_URL="+coreURL(1),
+		"CHAT_PSQL_DB="+e2eDB,
+		fmt.Sprintf("CHAT_REDIS_DB=%d", e2eRedisDB),
 	)
 	out, err := cmd.CombinedOutput()
 	t.Logf("DeskFlow lab output:\n%s", tail(string(out), 60))

@@ -416,7 +416,7 @@ func (u *user) recall(due time.Time) {
 // sendFile writes a fresh file (a new photo each time, so content addressing can't skip it),
 // uploads it to a core's /media like zcli and DeskFlow do, then sends the reference.
 func (u *user) sendFile(ctx context.Context) {
-	f, err := os.CreateTemp("", "zalo-sim-*.jpg")
+	f, err := os.CreateTemp("", "chat-sim-*.jpg")
 	if err != nil {
 		return
 	}
@@ -776,8 +776,8 @@ func (u *user) openFile(mediaID string) {
 		if tok := u.token(); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		} else {
-			req.Header.Set("X-Zalo-User", u.name)
-			req.Header.Set("X-Zalo-Device", "sim")
+			req.Header.Set("X-Chat-User", u.name)
+			req.Header.Set("X-Chat-Device", "sim")
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err == nil {

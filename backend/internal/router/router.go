@@ -26,11 +26,11 @@ import (
 
 	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/breaker"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/trace"
@@ -89,7 +89,7 @@ type Config struct {
 	// DoneOutbox accepts successful fast-path completions; nil uses an immediate store delete.
 	DoneOutbox func(context.Context, int64, int64) error
 
-	// SkipFanout is a chaos switch (zalo core --chaos-skip-fanout): commit and ACK as usual,
+	// SkipFanout is a chaos switch (chat core --chaos-skip-fanout): commit and ACK as usual,
 	// but never run the fast-path fan-out, exactly like a core that crashed right after its
 	// ACK. Only the outbox sweeper can deliver those messages. Never set in normal runs.
 	SkipFanout bool
@@ -131,7 +131,7 @@ const forwardTimeout = 3 * time.Second
 // can't pile up tens of thousands of goroutines each holding a message for 10s.
 const DefaultMaxFanouts = 256
 
-// DefaultMaxReceipts is the receipt bulkhead. Found by `zalo sim`: in a 200-member group one
+// DefaultMaxReceipts is the receipt bulkhead. Found by `chat sim`: in a 200-member group one
 // message brings back ~320 DELIVERED/READ, and sharing fan-out's 256 slots let them take every
 // pool connection. Most jobs are now only a Redis publish (senderCache answers the lookup), so
 // the bulkhead can be wide; the Postgres side is capped separately by maxSenderLoads.

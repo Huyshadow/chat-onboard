@@ -38,7 +38,7 @@ const EtcdEpochBase = int64(1) << 40
 // int64 fields arrive as JSON strings and keys/values as base64, the gateway's encoding.
 type etcdBackend struct {
 	url    string
-	prefix string // key namespace, e.g. "/zalo/seq/"; tests use their own
+	prefix string // key namespace, e.g. "/chat/seq/"; tests use their own
 	http   *http.Client
 
 	mu       sync.Mutex
@@ -49,7 +49,7 @@ type etcdBackend struct {
 // NewEtcdLeases is NewLeases with leases in etcd at url (e.g. http://127.0.0.1:52379). The
 // live-core directory (fair share) stays in Redis: it is a liveness hint, not a safety property.
 func NewEtcdLeases(rdb *redis.Client, url, node, addr string, onLost func(p int)) *Leases {
-	return newLeases(rdb, newEtcdBackend(url, "/zalo/seq/"), node, addr, onLost)
+	return newLeases(rdb, newEtcdBackend(url, "/chat/seq/"), node, addr, onLost)
 }
 
 // newEtcdBackend builds the backend; prefix namespaces its keys.

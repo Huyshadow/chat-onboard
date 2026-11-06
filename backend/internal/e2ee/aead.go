@@ -15,7 +15,7 @@ const KeySize = 32
 
 // aeadInfo domain-separates the HKDF that turns a message key into an AES key and a nonce, so the
 // same 32 bytes used anywhere else (they never are, but a bug could) would not yield this pair.
-const aeadInfo = "zalo-e2ee/aead-1"
+const aeadInfo = "chat-e2ee/aead-1"
 
 // Errors callers can match with errors.Is. They are deliberately coarse: a decrypt failure does
 // not say WHY (wrong key, wrong AD, flipped bit), because a precise error is an oracle.
