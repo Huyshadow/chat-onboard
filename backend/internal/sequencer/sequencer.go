@@ -63,3 +63,7 @@ func (s *Sequencer) RunEviction(ctx context.Context, idle time.Duration) {
 
 // Forget drops the counters of every conversation in partition p.
 func (s *Sequencer) Forget(p int) { s.core.Forget(p) }
+
+// Core exposes the application Sequencer so the SEND use case can append through it directly.
+// It is a bridge: R4 removes this package, and the use case then receives the Sequencer itself.
+func (s *Sequencer) Core() *appchat.Sequencer { return s.core }

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/huydang/backend/internal/domain/conversation"
 )
 
 // Lease timing (artifact §2b.6 uses etcd with a 10s lease; Redis with 3s keeps the demo
@@ -23,16 +25,12 @@ const (
 )
 
 // Owner is what the lease key stores: who owns the partition, where to reach it, and the
-// fencing epoch it was granted.
-type Owner struct {
-	Node  string
-	Addr  string
-	Epoch int64
-}
+// fencing epoch it was granted. The type lives in the domain; this alias stays until R4.
+type Owner = conversation.Owner
 
-// String encodes Owner as "node|addr|epoch", the exact value stored in Redis. Renew and
+// encodeOwner encodes Owner as "node|addr|epoch", the exact value stored in Redis. Renew and
 // release compare this whole string, so a new owner (different epoch) never matches.
-func (o Owner) String() string {
+func encodeOwner(o Owner) string {
 	return o.Node + "|" + o.Addr + "|" + strconv.FormatInt(o.Epoch, 10)
 }
 
@@ -100,18 +98,18 @@ func (b redisBackend) acquire(ctx context.Context, p int, node, addr string) (in
 
 // renew runs renewScript.
 func (b redisBackend) renew(ctx context.Context, p int, me Owner) (bool, error) {
-	n, err := renewScript.Run(ctx, b.rdb, []string{ownerKey(p)}, me.String(), LeaseTTL.Milliseconds()).Int()
+	n, err := renewScript.Run(ctx, b.rdb, []string{ownerKey(p)}, encodeOwner(me), LeaseTTL.Milliseconds()).Int()
 	return err == nil && n == 1, err
 }
 
 // release runs releaseScript.
 func (b redisBackend) release(ctx context.Context, p int, me Owner) error {
-	return releaseScript.Run(ctx, b.rdb, []string{ownerKey(p)}, me.String()).Err()
+	return releaseScript.Run(ctx, b.rdb, []string{ownerKey(p)}, encodeOwner(me)).Err()
 }
 
 // fenced runs fencedScript.
 func (b redisBackend) fenced(ctx context.Context, p int, me Owner, seen int64) error {
-	return fencedScript.Run(ctx, b.rdb, []string{ownerKey(p), epochKey(p)}, me.String(), seen).Err()
+	return fencedScript.Run(ctx, b.rdb, []string{ownerKey(p), epochKey(p)}, encodeOwner(me), seen).Err()
 }
 
 // owner reads seq:owner:<p>.
