@@ -1,9 +1,11 @@
-package router
+package chat_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/huydang/backend/cmd/chat/corewire"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	"net/http"
 	"testing"
 	"time"
@@ -20,8 +22,8 @@ func postSigned(t *testing.T, base, path, user, device string, in any) int {
 	t.Helper()
 	body, _ := json.Marshal(in)
 	req, _ := http.NewRequest(http.MethodPost, base+path, bytes.NewReader(body))
-	req.Header.Set(HeaderUser, user)
-	req.Header.Set(HeaderDevice, device)
+	req.Header.Set(httpchat.HeaderUser, user)
+	req.Header.Set(httpchat.HeaderDevice, device)
 	auth.SignRequest(testSecret, req, time.Now())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -37,7 +39,7 @@ func postSigned(t *testing.T, base, path, user, device string, in any) int {
 // signed works as before, on every endpoint.
 func TestCoreRefusesUnsignedIdentity(t *testing.T) {
 	e := newEnv(t)
-	srv, _, _ := e.startCoreConf(t, "core-1", func(c *Config) { c.AuthSecret = testSecret })
+	srv, _, _ := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.AuthSecret = testSecret })
 	send := proto.SendMsg{ConvID: 1, ClientMsgID: "u-1", Body: "hi"}
 	if code := post(t, srv.URL, "/send", "alice", "phone", send, nil); code != http.StatusUnauthorized {
 		t.Fatalf("unsigned send = %d, want 401", code)
@@ -56,7 +58,7 @@ func TestCoreRefusesUnsignedIdentity(t *testing.T) {
 func TestForwardIsResigned(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
-	on := func(c *Config) { c.AuthSecret = testSecret }
+	on := func(c *corewire.Config) { c.AuthSecret = testSecret }
 	_, leases1, _ := e.startCoreConf(t, "core-1", on)
 	srv2, leases2, _ := e.startCoreConf(t, "core-2", on)
 	leases1.Tick(ctx)

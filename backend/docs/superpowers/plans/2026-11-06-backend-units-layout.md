@@ -386,11 +386,11 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 **Interfaces:**
 - Produces: `httpchat.Config{ Node, Addr string; Send *appchat.SendService; Sync *appchat.SyncService; Inbox *appchat.InboxService; Receipts *appchat.ReceiptService; AuthSecret []byte; MaxFanouts, MaxReceipts int }`, `httpchat.New(cfg Config) *Handler`, `(*Handler) Handler() http.Handler`, `(*Handler) Wait()`, and `(*Handler) Scheduler(deliver func(ctx context.Context, m chat.Message) error, done func(ctx context.Context, conv, seq int64) error, skipFanout bool) appchat.DeliveryScheduler`. This keeps the existing bulkhead and the metrics.
 
-- [ ] **Step 1: Move the files** with `git mv`, change the package clause to `chat`, and rename `Router` to `Handler`. Adjust the moved tests' constructors to go through a test helper `newTestHandler(t, legacyDeps)` in `testutil_test.go`.
-- [ ] **Step 2: Rewrite the composition in `cmd/chat/core.go`.** `go build ./...`.
-- [ ] **Step 3: Run `go test -p 1 -race -count=1 ./internal/core/... ./cmd/chat`.** Expected: every router test name passes under the new package. Check with `scripts/ca-gate.sh R3d ./internal/core/... ./cmd/chat`, then compare names: `comm -23 <(sort old router names) <(sort new)` must print nothing.
-- [ ] **Step 4: Clean up the allowances.** Remove the code-106 rows. Update the `CLAUDE.md` trace path to `contract/proto → cs → core/adapters/http/chat → core/application/chat → core/adapters/postgres → delivery`.
-- [ ] **Step 5: Commit:** `refactor: move chat HTTP handlers into the core adapter`.
+- [x] **Step 1: Move the files** with `git mv`, change the package clause to `chat`, and rename `Router` to `Handler`. Adjust the moved tests' constructors to go through a test helper `newTestHandler(t, legacyDeps)` in `testutil_test.go`.
+- [x] **Step 2: Rewrite the composition in `cmd/chat/core.go`.** `go build ./...`.
+- [x] **Step 3: Run `go test -p 1 -race -count=1 ./internal/core/... ./cmd/chat`.** Expected: every router test name passes under the new package. Check with `scripts/ca-gate.sh R3d ./internal/core/... ./cmd/chat`, then compare names: `comm -23 <(sort old router names) <(sort new)` must print nothing.
+- [x] **Step 4: Clean up the allowances.** Remove the code-106 rows. Update the `CLAUDE.md` trace path to `contract/proto → cs → core/adapters/http/chat → core/application/chat → core/adapters/postgres → delivery`.
+- [x] **Step 5: Commit:** `refactor: move chat HTTP handlers into the core adapter`.
 
 ### Task R4: Ownership, leases and membership (code 107)
 

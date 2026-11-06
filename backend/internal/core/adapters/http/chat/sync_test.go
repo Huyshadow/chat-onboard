@@ -1,9 +1,10 @@
-package router
+package chat_test
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	"net/http"
 	"strings"
 	"testing"
@@ -21,17 +22,17 @@ func TestPageByBytes(t *testing.T) {
 	for i := range quotes {
 		quotes[i] = proto.Message{ConvID: 1, Seq: int64(i + 1), Body: strings.Repeat(`<`, 4000)}
 	}
-	kept, cut := pageByBytes(quotes, proto.SyncPageBytes)
+	kept, cut := httpchat.PageByBytes(quotes, proto.SyncPageBytes)
 	enc, _ := json.Marshal(proto.SyncResultMsg{ConvID: 1, Messages: kept})
 	if !cut || len(kept) == 0 || len(kept) == len(quotes) || len(enc) > proto.SyncPageBytes+1024 {
 		t.Fatalf("kept %d of %d (cut=%v), %d bytes; want a cut page under %d", len(kept), len(quotes), cut, len(enc), proto.SyncPageBytes)
 	}
 	small := quotes[:3]
-	if kept, cut := pageByBytes(small, 1024); len(kept) != 1 || !cut {
+	if kept, cut := httpchat.PageByBytes(small, 1024); len(kept) != 1 || !cut {
 		t.Fatalf("over-budget first message: kept %d (cut=%v), want 1 and cut", len(kept), cut)
 	}
 	plain := []proto.Message{{ConvID: 1, Seq: 1, Body: "hi"}, {ConvID: 1, Seq: 2, Body: "yo"}}
-	if kept, cut := pageByBytes(plain, proto.SyncPageBytes); len(kept) != 2 || cut {
+	if kept, cut := httpchat.PageByBytes(plain, proto.SyncPageBytes); len(kept) != 2 || cut {
 		t.Fatalf("small page: kept %d (cut=%v), want 2 and not cut", len(kept), cut)
 	}
 }

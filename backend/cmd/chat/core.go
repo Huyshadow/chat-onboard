@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/keys"
@@ -19,7 +20,6 @@ import (
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/relay"
-	"github.com/huydang/backend/internal/router"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 )
@@ -94,12 +94,12 @@ func runCore(ctx context.Context, args []string) error {
 	mem := members.New(st, members.DefaultTTL)
 	metrics.Gauge("members_loads", func() any { return mem.Loads() })
 	fan := fanout.New(mem, reg, ib, rdb)
-	cfg := router.Config{Node: *node, Addr: *advertise, Store: st, Seq: seq,
+	cfg := corewire.Config{Node: *node, Addr: *advertise, Store: st, Seq: seq,
 		Leases: leases, Fanout: fan, Inbox: ib, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret()}
 	completed := store.NewOutboxBatcher(st)
 	defer completed.Close()
 	cfg.DoneOutbox = completed.Enqueue
-	rt := router.New(cfg)
+	rt := corewire.New(cfg)
 	background := startBackground(ctx, st, mem, fan, seq)
 	metrics.Gauge("partitions_owned", func() any { return len(leases.Held()) })
 	metrics.Gauge("outbox_size", func() any {

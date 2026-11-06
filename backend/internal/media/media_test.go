@@ -18,7 +18,6 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/platform/auth"
-	"github.com/huydang/backend/internal/router"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
@@ -49,8 +48,8 @@ func newEnv(t *testing.T) *env {
 func (e *env) do(user, method, path string, body []byte, header map[string]string) (*http.Response, []byte) {
 	e.t.Helper()
 	req, _ := http.NewRequest(method, e.srv.URL+path, bytes.NewReader(body))
-	req.Header.Set(router.HeaderUser, user)
-	req.Header.Set(router.HeaderDevice, "dev")
+	req.Header.Set(proto.HeaderUser, user)
+	req.Header.Set(proto.HeaderDevice, "dev")
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
@@ -418,8 +417,8 @@ func TestMediaTrustsTheTokenNotTheHeader(t *testing.T) {
 	}
 	do := func(method, path, bearer, claimed string, body []byte) int {
 		req, _ := http.NewRequest(method, srv.URL+path, bytes.NewReader(body))
-		req.Header.Set(router.HeaderUser, claimed)
-		req.Header.Set(router.HeaderDevice, "dev")
+		req.Header.Set(proto.HeaderUser, claimed)
+		req.Header.Set(proto.HeaderDevice, "dev")
 		if bearer != "" {
 			req.Header.Set("Authorization", "Bearer "+bearer)
 		}

@@ -1,9 +1,10 @@
-package router
+package chat_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	"net/http"
 	"testing"
 
@@ -15,8 +16,8 @@ func postErr(t *testing.T, base, path, user, device string, in any) (int, proto.
 	t.Helper()
 	body, _ := json.Marshal(in)
 	req, _ := http.NewRequest(http.MethodPost, base+path, bytes.NewReader(body))
-	req.Header.Set(HeaderUser, user)
-	req.Header.Set(HeaderDevice, device)
+	req.Header.Set(httpchat.HeaderUser, user)
+	req.Header.Set(httpchat.HeaderDevice, device)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

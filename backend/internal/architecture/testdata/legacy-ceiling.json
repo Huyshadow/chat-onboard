@@ -95,31 +95,6 @@
     "task": 108
   },
   {
-    "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/fanout",
-    "task": 106
-  },
-  {
-    "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/inbox",
-    "task": 106
-  },
-  {
-    "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/sequencer",
-    "task": 106
-  },
-  {
-    "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/store",
-    "task": 106
-  },
-  {
-    "package": "internal/router",
-    "import": "golang.org/x/sync/singleflight",
-    "task": 106
-  },
-  {
     "package": "internal/sequencer",
     "import": "github.com/huydang/backend/internal/store",
     "task": 107

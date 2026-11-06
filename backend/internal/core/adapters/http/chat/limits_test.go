@@ -1,9 +1,11 @@
-package router
+package chat_test
 
 import (
 	"bytes"
 	"errors"
 	"expvar"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net/http"
 	"strings"
 	"testing"
@@ -22,8 +24,8 @@ func TestBodyTooLarge(t *testing.T) {
 	huge := `{"conv_id":1,"pad":"` + strings.Repeat("x", 2<<20) + `"}`
 	for _, path := range []string{"/sync", "/read", "/delivered", "/send"} {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, bytes.NewReader([]byte(huge)))
-		req.Header.Set(HeaderUser, "alice")
-		req.Header.Set(HeaderDevice, "phone")
+		req.Header.Set(httpchat.HeaderUser, "alice")
+		req.Header.Set(httpchat.HeaderDevice, "phone")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -41,7 +43,7 @@ func TestBodyTooLarge(t *testing.T) {
 func TestSendIDValidation(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
-	long := strings.Repeat("a", maxClientID+1)
+	long := strings.Repeat("a", httpchat.MaxClientID+1)
 	for name, in := range map[string]proto.SendMsg{
 		"long id":  {ConvID: 1, ClientMsgID: long, Body: "x"},
 		"long inc": {ConvID: 1, ClientMsgID: "v-1", Body: "x", DevSeq: 1, Inc: long},
@@ -52,7 +54,7 @@ func TestSendIDValidation(t *testing.T) {
 			t.Errorf("%s: %d %q, want 400 bad_request", name, code, e.Code)
 		}
 	}
-	ok := proto.SendMsg{ConvID: 1, ClientMsgID: strings.Repeat("b", maxClientID), Body: "x", DevSeq: 1, Inc: strings.Repeat("c", maxClientID)}
+	ok := proto.SendMsg{ConvID: 1, ClientMsgID: strings.Repeat("b", httpchat.MaxClientID), Body: "x", DevSeq: 1, Inc: strings.Repeat("c", httpchat.MaxClientID)}
 	if code := post(t, srv.URL, "/send", "alice", "phone", ok, nil); code != http.StatusOK {
 		t.Fatalf("64-byte id and inc = %d, want 200", code)
 	}
@@ -80,17 +82,17 @@ func sendsOf(result string) int64 {
 }
 
 // TestStatusForRoundTrip (ZL-M6, audit Q1): a forwarded SEND's answer crosses two cores. Every
-// failure must come back out of errorFromOwner as the same kind of error it went into statusFor
+// failure must come back out of httpchat.ErrorFromOwner as the same kind of error it went into httpchat.StatusFor
 // as, or the receiving core would answer the client differently from the owner (a final
 // "out of order, expect 7" turned into a blind retry, or a retry into a final refusal).
 func TestStatusForRoundTrip(t *testing.T) {
-	for _, err := range []error{&store.OutOfOrderError{Expect: 7}, store.ErrNotAllowed, errBadRequest, errRetry, errors.New("boom")} {
-		status, e := statusFor(err, "ref-1")
+	for _, err := range []error{&store.OutOfOrderError{Expect: 7}, store.ErrNotAllowed, appchat.ErrBadRequest, appchat.ErrRetry, errors.New("boom")} {
+		status, e := httpchat.StatusFor(err, "ref-1")
 		if e.Ref != "ref-1" {
 			t.Errorf("%v: ref %q lost", err, e.Ref)
 		}
-		back := errorFromOwner(status, e)
-		status2, e2 := statusFor(back, "ref-1")
+		back := httpchat.ErrorFromOwner(status, e)
+		status2, e2 := httpchat.StatusFor(back, "ref-1")
 		if e2 != e || (status2 != status && status != http.StatusInternalServerError) {
 			t.Errorf("%v: %d %+v came back as %d %+v", err, status, e, status2, e2)
 		}

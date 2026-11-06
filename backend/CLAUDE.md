@@ -15,7 +15,7 @@ This repository is a small Go learning sandbox that models a distributed chat ba
   Start with at most 10 results and 1–2 dependency hops; verify actual source and tests before edits.
   Check dynamic HTTP/Redis/SQL boundaries in source. See `docs/codegraph.md`; do not install
   the tool routinely. CLI-only sessions run `bash scripts/codegraph.sh sync` after source edits.
-- Trace the affected path before editing: `proto → cs → router → sequencer/store → fanout/relay`.
+- Trace the affected path before editing: `contract/proto → cs → core/adapters/http/chat → core/application/chat → core/adapters/postgres → delivery`.
 - Keep changes narrow. Do not move packages or change protocol/database behavior unless the task
   explicitly requires it and the matching tests/spec are updated.
 
@@ -25,7 +25,9 @@ This repository is a small Go learning sandbox that models a distributed chat ba
 cmd/chat/       single binary and role wiring
 internal/contract/proto  wire frames and message schemas
 internal/cs     client TCP sessions, compatibility, routing to cores
-internal/router HTTP handlers and conversation authorization
+internal/core/adapters/http/chat HTTP handlers of the core (SEND, SYNC, INBOX, receipts)
+internal/core/application/chat use cases: sequencing, send, sync, receipts
+cmd/chat/corewire wiring of the chat plane from the legacy stores
 internal/sequencer partition ownership and lease epochs
 internal/store Postgres source of truth, outbox, media, audit log
 internal/fanout inbox pointers and CS delivery

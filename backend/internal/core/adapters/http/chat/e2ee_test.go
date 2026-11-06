@@ -1,8 +1,9 @@
-package router
+package chat_test
 
 import (
 	"bytes"
 	"context"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	"net/http"
 	"testing"
 
@@ -40,17 +41,17 @@ func TestE2EEConversationTakesOnlySealed(t *testing.T) {
 // TestSealedShape: sealed content is content, so it obeys the same rules as a body: not both at
 // once, not on a recall, and bounded in size.
 func TestSealedShape(t *testing.T) {
-	big := make([]byte, maxSealed+1)
+	big := make([]byte, httpchat.MaxSealed+1)
 	for name, in := range map[string]proto.SendMsg{
 		"body and sealed":  {ConvID: 1, ClientMsgID: "a", Body: "x", Sealed: []byte("y")},
 		"sealed recall":    {ConvID: 1, ClientMsgID: "b", Kind: proto.KindRecall, RefSeq: 1, Sealed: []byte("y")},
 		"oversized sealed": {ConvID: 1, ClientMsgID: "c", Sealed: big},
 	} {
-		if validSend(in) {
+		if httpchat.ValidSend(in) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if !validSend(proto.SendMsg{ConvID: 1, ClientMsgID: "d", Sealed: []byte("y")}) {
+	if !httpchat.ValidSend(proto.SendMsg{ConvID: 1, ClientMsgID: "d", Sealed: []byte("y")}) {
 		t.Error("a sealed-only message was refused")
 	}
 }

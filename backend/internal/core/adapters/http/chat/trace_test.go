@@ -1,9 +1,10 @@
-package router
+package chat_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	"net/http"
 	"testing"
 	"time"
@@ -35,8 +36,8 @@ func TestTraceFollowsTheMessage(t *testing.T) {
 	tp := trace.New()
 	body, _ := json.Marshal(proto.SendMsg{ConvID: 1, ClientMsgID: "t-1", Body: "follow me"})
 	req, _ := http.NewRequest(http.MethodPost, srv2.URL+"/send", bytes.NewReader(body))
-	req.Header.Set(HeaderUser, "alice")
-	req.Header.Set(HeaderDevice, "phone")
+	req.Header.Set(httpchat.HeaderUser, "alice")
+	req.Header.Set(httpchat.HeaderDevice, "phone")
 	req.Header.Set(trace.Header, tp)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {

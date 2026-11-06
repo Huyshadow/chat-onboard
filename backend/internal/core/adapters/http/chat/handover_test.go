@@ -1,4 +1,4 @@
-package router
+package chat_test
 
 import (
 	"context"

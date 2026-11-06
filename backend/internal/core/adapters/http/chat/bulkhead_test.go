@@ -1,7 +1,8 @@
-package router
+package chat_test
 
 import (
 	"context"
+	"github.com/huydang/backend/cmd/chat/corewire"
 	"net/http"
 	"testing"
 	"time"
@@ -17,9 +18,9 @@ import (
 func TestFanoutSpillsWhenFull(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
-	srv, _, rt := e.startCoreConf(t, "core-1", func(c *Config) { c.MaxFanouts = 1 })
+	srv, _, rt := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.MaxFanouts = 1 })
 	release := make(chan struct{})
-	if !rt.background(func(context.Context) { <-release }) {
+	if !rt.Bulkheads().Background(func(context.Context) { <-release }) {
 		t.Fatal("the only slot was not free")
 	}
 	defer close(release)
@@ -41,9 +42,9 @@ func TestFanoutSpillsWhenFull(t *testing.T) {
 // outlived the HTTP drain can't add background work; sync.WaitGroup forbids Add during Wait.
 func TestNoBackgroundAfterWait(t *testing.T) {
 	e := newEnv(t)
-	_, _, rt := e.startCoreConf(t, "core-1", func(*Config) {})
+	_, _, rt := e.startCoreConf(t, "core-1", func(*corewire.Config) {})
 	rt.Wait()
-	if rt.background(func(context.Context) {}) {
+	if rt.Bulkheads().Background(func(context.Context) {}) {
 		t.Fatal("background job started after Wait")
 	}
 }
@@ -58,7 +59,7 @@ func TestNoBackgroundAfterWait(t *testing.T) {
 func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
-	srv, _, rt := e.startCoreConf(t, "core-1", func(c *Config) { c.MaxFanouts = 1; c.MaxReceipts = 1 })
+	srv, _, rt := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.MaxFanouts = 1; c.MaxReceipts = 1 })
 	must(t, e.reg.Register(ctx, "alice", "pc", "cs-a"))
 	toAlice := subscribe(t, e, "cs-a")
 	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "rb-1", Body: "hi"}, nil)
@@ -67,7 +68,7 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 	release, releaseFanout := make(chan struct{}), make(chan struct{})
 	defer close(release)
 	fanoutDone := make(chan struct{})
-	if !rt.background(func(context.Context) { <-releaseFanout; close(fanoutDone) }) {
+	if !rt.Bulkheads().Background(func(context.Context) { <-releaseFanout; close(fanoutDone) }) {
 		t.Fatal("the only fan-out slot was not free")
 	}
 	post(t, srv.URL, "/read", "carol", "pc", proto.ReadMsg{ConvID: 2, UpToSeq: 1}, nil)
@@ -75,12 +76,12 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 		t.Fatalf("alice got %+v: a full fan-out bulkhead silenced carol's receipt", rc)
 	}
 
-	if !rt.receiptJob(func(context.Context) { <-release }) {
+	if !rt.Bulkheads().ReceiptJob(func(context.Context) { <-release }) {
 		t.Fatal("the only receipt slot was not free")
 	}
 	close(releaseFanout) // free the fan-out slot: only the receipt bulkhead is full now
 	<-fanoutDone
-	testenv.Eventually(t, time.Second, "the fan-out slot to be free", func() bool { return len(rt.slots) == 0 })
+	testenv.Eventually(t, time.Second, "the fan-out slot to be free", func() bool { return rt.Bulkheads().FanoutsRunning() == 0 })
 	spilled := metrics.FanoutSpilled.Value()
 	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "rb-2", Body: "again"}, nil); code != http.StatusOK {
 		t.Fatalf("send = %d", code)
