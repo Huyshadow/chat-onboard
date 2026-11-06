@@ -34,9 +34,12 @@ Done:
 - `docker-compose.yml` parses and defines `postgres`, `redis` and the `app` profile services only.
 - `bash -n` on `qa.sh` and `test-live.sh`.
 
-Not done in this session: `go build`, `go vet` and `go test`. The session's sandbox could not fetch
-the Go 1.26.10 toolchain (module proxy returned 403) and the Mac VM has no Go or Docker. Run these
-before merging:
+Run by Huy on 2026-11-06 against Postgres and Redis only (`docker compose up -d --wait`):
+`go vet ./...` and `go test -p 1 -race -v ./...` passed on every package, with no etcd or
+replica containers running. The session that wrote the change could not compile it (the sandbox
+could not fetch the Go 1.26.10 toolchain), so this run is the build and test evidence.
+
+Commands, for repeating it:
 
 ```bash
 cd backend
