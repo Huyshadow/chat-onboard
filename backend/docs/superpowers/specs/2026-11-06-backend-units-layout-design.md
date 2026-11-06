@@ -26,7 +26,7 @@ The user wants one architecture vocabulary across the repository. On 2026-11-06 
 
 ## Runtime units
 
-The backend is one binary with several roles (`cmd/zalo/main.go`). A role plays the same part a process plays in the frontend: it is the unit that owns application code.
+The backend is one binary with several roles (`cmd/chat/main.go`). A role plays the same part a process plays in the frontend: it is the unit that owns application code.
 
 | Unit | Roles composed from it | Frontend analogue |
 | --- | --- | --- |
@@ -35,12 +35,12 @@ The backend is one binary with several roles (`cmd/zalo/main.go`). A role plays 
 | `internal/client` | `cli` | `src/renderer` (user-facing client) |
 | `internal/tools` | `load`, `sim` | `scripts/` harnesses |
 
-The roles `token`, `cert` and `slo` only need `platform/` and are composed directly in `cmd/zalo`.
+The roles `token`, `cert` and `slo` only need `platform/` and are composed directly in `cmd/chat`.
 
 ## Target layout
 
 ```text
-cmd/zalo/                         composition roots, flags, lifecycle (like runtime.ts / compose/)
+cmd/chat/                         composition roots, flags, lifecycle (like runtime.ts / compose/)
 internal/
   domain/                         plain values used by two or more units (like src/shared/domain)
     chat/                         Message, NewMessage, Attachment, Receipt, OutOfOrderError, pure validation
@@ -90,12 +90,12 @@ internal/
 
 ### Placement rules
 
-1. **Ports are owned by the consumer.** Each application package declares the interfaces it needs in its own `ports.go`, which plays the role of `*-ports.ts`. Go interfaces are satisfied implicitly, so a concrete type in another package (for example `conversation.Service` or `postgres.Messages`) satisfies `chat.Membership` or `chat.MessageAppender` without either package importing the other. `cmd/zalo` wires them together. There is **no** central `ports` package.
+1. **Ports are owned by the consumer.** Each application package declares the interfaces it needs in its own `ports.go`, which plays the role of `*-ports.ts`. Go interfaces are satisfied implicitly, so a concrete type in another package (for example `conversation.Service` or `postgres.Messages`) satisfies `chat.Membership` or `chat.MessageAppender` without either package importing the other. `cmd/chat` wires them together. There is **no** central `ports` package.
 2. **`domain/` holds only values that cross unit boundaries.** A value used by only one unit lives in that unit's application package. For example, `media.Job` belongs in `core/application/media`, and `StateSnapshot` belongs in `client/application`. This matches the frontend, where `chat-domain.ts` is shared and process-specific state stays in that process's `application/`.
 3. **Each unit has one `adapters/<technology>/` bucket.** There is no separate infrastructure layer. HTTP is the one exception: it gets a sub-package per surface (`http/chat`, `http/media` and so on), so handlers stay small.
 4. **Add an `application/` package only where there are business rules.** `tools/load` and `tools/sim` are orchestration harnesses and stay as flat packages. In the frontend, `src/db` likewise has no `application/`.
 5. **Contracts shared between units go in `contract/`.** The session registry is written by cs and read by core. Its key layout (`sess:{user}` hash), TTL and channel names move to `contract/presence`. Each unit implements its own side in its own `adapters/redis`: cs registers, core looks up. Neither unit imports the other.
-6. **Composition stays in `cmd/zalo`.** One file per role remains the composition root and owns flags, readiness, drain and shutdown ordering.
+6. **Composition stays in `cmd/chat`.** One file per role remains the composition root and owns flags, readiness, drain and shutdown ordering.
 7. **Don't scaffold empty packages.** Create a package in the same task that moves its first real code in.
 
 ## Dependency rules
@@ -182,7 +182,7 @@ Each task is one reviewable commit (or a short stack) that leaves every role bui
 The rules in the 2026-11-04 design still apply, with these additions:
 
 - All Go and Docker gates run on the Mac. The cloud and VM shells have no Go toolchain.
-- Integration runs use `docker compose --profile replica --profile etcd up -d --wait`, `ZALO_PG_REPLICA` and `ZALO_ETCD`, test databases only (`ZALO_TEST_DB=zalo_ca_verify`, `ZALO_TEST_REDIS_DB=12`), and `-p 1`.
+- Integration runs use `docker compose --profile replica --profile etcd up -d --wait`, `CHAT_PG_REPLICA` and `CHAT_ETCD`, test databases only (`CHAT_TEST_DB=chat_ca_verify`, `CHAT_TEST_REDIS_DB=12`), and `-p 1`.
 - A skipped test that covers the replica, etcd, Postgres or Redis path a task touched counts as a **failed** gate for that task, not a pass.
 - Every task records exact commands, exit codes and pass/skip counts in its PR body, following `docs/agent-output.md`.
 
@@ -195,4 +195,4 @@ The following are out of scope:
 - Schema changes
 - New runtime dependencies
 - Redesigning SQL or delivery semantics
-- Moving `cmd/zalo` roles into separate binaries
+- Moving `cmd/chat` roles into separate binaries

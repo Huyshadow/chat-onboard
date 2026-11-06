@@ -12,7 +12,7 @@ You are the implementation engineer for a **behaviour-preserving refactor** of a
 - Starting branch: `refactor/backend-units-plan` (it holds the spec and the plan; base `origin/main` `8b9cb86`).
 - For each task, create a branch stacked on the previous one: `git switch -c refactor/backend-units-R<id>`, for example `refactor/backend-units-R0`, then `-R1` on top of it, and so on.
 - Read these **in this order** before you edit anything:
-  1. `backend/AGENTS.md`, `backend/CLAUDE.md`, `backend/.agents/skills/zalo-backend/SKILL.md`, `backend/docs/agent-output.md`
+  1. `backend/AGENTS.md`, `backend/CLAUDE.md`, `backend/.agents/skills/chat-backend/SKILL.md`, `backend/docs/agent-output.md`
   2. Spec: `backend/docs/superpowers/specs/2026-11-06-backend-units-layout-design.md`
   3. Invariants it inherits: `backend/docs/superpowers/specs/2026-11-04-backend-clean-architecture-design.md` (read the sections "Responsibilities and critical seams" and "Verification and acceptance")
   4. Plan: `backend/docs/superpowers/plans/2026-11-06-backend-units-layout.md`. **This is your task list.**
@@ -26,7 +26,7 @@ Every Go package ends up in the frontend-style layout:
 - `internal/{core,cs,client}/{application,adapters}`
 - `internal/tools`
 - shared `internal/{domain,contract,platform}`
-- composition stays in `cmd/zalo`
+- composition stays in `cmd/chat`
 
 Behaviour must be **byte-for-byte and test-for-test identical**. The import-graph test (`internal/architecture`) enforces the dependency rules, and at the end `legacy.json` is `[]`.
 
@@ -49,7 +49,7 @@ Behaviour must be **byte-for-byte and test-for-test identical**. The import-grap
 ## 4. Things that are easy to get wrong here
 
 - **Don't refactor while you move code.** No renames beyond those in the plan, no "cleaner" error handling, no generic repositories, no helper abstractions, no reordering of SQL, locks, Redis calls or `defer`s. If you see a real bug, write it under "Findings" in your report. Do not fix it in a move task.
-- **Ports belong to the consumer.** Interfaces go in `ports.go` of the **application package that uses them**. Never create a shared `ports` package. Go satisfies interfaces implicitly, so the provider doesn't import the consumer. `cmd/zalo` wires them together.
+- **Ports belong to the consumer.** Interfaces go in `ports.go` of the **application package that uses them**. Never create a shared `ports` package. Go satisfies interfaces implicitly, so the provider doesn't import the consumer. `cmd/chat` wires them together.
 - **Application packages are pure.** They may import only stdlib, `internal/domain/...`, `internal/platform/{breaker,ring}`, `github.com/google/uuid` and `golang.org/x/sync/singleflight`. No `contract/proto`, no pgx, no go-redis, no `net/http`, and no sibling application package. If you need one, you are putting code in the wrong layer.
 - **No transport or storage types in ports.** `pgx.Tx`, `redis.Pipeliner`, `*redis.Client` and `*http.Request` never appear in a port. Redis batching stays inside the adapter, behind a batch method.
 - **The atomic append (R2) and the media job runner (R6b) move as one unit.** Never split their SQL across several port calls. The `RunJob` callback runs **while the job row is still locked**.
@@ -70,7 +70,7 @@ Stop, write the handoff (§6), and ask, if any of these happens:
 - A teaching comment would have to be deleted or reworded.
 - `git` shows dirty work you didn't make. Preserve it and report it.
 
-**Never:** push, merge, open or modify PRs, run `scripts/qa.sh chaos`, `electron` or `live`, touch database `zalo` or Redis DB 0, edit `frontend/` or DeskFlow, or `git reset --hard` / `git clean`.
+**Never:** push, merge, open or modify PRs, run `scripts/qa.sh chaos`, `electron` or `live`, touch database `chat` or Redis DB 0, edit `frontend/` or DeskFlow, or `git reset --hard` / `git clean`.
 
 ## 6. How to report
 
@@ -104,9 +104,9 @@ Then stop and say: "Milestone R<id> ready for review."
 ```bash
 go version   # expect go1.26.10. If it's missing, ask; don't install a different version
 docker compose --profile replica --profile etcd up -d --wait postgres postgres-replica etcd redis
-export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56379 \
-       ZALO_PG_REPLICA=postgres://zalo:zalo@localhost:55433/zalo ZALO_ETCD=http://127.0.0.1:52379 \
-       ZALO_TEST_DB=zalo_ca_verify ZALO_TEST_REDIS_DB=12
+export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379 \
+       CHAT_PG_REPLICA=postgres://chat:chat@localhost:55433/chat CHAT_ETCD=http://127.0.0.1:52379 \
+       CHAT_TEST_DB=chat_ca_verify CHAT_TEST_REDIS_DB=12
 ```
 
 Run Go test packages serially (`-p 1`). Don't run two test commands at the same time, because they share the same test databases.

@@ -14,7 +14,7 @@
 
 ## Global Constraints
 
-- One module, one binary (`bin/zalo`), the same roles, flags, defaults, routes, frames, error codes, metrics names, schema (`migrations/001_init.sql` only) and client file formats.
+- One module, one binary (`bin/chat`), the same roles, flags, defaults, routes, frames, error codes, metrics names, schema (`migrations/001_init.sql` only) and client file formats.
 - No new entries in `go.mod`.
 - Dependency matrix: as in the spec section "Dependency rules". The R0 test enforces it, and later tasks never add a `legacy.json` row.
 - Domain values are imported without an alias. Application packages are imported with the aliases `appchat`, `appconv`, `appdelivery`, `appmedia`, `appidentity`, `appaudit`, `appsession` and `appclient`. HTTP adapters are imported as `httpchat`, `httpmedia`, `httpkeys` and `httpops`.
@@ -23,7 +23,7 @@
 - **Tests keep their names when they move.** The only exception is a test deleted on purpose; it must be removed from `test-names.baseline` in the same commit, with the reason in the commit body.
 - 16 partitions, chosen by `conv_id % 16`. Append is one transaction, in the order duplicate lookup, device order, recall lock, epoch fence, insert, recall blank plus audit, outbox, notify, commit. No `pgx.Tx`, `redis.Pipeliner` or `*http.Request` may appear in any port.
 - ACK only after commit. The outbox row is deleted only after delivery succeeds. Shutdown drains before the leases are released.
-- Use test databases only: `ZALO_TEST_DB=zalo_ca_verify` and `ZALO_TEST_REDIS_DB=12`. Never touch database `zalo` or Redis DB 0. Run packages serially with `-p 1`.
+- Use test databases only: `CHAT_TEST_DB=chat_ca_verify` and `CHAT_TEST_REDIS_DB=12`. Never touch database `chat` or Redis DB 0. Run packages serially with `-p 1`.
 - macOS `sed` needs `sed -i ''`. All Go and Docker commands run on the Mac, from `backend/`.
 - No push, merge or deploy unless the user asks. Each task is one branch stacked on the previous one: `refactor/backend-units-R<id>`.
 
@@ -31,9 +31,9 @@
 
 ```bash
 docker compose --profile replica --profile etcd up -d --wait postgres postgres-replica etcd redis
-export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56379 \
-       ZALO_PG_REPLICA=postgres://zalo:zalo@localhost:55433/zalo ZALO_ETCD=http://127.0.0.1:52379 \
-       ZALO_TEST_DB=zalo_ca_verify ZALO_TEST_REDIS_DB=12
+export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379 \
+       CHAT_PG_REPLICA=postgres://chat:chat@localhost:55433/chat CHAT_ETCD=http://127.0.0.1:52379 \
+       CHAT_TEST_DB=chat_ca_verify CHAT_TEST_REDIS_DB=12
 ```
 
 ### Task gate `G` and full gate `F` (the script is created in R0)
@@ -42,7 +42,7 @@ export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56
   - a required env var is unset
   - `gofmt -l cmd internal` prints anything
   - `go vet ./...` fails
-  - `go build -o bin/zalo ./cmd/zalo` fails
+  - `go build -o bin/chat ./cmd/chat` fails
   - `go test -p 1 -race -count=1 ./internal/architecture` fails
   - `go test -p 1 -race -count=1 -json <pkg>...` exits non-zero or reports any `"Action":"fail"` event
   - any skip event carries a `"Test"` field
@@ -163,7 +163,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 - [ ] **Step 3: Apply the two caller edits and the `ValidFileName` delegation.**
 - [ ] **Step 4: Clean up the allowances.** Delete every row with code 101 from `legacy.json` and from the ceiling. Run `go test -count=1 ./internal/architecture`. Expected: PASS.
 - [ ] **Step 5: Update the agent instructions.** In `CLAUDE.md` and `AGENTS.md`, update the package map lines for the moved packages (paths only).
-- [ ] **Step 6: Gate.** `scripts/ca-gate.sh R1 ./internal/platform/... ./internal/router ./internal/cs ./internal/media ./internal/keys ./internal/cli ./internal/load ./internal/sim ./cmd/zalo`.
+- [ ] **Step 6: Gate.** `scripts/ca-gate.sh R1 ./internal/platform/... ./internal/router ./internal/cs ./internal/media ./internal/keys ./internal/cli ./internal/load ./internal/sim ./cmd/chat`.
 - [ ] **Step 7: Commit:** `refactor: move shared helpers into platform`.
 
 ### Task R2: Move the atomic append and the sequencer into core (code 102, milestone)
@@ -222,7 +222,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 
 - [ ] **Step 1: Write the failing test `TestAppendRollbackLeavesNoPartialRows`** in `core/adapters/postgres/rollback_test.go`, against the **legacy** `store.Store` first so the current behaviour is pinned:
   - Append a normal message M1 (seq 1) to conv C.
-  - In the test DB, create `CREATE FUNCTION zalo_test_fail_outbox() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'injected'; END$$` and `CREATE TRIGGER zalo_test_fail_outbox BEFORE INSERT ON outbox FOR EACH ROW WHEN (NEW.conv_id = <C>) EXECUTE FUNCTION zalo_test_fail_outbox()`. Drop both in `t.Cleanup`.
+  - In the test DB, create `CREATE FUNCTION chat_test_fail_outbox() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'injected'; END$$` and `CREATE TRIGGER chat_test_fail_outbox BEFORE INSERT ON outbox FOR EACH ROW WHEN (NEW.conv_id = <C>) EXECUTE FUNCTION chat_test_fail_outbox()`. Drop both in `t.Cleanup`.
   - Append a recall of M1 and assert a non-nil error.
   - Assert that `SELECT count(*) FROM messages WHERE conv_id=C` = 1, that M1's `body` is unchanged and `recalled` is false, that the `audit_log` count is unchanged, and that the `outbox` count for C equals its count after M1 was delivered and `DoneOutbox` ran.
   - Drop the trigger, append M2 through the sequencer, and assert `Seq == 2`.
@@ -239,7 +239,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 - [ ] **Step 5: Turn `store` and `sequencer` into delegating bridges** as described under Files. `go build ./...`.
 - [ ] **Step 6: Move the listed tests.** Re-point `TestAppendRollbackLeavesNoPartialRows` to `postgres.NewMessages` plus `appchat.NewSequencer`. `go test -p 1 -race -count=1 ./internal/core/... ./internal/store ./internal/sequencer`. Expected: PASS with no skips.
 - [ ] **Step 7: Clean up the allowances.** Remove any `legacy.json` rows with code 102. There should be none, because `store` keeps its own rows until R7.
-- [ ] **Step 8: Gate.** `scripts/ca-gate.sh R2 ./internal/core/... ./internal/domain/... ./internal/store ./internal/sequencer ./internal/router ./cmd/zalo`, then `scripts/ca-gate.sh --full R2`.
+- [ ] **Step 8: Gate.** `scripts/ca-gate.sh R2 ./internal/core/... ./internal/domain/... ./internal/store ./internal/sequencer ./internal/router ./cmd/chat`, then `scripts/ca-gate.sh --full R2`.
 - [ ] **Step 9: Commit** `refactor: isolate atomic message persistence and sequencing in core`. **Milestone: request a review.**
 
 ### Task R3a: Move the SEND use case out of the router (code 103)
@@ -311,9 +311,9 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 
   Add `TestMessageMappingRoundTrip` to `core/adapters/http/chat/mapping_test.go`. It covers a nil versus a set attachment, nil versus empty `Sealed`, `Kind ""`, and `TS` in ms, and asserts that domain to contract and back gives a `reflect.DeepEqual` match. Expected: compile failure.
 - [ ] **Step 3: Implement `send.go`, `modes.go`, `errors.go` and `ports.go`.** Run `go test -count=1 ./internal/core/application/chat`. Expected: PASS.
-- [ ] **Step 4: Rewire the router** as described under Files. In `cmd/zalo/core.go` nothing changes yet, because `router.New` builds the service internally from `Config`.
+- [ ] **Step 4: Rewire the router** as described under Files. In `cmd/chat/core.go` nothing changes yet, because `router.New` builds the service internally from `Config`.
 - [ ] **Step 5: Run the router tests.** `go test -p 1 -race -count=1 ./internal/router`. Expected: the same pass list as Step 1.
-- [ ] **Step 6: Gate.** `scripts/ca-gate.sh R3a ./internal/core/... ./internal/router ./internal/sequencer ./cmd/zalo`.
+- [ ] **Step 6: Gate.** `scripts/ca-gate.sh R3a ./internal/core/... ./internal/router ./internal/sequencer ./cmd/chat`.
 - [ ] **Step 7: Commit:** `refactor: extract the SEND use case from HTTP routing`.
 
 ### Task R3b: Move SYNC and INBOX (code 104)
@@ -342,7 +342,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 - [ ] **Step 1: Write the failing test `TestReplicaReadYourWrites`** (pure, with fakes). If the replica returns rows ending before the primary's MaxSeq and fewer than the page size, the result comes from the primary and `PrimaryFallback` is counted once. If the replica returns a full page, it is used and `FromReplica` is counted. If the replica errors, the result falls back to the primary. Expected: compile failure.
 - [ ] **Step 2: Implement the services and the postgres reads**, then rewire the router.
 - [ ] **Step 3: Move `TestSendersIn` to `core/adapters/postgres`, then run the router, replica and postgres tests.** `go test -p 1 -race -count=1 ./internal/router ./internal/core/... ./internal/store`, including `TestPageByBytes`, `TestSyncReadsYourWrites` and `TestSyncServedByReplicaWhenFresh`, with the replica env set. Expected: PASS with no skips.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R3b ./internal/core/... ./internal/router ./internal/store ./cmd/zalo`. Commit: `refactor: extract sync and inbox reads`.
+- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R3b ./internal/core/... ./internal/router ./internal/store ./cmd/chat`. Commit: `refactor: extract sync and inbox reads`.
 
 ### Task R3c: Move the receipts (code 105)
 
@@ -367,7 +367,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 
 - [ ] **Step 1: Write the failing test `TestReadIsClampedAndOwnReceiptExcluded`** (fakes): reading up to 999 when MaxSeq is 5 marks 5. Also write `TestReceiptShedCounts`: a `Run` returning false increments Shed. Expected: compile failure.
 - [ ] **Step 2: Implement it and rewire the router.** Run `go test -p 1 -race -count=1 ./internal/router ./internal/core/...`, which must include `TestReadIsClamped` and `TestReceiptsHaveTheirOwnBulkhead`. Expected: PASS.
-- [ ] **Step 3: Gate and commit.** `scripts/ca-gate.sh R3c ./internal/core/... ./internal/router ./cmd/zalo`. Commit: `refactor: extract receipt use cases`.
+- [ ] **Step 3: Gate and commit.** `scripts/ca-gate.sh R3c ./internal/core/... ./internal/router ./cmd/chat`. Commit: `refactor: extract receipt use cases`.
 
 ### Task R3d: Turn the router into `core/adapters/http/chat` (code 106)
 
@@ -379,15 +379,15 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
   - `bulkhead.go`: `background`, `receiptJob`, `runIn`, `Wait`, `DefaultMaxFanouts`, `DefaultMaxReceipts`.
   - `scheduler.go`: `startFanout` as `Scheduler`, which implements `appchat.DeliveryScheduler`.
 - Move all `internal/router/*_test.go` files to the same package. Delete `internal/router`.
-- Modify `cmd/zalo/core.go`: build `appchat.NewSendService`, `SyncService`, `InboxService` and `ReceiptService` explicitly from their ports, then `httpchat.New(httpchat.Config{...})`. The flags and shutdown order are unchanged: `srv.Shutdown`, `background.Wait`, `rt.Wait`, then `leases.Release`.
+- Modify `cmd/chat/core.go`: build `appchat.NewSendService`, `SyncService`, `InboxService` and `ReceiptService` explicitly from their ports, then `httpchat.New(httpchat.Config{...})`. The flags and shutdown order are unchanged: `srv.Shutdown`, `background.Wait`, `rt.Wait`, then `leases.Release`.
 - Modify `internal/cli` and `internal/media` if they still reference `router` (R1 should have removed these).
 
 **Interfaces:**
 - Produces: `httpchat.Config{ Node, Addr string; Send *appchat.SendService; Sync *appchat.SyncService; Inbox *appchat.InboxService; Receipts *appchat.ReceiptService; AuthSecret []byte; MaxFanouts, MaxReceipts int }`, `httpchat.New(cfg Config) *Handler`, `(*Handler) Handler() http.Handler`, `(*Handler) Wait()`, and `(*Handler) Scheduler(deliver func(ctx context.Context, m chat.Message) error, done func(ctx context.Context, conv, seq int64) error, skipFanout bool) appchat.DeliveryScheduler`. This keeps the existing bulkhead and the metrics.
 
 - [ ] **Step 1: Move the files** with `git mv`, change the package clause to `chat`, and rename `Router` to `Handler`. Adjust the moved tests' constructors to go through a test helper `newTestHandler(t, legacyDeps)` in `testutil_test.go`.
-- [ ] **Step 2: Rewrite the composition in `cmd/zalo/core.go`.** `go build ./...`.
-- [ ] **Step 3: Run `go test -p 1 -race -count=1 ./internal/core/... ./cmd/zalo`.** Expected: every router test name passes under the new package. Check with `scripts/ca-gate.sh R3d ./internal/core/... ./cmd/zalo`, then compare names: `comm -23 <(sort old router names) <(sort new)` must print nothing.
+- [ ] **Step 2: Rewrite the composition in `cmd/chat/core.go`.** `go build ./...`.
+- [ ] **Step 3: Run `go test -p 1 -race -count=1 ./internal/core/... ./cmd/chat`.** Expected: every router test name passes under the new package. Check with `scripts/ca-gate.sh R3d ./internal/core/... ./cmd/chat`, then compare names: `comm -23 <(sort old router names) <(sort new)` must print nothing.
 - [ ] **Step 4: Clean up the allowances.** Remove the code-106 rows. Update the `CLAUDE.md` trace path to `contract/proto → cs → core/adapters/http/chat → core/application/chat → core/adapters/postgres → delivery`.
 - [ ] **Step 5: Commit:** `refactor: move chat HTTP handlers into the core adapter`.
 
@@ -405,7 +405,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 | `members` pub/sub `Listen` and `Channel = "members"` | `core/adapters/redis/membership.go` |
 | `store.IsMember` and `store.Members` | `core/adapters/postgres/membership.go` |
 
-Delete `internal/sequencer` and `internal/members`. Update `cmd/zalo/core.go`.
+Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go`.
 
 **Interfaces:**
 - Produces, in `core/application/chat/ports.go`:
@@ -435,7 +435,7 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/zalo/core.go`.
   - `TestRangeAndMembers` goes to `core/adapters/postgres`, now that both `Range` (R3b) and `Members` are there.
 - [ ] **Step 2: Split policy from backend**, as in the table. `go build ./...`.
 - [ ] **Step 3: Run the tests.** `go test -p 1 -race -count=1 ./internal/core/...` with Redis and etcd. Expected: PASS with no skips.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R4 ./internal/core/... ./cmd/zalo`. Remove the code-107 rows. Commit: `refactor: separate ownership and membership policy from backends`.
+- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R4 ./internal/core/... ./cmd/chat`. Remove the code-107 rows. Commit: `refactor: separate ownership and membership policy from backends`.
 
 ### Task R5: Direct delivery, outbox and sweeper (code 108, milestone)
 
@@ -481,9 +481,9 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/zalo/core.go`.
 - [ ] **Step 2: Move the tests by name.**
   - Inbox, registry and fanout tests, `TestFanoutSpillsWhenFull`, `TestNoBackgroundAfterWait`, `TestUnregisterFromStaleNode` and `TestSweeperDeliversWhenFastPathDies` go to their new owners.
   - The `TestOutboxCompletion*` tests, `TestDoneOutboxDeletesOnlyThatRow`, `TestClaimStaleCarriesRecall`, `TestOutboxKeepsFailedRows`, `TestFailingOutboxRowBacksOff`, `TestOutboxSkipLocked`, `TestListenGetsCommitNotification`, `TestHotQueriesUseTheirIndex` and `TestWriteSkewNeedsAConstraintOrSerializable` go to `core/adapters/postgres`.
-- [ ] **Step 3: Implement it.** Rewire `cmd/zalo/core.go`'s `startBackground` and the shutdown. The drain order is unchanged.
-- [ ] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/core/... ./internal/cs ./cmd/zalo`. Expected: PASS with no skips. `drain_test.go` must pass.
-- [ ] **Step 5: Gate and commit.** `scripts/ca-gate.sh R5 ./internal/core/... ./internal/contract/... ./internal/registry ./internal/cs ./cmd/zalo`, then `--full R5`. Remove the code-108 rows. Commit: `refactor: isolate direct delivery and outbox recovery`. **Milestone: request a review.**
+- [ ] **Step 3: Implement it.** Rewire `cmd/chat/core.go`'s `startBackground` and the shutdown. The drain order is unchanged.
+- [ ] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/core/... ./internal/cs ./cmd/chat`. Expected: PASS with no skips. `drain_test.go` must pass.
+- [ ] **Step 5: Gate and commit.** `scripts/ca-gate.sh R5 ./internal/core/... ./internal/contract/... ./internal/registry ./internal/cs ./cmd/chat`, then `--full R5`. Remove the code-108 rows. Commit: `refactor: isolate direct delivery and outbox recovery`. **Milestone: request a review.**
 
 ### Task R6a: Media upload and download (code 109)
 
@@ -519,8 +519,8 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/zalo/core.go`.
 
 - [ ] **Step 1: Add the contract tests.** `TestDownloadHeadAndRange` in `httpmedia`: HEAD, `bytes=0-9`, `bytes=-5`, and an unsatisfiable range (416 with `Content-Range: bytes */<size>`). Assert the headers and status against values captured from the legacy handler in the same test run (run it once on the legacy handler to fill in the expected table, then hard-code the table).
 - [ ] **Step 2: Move these tests by name:** `TestUploadResumeDownload`, `TestLostChunkFileIsResent`, `TestFinishedFileNeverReplaced`, `TestReadFollowsConversation`, `TestNULInNameIsBadRequest`, `TestMediaTrustsTheTokenNotTheHeader`, the store media tests (`TestCreateMediaIsContentAddressed`, `TestChunksAndComplete`, `TestMarkChunkAfterComplete`, `TestAttachmentRules`) and the router's `media_test.go`.
-- [ ] **Step 3: Implement it and rewire.** Then `go test -p 1 -race -count=1 ./internal/core/... ./internal/media ./internal/store ./cmd/zalo`. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6a ./internal/core/... ./internal/media ./internal/store ./cmd/zalo`. Commit: `refactor: separate media use cases from HTTP and filesystem`.
+- [ ] **Step 3: Implement it and rewire.** Then `go test -p 1 -race -count=1 ./internal/core/... ./internal/media ./internal/store ./cmd/chat`. Expected: PASS.
+- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6a ./internal/core/... ./internal/media ./internal/store ./cmd/chat`. Commit: `refactor: separate media use cases from HTTP and filesystem`.
 
 ### Task R6b: Media saga (code 110, milestone)
 
@@ -537,7 +537,7 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/zalo/core.go`.
   - `TestConcurrentProcessorsCannotAdvanceSameJob`: two goroutines call `RunJob` against one due job. Exactly one callback runs; the other gets `ErrNoJob`.
 - [ ] **Step 2: Move these tests:** `TestRunJob*`, `TestJobStateUnknownMedia`, `TestSagaHappyPath`, `TestSagaResumesAfterCrash`, `TestSagaCompensatesOnScanFailure`, and the scanner boundary tests.
 - [ ] **Step 3: Implement it.** Do not replace the locked callback with claim-then-release. Run `go test -p 1 -race -count=1 ./internal/core/...`. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6b ./internal/core/... ./cmd/zalo`, then `--full R6b`. Remove the code-109 and code-110 rows. Commit: `refactor: isolate media saga policy without changing lock semantics`. **Milestone: request a review.**
+- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6b ./internal/core/... ./cmd/chat`, then `--full R6b`. Remove the code-109 and code-110 rows. Commit: `refactor: isolate media saga policy without changing lock semantics`. **Milestone: request a review.**
 
 ### Task R7: Identity, keys and audit (code 111)
 
@@ -547,15 +547,15 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/zalo/core.go`.
 - Create `internal/core/adapters/http/keys/{handler.go,mapping.go}` and `internal/core/adapters/postgres/{keys.go,audit.go}`.
 - `EnableE2EE` and `E2EESince` go to `postgres/keys.go`. They satisfy `appchat.EncryptionModes`.
 - Delete `internal/keys` and `internal/store`: everything in `store` has a new home by now. Remove the temporary error and type aliases from R2.
-- `cmd/zalo/{audit.go,migrate.go,core.go}` use `postgres.Open`, `appaudit` and `httpkeys`.
+- `cmd/chat/{audit.go,migrate.go,core.go}` use `postgres.Open`, `appaudit` and `httpkeys`.
 
 **Interfaces:**
 - Produces: `KeyDirectory` with `PublishKeys`, `Bundles`, `Devices`, `PreKeyCount` and `ConvDevices`, and `Mailbox` with `PostMail`, `FetchMail` and `AckMail`. These ports carry the exact signatures of `store/keys.go:51-225`, with the records retyped to `appidentity`. Services take an `identity.Caller` that was verified by the HTTP adapter (`platform/auth.Caller`), never a user claimed in the request body. `appaudit.Store` has `Audit`, `VerifyAudit` and `AuditTail`, with the signatures of `store/audit.go:85-152`.
 
 - [ ] **Step 1: Write the test `TestAuditRecordsPreserveVerificationData`** in `appaudit`. It is the deleted domain test from R0, recreated against the new records and the postgres adapter, with a microsecond `At` and binary hashes.
-- [ ] **Step 2: Move these tests:** `TestPrekeyPopIsOnce`, `TestReinstallDropsOldPrekeys`, `TestBundlesCoverEveryDevice`, `TestDevicesListsWithoutPopping`, `TestMailUntilAck`, `TestAckDeletesOnlyWhatWasRead`, `TestMailSenderIsTheCaller`, `TestConvKeysAreMembersOnly`, `TestEnableE2EEIsOneWayFromNow`, `TestAuditChainVerifies`, `TestAuditRowsAreAppendOnly`, `TestConcurrentAuditKeepsChainLinear`, `TestTamperedRowIsDetected`, `TestDeletedRowIsDetected`, the `cmd/zalo` audit tests, and the auth configured and unconfigured cases.
-- [ ] **Step 3: Implement it and delete `store` and `keys`.** `go build ./... && go test -p 1 -race -count=1 ./internal/core/... ./cmd/zalo`. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R7 ./internal/core/... ./cmd/zalo`. Remove the code-111 rows. Commit: `refactor: isolate identity key and audit boundaries`.
+- [ ] **Step 2: Move these tests:** `TestPrekeyPopIsOnce`, `TestReinstallDropsOldPrekeys`, `TestBundlesCoverEveryDevice`, `TestDevicesListsWithoutPopping`, `TestMailUntilAck`, `TestAckDeletesOnlyWhatWasRead`, `TestMailSenderIsTheCaller`, `TestConvKeysAreMembersOnly`, `TestEnableE2EEIsOneWayFromNow`, `TestAuditChainVerifies`, `TestAuditRowsAreAppendOnly`, `TestConcurrentAuditKeepsChainLinear`, `TestTamperedRowIsDetected`, `TestDeletedRowIsDetected`, the `cmd/chat` audit tests, and the auth configured and unconfigured cases.
+- [ ] **Step 3: Implement it and delete `store` and `keys`.** `go build ./... && go test -p 1 -race -count=1 ./internal/core/... ./cmd/chat`. Expected: PASS.
+- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R7 ./internal/core/... ./cmd/chat`. Remove the code-111 rows. Commit: `refactor: isolate identity key and audit boundaries`.
 
 ### Task R8: The cs unit (code 112, milestone)
 
@@ -568,7 +568,7 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/zalo/core.go`.
 | `cs.go` `call` and `decodeResponse`, including the 5 s call timeout and the breakers | `internal/cs/adapters/corehttp/client.go` |
 | `cs.go` `deliverLoop`, `CheckNodeFree`; registry `Register`, `Refresh`, `Unregister` | `internal/cs/adapters/redis/{subscriber.go,presence.go}`, built on `contract/presence` |
 
-Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update `cmd/zalo/cs.go`.
+Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update `cmd/chat/cs.go`.
 
 **Interfaces:**
 - Produces:
@@ -582,8 +582,8 @@ Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update
 
 - [ ] **Step 1: Write the failing fixture test `TestTCPAdapterHasNoSDK`.** It asserts that `internal/cs/adapters/tcp` doesn't import `go-redis`. Then move all 16 cs test files by name to the package that owns the code under test. The v1/v2/v3 compatibility tests, the `ERROR.ref` tests and the single-writer tests go to `tcp`. The retry and rate tests go to `session`.
 - [ ] **Step 2: Split the code** as in the table. `go build ./...`.
-- [ ] **Step 3: Run the tests.** `go test -p 1 -race -count=1 ./internal/cs/... ./cmd/zalo`. This includes `drain_test.go` and the TLS round-trip and untrusted-server tests. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R8 ./internal/cs/... ./internal/contract/... ./cmd/zalo`, then `--full R8`. Remove the code-112 rows. Commit: `refactor: isolate CS adapters and session policies`. **Milestone: request a review.**
+- [ ] **Step 3: Run the tests.** `go test -p 1 -race -count=1 ./internal/cs/... ./cmd/chat`. This includes `drain_test.go` and the TLS round-trip and untrusted-server tests. Expected: PASS.
+- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R8 ./internal/cs/... ./internal/contract/... ./cmd/chat`, then `--full R8`. Remove the code-112 rows. Commit: `refactor: isolate CS adapters and session policies`. **Milestone: request a review.**
 
 ### Task R9a: Client state and crypto (code 113)
 
@@ -621,7 +621,7 @@ Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update
 - [ ] **Step 2: Write `TestAmbiguousAckRetryReusesCiphertext`** in `client/application`. Enqueue a sealed message, save, reload through `LoadState`, and assert `Head(conv)` has identical `Sealed` bytes and the same `ClientMsgID`.
 - [ ] **Step 3: Implement it.** Move these tests: the `cli` state tests (`SaveLazy`/fsync, concurrent save, legacy incarnation), the crypto tests, the upload-resume tests, and all `internal/e2ee` tests.
 - [ ] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/client/... ./internal/cli`. Expected: PASS.
-- [ ] **Step 5: Gate and commit.** `scripts/ca-gate.sh R9a ./internal/client/... ./internal/cli ./internal/load ./internal/sim ./cmd/zalo`. Commit: `refactor: separate client state and crypto from the CLI`.
+- [ ] **Step 5: Gate and commit.** `scripts/ca-gate.sh R9a ./internal/client/... ./internal/cli ./internal/load ./internal/sim ./cmd/chat`. Commit: `refactor: separate client state and crypto from the CLI`.
 
 ### Task R9b: Client engine, TCP adapter and terminal (code 114)
 
@@ -632,7 +632,7 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - Create `internal/client/application/seal.go`, holding `sealIfE2EE`, `sendText` and `flagPlaintext`/`openSealed` decisions.
 - Create `internal/client/adapters/tcp/{conn.go,frames.go}`. `conn.go` holds `connectLoop`, `session`, `pingLoop`, `setConn`, `write` and `dialOrder` (it uses `platform/ring`). `frames.go` holds `onFrame`, which translates frames into engine events, and translates commands into frames.
 - Create `internal/client/adapters/terminal/{repl.go,render.go,lag.go}`. These hold `readStdin`, `command`, `render`, `describe`, `printReceipt`, `printf` and `lagWriter`.
-- Modify `cmd/zalo/cli.go` to compose the engine, the TCP adapter, the terminal, `StateStore`, cryptosession and upload. Delete `internal/cli`.
+- Modify `cmd/chat/cli.go` to compose the engine, the TCP adapter, the terminal, `StateStore`, cryptosession and upload. Delete `internal/cli`.
 
 **Interfaces:**
 - Produces:
@@ -667,8 +667,8 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
   - `TestEnginePumpsWithinWindow`: no more than `DefaultWindow` (8) are in flight per conversation.
   - `TestEngineDoesNotSendBeforeDurableEnqueue`: the fake `StateStore.Save` blocks, and no `Send` happens until it returns.
 - [ ] **Step 2: Move the `cli` tests** to `application`, `tcp` or `terminal` by the code they exercise. Liveness, recall and sync tests usually go to `application`; frame-level tests go to `tcp`.
-- [ ] **Step 3: Implement it, rewire `cmd/zalo/cli.go`, and delete `internal/cli`.** `go test -p 1 -race -count=1 ./internal/client/... ./cmd/zalo`. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R9b ./internal/client/... ./internal/load ./internal/sim ./cmd/zalo`. Remove the code-113 and code-114 rows. Commit: `refactor: split the client into engine, TCP and terminal adapters`.
+- [ ] **Step 3: Implement it, rewire `cmd/chat/cli.go`, and delete `internal/cli`.** `go test -p 1 -race -count=1 ./internal/client/... ./cmd/chat`. Expected: PASS.
+- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R9b ./internal/client/... ./internal/load ./internal/sim ./cmd/chat`. Remove the code-113 and code-114 rows. Commit: `refactor: split the client into engine, TCP and terminal adapters`.
 
 ### Task R10: Tools (code 115)
 
@@ -678,16 +678,16 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - `load` and `sim` import `pgx` today, which is allowed for tools because they aren't application code. Keep it.
 
 - [ ] **Step 1: Write the test `TestReportJSONStable`.** Marshal a `load.Report` and a `sim.Report` built from fixed values, and compare them with `docs/qa/fixtures/clean-architecture/load-baseline.json`. If the shapes differ, compare against a golden file you create from the **legacy** package at R9b's commit, in the same commit.
-- [ ] **Step 2: Move the packages and fix the imports.** `go test -p 1 -race -count=1 ./internal/tools/... ./cmd/zalo`. Expected: PASS.
+- [ ] **Step 2: Move the packages and fix the imports.** `go test -p 1 -race -count=1 ./internal/tools/... ./cmd/chat`. Expected: PASS.
 - [ ] **Step 3: Run the healthy load scenario** from `docs/qa/fixtures/clean-architecture/load-settings.json`, with exactly the same command as in `docs/qa/clean-architecture-baseline.md`. Record the ACK, delivery and error counts and p50/p95/p99 next to the baseline in the PR body. Investigate any difference that isn't explained.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R10 ./internal/tools/... ./cmd/zalo`. Remove the code-115 rows. Commit: `refactor: move load and simulation tools`.
+- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R10 ./internal/tools/... ./cmd/chat`. Remove the code-115 rows. Commit: `refactor: move load and simulation tools`.
 
 ### Task R11: Closure, docs and the final gate (code 116, milestone)
 
 **Files:**
 - `internal/architecture/legacy.json` and the ceiling must be `[]`. Delete the `legacyBridge` and legacy branches from `permitted` and `serverCryptoViolations`. Add `TestNoLegacyPackagesRemain`, which asserts that `classify` returns `legacy` for no production package.
 - Create `backend/docs/architecture.md` in the frontend format: a Mermaid diagram, a capability table (capability, policy and ports, adapters and composition), a "Folder layout by layer" tree, the dependency rules, and a list of known exceptions (none).
-- Update `README.md`, `docs/ONBOARDING.md`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills/zalo-backend/SKILL.md`, `.agents/skills/zalo-backend/SKILL.md` and `docs/codegraph.md` (paths only), and any script or workflow that has a stale `internal/` path (`grep -rn 'internal/\(router\|store\|sequencer\|fanout\|relay\|inbox\|registry\|members\|media\|keys\|auth\|tlsx\|e2ee\|cli\|load\|sim\|breaker\|ring\|httpx\|metrics\|trace\|adapter\)\b' --include='*.md' --include='*.sh' --include='*.yml' .`). Historical milestone specs get a one-line "code moved, see docs/architecture.md" note, not a rewrite.
+- Update `README.md`, `docs/ONBOARDING.md`, `CLAUDE.md`, `AGENTS.md`, `.claude/skills/chat-backend/SKILL.md`, `.agents/skills/chat-backend/SKILL.md` and `docs/codegraph.md` (paths only), and any script or workflow that has a stale `internal/` path (`grep -rn 'internal/\(router\|store\|sequencer\|fanout\|relay\|inbox\|registry\|members\|media\|keys\|auth\|tlsx\|e2ee\|cli\|load\|sim\|breaker\|ring\|httpx\|metrics\|trace\|adapter\)\b' --include='*.md' --include='*.sh' --include='*.yml' .`). Historical milestone specs get a one-line "code moved, see docs/architecture.md" note, not a rewrite.
 - Create `docs/qa/clean-architecture-results.md` following `docs/agent-output.md`.
 
 - [ ] **Step 1: Check the allowances are empty.** `test "$(cat internal/architecture/legacy.json)" = "[]"`, then run the architecture tests. Expected: PASS.
