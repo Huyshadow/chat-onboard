@@ -10,44 +10,9 @@
     "task": 114
   },
   {
-    "package": "internal/cli",
-    "import": "github.com/huydang/backend/internal/ring",
-    "task": 101
-  },
-  {
-    "package": "internal/cli",
-    "import": "github.com/huydang/backend/internal/router",
-    "task": 101
-  },
-  {
-    "package": "internal/cs",
-    "import": "github.com/huydang/backend/internal/auth",
-    "task": 101
-  },
-  {
-    "package": "internal/cs",
-    "import": "github.com/huydang/backend/internal/breaker",
-    "task": 101
-  },
-  {
-    "package": "internal/cs",
-    "import": "github.com/huydang/backend/internal/httpx",
-    "task": 101
-  },
-  {
-    "package": "internal/cs",
-    "import": "github.com/huydang/backend/internal/metrics",
-    "task": 101
-  },
-  {
     "package": "internal/cs",
     "import": "github.com/huydang/backend/internal/registry",
     "task": 112
-  },
-  {
-    "package": "internal/cs",
-    "import": "github.com/huydang/backend/internal/trace",
-    "task": 101
   },
   {
     "package": "internal/cs",
@@ -66,11 +31,6 @@
   },
   {
     "package": "internal/fanout",
-    "import": "github.com/huydang/backend/internal/trace",
-    "task": 101
-  },
-  {
-    "package": "internal/fanout",
     "import": "github.com/redis/go-redis/v9",
     "task": 108
   },
@@ -81,16 +41,6 @@
   },
   {
     "package": "internal/keys",
-    "import": "github.com/huydang/backend/internal/auth",
-    "task": 101
-  },
-  {
-    "package": "internal/keys",
-    "import": "github.com/huydang/backend/internal/httpx",
-    "task": 101
-  },
-  {
-    "package": "internal/keys",
     "import": "github.com/huydang/backend/internal/store",
     "task": 111
   },
@@ -98,11 +48,6 @@
     "package": "internal/load",
     "import": "github.com/google/uuid",
     "task": 115
-  },
-  {
-    "package": "internal/load",
-    "import": "github.com/huydang/backend/internal/auth",
-    "task": 101
   },
   {
     "package": "internal/load",
@@ -118,21 +63,6 @@
     "package": "internal/media",
     "import": "github.com/google/uuid",
     "task": 110
-  },
-  {
-    "package": "internal/media",
-    "import": "github.com/huydang/backend/internal/auth",
-    "task": 101
-  },
-  {
-    "package": "internal/media",
-    "import": "github.com/huydang/backend/internal/httpx",
-    "task": 101
-  },
-  {
-    "package": "internal/media",
-    "import": "github.com/huydang/backend/internal/router",
-    "task": 101
   },
   {
     "package": "internal/media",
@@ -166,33 +96,13 @@
   },
   {
     "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/auth",
-    "task": 101
-  },
-  {
-    "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/breaker",
-    "task": 101
-  },
-  {
-    "package": "internal/router",
     "import": "github.com/huydang/backend/internal/fanout",
     "task": 106
   },
   {
     "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/httpx",
-    "task": 101
-  },
-  {
-    "package": "internal/router",
     "import": "github.com/huydang/backend/internal/inbox",
     "task": 106
-  },
-  {
-    "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/metrics",
-    "task": 101
   },
   {
     "package": "internal/router",
@@ -203,11 +113,6 @@
     "package": "internal/router",
     "import": "github.com/huydang/backend/internal/store",
     "task": 106
-  },
-  {
-    "package": "internal/router",
-    "import": "github.com/huydang/backend/internal/trace",
-    "task": 101
   },
   {
     "package": "internal/router",
@@ -228,11 +133,6 @@
     "package": "internal/sim",
     "import": "github.com/google/uuid",
     "task": 115
-  },
-  {
-    "package": "internal/sim",
-    "import": "github.com/huydang/backend/internal/auth",
-    "task": 101
   },
   {
     "package": "internal/sim",

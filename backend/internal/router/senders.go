@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"golang.org/x/sync/singleflight"
 )
 

@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/cli"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/platform/auth"
 )
 
 // user is one simulated person with one device: a socket that comes and goes, and the client

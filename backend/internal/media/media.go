@@ -41,10 +41,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/httpx"
-	"github.com/huydang/backend/internal/router"
+	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/platform/auth"
+	"github.com/huydang/backend/internal/platform/httpx"
 	"github.com/huydang/backend/internal/store"
 )
 
@@ -136,7 +136,7 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	var in createReq
 	if json.NewDecoder(io.LimitReader(r.Body, maxMeta)).Decode(&in) != nil ||
-		in.Size <= 0 || !isSHA256(in.SHA256) || !router.ValidFileName(in.Name) || in.Name == "" || !validMime(in.Mime) {
+		in.Size <= 0 || !isSHA256(in.SHA256) || !chat.ValidFileName(in.Name) || in.Name == "" || !validMime(in.Mime) {
 		fail(w, http.StatusBadRequest, proto.CodeBadRequest)
 		return
 	}

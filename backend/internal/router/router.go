@@ -24,16 +24,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/huydang/backend/internal/auth"
-	"github.com/huydang/backend/internal/breaker"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/inbox"
-	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/platform/auth"
+	"github.com/huydang/backend/internal/platform/breaker"
+	"github.com/huydang/backend/internal/platform/httpx"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
+	"github.com/huydang/backend/internal/platform/observability/trace"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
-	"github.com/huydang/backend/internal/trace"
 )
 
 // Headers the CS sets after it authenticated the socket (defined in proto since ZL-M6). The core
@@ -73,7 +74,7 @@ func validID(s string) bool {
 // client resent the message forever (review 3, #2). Empty is allowed: it means "use the
 // upload's own name".
 func ValidFileName(s string) bool {
-	return len(s) <= maxFileName && !strings.ContainsRune(s, 0)
+	return chat.ValidFileName(s)
 }
 
 // Config holds the core's dependencies. Node and Addr identify this core to other cores.

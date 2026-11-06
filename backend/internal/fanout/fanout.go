@@ -15,8 +15,8 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/inbox"
+	"github.com/huydang/backend/internal/platform/observability/trace"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/trace"
 	"github.com/redis/go-redis/v9"
 )
 

@@ -10,7 +10,7 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/redis/go-redis/v9"

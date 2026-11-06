@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/auth"
+	"github.com/huydang/backend/internal/platform/auth"
 )
 
 // TestTokenCommand (ZL-M7 A9): `chat token` refuses to run without a secret (there is nothing

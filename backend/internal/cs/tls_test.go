@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/tlsx"
+	"github.com/huydang/backend/internal/platform/tlsx"
 )
 
 // TestSendAckOverTLS (ZL-M8, handbook ch07 TLS): the CS's socket wrapped in TLS 1.3 carries the
