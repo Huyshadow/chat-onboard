@@ -340,10 +340,10 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 - Add to `domain/chat`: `type InboxItem struct{ ConvID, LastSeq, ReadSeq, Unread int64 }`, which mirrors the fields of `proto.InboxItem`, and `type ReceiptState struct{ ConvID int64; User string; DeliveredSeq, ReadSeq int64 }`, which mirrors `proto.ReceiptMsg`. Add the matching mappers to `httpchat/mapping.go`.
 - The page size stays `proto.SyncPageSize` (200), injected by the adapter, the same way the frontend adapter supplies its page size. The byte budget `proto.SyncPageBytes` and the `MaxFrame` receipt trim stay in the router or HTTP adapter.
 
-- [ ] **Step 1: Write the failing test `TestReplicaReadYourWrites`** (pure, with fakes). If the replica returns rows ending before the primary's MaxSeq and fewer than the page size, the result comes from the primary and `PrimaryFallback` is counted once. If the replica returns a full page, it is used and `FromReplica` is counted. If the replica errors, the result falls back to the primary. Expected: compile failure.
-- [ ] **Step 2: Implement the services and the postgres reads**, then rewire the router.
-- [ ] **Step 3: Move `TestSendersIn` to `core/adapters/postgres`, then run the router, replica and postgres tests.** `go test -p 1 -race -count=1 ./internal/router ./internal/core/... ./internal/store`, including `TestPageByBytes`, `TestSyncReadsYourWrites` and `TestSyncServedByReplicaWhenFresh`, with the replica env set. Expected: PASS with no skips.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R3b ./internal/core/... ./internal/router ./internal/store ./cmd/chat`. Commit: `refactor: extract sync and inbox reads`.
+- [x] **Step 1: Write the failing test `TestReplicaReadYourWrites`** (pure, with fakes). If the replica returns rows ending before the primary's MaxSeq and fewer than the page size, the result comes from the primary and `PrimaryFallback` is counted once. If the replica returns a full page, it is used and `FromReplica` is counted. If the replica errors, the result falls back to the primary. Expected: compile failure.
+- [x] **Step 2: Implement the services and the postgres reads**, then rewire the router.
+- [x] **Step 3: Move `TestSendersIn` to `core/adapters/postgres`, then run the router, replica and postgres tests.** `go test -p 1 -race -count=1 ./internal/router ./internal/core/... ./internal/store`, including `TestPageByBytes`, `TestSyncReadsYourWrites` and `TestSyncServedByReplicaWhenFresh`, with the replica env set. Expected: PASS with no skips.
+- [x] **Step 4: Gate and commit.** `scripts/ca-gate.sh R3b ./internal/core/... ./internal/router ./internal/store ./cmd/chat`. Commit: `refactor: extract sync and inbox reads`.
 
 ### Task R3c: Move the receipts (code 105)
 

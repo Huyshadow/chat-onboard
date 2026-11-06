@@ -18,7 +18,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -153,7 +152,9 @@ type Router struct {
 	closed bool
 	bg     sync.WaitGroup
 
-	send *appchat.SendService // the SEND use case (core/application/chat)
+	send  *appchat.SendService  // the SEND use case (core/application/chat)
+	sync  *appchat.SyncService  // SYNC pages, replica-aware
+	inbox *appchat.InboxService // the sidebar
 }
 
 // New builds a Router. The HTTP client is for forwarding to the owner core; its short
@@ -180,6 +181,11 @@ func New(cfg Config) *Router {
 		Owners: cfg.Leases, Epochs: cfg.Store, Seq: cfg.Seq.Core(),
 		Forward: routerForwarder{rt}, Deliver: routerScheduler{rt},
 	})
+	rt.sync = appchat.NewSyncService(appchat.SyncDeps{
+		Members: cfg.Members, Primary: cfg.Store.Messages(),
+		Inbox: routerInbox{cfg.Inbox}, PageSize: proto.SyncPageSize,
+	})
+	rt.inbox = appchat.NewInboxService(routerInbox{cfg.Inbox})
 	return rt
 }
 
@@ -546,19 +552,25 @@ func (rt *Router) notifyReceipt(user string, conv int64, mv inbox.CursorMove) {
 // straight to the Log; no owner is needed. A recall rewrites an old row, but a reader sees it either
 // before or after the recall's transaction, both valid states, so any core may serve SYNC.
 func (rt *Router) handleSync(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := identity(r)
+	user, device, ok := identity(r)
 	var in proto.SyncMsg
 	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 || in.FromSeq < 0 {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	if !rt.authorize(w, r.Context(), in.ConvID, user, "") {
+	caller := identitydom.Caller{User: user, Device: device}
+	page, err := rt.sync.Range(r.Context(), caller, in.ConvID, in.FromSeq)
+	if errors.Is(err, appchat.ErrForbidden) {
+		writeErr(w, http.StatusForbidden, proto.CodeForbidden, "")
 		return
 	}
-	rows, err := rt.syncRange(r.Context(), in.ConvID, in.FromSeq)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
 		return
+	}
+	rows := make([]proto.Message, len(page))
+	for i, m := range page {
+		rows[i] = httpchat.MessageToContract(m)
 	}
 	msgs, cut := pageByBytes(rows, proto.SyncPageBytes)
 	if cut {
@@ -569,8 +581,8 @@ func (rt *Router) handleSync(w http.ResponseWriter, r *http.Request) {
 	// Only the page that catches the client up carries the snapshot (decision 19). Best-effort:
 	// a Redis error costs the snapshot, not the messages.
 	if !res.More {
-		if rcpts, err := rt.cfg.Inbox.Receipts(r.Context(), in.ConvID); err == nil {
-			res.Receipts = slices.DeleteFunc(rcpts, func(rc proto.ReceiptMsg) bool { return rc.User == user })
+		if rcpts, err := rt.sync.Receipts(r.Context(), caller, in.ConvID); err == nil {
+			res.Receipts = httpchat.ReceiptsToContract(rcpts)
 		}
 		// The byte budget covers messages only; a group with thousands of receipt holders could
 		// still push the final page past MaxFrame and bring the S1 lockout back. The snapshot is
@@ -580,11 +592,6 @@ func (rt *Router) handleSync(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-// syncRange reads one SYNC page from the primary.
-func (rt *Router) syncRange(ctx context.Context, conv, from int64) ([]proto.Message, error) {
-	return rt.cfg.Store.Range(ctx, conv, from, proto.SyncPageSize)
 }
 
 // pageByBytes keeps the longest prefix of msgs whose JSON encoding fits in budget bytes, and
@@ -616,17 +623,17 @@ func pageByBytes(msgs []proto.Message, budget int) ([]proto.Message, bool) {
 // handleInbox returns the sidebar (SYNC_CONVERSATIONS): conversations, last seq, unread.
 // The first thing a cold-starting desktop asks for (artifact §5 "Cold start").
 func (rt *Router) handleInbox(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := identity(r)
+	user, device, ok := identity(r)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	items, err := rt.cfg.Inbox.List(r.Context(), user, 50)
+	items, err := rt.inbox.List(r.Context(), identitydom.Caller{User: user, Device: device})
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, proto.InboxResultMsg{Items: items})
+	writeJSON(w, http.StatusOK, proto.InboxResultMsg{Items: httpchat.InboxItemsToContract(items)})
 }
 
 // writeJSON and writeErr are the httpx writers under the names every handler here uses.

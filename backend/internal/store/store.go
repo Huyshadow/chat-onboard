@@ -311,28 +311,22 @@ func (s *Store) OutboxSize(ctx context.Context) (int64, error) {
 }
 
 // Range returns up to limit messages of conv with seq > fromSeq, oldest first: the read
-// behind SYNC (edge ⑭). It touches exactly one conversation's index range, never a scan.
+// behind SYNC (edge ⑭); see postgres.Messages.Range. It stays here as a wire-typed bridge for the
+// legacy callers.
 func (s *Store) Range(ctx context.Context, convID, fromSeq int64, limit int) ([]proto.Message, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT `+msgColumns+` FROM messages WHERE conv_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`,
-		convID, fromSeq, limit)
+	rows, err := s.Messages().Range(ctx, convID, fromSeq, limit)
 	if err != nil {
 		return nil, err
 	}
-	return collectMessages(rows)
+	out := make([]proto.Message, len(rows))
+	for i, m := range rows {
+		out[i] = httpchat.MessageToContract(m)
+	}
+	return out, nil
 }
 
-// SendersIn lists, sorted, who sent normal messages in (from, to] of conv, other than except:
-// the only people a receipt for that range concerns (spec decision 16). Recall rows are left
-// out; the recalled original still counts, its sender may want to know it was seen before.
-// One range scan on the primary key.
+// SendersIn lists, sorted, who sent normal messages in (from, to] of conv, other than except;
+// see postgres.Messages.SendersIn.
 func (s *Store) SendersIn(ctx context.Context, convID, from, to int64, except string) ([]string, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT sender_user FROM messages
-		  WHERE conv_id = $1 AND seq > $2 AND seq <= $3 AND kind = 'msg' AND sender_user <> $4
-		  ORDER BY sender_user`, convID, from, to, except)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return s.Messages().SendersIn(ctx, convID, from, to, except)
 }

@@ -54,3 +54,14 @@ type Forwarder interface {
 type DeliveryScheduler interface {
 	Schedule(ctx context.Context, m chat.Message)
 }
+
+// MessageReader reads a page of the Conversation Log from the primary.
+type MessageReader interface {
+	Range(ctx context.Context, convID, fromSeq int64, limit int) ([]chat.Message, error)
+}
+
+// InboxReader reads the per-user sidebar and the per-conversation receipt snapshot.
+type InboxReader interface {
+	List(ctx context.Context, user string, limit int) ([]chat.InboxItem, error)
+	Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, error)
+}
