@@ -1,6 +1,8 @@
 # Backend unit layout: implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. Also use superpowers:verification-before-completion: no task is done until its gate output is pasted into the PR body.
+> **For agentic workers:** execute one task at a time, in order. Steps use checkbox (`- [ ]`) syntax. No task is done until its gate output is pasted into the PR body (evidence before claims).
+> - **GPT / Codex agents (current executor: GPT Sol 6):** follow [`handoffs/2026-11-06-units-layout-GPT-PROMPT.md`](../handoffs/2026-11-06-units-layout-GPT-PROMPT.md); it replaces the Claude-only `superpowers:*` skills with a plain protocol.
+> - **Claude agents:** may use superpowers:executing-plans / subagent-driven-development and verification-before-completion instead.
 
 **Goal:** Move every Go backend package into the frontend-style layout: runtime unit (`core`, `cs`, `client`, `tools`), then layer (`application`, `adapters`), with consumer-owned `ports.go` and shared `domain`, `contract` and `platform`. Behaviour must not change.
 
@@ -48,7 +50,7 @@ export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56
   It writes `.run/ca/<label>.json` and prints `GATE <label> OK pass=<n>`.
 - `scripts/ca-gate.sh --full <label>` (gate `F`) does the same over `./...`. In addition, it compares the sorted multiset of passed test names with `docs/qa/fixtures/clean-architecture/test-names.baseline`, using `comm -23 baseline current`. Any line printed means a test went missing, and the gate fails.
 
-Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and are **milestones**: stop after the milestone and request an independent review (superpowers:requesting-code-review) before the next task.
+Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and are **milestones**: stop after the milestone, write the milestone handoff (see the GPT prompt), and wait for an independent review (human or Claude) before the next task.
 
 ### Legacy allowance codes
 
