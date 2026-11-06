@@ -15,8 +15,8 @@ production hardening is a separate scope, not permission to redesign the demo.
 Recheck authorization for each operation rather than equating a verified token with membership. Use
 parameterized SQL and existing path/content validation. Bound request sizes, timeouts, retries and
 concurrency at the relevant edge. Keep private keys, tokens, plaintext content and connection secrets
-out of output. Cite a concrete path and failing scenario for each finding; documented opt-in auth,
-single-member etcd and the EICAR-only scanner are limits, not newly discovered defects.
+out of output. Cite a concrete path and failing scenario for each finding; documented opt-in auth
+and the EICAR-only scanner are limits, not newly discovered defects.
 
 Primary references: [OWASP authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html),
 [REST security](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html),

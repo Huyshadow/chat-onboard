@@ -149,32 +149,3 @@ func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 		time.Sleep(50 * time.Millisecond)
 	}
 }
-
-// ReplicaURL returns the test database's URL on the read replica (ZL-M8), from CHAT_PG_REPLICA
-// (e.g. postgres://chat:chat@localhost:55433/chat with `docker compose --profile replica up`).
-// The replica copies the whole cluster, so the test database is there too, ~2s behind (its
-// recovery_min_apply_delay). Skips, saying so, when the variable is unset.
-func ReplicaURL(t *testing.T) string {
-	t.Helper()
-	base := os.Getenv("CHAT_PG_REPLICA")
-	if base == "" {
-		t.Skip("CHAT_PG_REPLICA not set: this replica test did NOT run. Start `docker compose --profile replica up -d --wait` and export CHAT_PG_REPLICA=postgres://chat:chat@localhost:55433/chat")
-	}
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + TestDB
-	return u.String()
-}
-
-// EtcdURL returns CHAT_ETCD (e.g. http://127.0.0.1:52379 with `docker compose --profile etcd
-// up`), or skips, saying so, when it is unset (ZL-M8).
-func EtcdURL(t *testing.T) string {
-	t.Helper()
-	u := os.Getenv("CHAT_ETCD")
-	if u == "" {
-		t.Skip("CHAT_ETCD not set: this etcd test did NOT run. Start `docker compose --profile etcd up -d --wait` and export CHAT_ETCD=http://127.0.0.1:52379")
-	}
-	return u
-}

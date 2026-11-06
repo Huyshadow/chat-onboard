@@ -37,7 +37,7 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 | `internal/contract/proto` | Length-prefixed TCP frames, JSON payloads, identity headers and delivery envelopes |
 | `internal/cs` | TCP sessions, core calls, rate limits and protocol compatibility (`compat.go`) |
 | `internal/router` | Core HTTP chat API, authorization and forwarding to the conversation owner |
-| `internal/sequencer` | Conversation ordering, 16 partitions, Redis/etcd leases and epochs |
+| `internal/sequencer` | Conversation ordering, 16 partitions, Redis leases and epochs |
 | `internal/store` | Postgres transactions: message log, dedupe, fencing, outbox, media jobs, keys and audit |
 | `internal/fanout`, `inbox`, `registry` | Redis inbox/cursor pointers, online-device hints and delivery to CS nodes |
 | `internal/relay` | Direct-mode recovery of committed outbox rows left by failed fast-path delivery |
@@ -100,7 +100,7 @@ in [CLAUDE.md](../CLAUDE.md). Use `-p 1`: packages reset the same test database.
 to demo DB `chat` or Redis DB 0; tests TRUNCATE/FLUSHDB.
 
 Integration tests skip when their service variables are absent. A passing unit-only run does not
-prove Postgres, Redis, replica or etcd behavior. Do not overlap chaos suites with demos or
+prove Postgres or Redis behavior. Do not overlap chaos suites with demos or
 DeskFlow live E2E because they pause shared containers. Use [docs/agent-output.md](agent-output.md)
 for completion evidence and handoffs. Optional CodeGraph setup/search examples are in
 [docs/codegraph.md](codegraph.md).

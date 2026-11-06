@@ -88,21 +88,6 @@ if c < tonumber(ARGV[2]) then redis.call('SET', KEYS[2], ARGV[2]) end
 if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('DEL', KEYS[1]) end
 return 0`)
 
-// leaseBackend is where partition leases live (ZL-M8 A16). Two implementations exist, which is
-// what justifies an interface in a repo that otherwise has none: redisBackend (this file, the Lua
-// scripts below; a single node, so its epoch counter can be lost and is repaired from Postgres)
-// and etcdBackend (etcd.go; Raft-replicated, its revision is a linearizable, ever-growing epoch).
-// Everything above it (fair share, hand-off, the router's use) is the same for both, and so is
-// the safety argument: Postgres refuses any write with an older epoch.
-type leaseBackend interface {
-	acquire(ctx context.Context, p int, node, addr string) (epoch int64, ok bool, err error)
-	renew(ctx context.Context, p int, me Owner) (bool, error)
-	release(ctx context.Context, p int, me Owner) error
-	fenced(ctx context.Context, p int, me Owner, seen int64) error
-	owner(ctx context.Context, p int) (Owner, bool, error)
-	owners(ctx context.Context) ([]Owner, error) // the current owner of every held partition
-}
-
 // redisBackend keeps leases in Redis: seq:owner:<p> (expires) and seq:epoch:<p> (grows).
 type redisBackend struct{ rdb *redis.Client }
 
@@ -166,7 +151,7 @@ func (b redisBackend) owners(ctx context.Context) ([]Owner, error) {
 // Leases manages this core's ownership of Sequencer partitions.
 type Leases struct {
 	rdb     *redis.Client // the live-core directory (peers.go) is always in Redis
-	backend leaseBackend  // where the leases themselves live (ZL-M8: Redis or etcd)
+	backend redisBackend  // where the leases themselves live (the Lua scripts above)
 	node    string
 	addr    string
 	onLost  func(p int)
@@ -185,7 +170,7 @@ type Leases struct {
 }
 
 // me is this core as the owner of a lease granted under epoch: what renew, release and fenced
-// compare against. One place builds it, so no backend ever compares against a different one.
+// compare against. One place builds it, so they never compare against different ones.
 func (l *Leases) me(epoch int64) Owner {
 	return Owner{Node: l.node, Addr: l.addr, Epoch: epoch}
 }
@@ -193,12 +178,7 @@ func (l *Leases) me(epoch int64) Owner {
 // NewLeases builds the lease manager. addr is how other cores reach this one (forwarding a
 // SEND to the owner). onLost is called when a partition slips away (may be nil in tests).
 func NewLeases(rdb *redis.Client, node, addr string, onLost func(p int)) *Leases {
-	return newLeases(rdb, redisBackend{rdb}, node, addr, onLost)
-}
-
-// newLeases builds a lease manager over any backend.
-func newLeases(rdb *redis.Client, b leaseBackend, node, addr string, onLost func(p int)) *Leases {
-	return &Leases{rdb: rdb, backend: b, node: node, addr: addr, onLost: onLost, held: map[int]int64{}, ceil: Partitions, handedOff: map[int]time.Time{}, wall: time.Now}
+	return &Leases{rdb: rdb, backend: redisBackend{rdb}, node: node, addr: addr, onLost: onLost, held: map[int]int64{}, ceil: Partitions, handedOff: map[int]time.Time{}, wall: time.Now}
 }
 
 // Run ticks every RenewEvery until ctx is cancelled. Call it in its own goroutine.

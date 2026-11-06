@@ -52,9 +52,6 @@ func runCore(ctx context.Context, args []string) error {
 	chaosSkip := fs.Bool("chaos-skip-fanout", false, "demo only: ACK but never fan out, as if the core crashed right after COMMIT")
 	mediaDir := fs.String("media-dir", env("CHAT_MEDIA", ".run/media"), "where uploaded file bytes live; every core must share it")
 	drainDelay := fs.Duration("drain-delay", defaultDrainDelay, "after SIGTERM, fail /readyz and keep serving this long before shutting down (ZL-M7)")
-	leaseKind := fs.String("lease", "redis", "where partition leases live: redis, or etcd (Raft; ZL-M8)")
-	etcdURL := fs.String("etcd", env("CHAT_ETCD", "http://127.0.0.1:52379"), "etcd client URL for --lease etcd")
-	pgReplica := fs.String("pg-replica", env("CHAT_PG_REPLICA", ""), "read replica URL for SYNC pages (ZL-M8; read-your-writes checked against the primary)")
 	pgMax := fs.Int("pg-max-conns", corePoolDefault, "Postgres pool size (0: pgx default max(4, NumCPU)); see pg_pool on /debug/vars (ZL-M7)")
 	fs.Parse(args)
 	// From here on ctx is "SIGTERM + drain delay": every step of the shutdown order below starts
@@ -71,13 +68,6 @@ func runCore(ctx context.Context, args []string) error {
 	}
 	defer st.Close()
 	metrics.Gauge("pg_pool", func() any { return st.PoolStats() })
-	var replica *store.Store
-	if *pgReplica != "" {
-		if replica, err = store.Open(ctx, store.WithPoolMax(*pgReplica, *pgMax)); err != nil {
-			return fmt.Errorf("read replica: %w", err)
-		}
-		defer replica.Close()
-	}
 	// Per-message NOTIFY serializes commits on Postgres' global notification lock.
 	// Cores poll the durable outbox every 100ms instead.
 	st.SkipNotify = true
@@ -90,15 +80,7 @@ func runCore(ctx context.Context, args []string) error {
 	reg := registry.New(rdb)
 	ib := inbox.New(rdb)
 	seq := sequencer.New(st)
-	var leases *sequencer.Leases
-	switch *leaseKind {
-	case "redis":
-		leases = sequencer.NewLeases(rdb, *node, *advertise, seq.Forget)
-	case "etcd":
-		leases = sequencer.NewEtcdLeases(rdb, *etcdURL, *node, *advertise, seq.Forget)
-	default:
-		return fmt.Errorf("--lease must be redis or etcd, not %q", *leaseKind)
-	}
+	leases := sequencer.NewLeases(rdb, *node, *advertise, seq.Forget)
 	if err := leases.Claim(ctx); err != nil {
 		return err
 	}
@@ -113,7 +95,7 @@ func runCore(ctx context.Context, args []string) error {
 	metrics.Gauge("members_loads", func() any { return mem.Loads() })
 	fan := fanout.New(mem, reg, ib, rdb)
 	cfg := router.Config{Node: *node, Addr: *advertise, Store: st, Seq: seq,
-		Leases: leases, Fanout: fan, Inbox: ib, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret(), Replica: replica}
+		Leases: leases, Fanout: fan, Inbox: ib, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret()}
 	completed := store.NewOutboxBatcher(st)
 	defer completed.Close()
 	cfg.DoneOutbox = completed.Enqueue

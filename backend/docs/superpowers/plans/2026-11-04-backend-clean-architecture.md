@@ -6,7 +6,7 @@
 
 **Architecture:** Layers span the backend. Domain owns entities and pure rules; application owns use cases and narrow ports; adapters translate external contracts; infrastructure implements I/O. Migration proceeds through working slices, with atomic operations preserved and temporary bridges removed before completion.
 
-**Tech Stack:** Existing Go 1.26.10 module, pgx/Postgres, go-redis/Redis, existing etcd JSON gateway, filesystem, TCP and HTTP. No added runtime dependencies.
+**Tech Stack:** Existing Go 1.26.10 module, pgx/Postgres, go-redis/Redis, filesystem, TCP and HTTP. No added runtime dependencies.
 
 **Spec:** [Whole-backend design](../specs/2026-11-04-backend-clean-architecture-design.md)
 
@@ -89,22 +89,22 @@ Shared ports live in focused files under `internal/application/ports`; there is 
 **Consumes:** Sequencer from Task 3 and domain records. Introduce real legacy adapters for delivery/leases/media until Tasks 5–10 replace them; do not inject nil placeholders into running roles.
 **Produces:** `appchat.SendCommand` with `Caller identity.Caller`, `Message chat.NewMessage`, `Forwarded bool`; `appchat.SendResult` with `Message chat.Message`, `Duplicate bool`; `SendService.Execute(context.Context,SendCommand) (SendResult,error)`. `chat.SendRequest` contains `Caller identity.Caller`, `Message chat.NewMessage`, and `Forwarded bool`; `ports.Forwarder.Send(context.Context,conversation.Owner,chat.SendRequest) (chat.Message,error)` uses that domain request record to avoid ports importing application. The use case maps SendCommand into SendRequest explicitly. `ports.Membership` exposes current IsMember/Members signatures. Sync/read/receipt APIs use domain request/result records retaining current inputs and pagination information.
 
-- [ ] Pin existing `TestNonMemberIsForbidden`, `TestForwardToOwner`, `TestForwardIsResigned`, `TestRecallForwardedKeepsNotAllowed`, `TestOutOfOrderIs409`, `TestPageByBytes`, `TestSyncReadsYourWrites`, `TestSyncServedByReplicaWhenFresh`, `TestReadIsClamped`, and mode/attachment tests. Add an application test whose caller context is cancelled immediately after successful append; delivery scheduling must remain recoverable.
-- [ ] Implement focused application services and narrow read/cursor/attachment/ownership ports using existing behavior. Keep the 200-row and 512-KiB SYNC bounds, final receipt snapshot behavior, member checks, and replica-to-primary fallback. Move HTTP decoding, signing, single-hop marker mapping, error translation and metrics recording into adapters.
+- [ ] Pin existing `TestNonMemberIsForbidden`, `TestForwardToOwner`, `TestForwardIsResigned`, `TestRecallForwardedKeepsNotAllowed`, `TestOutOfOrderIs409`, `TestPageByBytes`, `TestSyncReadsYourWrites`, `TestReadIsClamped`, and mode/attachment tests. Add an application test whose caller context is cancelled immediately after successful append; delivery scheduling must remain recoverable.
+- [ ] Implement focused application services and narrow read/cursor/attachment/ownership ports using existing behavior. Keep the 200-row and 512-KiB SYNC bounds, final receipt snapshot behavior and member checks. Move HTTP decoding, signing, single-hop marker mapping, error translation and metrics recording into adapters.
 - [ ] Add `TestForwardedRequestNeverForwardsAgain` and mapper error-fixture cases for ERROR.ref, expected sequence and retry metadata; verify their failure before changing the relevant boundary.
-- [ ] Run `go test -p 1 -race -v ./internal/application/chat ./internal/application/conversation ./internal/adapter/http/chat ./internal/router ./internal/architecture` with Postgres/Redis and replica for RYW cases. Build `./cmd/chat`.
+- [ ] Run `go test -p 1 -race -v ./internal/application/chat ./internal/application/conversation ./internal/adapter/http/chat ./internal/router ./internal/architecture` with Postgres/Redis. Build `./cmd/chat`.
 - [ ] Commit as `refactor: extract chat use cases from HTTP routing`.
 
 ## Task 5: Separate leases and membership infrastructure (phase 3)
 
-**Files:** Create `internal/application/chat/{ownership,partition}.go`, `internal/application/conversation/cache.go`, `internal/application/ports/leases.go`, `internal/infrastructure/redis/{leases,directory,membership}.go`, `internal/infrastructure/etcd/leases.go`, `internal/infrastructure/postgres/membership.go`; move `internal/sequencer/{lease,peers,etcd}.go` responsibilities and `internal/members/members.go`; modify core composition.
+**Files:** Create `internal/application/chat/{ownership,partition}.go`, `internal/application/conversation/cache.go`, `internal/application/ports/leases.go`, `internal/infrastructure/redis/{leases,directory,membership}.go`, `internal/infrastructure/postgres/membership.go`; move `internal/sequencer/{lease,peers}.go` responsibilities and `internal/members/members.go`; modify core composition.
 
 **Consumes:** Domain `conversation.Owner` and ports from Task 4.
-**Produces:** Ownership coordinator methods `Epoch(int)(int64,bool)`, `Owner(context.Context,int)(conversation.Owner,bool,error)`, `TryAcquireWithinShare(context.Context,int)(int64,bool,error)`, `Fenced(context.Context,int,int64,int64) error`, `Run(context.Context)`, `Release(context.Context)`. Existing leaseBackend operations become the narrow LeaseBackend port using domain values. Partition count and calculation come from Task 2 `conversation.Partitions` and `conversation.PartitionOf`; ownership policy stays in application/chat. No domain or infrastructure caller imports application/chat to calculate a partition.
+**Produces:** Ownership coordinator methods `Epoch(int)(int64,bool)`, `Owner(context.Context,int)(conversation.Owner,bool,error)`, `TryAcquireWithinShare(context.Context,int)(int64,bool,error)`, `Fenced(context.Context,int,int64,int64) error`, `Run(context.Context)`, `Release(context.Context)`. Existing redisBackend operations become the narrow LeaseBackend port using domain values. Partition count and calculation come from Task 2 `conversation.Partitions` and `conversation.PartitionOf`; ownership policy stays in application/chat. No domain or infrastructure caller imports application/chat to calculate a partition.
 
-- [ ] Move existing lease/fairshare/claim/etcd and membership-cache tests. Add the architecture assertion that coordinator production imports contain no Redis client or etcd HTTP operations; observe failure against the extracted-but-still-coupled source.
-- [ ] Separate fair-share/renewal policy from Lua, pubsub and JSON-gateway operations. Keep Redis epoch behavior, etcd 2^40 offset, stable node claims, cache singleflight/TTL, invalidation race protection and fenced healing intact.
-- [ ] Run `go test -p 1 -race -v ./internal/application/chat ./internal/application/conversation ./internal/infrastructure/redis ./internal/infrastructure/etcd ./internal/architecture`; require real Redis/etcd for handover and fencing. Include `TestEtcdPausedOwnerIsFenced`, `TestLoadAfterInvalidationIsNotShared`, and `TestHandoverUnderLoad` at its new adapter test path.
+- [ ] Move existing lease/fairshare/claim and membership-cache tests. Add the architecture assertion that coordinator production imports contain no Redis client operations; observe failure against the extracted-but-still-coupled source.
+- [ ] Separate fair-share/renewal policy from Lua and pubsub operations. Keep Redis epoch behavior, stable node claims, cache singleflight/TTL, invalidation race protection and fenced healing intact.
+- [ ] Run `go test -p 1 -race -v ./internal/application/chat ./internal/application/conversation ./internal/infrastructure/redis ./internal/architecture`; require real Redis for handover and fencing. Include `TestLoadAfterInvalidationIsNotShared`, and `TestHandoverUnderLoad` at its new adapter test path.
 - [ ] Commit as `refactor: separate ownership and membership policies from backends`.
 
 ## Task 6: Extract direct delivery and durable recovery (phase 3)

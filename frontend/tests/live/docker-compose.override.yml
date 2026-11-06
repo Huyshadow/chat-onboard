@@ -2,9 +2,5 @@
 services:
   postgres:
     ports: !override ["127.0.0.1:55442:5432"]
-  postgres-replica:
-    ports: !override ["127.0.0.1:55443:5432"]
   redis:
     ports: !override ["127.0.0.1:56389:6379"]
-  etcd:
-    ports: !override ["127.0.0.1:52389:2379"]

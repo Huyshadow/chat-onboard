@@ -50,10 +50,6 @@ var (
 	// RetryBudgetExhausted counts CS calls that stopped failing over because retries already
 	// used their 10% share (ZL-M7 A14): non-zero means every core is struggling at once.
 	RetryBudgetExhausted = expvar.NewInt("retry_budget_exhausted")
-	// SyncFromReplica and SyncPrimaryFallback count SYNC pages served by the read replica, and
-	// pages re-read from the primary because the replica was behind or down (ZL-M8).
-	SyncFromReplica     = expvar.NewInt("sync_from_replica")
-	SyncPrimaryFallback = expvar.NewInt("sync_primary_fallback")
 )
 
 // ObserveFanout records one finished fan-out of duration d.

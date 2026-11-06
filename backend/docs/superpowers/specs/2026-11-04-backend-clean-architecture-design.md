@@ -80,7 +80,6 @@ internal/
   infrastructure/
     postgres/                     shared pool + focused repository implementations
     redis/                        inbox, sessions, leases, membership invalidation, pubsub
-    etcd/                         alternate lease backend
     filesystem/                   media blobs, previews, atomic client state/key files
     security/                     token/signature operations, TLS, client crypto primitives
     observability/                metrics and tracing
@@ -155,7 +154,7 @@ Load and simulation application packages orchestrate scenarios through transport
 | --- | --- |
 | proto | contract/proto; domain copies only for genuine business values |
 | router | application/chat + conversation; adapter/http/chat; delivery orchestration extracted |
-| sequencer | domain/conversation partition rule; application/chat sequencing + lease ports; infrastructure/redis and etcd |
+| sequencer | domain/conversation partition rule; application/chat sequencing + lease ports; infrastructure/redis |
 | store | domain models + application ports + focused infrastructure/postgres repositories |
 | fanout, relay | application/delivery; infrastructure Redis/Postgres effects |
 | inbox, registry | domain/delivery values; infrastructure/redis implementations |
@@ -179,7 +178,7 @@ This is the design-level sequence, not the task-by-task implementation plan. Eve
 | 0. Baseline and contracts | Inventory routes, frames, persisted files, flags, metrics and lifecycle; add import checks with explicit legacy allowances | Build and existing focused/full tests with skips recorded; freeze relevant contract fixtures |
 | 1. Domain and append boundary | Extract core values/errors and narrow ports; Postgres append implements the atomic contract; sequencer uses it | Dedupe, device ordering, stale-owner fencing, recall/audit/outbox rollback and concurrent-append integration tests |
 | 2. Chat and conversation services | Move use cases and owner routing out of router; thin HTTP handlers and DTO mappings | SEND/SYNC/receipt/forwarding, membership invalidation, mode enforcement, replica fallback and compatibility tests |
-| 3. Delivery and leases | Move fanout/relay policies and external implementations | Bulkheads, post-commit recovery, Redis/etcd ownership, redelivery tests |
+| 3. Delivery and leases | Move fanout/relay policies and external implementations | Bulkheads, post-commit recovery, Redis ownership, redelivery tests |
 | 4. Media | Separate HTTP, application/saga, SQL and blob operations | Resume/hash/access/Range tests; complete+job atomicity, crash recovery, compensation and quarantine integration tests |
 | 5. Identity and audit | Separate key/mail use cases, security implementations and audit queries | Auth configured/unconfigured, prekey concurrency, mailbox ownership, E2EE enablement and audit-chain/transaction tests |
 | 6. CS and process composition | Isolate socket sessions/compatibility and external clients; finish core/CS lifecycle wiring | v1/v2/v3 behavior, ERROR.ref, TLS, failover/retry budgets, bounded queues and graceful-drain tests |
@@ -191,7 +190,7 @@ Each phase has its own commit/revert boundary. Do not rollback by mixing old/new
 
 ## Verification and acceptance
 
-Use existing real-service fixtures for Postgres/Redis/replica/etcd guarantees. Small deterministic fakes are allowed for pure application decision tests; they supplement existing integration tests and never replace them. Characterize current behavior before extraction. Tests for wiring-only moves should reuse existing behavioral tests rather than duplicate the implementation.
+Use existing real-service fixtures for Postgres/Redis guarantees. Small deterministic fakes are allowed for pure application decision tests; they supplement existing integration tests and never replace them. Characterize current behavior before extraction. Tests for wiring-only moves should reuse existing behavioral tests rather than duplicate the implementation.
 
 Per phase: format changed Go files, run focused affected tests with `-p 1`, run `go build -o bin/chat ./cmd/chat`, and enforce architecture checks. At integrated milestones run `go vet ./...` and `go test -p 1 -race -v ./...` with required service env configured; final `scripts/qa.sh gate` must have no skipped infrastructure coverage. Record versions, env names, failures and skips using docs/agent-output.md. Use test databases only: check CHAT_TEST_DB and CHAT_TEST_REDIS_DB overrides; never use demo DB `chat` or Redis DB 0. Do not launch destructive chaos drills or overlap suites that manipulate shared containers.
 

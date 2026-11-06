@@ -107,10 +107,6 @@ type Config struct {
 	// messages need. 0 means DefaultMaxReceipts.
 	MaxReceipts int
 
-	// Replica (ZL-M8) is a read replica SYNC pages come from, with a read-your-writes check
-	// (syncRange). nil = every read goes to the primary, as before.
-	Replica *store.Store
-
 	// AuthSecret (ZL-M7 A9) makes the core refuse any call whose identity headers the CS (or a
 	// forwarding core) did not sign with it. nil keeps the trusting demo: anyone who reaches the
 	// port can claim any user.
@@ -692,36 +688,8 @@ func (rt *Router) handleSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// syncRange reads one SYNC page (ZL-M8, handbook ch09 "replication buys read scale, never write
-// capacity; replicas are stale by definition"). Pages come from the replica when there is one,
-// with one check that makes it safe: the primary's last seq for the conversation (one index
-// lookup, the cheap part of a SYNC). A FULL page is fine from anywhere: the client asks for the
-// next one. A SHORT page tells the client "you are caught up", so if it stops below the
-// primary's last seq the replica is behind, and this page is read again from the primary.
-// That is read-your-writes: a client that just got an ACK always finds its message, even when
-// the replica applies the WAL seconds late.
+// syncRange reads one SYNC page from the primary.
 func (rt *Router) syncRange(ctx context.Context, conv, from int64) ([]proto.Message, error) {
-	if rt.cfg.Replica == nil {
-		return rt.cfg.Store.Range(ctx, conv, from, proto.SyncPageSize)
-	}
-	last, err := rt.cfg.Store.MaxSeq(ctx, conv)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := rt.cfg.Replica.Range(ctx, conv, from, proto.SyncPageSize)
-	if err == nil {
-		end := from
-		if len(rows) > 0 {
-			end = rows[len(rows)-1].Seq
-		}
-		if len(rows) == proto.SyncPageSize || end >= last {
-			metrics.SyncFromReplica.Add(1)
-			return rows, nil
-		}
-	}
-	// The replica is behind (or down): the primary answers, so a replica outage costs load, not
-	// availability.
-	metrics.SyncPrimaryFallback.Add(1)
 	return rt.cfg.Store.Range(ctx, conv, from, proto.SyncPageSize)
 }
 

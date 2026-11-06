@@ -1,4 +1,4 @@
-# Two containers are the whole data plane of this tiny clone.
+# Two containers are the whole data plane of this tiny clone: Postgres and Redis.
 # Ports are shifted (55432, 56379) because a local Postgres and Redis already own 5432/6379.
 # Every port binds 127.0.0.1 only (ZL-M6): the demo password is chat/chat and Redis has none, so
 # nothing here may be reachable from the network. To open it on purpose, drop the prefix.
@@ -10,46 +10,11 @@ services:
       POSTGRES_USER: chat
       POSTGRES_PASSWORD: chat
       POSTGRES_DB: chat
-    # ZL-M8: our own pg_hba.conf, the image's default plus replication for the `replica` profile.
-    command: ["postgres", "-c", "hba_file=/etc/chat/pg_hba.conf"]
-    volumes: ["./deploy/pg_hba.conf:/etc/chat/pg_hba.conf:ro"]
     ports: ["127.0.0.1:55432:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U chat"]
       interval: 2s
       retries: 20
-  # ZL-M8 (handbook ch09 replication): a streaming read replica of `postgres`, cloned with
-  # pg_basebackup on first start, applying the primary's WAL 2 seconds late on purpose, so replica
-  # lag is something you can see: `docker compose --profile replica up -d --wait`, then core
-  # `--pg-replica postgres://chat:chat@localhost:55433/chat`. Read-only; SYNC pages come from it.
-  postgres-replica:
-    image: postgres:17-alpine
-    profiles: ["replica"]
-    user: postgres
-    environment:
-      PGPASSWORD: chat
-    entrypoint: ["sh", "-c", "if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then rm -rf /var/lib/postgresql/data/* && pg_basebackup -h postgres -U chat -D /var/lib/postgresql/data -R -X stream && chmod 0700 /var/lib/postgresql/data; fi; exec postgres -c recovery_min_apply_delay=2s -c hba_file=/etc/chat/pg_hba.conf"]
-    volumes: ["./deploy/pg_hba.conf:/etc/chat/pg_hba.conf:ro"]
-    ports: ["127.0.0.1:55433:5432"]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U chat -h 127.0.0.1"]
-      interval: 2s
-      retries: 30
-    depends_on:
-      postgres: {condition: service_healthy}
-  # ZL-M8 (handbook ch10 consensus): etcd, a Raft-replicated store, for `chat core --lease etcd`.
-  # One member is enough to learn the API and the fencing story; Raft's majority rule needs three
-  # to survive a failure (2f+1). Clients use the v3 JSON gateway.
-  etcd:
-    image: quay.io/coreos/etcd:v3.5.17
-    profiles: ["etcd"]
-    command: ["etcd", "--name", "etcd-1", "--data-dir", "/etcd-data",
-              "--listen-client-urls", "http://0.0.0.0:2379", "--advertise-client-urls", "http://etcd:2379"]
-    ports: ["127.0.0.1:52379:2379"]
-    healthcheck:
-      test: ["CMD", "etcdctl", "endpoint", "health"]
-      interval: 2s
-      retries: 30
   redis:
     image: redis:7-alpine
     ports: ["127.0.0.1:56379:6379"]

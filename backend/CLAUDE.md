@@ -71,12 +71,11 @@ scripts/e2e.sh                             # background suite; scripts/e2e.sh st
 scripts/qa.sh gate                         # other stages: deskflow e2e live sim chaos electron
 ```
 
-For integration tests, start the required Docker profiles and use test-only databases:
+For integration tests, start Postgres and Redis and use test-only databases:
 
 ```bash
-docker compose --profile replica --profile etcd up -d --wait
+docker compose up -d --wait
 export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379
-export CHAT_PG_REPLICA=postgres://chat:chat@localhost:55433/chat CHAT_ETCD=http://127.0.0.1:52379
 go vet ./... && go test -p 1 -race -v ./...
 ```
 
