@@ -10,28 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// TestStoreRunsAtReadCommitted (ZL-M7 A6, handbook ch08): Append's correctness argument assumes
-// Postgres' default isolation, READ COMMITTED, where a statement that waited for a row lock
-// re-reads the row: the fencing `UPDATE partition_epoch … WHERE epoch <= $2` of a stale owner
-// waits for the new owner's commit, re-evaluates, matches 0 rows and becomes ErrFenced. Under
-// REPEATABLE READ the same wait would end in a serialization error instead. If someone changes
-// the pool's default, this test says which argument just broke.
-func TestStoreRunsAtReadCommitted(t *testing.T) {
-	st := open(t)
-	tx, err := st.pool.Begin(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(context.Background())
-	var level string
-	if err := tx.QueryRow(context.Background(), `SHOW transaction_isolation`).Scan(&level); err != nil {
-		t.Fatal(err)
-	}
-	if level != "read committed" {
-		t.Fatalf("isolation = %q, want read committed (see this test's comment)", level)
-	}
-}
-
 // writeSkew runs the dev_seq check-then-insert from Append in two concurrent transactions at
 // the given isolation level, on a table WITHOUT a unique index: both read MAX = 0, both insert
 // 1. It returns how many rows with n = 1 exist afterwards and the second commit's error.

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -147,6 +146,3 @@ func (s *Store) AuditTail(ctx context.Context, n int) ([]AuditRow, error) {
 	}
 	return out, rows.Err()
 }
-
-// recallObject names the message a recall withdraws, as audit rows refer to it.
-func recallObject(conv, seq int64) string { return fmt.Sprintf("conv/%d/seq/%d", conv, seq) }
