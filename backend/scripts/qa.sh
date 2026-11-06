@@ -21,8 +21,8 @@ ROOT=$(pwd)
 DESKFLOW=${DESKFLOW_DIR:-$(cd .. && pwd)/deskflow}
 OUT=.run/qa
 mkdir -p "$OUT"
-export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56379
-export ZALO_PG_REPLICA=postgres://zalo:zalo@localhost:55433/zalo ZALO_ETCD=http://127.0.0.1:52379
+export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379
+export CHAT_PG_REPLICA=postgres://chat:chat@localhost:55433/chat CHAT_ETCD=http://127.0.0.1:52379
 USERS=${QA_USERS:-1000}
 DF=${QA_DESKFLOW:-20}
 stages=("$@")
@@ -48,12 +48,12 @@ gate() {
 deskflow() { (cd "$DESKFLOW" && pnpm lint && pnpm typecheck && pnpm test && pnpm stress); }
 e2e() { scripts/demo.sh down >/dev/null 2>&1; scripts/e2e.sh --fg; }
 demo_up() { scripts/demo.sh status 2>/dev/null | grep "^cs-1 up" >/dev/null || scripts/demo.sh up || return; sleep 2; }
-live() { demo_up && (cd "$DESKFLOW" && pnpm exec vitest run --config vitest.lab.config.ts tests/lab/zalo-live.lab.ts); }
+live() { demo_up && (cd "$DESKFLOW" && pnpm exec vitest run --config vitest.lab.config.ts tests/lab/chat-live.lab.ts); }
 sim() {
-  demo_up && bin/zalo sim --users "$USERS" --deskflow "$DF" --deskflow-dir "$DESKFLOW" --out "$OUT/sim.json"
+  demo_up && bin/chat sim --users "$USERS" --deskflow "$DF" --deskflow-dir "$DESKFLOW" --out "$OUT/sim.json"
 }
 chaos() {
-  demo_up && bin/zalo sim --users "$USERS" --deskflow "$DF" --deskflow-dir "$DESKFLOW" --out "$OUT/chaos.json" \
+  demo_up && bin/chat sim --users "$USERS" --deskflow "$DF" --deskflow-dir "$DESKFLOW" --out "$OUT/chaos.json" \
     --chaos "8s:kill cs-2,16s:start cs-2,30s:kill core-1,40s:start core-1" --max-log-errors 1000000
   local rc=$?
   scripts/demo.sh start cs-2 >/dev/null 2>&1; scripts/demo.sh start core-1 >/dev/null 2>&1
@@ -61,7 +61,7 @@ chaos() {
 }
 electron() { (cd "$DESKFLOW" && pnpm e2e); }
 
-go build -o bin/zalo ./cmd/zalo || exit 1
+go build -o bin/chat ./cmd/chat || exit 1
 for s in "${stages[@]}"; do
   case $s in
     gate|deskflow|e2e|live|sim|chaos|electron) stage "$s" "$s" ;;

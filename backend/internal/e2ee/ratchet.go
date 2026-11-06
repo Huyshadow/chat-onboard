@@ -22,8 +22,8 @@ const MaxSkip = 1000
 const MaxSkippedKeys = 2000
 
 const (
-	rkInfo    = "zalo-ratchet-rk-1"
-	drADLabel = "zalo-dr-1"
+	rkInfo    = "chat-ratchet-rk-1"
+	drADLabel = "chat-dr-1"
 )
 
 // kdfRK is the root KDF (spec §5.2): HKDF-SHA256 with the root key as salt and the DH output as
@@ -153,7 +153,7 @@ func NewResponderSession(sk, ad, selfRatchetPriv []byte) *Session {
 
 // messageAD builds the AEAD associated data for one message, length-prefixed so no two different
 // (session AD, caller AD) pairs can produce the same bytes:
-// "zalo-dr-1" ‖ len ‖ session AD ‖ len ‖ caller AD ‖ header. The caller AD is whatever the
+// "chat-dr-1" ‖ len ‖ session AD ‖ len ‖ caller AD ‖ header. The caller AD is whatever the
 // client binds (for mail: sending device → receiving device, cli mailAD); the header is in there
 // as the spec requires, so tampering with dh/pn/n breaks the tag.
 func (s *Session) messageAD(ad []byte, h Header) []byte {

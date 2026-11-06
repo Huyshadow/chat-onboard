@@ -19,11 +19,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/huydang/backend/internal/e2ee"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/e2ee"
 )
 
-// Crypto is one device's end-to-end encryption (ZL-M7 A10, learning/zalo/E2EE.md): its keys, its
+// Crypto is one device's end-to-end encryption (ZL-M7 A10, learning/chat/E2EE.md): its keys, its
 // pairwise sessions, the sender keys of every conversation, and the HTTP client for /keys/*.
 //
 // The scheme, in one paragraph: every device has an identity and publishes prekeys. Content is
@@ -330,12 +330,12 @@ func (c *Crypto) Enable(ctx context.Context, conv int64) (int64, error) {
 // it as someone else's. Not dev_seq/inc (the client renumbers queued messages) and not seq/ts
 // (assigned after encryption); the sender key's own iteration rejects a replay in place.
 func contentAD(conv int64, user, device string) []byte {
-	return adOf("zalo-e2ee/1", strconv.FormatInt(conv, 10), user, device)
+	return adOf("chat-e2ee/1", strconv.FormatInt(conv, 10), user, device)
 }
 
 // mailAD is the associated data of a pairwise mail item: from which device to which.
 func mailAD(fromUser, fromDevice, toUser, toDevice string) []byte {
-	return adOf("zalo-mail/1", fromUser, fromDevice, toUser, toDevice)
+	return adOf("chat-mail/1", fromUser, fromDevice, toUser, toDevice)
 }
 
 // adOf length-prefixes each part so ("ab","c") and ("a","bc") never collide.

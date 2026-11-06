@@ -33,9 +33,9 @@ Decisions that deviate from, or sharpen, the audit's suggested fixes are marked 
 | D16 | Circuit breaker `internal/breaker`: closed → open after 3 consecutive failures, open for 2s, then half-open with exactly one probe. One breaker per core URL, used by `cs.call` and `router.forward`. | WP5. |
 | D17 | Rate limit: per-session token bucket on SEND at the CS, 20/s, burst 40. v2 gets `ERROR{rate_limited, ref, retry_after_ms}`; **v1 gets `ERROR{retry, ref}`** (rewritten in `cs/compat.go`). | WP10. DeskFlow (v1) marks any non-`retry` SEND error as failed for good. |
 | D18 | Membership cache `internal/members`: cache-aside, TTL 30s, invalidated by a `conv_members` trigger that NOTIFYs channel `members`. Used by `authorize`, `fanout`, and kafka delivery. | WP8. |
-| D19 | `ZALO_REDIS_DB` (default 0) selects the Redis database for every role. | The new process-level tests and the e2e suite must never touch demo data (Redis DB 0). |
-| D20 | E2E suite in `e2e/` behind build tag `e2e`, with its own Postgres database `zalo_e2e`, Redis DB 2, topic prefix `e2e.`, ports 17xxx/18xxx. It builds `bin/zalo`, runs real processes, and drives zcli through stdin/stdout. It never runs in the normal gate. | The user's goal: "test through all the cases with e2e after the fixes". |
-| D21 | DeskFlow is checked with a live lab test in the DeskFlow repo (`tests/lab/zalo-live.lab.ts`) that runs DeskFlow's real chat client and engine against a running zalo stack. It is left **uncommitted** in DeskFlow (that repo has its own work in progress). | The user's goal: "check the integration with DeskFlow". DeskFlow's own suites only use a fake CS. |
+| D19 | `CHAT_REDIS_DB` (default 0) selects the Redis database for every role. | The new process-level tests and the e2e suite must never touch demo data (Redis DB 0). |
+| D20 | E2E suite in `e2e/` behind build tag `e2e`, with its own Postgres database `chat_e2e`, Redis DB 2, topic prefix `e2e.`, ports 17xxx/18xxx. It builds `bin/chat`, runs real processes, and drives zcli through stdin/stdout. It never runs in the normal gate. | The user's goal: "test through all the cases with e2e after the fixes". |
+| D21 | DeskFlow is checked with a live lab test in the DeskFlow repo (`tests/lab/chat-live.lab.ts`) that runs DeskFlow's real chat client and engine against a running chat stack. It is left **uncommitted** in DeskFlow (that repo has its own work in progress). | The user's goal: "check the integration with DeskFlow". DeskFlow's own suites only use a fake CS. |
 
 ## 2. Wire changes (all additive)
 

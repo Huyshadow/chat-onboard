@@ -2,12 +2,20 @@
 
 New here? Start with the [onboarding and code map](docs/ONBOARDING.md), then run the demos below.
 
-A small Go copy of Zalo's chat backend, built so you can **read** the architecture from the
-artifact "Zalo Desktop — Bản đồ hệ thống" (https://claude.ai/artifact/HJhBq3nNzJXKMbkaSpPgQF)
-and **break** it on your laptop. Learning sandbox: local only. Auth and end-to-end encryption (ZL-M7) and TLS (ZL-M8) exist,
-all opt-in (see "Security (ZL-M7)").
+A small Go distributed chat backend for learning by reading the architecture and running local
+failure scenarios. Auth and end-to-end encryption (ZL-M7) and TLS (ZL-M8) are opt-in.
+DeskFlow is the desktop client for this backend.
 
-DeskFlow (`SRC/deskflow`) will be the desktop client for this backend, playing the role of Zalo PC.
+Project configuration uses `CHAT_*` environment variables, `X-Chat-*` HTTP headers,
+`cmd/chat` / `bin/chat`, and the `chat` database account. Demo, integration, and E2E
+databases are `chat`, `chat_test`, and `chat_e2e`; UI checks use `chat_ui_test`.
+Update frontend and backend together: previous environment names and identity headers
+are no longer accepted. The E2EE domain strings also use the neutral name, so existing
+encrypted sessions and ciphertext from before the rename require the previous client;
+new clients must establish fresh E2EE sessions. Existing database rows are preserved.
+Replace all running processes together: JWT issuer/audience, signed-request domains,
+the etcd lease namespace, and the audit advisory-lock key also changed. Reissue device
+tokens after the restart.
 
 ```
 zcli / DeskFlow ══TCP frames══▶ cs (Connection Server) ──HTTP──▶ core (Router → Sequencer → Postgres)
@@ -19,8 +27,8 @@ zcli / DeskFlow ══TCP frames══▶ cs (Connection Server) ──HTTP─�
 
 ```bash
 scripts/demo.sh up        # Docker Postgres:55432 + Redis:56379, then core-1 core-2 cs-1 cs-2
-bin/zalo cli --user alice --device phone --cs 127.0.0.1:7001
-bin/zalo cli --user bob   --device pc    --cs 127.0.0.1:7002,127.0.0.1:7001
+bin/chat cli --user alice --device phone --cs 127.0.0.1:7001
+bin/chat cli --user bob   --device pc    --cs 127.0.0.1:7002,127.0.0.1:7001
 # in alice:  send 1 hello bob
 scripts/demo.sh status    # nodes + which core owns each of the 16 partitions
 scripts/demo.sh down      # keeps data; `docker compose down -v` wipes it
@@ -29,7 +37,7 @@ scripts/demo.sh down      # keeps data; `docker compose down -v` wipes it
 Users and conversations are seeded: **conv 1** = alice, bob · **conv 2** = alice, bob, carol.
 CLI commands: `send <conv> <text>`, `file <conv> <path> [caption]`, `recall <conv> <seq>`, `burst <conv> <n>`, `resend`, `read <conv>`, `sync <conv>`, `inbox`, `e2ee <conv>`, `verify <user> [ok]`, `quit`.
 CLI flags: `--window N` (in-flight messages per conversation, default 8) and `--lag 60ms` (simulated mobile latency).
-Every role reads `ZALO_PG`, `ZALO_REDIS` and `ZALO_REDIS_DB` (default 0; tests use 1, the e2e suite 2).
+Every role reads `CHAT_PG`, `CHAT_REDIS` and `CHAT_REDIS_DB` (default 0; tests use 1, the e2e suite 2).
 Each device's sync cursors **and unsent outbox** are saved in `~/.backend/<user>-<device>.json` (fsynced, mode 0600
 since ZL-M7), its E2EE keys in `<user>-<device>.keys.json`. Delete both to act as a brand-new device.
 
@@ -51,15 +59,15 @@ The optional LISTEN/NOTIFY lab remains, but running cores skip per-message notif
 Postgres serializes notifying commits on a global lock. `grep sweeper .run/core-*.log` shows it. Run `stop` then `start` on both cores to go
 back to normal.
 
-**Demo 6, pipelining:** `bin/zalo cli --user alice --device phone --cs 127.0.0.1:7001 --lag 60ms --window 1`,
+**Demo 6, pipelining:** `bin/chat cli --user alice --device phone --cs 127.0.0.1:7001 --lag 60ms --window 1`,
 then `burst 1 20`. Do the same with `--window 8`. On this machine: **1.44s vs 234ms**. To check
-the order, run `docker compose exec postgres psql -U zalo -c "select seq, dev_seq from messages where conv_id=1 order by seq"`.
+the order, run `docker compose exec postgres psql -U chat -c "select seq, dev_seq from messages where conv_id=1 order by seq"`.
 `dev_seq` rises by 1 with `seq`, even if you `kill` the owner core mid-burst.
 
 **Demo 7, files go around the socket (ZL-M3):** in alice, `file 1 ~/some-video.mp4 look`. bob sees
 `📎 some-video.mp4 (… bytes, video/mp4) media_id=…`. The chat frame only carried that reference; the bytes
 went over HTTP in 512 KiB chunks. Fetch a slice the way a video player seeks:
-`curl -D - -H 'X-Zalo-User: bob' -H 'X-Zalo-Device: pc' -H 'Range: bytes=0-99' http://127.0.0.1:8001/media/<id>`
+`curl -D - -H 'X-Chat-User: bob' -H 'X-Chat-Device: pc' -H 'Range: bytes=0-99' http://127.0.0.1:8001/media/<id>`
 → `206` and `Content-Range: bytes 0-99/…`, from either core. As `carol` (not in conv 1) it's `404`. Run
 `file` again with the same path: no chunk is re-sent (same sha256 → same upload, already complete). A local
 upload is too fast to interrupt by hand, so the "crash mid-upload, resume" case is pinned by
@@ -85,7 +93,7 @@ counts the skips). Every 2s one probe tries core-2 again. `thaw core-2`: the nex
 shared again.
 
 **Demo 12, membership cache (ZL-M6):** carol is not in conv 1, so her `sync 1` gets `! error forbidden`. Run
-`docker compose exec postgres psql -U zalo -c "insert into conv_members values (1,'carol')"`: her next `sync 1` works
+`docker compose exec postgres psql -U chat -c "insert into conv_members values (1,'carol')"`: her next `sync 1` works
 and she receives conv 1's next message at once. The cores cache membership, and a trigger's `pg_notify` told them.
 `delete from conv_members where conv_id=1 and user_id='carol'` stops her deliveries the same way.
 
@@ -130,7 +138,7 @@ Every core serves, on its own port (8001, 8002, 8003), and every CS on its `--ad
 | `GET /readyz` | 200, or 503 with the failing dependency: `{"ok":false,"postgres":"ok","redis":"dial tcp …"}` | Readiness: send traffic only when 200. Core: Postgres, Redis. CS: Redis and its delivery subscription |
 | `GET /debug/vars` | JSON counters (`internal/metrics`) | `sends` by result, `fanout_inflight`, `fanout_ms_sum`/`fanout_count`, `fanout_spilled`, `partitions_owned`, `outbox_size`, `sync_pages_cut`, `cs_sessions`, `cs_outbox_full`, `cs_maxconns_rejects`, `cs_resubscribes`, `breaker_open`, `rate_limited` |
 | `/debug/pprof/` | The Go profiler | `go tool pprof http://127.0.0.1:8001/debug/pprof/profile` |
-| ZL-M7 vars | `ack_ms` (CS) and `send_ms` (core) histograms with `le`, `p50_ms`, `p99_ms`; `pg_pool`; `runtime`; `members_loads`; `retry_budget_exhausted` | `bin/zalo slo --url http://127.0.0.1:9101 --window 30s` → SLI, burn rate, PAGE/TICKET/ok |
+| ZL-M7 vars | `ack_ms` (CS) and `send_ms` (core) histograms with `le`, `p50_ms`, `p99_ms`; `pg_pool`; `runtime`; `members_loads`; `retry_budget_exhausted` | `bin/chat slo --url http://127.0.0.1:9101 --window 30s` → SLI, burn rate, PAGE/TICKET/ok |
 
 `scripts/demo.sh status` prints each node's `/readyz`. Try `docker compose pause redis`, then `status`: every node is
 up but not ready, and the body names Redis. `docker compose unpause redis` and they recover. Every log line carries
@@ -143,30 +151,30 @@ every 100ms; membership invalidations still use NOTIFY.
 
 ## Security (ZL-M7)
 
-ZL-M7 applied the security chapter of the CS-fundamentals handbook (`SRC/learning/zalo/HANDBOOK-CHECKLIST.md`). Three
+ZL-M7 applied the security chapter of the CS-fundamentals handbook (`SRC/learning/chat/HANDBOOK-CHECKLIST.md`). Three
 independent layers, each off by default so the demos and DeskFlow behave exactly as before:
 
-**1. Authentication** (`internal/auth`). Set `ZALO_AUTH_SECRET` on every core and CS. Then:
+**1. Authentication** (`internal/auth`). Set `CHAT_AUTH_SECRET` on every core and CS. Then:
 
 ```bash
-export ZALO_AUTH_SECRET=change-me-32-bytes-of-randomness!
+export CHAT_AUTH_SECRET=change-me-32-bytes-of-randomness!
 scripts/demo.sh up
-bin/zalo cli --user alice --device phone --token "$(bin/zalo token --user alice --device phone)"
-bin/zalo cli --user bob --device pc                       # no token: "bad HELLO", socket closed
-curl -H 'X-Zalo-User: alice' -H 'X-Zalo-Device: x' 127.0.0.1:8001/media/<id>   # 401: the header is ignored
+bin/chat cli --user alice --device phone --token "$(bin/chat token --user alice --device phone)"
+bin/chat cli --user bob --device pc                       # no token: "bad HELLO", socket closed
+curl -H 'X-Chat-User: alice' -H 'X-Chat-Device: x' 127.0.0.1:8001/media/<id>   # 401: the header is ignored
 ```
 
 The CS verifies the device token (an HS256 JWT: alg pinned, signature, exp, iss, aud, then user AND device must match
-HELLO) and signs every core call (`X-Zalo-Sig`, HMAC over identity + method + path + time, 30s window); the core refuses
+HELLO) and signs every core call (`X-Chat-Sig`, HMAC over identity + method + path + time, 30s window); the core refuses
 unsigned calls, a forwarding core re-signs. `/media` and `/keys` take the identity from `Authorization: Bearer <token>`.
 
-**2. End-to-end encryption** (`internal/e2ee`, `internal/keys`, `internal/cli/crypto.go`; design: `SRC/learning/zalo/E2EE.md`).
+**2. End-to-end encryption** (`internal/e2ee`, `internal/keys`, `internal/cli/crypto.go`; design: `SRC/learning/chat/E2EE.md`).
 
 ```bash
 # alice:  e2ee 1               → conv 1 is end-to-end encrypted from the next seq on
 # alice:  send 1 only bob can read this
 # bob sees: [conv 1 #5] alice@phone: 🔒 only bob can read this
-psql postgres://zalo:zalo@localhost:55432/zalo -c "SELECT seq, body, length(sealed) FROM messages WHERE conv_id=1"
+psql postgres://chat:chat@localhost:55432/chat -c "SELECT seq, body, length(sealed) FROM messages WHERE conv_id=1"
 # alice:  verify bob           → a 60-digit safety number; compare out of band, then `verify bob ok`
 # DeskFlow (protocol v1) in conv 1 sees "(encrypted message: update your app to read it)" at the right seq
 ```
@@ -176,7 +184,7 @@ key, so the Log still stores each message once. Files are encrypted before uploa
 name and type travel inside the sealed message. The server keeps routing, ordering, dedupe, receipts and recall, and
 can read none of the content (`TestServerNeverSeesPlaintext` scans Postgres, Redis and the pub/sub payload for a canary).
 
-**TLS on the client socket** (ZL-M8, `internal/tlsx`): `bin/zalo cert` writes a self-signed certificate; start a CS with
+**TLS on the client socket** (ZL-M8, `internal/tlsx`): `bin/chat cert` writes a self-signed certificate; start a CS with
 `--tls-cert .run/tls/cert.pem --tls-key .run/tls/key.pem` and zcli with `--tls-ca .run/tls/cert.pem`. TLS 1.3 only; a
 plain client is refused; the frames are unchanged because framing sits above the transport. TLS protects the network
 hop (metadata, tokens, receipts too); E2EE protects content from the server.
@@ -185,8 +193,8 @@ hop (metadata, tokens, receipts too); E2EE protects content from the server.
 appended to `audit_log`, hash-chained (`hash = sha256(prev_hash ‖ record)`) and append-only by trigger.
 
 ```bash
-bin/zalo audit tail            # who did what to which object, never content
-bin/zalo audit verify          # ok: N rows, head <hash>   (copy the head somewhere the DB admin can't write)
+bin/chat audit tail            # who did what to which object, never content
+bin/chat audit verify          # ok: N rows, head <hash>   (copy the head somewhere the DB admin can't write)
 ```
 
 Also from the handbook, outside security: SIGTERM now fails `/readyz` for `--drain-delay` (1s) before shutting down;
@@ -199,9 +207,9 @@ Four larger pieces from the handbook, each opt-in and each with a test that pins
 
 ```bash
 docker compose --profile replica up -d --wait     # a read replica of Postgres, applying WAL 2s late
-bin/zalo core ... --pg-replica postgres://zalo:zalo@localhost:55433/zalo   # SYNC pages from it
+bin/chat core ... --pg-replica postgres://chat:chat@localhost:55433/chat   # SYNC pages from it
 docker compose --profile etcd up -d --wait        # etcd (Raft) for partition leases
-bin/zalo core ... --lease etcd                    # epochs = 2^40 + etcd revision
+bin/chat core ... --lease etcd                    # epochs = 2^40 + etcd revision
 scripts/k8s.sh up && scripts/k8s.sh drill && scripts/k8s.sh down   # kind: rolling restarts under load
 ```
 
@@ -216,21 +224,21 @@ scripts/k8s.sh up && scripts/k8s.sh drill && scripts/k8s.sh down   # kind: rolli
   key's create revision (linearizable, never resets), offset by 2^40 so it is above every Redis-era epoch. A frozen
   core's etcd lease expires, its keys vanish, a peer takes over with a higher epoch, and Postgres fences the zombie
   (`TestEtcdPausedOwnerIsFenced`).
-- **Kubernetes** (`deploy/k8s/zalo.yaml`, `scripts/k8s.sh`): cores as a StatefulSet (stable names for `--node` and
+- **Kubernetes** (`deploy/k8s/chat.yaml`, `scripts/k8s.sh`): cores as a StatefulSet (stable names for `--node` and
   forwarding), CS as a Deployment, readiness on `/readyz`, liveness on `/healthz`, PDBs, `terminationGracePeriodSeconds`
-  above the drain. The drill rolling-restarts every core and CS under `zalo load`: 3,600 sent, 3,600 ACKed, **0 lost**,
+  above the drain. The drill rolling-restarts every core and CS under `chat load`: 3,600 sent, 3,600 ACKed, **0 lost**,
   5 repaired by SYNC, 11 reconnects. A private kubeconfig in `.run/`, never yours.
 
 ## Load and stress test
 
-The demos and drills are the **functional** tests: does each feature do the right thing, including under failure. `zalo
+The demos and drills are the **functional** tests: does each feature do the right thing, including under failure. `chat
 load` is the **non-functional** one: how fast, how much, and whether it stays correct while busy.
 
 ```bash
 scripts/demo.sh up
-bin/zalo load                                        # steps 50,100,200,400,800,1600 msg/s, 20s each, stop at the first failure
-bin/zalo load --steps 300,500,700,900 --keep-going   # measure every step even after one fails
-bin/zalo load --conv-size 5                          # groups of 5: each message is delivered 4 times
+bin/chat load                                        # steps 50,100,200,400,800,1600 msg/s, 20s each, stop at the first failure
+bin/chat load --steps 300,500,700,900 --keep-going   # measure every step even after one fails
+bin/chat load --conv-size 5                          # groups of 5: each message is delivered 4 times
 ```
 
 Each simulated user is a real v2 socket on a CS (HELLO, PINGs, reconnects, zcli's own backoff on `retry`). The run
@@ -284,17 +292,17 @@ reported knee, and exits nonzero. Keep the saved report as diagnostic evidence, 
 Laptop numbers are noisy: the same step passed in one run and failed in the next. Compare runs, not single numbers,
 and stop what you don't use.
 
-## A day in the life (`zalo sim`)
+## A day in the life (`chat sim`)
 
-`zalo load` asks how fast the cluster can go. `zalo sim` asks whether it is a good app for 1000 people. Each simulated
+`chat load` asks how fast the cluster can go. `chat sim` asks whether it is a good app for 1000 people. Each simulated
 person is a real v2 socket with the client state a chat app keeps (a cursor per conversation, gap detection that
 SYNCs, dedupe, zcli's resend backoff). They live in a social graph rather than one conversation each: 3 000 1-1 chats,
 100 small groups, 10 work groups of 20-50, and one group of 200. Twenty of them can be real DeskFlow chat runtimes.
 
 ```bash
 scripts/demo.sh up
-bin/zalo sim --users 1000 --deskflow 20                                        # ~6 min; report in .run/sim-*.json
-bin/zalo sim --chaos "8s:kill cs-2,16s:start cs-2,30s:kill core-1,40s:start core-1"   # failures mid-peak
+bin/chat sim --users 1000 --deskflow 20                                        # ~6 min; report in .run/sim-*.json
+bin/chat sim --chaos "8s:kill cs-2,16s:start cs-2,30s:kill core-1,40s:start core-1"   # failures mid-peak
 scripts/qa.sh                                                                  # every stage of docs/qa/QA-PLAN.md
 ```
 
@@ -351,7 +359,7 @@ comment explaining what it does, why, and which artifact node or edge (①–⑭
 | 10 | `internal/inbox/inbox.go` | Pointers and cursors; the Lua `max` that is the read-receipt "CRDT" | Why doesn't a late READ 5 undo READ 10? |
 | 11 | `internal/cli/state.go`, `cli.go` | Next/Duplicate/Gap, saved outbox, `send` → `pump` → `finish` window, `onSendFailed` → `goBack`, `requestSync` / `onSyncResult` | Why is the outbox saved *before* the socket write? Why can the client pipeline only because the server checks `dev_seq`? |
 | 11b | `internal/cli/lag.go` | A latency simulator that keeps frame order | Why would a reordering simulator be useless? |
-| 12 | `cmd/zalo/main.go`, `ops.go`; `internal/metrics` | Wiring and shutdown order; health, readiness and expvar counters (ZL-M6) | Why release leases *after* the HTTP server stops? Why must the lease loop NOT use the signal's context? Why are liveness and readiness two endpoints? |
+| 12 | `cmd/chat/main.go`, `ops.go`; `internal/metrics` | Wiring and shutdown order; health, readiness and expvar counters (ZL-M6) | Why release leases *after* the HTTP server stops? Why must the lease loop NOT use the signal's context? Why are liveness and readiness two endpoints? |
 | 13 | `internal/store/media.go` | Media rows: `CreateMedia` (content addressing), `MarkChunk`, `CanReadMedia`, `AttachmentFor` (ZL-M3) | Why is the sha256 index per owner, not global? Why must the sender be able to READ a file to attach it? |
 | 14 | `internal/media/media.go` | The HTTP media service: chunk PUT (temp → fsync → rename → mark), status bitmap, `complete`, Range GET and its safety headers | Swap "rename" and "mark" in `handlePutChunk`: what does a crash do now? Why serve `text/html` as `application/octet-stream`? |
 | 15 | `internal/cli/upload.go` | The client half: hash → POST → status → PUT only the missing chunks → complete; transient failures can use explicitly configured fallback cores | Why does running `Upload` again after any failure resume instead of restarting? |
@@ -365,7 +373,7 @@ comment explaining what it does, why, and which artifact node or edge (①–⑭
 | 21 | `internal/cli/cli.go` → `render`, `scheduleDelivered`, `command` "recall" | The client side: debounced DELIVERED, recall display, receipt lines | Why one DELIVERED per burst, carrying the cursor at fire time? |
 | 29 | `internal/load/load.go`, `device.go`, `check.go` | The stress test: open-loop schedule, per-step SLO verdict, a device that resends like zcli, the after-run accounting of every ACKed message | Why measure latency from the due time and not the send time? What would a 50ms fixed retry do to the numbers? |
 | 30 | `internal/cli/state.go` → `Save`, `saveDurably` | temp → fsync → rename → fsync dir (ZL-M7 A1) | What does `rename` alone survive, and what does it not? Why must a failed fsync stop before the rename? |
-| 31 | `cmd/zalo/ops.go` → `drainAfter` | SIGTERM fails `/readyz` first, serves for `--drain-delay`, then shuts down (A2) | What does a load balancer do with requests it routed during its probe interval if you shut down at once? |
+| 31 | `cmd/chat/ops.go` → `drainAfter` | SIGTERM fails `/readyz` first, serves for `--drain-delay`, then shuts down (A2) | What does a load balancer do with requests it routed during its probe interval if you shut down at once? |
 | 32 | `internal/members/members.go` → `Members` (singleflight) | One Postgres load per cold miss, whatever the concurrency; the key carries the invalidation generation (A3) | Why would a key without `gen` hand a stale list to a caller that arrived after the invalidation? |
 | 33 | `internal/store/isolation_test.go`, `pool_test.go` | READ COMMITTED + UNIQUE backstops vs SERIALIZABLE 40001; EXPLAIN-pinned index plans; pool exhaustion made visible (A4, A6) | Which line of `Append` depends on READ COMMITTED re-reading a row after a lock wait? |
 | 34 | `internal/store/audit.go` | Hash chain, advisory lock, append-only trigger, `VerifyAudit` (A8) | Why are database permissions alone not enough, and what does the chain add? |
@@ -373,20 +381,20 @@ comment explaining what it does, why, and which artifact node or edge (①–⑭
 | 36 | `internal/sequencer/peers.go` | The core directory on Redis `TIME` (A20) | A core's clock is an hour behind: what did fair share do before, and now? |
 | 37 | `internal/e2ee/*`, `internal/keys`, `internal/cli/crypto.go`, `cs/compat.go` → `forPreV3` | X3DH, Double Ratchet, Sender Keys, STREAM files, the key directory and mailbox, v3 negotiation (A10) | Why one ciphertext per message and not one per device? Why must a v1 socket get a placeholder instead of nothing? |
 | 38 | `internal/ring/ring.go`; `cli.dialOrder` | Consistent hashing with virtual nodes; zcli `--cs-pick ring` (A11) | 4→5 nodes: why does the ring move ~20% of users and `% n` ~80%? Why do the 16 partitions stay `% 16`? |
-| 39 | `internal/metrics/histogram.go`; `cmd/zalo/slo.go` | Bucketed ACK/SEND latency, `zalo slo` burn rate (A13) | Why does a 2% slow tail barely move the mean but page you at 99.9%? What does a burn rate of 14.4 mean? |
+| 39 | `internal/metrics/histogram.go`; `cmd/chat/slo.go` | Bucketed ACK/SEND latency, `chat slo` burn rate (A13) | Why does a 2% slow tail barely move the mean but page you at 99.9%? What does a burn rate of 14.4 mean? |
 | 40 | `internal/cs/retrybudget.go` → `call` | Failover retries capped at ~10% of calls (A14) | All cores answer 503: how many calls per request without the budget, with it? Why is dropping the retry safe? |
-| 41 | `internal/trace`; `router.withTrace`, `forward`, `startFanout`; `cs.relay`, `deliverLoop` | A W3C traceparent from the CS to the delivering CS; `ZALO_LOG=debug` (A19) | Why does the fan-out's detached context need the trace put back? Why is a trace id a log field and never a metric label? |
+| 41 | `internal/trace`; `router.withTrace`, `forward`, `startFanout`; `cs.relay`, `deliverLoop` | A W3C traceparent from the CS to the delivering CS; `CHAT_LOG=debug` (A19) | Why does the fan-out's detached context need the trace put back? Why is a trace id a log field and never a metric label? |
 | 42 | `internal/store/jobs.go` → `RunJob`; `internal/media/process.go` | The media saga: claim with SKIP LOCKED, one step per transaction, compensation (ZL-M8) | Why no transaction around the whole workflow? What makes rerunning a step after a crash safe? Why quarantine instead of delete? |
 | 43 | `internal/router/router.go` → `syncRange` | Replica reads with a read-your-writes check (ZL-M8) | Why is a FULL page safe from a stale replica but a short one not? What does a replica outage cost? |
 | 44 | `internal/sequencer/etcd.go`, `lease.go` → `leaseBackend` | Leases over etcd's JSON gateway; the one interface in the repo, because two implementations exist (ZL-M8) | Why does etcd's `fenced` have nothing to repair? Why the 2^40 base? What happens with 2 of 3 etcd members down? |
-| 45 | `deploy/k8s/zalo.yaml`, `scripts/k8s.sh` | StatefulSet vs Deployment, probes, PDB, grace period, NodePort through a rolling restart (ZL-M8) | Why must the cores be a StatefulSet? Why would `kubectl port-forward` break the drill? |
+| 45 | `deploy/k8s/chat.yaml`, `scripts/k8s.sh` | StatefulSet vs Deployment, probes, PDB, grace period, NodePort through a rolling restart (ZL-M8) | Why must the cores be a StatefulSet? Why would `kubectl port-forward` break the drill? |
 | 46 | `deploy/pg_hba.conf`, `docker-compose.yml` (`replica`, `etcd`, `app` profiles) | The infrastructure behind 42–45 | Why does the replica need its own `pg_hba` line? |
 | 47 | `internal/sim` (`user.go`, `sim.go`, `observe.go`) | A day in the life of 1000 people: the client state machine, phases, churn, the storm, the SLO judge, the log audit | Why does a receipt count only when it newly covers one of your own messages? Why copy the ACKs before reading the Log? |
 | 48 | `router.receiptJob`, `router/senders.go`; `cs.queueCursor` | Receipts in their own bulkhead with a shared sender lookup; cursor updates off the SEND path | Why can a cached sender list never go stale? Why is it safe to drop the DELIVERED values in between? |
 
-For a single-page picture of every component, data store, frame and flow (with Mermaid diagrams to redraw), see `learning/zalo/SYSTEM-MAP.md`.
+For a single-page picture of every component, data store, frame and flow (with Mermaid diagrams to redraw), see `learning/chat/SYSTEM-MAP.md`.
 
-After that, read `learning/zalo/ZL-M1.md` §3: 8 bugs a reviewer found in this code, each with its failing test. Good practice: read the bug, find it in `git log -p`, and predict the fix before reading it.
+After that, read `learning/chat/ZL-M1.md` §3: 8 bugs a reviewer found in this code, each with its failing test. Good practice: read the bug, find it in `git log -p`, and predict the fix before reading it.
 
 Then read the tests as **specifications**: each test comment names the failure scenario it pins
 (for example `store_test.go` TestAppendFencesOldEpoch = "old owner wakes up after a GC pause").
@@ -465,9 +473,9 @@ fail" problems. A few are classic code-level (GoF) patterns. Each row names the 
 | **Debounce** | 50 deliveries must not become 50 DELIVERED frames | `cli.scheduleDelivered` (one timer per conversation, cursor read at fire time) |
 | **Snapshot repair (state over events)** | Best-effort notifications can be lost | Receipt snapshot on the final SYNC page (`router.handleSync`) |
 | **Tolerant reader / version negotiation** | New features without cutting off old clients | `HELLO.v` 1–2 stored per session; `cs/compat.go` `forV1` |
-| **Health check (liveness vs readiness)** | Restart what is dead, route around what is only unready | `/healthz` vs `/readyz` with the failing dependency named (`cmd/zalo/ops.go`, ZL-M6) |
+| **Health check (liveness vs readiness)** | Restart what is dead, route around what is only unready | `/healthz` vs `/readyz` with the failing dependency named (`cmd/chat/ops.go`, ZL-M6) |
 | **RED metrics** | See rate, errors and duration without a log search | `internal/metrics` (expvar): `sends` by result, `fanout_ms_sum`/`count`, gauges for in-flight work and backlog (ZL-M6) |
-| **Graceful drain** | Shutdown without losing in-flight work | `cmd/zalo/main.go` `runCore`: HTTP Shutdown → sweeper → fan-outs (`rt.Wait`, which also closes the bulkhead) → lease loop → `Release` (2s deadline). The lease loop runs on its own context so it keeps renewing through the drain (ZL-M6; `TestCoreDrainKeepsLeases`); `cs.Serve` waits for every socket's registry cleanup before returning |
+| **Graceful drain** | Shutdown without losing in-flight work | `cmd/chat/main.go` `runCore`: HTTP Shutdown → sweeper → fan-outs (`rt.Wait`, which also closes the bulkhead) → lease loop → `Release` (2s deadline). The lease loop runs on its own context so it keeps renewing through the drain (ZL-M6; `TestCoreDrainKeepsLeases`); `cs.Serve` waits for every socket's registry cleanup before returning |
 
 ### Security patterns (ZL-M7)
 
@@ -491,14 +499,14 @@ fail" problems. A few are classic code-level (GoF) patterns. Each row names the 
 | **Consistent hashing + virtual nodes** | Membership changes must move ~1/N keys, and load must be even | `internal/ring`; zcli `--cs-pick ring` (measured: 18% vs 80% moved; max/min load 1.24 vs 13.7) |
 | **Single-flight** | A cold or just-invalidated key must not stampede the database | `members.Members` (`singleflight`, key = conv@gen) |
 | **Retry budget** | Failover must not multiply load when every backend is struggling | `cs.retryBudget` (1.11 vs 3.0 calls per request with all cores busy) |
-| **Histogram + burn-rate alerting** | Averages hide tails; CPU is not what users feel | `metrics.Histogram` (`ack_ms`, `send_ms`), `zalo slo` |
+| **Histogram + burn-rate alerting** | Averages hide tails; CPU is not what users feel | `metrics.Histogram` (`ack_ms`, `send_ms`), `chat slo` |
 | **Context propagation (trace id)** | Follow one request across processes | `internal/trace`, `traceparent` header, `Envelope.Trace` |
 | **Readiness drain** | Deploys must not reset in-flight requests | `drainAfter` (+ `stop_grace_period` in the `app` compose profile) |
 | **Saga (orchestrated) + compensation** | A multi-step workflow without a distributed transaction | `store.RunJob` + `media.Processor`: one local transaction per step, compensation on permanent failure (ZL-M8) |
 | **Quarantine instead of delete** | A rejected original is still evidence | `media.state = rejected`: never served or attachable, kept on disk |
 | **Read replica + read-your-writes** | Scale reads without showing a writer stale data | `router.syncRange`: replica page, primary fallback when it stops below the primary's last seq |
 | **Consensus-backed lease (etcd)** | A fencing epoch that can't be lost or reset | `sequencer.etcdBackend`: create revision as epoch, etcd lease TTL for liveness |
-| **StatefulSet for identity, Deployment for interchangeable pods** | Stable node names where peers address each other | `deploy/k8s/zalo.yaml` |
+| **StatefulSet for identity, Deployment for interchangeable pods** | Stable node names where peers address each other | `deploy/k8s/chat.yaml` |
 | **Bulkhead per workload** | Best-effort work (receipts) must not take the slots or connections messages need | `router.receipts` vs `router.slots`; `maxSenderLoads` caps receipts' Postgres connections |
 | **Coalescing (last value wins)** | A burst of idempotent updates must cost one call, not fifty | `cs.queueCursor`: DELIVERED/READ max-merged per conversation |
 | **Cache of immutable facts** | Hundreds of readers ask the same question about the same committed range | `router.senderCache` (+ single-flight) |
@@ -536,7 +544,7 @@ the tests use real Postgres) and Singletons (dependencies are passed in).
 - **The CS handles one socket's requests one at a time**, so pipelining hides network latency but not server time. That's fine: per-device order needs it anyway.
 - **The registry TTL covers the whole hash**, so an active phone keeps a dead laptop's entry alive. The cost is a wasted PUBLISH, not a lost message.
 - **Everything binds 127.0.0.1** (ZL-M6). The core, the CS and every container port listen on loopback only, because
-  auth is off unless `ZALO_AUTH_SECRET` is set (ZL-M7), Postgres is `zalo/zalo` and Redis has no password. To demo across machines on purpose, pass
+  auth is off unless `CHAT_AUTH_SECRET` is set (ZL-M7), Postgres is `chat/chat` and Redis has no password. To demo across machines on purpose, pass
   `--listen 0.0.0.0:8001 --advertise http://<your-ip>:8001` (and `--listen 0.0.0.0:7001` for a CS) and drop the
   `127.0.0.1:` prefix from the `ports:` you need in `docker-compose.yml`. Do that only on a network you trust.
 - **`[::1]` no longer reaches the demo** (ZL-M6). The CS listens on 127.0.0.1 only, so a client that dials the IPv6
@@ -551,9 +559,9 @@ the tests use real Postgres) and Singletons (dependencies are passed in).
   is no real antivirus, only the EICAR test string. Uploads completed before ZL-M8 count as `ready`.
 - **The Kubernetes manifest is a lab**: Postgres and Redis without persistence, media in an `emptyDir` per core (a
   file uploaded through core-0 can't be downloaded from core-1; real deployments use object storage).
-- **Auth is opt-in** (ZL-M7). Without `ZALO_AUTH_SECRET` the CS trusts `user` in HELLO and the core trusts `X-Zalo-User`,
+- **Auth is opt-in** (ZL-M7). Without `CHAT_AUTH_SECRET` the CS trusts `user` in HELLO and the core trusts `X-Chat-User`,
   as before. With it, tokens are HS256: whoever verifies can also mint, which is fine while one operator runs the login
-  service, CS and core; a third-party verifier would need RS256/EdDSA. `zalo token` mints without any password (it stands
+  service, CS and core; a third-party verifier would need RS256/EdDSA. `chat token` mints without any password (it stands
   in for a login service). There is no revocation list: a stolen token works until it expires (1h by default).
 - **A signed core call can be replayed within 30s.** Dedupe makes a replayed SEND harmless; a replayed READ moves a
   cursor that only moves forward anyway. A nonce store would close it.
@@ -572,7 +580,7 @@ the tests use real Postgres) and Singletons (dependencies are passed in).
 - **Unfinished uploads are never cleaned up** and there's no per-user quota, so a client can fill the disk with 200 MiB uploads it never completes. A real service expires them after a day.
 - **Media bytes live in `.run/media`**, shared by both cores because they run on one machine. Across machines this would be object storage.
 - **A recall bumps the inbox**, so it adds 1 to the unread count. Skipping the bump would leave offline devices unaware of the recall until they happen to open the conversation.
-- **Recall is a courtesy, not a deletion guarantee.** The original's content may survive in Postgres WAL, backups and any client that stored it before the event arrived (real Zalo has the same property).
+- **Recall is a courtesy, not a deletion guarantee.** The original's content may survive in Postgres WAL, backups and any client that stored it before the event arrived (real Chat has the same property).
 - **The receipt sender query scans `(old, new]`**, so a device returning after a very long absence moves its cursor across a large range in one query. A real system bounds it or keeps a per-sender index.
 - **The SYNC receipt snapshot lists every member.** Fine for the seed groups; a 1,000-member community would send "seen by N" counts instead. Since ZL-M6 a snapshot that would push the final page past the 1 MiB frame is dropped (live RECEIPTs and the next SYNC still carry the cursors).
 - **Startup guards are check-then-act** (ZL-M6). Two cores started at the same instant under one name both pass the
@@ -589,7 +597,7 @@ the tests use real Postgres) and Singletons (dependencies are passed in).
 
 ```bash
 docker compose up -d --wait                    # Postgres + Redis
-export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56379
+export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379
 go vet ./... && go test -p 1 -race ./...
 ```
 `govulncheck ./...` (`go install golang.org/x/vuln/cmd/govulncheck@latest`) is part of the gate since ZL-M6 and must report
@@ -597,11 +605,11 @@ no reachable vulnerability. `.github/workflows/gate.yml` runs the same gate in C
 test printed "did NOT run".
 **End-to-end suite (ZL-M6).** `scripts/e2e.sh` runs every demo above against real processes
 (the binary built from this tree, real cores, CSes, zcli typed into through stdin), in the background:
-`scripts/e2e.sh status` shows progress, `.run/e2e.log` has everything. It uses its own database (`zalo_e2e`), Redis DB 2,
+`scripts/e2e.sh status` shows progress, `.run/e2e.log` has everything. It uses its own database (`chat_e2e`), Redis DB 2,
 `e2e-*` node names and ports 17xxx-19xxx, so demo data is safe, but some drills pause Redis/Postgres: don't
 run a demo at the same time.
 The load test is not in the gate (it needs minutes and a quiet machine); `internal/load`'s own tests run a small load
 against an in-process core and CS.
-`TestDeskFlowLive` also runs DeskFlow's live lab (`SRC/deskflow/tests/lab/zalo-live.lab.ts`) against the same stack:
+`TestDeskFlowLive` also runs DeskFlow's live lab (`SRC/deskflow/tests/lab/chat-live.lab.ts`) against the same stack:
 DeskFlow's real chat runtime, protocol v1, end to end.
 `-p 1` is required because the tests share one database. Without the env vars, the integration tests skip.

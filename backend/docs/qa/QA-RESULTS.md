@@ -32,7 +32,7 @@ release sign-off. See [security review and fixes](SECURITY-REVIEW-2026-10-24.md)
 | Check | Result | Evidence / limitation |
 |---|---|---|
 | Server `go vet ./...` | PASS | `.run/qa/vet-continuation.log`, exit 0 |
-| Server vet and all-package test compilation after fixes | PASS | Writable `GOCACHE=/private/tmp/zalo-qa-go-cache`; `.run/qa/vet-after-fixes.log` and `.run/qa/compile-final.log`. Compilation used `-race -run '^$'`; it does not count as running the service tests |
+| Server vet and all-package test compilation after fixes | PASS | Writable `GOCACHE=/private/tmp/chat-qa-go-cache`; `.run/qa/vet-after-fixes.log` and `.run/qa/compile-final.log`. Compilation used `-race -run '^$'`; it does not count as running the service tests |
 | Server race tests: breaker, E2EE, protocol, ring, trace | PASS | `go test -p 1 -race -count=1` on these five packages; `.run/qa/unit-continuation.log` |
 | Sim graph, parsing, statistics, log audit, counters, SLO judge, cursors/dedupe, receipts, chaos parser/judge | PASS | Selected service-independent tests, race enabled; `.run/qa/sim-unit-continuation.log` |
 | Cursor resource/lifecycle regressions and adjacent unit checks | PASS after fix | Race enabled; `.run/qa/cursor-security-before.log` reproduces both original defects; `.run/qa/cursor-security-after.log` verifies bounded queues, coalescing at capacity, closed sessions and in-flight cancellation |
@@ -132,7 +132,7 @@ scripts/qa.sh electron
 ```
 
 For the opt-in live Electron spec, restart healthy infrastructure after server E2E
-finishes and use `DESKFLOW_LIVE_ZALO=1` as described in DeskFlow's tests. Do not overlap
+finishes and use `DESKFLOW_LIVE_CHAT=1` as described in DeskFlow's tests. Do not overlap
 the server E2E drills, load tests, or packaged Electron runs. Also run `pnpm lab:zl-ids`
 against the demo for I-8, record the S-Z1 load knee, SLO histogram/burn-rate and audit
 verification evidence (L-3/L-5), and regenerate coverage. None of these remaining

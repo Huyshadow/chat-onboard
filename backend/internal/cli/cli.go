@@ -35,7 +35,7 @@ import (
 const writeTimeout = 5 * time.Second
 
 // PingEvery must be well under the CS ReadTimeout (30s) and under typical mobile NAT idle
-// timeouts. Real Zalo adapts it per carrier (§2b.2); a fixed 10s is fine on a laptop.
+// timeouts. Real Chat adapts it per carrier (§2b.2); a fixed 10s is fine on a laptop.
 const PingEvery = 10 * time.Second
 
 // Options configure one zcli instance. Addrs lists CS nodes; the client rotates through
@@ -881,7 +881,7 @@ func (c *Client) sendFile(conv int64, path, caption string) {
 }
 
 // describe renders an attachment as a suffix on a printed message, with the id you need to
-// download it (curl -H 'X-Zalo-User: …' -H 'X-Zalo-Device: …' <media>/media/<id>).
+// download it (curl -H 'X-Chat-User: …' -H 'X-Chat-Device: …' <media>/media/<id>).
 func describe(a *proto.Attachment) string {
 	if a == nil {
 		return ""

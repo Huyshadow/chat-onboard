@@ -14,7 +14,7 @@ Host: macOS arm64. Required toolchain: `go version go1.26.10 darwin/arm64`, down
 
 Postgres `postgres:17-alpine` and Redis `redis:7-alpine` were already healthy at `localhost:55432` / `localhost:56379`. Kafka, replica and etcd containers were absent. Existing two-core/two-CS demo processes remained running and were neither signalled nor reconfigured. No services were started/stopped except two owned temporary baseline roles, which drained normally afterward. No chaos/destructive drills ran.
 
-Relevant variable names: `ZALO_PG`, `ZALO_REDIS`, `ZALO_KAFKA`, `ZALO_PG_REPLICA`, `ZALO_ETCD`, `ZALO_TEST_DB`, `ZALO_TEST_REDIS_DB`, `ZALO_REDIS_DB`. Initially all were unset. Test overrides were explicitly set to `zalo_ca_test` / Redis 11 for both full runs. The final focused run used `zalo_ca_verify` / Redis 12, independently of load capture. Tests never truncated demo database `zalo` or flushed Redis 0. The standalone baseline load used `ZALO_PG` pointing directly at `zalo_ca_test` and `ZALO_REDIS_DB=11`.
+Relevant variable names: `CHAT_PG`, `CHAT_REDIS`, `CHAT_KAFKA`, `CHAT_PG_REPLICA`, `CHAT_ETCD`, `CHAT_TEST_DB`, `CHAT_TEST_REDIS_DB`, `CHAT_REDIS_DB`. Initially all were unset. Test overrides were explicitly set to `chat_ca_test` / Redis 11 for both full runs. The final focused run used `chat_ca_verify` / Redis 12, independently of load capture. Tests never truncated demo database `chat` or flushed Redis 0. The standalone baseline load used `CHAT_PG` pointing directly at `chat_ca_test` and `CHAT_REDIS_DB=11`.
 
 CodeGraph reported no index in this worktree. `bash scripts/codegraph.sh sync` exited 1 because it is not installed here. No installation/index creation attempted; targeted source inspection used instead.
 
@@ -39,8 +39,8 @@ All Go commands used `/private/tmp/backend-ca-toolchain/go/bin/go`; all integrat
 | `go test -p 1 -race -v ./...` before move, configured Postgres/Redis | failed | Exit 1: 399 top-level passed, 1 failed, 32 skipped. `before-test.log`. |
 | `go test -p 1 -race -v ./internal/store -run '^TestHotQueriesUseTheirIndex$' -count=1` | passed | Isolated rerun exit 0. Initial SYNC query plan used Bitmap Heap Scan + Sort although the index existed; exact cause of intermittency unconfirmed. No query/test changes made. |
 | `go test -p 1 -race -v ./...` after move, configured Postgres/Redis | passed with coverage gaps | Exit 0: 406 top-level passed, 0 failed, 32 skipped. `after-test.log`; some unaffected packages cached. |
-| `go test -p 1 ./internal/architecture ./internal/contract/proto ./cmd/zalo` with configured Postgres/Redis | passed with broker skips | Exit 0; `focused.log`. Kafka roles still require brokers. |
-| `go build -o /private/tmp/backend-ca-zalo ./cmd/zalo` | passed | Exit 0; temporary output avoids replacing the shared demo executable. |
+| `go test -p 1 ./internal/architecture ./internal/contract/proto ./cmd/chat` with configured Postgres/Redis | passed with broker skips | Exit 0; `focused.log`. Kafka roles still require brokers. |
+| `go build -o /private/tmp/backend-ca-chat ./cmd/chat` | passed | Exit 0; temporary output avoids replacing the shared demo executable. |
 | `git diff --check` | passed | Exit 0 before task commit. |
 | Healthy direct load, exact settings below | passed | 20 ACKs, 20 live deliveries, 0 lost/unacked/failed/duplicates, outbox left 0; owned roles drained. |
 | DeskFlow transport validation | not run | Reserved for Task 14; source compatibility fixtures and existing CS v1/v2/v3 tests ran here. |
@@ -49,7 +49,7 @@ Counts above are top-level Go tests, excluding nested subtests. Successful exit 
 
 ### Healthy load comparison
 
-One isolated core + one CS, direct bus, auth/E2EE/TLS off, body 64 bytes, 20 users, conversation size 2. Command: `zalo load --cs <isolated-cs> --steps 20 --step 1s --drain 5s --machine=false --out <report>`. Other defaults unchanged. Settings include actual ephemeral endpoints and owned-role startup commands in [load-settings.json](fixtures/clean-architecture/load-settings.json); reruns should use fresh free loopback ports and equivalent isolated data stores.
+One isolated core + one CS, direct bus, auth/E2EE/TLS off, body 64 bytes, 20 users, conversation size 2. Command: `chat load --cs <isolated-cs> --steps 20 --step 1s --drain 5s --machine=false --out <report>`. Other defaults unchanged. Settings include actual ephemeral endpoints and owned-role startup commands in [load-settings.json](fixtures/clean-architecture/load-settings.json); reruns should use fresh free loopback ports and equivalent isolated data stores.
 
 [Frozen report](fixtures/clean-architecture/load-baseline.json): 20 sent/ACKed; ACK p50 54.798250 ms, p95 59.154916 ms, p99 62.184666 ms; delivery p50 55.592000 ms, p99 63.654000 ms. No backlog, errors, lost messages, failed messages, duplicates or reconnects. This is a one-second healthy correctness/latency sample, not a capacity benchmark. Capture was after the wire-only move and before any domain/use-case extraction; the pre-move real-cluster load test also passed with the same load flags. Compare distributions under the same scenario/environment at Task 13; no invented universal performance threshold.
 

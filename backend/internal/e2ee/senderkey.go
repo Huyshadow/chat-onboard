@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	skADLabel  = "zalo-sk-1"
-	skSigLabel = "zalo-skm-sig-1"
+	skADLabel  = "chat-sk-1"
+	skSigLabel = "chat-skm-sig-1"
 )
 
 // ErrUnknownSenderKey means a message names a key id this SenderKey is not: the sender rotated

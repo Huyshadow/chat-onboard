@@ -12,7 +12,7 @@ import (
 )
 
 // senderCache answers "who sent the messages in (lo, hi] of conv?" for receipts, loading each
-// range from Postgres once (found by `zalo sim`, 1000 users). Every reader of a group message
+// range from Postgres once (found by `chat sim`, 1000 users). Every reader of a group message
 // asks about the same range: in a 200-member group, ~320 DELIVERED/READ per message. Before, each
 // one ran the query and held a pool connection; 83,000 receipts were shed in one run.
 //

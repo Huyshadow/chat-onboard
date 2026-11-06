@@ -398,8 +398,8 @@ func TestMediaReadsAreAudited(t *testing.T) {
 }
 
 // TestMediaTrustsTheTokenNotTheHeader (ZL-M7 A9, handbook ch16 "authenticate once, authorize on
-// every resource"): /media used to take the user from X-Zalo-User, which the client sets itself,
-// so `curl -H 'X-Zalo-User: alice'` downloaded alice's files. With a secret, identity comes only
+// every resource"): /media used to take the user from X-Chat-User, which the client sets itself,
+// so `curl -H 'X-Chat-User: alice'` downloaded alice's files. With a secret, identity comes only
 // from a verified Bearer token: no token is 401, and bob holding his own token while claiming to
 // be alice in the header is still bob (not the uploader, so 404).
 func TestMediaTrustsTheTokenNotTheHeader(t *testing.T) {

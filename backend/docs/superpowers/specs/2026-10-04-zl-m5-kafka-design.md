@@ -21,7 +21,7 @@ SEND → Router(owner of p) → store.Append ─┬─ messages row
                                                                          │
                        ┌─────────────────────────────────────────────────┼──────────────┐
                        ▼                                                 ▼              ▼
-          zalo-delivery group (in every core)             zalo-stats (own process)   replay CLI
+          chat-delivery group (in every core)             chat-stats (own process)   replay CLI
           Fanout.Deliver → Redis PUBLISH → CS             → conv.stats[p] (compact)   (no group)
                        │ poison
                        ▼
@@ -54,7 +54,7 @@ and `EXTERNAL://localhost:5909x` (the cores and CLIs, which run on the host).
 | `offsets.topic.replication.factor`, `transaction.state.log.replication.factor` | 3 | Internal topics survive one broker loss |
 | `transaction.state.log.min.isr` | 2 | Same rule as data topics |
 
-### Topics (created by `bin/zalo kafka init`, idempotent, via the admin API)
+### Topics (created by `bin/chat kafka init`, idempotent, via the admin API)
 
 | Topic | Partitions | Key | Cleanup | Purpose |
 |---|---|---|---|---|
@@ -85,7 +85,7 @@ and `EXTERNAL://localhost:5909x` (the cores and CLIs, which run on the host).
 | 9 | Pump query: `SELECT … FROM outbox o JOIN messages m USING (conv_id, seq) WHERE o.part = $1 ORDER BY o.conv_id, o.seq LIMIT 500`, no row locks | Single owner, so no locks needed; a zombie owner is stopped by Kafka fencing (decision 12), not by Postgres |
 | 10 | New generated column `outbox.part smallint GENERATED ALWAYS AS (conv_id % 16) STORED` + index `(part, conv_id, seq)` | The pump reads one partition without scanning the table |
 | 11 | Woken by the Router right after commit (in-process, coalesced), plus a 1s poll | Low latency without NOTIFY grace; the poll covers a missed wake |
-| 12 | Transactional producer per partition: `transactional.id = zalo-relay-p{p}`, idempotence on, `acks=all` | When a new owner initialises the id, Kafka raises the producer epoch and the old owner's next commit fails with `ProducerFenced`. Same idea as `partition_epoch` fencing in Postgres |
+| 12 | Transactional producer per partition: `transactional.id = chat-relay-p{p}`, idempotence on, `acks=all` | When a new owner initialises the id, Kafka raises the producer epoch and the old owner's next commit fails with `ProducerFenced`. Same idea as `partition_epoch` fencing in Postgres |
 | 13 | Batch = begin txn → produce rows in order → commit txn → `DELETE FROM outbox WHERE (conv_id, seq) IN batch` | Rows are only deleted after Kafka has them durably |
 | 14 | A crash between Kafka commit and `DELETE` republishes those rows. Accepted: consumers dedupe (decisions 18, 23) | A Kafka transaction is exactly-once inside Kafka only. The `DELETE` is a second system: the dual-write gap |
 | 15 | On produce/commit failure the pump aborts the txn, stops at that point, and retries the whole remainder with backoff 1s doubling to 30s. It never skips a row | A later row may be the same conversation; skipping would reorder. Senders still get their ACK (message is durable); live delivery pauses and the outbox grows until Kafka is back |
@@ -96,7 +96,7 @@ and `EXTERNAL://localhost:5909x` (the cores and CLIs, which run on the host).
 
 ## 3. Consumers
 
-### Delivery: group `zalo-delivery`, inside every core
+### Delivery: group `chat-delivery`, inside every core
 
 | # | Decision | Why |
 |---|---|---|
@@ -106,20 +106,20 @@ and `EXTERNAL://localhost:5909x` (the cores and CLIs, which run on the host).
 | 21 | **Outage** errors (Redis/Postgres unreachable, timeouts): block the partition, retry with backoff forever | DLQ-ing during an outage would just move the whole backlog somewhere harder to replay |
 | 22 | **Poison** errors (undecodable JSON, unknown `v`, conversation with no members): produce to `msg.committed.dlq` with headers `error`, `src.partition`, `src.offset`, `attempts`, then commit and move on | One bad record must not stop a partition forever |
 
-### Counter: group `zalo-stats`, process `bin/zalo stats`
+### Counter: group `chat-stats`, process `bin/chat stats`
 
 | # | Decision | Why |
 |---|---|---|
 | 23 | Keeps `{conv_id, messages, recalls, last_seq, updated_at}` per conversation; skips records with `seq <= last_seq` | The skip absorbs relay republishes, which the Kafka transaction can't prevent |
-| 24 | `GroupTransactSession`: the `conv.stats` write and the input offset commit are one transaction. Transactional id `zalo-stats-<instance>` (default instance = pid) | The one place exactly-once is real: input, output and offsets are all in Kafka. One id per process, because a shared id would let a second `zalo stats` fence the first; KIP-447 group fencing protects the offsets (plan clarification 2) |
+| 24 | `GroupTransactSession`: the `conv.stats` write and the input offset commit are one transaction. Transactional id `chat-stats-<instance>` (default instance = pid) | The one place exactly-once is real: input, output and offsets are all in Kafka. One id per process, because a shared id would let a second `chat stats` fence the first; KIP-447 group fencing protects the offsets (plan clarification 2) |
 | 25 | On assignment, reads its `conv.stats` partitions to the end before consuming | State survives restart/rebalance; works because of decision 5 |
 
-### Replay: `bin/zalo kafka replay --conv X [--since 10m] [--deliver]`
+### Replay: `bin/chat kafka replay --conv X [--since 10m] [--deliver]`
 
 | # | Decision | Why |
 |---|---|---|
 | 26 | No group: assign partition `X % 16`, ListOffsets for `--since`, filter by key, print. `--deliver` calls `Deliver` | Shows offsets and time-based seek without disturbing the groups |
-| 27 | Drill 9 resets `zalo-stats` to earliest; past 7d retention the counts come out short | Kafka is a replayable log, not the system of record |
+| 27 | Drill 9 resets `chat-stats` to earliest; past 7d retention the counts come out short | Kafka is a replayable log, not the system of record |
 
 ## Code layout
 
@@ -132,17 +132,17 @@ and `EXTERNAL://localhost:5909x` (the cores and CLIs, which run on the host).
 | `internal/stats/stats.go` | Counter (decisions 23–25) |
 | `internal/store` | `OutboxPartition(ctx, p, limit)`, `DeleteOutbox(ctx, keys)` |
 | `internal/router` | `Config.Bus`; kafka mode wakes the local pump instead of fanning out |
-| `cmd/zalo` | Flags `--bus`, `--kafka` (default `localhost:59092,59093,59094`), `--topic-prefix`, `--chaos-crash-after-publish`; subcommands `kafka init|status|poison|dlq redrive|replay`, `stats` |
+| `cmd/chat` | Flags `--bus`, `--kafka` (default `localhost:59092,59093,59094`), `--topic-prefix`, `--chaos-crash-after-publish`; subcommands `kafka init|status|poison|dlq redrive|replay`, `stats` |
 | `migrations/001_init.sql` | `outbox.part` + index |
-| `docker-compose.yml`, `scripts/demo.sh` | Profile `kafka`; `demo.sh up --bus=kafka` (also starts `zalo stats`), `demo.sh broker kill|start kafka-N` |
+| `docker-compose.yml`, `scripts/demo.sh` | Profile `kafka`; `demo.sh up --bus=kafka` (also starts `chat stats`), `demo.sh broker kill|start kafka-N` |
 
 Go client: `github.com/twmb/franz-go` (`kgo`, `kadm`). It supports transactions,
 `GroupTransactSession`, manual partitioning and the admin API in one module.
 
 ## Tests (one per invariant)
 
-Test-first; look at RED for every test. Integration tests need `ZALO_KAFKA`; without it they
-`t.Skip` with an explicit "ZALO_KAFKA not set" message (the silent-skip gotcha). Each run uses
+Test-first; look at RED for every test. Integration tests need `CHAT_KAFKA`; without it they
+`t.Skip` with an explicit "CHAT_KAFKA not set" message (the silent-skip gotcha). Each run uses
 its own topic prefix, so tests never touch demo topics.
 
 | Invariant | Test |
@@ -170,25 +170,25 @@ Plus `go vet ./...` and a fresh review before merge.
 | 3 | Kill two brokers, keep sending | Senders get ACKs; pump logs `REQUEST_TIMED_OUT`; outbox grows. Restart → backlog drains in order | Outbox decouples commit from the bus; quorum loss freezes ISR changes |
 | 4 | Core with `--chaos-crash-after-publish` | Duplicate record in the topic; client shows the message once | Dual-write gap + idempotent consumer |
 | 5 | `kill -STOP` a core past its lease, then `-CONT` | Its pump logs `ProducerFenced` | Producer epoch fencing |
-| 6 | Kill a core | `zalo-delivery` rebalances to the survivor; no message lost | Consumer groups |
-| 7 | `bin/zalo kafka poison [conv]` (default conv 17: no members, partition 1 like conv 1) | Record in DLQ with headers; conv 1 on the same partition keeps flowing; `dlq redrive` delivers it once conv 17 has a member | Poison vs outage. Conv 17 shares p1 with conv 1, so the drill shows the partition is not blocked (plan clarification 3) |
+| 6 | Kill a core | `chat-delivery` rebalances to the survivor; no message lost | Consumer groups |
+| 7 | `bin/chat kafka poison [conv]` (default conv 17: no members, partition 1 like conv 1) | Record in DLQ with headers; conv 1 on the same partition keeps flowing; `dlq redrive` delivers it once conv 17 has a member | Poison vs outage. Conv 17 shares p1 with conv 1, so the drill shows the partition is not blocked (plan clarification 3) |
 | 8 | Send many messages, watch `conv.stats` in kafka-ui | Older values per key disappear after ~1 min | Compaction |
-| 9 | Reset `zalo-stats` to earliest | Counts rebuild; anything past retention is missing | Log vs source of truth |
+| 9 | Reset `chat-stats` to earliest | Counts rebuild; anything past retention is missing | Log vs source of truth |
 
 ## Documentation deliverables
 
 Written after the code works, from real code and real demo output.
 
-- Repo: `SRC/learning/zalo/ZL-M5.md`, `SYSTEM-MAP.md` (new components, flows, tech rows), README
+- Repo: `SRC/learning/chat/ZL-M5.md`, `SYSTEM-MAP.md` (new components, flows, tech rows), README
   "How to read the source", HANDOFF. Every function gets a teaching comment (repo rule).
-- One published Artifact, **"Zalo Kafka Guide"** (English, diagrams legible in light and dark):
+- One published Artifact, **"Chat Kafka Guide"** (English, diagrams legible in light and dark):
   1. Big picture: diagram of commit → outbox → pump → Kafka → three consumers, with the guarantee at each arrow
   2. Tech explained: partition, replication/ISR, acks, idempotent producer, transactional id + epoch, consumer group + rebalance, offsets, `read_committed`, compaction, DLQ, each linked to the code line using it
   3. How to run: from an empty machine to a working kafka-mode demo
   4. Break-it labs: the 9 drills with command, expected output, why
   5. How to read the source: reading order and what each file owns
   6. How to code-review Kafka code: checklist (offset after side effect, per-key order, idempotent consumer, fencing, outage vs poison, configs that silently lose data) with good/bad examples from this code
-  7. Limits vs real Zalo
+  7. Limits vs real Chat
 
 ## Known limits
 
@@ -197,6 +197,6 @@ Written after the code works, from real code and real demo output.
 - Partition count is fixed at 16. Changing it breaks the sequencer ↔ Kafka mapping and per-conv order.
 - One producer client per owned partition (up to 16 per core): fine here, wasteful at scale.
 - `lastSeq` is in memory; after a rebalance a few repeats reach `Deliver` (harmless).
-- No schema registry: JSON + `v` header. No TLS/SASL. Single `zalo stats` instance is the norm (a
+- No schema registry: JSON + `v` header. No TLS/SASL. Single `chat stats` instance is the norm (a
   second one works and shares partitions).
 - Receipts and typing indicators stay off Kafka.

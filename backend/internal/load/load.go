@@ -43,10 +43,10 @@ type Config struct {
 	KeepGoing    bool          // run every step even after one fails
 
 	Drain     time.Duration // after the last step, how long to wait for ACKs and DELIVERs to settle
-	Resources bool          // sample docker stats and the zalo processes mid-step
+	Resources bool          // sample docker stats and the chat processes mid-step
 	Log       io.Writer     // progress lines; nil discards them
 
-	// AuthSecret (ZL-M7 A9): when the cluster runs with ZALO_AUTH_SECRET, the load tool plays the
+	// AuthSecret (ZL-M7 A9): when the cluster runs with CHAT_AUTH_SECRET, the load tool plays the
 	// login service and mints each simulated device its own token. nil = no tokens.
 	AuthSecret []byte
 }
@@ -453,8 +453,8 @@ type stepStats struct {
 	machine       []string
 }
 
-// SampleMachine is sampleMachine for other measurement tools (`zalo sim`): one snapshot of the
-// containers' and the zalo processes' CPU and memory.
+// SampleMachine is sampleMachine for other measurement tools (`chat sim`): one snapshot of the
+// containers' and the chat processes' CPU and memory.
 func SampleMachine(ctx context.Context) []string { return sampleMachine(ctx) }
 
 // ValidTiming rejects windows where wall timestamps and monotonic elapsed time diverged.

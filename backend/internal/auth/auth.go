@@ -1,13 +1,13 @@
 // Package auth is authentication for backend (ZL-M7 A9, handbook ch16 §16.2). Until ZL-M7 the
-// CS trusted the `user` in HELLO and the core trusted X-Zalo-User from anyone who could reach its
+// CS trusted the `user` in HELLO and the core trusted X-Chat-User from anyone who could reach its
 // port, so `zcli --user bob` WAS bob. Two mechanisms close that, both keyed by one shared secret
-// (env ZALO_AUTH_SECRET; empty = the old trusting demo, so DeskFlow and the e2e suite run as
+// (env CHAT_AUTH_SECRET; empty = the old trusting demo, so DeskFlow and the e2e suite run as
 // before):
 //
-//   - Device tokens (edge ③). A login service (here `zalo token`) mints a short-lived HS256 JWT
+//   - Device tokens (edge ③). A login service (here `chat token`) mints a short-lived HS256 JWT
 //     naming a user and a device. The CS checks it at HELLO, the media service as a Bearer token.
 //     Identity comes from the verified token, never from what the client says next to it.
-//   - Signed identity headers (edge ④, ⑤). The CS signs X-Zalo-User/Device with an HMAC over the
+//   - Signed identity headers (edge ④, ⑤). The CS signs X-Chat-User/Device with an HMAC over the
 //     method, path and time; the core refuses calls without a valid one. A forwarding core
 //     re-signs. This is the "core trusts only the CS" rule, enforced instead of assumed.
 //
@@ -37,8 +37,8 @@ import (
 // Issuer and Audience are the iss/aud every token must carry: a token minted for another
 // service with the same secret, or by someone else, is not accepted here.
 const (
-	Issuer   = "zalo-login"
-	Audience = "zalo"
+	Issuer   = "chat-login"
+	Audience = "chat"
 )
 
 // Leeway absorbs clock skew between the minting and the verifying machine.
@@ -139,7 +139,7 @@ func Verify(secret []byte, token string, now time.Time) (Claims, error) {
 // body's sha256, joined by a separator that can't appear in any of them (ids are NUL-free).
 func requestMAC(secret []byte, r *http.Request, ts string, body []byte) string {
 	sum := sha256.Sum256(body)
-	msg := strings.Join([]string{"zalo-core-call/2", r.Method, r.URL.Path,
+	msg := strings.Join([]string{"chat-core-call/2", r.Method, r.URL.Path,
 		r.Header.Get(proto.HeaderUser), r.Header.Get(proto.HeaderDevice), ts, hex.EncodeToString(sum[:])}, "\x00")
 	return hex.EncodeToString(mac(secret, msg))
 }

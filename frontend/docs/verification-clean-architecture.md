@@ -17,7 +17,7 @@ Runtime: Node 24.22.2, pnpm 10.33.0 through Corepack.
 | `pnpm web:build` | Browser client and Node HTTP bridge built |
 | `pnpm exec vite build --config vite.renderer.config.ts --outDir .run/renderer-check` | Passed |
 | `pnpm package` | macOS arm64 Electron package built |
-| Existing `chat`, `zalo-patterns`, `web-chat` Playwright specs | 11 integration tests passed |
+| Existing `chat`, `chat-patterns`, `web-chat` Playwright specs | 11 integration tests passed |
 | `web-chat` Playwright spec with `DESKFLOW_WEB_E2E_SERVER=localhost:7001` | 1 real-backend test passed |
 | ESLint behavioral probes | Infrastructure/IPC imports rejected in application; domain imports rejected; local application and domain imports allowed, including checks for parent-directory escapes |
 | CodeGraph sync/status | Current: 246 files, 3,657 nodes, 11,024 edges |
@@ -88,7 +88,7 @@ Environment: Linux aarch64 VM, Node 22.23.4 (the plan asks for Node 24), pnpm 10
 | `pnpm exec vite build --config vite.renderer.config.ts --outDir .run/renderer-check` | Passed |
 | `git diff --check` | Passed |
 | `pnpm package` | **Not run** (needs the macOS toolchain) |
-| Playwright `chat`, `zalo-patterns`, `web-chat`, `db`, `migration`, `chat-layout` specs | **Not run** (need Electron and a display) |
+| Playwright `chat`, `chat-patterns`, `web-chat`, `db`, `migration`, `chat-layout` specs | **Not run** (need Electron and a display) |
 | Packaged macOS smoke launch with a disposable profile | **Not run** |
 | `web-chat` spec against the external backend (`DESKFLOW_WEB_E2E_SERVER=localhost:7001`) | **Not run** |
 | DB/migration integration after production builds (Task 6) | **Not run** |
@@ -132,7 +132,7 @@ This section supersedes the Linux section's pending Mac checks where stated.
 | `pnpm stress` | 2 files, 61 tests passed |
 | Browser/bridge and renderer production builds | Passed |
 | `pnpm package` | macOS arm64 package passed with a local pnpm shim on PATH |
-| Existing chat, zalo-patterns, web-chat, db and chat-layout Playwright specs | 23 passed after production packaging |
+| Existing chat, chat-patterns, web-chat, db and chat-layout Playwright specs | 23 passed after production packaging |
 | External-backend web-chat spec, `DESKFLOW_WEB_E2E_SERVER=localhost:7001` | 1 passed, including browser refresh and full desktop restart |
 | Packaged startup with disposable profile and mock keychain | `app.ready` reports `packaged:true`; window reports interactive; process stayed alive for eight seconds before termination |
 | CodeGraph setup, sync and status | Up to date: 276 files, 3,940 nodes, 11,817 edges |
@@ -187,7 +187,7 @@ after the final runtime changes; later changes only update documentation.
 | `pnpm test:transport` / `pnpm stress` | 33 / 61 tests passed |
 | Browser/bridge and renderer production builds | Passed |
 | `pnpm package` | macOS arm64 package passed |
-| Existing chat, zalo-patterns, web-chat, db and chat-layout Playwright specs | 23 passed |
+| Existing chat, chat-patterns, web-chat, db and chat-layout Playwright specs | 23 passed |
 | External-backend web-chat, `DESKFLOW_WEB_E2E_SERVER=localhost:7001` | 1 passed |
 | Fresh packaged startup with disposable profile/mock keychain | `packaged:true`, interactive window; stayed alive eight seconds before termination |
 | CodeGraph setup/sync/status | Current: 276 files, 3,948 nodes, 11,874 edges |

@@ -1,7 +1,7 @@
 {
   "commands": [
     [
-      "/private/tmp/backend-ca-zalo",
+      "/private/tmp/backend-ca-chat",
       "core",
       "--node",
       "ca-baseline-core",
@@ -13,7 +13,7 @@
       "100ms"
     ],
     [
-      "/private/tmp/backend-ca-zalo",
+      "/private/tmp/backend-ca-chat",
       "cs",
       "--node",
       "ca-baseline-cs",
@@ -27,7 +27,7 @@
       "100ms"
     ],
     [
-      "/private/tmp/backend-ca-zalo",
+      "/private/tmp/backend-ca-chat",
       "load",
       "--cs",
       "127.0.0.1:58060",
@@ -43,9 +43,9 @@
     ]
   ],
   "env": {
-    "ZALO_PG": "isolated zalo_ca_test",
-    "ZALO_REDIS": "localhost:56379",
-    "ZALO_REDIS_DB": "11"
+    "CHAT_PG": "isolated chat_ca_test",
+    "CHAT_REDIS": "localhost:56379",
+    "CHAT_REDIS_DB": "11"
   },
   "bus": "direct",
   "auth": false,

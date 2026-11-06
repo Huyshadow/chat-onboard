@@ -21,7 +21,7 @@
 - `DeliveredEvery = 500 * time.Millisecond` (client debounce).
 - Error code `not_allowed`, HTTP 409, final.
 - Test command (needs `docker compose up -d`):
-  `export ZALO_PG=postgres://zalo:zalo@localhost:55442/zalo ZALO_REDIS=localhost:56389 && go vet ./... && go test -p 1 -race ./...`
+  `export CHAT_PG=postgres://chat:chat@localhost:55442/chat CHAT_REDIS=localhost:56389 && go vet ./... && go test -p 1 -race ./...`
   (private containers `zl-m4-postgres` / `zl-m4-redis` for this branch, so another session's test run can't truncate ours; the README's 55432/56379 are the shared ones)
 
 ## Review Focus
@@ -1833,7 +1833,7 @@ Expected: PASS, no race reports.
 
 - [ ] **Step 4: Live demo**
 
-Run `scripts/demo.sh`, attach alice, bob and carol (`zalo cli --user <u> --device pc --cs localhost:7001`), and walk demos 7 and 8. Expected output as described in Step 2. Note anything that differs in the commit message rather than editing the README to match.
+Run `scripts/demo.sh`, attach alice, bob and carol (`chat cli --user <u> --device pc --cs localhost:7001`), and walk demos 7 and 8. Expected output as described in Step 2. Note anything that differs in the commit message rather than editing the README to match.
 
 - [ ] **Step 5: Commit**
 

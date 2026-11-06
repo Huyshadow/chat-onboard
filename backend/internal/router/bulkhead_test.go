@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/metrics"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/metrics"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -48,7 +48,7 @@ func TestNoBackgroundAfterWait(t *testing.T) {
 	}
 }
 
-// TestReceiptsHaveTheirOwnBulkhead (found by `zalo sim`, 1000 users): receipts and fan-outs used
+// TestReceiptsHaveTheirOwnBulkhead (found by `chat sim`, 1000 users): receipts and fan-outs used
 // to share one bulkhead and the same Postgres pool. In a 200-member group every message brings
 // back ~200 DELIVERED and ~120 READ, each one a receipt job with a SendersIn query, against ONE
 // fan-out per message. The receipts filled the slots and the 8 pool connections, SENDs waited

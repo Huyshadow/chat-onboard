@@ -6,7 +6,7 @@
 //	[ length: 4 bytes big-endian ][ type: 1 byte ][ payload: JSON ]
 //	length = 1 + len(payload)
 //
-// Real Zalo uses protobuf; we use JSON so you can read frames in a hex dump. The framing is
+// This sandbox uses JSON so you can read frames in a hex dump. The framing is
 // the part that matters: TCP is a byte stream with no message boundaries, so the length
 // prefix is what lets the reader know where one message ends and the next begins.
 package proto

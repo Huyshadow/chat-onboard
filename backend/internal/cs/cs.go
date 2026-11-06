@@ -30,9 +30,9 @@ import (
 
 	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/breaker"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/trace"
 	"github.com/redis/go-redis/v9"
@@ -344,7 +344,7 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 }
 
 // queueCursor hands a DELIVERED or READ to the socket's cursor flusher instead of calling the
-// core on the reader goroutine. Found by `zalo sim` at 1000 users: relayed in line, a busy group
+// core on the reader goroutine. Found by `chat sim` at 1000 users: relayed in line, a busy group
 // member's DELIVERED (one per conversation every 300ms) and READ calls sat in front of its SENDs,
 // and "✓ sent" p99 reached 600ms while the core answered SENDs in 5ms. Both frames have no reply
 // and the core max-merges them, so neither their order nor the values in between matter: only
@@ -482,7 +482,7 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 		sess.enqueue(replyType, reply)
 	}
 	if replyType == proto.Ack {
-		metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `zalo slo` reads
+		metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `chat slo` reads
 	}
 }
 

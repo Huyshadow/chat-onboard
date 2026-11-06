@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/redis/go-redis/v9"
 )
 
-// TestDeliveryChannelsArePerRedisDB (found by `zalo sim` next to `go test`): Redis pub/sub
+// TestDeliveryChannelsArePerRedisDB (found by `chat sim` next to `go test`): Redis pub/sub
 // ignores SELECT, so two environments on one Redis server (the demo on DB 0, tests on DB 1)
 // shared every cs:<node> channel. A test CS named cs-1 made the demo's cs-1 refuse to start, and
 // a test core's fan-out reached the demo's sockets. A node's channel now names its DB: the same
@@ -20,7 +20,7 @@ import (
 func TestDeliveryChannelsArePerRedisDB(t *testing.T) {
 	ctx := context.Background()
 	here := testenv.Redis(t)
-	other := redis.NewClient(&redis.Options{Addr: os.Getenv("ZALO_REDIS"), DB: (testenv.TestRedisDB + 8) % 16})
+	other := redis.NewClient(&redis.Options{Addr: os.Getenv("CHAT_REDIS"), DB: (testenv.TestRedisDB + 8) % 16})
 	t.Cleanup(func() { other.Close() })
 
 	sub := other.Subscribe(ctx, proto.ChannelIn(other.Options().DB, "cs-shared"))

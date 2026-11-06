@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/testenv"
 )
 

@@ -14,7 +14,7 @@ import (
 // auditLockKey is the advisory lock that makes audit writers take turns (ZL-M7 A8). Two writers
 // reading the same head would both link to it and fork the chain; holding this lock from "read
 // the head" to COMMIT makes id order and chain order the same thing.
-const auditLockKey = 0x7a616c6f // "zalo"
+const auditLockKey = 0x63686174 // "chat"
 
 // AuditEvent is one sensitive action: who did what to which object, and whether it was allowed.
 // It never carries content (a message body, file bytes), only identifiers.

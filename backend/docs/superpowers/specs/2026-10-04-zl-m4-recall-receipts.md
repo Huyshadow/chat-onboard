@@ -121,7 +121,7 @@ DeskFlow keeps working on v1 and opts into recall/receipts by sending `v: 2`.
 - A recall bumps the inbox, so it adds **1 to the unread count**. Skipping the bump would leave
   offline devices unaware of the recall until they happen to open the conversation.
 - The original's content may survive in Postgres WAL, backups and any client that stored it
-  before the event arrived. Recall is a courtesy, not a deletion guarantee (real Zalo has the same
+  before the event arrived. Recall is a courtesy, not a deletion guarantee (real Chat has the same
   property).
 - The receipt sender query scans `(old, new]`; a device returning after a very long absence moves
   its cursor across a large range in one query. A real system bounds it or keeps a per-sender index.

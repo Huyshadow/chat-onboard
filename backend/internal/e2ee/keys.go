@@ -11,7 +11,7 @@ import (
 // spkDomain prefixes the bytes the identity signing key signs for a signed prekey, so a signature
 // made for this purpose can never be replayed as a signature over something else (a sender-key
 // message, a future protocol version).
-const spkDomain = "zalo-e2ee/spk-1"
+const spkDomain = "chat-e2ee/spk-1"
 
 // Identity is one DEVICE's long-term key pair set (E2EE.md §2: every device has its own identity,
 // Sesame-style). It lives in ~/.backend/<user>-<device>.keys.json (0600) and never leaves the
@@ -102,7 +102,7 @@ func (k OneTimePreKey) Public() PreKeyPublic {
 }
 
 // spkMessage is the exact byte string the identity key signs for an SPK:
-// "zalo-e2ee/spk-1" ‖ IK_dh ‖ spk_id (u32 BE) ‖ SPK. Including IK_dh binds the device's X25519
+// "chat-e2ee/spk-1" ‖ IK_dh ‖ spk_id (u32 BE) ‖ SPK. Including IK_dh binds the device's X25519
 // identity to its Ed25519 identity (our stand-in for XEdDSA's single key); including the id stops
 // a directory from relabelling an old SPK as the current one.
 func spkMessage(ikDH []byte, id uint32, spk []byte) []byte {

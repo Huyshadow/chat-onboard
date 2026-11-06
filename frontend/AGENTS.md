@@ -62,3 +62,8 @@ Read `README.md` for commands and `docs/message-flow.md` for the message flow.
 - Run packaged Electron or real-backend checks when the change affects those flows.
   Fixture tests alone do not verify the external backend.
 - Do not add tests that only mirror file moves. Use the existing checks to catch broken paths.
+
+## Naming
+
+Use neutral `chat` naming for code, tests, database names and accounts, environment variables,
+HTTP headers, binaries, deployment resources, and local artifacts. Keep frontend and backend names aligned.

@@ -12,7 +12,7 @@ import (
 )
 
 // etcdLeases builds a lease manager on etcd under a key prefix of this test's own, so tests (and
-// a demo using /zalo/seq/) never see each other's keys.
+// a demo using /chat/seq/) never see each other's keys.
 func etcdLeases(t *testing.T, prefix, node string) *Leases {
 	t.Helper()
 	b := newEtcdBackend(testenv.EtcdURL(t), prefix)
@@ -21,7 +21,7 @@ func etcdLeases(t *testing.T, prefix, node string) *Leases {
 
 // testPrefix is a fresh etcd key prefix.
 func testPrefix(t *testing.T) string {
-	return fmt.Sprintf("/zalo-test/%s/%d/", t.Name(), time.Now().UnixNano())
+	return fmt.Sprintf("/chat-test/%s/%d/", t.Name(), time.Now().UnixNano())
 }
 
 // TestEtcdEpochsOnlyGrow (ZL-M8 A16, handbook ch10 "fencing token"): core-1 takes partition 0;

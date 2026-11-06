@@ -32,7 +32,7 @@ func postSigned(t *testing.T, base, path, user, device string, in any) int {
 }
 
 // TestCoreRefusesUnsignedIdentity (ZL-M7 A9, handbook ch16 STRIDE "spoofing"): with an auth
-// secret the core no longer believes X-Zalo-User from whoever reaches its port. An unsigned call
+// secret the core no longer believes X-Chat-User from whoever reaches its port. An unsigned call
 // gets 401 and an existing code (forbidden), so nothing new can reach a v1 socket; a call the CS
 // signed works as before, on every endpoint.
 func TestCoreRefusesUnsignedIdentity(t *testing.T) {

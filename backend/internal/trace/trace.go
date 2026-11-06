@@ -3,7 +3,7 @@
 // It is the W3C Trace Context header, without a tracing backend: a SEND gets a traceparent at
 // the CS, every hop logs it, and the fan-out envelope carries it to the CS that delivers.
 //
-//	grep <trace-id> .run/*.log     (with ZALO_LOG=debug)
+//	grep <trace-id> .run/*.log     (with CHAT_LOG=debug)
 //
 // shows one message's whole path: cs-1 got the SEND → core-2 forwarded it → core-1 appended
 // seq 7 → cs-2 delivered it to bob. That is the causality a metric can't give, and the reason a

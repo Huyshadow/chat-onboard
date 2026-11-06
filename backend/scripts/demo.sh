@@ -15,7 +15,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN=.run
-BIN=bin/zalo
+BIN=bin/chat
 mkdir -p "$RUN"
 
 # start_node launches one role in the background and records its pid.
@@ -86,7 +86,7 @@ signal_node() {
 
 case "${1:-}" in
   up)
-    go build -o "$BIN" ./cmd/zalo
+    go build -o "$BIN" ./cmd/chat
     docker compose up -d --wait
     "$BIN" migrate
     for n in core-1 core-2; do start_node $n; done
@@ -95,9 +95,9 @@ case "${1:-}" in
     cat <<MSG
 
 Ready. Open three terminals:
-  bin/zalo cli --user alice --device phone --cs 127.0.0.1:7001
-  bin/zalo cli --user bob   --device pc    --cs 127.0.0.1:7002,127.0.0.1:7001
-  bin/zalo cli --user alice --device laptop --cs 127.0.0.1:7002
+  bin/chat cli --user alice --device phone --cs 127.0.0.1:7001
+  bin/chat cli --user bob   --device pc    --cs 127.0.0.1:7002,127.0.0.1:7001
+  bin/chat cli --user alice --device laptop --cs 127.0.0.1:7002
 Then: send 1 hello bob     (conv 1 = alice,bob · conv 2 = alice,bob,carol)
 MSG
     ;;

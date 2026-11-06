@@ -8,7 +8,7 @@ import (
 )
 
 // bounds are the histogram bucket upper limits in ms (ZL-M7 A13). Fixed and shared: a dashboard
-// or `zalo slo` can always read "how many were ≤ 500ms" from the same keys.
+// or `chat slo` can always read "how many were ≤ 500ms" from the same keys.
 var bounds = []int64{1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000}
 
 // Histogram counts latencies into buckets (handbook ch15: "p99 reveals tail behaviour hidden by
@@ -80,7 +80,7 @@ func (h *Histogram) Snapshot() HistSnapshot {
 
 var (
 	// AckLatency is SEND frame read → ACK queued, measured on the CS: the latency a user feels
-	// before the ✓ (core call, forward, Postgres commit). The SLI of `zalo slo`.
+	// before the ✓ (core call, forward, Postgres commit). The SLI of `chat slo`.
 	AckLatency = NewHistogram("ack_ms")
 	// SendLatency is the core's own handling of POST /send (authorize → sequence → commit).
 	SendLatency = NewHistogram("send_ms")

@@ -1,7 +1,7 @@
 // Package keys is the E2EE key directory and mailbox, /keys/* on every core (ZL-M7 A10,
-// learning/zalo/E2EE.md §4). Like /media, clients call it directly over HTTP (the base URL is
+// learning/chat/E2EE.md §4). Like /media, clients call it directly over HTTP (the base URL is
 // HELLO_OK.media), not through the CS, and it identifies them the same way (auth.Caller: the
-// device token when ZALO_AUTH_SECRET is set).
+// device token when CHAT_AUTH_SECRET is set).
 //
 //	POST /keys/publish            register this device's identity + signed prekey, add one-time prekeys
 //	POST /keys/bundle             {user} → one bundle per device of user, each with a popped one-time prekey
@@ -24,8 +24,8 @@ import (
 	"strconv"
 
 	"github.com/huydang/backend/internal/auth"
-	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/store"
 )
 
@@ -42,7 +42,7 @@ type Service struct {
 	secret []byte
 }
 
-// New builds the service; secret is ZALO_AUTH_SECRET (nil = trusting demo).
+// New builds the service; secret is CHAT_AUTH_SECRET (nil = trusting demo).
 func New(st *store.Store, secret []byte) *Service { return &Service{st: st, secret: secret} }
 
 // Handler mounts the endpoints.

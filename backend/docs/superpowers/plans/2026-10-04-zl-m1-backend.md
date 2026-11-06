@@ -1,10 +1,10 @@
-# ZL-M1 Tiny Zalo Backend Implementation Plan
+# ZL-M1 Tiny Chat Backend Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A small Go backend (CS + core + CLI) on Postgres + Redis that makes the Zalo artifact's §2 message path runnable and breakable, with a wire protocol DeskFlow will code against.
+**Goal:** A small Go backend (CS + core + CLI) on Postgres + Redis that makes the Chat artifact's §2 message path runnable and breakable, with a wire protocol DeskFlow will code against.
 
-**Architecture:** One binary `zalo` with roles `migrate | cs | core | cli`. CS holds TCP sockets and calls core over HTTP; core authorizes, routes to the partition owner, sequences + persists in Postgres under a Redis lease with Postgres epoch fencing, then fans out via Redis pub/sub (one channel per CS node) and writes inbox pointers.
+**Architecture:** One binary `chat` with roles `migrate | cs | core | cli`. CS holds TCP sockets and calls core over HTTP; core authorizes, routes to the partition owner, sequences + persists in Postgres under a Redis lease with Postgres epoch fencing, then fans out via Redis pub/sub (one channel per CS node) and writes inbox pointers.
 
 **Tech Stack:** Go 1.26, pgx/v5 v5.11.0, go-redis/v9 v9.22.0, google/uuid v1.6.0 (UUIDv7), Postgres 17, Redis 7, docker compose.
 
@@ -19,7 +19,7 @@
 - Persist before ACK. Dedupe key `(sender_device, client_msg_id)`, durable in Postgres.
 - Read cursor only moves forward (Lua max). Inbox stores pointers, never payloads.
 - Compose ports 55432 (Postgres) and 56379 (Redis) — 5432/6379 are taken on Huy's machine.
-- Integration tests skip unless `ZALO_PG` and `ZALO_REDIS` are set; run with `go test -p 1 ./...`.
+- Integration tests skip unless `CHAT_PG` and `CHAT_REDIS` are set; run with `go test -p 1 ./...`.
 - Verification = `go vet ./...` + `go test -p 1 ./...`. No E2E automation (DeskFlow working mode).
 
 ## Review Focus
@@ -40,7 +40,7 @@
 
 - [ ] Write `frame_test.go`: round-trip SendMsg; `Read` of a header claiming 0 and `MaxFrame+1` returns `ErrBadFrame`; `Write` of a >1 MiB body returns `ErrBadFrame`.
 - [ ] Run `go test ./internal/proto/` → FAIL (undefined).
-- [ ] Implement frame.go/messages.go, compose (postgres:17 on 55432 user/pass/db `zalo`, redis:7 on 56379), SQL (tables from spec + seed + 16 partition_epoch rows), embed.
+- [ ] Implement frame.go/messages.go, compose (postgres:17 on 55432 user/pass/db `chat`, redis:7 on 56379), SQL (tables from spec + seed + 16 partition_epoch rows), embed.
 - [ ] `go test ./internal/proto/` → PASS. `docker compose up -d`.
 - [ ] Commit `feat(proto): frame codec, schema, compose`.
 
@@ -78,7 +78,7 @@
 
 **Files:** Create `internal/fanout/fanout.go`, `internal/router/router.go`, `internal/router/router_test.go`.
 
-**Produces:** `fanout.Channel(node) string`; `fanout.Envelope{Targets []Target; Msg proto.Message}`; `Target{User,Device}`; `fanout.New(st, reg, ib, rdb) *Fanout`; `Deliver(ctx, proto.Message) error`. `router.New(Config) *Router`, `Config{Node,Addr; Store; Seq; Leases; Fanout; Inbox}`; `Handler() http.Handler` serving POST `/send /read /sync /inbox`; headers `X-Zalo-User`, `X-Zalo-Device`, `X-Zalo-Forwarded`; error body `proto.ErrorMsg` with codes `forbidden | retry | bad_request`.
+**Produces:** `fanout.Channel(node) string`; `fanout.Envelope{Targets []Target; Msg proto.Message}`; `Target{User,Device}`; `fanout.New(st, reg, ib, rdb) *Fanout`; `Deliver(ctx, proto.Message) error`. `router.New(Config) *Router`, `Config{Node,Addr; Store; Seq; Leases; Fanout; Inbox}`; `Handler() http.Handler` serving POST `/send /read /sync /inbox`; headers `X-Chat-User`, `X-Chat-Device`, `X-Chat-Forwarded`; error body `proto.ErrorMsg` with codes `forbidden | retry | bad_request`.
 
 - [ ] Tests (httptest, one core): non-member /send → 403 forbidden; member /send twice with same client id → same seq; subscriber on `cs:n1` with bob registered on n1 receives exactly one envelope targeting bob; /sync from 0 returns the message; /inbox for bob shows unread 1.
 - [ ] FAIL → implement. → PASS.
@@ -96,7 +96,7 @@
 
 ### Task 7: CLI + main + demo + README + learning doc
 
-**Files:** Create `internal/cli/cli.go`, `internal/cli/state.go`, `internal/cli/state_test.go`, `cmd/zalo/main.go`, `scripts/demo.sh`, `README.md`; in `SRC/learning/zalo/`: `ZL-M1.md`, `HANDOFF.md`.
+**Files:** Create `internal/cli/cli.go`, `internal/cli/state.go`, `internal/cli/state_test.go`, `cmd/chat/main.go`, `scripts/demo.sh`, `README.md`; in `SRC/learning/chat/`: `ZL-M1.md`, `HANDOFF.md`.
 
 - [ ] Test `state_test.go`: `Apply` with seq = cursor+1 advances; seq ≤ cursor reports duplicate; seq > cursor+1 reports gap; Save/Load round-trip.
 - [ ] Implement CLI (commands `send/resend/read/inbox/sync/quit`, backoff 1s→16s with jitter, gap → SYNC, auto-resend pending on reconnect), main roles, demo script, README with edge map ①–⑭ and the 3 demos.

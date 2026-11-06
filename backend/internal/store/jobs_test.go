@@ -177,7 +177,7 @@ func TestDevicesListsWithoutPopping(t *testing.T) {
 	}
 }
 
-// TestMigrateIsIdempotent: `zalo migrate` is rerun on every deploy; running it over a database
+// TestMigrateIsIdempotent: `chat migrate` is rerun on every deploy; running it over a database
 // with data must neither fail nor touch the rows.
 func TestMigrateIsIdempotent(t *testing.T) {
 	ctx := context.Background()

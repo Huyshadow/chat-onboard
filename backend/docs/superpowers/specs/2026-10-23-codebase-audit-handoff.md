@@ -23,18 +23,18 @@ below. Nothing in the code was changed by this audit.
 
   ```bash
   docker compose --profile kafka up -d --wait
-  export ZALO_PG=postgres://zalo:zalo@localhost:55432/zalo ZALO_REDIS=localhost:56379
-  export ZALO_KAFKA=localhost:59092,localhost:59093,localhost:59094
+  export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379
+  export CHAT_KAFKA=localhost:59092,localhost:59093,localhost:59094
   go vet ./... && go test -p 1 -race ./...
   ```
 
-  Integration tests **skip** when an env var is missing. A green run without `ZALO_KAFKA` did not run
+  Integration tests **skip** when an env var is missing. A green run without `CHAT_KAFKA` did not run
   the Kafka tests. Check for skips before claiming green.
 - Work in milestones. Every milestone so far has a spec in `docs/superpowers/specs/` and a plan in
   `docs/superpowers/plans/`. Write a ZL-M6 spec and plan from section 9 before touching code, and
   use the superpowers brainstorming → writing-plans → executing flow the repo already follows.
 - Do not change: `sequencer.Partitions` (16), the record key format (conv id as 8 big-endian bytes),
-  the step order inside `store.Append`, the shutdown order in `cmd/zalo/main.go`, the wire frame
+  the step order inside `store.Append`, the shutdown order in `cmd/chat/main.go`, the wire frame
   layout, or the "schema changes are appended to `migrations/001_init.sql`" rule.
 
 ## 1. Scorecard
@@ -58,8 +58,8 @@ Priority scoring below follows the tech-debt skill: **P = (Impact + Risk) × (6 
 |---|---|---|---|---|---|---|---|
 | S1 | SYNC page can exceed the 1 MiB frame cap → CS closes the socket → client re-SYNCs the same page forever (permanent lockout of a conversation for every member who must catch up) | `internal/router/router.go:437`, `internal/proto/messages.go:136`, `internal/cs/session.go:64` | High | 5 | 5 | 2 | 40 |
 | S2 | READ/DELIVERED/SYNC bodies decoded with no `io.LimitReader` (SEND has one); `json.Decoder` buffers the whole value → memory DoS on the core port | `router.go:349`, `router.go:430` | Med | 3 | 4 | 1 | 35 |
-| S3 | `http.Server` has no `ReadHeaderTimeout` / `IdleTimeout` / `MaxHeaderBytes`; `/media/*` is client-facing since ZL-M3 (slowloris, idle-socket pile-up) | `cmd/zalo/main.go:175` | Med | 3 | 4 | 1 | 35 |
-| S4 | Core, CS, Postgres (zalo/zalo), Redis (no password), Kafka and kafka-ui all bind `0.0.0.0`; the router comment assumes only the CS can reach the core | `main.go:120`, `main.go:231`, `docker-compose.yml` `ports:` | Med | 3 | 4 | 1 | 35 |
+| S3 | `http.Server` has no `ReadHeaderTimeout` / `IdleTimeout` / `MaxHeaderBytes`; `/media/*` is client-facing since ZL-M3 (slowloris, idle-socket pile-up) | `cmd/chat/main.go:175` | Med | 3 | 4 | 1 | 35 |
+| S4 | Core, CS, Postgres (chat/chat), Redis (no password), Kafka and kafka-ui all bind `0.0.0.0`; the router comment assumes only the CS can reach the core | `main.go:120`, `main.go:231`, `docker-compose.yml` `ports:` | Med | 3 | 4 | 1 | 35 |
 | S5 | `client_msg_id` and `inc` have no length/NUL validation → btree index-row-size or NUL error → 500 "retry" → client resends forever (same class as the fixed file-name bug, review 3 #2) | `router.go:132` (`validSend`) | Low | 2 | 3 | 1 | 25 |
 | S6 | Go 1.26.1 stdlib: 28 reachable vulns (net/http, crypto/tls, crypto/x509, net/textproto, net/url); `golang.org/x/text` v0.29.0 (two reachable via pgx) | `go.mod` | Low | 2 | 3 | 1 | 25 |
 | S7 | No rate limiting anywhere; a client can burst unlimited SENDs (7 PG round trips + fan-out each) | `router.handleSend`, `cs.dispatch` | Low | 2 | 3 | 3 | 15 |
@@ -207,7 +207,7 @@ placement, process boundaries, observability, and per-message costs that grow wi
 | Backpressure is invisible | outbox-full disconnect (`session.go:52`) and MaxConns reject (`cs.go:121`) are silent; the core never sheds load | Warn + count both; core returns 503 `retry` when in-flight fan-outs exceed a limit. |
 | No config validation | duplicate node names, chaos flags in the wrong mode, `--core ""` → `[""]`, mixed bus mode, partition count vs DB | At startup: claim `node:<name>` with `SET NX` + TTL; record bus mode in Redis and refuse a mismatch; reject inapplicable chaos flags; assert `partition_epoch` row count == `Partitions`. |
 
-**Shutdown edge cases** (all in `cmd/zalo/main.go` unless noted)
+**Shutdown edge cases** (all in `cmd/chat/main.go` unless noted)
 - (a) **The documented drain order is not what runs.** `leases.Run(ctx)` uses the signal context (`main.go:202`), so renewal stops at the signal while `srv.Shutdown` drains for up to 5 s (`main.go:180`). With a 3 s TTL a long drain loses its leases mid-drain. Fencing makes it safe, but it contradicts the `main.go:111-116` comment and the README "Graceful drain" row. Fix: a separate context for the lease loop, cancelled after `Shutdown` returns.
 - (b) **Possible `WaitGroup` misuse.** After the 5 s shutdown timeout a straggling handler can call `rt.bg.Go` while `rt.Wait` is waiting (`main.go:190`, `router.go:272`). Medium confidence; rare.
 - (c) **CS loses registry cleanup on shutdown.** `cs.Serve` returns without waiting for per-session goroutines (`cs.go:107-113`), so `runCS`'s deferred `rdb.Close` races their `Unregister`; stale entries live for 30 s (harmless).
@@ -301,7 +301,7 @@ teaching comments.
 - Unpinned behaviour: `router.MaxBody` boundary and `validSend` branches (RefSeq on a normal
   message, body on a recall); `cs.MaxConns`, `HelloTimeout`, pre-HELLO frame cap, `closeAll`; media
   HEAD and Range/416; `bus.checkPartitions` wrong-count error; `relay.Sweeper.wake` coalescing;
-  `fanout.Deliver` "sender's other devices yes, sender's own device no" in isolation; `cmd/zalo`
+  `fanout.Deliver` "sender's other devices yes, sender's own device no" in isolation; `cmd/chat`
   `--bus` validation and the nil-interface trap at `main.go:159-161`.
 
 ## 7. Test, dependency, docs and infra debt
@@ -492,7 +492,7 @@ value; WP0 is a prerequisite for claiming anything else is green.
   `-- … (ZL-M6)` header. No second migration file.
 - Update README's reading-order table, edge map, pattern catalogue and known limits with every
   behaviour change. The README is the deliverable; the code illustrates it.
-- Tests run against real infrastructure through `internal/testenv`, use `zalo_test` and Redis DB 1,
+- Tests run against real infrastructure through `internal/testenv`, use `chat_test` and Redis DB 1,
   and clean up Kafka topics (`test.<n>.` prefix). Never point tests at the demo database.
 - Keep `-p 1` for `go test` until the shared-database constraint is removed.
 - Commit messages follow `type(scope): summary (ZL-Mx …)` as in `git log`.

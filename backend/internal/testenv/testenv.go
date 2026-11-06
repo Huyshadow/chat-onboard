@@ -1,6 +1,6 @@
 // Package testenv gives integration tests a clean Postgres and Redis.
 //
-// Tests that need real infrastructure call these helpers; when ZALO_PG / ZALO_REDIS are not
+// Tests that need real infrastructure call these helpers; when CHAT_PG / CHAT_REDIS are not
 // set they t.Skip instead of failing, so `go test ./...` on a laptop without Docker still
 // runs the pure unit tests. Tests share one database, so run them with `go test -p 1`.
 package testenv
@@ -22,12 +22,12 @@ import (
 // every run; pointing them at the demo database once wiped the demo's messages and left a
 // hole in a conversation's seq (the cause of the SYNC storm fixed in ZL-M2).
 //
-// ZALO_TEST_DB and ZALO_TEST_REDIS_DB move them, so two `go test` runs can work side by side
+// CHAT_TEST_DB and CHAT_TEST_REDIS_DB move them, so two `go test` runs can work side by side
 // (say, a package's tests while the full gate runs) without truncating each other's rows. Never
-// point them at the demo's database (zalo) or Redis DB 0.
+// point them at the demo's database (chat) or Redis DB 0.
 var (
-	TestDB      = envOr("ZALO_TEST_DB", "zalo_test")
-	TestRedisDB = envIntOr("ZALO_TEST_REDIS_DB", 1)
+	TestDB      = envOr("CHAT_TEST_DB", "chat_test")
+	TestRedisDB = envIntOr("CHAT_TEST_REDIS_DB", 1)
 )
 
 func envOr(key, def string) string {
@@ -45,13 +45,13 @@ func envIntOr(key string, def int) int {
 }
 
 // PGURL returns a URL for the test database (created on first use, next to the database in
-// ZALO_PG), after resetting it to "schema + seed, no messages, every fencing epoch back to 0".
+// CHAT_PG), after resetting it to "schema + seed, no messages, every fencing epoch back to 0".
 // Each test starts from the same known state.
 func PGURL(t *testing.T) string {
 	t.Helper()
-	base := os.Getenv("ZALO_PG")
+	base := os.Getenv("CHAT_PG")
 	if base == "" {
-		t.Skip("ZALO_PG not set; run `docker compose up -d` and export ZALO_PG")
+		t.Skip("CHAT_PG not set; run `docker compose up -d` and export CHAT_PG")
 	}
 	url, err := testURL(base)
 	if err != nil {
@@ -83,7 +83,7 @@ func PGURL(t *testing.T) string {
 // test just wrote (PGURL would erase them).
 func URL(t *testing.T) string {
 	t.Helper()
-	u, err := testURL(os.Getenv("ZALO_PG"))
+	u, err := testURL(os.Getenv("CHAT_PG"))
 	if err != nil {
 		t.Fatalf("test database: %v", err)
 	}
@@ -124,9 +124,9 @@ func testURL(base string) (string, error) {
 // 0; call both. (A Redis flush on its own is the drift that Leases.Fenced repairs.)
 func Redis(t *testing.T) *redis.Client {
 	t.Helper()
-	addr := os.Getenv("ZALO_REDIS")
+	addr := os.Getenv("CHAT_REDIS")
 	if addr == "" {
-		t.Skip("ZALO_REDIS not set; run `docker compose up -d` and export ZALO_REDIS")
+		t.Skip("CHAT_REDIS not set; run `docker compose up -d` and export CHAT_REDIS")
 	}
 	rdb := redis.NewClient(&redis.Options{Addr: addr, DB: TestRedisDB})
 	if err := rdb.FlushDB(context.Background()).Err(); err != nil {
@@ -150,15 +150,15 @@ func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 	}
 }
 
-// ReplicaURL returns the test database's URL on the read replica (ZL-M8), from ZALO_PG_REPLICA
-// (e.g. postgres://zalo:zalo@localhost:55433/zalo with `docker compose --profile replica up`).
+// ReplicaURL returns the test database's URL on the read replica (ZL-M8), from CHAT_PG_REPLICA
+// (e.g. postgres://chat:chat@localhost:55433/chat with `docker compose --profile replica up`).
 // The replica copies the whole cluster, so the test database is there too, ~2s behind (its
 // recovery_min_apply_delay). Skips, saying so, when the variable is unset.
 func ReplicaURL(t *testing.T) string {
 	t.Helper()
-	base := os.Getenv("ZALO_PG_REPLICA")
+	base := os.Getenv("CHAT_PG_REPLICA")
 	if base == "" {
-		t.Skip("ZALO_PG_REPLICA not set: this replica test did NOT run. Start `docker compose --profile replica up -d --wait` and export ZALO_PG_REPLICA=postgres://zalo:zalo@localhost:55433/zalo")
+		t.Skip("CHAT_PG_REPLICA not set: this replica test did NOT run. Start `docker compose --profile replica up -d --wait` and export CHAT_PG_REPLICA=postgres://chat:chat@localhost:55433/chat")
 	}
 	u, err := url.Parse(base)
 	if err != nil {
@@ -168,13 +168,13 @@ func ReplicaURL(t *testing.T) string {
 	return u.String()
 }
 
-// EtcdURL returns ZALO_ETCD (e.g. http://127.0.0.1:52379 with `docker compose --profile etcd
+// EtcdURL returns CHAT_ETCD (e.g. http://127.0.0.1:52379 with `docker compose --profile etcd
 // up`), or skips, saying so, when it is unset (ZL-M8).
 func EtcdURL(t *testing.T) string {
 	t.Helper()
-	u := os.Getenv("ZALO_ETCD")
+	u := os.Getenv("CHAT_ETCD")
 	if u == "" {
-		t.Skip("ZALO_ETCD not set: this etcd test did NOT run. Start `docker compose --profile etcd up -d --wait` and export ZALO_ETCD=http://127.0.0.1:52379")
+		t.Skip("CHAT_ETCD not set: this etcd test did NOT run. Start `docker compose --profile etcd up -d --wait` and export CHAT_ETCD=http://127.0.0.1:52379")
 	}
 	return u
 }

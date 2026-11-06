@@ -1,10 +1,10 @@
 //go:build e2e
 
-// Package e2e runs every README demo against real processes (ZL-M6): the zalo binary built from
+// Package e2e runs every README demo against real processes (ZL-M6): the chat binary built from
 // this tree, two or three cores, two CSes, and zcli driven through its stdin and stdout exactly
 // as a person would type. Nothing is faked.
 //
-// It never touches demo data: its own Postgres database (zalo_e2e), Redis DB 2, node names
+// It never touches demo data: its own Postgres database (chat_e2e), Redis DB 2, node names
 // prefixed "e2e-" (pub/sub channels are global across Redis DBs) and ports 17xxx/18xxx/19xxx. It
 // does share the Docker Postgres and Redis with everything else, and some drills pause them, so
 // run it alone:
@@ -38,13 +38,13 @@ import (
 )
 
 const (
-	e2eDB      = "zalo_e2e"
+	e2eDB      = "chat_e2e"
 	e2eRedisDB = 2
 )
 
 var (
 	root  string // repository root
-	bin   string // the zalo binary built for this run
+	bin   string // the chat binary built for this run
 	pgURL string // the e2e database
 	rdb   *redis.Client
 )
@@ -52,7 +52,7 @@ var (
 // TestMain builds the binary once, creates and migrates the e2e database, and refuses to run
 // without the infrastructure: an e2e run that silently skipped would prove nothing.
 func TestMain(m *testing.M) {
-	for _, v := range []string{"ZALO_PG", "ZALO_REDIS"} {
+	for _, v := range []string{"CHAT_PG", "CHAT_REDIS"} {
 		if os.Getenv(v) == "" {
 			fmt.Fprintf(os.Stderr, "e2e: %s not set: the e2e suite did NOT run (start docker compose and export it)\n", v)
 			os.Exit(1)
@@ -60,18 +60,18 @@ func TestMain(m *testing.M) {
 	}
 	wd, _ := os.Getwd()
 	root = filepath.Dir(wd)
-	dir, err := os.MkdirTemp("", "zalo-e2e-bin")
+	dir, err := os.MkdirTemp("", "chat-e2e-bin")
 	if err != nil {
 		panic(err)
 	}
-	bin = filepath.Join(dir, "zalo")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/zalo")
+	bin = filepath.Join(dir, "chat")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/chat")
 	build.Dir, build.Stdout, build.Stderr = root, os.Stderr, os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: build failed:", err)
 		os.Exit(1)
 	}
-	if pgURL, err = createDB(os.Getenv("ZALO_PG")); err != nil {
+	if pgURL, err = createDB(os.Getenv("CHAT_PG")); err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: database:", err)
 		os.Exit(1)
 	}
@@ -81,7 +81,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "e2e: migrate: %v\n%s", err, out)
 		os.Exit(1)
 	}
-	rdb = redis.NewClient(&redis.Options{Addr: os.Getenv("ZALO_REDIS"), DB: e2eRedisDB})
+	rdb = redis.NewClient(&redis.Options{Addr: os.Getenv("CHAT_REDIS"), DB: e2eRedisDB})
 	code := m.Run()
 	stopAll()
 	os.RemoveAll(dir)
@@ -116,7 +116,7 @@ func createDB(base string) (string, error) {
 // env is the environment of every process this suite starts: the e2e database and Redis DB,
 // and home as HOME so zcli state files live in the test's own directory.
 func env(home string) []string {
-	out := append(os.Environ(), "ZALO_PG="+pgURL, "ZALO_REDIS_DB="+strconv.Itoa(e2eRedisDB), "ZALO_PG_REPLICA=")
+	out := append(os.Environ(), "CHAT_PG="+pgURL, "CHAT_REDIS_DB="+strconv.Itoa(e2eRedisDB), "CHAT_PG_REPLICA=")
 	if home != "" {
 		out = append(out, "HOME="+home)
 	}
@@ -126,11 +126,11 @@ func env(home string) []string {
 // TestEnvDoesNotUseDemoReplica keeps isolated E2E SYNC reads off the demo database even
 // when the full QA runner exports a replica URL for the service gate (edges ④ and ⑤).
 func TestEnvDoesNotUseDemoReplica(t *testing.T) {
-	t.Setenv("ZALO_PG_REPLICA", "postgres://demo-replica/zalo")
+	t.Setenv("CHAT_PG_REPLICA", "postgres://demo-replica/chat")
 	var replica string
 	for _, item := range env("") {
-		if strings.HasPrefix(item, "ZALO_PG_REPLICA=") {
-			replica = strings.TrimPrefix(item, "ZALO_PG_REPLICA=")
+		if strings.HasPrefix(item, "CHAT_PG_REPLICA=") {
+			replica = strings.TrimPrefix(item, "CHAT_PG_REPLICA=")
 		}
 	}
 	if replica != "" {
@@ -140,7 +140,7 @@ func TestEnvDoesNotUseDemoReplica(t *testing.T) {
 
 // ---- processes -------------------------------------------------------------------------------
 
-// proc is one running zalo process.
+// proc is one running chat process.
 type proc struct {
 	name    string
 	cmd     *exec.Cmd

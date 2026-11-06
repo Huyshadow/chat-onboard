@@ -50,7 +50,7 @@ export interface MediaClient extends MediaApi {
 export function createMediaClient(opts: MediaClientOptions): MediaClient {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? MEDIA_TIMEOUT_MS;
-  const identity = { 'X-Zalo-User': opts.user, 'X-Zalo-Device': opts.device };
+  const identity = { 'X-Chat-User': opts.user, 'X-Chat-Device': opts.device };
 
   async function request(path: string, init: RequestInit & { headers?: Record<string, string> }, ms = timeoutMs): Promise<Response> {
     const timeout = AbortSignal.timeout(ms);

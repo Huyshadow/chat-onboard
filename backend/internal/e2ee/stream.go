@@ -18,7 +18,7 @@ const SegmentSize = 64 << 10
 // streamTag is the GCM tag appended to every segment.
 const streamTag = 16
 
-const streamInfo = "zalo-e2ee/stream-1"
+const streamInfo = "chat-e2ee/stream-1"
 
 // ErrStream is any failure to authenticate an encrypted file: a flipped bit, swapped segments, a
 // segment cut short, segments dropped from the end, or extra segments appended. One error for

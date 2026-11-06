@@ -49,7 +49,7 @@ integration tests against the demo database.
 ## Repository
 
 `frontend/` comes from `Huyshadow/chat-learning`; `backend/` comes from
-`Huyshadow/zalo-clone`. This is a new combined source snapshot, including local
+the original chat backend. This is a new combined source snapshot, including local
 changes present at import. Original repository metadata is retained locally under
 `.repo-backups/` and excluded from commits, along with dependencies and runtime files.
 

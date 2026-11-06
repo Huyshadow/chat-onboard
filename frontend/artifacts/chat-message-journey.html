@@ -599,7 +599,7 @@ also valid:    [all of A and B in one read]</pre>
  482  		sess.enqueue(replyType, reply)
  483  	}
  484  	if replyType == proto.Ack {
- 485  		metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `zalo slo` reads
+ 485  		metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `chat slo` reads
  486  	}
  487  }</code></pre><ol><li>Unmarshal raw JSON into the expected request type; bad payloads produce ERROR.</li><li>For SEND extract client_msg_id for error references and apply the per-device rate limit. This client speaks v1, so compatibility maps newer errors.</li><li>call sends the HTTP request to a core; errors become an ERROR frame with the failed SEND’s ref.</li><li>Apply compatibility transforms for the client version, then enqueue the successful reply. A single writer owns the socket.</li></ol></div></details><details class="codecard"><summary>12 · Core call: HTTP transport and retries <small>· L512–565</small></summary><div><p class="src">backend / internal/cs/cs.go</p><pre><code> 512  func (s *Server) call(ctx context.Context, sess *session, path string, in, out any) error {
  513  	payload, err := json.Marshal(in)
@@ -3253,7 +3253,7 @@ also valid:    [all of A and B in one read]</pre>
    6  //	[ length: 4 bytes big-endian ][ type: 1 byte ][ payload: JSON ]
    7  //	length = 1 + len(payload)
    8  //
-   9  // Real Zalo uses protobuf; we use JSON so you can read frames in a hex dump. The framing is
+   9  // Real Chat uses protobuf; we use JSON so you can read frames in a hex dump. The framing is
   10  // the part that matters: TCP is a byte stream with no message boundaries, so the length
   11  // prefix is what lets the reader know where one message ends and the next begins.
   12  package proto
@@ -3708,7 +3708,7 @@ also valid:    [all of A and B in one read]</pre>
  344  }
  345  
  346  // queueCursor hands a DELIVERED or READ to the socket&#x27;s cursor flusher instead of calling the
- 347  // core on the reader goroutine. Found by `zalo sim` at 1000 users: relayed in line, a busy group
+ 347  // core on the reader goroutine. Found by `chat sim` at 1000 users: relayed in line, a busy group
  348  // member&#x27;s DELIVERED (one per conversation every 300ms) and READ calls sat in front of its SENDs,
  349  // and &quot;✓ sent&quot; p99 reached 600ms while the core answered SENDs in 5ms. Both frames have no reply
  350  // and the core max-merges them, so neither their order nor the values in between matter: only
@@ -3846,7 +3846,7 @@ also valid:    [all of A and B in one read]</pre>
  482  		sess.enqueue(replyType, reply)
  483  	}
  484  	if replyType == proto.Ack {
- 485  		metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `zalo slo` reads
+ 485  		metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `chat slo` reads
  486  	}
  487  }
  488  
@@ -4117,13 +4117,13 @@ also valid:    [all of A and B in one read]</pre>
   94  	// DoneOutbox accepts successful fast-path completions; nil uses an immediate store delete.
   95  	DoneOutbox func(context.Context, int64, int64) error
   96  
-  97  	// SkipFanout is a chaos switch (zalo core --chaos-skip-fanout): commit and ACK as usual,
+  97  	// SkipFanout is a chaos switch (chat core --chaos-skip-fanout): commit and ACK as usual,
   98  	// but never run the fast-path fan-out, exactly like a core that crashed right after its
   99  	// ACK. Only the outbox sweeper can deliver those messages. Never set in normal runs.
  100  	SkipFanout bool
  101  
  102  	// Bus is set in kafka mode (ZL-M5): after a commit the Router only wakes the local pump of
- 103  	// the message&#x27;s partition; the pump publishes the outbox row and the zalo-delivery consumer
+ 103  	// the message&#x27;s partition; the pump publishes the outbox row and the chat-delivery consumer
  104  	// fans it out. nil = direct mode (fast-path fan-out + sweeper, ZL-M2..M4).
  105  	Bus Waker
  106  
@@ -4164,7 +4164,7 @@ also valid:    [all of A and B in one read]</pre>
  141  // can&#x27;t pile up tens of thousands of goroutines each holding a message for 10s.
  142  const DefaultMaxFanouts = 256
  143  
- 144  // DefaultMaxReceipts is the receipt bulkhead. Found by `zalo sim`: in a 200-member group one
+ 144  // DefaultMaxReceipts is the receipt bulkhead. Found by `chat sim`: in a 200-member group one
  145  // message brings back ~320 DELIVERED/READ, and sharing fan-out&#x27;s 256 slots let them take every
  146  // pool connection. Most jobs are now only a Redis publish (senderCache answers the lookup), so
  147  // the bulkhead can be wide; the Postgres side is capped separately by maxSenderLoads.
@@ -4972,7 +4972,7 @@ also valid:    [all of A and B in one read]</pre>
  154  	}
  155  }</code></pre></div></details><details class="codecard"><summary>backend:internal/store/store.go · 534 lines</summary><div><a href="../../backend/internal/store/store.go">Open local source file</a><pre><code>   1  // Package store is the durable data plane in Postgres: the Conversation Log, the Dedupe
    2  // window and the fencing check (artifact §2 nodes &quot;Conversation Log&quot; and &quot;Dedupe window&quot;,
-   3  // §2b.5–6). Real Zalo would use an LSM store like Scylla; Postgres keeps the same rules
+   3  // §2b.5–6). Real Chat would use an LSM store like Scylla; Postgres keeps the same rules
    4  // (one copy per message, (conv_id, seq) key, quorum-before-ACK ≈ commit-before-ACK) with
    5  // infrastructure you already know.
    6  package store
@@ -5095,7 +5095,7 @@ also valid:    [all of A and B in one read]</pre>
  123  // Close releases all pooled connections.
  124  func (s *Store) Close() { s.pool.Close() }
  125  
- 126  // Migrate applies the embedded schema. It is idempotent, so `zalo migrate` is safe to rerun.
+ 126  // Migrate applies the embedded schema. It is idempotent, so `chat migrate` is safe to rerun.
  127  func (s *Store) Migrate(ctx context.Context) error {
  128  	_, err := s.pool.Exec(ctx, migrations.SQL)
  129  	return err
@@ -5452,7 +5452,7 @@ also valid:    [all of A and B in one read]</pre>
  480  	return err
  481  }
  482  
- 483  // OutboxSize counts rows still waiting to be published or fanned out. `zalo kafka status`
+ 483  // OutboxSize counts rows still waiting to be published or fanned out. `chat kafka status`
  484  // shows it: while Kafka is down it grows, and that&#x27;s the backlog drill 3 watches drain.
  485  func (s *Store) OutboxSize(ctx context.Context) (int64, error) {
  486  	var n int64
@@ -5667,7 +5667,7 @@ also valid:    [all of A and B in one read]</pre>
  162  func Hint(err error) string {
  163  	switch {
  164  	case errors.Is(err, kerr.UnknownTopicOrPartition):
- 165  		return &quot;topic missing: run `bin/zalo kafka init`&quot;
+ 165  		return &quot;topic missing: run `bin/chat kafka init`&quot;
  166  	case errors.Is(err, kerr.NotEnoughReplicas), errors.Is(err, kerr.NotEnoughReplicasAfterAppend):
  167  		return &quot;fewer in-sync replicas than min.insync.replicas: start the stopped broker(s)&quot;
  168  	case errors.Is(err, kgo.ErrRecordTimeout), errors.Is(err, context.DeadlineExceeded):
@@ -5706,7 +5706,7 @@ also valid:    [all of A and B in one read]</pre>
   20  
   21  // txnIDFor names partition p&#x27;s transactional producer. Every core uses the same id for p: the id,
   22  // not the process, owns p&#x27;s writes, so whichever core initialises it last fences the others.
-  23  func txnIDFor(t Topics, p int) string { return t.Name(fmt.Sprintf(&quot;zalo-relay-p%d&quot;, p)) }
+  23  func txnIDFor(t Topics, p int) string { return t.Name(fmt.Sprintf(&quot;chat-relay-p%d&quot;, p)) }
   24  
   25  // KafkaProducer is a transactional, idempotent producer for one partition (D12):
   26  // acks=all + idempotence means no lost or duplicated record inside one session; the
@@ -8369,7 +8369,7 @@ also valid:    [all of A and B in one read]</pre>
   12  // closeTimeout bounds the final commit and the group leave on shutdown.
   13  const closeTimeout = 5 * time.Second
   14  
-  15  // Delivery is the zalo-delivery consumer that runs in every core in kafka mode (D18, D19).
+  15  // Delivery is the chat-delivery consumer that runs in every core in kafka mode (D18, D19).
   16  // Kafka assigns each partition to one core; that core runs one worker goroutine per partition,
   17  // which handles the partition&#x27;s records strictly in order and marks each one done only after
   18  // Deliver succeeded. Marked offsets are committed every few seconds, on revoke and on close:
@@ -8598,9 +8598,9 @@ also valid:    [all of A and B in one read]</pre>
   27  
   28  // Consumer group names (before the prefix).
   29  const (
-  30  	GroupDelivery = &quot;zalo-delivery&quot;
-  31  	GroupStats    = &quot;zalo-stats&quot;
-  32  	GroupRedrive  = &quot;zalo-dlq-redrive&quot;
+  30  	GroupDelivery = &quot;chat-delivery&quot;
+  31  	GroupStats    = &quot;chat-stats&quot;
+  32  	GroupRedrive  = &quot;chat-dlq-redrive&quot;
   33  )
   34  
   35  // Record headers. Headers describe the record; the value is the payload (D4). v lets a consumer
@@ -8753,7 +8753,7 @@ also valid:    [all of A and B in one read]</pre>
  182  
  183  // topicWait bounds waitForTopics. It used to be 50 tries 100ms apart (~5s), and the e2e suite
  184  // found that too short: on a laptop whose three brokers were busy, a broker applied a new topic&#x27;s
- 185  // metadata ~10s after CreateTopic returned, so `zalo kafka init` failed on topics that existed.
+ 185  // metadata ~10s after CreateTopic returned, so `chat kafka init` failed on topics that existed.
  186  const topicWait = 30 * time.Second
  187  
  188  // waitForTopics runs checkPartitions, retrying while a just-created topic hasn&#x27;t reached every
@@ -8790,7 +8790,7 @@ also valid:    [all of A and B in one read]</pre>
  219  			return fmt.Errorf(&quot;topic %s: %w&quot;, s.name, d.Err)
  220  		}
  221  		if got := int32(len(d.Partitions)); got != s.partitions {
- 222  			return fmt.Errorf(&quot;topic %s has %d partitions, want %d: delete it and rerun `zalo kafka init`&quot;, s.name, got, s.partitions)
+ 222  			return fmt.Errorf(&quot;topic %s has %d partitions, want %d: delete it and rerun `chat kafka init`&quot;, s.name, got, s.partitions)
  223  		}
  224  	}
  225  	return nil
@@ -9566,7 +9566,7 @@ also valid:    [all of A and B in one read]</pre>
  157  
  158  -- Tamper-evident audit log (ZL-M7 A8, handbook ch16.3 and design drill 4). Every row stores the
  159  -- hash of the row before it, so editing or deleting any row breaks the chain from there on and
- 160  -- `zalo audit verify` names the first broken row. The triggers refuse UPDATE, DELETE and TRUNCATE
+ 160  -- `chat audit verify` names the first broken row. The triggers refuse UPDATE, DELETE and TRUNCATE
  161  -- through ordinary SQL; whoever owns the table can still disable them (the tests do, to reset),
  162  -- and the chain is what catches that. An emptied log still verifies, which is why the head hash
  163  -- is copied out of the database: a fresh chain no longer reaching it is the evidence.
@@ -9596,7 +9596,7 @@ also valid:    [all of A and B in one read]</pre>
  187  CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log
  188      FOR EACH STATEMENT EXECUTE FUNCTION audit_log_append_only();
  189  
- 190  -- End-to-end encryption (ZL-M7 A10, learning/zalo/E2EE.md): the key directory, a mailbox for
+ 190  -- End-to-end encryption (ZL-M7 A10, learning/chat/E2EE.md): the key directory, a mailbox for
  191  -- sender-key distribution messages, the per-conversation mode, and the ciphertext column. The
  192  -- server stores public keys and opaque bytes only; it can&#x27;t read a sealed message or a mail item.
  193  CREATE TABLE IF NOT EXISTS e2e_devices (
@@ -9649,7 +9649,7 @@ also valid:    [all of A and B in one read]</pre>
  240      last_error text NOT NULL DEFAULT &#x27;&#x27;,
  241      updated_at timestamptz NOT NULL DEFAULT now()
  242  );
- 243  CREATE INDEX IF NOT EXISTS media_jobs_due ON media_jobs (next_try) WHERE state = &#x27;running&#x27;;</code></pre></div></details><details class="codecard"><summary>backend:cmd/zalo/core.go · 267 lines</summary><div><a href="../../backend/cmd/zalo/core.go">Open local source file</a><pre><code>   1  package main
+ 243  CREATE INDEX IF NOT EXISTS media_jobs_due ON media_jobs (next_try) WHERE state = &#x27;running&#x27;;</code></pre></div></details><details class="codecard"><summary>backend:cmd/chat/core.go · 267 lines</summary><div><a href="../../backend/cmd/chat/core.go">Open local source file</a><pre><code>   1  package main
    2  
    3  import (
    4  	&quot;context&quot;
@@ -9678,7 +9678,7 @@ also valid:    [all of A and B in one read]</pre>
   27  )
   28  
   29  // corePoolDefault is a core&#x27;s Postgres pool when --pg-max-conns isn&#x27;t given. pgx&#x27;s own default,
-  30  // max(4, NumCPU), was 8 on the lab laptop: at 1000 users (`zalo sim`) a third of all acquires
+  30  // max(4, NumCPU), was 8 on the lab laptop: at 1000 users (`chat sim`) a third of all acquires
   31  // waited for a connection while Postgres sat at 34% CPU, and SEND p99 reached 500ms inside the
   32  // core. 24 per core keeps three cores (72) under Postgres&#x27; default max_connections of 100, with
   33  // room left for the sweeper&#x27;s LISTEN, migrations and psql.
@@ -9703,14 +9703,14 @@ also valid:    [all of A and B in one read]</pre>
   52  	listen := fs.String(&quot;listen&quot;, &quot;127.0.0.1:8001&quot;, &quot;HTTP listen address (loopback by default; see README Known limits)&quot;)
   53  	advertise := fs.String(&quot;advertise&quot;, &quot;&quot;, &quot;URL other cores use to reach this one (default http://&lt;listen&gt;, 127.0.0.1 for a bare :port)&quot;)
   54  	chaosSkip := fs.Bool(&quot;chaos-skip-fanout&quot;, false, &quot;demo only: ACK but never fan out, as if the core crashed right after COMMIT&quot;)
-  55  	mediaDir := fs.String(&quot;media-dir&quot;, env(&quot;ZALO_MEDIA&quot;, &quot;.run/media&quot;), &quot;where uploaded file bytes live; every core must share it&quot;)
-  56  	busMode := fs.String(&quot;bus&quot;, &quot;direct&quot;, &quot;direct = fast-path fan-out + sweeper (ZL-M4); kafka = outbox pump → Kafka → zalo-delivery (ZL-M5)&quot;)
+  55  	mediaDir := fs.String(&quot;media-dir&quot;, env(&quot;CHAT_MEDIA&quot;, &quot;.run/media&quot;), &quot;where uploaded file bytes live; every core must share it&quot;)
+  56  	busMode := fs.String(&quot;bus&quot;, &quot;direct&quot;, &quot;direct = fast-path fan-out + sweeper (ZL-M4); kafka = outbox pump → Kafka → chat-delivery (ZL-M5)&quot;)
   57  	kafka := kafkaFlags(fs)
   58  	chaosPublish := fs.Bool(&quot;chaos-crash-after-publish&quot;, false, &quot;demo only, kafka mode: exit right after a Kafka commit, before deleting the outbox rows&quot;)
   59  	drainDelay := fs.Duration(&quot;drain-delay&quot;, defaultDrainDelay, &quot;after SIGTERM, fail /readyz and keep serving this long before shutting down (ZL-M7)&quot;)
   60  	leaseKind := fs.String(&quot;lease&quot;, &quot;redis&quot;, &quot;where partition leases live: redis, or etcd (Raft; ZL-M8)&quot;)
-  61  	etcdURL := fs.String(&quot;etcd&quot;, env(&quot;ZALO_ETCD&quot;, &quot;http://127.0.0.1:52379&quot;), &quot;etcd client URL for --lease etcd&quot;)
-  62  	pgReplica := fs.String(&quot;pg-replica&quot;, env(&quot;ZALO_PG_REPLICA&quot;, &quot;&quot;), &quot;read replica URL for SYNC pages (ZL-M8; read-your-writes checked against the primary)&quot;)
+  61  	etcdURL := fs.String(&quot;etcd&quot;, env(&quot;CHAT_ETCD&quot;, &quot;http://127.0.0.1:52379&quot;), &quot;etcd client URL for --lease etcd&quot;)
+  62  	pgReplica := fs.String(&quot;pg-replica&quot;, env(&quot;CHAT_PG_REPLICA&quot;, &quot;&quot;), &quot;read replica URL for SYNC pages (ZL-M8; read-your-writes checked against the primary)&quot;)
   63  	pgMax := fs.Int(&quot;pg-max-conns&quot;, corePoolDefault, &quot;Postgres pool size (0: pgx default max(4, NumCPU)); see pg_pool on /debug/vars (ZL-M7)&quot;)
   64  	fs.Parse(args)
   65  	if err := validateCoreFlags(*busMode, *chaosSkip, *chaosPublish); err != nil {
@@ -9878,7 +9878,7 @@ also valid:    [all of A and B in one read]</pre>
  227  }
  228  
  229  // startBackground starts the loops that run beside the HTTP server: idle-counter eviction,
- 230  // then the outbox sweeper (direct) or the pumps and the zalo-delivery consumer (kafka). The lease
+ 230  // then the outbox sweeper (direct) or the pumps and the chat-delivery consumer (kafka). The lease
  231  // loop is NOT here: it must outlive the HTTP drain (see runCore). Wait on
  232  // the returned group during shutdown, before releasing leases. In kafka mode it also returns the
  233  // readiness check for the brokers.
@@ -9901,7 +9901,7 @@ also valid:    [all of A and B in one read]</pre>
  250  	}
  251  	wg.Go(func() { pumps.Run(ctx) })
  252  	wg.Go(func() { delivery.Run(ctx) })
- 253  	slog.Info(&quot;kafka mode: pumps and zalo-delivery consumer started&quot;, &quot;brokers&quot;, k.brokers, &quot;prefix&quot;, k.topics.Prefix)
+ 253  	slog.Info(&quot;kafka mode: pumps and chat-delivery consumer started&quot;, &quot;brokers&quot;, k.brokers, &quot;prefix&quot;, k.topics.Prefix)
  254  	return &amp;wg, delivery.Ping, nil
  255  }
  256  
@@ -9995,7 +9995,7 @@ function reset(){payload={conv_id:1,client_msg_id:'42',body:$('message-body').va
 function paint(){const container=$('wire-bytes');container.replaceChildren();stream.forEach((b,i)=>{const s=document.createElement('span');let local=i<first.length?i:i-first.length;s.className='byte '+(local<4?'header':local===4?'type':'payload')+(i>=offset?' unread':'');s.textContent=b.toString(16).padStart(2,'0');s.title=`Stream offset ${i}; ${i<first.length?'SEND':'PING'} frame offset ${local}`;container.append(s);});}
 function next(){if(offset>=stream.length)return;const n=$('chunk-size').value==='all'?stream.length-offset:Number($('chunk-size').value);const end=Math.min(offset+n,stream.length);const chunk=stream.slice(offset,end);const joined=new Uint8Array(buffer.length+chunk.length);joined.set(buffer);joined.set(chunk,buffer.length);buffer=joined;const logs=[`Read offsets ${offset}…${end-1}: +${chunk.length} byte(s). Buffered ${buffer.length}.`];offset=end;while(buffer.length>=4){const len=new DataView(buffer.buffer,buffer.byteOffset,buffer.byteLength).getUint32(0,false);if(len===0||len>1048576){logs.push('Invalid length → close connection.');break;}if(buffer.length<4+len){logs.push(`Header says length=${len}; need ${4+len} bytes total, have ${buffer.length}. Wait.`);break;}const type=buffer[4];const body=JSON.parse(new TextDecoder().decode(buffer.slice(5,4+len)));decoded++;logs.push(`Emit frame ${decoded}: type ${type} (${type===5?'SEND':'PING'}), ${JSON.stringify(body)}`);buffer=buffer.slice(4+len);}if(buffer.length>0&&buffer.length<4)logs.push(`Only ${buffer.length}/4 header bytes. Cannot read length yet.`);if(offset===stream.length){logs.push(`Finished: ${decoded} frames, ${buffer.length} leftover bytes.`);$('next-chunk').disabled=true;}$('decode-log').textContent+=logs.join('\n')+'\n';$('decode-log').scrollTop=$('decode-log').scrollHeight;paint();}
 $('reset-bytes').addEventListener('click',reset);$('message-body').addEventListener('input',reset);$('next-chunk').addEventListener('click',next);reset();
-function mode(){const kafka=$('bus-mode').value==='kafka';const steps=kafka?[['Postgres COMMIT','message + delivery obligation'],['Partition outbox pump','ordered batch → Kafka transaction'],['Kafka · msg.committed','partition = conv_id % 16'],['zalo-delivery consumer','read_committed → handle → mark offset'],['Fanout.Deliver','inbox + registry → Redis PUBLISH → CS → TCP DELIVER']]:[['Postgres COMMIT','message + delivery obligation'],['Core background Fanout.Deliver','live fast path; clears server outbox after success'],['Redis inbox + registry + PUBLISH','recipient CS nodes get online targets'],['Recipient CS → TCP DELIVER','missing live hints repaired by SYNC'],['Recovery relay / sweeper','retries stale server outbox rows if direct fan-out failed']];$('delivery-flow').replaceChildren();const flow=document.createElement('div');flow.className='flow';for(const [a,b]of steps){const node=document.createElement('div');node.className='node';const strong=document.createElement('b');strong.textContent=a;const small=document.createElement('small');small.textContent=b;node.append(strong,small);flow.append(node);}$('delivery-flow').append(flow);}$('bus-mode').addEventListener('change',mode);mode();
+function mode(){const kafka=$('bus-mode').value==='kafka';const steps=kafka?[['Postgres COMMIT','message + delivery obligation'],['Partition outbox pump','ordered batch → Kafka transaction'],['Kafka · msg.committed','partition = conv_id % 16'],['chat-delivery consumer','read_committed → handle → mark offset'],['Fanout.Deliver','inbox + registry → Redis PUBLISH → CS → TCP DELIVER']]:[['Postgres COMMIT','message + delivery obligation'],['Core background Fanout.Deliver','live fast path; clears server outbox after success'],['Redis inbox + registry + PUBLISH','recipient CS nodes get online targets'],['Recipient CS → TCP DELIVER','missing live hints repaired by SYNC'],['Recovery relay / sweeper','retries stale server outbox rows if direct fan-out failed']];$('delivery-flow').replaceChildren();const flow=document.createElement('div');flow.className='flow';for(const [a,b]of steps){const node=document.createElement('div');node.className='node';const strong=document.createElement('b');strong.textContent=a;const small=document.createElement('small');small.textContent=b;node.append(strong,small);flow.append(node);}$('delivery-flow').append(flow);}$('bus-mode').addEventListener('change',mode);mode();
 })();
 </script>
 </body>

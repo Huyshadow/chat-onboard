@@ -22,7 +22,7 @@ The project is organized around system responsibilities, not a uniform domain-dr
 * `internal/store` owns message, media, key, audit, and job models together with SQL. Several persistence APIs expose wire types.
 * `internal/media` combines HTTP, upload policy, filesystem access, metadata storage, and saga work; it imports `router.ValidFileName` for a shared rule. `internal/keys` likewise combines HTTP validation, application coordination, and persistence calls.
 * CS combines socket and compatibility handling with concrete Redis subscriptions, registry access, and HTTP core calls.
-* `cmd/zalo` is already a composition entry point and owns important process lifecycle behavior. Keep one module, one binary, and the existing roles.
+* `cmd/chat` is already a composition entry point and owns important process lifecycle behavior. Keep one module, one binary, and the existing roles.
 
 Evidence: source inspection of router, sequencer, store Append, media, keys, store jobs, CS, core wiring; package map in `docs/ONBOARDING.md`; existing milestone specs M5 and M8. CodeGraph is unavailable in this worktree because it has no index; inspection used targeted source reads.
 
@@ -52,7 +52,7 @@ Migration is incremental within the selected architecture. A whole-backend targe
 ## Target layout
 
 ```text
-cmd/zalo/                         command entry points, flags, composition, lifecycle
+cmd/chat/                         command entry points, flags, composition, lifecycle
 internal/
   domain/
     chat/                         Message, Attachment, Receipt, ordering values/rules
@@ -103,7 +103,7 @@ Names are deliberate: domain packages contain entities, application packages con
 * Application imports domain, application ports, and the narrowly allowed pure platform helpers (`breaker`, `ring`). Ports import domain and standard library only. Neither imports adapters, infrastructure, contracts, cmd, or testenv in production files.
 * Adapters import application APIs, domain, contracts, and transport helpers. They depend on capability interfaces for external I/O; SDK clients are supplied by composition, not instantiated inside handlers.
 * Infrastructure implements ports and may import domain, ports, contracts where storage compatibility requires codecs, and pure helpers. Infrastructure packages do not import adapters.
-* `cmd/zalo` may import all outer layers to construct the process. It owns concrete dependency choices, flags, configuration, readiness, cancellation, and shutdown sequencing. No business decisions in role functions.
+* `cmd/chat` may import all outer layers to construct the process. It owns concrete dependency choices, flags, configuration, readiness, cancellation, and shutdown sequencing. No business decisions in role functions.
 * Cross-feature application cooperation uses ports with domain inputs/results rather than importing a neighboring concrete service. No service locator, global database, or generic CRUD repository.
 * `testenv` imports are allowed in tests only. Real integration tests may compose multiple layers. Architecture checks inspect production imports and separately prevent server packages from importing client crypto.
 
@@ -193,7 +193,7 @@ Each phase has its own commit/revert boundary. Do not rollback by mixing old/new
 
 Use existing real-service fixtures for Postgres/Redis/replica/etcd guarantees. Small deterministic fakes are allowed for pure application decision tests; they supplement existing integration tests and never replace them. Characterize current behavior before extraction. Tests for wiring-only moves should reuse existing behavioral tests rather than duplicate the implementation.
 
-Per phase: format changed Go files, run focused affected tests with `-p 1`, run `go build -o bin/zalo ./cmd/zalo`, and enforce architecture checks. At integrated milestones run `go vet ./...` and `go test -p 1 -race -v ./...` with required service env configured; final `scripts/qa.sh gate` must have no skipped infrastructure coverage. Record versions, env names, failures and skips using docs/agent-output.md. Use test databases only: check ZALO_TEST_DB and ZALO_TEST_REDIS_DB overrides; never use demo DB `zalo` or Redis DB 0. Do not launch destructive chaos drills or overlap suites that manipulate shared containers.
+Per phase: format changed Go files, run focused affected tests with `-p 1`, run `go build -o bin/chat ./cmd/chat`, and enforce architecture checks. At integrated milestones run `go vet ./...` and `go test -p 1 -race -v ./...` with required service env configured; final `scripts/qa.sh gate` must have no skipped infrastructure coverage. Record versions, env names, failures and skips using docs/agent-output.md. Use test databases only: check CHAT_TEST_DB and CHAT_TEST_REDIS_DB overrides; never use demo DB `chat` or Redis DB 0. Do not launch destructive chaos drills or overlap suites that manipulate shared containers.
 
 Final acceptance:
 

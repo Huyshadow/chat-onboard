@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/metrics"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/metrics"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"

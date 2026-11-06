@@ -1,6 +1,6 @@
 // Package store is the durable data plane in Postgres: the Conversation Log, the Dedupe
 // window and the fencing check (artifact §2 nodes "Conversation Log" and "Dedupe window",
-// §2b.5–6). Real Zalo would use an LSM store like Scylla; Postgres keeps the same rules
+// §2b.5–6). Real Chat would use an LSM store like Scylla; Postgres keeps the same rules
 // (one copy per message, (conv_id, seq) key, quorum-before-ACK ≈ commit-before-ACK) with
 // infrastructure you already know.
 package store
@@ -123,7 +123,7 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 // Close releases all pooled connections.
 func (s *Store) Close() { s.pool.Close() }
 
-// Migrate applies the embedded schema. It is idempotent, so `zalo migrate` is safe to rerun.
+// Migrate applies the embedded schema. It is idempotent, so `chat migrate` is safe to rerun.
 func (s *Store) Migrate(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, migrations.SQL)
 	return err

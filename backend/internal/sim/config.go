@@ -1,8 +1,8 @@
 // Package sim is the clone's "a day in the life" test: a thousand simulated people using the app
 // the way people do, against a running cluster, judged by the SLOs a real-time chat app is held to.
 //
-// `zalo load` (internal/load) asks "how fast can it go?": one conversation per user, one message
-// rate, steps until it breaks. `zalo sim` asks "is it a good app at this size?":
+// `chat load` (internal/load) asks "how fast can it go?": one conversation per user, one message
+// rate, steps until it breaks. `chat sim` asks "is it a good app at this size?":
 //
 //   - A social graph, not a load pattern. Every user is in several 1-1 chats and a few groups,
 //     including one big group, so a message fans out to 1, 5, 40 or 200 devices.
@@ -57,7 +57,7 @@ type Config struct {
 
 	DeskFlow    int    // users handed to DeskFlow chat runtimes; 0 = none
 	DeskFlowDir string // the DeskFlow checkout that runs them
-	ZaloDir     string // this checkout (DeskFlow's lab reads the Log through its docker compose)
+	ChatDir     string // this checkout (DeskFlow's lab reads the Log through its docker compose)
 	PGDatabase  string // the database name in PG, for DeskFlow's psql
 
 	Logs     []string // node log files to audit (only lines written during the run count)
@@ -66,12 +66,12 @@ type Config struct {
 	SLO SLO
 
 	// Chaos is a list of failures to cause during the peak (offsets from the peak's start), run
-	// through scripts/demo.sh in ZaloDir: "kill cs-2", "start cs-2", "kill core-1"... A chaos run
+	// through scripts/demo.sh in ChatDir: "kill cs-2", "start cs-2", "kill core-1"... A chaos run
 	// keeps every correctness promise strict and judges latency against ChaosBudget instead.
 	Chaos       []ChaosEvent
 	ChaosBudget time.Duration
 
-	AuthSecret []byte    // set when the cluster runs with ZALO_AUTH_SECRET: the sim mints tokens
+	AuthSecret []byte    // set when the cluster runs with CHAT_AUTH_SECRET: the sim mints tokens
 	Log        io.Writer // progress lines; nil discards
 }
 
@@ -100,7 +100,7 @@ func ParseChaos(s string) ([]ChaosEvent, error) {
 }
 
 // SLO is what a real-time chat app promises, per user-visible moment. Latencies are p99 unless
-// the name says otherwise; every target here is what Zalo-class apps aim for on a healthy day.
+// the name says otherwise; every target here is what Chat-class apps aim for on a healthy day.
 type SLO struct {
 	ConnectP99   time.Duration // HELLO → HELLO_OK, through the login storm
 	AckP99       time.Duration // send due → ACK ("✓ sent")
@@ -115,7 +115,7 @@ type SLO struct {
 	MaxLogErrors int           // ERROR lines across all nodes during the run
 }
 
-// DefaultSLO is the bar `zalo sim` holds the cluster to unless flags say otherwise.
+// DefaultSLO is the bar `chat sim` holds the cluster to unless flags say otherwise.
 var DefaultSLO = SLO{
 	ConnectP99:   time.Second,
 	AckP99:       300 * time.Millisecond,
@@ -177,7 +177,7 @@ func (c Config) withDefaults() Config {
 		c.FileSize = 256 << 10
 	}
 	if c.PGDatabase == "" {
-		c.PGDatabase = "zalo"
+		c.PGDatabase = "chat"
 	}
 	if c.SLO == (SLO{}) {
 		c.SLO = DefaultSLO

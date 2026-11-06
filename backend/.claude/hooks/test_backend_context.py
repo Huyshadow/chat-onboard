@@ -19,7 +19,7 @@ class BackendContextTests(unittest.TestCase):
             self.assertIn("dedicated test DB", output["additionalContext"])
 
     def test_format_check_reads_without_rewriting_and_handles_spaces(self):
-        with tempfile.TemporaryDirectory(prefix="zalo hook ") as folder:
+        with tempfile.TemporaryDirectory(prefix="chat hook ") as folder:
             root = Path(folder)
             (root / "go.mod").write_text("module example.com/test\n")
             (root / "CLAUDE.md").write_text("rules\n")

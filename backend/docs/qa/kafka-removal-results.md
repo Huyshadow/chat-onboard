@@ -16,18 +16,18 @@ Repository `backend`, branch `refactor/backend-ca-03b-remove-kafka`, commit `f0a
 | --- | --- | --- |
 | `docker compose up -d --wait postgres redis` | passed | exit 0; both containers healthy |
 | `go vet ./...` | passed | exit 0, no output |
-| `go build ./cmd/zalo` | passed | exit 0, no output |
+| `go build ./cmd/chat` | passed | exit 0, no output |
 | `go test -p 1 -race -json ./... -count=1` | passed | exit 0; 38 package results (33 pass, 5 skip-only); 486 tests passed (incl. subtests; 419 top-level), 0 failed, 32 skipped |
 | `scripts/e2e.sh --fg` | not run | Needs the `kafka` compose profile (3 brokers); not started for the baseline. The plan allows recording it as not run; Kafka e2e is deleted in Task 3 and the direct e2e suite is run in Task 6 |
 
-Environment: macOS 27.0.0 arm64 (Darwin kernel 27.0.0), go1.26.10 darwin/arm64, Docker 29.9.2, Compose v5.6.1, postgres:17-alpine and redis:7-alpine (linux/arm64). Variables set: `ZALO_PG`, `ZALO_REDIS`, `ZALO_TEST_DB=zalo_ca_verify`, `ZALO_TEST_REDIS_DB=12`. Unset on purpose: `ZALO_KAFKA`, `ZALO_PG_REPLICA`, `ZALO_ETCD`. The demo database `zalo` and Redis DB 0 were not used by tests. Run on 2026-11-05 from the plan's worktree by the user's Mac shell using `run-baseline.sh` (kept outside the repository with the raw JSON).
+Environment: macOS 27.0.0 arm64 (Darwin kernel 27.0.0), go1.26.10 darwin/arm64, Docker 29.9.2, Compose v5.6.1, postgres:17-alpine and redis:7-alpine (linux/arm64). Variables set: `CHAT_PG`, `CHAT_REDIS`, `CHAT_TEST_DB=chat_ca_verify`, `CHAT_TEST_REDIS_DB=12`. Unset on purpose: `CHAT_KAFKA`, `CHAT_PG_REPLICA`, `CHAT_ETCD`. The demo database `chat` and Redis DB 0 were not used by tests. Run on 2026-11-05 from the plan's worktree by the user's Mac shell using `run-baseline.sh` (kept outside the repository with the raw JSON).
 
 ### Skipped tests (32)
 
 | Reason | Count | Tests |
 | --- | --- | --- |
-| Kafka brokers not configured (`ZALO_KAFKA` unset) | 25 | `internal/bus` 17 (`TestBoundsMissingTopicErrors`, `TestCrashAfterPublishRepublishes`, `TestDeliveryConsumesInOrder`, `TestGracefulStopCommitsOffsets`, `TestInitIsIdempotent`, `TestMissingTopicHint`, `TestOldOwnerIsFenced`, `TestPingTellsBrokerUpFromDown`, `TestPoisonToDLQAndRedrive`, `TestPublishLandsInConvPartition`, `TestPumpDeletesOnlyAfterCommit`, `TestReadToFailsWhenNotCaughtUp`, `TestReadToFinishesOnCompactedTopic`, `TestReadToSurfacesFetchError`, `TestRebalanceKeepsDelivering`, `TestRecordLandsInConvPartition`, `TestReplayFiltersConvAndTime`); `internal/router` 3 (`TestKafkaModeDelivers`, `TestKafkaModeDuplicateDeliveredOnce`, `TestKafkaModeRecallFlows`); `cmd/zalo` 3 (`TestKafkaAdminCommands`, `TestKafkaRedriveMovesDLQBack`, `TestRunStatsCountsCommittedRecords`); `internal/stats` 2 (`TestCounterExactAfterRestart`, `TestRestoreFailureStopsRun`) |
-| Read replica not configured (`ZALO_PG_REPLICA` unset) | 2 | `internal/router`: `TestSyncReadsYourWrites`, `TestSyncServedByReplicaWhenFresh` |
+| Kafka brokers not configured (`CHAT_KAFKA` unset) | 25 | `internal/bus` 17 (`TestBoundsMissingTopicErrors`, `TestCrashAfterPublishRepublishes`, `TestDeliveryConsumesInOrder`, `TestGracefulStopCommitsOffsets`, `TestInitIsIdempotent`, `TestMissingTopicHint`, `TestOldOwnerIsFenced`, `TestPingTellsBrokerUpFromDown`, `TestPoisonToDLQAndRedrive`, `TestPublishLandsInConvPartition`, `TestPumpDeletesOnlyAfterCommit`, `TestReadToFailsWhenNotCaughtUp`, `TestReadToFinishesOnCompactedTopic`, `TestReadToSurfacesFetchError`, `TestRebalanceKeepsDelivering`, `TestRecordLandsInConvPartition`, `TestReplayFiltersConvAndTime`); `internal/router` 3 (`TestKafkaModeDelivers`, `TestKafkaModeDuplicateDeliveredOnce`, `TestKafkaModeRecallFlows`); `cmd/chat` 3 (`TestKafkaAdminCommands`, `TestKafkaRedriveMovesDLQBack`, `TestRunStatsCountsCommittedRecords`); `internal/stats` 2 (`TestCounterExactAfterRestart`, `TestRestoreFailureStopsRun`) |
+| Read replica not configured (`CHAT_PG_REPLICA` unset) | 2 | `internal/router`: `TestSyncReadsYourWrites`, `TestSyncServedByReplicaWhenFresh` |
 | etcd not configured | 5 | `internal/sequencer`: `TestEtcdEpochsOnlyGrow`, `TestEtcdFairShare`, `TestEtcdFencedDropsOurKey`, `TestEtcdPausedOwnerIsFenced`, `TestNewEtcdLeasesUsesEtcdEpochs` |
 
 Skipped integration tests prove nothing about the cases they cover. The 25 Kafka-dependent skips are deleted by the removal; the 7 replica and etcd skips remain unresolved coverage.
@@ -54,7 +54,7 @@ Repository `backend`, branch `refactor/backend-ca-03b-remove-kafka`, product cod
 
 The pass count falls by 46 (486 - 53 + 7 = 440) and skips by 25 (32 to 7).
 
-- 53 baseline passes no longer exist, and every one belonged to deleted code: `internal/bus` (32), `internal/stats` (6), `internal/domain/stats` (5), `internal/adapter/kafka` (1), `cmd/zalo` Kafka, stats, poison and core-flag tests (7: `TestCrashAfterPublishExits3`, `TestFanoutForOnlyWhenAsked`, `TestPoisonInputErrors`, `TestPoisonRefusesRealConversation`, `TestRunKafkaRejectsFlagsAfterPositional`, `TestRunKafkaUsageErrors`, `TestValidateCoreFlags`), `internal/router.TestKafkaModeSkipsFastPath` and `internal/sequencer.TestClaimRefusesMixedMode`. The outbox-partition and `DeleteOutbox` tests were kept because surviving code uses them.
+- 53 baseline passes no longer exist, and every one belonged to deleted code: `internal/bus` (32), `internal/stats` (6), `internal/domain/stats` (5), `internal/adapter/kafka` (1), `cmd/chat` Kafka, stats, poison and core-flag tests (7: `TestCrashAfterPublishExits3`, `TestFanoutForOnlyWhenAsked`, `TestPoisonInputErrors`, `TestPoisonRefusesRealConversation`, `TestRunKafkaRejectsFlagsAfterPositional`, `TestRunKafkaUsageErrors`, `TestValidateCoreFlags`), `internal/router.TestKafkaModeSkipsFastPath` and `internal/sequencer.TestClaimRefusesMixedMode`. The outbox-partition and `DeleteOutbox` tests were kept because surviving code uses them.
 - 7 new passes: `TestNoKafkaInProductionImports`, `TestGoModHasNoKafkaClient`, `TestDuplicateSendStillStartsFanout`, `TestRunDeliversRowsLeftByAFormerKafkaCore`, `TestPeerMemberHasTwoFields`, `TestParsePeerAcceptsOldThreeFieldEntry`, `TestParsePeerRejectsMalformedEntries`.
 - All 25 Kafka-dependent skips are gone. No new skips and no failures.
 
@@ -65,15 +65,15 @@ The pass count falls by 46 (486 - 53 + 7 = 440) and skips by 25 (32 to 7).
 | `docker compose up -d --wait postgres redis` | passed | exit 0 |
 | `go vet ./...` | passed | exit 0, no output |
 | `go vet -tags e2e ./e2e/` | passed | exit 0, no output |
-| `go build ./cmd/zalo` | passed | exit 0, no output |
+| `go build ./cmd/chat` | passed | exit 0, no output |
 | `go test -p 1 -race -json ./... -count=1` | passed | exit 0; 440 passed (incl. subtests; 373 top-level), 0 failed, 7 skipped; names compared with the baseline list |
-| `scripts/e2e.sh --fg` | passed with one skip | exit 0 (`ok github.com/huydang/backend/e2e 173s`); 21 tests passed; `TestDeskFlowLive` skipped because `deskflow/tests/lab/zalo-live.lab.ts` is not in this checkout, so the DeskFlow integration check did NOT run |
+| `scripts/e2e.sh --fg` | passed with one skip | exit 0 (`ok github.com/huydang/backend/e2e 173s`); 21 tests passed; `TestDeskFlowLive` skipped because `deskflow/tests/lab/chat-live.lab.ts` is not in this checkout, so the DeskFlow integration check did NOT run |
 | `docker compose config -q` (all profiles) | passed | `COMPOSE-OK` in Task 4 |
 | `go mod tidy` | passed | Task 4: removals only, no franz-go entries remain (`TestGoModHasNoKafkaClient` passes) |
 | `grep -ri kafka` over scripts, compose, CI and `go.mod` | passed | no matches |
 | `grep -ri kafka` over the whole backend | passed with expected matches | matches only in the historical documents (M5 spec and plan with a superseded banner, earlier QA, handoff and milestone documents, the Clean Architecture Task 1 evidence and Task 7 stub, this feature's own spec, plan and results), the architecture guard test, the removed-flag assertions in `e2e/direct_test.go`, the old three-field peer test in `internal/sequencer/claim_test.go`, the `TestRunDeliversRowsLeftByAFormerKafkaCore` name, and comments comparing designs in `internal/store/store.go`, `internal/relay/relay.go` and `migrations/001_init.sql` (the schema is deliberately untouched) |
 
-Environment: same as the baseline (macOS arm64, go1.26.10, Docker 29.9.2, Compose v5.6.1, postgres:17-alpine, redis:7-alpine). Test variables: `ZALO_TEST_DB=zalo_ca_verify`, `ZALO_TEST_REDIS_DB=12`. The e2e suite uses its own database `zalo_e2e` and Redis DB 2. The demo database `zalo` and Redis DB 0 were not used.
+Environment: same as the baseline (macOS arm64, go1.26.10, Docker 29.9.2, Compose v5.6.1, postgres:17-alpine, redis:7-alpine). Test variables: `CHAT_TEST_DB=chat_ca_verify`, `CHAT_TEST_REDIS_DB=12`. The e2e suite uses its own database `chat_e2e` and Redis DB 2. The demo database `chat` and Redis DB 0 were not used.
 
 ### Not run
 

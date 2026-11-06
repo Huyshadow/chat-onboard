@@ -120,7 +120,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		time.AfterFunc(time.Until(r.phases[2].From.Add(ev.At)), func() { r.chaos(runCtx, ev) })
 	}
 	machine := make(chan []string, 1)
-	time.AfterFunc(time.Until(r.phases[2].From.Add(cfg.Peak/3)), func() { machine <- sampleMachine(runCtx, cfg.ZaloDir) })
+	time.AfterFunc(time.Until(r.phases[2].From.Add(cfg.Peak/3)), func() { machine <- sampleMachine(runCtx, cfg.ChatDir) })
 
 	sleep(ctx, time.Until(r.end))
 	r.sending.Store(false)
@@ -311,8 +311,8 @@ func (r *runner) chaos(ctx context.Context, ev ChaosEvent) {
 	if ctx.Err() != nil {
 		return
 	}
-	cmd := exec.CommandContext(ctx, filepath.Join(r.cfg.ZaloDir, "scripts", "demo.sh"), ev.Args...)
-	cmd.Dir = r.cfg.ZaloDir
+	cmd := exec.CommandContext(ctx, filepath.Join(r.cfg.ChatDir, "scripts", "demo.sh"), ev.Args...)
+	cmd.Dir = r.cfg.ChatDir
 	out, err := cmd.CombinedOutput()
 	line := fmt.Sprintf("%s chaos: demo.sh %s → %s", r.phase(), strings.Join(ev.Args, " "), strings.TrimSpace(string(out)))
 	if err != nil {
@@ -506,7 +506,7 @@ type manifest struct {
 	Run           string          `json:"run"`
 	CS            []string        `json:"cs"`
 	PGDB          string          `json:"pg_db"`
-	ZaloDir       string          `json:"zalo_dir"`
+	ChatDir       string          `json:"chat_dir"`
 	Phases        []manifestPhase `json:"phases"`
 	VerifyAfterMs int64           `json:"verify_after_ms"`
 	DeskFlow      []manifestUser  `json:"deskflow"`
@@ -528,8 +528,8 @@ func (r *runner) startDeskFlow(ctx context.Context) (*exec.Cmd, *os.File, string
 	if r.cfg.DeskFlowDir == "" {
 		return nil, nil, "", fmt.Errorf("--deskflow needs --deskflow-dir")
 	}
-	zalo, _ := filepath.Abs(r.cfg.ZaloDir)
-	m := manifest{Run: r.g.run, CS: r.cfg.CS, PGDB: r.cfg.PGDatabase, ZaloDir: zalo,
+	chat, _ := filepath.Abs(r.cfg.ChatDir)
+	m := manifest{Run: r.g.run, CS: r.cfg.CS, PGDB: r.cfg.PGDatabase, ChatDir: chat,
 		VerifyAfterMs: r.end.Add(20 * time.Second).UnixMilli()}
 	for _, p := range r.phases {
 		m.Phases = append(m.Phases, manifestPhase{p.Name, p.From.UnixMilli(), p.To.UnixMilli(), p.Rate})
@@ -543,7 +543,7 @@ func (r *runner) startDeskFlow(ctx context.Context) (*exec.Cmd, *os.File, string
 	}
 	path := r.cfg.Manifest
 	if path == "" {
-		path = filepath.Join(zalo, ".run", "sim-"+r.g.run+"-manifest.json")
+		path = filepath.Join(chat, ".run", "sim-"+r.g.run+"-manifest.json")
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
 	if err := os.WriteFile(path, b, 0o644); err != nil {
@@ -554,9 +554,9 @@ func (r *runner) startDeskFlow(ctx context.Context) (*exec.Cmd, *os.File, string
 		return nil, nil, "", err
 	}
 	report := strings.TrimSuffix(path, "-manifest.json") + "-deskflow.json"
-	cmd := exec.CommandContext(ctx, "pnpm", "exec", "vitest", "run", "--config", "vitest.lab.config.ts", "tests/lab/zalo-fleet.lab.ts")
+	cmd := exec.CommandContext(ctx, "pnpm", "exec", "vitest", "run", "--config", "vitest.lab.config.ts", "tests/lab/chat-fleet.lab.ts")
 	cmd.Dir = r.cfg.DeskFlowDir
-	cmd.Env = append(os.Environ(), "ZALO_SIM_MANIFEST="+path, "ZALO_SIM_DESKFLOW_REPORT="+report)
+	cmd.Env = append(os.Environ(), "CHAT_SIM_MANIFEST="+path, "CHAT_SIM_DESKFLOW_REPORT="+report)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
 		out.Close()

@@ -1,6 +1,6 @@
 // Package tlsx is the TLS plumbing for the client ↔ CS socket (ZL-M8, handbook ch07 §7.3). TLS
 // gives the frames confidentiality and integrity in transit and lets the client authenticate the
-// CS by its certificate. It is opt-in (`zalo cs --tls-cert/--tls-key`, `zalo cli --tls-ca`), so
+// CS by its certificate. It is opt-in (`chat cs --tls-cert/--tls-key`, `chat cli --tls-ca`), so
 // DeskFlow and every demo keep their plain TCP. E2EE (ZL-M7) protects content from the SERVER;
 // TLS protects everything (including metadata, tokens and receipts) from the NETWORK: different
 // threat models, which is why real messengers use both.

@@ -11,7 +11,7 @@ import (
 )
 
 // sampleMachine snapshots what the laptop spends under load: each container's CPU and memory
-// (docker stats) and each zalo process's CPU and memory (ps). The load generator runs on the
+// (docker stats) and each chat process's CPU and memory (ps). The load generator runs on the
 // same machine and competes for the same cores, so it is listed too.
 func sampleMachine(ctx context.Context) []string {
 	var out []string
@@ -26,7 +26,7 @@ func sampleMachine(ctx context.Context) []string {
 	if b, err := exec.CommandContext(ctx, "ps", "-axo", "%cpu=,rss=,args=").Output(); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
 			f := strings.Fields(l)
-			if len(f) < 4 || !strings.HasSuffix(f[2], "zalo") {
+			if len(f) < 4 || !strings.HasSuffix(f[2], "chat") {
 				continue
 			}
 			name := f[3]

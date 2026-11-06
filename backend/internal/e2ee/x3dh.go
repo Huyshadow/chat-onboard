@@ -9,7 +9,7 @@ import (
 
 // x3dhInfo is the HKDF info string of the X3DH KDF (spec §2.2: "an ASCII string identifying the
 // application").
-const x3dhInfo = "zalo-x3dh-1"
+const x3dhInfo = "chat-x3dh-1"
 
 // ErrPreKeyMismatch means the responder was handed prekeys that do not match what the initiator
 // says it used: the wrong SPK id, or an OPK on one side only.

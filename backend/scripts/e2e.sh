@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end suite (ZL-M6): every README demo against real processes, in the
-# background. It uses its own database (zalo_e2e), Redis DB 2, e2e-* node names and ports
+# background. It uses its own database (chat_e2e), Redis DB 2, e2e-* node names and ports
 # 17xxx/18xxx/19xxx, so it never touches demo data; but some drills pause Redis,
 # so don't run a demo at the same time.
 #
@@ -12,8 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN=.run
 mkdir -p "$RUN"
-export ZALO_PG=${ZALO_PG:-postgres://zalo:zalo@localhost:55432/zalo}
-export ZALO_REDIS=${ZALO_REDIS:-localhost:56379}
+export CHAT_PG=${CHAT_PG:-postgres://chat:chat@localhost:55432/chat}
+export CHAT_REDIS=${CHAT_REDIS:-localhost:56379}
 
 if [[ ${1:-} == status ]]; then
   grep -E '^(--- (PASS|FAIL|SKIP)|ok|FAIL|E2E EXIT)' "$RUN/e2e.log" || true
