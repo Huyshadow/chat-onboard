@@ -26,6 +26,7 @@
 - Use test databases only: `CHAT_TEST_DB=chat_ca_verify` and `CHAT_TEST_REDIS_DB=12`. Never touch database `chat` or Redis DB 0. Run packages serially with `-p 1`.
 - macOS `sed` needs `sed -i ''`. All Go and Docker commands run on the Mac, from `backend/`.
 - No push, merge or deploy unless the user asks. Each task is one branch stacked on the previous one: `refactor/backend-units-R<id>`.
+- Before deleting any legacy package, search all production and test Go files for its imports and migrate every remaining consumer in that same task. Build and run the affected tests; preserve test names and assertions. Do not defer a consumer to a later task.
 
 ### Environment (export before every gate)
 
@@ -107,10 +108,10 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
   - `{"", "legacy"}` for everything else.
   - `internal/cs` itself and `internal/cs/*.go` count as legacy. Only `internal/cs/application/...` and `internal/cs/adapters/...` count as unit `cs`.
 
-- [ ] **Step 1: Record the baseline before changing anything.** Export the env and run `go test -p 1 -race -count=1 -json ./... > .run/ca/baseline.json`. You may need to `mkdir -p .run/ca` first, and add `/.run/` to `.gitignore` if it isn't already ignored. Required result: exit 0, zero fail events, and **zero skip events with a Test field**. If there are skips, fix the environment rather than the code, and do not continue until they are gone. Then write the baseline: `grep '"Action":"pass"' .run/ca/baseline.json | grep -o '"Test":"[^"]*"' | sort > docs/qa/fixtures/clean-architecture/test-names.baseline`. Record the counts in the PR body.
-- [ ] **Step 2: Write the fixtures** from the table. The `allowed` fixture contains one file per row of the spec matrix, each importing one permitted target, for example `internal/core/adapters/postgres/ok.go` importing `github.com/jackc/pgx/v5` and `internal/core/application/chat/ports_ok.go` importing `.../internal/domain/chat`. Add `TestDependencyCheckerAcceptsAllowedFixture`, which asserts `violations(readGraph("testdata/allowed"), nil)` is empty. Extend the rejection loop in `TestDependencyCheckerRejectsForbiddenFixtures` to all nine forbidden fixtures.
-- [ ] **Step 3: Run the tests and confirm they fail.** `go test -count=1 ./internal/architecture -run 'Fixture'`. Expected: FAIL. At least `unit-cross`, `application-sibling`, `tools-to-core` and `allowed` must be reported, because the old matrix doesn't know these paths.
-- [ ] **Step 4: Rewrite `permitted` on top of `classify`**, implementing the spec matrix exactly:
+- [x] **Step 1: Record the baseline before changing anything.** Export the env and run `go test -p 1 -race -count=1 -json ./... > .run/ca/baseline.json`. You may need to `mkdir -p .run/ca` first, and add `/.run/` to `.gitignore` if it isn't already ignored. Required result: exit 0, zero fail events, and **zero skip events with a Test field**. If there are skips, fix the environment rather than the code, and do not continue until they are gone. Then write the baseline: `grep '"Action":"pass"' .run/ca/baseline.json | grep -o '"Test":"[^"]*"' | sort > docs/qa/fixtures/clean-architecture/test-names.baseline`. Record the counts in the PR body.
+- [x] **Step 2: Write the fixtures** from the table. The `allowed` fixture contains one file per row of the spec matrix, each importing one permitted target, for example `internal/core/adapters/postgres/ok.go` importing `github.com/jackc/pgx/v5` and `internal/core/application/chat/ports_ok.go` importing `.../internal/domain/chat`. Add `TestDependencyCheckerAcceptsAllowedFixture`, which asserts `violations(readGraph("testdata/allowed"), nil)` is empty. Extend the rejection loop in `TestDependencyCheckerRejectsForbiddenFixtures` to all nine forbidden fixtures.
+- [x] **Step 3: Run the tests and confirm they fail.** `go test -count=1 ./internal/architecture -run 'Fixture'`. Expected: FAIL. At least `unit-cross`, `application-sibling`, `tools-to-core` and `allowed` must be reported, because the old matrix doesn't know these paths.
+- [x] **Step 4: Rewrite `permitted` on top of `classify`**, implementing the spec matrix exactly:
   - The application allowlist is stdlib plus `internal/domain/...`, `internal/platform/breaker`, `internal/platform/ring`, `github.com/google/uuid` and `golang.org/x/sync/singleflight`.
   - An adapter may import its own unit's `application` and `adapters`, plus `domain`, `contract`, `platform`, any non-local import, and `migrations` (unit `core` only).
   - Legacy packages may import anything under the new roots (`legacyBridge`).
@@ -118,7 +119,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
   - In `serverCryptoViolations`, the roots become the legacy server packages (`router`, `store`, `sequencer`, `fanout`, `relay`, `media`, `keys`, `members`, `inbox`, `registry`, `cs` root) plus `internal/core` and `internal/cs/application|adapters`. The targets become `internal/e2ee`, `internal/client/adapters/e2ee` and `internal/client/adapters/cryptosession`.
   - `readAllowances` accepts task codes 100 to 116 only.
   - Keep `TestNoKafkaInProductionImports` and `TestGoModHasNoKafkaClient` unchanged.
-- [ ] **Step 5: Re-key `legacy.json`.** Use code `101` for every row whose import is one of `internal/{auth,breaker,httpx,metrics,trace,ring,tlsx}`, plus `internal/cli -> internal/router` and `internal/media -> internal/router`. For every other row, use the code of the task that deletes the importing package:
+- [x] **Step 5: Re-key `legacy.json`.** Use code `101` for every row whose import is one of `internal/{auth,breaker,httpx,metrics,trace,ring,tlsx}`, plus `internal/cli -> internal/router` and `internal/media -> internal/router`. For every other row, use the code of the task that deletes the importing package:
 
   | Importing package | Code |
   | --- | --- |
@@ -132,10 +133,10 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
   | `load`, `sim` | 115 |
 
   Copy the result to `testdata/legacy-ceiling.json`, which drops the stale `internal/proto` and Kafka rows.
-- [ ] **Step 6: Prune the scaffolding and move the mapping files** as listed under Files. `go build ./... && go test -count=1 ./internal/domain/... ./internal/core/... ./internal/architecture`. Expected: PASS.
-- [ ] **Step 7: Create `scripts/ca-gate.sh`** (`set -euo pipefail`) with the behaviour defined in "Task gate G and full gate F".
-- [ ] **Step 8: Gate.** Run `scripts/ca-gate.sh R0 ./internal/architecture ./internal/domain/... ./internal/core/... ./internal/contract/...`, then `scripts/ca-gate.sh --full R0`. Expected: `GATE R0 OK` twice.
-- [ ] **Step 9: Commit:** `refactor: realign architecture guardrails to the unit layout`.
+- [x] **Step 6: Prune the scaffolding and move the mapping files** as listed under Files. `go build ./... && go test -count=1 ./internal/domain/... ./internal/core/... ./internal/architecture`. Expected: PASS.
+- [x] **Step 7: Create `scripts/ca-gate.sh`** (`set -euo pipefail`) with the behaviour defined in "Task gate G and full gate F".
+- [x] **Step 8: Gate.** Run `scripts/ca-gate.sh R0 ./internal/architecture ./internal/domain/... ./internal/core/... ./internal/contract/...`, then `scripts/ca-gate.sh --full R0`. Expected: `GATE R0 OK` twice.
+- [x] **Step 9: Commit:** `refactor: realign architecture guardrails to the unit layout`.
 
 ### Task R1: Move the platform helpers and redirect the shared rules (code 101)
 
@@ -186,7 +187,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 - Create `internal/domain/chat/errors.go` (add to the existing file): `var ErrIDReused = errors.New("store: client_msg_id already used in another conversation")` and `var ErrNotAllowed = errors.New("store: recall not allowed")`. Keep the message text exactly the same.
 - Create `internal/domain/conversation/errors.go`: `var ErrFenced = errors.New("store: fenced by a newer epoch")`.
 - Modify `internal/store/store.go`:
-  - `Store` embeds a `*postgres.Pool` and holds a `*postgres.Messages`.
+  - `Store` embeds a `*postgres.Pool`, holds a `*postgres.Messages`, and retains `pool *pgxpool.Pool` for legacy methods. Add a temporary adapter-only `(*postgres.Pool) LegacyPool() *pgxpool.Pool` accessor; initialize `Store.pool` from that accessor so both fields refer to the same pool. Remove the accessor when the last legacy store consumer migrates in R7. No pgx type enters an application port.
   - `Open`, `Migrate`, `Ping`, `Close`, `PoolStats`, `PartitionCount`, `PartitionEpoch`, `MaxSeq` and `Append` delegate.
   - `store.Append` maps `store.NewMessage` to `chat.NewMessage` and maps the returned `chat.Message` to `proto.Message` with `httpchat.MessageToContract`.
   - `var ErrFenced = conversation.ErrFenced`, `ErrIDReused = chat.ErrIDReused`, `ErrNotAllowed = chat.ErrNotAllowed`, and `type OutOfOrderError = chat.OutOfOrderError` are temporary aliases, removed in R7.
@@ -245,7 +246,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 ### Task R3a: Move the SEND use case out of the router (code 103)
 
 **Files:**
-- Create `internal/domain/conversation/owner.go`: `type Owner struct{ Node, Addr string; Epoch int64 }`. `sequencer.Owner` becomes `type Owner = conversation.Owner` until R4. Keep `String()` and `parseOwner` in `sequencer`, as private functions of the Redis codec that R4 moves.
+- Create `internal/domain/conversation/owner.go`: `type Owner struct{ Node, Addr string; Epoch int64 }`. `sequencer.Owner` becomes `type Owner = conversation.Owner` until R4. Replace the `Owner.String()` method with private `encodeOwner(Owner) string` in `sequencer`, preserving its exact encoding and teaching comment; update all Redis script callers to use it. Keep `parseOwner` there; R4 moves both codec functions.
 - Create `internal/core/application/chat/send.go` and `errors.go`. Add these ports to `ports.go`.
 - Create `internal/core/application/chat/send_test.go`, containing pure decision tests with fakes.
 - Modify `internal/router/router.go`:
@@ -397,15 +398,15 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 
 | From | To |
 | --- | --- |
-| `sequencer/lease.go` policy: fair share, renew loop, `handOffCooldown`, `Held`, `Tick`, `Run`, `TryAcquire*`, `Fenced`, `Release` | `core/application/chat/ownership.go` (`type Ownership`) |
-| `sequencer/lease.go` Redis scripts and `parseOwner`/`String` | `core/adapters/redis/leases.go` |
+| `sequencer/lease.go` policy: fair share, renew loop, `handOffCooldown`, `Held`, `Tick`, `Run`, `TryAcquire*`, `Fenced`, `Release` | `core/application/chat/ownership.go` (`type OwnershipManager`) |
+| `sequencer/lease.go` Redis scripts and `parseOwner`/`encodeOwner` | `core/adapters/redis/leases.go` |
 | `sequencer/peers.go` | `core/adapters/redis/peers.go`. `parsePeer` still accepts old three-field entries |
 | `sequencer/etcd.go` | `core/adapters/etcd/leases.go`. `EtcdEpochBase = 1<<40` |
 | `members/members.go` cache, singleflight, TTL, invalidation race guard | `core/application/conversation/cache.go` (`type MembershipCache`) |
 | `members` pub/sub `Listen` and `Channel = "members"` | `core/adapters/redis/membership.go` |
 | `store.IsMember` and `store.Members` | `core/adapters/postgres/membership.go` |
 
-Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go`.
+Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go` and all remaining production and test consumers, including `internal/load`, `internal/sim`, `internal/cs`, and `internal/cli` tests, to use the migrated APIs before deletion.
 
 **Interfaces:**
 - Produces, in `core/application/chat/ports.go`:
@@ -421,10 +422,10 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go`.
       Claim(ctx context.Context) error
   }
   type Peer struct{ Node, Addr string } // copied fields from sequencer.Peer
-  func NewOwnership(node, addr string, b LeaseBackend, onLost func(p int)) *Ownership
+  func NewOwnership(node, addr string, b LeaseBackend, onLost func(p int)) *OwnershipManager
   ```
   **Derive the method set from the actual Redis and etcd calls in `lease.go` and `etcd.go`.** If a call doesn't fit the list above, change the list in this plan first and record the change in the commit body. Never pass `*redis.Client` into application code.
-- `*Ownership` exposes `Epoch`, `Owner`, `TryAcquire`, `TryAcquireWithinShare`, `Fenced`, `Held`, `Tick`, `Run` and `Release`, with the legacy `Leases` signatures. It satisfies `appchat.Ownership`.
+- `*OwnershipManager` exposes `Epoch`, `Owner`, `TryAcquire`, `TryAcquireWithinShare`, `Fenced`, `Held`, `Tick`, `Run` and `Release`, with the legacy `Leases` signatures. It satisfies `appchat.Ownership`.
 - Produces, in `core/application/conversation/ports.go`: `type MemberStore interface{ Members(ctx context.Context, conv int64) ([]string, error) }`. `MembershipCache` exposes `Members`, `IsMember`, `Invalidate(conv int64)` and `Loads() int64`, and satisfies `appchat.Membership`.
 
 - [ ] **Step 1: Write the failing architecture fixture test `TestOwnershipHasNoBackendImports`.** It asserts that `readGraph("../..")["internal/core/application/chat"]` contains no `go-redis` import and no `net/http` import. It must pass after the move. Then move the tests by name:
@@ -546,7 +547,7 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go`.
 - Create `internal/core/application/audit/{service.go,records.go,ports.go}`. `records.go` holds `Event`, `Row` and `Report`, with `time.Time` and raw `[]byte` hashes, and `Rows` as an int count.
 - Create `internal/core/adapters/http/keys/{handler.go,mapping.go}` and `internal/core/adapters/postgres/{keys.go,audit.go}`.
 - `EnableE2EE` and `E2EESince` go to `postgres/keys.go`. They satisfy `appchat.EncryptionModes`.
-- Delete `internal/keys` and `internal/store`: everything in `store` has a new home by now. Remove the temporary error and type aliases from R2.
+- Delete `internal/keys` and `internal/store`: everything in `store` has a new home by now. Migrate every remaining production and test consumer, including load, sim, cs, and client tests, before deletion. Remove the temporary error and type aliases and `LegacyPool` accessor from R2.
 - `cmd/chat/{audit.go,migrate.go,core.go}` use `postgres.Open`, `appaudit` and `httpkeys`.
 
 **Interfaces:**
@@ -617,7 +618,7 @@ Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update
   func NewFileStateStore(path string) *filesystem.StateStore
   ```
 
-- [ ] **Step 1: Write the failing test `TestClientStateFileRoundTrip`** in `client/adapters/filesystem`. Load `docs/qa/fixtures/clean-architecture/client-state.json`, apply no changes, and Save to a temp path. The output bytes must equal the bytes the legacy `cli.State.Save` writes for the same input; compute both in the test. Also check that pending order, `dev_seqs`, `inc`, nil versus empty `sealed`, and file mode `0o600` (`state.go:252,274`) are preserved.
+- [ ] **Step 1: Capture independent legacy golden files before changing `cli.State`.** Run the untouched legacy Load/Save implementation on both the existing-incarnation fixture and a legacy fixture with no incarnation and pending messages. Save the exact resulting bytes as permanent golden fixtures. For the legacy upgrade, replace only the freshly generated incarnation consistently in the saved output with a fixed valid UUID, and in the new test normalize the generated incarnation in the same way; separately assert that it is fresh and consistently propagated to all upgraded pending messages. Record how the goldens were generated. Write `TestClientStateFileRoundTrip` in `client/adapters/filesystem` to compare output against those static bytes, never against the delegating `cli.State.Save` wrapper. Cover pending order, `dev_seqs`, `inc`, nil versus empty `sealed`, and file mode `0o600` (`state.go:252,274`). Keep both goldens and the test after R9b removes `cli`.
 - [ ] **Step 2: Write `TestAmbiguousAckRetryReusesCiphertext`** in `client/application`. Enqueue a sealed message, save, reload through `LoadState`, and assert `Head(conv)` has identical `Sealed` bytes and the same `ClientMsgID`.
 - [ ] **Step 3: Implement it.** Move these tests: the `cli` state tests (`SaveLazy`/fsync, concurrent save, legacy incarnation), the crypto tests, the upload-resume tests, and all `internal/e2ee` tests.
 - [ ] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/client/... ./internal/cli`. Expected: PASS.
@@ -632,7 +633,7 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - Create `internal/client/application/seal.go`, holding `sealIfE2EE`, `sendText` and `flagPlaintext`/`openSealed` decisions.
 - Create `internal/client/adapters/tcp/{conn.go,frames.go}`. `conn.go` holds `connectLoop`, `session`, `pingLoop`, `setConn`, `write` and `dialOrder` (it uses `platform/ring`). `frames.go` holds `onFrame`, which translates frames into engine events, and translates commands into frames.
 - Create `internal/client/adapters/terminal/{repl.go,render.go,lag.go}`. These hold `readStdin`, `command`, `render`, `describe`, `printReceipt`, `printf` and `lagWriter`.
-- Modify `cmd/chat/cli.go` to compose the engine, the TCP adapter, the terminal, `StateStore`, cryptosession and upload. Delete `internal/cli`.
+- Modify `cmd/chat/cli.go` to compose the engine, the TCP adapter, the terminal, `StateStore`, cryptosession and upload. Update all remaining consumers, including production imports in `internal/load` and `internal/sim` and their tests and `internal/cs` tests, to the migrated client APIs before deleting `internal/cli`. R10 subsequently moves those tools without relying on the deleted bridge.
 
 **Interfaces:**
 - Produces:
