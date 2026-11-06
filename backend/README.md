@@ -14,7 +14,7 @@ are no longer accepted. The E2EE domain strings also use the neutral name, so ex
 encrypted sessions and ciphertext from before the rename require the previous client;
 new clients must establish fresh E2EE sessions. Existing database rows are preserved.
 Replace all running processes together: JWT issuer/audience, signed-request domains,
-the etcd lease namespace, and the audit advisory-lock key also changed. Reissue device
+and the audit advisory-lock key also changed. Reissue device
 tokens after the restart.
 
 ```
@@ -203,13 +203,11 @@ the core directory scored by Redis' clock. Each has a test named in the reading 
 
 ## Distributed-systems lab (ZL-M8)
 
-Four larger pieces from the handbook, each opt-in and each with a test that pins its failure scenario:
+Two larger pieces from the handbook, each opt-in and each with a test that pins its failure scenario. (The read
+replica and the etcd lease backend were also part of this lab; both were removed, see
+`docs/qa/etcd-replica-removal-results.md`. Postgres is one container and leases live in Redis.)
 
 ```bash
-docker compose --profile replica up -d --wait     # a read replica of Postgres, applying WAL 2s late
-bin/chat core ... --pg-replica postgres://chat:chat@localhost:55433/chat   # SYNC pages from it
-docker compose --profile etcd up -d --wait        # etcd (Raft) for partition leases
-bin/chat core ... --lease etcd                    # epochs = 2^40 + etcd revision
 scripts/k8s.sh up && scripts/k8s.sh drill && scripts/k8s.sh down   # kind: rolling restarts under load
 ```
 
@@ -217,13 +215,6 @@ scripts/k8s.sh up && scripts/k8s.sh drill && scripts/k8s.sh down   # kind: rolli
   worker runs scan → preview → done, each step committed with the next. A file carrying the EICAR test string fails
   the scan for good and is **compensated**: preview deleted, original quarantined (`state = rejected`, never served or
   attachable), audit row. A crash between a step's effect and its commit just reruns the step (idempotent).
-- **Read replica + read-your-writes** (`router.syncRange`): pages come from the replica; when a short page stops
-  below the primary's last seq (the replica is behind), that page is re-read from the primary, so a client always
-  finds the message it was just ACKed for. `sync_from_replica` / `sync_primary_fallback` on `/debug/vars`.
-- **etcd leases** (`sequencer/etcd.go`): the same fair-share and fencing logic over a Raft store. The epoch is the
-  key's create revision (linearizable, never resets), offset by 2^40 so it is above every Redis-era epoch. A frozen
-  core's etcd lease expires, its keys vanish, a peer takes over with a higher epoch, and Postgres fences the zombie
-  (`TestEtcdPausedOwnerIsFenced`).
 - **Kubernetes** (`deploy/k8s/chat.yaml`, `scripts/k8s.sh`): cores as a StatefulSet (stable names for `--node` and
   forwarding), CS as a Deployment, readiness on `/readyz`, liveness on `/healthz`, PDBs, `terminationGracePeriodSeconds`
   above the drain. The drill rolling-restarts every core and CS under `chat load`: 3,600 sent, 3,600 ACKed, **0 lost**,
@@ -385,12 +376,10 @@ comment explaining what it does, why, and which artifact node or edge (①–⑭
 | 40 | `internal/cs/retrybudget.go` → `call` | Failover retries capped at ~10% of calls (A14) | All cores answer 503: how many calls per request without the budget, with it? Why is dropping the retry safe? |
 | 41 | `internal/trace`; `router.withTrace`, `forward`, `startFanout`; `cs.relay`, `deliverLoop` | A W3C traceparent from the CS to the delivering CS; `CHAT_LOG=debug` (A19) | Why does the fan-out's detached context need the trace put back? Why is a trace id a log field and never a metric label? |
 | 42 | `internal/store/jobs.go` → `RunJob`; `internal/media/process.go` | The media saga: claim with SKIP LOCKED, one step per transaction, compensation (ZL-M8) | Why no transaction around the whole workflow? What makes rerunning a step after a crash safe? Why quarantine instead of delete? |
-| 43 | `internal/router/router.go` → `syncRange` | Replica reads with a read-your-writes check (ZL-M8) | Why is a FULL page safe from a stale replica but a short one not? What does a replica outage cost? |
-| 44 | `internal/sequencer/etcd.go`, `lease.go` → `leaseBackend` | Leases over etcd's JSON gateway; the one interface in the repo, because two implementations exist (ZL-M8) | Why does etcd's `fenced` have nothing to repair? Why the 2^40 base? What happens with 2 of 3 etcd members down? |
-| 45 | `deploy/k8s/chat.yaml`, `scripts/k8s.sh` | StatefulSet vs Deployment, probes, PDB, grace period, NodePort through a rolling restart (ZL-M8) | Why must the cores be a StatefulSet? Why would `kubectl port-forward` break the drill? |
-| 46 | `deploy/pg_hba.conf`, `docker-compose.yml` (`replica`, `etcd`, `app` profiles) | The infrastructure behind 42–45 | Why does the replica need its own `pg_hba` line? |
-| 47 | `internal/sim` (`user.go`, `sim.go`, `observe.go`) | A day in the life of 1000 people: the client state machine, phases, churn, the storm, the SLO judge, the log audit | Why does a receipt count only when it newly covers one of your own messages? Why copy the ACKs before reading the Log? |
-| 48 | `router.receiptJob`, `router/senders.go`; `cs.queueCursor` | Receipts in their own bulkhead with a shared sender lookup; cursor updates off the SEND path | Why can a cached sender list never go stale? Why is it safe to drop the DELIVERED values in between? |
+| 43 | `deploy/k8s/chat.yaml`, `scripts/k8s.sh` | StatefulSet vs Deployment, probes, PDB, grace period, NodePort through a rolling restart (ZL-M8) | Why must the cores be a StatefulSet? Why would `kubectl port-forward` break the drill? |
+| 44 | `docker-compose.yml` (`app` profile) | The infrastructure behind 42 and 43 | Why must `stop_grace_period` exceed `--drain-delay` + the HTTP drain + the lease release? |
+| 45 | `internal/sim` (`user.go`, `sim.go`, `observe.go`) | A day in the life of 1000 people: the client state machine, phases, churn, the storm, the SLO judge, the log audit | Why does a receipt count only when it newly covers one of your own messages? Why copy the ACKs before reading the Log? |
+| 46 | `router.receiptJob`, `router/senders.go`; `cs.queueCursor` | Receipts in their own bulkhead with a shared sender lookup; cursor updates off the SEND path | Why can a cached sender list never go stale? Why is it safe to drop the DELIVERED values in between? |
 
 For a single-page picture of every component, data store, frame and flow (with Mermaid diagrams to redraw), see `learning/chat/SYSTEM-MAP.md`.
 
@@ -504,8 +493,6 @@ fail" problems. A few are classic code-level (GoF) patterns. Each row names the 
 | **Readiness drain** | Deploys must not reset in-flight requests | `drainAfter` (+ `stop_grace_period` in the `app` compose profile) |
 | **Saga (orchestrated) + compensation** | A multi-step workflow without a distributed transaction | `store.RunJob` + `media.Processor`: one local transaction per step, compensation on permanent failure (ZL-M8) |
 | **Quarantine instead of delete** | A rejected original is still evidence | `media.state = rejected`: never served or attachable, kept on disk |
-| **Read replica + read-your-writes** | Scale reads without showing a writer stale data | `router.syncRange`: replica page, primary fallback when it stops below the primary's last seq |
-| **Consensus-backed lease (etcd)** | A fencing epoch that can't be lost or reset | `sequencer.etcdBackend`: create revision as epoch, etcd lease TTL for liveness |
 | **StatefulSet for identity, Deployment for interchangeable pods** | Stable node names where peers address each other | `deploy/k8s/chat.yaml` |
 | **Bulkhead per workload** | Best-effort work (receipts) must not take the slots or connections messages need | `router.receipts` vs `router.slots`; `maxSenderLoads` caps receipts' Postgres connections |
 | **Coalescing (last value wins)** | A burst of idempotent updates must cost one call, not fifty | `cs.queueCursor`: DELIVERED/READ max-merged per conversation |
@@ -550,11 +537,6 @@ the tests use real Postgres) and Singletons (dependencies are passed in).
 - **`[::1]` no longer reaches the demo** (ZL-M6). The CS listens on 127.0.0.1 only, so a client that dials the IPv6
   loopback (DeskFlow with server `[::1]:7001`) is refused; `localhost:7001` and `127.0.0.1:7001` work. Pass
   `--listen [::1]:7001` for an IPv6-only demo.
-- **The read replica check costs one primary query per SYNC page** (`MAX(seq)`, index-only), and a replica that is
-  down turns every SYNC into two attempts (the primary answers). Replica lag is 2s by design in the demo profile.
-- **etcd mode keeps the live-core directory in Redis.** Fair share still needs Redis; lease safety does not. One etcd
-  member in the compose profile: Raft needs three to survive a failure. Switching from etcd back to Redis works
-  (Redis' `fenced` repair raises its counter above the 2^40 epochs, after one refused write per partition).
 - **The media saga polls every 500ms** and runs only on cores; a rejected file stays on disk (quarantine), and there
   is no real antivirus, only the EICAR test string. Uploads completed before ZL-M8 count as `ready`.
 - **The Kubernetes manifest is a lab**: Postgres and Redis without persistence, media in an `emptyDir` per core (a

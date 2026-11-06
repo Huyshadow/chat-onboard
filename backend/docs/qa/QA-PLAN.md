@@ -15,7 +15,7 @@ scripts/qa.sh electron              # DeskFlow's Electron e2e: opens windows, ru
 
 | Stage | What runs | Cases |
 |---|---|---|
-| `gate` | `go vet` and `go test -race` on every package with Postgres, Redis, Kafka, the replica and etcd (no skips) | U-Z* |
+| `gate` | `go vet` and `go test -race` on every package with Postgres and Redis (no skips) | U-Z* |
 | `deskflow` | `pnpm lint && pnpm typecheck && pnpm test && pnpm stress` | U-D*, S-D* |
 | `e2e` | `scripts/e2e.sh --fg`: every README demo and Kafka drill against real processes, plus `TestDeskFlowLive` | F*, K*, R*, I-1 |
 | `live` | DeskFlow's live lab (`tests/lab/chat-live.lab.ts`) against the demo cluster | I* |
@@ -32,8 +32,8 @@ Redis, Kafka through `internal/testenv`). Uncovered functions are listed with th
 |---|---|---|
 | U-Z1 | Protocol frames, envelopes, limits, compat rewrites for v1/v2 | `internal/proto`, `internal/cs/compat.go` |
 | U-Z2 | Log append: dedupe, fencing, outbox, recall in one transaction | `internal/store` |
-| U-Z3 | Sequencer, leases (Redis and etcd), fair share, eviction | `internal/sequencer` |
-| U-Z4 | Router, forwarding, read replica read-your-writes, E2EE refusals, auth | `internal/router` |
+| U-Z3 | Sequencer, leases (Redis), fair share, eviction | `internal/sequencer` |
+| U-Z4 | Router, forwarding, E2EE refusals, auth | `internal/router` |
 | U-Z5 | Fan-out, inbox pointers, registry, relay sweeper | `internal/fanout`, `inbox`, `registry`, `relay` |
 | U-Z6 | CS sessions, outbox bound, rate limit, retry budget, breaker, TLS | `internal/cs`, `breaker`, `tlsx` |
 | U-Z7 | Media: chunked resumable upload, Range, processing saga | `internal/media`, `store/jobs.go` |

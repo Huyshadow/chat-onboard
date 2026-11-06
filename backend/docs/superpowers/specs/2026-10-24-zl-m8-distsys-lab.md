@@ -1,3 +1,5 @@
+> **Partly superseded 2026-11-06:** The read replica (A18) and the etcd lease backend (A16) were removed from the backend; see [etcd-replica-removal-results.md](../../qa/etcd-replica-removal-results.md). The saga (A15) and Kubernetes (A17) packages stand. This document is kept as history.
+
 # ZL-M8 "distributed-systems lab": saga, read replica, etcd leases, Kubernetes
 
 **Date:** 2026-10-24 · **Branch:** `zl-m7-handbook` (continues ZL-M7) · **Checklist:** `SRC/learning/chat/HANDBOOK-CHECKLIST.md`
