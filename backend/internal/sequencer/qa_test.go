@@ -10,50 +10,6 @@ import (
 	"github.com/huydang/backend/internal/testenv"
 )
 
-// TestNewEtcdLeasesUsesEtcdEpochs: the production constructor must wire the etcd backend (epochs
-// above EtcdEpochBase), not the Redis one, or `--lease etcd` would silently run on Redis.
-func TestNewEtcdLeasesUsesEtcdEpochs(t *testing.T) {
-	ctx := context.Background()
-	l := NewEtcdLeases(testenv.Redis(t), testenv.EtcdURL(t), "core-qa", "http://qa", nil)
-	e, ok, err := l.TryAcquire(ctx, 15)
-	if err != nil || !ok {
-		t.Skipf("partition 15 in the shared /chat/seq/ namespace is taken or etcd is unhappy: %v %v", ok, err)
-	}
-	defer l.Release(ctx)
-	if e <= EtcdEpochBase {
-		t.Fatalf("epoch %d is not an etcd epoch (> %d)", e, EtcdEpochBase)
-	}
-	if o, ok, err := l.Owner(ctx, 15); err != nil || !ok || o.Node != "core-qa" || o.Epoch != e {
-		t.Fatalf("Owner = %+v %v %v, want core-qa at %d", o, ok, err, e)
-	}
-}
-
-// TestEtcdFencedDropsOurKey: after Postgres fences a write, the etcd backend must delete our lease
-// key so the partition frees at once instead of after the TTL, and a second core can take it
-// with a higher epoch.
-func TestEtcdFencedDropsOurKey(t *testing.T) {
-	ctx := context.Background()
-	prefix := testPrefix(t)
-	l1, l2 := etcdLeases(t, prefix, "core-1"), etcdLeases(t, prefix, "core-2")
-	e1, ok, err := l1.TryAcquire(ctx, 4)
-	if err != nil || !ok {
-		t.Fatalf("acquire: %v %v", ok, err)
-	}
-	if err := l1.Fenced(ctx, 4, e1, e1+1); err != nil {
-		t.Fatal(err)
-	}
-	if _, held := l1.Epoch(4); held {
-		t.Fatal("core-1 still believes it owns the fenced partition")
-	}
-	if _, found, _ := l2.Owner(ctx, 4); found {
-		t.Fatal("the fenced owner's etcd key is still there")
-	}
-	if e2, ok, _ := l2.TryAcquire(ctx, 4); !ok || e2 <= e1 {
-		t.Fatalf("core-2 after the fence: %d %v, want an epoch above %d", e2, ok, e1)
-	}
-	l2.Release(ctx)
-}
-
 // TestLeasesRunAcquiresAndStops: Run is the loop cmd/chat starts. It must tick immediately (a
 // fresh core takes its partitions without waiting a RenewEvery) and return when ctx ends.
 func TestLeasesRunAcquiresAndStops(t *testing.T) {

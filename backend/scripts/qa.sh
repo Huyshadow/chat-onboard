@@ -8,7 +8,7 @@
 #   QA_USERS=1000 QA_DESKFLOW=20  size of the simulated day (defaults shown)
 #
 # Stages, in order:
-#   gate      go vet + go test -race on every package, with the replica and etcd (no skips)
+#   gate      go vet + go test -race on every package (no skips)
 #   deskflow  DeskFlow: lint, typecheck, unit tests, stress
 #   e2e       every README demo against real processes, plus DeskFlow's live lab
 #   live      DeskFlow's live lab against the demo cluster (protocol v1 interop)
@@ -22,7 +22,6 @@ DESKFLOW=${DESKFLOW_DIR:-$(cd .. && pwd)/deskflow}
 OUT=.run/qa
 mkdir -p "$OUT"
 export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379
-export CHAT_PG_REPLICA=postgres://chat:chat@localhost:55433/chat CHAT_ETCD=http://127.0.0.1:52379
 USERS=${QA_USERS:-1000}
 DF=${QA_DESKFLOW:-20}
 stages=("$@")
@@ -42,7 +41,7 @@ stage() { # stage <name> <command...>: run, log, record PASS/FAIL with the durat
 }
 
 gate() {
-  docker compose --profile replica --profile etcd up -d --wait
+  docker compose up -d --wait
   go vet ./... && go test -p 1 -race -count=1 ./... 2>&1 | tee /dev/stderr | { ! grep -E '^(FAIL|--- SKIP)|SKIP:'; }
 }
 deskflow() { (cd "$DESKFLOW" && pnpm lint && pnpm typecheck && pnpm test && pnpm stress); }

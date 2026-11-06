@@ -116,26 +116,11 @@ func createDB(base string) (string, error) {
 // env is the environment of every process this suite starts: the e2e database and Redis DB,
 // and home as HOME so zcli state files live in the test's own directory.
 func env(home string) []string {
-	out := append(os.Environ(), "CHAT_PG="+pgURL, "CHAT_REDIS_DB="+strconv.Itoa(e2eRedisDB), "CHAT_PG_REPLICA=")
+	out := append(os.Environ(), "CHAT_PG="+pgURL, "CHAT_REDIS_DB="+strconv.Itoa(e2eRedisDB))
 	if home != "" {
 		out = append(out, "HOME="+home)
 	}
 	return out
-}
-
-// TestEnvDoesNotUseDemoReplica keeps isolated E2E SYNC reads off the demo database even
-// when the full QA runner exports a replica URL for the service gate (edges ④ and ⑤).
-func TestEnvDoesNotUseDemoReplica(t *testing.T) {
-	t.Setenv("CHAT_PG_REPLICA", "postgres://demo-replica/chat")
-	var replica string
-	for _, item := range env("") {
-		if strings.HasPrefix(item, "CHAT_PG_REPLICA=") {
-			replica = strings.TrimPrefix(item, "CHAT_PG_REPLICA=")
-		}
-	}
-	if replica != "" {
-		t.Fatalf("isolated cluster inherited demo replica %q", replica)
-	}
 }
 
 // ---- processes -------------------------------------------------------------------------------

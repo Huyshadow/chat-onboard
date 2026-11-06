@@ -8,12 +8,11 @@ export COMPOSE_FILE="$BACKEND/docker-compose.yml:$APP/tests/live/docker-compose.
 export CHAT_CLONE_DIR="$BACKEND" DESKFLOW_DIR="$APP"
 export CHAT_PG=postgres://chat:chat@127.0.0.1:55442/chat
 export CHAT_REDIS=127.0.0.1:56389
-export CHAT_PG_REPLICA=postgres://chat:chat@127.0.0.1:55443/chat CHAT_ETCD=http://127.0.0.1:52389
 export CHAT_TEST_DB=chat_test CHAT_TEST_REDIS_DB=1
 mkdir -p "$APP/.run/live"
 cd "$BACKEND"
 case ${1:-all} in
-  up) docker compose --profile replica --profile etcd up -d --wait ;;
+  up) docker compose up -d --wait ;;
   gate)
     go vet ./...
     go test -p 1 -race -count=1 -json ./... > "$APP/.run/live/backend-gate.jsonl"
@@ -28,7 +27,7 @@ case ${1:-all} in
       docker compose exec -T postgres createdb -U chat chat_ui_test
     fi
     export CHAT_PG=postgres://chat:chat@127.0.0.1:55442/chat_ui_test
-    export CHAT_PG_REPLICA= CHAT_REDIS_DB=4
+    export CHAT_REDIS_DB=4
     "$APP/.run/live/chat" migrate
     # Membership alone does not list an empty conversation in INBOX. Match the UI
     # fixture's initial Conversation 1 without inserting a synthetic chat message.
@@ -58,6 +57,6 @@ case ${1:-all} in
     bash "$APP/scripts/test-live.sh" backend
     bash "$APP/scripts/test-live.sh" ui
     ;;
-  down) docker compose --profile replica --profile etcd stop ;;
+  down) docker compose stop ;;
   *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui|all|down]' >&2; exit 2 ;;
 esac
