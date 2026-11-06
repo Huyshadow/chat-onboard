@@ -66,15 +66,21 @@ internal/
       etcd/                       alternate lease backend
       filesystem/                 media blobs, scanner, preview
   cs/
-    application/session/          core selection, retry budget, rate limit, cursor coalescing; ports.go
+    application/session/          pure policies: core selection order, retry budget, rate limit, cursor coalescing (no I/O, so no ports.go unless a policy later needs one)
     adapters/
       tcp/                        listener, framing, v1/v2/v3 compat, ERROR.ref rewriting
       redis/                      presence registration, delivery subscription
       corehttp/                   HTTP client for core (implements session ports)
   client/
-    application/                  PendingMessage, StateSnapshot, outbox, sync, retry, crypto coordination, upload; ports.go
+    application/                  semantic client engine (like frontend chat/application/engine.ts): PendingMessage,
+                                  StateSnapshot, State mutations, outbox pump, sync, retry, when-to-seal decisions; ports.go
     adapters/
-      tcp/  http/  filesystem/  crypto/ (former internal/e2ee)  terminal/
+      tcp/                        frames <-> engine events/commands (like frontend chat/adapters/server/engine.ts)
+      http/                       media upload, key-directory calls
+      filesystem/                 state file codec (JSON), atomic/fsync writes
+      e2ee/                       cryptographic primitives (former internal/e2ee, package name e2ee kept)
+      cryptosession/              former cli.Crypto: sessions, sender keys, mailbox, key-file persistence
+      terminal/                   stdin commands and rendering
   tools/
     load/                         flat package, no application layer
     sim/                          flat package, no application layer
@@ -100,7 +106,7 @@ The import-graph test `internal/architecture/dependencies_test.go` is rewritten 
 | --- | --- |
 | `internal/domain/...` | stdlib, other `internal/domain/...` (no cycles) |
 | `internal/contract/...` | stdlib, other `internal/contract/...` |
-| `internal/platform/...` | stdlib, `internal/contract/...`, external libraries other than storage and transport SDKs (pgx, go-redis) |
+| `internal/platform/...` | stdlib, `internal/contract/...`, `github.com/google/uuid`. Not pgx or go-redis |
 | `internal/<unit>/application/<x>` | stdlib, `internal/domain/...`, `internal/platform/breaker`, `internal/platform/ring`, files of its own package, the allowlist `github.com/google/uuid` and `golang.org/x/sync/singleflight`. **No** other application package (even in the same unit), adapters, contract, other units, or SDKs |
 | `internal/<unit>/adapters/...` | its own unit's `application/...` and `adapters/...`, `internal/domain/...`, `internal/contract/...`, `internal/platform/...`, external SDKs, `migrations` (core postgres only) |
 | `internal/tools/...` | `internal/client/...`, `internal/domain/...`, `internal/contract/...`, `internal/platform/...`, external libraries |
@@ -111,8 +117,8 @@ The import-graph test `internal/architecture/dependencies_test.go` is rewritten 
 In addition:
 
 - **Units are isolated.** `core`, `cs` and `client` never import one another. `tools` may import only `client`.
-- **Server units can't reach client crypto.** The transitive check `TestServerCannotImportClientCrypto` stays, with roots `internal/core` and `internal/cs` and target `internal/client/adapters/crypto` (plus `internal/e2ee` while it still exists).
-- `legacy.json` and `legacy-ceiling.json` are re-keyed to the new task IDs (R0 to R11, stored as integers 100 to 111 so the JSON format stays the same). Rows may only be removed. R11 requires both files to be empty.
+- **Server units can't reach client crypto.** The transitive check `TestServerCannotImportClientCrypto` stays, with roots `internal/core` and `internal/cs` and targets `internal/client/adapters/e2ee` and `internal/client/adapters/cryptosession` (plus `internal/e2ee` while it still exists).
+- `legacy.json` and `legacy-ceiling.json` are re-keyed to the new task IDs. The JSON format doesn't change: the `task` field holds an integer code (R0 = 100, R1 = 101, R2 = 102, R3a to R3d = 103 to 106, R4 = 107, R5 = 108, R6a = 109, R6b = 110, R7 = 111, R8 = 112, R9a = 113, R9b = 114, R10 = 115, R11 = 116), and `readAllowances` accepts only 100 to 116. Rows may only be removed. R11 requires both files to be empty.
 
 ## Package disposition
 
@@ -135,8 +141,8 @@ In addition:
 | `auth`, `tlsx`, `breaker`, `ring`, `httpx` | `platform/auth`, `platform/tlsx`, `platform/breaker`, `platform/ring`, `platform/httpx` |
 | `metrics`, `trace` | `platform/observability/metrics`, `platform/observability/trace` |
 | `cs` | `cs/application/session` and `cs/adapters/{tcp,redis,corehttp}`. The legacy files at the `internal/cs` root are removed in R8 |
-| `cli` | `client/application` and `client/adapters/{tcp,http,filesystem,terminal}` |
-| `e2ee` | `client/adapters/crypto` |
+| `cli` | `client/application` and `client/adapters/{tcp,http,filesystem,cryptosession,terminal}` |
+| `e2ee` | `client/adapters/e2ee` |
 | `load`, `sim` | `tools/load`, `tools/sim` |
 | `testenv`, `migrations` | stay |
 

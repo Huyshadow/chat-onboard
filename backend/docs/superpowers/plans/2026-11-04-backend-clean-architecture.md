@@ -1,5 +1,8 @@
 # Whole-backend Clean Architecture Implementation Plan
 
+> **Superseded 2026-11-06:** remaining Tasks 3–14 are replaced by [Backend unit layout plan](2026-11-06-backend-units-layout.md) (tasks R0–R11). Tasks 1–2 history kept below.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Spec and plan accepted by the user on 2026-11-04. Native execution selected in the implementation session, with one draft stacked PR per task. Kafka was removed first (see [Remove Kafka](2026-11-05-remove-kafka.md)), so this plan covers direct delivery only and Task 7 below is removed.
 
 **Goal:** Refactor every Go backend capability into explicit domain, application, adapter, and infrastructure layers while preserving current behavior.
