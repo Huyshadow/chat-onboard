@@ -37,6 +37,7 @@ Done when:
 - Test helper `frontend/tests/helpers/dal-link.ts`: `openDalLink(dir?, key?)` runs the real DB runtime over an encrypted temp-file database (user `bob`) and exposes `client: PortClient`, `databases: ChatDatabase[]`, `shutdown()`, `close()`. Reopen = `shutdown()` then `openDalLink(sameDir, sameKey)`.
 - `fake-indexeddb` 6.2.5 is already a dev dependency. Vitest `node` project includes `tests/unit/**`, `tests/contract/**`, `tests/web/**`. Playwright `testDir` is `tests/e2e`.
 - Boundaries (`tests/unit/extraction/architecture-boundaries.test.ts`): `src/chat/adapters` may not import the renderer, main or db worker. So the new adapter must not import `cache-db.ts`; it copies the small `done()` / `committed()` helpers and conventions (one migration step per version, `onversionchange` → close, `onblocked` → error).
+- `tsconfig.json` typechecks `src/chat` with lib `ES2023` only (no DOM). IDB-using files and their tests get their own `tsconfig.browser-store.json` (lib DOM) and are excluded from `tsconfig.json`.
 - `OutboxEntry.attachment.source` is an opaque, session-scoped id (`AttachmentSourceRegistry` maps it to a file path on desktop).
 
 ## 4. Units
@@ -70,7 +71,7 @@ Unknown conversation → `{ messages: [], hasMore: false }`. Outbox rows are nev
 ### 4.3 `adapters/storage/blob-source-registry.ts`
 
 ```ts
-export interface BlobSourceRegistry { register(blob: Blob): string; resolve(source: string): Blob | null }
+export interface BlobSourceRegistry { register(blob: Blob): string; resolve(source: string): Blob | null; clear(): void }
 export function createBlobSourceRegistry(): BlobSourceRegistry   // source = crypto.randomUUID()
 ```
 
@@ -156,11 +157,12 @@ Cases compare only fields both backends store: `StoredMessage` minus `serverMsgI
 | C12 | writes are serialized | `append` (cursor 5) then `save` (that conv cursor 5) issued back to back, both awaited later → reopen cursor 5 and messages 1–5 present |
 | C13 | refused write reports and recovers | `breakNextWrite()`; `append` → `ok false`; next `append` → `ok true`; `breakNextWrite()`; `save` → `ok false`; next `save` → `ok true` |
 | C14 | outbox attachment round-trip | outbox entry with fixture attachment → reopen → same `name,size,mime`, and `sameAttachment(old, new)` true |
+| C16 | unknown attachment source | save with an attachment whose source is not registered → `{ ok: false }`, earlier outbox unchanged after reopen |
 | C15 | coordinator end to end | run `createPersistenceCoordinator` over the store: 450 messages for conv 1 (3 pages), `saveState()`, `flush()` → `true`; reopen → cursor 450, history last page ends at 450 |
 
 C9 also guards against an "upsert convs" bug turning into "replace convs". C15 is the persistence-harness flow generalised to any `ChatPersistence`.
 
-### 5.3 chat-session tests (`frontend/tests/unit/chat/chat-session-store.test.ts`, fake-indexeddb)
+### 5.3 chat-session tests (`frontend/tests/contract/chat-session-store.test.ts`, fake-indexeddb)
 
 S1 same `user@server` → same `deviceId` and `dbName` across reopen; S2 two identities → different records; S3 `lastActive` bumps on `resolve`; S4 `forget` removes the record and deletes the identity database (a store opened on it before is empty when opened again after close); S5 record contains only `identity, deviceId, dbName, lastActive` (no credential-like field).
 
