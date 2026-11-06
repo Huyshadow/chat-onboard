@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 )
 
@@ -46,7 +46,7 @@ func TestHugeReceiptSnapshotDropped(t *testing.T) {
 	srv, _ := e.startCore(t, "core-1")
 	body := strings.Repeat(`<`, 4000)
 	for i := int64(1); i <= 20; i++ {
-		if _, _, err := e.st.Append(ctx, store.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: sequencer.PartitionOf(1),
+		if _, _, err := e.st.Append(ctx, store.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: conversation.PartitionOf(1),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprint("r-", i), Body: body}); err != nil {
 			t.Fatal(err)
 		}

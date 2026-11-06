@@ -7,7 +7,6 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/testenv"
-	"github.com/jackc/pgx/v5"
 )
 
 // fixture is one test's pool on a freshly reset database plus the Conversation Log over it, so a
@@ -53,32 +52,5 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Listen holds one connection in LISTEN on channel and calls fn with each notification's payload
-// until ctx ends. The notification tests use it; the sweeper's Listen is still in the legacy store.
-func (f fixture) Listen(ctx context.Context, channel string, onReady func(), fn func(payload string)) error {
-	pc, err := f.pgx.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	conn := pc.Hijack()
-	defer conn.Close(context.Background())
-	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
-		return err
-	}
-	if onReady != nil {
-		onReady()
-	}
-	for {
-		n, err := conn.WaitForNotification(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		}
-		fn(n.Payload)
 	}
 }

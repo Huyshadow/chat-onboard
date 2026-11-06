@@ -357,3 +357,23 @@ func legacyBridge(pkg, imp string) bool {
 	target := classify(strings.TrimPrefix(imp, module))
 	return target.Unit != "" || target.Layer == "domain" || target.Layer == "contract" || target.Layer == "platform" || target.Layer == "tools"
 }
+
+// TestOwnershipHasNoBackendImports (R4): the ownership policy (fair share, hand-off cooldown,
+// fencing decisions) lives in core/application/chat and reaches Redis or etcd only through the
+// LeaseBackend and PeerDirectory ports. If it ever imports a client library, the policy is no
+// longer testable against a fake backend and the layer rule is a dead letter.
+func TestOwnershipHasNoBackendImports(t *testing.T) {
+	graph, err := readGraph("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imports, ok := graph["internal/core/application/chat"]
+	if !ok || len(imports) == 0 {
+		t.Fatal("graph has no imports for core/application/chat: the check would pass vacuously")
+	}
+	for imp := range imports {
+		if strings.Contains(imp, "go-redis") || strings.Contains(imp, "etcd") || imp == "net/http" {
+			t.Errorf("core/application/chat imports %s; ownership must stay behind its ports", imp)
+		}
+	}
+}

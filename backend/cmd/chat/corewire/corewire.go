@@ -9,16 +9,20 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
+	appconv "github.com/huydang/backend/internal/core/application/conversation"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
+	goredis "github.com/redis/go-redis/v9"
 )
 
 // Config holds the core's legacy dependencies. Node and Addr identify this core to other cores.
@@ -26,8 +30,8 @@ type Config struct {
 	Node   string
 	Addr   string
 	Store  *store.Store
-	Seq    *sequencer.Sequencer
-	Leases *sequencer.Leases
+	Seq    *appchat.Sequencer
+	Leases *appchat.OwnershipManager
 	Fanout *fanout.Fanout
 	Inbox  *inbox.Inbox
 
@@ -76,7 +80,7 @@ func New(cfg Config) *Core {
 	bulk := httpchat.NewBulkheads(cfg.MaxFanouts, cfg.MaxReceipts)
 	send := appchat.NewSendService(appchat.SendDeps{
 		Node: cfg.Node, Members: cfg.Members, Modes: cfg.Store, Attachments: attachments{cfg.Store},
-		Owners: cfg.Leases, Epochs: cfg.Store, Seq: cfg.Seq.Core(),
+		Owners: cfg.Leases, Epochs: cfg.Store, Seq: cfg.Seq,
 		Forward: httpchat.NewForwarder(cfg.Node, cfg.AuthSecret),
 		Deliver: bulk.Scheduler(func(ctx context.Context, m chat.Message) error {
 			return cfg.Fanout.Deliver(ctx, httpchat.MessageToContract(m))
@@ -163,3 +167,14 @@ type receiptMetrics struct{}
 
 func (receiptMetrics) Shed()       { metrics.ReceiptsShed.Add(1) }
 func (receiptMetrics) SenderLoad() { metrics.ReceiptSenderLoads.Add(1) }
+
+// RedisLeases is the ownership manager with leases and the live-core directory in Redis.
+func RedisLeases(rdb *goredis.Client, node, addr string, onLost func(p int)) *appchat.OwnershipManager {
+	b := redisadapter.NewLeases(rdb)
+	return appchat.NewOwnership(node, addr, b, b, onLost)
+}
+
+// Members is the membership cache over st, invalidated by the conv_members NOTIFYs.
+func Members(st *store.Store, ttl time.Duration) *appconv.MembershipCache {
+	return appconv.NewMembershipCache(st, postgres.NewMembershipEvents(st.Pool), ttl)
+}

@@ -56,9 +56,15 @@ type DeliveryScheduler interface {
 	Schedule(ctx context.Context, m chat.Message)
 }
 
-// MessageReader reads a page of the Conversation Log from the primary.
+// MessageReader reads a page of the Conversation Log. The primary and the read replica both
+// satisfy it.
 type MessageReader interface {
 	Range(ctx context.Context, convID, fromSeq int64, limit int) ([]chat.Message, error)
+}
+
+// SeqReader reads the highest seq written for a conversation, always from the primary.
+type SeqReader interface {
+	MaxSeq(ctx context.Context, convID int64) (int64, error)
 }
 
 // InboxReader reads the per-user sidebar and the per-conversation receipt snapshot.
@@ -120,7 +126,34 @@ type ReceiptMetrics interface {
 	SenderLoad() // one sender-range lookup went to Postgres
 }
 
-// SeqReader reads the highest sequence written for a conversation from the primary.
-type SeqReader interface {
-	MaxSeq(ctx context.Context, convID int64) (int64, error)
+// Peer is one live core as it announced itself in the directory.
+type Peer struct {
+	Node string
+	Addr string
+}
+
+// LeaseBackend is where partition leases live (ZL-M8 A16). Two implementations exist, which is
+// what justifies an interface in a repo that otherwise has none: Redis (Lua scripts; a single
+// node, so its epoch counter can be lost and is repaired from Postgres) and etcd (Raft-replicated,
+// its revision is a linearizable, ever-growing epoch). Everything above it (fair share, hand-off,
+// the SEND use case's use) is the same for both, and so is the safety argument: Postgres refuses
+// any write with an older epoch. Epoch 0 from Acquire means someone else holds p.
+type LeaseBackend interface {
+	Acquire(ctx context.Context, p int, node, addr string) (epoch int64, ok bool, err error)
+	Renew(ctx context.Context, p int, me conversation.Owner) (bool, error)
+	Release(ctx context.Context, p int, me conversation.Owner) error
+	Fence(ctx context.Context, p int, me conversation.Owner, seen int64) error
+	Owner(ctx context.Context, p int) (conversation.Owner, bool, error)
+	Owners(ctx context.Context) ([]conversation.Owner, error) // the current owner of every held partition
+}
+
+// PeerDirectory is the live-core directory fair share reads: a liveness hint, not a safety
+// property. It stays in Redis whichever LeaseBackend is used.
+type PeerDirectory interface {
+	// Heartbeat (re)announces self for one more LeaseTTL and prunes entries that ran out.
+	Heartbeat(ctx context.Context, self Peer) error
+	// LivePeers lists every core whose entry has not run out.
+	LivePeers(ctx context.Context) ([]Peer, error)
+	// Leave removes self from the directory (graceful shutdown).
+	Leave(ctx context.Context, self Peer) error
 }

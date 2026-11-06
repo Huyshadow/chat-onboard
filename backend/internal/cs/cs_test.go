@@ -3,6 +3,7 @@ package cs
 import (
 	"context"
 	"encoding/json"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net"
 	"net/http/httptest"
 	"testing"
@@ -13,7 +14,6 @@ import (
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/redis/go-redis/v9"
@@ -60,8 +60,8 @@ func startStackWith(t *testing.T, tweak func(*Config)) stack {
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
 	ib := inbox.New(rdb)
-	seq := sequencer.New(st)
-	leases := sequencer.NewLeases(rdb, "core-1", "http://unused", seq.Forget)
+	seq := appchat.NewSequencer(st.Messages())
+	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
 	cfg := Config{Node: "cs-1", Registry: reg, Redis: rdb, MediaURL: "http://media.test"}
 	tweak(&cfg)

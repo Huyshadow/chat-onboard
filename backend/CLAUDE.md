@@ -28,7 +28,8 @@ internal/cs     client TCP sessions, compatibility, routing to cores
 internal/core/adapters/http/chat HTTP handlers of the core (SEND, SYNC, INBOX, receipts)
 internal/core/application/chat use cases: sequencing, send, sync, receipts
 cmd/chat/corewire wiring of the chat plane from the legacy stores
-internal/sequencer partition ownership and lease epochs
+internal/core/adapters/{redis,etcd} lease, peer-directory and fan-out backends (ownership policy lives in core/application/chat)
+internal/core/application/conversation membership cache
 internal/store Postgres source of truth, outbox, media, audit log
 internal/fanout inbox pointers and CS delivery
 internal/relay  durable outbox recovery
@@ -43,7 +44,7 @@ deploy/, scripts/, migrations/ local infrastructure and operations
 
 ## Non-negotiable invariants
 
-- `sequencer.Partitions` is fixed at 16; leases and epoch fencing follow `conv_id % 16`.
+- `conversation.Partitions` is fixed at 16; leases and epoch fencing follow `conv_id % 16`.
 - `store.Append` keeps dedupe, Postgres epoch fencing, message insert, outbox insert, and optional
   notify in one transaction, in that order. Recall blanks the original in that transaction.
   ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.

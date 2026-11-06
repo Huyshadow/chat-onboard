@@ -12,15 +12,16 @@ import (
 	"time"
 
 	"github.com/huydang/backend/cmd/chat/corewire"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
+	appconv "github.com/huydang/backend/internal/core/application/conversation"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/keys"
 	"github.com/huydang/backend/internal/media"
-	"github.com/huydang/backend/internal/members"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/relay"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 )
 
@@ -73,14 +74,14 @@ func runCore(ctx context.Context, args []string) error {
 	st.SkipNotify = true
 	rdb := redisClient()
 	defer rdb.Close()
-	if n, err := st.PartitionCount(ctx); err != nil || n != sequencer.Partitions {
-		return fmt.Errorf("partition_epoch has %d rows (err %v), the code expects %d: the schema and sequencer.Partitions disagree", n, err, sequencer.Partitions)
+	if n, err := st.PartitionCount(ctx); err != nil || n != conversation.Partitions {
+		return fmt.Errorf("partition_epoch has %d rows (err %v), the code expects %d: the schema and conversation.Partitions disagree", n, err, conversation.Partitions)
 	}
 
 	reg := registry.New(rdb)
 	ib := inbox.New(rdb)
-	seq := sequencer.New(st)
-	leases := sequencer.NewLeases(rdb, *node, *advertise, seq.Forget)
+	seq := appchat.NewSequencer(st.Messages())
+	leases := corewire.RedisLeases(rdb, *node, *advertise, seq.Forget)
 	if err := leases.Claim(ctx); err != nil {
 		return err
 	}
@@ -91,7 +92,7 @@ func runCore(ctx context.Context, args []string) error {
 		leases.Run(leaseCtx)
 	}()
 	defer stopLeases()
-	mem := members.New(st, members.DefaultTTL)
+	mem := corewire.Members(st, appconv.DefaultTTL)
 	metrics.Gauge("members_loads", func() any { return mem.Loads() })
 	fan := fanout.New(mem, reg, ib, rdb)
 	cfg := corewire.Config{Node: *node, Addr: *advertise, Store: st, Seq: seq,
@@ -169,8 +170,8 @@ func advertiseFor(listen string) string {
 // membership cache invalidation and the outbox sweeper. The lease loop is NOT here: it must
 // outlive the HTTP drain (see runCore). Wait on the returned group during shutdown, before
 // releasing leases.
-func startBackground(ctx context.Context, st *store.Store, mem *members.Cache, fan *fanout.Fanout,
-	seq *sequencer.Sequencer) *sync.WaitGroup {
+func startBackground(ctx context.Context, st *store.Store, mem *appconv.MembershipCache, fan *fanout.Fanout,
+	seq *appchat.Sequencer) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	wg.Go(func() { seq.RunEviction(ctx, 10*time.Minute) })
 	wg.Go(func() { mem.Listen(ctx, nil) })

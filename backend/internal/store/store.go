@@ -82,26 +82,6 @@ func (s *Store) Messages() *postgres.Messages {
 	return m
 }
 
-// IsMember answers the Router's authorize question: may this user write to / read this conv?
-// Every request path checks it, because the client is never trusted with access decisions.
-func (s *Store) IsMember(ctx context.Context, convID int64, user string) (bool, error) {
-	var ok bool
-	err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2)`,
-		convID, user).Scan(&ok)
-	return ok, err
-}
-
-// Members lists who should receive a message in conv (input to Fan-out). Real systems
-// cache this and invalidate on a membership event (Kafka topic group.membership in §2b.3).
-func (s *Store) Members(ctx context.Context, convID int64) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT user_id FROM conv_members WHERE conv_id = $1`, convID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
 // MaxSeq returns the highest seq written for conv (0 if none); see postgres.Messages.MaxSeq.
 func (s *Store) MaxSeq(ctx context.Context, convID int64) (int64, error) {
 	return s.Messages().MaxSeq(ctx, convID)
@@ -163,42 +143,6 @@ func (m NewMessage) ToDomain() chat.NewMessage {
 
 // OutboxChannel is the LISTEN/NOTIFY channel that announces new outbox rows.
 const OutboxChannel = postgres.OutboxChannel
-
-// Listen holds one connection in LISTEN on channel and calls fn with each notification's
-// payload until ctx ends (returns nil) or the connection fails (returns the error, so the
-// caller can reconnect). onReady is called once LISTEN is active; tests use it to avoid racing
-// the first notification.
-//
-// The connection is taken out of the pool for good (Hijack): a LISTENing connection keeps
-// receiving notifications, and handing it back to the pool would let a random query later
-// inherit that subscription.
-//
-// NOTIFY is fire-and-forget: a notification sent while this listener is reconnecting is simply
-// lost. That's why it only WAKES the sweeper early; the periodic poll is still the guarantee.
-func (s *Store) Listen(ctx context.Context, channel string, onReady func(), fn func(payload string)) error {
-	pc, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	conn := pc.Hijack()
-	defer conn.Close(context.Background())
-	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
-		return err
-	}
-	if onReady != nil {
-		onReady()
-	}
-	for {
-		n, err := conn.WaitForNotification(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		}
-		fn(n.Payload)
-	}
-}
 
 // DoneOutbox deletes the outbox row once fan-out for (conv, seq) succeeded. Deleting a row
 // that is already gone (the sweeper got there first, or a retry re-ran fan-out) is a no-op.

@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"github.com/huydang/backend/cmd/chat/corewire"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/platform/auth"
-	"github.com/huydang/backend/internal/sequencer"
 )
 
 var testSecret = []byte("router-test-secret-router-test-s")
@@ -66,7 +66,7 @@ func TestForwardIsResigned(t *testing.T) {
 	if code := postSigned(t, srv2.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-1", Body: "hi"}); code != http.StatusOK {
 		t.Fatalf("forwarded signed send = %d, want 200", code)
 	}
-	if _, owns := leases2.Epoch(sequencer.PartitionOf(1)); owns {
+	if _, owns := leases2.Epoch(conversation.PartitionOf(1)); owns {
 		t.Fatal("core-2 owns conv 1's partition: nothing was forwarded, the test proves nothing")
 	}
 }

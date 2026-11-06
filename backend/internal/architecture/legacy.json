@@ -70,16 +70,6 @@
     "task": 110
   },
   {
-    "package": "internal/members",
-    "import": "github.com/huydang/backend/internal/store",
-    "task": 107
-  },
-  {
-    "package": "internal/members",
-    "import": "golang.org/x/sync/singleflight",
-    "task": 107
-  },
-  {
     "package": "internal/registry",
     "import": "github.com/redis/go-redis/v9",
     "task": 112
@@ -93,16 +83,6 @@
     "package": "internal/relay",
     "import": "github.com/huydang/backend/internal/store",
     "task": 108
-  },
-  {
-    "package": "internal/sequencer",
-    "import": "github.com/huydang/backend/internal/store",
-    "task": 107
-  },
-  {
-    "package": "internal/sequencer",
-    "import": "github.com/redis/go-redis/v9",
-    "task": 107
   },
   {
     "package": "internal/sim",
