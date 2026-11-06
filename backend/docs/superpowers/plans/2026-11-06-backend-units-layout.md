@@ -366,9 +366,9 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 - `upTo` is clamped to MaxSeq inside the service, as `cursorRequest` does today. A false return from `Run` increments the `ReceiptsShed` metric, through a `ReceiptMetrics{ Shed() }` port.
 - Keep `maxSenderLoads = 4` and `DefaultMaxReceipts = 64` with their comments. The legacy `inbox.Inbox` gets a thin `CursorMove` mapping in the router-side adapter until R5.
 
-- [ ] **Step 1: Write the failing test `TestReadIsClampedAndOwnReceiptExcluded`** (fakes): reading up to 999 when MaxSeq is 5 marks 5. Also write `TestReceiptShedCounts`: a `Run` returning false increments Shed. Expected: compile failure.
-- [ ] **Step 2: Implement it and rewire the router.** Run `go test -p 1 -race -count=1 ./internal/router ./internal/core/...`, which must include `TestReadIsClamped` and `TestReceiptsHaveTheirOwnBulkhead`. Expected: PASS.
-- [ ] **Step 3: Gate and commit.** `scripts/ca-gate.sh R3c ./internal/core/... ./internal/router ./cmd/chat`. Commit: `refactor: extract receipt use cases`.
+- [x] **Step 1: Write the failing test `TestReadIsClampedAndOwnReceiptExcluded`** (fakes): reading up to 999 when MaxSeq is 5 marks 5. Also write `TestReceiptShedCounts`: a `Run` returning false increments Shed. Expected: compile failure.
+- [x] **Step 2: Implement it and rewire the router.** Run `go test -p 1 -race -count=1 ./internal/router ./internal/core/...`, which must include `TestReadIsClamped` and `TestReceiptsHaveTheirOwnBulkhead`. Expected: PASS.
+- [x] **Step 3: Gate and commit.** `scripts/ca-gate.sh R3c ./internal/core/... ./internal/router ./cmd/chat`. Commit: `refactor: extract receipt use cases`.
 
 ### Task R3d: Turn the router into `core/adapters/http/chat` (code 106)
 

@@ -135,26 +135,22 @@ const DefaultMaxFanouts = 256
 // the bulkhead can be wide; the Postgres side is capped separately by maxSenderLoads.
 const DefaultMaxReceipts = 64
 
-// maxSenderLoads is the most Postgres connections receipt lookups may hold at once: the rest of
-// the pool stays for SENDs and SYNCs whatever the receipt traffic.
-const maxSenderLoads = 4
-
 // Router serves the core HTTP API.
 type Router struct {
-	cfg      Config
-	client   *http.Client
-	breakers *breaker.Set  // one per owner core address (ZL-M6 WP5)
-	slots    chan struct{} // the fan-out bulkhead: one token per running background fan-out
-	receipts chan struct{} // the receipt bulkhead, apart so receipts never starve messages
-	senders  *senderCache  // "who sent (lo, hi]", loaded once per range for every reader
+	cfg          Config
+	client       *http.Client
+	breakers     *breaker.Set  // one per owner core address (ZL-M6 WP5)
+	slots        chan struct{} // the fan-out bulkhead: one token per running background fan-out
+	receiptSlots chan struct{} // the receipt bulkhead, apart so receipts never starve messages
 
 	mu     sync.Mutex // guards closed and bg.Add against Wait
 	closed bool
 	bg     sync.WaitGroup
 
-	send  *appchat.SendService  // the SEND use case (core/application/chat)
-	sync  *appchat.SyncService  // SYNC pages, replica-aware
-	inbox *appchat.InboxService // the sidebar
+	send     *appchat.SendService    // the SEND use case (core/application/chat)
+	sync     *appchat.SyncService    // SYNC pages, replica-aware
+	inbox    *appchat.InboxService   // the sidebar
+	receipts *appchat.ReceiptService // READ and DELIVERED
 }
 
 // New builds a Router. The HTTP client is for forwarding to the owner core; its short
@@ -174,8 +170,8 @@ func New(cfg Config) *Router {
 		cfg.Members = cfg.Store
 	}
 	rt := &Router{cfg: cfg, client: httpx.NewClient(forwardTimeout), slots: make(chan struct{}, cfg.MaxFanouts),
-		receipts: make(chan struct{}, cfg.MaxReceipts), senders: newSenderCache(),
-		breakers: breaker.NewSet(breaker.DefaultThreshold, breaker.DefaultCooldown, time.Now)}
+		receiptSlots: make(chan struct{}, cfg.MaxReceipts),
+		breakers:     breaker.NewSet(breaker.DefaultThreshold, breaker.DefaultCooldown, time.Now)}
 	rt.send = appchat.NewSendService(appchat.SendDeps{
 		Node: cfg.Node, Members: cfg.Members, Modes: cfg.Store, Attachments: routerAttachments{cfg.Store},
 		Owners: cfg.Leases, Epochs: cfg.Store, Seq: cfg.Seq.Core(),
@@ -186,6 +182,10 @@ func New(cfg Config) *Router {
 		Inbox: routerInbox{cfg.Inbox}, PageSize: proto.SyncPageSize,
 	})
 	rt.inbox = appchat.NewInboxService(routerInbox{cfg.Inbox})
+	rt.receipts = appchat.NewReceiptService(appchat.ReceiptDeps{
+		Members: cfg.Members, Seqs: cfg.Store, Cursors: routerInbox{cfg.Inbox}, Senders: cfg.Store,
+		Publisher: routerReceipts{cfg.Fanout}, Runner: routerReceiptRunner{rt}, Metrics: receiptMetrics{},
+	})
 	return rt
 }
 
@@ -247,7 +247,7 @@ func (rt *Router) background(job func(ctx context.Context)) bool {
 
 // receiptJob is background for receipt notifications, in the receipt bulkhead.
 func (rt *Router) receiptJob(job func(ctx context.Context)) bool {
-	return rt.runIn(rt.receipts, job)
+	return rt.runIn(rt.receiptSlots, job)
 }
 
 // runIn starts job if slots has room; both bulkheads share the shutdown wait.
@@ -463,89 +463,47 @@ func (rt *Router) authorize(w http.ResponseWriter, ctx context.Context, convID i
 	return true
 }
 
-// cursorRequest decodes and authorizes a READ or DELIVERED body and clamps up_to_seq to the
-// last real seq: the cursors only move forward, so one bogus huge value (bug or malice) would
-// pin them forever. ok=false means an error was already written.
-func (rt *Router) cursorRequest(w http.ResponseWriter, r *http.Request) (user string, in proto.ReadMsg, ok bool) {
-	user, _, ok = identity(r)
+// cursorRequest decodes a READ or DELIVERED body and identifies the caller. ok=false means an
+// error was already written. Authorization and the clamp of up_to_seq to the last real seq are
+// the receipt service's.
+func (rt *Router) cursorRequest(w http.ResponseWriter, r *http.Request) (caller identitydom.Caller, in proto.ReadMsg, ok bool) {
+	user, device, ok := identity(r)
 	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 || in.UpToSeq < 0 {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
-		return "", in, false
+		return caller, in, false
 	}
-	if !rt.authorize(w, r.Context(), in.ConvID, user, "") {
-		return "", in, false
-	}
-	last, err := rt.cfg.Store.MaxSeq(r.Context(), in.ConvID)
-	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
-		return "", in, false
-	}
-	in.UpToSeq = min(in.UpToSeq, last)
-	return user, in, true
+	return identitydom.Caller{User: user, Device: device}, in, true
 }
 
-// handleRead moves the user's read cursor (READ): the badge cursor (sharded by user) and the
-// receipt cursors (sharded by conv). Both are max-merges, so no partition owner is needed.
+// cursorAnswer writes the answer to a READ or DELIVERED: 204 once the cursors are stored, 403 for
+// a non-member, 503 retry for anything else.
+func cursorAnswer(w http.ResponseWriter, err error) {
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, appchat.ErrForbidden):
+		writeErr(w, http.StatusForbidden, proto.CodeForbidden, "")
+	default:
+		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
+	}
+}
+
+// handleRead moves the user's read cursor (READ).
 func (rt *Router) handleRead(w http.ResponseWriter, r *http.Request) {
-	user, in, ok := rt.cursorRequest(w, r)
+	caller, in, ok := rt.cursorRequest(w, r)
 	if !ok {
 		return
 	}
-	if err := rt.cfg.Inbox.MarkRead(r.Context(), user, in.ConvID, in.UpToSeq); err != nil {
-		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
-		return
-	}
-	rt.moveReceipts(w, r.Context(), user, in.ConvID, in.UpToSeq, in.UpToSeq)
+	cursorAnswer(w, rt.receipts.Read(r.Context(), caller, in.ConvID, in.UpToSeq))
 }
 
 // handleDelivered moves the user's delivered cursor (DELIVERED, ZL-M4).
 func (rt *Router) handleDelivered(w http.ResponseWriter, r *http.Request) {
-	user, in, ok := rt.cursorRequest(w, r)
+	caller, in, ok := rt.cursorRequest(w, r)
 	if !ok {
 		return
 	}
-	rt.moveReceipts(w, r.Context(), user, in.ConvID, in.UpToSeq, 0)
-}
-
-// moveReceipts stores the cursors before answering (so 204 means "stored") and, if they moved,
-// tells the senders of the newly covered messages after answering (decision 18).
-func (rt *Router) moveReceipts(w http.ResponseWriter, ctx context.Context, user string, conv, delivered, read int64) {
-	mv, err := rt.cfg.Inbox.MoveReceipts(ctx, user, conv, delivered, read)
-	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-	if mv.Moved() {
-		rt.notifyReceipt(user, conv, mv)
-	}
-}
-
-// notifyReceipt publishes a RECEIPT to the senders of messages in the moved range only, never
-// to every member: in a 1,000-member group that is the difference between O(n) and O(n²)
-// frames per round of reads (decision 16). Best-effort, on a detached context like fan-out.
-//
-// A full receipt bulkhead drops the notification (counted as receipts_shed): receipts are
-// best-effort by design, the next cursor move covers the same messages, and the SYNC snapshot
-// repairs a missed one. They have their own bulkhead so shedding them never touches messages.
-func (rt *Router) notifyReceipt(user string, conv int64, mv inbox.CursorMove) {
-	started := rt.receiptJob(func(ctx context.Context) {
-		lo, hi := mv.Range()
-		senders, err := rt.senders.get(ctx, conv, lo, hi, user, rt.cfg.Store.SendersIn)
-		if err != nil || len(senders) == 0 {
-			if err != nil {
-				slog.Warn("receipt: sender lookup failed; the SYNC snapshot will repair it", "conv", conv, "err", err)
-			}
-			return
-		}
-		rc := proto.ReceiptMsg{ConvID: conv, User: user, DeliveredSeq: mv.DeliveredTo, ReadSeq: mv.ReadTo}
-		if err := rt.cfg.Fanout.DeliverReceipt(ctx, rc, senders); err != nil {
-			slog.Warn("receipt: publish incomplete; the SYNC snapshot will repair it", "conv", conv, "err", err)
-		}
-	})
-	if !started {
-		metrics.ReceiptsShed.Add(1)
-	}
+	cursorAnswer(w, rt.receipts.Delivered(r.Context(), caller, in.ConvID, in.UpToSeq))
 }
 
 // handleSync returns one page of messages after from_seq (SYNC_MESSAGES, edge ⑭). Reads go
