@@ -1,6 +1,8 @@
 # Whole-backend Clean Architecture design
 
 Date: 2026-11-04
+> **Layout amended 2026-11-06:** the target layout, dependency matrix and task sequence are superseded by [Unit layout amendment](2026-11-06-backend-units-layout-design.md) (mirror the frontend: runtime unit → application/adapters). Invariants, seams and verification in this document remain in force.
+
 Status: Spec and implementation plan accepted by the user on 2026-11-04 after review; implementation deferred to a new session.
 Repository: backend
 Worktree: `/Users/lap15231/.codex/worktrees/16e9/chat-onboard/backend`
