@@ -6,4 +6,4 @@ Use the existing real Postgres/Redis, process E2E, frontend live lab, TCP/HTTP t
 
 Main has removed etcd and replicas: preserve those removals in every rebased branch, adjust gate prerequisites and remove exactly their seven obsolete baseline names. Keep architecture allowances empty at the tip and all dependency rules intact. Keep the two legacy-named guard tests because their current assertions still enforce zero allowances and no legacy escape hatch.
 
-Record branch SHAs, exact commands, pass/fail/skip counts and original failed attempts. Investigate failures before reruns. Review the whole diff independently. Publish stacked PRs: R0 targets main and each successor targets its predecessor, preserving a merge path into main. No merges or DeskFlow source edits.
+Record branch SHAs, exact commands, pass/fail/skip counts and original failed attempts. Investigate failures before reruns. Review the whole diff independently. Publish one cumulative PR from R11 to main containing the whole stack, per the user’s explicit clarification. No merges or DeskFlow source edits.

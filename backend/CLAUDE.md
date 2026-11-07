@@ -31,7 +31,7 @@ internal/cs/application/session CS policies: retry budget, SEND rate limit, core
 internal/core/adapters/http/chat HTTP handlers of the core (SEND, SYNC, INBOX, receipts)
 internal/core/application/chat use cases: sequencing, send, sync, receipts
 cmd/chat/corewire wiring of the chat plane
-internal/core/adapters/{redis,etcd} lease, peer-directory and fan-out backends (ownership policy lives in core/application/chat)
+internal/core/adapters/redis lease, peer-directory and fan-out backends (ownership policy lives in core/application/chat)
 internal/core/application/conversation membership cache
 internal/core/adapters/postgres Postgres source of truth: messages and outbox, membership, media, saga jobs, keys and mailbox, the hash-chained audit log
 internal/core/application/{identity,audit} key directory, mailbox and E2EE-mode use cases; audit record, verify and tail

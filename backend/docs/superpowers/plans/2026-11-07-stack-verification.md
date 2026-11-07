@@ -36,4 +36,4 @@
 
 ### Task 4: Review and publish
 - [ ] Resolve important independent review findings; record exact evidence and remaining limits.
-- [ ] Commit scoped changes and handoff; re-fetch main and verify ancestry; push stack and create stacked PRs with accurate descriptions.
+- [ ] Commit scoped changes and handoff; re-fetch main and verify ancestry; push the R11 tip and create one cumulative PR to main with accurate verification status.

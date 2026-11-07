@@ -4,7 +4,7 @@ The backend follows the same clean architecture as the frontend (`frontend/docs/
 
 ```mermaid
 flowchart TD
-  Cmd[cmd/chat: composition roots, flags, lifecycle] --> CoreA[core/adapters: HTTP, Postgres, Redis, etcd, filesystem]
+  Cmd[cmd/chat: composition roots, flags, lifecycle] --> CoreA[core/adapters: HTTP, Postgres, Redis, filesystem]
   Cmd --> CsA[cs/adapters: TCP, Redis, core HTTP client]
   Cmd --> ClientA[client/adapters: TCP, HTTP, filesystem, e2ee, cryptosession, terminal]
   CoreA --> CoreApp[core/application: chat, conversation, delivery, media, identity, audit]
@@ -27,8 +27,8 @@ Arrows show source dependencies. An application package never imports an adapter
 | Capability | Policy and ports | Adapters and composition |
 | --- | --- | --- |
 | Ordering, ACK, dedupe, recall (the atomic append) | `core/application/chat`: `send.go`, `sequencer.go`, `errors.go`, `modes.go`, `ports.go`; `domain/chat` | `core/adapters/postgres`: `messages.go` (`Append`), `recall.go`, `outbox.go`, `pool.go`; composed in `cmd/chat/corewire` and `cmd/chat/core.go` |
-| Sync, history pages, inbox, read receipts | `core/application/chat`: `sync.go`, `inbox.go`, `receipts.go`, `senders.go` | `core/adapters/postgres` (`reads.go`, replica reads), `core/adapters/redis` (`inbox.go`, `receipts.go`), `core/adapters/http/chat` |
-| Conversation ownership: 16 partitions, leases, fencing, fair share | `core/application/chat/ownership.go`; `domain/conversation` (`Partitions`, `PartitionOf`, `Owner`) | `core/adapters/redis` (`leases.go`, `peers.go`), `core/adapters/etcd` (`leases.go`), `core/adapters/http/chat/forward.go` (one-hop forward) |
+| Sync, history pages, inbox, read receipts | `core/application/chat`: `sync.go`, `inbox.go`, `receipts.go`, `senders.go` | `core/adapters/postgres` (`reads.go`, primary reads), `core/adapters/redis` (`inbox.go`, `receipts.go`), `core/adapters/http/chat` |
+| Conversation ownership: 16 partitions, leases, fencing, fair share | `core/application/chat/ownership.go`; `domain/conversation` (`Partitions`, `PartitionOf`, `Owner`) | `core/adapters/redis` (`leases.go`, `peers.go`), `core/adapters/http/chat/forward.go` (one-hop forward) |
 | Membership cache and encryption mode | `core/application/conversation`: `cache.go`, `ports.go` | `core/adapters/postgres/membership.go` (NOTIFY invalidation in `listen.go`) |
 | Direct delivery, fan-out bulkheads, outbox sweeper | `core/application/delivery`: `fanout.go`, `scheduler.go`, `sweeper.go`, `receipts.go` | `core/adapters/redis` (`publisher.go`, `recipients.go`, `presence.go`), `core/adapters/postgres/outbox.go` |
 | Media upload, download, processing saga | `core/application/media`: `upload.go`, `download.go`, `job.go`, `processor.go`, `attachments.go` | `core/adapters/http/media`, `core/adapters/filesystem` (`blobs.go`, `scanner.go`, `preview.go`), `core/adapters/postgres` (`media.go`, `jobs.go`) |
@@ -66,7 +66,7 @@ internal/
     auth/  breaker/  httpx/  machine/  ring/  tlsx/  observability/{metrics,trace}/
   core/                          orders, stores and delivers messages
     application/{chat,conversation,delivery,media,identity,audit}/
-    adapters/{http/{chat,keys,media},postgres,redis,etcd,filesystem}/
+    adapters/{http/{chat,keys,media},postgres,redis,filesystem}/
   cs/                            holds the client sockets
     application/session/
     adapters/{tcp,redis,corehttp}/
@@ -110,7 +110,7 @@ Moving code between packages changed no behaviour. These still hold and each has
 
 - **Atomic append.** `Append` is one Postgres transaction in a fixed order: duplicate lookup, device-order check, recall target lock, partition epoch fence, insert, recall blanking plus audit, outbox insert, optional notify, commit. No `pgx.Tx` crosses a port. The sequencer keeps its per-conversation mutex, loads the max sequence lazily, resets its cache on any error and does not advance on a duplicate.
 - **Delivery.** A commit happens before a message is eligible for ACK or delivery. The outbox row is deleted only after delivery succeeds, and the sweeper recovers what the fast path missed. Delivery contexts are detached; message and receipt bulkheads stay separate.
-- **Ownership.** 16 partitions by `conv_id % 16`; forwarding is one hop and re-signed; a fenced owner heals itself; etcd keeps its 2^40 offset.
+- **Ownership.** 16 partitions by `conv_id % 16`; forwarding is one hop and re-signed; a fenced owner heals itself.
 - **Media saga.** A job runs its step while its row is locked, and completion plus job creation stay in one transaction.
 - **Compatibility.** No schema, API, frame, error, flag, default, metric or client-file change. Auth, E2EE and TLS stay opt-in.
 - **Lifecycle.** Shutdown drains HTTP, workers and fan-out before it stops lease renewal and releases leases.

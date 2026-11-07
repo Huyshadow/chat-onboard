@@ -1,3 +1,5 @@
+> **Mac verification update (2026-11-07):** The original cloud record below is historical. See [current verification](2026-11-07-stack-verification.md) for the rebased Mac results and pending gates.
+
 # Backend unit layout — results
 
 Follows [`docs/agent-output.md`](../agent-output.md). The structure itself is described in [`docs/architecture.md`](../architecture.md); the design and plan are `docs/superpowers/specs/2026-11-06-backend-units-layout-design.md` and `docs/superpowers/plans/2026-11-06-backend-units-layout.md`. Per-task evidence is in `docs/qa/units-layout/R0.md` … `R11.md`.
