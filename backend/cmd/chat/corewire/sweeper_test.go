@@ -1,22 +1,30 @@
-package relay
+package corewire_test
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/huydang/backend/internal/domain/conversation"
 	"net"
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/inbox"
+	"github.com/huydang/backend/cmd/chat/corewire"
+	"github.com/huydang/backend/internal/contract/presence"
+	"github.com/huydang/backend/internal/contract/proto"
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
+	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 )
+
+// newFanout composes the delivery use case over the Redis adapters on rdb, with members from st.
+func newFanout(st *store.Store, rdb *redis.Client) *appdelivery.Fanout {
+	return appdelivery.NewFanout(st, redisadapter.NewRecipients(rdb), redisadapter.NewPublisher(rdb))
+}
 
 // TestSweeperBacksOffFailingRow (ZL-M6, audit test debt): a row whose fan-out fails (Redis down)
 // must stay in the outbox with attempts+1 and a later next_try, and the very next sweep must
@@ -37,7 +45,7 @@ func TestSweeperBacksOffFailingRow(t *testing.T) {
 	ln.Close()
 	dead := redis.NewClient(&redis.Options{Addr: addr, MaxRetries: -1})
 	defer dead.Close()
-	broken := New(st, fanout.New(st, registry.New(dead), inbox.New(dead), dead), 0)
+	broken := corewire.NewSweeper(st, newFanout(st, dead), 0)
 	if n, err := broken.SweepOnce(ctx); err != nil || n != 0 {
 		t.Fatalf("sweep with Redis down = %d, %v; want 0 delivered", n, err)
 	}
@@ -61,7 +69,7 @@ func TestSweeperBacksOffFailingRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := testenv.Redis(t)
-	healthy := New(st, fanout.New(st, registry.New(rdb), inbox.New(rdb), rdb), 0)
+	healthy := corewire.NewSweeper(st, newFanout(st, rdb), 0)
 	if n, err := healthy.SweepOnce(ctx); err != nil || n != 1 {
 		t.Fatalf("sweep with Redis back = %d, %v; want 1", n, err)
 	}
@@ -69,7 +77,13 @@ func TestSweeperBacksOffFailingRow(t *testing.T) {
 
 // relayFixture commits n messages in conv 2 (alice+bob) without fanning them out, the state a
 // core leaves behind when it dies between COMMIT and fan-out, and subscribes to bob's CS node.
-func relayFixture(t *testing.T, n int, grace time.Duration) (*Sweeper, *pgx.Conn, <-chan *redis.Message) {
+func relayFixture(t *testing.T, n int, grace time.Duration) (*store.Store, *appdelivery.Sweeper, *pgx.Conn, <-chan *redis.Message) {
+	t.Helper()
+	return relayFixtureStale(t, n, grace, 0)
+}
+
+// relayFixtureStale is relayFixture with the sweeper's poll threshold (staleAfter) set.
+func relayFixtureStale(t *testing.T, n int, grace, staleAfter time.Duration) (*store.Store, *appdelivery.Sweeper, *pgx.Conn, <-chan *redis.Message) {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, testenv.PGURL(t))
@@ -92,14 +106,14 @@ func relayFixture(t *testing.T, n int, grace time.Duration) (*Sweeper, *pgx.Conn
 	if err := registry.New(rdb).Register(ctx, "bob", "pc", "cs-r"); err != nil {
 		t.Fatal(err)
 	}
-	sub := rdb.Subscribe(ctx, fanout.ChannelFor(rdb, "cs-r"))
+	sub := rdb.Subscribe(ctx, presence.DeliveryChannel(rdb.Options().DB, "cs-r"))
 	if _, err := sub.Receive(ctx); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sub.Close() })
-	sw := New(st, fanout.New(st, registry.New(rdb), inbox.New(rdb), rdb), 0)
+	sw := corewire.NewSweeper(st, newFanout(st, rdb), staleAfter)
 	sw.Grace = grace
-	return sw, pg, sub.Channel()
+	return st, sw, pg, sub.Channel()
 }
 
 func outboxCount(t *testing.T, pg *pgx.Conn) int {
@@ -115,13 +129,13 @@ func outboxCount(t *testing.T, pg *pgx.Conn) int {
 // out must be delivered to the recipient and removed from the outbox by the poll loop alone,
 // with no notification involved, and Run must return when its context ends.
 func TestRunDeliversRowsADeadCoreLeftBehind(t *testing.T) {
-	sw, pg, ch := relayFixture(t, 1, time.Hour)
+	_, sw, pg, ch := relayFixture(t, 1, time.Hour)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { sw.Run(ctx); close(done) }()
 	select {
 	case m := <-ch:
-		var env fanout.Envelope
+		var env proto.Envelope
 		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil || env.Msg.Seq != 1 {
 			t.Fatalf("delivered %+v (%v), want seq 1", env, err)
 		}
@@ -140,7 +154,7 @@ func TestRunDeliversRowsADeadCoreLeftBehind(t *testing.T) {
 // TestRunDeliversRowsLeftByAFormerKafkaCore: a row a core running the removed Kafka mode left
 // behind (attempts > 0, backoff over) is delivered by the direct sweeper like any other.
 func TestRunDeliversRowsLeftByAFormerKafkaCore(t *testing.T) {
-	sw, pg, ch := relayFixture(t, 1, time.Hour)
+	_, sw, pg, ch := relayFixture(t, 1, time.Hour)
 	ctx := context.Background()
 	if _, err := pg.Exec(ctx, `UPDATE outbox SET attempts = 3, next_try = now() - interval '1 minute'`); err != nil {
 		t.Fatal(err)
@@ -150,7 +164,7 @@ func TestRunDeliversRowsLeftByAFormerKafkaCore(t *testing.T) {
 	}
 	select {
 	case m := <-ch:
-		var env fanout.Envelope
+		var env proto.Envelope
 		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil || env.Msg.Seq != 1 {
 			t.Fatalf("delivered %+v (%v), want seq 1", env, err)
 		}
@@ -163,12 +177,12 @@ func TestRunDeliversRowsLeftByAFormerKafkaCore(t *testing.T) {
 }
 
 // TestDrainClearsBacklogBeyondOneBatch: after Redis was down for a while the backlog can exceed
-// batchSize; drain must keep going until a short batch, not stop after 100 rows.
+// appdelivery.BatchSize; drain must keep going until a short batch, not stop after 100 rows.
 func TestDrainClearsBacklogBeyondOneBatch(t *testing.T) {
-	sw, pg, _ := relayFixture(t, batchSize+20, time.Hour)
-	sw.drain(context.Background(), 0)
+	_, sw, pg, _ := relayFixture(t, appdelivery.BatchSize+20, time.Hour)
+	sw.Drain(context.Background(), 0)
 	if n := outboxCount(t, pg); n != 0 {
-		t.Fatalf("%d outbox rows left after drain, want 0 (backlog was %d)", n, batchSize+20)
+		t.Fatalf("%d outbox rows left after drain, want 0 (backlog was %d)", n, appdelivery.BatchSize+20)
 	}
 }
 
@@ -176,11 +190,11 @@ func TestDrainClearsBacklogBeyondOneBatch(t *testing.T) {
 // sweeper, which after Grace delivers the row; a burst of commits is coalesced; onReady fires.
 // Ending ctx stops Listen.
 func TestListenWakesSweeperAfterCommit(t *testing.T) {
-	sw, pg, ch := relayFixture(t, 0, 50*time.Millisecond)
+	lst, sw, pg, ch := relayFixture(t, 0, 50*time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	done := make(chan struct{})
-	go func() { sw.Listen(ctx, func() { close(ready) }); close(done) }()
+	go func() { corewire.ListenOutbox(ctx, lst, sw, func() { close(ready) }); close(done) }()
 	select {
 	case <-ready:
 	case <-time.After(3 * time.Second):
@@ -214,22 +228,17 @@ func TestListenWakesSweeperAfterCommit(t *testing.T) {
 // TestWakeCoalescesAndRespectsCancel: 1,000 notifications must schedule one sweep (pending
 // flag), and a sweep scheduled before ctx was cancelled must not run afterwards.
 func TestWakeCoalescesAndRespectsCancel(t *testing.T) {
-	sw, pg, _ := relayFixture(t, 1, 100*time.Millisecond)
+	_, sw, pg, _ := relayFixture(t, 1, 100*time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
-	sw.wake(ctx)
-	sw.mu.Lock()
-	first := sw.pending
-	sw.mu.Unlock()
-	sw.wake(ctx)
+	sw.Wake(ctx)
+	first := sw.Pending()
+	sw.Wake(ctx)
 	if !first {
 		t.Fatal("wake did not mark a sweep as pending")
 	}
 	cancel()
 	time.Sleep(400 * time.Millisecond)
-	sw.mu.Lock()
-	pending := sw.pending
-	sw.mu.Unlock()
-	if pending {
+	if sw.Pending() {
 		t.Fatal("pending stayed set after the timer fired")
 	}
 	if n := outboxCount(t, pg); n != 1 {
@@ -240,10 +249,9 @@ func TestWakeCoalescesAndRespectsCancel(t *testing.T) {
 // TestPollingRecoversWithoutCommitNotifications pins the direct core's recovery contract:
 // dropping a process after COMMIT must not require a per-message NOTIFY to wake another core.
 func TestPollingRecoversWithoutCommitNotifications(t *testing.T) {
-	sw, pg, ch := relayFixture(t, 0, time.Hour)
-	sw.store.SkipNotify = true
-	sw.staleAfter = StaleAfter
-	if _, _, err := sw.store.Append(context.Background(), store.NewMessage{ConvID: 2, Seq: 1, Epoch: 1, Partition: 2, SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "poll-only", Body: "orphan"}); err != nil {
+	lst, sw, pg, ch := relayFixtureStale(t, 0, time.Hour, appdelivery.StaleAfter)
+	lst.SkipNotify = true
+	if _, _, err := lst.Append(context.Background(), store.NewMessage{ConvID: 2, Seq: 1, Epoch: 1, Partition: 2, SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "poll-only", Body: "orphan"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

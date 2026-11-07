@@ -1,4 +1,4 @@
-// Package inbox is the Inbox + Cursor store (artifact §2 node "Inbox và Cursor store",
+// Inbox + Cursor store (artifact §2 node "Inbox và Cursor store",
 // §2b.7). It keeps tiny, hot, per-USER state, which is why it is sharded by user while the
 // Conversation Log is sharded by conversation:
 //
@@ -10,24 +10,24 @@
 // "fan-out on write of pointers, fan-out on read of payloads" from artifact §4.4.
 // All of it can be rebuilt from the Log, so losing this data costs freshness (stale badges,
 // a sidebar that needs a rebuild), not messages. Losing the WHOLE Redis also loses the
-// Sequencer's epoch counter; Leases.Fenced repairs that from Postgres on the first fenced write.
-package inbox
+// Sequencer's epoch counter; the ownership manager's Fenced repairs that from Postgres on the first fenced write.
+package redis
 
 import (
 	"context"
 	"strconv"
 
-	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/redis/go-redis/v9"
+	"github.com/huydang/backend/internal/domain/chat"
+	goredis "github.com/redis/go-redis/v9"
 )
 
-// Inbox wraps the shared Redis client.
+// Inbox is the Redis inbox and read-cursor store.
 type Inbox struct {
-	rdb *redis.Client
+	rdb *goredis.Client
 }
 
-// New builds an Inbox on an existing Redis client.
-func New(rdb *redis.Client) *Inbox {
+// NewInbox builds an Inbox on an existing Redis client.
+func NewInbox(rdb *goredis.Client) *Inbox {
 	return &Inbox{rdb: rdb}
 }
 
@@ -47,7 +47,7 @@ func readKey(user string, conv int64) string {
 // maxScript is the whole "CRDT" of read receipts (artifact §5): store the new value only if
 // it is bigger. Merging by max converges no matter what order READs arrive in, which is why
 // we sync a cursor ("read up to 10") instead of events ("read message X").
-var maxScript = redis.NewScript(`
+var maxScript = goredis.NewScript(`
 local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
 if tonumber(ARGV[1]) > cur then
   redis.call('SET', KEYS[1], ARGV[1])
@@ -57,7 +57,7 @@ return 0`)
 
 // hashMaxScript is the same max-merge for one field of a hash (inbox_last). Fan-out is
 // at-least-once, so a replayed old pointer must never move last_seq backwards.
-var hashMaxScript = redis.NewScript(`
+var hashMaxScript = goredis.NewScript(`
 local cur = tonumber(redis.call('HGET', KEYS[1], ARGV[1]) or '0')
 if tonumber(ARGV[2]) > cur then
   redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
@@ -70,7 +70,7 @@ return 0`)
 // ZADD GT only raises the score, so a late replay can't push a conversation down the list.
 func (i *Inbox) Bump(ctx context.Context, user string, convID, seq, ts int64) error {
 	conv := strconv.FormatInt(convID, 10)
-	if err := i.rdb.ZAddGT(ctx, inboxKey(user), redis.Z{Score: float64(ts), Member: conv}).Err(); err != nil {
+	if err := i.rdb.ZAddGT(ctx, inboxKey(user), goredis.Z{Score: float64(ts), Member: conv}).Err(); err != nil {
 		return err
 	}
 	return hashMaxScript.Run(ctx, i.rdb, []string{lastKey(user)}, conv, seq).Err()
@@ -80,14 +80,14 @@ func (i *Inbox) Bump(ctx context.Context, user string, convID, seq, ts int64) er
 // round trip instead of two per member. The script goes as EVAL, not EVALSHA: Script.Run's
 // "NOSCRIPT, then EVAL" fallback needs the answer before the next command, which a pipeline
 // only has after Exec. Errors surface on the queued commands after Exec.
-func (i *Inbox) QueueBump(ctx context.Context, pipe redis.Pipeliner, user string, convID, seq, ts int64) {
+func (i *Inbox) QueueBump(ctx context.Context, pipe goredis.Pipeliner, user string, convID, seq, ts int64) {
 	conv := strconv.FormatInt(convID, 10)
-	pipe.ZAddGT(ctx, inboxKey(user), redis.Z{Score: float64(ts), Member: conv})
+	pipe.ZAddGT(ctx, inboxKey(user), goredis.Z{Score: float64(ts), Member: conv})
 	hashMaxScript.Eval(ctx, pipe, []string{lastKey(user)}, conv, seq)
 }
 
 // QueueMarkRead is MarkRead queued on a pipeline (see QueueBump).
-func (i *Inbox) QueueMarkRead(ctx context.Context, pipe redis.Pipeliner, user string, convID, seq int64) {
+func (i *Inbox) QueueMarkRead(ctx context.Context, pipe goredis.Pipeliner, user string, convID, seq int64) {
 	maxScript.Eval(ctx, pipe, []string{readKey(user, convID)}, seq)
 }
 
@@ -99,7 +99,7 @@ func (i *Inbox) MarkRead(ctx context.Context, user string, convID, seq int64) er
 
 // List returns the most recent conversations with unread counts: everything the sidebar
 // needs in one round of reads, without touching a single message body (SYNC_CONVERSATIONS).
-func (i *Inbox) List(ctx context.Context, user string, limit int) ([]proto.InboxItem, error) {
+func (i *Inbox) List(ctx context.Context, user string, limit int) ([]chat.InboxItem, error) {
 	convs, err := i.rdb.ZRevRange(ctx, inboxKey(user), 0, int64(limit-1)).Result()
 	if err != nil || len(convs) == 0 {
 		return nil, err
@@ -109,7 +109,7 @@ func (i *Inbox) List(ctx context.Context, user string, limit int) ([]proto.Inbox
 		return nil, err
 	}
 	readKeys := make([]string, len(convs))
-	items := make([]proto.InboxItem, len(convs))
+	items := make([]chat.InboxItem, len(convs))
 	for n, c := range convs {
 		id, _ := strconv.ParseInt(c, 10, 64)
 		items[n].ConvID = id

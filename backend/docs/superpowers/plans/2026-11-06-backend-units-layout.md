@@ -474,22 +474,23 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go` an
   type StaleOutbox interface{ ClaimStale(ctx context.Context, olderThan time.Duration, limit int, fn func(chat.Message) error) (int, error) }
   type Tracing interface{ Detach(from context.Context) context.Context } // copies the traceparent onto a fresh ctx
   ```
+  (Recorded deviation, R5: `Inbox.BumpMany`, `Presence.LookupMany` and the per-node `Publisher` calls are replaced by `Recipients{BumpAndLocate, Locate}` and a batch `Publisher{PublishMessage, PublishReceipt}` taking `map[string][]Target`, because the legacy fan-out bumps every inbox, moves the sender's cursor and looks up every session in ONE pipeline and publishes in a second; separate ports would have made it four round trips. `Scheduler` takes a `SchedulerConfig{MaxFanouts, MaxReceipts, Skip}` and a `Tracing{From, With, ID}` port, and owns both bulkheads, so `httpchat` keeps no delivery code. `Sweeper` exposes `Wake`/`Drain`/`Pending`; the LISTEN reconnect loop is `corewire.ListenOutbox`.)
   **Derive `BumpMany`, `LookupMany` and the Publisher batching from the actual pipeline in `fanout.Deliver` (`fanout.go:72-149`).** Each port method must perform the same Redis round trips as today. Count them in a test (see Step 1).
 - Produces:
   - `func NewFanout(m Members, in Inbox, p Presence, pub Publisher) *Fanout` with `Deliver(ctx, chat.Message) error` and `DeliverReceipt(ctx, chat.ReceiptState, users []string) error`.
   - `func NewScheduler(f *Fanout, done OutboxCompletion, tr Tracing, maxFanouts int, skip bool, m SchedulerMetrics) *Scheduler` with `Schedule(ctx, chat.Message)`, `RunReceipt(job func(ctx)) bool` and `Wait()`. It satisfies `appchat.DeliveryScheduler` and `appchat.ReceiptRunner`.
   - `func NewSweeper(s StaleOutbox, f *Fanout, staleAfter time.Duration) *Sweeper` with `Run(ctx)` and `SweepOnce(ctx) (int, error)`. `Listen` stays an adapter (`postgres.Listen`), wired in `cmd`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `TestDuplicateSendStillStartsFanout` already exists (from the Kafka removal) in the HTTP chat adapter. Keep it as is. It must pass unchanged once the scheduler is `appdelivery.Scheduler`.
   - `TestScheduleDetachesFromCaller` (in `appdelivery`, pure): cancel the caller ctx right after `Schedule`. Assert the fanout job sees a ctx that is not cancelled and carries the same traceparent.
   - `TestFanoutRoundTrips` (in `core/adapters/redis`): use a Redis `Hook` that counts pipelines. Delivering to a 3-member conversation uses the same number of round trips as the legacy `fanout` at R4's commit. Record that number in the test as a constant, with a comment saying where it came from.
-- [ ] **Step 2: Move the tests by name.**
+- [x] **Step 2: Move the tests by name.**
   - Inbox, registry and fanout tests, `TestFanoutSpillsWhenFull`, `TestNoBackgroundAfterWait`, `TestUnregisterFromStaleNode` and `TestSweeperDeliversWhenFastPathDies` go to their new owners.
   - The `TestOutboxCompletion*` tests, `TestDoneOutboxDeletesOnlyThatRow`, `TestClaimStaleCarriesRecall`, `TestOutboxKeepsFailedRows`, `TestFailingOutboxRowBacksOff`, `TestOutboxSkipLocked`, `TestListenGetsCommitNotification`, `TestHotQueriesUseTheirIndex` and `TestWriteSkewNeedsAConstraintOrSerializable` go to `core/adapters/postgres`.
-- [ ] **Step 3: Implement it.** Rewire `cmd/chat/core.go`'s `startBackground` and the shutdown. The drain order is unchanged.
-- [ ] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/core/... ./internal/cs ./cmd/chat`. Expected: PASS with no skips. `drain_test.go` must pass.
-- [ ] **Step 5: Gate and commit.** `scripts/ca-gate.sh R5 ./internal/core/... ./internal/contract/... ./internal/registry ./internal/cs ./cmd/chat`, then `--full R5`. Remove the code-108 rows. Commit: `refactor: isolate direct delivery and outbox recovery`. **Milestone: request a review.**
+- [x] **Step 3: Implement it.** Rewire `cmd/chat/core.go`'s `startBackground` and the shutdown. The drain order is unchanged.
+- [x] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/core/... ./internal/cs ./cmd/chat`. Expected: PASS with no skips. `drain_test.go` must pass.
+- [x] **Step 5: Gate and commit.** `scripts/ca-gate.sh R5 ./internal/core/... ./internal/contract/... ./internal/registry ./internal/cs ./cmd/chat`, then `--full R5`. Remove the code-108 rows. Commit: `refactor: isolate direct delivery and outbox recovery`. **Milestone: request a review.**
 
 ### Task R6a: Media upload and download (code 109)
 

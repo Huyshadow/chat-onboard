@@ -165,17 +165,17 @@ func TestOutboxWrittenWithMessage(t *testing.T) {
 	if _, _, err := msgs.Append(ctx, msg(1, 1, "o-1")); err != nil {
 		t.Fatal(err)
 	}
-	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(proto.Message) error { return nil })
+	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(chat.Message) error { return nil })
 	if err != nil || n != 0 {
 		t.Fatalf("fresh row claimed: n=%d err=%v", n, err)
 	}
 	age(t, 5*time.Second)
-	var got []proto.Message
-	n, err = st.ClaimStale(ctx, 2*time.Second, 10, func(m proto.Message) error { got = append(got, m); return nil })
+	var got []chat.Message
+	n, err = st.ClaimStale(ctx, 2*time.Second, 10, func(m chat.Message) error { got = append(got, m); return nil })
 	if err != nil || n != 1 || got[0].Seq != 1 || got[0].Body != "hi" {
 		t.Fatalf("claim: n=%d err=%v got=%+v", n, err, got)
 	}
-	n, _ = st.ClaimStale(ctx, 2*time.Second, 10, func(proto.Message) error { return nil })
+	n, _ = st.ClaimStale(ctx, 2*time.Second, 10, func(chat.Message) error { return nil })
 	if n != 0 {
 		t.Fatalf("row not deleted after a successful fan-out (claimed again: %d)", n)
 	}

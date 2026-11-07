@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/huydang/backend/internal/contract/presence"
 	"github.com/huydang/backend/internal/domain/conversation"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/store"
 	"github.com/redis/go-redis/v9"
@@ -19,7 +19,7 @@ import (
 // subscribe listens on a CS node's channel and waits until the subscription is live.
 func subscribe(t *testing.T, e *env, node string) *redis.PubSub {
 	t.Helper()
-	sub := e.rdb.Subscribe(context.Background(), fanout.ChannelFor(e.rdb, node))
+	sub := e.rdb.Subscribe(context.Background(), presence.DeliveryChannel(e.rdb.Options().DB, node))
 	t.Cleanup(func() { sub.Close() })
 	if _, err := sub.Receive(context.Background()); err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func nextReceipt(t *testing.T, sub *redis.PubSub, wait time.Duration) *proto.Rec
 	for {
 		select {
 		case m := <-sub.Channel():
-			var env fanout.Envelope
+			var env proto.Envelope
 			must(t, json.Unmarshal([]byte(m.Payload), &env))
 			if env.Receipt != nil {
 				return env.Receipt

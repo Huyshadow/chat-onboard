@@ -1,4 +1,4 @@
-package inbox
+package redis
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 // laptop's older READ 5 arrives late. A plain SET would make 5 messages "unread" again.
 func TestReadCursorOnlyMovesForward(t *testing.T) {
 	ctx := context.Background()
-	ib := New(testenv.Redis(t))
+	ib := NewInbox(testenv.Redis(t))
 	must(t, ib.Bump(ctx, "bob", 1, 12, 1000))
 	must(t, ib.MarkRead(ctx, "bob", 1, 10))
 	must(t, ib.MarkRead(ctx, "bob", 1, 5))
@@ -27,7 +27,7 @@ func TestReadCursorOnlyMovesForward(t *testing.T) {
 // arriving after a newer one must not move last_seq backwards.
 func TestBumpIgnoresOlderSeq(t *testing.T) {
 	ctx := context.Background()
-	ib := New(testenv.Redis(t))
+	ib := NewInbox(testenv.Redis(t))
 	must(t, ib.Bump(ctx, "bob", 1, 7, 2000))
 	must(t, ib.Bump(ctx, "bob", 1, 3, 1000))
 	must(t, ib.Bump(ctx, "bob", 2, 1, 1500))
@@ -53,7 +53,7 @@ func must(t *testing.T, err error) {
 func TestQueuedBumpAndMarkReadMatchDirectCalls(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	ib := New(rdb)
+	ib := NewInbox(rdb)
 	pipe := rdb.Pipeline()
 	ib.QueueBump(ctx, pipe, "bob", 1, 9, 2000)
 	ib.QueueBump(ctx, pipe, "bob", 1, 4, 1000)

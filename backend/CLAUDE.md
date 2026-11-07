@@ -31,8 +31,9 @@ cmd/chat/corewire wiring of the chat plane from the legacy stores
 internal/core/adapters/{redis,etcd} lease, peer-directory and fan-out backends (ownership policy lives in core/application/chat)
 internal/core/application/conversation membership cache
 internal/store Postgres source of truth, outbox, media, audit log
-internal/fanout inbox pointers and CS delivery
-internal/relay  durable outbox recovery
+internal/core/application/delivery fan-out, background scheduler and outbox sweeper
+internal/core/adapters/{redis,postgres} inbox, cursors, presence, publisher; outbox and its batcher
+internal/registry CS-side session registry (until R8)
 internal/cli    local client, durable outbox and E2EE integration
 internal/media  HTTP chunked/resumable media flow
 internal/platform/auth  opt-in identity verification
@@ -49,7 +50,7 @@ deploy/, scripts/, migrations/ local infrastructure and operations
   notify in one transaction, in that order. Recall blanks the original in that transaction.
   ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
 - Postgres is the source of truth. Fast fan-out may duplicate or fail; the durable outbox must
-  remain recoverable by the relay/pump.
+  remain recoverable by the outbox sweeper (core/application/delivery).
 - `migrations/001_init.sql` is the single idempotent schema file. Append guarded statements with a
   milestone header; do not create a second migration system.
 - DeskFlow is a v1 client: `ERROR.ref` is only for a failed SEND, and new error codes must be

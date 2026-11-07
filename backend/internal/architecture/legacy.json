@@ -20,26 +20,6 @@
     "task": 112
   },
   {
-    "package": "internal/fanout",
-    "import": "github.com/huydang/backend/internal/inbox",
-    "task": 108
-  },
-  {
-    "package": "internal/fanout",
-    "import": "github.com/huydang/backend/internal/registry",
-    "task": 108
-  },
-  {
-    "package": "internal/fanout",
-    "import": "github.com/redis/go-redis/v9",
-    "task": 108
-  },
-  {
-    "package": "internal/inbox",
-    "import": "github.com/redis/go-redis/v9",
-    "task": 108
-  },
-  {
     "package": "internal/keys",
     "import": "github.com/huydang/backend/internal/store",
     "task": 111
@@ -73,16 +53,6 @@
     "package": "internal/registry",
     "import": "github.com/redis/go-redis/v9",
     "task": 112
-  },
-  {
-    "package": "internal/relay",
-    "import": "github.com/huydang/backend/internal/fanout",
-    "task": 108
-  },
-  {
-    "package": "internal/relay",
-    "import": "github.com/huydang/backend/internal/store",
-    "task": 108
   },
   {
     "package": "internal/sim",

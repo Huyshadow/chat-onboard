@@ -3,6 +3,9 @@ package conversation_test
 import (
 	"context"
 	"encoding/json"
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
+	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
+	"github.com/huydang/backend/internal/domain/chat"
 	"sync"
 	"testing"
 	"time"
@@ -10,8 +13,6 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
-	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
@@ -109,8 +110,8 @@ func TestRemovedMemberStopsReceiving(t *testing.T) {
 		ok, _ := c.IsMember(ctx, 1, "dave")
 		return !ok
 	})
-	fan := fanout.New(c, reg, inbox.New(rdb), rdb)
-	if err := fan.Deliver(ctx, proto.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone"}); err != nil {
+	fan := appdelivery.NewFanout(c, redisadapter.NewRecipients(rdb), redisadapter.NewPublisher(rdb))
+	if err := fan.Deliver(ctx, chat.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone"}); err != nil {
 		t.Fatal(err)
 	}
 	select {

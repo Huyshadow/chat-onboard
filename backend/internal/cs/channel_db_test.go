@@ -2,12 +2,12 @@ package cs
 
 import (
 	"context"
+	"github.com/huydang/backend/internal/contract/presence"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/redis/go-redis/v9"
 )
@@ -35,7 +35,7 @@ func TestDeliveryChannelsArePerRedisDB(t *testing.T) {
 		t.Fatal("the guard must still refuse a second live cs-shared on the same DB")
 	}
 
-	here.Publish(ctx, fanout.ChannelFor(here, "cs-shared"), "for this DB only")
+	here.Publish(ctx, presence.DeliveryChannel(here.Options().DB, "cs-shared"), "for this DB only")
 	select {
 	case m := <-sub.Channel():
 		t.Fatalf("a publish on DB %d reached DB %d's CS: %q", here.Options().DB, other.Options().DB, m.Payload)

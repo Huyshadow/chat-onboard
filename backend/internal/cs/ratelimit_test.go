@@ -2,6 +2,7 @@ package cs
 
 import (
 	"context"
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	"io"
 	"path/filepath"
 	"testing"
@@ -60,7 +61,7 @@ func TestRateLimitedKeepsOrder(t *testing.T) {
 		return n
 	}
 	testenv.Eventually(t, 5*time.Second, "zcli connected", func() bool {
-		got, _ := s.reg.Lookup(ctx, "alice")
+		got, _ := redisadapter.NewPresence(s.rdb).Lookup(ctx, "alice")
 		return len(got) == 1
 	})
 	io.WriteString(w, "burst 1 100\n")

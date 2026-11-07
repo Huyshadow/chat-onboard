@@ -3,12 +3,13 @@ package cs
 import (
 	"context"
 	"encoding/json"
+	"github.com/huydang/backend/internal/contract/presence"
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -33,11 +34,11 @@ func TestHelloOKIsFirstFrame(t *testing.T) {
 	s := startStackFull(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	env, _ := json.Marshal(fanout.Envelope{Targets: []fanout.Target{{User: "bob", Device: "pc"}},
+	env, _ := json.Marshal(proto.Envelope{Targets: []proto.Target{{User: "bob", Device: "pc"}},
 		Msg: proto.Message{ConvID: 1, Seq: 1, Body: "early"}})
 	go func() {
 		for ctx.Err() == nil {
-			s.rdb.Publish(ctx, fanout.ChannelFor(s.rdb, "cs-1"), env)
+			s.rdb.Publish(ctx, presence.DeliveryChannel(s.rdb.Options().DB, "cs-1"), env)
 		}
 	}()
 	for i := range 50 {
@@ -93,14 +94,14 @@ func TestCSShutdownCleansRegistry(t *testing.T) {
 	go func() { served <- srv.Serve(srvCtx, ln) }()
 	dial(t, ln.Addr().String(), "bob", "pc")
 	testenv.Eventually(t, 3*time.Second, "bob registered", func() bool {
-		got, _ := s.reg.Lookup(ctx, "bob")
+		got, _ := redisadapter.NewPresence(s.rdb).Lookup(ctx, "bob")
 		return len(got) == 1
 	})
 	stop()
 	if err := <-served; err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.reg.Lookup(ctx, "bob"); len(got) != 0 {
+	if got, _ := redisadapter.NewPresence(s.rdb).Lookup(ctx, "bob"); len(got) != 0 {
 		t.Fatalf("after Serve returned the registry still has %+v", got)
 	}
 }

@@ -12,8 +12,6 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/cs"
-	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
@@ -233,12 +231,11 @@ func startStack(t *testing.T) (string, string) {
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
-	ib := inbox.New(rdb)
 	seq := appchat.NewSequencer(st.Messages())
 	leases := corewire.RedisLeases(rdb, "core-sim", "http://unused", seq.Forget)
 	leases.Tick(ctx)
 	rt := corewire.New(corewire.Config{Node: "core-sim", Addr: "http://unused", Store: st, Seq: seq,
-		Leases: leases, Fanout: fanout.New(st, reg, ib, rdb), Inbox: ib})
+		Leases: leases, Redis: rdb})
 	core := httptest.NewServer(rt.Handler())
 	t.Cleanup(core.Close)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

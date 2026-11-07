@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/huydang/backend/cmd/chat/corewire"
+	"github.com/huydang/backend/internal/contract/presence"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
+	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/conversation"
 	"net/http"
 	"net/http/httptest"
@@ -14,10 +16,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/relay"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
@@ -62,11 +61,10 @@ func (e *env) startCoreConf(t *testing.T, node string, tweak func(*corewire.Conf
 	t.Helper()
 	var h http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
-	ib := inbox.New(e.rdb)
 	seq := appchat.NewSequencer(e.st.Messages())
 	leases := corewire.RedisLeases(e.rdb, node, srv.URL, seq.Forget)
 	cfg := corewire.Config{Node: node, Addr: srv.URL, Store: e.st, Seq: seq, Leases: leases,
-		Fanout: fanout.New(e.st, e.reg, ib, e.rdb), Inbox: ib}
+		Redis: e.rdb}
 	tweak(&cfg)
 	rt := corewire.New(cfg)
 	h = rt.Handler()
@@ -111,7 +109,7 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
 	must(t, e.reg.Register(ctx, "bob", "pc", "cs-9"))
-	sub := e.rdb.Subscribe(ctx, fanout.ChannelFor(e.rdb, "cs-9"))
+	sub := e.rdb.Subscribe(ctx, presence.DeliveryChannel(e.rdb.Options().DB, "cs-9"))
 	defer sub.Close()
 	if _, err := sub.Receive(ctx); err != nil {
 		t.Fatal(err)
@@ -127,7 +125,7 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 		t.Fatalf("acks = %+v / %+v, want the same seq 1 twice", ack1, ack2)
 	}
 
-	var env fanout.Envelope
+	var env proto.Envelope
 	select {
 	case m := <-sub.Channel():
 		must(t, json.Unmarshal([]byte(m.Payload), &env))
@@ -142,7 +140,7 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 	// SAME message, so clients drop it as a duplicate by seq.
 	select {
 	case m := <-sub.Channel():
-		var again fanout.Envelope
+		var again proto.Envelope
 		must(t, json.Unmarshal([]byte(m.Payload), &again))
 		if again.Msg.ServerMsgID != env.Msg.ServerMsgID || again.Msg.Seq != 1 {
 			t.Fatalf("re-fanout carried a different message: %+v", again.Msg)
@@ -246,7 +244,7 @@ func TestSweeperDeliversWhenFastPathDies(t *testing.T) {
 	e := newEnv(t)
 	srv, _, rt := e.startCoreWith(t, "core-1", true)
 	must(t, e.reg.Register(ctx, "bob", "pc", "cs-9"))
-	sub := e.rdb.Subscribe(ctx, fanout.ChannelFor(e.rdb, "cs-9"))
+	sub := e.rdb.Subscribe(ctx, presence.DeliveryChannel(e.rdb.Options().DB, "cs-9"))
 	defer sub.Close()
 	sub.Receive(ctx)
 
@@ -260,14 +258,14 @@ func TestSweeperDeliversWhenFastPathDies(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
-	sw := relay.New(e.st, rt.Fanout(), 0)
+	sw := corewire.NewSweeper(e.st, rt.Fanout(), 0)
 	n, err := sw.SweepOnce(ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("SweepOnce = %d, %v; want 1", n, err)
 	}
 	select {
 	case m := <-sub.Channel():
-		var env fanout.Envelope
+		var env proto.Envelope
 		must(t, json.Unmarshal([]byte(m.Payload), &env))
 		if env.Msg.Seq != ack.Seq {
 			t.Fatalf("swept envelope = %+v", env)
@@ -285,7 +283,7 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
 	must(t, e.reg.Register(ctx, "bob", "pc", "cs-9"))
-	sub := e.rdb.Subscribe(ctx, fanout.ChannelFor(e.rdb, "cs-9"))
+	sub := e.rdb.Subscribe(ctx, presence.DeliveryChannel(e.rdb.Options().DB, "cs-9"))
 	defer sub.Close()
 	sub.Receive(ctx)
 
@@ -294,7 +292,7 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 		t.Helper()
 		select {
 		case m := <-sub.Channel():
-			var env fanout.Envelope
+			var env proto.Envelope
 			must(t, json.Unmarshal([]byte(m.Payload), &env))
 			if env.Msg.Seq != seq {
 				t.Fatalf("%s delivered seq %d, want %d", label, env.Msg.Seq, seq)
@@ -347,14 +345,14 @@ func TestListenerRecoversFast(t *testing.T) {
 	e := newEnv(t)
 	srv, _, rt := e.startCoreWith(t, "core-1", true)
 	must(t, e.reg.Register(ctx, "bob", "pc", "cs-9"))
-	sub := e.rdb.Subscribe(ctx, fanout.ChannelFor(e.rdb, "cs-9"))
+	sub := e.rdb.Subscribe(ctx, presence.DeliveryChannel(e.rdb.Options().DB, "cs-9"))
 	defer sub.Close()
 	sub.Receive(ctx)
 
-	sw := relay.New(e.st, rt.Fanout(), relay.StaleAfter)
+	sw := corewire.NewSweeper(e.st, rt.Fanout(), appdelivery.StaleAfter)
 	sw.Grace = 200 * time.Millisecond
 	ready := make(chan struct{})
-	go sw.Listen(ctx, func() { close(ready) })
+	go corewire.ListenOutbox(ctx, e.st, sw, func() { close(ready) })
 	<-ready
 
 	start := time.Now()

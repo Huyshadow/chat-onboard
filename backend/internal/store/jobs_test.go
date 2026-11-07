@@ -169,30 +169,3 @@ func TestDevicesListsWithoutPopping(t *testing.T) {
 		t.Fatalf("Devices(nobody) = %+v (%v), want empty", none, err)
 	}
 }
-
-// TestDoneOutboxDeletesOnlyThatRow: a successful fan-out removes its own outbox row and nothing
-// else; a second call (the sweeper got there first) is a harmless no-op.
-func TestDoneOutboxDeletesOnlyThatRow(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	for i, id := range []string{"d-1", "d-2"} {
-		if _, _, err := st.Append(ctx, msg(int64(i+1), 1, id)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	count := func() (n int) {
-		pg, err := pgx.Connect(ctx, testenv.URL(t))
-		must(t, err)
-		defer pg.Close(ctx)
-		must(t, pg.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE conv_id = 1`).Scan(&n))
-		return
-	}
-	if count() != 2 {
-		t.Fatalf("outbox has %d rows after two appends, want 2", count())
-	}
-	must(t, st.DoneOutbox(ctx, 1, 1))
-	must(t, st.DoneOutbox(ctx, 1, 1))
-	if count() != 1 {
-		t.Fatalf("outbox has %d rows after DoneOutbox(1,1), want 1", count())
-	}
-}

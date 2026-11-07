@@ -3,6 +3,7 @@ package cs
 import (
 	"context"
 	"encoding/json"
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net"
 	"net/http/httptest"
@@ -11,8 +12,6 @@ import (
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
@@ -59,14 +58,13 @@ func startStackWith(t *testing.T, tweak func(*Config)) stack {
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
-	ib := inbox.New(rdb)
 	seq := appchat.NewSequencer(st.Messages())
 	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
 	cfg := Config{Node: "cs-1", Registry: reg, Redis: rdb, MediaURL: "http://media.test"}
 	tweak(&cfg)
 	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
-		Leases: leases, Fanout: fanout.New(st, reg, ib, rdb), Inbox: ib, AuthSecret: cfg.AuthSecret})
+		Leases: leases, Redis: rdb, AuthSecret: cfg.AuthSecret})
 	core := httptest.NewServer(rt.Handler())
 	t.Cleanup(core.Close)
 	cfg.Cores = []string{core.URL}
@@ -193,11 +191,12 @@ func TestBadFrameClosesConnection(t *testing.T) {
 // CS. add() closes the old socket, and the old goroutine's cleanup must NOT unregister the
 // device, because the entry (user, device → this node) now belongs to the new socket.
 func TestReconnectKeepsRegistryEntry(t *testing.T) {
-	addr, reg := startStackWithRegistry(t)
+	s := startStackFull(t)
+	addr := s.addr
 	for i := range 20 {
 		dial(t, addr, "bob", "pc")
 		time.Sleep(20 * time.Millisecond)
-		got, err := reg.Lookup(context.Background(), "bob")
+		got, err := redisadapter.NewPresence(s.rdb).Lookup(context.Background(), "bob")
 		if err != nil {
 			t.Fatal(err)
 		}

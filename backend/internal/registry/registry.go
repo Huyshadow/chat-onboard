@@ -1,28 +1,20 @@
-// Package registry is the Session Registry (artifact §2 node "Session Registry", §2b.4):
-// the address book that answers "which Connection Server holds user X's device Y right now?"
+// Package registry is the CS's half of the Session Registry (artifact §2 node "Session
+// Registry", §2b.4): it records which Connection Server holds user X's device Y. The core reads
+// the same records through core/adapters/redis.Presence; both sides name the key and the TTL in
+// contract/presence. This package goes away with the cs move (R8).
 //
-// It is a HINT, not the truth. An entry can be stale for up to TTL after a CS dies. Fan-out
-// treats a miss or a stale entry the same way: the message is already durable, so the device
-// will get it by SYNC when it reconnects. Nothing in the design trusts this map for
+// It is a HINT, not the truth. An entry can be stale for up to presence.TTL after a CS dies.
+// Fan-out treats a miss or a stale entry the same way: the message is already durable, so the
+// device will get it by SYNC when it reconnects. Nothing in the design trusts this map for
 // correctness, only for latency.
 package registry
 
 import (
 	"context"
-	"time"
 
+	"github.com/huydang/backend/internal/contract/presence"
 	"github.com/redis/go-redis/v9"
 )
-
-// TTL is how long an entry survives without a heartbeat. The client PINGs every 10s and the
-// CS refreshes on each PING, so 30s tolerates two lost heartbeats before the entry expires.
-const TTL = 30 * time.Second
-
-// Session is one connected device and the CS node holding its socket.
-type Session struct {
-	Device string
-	Node   string
-}
 
 // Registry wraps the Redis client. One HASH per user: sess:{user} → {device: node}.
 type Registry struct {
@@ -34,12 +26,6 @@ func New(rdb *redis.Client) *Registry {
 	return &Registry{rdb: rdb}
 }
 
-// key builds sess:{user}. The braces are a Redis Cluster hash tag: every key with {bob}
-// lands on the same shard, so inbox, cursor and session ops for one user stay single-shard.
-func key(user string) string {
-	return "sess:{" + user + "}"
-}
-
 // Register records that this device is on this node and (re)starts the TTL. The CS calls it
 // on HELLO: a new socket claims the device, whichever CS held it before (edge ③). PINGs call
 // Refresh instead (ZL-M6).
@@ -49,8 +35,8 @@ func key(user string) string {
 // teaching clone the stale entry only costs one wasted PUBLISH.
 func (r *Registry) Register(ctx context.Context, user, device, node string) error {
 	pipe := r.rdb.TxPipeline()
-	pipe.HSet(ctx, key(user), device, node)
-	pipe.Expire(ctx, key(user), TTL)
+	pipe.HSet(ctx, presence.SessionsKey(user), device, node)
+	pipe.Expire(ctx, presence.SessionsKey(user), presence.TTL)
 	_, err := pipe.Exec(ctx)
 	return err
 }
@@ -69,7 +55,7 @@ return 1`)
 // node's claim: a late PING from an old socket must not pull a device back from its new CS
 // (audit C5).
 func (r *Registry) Refresh(ctx context.Context, user, device, node string) error {
-	return refreshScript.Run(ctx, r.rdb, []string{key(user)}, device, node, TTL.Milliseconds()).Err()
+	return refreshScript.Run(ctx, r.rdb, []string{presence.SessionsKey(user)}, device, node, presence.TTL.Milliseconds()).Err()
 }
 
 // unregisterScript deletes the field only if it still points at the caller's node. Without
@@ -84,30 +70,5 @@ return 0`)
 // Unregister removes the device's entry when its socket closes, but only if this node still
 // owns it.
 func (r *Registry) Unregister(ctx context.Context, user, device, node string) error {
-	return unregisterScript.Run(ctx, r.rdb, []string{key(user)}, device, node).Err()
-}
-
-// Lookup returns every device of the user that is believed to be connected (edge ⑩).
-// An empty result means "send it to the inbox and let them SYNC later", not an error.
-func (r *Registry) Lookup(ctx context.Context, user string) ([]Session, error) {
-	return Sessions(r.rdb.HGetAll(ctx, key(user)))
-}
-
-// QueueLookup is Lookup queued on a pipeline (ZL-M6): fan-out looks up every member in the same
-// round trip as their inbox bumps. Read the answer with Sessions after Exec.
-func (r *Registry) QueueLookup(ctx context.Context, pipe redis.Pipeliner, user string) *redis.MapStringStringCmd {
-	return pipe.HGetAll(ctx, key(user))
-}
-
-// Sessions decodes a Lookup answer.
-func Sessions(cmd *redis.MapStringStringCmd) ([]Session, error) {
-	m, err := cmd.Result()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Session, 0, len(m))
-	for device, node := range m {
-		out = append(out, Session{Device: device, Node: node})
-	}
-	return out, nil
+	return unregisterScript.Run(ctx, r.rdb, []string{presence.SessionsKey(user)}, device, node).Err()
 }

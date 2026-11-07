@@ -1,9 +1,11 @@
-package registry
+package registry_test
 
 import (
 	"context"
 	"testing"
 
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
+	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -12,7 +14,8 @@ import (
 // fresh cs-1 entry, or fan-out would think bob is offline while he is connected.
 func TestUnregisterFromStaleNode(t *testing.T) {
 	ctx := context.Background()
-	reg := New(testenv.Redis(t))
+	rdb := testenv.Redis(t)
+	reg, seen := registry.New(rdb), redisadapter.NewPresence(rdb)
 	if err := reg.Register(ctx, "bob", "pc", "cs-2"); err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +25,7 @@ func TestUnregisterFromStaleNode(t *testing.T) {
 	if err := reg.Unregister(ctx, "bob", "pc", "cs-2"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := reg.Lookup(ctx, "bob")
+	got, err := seen.Lookup(ctx, "bob")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +35,7 @@ func TestUnregisterFromStaleNode(t *testing.T) {
 	if err := reg.Unregister(ctx, "bob", "pc", "cs-1"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := reg.Lookup(ctx, "bob"); len(got) != 0 {
+	if got, _ := seen.Lookup(ctx, "bob"); len(got) != 0 {
 		t.Fatalf("sessions = %+v, want none", got)
 	}
 }
@@ -43,7 +46,8 @@ func TestUnregisterFromStaleNode(t *testing.T) {
 // there (the entry expired) recreates it: the socket is alive.
 func TestLatePingDoesNotSteal(t *testing.T) {
 	ctx := context.Background()
-	reg := New(testenv.Redis(t))
+	rdb := testenv.Redis(t)
+	reg, seen := registry.New(rdb), redisadapter.NewPresence(rdb)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -53,36 +57,12 @@ func TestLatePingDoesNotSteal(t *testing.T) {
 	must(reg.Register(ctx, "bob", "pc", "cs-2"))
 	must(reg.Refresh(ctx, "bob", "pc", "cs-1"))
 	must(reg.Unregister(ctx, "bob", "pc", "cs-1"))
-	if got, _ := reg.Lookup(ctx, "bob"); len(got) != 1 || got[0].Node != "cs-2" {
+	if got, _ := seen.Lookup(ctx, "bob"); len(got) != 1 || got[0].Node != "cs-2" {
 		t.Fatalf("after a late PING on cs-1: %+v, want bob/pc on cs-2", got)
 	}
 	must(reg.Unregister(ctx, "bob", "pc", "cs-2"))
 	must(reg.Refresh(ctx, "bob", "pc", "cs-2"))
-	if got, _ := reg.Lookup(ctx, "bob"); len(got) != 1 || got[0].Node != "cs-2" {
+	if got, _ := seen.Lookup(ctx, "bob"); len(got) != 1 || got[0].Node != "cs-2" {
 		t.Fatalf("refresh of an expired entry: %+v, want bob/pc on cs-2", got)
-	}
-}
-
-// TestQueueLookupInPipeline: fan-out looks up every member in one pipeline. The queued answer
-// must list exactly the live devices, and a user with none must decode to an empty list, not an error.
-func TestQueueLookupInPipeline(t *testing.T) {
-	ctx := context.Background()
-	rdb := testenv.Redis(t)
-	reg := New(rdb)
-	if err := reg.Register(ctx, "bob", "phone", "cs-1"); err != nil {
-		t.Fatal(err)
-	}
-	pipe := rdb.Pipeline()
-	bob := reg.QueueLookup(ctx, pipe, "bob")
-	nobody := reg.QueueLookup(ctx, pipe, "nobody")
-	if _, err := pipe.Exec(ctx); err != nil {
-		t.Fatal(err)
-	}
-	got, err := Sessions(bob)
-	if err != nil || len(got) != 1 || got[0] != (Session{Device: "phone", Node: "cs-1"}) {
-		t.Fatalf("bob = %+v %v", got, err)
-	}
-	if got, err := Sessions(nobody); err != nil || len(got) != 0 {
-		t.Fatalf("nobody = %+v %v, want empty", got, err)
 	}
 }

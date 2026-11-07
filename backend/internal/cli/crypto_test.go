@@ -19,8 +19,6 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/e2ee"
-	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/keys"
 	"github.com/huydang/backend/internal/media"
 	"github.com/huydang/backend/internal/registry"
@@ -51,12 +49,11 @@ func startE2E(t *testing.T) e2eStack {
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
-	ib := inbox.New(rdb)
 	seq := appchat.NewSequencer(st.Messages())
 	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
 	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq, Leases: leases,
-		Fanout: fanout.New(st, reg, ib, rdb), Inbox: ib})
+		Redis: rdb})
 	mux := http.NewServeMux()
 	mux.Handle("/", rt.Handler())
 	mux.Handle("/keys/", keys.New(st, nil).Handler())
