@@ -121,4 +121,33 @@ export const CASES: Case[] = [
       check.equal(view(page).map((m) => m.body), ['a'], 'the first body is kept and there is one message');
     },
   },
+  {
+    name: 'C6 cursor hides the gap',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.append({ ...batch(1, [msg(1, 1), msg(1, 2), msg(1, 4)], 2, 1), proposed: { cursor: 2, lastSeq: 4, readSeq: 0 } });
+      check.equal(seqs(await s.readHistory(1, { limit: 50 })), [1, 2], 'a message above the cursor stays hidden');
+      await s.append({ ...batch(1, [msg(1, 3)], 4, 2), proposed: { cursor: 4, lastSeq: 4, readSeq: 0 } });
+      check.equal(seqs(await s.readHistory(1, { limit: 50 })), [1, 2, 3, 4], 'filling the gap shows every message');
+    },
+  },
+  {
+    name: 'C7 history paging',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.append(batch(1, [1, 2, 3, 4, 5, 6, 7].map((n) => msg(1, n)), 7));
+      const newest = await s.readHistory(1, { limit: 3 });
+      check.equal(seqs(newest), [5, 6, 7], 'the newest page is ascending');
+      check.equal(newest.hasMore, true, 'older messages remain');
+      const middle = await s.readHistory(1, { beforeSeq: 5, limit: 3 });
+      check.equal(seqs(middle), [2, 3, 4], 'the page before seq 5');
+      check.equal(middle.hasMore, true, 'seq 1 remains');
+      const oldest = await s.readHistory(1, { beforeSeq: 2, limit: 3 });
+      check.equal(seqs(oldest), [1], 'the oldest page is short');
+      check.equal(oldest.hasMore, false, 'nothing older than seq 1');
+      const none = await s.readHistory(1, { beforeSeq: 1, limit: 3 });
+      check.equal(none, { messages: [], hasMore: false }, 'nothing exists before seq 1');
+      check.equal(await s.readHistory(99, { limit: 3 }), { messages: [], hasMore: false }, 'an unknown conversation is empty');
+    },
+  },
 ];
