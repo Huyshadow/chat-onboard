@@ -93,7 +93,7 @@ Behaviour (each rule is a conformance case, see §5):
 - **append(batch)**: capture a detached copy, enqueue on the single write queue. One `readwrite` transaction over `['messages', 'convs']` with `{ durability: 'strict' }`: for each message `messages.add(value)`; a `ConstraintError` on that request is the duplicate case (first write wins) and its `onerror` calls `event.preventDefault()` and `event.stopPropagation()` so the transaction does not abort; then `convs.put({ convId, ...proposed })`. Resolve on `complete` → `{ batchId, generation, observedConversationRevision, ok: true, committed: proposed }`. Any throw, `error` or `abort` → log `chat.append_failed { convId, count, code: 'E_IDB' }` and return `ok: false` with the same identity fields. No per-message `await` that yields to the event loop between transactions.
 - **save(snapshot)**: capture, enqueue. Cap convs at `MAX_DAL_CONVS` (warn `chat.convs_capped`) and recent at last `RECENT_REQUESTS`. Resolve every attachment `source` → blob first; a missing one logs `chat.source_missing` and returns `{ ok: false }` without writing. One transaction over `['convs', 'outbox', 'meta']`: `convs.put` each, `outbox.clear()` then `put` each with `position` = index, `meta.put` both rows. `complete` → `{ ok: true }`; failure → log `chat.state_save_failed { code: 'E_IDB' }`, `{ ok: false }`.
 - **flush()**: await the write queue.
-- **readHistory**: one `readonly` transaction: read `convs` row; if absent → empty. `top = min(cursor, (beforeSeq ?? Infinity) - 1)`; if `top < 1` → empty. Open a cursor on `messages` over `keyRange.bound([convId, 1], [convId, top])` direction `'prev'`, collect `min(limit, CHAT_PAGE) + 1` rows, `hasMore = rows.length > limit`, return the first `limit` reversed.
+- **readHistory**: one `readonly` transaction: read `convs` row; if absent → empty. `top = min(cursor, (beforeSeq ?? Infinity) - 1)`; if `top < 1` → empty. Open a cursor on `messages` over `keyRange.bound([convId, 1], [convId, top])` direction `'prev'`, let `n = min(limit, CHAT_PAGE)`; collect `n + 1` rows; `hasMore = rows.length > n`; return the first `n` reversed.
 - **close()**: `db.close()`.
 
 The write queue is the same pattern as `dal-store.ts` `serialize()`: a failed write does not block later writes.
@@ -149,7 +149,7 @@ Cases compare only fields both backends store: `StoredMessage` minus `serverMsgI
 | C4 | numeric seq order | seqs 2, 10, 100 (cursor 100) → history order `[2, 10, 100]` |
 | C5 | first write wins | append seq 1 body `a`, then seq 1 body `b` → history body `a` |
 | C6 | cursor hides the gap | store seqs 1,2,4 with cursor 2 → history `[1,2]`; then append 3 with cursor 4 → `[1,2,3,4]` |
-| C7 | history paging | 7 messages, cursor 7: `limit 3` → `[5,6,7]` `hasMore true`; `beforeSeq 5, limit 3` → `[2,3,4]` `hasMore true`; `beforeSeq 2, limit 3` → `[1]` `hasMore false` |
+| C7 | history paging | 7 messages, cursor 7: `limit 3` → `[5,6,7]` `hasMore true`; `beforeSeq 5, limit 3` → `[2,3,4]` `hasMore true`; `beforeSeq 2, limit 3` → `[1]` `hasMore false`; `beforeSeq 1` → empty, `hasMore false`; unknown conversation → empty, `hasMore false` |
 | C8 | save round-trip | (recent keys are UUIDs, values numeric client ids, as SQLite's schema requires) save 2 convs, 3 outbox entries (states `pending`, `failed`, `uploading`) in a given order, `ids.last 42`, 2 recent → `reopen().load()` equal (outbox order kept) |
 | C9 | save replaces outbox, keeps convs | save convs 1 and 2 with outbox `{a,b}`, then save only conv 2 with outbox `{b}` → reopen: outbox `{b}`, convs still has conv 1 and 2 |
 | C10 | save caps recent | 70 recent keys → reopen has the last 64, in order |
@@ -157,8 +157,8 @@ Cases compare only fields both backends store: `StoredMessage` minus `serverMsgI
 | C12 | writes are serialized | `append` (cursor 5) then `save` (that conv cursor 5) issued back to back, both awaited later → reopen cursor 5 and messages 1–5 present |
 | C13 | refused write reports and recovers | `breakNextWrite()`; `append` → `ok false`; next `append` → `ok true`; `breakNextWrite()`; `save` → `ok false`; next `save` → `ok true` |
 | C14 | outbox attachment round-trip | outbox entry with fixture attachment → reopen → same `name,size,mime`, and `sameAttachment(old, new)` true |
-| C16 | unknown attachment source | save with an attachment whose source is not registered → `{ ok: false }`, earlier outbox unchanged after reopen |
 | C15 | coordinator end to end | run `createPersistenceCoordinator` over the store: 450 messages for conv 1 (3 pages), `saveState()`, `flush()` → `true`; reopen → cursor 450, history last page ends at 450 |
+| C16 | unknown attachment source | save with an attachment whose source is not registered → `{ ok: false }`, earlier outbox unchanged after reopen |
 
 C9 also guards against an "upsert convs" bug turning into "replace convs". C15 is the persistence-harness flow generalised to any `ChatPersistence`.
 
@@ -192,6 +192,8 @@ Recovery policy (cursor rewind, replay) stays in `createPersistenceCoordinator`;
 2. Outbox attachment payload is a `Blob` in the record (SQLite: file path).
 3. Number keys, not padded strings (both backends; deviation from the Notion spec).
 4. No message eviction in 2a (the 200-per-conversation bound is 2b).
+5. The SQLite DAL validates malformed input at its IPC boundary (empty or over-200 append page, more than `MAX_DAL_OUTBOX` outbox entries, non-UUID recent keys); the IndexedDB adapter stores whatever the coordinator sends. The coordinator never sends such input.
+6. After a successful `save`, the IndexedDB adapter replaces its in-memory snapshot with the saved one, while `dal-store` keeps `load()` frozen at open time. `load()` is called once per session today.
 
 ## 8. KR1 hookup (task K, on the harness branch)
 

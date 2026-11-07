@@ -231,10 +231,10 @@ export const CASES: Case[] = [
     async run(backend, check) {
       const s = await backend.open();
       const a = s.append(batch(1, [1, 2, 3, 4, 5].map((n) => msg(1, n)), 5));
-      const b = s.save(snapshot({ 1: { cursor: 5, lastSeq: 5, readSeq: 0 } }, []));
+      const b = s.save(snapshot({ 1: { cursor: 7, lastSeq: 7, readSeq: 0 } }, []));
       await Promise.all([a, b]);
       const again = await backend.reopen();
-      check.equal(plain(await again.load()).convs[0]?.[1].cursor, 5, 'the later save does not rewind the cursor');
+      check.equal(plain(await again.load()).convs[0]?.[1].cursor, 7, 'the save issued after the append is applied after it and wins');
       check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1, 2, 3, 4, 5], 'every appended message is present');
     },
   },
@@ -246,13 +246,17 @@ export const CASES: Case[] = [
       const refused = await s.append(batch(1, [msg(1, 1)], 1));
       check.equal(refused, { batchId: 1, generation: 1, observedConversationRevision: 1, ok: false }, 'a refused append echoes the batch identity');
       check.ok(!('committed' in refused), 'a refused append reports no committed meta');
+      check.equal(await s.readHistory(1, { limit: 50 }), { messages: [], hasMore: false }, 'a refused append stores nothing');
       check.equal((await s.append(batch(1, [msg(1, 1)], 1, 2))).ok, true, 'the same message is accepted once the backend recovers');
       const saved = snapshot({ 1: { cursor: 1, lastSeq: 1, readSeq: 0 } }, [entry('601')]);
       backend.breakNextWrite();
       check.equal(await s.save(saved), { ok: false }, 'a refused save reports failure');
       check.equal(await s.save(saved), { ok: true }, 'the same save succeeds once the backend recovers');
       const again = await backend.reopen();
-      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1], 'the message is stored exactly once after recovery');
+      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1], 'the retried append stored the message once');
+      const loaded = plain(await again.load());
+      check.equal(loaded.outbox.map((e) => e.clientMsgId), ['601'], 'the retried save wrote its outbox entry');
+      check.equal(loaded.convs, [[1, { cursor: 1, lastSeq: 1, readSeq: 0, above: [] }]], 'the retried save wrote its conversation state');
     },
   },
   {
@@ -298,6 +302,14 @@ export const CASES: Case[] = [
       check.equal(page.messages.length, 200, 'the newest page is full');
       check.equal(seqs(page).at(-1), 450, 'the newest page ends at the last message');
       check.equal(page.hasMore, true, 'older messages remain');
+      const stored: number[] = [];
+      let older: HistoryPage = page;
+      for (let guard = 0; guard < 10; guard++) {
+        stored.unshift(...seqs(older));
+        if (!older.hasMore) break;
+        older = await again.readHistory(1, { beforeSeq: seqs(older)[0], limit: 200 });
+      }
+      check.equal(stored, Array.from({ length: 450 }, (_, i) => i + 1), 'all 450 messages are stored, contiguous and in order');
     },
   },
   {

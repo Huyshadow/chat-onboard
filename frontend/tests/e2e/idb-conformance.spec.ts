@@ -38,20 +38,23 @@ test('the chat persistence cases pass on real Chromium IndexedDB', async () => {
   }
   const server = staticServer();
   await listen(server);
-  const browser = await chromium.launch({ headless: true });
   try {
-    const page = await browser.newPage();
-    const pageErrors: string[] = [];
-    page.on('pageerror', (error) => pageErrors.push(error.message));
-    await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
-    await expect.poll(() => page.evaluate(() => (window as ConformanceWindow).__idbConformance?.done), { timeout: 60_000 }).toBe(true);
-    const { results, total } = await page.evaluate(() => (window as ConformanceWindow).__idbConformance!);
-    expect(pageErrors).toEqual([]);
-    expect(results.filter((r) => !r.ok)).toEqual([]);
-    expect(results.length).toBe(total);
-    expect(results.length).toBe(16);
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const pageErrors: string[] = [];
+      page.on('pageerror', (error) => pageErrors.push(error.message));
+      await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+      await expect.poll(() => page.evaluate(() => (window as ConformanceWindow).__idbConformance?.done), { timeout: 60_000 }).toBe(true);
+      const { results, total } = await page.evaluate(() => (window as ConformanceWindow).__idbConformance!);
+      expect(pageErrors).toEqual([]);
+      expect(results.filter((r) => !r.ok)).toEqual([]);
+      expect(results.length).toBe(total);
+      expect(results.length).toBe(16);
+    } finally {
+      await browser.close();
+    }
   } finally {
-    await browser.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

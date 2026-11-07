@@ -1,5 +1,6 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
+import { openChatSessionStore } from '../../../src/chat/adapters/storage/chat-session-store';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
 import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { createLogger } from '../../../src/platform/logger';
@@ -16,6 +17,26 @@ function openRaw(idb: IDBFactory, name: string, version: number): Promise<IDBDat
   });
 }
 
+// CHAT_DB_VERSION is 1, so no real upgrade can be blocked. This factory reproduces the browser's event order
+// for a blocked open that later succeeds: `blocked` first, then `success` once the other connection closes.
+function blockedThenOpenedFactory(): { idb: IDBFactory; closed: () => number } {
+  let closes = 0;
+  const db = { close: () => { closes++; } } as unknown as IDBDatabase;
+  const idb = {
+    open() {
+      const request: Record<string, unknown> = { result: db };
+      setTimeout(() => {
+        (request.onblocked as () => void)();
+        setTimeout(() => (request.onsuccess as () => void)(), 0);
+      }, 0);
+      return request;
+    },
+  } as unknown as IDBFactory;
+  return { idb, closed: () => closes };
+}
+
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+
 describe('indexeddb only', () => {
   it('versionchange closes the store', async () => {
     const idb = new IDBFactory();
@@ -27,6 +48,20 @@ describe('indexeddb only', () => {
     expect(upgraded.version).toBe(2);
     upgraded.close();
     store.close();
+  });
+
+  it('a blocked open that later succeeds leaves no connection open', async () => {
+    const { idb, closed } = blockedThenOpenedFactory();
+    await expect(openIndexedDbStore(deps(idb, 'chat-blocked'))).rejects.toThrow('chat store upgrade blocked by another tab');
+    await tick();
+    expect(closed()).toBe(1);
+  });
+
+  it('a blocked session-store open that later succeeds leaves no connection open', async () => {
+    const { idb, closed } = blockedThenOpenedFactory();
+    await expect(openChatSessionStore({ idb, now: () => 1, newId: () => 'x' })).rejects.toThrow('chat store upgrade blocked by another tab');
+    await tick();
+    expect(closed()).toBe(1);
   });
 
   it('identities are isolated', async () => {

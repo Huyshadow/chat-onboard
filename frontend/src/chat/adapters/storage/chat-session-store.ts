@@ -35,10 +35,19 @@ function openDb(idb: IDBFactory): Promise<IDBDatabase> {
     request.onupgradeneeded = () => {
       request.result.createObjectStore(SESSIONS, { keyPath: 'identity' });
     };
-    request.onblocked = () => reject(new Error('chat store upgrade blocked by another tab'));
+    let abandoned = false;
+    request.onblocked = () => {
+      abandoned = true;
+      reject(new Error('chat store upgrade blocked by another tab'));
+    };
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
+      // The caller already got the blocked error, so nothing owns this connection: close it.
+      if (abandoned) {
+        db.close();
+        return;
+      }
       db.onversionchange = () => db.close();
       resolve(db);
     };
