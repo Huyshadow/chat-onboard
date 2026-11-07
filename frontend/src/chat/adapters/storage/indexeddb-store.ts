@@ -1,0 +1,155 @@
+import type { Logger } from '@platform/logger';
+import type { ChatHistory, HistoryPage } from '@chat/application/history';
+import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
+import type { StoredMessage } from '@shared/domain/chat-domain';
+import { CHAT_PAGE } from '@shared/limits';
+import type { BlobSourceRegistry } from './blob-source-registry';
+import { CHAT_DB_VERSION, committed, done, upgradeChatDb, type ConvRow, type MetaRow, type OutboxRow } from './indexeddb-schema';
+
+export interface IndexedDbStoreDeps {
+  idb: IDBFactory;
+  keyRange: typeof IDBKeyRange;
+  dbName: string;
+  sources: BlobSourceRegistry;
+  log: Logger;
+}
+
+export type IndexedDbStore = ChatPersistence & ChatHistory & { close(): void };
+
+function openDb(idb: IDBFactory, dbName: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = idb.open(dbName, CHAT_DB_VERSION);
+    request.onupgradeneeded = (event) => upgradeChatDb(request.result, event.oldVersion);
+    request.onblocked = () => reject(new Error('chat store upgrade blocked by another tab'));
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+  });
+}
+
+const copy = (value: PersistenceSnapshot): PersistenceSnapshot => ({
+  convs: new Map([...value.convs].map(([id, state]) => [id, { ...state, above: new Set(state.above) }])),
+  outbox: new Map([...value.outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
+  ids: { last: value.ids.last, recent: new Map(value.ids.recent) },
+});
+
+async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<PersistenceSnapshot> {
+  const tx = db.transaction(['convs', 'outbox', 'meta'], 'readonly');
+  const [convs, outbox, meta] = await Promise.all([
+    done(tx.objectStore('convs').getAll() as IDBRequest<ConvRow[]>),
+    done(tx.objectStore('outbox').getAll() as IDBRequest<OutboxRow[]>),
+    done(tx.objectStore('meta').getAll() as IDBRequest<MetaRow[]>),
+  ]);
+  const lastClientId = meta.find((row) => row.k === 'lastClientId');
+  const recentRequests = meta.find((row) => row.k === 'recentRequests');
+  return {
+    convs: new Map(convs.map(({ convId, cursor, lastSeq, readSeq }) => [convId, { cursor, lastSeq, readSeq, above: new Set<number>() }])),
+    outbox: new Map(
+      outbox
+        .sort((a, b) => a.position - b.position)
+        .map((row) => [row.clientMsgId, {
+          clientMsgId: row.clientMsgId,
+          convId: row.convId,
+          body: row.body,
+          ts: row.ts,
+          state: row.state,
+          ...(row.attachment && { attachment: { source: sources.register(row.attachment.blob), name: row.attachment.name, size: row.attachment.size, mime: row.attachment.mime, ...(row.attachment.sha256 && { sha256: row.attachment.sha256 }), ...(row.attachment.mediaId && { mediaId: row.attachment.mediaId }) } }),
+        }]),
+    ),
+    ids: { last: lastClientId?.k === 'lastClientId' ? lastClientId.v : 0, recent: new Map(recentRequests?.k === 'recentRequests' ? recentRequests.v : []) },
+  };
+}
+
+/** Browser chat store. Accepted writes share one queue so a later save cannot rewind an append. */
+export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<IndexedDbStore> {
+  const { idb, keyRange, dbName, sources, log } = deps;
+  const db = await openDb(idb, dbName);
+  let current: PersistenceSnapshot;
+  try {
+    current = await readAll(db, sources);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  let writes: Promise<unknown> = Promise.resolve();
+  const serialize = <T>(work: () => Promise<T>): Promise<T> => {
+    const result = writes.then(work, work);
+    writes = result.then(() => undefined, () => undefined);
+    return result;
+  };
+
+  async function appendPage(captured: AppendBatch): Promise<boolean> {
+    let tx: IDBTransaction | undefined;
+    let finished: Promise<void> | undefined;
+    try {
+      tx = db.transaction(['messages', 'convs'], 'readwrite', { durability: 'strict' });
+      finished = committed(tx);
+      const messages = tx.objectStore('messages');
+      for (const message of captured.messages) {
+        const request = messages.add(message);
+        // A duplicate [convId, seq] is the first-write-wins case, not a failure: keep the transaction alive.
+        request.onerror = (event) => {
+          if (request.error?.name !== 'ConstraintError') return;
+          event.preventDefault();
+          event.stopPropagation();
+        };
+      }
+      tx.objectStore('convs').put({ convId: captured.convId, ...captured.proposed } satisfies ConvRow);
+      await finished;
+      return true;
+    } catch {
+      try { tx?.abort(); } catch { /* already finished */ }
+      finished?.catch(() => undefined);
+      return false;
+    }
+  }
+
+  function readPage(convId: number, req: { beforeSeq?: number; limit: number }): Promise<HistoryPage> {
+    const empty: HistoryPage = { messages: [], hasMore: false };
+    const limit = Math.min(req.limit, CHAT_PAGE);
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(['convs', 'messages'], 'readonly');
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'));
+      const convRequest = tx.objectStore('convs').get(convId) as IDBRequest<ConvRow | undefined>;
+      convRequest.onsuccess = () => {
+        const conv = convRequest.result;
+        if (!conv) { resolve(empty); return; }
+        const top = Math.min(conv.cursor, (req.beforeSeq ?? Number.POSITIVE_INFINITY) - 1);
+        if (top < 1 || limit < 1) { resolve(empty); return; }
+        const rows: StoredMessage[] = [];
+        const cursorRequest = tx.objectStore('messages').openCursor(keyRange.bound([convId, 1], [convId, top]), 'prev');
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result;
+          if (cursor && rows.length < limit + 1) {
+            rows.push(cursor.value as StoredMessage);
+            cursor.continue();
+            return;
+          }
+          resolve({ messages: rows.slice(0, limit).reverse(), hasMore: rows.length > limit });
+        };
+      };
+    });
+  }
+
+  return {
+    async load() { return copy(current); },
+    append(batch: AppendBatch): Promise<AppendResult> {
+      const captured: AppendBatch = { ...batch, messages: batch.messages.map((message) => ({ ...message, ...(message.attachment && { attachment: { ...message.attachment } }) })), proposed: { ...batch.proposed } };
+      const identity = { batchId: captured.batchId, generation: captured.generation, observedConversationRevision: captured.observedConversationRevision };
+      return serialize(async () => {
+        if (await appendPage(captured)) return { ...identity, ok: true, committed: { ...captured.proposed } };
+        log.error('chat.append_failed', { convId: captured.convId, count: captured.messages.length, code: 'E_IDB' });
+        return { ...identity, ok: false };
+      });
+    },
+    // The save path lands with the save conformance cases.
+    async save(): Promise<SaveResult> { return { ok: false }; },
+    async flush() { await writes; },
+    readHistory: readPage,
+    close() { db.close(); },
+  };
+}
