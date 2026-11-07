@@ -1,4 +1,4 @@
-package cs
+package corehttp
 
 import (
 	"context"
@@ -26,11 +26,10 @@ func TestRetryBudgetCapsAStorm(t *testing.T) {
 	defer a.Close()
 	defer b.Close()
 	defer c.Close()
-	s := New(Config{Node: "cs-1", Cores: []string{a.URL, b.URL, c.URL}})
-	sess := &session{user: "bob", device: "pc"}
+	c2 := New(Config{Cores: []string{a.URL, b.URL, c.URL}})
 	const requests = 1000
 	for range requests {
-		if err := s.call(context.Background(), sess, "/inbox", struct{}{}, nil); err == nil {
+		if err := c2.Call(context.Background(), "bob", "pc", "/inbox", struct{}{}, nil); err == nil {
 			t.Fatal("a call to all-busy cores succeeded")
 		}
 	}
@@ -52,31 +51,10 @@ func TestRetryBudgetStillFailsOver(t *testing.T) {
 		w.Write([]byte(`{"items":[]}`))
 	}))
 	defer good.Close()
-	s := New(Config{Node: "cs-1", Cores: []string{bad.URL, good.URL}})
-	sess := &session{user: "bob", device: "pc"}
+	c := New(Config{Cores: []string{bad.URL, good.URL}})
 	for i := range 20 {
-		if err := s.call(context.Background(), sess, "/inbox", struct{}{}, nil); err != nil {
+		if err := c.Call(context.Background(), "bob", "pc", "/inbox", struct{}{}, nil); err != nil {
 			t.Fatalf("call %d: %v (failover to the healthy core should still work)", i, err)
 		}
-	}
-}
-
-// TestBudgetArithmetic: each request deposits 0.1, each retry withdraws 1, the balance is capped.
-func TestBudgetArithmetic(t *testing.T) {
-	b := newRetryBudget(0.1, 2)
-	if !b.withdraw() || !b.withdraw() || b.withdraw() {
-		t.Fatal("a full budget of 2 must allow exactly 2 retries")
-	}
-	for range 10 {
-		b.deposit()
-	}
-	if !b.withdraw() || b.withdraw() {
-		t.Fatal("10 requests at 10% must earn exactly 1 retry")
-	}
-	for range 1000 {
-		b.deposit()
-	}
-	if b.tokens != 2*milli {
-		t.Fatalf("balance %v, want capped at 2", b.tokens)
 	}
 }

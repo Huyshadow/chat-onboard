@@ -1,4 +1,4 @@
-package cs
+package tcp
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/cs/adapters/corehttp"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -89,7 +91,8 @@ func TestCSShutdownCleansRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Config{Node: "cs-1", Cores: []string{"http://unused"}, Registry: s.reg, Redis: s.rdb, MediaURL: "http://media.test"})
+	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{"http://unused"}}), Presence: s.reg,
+		Subscriber: csredis.NewSubscriber(s.rdb, "cs-1"), MediaURL: "http://media.test"})
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(srvCtx, ln) }()
 	dial(t, ln.Addr().String(), "bob", "pc")
@@ -116,7 +119,8 @@ func TestShutdownWithHelloInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Config{Node: "cs-1", Cores: []string{"http://unused"}, Registry: s.reg, Redis: s.rdb})
+	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{"http://unused"}}), Presence: s.reg,
+		Subscriber: csredis.NewSubscriber(s.rdb, "cs-1")})
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(srvCtx, ln) }()
 	conn, err := net.Dial("tcp", ln.Addr().String())

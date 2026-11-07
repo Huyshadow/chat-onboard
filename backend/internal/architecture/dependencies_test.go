@@ -297,12 +297,12 @@ func violations(graph importGraph, legacy map[string]int) []string {
 }
 
 func serverRoot(pkg string) bool {
-	for _, root := range []string{"internal/router", "internal/sequencer", "internal/fanout", "internal/relay", "internal/members", "internal/inbox", "internal/registry"} {
+	for _, root := range []string{"internal/router", "internal/sequencer", "internal/fanout", "internal/relay", "internal/members", "internal/inbox"} {
 		if within(pkg, root) {
 			return true
 		}
 	}
-	return pkg == "internal/cs" || within(pkg, "internal/core") || within(pkg, "internal/cs/application") || within(pkg, "internal/cs/adapters")
+	return within(pkg, "internal/core") || within(pkg, "internal/cs/application") || within(pkg, "internal/cs/adapters")
 }
 
 // Walk transitively: a wrapper around clientcrypto is still a crypto dependency.
@@ -374,6 +374,26 @@ func TestOwnershipHasNoBackendImports(t *testing.T) {
 	for imp := range imports {
 		if strings.Contains(imp, "go-redis") || strings.Contains(imp, "etcd") || imp == "net/http" {
 			t.Errorf("core/application/chat imports %s; ownership must stay behind its ports", imp)
+		}
+	}
+}
+
+// TestTCPAdapterHasNoSDK (R8): the TCP adapter speaks frames and calls ports. It reaches Redis only
+// through the Presence and Subscriber ports that cs/adapters/redis implements, so go-redis types
+// cannot leak into sessions or the delivery path. The layer matrix lets any adapter import an SDK;
+// this pins the one place where that would undo the split.
+func TestTCPAdapterHasNoSDK(t *testing.T) {
+	graph, err := readGraph("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imports, ok := graph["internal/cs/adapters/tcp"]
+	if !ok || len(imports) == 0 {
+		t.Fatal("graph has no imports for cs/adapters/tcp: the check would pass vacuously")
+	}
+	for imp := range imports {
+		if strings.HasPrefix(imp, "github.com/redis/go-redis") {
+			t.Errorf("cs/adapters/tcp imports %s; Redis belongs to cs/adapters/redis", imp)
 		}
 	}
 }

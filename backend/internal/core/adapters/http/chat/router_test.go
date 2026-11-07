@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/registry"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -27,7 +27,7 @@ import (
 type env struct {
 	st  *postgres.Pool
 	rdb *redis.Client
-	reg *registry.Registry
+	reg *csredis.Presence
 }
 
 // newEnv resets the databases and returns shared handles.
@@ -39,7 +39,7 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
-	return &env{st: st, rdb: rdb, reg: registry.New(rdb)}
+	return &env{st: st, rdb: rdb, reg: csredis.NewPresence(rdb)}
 }
 
 // startCore runs a full core (router + sequencer + leases + fan-out) on an httptest server.

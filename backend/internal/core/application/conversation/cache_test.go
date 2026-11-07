@@ -14,7 +14,7 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
-	"github.com/huydang/backend/internal/registry"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
@@ -92,7 +92,7 @@ func TestRemovedMemberStopsReceiving(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := testenv.Redis(t)
-	reg := registry.New(rdb)
+	reg := csredis.NewPresence(rdb)
 	reg.Register(ctx, "dave", "pc", "cs-m")
 	sub := rdb.Subscribe(ctx, proto.ChannelIn(rdb.Options().DB, "cs-m"))
 	if _, err := sub.Receive(ctx); err != nil {

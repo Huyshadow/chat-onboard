@@ -77,7 +77,7 @@ upload is too fast to interrupt by hand, so the "crash mid-upload, resume" case 
 `[conv 1 #N] alice@phone: ↩ recalled #<seq>`. Start a fresh bob device (`--device tablet`) and `sync 1`: the original shows
 as `(message recalled)` and the text is never sent to it, because the owner core blanks the row in the same transaction as the recall.
 zcli always speaks protocol v2; to see the v1 path (the CS rewrites a recall as text for an old client) run
-`go test -p 1 -run V1Sees -v ./internal/cs/`.
+`go test -p 1 -run V1Sees -v ./internal/cs/adapters/tcp`.
 
 **Demo 9, receipts (ZL-M4):** in conv 2, alice `send 2 hi all`. bob's terminal receives it and about 0.5s later alice sees
 `✓✓ conv 2: bob has #N, read #0`. bob `read 2` → alice sees `✓✓ conv 2: bob has #N, read #N`. alice also sees `✓✓ conv 2: carol has #N, read #0`. carol, who sent nothing,

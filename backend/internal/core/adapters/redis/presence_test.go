@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/huydang/backend/internal/contract/presence"
-	"github.com/huydang/backend/internal/registry"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -14,7 +14,7 @@ import (
 func TestQueueLookupInPipeline(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	reg := registry.New(rdb)
+	reg := csredis.NewPresence(rdb)
 	if err := reg.Register(ctx, "bob", "phone", "cs-1"); err != nil {
 		t.Fatal(err)
 	}

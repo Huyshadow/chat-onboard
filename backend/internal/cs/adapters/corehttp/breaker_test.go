@@ -1,4 +1,4 @@
-package cs
+package corehttp
 
 import (
 	"context"
@@ -32,12 +32,11 @@ func TestCallSkipsHangingCore(t *testing.T) {
 	}))
 	defer good.Close()
 	const cooldown = 600 * time.Millisecond
-	s := New(Config{Node: "cs-1", Cores: []string{hang.URL, good.URL}, CallTimeout: 150 * time.Millisecond, BreakerCooldown: cooldown})
-	sess := &session{user: "bob", device: "pc"}
+	c := New(Config{Cores: []string{hang.URL, good.URL}, CallTimeout: 150 * time.Millisecond, BreakerCooldown: cooldown})
 	call := func() time.Duration {
 		start := time.Now()
 		var out proto.InboxResultMsg
-		if err := s.call(context.Background(), sess, "/inbox", struct{}{}, &out); err != nil {
+		if err := c.Call(context.Background(), "bob", "pc", "/inbox", struct{}{}, &out); err != nil {
 			t.Fatalf("call failed: %v", err)
 		}
 		return time.Since(start)

@@ -10,16 +10,6 @@
     "task": 114
   },
   {
-    "package": "internal/cs",
-    "import": "github.com/huydang/backend/internal/registry",
-    "task": 112
-  },
-  {
-    "package": "internal/cs",
-    "import": "github.com/redis/go-redis/v9",
-    "task": 112
-  },
-  {
     "package": "internal/load",
     "import": "github.com/google/uuid",
     "task": 115
@@ -33,11 +23,6 @@
     "package": "internal/load",
     "import": "github.com/jackc/pgx/v5",
     "task": 115
-  },
-  {
-    "package": "internal/registry",
-    "import": "github.com/redis/go-redis/v9",
-    "task": 112
   },
   {
     "package": "internal/sim",

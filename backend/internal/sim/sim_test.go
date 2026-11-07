@@ -12,8 +12,9 @@ import (
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/cs"
-	"github.com/huydang/backend/internal/registry"
+	"github.com/huydang/backend/internal/cs/adapters/corehttp"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
+	"github.com/huydang/backend/internal/cs/adapters/tcp"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -230,7 +231,6 @@ func startStack(t *testing.T) (string, string) {
 	}
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
-	reg := registry.New(rdb)
 	seq := appchat.NewSequencer(postgres.NewMessages(st))
 	leases := corewire.RedisLeases(rdb, "core-sim", "http://unused", seq.Forget)
 	leases.Tick(ctx)
@@ -242,7 +242,8 @@ func startStack(t *testing.T) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go cs.New(cs.Config{Node: "cs-sim", Cores: []string{core.URL}, Registry: reg, Redis: rdb}).Serve(ctx, ln)
+	go tcp.New(tcp.Config{Node: "cs-sim", Core: corehttp.New(corehttp.Config{Cores: []string{core.URL}}),
+		Presence: csredis.NewPresence(rdb), Subscriber: csredis.NewSubscriber(rdb, "cs-sim")}).Serve(ctx, ln)
 	return ln.Addr().String(), core.URL
 }
 

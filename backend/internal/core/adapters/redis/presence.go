@@ -10,7 +10,7 @@ import (
 
 // Presence reads the session registry (artifact §2 node "Session Registry", §2b.4): the address
 // book that answers "which Connection Server holds user X's device Y right now?" The CS writes
-// it (internal/registry, until R8); the core only reads.
+// it (cs/adapters/redis.Presence); the core only reads.
 //
 // It is a HINT, not the truth. An entry can be stale for up to presence.TTL after a CS dies.
 // Fan-out treats a miss or a stale entry the same way: the message is already durable, so the

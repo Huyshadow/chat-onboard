@@ -1,4 +1,4 @@
-package cs
+package tcp
 
 import (
 	"context"
@@ -13,7 +13,8 @@ import (
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/registry"
+	"github.com/huydang/backend/internal/cs/adapters/corehttp"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/redis/go-redis/v9"
 )
@@ -26,7 +27,7 @@ func startStack(t *testing.T) string {
 
 // startStackWithRegistry is startStack that also returns the registry, for tests that
 // inspect what the CS recorded.
-func startStackWithRegistry(t *testing.T) (string, *registry.Registry) {
+func startStackWithRegistry(t *testing.T) (string, *csredis.Presence) {
 	t.Helper()
 	s := startStackFull(t)
 	return s.addr, s.reg
@@ -35,7 +36,7 @@ func startStackWithRegistry(t *testing.T) (string, *registry.Registry) {
 // stack is one core + one CS with the handles tests poke at directly.
 type stack struct {
 	addr string
-	reg  *registry.Registry
+	reg  *csredis.Presence
 	st   *postgres.Pool
 	rdb  *redis.Client
 }
@@ -57,17 +58,18 @@ func startStackWith(t *testing.T, tweak func(*Config)) stack {
 	}
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
-	reg := registry.New(rdb)
+	reg := csredis.NewPresence(rdb)
 	seq := appchat.NewSequencer(postgres.NewMessages(st))
 	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
-	cfg := Config{Node: "cs-1", Registry: reg, Redis: rdb, MediaURL: "http://media.test"}
+	cfg := Config{Node: "cs-1", Presence: reg, MediaURL: "http://media.test"}
 	tweak(&cfg)
 	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
 		Leases: leases, Redis: rdb, AuthSecret: cfg.AuthSecret})
 	core := httptest.NewServer(rt.Handler())
 	t.Cleanup(core.Close)
-	cfg.Cores = []string{core.URL}
+	cfg.Core = corehttp.New(corehttp.Config{Cores: []string{core.URL}, AuthSecret: cfg.AuthSecret})
+	cfg.Subscriber = csredis.NewSubscriber(rdb, cfg.Node)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

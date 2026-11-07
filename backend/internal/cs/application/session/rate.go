@@ -1,4 +1,4 @@
-package cs
+package session
 
 import "time"
 
@@ -9,22 +9,22 @@ const (
 	DefaultSendBurst = 40
 )
 
-// bucket is a token bucket: it holds up to burst tokens, refills at rate per second, and each
+// Bucket is a token bucket: it holds up to burst tokens, refills at rate per second, and each
 // SEND takes one. Owned by one session's reader goroutine, so it needs no lock.
-type bucket struct {
+type Bucket struct {
 	rate, burst, tokens float64
 	last                time.Time
 	now                 func() time.Time
 }
 
-// newBucket starts full: a fresh connection may send its saved outbox right away.
-func newBucket(rate float64, burst int, now func() time.Time) *bucket {
-	return &bucket{rate: rate, burst: float64(burst), tokens: float64(burst), last: now(), now: now}
+// NewBucket starts full: a fresh connection may send its saved outbox right away.
+func NewBucket(rate float64, burst int, now func() time.Time) *Bucket {
+	return &Bucket{rate: rate, burst: float64(burst), tokens: float64(burst), last: now(), now: now}
 }
 
-// take spends one token if there is one. Otherwise it reports how long until there will be,
+// Take spends one token if there is one. Otherwise it reports how long until there will be,
 // which the CS sends back as retry_after_ms so the client waits exactly that long, not guesses.
-func (b *bucket) take() (bool, time.Duration) {
+func (b *Bucket) Take() (bool, time.Duration) {
 	now := b.now()
 	b.tokens = min(b.burst, b.tokens+now.Sub(b.last).Seconds()*b.rate)
 	b.last = now

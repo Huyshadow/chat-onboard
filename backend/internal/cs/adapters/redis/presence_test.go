@@ -1,11 +1,11 @@
-package registry_test
+package redis_test
 
 import (
 	"context"
 	"testing"
 
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
-	"github.com/huydang/backend/internal/registry"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -15,7 +15,7 @@ import (
 func TestUnregisterFromStaleNode(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	reg, seen := registry.New(rdb), redisadapter.NewPresence(rdb)
+	reg, seen := csredis.NewPresence(rdb), redisadapter.NewPresence(rdb)
 	if err := reg.Register(ctx, "bob", "pc", "cs-2"); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestUnregisterFromStaleNode(t *testing.T) {
 func TestLatePingDoesNotSteal(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	reg, seen := registry.New(rdb), redisadapter.NewPresence(rdb)
+	reg, seen := csredis.NewPresence(rdb), redisadapter.NewPresence(rdb)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

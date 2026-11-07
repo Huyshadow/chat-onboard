@@ -15,8 +15,8 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/domain/conversation"
-	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -104,7 +104,7 @@ func relayFixtureStale(t *testing.T, n int, grace, staleAfter time.Duration) (*p
 	}
 	t.Cleanup(func() { pg.Close(context.Background()) })
 	rdb := testenv.Redis(t)
-	if err := registry.New(rdb).Register(ctx, "bob", "pc", "cs-r"); err != nil {
+	if err := csredis.NewPresence(rdb).Register(ctx, "bob", "pc", "cs-r"); err != nil {
 		t.Fatal(err)
 	}
 	sub := rdb.Subscribe(ctx, presence.DeliveryChannel(rdb.Options().DB, "cs-r"))

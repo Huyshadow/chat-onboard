@@ -5,7 +5,7 @@ production hardening is a separate scope, not permission to redesign the demo.
 
 | Boundary | Repo evidence to inspect | Negative scenario |
 | --- | --- | --- |
-| Device token → HELLO | `internal/auth`, `internal/cs/auth_test.go` | Valid signature for a different user/device; expired or wrong-claim token |
+| Device token → HELLO | `internal/auth`, `internal/cs/adapters/tcp/auth_test.go` | Valid signature for a different user/device; expired or wrong-claim token |
 | CS/core identity | auth signing and router authorization | Unsigned, stale or altered request when auth is enabled; forwarding must re-sign |
 | Member → message/key/media | router, keys, media membership checks | Valid identity outside the conversation; guessed media ID; access after membership removal |
 | Upload → storage/serve | `internal/core/adapters/http/media`, `internal/core/application/media`, uploader tests | Untrusted type/name, oversized body, invalid hash/range, incomplete or rejected media |

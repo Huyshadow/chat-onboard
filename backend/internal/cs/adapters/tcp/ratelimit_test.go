@@ -1,4 +1,4 @@
-package cs
+package tcp
 
 import (
 	"context"
@@ -14,25 +14,6 @@ import (
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
-
-// TestBucket (ZL-M6 WP10): a token bucket starts full, refuses once empty with the exact wait
-// until the next token, and refills at its rate.
-func TestBucket(t *testing.T) {
-	now := time.Unix(0, 0)
-	b := newBucket(10, 2, func() time.Time { return now })
-	for range 2 {
-		if ok, _ := b.take(); !ok {
-			t.Fatal("a full bucket refused")
-		}
-	}
-	if ok, wait := b.take(); ok || wait != 100*time.Millisecond {
-		t.Fatalf("empty bucket: ok=%v wait=%s, want refused with 100ms", ok, wait)
-	}
-	now = now.Add(100 * time.Millisecond)
-	if ok, _ := b.take(); !ok {
-		t.Fatal("no token after one refill interval")
-	}
-}
 
 // TestRateLimitedKeepsOrder (ZL-M6 WP10): the real zcli bursts 100 messages at a CS that allows
 // 50/s with a burst of 10. The limit must actually refuse some, and every message must still

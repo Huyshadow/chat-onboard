@@ -15,7 +15,7 @@ This repository is a small Go learning sandbox that models a distributed chat ba
   Start with at most 10 results and 1–2 dependency hops; verify actual source and tests before edits.
   Check dynamic HTTP/Redis/SQL boundaries in source. See `docs/codegraph.md`; do not install
   the tool routinely. CLI-only sessions run `bash scripts/codegraph.sh sync` after source edits.
-- Trace the affected path before editing: `contract/proto → cs → core/adapters/http/chat → core/application/chat → core/adapters/postgres → delivery`.
+- Trace the affected path before editing: `contract/proto → cs/adapters/tcp → cs/adapters/corehttp → core/adapters/http/chat → core/application/chat → core/adapters/postgres → delivery`.
 - Keep changes narrow. Do not move packages or change protocol/database behavior unless the task
   explicitly requires it and the matching tests/spec are updated.
 
@@ -24,7 +24,9 @@ This repository is a small Go learning sandbox that models a distributed chat ba
 ```text
 cmd/chat/       single binary and role wiring
 internal/contract/proto  wire frames and message schemas
-internal/cs     client TCP sessions, compatibility, routing to cores
+internal/cs/adapters/tcp client TCP sessions, protocol compatibility (compat.go), delivery to sockets
+internal/cs/adapters/{corehttp,redis} calls to the cores (breakers, failover); presence and delivery channel
+internal/cs/application/session CS policies: retry budget, SEND rate limit, core order, cursor coalescing
 internal/core/adapters/http/chat HTTP handlers of the core (SEND, SYNC, INBOX, receipts)
 internal/core/application/chat use cases: sequencing, send, sync, receipts
 cmd/chat/corewire wiring of the chat plane from the legacy stores
@@ -34,7 +36,6 @@ internal/core/adapters/postgres Postgres source of truth: messages and outbox, m
 internal/core/application/{identity,audit} key directory, mailbox and E2EE-mode use cases; audit record, verify and tail
 internal/core/application/delivery fan-out, background scheduler and outbox sweeper
 internal/core/adapters/{redis,postgres} inbox, cursors, presence, publisher; outbox and its batcher
-internal/registry CS-side session registry (until R8)
 internal/cli    local client, durable outbox and E2EE integration
 internal/core/application/media upload, download, attachment use cases and the processing saga; HTTP in core/adapters/http/media, bytes in core/adapters/filesystem, rows and saga jobs in core/adapters/postgres, scan and preview in core/adapters/filesystem
 internal/platform/auth  opt-in identity verification
@@ -55,7 +56,7 @@ deploy/, scripts/, migrations/ local infrastructure and operations
 - `migrations/001_init.sql` is the single idempotent schema file. Append guarded statements with a
   milestone header; do not create a second migration system.
 - DeskFlow is a v1 client: `ERROR.ref` is only for a failed SEND, and new error codes must be
-  rewritten in `internal/cs/compat.go`.
+  rewritten in `internal/cs/adapters/tcp/compat.go`.
 - Auth, E2EE and TLS are opt-in. Server routing/store code must not import `internal/e2ee`.
 - Encrypted messages remain opaque; v1/v2 placeholders preserve sequence numbers. Client state
   persists before SEND; retries reuse stored ciphertext. Core shutdown drains HTTP/workers/fan-outs

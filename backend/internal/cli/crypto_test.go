@@ -19,8 +19,8 @@ import (
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/e2ee"
-	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -33,7 +33,7 @@ type e2eStack struct {
 	mediaDir string
 	st       *postgres.Pool
 	rdb      *redis.Client
-	reg      *registry.Registry
+	reg      *csredis.Presence
 }
 
 // startE2E starts the core.
@@ -46,7 +46,7 @@ func startE2E(t *testing.T) e2eStack {
 	}
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
-	reg := registry.New(rdb)
+	reg := csredis.NewPresence(rdb)
 	seq := appchat.NewSequencer(postgres.NewMessages(st))
 	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)

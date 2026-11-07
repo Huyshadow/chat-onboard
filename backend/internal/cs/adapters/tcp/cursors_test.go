@@ -1,4 +1,4 @@
-package cs
+package tcp
 
 import (
 	"context"
@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/registry"
+	"github.com/huydang/backend/internal/cs/adapters/corehttp"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -53,7 +54,8 @@ func startSlowCursorCS(t *testing.T) (string, *slowCursorCore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Config{Node: "cs-1", Cores: []string{core.URL}, Registry: registry.New(rdb), Redis: rdb, MediaURL: "http://media.test"})
+	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{core.URL}}), Presence: csredis.NewPresence(rdb),
+		Subscriber: csredis.NewSubscriber(rdb, "cs-1"), MediaURL: "http://media.test"})
 	go srv.Serve(ctx, ln)
 	return ln.Addr().String(), fc
 }

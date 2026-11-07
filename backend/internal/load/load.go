@@ -52,7 +52,7 @@ type Config struct {
 }
 
 // Per-device budget the load stays under when it sizes Users itself: half the CS's default
-// limit (cs.DefaultSendRate = 20/s), so the rate limiter never shapes the result. Load that
+// limit (session.DefaultSendRate = 20/s), so the rate limiter never shapes the result. Load that
 // trips the limiter measures the limiter, not the cluster.
 const perDeviceRate = 10
 

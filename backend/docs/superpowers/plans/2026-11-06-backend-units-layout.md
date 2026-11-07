@@ -593,10 +593,12 @@ Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update
   The exported names are the private ones capitalized. The bodies don't change.
 - `tcp.Config` replaces `cs.Config`. It holds `Node`, `MaxConns`, `MediaURL`, `SendRate`, `SendBurst`, `AuthSecret`, a `Core *corehttp.Client` and a `Presence`/`Subscriber` from `cs/adapters/redis`. There is no `*redis.Client` in `tcp.Config`; `cmd` builds the Redis adapters.
 
-- [ ] **Step 1: Write the failing fixture test `TestTCPAdapterHasNoSDK`.** It asserts that `internal/cs/adapters/tcp` doesn't import `go-redis`. Then move all 16 cs test files by name to the package that owns the code under test. The v1/v2/v3 compatibility tests, the `ERROR.ref` tests and the single-writer tests go to `tcp`. The retry and rate tests go to `session`.
+- [x] **Step 1: Write the failing fixture test `TestTCPAdapterHasNoSDK`.** It asserts that `internal/cs/adapters/tcp` doesn't import `go-redis`. Then move all 16 cs test files by name to the package that owns the code under test. The v1/v2/v3 compatibility tests, the `ERROR.ref` tests and the single-writer tests go to `tcp`. The retry and rate tests go to `session`.
 - [ ] **Step 2: Split the code** as in the table. `go build ./...`.
 - [ ] **Step 3: Run the tests.** `go test -p 1 -race -count=1 ./internal/cs/... ./cmd/chat`. This includes `drain_test.go` and the TLS round-trip and untrusted-server tests. Expected: PASS.
 - [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R8 ./internal/cs/... ./internal/contract/... ./cmd/chat`, then `--full R8`. Remove the code-112 rows. Commit: `refactor: isolate CS adapters and session policies`. **Milestone: request a review.**
+
+**Executed (R8, details in `docs/qa/units-layout/R8.md`):** the code split and the test moves are done and the new packages build, but Steps 2 (`go build ./...`), 3 and 4 were not run: the cloud box had no Go 1.26.10 and no Postgres-backed dependencies, so they are left unticked for the Mac run. Deviations: the `Presence`/`Subscriber` ports live in `tcp/ports.go` with a callback-style `Subscribe`; `corehttp.Call` takes `user, device`; the two retry tests that drive HTTP are in `corehttp`, not `session`.
 
 ### Task R9a: Client state and crypto (code 113)
 

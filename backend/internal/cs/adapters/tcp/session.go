@@ -1,4 +1,4 @@
-package cs
+package tcp
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	appsession "github.com/huydang/backend/internal/cs/application/session"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
@@ -23,8 +24,8 @@ type session struct {
 	conn   net.Conn
 	user   string
 	device string
-	v      int     // protocol version from HELLO
-	sends  *bucket // SEND rate limit (ZL-M6); nil = unlimited
+	v      int                // protocol version from HELLO
+	sends  *appsession.Bucket // SEND rate limit (ZL-M6); nil = unlimited
 	out    chan outFrame
 	done   chan struct{}
 	once   sync.Once
@@ -32,16 +33,8 @@ type session struct {
 	cancel context.CancelFunc
 
 	// Cursor updates (DELIVERED, READ) waiting for this socket's flusher, coalesced to the
-	// highest seq per (endpoint, conversation); flushing is true while its goroutine runs.
-	curMu    sync.Mutex
-	cursors  map[cursorKey]int64
-	flushing bool
-}
-
-// cursorKey names one coalescing slot: a DELIVERED or a READ for one conversation.
-type cursorKey struct {
-	path string
-	conv int64
+	// highest seq per (endpoint, conversation).
+	cursors *appsession.Cursors
 }
 
 // newSession wraps an authenticated socket. The outbox is created here, before any goroutine
@@ -49,7 +42,8 @@ type cursorKey struct {
 func newSession(conn net.Conn, user, device string, v int) *session {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &session{conn: conn, user: user, device: device, v: v,
-		out: make(chan outFrame, sessionQueue), done: make(chan struct{}), ctx: ctx, cancel: cancel}
+		out: make(chan outFrame, sessionQueue), done: make(chan struct{}), ctx: ctx, cancel: cancel,
+		cursors: appsession.NewCursors(sessionQueue)}
 }
 
 // enqueue queues a frame without ever blocking the caller. That property is what protects
@@ -106,9 +100,7 @@ func (s *session) close() {
 	s.once.Do(func() {
 		close(s.done)
 		s.cancel()
-		s.curMu.Lock()
-		s.cursors = nil
-		s.curMu.Unlock()
+		s.cursors.Clear()
 		s.conn.Close()
 	})
 }

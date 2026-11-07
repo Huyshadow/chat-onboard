@@ -15,8 +15,8 @@ import (
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -49,7 +49,7 @@ type fixture struct {
 	fan *appdelivery.Fanout
 	st  *postgres.Pool
 	rdb *redis.Client
-	reg *registry.Registry
+	reg *csredis.Presence
 	ib  *redisadapter.Inbox
 	pg  *pgx.Conn
 }
@@ -74,7 +74,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { pg.Close(context.Background()) })
 	rdb := testenv.Redis(t)
-	reg, ib := registry.New(rdb), redisadapter.NewInbox(rdb)
+	reg, ib := csredis.NewPresence(rdb), redisadapter.NewInbox(rdb)
 	return &fixture{fan: newFanout(st, rdb), st: st, rdb: rdb, reg: reg, ib: ib, pg: pg}
 }
 
