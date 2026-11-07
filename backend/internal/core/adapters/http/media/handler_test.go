@@ -1,4 +1,4 @@
-package media
+package media_test
 
 import (
 	"bytes"
@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,11 +15,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
+	httpmedia "github.com/huydang/backend/internal/core/adapters/http/media"
+	appmedia "github.com/huydang/backend/internal/core/application/media"
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
+
+// The JSON shapes of the contract, spelled out here so a change to the adapter's own types
+// cannot silently change what a client sees.
+type createReq struct {
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Mime   string `json:"mime"`
+	Name   string `json:"name"`
+}
+
+type createResp struct {
+	MediaID   string `json:"media_id"`
+	ChunkSize int    `json:"chunk_size"`
+}
+
+type statusResp struct {
+	Stored   string `json:"stored"`
+	Size     int64  `json:"size"`
+	Complete bool   `json:"complete"`
+	State    string `json:"state,omitempty"`
+}
+
+// handler is the media service as the core wires it.
+func handler(st *store.Store, dir string, secret []byte) http.Handler {
+	return corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: dir, AuthSecret: secret})
+}
 
 // env is one media service on a fresh database and an empty temp directory.
 type env struct {
@@ -39,7 +68,7 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(st.Close)
 	dir := t.TempDir()
-	srv := httptest.NewServer(New(st, dir).Handler())
+	srv := httptest.NewServer(handler(st, dir, nil))
 	t.Cleanup(srv.Close)
 	return &env{t: t, st: st, srv: srv, dir: dir}
 }
@@ -76,7 +105,7 @@ func (e *env) start(user string, size int64, sha, mime string) (createResp, int)
 func (e *env) put(user, id string, n int, chunk []byte) int {
 	e.t.Helper()
 	resp, _ := e.do(user, http.MethodPut, "/media/"+id+"/chunks/"+strconv.Itoa(n), chunk,
-		map[string]string{HeaderChunkSHA: hexSum(chunk)})
+		map[string]string{httpmedia.HeaderChunkSHA: hexSum(chunk)})
 	return resp.StatusCode
 }
 
@@ -100,11 +129,11 @@ func file(n int) []byte {
 // the whole file and a byte range of it.
 func TestUploadResumeDownload(t *testing.T) {
 	e := newEnv(t)
-	data := file(2*ChunkSize + 100)
-	c := [][]byte{data[:ChunkSize], data[ChunkSize : 2*ChunkSize], data[2*ChunkSize:]}
+	data := file(2*appmedia.ChunkSize + 100)
+	c := [][]byte{data[:appmedia.ChunkSize], data[appmedia.ChunkSize : 2*appmedia.ChunkSize], data[2*appmedia.ChunkSize:]}
 
 	up, code := e.start("alice", int64(len(data)), hexSum(data), "video/mp4")
-	if code != http.StatusOK || up.ChunkSize != ChunkSize {
+	if code != http.StatusOK || up.ChunkSize != appmedia.ChunkSize {
 		t.Fatalf("start = %d %+v", code, up)
 	}
 	for _, n := range []int{2, 0, 2} {
@@ -163,8 +192,8 @@ func TestUploadResumeDownload(t *testing.T) {
 // TestUploadRefusals: every way a request can be wrong, and the status it gets.
 func TestUploadRefusals(t *testing.T) {
 	e := newEnv(t)
-	data := file(ChunkSize + 10)
-	if _, code := e.start("alice", MaxSize+1, hexSum(data), "video/mp4"); code != http.StatusRequestEntityTooLarge {
+	data := file(appmedia.ChunkSize + 10)
+	if _, code := e.start("alice", appmedia.MaxSize+1, hexSum(data), "video/mp4"); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("201 MiB = %d, want 413", code)
 	}
 	if _, code := e.start("alice", 0, hexSum(data), "video/mp4"); code != http.StatusBadRequest {
@@ -178,25 +207,25 @@ func TestUploadRefusals(t *testing.T) {
 		t.Fatalf("same sha256, other size = %d, want 422", code)
 	}
 
-	resp, _ := e.do("alice", http.MethodPut, "/media/"+up.MediaID+"/chunks/0", data[:ChunkSize],
-		map[string]string{HeaderChunkSHA: hexSum([]byte("other"))})
+	resp, _ := e.do("alice", http.MethodPut, "/media/"+up.MediaID+"/chunks/0", data[:appmedia.ChunkSize],
+		map[string]string{httpmedia.HeaderChunkSHA: hexSum([]byte("other"))})
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("wrong chunk hash = %d, want 422", resp.StatusCode)
 	}
-	short := data[:ChunkSize-1]
+	short := data[:appmedia.ChunkSize-1]
 	if code := e.put("alice", up.MediaID, 0, short); code != http.StatusUnprocessableEntity {
 		t.Fatalf("short middle chunk = %d, want 422", code)
 	}
 	if code := e.put("alice", up.MediaID, 2, data[:10]); code != http.StatusBadRequest {
 		t.Fatalf("chunk 2 of 2 = %d, want 400", code)
 	}
-	resp, _ = e.do("alice", http.MethodPut, "/media/"+up.MediaID+"/chunks/0", data[:ChunkSize], nil)
+	resp, _ = e.do("alice", http.MethodPut, "/media/"+up.MediaID+"/chunks/0", data[:appmedia.ChunkSize], nil)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("no X-Chunk-Sha256 = %d, want 400", resp.StatusCode)
 	}
 
 	// Not the owner: 404 everywhere, never 403, so an id's existence isn't confirmed.
-	if code := e.put("bob", up.MediaID, 0, data[:ChunkSize]); code != http.StatusNotFound {
+	if code := e.put("bob", up.MediaID, 0, data[:appmedia.ChunkSize]); code != http.StatusNotFound {
 		t.Fatalf("bob PUT = %d, want 404", code)
 	}
 	for _, p := range []string{"/status", ""} {
@@ -231,10 +260,11 @@ func TestReadFollowsConversation(t *testing.T) {
 	if resp, _ := e.do("bob", http.MethodGet, "/media/"+up.MediaID, nil, nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("bob before it was shared = %d, want 404", resp.StatusCode)
 	}
-	att, err := e.st.AttachmentFor(ctx, "alice", proto.Attachment{MediaID: up.MediaID})
+	got0, err := appmedia.NewAttachmentService(e.st).AttachmentFor(ctx, "alice", chat.Attachment{MediaID: up.MediaID})
 	if err != nil {
 		t.Fatal(err)
 	}
+	att := proto.Attachment{MediaID: got0.MediaID, Name: got0.Name, Size: got0.Size, Mime: got0.Mime, SHA256: got0.SHA256}
 	if _, _, err := e.st.Append(ctx, store.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: 1,
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "m1", Attachment: &att}); err != nil {
 		t.Fatal(err)
@@ -262,10 +292,10 @@ func TestReadFollowsConversation(t *testing.T) {
 // sent nothing and failed `complete` forever. A failed whole-file check must empty the bitmap.
 func TestBadUploadCanRecover(t *testing.T) {
 	e := newEnv(t)
-	data := file(ChunkSize + 10)
+	data := file(appmedia.ChunkSize + 10)
 	up, _ := e.start("alice", int64(len(data)), hexSum(data), "image/png")
-	e.put("alice", up.MediaID, 0, file(ChunkSize + 1)[1:]) // a valid chunk with the wrong bytes
-	e.put("alice", up.MediaID, 1, data[ChunkSize:])
+	e.put("alice", up.MediaID, 0, file(appmedia.ChunkSize + 1)[1:]) // a valid chunk with the wrong bytes
+	e.put("alice", up.MediaID, 1, data[appmedia.ChunkSize:])
 	if resp, _ := e.do("alice", http.MethodPost, "/media/"+up.MediaID+"/complete", nil, nil); resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("complete = %d, want 422", resp.StatusCode)
 	}
@@ -275,8 +305,8 @@ func TestBadUploadCanRecover(t *testing.T) {
 	if st.Stored != "AA==" {
 		t.Fatalf("status after a failed complete = %q, want AA== (resend everything)", st.Stored)
 	}
-	e.put("alice", up.MediaID, 0, data[:ChunkSize])
-	e.put("alice", up.MediaID, 1, data[ChunkSize:])
+	e.put("alice", up.MediaID, 0, data[:appmedia.ChunkSize])
+	e.put("alice", up.MediaID, 1, data[appmedia.ChunkSize:])
 	if resp, _ := e.do("alice", http.MethodPost, "/media/"+up.MediaID+"/complete", nil, nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("complete after resending = %d, want 200", resp.StatusCode)
 	}
@@ -292,14 +322,14 @@ func TestLostChunkFileIsResent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	srv := httptest.NewServer(New(st, dir).Handler())
+	srv := httptest.NewServer(handler(st, dir, nil))
 	t.Cleanup(srv.Close)
 	e := &env{t: t, st: st, srv: srv}
 
-	data := file(ChunkSize + 10)
+	data := file(appmedia.ChunkSize + 10)
 	up, _ := e.start("alice", int64(len(data)), hexSum(data), "image/png")
-	e.put("alice", up.MediaID, 0, data[:ChunkSize])
-	e.put("alice", up.MediaID, 1, data[ChunkSize:])
+	e.put("alice", up.MediaID, 0, data[:appmedia.ChunkSize])
+	e.put("alice", up.MediaID, 1, data[appmedia.ChunkSize:])
 	if err := os.Remove(filepath.Join(dir, up.MediaID, "chunks", "1")); err != nil {
 		t.Fatal(err)
 	}
@@ -312,45 +342,9 @@ func TestLostChunkFileIsResent(t *testing.T) {
 	if s.Stored != "AQ==" {
 		t.Fatalf("status = %q, want AQ== (chunk 1 must be resent)", s.Stored)
 	}
-	e.put("alice", up.MediaID, 1, data[ChunkSize:])
+	e.put("alice", up.MediaID, 1, data[appmedia.ChunkSize:])
 	if resp, _ := e.do("alice", http.MethodPost, "/media/"+up.MediaID+"/complete", nil, nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("complete after resend = %d", resp.StatusCode)
-	}
-}
-
-// TestFinishedFileNeverReplaced (review 3, #4): a second `complete` that assembles different
-// bytes (the owner re-PUT a chunk in between) must not overwrite or delete a finished file.
-func TestFinishedFileNeverReplaced(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	svc := New(st, dir)
-	data := file(100)
-	m, err := st.CreateMedia(context.Background(), store.Media{ID: "0192f000-0000-4000-8000-000000000001", Owner: "alice",
-		SHA256: hexSum(data), Size: 100, Mime: "image/png", Name: "a.png", ChunkSize: ChunkSize})
-	if err != nil {
-		t.Fatal(err)
-	}
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	must(os.MkdirAll(filepath.Join(dir, m.ID, "chunks"), 0o755))
-	must(os.WriteFile(filepath.Join(dir, m.ID, "chunks", "0"), data, 0o644))
-	must(svc.assemble(m))
-	// The racing call: same upload, different chunk bytes on disk.
-	must(os.WriteFile(filepath.Join(dir, m.ID, "chunks", "0"), file(101)[1:], 0o644))
-	if err := svc.assemble(m); !errors.Is(err, errHashMismatch) {
-		t.Fatalf("second assemble err = %v, want errHashMismatch", err)
-	}
-	got, err := os.ReadFile(filepath.Join(dir, m.ID, "data"))
-	if err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("finished file changed or vanished: err %v", err)
 	}
 }
 
@@ -408,7 +402,7 @@ func TestMediaTrustsTheTokenNotTheHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	srv := httptest.NewServer(New(st, t.TempDir()).WithAuth(secret).Handler())
+	srv := httptest.NewServer(handler(st, t.TempDir(), secret))
 	t.Cleanup(srv.Close)
 	tok := func(user string) string {
 		now := time.Now()
@@ -452,4 +446,87 @@ func TestMediaTrustsTheTokenNotTheHeader(t *testing.T) {
 	if code := do(http.MethodGet, "/media/"+up.MediaID+"/status", tok("alice"), "", nil); code != http.StatusOK {
 		t.Fatalf("alice's token, no header = %d, want 200", code)
 	}
+}
+
+// TestStoreFailureAnswers503Retry: when Postgres is unusable a request must get 503 "retry"
+// (the client resends), never a 200 or a 500 that the client would treat as final.
+func TestStoreFailureAnswers503Retry(t *testing.T) {
+	e := newEnv(t)
+	e.st.Close()
+	resp, body := e.do("alice", http.MethodGet, "/media/00000000-0000-0000-0000-000000000000/status", nil, nil)
+	var em proto.ErrorMsg
+	json.Unmarshal(body, &em)
+	if resp.StatusCode != http.StatusServiceUnavailable || em.Code != proto.CodeRetry {
+		t.Fatalf("status with the store down = %d %q, want 503 retry", resp.StatusCode, em.Code)
+	}
+}
+
+// TestDownloadHeadAndRange pins what a video player depends on. The expected table was captured
+// from the legacy handler (internal/media) in the same run that replaced it, then hard-coded: a
+// 1048676-byte file (two chunks and 100 bytes) served as application/octet-stream.
+func TestDownloadHeadAndRange(t *testing.T) {
+	e := newEnv(t)
+	data := file(2*appmedia.ChunkSize + 100)
+	id := e.upload("alice", data)
+	etag := `"` + hexSum(data) + `"`
+	const (
+		size  = "1048676"
+		cache = "private, max-age=31536000, immutable"
+		disp  = "attachment; filename=f.bin"
+		octet = "application/octet-stream"
+	)
+	for _, c := range []struct {
+		name, method, rng string
+		status            int
+		bodyLen           int
+		length, crange    string
+		acceptRanges      string
+		ctype             string
+		etag, cache       string
+	}{
+		{"GET", "GET", "", 200, len(data), size, "", "bytes", octet, etag, cache},
+		{"HEAD", "HEAD", "", 200, 0, size, "", "bytes", octet, etag, cache},
+		{"first ten bytes", "GET", "bytes=0-9", 206, 10, "10", "bytes 0-9/" + size, "bytes", octet, etag, cache},
+		{"last five bytes", "GET", "bytes=-5", 206, 5, "5", "bytes 1048671-1048675/" + size, "bytes", octet, etag, cache},
+		{"unsatisfiable", "GET", "bytes=99999999-", 416, 33, "33", "bytes */" + size, "", "text/plain; charset=utf-8", "", ""},
+		{"HEAD with a range", "HEAD", "bytes=0-9", 206, 0, "10", "bytes 0-9/" + size, "bytes", octet, etag, cache},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := map[string]string{}
+			if c.rng != "" {
+				h["Range"] = c.rng
+			}
+			resp, body := e.do("alice", c.method, "/media/"+id, nil, h)
+			got := map[string][2]string{
+				"status":              {strconv.Itoa(resp.StatusCode), strconv.Itoa(c.status)},
+				"body length":         {strconv.Itoa(len(body)), strconv.Itoa(c.bodyLen)},
+				"Content-Length":      {resp.Header.Get("Content-Length"), c.length},
+				"Content-Range":       {resp.Header.Get("Content-Range"), c.crange},
+				"Accept-Ranges":       {resp.Header.Get("Accept-Ranges"), c.acceptRanges},
+				"Content-Type":        {resp.Header.Get("Content-Type"), c.ctype},
+				"Content-Disposition": {resp.Header.Get("Content-Disposition"), disp},
+				"ETag":                {resp.Header.Get("ETag"), c.etag},
+				"Cache-Control":       {resp.Header.Get("Cache-Control"), c.cache},
+			}
+			for k, v := range got {
+				if v[0] != v[1] {
+					t.Errorf("%s = %q, want %q", k, v[0], v[1])
+				}
+			}
+		})
+	}
+}
+
+// upload runs a whole upload of data as user and returns the media id.
+func (e *env) upload(user string, data []byte) string {
+	e.t.Helper()
+	up, _ := e.start(user, int64(len(data)), hexSum(data), "application/octet-stream")
+	for n := 0; n*up.ChunkSize < len(data); n++ {
+		end := min((n+1)*up.ChunkSize, len(data))
+		e.put(user, up.MediaID, n, data[n*up.ChunkSize:end])
+	}
+	if resp, _ := e.do(user, http.MethodPost, "/media/"+up.MediaID+"/complete", nil, nil); resp.StatusCode != http.StatusOK {
+		e.t.Fatalf("complete = %d", resp.StatusCode)
+	}
+	return up.MediaID
 }

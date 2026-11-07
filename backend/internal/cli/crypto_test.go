@@ -20,7 +20,6 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/e2ee"
 	"github.com/huydang/backend/internal/keys"
-	"github.com/huydang/backend/internal/media"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
@@ -58,7 +57,7 @@ func startE2E(t *testing.T) e2eStack {
 	mux.Handle("/", rt.Handler())
 	mux.Handle("/keys/", keys.New(st, nil).Handler())
 	dir := t.TempDir()
-	mh := media.New(st, dir).Handler()
+	mh := corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: dir})
 	mux.Handle("/media", mh)
 	mux.Handle("/media/", mh)
 	srv := httptest.NewServer(mux)

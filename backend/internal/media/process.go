@@ -1,3 +1,6 @@
+// Package media runs the media processing saga (ZL-M8): after an upload completes, every core's
+// processor scans and previews the file. The upload and download paths moved to
+// core/application/media; this package leaves in R6b.
 package media
 
 import (

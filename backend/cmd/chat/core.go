@@ -113,7 +113,7 @@ func runCore(ctx context.Context, args []string) error {
 	// They share the process, not the code path: no file byte ever goes through the Router.
 	mux := http.NewServeMux()
 	mux.Handle("/", rt.Handler())
-	mh := media.New(st, *mediaDir).WithAuth(authSecret()).Handler()
+	mh := corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: *mediaDir, AuthSecret: authSecret()})
 	// ZL-M8: every core runs a media saga worker; SKIP LOCKED shares the jobs without coordination.
 	sagaDone := make(chan struct{})
 	go func() {

@@ -7,20 +7,21 @@ package corewire
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/core/adapters/filesystem"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	httpmedia "github.com/huydang/backend/internal/core/adapters/http/media"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
-	"github.com/huydang/backend/internal/domain/chat"
+	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/platform/observability/trace"
 	"github.com/huydang/backend/internal/store"
@@ -93,7 +94,7 @@ func New(cfg Config) *Core {
 		appdelivery.SchedulerConfig{MaxFanouts: cfg.MaxFanouts, MaxReceipts: cfg.MaxReceipts, Skip: cfg.SkipFanout},
 		schedulerMetrics{})
 	send := appchat.NewSendService(appchat.SendDeps{
-		Node: cfg.Node, Members: cfg.Members, Modes: cfg.Store, Attachments: attachments{cfg.Store},
+		Node: cfg.Node, Members: cfg.Members, Modes: cfg.Store, Attachments: appmedia.NewAttachmentService(cfg.Store),
 		Owners: cfg.Leases, Epochs: cfg.Store, Seq: cfg.Seq,
 		Forward: httpchat.NewForwarder(cfg.Node, cfg.AuthSecret),
 		Deliver: sched,
@@ -127,20 +128,29 @@ func (c *Core) Fanout() *appdelivery.Fanout { return c.fan }
 // Scheduler exposes the background pools, for the tests that fill them.
 func (c *Core) Scheduler() *appdelivery.Scheduler { return c.sched }
 
-// attachments adapts the legacy store's attachment check to appchat.Attachments: the store
-// speaks wire types and its own "unusable" error; the use case speaks domain ones.
-type attachments struct{ st *store.Store }
+// MediaConfig is the media service's wiring: metadata in Postgres, bytes in Dir (every core must
+// share it), identity from the device token when AuthSecret is set.
+type MediaConfig struct {
+	Store      *store.Store
+	Dir        string
+	AuthSecret []byte
+}
 
-func (a attachments) AttachmentFor(ctx context.Context, user string, claim chat.Attachment) (chat.Attachment, error) {
-	out, err := a.st.AttachmentFor(ctx, user, proto.Attachment{MediaID: claim.MediaID, Name: claim.Name,
-		Size: claim.Size, Mime: claim.Mime, SHA256: claim.SHA256})
-	if errors.Is(err, store.ErrMediaUnusable) {
-		return chat.Attachment{}, appchat.ErrAttachmentUnusable
-	}
-	if err != nil {
-		return chat.Attachment{}, err
-	}
-	return chat.Attachment{MediaID: out.MediaID, Name: out.Name, Size: out.Size, Mime: out.Mime, SHA256: out.SHA256}, nil
+// NewMedia wires the upload and download use cases behind the HTTP adapter: /media/*.
+func NewMedia(cfg MediaConfig) http.Handler {
+	blobs := filesystem.NewBlobs(cfg.Dir)
+	return httpmedia.New(httpmedia.Config{
+		Upload:     appmedia.NewUploadService(cfg.Store, blobs),
+		Download:   appmedia.NewDownloadService(cfg.Store, blobs, auditor{cfg.Store}),
+		AuthSecret: cfg.AuthSecret,
+	}).Handler()
+}
+
+// auditor bridges the media download use case to the legacy audit chain (moves in R7).
+type auditor struct{ st *store.Store }
+
+func (a auditor) Audit(ctx context.Context, ev appmedia.AuditEvent) error {
+	return a.st.Audit(ctx, store.AuditEvent(ev))
 }
 
 // receiptMetrics counts receipt events under the metric names the dashboards know.

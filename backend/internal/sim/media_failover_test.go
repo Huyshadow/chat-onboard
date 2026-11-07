@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/cli"
-	"github.com/huydang/backend/internal/media"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
@@ -26,7 +26,7 @@ func TestRecipientMediaFailover(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(st.Close)
-			h := media.New(st, t.TempDir()).Handler()
+			h := corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: t.TempDir()})
 			var served atomic.Int32
 			backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { served.Add(1); h.ServeHTTP(w, r) }))
 			t.Cleanup(backup.Close)

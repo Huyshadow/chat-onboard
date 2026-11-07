@@ -1,6 +1,10 @@
 package chat
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/huydang/backend/internal/domain/chat"
+)
 
 // ErrForbidden: the caller is not a member of the conversation.
 var ErrForbidden = errors.New("forbidden")
@@ -13,4 +17,4 @@ var ErrBadRequest = errors.New("bad request")
 var ErrRetry = errors.New("retry")
 
 // ErrAttachmentUnusable: the claimed attachment is not the caller's, not uploaded, or not ready.
-var ErrAttachmentUnusable = errors.New("attachment not usable")
+var ErrAttachmentUnusable = chat.ErrAttachmentUnusable

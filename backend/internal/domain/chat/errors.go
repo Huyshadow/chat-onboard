@@ -20,3 +20,8 @@ type OutOfOrderError struct{ Expect int64 }
 func (e *OutOfOrderError) Error() string {
 	return fmt.Sprintf("store: out of order, expected dev_seq %d", e.Expect)
 }
+
+// ErrAttachmentUnusable: a claimed attachment is not the sender's to use: no such file, not
+// uploaded yet, quarantined, or not readable by the sender. One error for all of them, so a
+// refusal doesn't reveal which ids exist.
+var ErrAttachmentUnusable = errors.New("attachment not usable")

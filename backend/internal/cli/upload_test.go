@@ -16,7 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/media"
+	"github.com/huydang/backend/cmd/chat/corewire"
+	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
@@ -33,7 +34,7 @@ func TestUploadResumes(t *testing.T) {
 	var puts atomic.Int32
 	failAfter := atomic.Int32{}
 	failAfter.Store(1)
-	h := media.New(st, t.TempDir()).Handler()
+	h := corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: t.TempDir()})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
 			if n := puts.Add(1); failAfter.Load() > 0 && n > failAfter.Load() {
@@ -45,7 +46,7 @@ func TestUploadResumes(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	data := bytes.Repeat([]byte("chat"), (2*media.ChunkSize+100)/4)
+	data := bytes.Repeat([]byte("chat"), (2*appmedia.ChunkSize+100)/4)
 	path := filepath.Join(t.TempDir(), "clip.mp4")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
@@ -103,7 +104,7 @@ func TestUploadCoreFailover(t *testing.T) {
 			}
 			t.Cleanup(st.Close)
 			secret := []byte("upload-failover-secret-1234567890")
-			h := media.New(st, t.TempDir()).WithAuth(secret).Handler()
+			h := corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: t.TempDir(), AuthSecret: secret})
 			token := auth.Mint(secret, auth.Claims{Sub: "alice", Dev: "phone", Iss: auth.Issuer, Aud: auth.Audience, Iat: time.Now().Unix(), Exp: time.Now().Add(time.Minute).Unix()})
 			var primaryFailed, backupCalls atomic.Int32
 			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -20,41 +21,34 @@ import (
 // so the step runs again. Steps must therefore be idempotent, which is the price of not holding
 // a distributed lock across them.
 
+// The saga's vocabulary now lives in core/application/media (job.go); the aliases keep RunJob and
+// its callers unchanged until R6b moves them too.
+
 // Saga steps, in order. StepDone is not a step to run: reaching it finishes the saga.
 const (
-	StepScan    = "scan"
-	StepPreview = "preview"
-	StepDone    = "done"
+	StepScan    = appmedia.StepScan
+	StepPreview = appmedia.StepPreview
+	StepDone    = appmedia.StepDone
 )
 
 // Media states (media.state).
 const (
-	MediaProcessing = "processing"
-	MediaReady      = "ready"
-	MediaRejected   = "rejected"
+	MediaProcessing = appmedia.MediaProcessing
+	MediaReady      = appmedia.MediaReady
+	MediaRejected   = appmedia.MediaRejected
 )
 
 // JobMaxAttempts is how often a step may fail transiently before the saga compensates.
-const JobMaxAttempts = 5
+const JobMaxAttempts = appmedia.JobMaxAttempts
 
 // Job is one saga instance: which media, which step runs next, how often it has failed.
-type Job struct {
-	MediaID  string
-	Step     string
-	Attempts int
-}
+type Job = appmedia.Job
 
-// StepOutcome is what running one step produced: the next step on success, or an error that is
-// Permanent (compensate now, retrying can't help: a virus stays a virus) or transient (retry
-// with backoff, then compensate after JobMaxAttempts).
-type StepOutcome struct {
-	Next      string
-	Err       error
-	Permanent bool
-}
+// StepOutcome is what running one step produced.
+type StepOutcome = appmedia.StepOutcome
 
 // ErrNoJob means no job is due.
-var ErrNoJob = errors.New("store: no media job due")
+var ErrNoJob = appmedia.ErrNoJob
 
 // RunJob claims one due job and drives it one step: run executes the step's effect; on a
 // permanent failure (or too many transient ones) compensate undoes what the saga did so far.

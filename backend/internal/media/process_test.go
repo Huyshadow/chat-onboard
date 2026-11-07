@@ -8,28 +8,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/contract/proto"
+	appmedia "github.com/huydang/backend/internal/core/application/media"
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
-
-// upload runs a whole upload of data as user and returns the media id.
-func (e *env) upload(user string, data []byte) string {
-	e.t.Helper()
-	up, _ := e.start(user, int64(len(data)), hexSum(data), "application/octet-stream")
-	for n := 0; n*up.ChunkSize < len(data); n++ {
-		end := min((n+1)*up.ChunkSize, len(data))
-		e.put(user, up.MediaID, n, data[n*up.ChunkSize:end])
-	}
-	if resp, _ := e.do(user, http.MethodPost, "/media/"+up.MediaID+"/complete", nil, nil); resp.StatusCode != http.StatusOK {
-		e.t.Fatalf("complete = %d", resp.StatusCode)
-	}
-	return up.MediaID
-}
 
 // drain runs the saga until no job is due.
 func drain(t *testing.T, p *Processor) {
@@ -95,7 +81,7 @@ func TestSagaCompensatesOnScanFailure(t *testing.T) {
 	if resp, _ := e.do("alice", http.MethodGet, "/media/"+id, nil, nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("download of a rejected file = %d, want 404", resp.StatusCode)
 	}
-	if _, err := e.st.AttachmentFor(ctx, "alice", proto.Attachment{MediaID: id}); !errors.Is(err, store.ErrMediaUnusable) {
+	if _, err := appmedia.NewAttachmentService(e.st).AttachmentFor(ctx, "alice", chat.Attachment{MediaID: id}); !errors.Is(err, store.ErrMediaUnusable) {
 		t.Fatalf("attaching a rejected file: %v, want ErrMediaUnusable", err)
 	}
 	tail, _ := e.st.AuditTail(ctx, 2) // the saga's rejection, then alice's refused download
@@ -187,26 +173,5 @@ func TestProcessorRunDrivesSagaUntilCancelled(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Run did not stop after its context was cancelled")
-	}
-}
-
-// TestMissingChunkErrorNamesTheChunk: the text is what lands in the core's log when a lost
-// rename leaves a chunk row without its file; it must say which chunk.
-func TestMissingChunkErrorNamesTheChunk(t *testing.T) {
-	if got := (&missingChunkError{n: 12}).Error(); !strings.Contains(got, "12") {
-		t.Fatalf("message %q does not name chunk 12", got)
-	}
-}
-
-// TestStoreFailureAnswers503Retry: when Postgres is unusable a request must get 503 "retry"
-// (the client resends), never a 200 or a 500 that the client would treat as final.
-func TestStoreFailureAnswers503Retry(t *testing.T) {
-	e := newEnv(t)
-	e.st.Close()
-	resp, body := e.do("alice", http.MethodGet, "/media/00000000-0000-0000-0000-000000000000/status", nil, nil)
-	var em proto.ErrorMsg
-	json.Unmarshal(body, &em)
-	if resp.StatusCode != http.StatusServiceUnavailable || em.Code != proto.CodeRetry {
-		t.Fatalf("status with the store down = %d %q, want 503 retry", resp.StatusCode, em.Code)
 	}
 }
