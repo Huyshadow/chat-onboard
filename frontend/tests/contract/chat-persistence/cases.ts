@@ -214,4 +214,28 @@ export const CASES: Case[] = [
       );
     },
   },
+  {
+    name: 'C11 flush makes writes durable',
+    async run(backend, check) {
+      const s = await backend.open();
+      void s.append(batch(1, [msg(1, 1), msg(1, 2)], 2));
+      void s.save(snapshot({ 1: { cursor: 2, lastSeq: 2, readSeq: 0 } }, [entry('301')]));
+      await s.flush();
+      const again = await backend.reopen();
+      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1, 2], 'the append is durable once flush resolves');
+      check.equal([...(await again.load()).outbox.keys()], ['301'], 'the save is durable once flush resolves');
+    },
+  },
+  {
+    name: 'C12 writes are serialized',
+    async run(backend, check) {
+      const s = await backend.open();
+      const a = s.append(batch(1, [1, 2, 3, 4, 5].map((n) => msg(1, n)), 5));
+      const b = s.save(snapshot({ 1: { cursor: 5, lastSeq: 5, readSeq: 0 } }, []));
+      await Promise.all([a, b]);
+      const again = await backend.reopen();
+      check.equal(plain(await again.load()).convs[0]?.[1].cursor, 5, 'the later save does not rewind the cursor');
+      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1, 2, 3, 4, 5], 'every appended message is present');
+    },
+  },
 ];
