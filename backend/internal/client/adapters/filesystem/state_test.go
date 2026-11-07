@@ -234,3 +234,21 @@ func TestLegacyClientFileContracts(t *testing.T) {
 		}
 	})
 }
+
+// TestLegacyStateIsNumbered (finding #2): a state file written by the M1 client has outbox
+// entries with dev_seq 0 and no incarnation. Loading it must give them an incarnation and
+// number them 1, 2, … in order, so they can't be overtaken by newer numbered messages.
+func TestLegacyStateIsNumbered(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.json")
+	os.WriteFile(path, []byte(`{"cursors":{},"outbox":[
+		{"conv_id":1,"client_msg_id":"x","body":"first"},
+		{"conv_id":1,"client_msg_id":"y","body":"second"}]}`), 0o644)
+	st := load(t, path)
+	p := st.Pending(1)
+	if st.Inc == "" || p[0].DevSeq != 1 || p[1].DevSeq != 2 || p[0].Inc != st.Inc {
+		t.Fatalf("inc=%q pending=%+v, want numbered 1,2 under the new incarnation", st.Inc, p)
+	}
+	if m := st.Enqueue(appclient.PendingMessage{ConvID: 1, ClientMsgID: "z"}); m.DevSeq != 3 {
+		t.Fatalf("next dev_seq = %d, want 3", m.DevSeq)
+	}
+}

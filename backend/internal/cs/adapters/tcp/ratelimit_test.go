@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/cli"
+	"github.com/huydang/backend/cmd/chat/clientwire"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/testenv"
@@ -27,7 +27,7 @@ func TestRateLimitedKeepsOrder(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		cli.Run(cctx, cli.Options{User: "alice", Device: "phone", Addrs: []string{s.addr},
+		clientwire.Run(cctx, clientwire.Options{User: "alice", Device: "phone", Addrs: []string{s.addr},
 			StatePath: filepath.Join(t.TempDir(), "s.json"), In: in, Out: io.Discard})
 	}()
 	defer func() { stop(); w.Close(); <-done }()

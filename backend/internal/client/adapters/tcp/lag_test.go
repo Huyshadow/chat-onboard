@@ -1,4 +1,4 @@
-package cli
+package tcp
 
 import (
 	"net"

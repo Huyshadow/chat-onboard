@@ -687,6 +687,8 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - [ ] **Step 3: Implement it, rewire `cmd/chat/cli.go`, and delete `internal/cli`.** `go test -p 1 -race -count=1 ./internal/client/... ./cmd/chat`. Expected: PASS.
 - [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R9b ./internal/client/... ./internal/load ./internal/sim ./cmd/chat`. Remove the code-113 and code-114 rows. Commit: `refactor: split the client into engine, TCP and terminal adapters`.
 
+**Executed (R9b, details in `docs/qa/units-layout/R9b.md`):** engine, events, TCP adapter, terminal and the composition root are done and `internal/cli` is deleted; the client unit tests and the 17 end-to-end tests pass in the cloud box against the scripted CS. The gate and the Postgres-backed tests were not run, so Step 4 stays unticked for the Mac run. Deviations: the composition is `cmd/chat/clientwire` (not `cmd/chat/cli.go`); `lagWriter` is in `tcp`; `Commands` has `Inbox`; events gained `InboxResult` and a few fields; file upload orchestration is `terminal/files.go`.
+
 ### Task R10: Tools (code 115)
 
 **Files:**

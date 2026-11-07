@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/huydang/backend/internal/cli"
+	"github.com/huydang/backend/internal/client/adapters/tcp"
+	appclient "github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/platform/auth"
 )
@@ -186,7 +187,7 @@ func (d *device) writer(ctx context.Context) {
 
 // pinger keeps the CS read deadline and the registry entry fresh, like every real client.
 func (d *device) pinger(ctx context.Context) {
-	t := time.NewTicker(cli.PingEvery)
+	t := time.NewTicker(tcp.PingEvery)
 	defer t.Stop()
 	for {
 		select {
@@ -219,7 +220,7 @@ func (d *device) write(typ proto.Type, v any) {
 // read handles frames until the socket fails.
 func (d *device) read(ctx context.Context, conn net.Conn) {
 	for ctx.Err() == nil {
-		conn.SetReadDeadline(time.Now().Add(3 * cli.PingEvery))
+		conn.SetReadDeadline(time.Now().Add(3 * tcp.PingEvery))
 		typ, body, err := proto.ReadFrame(conn)
 		if err != nil {
 			return
@@ -322,7 +323,7 @@ func (d *device) onError(e proto.ErrorMsg) {
 	st.mu.Unlock()
 	switch e.Code {
 	case proto.CodeRetry, proto.CodeRateLimited:
-		wait := max(cli.Backoff(attempt), time.Duration(e.RetryAfterMs)*time.Millisecond)
+		wait := max(appclient.Backoff(attempt), time.Duration(e.RetryAfterMs)*time.Millisecond)
 		time.AfterFunc(wait, func() {
 			d.mu.Lock()
 			still := d.pending[m.cmid] == m

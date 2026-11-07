@@ -611,3 +611,23 @@ func TestLegacyClientFileContracts(t *testing.T) {
 		}
 	})
 }
+
+// TestEnableAndModeRoundTrip: Enable must flip the conversation to E2EE for this device
+// immediately (not after the 2s mode cache expires) and Mode must report the seq it began at,
+// which flagPlaintext uses to call out unsealed messages.
+func TestEnableAndModeRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := startE2E(t)
+	alice := s.device(t, "alice", "phone")
+	if _, on, err := alice.Mode(ctx, 2); err != nil || on {
+		t.Fatalf("fresh conv: on=%v err=%v", on, err)
+	}
+	since, err := alice.Enable(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotSince, on, err := alice.Mode(ctx, 2)
+	if err != nil || !on || gotSince != since {
+		t.Fatalf("after Enable: since=%d on=%v err=%v, want since %d on", gotSince, on, err, since)
+	}
+}

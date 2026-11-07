@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/huydang/backend/cmd/chat/corewire"
-	"github.com/huydang/backend/internal/cli"
+	clienthttp "github.com/huydang/backend/internal/client/adapters/http"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -36,7 +36,7 @@ func TestRecipientMediaFailover(t *testing.T) {
 			if err := os.WriteFile(file, bytes.Repeat([]byte("x"), 65536), 0600); err != nil {
 				t.Fatal(err)
 			}
-			att, err := cli.Upload(context.Background(), backup.URL, "alice", "sim", file)
+			att, err := clienthttp.Upload(context.Background(), backup.URL, "alice", "sim", file)
 			if err != nil {
 				t.Fatal(err)
 			}

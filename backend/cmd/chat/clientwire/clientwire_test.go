@@ -1,16 +1,18 @@
-package cli
+package clientwire
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	appclient "github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/testenv"
 )
 
 // fakeCS is a scripted Connection Server: it completes HELLO and hands every later frame to
@@ -333,43 +335,144 @@ func TestIncarnationOnEverySend(t *testing.T) {
 	}
 }
 
-// TestLegacyStateIsNumbered (finding #2): a state file written by the M1 client has outbox
-// entries with dev_seq 0 and no incarnation. Loading it must give them an incarnation and
-// number them 1, 2, … in order, so they can't be overtaken by newer numbered messages.
-func TestLegacyStateIsNumbered(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.json")
-	os.WriteFile(path, []byte(`{"cursors":{},"outbox":[
-		{"conv_id":1,"client_msg_id":"x","body":"first"},
-		{"conv_id":1,"client_msg_id":"y","body":"second"}]}`), 0o644)
-	st, err := LoadState(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := st.Pending(1)
-	if st.Inc == "" || p[0].DevSeq != 1 || p[1].DevSeq != 2 || p[0].Inc != st.Inc {
-		t.Fatalf("inc=%q pending=%+v, want numbered 1,2 under the new incarnation", st.Inc, p)
-	}
-	if m := st.Enqueue(proto.SendMsg{ConvID: 1, ClientMsgID: "z"}); m.DevSeq != 3 {
-		t.Fatalf("next dev_seq = %d, want 3", m.DevSeq)
-	}
-}
-
-// TestNeverGivesUpForGood (finding #3): after MaxSendRetries fast rounds the client must keep
+// TestNeverGivesUpForGood (finding #3): after appclient.MaxSendRetries fast rounds the client must keep
 // retrying slowly instead of freezing the conversation on a healthy socket.
 func TestNeverGivesUpForGood(t *testing.T) {
-	oldBackoff, oldSlow := retryBackoff, slowRetry
-	retryBackoff = func(int) time.Duration { return 5 * time.Millisecond }
-	slowRetry = 30 * time.Millisecond
-	t.Cleanup(func() { retryBackoff, slowRetry = oldBackoff, oldSlow })
-
 	f := startFakeCS(t)
-	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
+	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"), func(o *Options) {
+		o.RetryBackoff = func(int) time.Duration { return 5 * time.Millisecond }
+		o.SlowRetry = 30 * time.Millisecond
+	})
 	conn := <-f.conns
 	io.WriteString(stdin, "send 1 stubborn\n")
-	for i := range MaxSendRetries + 2 {
+	for i := range appclient.MaxSendRetries + 2 {
 		m := f.nextSend(t)
-		if i < MaxSendRetries+1 {
+		if i < appclient.MaxSendRetries+1 {
 			proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeRetry, Ref: m.ClientMsgID})
 		}
 	}
+}
+
+// TestSyncFollowsMore (ZL-M6 WP1): since pages are cut by bytes, a page of 1 message can still
+// be cut. With nothing else telling the client newer seqs exist (no INBOX, no DELIVER), the old
+// "only a 200-row page means more" rule stopped after one page and left the rest unsynced.
+func TestSyncFollowsMore(t *testing.T) {
+	f := startFakeCS(t)
+	w := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
+	conn := <-f.conns
+	// HELLO_OK is on the wire before the client has installed the socket, and "sync" while
+	// offline is a no-op, so type it until a SYNC shows up.
+	var first proto.SyncMsg
+	testenv.Eventually(t, 3*time.Second, "the first SYNC", func() bool {
+		w.Write([]byte("sync 1\n"))
+		select {
+		case first = <-f.syncs:
+			return true
+		case <-time.After(100 * time.Millisecond):
+			return false
+		}
+	})
+	if first.FromSeq != 0 {
+		t.Fatalf("first SYNC from %d, want 0", first.FromSeq)
+	}
+	proto.WriteFrame(conn, proto.SyncResult, proto.SyncResultMsg{ConvID: 1, FromSeq: 0, More: true,
+		Messages: []proto.Message{{ConvID: 1, Seq: 1, Body: "big"}}})
+	if req := nextSync(t, f); req.FromSeq != 1 {
+		t.Fatalf("second SYNC from %d, want 1", req.FromSeq)
+	}
+}
+
+// TestSyncErrorUnsticks (ZL-M6, audit C1): one SYNC answered with ERROR used to leave the
+// "SYNC in flight" flag set forever, so every later gap was ignored and the conversation froze
+// until a reconnect. A forbidden SYNC clears the flag (the next gap asks again); a retry SYNC is
+// asked again by itself after a backoff.
+func TestSyncErrorUnsticks(t *testing.T) {
+	f := startFakeCS(t)
+	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
+	conn := <-f.conns
+
+	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: 3})
+	nextSync(t, f)
+	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeForbidden, ConvID: 1})
+	time.Sleep(100 * time.Millisecond)
+	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: 4})
+	if req := nextSync(t, f); req.FromSeq != 0 {
+		t.Fatalf("SYNC after a forbidden one from %d, want 0", req.FromSeq)
+	}
+
+	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeRetry, ConvID: 1})
+	if req := nextSync(t, f); req.FromSeq != 0 {
+		t.Fatalf("retried SYNC from %d, want 0", req.FromSeq)
+	}
+}
+
+// TestRecallCommand: `recall 1 7` queues a SEND with kind recall, ref 7, no body, numbered like
+// any message of conv 1.
+func TestRecallCommand(t *testing.T) {
+	f := startFakeCS(t)
+	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
+	<-f.conns
+	io.WriteString(stdin, "recall 1 7\n")
+	m := f.nextSend(t)
+	if m.Kind != proto.KindRecall || m.RefSeq != 7 || m.Body != "" || m.DevSeq != 1 {
+		t.Fatalf("recall SEND = %+v", m)
+	}
+}
+
+// TestNotAllowedIsDropped (decision 5): not_allowed is final. The recall leaves the outbox and
+// is never resent. Against a real server the refused recall still consumed a dev_seq, so the
+// message queued behind it recovers through one out_of_order renumber round.
+func TestNotAllowedIsDropped(t *testing.T) {
+	f := startFakeCS(t)
+	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
+	conn := <-f.conns
+	io.WriteString(stdin, "recall 1 7\nsend 1 after\n")
+	rc, after := f.nextSend(t), f.nextSend(t)
+	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeNotAllowed, Ref: rc.ClientMsgID})
+	proto.WriteFrame(conn, proto.Ack, proto.AckMsg{ClientMsgID: after.ClientMsgID, ConvID: 1, Seq: 1})
+	f.noSend(t)
+}
+
+// TestDeliveredDebounced (decision 12): three DELIVERs in a burst cost one DELIVERED, carrying
+// the cursor at the time it fires.
+func TestDeliveredDebounced(t *testing.T) {
+	old := appclient.DeliveredEvery
+	appclient.DeliveredEvery = 300 * time.Millisecond // wide enough that a loaded -race run still reads the 3 frames inside one window
+	t.Cleanup(func() { appclient.DeliveredEvery = old })
+	f := startFakeCS(t)
+	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
+	conn := <-f.conns
+	for seq := int64(1); seq <= 3; seq++ {
+		proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: seq, Sender: "bob", Body: "x"})
+	}
+	select {
+	case d := <-f.delivered:
+		if d != (proto.DeliveredMsg{ConvID: 1, UpToSeq: 3}) {
+			t.Fatalf("DELIVERED = %+v, want conv 1 up to 3", d)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no DELIVERED")
+	}
+	select {
+	case d := <-f.delivered:
+		t.Fatalf("second DELIVERED %+v: the burst should cost one", d)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestBurstCommandWritesWholeWindow: online, `burst` goes through sendBatch and pump, so the CS
+// sees the first Window messages in dev_seq order; losing one of them would stall the sliding
+// window forever.
+func TestBurstCommandWritesWholeWindow(t *testing.T) {
+	f := startFakeCS(t)
+	w := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"), window(3))
+	<-f.conns
+	fmt.Fprintln(w, "burst 9 5")
+	for i := int64(1); i <= 3; i++ {
+		m := f.nextSend(t)
+		if m.ConvID != 9 || m.DevSeq != i {
+			t.Fatalf("send %d = %+v, want conv 9 dev_seq %d", i, m, i)
+		}
+	}
+	f.noSend(t) // window of 3 holds the other two back
 }

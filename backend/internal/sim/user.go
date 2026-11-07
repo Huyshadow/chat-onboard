@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/huydang/backend/internal/cli"
+	clienthttp "github.com/huydang/backend/internal/client/adapters/http"
+	"github.com/huydang/backend/internal/client/adapters/tcp"
+	appclient "github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/platform/auth"
 )
@@ -277,7 +279,7 @@ func (u *user) read(ctx context.Context, conn net.Conn) {
 	stopPing := make(chan struct{})
 	defer close(stopPing)
 	go func() {
-		t := time.NewTicker(cli.PingEvery)
+		t := time.NewTicker(tcp.PingEvery)
 		defer t.Stop()
 		for {
 			select {
@@ -289,7 +291,7 @@ func (u *user) read(ctx context.Context, conn net.Conn) {
 		}
 	}()
 	for ctx.Err() == nil {
-		conn.SetReadDeadline(time.Now().Add(3 * cli.PingEvery))
+		conn.SetReadDeadline(time.Now().Add(3 * tcp.PingEvery))
 		typ, body, err := proto.ReadFrame(conn)
 		if err != nil {
 			return
@@ -430,7 +432,7 @@ func (u *user) sendFile(ctx context.Context) {
 	cores := append([]string{}, u.r.cfg.Cores[first:]...)
 	cores = append(cores, u.r.cfg.Cores[:first]...)
 	start := time.Now()
-	att, err := cli.UploadWithToken(ctx, cores[0], u.name, "sim", u.token(), f.Name(), cores[1:]...)
+	att, err := clienthttp.UploadWithToken(ctx, cores[0], u.name, "sim", u.token(), f.Name(), cores[1:]...)
 	if err != nil {
 		u.r.count("upload_failed", 1)
 		u.r.errorf("upload %s: %v", filepath.Base(f.Name()), err)
@@ -509,7 +511,7 @@ func (u *user) onError(e proto.ErrorMsg) {
 	u.r.countErr(e.Code)
 	switch e.Code {
 	case proto.CodeRetry, proto.CodeRateLimited:
-		wait := max(cli.Backoff(attempt), time.Duration(e.RetryAfterMs)*time.Millisecond)
+		wait := max(appclient.Backoff(attempt), time.Duration(e.RetryAfterMs)*time.Millisecond)
 		time.AfterFunc(wait, func() {
 			u.mu.Lock()
 			still := u.pending[e.Ref] == m

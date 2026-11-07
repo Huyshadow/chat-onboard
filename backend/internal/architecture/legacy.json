@@ -1,17 +1,7 @@
 [
   {
-    "package": "internal/cli",
-    "import": "github.com/google/uuid",
-    "task": 114
-  },
-  {
     "package": "internal/load",
     "import": "github.com/google/uuid",
-    "task": 115
-  },
-  {
-    "package": "internal/load",
-    "import": "github.com/huydang/backend/internal/cli",
     "task": 115
   },
   {
@@ -22,11 +12,6 @@
   {
     "package": "internal/sim",
     "import": "github.com/google/uuid",
-    "task": 115
-  },
-  {
-    "package": "internal/sim",
-    "import": "github.com/huydang/backend/internal/cli",
     "task": 115
   },
   {

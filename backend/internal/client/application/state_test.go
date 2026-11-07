@@ -13,7 +13,7 @@ type memStore struct {
 }
 
 func (m *memStore) Load() (StateSnapshot, error) { return m.snap, nil }
-func (m *memStore) Save(s StateSnapshot) error  { m.snap = s; m.saves++; return nil }
+func (m *memStore) Save(s StateSnapshot) error   { m.snap = s; m.saves++; return nil }
 func (m *memStore) SaveLazy(s StateSnapshot) error {
 	m.snap = s
 	m.lazies++
