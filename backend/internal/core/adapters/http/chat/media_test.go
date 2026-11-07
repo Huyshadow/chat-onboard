@@ -2,13 +2,13 @@ package chat_test
 
 import (
 	"context"
+	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/store"
 )
 
 // TestSendWithAttachment (ZL-M3): a SEND may reference only a finished file the sender can read,
@@ -18,7 +18,7 @@ func TestSendWithAttachment(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
-	m, err := e.st.CreateMedia(ctx, store.Media{ID: uuid.NewString(), Owner: "alice", SHA256: "ab",
+	m, err := e.st.CreateMedia(ctx, appmedia.Media{ID: uuid.NewString(), Owner: "alice", SHA256: "ab",
 		Size: 10, Mime: "video/mp4", Name: "clip.mp4", ChunkSize: 524288})
 	must(t, err)
 	claim := &proto.Attachment{MediaID: m.ID, Name: "clip.mp4", Mime: "text/html"}

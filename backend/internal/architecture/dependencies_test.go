@@ -297,7 +297,7 @@ func violations(graph importGraph, legacy map[string]int) []string {
 }
 
 func serverRoot(pkg string) bool {
-	for _, root := range []string{"internal/router", "internal/store", "internal/sequencer", "internal/fanout", "internal/relay", "internal/keys", "internal/members", "internal/inbox", "internal/registry"} {
+	for _, root := range []string{"internal/router", "internal/sequencer", "internal/fanout", "internal/relay", "internal/members", "internal/inbox", "internal/registry"} {
 		if within(pkg, root) {
 			return true
 		}

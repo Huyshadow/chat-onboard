@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
+	"github.com/huydang/backend/internal/domain/chat"
 	"net"
 	"testing"
 	"time"
@@ -15,14 +17,13 @@ import (
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 )
 
 // newFanout composes the delivery use case over the Redis adapters on rdb, with members from st.
-func newFanout(st *store.Store, rdb *redis.Client) *appdelivery.Fanout {
+func newFanout(st *postgres.Pool, rdb *redis.Client) *appdelivery.Fanout {
 	return appdelivery.NewFanout(st, redisadapter.NewRecipients(rdb), redisadapter.NewPublisher(rdb))
 }
 
@@ -31,12 +32,12 @@ func newFanout(st *store.Store, rdb *redis.Client) *appdelivery.Fanout {
 // skip it instead of hammering the same failure; once Redis is back, it is delivered and gone.
 func TestSweeperBacksOffFailingRow(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: conversation.PartitionOf(1),
+	if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: conversation.PartitionOf(1),
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "r-1", Body: "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,22 +78,22 @@ func TestSweeperBacksOffFailingRow(t *testing.T) {
 
 // relayFixture commits n messages in conv 2 (alice+bob) without fanning them out, the state a
 // core leaves behind when it dies between COMMIT and fan-out, and subscribes to bob's CS node.
-func relayFixture(t *testing.T, n int, grace time.Duration) (*store.Store, *appdelivery.Sweeper, *pgx.Conn, <-chan *redis.Message) {
+func relayFixture(t *testing.T, n int, grace time.Duration) (*postgres.Pool, *appdelivery.Sweeper, *pgx.Conn, <-chan *redis.Message) {
 	t.Helper()
 	return relayFixtureStale(t, n, grace, 0)
 }
 
 // relayFixtureStale is relayFixture with the sweeper's poll threshold (staleAfter) set.
-func relayFixtureStale(t *testing.T, n int, grace, staleAfter time.Duration) (*store.Store, *appdelivery.Sweeper, *pgx.Conn, <-chan *redis.Message) {
+func relayFixtureStale(t *testing.T, n int, grace, staleAfter time.Duration) (*postgres.Pool, *appdelivery.Sweeper, *pgx.Conn, <-chan *redis.Message) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
 	for i := 1; i <= n; i++ {
-		if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
+		if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprintf("c-%d", i), Body: "x"}); err != nil {
 			t.Fatal(err)
 		}
@@ -200,13 +201,13 @@ func TestListenWakesSweeperAfterCommit(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Listen never became ready")
 	}
-	st, err := store.Open(ctx, testenv.URL(t))
+	st, err := postgres.Open(ctx, testenv.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	for i := 1; i <= 3; i++ {
-		if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
+		if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprintf("n-%d", i), Body: "x"}); err != nil {
 			t.Fatal(err)
 		}
@@ -250,8 +251,9 @@ func TestWakeCoalescesAndRespectsCancel(t *testing.T) {
 // dropping a process after COMMIT must not require a per-message NOTIFY to wake another core.
 func TestPollingRecoversWithoutCommitNotifications(t *testing.T) {
 	lst, sw, pg, ch := relayFixtureStale(t, 0, time.Hour, appdelivery.StaleAfter)
-	lst.SkipNotify = true
-	if _, _, err := lst.Append(context.Background(), store.NewMessage{ConvID: 2, Seq: 1, Epoch: 1, Partition: 2, SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "poll-only", Body: "orphan"}); err != nil {
+	msgs := postgres.NewMessages(lst)
+	msgs.SkipNotify = true
+	if _, _, err := msgs.Append(context.Background(), chat.NewMessage{ConvID: 2, Seq: 1, Epoch: 1, Partition: 2, SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "poll-only", Body: "orphan"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

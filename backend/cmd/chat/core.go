@@ -17,9 +17,7 @@ import (
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/conversation"
-	"github.com/huydang/backend/internal/keys"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
-	"github.com/huydang/backend/internal/store"
 )
 
 // corePoolDefault is a core's Postgres pool when --pg-max-conns isn't given. pgx's own default,
@@ -60,7 +58,7 @@ func runCore(ctx context.Context, args []string) error {
 	}
 	setLogger(*node, "core")
 
-	st, err := store.Open(ctx, store.WithPoolMax(pgURL(), *pgMax))
+	st, err := postgres.Open(ctx, postgres.WithPoolMax(pgURL(), *pgMax))
 	if err != nil {
 		return err
 	}
@@ -68,14 +66,15 @@ func runCore(ctx context.Context, args []string) error {
 	metrics.Gauge("pg_pool", func() any { return st.PoolStats() })
 	// Per-message NOTIFY serializes commits on Postgres' global notification lock.
 	// Cores poll the durable outbox every 100ms instead.
-	st.SkipNotify = true
+	msgs := postgres.NewMessages(st)
+	msgs.SkipNotify = true
 	rdb := redisClient()
 	defer rdb.Close()
 	if n, err := st.PartitionCount(ctx); err != nil || n != conversation.Partitions {
 		return fmt.Errorf("partition_epoch has %d rows (err %v), the code expects %d: the schema and conversation.Partitions disagree", n, err, conversation.Partitions)
 	}
 
-	seq := appchat.NewSequencer(st.Messages())
+	seq := appchat.NewSequencer(msgs)
 	leases := corewire.RedisLeases(rdb, *node, *advertise, seq.Forget)
 	if err := leases.Claim(ctx); err != nil {
 		return err
@@ -89,13 +88,13 @@ func runCore(ctx context.Context, args []string) error {
 	defer stopLeases()
 	mem := corewire.Members(st, appconv.DefaultTTL)
 	metrics.Gauge("members_loads", func() any { return mem.Loads() })
-	cfg := corewire.Config{Node: *node, Addr: *advertise, Store: st, Seq: seq,
+	cfg := corewire.Config{Node: *node, Addr: *advertise, Store: st, Messages: msgs, Seq: seq,
 		Leases: leases, Redis: rdb, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret()}
-	completed := postgres.NewOutboxBatcher(st.Pool)
+	completed := postgres.NewOutboxBatcher(st)
 	defer completed.Close()
 	cfg.DoneOutbox = completed.Enqueue
 	rt := corewire.New(cfg)
-	background := startBackground(ctx, st, mem, rt.Fanout(), seq)
+	background := startBackground(ctx, st, msgs.SkipNotify, mem, rt.Fanout(), seq)
 	metrics.Gauge("partitions_owned", func() any { return len(leases.Held()) })
 	metrics.Gauge("outbox_size", func() any {
 		c, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -121,7 +120,7 @@ func runCore(ctx context.Context, args []string) error {
 	}()
 	mux.Handle("/media", mh)
 	mux.Handle("/media/", mh)
-	mux.Handle("/keys/", keys.New(st, authSecret()).Handler()) // E2EE key directory + mailbox (ZL-M7)
+	mux.Handle("/keys/", corewire.NewKeys(corewire.KeysConfig{Store: st, AuthSecret: authSecret()})) // E2EE key directory + mailbox (ZL-M7)
 	addOps(mux, checks)
 	srv := newServer(*listen, mux)
 	shutdownDone := make(chan struct{})
@@ -164,13 +163,13 @@ func advertiseFor(listen string) string {
 // membership cache invalidation and the outbox sweeper. The lease loop is NOT here: it must
 // outlive the HTTP drain (see runCore). Wait on the returned group during shutdown, before
 // releasing leases.
-func startBackground(ctx context.Context, st *store.Store, mem *appconv.MembershipCache, fan *appdelivery.Fanout,
+func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, mem *appconv.MembershipCache, fan *appdelivery.Fanout,
 	seq *appchat.Sequencer) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	wg.Go(func() { seq.RunEviction(ctx, 10*time.Minute) })
 	wg.Go(func() { mem.Listen(ctx, nil) })
 	sweeper := corewire.NewSweeper(st, fan, appdelivery.StaleAfter)
-	if !st.SkipNotify {
+	if !skipNotify {
 		wg.Go(func() { corewire.ListenOutbox(ctx, st, sweeper, nil) })
 	}
 	wg.Go(func() { sweeper.Run(ctx) })

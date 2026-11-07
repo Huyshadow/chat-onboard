@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"github.com/huydang/backend/internal/platform/auth"
 	"io"
 	"net/http"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	appmedia "github.com/huydang/backend/internal/core/application/media"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -26,7 +26,7 @@ import (
 // chunks the server's bitmap says are missing, and uploading the same file again sends nothing.
 func TestUploadResumes(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestUploadCoreFailover(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			st, err := store.Open(ctx, testenv.PGURL(t))
+			st, err := postgres.Open(ctx, testenv.PGURL(t))
 			if err != nil {
 				t.Fatal(err)
 			}

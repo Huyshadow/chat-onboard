@@ -1,4 +1,4 @@
-package keys
+package keys_test
 
 import (
 	"bytes"
@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/store"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
+	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -40,12 +43,12 @@ func key32(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
 // TestDirectoryRoundTrip (ZL-M7 E2): bob publishes; alice fetches his bundle and gets his keys
 // plus one one-time prekey, which is then gone from the directory.
 func TestDirectoryRoundTrip(t *testing.T) {
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	srv := httptest.NewServer(New(st, nil).Handler())
+	srv := httptest.NewServer(corewire.NewKeys(corewire.KeysConfig{Store: st}))
 	t.Cleanup(srv.Close)
 
 	pub := proto.PublishKeysReq{Identity: proto.IdentityKey{Sign: key32(1), DH: key32(2)}, SPKID: 7, SPK: key32(3),
@@ -70,12 +73,12 @@ func TestDirectoryRoundTrip(t *testing.T) {
 // TestConvKeysAreMembersOnly: the device list of a conversation is who a sender will encrypt
 // to; carol (not in conv 1) must not read it or switch the conversation's mode.
 func TestConvKeysAreMembersOnly(t *testing.T) {
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	srv := httptest.NewServer(New(st, nil).Handler())
+	srv := httptest.NewServer(corewire.NewKeys(corewire.KeysConfig{Store: st}))
 	t.Cleanup(srv.Close)
 	if code := call(t, srv.URL, http.MethodGet, "/keys/conv/1", "carol", nil, nil); code != http.StatusNotFound {
 		t.Fatalf("carol reads conv 1 keys = %d, want 404", code)
@@ -96,12 +99,12 @@ func TestConvKeysAreMembersOnly(t *testing.T) {
 // TestMailSenderIsTheCaller: the "from" of a mail item is whoever posted it, not what the body
 // claims, so a recipient knows which pairwise session to open it with.
 func TestMailSenderIsTheCaller(t *testing.T) {
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	srv := httptest.NewServer(New(st, nil).Handler())
+	srv := httptest.NewServer(corewire.NewKeys(corewire.KeysConfig{Store: st}))
 	t.Cleanup(srv.Close)
 	in := proto.MailReq{Items: []proto.MailItem{{ToUser: "bob", ToDevice: "dev", FromUser: "mallory", Sealed: []byte("x")}}}
 	if code := call(t, srv.URL, http.MethodPost, "/keys/mail", "alice", in, nil); code != http.StatusNoContent {
@@ -123,12 +126,12 @@ func TestMailSenderIsTheCaller(t *testing.T) {
 // over: every device's identity key, but never a signed or one-time prekey (those are for the
 // bundle fetch, which pops them), and an unknown user is an empty list, not an error.
 func TestDevicesListsIdentitiesOnly(t *testing.T) {
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	srv := httptest.NewServer(New(st, nil).Handler())
+	srv := httptest.NewServer(corewire.NewKeys(corewire.KeysConfig{Store: st}))
 	t.Cleanup(srv.Close)
 	pub := proto.PublishKeysReq{Identity: proto.IdentityKey{Sign: key32(1), DH: key32(2)}, SPKID: 7, SPK: key32(3),
 		SPKSig: bytes.Repeat([]byte{4}, 64), OPKs: []proto.PreKeyPub{{ID: 1, Pub: key32(5)}}}
@@ -155,14 +158,65 @@ func TestDevicesListsIdentitiesOnly(t *testing.T) {
 // TestStoreFailureAnswers503Retry: with Postgres unusable the directory must answer 503 "retry"
 // so the client resends, not a final-looking error.
 func TestStoreFailureAnswers503Retry(t *testing.T) {
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(st, nil).Handler())
+	srv := httptest.NewServer(corewire.NewKeys(corewire.KeysConfig{Store: st}))
 	t.Cleanup(srv.Close)
 	st.Close()
 	if code := call(t, srv.URL, http.MethodGet, "/keys/devices/bob", "alice", nil, nil); code != http.StatusServiceUnavailable {
 		t.Fatalf("devices with the store down = %d, want 503", code)
+	}
+}
+
+// TestKeysAuthConfiguredAndUnconfigured: without CHAT_AUTH_SECRET the identity headers are
+// believed (the trusting demo) and missing ones are a 400; with it only a valid Bearer token
+// identifies the caller, the headers are ignored and a missing or forged token is a 401.
+func TestKeysAuthConfiguredAndUnconfigured(t *testing.T) {
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	secret := []byte("test-secret-test-secret-test-secret")
+	open := httptest.NewServer(corewire.NewKeys(corewire.KeysConfig{Store: st}))
+	t.Cleanup(open.Close)
+	locked := httptest.NewServer(corewire.NewKeys(corewire.KeysConfig{Store: st, AuthSecret: secret}))
+	t.Cleanup(locked.Close)
+
+	get := func(base, bearer, user string) int {
+		req, _ := http.NewRequest(http.MethodGet, base+"/keys/count", nil)
+		if user != "" {
+			req.Header.Set(proto.HeaderUser, user)
+			req.Header.Set(proto.HeaderDevice, "dev")
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	now := time.Now()
+	tok := auth.Mint(secret, auth.Claims{Sub: "bob", Dev: "dev", Iss: auth.Issuer, Aud: auth.Audience,
+		Iat: now.Unix(), Exp: now.Add(time.Minute).Unix()})
+	if code := get(open.URL, "", "bob"); code != http.StatusOK {
+		t.Errorf("unconfigured with headers = %d, want 200", code)
+	}
+	if code := get(open.URL, "", ""); code != http.StatusBadRequest {
+		t.Errorf("unconfigured without identity = %d, want 400", code)
+	}
+	if code := get(locked.URL, tok, ""); code != http.StatusOK {
+		t.Errorf("configured with a valid token = %d, want 200", code)
+	}
+	if code := get(locked.URL, "", "bob"); code != http.StatusUnauthorized {
+		t.Errorf("configured with headers only = %d, want 401", code)
+	}
+	if code := get(locked.URL, tok+"x", "bob"); code != http.StatusUnauthorized {
+		t.Errorf("configured with a forged token = %d, want 401", code)
 	}
 }

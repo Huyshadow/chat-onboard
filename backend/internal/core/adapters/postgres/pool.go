@@ -28,11 +28,6 @@ func Open(ctx context.Context, url string) (*Pool, error) {
 	return &Pool{pgx: pool}, nil
 }
 
-// LegacyPool returns the underlying pgx pool. It exists only so the legacy store, which still owns
-// the repositories that have not moved yet, can keep using the very same pool. It is removed
-// when the last legacy store consumer migrates (R7); no application port may expose a pgx type.
-func (p *Pool) LegacyPool() *pgxpool.Pool { return p.pgx }
-
 // WithPoolMax returns url with pgx's pool_max_conns set to n (0 leaves pgx's default,
 // max(4, NumCPU)). The pool size is the "L" of Little's Law (ZL-M7 A4): at λ commits per second
 // that each hold a connection for W, the pool needs λ×W connections, and beyond that requests

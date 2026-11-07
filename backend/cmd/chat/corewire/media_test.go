@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,21 +22,20 @@ import (
 	"github.com/huydang/backend/internal/core/adapters/filesystem"
 	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
 
 // mediaEnv is the media service as the core wires it, on a fresh database and an empty temp dir.
 type mediaEnv struct {
 	t   *testing.T
-	st  *store.Store
+	st  *postgres.Pool
 	srv *httptest.Server
 	dir string
 }
 
 func newMediaEnv(t *testing.T) *mediaEnv {
 	t.Helper()
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

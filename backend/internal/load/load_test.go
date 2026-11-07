@@ -2,6 +2,7 @@ package load
 
 import (
 	"context"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net"
 	"net/http/httptest"
@@ -11,7 +12,6 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/cs"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -20,14 +20,14 @@ func startStack(t *testing.T) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
-	seq := appchat.NewSequencer(st.Messages())
+	seq := appchat.NewSequencer(postgres.NewMessages(st))
 	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
 	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,6 @@ import (
 	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/platform/auth"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -47,14 +47,14 @@ type statusResp struct {
 }
 
 // handler is the media service as the core wires it.
-func handler(st *store.Store, dir string, secret []byte) http.Handler {
+func handler(st *postgres.Pool, dir string, secret []byte) http.Handler {
 	return corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: dir, AuthSecret: secret})
 }
 
 // env is one media service on a fresh database and an empty temp directory.
 type env struct {
 	t   *testing.T
-	st  *store.Store
+	st  *postgres.Pool
 	srv *httptest.Server
 	dir string
 }
@@ -62,7 +62,7 @@ type env struct {
 // newEnv starts the service.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,8 +264,8 @@ func TestReadFollowsConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	att := proto.Attachment{MediaID: got0.MediaID, Name: got0.Name, Size: got0.Size, Mime: got0.Mime, SHA256: got0.SHA256}
-	if _, _, err := e.st.Append(ctx, store.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: 1,
+	att := chat.Attachment{MediaID: got0.MediaID, Name: got0.Name, Size: got0.Size, Mime: got0.Mime, SHA256: got0.SHA256}
+	if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: 1,
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "m1", Attachment: &att}); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestBadUploadCanRecover(t *testing.T) {
 // and clear that bit so the client resends it, not answer 503 "retry" forever.
 func TestLostChunkFileIsResent(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestMediaReadsAreAudited(t *testing.T) {
 // be alice in the header is still bob (not the uploader, so 404).
 func TestMediaTrustsTheTokenNotTheHeader(t *testing.T) {
 	secret := []byte("media-test-secret-media-test-sec")
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

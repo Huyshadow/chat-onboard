@@ -71,7 +71,7 @@ type MailReq struct {
 	Items []MailItem `json:"items"`
 }
 
-// MailAck deletes exactly the caller's items listed in IDs (see store.AckMail for why not "up to").
+// MailAck deletes exactly the caller's items listed in IDs (see postgres.AckMail for why not "up to").
 type MailAck struct {
 	IDs []int64 `json:"ids"`
 }

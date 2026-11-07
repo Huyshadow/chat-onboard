@@ -15,16 +15,18 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/core/adapters/filesystem"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	httpkeys "github.com/huydang/backend/internal/core/adapters/http/keys"
 	httpmedia "github.com/huydang/backend/internal/core/adapters/http/media"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
+	appaudit "github.com/huydang/backend/internal/core/application/audit"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
+	appidentity "github.com/huydang/backend/internal/core/application/identity"
 	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/platform/observability/trace"
-	"github.com/huydang/backend/internal/store"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -32,9 +34,13 @@ import (
 type Config struct {
 	Node   string
 	Addr   string
-	Store  *store.Store
+	Store  *postgres.Pool
 	Seq    *appchat.Sequencer
 	Leases *appchat.OwnershipManager
+
+	// Messages is the Conversation Log over Store. nil means postgres.NewMessages(Store); main
+	// passes the one it built (with SkipNotify set) so the Sequencer and the core share it.
+	Messages *postgres.Messages
 
 	// Redis holds the inbox, the read cursors, the session registry and the CS pub/sub channels.
 	Redis *goredis.Client
@@ -88,6 +94,9 @@ func New(cfg Config) *Core {
 	if cfg.Members == nil {
 		cfg.Members = cfg.Store
 	}
+	if cfg.Messages == nil {
+		cfg.Messages = postgres.NewMessages(cfg.Store)
+	}
 	inbox := redisadapter.NewInbox(cfg.Redis)
 	fan := appdelivery.NewFanout(cfg.Members, redisadapter.NewRecipients(cfg.Redis), redisadapter.NewPublisher(cfg.Redis))
 	sched := appdelivery.NewScheduler(fan, outboxDone(cfg.DoneOutbox), tracing{},
@@ -100,12 +109,12 @@ func New(cfg Config) *Core {
 		Deliver: sched,
 	})
 	sync := appchat.NewSyncService(appchat.SyncDeps{
-		Members: cfg.Members, Primary: cfg.Store.Messages(),
+		Members: cfg.Members, Primary: cfg.Messages,
 		Inbox: inbox, PageSize: proto.SyncPageSize,
 	})
 	sidebar := appchat.NewInboxService(inbox)
 	receipts := appchat.NewReceiptService(appchat.ReceiptDeps{
-		Members: cfg.Members, Seqs: cfg.Store, Cursors: inbox, Senders: cfg.Store,
+		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
 		Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
 	})
 	return &Core{
@@ -131,7 +140,7 @@ func (c *Core) Scheduler() *appdelivery.Scheduler { return c.sched }
 // MediaConfig is the media service's wiring: metadata in Postgres, bytes in Dir (every core must
 // share it), identity from the device token when AuthSecret is set.
 type MediaConfig struct {
-	Store      *store.Store
+	Store      *postgres.Pool
 	Dir        string
 	AuthSecret []byte
 }
@@ -141,7 +150,7 @@ func NewMedia(cfg MediaConfig) http.Handler {
 	blobs := filesystem.NewBlobs(cfg.Dir)
 	return httpmedia.New(httpmedia.Config{
 		Upload:     appmedia.NewUploadService(cfg.Store, blobs),
-		Download:   appmedia.NewDownloadService(cfg.Store, blobs, auditor{cfg.Store}),
+		Download:   appmedia.NewDownloadService(cfg.Store, blobs, auditor{appaudit.NewService(cfg.Store)}),
 		AuthSecret: cfg.AuthSecret,
 	}).Handler()
 }
@@ -152,11 +161,28 @@ func NewMediaProcessor(cfg MediaConfig) *appmedia.Processor {
 	return appmedia.NewProcessor(cfg.Store, filesystem.NewScanner(cfg.Dir), filesystem.NewPreviewer(cfg.Dir))
 }
 
-// auditor bridges the media download use case to the legacy audit chain (moves in R7).
-type auditor struct{ st *store.Store }
+// auditor bridges the media download use case to the audit trail (the two applications do not
+// import each other).
+type auditor struct{ svc *appaudit.Service }
 
 func (a auditor) Audit(ctx context.Context, ev appmedia.AuditEvent) error {
-	return a.st.Audit(ctx, store.AuditEvent(ev))
+	return a.svc.Record(ctx, appaudit.Event(ev))
+}
+
+// KeysConfig is the key directory's wiring: rows in Store, identity from the device token when
+// AuthSecret is set.
+type KeysConfig struct {
+	Store      *postgres.Pool
+	AuthSecret []byte
+}
+
+// NewKeys wires the key directory and mailbox behind the HTTP adapter: /keys/*.
+func NewKeys(cfg KeysConfig) http.Handler {
+	return httpkeys.New(httpkeys.Config{
+		Keys:       appidentity.NewKeyService(cfg.Store, cfg.Store, cfg.Store),
+		Mail:       appidentity.NewMailService(cfg.Store),
+		AuthSecret: cfg.AuthSecret,
+	}).Handler()
 }
 
 // receiptMetrics counts receipt events under the metric names the dashboards know.
@@ -172,8 +198,8 @@ func RedisLeases(rdb *goredis.Client, node, addr string, onLost func(p int)) *ap
 }
 
 // Members is the membership cache over st, invalidated by the conv_members NOTIFYs.
-func Members(st *store.Store, ttl time.Duration) *appconv.MembershipCache {
-	return appconv.NewMembershipCache(st, postgres.NewMembershipEvents(st.Pool), ttl)
+func Members(st *postgres.Pool, ttl time.Duration) *appconv.MembershipCache {
+	return appconv.NewMembershipCache(st, postgres.NewMembershipEvents(st), ttl)
 }
 
 // outboxDone adapts a completion function (the batcher's Enqueue, or an immediate delete) to
@@ -202,7 +228,7 @@ func (schedulerMetrics) FanoutFinished(took time.Duration) {
 func (schedulerMetrics) Spilled() { metrics.FanoutSpilled.Add(1) }
 
 // NewSweeper builds the outbox sweeper over the store and the core's fan-out.
-func NewSweeper(st *store.Store, fan *appdelivery.Fanout, staleAfter time.Duration) *appdelivery.Sweeper {
+func NewSweeper(st *postgres.Pool, fan *appdelivery.Fanout, staleAfter time.Duration) *appdelivery.Sweeper {
 	return appdelivery.NewSweeper(st, fan, staleAfter)
 }
 
@@ -210,7 +236,7 @@ func NewSweeper(st *store.Store, fan *appdelivery.Fanout, staleAfter time.Durati
 // every commit notification and reconnecting after 1s if the connection drops. onReady (may be
 // nil) is called the first time LISTEN is active. The poll (Sweeper.Run) is the guarantee; this
 // only makes recovery faster.
-func ListenOutbox(ctx context.Context, st *store.Store, sw *appdelivery.Sweeper, onReady func()) {
+func ListenOutbox(ctx context.Context, st *postgres.Pool, sw *appdelivery.Sweeper, onReady func()) {
 	var once sync.Once
 	ready := func() {
 		if onReady != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	appaudit "github.com/huydang/backend/internal/core/application/audit"
 	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"github.com/jackc/pgx/v5"
 )
@@ -77,7 +78,7 @@ func finishJob(ctx context.Context, tx pgx.Tx, j appmedia.Job, mediaState, jobSt
 	if mediaState == appmedia.MediaRejected {
 		outcome = "deny"
 	}
-	return appendAudit(ctx, tx, auditEvent{ActorUser: "system", ActorDevice: "media-saga", Action: action,
+	return appendAudit(ctx, tx, appaudit.Event{ActorUser: "system", ActorDevice: "media-saga", Action: action,
 		Object: "media/" + j.MediaID, Outcome: outcome})
 }
 

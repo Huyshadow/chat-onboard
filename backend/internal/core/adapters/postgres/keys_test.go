@@ -1,4 +1,4 @@
-package store
+package postgres
 
 import (
 	"context"
@@ -6,16 +6,18 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+
+	appidentity "github.com/huydang/backend/internal/core/application/identity"
 )
 
 // publish registers user/device with n one-time prekeys numbered from 1.
-func publish(t *testing.T, st *Store, user, device string, n int) {
+func publish(t *testing.T, st fixture, user, device string, n int) {
 	t.Helper()
-	var opks []PreKey
+	var opks []appidentity.PreKey
 	for i := 1; i <= n; i++ {
-		opks = append(opks, PreKey{ID: int64(i), Pub: []byte(fmt.Sprintf("opk-%d", i))})
+		opks = append(opks, appidentity.PreKey{ID: int64(i), Pub: []byte(fmt.Sprintf("opk-%d", i))})
 	}
-	k := DeviceKeys{User: user, Device: device, IKSig: []byte("sig-" + device), IKDH: []byte("dh-" + device),
+	k := appidentity.DeviceKeys{User: user, Device: device, IKSig: []byte("sig-" + device), IKDH: []byte("dh-" + device),
 		SPKID: 1, SPK: []byte("spk"), SPKSig: []byte("spksig")}
 	if err := st.PublishKeys(context.Background(), k, opks); err != nil {
 		t.Fatal(err)
@@ -70,7 +72,7 @@ func TestPrekeyPopIsOnce(t *testing.T) {
 func TestBundlesCoverEveryDevice(t *testing.T) {
 	st := open(t)
 	ctx := context.Background()
-	if _, err := st.Bundles(ctx, "bob", ""); !errors.Is(err, ErrNoDevice) {
+	if _, err := st.Bundles(ctx, "bob", ""); !errors.Is(err, appidentity.ErrNoDevice) {
 		t.Fatalf("no devices: %v, want ErrNoDevice", err)
 	}
 	publish(t, st, "bob", "pc", 1)
@@ -90,7 +92,7 @@ func TestBundlesCoverEveryDevice(t *testing.T) {
 func TestMailUntilAck(t *testing.T) {
 	st := open(t)
 	ctx := context.Background()
-	if err := st.PostMail(ctx, []Mail{{ToUser: "bob", ToDevice: "pc", FromUser: "alice", FromDevice: "phone", Sealed: []byte("x")}}); err != nil {
+	if err := st.PostMail(ctx, []appidentity.Mail{{ToUser: "bob", ToDevice: "pc", FromUser: "alice", FromDevice: "phone", Sealed: []byte("x")}}); err != nil {
 		t.Fatal(err)
 	}
 	m1, _ := st.FetchMail(ctx, "bob", "pc")
@@ -132,7 +134,7 @@ func TestEnableE2EEIsOneWayFromNow(t *testing.T) {
 func TestAckDeletesOnlyWhatWasRead(t *testing.T) {
 	st := open(t)
 	ctx := context.Background()
-	slow, err := st.pool.Begin(ctx) // "transaction X" takes the lower id and commits later
+	slow, err := st.pgx.Begin(ctx) // "transaction X" takes the lower id and commits later
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +143,7 @@ func TestAckDeletesOnlyWhatWasRead(t *testing.T) {
 		VALUES ('bob', 'pc', 'alice', 'phone', 'x') RETURNING id`).Scan(&lower); err != nil {
 		t.Fatal(err)
 	}
-	st.PostMail(ctx, []Mail{{ToUser: "bob", ToDevice: "pc", FromUser: "carol", FromDevice: "pc", Sealed: []byte("y")}})
+	st.PostMail(ctx, []appidentity.Mail{{ToUser: "bob", ToDevice: "pc", FromUser: "carol", FromDevice: "pc", Sealed: []byte("y")}})
 	seen, _ := st.FetchMail(ctx, "bob", "pc")
 	if len(seen) != 1 || seen[0].ID <= lower {
 		t.Fatalf("fetched %+v, want only the higher, committed id", seen)
@@ -164,8 +166,8 @@ func TestReinstallDropsOldPrekeys(t *testing.T) {
 	st := open(t)
 	ctx := context.Background()
 	publish(t, st, "bob", "pc", 50)
-	k := DeviceKeys{User: "bob", Device: "pc", IKSig: []byte("new-sig"), IKDH: []byte("new-dh"), SPKID: 1, SPK: []byte("spk2"), SPKSig: []byte("s")}
-	if err := st.PublishKeys(ctx, k, []PreKey{{ID: 1, Pub: []byte("fresh-1")}}); err != nil {
+	k := appidentity.DeviceKeys{User: "bob", Device: "pc", IKSig: []byte("new-sig"), IKDH: []byte("new-dh"), SPKID: 1, SPK: []byte("spk2"), SPKSig: []byte("s")}
+	if err := st.PublishKeys(ctx, k, []appidentity.PreKey{{ID: 1, Pub: []byte("fresh-1")}}); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := st.PreKeyCount(ctx, "bob", "pc"); n != 1 {
@@ -174,5 +176,28 @@ func TestReinstallDropsOldPrekeys(t *testing.T) {
 	bs, _ := st.Bundles(ctx, "bob", "pc")
 	if bs[0].OPK == nil || string(bs[0].OPK.Pub) != "fresh-1" {
 		t.Fatalf("bundle after reinstall = %+v, want the new prekey", bs[0].OPK)
+	}
+}
+
+// TestDevicesListsWithoutPopping: Devices (the safety-number input) returns every published
+// device of the user in device order, never another user's, and must not consume prekeys.
+func TestDevicesListsWithoutPopping(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	publish(t, st, "bob", "pc", 3)
+	publish(t, st, "bob", "phone", 2)
+	publish(t, st, "alice", "phone", 1)
+	devs, err := st.Devices(ctx, "bob")
+	if err != nil || len(devs) != 2 || devs[0].Device != "pc" || devs[1].Device != "phone" || devs[0].User != "bob" {
+		t.Fatalf("Devices(bob) = %+v (%v), want pc then phone", devs, err)
+	}
+	if string(devs[0].IKSig) != "sig-pc" || devs[0].SPKID != 1 {
+		t.Fatalf("device keys not round-tripped: %+v", devs[0])
+	}
+	if n, _ := st.PreKeyCount(ctx, "bob", "pc"); n != 3 {
+		t.Fatalf("Devices consumed prekeys: %d left, want 3", n)
+	}
+	if none, err := st.Devices(ctx, "nobody"); err != nil || len(none) != 0 {
+		t.Fatalf("Devices(nobody) = %+v (%v), want empty", none, err)
 	}
 }

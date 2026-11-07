@@ -20,11 +20,6 @@
     "task": 112
   },
   {
-    "package": "internal/keys",
-    "import": "github.com/huydang/backend/internal/store",
-    "task": 111
-  },
-  {
     "package": "internal/load",
     "import": "github.com/google/uuid",
     "task": 115
@@ -63,30 +58,5 @@
     "package": "internal/sim",
     "import": "github.com/jackc/pgx/v5",
     "task": 115
-  },
-  {
-    "package": "internal/store",
-    "import": "github.com/google/uuid",
-    "task": 111
-  },
-  {
-    "package": "internal/store",
-    "import": "github.com/huydang/backend/migrations",
-    "task": 111
-  },
-  {
-    "package": "internal/store",
-    "import": "github.com/jackc/pgx/v5",
-    "task": 111
-  },
-  {
-    "package": "internal/store",
-    "import": "github.com/jackc/pgx/v5/pgconn",
-    "task": 111
-  },
-  {
-    "package": "internal/store",
-    "import": "github.com/jackc/pgx/v5/pgxpool",
-    "task": 111
   }
 ]

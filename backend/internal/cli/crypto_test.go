@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"io"
 	"net/http"
@@ -19,9 +20,7 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/e2ee"
-	"github.com/huydang/backend/internal/keys"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -32,7 +31,7 @@ import (
 type e2eStack struct {
 	url      string
 	mediaDir string
-	st       *store.Store
+	st       *postgres.Pool
 	rdb      *redis.Client
 	reg      *registry.Registry
 }
@@ -41,21 +40,21 @@ type e2eStack struct {
 func startE2E(t *testing.T) e2eStack {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
-	seq := appchat.NewSequencer(st.Messages())
+	seq := appchat.NewSequencer(postgres.NewMessages(st))
 	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
 	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq, Leases: leases,
 		Redis: rdb})
 	mux := http.NewServeMux()
 	mux.Handle("/", rt.Handler())
-	mux.Handle("/keys/", keys.New(st, nil).Handler())
+	mux.Handle("/keys/", corewire.NewKeys(corewire.KeysConfig{Store: st}))
 	dir := t.TempDir()
 	mh := corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: dir})
 	mux.Handle("/media", mh)

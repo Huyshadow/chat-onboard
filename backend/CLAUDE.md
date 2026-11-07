@@ -30,7 +30,8 @@ internal/core/application/chat use cases: sequencing, send, sync, receipts
 cmd/chat/corewire wiring of the chat plane from the legacy stores
 internal/core/adapters/{redis,etcd} lease, peer-directory and fan-out backends (ownership policy lives in core/application/chat)
 internal/core/application/conversation membership cache
-internal/store Postgres source of truth: audit log, keys (the rest has moved to core/adapters/postgres)
+internal/core/adapters/postgres Postgres source of truth: messages and outbox, membership, media, saga jobs, keys and mailbox, the hash-chained audit log
+internal/core/application/{identity,audit} key directory, mailbox and E2EE-mode use cases; audit record, verify and tail
 internal/core/application/delivery fan-out, background scheduler and outbox sweeper
 internal/core/adapters/{redis,postgres} inbox, cursors, presence, publisher; outbox and its batcher
 internal/registry CS-side session registry (until R8)
@@ -38,7 +39,7 @@ internal/cli    local client, durable outbox and E2EE integration
 internal/core/application/media upload, download, attachment use cases and the processing saga; HTTP in core/adapters/http/media, bytes in core/adapters/filesystem, rows and saga jobs in core/adapters/postgres, scan and preview in core/adapters/filesystem
 internal/platform/auth  opt-in identity verification
 internal/e2ee  client-only cryptographic primitives
-internal/keys  HTTP key directory and mailbox
+internal/core/adapters/http/keys HTTP key directory and mailbox (/keys/*), wired by corewire.NewKeys
 internal/testenv shared real Postgres/Redis test setup
 deploy/, scripts/, migrations/ local infrastructure and operations
 ```
@@ -46,7 +47,7 @@ deploy/, scripts/, migrations/ local infrastructure and operations
 ## Non-negotiable invariants
 
 - `conversation.Partitions` is fixed at 16; leases and epoch fencing follow `conv_id % 16`.
-- `store.Append` keeps dedupe, Postgres epoch fencing, message insert, outbox insert, and optional
+- `postgres.Messages.Append` keeps dedupe, Postgres epoch fencing, message insert, outbox insert, and optional
   notify in one transaction, in that order. Recall blanks the original in that transaction.
   ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
 - Postgres is the source of truth. Fast fan-out may duplicate or fail; the durable outbox must

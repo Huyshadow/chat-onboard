@@ -1,15 +1,17 @@
-package store
+package postgres
 
 import (
 	"context"
 	"fmt"
 	"sync"
 	"testing"
+
+	appaudit "github.com/huydang/backend/internal/core/application/audit"
 )
 
 // ev builds an audit event for tests.
-func ev(action, object string) AuditEvent {
-	return AuditEvent{ActorUser: "alice", ActorDevice: "phone", Action: action, Object: object, Outcome: "allow"}
+func ev(action, object string) appaudit.Event {
+	return appaudit.Event{ActorUser: "alice", ActorDevice: "phone", Action: action, Object: object, Outcome: "allow"}
 }
 
 // TestAuditChainVerifies (ZL-M7 A8, handbook ch16.3 / drill 4): every row's hash covers the
@@ -37,22 +39,22 @@ func TestAuditRowsAreAppendOnly(t *testing.T) {
 	st := open(t)
 	ctx := context.Background()
 	st.Audit(ctx, ev("media.read", "media/1"))
-	if _, err := st.pool.Exec(ctx, `UPDATE audit_log SET outcome = 'deny'`); err == nil {
+	if _, err := st.pgx.Exec(ctx, `UPDATE audit_log SET outcome = 'deny'`); err == nil {
 		t.Fatal("UPDATE on audit_log succeeded")
 	}
-	if _, err := st.pool.Exec(ctx, `DELETE FROM audit_log`); err == nil {
+	if _, err := st.pgx.Exec(ctx, `DELETE FROM audit_log`); err == nil {
 		t.Fatal("DELETE on audit_log succeeded")
 	}
-	if _, err := st.pool.Exec(ctx, `TRUNCATE audit_log`); err == nil {
+	if _, err := st.pgx.Exec(ctx, `TRUNCATE audit_log`); err == nil {
 		t.Fatal("TRUNCATE on audit_log succeeded")
 	}
 }
 
 // tamper runs sql with the append-only trigger disabled, the way a database superuser could.
-func tamper(t *testing.T, st *Store, sql string) {
+func tamper(t *testing.T, st fixture, sql string) {
 	t.Helper()
 	ctx := context.Background()
-	tx, err := st.pool.Begin(ctx)
+	tx, err := st.pgx.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +81,7 @@ func TestTamperedRowIsDetected(t *testing.T) {
 		st.Audit(ctx, ev("media.read", fmt.Sprintf("media/%d", i)))
 	}
 	var victim int64
-	st.pool.QueryRow(ctx, `SELECT id FROM audit_log ORDER BY id OFFSET 2 LIMIT 1`).Scan(&victim)
+	st.pgx.QueryRow(ctx, `SELECT id FROM audit_log ORDER BY id OFFSET 2 LIMIT 1`).Scan(&victim)
 	tamper(t, st, fmt.Sprintf(`UPDATE audit_log SET actor_user = 'mallory' WHERE id = %d`, victim))
 	rep, err := st.VerifyAudit(ctx)
 	if err != nil {
@@ -101,7 +103,7 @@ func TestDeletedRowIsDetected(t *testing.T) {
 		st.Audit(ctx, ev("media.read", fmt.Sprintf("media/%d", i)))
 	}
 	var ids []int64
-	rows, _ := st.pool.Query(ctx, `SELECT id FROM audit_log ORDER BY id`)
+	rows, _ := st.pgx.Query(ctx, `SELECT id FROM audit_log ORDER BY id`)
 	for rows.Next() {
 		var id int64
 		rows.Scan(&id)

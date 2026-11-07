@@ -3,6 +3,7 @@ package cs
 import (
 	"context"
 	"encoding/json"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net"
@@ -13,7 +14,6 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/redis/go-redis/v9"
 )
@@ -36,7 +36,7 @@ func startStackWithRegistry(t *testing.T) (string, *registry.Registry) {
 type stack struct {
 	addr string
 	reg  *registry.Registry
-	st   *store.Store
+	st   *postgres.Pool
 	rdb  *redis.Client
 }
 
@@ -51,14 +51,14 @@ func startStackWith(t *testing.T, tweak func(*Config)) stack {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
-	seq := appchat.NewSequencer(st.Messages())
+	seq := appchat.NewSequencer(postgres.NewMessages(st))
 	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
 	cfg := Config{Node: "cs-1", Registry: reg, Redis: rdb, MediaURL: "http://media.test"}

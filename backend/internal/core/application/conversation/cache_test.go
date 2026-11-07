@@ -3,6 +3,7 @@ package conversation_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/chat"
@@ -14,17 +15,16 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
 
 // fixture is a cache on the test database plus a raw connection to change membership.
-func fixture(t *testing.T, ttl time.Duration, listen bool) (*appconv.MembershipCache, *store.Store, *pgx.Conn) {
+func fixture(t *testing.T, ttl time.Duration, listen bool) (*appconv.MembershipCache, *postgres.Pool, *pgx.Conn) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

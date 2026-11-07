@@ -3,19 +3,19 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	appmedia "github.com/huydang/backend/internal/core/application/media"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
 
 // completedMedia returns a media id whose upload is complete, i.e. whose saga job exists at scan.
-func completedMedia(t *testing.T, st *store.Store, sha string) string {
+func completedMedia(t *testing.T, st *postgres.Pool, sha string) string {
 	t.Helper()
 	ctx := context.Background()
 	m, err := st.CreateMedia(ctx, appmedia.Media{ID: uuid.NewString(), Owner: "alice", SHA256: sha, Size: 1200,
@@ -25,7 +25,7 @@ func completedMedia(t *testing.T, st *store.Store, sha string) string {
 	return m.ID
 }
 
-func mediaState(t *testing.T, st *store.Store, id string) string {
+func mediaState(t *testing.T, st *postgres.Pool, id string) string {
 	t.Helper()
 	m, err := st.Media(context.Background(), id)
 	must(t, err)

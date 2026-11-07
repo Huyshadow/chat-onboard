@@ -7,6 +7,7 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/presence"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/conversation"
@@ -17,7 +18,6 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -25,7 +25,7 @@ import (
 
 // env is one or more cores sharing one Postgres and one Redis, like the real demo.
 type env struct {
-	st  *store.Store
+	st  *postgres.Pool
 	rdb *redis.Client
 	reg *registry.Registry
 }
@@ -33,7 +33,7 @@ type env struct {
 // newEnv resets the databases and returns shared handles.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func (e *env) startCoreConf(t *testing.T, node string, tweak func(*corewire.Conf
 	t.Helper()
 	var h http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
-	seq := appchat.NewSequencer(e.st.Messages())
+	seq := appchat.NewSequencer(postgres.NewMessages(e.st))
 	leases := corewire.RedisLeases(e.rdb, node, srv.URL, seq.Forget)
 	cfg := corewire.Config{Node: node, Addr: srv.URL, Store: e.st, Seq: seq, Leases: leases,
 		Redis: e.rdb}

@@ -3,6 +3,7 @@ package sim
 import (
 	"bytes"
 	"context"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/cli"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -21,7 +21,7 @@ import (
 func TestRecipientMediaFailover(t *testing.T) {
 	for _, code := range []int{http.StatusServiceUnavailable, http.StatusNotFound} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
-			st, err := store.Open(context.Background(), testenv.PGURL(t))
+			st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 			if err != nil {
 				t.Fatal(err)
 			}

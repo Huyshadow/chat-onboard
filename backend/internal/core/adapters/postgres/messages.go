@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/contract/proto"
+	appaudit "github.com/huydang/backend/internal/core/application/audit"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
@@ -176,7 +177,7 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 		// ZL-M7 A8: the recall's audit record commits or rolls back with the recall. Lock order
 		// is partition row (above) then the audit lock, and nothing holding the audit lock ever
 		// waits for a partition row, so the two can't deadlock.
-		if err := appendAudit(ctx, tx, auditEvent{ActorUser: m.SenderUser, ActorDevice: m.SenderDevice,
+		if err := appendAudit(ctx, tx, appaudit.Event{ActorUser: m.SenderUser, ActorDevice: m.SenderDevice,
 			Action: "message.recall", Object: recallObject(m.ConvID, m.RefSeq), Outcome: "allow"}); err != nil {
 			return chat.Message{}, false, err
 		}

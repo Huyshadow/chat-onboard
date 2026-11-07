@@ -7,7 +7,7 @@ import (
 )
 
 // offTTL is how long a core trusts "this conversation is NOT end-to-end encrypted" before asking
-// Postgres again. "Encrypted" is cached forever because it can't be undone (store.EnableE2EE);
+// Postgres again. "Encrypted" is cached forever because it can't be undone (postgres.EnableE2EE);
 // "not encrypted" can turn into "encrypted" at any moment, so for up to offTTL after a switch a
 // core may still accept a plaintext SEND. Clients that switched never send plaintext anyway; this
 // only bounds how long an old client can, and since_seq tells every client where the line is.

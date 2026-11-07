@@ -8,7 +8,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/huydang/backend/internal/store"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
+	appaudit "github.com/huydang/backend/internal/core/application/audit"
 )
 
 // runAudit is `chat audit verify | tail [n]` (ZL-M7 A8), the operator side of the hash-chained
@@ -23,19 +24,19 @@ func runAudit(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: chat audit verify | tail [n]")
 	}
-	st, err := store.Open(ctx, pgURL())
+	st, err := postgres.Open(ctx, pgURL())
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	return audit(ctx, st, args, os.Stdout)
+	return audit(ctx, appaudit.NewService(st), args, os.Stdout)
 }
 
-// audit runs one audit subcommand against st, writing to out (split from runAudit for tests).
-func audit(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
+// audit runs one audit subcommand against svc, writing to out (split from runAudit for tests).
+func audit(ctx context.Context, svc *appaudit.Service, args []string, out io.Writer) error {
 	switch args[0] {
 	case "verify":
-		rep, err := st.VerifyAudit(ctx)
+		rep, err := svc.Verify(ctx)
 		if err != nil {
 			return err
 		}
@@ -52,7 +53,7 @@ func audit(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 				return fmt.Errorf("bad count %q", args[1])
 			}
 		}
-		rows, err := st.AuditTail(ctx, n)
+		rows, err := svc.Tail(ctx, n)
 		if err != nil {
 			return err
 		}
