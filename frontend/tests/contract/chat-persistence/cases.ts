@@ -256,6 +256,20 @@ export const CASES: Case[] = [
     },
   },
   {
+    name: 'C14 outbox attachment round-trip',
+    async run(backend, check) {
+      const s = await backend.open();
+      const att = backend.attachment();
+      const saved = { ...att, sha256: 'a'.repeat(64) };
+      check.equal(await s.save(snapshot({}, [entry('501', { state: 'uploading', attachment: saved })])), { ok: true }, 'save with an attachment succeeds');
+      const loaded = (await (await backend.reopen()).load()).outbox.get('501')?.attachment;
+      check.ok(loaded, 'the attachment survives a reopen');
+      if (!loaded) return;
+      check.equal({ name: loaded.name, size: loaded.size, mime: loaded.mime, sha256: loaded.sha256 }, { name: saved.name, size: saved.size, mime: saved.mime, sha256: saved.sha256 }, 'attachment metadata survives a reopen');
+      check.equal(await backend.sameAttachment(att.source, loaded.source), true, 'the loaded source resolves to the saved bytes');
+    },
+  },
+  {
     name: 'C16 save with an unknown attachment source fails and writes nothing',
     async run(backend, check) {
       const s = await backend.open();
