@@ -3,12 +3,16 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	appclient "github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
 )
 
@@ -23,25 +27,6 @@ func offlineClient(t *testing.T, dir string) (*Client, *bytes.Buffer) {
 	out := &bytes.Buffer{}
 	return &Client{opt: Options{User: "alice", Device: "phone", StatePath: sp, Out: out, Window: DefaultWindow},
 		state: st, flights: map[int64]*convFlight{}}, out
-}
-
-// TestVerdictString: a test failure or log that prints a Verdict must name it; an out-of-order
-// constant would print the wrong word and hide which branch of the cursor logic ran.
-func TestVerdictString(t *testing.T) {
-	for v, want := range map[Verdict]string{Next: "Next", Duplicate: "Duplicate", Gap: "Gap"} {
-		if v.String() != want {
-			t.Fatalf("Verdict(%d).String() = %q, want %q", int(v), v.String(), want)
-		}
-	}
-}
-
-// TestContains: a pinned-device check built on contains must say "not there" for a missing or
-// empty value, and must match exactly (not by prefix).
-func TestContains(t *testing.T) {
-	l := []string{"aa", "bb"}
-	if !contains(l, "bb") || contains(l, "b") || contains(l, "") || contains(nil, "aa") {
-		t.Fatal("contains is not an exact membership test")
-	}
 }
 
 // TestPrintReceiptFormat: a live RECEIPT and a SYNC snapshot share one line format; the line
@@ -321,5 +306,40 @@ func TestSendSealedFileReportsUnreadableSource(t *testing.T) {
 	c.sendSealedFile(c.cryptoOrNil(), s.url, 1, filepath.Join(t.TempDir(), "nope"), "")
 	if !strings.Contains(out.String(), "could not encrypt") || len(c.state.Pending(1)) != 0 {
 		t.Fatalf("out=%q", out.String())
+	}
+}
+
+// fakeCrypto answers like a device whose key directory is down: conv 1 was seen encrypted, no other
+// conversation was, no mode lookup works and nothing can be sealed.
+type fakeCrypto struct{ appclient.Crypto }
+
+func (fakeCrypto) WasE2EE(conv int64) bool { return conv == 1 }
+func (fakeCrypto) IsE2EE(context.Context, int64) (bool, error) {
+	return false, errors.New("key directory down")
+}
+func (fakeCrypto) Seal(context.Context, int64, []byte) ([]byte, error) {
+	return nil, errors.New("key directory down")
+}
+
+// TestSendSurvivesADeadKeyDirectory (found by e2e drill 5 on this branch): the core that serves
+// /keys froze mid-burst, the mode lookup timed out, and sealIfE2EE refused the message, which
+// was then never queued: one of 200 typed messages vanished and the burst still "completed".
+// Typed input must never be lost. A conversation never seen encrypted goes out plain (the server
+// refuses plaintext in an E2EE conversation, so that stays safe); one known to be encrypted is
+// retried, never downgraded, and only reported failed after the retries.
+func TestSendSurvivesADeadKeyDirectory(t *testing.T) {
+	c := &Client{opt: Options{User: "alice", Device: "phone", Out: io.Discard}, crypto: fakeCrypto{}, flights: map[int64]*convFlight{}}
+	defer func(old time.Duration) { sealRetryMax = old }(sealRetryMax)
+	sealRetryMax = 300 * time.Millisecond
+
+	plain := newSend(2)
+	plain.Body = "conv 2 was never encrypted"
+	if !c.sealIfE2EE(&plain, sealedContent{Text: plain.Body}) || plain.Body == "" || len(plain.Sealed) != 0 {
+		t.Fatalf("a plain conversation's message was refused or altered while the directory was down: %+v", plain)
+	}
+	secret := newSend(1)
+	secret.Body = "must never go out in clear"
+	if c.sealIfE2EE(&secret, sealedContent{Text: secret.Body}) {
+		t.Fatalf("an E2EE conversation's message went out although it could not be sealed: %+v", secret)
 	}
 }

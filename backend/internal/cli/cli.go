@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	appclient "github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/platform/ring"
 )
@@ -71,8 +72,8 @@ type Client struct {
 	gen     uint64                // connection generation; bumps on every setConn
 	media   string                // media service base URL from HELLO_OK (ZL-M3)
 	last    *proto.SendMsg
-	crypto  *Crypto   // end-to-end encryption, once keys are loaded (ZL-M7)
-	keysUp  sync.Once // starts loading them on the first HELLO_OK that names a media URL
+	crypto  appclient.Crypto // end-to-end encryption, once keys are loaded (ZL-M7)
+	keysUp  sync.Once        // starts loading them on the first HELLO_OK that names a media URL
 
 	outMu sync.Mutex
 }

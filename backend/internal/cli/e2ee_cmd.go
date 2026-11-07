@@ -13,8 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/huydang/backend/internal/client/adapters/cryptosession"
+	"github.com/huydang/backend/internal/client/adapters/e2ee"
+	appclient "github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/e2ee"
 )
 
 // sealedContent is the plaintext inside a sealed message: the text and, for a file, everything
@@ -40,7 +42,7 @@ type sealedFile struct {
 func (c *Client) startCrypto(base string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cr, err := NewCrypto(ctx, base, c.opt.User, c.opt.Device, c.opt.Token, c.opt.StatePath)
+	cr, err := cryptosession.NewCrypto(ctx, base, c.opt.User, c.opt.Device, c.opt.Token, c.opt.StatePath)
 	if err != nil {
 		c.printf("· E2EE unavailable: %v", err)
 		return
@@ -51,7 +53,7 @@ func (c *Client) startCrypto(base string) {
 }
 
 // cryptoOrNil returns the device's Crypto once it is ready.
-func (c *Client) cryptoOrNil() *Crypto {
+func (c *Client) cryptoOrNil() appclient.Crypto {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.crypto
@@ -143,7 +145,7 @@ func (c *Client) openSealed(m proto.Message) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	pt, err := cr.Open(ctx, m)
+	pt, err := cr.Open(ctx, chatMessage(m))
 	if err != nil {
 		return "🔒 (can't decrypt: " + err.Error() + ")"
 	}
@@ -162,7 +164,7 @@ func (c *Client) openSealed(m proto.Message) string {
 // random key, upload only the ciphertext under a meaningless name, and put the key, the real name
 // and type inside the sealed message. The server stores noise it can't open, can't type and
 // can't deduplicate against anyone else's copy: two users sending the same file make two blobs.
-func (c *Client) sendSealedFile(cr *Crypto, base string, conv int64, path, caption string) {
+func (c *Client) sendSealedFile(cr appclient.Crypto, base string, conv int64, path, caption string) {
 	ctx := context.Background()
 	key, tmp, sf, err := encryptFile(path, filepath.Dir(c.opt.StatePath))
 	if err != nil {

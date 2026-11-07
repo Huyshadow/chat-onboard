@@ -638,6 +638,8 @@ Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update
 - [ ] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/client/... ./internal/cli`. Expected: PASS.
 - [ ] **Step 5: Gate and commit.** `scripts/ca-gate.sh R9a ./internal/client/... ./internal/cli ./internal/load ./internal/sim ./cmd/chat`. Commit: `refactor: separate client state and crypto from the CLI`.
 
+**Executed (R9a, details in `docs/qa/units-layout/R9a.md`):** the code split, the goldens and the test moves are done; the client packages build and the application, filesystem and e2ee tests pass in the cloud box. The gate and the Postgres-backed tests were not run (no Go 1.26.10, no databases), so Step 5 stays unticked for the Mac run. Deviations: `NewFileStateStore` is in `client/adapters/filesystem` (an application package cannot import an adapter); `Open` needed no mapping inside the adapter; `Client.crypto` became the `application.Crypto` interface so the dead-directory test uses a fake.
+
 ### Task R9b: Client engine, TCP adapter and terminal (code 114)
 
 This mirrors the frontend's `chat/application/engine.ts` (semantic events in, commands out) and `chat/adapters/server/engine.ts` (wire translation).

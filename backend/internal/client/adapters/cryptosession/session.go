@@ -1,4 +1,6 @@
-package cli
+// Package cryptosession is one device's end-to-end encryption session: key file, pairwise
+// sessions, sender keys and the HTTP client for /keys/*.
+package cryptosession
 
 import (
 	"bytes"
@@ -19,8 +21,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/huydang/backend/internal/client/adapters/e2ee"
+	"github.com/huydang/backend/internal/client/adapters/filesystem"
+	"github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/e2ee"
+	"github.com/huydang/backend/internal/domain/chat"
 )
 
 // Crypto is one device's end-to-end encryption (ZL-M7 A10, learning/chat/E2EE.md): its keys, its
@@ -47,6 +52,8 @@ type Crypto struct {
 	k      keyFile
 	convs  map[int64]convInfo // GET /keys/conv answers, cached for convTTL
 }
+
+var _ application.Crypto = (*Crypto)(nil)
 
 // convTTL bounds how stale a cached conversation mode and device list may be.
 const convTTL = 5 * time.Second
@@ -235,7 +242,7 @@ func (c *Crypto) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	return saveDurably(c.path, b, 0o600)
+	return filesystem.WriteFileDurably(c.path, b, 0o600)
 }
 
 // do calls /keys/* as this device and decodes a JSON answer into out (may be nil).
@@ -537,7 +544,7 @@ func toBundle(b proto.KeyBundle) e2ee.Bundle {
 
 // Open decrypts a sealed message. An unknown sender key means its SKDM is still in the mailbox:
 // fetch the mail and try again once.
-func (c *Crypto) Open(ctx context.Context, m proto.Message) ([]byte, error) {
+func (c *Crypto) Open(ctx context.Context, m chat.Message) ([]byte, error) {
 	var sm e2ee.SenderKeyMessage
 	if err := json.Unmarshal(m.Sealed, &sm); err != nil {
 		return nil, fmt.Errorf("not a sender key message: %w", err)

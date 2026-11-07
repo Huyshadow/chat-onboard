@@ -2,7 +2,7 @@ package proto
 
 // Wire shapes of the E2EE key directory, /keys/* on every core (ZL-M7 A10, E2EE.md §4). They are
 // plain bytes on purpose: the server stores and returns keys without understanding them, and
-// only internal/e2ee (on the client) gives them meaning.
+// only internal/client/adapters/e2ee (on the client) gives them meaning.
 
 // IdentityKey is a device's public identity: an Ed25519 signing key and an X25519 DH key.
 type IdentityKey struct {

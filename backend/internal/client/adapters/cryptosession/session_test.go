@@ -1,4 +1,4 @@
-package cli
+package cryptosession
 
 import (
 	"bytes"
@@ -8,19 +8,21 @@ import (
 	"encoding/json"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/huydang/backend/cmd/chat/corewire"
+	"github.com/huydang/backend/internal/client/adapters/e2ee"
+	clienthttp "github.com/huydang/backend/internal/client/adapters/http"
 	"github.com/huydang/backend/internal/contract/proto"
 	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
-	"github.com/huydang/backend/internal/e2ee"
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -114,10 +116,20 @@ func (s e2eStack) post(t *testing.T, path, user, device string, in, out any) int
 	return resp.StatusCode
 }
 
+// asChat maps a message as the core serves it to the domain message the adapter opens.
+func asChat(m proto.Message) chat.Message {
+	out := chat.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
+		Body: m.Body, TS: m.TS, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed}
+	if m.Attachment != nil {
+		out.Attachment = &chat.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}
+	}
+	return out
+}
+
 // open decrypts m as c, failing the test on error.
 func open(t *testing.T, c *Crypto, m proto.Message) string {
 	t.Helper()
-	pt, err := c.Open(context.Background(), m)
+	pt, err := c.Open(context.Background(), asChat(m))
 	if err != nil {
 		t.Fatalf("%s/%s can't open #%d: %v", c.user, c.device, m.Seq, err)
 	}
@@ -253,7 +265,7 @@ func TestRemovedMemberCantReadNewMessages(t *testing.T) {
 	if got := open(t, bob, second); got != "after carol left" {
 		t.Fatalf("bob read %q", got)
 	}
-	if _, err := carol.Open(ctx, second); err == nil {
+	if _, err := carol.Open(ctx, asChat(second)); err == nil {
 		t.Fatal("carol, removed from the conversation, decrypted a message sent after she left")
 	}
 }
@@ -274,7 +286,7 @@ func TestNewDeviceCannotReadHistory(t *testing.T) {
 	alice.mu.Unlock()
 	s.send(t, alice, 1, "h-2", "new")
 	msgs := s.sync(t, "bob", 1)
-	if _, err := tablet.Open(ctx, msgs[0]); err == nil {
+	if _, err := tablet.Open(ctx, asChat(msgs[0])); err == nil {
 		t.Fatal("a device linked later decrypted history")
 	}
 	if got := open(t, tablet, msgs[1]); got != "new" {
@@ -313,11 +325,24 @@ func pgxConn(ctx context.Context, t *testing.T) (*pgx.Conn, error) {
 // uploadSealed encrypts and uploads path as user, returning the attachment and the file key.
 func (s e2eStack) uploadSealed(t *testing.T, user, path string) (proto.Attachment, []byte) {
 	t.Helper()
-	key, tmp, _, err := encryptFile(path, t.TempDir())
+	key, err := e2ee.NewFileKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	att, err := Upload(context.Background(), s.url, user, "phone", tmp)
+	src, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	out, err := os.CreateTemp(t.TempDir(), "sealed-*.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e2ee.EncryptStream(out, src, key); err != nil {
+		t.Fatal(err)
+	}
+	out.Close()
+	att, err := clienthttp.Upload(context.Background(), s.url, user, "phone", out.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +488,7 @@ func TestReplayedFirstMailIsRefused(t *testing.T) {
 	if err := bob.FetchMail(ctx); err == nil {
 		t.Fatal("the replayed first mail was accepted")
 	}
-	if _, err := bob.Open(ctx, first); err == nil {
+	if _, err := bob.Open(ctx, asChat(first)); err == nil {
 		t.Fatal("after the replayed mail, an already-read message decrypted again")
 	}
 }
@@ -520,35 +545,69 @@ func TestOneProcessPerDevice(t *testing.T) {
 	}
 }
 
-// TestSendSurvivesADeadKeyDirectory (found by e2e drill 5 on this branch): the core that serves
-// /keys froze mid-burst, the mode lookup timed out, and sealIfE2EE refused the message, which
-// was then never queued: one of 200 typed messages vanished and the burst still "completed".
-// Typed input must never be lost. A conversation never seen encrypted goes out plain (the server
-// refuses plaintext in an E2EE conversation, so that stays safe); one known to be encrypted is
-// retried, never downgraded, and only reported failed after the retries.
-func TestSendSurvivesADeadKeyDirectory(t *testing.T) {
+// TestDeadKeyDirectoryRefusesToSealButRemembersTheMode is the Crypto half of the e2e drill 5 fix: when
+// the key directory stops answering, a conversation this device already saw encrypted must keep
+// reporting WasE2EE (the client then retries and never downgrades), a conversation it never saw
+// must report an error from IsE2EE (the client then sends plain), and Seal must fail.
+func TestDeadKeyDirectoryRefusesToSealButRemembersTheMode(t *testing.T) {
 	ctx := context.Background()
 	s := startE2E(t)
 	s.st.EnableE2EE(ctx, 1)
 	s.device(t, "bob", "pc")
 	alice := s.device(t, "alice", "phone")
-	c := &Client{opt: Options{User: "alice", Device: "phone", Out: io.Discard}, crypto: alice, flights: map[int64]*convFlight{}}
 	if on, _ := alice.IsE2EE(ctx, 1); !on { // learn conv 1's mode while the directory is up
 		t.Fatal("conv 1 should be E2EE")
 	}
-	defer func(old time.Duration) { sealRetryMax = old }(sealRetryMax)
-	sealRetryMax = 300 * time.Millisecond
 	alice.base = "http://127.0.0.1:1" // the key directory stops answering
 	forget(alice)
+	if !alice.WasE2EE(1) {
+		t.Fatal("conv 1 was seen encrypted; that must be remembered without the directory")
+	}
+	if alice.WasE2EE(2) {
+		t.Fatal("conv 2 was never seen encrypted")
+	}
+	if _, err := alice.IsE2EE(ctx, 2); err == nil {
+		t.Fatal("IsE2EE answered for an unseen conversation with the directory down")
+	}
+	if _, err := alice.Seal(ctx, 1, []byte("secret")); err == nil {
+		t.Fatal("Seal succeeded with the key directory down")
+	}
+}
 
-	plain := newSend(2)
-	plain.Body = "conv 2 was never encrypted"
-	if !c.sealIfE2EE(&plain, sealedContent{Text: plain.Body}) || plain.Body == "" || len(plain.Sealed) != 0 {
-		t.Fatalf("a plain conversation's message was refused or altered while the directory was down: %+v", plain)
+// TestContains: a pinned-device check built on contains must say "not there" for a missing or
+// empty value, and must match exactly (not by prefix).
+func TestContains(t *testing.T) {
+	l := []string{"aa", "bb"}
+	if !contains(l, "bb") || contains(l, "b") || contains(l, "") || contains(nil, "aa") {
+		t.Fatal("contains is not an exact membership test")
 	}
-	secret := newSend(1)
-	secret.Body = "must never go out in clear"
-	if c.sealIfE2EE(&secret, sealedContent{Text: secret.Body}) {
-		t.Fatalf("an E2EE conversation's message went out although it could not be sealed: %+v", secret)
-	}
+}
+
+// TestLegacyClientFileContracts: a dropped or renamed key-file field must fail before it reaches a
+// user's disk. (The state-file half of this contract is in filesystem.)
+func TestLegacyClientFileContracts(t *testing.T) {
+	t.Run("client-keys.json", func(t *testing.T) {
+		fixture, err := os.ReadFile(filepath.Join("../../../../docs/qa/fixtures/clean-architecture", "client-keys.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys keyFile
+		if err := json.Unmarshal(fixture, &keys); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want, got any
+		if err := json.Unmarshal(fixture, &want); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(encoded, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("file fields changed:\ngot %s\nwant %s", encoded, fixture)
+		}
+	})
 }

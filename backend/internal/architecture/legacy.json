@@ -5,11 +5,6 @@
     "task": 114
   },
   {
-    "package": "internal/cli",
-    "import": "github.com/huydang/backend/internal/e2ee",
-    "task": 114
-  },
-  {
     "package": "internal/load",
     "import": "github.com/google/uuid",
     "task": 115
