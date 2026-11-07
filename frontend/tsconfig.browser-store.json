@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  "include": [
+    "src/chat/adapters/storage/indexeddb-*.ts",
+    "src/chat/adapters/storage/chat-session-store.ts",
+    "tests/contract/chat-persistence",
+    "tests/contract/chat-session-store.test.ts",
+    "tests/browser"
+  ]
+}

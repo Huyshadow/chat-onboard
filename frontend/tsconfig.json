@@ -24,5 +24,10 @@
     "forge.config.ts",
     "tests/lab"
   ],
-  "exclude": []
+  "exclude": [
+    "src/chat/adapters/storage/indexeddb-*.ts",
+    "src/chat/adapters/storage/chat-session-store.ts",
+    "tests/contract/chat-persistence/**",
+    "tests/contract/chat-session-store.test.ts"
+  ]
 }
