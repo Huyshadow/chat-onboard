@@ -40,16 +40,6 @@
     "task": 115
   },
   {
-    "package": "internal/media",
-    "import": "github.com/google/uuid",
-    "task": 110
-  },
-  {
-    "package": "internal/media",
-    "import": "github.com/huydang/backend/internal/store",
-    "task": 110
-  },
-  {
     "package": "internal/registry",
     "import": "github.com/redis/go-redis/v9",
     "task": 112

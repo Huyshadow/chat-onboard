@@ -146,6 +146,12 @@ func NewMedia(cfg MediaConfig) http.Handler {
 	}).Handler()
 }
 
+// NewMediaProcessor wires the media saga worker (ZL-M8): every core runs one; SKIP LOCKED shares
+// the jobs without coordination.
+func NewMediaProcessor(cfg MediaConfig) *appmedia.Processor {
+	return appmedia.NewProcessor(cfg.Store, filesystem.NewScanner(cfg.Dir), filesystem.NewPreviewer(cfg.Dir))
+}
+
 // auditor bridges the media download use case to the legacy audit chain (moves in R7).
 type auditor struct{ st *store.Store }
 

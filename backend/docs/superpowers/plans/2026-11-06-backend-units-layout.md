@@ -541,12 +541,14 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go` an
 **Interfaces:**
 - Produces: `type JobRunner interface{ RunJob(ctx context.Context, run func(Job) StepOutcome, compensate func(Job, error) error) error }`, `type Scanner interface{ Scan(ctx context.Context, mediaID string) error }` and `type Previewer interface{ Preview(ctx context.Context, mediaID string) error }`, plus `func NewProcessor(j JobRunner, s Scanner, p Previewer, blobs Blobs) *Processor` with `Run(ctx)` and `Once(ctx) error`. Derive Scanner and Previewer from `process.go:63-160`.
 
-- [ ] **Step 1: Write the failing tests** (real Postgres, in `core/adapters/postgres`):
+- [x] **Step 1: Write the failing tests** (real Postgres, in `core/adapters/postgres`):
   - `TestCompleteMediaAndJobCreationRollbackTogether`: a trigger on `media_jobs` raises an error. After that, `CompleteMedia` returns an error, `media.complete` is still false, and no job row exists. Use the same trigger technique as R2.
   - `TestConcurrentProcessorsCannotAdvanceSameJob`: two goroutines call `RunJob` against one due job. Exactly one callback runs; the other gets `ErrNoJob`.
-- [ ] **Step 2: Move these tests:** `TestRunJob*`, `TestJobStateUnknownMedia`, `TestSagaHappyPath`, `TestSagaResumesAfterCrash`, `TestSagaCompensatesOnScanFailure`, and the scanner boundary tests.
-- [ ] **Step 3: Implement it.** Do not replace the locked callback with claim-then-release. Run `go test -p 1 -race -count=1 ./internal/core/...`. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6b ./internal/core/... ./cmd/chat`, then `--full R6b`. Remove the code-109 and code-110 rows. Commit: `refactor: isolate media saga policy without changing lock semantics`. **Milestone: request a review.**
+- [x] **Step 2: Move these tests:** `TestRunJob*`, `TestJobStateUnknownMedia`, `TestSagaHappyPath`, `TestSagaResumesAfterCrash`, `TestSagaCompensatesOnScanFailure`, and the scanner boundary tests.
+- [x] **Step 3: Implement it.** Do not replace the locked callback with claim-then-release. Run `go test -p 1 -race -count=1 ./internal/core/...`. Expected: PASS.
+- [x] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6b ./internal/core/... ./cmd/chat`, then `--full R6b`. Remove the code-109 and code-110 rows. Commit: `refactor: isolate media saga policy without changing lock semantics`. **Milestone: request a review.**
+
+**Executed (R6b deviations, details in `docs/qa/units-layout/R6b.md`):** `NewProcessor(j, s, p)` has no `Blobs` parameter (`Previewer.Remove` is the compensation); `Previewer`/`Scanner` take the media id; the saga's crash test wraps the real previewer instead of using a private hook; `store/jobs_test.go`'s key-directory test moved to `devices_test.go`.
 
 ### Task R7: Identity, keys and audit (code 111)
 

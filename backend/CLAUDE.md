@@ -30,13 +30,12 @@ internal/core/application/chat use cases: sequencing, send, sync, receipts
 cmd/chat/corewire wiring of the chat plane from the legacy stores
 internal/core/adapters/{redis,etcd} lease, peer-directory and fan-out backends (ownership policy lives in core/application/chat)
 internal/core/application/conversation membership cache
-internal/store Postgres source of truth: audit log, jobs, keys (media rows are now core/adapters/postgres)
+internal/store Postgres source of truth: audit log, keys (the rest has moved to core/adapters/postgres)
 internal/core/application/delivery fan-out, background scheduler and outbox sweeper
 internal/core/adapters/{redis,postgres} inbox, cursors, presence, publisher; outbox and its batcher
 internal/registry CS-side session registry (until R8)
 internal/cli    local client, durable outbox and E2EE integration
-internal/core/application/media upload, download and attachment use cases; HTTP in core/adapters/http/media, bytes in core/adapters/filesystem, rows in core/adapters/postgres
-internal/media  media processing saga worker (until R6b)
+internal/core/application/media upload, download, attachment use cases and the processing saga; HTTP in core/adapters/http/media, bytes in core/adapters/filesystem, rows and saga jobs in core/adapters/postgres, scan and preview in core/adapters/filesystem
 internal/platform/auth  opt-in identity verification
 internal/e2ee  client-only cryptographic primitives
 internal/keys  HTTP key directory and mailbox

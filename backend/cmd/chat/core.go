@@ -18,7 +18,6 @@ import (
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/keys"
-	"github.com/huydang/backend/internal/media"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/store"
 )
@@ -118,7 +117,7 @@ func runCore(ctx context.Context, args []string) error {
 	sagaDone := make(chan struct{})
 	go func() {
 		defer close(sagaDone)
-		media.NewProcessor(st, *mediaDir).Run(ctx)
+		corewire.NewMediaProcessor(corewire.MediaConfig{Store: st, Dir: *mediaDir}).Run(ctx)
 	}()
 	mux.Handle("/media", mh)
 	mux.Handle("/media/", mh)
