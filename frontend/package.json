@@ -21,7 +21,7 @@
     "test:transport": "DESKFLOW_TEST_TRANSPORT=tcp vitest run tests/unit/chat/chat-client.test.ts tests/unit/chat/media-client.test.ts",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json && tsc -p tsconfig.browser-store.json",
-    "e2e": "pnpm web:build && electron-forge package && playwright test",
+    "e2e": "pnpm web:build && electron-forge package && vite build --config vite.idb-conformance.config.ts && playwright test",
     "stress": "vitest run --config vitest.stress.config.ts",
     "lint": "eslint .",
     "e2e:quick": "playwright test",

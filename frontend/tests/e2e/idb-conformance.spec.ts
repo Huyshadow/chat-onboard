@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
@@ -31,6 +32,10 @@ function staticServer(): Server {
 }
 
 test('the chat persistence cases pass on real Chromium IndexedDB', async () => {
+  test.setTimeout(90_000);
+  if (!existsSync(path.join(root, 'index.html'))) {
+    throw new Error('The conformance page is not built: run `pnpm test:idb-browser` (or `vite build --config vite.idb-conformance.config.ts`) first.');
+  }
   const server = staticServer();
   await listen(server);
   const browser = await chromium.launch({ headless: true });
