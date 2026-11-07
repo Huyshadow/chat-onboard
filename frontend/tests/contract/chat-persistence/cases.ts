@@ -238,4 +238,33 @@ export const CASES: Case[] = [
       check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1, 2, 3, 4, 5], 'every appended message is present');
     },
   },
+  {
+    name: 'C13 refused write reports and recovers',
+    async run(backend, check) {
+      const s = await backend.open();
+      backend.breakNextWrite();
+      const refused = await s.append(batch(1, [msg(1, 1)], 1));
+      check.equal(refused, { batchId: 1, generation: 1, observedConversationRevision: 1, ok: false }, 'a refused append echoes the batch identity');
+      check.ok(!('committed' in refused), 'a refused append reports no committed meta');
+      check.equal((await s.append(batch(1, [msg(1, 1)], 1, 2))).ok, true, 'the same message is accepted once the backend recovers');
+      const saved = snapshot({ 1: { cursor: 1, lastSeq: 1, readSeq: 0 } }, [entry('601')]);
+      backend.breakNextWrite();
+      check.equal(await s.save(saved), { ok: false }, 'a refused save reports failure');
+      check.equal(await s.save(saved), { ok: true }, 'the same save succeeds once the backend recovers');
+      const again = await backend.reopen();
+      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1], 'the message is stored exactly once after recovery');
+    },
+  },
+  {
+    name: 'C16 save with an unknown attachment source fails and writes nothing',
+    async run(backend, check) {
+      const s = await backend.open();
+      const meta = { 1: { cursor: 0, lastSeq: 0, readSeq: 0 } };
+      check.equal(await s.save(snapshot(meta, [entry('401')])), { ok: true }, 'a save without attachments succeeds');
+      const unknown = { source: 'not-registered', name: 'x', size: 1, mime: 'text/plain' };
+      check.equal(await s.save(snapshot(meta, [entry('402', { attachment: unknown })])), { ok: false }, 'an unregistered attachment source is refused');
+      const after = await (await backend.reopen()).load();
+      check.equal([...after.outbox.keys()], ['401'], 'the refused save wrote nothing');
+    },
+  },
 ];
