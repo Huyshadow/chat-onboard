@@ -1,6 +1,6 @@
 // Framework-free conformance cases: they run under Vitest (SQLite and fake-indexeddb) and in a real browser page.
 // Where SQLite and IndexedDB disagree, SQLite is correct and the case or the adapter is wrong, never the DAL.
-import type { OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { AppendBatch, ChatPersistence, PersistenceSnapshot } from '@chat/application/persistence';
 
@@ -62,6 +62,27 @@ export function plain(s: PersistenceSnapshot): {
     outbox: [...s.outbox.values()],
     last: s.ids.last,
     recent: [...s.ids.recent],
+  };
+}
+
+/** A valid v4 UUID whose last group is the zero-padded index, for request keys. */
+export const key = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+/** An outbox entry in conversation 1 with a pending body of 'p'; override only what a case cares about. */
+export function entry(clientMsgId: string, partial: Partial<OutboxEntry> = {}): OutboxEntry {
+  return { clientMsgId, convId: 1, body: 'p', ts: 1, state: 'pending', ...partial };
+}
+
+/** Builds a snapshot from plain values. Outbox order is the array order; the default ids are empty. */
+export function snapshot(
+  convs: Record<number, { cursor: number; lastSeq: number; readSeq: number }>,
+  outbox: OutboxEntry[],
+  ids: PersistenceSnapshot['ids'] = { last: 0, recent: new Map() },
+): PersistenceSnapshot {
+  return {
+    convs: new Map(Object.entries(convs).map(([id, c]): [number, ConvState] => [Number(id), { ...c, above: new Set() }])),
+    outbox: new Map(outbox.map((e) => [e.clientMsgId, e])),
+    ids,
   };
 }
 
@@ -148,6 +169,49 @@ export const CASES: Case[] = [
       const none = await s.readHistory(1, { beforeSeq: 1, limit: 3 });
       check.equal(none, { messages: [], hasMore: false }, 'nothing exists before seq 1');
       check.equal(await s.readHistory(99, { limit: 3 }), { messages: [], hasMore: false }, 'an unknown conversation is empty');
+    },
+  },
+  {
+    name: 'C8 save round-trip',
+    async run(backend, check) {
+      const s = await backend.open();
+      const saved = snapshot(
+        { 1: { cursor: 3, lastSeq: 5, readSeq: 2 }, 2: { cursor: 0, lastSeq: 0, readSeq: 0 } },
+        [
+          entry('101', { state: 'pending', convId: 1, body: 'p', ts: 1 }),
+          entry('102', { state: 'failed', convId: 2, body: 'f', ts: 2 }),
+          entry('103', { state: 'uploading', convId: 1, body: 'u', ts: 3 }),
+        ],
+        { last: 42, recent: new Map([[key(1), '101'], [key(2), '102']]) },
+      );
+      check.equal(await s.save(saved), { ok: true }, 'save reports success');
+      check.equal(plain(await (await backend.reopen()).load()), plain(saved), 'convs, outbox order, last id and recent keys survive a reopen');
+    },
+  },
+  {
+    name: 'C9 save replaces outbox, keeps convs',
+    async run(backend, check) {
+      const s = await backend.open();
+      const meta = { cursor: 1, lastSeq: 1, readSeq: 0 };
+      await s.save(snapshot({ 1: meta, 2: meta }, [entry('201'), entry('202')]));
+      await s.save(snapshot({ 2: { ...meta, cursor: 9 } }, [entry('202')]));
+      const after = plain(await (await backend.reopen()).load());
+      check.equal(after.outbox.map((e) => e.clientMsgId), ['202'], 'the outbox is replaced, not merged');
+      check.equal(after.convs.map(([id]) => id), [1, 2], 'a save never deletes a conversation');
+      check.equal(after.convs.find(([id]) => id === 2)?.[1].cursor, 9, 'a saved conversation is updated');
+    },
+  },
+  {
+    name: 'C10 save caps recent',
+    async run(backend, check) {
+      const s = await backend.open();
+      const recent = new Map(Array.from({ length: 70 }, (_, i): [string, string] => [key(i + 1), String(i + 1)]));
+      await s.save(snapshot({}, [], { last: 0, recent }));
+      check.equal(
+        plain(await (await backend.reopen()).load()).recent.map(([k]) => k),
+        Array.from({ length: 64 }, (_, i) => key(i + 7)),
+        'only the last 64 request keys are kept, in order',
+      );
     },
   },
 ];

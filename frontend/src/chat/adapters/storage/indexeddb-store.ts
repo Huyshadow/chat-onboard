@@ -2,7 +2,7 @@ import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
 import type { StoredMessage } from '@shared/domain/chat-domain';
-import { CHAT_PAGE } from '@shared/limits';
+import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
 import type { BlobSourceRegistry } from './blob-source-registry';
 import { CHAT_DB_VERSION, committed, done, upgradeChatDb, type ConvRow, type MetaRow, type OutboxRow } from './indexeddb-schema';
 
@@ -107,6 +107,52 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     }
   }
 
+  /** Resolves every attachment before any transaction opens: nothing but IDB requests may be awaited inside one. */
+  function toRows(captured: PersistenceSnapshot): { convs: ConvRow[]; outbox: OutboxRow[]; recent: [string, string][] } | undefined {
+    const outbox: OutboxRow[] = [];
+    for (const entry of captured.outbox.values()) {
+      const { attachment, ...rest } = entry;
+      const row: OutboxRow = { ...rest, position: outbox.length };
+      if (attachment) {
+        const blob = sources.resolve(attachment.source);
+        if (!blob) {
+          log.error('chat.source_missing', { clientMsgId: entry.clientMsgId });
+          return undefined;
+        }
+        row.attachment = { blob, name: attachment.name, size: attachment.size, mime: attachment.mime, ...(attachment.sha256 && { sha256: attachment.sha256 }), ...(attachment.mediaId && { mediaId: attachment.mediaId }) };
+      }
+      outbox.push(row);
+    }
+    return {
+      convs: [...captured.convs].slice(0, MAX_DAL_CONVS).map(([convId, c]) => ({ convId, cursor: c.cursor, lastSeq: c.lastSeq, readSeq: c.readSeq })),
+      outbox,
+      recent: [...captured.ids.recent].slice(-RECENT_REQUESTS),
+    };
+  }
+
+  async function savePage(rows: { convs: ConvRow[]; outbox: OutboxRow[]; recent: [string, string][] }, last: number): Promise<boolean> {
+    let tx: IDBTransaction | undefined;
+    let finished: Promise<void> | undefined;
+    try {
+      tx = db.transaction(['convs', 'outbox', 'meta'], 'readwrite', { durability: 'strict' });
+      finished = committed(tx);
+      const convs = tx.objectStore('convs');
+      for (const row of rows.convs) convs.put(row);
+      const outbox = tx.objectStore('outbox');
+      outbox.clear();
+      for (const row of rows.outbox) outbox.put(row);
+      const meta = tx.objectStore('meta');
+      meta.put({ k: 'lastClientId', v: last } satisfies MetaRow);
+      meta.put({ k: 'recentRequests', v: rows.recent } satisfies MetaRow);
+      await finished;
+      return true;
+    } catch {
+      try { tx?.abort(); } catch { /* already finished */ }
+      finished?.catch(() => undefined);
+      return false;
+    }
+  }
+
   function readPage(convId: number, req: { beforeSeq?: number; limit: number }): Promise<HistoryPage> {
     const empty: HistoryPage = { messages: [], hasMore: false };
     const limit = Math.min(req.limit, CHAT_PAGE);
@@ -146,8 +192,25 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         return { ...identity, ok: false };
       });
     },
-    // The save path lands with the save conformance cases.
-    async save(): Promise<SaveResult> { return { ok: false }; },
+    save(snapshot: PersistenceSnapshot): Promise<SaveResult> {
+      const captured = copy(snapshot);
+      return serialize(async (): Promise<SaveResult> => {
+        if (captured.convs.size > MAX_DAL_CONVS) log.warn('chat.convs_capped', { dropped: captured.convs.size - MAX_DAL_CONVS, cap: MAX_DAL_CONVS });
+        const rows = toRows(captured);
+        if (!rows) return { ok: false };
+        if (!(await savePage(rows, captured.ids.last))) {
+          log.error('chat.state_save_failed', { code: 'E_IDB' });
+          return { ok: false };
+        }
+        // Only a committed save changes what load() returns.
+        current = {
+          convs: new Map([...captured.convs].slice(0, MAX_DAL_CONVS)),
+          outbox: captured.outbox,
+          ids: { last: captured.ids.last, recent: new Map(rows.recent) },
+        };
+        return { ok: true };
+      });
+    },
     async flush() { await writes; },
     readHistory: readPage,
     close() { db.close(); },
