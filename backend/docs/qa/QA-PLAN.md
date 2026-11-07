@@ -30,18 +30,18 @@ Redis, Kafka through `internal/testenv`). Uncovered functions are listed with th
 
 | ID | Area | Where |
 |---|---|---|
-| U-Z1 | Protocol frames, envelopes, limits, compat rewrites for v1/v2 | `internal/proto`, `internal/cs/compat.go` |
-| U-Z2 | Log append: dedupe, fencing, outbox, recall in one transaction | `internal/store` |
-| U-Z3 | Sequencer, leases (Redis), fair share, eviction | `internal/sequencer` |
-| U-Z4 | Router, forwarding, E2EE refusals, auth | `internal/router` |
-| U-Z5 | Fan-out, inbox pointers, registry, relay sweeper | `internal/fanout`, `inbox`, `registry`, `relay` |
-| U-Z6 | CS sessions, outbox bound, rate limit, retry budget, breaker, TLS | `internal/cs`, `breaker`, `tlsx` |
-| U-Z7 | Media: chunked resumable upload, Range, processing saga | `internal/media`, `store/jobs.go` |
+| U-Z1 | Protocol frames, envelopes, limits, compat rewrites for v1/v2 | `internal/contract/proto`, `internal/cs/adapters/tcp/compat.go` |
+| U-Z2 | Log append: dedupe, fencing, outbox, recall in one transaction | `internal/core/adapters/postgres`, `internal/core/application/chat` |
+| U-Z3 | Sequencer, leases (Redis), fair share, eviction | `internal/core/application/chat` (`sequencer.go`, `ownership.go`), `internal/core/adapters/redis` |
+| U-Z4 | Router, forwarding, E2EE refusals, auth | `internal/core/application/chat`, `internal/core/adapters/http/chat` |
+| U-Z5 | Fan-out, inbox pointers, registry, relay sweeper | `internal/core/application/delivery`, `internal/core/adapters/redis`, `internal/contract/presence` |
+| U-Z6 | CS sessions, outbox bound, rate limit, retry budget, breaker, TLS | `internal/cs/...`, `internal/platform/breaker`, `internal/platform/tlsx` |
+| U-Z7 | Media: chunked resumable upload, Range, processing saga | `internal/core/application/media`, `internal/core/adapters/{http/media,filesystem}`, `postgres/jobs.go` |
 | U-Z8 | Kafka pump, consumer, DLQ, exactly-once counter | `internal/bus`, `internal/stats` |
-| U-Z9 | Auth tokens, E2EE primitives, key directory, audit chain | `internal/auth`, `e2ee`, `keys`, `store/audit.go` |
-| U-Z10 | zcli: outbox persisted before write, window, go-back-N, gap SYNC | `internal/cli` |
+| U-Z9 | Auth tokens, E2EE primitives, key directory, audit chain | `internal/platform/auth`, `internal/client/adapters/e2ee`, `internal/core/application/identity`, `postgres/audit.go` |
+| U-Z10 | zcli: outbox persisted before write, window, go-back-N, gap SYNC | `internal/client/...`, `cmd/chat/clientwire` |
 | U-Z11 | Every role's flags, startup, shutdown, ops endpoints | `cmd/chat` |
-| U-Z12 | Load and sim tools: open-loop schedule, cursor/dedupe logic, receipts, SLO judge, log audit | `internal/load`, `internal/sim` |
+| U-Z12 | Load and sim tools: open-loop schedule, cursor/dedupe logic, receipts, SLO judge, log audit | `internal/tools/load`, `internal/tools/sim` |
 | U-D1 | Chat engine, client, frame decoder, ids from the server clock, backoff | `tests/unit/chat-*.test.ts` |
 | U-D2 | Encrypted SQLite DAL, key store, migration of the legacy store | `tests/unit/db-*.test.ts`, `migrator`, `legacy-*` |
 | U-D3 | IPC router, channels, ports, preload contract | `tests/unit/router`, `port-*`, `tests/contract` |

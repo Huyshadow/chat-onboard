@@ -1,5 +1,7 @@
 # ZL-M6 Hardening Implementation Plan
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close every audit item (WP0–WP10), prove it with an end-to-end suite over every demo and drill, and check DeskFlow against the hardened server.

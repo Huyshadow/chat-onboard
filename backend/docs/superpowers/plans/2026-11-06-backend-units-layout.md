@@ -717,6 +717,8 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - [ ] **Step 4: Run the DeskFlow transport check.** Set `DESKFLOW_DIR` to the real DeskFlow checkout and run `pnpm test:transport` there, with the documented isolated backend. Do not modify DeskFlow. Record the result.
 - [ ] **Step 5: Commit:** `docs: finalize the backend unit layout and verification evidence`. **Milestone: final whole-branch review.**
 
+**Executed (R11, details in `docs/qa/units-layout/R11.md`; overall status in `docs/qa/clean-architecture-results.md`):** the legacy machinery is gone from the architecture test and `TestNoLegacyPackagesRemain` exists; `docs/architecture.md`, the results file and the path updates are written. Steps 3 and 4 (the final gates, `scripts/qa.sh gate`, `git diff --check`, the DeskFlow transport check) were **not run**; they stay unticked for the Mac. Two legacy-named tests keep their names but changed meaning (see `R11.md`).
+
 ## Plan self-review
 
 - **Spec coverage:** every disposition row has a task. Domain pruning is R0. Platform and headers are R1. Store, sequencer, router, members and leases are R2 to R4. Fanout, relay, inbox and presence are R5. Media is R6. Keys, auth wiring and audit are R7. cs and registry are R8. cli and e2ee are R9. load and sim are R10. Docs and closure are R11. Each invariant has an existing or new test in the task that touches it.

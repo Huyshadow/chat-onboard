@@ -71,7 +71,7 @@ went over HTTP in 512 KiB chunks. Fetch a slice the way a video player seeks:
 → `206` and `Content-Range: bytes 0-99/…`, from either core. As `carol` (not in conv 1) it's `404`. Run
 `file` again with the same path: no chunk is re-sent (same sha256 → same upload, already complete). A local
 upload is too fast to interrupt by hand, so the "crash mid-upload, resume" case is pinned by
-`TestUploadResumes` in `internal/cli/upload_test.go` instead.
+`TestUploadResumes` in `internal/client/adapters/http/upload_test.go` instead.
 
 **Demo 8, recall (ZL-M4):** alice `send 1 oops`; bob sees it. alice `recall 1 <seq>` (the seq from her ✓). bob sees
 `[conv 1 #N] alice@phone: ↩ recalled #<seq>`. Start a fresh bob device (`--device tablet`) and `sync 1`: the original shows
@@ -136,7 +136,7 @@ Every core serves, on its own port (8001, 8002, 8003), and every CS on its `--ad
 |---|---|---|
 | `GET /healthz` | 200 while the process runs | Liveness: restart the process if this fails |
 | `GET /readyz` | 200, or 503 with the failing dependency: `{"ok":false,"postgres":"ok","redis":"dial tcp …"}` | Readiness: send traffic only when 200. Core: Postgres, Redis. CS: Redis and its delivery subscription |
-| `GET /debug/vars` | JSON counters (`internal/metrics`) | `sends` by result, `fanout_inflight`, `fanout_ms_sum`/`fanout_count`, `fanout_spilled`, `partitions_owned`, `outbox_size`, `sync_pages_cut`, `cs_sessions`, `cs_outbox_full`, `cs_maxconns_rejects`, `cs_resubscribes`, `breaker_open`, `rate_limited` |
+| `GET /debug/vars` | JSON counters (`internal/platform/observability/metrics`) | `sends` by result, `fanout_inflight`, `fanout_ms_sum`/`fanout_count`, `fanout_spilled`, `partitions_owned`, `outbox_size`, `sync_pages_cut`, `cs_sessions`, `cs_outbox_full`, `cs_maxconns_rejects`, `cs_resubscribes`, `breaker_open`, `rate_limited` |
 | `/debug/pprof/` | The Go profiler | `go tool pprof http://127.0.0.1:8001/debug/pprof/profile` |
 | ZL-M7 vars | `ack_ms` (CS) and `send_ms` (core) histograms with `le`, `p50_ms`, `p99_ms`; `pg_pool`; `runtime`; `members_loads`; `retry_budget_exhausted` | `bin/chat slo --url http://127.0.0.1:9101 --window 30s` → SLI, burn rate, PAGE/TICKET/ok |
 
@@ -146,7 +146,7 @@ up but not ready, and the body names Redis. `docker compose unpause redis` and t
 
 Startup guards (ZL-M6): a second core or CS with a `--node` name already live elsewhere refuses to start (cores check
 `seq:cores`, a CS checks `PUBSUB NUMSUB cs:<node>`), and a core refuses a database whose `partition_epoch` row count
-differs from `sequencer.Partitions`. Running cores skip the per-message outbox `pg_notify` and poll the durable rows
+differs from `conversation.Partitions`. Running cores skip the per-message outbox `pg_notify` and poll the durable rows
 every 100ms; membership invalidations still use NOTIFY.
 
 ## Security (ZL-M7)
@@ -154,7 +154,7 @@ every 100ms; membership invalidations still use NOTIFY.
 ZL-M7 applied the security chapter of the CS-fundamentals handbook (`SRC/learning/chat/HANDBOOK-CHECKLIST.md`). Three
 independent layers, each off by default so the demos and DeskFlow behave exactly as before:
 
-**1. Authentication** (`internal/auth`). Set `CHAT_AUTH_SECRET` on every core and CS. Then:
+**1. Authentication** (`internal/platform/auth`). Set `CHAT_AUTH_SECRET` on every core and CS. Then:
 
 ```bash
 export CHAT_AUTH_SECRET=change-me-32-bytes-of-randomness!
@@ -168,7 +168,7 @@ The CS verifies the device token (an HS256 JWT: alg pinned, signature, exp, iss,
 HELLO) and signs every core call (`X-Chat-Sig`, HMAC over identity + method + path + time, 30s window); the core refuses
 unsigned calls, a forwarding core re-signs. `/media` and `/keys` take the identity from `Authorization: Bearer <token>`.
 
-**2. End-to-end encryption** (`internal/e2ee`, `internal/keys`, `internal/cli/crypto.go`; design: `SRC/learning/chat/E2EE.md`).
+**2. End-to-end encryption** (`internal/client/adapters/e2ee`, `internal/core/application/identity`, `internal/client/adapters/cryptosession`; design: `SRC/learning/chat/E2EE.md`).
 
 ```bash
 # alice:  e2ee 1               → conv 1 is end-to-end encrypted from the next seq on
@@ -184,12 +184,12 @@ key, so the Log still stores each message once. Files are encrypted before uploa
 name and type travel inside the sealed message. The server keeps routing, ordering, dedupe, receipts and recall, and
 can read none of the content (`TestServerNeverSeesPlaintext` scans Postgres, Redis and the pub/sub payload for a canary).
 
-**TLS on the client socket** (ZL-M8, `internal/tlsx`): `bin/chat cert` writes a self-signed certificate; start a CS with
+**TLS on the client socket** (ZL-M8, `internal/platform/tlsx`): `bin/chat cert` writes a self-signed certificate; start a CS with
 `--tls-cert .run/tls/cert.pem --tls-key .run/tls/key.pem` and zcli with `--tls-ca .run/tls/cert.pem`. TLS 1.3 only; a
 plain client is refused; the frames are unchanged because framing sits above the transport. TLS protects the network
 hop (metadata, tokens, receipts too); E2EE protects content from the server.
 
-**3. Tamper-evident audit log** (`internal/store/audit.go`). Every recall and every media read (refusals included) is
+**3. Tamper-evident audit log** (`internal/core/adapters/postgres/audit.go`). Every recall and every media read (refusals included) is
 appended to `audit_log`, hash-chained (`hash = sha256(prev_hash ‖ record)`) and append-only by trigger.
 
 ```bash
@@ -211,7 +211,7 @@ replica and the etcd lease backend were also part of this lab; both were removed
 scripts/k8s.sh up && scripts/k8s.sh drill && scripts/k8s.sh down   # kind: rolling restarts under load
 ```
 
-- **Media saga** (`store/jobs.go`, `media/process.go`): `complete` starts a job in the same transaction; every core's
+- **Media saga** (`core/adapters/postgres/jobs.go`, `core/application/media/processor.go`): `complete` starts a job in the same transaction; every core's
   worker runs scan → preview → done, each step committed with the next. A file carrying the EICAR test string fails
   the scan for good and is **compensated**: preview deleted, original quarantined (`state = rejected`, never served or
   attachable), audit row. A crash between a step's effect and its commit just reruns the step (idempotent).
@@ -238,7 +238,7 @@ judges each step against an SLO: ACK p99 ≤ 500ms, DELIVER p99 ≤ 1s, ≤ 1% e
 highest step that passed. Then it checks correctness: every ACKed message must reach every other member (live, or by
 SYNC like a real client repairs a gap) and be in the Postgres Log. The report is printed and saved to `.run/load-*.json`.
 
-Three things in `internal/load` matter more than the numbers:
+Three things in `internal/tools/load` matter more than the numbers:
 
 - **Open loop.** Sends are scheduled at the target rate whether or not the server keeps up, and latency counts from
   when a send was *due*. A tester that waits for each ACK before sending the next slows down with the server and never
@@ -258,7 +258,7 @@ same machine):
 
 Why, as far as measured (`pg_stat_activity` and `pg_locks` sampled during the runs):
 
-- **Earlier direct mode serialized every commit on one lock.** `store.Append` sent a `pg_notify` per message so the sweeper
+- **Earlier direct mode serialized every commit on one lock.** `postgres.Messages.Append` sent a `pg_notify` per message so the sweeper
   woke up early. Every notifying transaction takes Postgres' single notification-queue lock (`AccessExclusiveLock` on
   `object pg_database 0`) at commit and holds it through its WAL flush, so commits on all 16 partitions take turns.
   It was the top wait by far: 1,310 samples, against 301 for `WalSync`. Running cores now skip it
@@ -326,8 +326,8 @@ What the first runs found, on one laptop (2 cores and 2 CS, 1000 users including
   connections while Postgres sat at 34% CPU (`pg_pool` on `/debug/vars`). Cores now default to 24 (`corePoolDefault`).
 - Two more fixes went in after run 3, each pinned by a test:
   - A socket's DELIVERED and READ no longer sit in front of its SENDs. The CS coalesces them per conversation and sends
-    them from a per-socket flusher (`cs.queueCursor`).
-  - The 320 receipt lookups for one group message are one query (`router.senderCache`).
+    them from a per-socket flusher (`Server.queueCursor`).
+  - The 320 receipt lookups for one group message are one query (`chat.senderCache`).
 
 ## How to read the source
 
@@ -338,48 +338,49 @@ comment explaining what it does, why, and which artifact node or edge (①–⑭
 |---|---|---|---|
 | 0 | `migrations/001_init.sql` | The 3 tables. `PRIMARY KEY (conv_id, seq)`, the dedupe index on `(sender_user, sender_device, client_msg_id)`, `partition_epoch` | Why is the message stored once, not once per member? |
 | 1 | `internal/contract/proto/frame.go`, `messages.go`, `envelope.go` | How bytes on a TCP stream become messages; every frame type; the core → CS envelope and identity headers (moved here in ZL-M6, so the CS no longer links the store or pgx) | What happens if `MaxFrame` is removed? |
-| 2 | `internal/cs/cs.go` → `handle`, `dispatch`, `call` (+ `internal/breaker`), `deliverLoop` | The socket lifecycle: HELLO → HELLO_OK queued → register → read loop → cleanup; a re-subscribed delivery channel closes every socket (ZL-M6) | Why is retrying `/send` on another core safe? Why must HELLO_OK be queued before `add`? Why does a silent Redis reconnect lose messages without that close? |
-| 3 | `internal/cs/session.go` | The outbox: one writer per socket, never block, cut slow clients | Why not just make `enqueue` block? |
-| 4 | `internal/registry/registry.go` | Who is on which CS: a hash with a TTL, plus compare-and-delete; HELLO `Register` claims, PING `Refresh` only keeps alive (ZL-M6) | Why must `Unregister` compare the node? What did a late PING from a dead socket do before `Refresh`? |
-| 5 | `internal/router/router.go` → `handleSend`, `sequence`, `forward` | authorize → find the owner → local or forward → ACK → fan-out | Why ACK first and fan out in the background? |
-| 6 | `internal/sequencer/sequencer.go` | seq in memory per conv, loaded from the Log, reset on error | Why is the cache "only a speed-up"? |
-| 7 | `internal/sequencer/lease.go`, `peers.go` | Lua acquire/renew/release, epochs that only grow; the live-core directory `seq:cores` and fair-share `Tick` (shed above ceil, fill to floor, then one at a time), `TryAcquireWithinShare` (ZL-M6) | What if a core freezes for 5s and wakes up? Why is handing a partition over safe without any lock? What did the router's on-demand acquire do to a hand-off before it respected the share? |
-| 8 | `internal/store/store.go` → `Append` | dedupe → fencing UPDATE → INSERT → COMMIT, in that order | Swap steps 1 and 2: what breaks? Why is `sender_user` in the dedupe key? |
-| 9 | `internal/fanout/fanout.go` | members → one pipeline (every inbox pointer + every registry lookup + the sender's cursor) → group by CS node (`targetsByNode`) → one pipeline of PUBLISHes (ZL-M6) | 200 members on 3 CS nodes: how many PUBLISHes, and how many Redis round trips (before ZL-M6: ~600)? Why must a script inside a pipeline use EVAL, not EVALSHA? |
-| 9b | `internal/store/store.go` → `ClaimStale`, `Listen`, then `internal/relay/relay.go` | Transactional outbox + bounded polling; optional NOTIFY lab (ZL-M2/M2b) | Why must the outbox row be in the SAME transaction as the message? Why keep polling if NOTIFY works? |
-| 10 | `internal/inbox/inbox.go` | Pointers and cursors; the Lua `max` that is the read-receipt "CRDT" | Why doesn't a late READ 5 undo READ 10? |
-| 11 | `internal/cli/state.go`, `cli.go` | Next/Duplicate/Gap, saved outbox, `send` → `pump` → `finish` window, `onSendFailed` → `goBack`, `requestSync` / `onSyncResult` | Why is the outbox saved *before* the socket write? Why can the client pipeline only because the server checks `dev_seq`? |
-| 11b | `internal/cli/lag.go` | A latency simulator that keeps frame order | Why would a reordering simulator be useless? |
-| 12 | `cmd/chat/main.go`, `ops.go`; `internal/metrics` | Wiring and shutdown order; health, readiness and expvar counters (ZL-M6) | Why release leases *after* the HTTP server stops? Why must the lease loop NOT use the signal's context? Why are liveness and readiness two endpoints? |
-| 13 | `internal/store/media.go` | Media rows: `CreateMedia` (content addressing), `MarkChunk`, `CanReadMedia`, `AttachmentFor` (ZL-M3) | Why is the sha256 index per owner, not global? Why must the sender be able to READ a file to attach it? |
-| 14 | `internal/media/media.go` | The HTTP media service: chunk PUT (temp → fsync → rename → mark), status bitmap, `complete`, Range GET and its safety headers | Swap "rename" and "mark" in `handlePutChunk`: what does a crash do now? Why serve `text/html` as `application/octet-stream`? |
-| 15 | `internal/cli/upload.go` | The client half: hash → POST → status → PUT only the missing chunks → complete; transient failures can use explicitly configured fallback cores | Why does running `Upload` again after any failure resume instead of restarting? |
-| 16 | `internal/store/recall.go` + `store.Append` step 2b | Recall rules under a row lock (`lockRecallable`), then blanking the original in the same transaction (`blankRecalled`) (ZL-M4) | A recall's ACK is lost and it's retried: why does it get a duplicate ACK instead of `not_allowed`? |
-| 17 | `internal/router/router.go` → `validSend`, `forward` | A recall carries no text or file; the owner's `not_allowed` survives forwarding | What would the client do if a forwarded refusal came back as `retry`? |
-| 18 | `internal/cs/compat.go` + `cs.handle` / `deliverLoop` / `relay` | Protocol v1 and v2 on one CS: per-socket version, recall rewritten as text for v1, no RECEIPT for v1 | Why does the rewrite live in the CS and not in the core? |
-| 19 | `internal/inbox/receipts.go`, `store.SendersIn` | Receipt cursors in `rcpt:{conv}` (Lua max that returns the old value) and "who sent (old, new]?" | Why is the receipt hash keyed by conversation when every other inbox key is keyed by user? |
-| 20 | `internal/router/router.go` → `cursorRequest`, `moveReceipts`, `notifyReceipt`, `handleSync`; `fanout.DeliverReceipt` | Clamp → merge → 204 → background RECEIPT to senders only; snapshot on the final SYNC page | 500 members, carol reads: how many RECEIPT frames, to whom? |
-| 20c | `migrations/001_init.sql` (trigger) → `internal/members/members.go` | Membership through a cache, invalidated by NOTIFY, backstopped by a TTL (ZL-M6) | Why drop the WHOLE cache on reconnect? Why must a load that overlapped an invalidation not be stored? |
-| 20b | `internal/router/router.go` → `pageByBytes`; `internal/cs/sync_test.go` | A SYNC page is cut by encoded bytes as well as rows, measured with the encoder the CS writes with (ZL-M6) | 200 bodies of 4000 `"`: why did this lock every member out of the conversation, and why must a page never be empty? |
-| 21 | `internal/cli/cli.go` → `render`, `scheduleDelivered`, `command` "recall" | The client side: debounced DELIVERED, recall display, receipt lines | Why one DELIVERED per burst, carrying the cursor at fire time? |
-| 29 | `internal/load/load.go`, `device.go`, `check.go` | The stress test: open-loop schedule, per-step SLO verdict, a device that resends like zcli, the after-run accounting of every ACKed message | Why measure latency from the due time and not the send time? What would a 50ms fixed retry do to the numbers? |
-| 30 | `internal/cli/state.go` → `Save`, `saveDurably` | temp → fsync → rename → fsync dir (ZL-M7 A1) | What does `rename` alone survive, and what does it not? Why must a failed fsync stop before the rename? |
+| 2 | `internal/cs/adapters/tcp/server.go` → `handle`, `dispatch`, `relay`, `deliver`; `internal/cs/adapters/corehttp/client.go` → `Call` (+ `internal/platform/breaker`); `internal/cs/adapters/redis/subscriber.go` | The socket lifecycle: HELLO → HELLO_OK queued → register → read loop → cleanup; a re-subscribed delivery channel closes every socket (ZL-M6) | Why is retrying `/send` on another core safe? Why must HELLO_OK be queued before `add`? Why does a silent Redis reconnect lose messages without that close? |
+| 3 | `internal/cs/adapters/tcp/session.go` | The outbox: one writer per socket, never block, cut slow clients | Why not just make `enqueue` block? |
+| 4 | `internal/contract/presence/presence.go`, `internal/cs/adapters/redis/presence.go` | Who is on which CS: a hash with a TTL, plus compare-and-delete; HELLO `Register` claims, PING `Refresh` only keeps alive (ZL-M6) | Why must `Unregister` compare the node? What did a late PING from a dead socket do before `Refresh`? |
+| 5 | `internal/core/adapters/http/chat/handler.go` → `handleSend`; `internal/core/application/chat/send.go` → `SendService.Execute`; `internal/core/adapters/http/chat/forward.go` → `Forwarder.Send` | authorize → find the owner → local or forward → ACK → fan-out | Why ACK first and fan out in the background? |
+| 6 | `internal/core/application/chat/sequencer.go` | seq in memory per conv, loaded from the Log, reset on error | Why is the cache "only a speed-up"? |
+| 7 | `internal/core/application/chat/ownership.go` → `Tick`, `TryAcquireWithinShare`; `internal/core/adapters/redis/leases.go`, `peers.go` | Lua acquire/renew/release, epochs that only grow; the live-core directory `seq:cores` and fair-share `Tick` (shed above ceil, fill to floor, then one at a time), `TryAcquireWithinShare` (ZL-M6) | What if a core freezes for 5s and wakes up? Why is handing a partition over safe without any lock? What did the router's on-demand acquire do to a hand-off before it respected the share? |
+| 8 | `internal/core/adapters/postgres/messages.go` → `Append` | dedupe → fencing UPDATE → INSERT → COMMIT, in that order | Swap steps 1 and 2: what breaks? Why is `sender_user` in the dedupe key? |
+| 9 | `internal/core/application/delivery/fanout.go` (`groupByNode`); `internal/core/adapters/redis/recipients.go`, `publisher.go` | members → one pipeline (every inbox pointer + every registry lookup + the sender's cursor) → group by CS node (`targetsByNode`) → one pipeline of PUBLISHes (ZL-M6) | 200 members on 3 CS nodes: how many PUBLISHes, and how many Redis round trips (before ZL-M6: ~600)? Why must a script inside a pipeline use EVAL, not EVALSHA? |
+| 9b | `internal/core/adapters/postgres/outbox.go` → `ClaimStale`, `listen.go` → `Listen`, then `internal/core/application/delivery/sweeper.go` | Transactional outbox + bounded polling; optional NOTIFY lab (ZL-M2/M2b) | Why must the outbox row be in the SAME transaction as the message? Why keep polling if NOTIFY works? |
+| 10 | `internal/core/adapters/redis/inbox.go` | Pointers and cursors; the Lua `max` that is the read-receipt "CRDT" | Why doesn't a late READ 5 undo READ 10? |
+| 11 | `internal/client/application/state.go`, `engine.go` | Next/Duplicate/Gap, saved outbox, `send` → `pump` → `finish` window, `onSendFailed` → `goBack`, `requestSync` / `onSyncResult` | Why is the outbox saved *before* the socket write? Why can the client pipeline only because the server checks `dev_seq`? |
+| 11b | `internal/client/adapters/tcp/lag.go` | A latency simulator that keeps frame order | Why would a reordering simulator be useless? |
+| 12 | `cmd/chat/main.go`, `ops.go`; `internal/platform/observability/metrics` | Wiring and shutdown order; health, readiness and expvar counters (ZL-M6) | Why release leases *after* the HTTP server stops? Why must the lease loop NOT use the signal's context? Why are liveness and readiness two endpoints? |
+| 13 | `internal/core/adapters/postgres/media.go` | Media rows: `CreateMedia` (content addressing), `MarkChunk`, `CanReadMedia`, `AttachmentFor` (ZL-M3) | Why is the sha256 index per owner, not global? Why must the sender be able to READ a file to attach it? |
+| 14 | `internal/core/adapters/http/media/handler.go`, `internal/core/application/media/upload.go` | The HTTP media service: chunk PUT (temp → fsync → rename → mark), status bitmap, `complete`, Range GET and its safety headers | Swap "rename" and "mark" in `handlePutChunk`: what does a crash do now? Why serve `text/html` as `application/octet-stream`? |
+| 15 | `internal/client/adapters/http/upload.go` | The client half: hash → POST → status → PUT only the missing chunks → complete; transient failures can use explicitly configured fallback cores | Why does running `Upload` again after any failure resume instead of restarting? |
+| 16 | `internal/core/adapters/postgres/recall.go` + `messages.go` `Append` step 2b | Recall rules under a row lock (`lockRecallable`), then blanking the original in the same transaction (`blankRecalled`) (ZL-M4) | A recall's ACK is lost and it's retried: why does it get a duplicate ACK instead of `not_allowed`? |
+| 17 | `internal/core/adapters/http/chat/handler.go` → `validSend`; `forward.go` | A recall carries no text or file; the owner's `not_allowed` survives forwarding | What would the client do if a forwarded refusal came back as `retry`? |
+| 18 | `internal/cs/adapters/tcp/compat.go` + `server.go` `handle` / `deliver` / `relay` | Protocol v1 and v2 on one CS: per-socket version, recall rewritten as text for v1, no RECEIPT for v1 | Why does the rewrite live in the CS and not in the core? |
+| 19 | `internal/core/adapters/redis/receipts.go`, `internal/core/adapters/postgres/reads.go` → `SendersIn` | Receipt cursors in `rcpt:{conv}` (Lua max that returns the old value) and "who sent (old, new]?" | Why is the receipt hash keyed by conversation when every other inbox key is keyed by user? |
+| 20 | `internal/core/application/chat/receipts.go` → `cursorRequest`, `moveReceipts`, `notifyReceipt`; `internal/core/adapters/http/chat/handler.go` → `handleSync`; `internal/core/application/delivery/receipts.go` → `DeliverReceipt` | Clamp → merge → 204 → background RECEIPT to senders only; snapshot on the final SYNC page | 500 members, carol reads: how many RECEIPT frames, to whom? |
+| 20c | `migrations/001_init.sql` (trigger) → `internal/core/application/conversation/cache.go`, `internal/core/adapters/postgres/membership.go` | Membership through a cache, invalidated by NOTIFY, backstopped by a TTL (ZL-M6) | Why drop the WHOLE cache on reconnect? Why must a load that overlapped an invalidation not be stored? |
+| 20b | `internal/core/adapters/http/chat/handler.go` → `pageByBytes`; `internal/cs/adapters/tcp/sync_test.go` | A SYNC page is cut by encoded bytes as well as rows, measured with the encoder the CS writes with (ZL-M6) | 200 bodies of 4000 `"`: why did this lock every member out of the conversation, and why must a page never be empty? |
+| 21 | `internal/client/application/engine.go` → `scheduleDelivered`, `Recall`; `internal/client/adapters/terminal/render.go`, `repl.go` | The client side: debounced DELIVERED, recall display, receipt lines | Why one DELIVERED per burst, carrying the cursor at fire time? |
+| 29 | `internal/tools/load/load.go`, `device.go`, `check.go` | The stress test: open-loop schedule, per-step SLO verdict, a device that resends like zcli, the after-run accounting of every ACKed message | Why measure latency from the due time and not the send time? What would a 50ms fixed retry do to the numbers? |
+| 30 | `internal/client/application/state.go` → `Save`; `internal/client/adapters/filesystem/state.go` → `saveDurably` | temp → fsync → rename → fsync dir (ZL-M7 A1) | What does `rename` alone survive, and what does it not? Why must a failed fsync stop before the rename? |
 | 31 | `cmd/chat/ops.go` → `drainAfter` | SIGTERM fails `/readyz` first, serves for `--drain-delay`, then shuts down (A2) | What does a load balancer do with requests it routed during its probe interval if you shut down at once? |
-| 32 | `internal/members/members.go` → `Members` (singleflight) | One Postgres load per cold miss, whatever the concurrency; the key carries the invalidation generation (A3) | Why would a key without `gen` hand a stale list to a caller that arrived after the invalidation? |
-| 33 | `internal/store/isolation_test.go`, `pool_test.go` | READ COMMITTED + UNIQUE backstops vs SERIALIZABLE 40001; EXPLAIN-pinned index plans; pool exhaustion made visible (A4, A6) | Which line of `Append` depends on READ COMMITTED re-reading a row after a lock wait? |
-| 34 | `internal/store/audit.go` | Hash chain, advisory lock, append-only trigger, `VerifyAudit` (A8) | Why are database permissions alone not enough, and what does the chain add? |
-| 35 | `internal/auth/auth.go` | JWT validation order, signed core calls (A9) | Why is `alg` pinned instead of read from the token? What does the 30s window allow, and why is it harmless for SEND? |
-| 36 | `internal/sequencer/peers.go` | The core directory on Redis `TIME` (A20) | A core's clock is an hour behind: what did fair share do before, and now? |
-| 37 | `internal/e2ee/*`, `internal/keys`, `internal/cli/crypto.go`, `cs/compat.go` → `forPreV3` | X3DH, Double Ratchet, Sender Keys, STREAM files, the key directory and mailbox, v3 negotiation (A10) | Why one ciphertext per message and not one per device? Why must a v1 socket get a placeholder instead of nothing? |
-| 38 | `internal/ring/ring.go`; `cli.dialOrder` | Consistent hashing with virtual nodes; zcli `--cs-pick ring` (A11) | 4→5 nodes: why does the ring move ~20% of users and `% n` ~80%? Why do the 16 partitions stay `% 16`? |
-| 39 | `internal/metrics/histogram.go`; `cmd/chat/slo.go` | Bucketed ACK/SEND latency, `chat slo` burn rate (A13) | Why does a 2% slow tail barely move the mean but page you at 99.9%? What does a burn rate of 14.4 mean? |
-| 40 | `internal/cs/retrybudget.go` → `call` | Failover retries capped at ~10% of calls (A14) | All cores answer 503: how many calls per request without the budget, with it? Why is dropping the retry safe? |
-| 41 | `internal/trace`; `router.withTrace`, `forward`, `startFanout`; `cs.relay`, `deliverLoop` | A W3C traceparent from the CS to the delivering CS; `CHAT_LOG=debug` (A19) | Why does the fan-out's detached context need the trace put back? Why is a trace id a log field and never a metric label? |
-| 42 | `internal/store/jobs.go` → `RunJob`; `internal/media/process.go` | The media saga: claim with SKIP LOCKED, one step per transaction, compensation (ZL-M8) | Why no transaction around the whole workflow? What makes rerunning a step after a crash safe? Why quarantine instead of delete? |
-| 43 | `deploy/k8s/chat.yaml`, `scripts/k8s.sh` | StatefulSet vs Deployment, probes, PDB, grace period, NodePort through a rolling restart (ZL-M8) | Why must the cores be a StatefulSet? Why would `kubectl port-forward` break the drill? |
-| 44 | `docker-compose.yml` (`app` profile) | The infrastructure behind 42 and 43 | Why must `stop_grace_period` exceed `--drain-delay` + the HTTP drain + the lease release? |
-| 45 | `internal/sim` (`user.go`, `sim.go`, `observe.go`) | A day in the life of 1000 people: the client state machine, phases, churn, the storm, the SLO judge, the log audit | Why does a receipt count only when it newly covers one of your own messages? Why copy the ACKs before reading the Log? |
-| 46 | `router.receiptJob`, `router/senders.go`; `cs.queueCursor` | Receipts in their own bulkhead with a shared sender lookup; cursor updates off the SEND path | Why can a cached sender list never go stale? Why is it safe to drop the DELIVERED values in between? |
+| 32 | `internal/core/application/conversation/cache.go` → `Members` (singleflight) | One Postgres load per cold miss, whatever the concurrency; the key carries the invalidation generation (A3) | Why would a key without `gen` hand a stale list to a caller that arrived after the invalidation? |
+| 33 | `internal/core/adapters/postgres/isolation_test.go`, `pool_test.go` | READ COMMITTED + UNIQUE backstops vs SERIALIZABLE 40001; EXPLAIN-pinned index plans; pool exhaustion made visible (A4, A6) | Which line of `Append` depends on READ COMMITTED re-reading a row after a lock wait? |
+| 34 | `internal/core/adapters/postgres/audit.go` | Hash chain, advisory lock, append-only trigger, `VerifyAudit` (A8) | Why are database permissions alone not enough, and what does the chain add? |
+| 35 | `internal/platform/auth/auth.go` | JWT validation order, signed core calls (A9) | Why is `alg` pinned instead of read from the token? What does the 30s window allow, and why is it harmless for SEND? |
+| 36 | `internal/core/adapters/redis/peers.go` | The core directory on Redis `TIME` (A20) | A core's clock is an hour behind: what did fair share do before, and now? |
+| 37 | `internal/client/adapters/e2ee/*`, `internal/core/application/identity`, `internal/core/adapters/http/keys`, `internal/client/adapters/cryptosession/session.go`, `internal/cs/adapters/tcp/compat.go` → `forPreV3` | X3DH, Double Ratchet, Sender Keys, STREAM files, the key directory and mailbox, v3 negotiation (A10) | Why one ciphertext per message and not one per device? Why must a v1 socket get a placeholder instead of nothing? |
+| 38 | `internal/platform/ring/ring.go`; `internal/client/adapters/tcp/conn.go` → `dialOrder` | Consistent hashing with virtual nodes; zcli `--cs-pick ring` (A11) | 4→5 nodes: why does the ring move ~20% of users and `% n` ~80%? Why do the 16 partitions stay `% 16`? |
+| 39 | `internal/platform/observability/metrics/histogram.go`; `cmd/chat/slo.go` | Bucketed ACK/SEND latency, `chat slo` burn rate (A13) | Why does a 2% slow tail barely move the mean but page you at 99.9%? What does a burn rate of 14.4 mean? |
+| 40 | `internal/cs/application/session/retry.go`; `internal/cs/adapters/tcp/server.go` → `relay` | Failover retries capped at ~10% of calls (A14) | All cores answer 503: how many calls per request without the budget, with it? Why is dropping the retry safe? |
+| 41 | `internal/platform/observability/trace`; `withTrace` in `internal/core/adapters/http/chat/handler.go`; `internal/core/application/delivery/scheduler.go`; `relay`, `deliver` in `internal/cs/adapters/tcp/server.go` | A W3C traceparent from the CS to the delivering CS; `CHAT_LOG=debug` (A19) | Why does the fan-out's detached context need the trace put back? Why is a trace id a log field and never a metric label? |
+| 42 | `internal/core/adapters/postgres/jobs.go` → `RunJob`; `internal/core/application/media/processor.go` | The media saga: claim with SKIP LOCKED, one step per transaction, compensation (ZL-M8) | Why no transaction around the whole workflow? What makes rerunning a step after a crash safe? Why quarantine instead of delete? |
+| 43 | `internal/core/application/chat/sync.go` → `SyncService.Range` | Replica reads with a read-your-writes check (ZL-M8) | Why is a FULL page safe from a stale replica but a short one not? What does a replica outage cost? |
+| 45 | `deploy/k8s/chat.yaml`, `scripts/k8s.sh` | StatefulSet vs Deployment, probes, PDB, grace period, NodePort through a rolling restart (ZL-M8) | Why must the cores be a StatefulSet? Why would `kubectl port-forward` break the drill? |
+| 46 | `deploy/pg_hba.conf`, `docker-compose.yml` (`replica`, `etcd`, `app` profiles) | The infrastructure behind 42–45 | Why does the replica need its own `pg_hba` line? |
+| 47 | `internal/tools/sim` (`user.go`, `sim.go`, `observe.go`) | A day in the life of 1000 people: the client state machine, phases, churn, the storm, the SLO judge, the log audit | Why does a receipt count only when it newly covers one of your own messages? Why copy the ACKs before reading the Log? |
+| 48 | `internal/core/application/chat/receipts.go`, `senders.go`; `delivery.Scheduler.ReceiptJob`; `internal/cs/adapters/tcp/server.go` → `queueCursor` | Receipts in their own bulkhead with a shared sender lookup; cursor updates off the SEND path | Why can a cached sender list never go stale? Why is it safe to drop the DELIVERED values in between? |
 
 For a single-page picture of every component, data store, frame and flow (with Mermaid diagrams to redraw), see `learning/chat/SYSTEM-MAP.md`.
 
@@ -392,22 +393,22 @@ Then read the tests as **specifications**: each test comment names the failure s
 
 | Edge | Where |
 |---|---|
-| ① socket | `cli.session` ⇄ `cs.handle` |
-| ③ register / heartbeat | `cs.handle` + `dispatch(Ping)` → `registry.Register` |
-| ④ CS → Router | `cs.call` |
-| ⑤ Router → Sequencer owner | `router.sequence` / `forward` |
-| ⑥ ⑦ append + dedupe | `store.Append` (one transaction) |
-| ⑨ ACK | `router.handleSend` → `cs.relay` → client |
-| ⑩ registry lookup | `fanout.Deliver` → `registry.Lookup` |
-| ⑪ DELIVER batch per node | `fanout.Deliver` PUBLISH → `cs.deliverLoop` |
-| ⑫ inbox pointer | `inbox.Bump` |
-| ⑭ SYNC / INBOX | `router.handleSync` / `handleInbox` |
-| ⑮ media | `media.Service` (`/media/*` on every core sharing storage) ← `cli.UploadWithToken` (optional configured fallbacks); messages carry only `attachment` (ZL-M3) |
-| recall (on ⑥⑦ ⑪) | `store.Append` (`lockRecallable`, `blankRecalled`) → normal fan-out; v1 rewrite in `cs.deliverLoop` / `relay` (ZL-M4) |
-| receipts (on ③-style cursors + ⑪) | DELIVERED/READ → `router.moveReceipts` → `inbox.MoveReceipts` (`rcpt:{conv}`) → `notifyReceipt` → `fanout.DeliverReceipt` → `cs.deliverLoop` (ZL-M4) |
-| ③ device credential (ZL-M7) | HELLO `token` → `cs.authenticated` (`auth.Verify`); `/media` and `/keys` via `auth.Caller` |
-| ④ ⑤ signed identity (ZL-M7) | `cs.call` / `router.forward` → `auth.SignRequest`; `router.requireSigned` |
-| E2EE key directory (ZL-M7) | `keys.Service` (`/keys/*` on every core) ← `cli.Crypto`; sealed bytes ride ⑥⑦ ⑪ ⑭ unchanged |
+| ① socket | `tcp.Conn` ⇄ `Server.handle` |
+| ③ register / heartbeat | `Server.handle` + `dispatch(Ping)` → `Presence.Register` |
+| ④ CS → Router | `corehttp.Client.Call` |
+| ⑤ Router → Sequencer owner | `SendService.Execute` / `Forwarder.Send` |
+| ⑥ ⑦ append + dedupe | `postgres.Messages.Append` (one transaction) |
+| ⑨ ACK | `handleSend` → `Server.relay` → client |
+| ⑩ registry lookup | `Fanout.Deliver` → `Presence.Lookup` |
+| ⑪ DELIVER batch per node | `Fanout.Deliver` PUBLISH → `Server.deliver` |
+| ⑫ inbox pointer | `Inbox.Bump` |
+| ⑭ SYNC / INBOX | `handleSync` / `handleInbox` |
+| ⑮ media | `http/media` `Handler` (`/media/*` on every core sharing storage) ← `clienthttp.UploadWithToken` (optional configured fallbacks); messages carry only `attachment` (ZL-M3) |
+| recall (on ⑥⑦ ⑪) | `postgres.Messages.Append` (`lockRecallable`, `blankRecalled`) → normal fan-out; v1 rewrite in `Server.deliver` / `relay` (ZL-M4) |
+| receipts (on ③-style cursors + ⑪) | DELIVERED/READ → `ReceiptService.moveReceipts` → `Inbox.MoveReceipts` (`rcpt:{conv}`) → `notifyReceipt` → `Fanout.DeliverReceipt` → `Server.deliver` (ZL-M4) |
+| ③ device credential (ZL-M7) | HELLO `token` → `Server.authenticated` (`auth.Verify`); `/media` and `/keys` via `auth.Caller` |
+| ④ ⑤ signed identity (ZL-M7) | `corehttp.Client.Call` / `Forwarder.Send` → `auth.SignRequest`; `requireSigned` |
+| E2EE key directory (ZL-M7) | `identity.KeyService` (`/keys/*` on every core) ← `cryptosession.Crypto`; sealed bytes ride ⑥⑦ ⑪ ⑭ unchanged |
 | ② ⑬ ⑯ | Not built: no HTTP API gateway, push or control plane |
 
 ## Design patterns in this code
@@ -419,51 +420,51 @@ fail" problems. A few are classic code-level (GoF) patterns. Each row names the 
 
 | Pattern | Problem it solves | Where |
 |---|---|---|
-| **Idempotency key / Idempotent receiver** | A retry must not create a second message | `client_msg_id` made in `cli.command`; dedupe in `store.Append` (unique index on user+device+id) |
-| **Outbox (client side)** | A message the user typed must survive a crash or quit | `cli/state.go` `Outbox` + `Save` *before* `pump` writes to the socket |
-| **Per-key serial queue** | Retries must not reorder messages | `cli.pump` / `finish`: one in-flight message per conversation |
-| **Leader lease + fencing token** | Exactly one owner per partition, even when an old owner wakes up | `sequencer/lease.go` (lease, epoch) + `partition_epoch` check in `store.Append` |
-| **Fair-share rebalancing (graceful handoff)** | A restarted or added core must get work, not just forward | `Leases.Tick` + `seq:cores` heartbeats: target `floor..ceil(16/n)`, surplus `handOff` highest first; safe *because of* fencing, "graceful" only removes retries (ZL-M6) |
+| **Idempotency key / Idempotent receiver** | A retry must not create a second message | `client_msg_id` made in `Repl.command`; dedupe in `postgres.Messages.Append` (unique index on user+device+id) |
+| **Outbox (client side)** | A message the user typed must survive a crash or quit | `client/application/state.go` `Outbox` + `Save` *before* `pump` writes to the socket |
+| **Per-key serial queue** | Retries must not reorder messages | `Engine.pump` / `finish`: one in-flight message per conversation |
+| **Leader lease + fencing token** | Exactly one owner per partition, even when an old owner wakes up | `core/adapters/redis/leases.go` (lease, epoch) + `partition_epoch` check in `postgres.Messages.Append` |
+| **Fair-share rebalancing (graceful handoff)** | A restarted or added core must get work, not just forward | `OwnershipManager.Tick` + `seq:cores` heartbeats: target `floor..ceil(16/n)`, surplus `handOff` highest first; safe *because of* fencing, "graceful" only removes retries (ZL-M6) |
 | **Membership by heartbeat (TTL directory)** | Know how many peers are alive without a coordinator | `seq:cores` sorted set, score = expiry; `Heartbeat` prunes, `LivePeers` reads (ZL-M6) |
-| **Partitioning by key / Single writer** | Ordering without a distributed lock | `PartitionOf(conv)`; one Sequencer owner per partition; per-conv mutex in `sequencer.Append` |
-| **Request forwarding (smart routing)** | Any node can take a request, only the owner may execute it | `router.sequence` → `forward` |
-| **Publish–subscribe** | Fan-out without knowing socket details | `fanout.Deliver` PUBLISH `cs:<node>` → `cs.deliverLoop` |
-| **Fan-out on write (pointers) + fan-out on read (payload)** | Large groups without copying bodies | `inbox.Bump` (pointer per member) vs `store.Range` (one copy, read on SYNC) |
-| **CRDT: max-register** | Read receipts that converge in any order | `inbox.maxScript`, `hashMaxScript` |
-| **Compare-and-set / compare-and-delete** | Don't delete what you no longer own | `registry.unregisterScript` and `refreshScript`, lease `renewScript` / `releaseScript`, `Leases.drop(p, epoch)` (ZL-M6) |
-| **Anti-entropy (gap detection + sync)** | Repair whatever push delivery missed | `State.Apply` (Next/Duplicate/Gap) → SYNC; INBOX on connect; a re-subscribe on the CS forces every client through it (`cs.deliverLoop`, ZL-M6) |
-| **Circuit breaker** | A hung peer must cost its callers nothing after the first few timeouts | `internal/breaker` (closed → open after 3 transport failures → one probe after 2s), one per core in `cs.call` and per owner in `router.forward` (ZL-M6) |
-| **Retry with exponential backoff + jitter** | Recover without a thundering herd | `cli.backoff`, `connectLoop`, `scheduleRetry` |
-| **Bounded queue / Backpressure / Load shedding** | One slow client can't sink the node | `cs/session.go` outbox (256) that closes the socket when full, now logged and counted (`cs_outbox_full`, ZL-M6) |
-| **Bulkhead (spill to the durable path)** | Limit how much any one thing can consume | Fan-out: `router.background` holds at most `MaxFanouts` (256) jobs; when full the message is left to the outbox sweeper and receipts are dropped (the SYNC snapshot repairs them) (ZL-M6). On the CS, `MaxConns`, `maxHelloFrame` and the per-session queue are admission limits rather than compartments: chat and media still share one server and one pgx pool |
-| **Pipelining (batch round trips)** | Pay network latency once per batch, not once per item | `fanout.Deliver`: two Redis pipelines per message whatever the group size (ZL-M6) |
-| **Cache-aside + invalidation (with a TTL backstop)** | Stop asking Postgres "is X a member?" on every request and message, without serving stale access for long | `internal/members`: read-through cache; a `conv_members` trigger NOTIFYs `members` on commit → `Invalidate`; a reconnect drops everything; 30s TTL for lost notifications; a load that raced an invalidation is not stored (ZL-M6) |
-| **Transactional outbox + relay** | "Saved" and "will be delivered" must be one atomic fact | `outbox` row inserted in `store.Append`'s transaction; `relay.Sweeper` delivers rows whose core died |
-| **Wake-up signal + polling fallback** | React in ms without trusting a lossy signal | The optional lab uses transactional `pg_notify` → `relay.Sweeper.Listen` / `wake`. Running cores use `Run`: 100ms polls, rows aged at least 500ms; no global notification lock on SEND commits |
-| **Competing consumers (`SKIP LOCKED`)** | Several sweepers share one backlog without double work | `store.ClaimStale` `FOR UPDATE OF o SKIP LOCKED` |
-| **Rate limiting (token bucket)** | One device can't flood the cores; a burst still goes through | `cs/ratelimit.go` per-session bucket checked before any core call; `rate_limited` + `retry_after_ms`, rewritten to `retry` for v1 (ZL-M6) |
-| **Sliding window + go-back-N** | Pipeline sends, recover from one failure in order | `cli.pump` (window), `onSendFailed` → `goBack` |
-| **Sequence numbers / per-sender ordering** | The server can refuse a message whose predecessor hasn't landed | `dev_seq` check in `store.Append` → `OutOfOrderError{Expect}`; partial UNIQUE index as backstop |
+| **Partitioning by key / Single writer** | Ordering without a distributed lock | `PartitionOf(conv)`; one Sequencer owner per partition; per-conv mutex in `Sequencer.Append` |
+| **Request forwarding (smart routing)** | Any node can take a request, only the owner may execute it | `SendService.Execute` (`core/application/chat/send.go`) → `Forwarder.Send` (`core/adapters/http/chat/forward.go`) |
+| **Publish–subscribe** | Fan-out without knowing socket details | `Fanout.Deliver` (`core/application/delivery/fanout.go`) PUBLISH `cs:<node>` → `Subscriber.Subscribe` (`cs/adapters/redis`) and `Server.deliver` (`cs/adapters/tcp`) |
+| **Fan-out on write (pointers) + fan-out on read (payload)** | Large groups without copying bodies | `Inbox.Bump` (`core/adapters/redis/inbox.go`, a pointer per member) vs `Messages.Range` (`core/adapters/postgres/reads.go`, one copy, read on SYNC) |
+| **CRDT: max-register** | Read receipts that converge in any order | `maxScript`, `hashMaxScript` in `core/adapters/redis/inbox.go` |
+| **Compare-and-set / compare-and-delete** | Don't delete what you no longer own | `unregisterScript` and `refreshScript` in `cs/adapters/redis/presence.go`, lease `renewScript` / `releaseScript` in `core/adapters/redis/leases.go`, `OwnershipManager.drop(p, epoch)` (ZL-M6) |
+| **Anti-entropy (gap detection + sync)** | Repair whatever push delivery missed | `State.Apply` (Next/Duplicate/Gap) → SYNC; INBOX on connect; a re-subscribe on the CS forces every client through it (`Server.resubscribed`, ZL-M6) |
+| **Circuit breaker** | A hung peer must cost its callers nothing after the first few timeouts | `internal/platform/breaker` (closed → open after 3 transport failures → one probe after 2s), one per core in `corehttp.Client.Call` and per owner in `Forwarder.Send` (ZL-M6) |
+| **Retry with exponential backoff + jitter** | Recover without a thundering herd | `application.Backoff`, `tcp.Conn.Run`, `Engine.goBack` |
+| **Bounded queue / Backpressure / Load shedding** | One slow client can't sink the node | `cs/adapters/tcp/session.go` outbox (256) that closes the socket when full, now logged and counted (`cs_outbox_full`, ZL-M6) |
+| **Bulkhead (spill to the durable path)** | Limit how much any one thing can consume | Fan-out: `delivery.Scheduler.Background` holds at most `MaxFanouts` (256) jobs; when full the message is left to the outbox sweeper and receipts are dropped (the SYNC snapshot repairs them) (ZL-M6). On the CS, `MaxConns`, `maxHelloFrame` and the per-session queue are admission limits rather than compartments: chat and media still share one server and one pgx pool |
+| **Pipelining (batch round trips)** | Pay network latency once per batch, not once per item | `Fanout.Deliver`: two Redis pipelines per message whatever the group size (ZL-M6) |
+| **Cache-aside + invalidation (with a TTL backstop)** | Stop asking Postgres "is X a member?" on every request and message, without serving stale access for long | `internal/core/application/conversation/cache.go`: read-through cache; a `conv_members` trigger NOTIFYs `members` on commit → `Invalidate`; a reconnect drops everything; 30s TTL for lost notifications; a load that raced an invalidation is not stored (ZL-M6) |
+| **Transactional outbox + relay** | "Saved" and "will be delivered" must be one atomic fact | `outbox` row inserted in `postgres.Messages.Append`'s transaction; `delivery.Sweeper` delivers rows whose core died |
+| **Wake-up signal + polling fallback** | React in ms without trusting a lossy signal | The optional lab uses transactional `pg_notify` → `delivery.Sweeper` + `Pool.Listen` / `wake`. Running cores use `Run`: 100ms polls, rows aged at least 500ms; no global notification lock on SEND commits |
+| **Competing consumers (`SKIP LOCKED`)** | Several sweepers share one backlog without double work | `postgres.Pool.ClaimStale` `FOR UPDATE OF o SKIP LOCKED` |
+| **Rate limiting (token bucket)** | One device can't flood the cores; a burst still goes through | `cs/application/session/rate.go` per-session bucket checked before any core call; `rate_limited` + `retry_after_ms`, rewritten to `retry` for v1 (ZL-M6) |
+| **Sliding window + go-back-N** | Pipeline sends, recover from one failure in order | `Engine.pump` (window), `onSendFailed` → `goBack` |
+| **Sequence numbers / per-sender ordering** | The server can refuse a message whose predecessor hasn't landed | `dev_seq` check in `postgres.Messages.Append` → `OutOfOrderError{Expect}`; partial UNIQUE index as backstop |
 | **Epoch / incarnation id** | A client that lost its counter must not collide with its old numbers | `State.Inc` (`startIncarnation`); `dev_seq` counted per (user, device, inc, conv) |
-| **Per-item retry backoff** | Poison rows can't starve a retry queue | `outbox.attempts` / `next_try` in `store.ClaimStale` |
-| **Request coalescing (one in flight)** | 50 gaps must not become 50 SYNCs | `cli.requestSync`; cleared by the answer **or** by an `ERROR{conv_id}` (`cli.onSyncFailed`, ZL-M6) |
+| **Per-item retry backoff** | Poison rows can't starve a retry queue | `outbox.attempts` / `next_try` in `postgres.Pool.ClaimStale` |
+| **Request coalescing (one in flight)** | 50 gaps must not become 50 SYNCs | `Engine.RequestSync`; cleared by the answer **or** by an `ERROR{conv_id}` (`Engine.onSyncFailed`, ZL-M6) |
 | **Claim-check (reference, not payload)** | A 200 MiB video must not block the chat pipe | `proto.Attachment` in `SendMsg`/`Message`; bytes go to `/media/*` over HTTP (ZL-M3) |
-| **Resumable upload / checkpointing** | A crash or lost network must not restart a 200 MiB upload | `media_chunks` rows → `handleStatus` bitmap → `cli.Upload` sends only missing chunks. `UploadWithToken` can retry each idempotent HTTP request once per configured fallback core on transport/temporary-service failure; permanent refusals stay final |
-| **Content addressing** | The same file must map to the same upload, so a re-upload is free and a lost id is recoverable | `UNIQUE (owner, sha256)` + `store.CreateMedia` `ON CONFLICT … RETURNING` |
+| **Resumable upload / checkpointing** | A crash or lost network must not restart a 200 MiB upload | `media_chunks` rows → `handleStatus` bitmap → `clienthttp.Upload` sends only missing chunks. `UploadWithToken` can retry each idempotent HTTP request once per configured fallback core on transport/temporary-service failure; permanent refusals stay final |
+| **Content addressing** | The same file must map to the same upload, so a re-upload is free and a lost id is recoverable | `UNIQUE (owner, sha256)` + `postgres.Pool.CreateMedia` `ON CONFLICT … RETURNING` |
 | **Idempotent PUT** | A retried chunk must not corrupt or double-count | `handlePutChunk`: same index → same file path, `MarkChunk` `ON CONFLICT DO NOTHING` |
 | **Write-then-publish (temp + fsync + atomic rename)** | Never record or serve bytes that aren't fully on disk | `handlePutChunk` and `assemble`: temp file → `Sync` → `Rename` → only then the DB row |
 | **End-to-end checksum** | Catch corruption a hop-by-hop check misses | `X-Chunk-Sha256` per chunk + whole-file sha256 in `handleComplete` |
-| **Bounded response size (paging by bytes)** | One answer must fit the wire, whatever the data looks like | `router.pageByBytes`: rows **and** encoded bytes, at least one row, `more` flag (ZL-M6) |
+| **Bounded response size (paging by bytes)** | One answer must fit the wire, whatever the data looks like | `pageByBytes` (`core/adapters/http/chat`): rows **and** encoded bytes, at least one row, `more` flag (ZL-M6) |
 | **Bounded request size** | One request can't make the server reserve or hash unbounded data | `MaxSize` (413) checked in `handleCreate`; `LimitReader(expect+1)` per chunk; `maxMeta`; every chat endpoint through `httpx.DecodeBody` (≤ 1 frame), ids ≤ `maxClientID` (ZL-M6); server header/idle timeouts (`newServer`) |
 | **HTTP Range (partial content)** | Seek a video without downloading all of it | `http.ServeContent` in `handleGet` (206, 416, `If-Range` on the `ETag`) |
-| **Command as event (soft delete + tombstone)** | Withdraw content from devices that saw it and from ones that will SYNC later | Recall row (`kind='recall'`) + blanked original in one transaction (`store.Append`) (ZL-M4) |
+| **Command as event (soft delete + tombstone)** | Withdraw content from devices that saw it and from ones that will SYNC later | Recall row (`kind='recall'`) + blanked original in one transaction (`postgres.Messages.Append`) (ZL-M4) |
 | **Pessimistic row lock** | Two devices recalling one message at once | `lockRecallable` `SELECT … FOR UPDATE` + `messages_recall_once` partial UNIQUE index as backstop |
-| **Targeted notification (interest set)** | Avoid O(n²) receipt traffic in groups | `store.SendersIn` → `fanout.DeliverReceipt`: only senders of newly covered messages |
-| **Debounce** | 50 deliveries must not become 50 DELIVERED frames | `cli.scheduleDelivered` (one timer per conversation, cursor read at fire time) |
-| **Snapshot repair (state over events)** | Best-effort notifications can be lost | Receipt snapshot on the final SYNC page (`router.handleSync`) |
-| **Tolerant reader / version negotiation** | New features without cutting off old clients | `HELLO.v` 1–2 stored per session; `cs/compat.go` `forV1` |
+| **Targeted notification (interest set)** | Avoid O(n²) receipt traffic in groups | `postgres.Messages.SendersIn` → `Fanout.DeliverReceipt`: only senders of newly covered messages |
+| **Debounce** | 50 deliveries must not become 50 DELIVERED frames | `Engine.scheduleDelivered` (one timer per conversation, cursor read at fire time) |
+| **Snapshot repair (state over events)** | Best-effort notifications can be lost | Receipt snapshot on the final SYNC page (`handleSync`) |
+| **Tolerant reader / version negotiation** | New features without cutting off old clients | `HELLO.v` 1–2 stored per session; `cs/adapters/tcp/compat.go` `forV1` |
 | **Health check (liveness vs readiness)** | Restart what is dead, route around what is only unready | `/healthz` vs `/readyz` with the failing dependency named (`cmd/chat/ops.go`, ZL-M6) |
-| **RED metrics** | See rate, errors and duration without a log search | `internal/metrics` (expvar): `sends` by result, `fanout_ms_sum`/`count`, gauges for in-flight work and backlog (ZL-M6) |
+| **RED metrics** | See rate, errors and duration without a log search | `internal/platform/observability/metrics` (expvar): `sends` by result, `fanout_ms_sum`/`count`, gauges for in-flight work and backlog (ZL-M6) |
 | **Graceful drain** | Shutdown without losing in-flight work | `cmd/chat/main.go` `runCore`: HTTP Shutdown → sweeper → fan-outs (`rt.Wait`, which also closes the bulkhead) → lease loop → `Release` (2s deadline). The lease loop runs on its own context so it keeps renewing through the drain (ZL-M6; `TestCoreDrainKeepsLeases`); `cs.Serve` waits for every socket's registry cleanup before returning |
 
 ### Security patterns (ZL-M7)
@@ -471,44 +472,44 @@ fail" problems. A few are classic code-level (GoF) patterns. Each row names the 
 | Pattern | Problem it solves | Where |
 |---|---|---|
 | **Bearer token, validated in a fixed order** | Identity must come from something the client can't forge | `auth.Verify`: shape → alg pinned → constant-time signature → exp/iat → iss/aud → sub+dev |
-| **Request signing (HMAC + timestamp)** | "Only the CS can reach the core" was an assumption | `auth.SignRequest` / `VerifyRequest`, `router.requireSigned` |
-| **Hash-chained, append-only log** | Detect edits and deletions, even by a database admin | `store.appendAudit` (advisory lock = one writer), trigger `audit_log_append_only`, `VerifyAudit` |
-| **Fail closed on the audit path** | An access without its record is what audit exists to rule out | `media.handleGet`: no audit row → 503, no bytes |
+| **Request signing (HMAC + timestamp)** | "Only the CS can reach the core" was an assumption | `auth.SignRequest` / `VerifyRequest`, `requireSigned` |
+| **Hash-chained, append-only log** | Detect edits and deletions, even by a database admin | `postgres` `appendAudit` (advisory lock = one writer), trigger `audit_log_append_only`, `VerifyAudit` |
+| **Fail closed on the audit path** | An access without its record is what audit exists to rule out | `handleGet` (`core/adapters/http/media`): no audit row → 503, no bytes |
 | **X3DH + Double Ratchet** | Agree a key with an offline device; forward secrecy + post-compromise security | `e2ee.StartSession` / `AcceptSession`, `Session.Encrypt/Decrypt` |
 | **Sender Keys** | One ciphertext per message, so the Log stores it once | `e2ee.SenderKey`; distributed via `/keys/mail` before first use; rotated when a device leaves (`Crypto.Seal`) |
-| **Encrypt exactly once, save key state before use** | A retry must resend the same bytes, never reuse a message key | `cli.sealIfE2EE` (before `Enqueue`/`Save`), `Crypto.saveLocked` before returning ciphertext |
-| **Competing consumers for one-time keys** | Two initiators must never get the same one-time prekey | `store.Bundles`: `DELETE … FOR UPDATE SKIP LOCKED RETURNING` |
-| **Envelope (per-file key inside the message)** | Encrypt a 200 MiB file once, share its key in a few bytes | `cli.encryptFile` + `sealedFile.Key`; `e2ee.EncryptStream` (STREAM, truncation-proof) |
-| **Graceful degradation for old clients** | v1 can't decrypt but must not see a seq hole | `cs.forPreV3` placeholder at the same seq |
+| **Encrypt exactly once, save key state before use** | A retry must resend the same bytes, never reuse a message key | `Engine.sealIfE2EE` (before `Enqueue`/`Save`), `Crypto.saveLocked` before returning ciphertext |
+| **Competing consumers for one-time keys** | Two initiators must never get the same one-time prekey | `postgres.Pool.Bundles`: `DELETE … FOR UPDATE SKIP LOCKED RETURNING` |
+| **Envelope (per-file key inside the message)** | Encrypt a 200 MiB file once, share its key in a few bytes | `terminal.encryptFile` + `sealedFile.Key`; `e2ee.EncryptStream` (`client/adapters/e2ee`) (STREAM, truncation-proof) |
+| **Graceful degradation for old clients** | v1 can't decrypt but must not see a seq hole | `forPreV3` (`cs/adapters/tcp/compat.go`) placeholder at the same seq |
 
 ### Scale and operability patterns (ZL-M7)
 
 | Pattern | Problem it solves | Where |
 |---|---|---|
-| **Consistent hashing + virtual nodes** | Membership changes must move ~1/N keys, and load must be even | `internal/ring`; zcli `--cs-pick ring` (measured: 18% vs 80% moved; max/min load 1.24 vs 13.7) |
-| **Single-flight** | A cold or just-invalidated key must not stampede the database | `members.Members` (`singleflight`, key = conv@gen) |
-| **Retry budget** | Failover must not multiply load when every backend is struggling | `cs.retryBudget` (1.11 vs 3.0 calls per request with all cores busy) |
+| **Consistent hashing + virtual nodes** | Membership changes must move ~1/N keys, and load must be even | `internal/platform/ring`; zcli `--cs-pick ring` (measured: 18% vs 80% moved; max/min load 1.24 vs 13.7) |
+| **Single-flight** | A cold or just-invalidated key must not stampede the database | `conversation.MembershipCache.Members` (`singleflight`, key = conv@gen) |
+| **Retry budget** | Failover must not multiply load when every backend is struggling | `session.RetryBudget` (`cs/application/session/retry.go`) (1.11 vs 3.0 calls per request with all cores busy) |
 | **Histogram + burn-rate alerting** | Averages hide tails; CPU is not what users feel | `metrics.Histogram` (`ack_ms`, `send_ms`), `chat slo` |
-| **Context propagation (trace id)** | Follow one request across processes | `internal/trace`, `traceparent` header, `Envelope.Trace` |
+| **Context propagation (trace id)** | Follow one request across processes | `internal/platform/observability/trace`, `traceparent` header, `Envelope.Trace` |
 | **Readiness drain** | Deploys must not reset in-flight requests | `drainAfter` (+ `stop_grace_period` in the `app` compose profile) |
-| **Saga (orchestrated) + compensation** | A multi-step workflow without a distributed transaction | `store.RunJob` + `media.Processor`: one local transaction per step, compensation on permanent failure (ZL-M8) |
+| **Saga (orchestrated) + compensation** | A multi-step workflow without a distributed transaction | `postgres.Pool.RunJob` + `appmedia.Processor`: one local transaction per step, compensation on permanent failure (ZL-M8) |
 | **Quarantine instead of delete** | A rejected original is still evidence | `media.state = rejected`: never served or attachable, kept on disk |
 | **StatefulSet for identity, Deployment for interchangeable pods** | Stable node names where peers address each other | `deploy/k8s/chat.yaml` |
-| **Bulkhead per workload** | Best-effort work (receipts) must not take the slots or connections messages need | `router.receipts` vs `router.slots`; `maxSenderLoads` caps receipts' Postgres connections |
-| **Coalescing (last value wins)** | A burst of idempotent updates must cost one call, not fifty | `cs.queueCursor`: DELIVERED/READ max-merged per conversation |
-| **Cache of immutable facts** | Hundreds of readers ask the same question about the same committed range | `router.senderCache` (+ single-flight) |
+| **Bulkhead per workload** | Best-effort work (receipts) must not take the slots or connections messages need | `Scheduler.receiptSlots` vs `Scheduler.slots`; `maxSenderLoads` caps receipts' Postgres connections |
+| **Coalescing (last value wins)** | A burst of idempotent updates must cost one call, not fifty | `Server.queueCursor`: DELIVERED/READ max-merged per conversation |
+| **Cache of immutable facts** | Hundreds of readers ask the same question about the same committed range | `chat.senderCache` (+ single-flight) |
 | **Namespaced pub/sub** | Pub/sub ignores the Redis DB: two environments on one server must not hear each other | `proto.ChannelIn(db, node)` |
 
 ### Code-level (GoF and friends)
 
 | Pattern | Where | Note |
 |---|---|---|
-| **Adapter** | `cs.dispatch` / `relay` | Translates the frame protocol to the core's HTTP API and back |
-| **Facade** | `router.Router` | Four endpoints hide Sequencer, Leases, Store, Fan-out and Inbox |
+| **Adapter** | `Server.dispatch` / `relay` | Translates the frame protocol to the core's HTTP API and back |
+| **Facade** | `chat.Handler` (`core/adapters/http/chat`) | Four endpoints hide Sequencer, Leases, Store, Fan-out and Inbox |
 | **Producer–consumer** | `session.enqueue` / `writeLoop` | Many producers, a single socket writer |
 | **Observer (callback)** | `NewLeases(..., onLost)` → `Sequencer.Forget` | Leases notifies the Sequencer without importing it |
-| **Dependency injection (constructor)** | `router.Config`, `cs.Config`, every `New(...)` | Wired once in `main.go`; tests swap in real-but-isolated infra |
-| **Monitor object** | `cli.State`, `sequencer.convState` | Data + its mutex together; callers never lock by hand |
+| **Dependency injection (constructor)** | `chat.Config`, `tcp.Config`, every `New(...)` | Wired once in `main.go`; tests swap in real-but-isolated infra |
+| **Monitor object** | `application.State`, `chat.convState` | Data + its mutex together; callers never lock by hand |
 
 **Deliberately not used:** a Repository interface per store (there is one implementation, and
 the tests use real Postgres) and Singletons (dependencies are passed in).
@@ -521,7 +522,7 @@ the tests use real Postgres) and Singletons (dependencies are passed in).
   many cores run. That is the real price of fencing in Postgres; a real system fences per conversation range or
   in the log store itself.
 - **`pg_notify` serialises notifying commits** (L2): Postgres takes a global lock on its notification queue at
-  commit. Running cores skip it (`store.SkipNotify`) and poll the outbox every 100ms instead.
+  commit. Running cores skip it (`postgres.Messages.SkipNotify`) and poll the outbox every 100ms instead.
 - **The outbox is not a stream.** LISTEN/NOTIFY wakes sweepers (crash recovery ≈ 0.5s), but other consumers can't replay history from it. A log store would fix that; this version deliberately has none.
 - **Membership is cached for up to 30s when a notification is lost** (ZL-M6). Normally a change reaches every core
   in milliseconds through the trigger's NOTIFY; if a core's listener was reconnecting at that moment, a removed
@@ -590,7 +591,7 @@ test printed "did NOT run".
 `scripts/e2e.sh status` shows progress, `.run/e2e.log` has everything. It uses its own database (`chat_e2e`), Redis DB 2,
 `e2e-*` node names and ports 17xxx-19xxx, so demo data is safe, but some drills pause Redis/Postgres: don't
 run a demo at the same time.
-The load test is not in the gate (it needs minutes and a quiet machine); `internal/load`'s own tests run a small load
+The load test is not in the gate (it needs minutes and a quiet machine); `internal/tools/load`'s own tests run a small load
 against an in-process core and CS.
 `TestDeskFlowLive` also runs DeskFlow's live lab (`SRC/deskflow/tests/lab/chat-live.lab.ts`) against the same stack:
 DeskFlow's real chat runtime, protocol v1, end to end.

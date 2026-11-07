@@ -1,5 +1,7 @@
 # Neutral chat naming verification — 2026-11-06
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../architecture.md) for the current map.
+
 ## Result
 
 Workspace: `chat-onboard`, branch `refactor/neutral-chat-naming`, base

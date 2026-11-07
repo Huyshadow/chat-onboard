@@ -1,5 +1,7 @@
 # Whole-backend Clean Architecture Implementation Plan
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 > **Superseded 2026-11-06:** remaining Tasks 3–14 are replaced by [Backend unit layout plan](2026-11-06-backend-units-layout.md) (tasks R0–R11). Tasks 1–2 history kept below.
 
 

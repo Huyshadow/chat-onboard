@@ -2,7 +2,8 @@
 
 This repository is a small Go learning sandbox that models a distributed chat backend. Read
 [`docs/ONBOARDING.md`](docs/ONBOARDING.md) for the package map and request flows, and
-[`README.md`](README.md) for runnable demos and milestone behavior.
+[`README.md`](README.md) for runnable demos and milestone behavior. The layer rules and the package map are in
+[`docs/architecture.md`](docs/architecture.md); `internal/architecture` fails the build on a forbidden import.
 
 ## Before changing code
 
@@ -29,17 +30,18 @@ internal/cs/adapters/{corehttp,redis} calls to the cores (breakers, failover); p
 internal/cs/application/session CS policies: retry budget, SEND rate limit, core order, cursor coalescing
 internal/core/adapters/http/chat HTTP handlers of the core (SEND, SYNC, INBOX, receipts)
 internal/core/application/chat use cases: sequencing, send, sync, receipts
-cmd/chat/corewire wiring of the chat plane from the legacy stores
+cmd/chat/corewire wiring of the chat plane
 internal/core/adapters/{redis,etcd} lease, peer-directory and fan-out backends (ownership policy lives in core/application/chat)
 internal/core/application/conversation membership cache
 internal/core/adapters/postgres Postgres source of truth: messages and outbox, membership, media, saga jobs, keys and mailbox, the hash-chained audit log
 internal/core/application/{identity,audit} key directory, mailbox and E2EE-mode use cases; audit record, verify and tail
 internal/core/application/delivery fan-out, background scheduler and outbox sweeper
 internal/core/adapters/{redis,postgres} inbox, cursors, presence, publisher; outbox and its batcher
-internal/cli    local client, durable outbox and E2EE integration
+internal/client/{application,adapters} terminal client: engine and durable state, adapters for TCP, HTTP upload, state file, E2EE (adapters/e2ee), crypto session and terminal; composed in cmd/chat/clientwire
+internal/tools/{load,sim} stress test and day simulation (flat packages; they may import only the client unit, domain, contract and platform)
 internal/core/application/media upload, download, attachment use cases and the processing saga; HTTP in core/adapters/http/media, bytes in core/adapters/filesystem, rows and saga jobs in core/adapters/postgres, scan and preview in core/adapters/filesystem
 internal/platform/auth  opt-in identity verification
-internal/e2ee  client-only cryptographic primitives
+internal/client/adapters/e2ee client-only cryptographic primitives
 internal/core/adapters/http/keys HTTP key directory and mailbox (/keys/*), wired by corewire.NewKeys
 internal/testenv shared real Postgres/Redis test setup
 deploy/, scripts/, migrations/ local infrastructure and operations
@@ -57,7 +59,7 @@ deploy/, scripts/, migrations/ local infrastructure and operations
   milestone header; do not create a second migration system.
 - DeskFlow is a v1 client: `ERROR.ref` is only for a failed SEND, and new error codes must be
   rewritten in `internal/cs/adapters/tcp/compat.go`.
-- Auth, E2EE and TLS are opt-in. Server routing/store code must not import `internal/e2ee`.
+- Auth, E2EE and TLS are opt-in. Server code (`internal/core`, `internal/cs`) must not import `internal/client/adapters/e2ee` or `cryptosession`; `internal/architecture` enforces it.
 - Encrypted messages remain opaque; v1/v2 placeholders preserve sequence numbers. Client state
   persists before SEND; retries reuse stored ciphertext. Core shutdown drains HTTP/workers/fan-outs
   before stopping renewal and releasing leases; see `cmd/chat/core.go`.

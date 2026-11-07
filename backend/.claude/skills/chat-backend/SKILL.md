@@ -29,7 +29,7 @@ in `internal/contract/proto` and `internal/cs/adapters/tcp/compat.go`, not scatt
   rather than assuming every teaching lab is enabled in normal processes.
 - DeskFlow is a v1 client. `ERROR.ref` names only a failed SEND. Catch-up errors have no ref; new error codes
   must be rewritten for v1. Validate changes with the compatibility tests and DeskFlow transport gate.
-- Auth, E2EE and TLS are opt-in. Server code never imports `internal/e2ee`. Encrypted payloads remain opaque;
+- Auth, E2EE and TLS are opt-in. Server code never imports `internal/client/adapters/e2ee` or `cryptosession`. Encrypted payloads remain opaque;
   v1/v2 placeholders preserve sequence numbers. Test both configured and unconfigured modes when affected.
 - Append schema additions to the single idempotent `migrations/001_init.sql`; do not create a new migration
   system. Preserve function/test explanations: comments are learning material in this repo.

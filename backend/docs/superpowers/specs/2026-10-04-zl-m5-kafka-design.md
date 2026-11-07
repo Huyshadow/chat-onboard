@@ -1,3 +1,5 @@
+
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
 > **Superseded 2026-11-05:** Kafka was removed from the backend; see [2026-11-05-remove-kafka-design.md](2026-11-05-remove-kafka-design.md). This document is kept as history.
 
 # ZL-M5: Kafka event bus (`msg.committed`)

@@ -1,5 +1,7 @@
 # Whole-backend Clean Architecture design
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 Date: 2026-11-04
 > **Layout amended 2026-11-06:** the target layout, dependency matrix and task sequence are superseded by [Unit layout amendment](2026-11-06-backend-units-layout-design.md) (mirror the frontend: runtime unit → application/adapters). Invariants, seams and verification in this document remain in force.
 

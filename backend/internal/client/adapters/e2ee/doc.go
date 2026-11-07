@@ -1,6 +1,6 @@
 // Package e2ee holds the end-to-end encryption primitives of ZL-M7 (work package E1 in
 // learning/chat/E2EE.md §5). It is pure: no I/O, no network, no globals but constants. The server
-// never imports it; only the client (internal/cli) and tests do. Stdlib only.
+// never imports it; only the client (internal/client/adapters/cryptosession, internal/client/application) and tests do. Stdlib only.
 //
 // What each file implements:
 //

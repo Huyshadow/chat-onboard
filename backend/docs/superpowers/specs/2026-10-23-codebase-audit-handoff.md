@@ -1,5 +1,7 @@
 # Codebase audit and handoff (2026-10-23)
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 > **Status (2026-10-23): implemented as ZL-M6.** Every work package WP0–WP10 below is done, one commit each,
 > following `docs/superpowers/specs/2026-10-23-zl-m6-hardening.md` (which records where the fixes deviate from
 > the suggestions here, notably C1 and C2 for DeskFlow compatibility) and

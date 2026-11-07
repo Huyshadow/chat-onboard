@@ -2,6 +2,8 @@
 
 # ZL-M8 "distributed-systems lab": saga, read replica, etcd leases, Kubernetes
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 **Date:** 2026-10-24 · **Branch:** `zl-m7-handbook` (continues ZL-M7) · **Checklist:** `SRC/learning/chat/HANDBOOK-CHECKLIST.md`
 items A15, A16, A17, A18.
 
