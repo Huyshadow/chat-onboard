@@ -2,7 +2,7 @@
 // Where SQLite and IndexedDB disagree, SQLite is correct and the case or the adapter is wrong, never the DAL.
 import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
-import type { AppendBatch, ChatPersistence, PersistenceSnapshot } from '@chat/application/persistence';
+import { createPersistenceCoordinator, type AppendBatch, type ChatPersistence, type PersistenceSnapshot } from '@chat/application/persistence';
 
 export type Store = ChatPersistence & ChatHistory;
 
@@ -267,6 +267,37 @@ export const CASES: Case[] = [
       if (!loaded) return;
       check.equal({ name: loaded.name, size: loaded.size, mime: loaded.mime, sha256: loaded.sha256 }, { name: saved.name, size: saved.size, mime: saved.mime, sha256: saved.sha256 }, 'attachment metadata survives a reopen');
       check.equal(await backend.sameAttachment(att.source, loaded.source), true, 'the loaded source resolves to the saved bytes');
+    },
+  },
+  {
+    name: 'C15 coordinator end to end',
+    async run(backend, check) {
+      const store = await backend.open();
+      const state = await store.load();
+      const coordinator = createPersistenceCoordinator({
+        persistence: store,
+        initial: state,
+        capture: () => state,
+        recover(id, cursor) {
+          const c = state.convs.get(id);
+          if (c) {
+            c.cursor = cursor;
+            c.above.clear();
+          }
+        },
+      });
+      for (let seq = 1; seq <= 450; seq++) {
+        state.convs.set(1, { cursor: seq, lastSeq: seq, readSeq: 0, above: new Set() });
+        coordinator.appendMessage(msg(1, seq));
+      }
+      check.equal(await coordinator.saveState(), true, 'the coordinator saves the state');
+      check.equal(await coordinator.flush(), true, 'the coordinator flushes every page');
+      const again = await backend.reopen();
+      check.equal((await again.load()).convs.get(1)?.cursor, 450, 'the cursor reached the last message');
+      const page = await again.readHistory(1, { limit: 200 });
+      check.equal(page.messages.length, 200, 'the newest page is full');
+      check.equal(seqs(page).at(-1), 450, 'the newest page ends at the last message');
+      check.equal(page.hasMore, true, 'older messages remain');
     },
   },
   {
