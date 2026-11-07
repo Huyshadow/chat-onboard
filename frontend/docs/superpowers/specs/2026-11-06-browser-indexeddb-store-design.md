@@ -154,7 +154,7 @@ Cases compare only fields both backends store: `StoredMessage` minus `serverMsgI
 | C9 | save replaces outbox, keeps convs | save convs 1 and 2 with outbox `{a,b}`, then save only conv 2 with outbox `{b}` → reopen: outbox `{b}`, convs still has conv 1 and 2 |
 | C10 | save caps recent | 70 recent keys → reopen has the last 64, in order |
 | C11 | flush makes writes durable | `append` and `save` without awaiting, `await flush()`, reopen → both present |
-| C12 | writes are serialized | `append` (cursor 5) then `save` (that conv cursor 5) issued back to back, both awaited later → reopen cursor 5 and messages 1–5 present |
+| C12 | writes are serialized | `append` (messages 1–5, cursor 5) then `save` (that conv cursor 7) issued back to back, both awaited later → reopen: cursor 7 (the later write wins) and messages 1–5 present |
 | C13 | refused write reports and recovers | `breakNextWrite()`; `append` → `ok false`; next `append` → `ok true`; `breakNextWrite()`; `save` → `ok false`; next `save` → `ok true` |
 | C14 | outbox attachment round-trip | outbox entry with fixture attachment → reopen → same `name,size,mime`, and `sameAttachment(old, new)` true |
 | C15 | coordinator end to end | run `createPersistenceCoordinator` over the store: 450 messages for conv 1 (3 pages), `saveState()`, `flush()` → `true`; reopen → cursor 450, history last page ends at 450 |
