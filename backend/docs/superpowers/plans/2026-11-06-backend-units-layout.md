@@ -701,6 +701,8 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - [ ] **Step 3: Run the healthy load scenario** from `docs/qa/fixtures/clean-architecture/load-settings.json`, with exactly the same command as in `docs/qa/clean-architecture-baseline.md`. Record the ACK, delivery and error counts and p50/p95/p99 next to the baseline in the PR body. Investigate any difference that isn't explained.
 - [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R10 ./internal/tools/... ./cmd/chat`. Remove the code-115 rows. Commit: `refactor: move load and simulation tools`.
 
+**Executed (R10, details in `docs/qa/units-layout/R10.md`):** `load` and `sim` moved to `internal/tools/{load,sim}`, the last five allowance rows are gone and both allowance files are `[]`. `TestReportJSONStable` exists in both packages (load against `load-baseline.json`, sim against a new `sim-report.golden.json`). Nothing of `load`/`sim` could be compiled with their real dependencies or tested here, the gate was not run and Step 3 (the healthy load scenario) was not run; those stay for the Mac. Deviation: `sim` only imported `load` for `SampleMachine`, and tools may not import tools, so the sampler moved to `internal/platform/machine`.
+
 ### Task R11: Closure, docs and the final gate (code 116, milestone)
 
 **Files:**

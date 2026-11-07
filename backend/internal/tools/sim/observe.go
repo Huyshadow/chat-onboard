@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huydang/backend/internal/load"
+	"github.com/huydang/backend/internal/platform/machine"
 )
 
 // Report is everything one simulation measured, also written as JSON so runs can be compared.
@@ -290,7 +290,7 @@ func diffVars(before, after map[string]map[string]float64) map[string]map[string
 	return out
 }
 
-func sampleMachine(ctx context.Context, _ string) []string { return load.SampleMachine(ctx) }
+func sampleMachine(ctx context.Context, _ string) []string { return machine.Sample(ctx) }
 
 // --- printing ------------------------------------------------------------------------------
 

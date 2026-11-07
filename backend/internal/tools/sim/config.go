@@ -1,7 +1,7 @@
 // Package sim is the clone's "a day in the life" test: a thousand simulated people using the app
 // the way people do, against a running cluster, judged by the SLOs a real-time chat app is held to.
 //
-// `chat load` (internal/load) asks "how fast can it go?": one conversation per user, one message
+// `chat load` (internal/tools/load) asks "how fast can it go?": one conversation per user, one message
 // rate, steps until it breaks. `chat sim` asks "is it a good app at this size?":
 //
 //   - A social graph, not a load pattern. Every user is in several 1-1 chats and a few groups,

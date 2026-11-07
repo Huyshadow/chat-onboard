@@ -220,7 +220,7 @@ func TestReceiptCountsOnlyNewlySeenOwnMessages(t *testing.T) {
 	}
 }
 
-// startStack runs one core and one CS on loopback (as internal/load's tests do).
+// startStack runs one core and one CS on loopback (as internal/tools/load's tests do).
 func startStack(t *testing.T) (string, string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())

@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/huydang/backend/internal/platform/machine"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -276,7 +277,7 @@ func (r *runner) runStep(ctx context.Context, i int, st *stepStats, next int) in
 		go func() {
 			select {
 			case <-time.After(r.cfg.StepDur / 2):
-				m := sampleMachine(ctx)
+				m := machine.Sample(ctx)
 				st.mu.Lock()
 				st.machine = m
 				st.mu.Unlock()
@@ -452,10 +453,6 @@ type stepStats struct {
 	errors        map[string]int64
 	machine       []string
 }
-
-// SampleMachine is sampleMachine for other measurement tools (`chat sim`): one snapshot of the
-// containers' and the chat processes' CPU and memory.
-func SampleMachine(ctx context.Context) []string { return sampleMachine(ctx) }
 
 // ValidTiming rejects windows where wall timestamps and monotonic elapsed time diverged.
 // Host sleep on macOS can pause monotonic time while encoded delivery timestamps keep aging.
