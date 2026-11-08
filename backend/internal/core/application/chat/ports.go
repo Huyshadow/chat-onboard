@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"math"
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
@@ -64,4 +65,62 @@ type MessageReader interface {
 type InboxReader interface {
 	List(ctx context.Context, user string, limit int) ([]chat.InboxItem, error)
 	Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, error)
+}
+
+// CursorMove is what one MoveReceipts call did to a user's two cursors. A cursor that didn't
+// move has From == To.
+type CursorMove struct {
+	DeliveredFrom, DeliveredTo int64
+	ReadFrom, ReadTo           int64
+}
+
+// Moved reports whether either cursor went forward.
+func (m CursorMove) Moved() bool { return m.DeliveredTo > m.DeliveredFrom || m.ReadTo > m.ReadFrom }
+
+// Range is (lo, hi]: every seq that became delivered or read in this move. Only meaningful
+// when Moved.
+func (m CursorMove) Range() (lo, hi int64) {
+	lo = math.MaxInt64
+	if m.DeliveredTo > m.DeliveredFrom {
+		lo, hi = m.DeliveredFrom, m.DeliveredTo
+	}
+	if m.ReadTo > m.ReadFrom {
+		lo, hi = min(lo, m.ReadFrom), max(hi, m.ReadTo)
+	}
+	return lo, hi
+}
+
+// Cursors stores a user's read and delivered cursors. Both are max-merges, so no partition owner
+// is needed.
+type Cursors interface {
+	MoveReceipts(ctx context.Context, user string, conv, delivered, read int64) (CursorMove, error)
+	MarkRead(ctx context.Context, user string, convID, seq int64) error
+}
+
+// Senders lists who sent normal messages in (from, to] of a conversation, other than except.
+type Senders interface {
+	SendersIn(ctx context.Context, convID, from, to int64, except string) ([]string, error)
+}
+
+// ReceiptPublisher delivers a receipt to every device of users.
+type ReceiptPublisher interface {
+	DeliverReceipt(ctx context.Context, rc chat.ReceiptState, users []string) error
+}
+
+// ReceiptRunner runs a receipt job on a context detached from the request, inside the receipt
+// bulkhead. It returns false, without running the job, when the bulkhead is full or the process
+// is shutting down.
+type ReceiptRunner interface {
+	Run(job func(ctx context.Context)) bool
+}
+
+// ReceiptMetrics counts receipt events.
+type ReceiptMetrics interface {
+	Shed()       // a notification was dropped because the receipt bulkhead was full
+	SenderLoad() // one sender-range lookup went to Postgres
+}
+
+// SeqReader reads the highest sequence written for a conversation from the primary.
+type SeqReader interface {
+	MaxSeq(ctx context.Context, convID int64) (int64, error)
 }

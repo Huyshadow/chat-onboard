@@ -14,6 +14,7 @@ import (
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
+	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
@@ -112,3 +113,32 @@ func (i routerInbox) Receipts(ctx context.Context, conv int64) ([]chat.ReceiptSt
 	rcpts, err := i.ib.Receipts(ctx, conv)
 	return httpchat.ReceiptsToDomain(rcpts), err
 }
+
+// MoveReceipts and MarkRead make routerInbox the appchat.Cursors adapter too, until R5 moves the
+// inbox itself.
+func (i routerInbox) MoveReceipts(ctx context.Context, user string, conv, delivered, read int64) (appchat.CursorMove, error) {
+	mv, err := i.ib.MoveReceipts(ctx, user, conv, delivered, read)
+	return appchat.CursorMove(mv), err
+}
+
+func (i routerInbox) MarkRead(ctx context.Context, user string, convID, seq int64) error {
+	return i.ib.MarkRead(ctx, user, convID, seq)
+}
+
+// routerReceipts adapts the fan-out's receipt publish to appchat.ReceiptPublisher.
+type routerReceipts struct{ f *fanout.Fanout }
+
+func (p routerReceipts) DeliverReceipt(ctx context.Context, rc chat.ReceiptState, users []string) error {
+	return p.f.DeliverReceipt(ctx, httpchat.ReceiptToContract(rc), users)
+}
+
+// routerReceiptRunner puts receipt jobs in the router's receipt bulkhead.
+type routerReceiptRunner struct{ rt *Router }
+
+func (r routerReceiptRunner) Run(job func(ctx context.Context)) bool { return r.rt.receiptJob(job) }
+
+// receiptMetrics counts receipt events under the metric names the dashboards know.
+type receiptMetrics struct{}
+
+func (receiptMetrics) Shed()       { metrics.ReceiptsShed.Add(1) }
+func (receiptMetrics) SenderLoad() { metrics.ReceiptSenderLoads.Add(1) }
