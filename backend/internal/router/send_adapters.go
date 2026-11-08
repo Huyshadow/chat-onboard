@@ -14,6 +14,7 @@ import (
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
+	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/platform/observability/trace"
@@ -97,4 +98,17 @@ func (f routerForwarder) Send(ctx context.Context, owner conversation.Owner, cmd
 	}
 	return appchat.SendResult{ClientMsgID: ack.ClientMsgID, ServerMsgID: ack.ServerMsgID,
 		ConvID: ack.ConvID, Seq: ack.Seq, TS: ack.TS}, nil
+}
+
+// routerInbox adapts the legacy Redis inbox, which speaks wire types, to appchat.InboxReader.
+type routerInbox struct{ ib *inbox.Inbox }
+
+func (i routerInbox) List(ctx context.Context, user string, limit int) ([]chat.InboxItem, error) {
+	items, err := i.ib.List(ctx, user, limit)
+	return httpchat.InboxItemsToDomain(items), err
+}
+
+func (i routerInbox) Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, error) {
+	rcpts, err := i.ib.Receipts(ctx, conv)
+	return httpchat.ReceiptsToDomain(rcpts), err
 }
