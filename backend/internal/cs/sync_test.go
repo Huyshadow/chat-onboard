@@ -3,11 +3,11 @@ package cs
 import (
 	"context"
 	"fmt"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"strings"
 	"testing"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 )
 
@@ -21,7 +21,7 @@ func TestQuoteHeavySyncOverSocket(t *testing.T) {
 	s := startStackFull(t)
 	body := strings.Repeat(`"`, 4000)
 	for i := int64(1); i <= proto.SyncPageSize; i++ {
-		if _, _, err := s.st.Append(ctx, store.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: sequencer.PartitionOf(1),
+		if _, _, err := s.st.Append(ctx, store.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: conversation.PartitionOf(1),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprint("q-", i), Body: body}); err != nil {
 			t.Fatal(err)
 		}

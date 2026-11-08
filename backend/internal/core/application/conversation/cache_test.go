@@ -1,4 +1,4 @@
-package members
+package conversation_test
 
 import (
 	"context"
@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
+	appconv "github.com/huydang/backend/internal/core/application/conversation"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
@@ -17,7 +19,7 @@ import (
 )
 
 // fixture is a cache on the test database plus a raw connection to change membership.
-func fixture(t *testing.T, ttl time.Duration, listen bool) (*Cache, *store.Store, *pgx.Conn) {
+func fixture(t *testing.T, ttl time.Duration, listen bool) (*appconv.MembershipCache, *store.Store, *pgx.Conn) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -34,7 +36,7 @@ func fixture(t *testing.T, ttl time.Duration, listen bool) (*Cache, *store.Store
 		pg.Exec(context.Background(), `DELETE FROM conv_members WHERE user_id = 'dave'`)
 		pg.Close(context.Background())
 	})
-	c := New(st, ttl)
+	c := corewire.Members(st, ttl)
 	if listen {
 		ready := make(chan struct{})
 		go c.Listen(ctx, func() { close(ready) })

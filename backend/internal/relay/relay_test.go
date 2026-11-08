@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"net"
 	"testing"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
@@ -28,7 +28,7 @@ func TestSweeperBacksOffFailingRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: sequencer.PartitionOf(1),
+	if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: conversation.PartitionOf(1),
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "r-1", Body: "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func relayFixture(t *testing.T, n int, grace time.Duration) (*Sweeper, *pgx.Conn
 	}
 	t.Cleanup(st.Close)
 	for i := 1; i <= n; i++ {
-		if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: sequencer.PartitionOf(2),
+		if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprintf("c-%d", i), Body: "x"}); err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestListenWakesSweeperAfterCommit(t *testing.T) {
 	}
 	defer st.Close()
 	for i := 1; i <= 3; i++ {
-		if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: sequencer.PartitionOf(2),
+		if _, _, err := st.Append(ctx, store.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprintf("n-%d", i), Body: "x"}); err != nil {
 			t.Fatal(err)
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/platform/auth"
 	"io"
 	"net/http"
@@ -16,7 +17,6 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/media"
-	"github.com/huydang/backend/internal/router"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
@@ -74,8 +74,8 @@ func TestUploadResumes(t *testing.T) {
 	}
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/media/"+att.MediaID, nil)
-	req.Header.Set(router.HeaderUser, "alice")
-	req.Header.Set(router.HeaderDevice, "phone")
+	req.Header.Set(proto.HeaderUser, "alice")
+	req.Header.Set(proto.HeaderDevice, "phone")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

@@ -1,11 +1,23 @@
-package sequencer
+package redis
 
 import (
 	"context"
 	"testing"
+	"time"
 
+	goredis "github.com/redis/go-redis/v9"
+
+	appchat "github.com/huydang/backend/internal/core/application/chat"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/testenv"
 )
+
+// newLeases is an ownership manager with its leases and the live-core directory in Redis, the way
+// cmd/chat wires them.
+func newLeases(rdb *goredis.Client, node, addr string, onLost func(p int), opts ...appchat.OwnershipOption) *appchat.OwnershipManager {
+	b := NewLeases(rdb)
+	return appchat.NewOwnership(node, addr, b, b, onLost, opts...)
+}
 
 // TestLeaseHandover: core A grabs every partition, core B gets none while A is alive. When A
 // shuts down cleanly and releases, B takes over with STRICTLY larger epochs, which is what
@@ -13,12 +25,12 @@ import (
 func TestLeaseHandover(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	a := NewLeases(rdb, "core-a", "http://a", nil)
-	b := NewLeases(rdb, "core-b", "http://b", nil)
+	a := newLeases(rdb, "core-a", "http://a", nil)
+	b := newLeases(rdb, "core-b", "http://b", nil)
 
 	a.Tick(ctx)
 	b.Tick(ctx)
-	for p := range Partitions {
+	for p := range conversation.Partitions {
 		if _, ok := a.Epoch(p); !ok {
 			t.Fatalf("A does not own partition %d", p)
 		}
@@ -46,7 +58,7 @@ func TestRenewFailsAfterTakeover(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
 	var lost []int
-	a := NewLeases(rdb, "core-a", "http://a", func(p int) { lost = append(lost, p) })
+	a := newLeases(rdb, "core-a", "http://a", func(p int) { lost = append(lost, p) })
 	a.Tick(ctx)
 	rdb.Set(ctx, ownerKey(5), "core-b|http://b|99", 0)
 
@@ -66,7 +78,7 @@ func TestFencedKeepsNewerEpoch(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
 	lost := 0
-	l := NewLeases(rdb, "core-a", "http://a", func(int) { lost++ })
+	l := newLeases(rdb, "core-a", "http://a", func(int) { lost++ })
 	e1, ok, err := l.TryAcquire(ctx, 3)
 	if err != nil || !ok {
 		t.Fatalf("acquire: %v %v", ok, err)
@@ -91,4 +103,22 @@ func TestFencedKeepsNewerEpoch(t *testing.T) {
 	if _, ok := l.Epoch(3); ok || lost != 1 {
 		t.Fatalf("a fence of the current epoch must drop it: held=%v lost=%d", ok, lost)
 	}
+}
+
+// TestLeasesRunAcquiresAndStops: Run is the loop cmd/chat starts. It must tick immediately (a
+// fresh core takes its partitions without waiting a RenewEvery) and return when ctx ends.
+func TestLeasesRunAcquiresAndStops(t *testing.T) {
+	rdb := testenv.Redis(t)
+	l := newLeases(rdb, "core-run", "http://run", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); l.Run(ctx) }()
+	testenv.Eventually(t, 10*time.Second, "Run to acquire every partition", func() bool { return len(l.Held()) == conversation.Partitions })
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+	l.Release(context.Background())
 }

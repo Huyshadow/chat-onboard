@@ -386,11 +386,11 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 **Interfaces:**
 - Produces: `httpchat.Config{ Node, Addr string; Send *appchat.SendService; Sync *appchat.SyncService; Inbox *appchat.InboxService; Receipts *appchat.ReceiptService; AuthSecret []byte; MaxFanouts, MaxReceipts int }`, `httpchat.New(cfg Config) *Handler`, `(*Handler) Handler() http.Handler`, `(*Handler) Wait()`, and `(*Handler) Scheduler(deliver func(ctx context.Context, m chat.Message) error, done func(ctx context.Context, conv, seq int64) error, skipFanout bool) appchat.DeliveryScheduler`. This keeps the existing bulkhead and the metrics.
 
-- [ ] **Step 1: Move the files** with `git mv`, change the package clause to `chat`, and rename `Router` to `Handler`. Adjust the moved tests' constructors to go through a test helper `newTestHandler(t, legacyDeps)` in `testutil_test.go`.
-- [ ] **Step 2: Rewrite the composition in `cmd/chat/core.go`.** `go build ./...`.
-- [ ] **Step 3: Run `go test -p 1 -race -count=1 ./internal/core/... ./cmd/chat`.** Expected: every router test name passes under the new package. Check with `scripts/ca-gate.sh R3d ./internal/core/... ./cmd/chat`, then compare names: `comm -23 <(sort old router names) <(sort new)` must print nothing.
-- [ ] **Step 4: Clean up the allowances.** Remove the code-106 rows. Update the `CLAUDE.md` trace path to `contract/proto → cs → core/adapters/http/chat → core/application/chat → core/adapters/postgres → delivery`.
-- [ ] **Step 5: Commit:** `refactor: move chat HTTP handlers into the core adapter`.
+- [x] **Step 1: Move the files** with `git mv`, change the package clause to `chat`, and rename `Router` to `Handler`. Adjust the moved tests' constructors to go through a test helper `newTestHandler(t, legacyDeps)` in `testutil_test.go`.
+- [x] **Step 2: Rewrite the composition in `cmd/chat/core.go`.** `go build ./...`.
+- [x] **Step 3: Run `go test -p 1 -race -count=1 ./internal/core/... ./cmd/chat`.** Expected: every router test name passes under the new package. Check with `scripts/ca-gate.sh R3d ./internal/core/... ./cmd/chat`, then compare names: `comm -23 <(sort old router names) <(sort new)` must print nothing.
+- [x] **Step 4: Clean up the allowances.** Remove the code-106 rows. Update the `CLAUDE.md` trace path to `contract/proto → cs → core/adapters/http/chat → core/application/chat → core/adapters/postgres → delivery`.
+- [x] **Step 5: Commit:** `refactor: move chat HTTP handlers into the core adapter`.
 
 ### Task R4: Ownership, leases and membership (code 107)
 
@@ -412,31 +412,36 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go` an
 - Produces, in `core/application/chat/ports.go`:
   ```go
   type LeaseBackend interface {
-      Acquire(ctx context.Context, p int, ttl time.Duration) (epoch int64, ok bool, err error)
-      Renew(ctx context.Context, p int, owner conversation.Owner, ttl time.Duration) (bool, error)
-      Release(ctx context.Context, p int, owner conversation.Owner) error
+      Acquire(ctx context.Context, p int, node, addr string) (epoch int64, ok bool, err error)
+      Renew(ctx context.Context, p int, me conversation.Owner) (bool, error)
+      Release(ctx context.Context, p int, me conversation.Owner) error
+      Fence(ctx context.Context, p int, me conversation.Owner, seen int64) error
       Owner(ctx context.Context, p int) (conversation.Owner, bool, error)
-      Fence(ctx context.Context, p int, epoch, seen int64) error
-      Heartbeat(ctx context.Context) error
+      Owners(ctx context.Context) ([]conversation.Owner, error)
+  }
+  // The live-core directory is a second port: leases may be in etcd while the directory stays in Redis (ZL-M8).
+  type PeerDirectory interface {
+      Heartbeat(ctx context.Context, self Peer) error
       LivePeers(ctx context.Context) ([]Peer, error)
-      Claim(ctx context.Context) error
+      Leave(ctx context.Context, self Peer) error
   }
   type Peer struct{ Node, Addr string } // copied fields from sequencer.Peer
-  func NewOwnership(node, addr string, b LeaseBackend, onLost func(p int)) *OwnershipManager
+  func NewOwnership(node, addr string, b LeaseBackend, dir PeerDirectory, onLost func(p int), opts ...OwnershipOption) *OwnershipManager
   ```
+  (Recorded deviation, R4: the single `LeaseBackend` of the first draft is split in two, `LeaseBackend` and `PeerDirectory`, because etcd holds only the leases while the directory stays in Redis. `Claim` is policy on top of `Heartbeat`/`LivePeers`, so it stays on `OwnershipManager`. `WithClock` is the one option, for the clock-skew test.)
   **Derive the method set from the actual Redis and etcd calls in `lease.go` and `etcd.go`.** If a call doesn't fit the list above, change the list in this plan first and record the change in the commit body. Never pass `*redis.Client` into application code.
 - `*OwnershipManager` exposes `Epoch`, `Owner`, `TryAcquire`, `TryAcquireWithinShare`, `Fenced`, `Held`, `Tick`, `Run` and `Release`, with the legacy `Leases` signatures. It satisfies `appchat.Ownership`.
 - Produces, in `core/application/conversation/ports.go`: `type MemberStore interface{ Members(ctx context.Context, conv int64) ([]string, error) }`. `MembershipCache` exposes `Members`, `IsMember`, `Invalidate(conv int64)` and `Loads() int64`, and satisfies `appchat.Membership`.
 
-- [ ] **Step 1: Write the failing architecture fixture test `TestOwnershipHasNoBackendImports`.** It asserts that `readGraph("../..")["internal/core/application/chat"]` contains no `go-redis` import and no `net/http` import. It must pass after the move. Then move the tests by name:
+- [x] **Step 1: Write the failing architecture fixture test `TestOwnershipHasNoBackendImports`.** It asserts that `readGraph("../..")["internal/core/application/chat"]` contains no `go-redis` import and no `net/http` import. It must pass after the move. Then move the tests by name:
   - `TestLeaseHandover`, `TestRenewFailsAfterTakeover`, `TestFencedKeepsNewerEpoch`, `TestNoRegrabAfterHandOff`, `TestGracefulStopHandsOverAtOnce`, `TestRestartRebalances`, `TestSurvivorsTakeOver`, `TestThirdCoreJoinsBalancedPair`, `TestThreeCoresConverge`, `TestLeasesRunAcquiresAndStops`, `TestClaimRefusesDuplicateNode`, `TestDirectoryIgnoresWallClockSkew`, `TestPeerMemberHasTwoFields`, `TestParsePeer*` go to `core/adapters/redis`. They are integration tests that compose `appchat.NewOwnership` with the Redis backend.
   - `TestEtcd*` and `TestNewEtcdLeasesUsesEtcdEpochs` go to `core/adapters/etcd`.
   - The members tests, including `TestLoadAfterInvalidationIsNotShared`, go to `core/application/conversation` (pure, with fakes where they exist today) and `core/adapters/redis` (pub/sub).
   - `TestHandoverUnderLoad` goes to `core/adapters/http/chat`.
   - `TestRangeAndMembers` goes to `core/adapters/postgres`, now that both `Range` (R3b) and `Members` are there.
-- [ ] **Step 2: Split policy from backend**, as in the table. `go build ./...`.
-- [ ] **Step 3: Run the tests.** `go test -p 1 -race -count=1 ./internal/core/...` with Redis and etcd. Expected: PASS with no skips.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R4 ./internal/core/... ./cmd/chat`. Remove the code-107 rows. Commit: `refactor: separate ownership and membership policy from backends`.
+- [x] **Step 2: Split policy from backend**, as in the table. `go build ./...`.
+- [x] **Step 3: Run the tests.** `go test -p 1 -race -count=1 ./internal/core/...` with Redis and etcd. Expected: PASS with no skips.
+- [x] **Step 4: Gate and commit.** `scripts/ca-gate.sh R4 ./internal/core/... ./cmd/chat`. Remove the code-107 rows. Commit: `refactor: separate ownership and membership policy from backends`.
 
 ### Task R5: Direct delivery, outbox and sweeper (code 108, milestone)
 

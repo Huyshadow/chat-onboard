@@ -1,4 +1,4 @@
-package sequencer
+package redis
 
 import (
 	"context"
@@ -7,14 +7,16 @@ import (
 	"testing"
 	"time"
 
+	appchat "github.com/huydang/backend/internal/core/application/chat"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/testenv"
 )
 
 // counts returns how many partitions each core holds, sorted, and fails if any partition has
 // two holders: the one property rebalancing must never break.
-func counts(t *testing.T, cores ...*Leases) []int {
+func counts(t *testing.T, cores ...*appchat.OwnershipManager) []int {
 	t.Helper()
-	for p := range Partitions {
+	for p := range conversation.Partitions {
 		holders := 0
 		for _, c := range cores {
 			if _, ok := c.Epoch(p); ok {
@@ -34,7 +36,7 @@ func counts(t *testing.T, cores ...*Leases) []int {
 }
 
 // tickUntil ticks every core in turn until their sorted counts equal want.
-func tickUntil(t *testing.T, want []int, rounds int, cores ...*Leases) {
+func tickUntil(t *testing.T, want []int, rounds int, cores ...*appchat.OwnershipManager) {
 	t.Helper()
 	ctx := context.Background()
 	for range rounds {
@@ -52,9 +54,9 @@ func tickUntil(t *testing.T, want []int, rounds int, cores ...*Leases) {
 // partitions forever and a third core added no capacity. Three cores now settle at 6/5/5.
 func TestThreeCoresConverge(t *testing.T) {
 	rdb := testenv.Redis(t)
-	a := NewLeases(rdb, "core-a", "http://a", nil)
-	b := NewLeases(rdb, "core-b", "http://b", nil)
-	c := NewLeases(rdb, "core-c", "http://c", nil)
+	a := newLeases(rdb, "core-a", "http://a", nil)
+	b := newLeases(rdb, "core-b", "http://b", nil)
+	c := newLeases(rdb, "core-c", "http://c", nil)
 	a.Tick(context.Background()) // a starts alone and takes everything, as after a restart
 	tickUntil(t, []int{5, 5, 6}, 10, a, b, c)
 }
@@ -65,10 +67,10 @@ func TestThreeCoresConverge(t *testing.T) {
 func TestRestartRebalances(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	a := NewLeases(rdb, "core-a", "http://a", nil)
+	a := newLeases(rdb, "core-a", "http://a", nil)
 	a.Tick(ctx)
 	before, _ := a.Epoch(15)
-	b := NewLeases(rdb, "core-b", "http://b", nil)
+	b := newLeases(rdb, "core-b", "http://b", nil)
 	tickUntil(t, []int{8, 8}, 5, a, b)
 	after, ok := b.Epoch(15)
 	if !ok || after <= before {
@@ -77,15 +79,15 @@ func TestRestartRebalances(t *testing.T) {
 }
 
 // TestSurvivorsTakeOver (ZL-M6 WP2): when one of three cores stops (crash: no release), its
-// leases and its directory entry run out after LeaseTTL, and the two survivors split all 16.
+// leases and its directory entry run out after appchat.LeaseTTL, and the two survivors split all 16.
 func TestSurvivorsTakeOver(t *testing.T) {
 	rdb := testenv.Redis(t)
-	a := NewLeases(rdb, "core-a", "http://a", nil)
-	b := NewLeases(rdb, "core-b", "http://b", nil)
-	c := NewLeases(rdb, "core-c", "http://c", nil)
+	a := newLeases(rdb, "core-a", "http://a", nil)
+	b := newLeases(rdb, "core-b", "http://b", nil)
+	c := newLeases(rdb, "core-c", "http://c", nil)
 	tickUntil(t, []int{5, 5, 6}, 10, a, b, c)
 	ctx := context.Background()
-	testenv.Eventually(t, 3*LeaseTTL, "the survivors to split 16 partitions 8/8", func() bool {
+	testenv.Eventually(t, 3*appchat.LeaseTTL, "the survivors to split 16 partitions 8/8", func() bool {
 		a.Tick(ctx)
 		b.Tick(ctx)
 		time.Sleep(100 * time.Millisecond)
@@ -94,17 +96,17 @@ func TestSurvivorsTakeOver(t *testing.T) {
 }
 
 // TestGracefulStopHandsOverAtOnce (ZL-M6 WP2): Release also leaves the directory, so the
-// survivor's share becomes 16 on its very next tick, not one LeaseTTL later.
+// survivor's share becomes 16 on its very next tick, not one appchat.LeaseTTL later.
 func TestGracefulStopHandsOverAtOnce(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	a := NewLeases(rdb, "core-a", "http://a", nil)
-	b := NewLeases(rdb, "core-b", "http://b", nil)
+	a := newLeases(rdb, "core-a", "http://a", nil)
+	b := newLeases(rdb, "core-b", "http://b", nil)
 	tickUntil(t, []int{8, 8}, 5, a, b)
 	b.Release(ctx)
 	a.Tick(ctx)
-	if n := len(a.Held()); n != Partitions {
-		t.Fatalf("after b released: a holds %d, want all %d", n, Partitions)
+	if n := len(a.Held()); n != conversation.Partitions {
+		t.Fatalf("after b released: a holds %d, want all %d", n, conversation.Partitions)
 	}
 }
 
@@ -114,10 +116,10 @@ func TestGracefulStopHandsOverAtOnce(t *testing.T) {
 // below floor, until the split is 6/5/5.
 func TestThirdCoreJoinsBalancedPair(t *testing.T) {
 	rdb := testenv.Redis(t)
-	a := NewLeases(rdb, "core-a", "http://a", nil)
-	b := NewLeases(rdb, "core-b", "http://b", nil)
+	a := newLeases(rdb, "core-a", "http://a", nil)
+	b := newLeases(rdb, "core-b", "http://b", nil)
 	tickUntil(t, []int{8, 8}, 5, a, b)
-	c := NewLeases(rdb, "core-c", "http://c", nil)
+	c := newLeases(rdb, "core-c", "http://c", nil)
 	c.Heartbeat(context.Background()) // c is live before a and b tick again, as when it starts between ticks
 	tickUntil(t, []int{5, 5, 6}, 10, a, b, c)
 }
@@ -129,16 +131,19 @@ func TestThirdCoreJoinsBalancedPair(t *testing.T) {
 func TestNoRegrabAfterHandOff(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	a := NewLeases(rdb, "core-a", "http://a", nil)
-	b := NewLeases(rdb, "core-b", "http://b", nil)
+	a := newLeases(rdb, "core-a", "http://a", nil)
+	b := newLeases(rdb, "core-b", "http://b", nil)
 	tickUntil(t, []int{8, 8}, 5, a, b)
-	c := NewLeases(rdb, "core-c", "http://c", nil)
+	c := newLeases(rdb, "core-c", "http://c", nil)
 	c.Heartbeat(ctx)
+	before := a.Held()
 	a.Tick(ctx) // a sheds to ceil, then hands one more over for c
 	a.Tick(ctx)
+	// The partition a gave away is one it held before and no longer holds; the cooldown that
+	// stops it re-grabbing is the policy's own (justHandedOff), observed here through behaviour.
 	var given int = -1
-	for p := range Partitions {
-		if a.justHandedOff(p) {
+	for _, p := range before {
+		if _, ok := a.Epoch(p); !ok {
 			given = p
 		}
 	}
@@ -168,22 +173,22 @@ func TestNoRegrabAfterHandOff(t *testing.T) {
 func TestDirectoryIgnoresWallClockSkew(t *testing.T) {
 	ctx := context.Background()
 	rdb := testenv.Redis(t)
-	l1 := NewLeases(rdb, "core-1", "http://1", nil)
-	l2 := NewLeases(rdb, "core-2", "http://2", nil)
-	l2.wall = func() time.Time { return time.Now().Add(-time.Hour) }
+	l1 := newLeases(rdb, "core-1", "http://1", nil)
+	l2 := newLeases(rdb, "core-2", "http://2", nil, appchat.WithClock(func() time.Time { return time.Now().Add(-time.Hour) }))
+
 	if err := l1.Heartbeat(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := l2.Heartbeat(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, l := range []*Leases{l1, l2} {
+	for name, l := range map[string]*appchat.OwnershipManager{"core-1": l1, "core-2": l2} {
 		peers, err := l.LivePeers(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(peers) != 2 {
-			t.Fatalf("%s sees %d live cores (%v), want 2 whatever the clocks say", l.node, len(peers), peers)
+			t.Fatalf("%s sees %d live cores (%v), want 2 whatever the clocks say", name, len(peers), peers)
 		}
 	}
 }

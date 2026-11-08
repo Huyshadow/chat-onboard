@@ -2,17 +2,17 @@ package load
 
 import (
 	"context"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/cs"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/router"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 )
@@ -30,10 +30,10 @@ func startStack(t *testing.T) string {
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
 	ib := inbox.New(rdb)
-	seq := sequencer.New(st)
-	leases := sequencer.NewLeases(rdb, "core-1", "http://unused", seq.Forget)
+	seq := appchat.NewSequencer(st.Messages())
+	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
-	rt := router.New(router.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
+	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
 		Leases: leases, Fanout: fanout.New(st, reg, ib, rdb), Inbox: ib})
 	core := httptest.NewServer(rt.Handler())
 	t.Cleanup(core.Close)

@@ -1,9 +1,13 @@
-package router
+package chat_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/huydang/backend/cmd/chat/corewire"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,7 +18,6 @@ import (
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/relay"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
@@ -42,30 +45,30 @@ func newEnv(t *testing.T) *env {
 
 // startCore runs a full core (router + sequencer + leases + fan-out) on an httptest server.
 // The handler is wired after the server starts because the leases need the server's URL.
-func (e *env) startCore(t *testing.T, node string) (*httptest.Server, *sequencer.Leases) {
+func (e *env) startCore(t *testing.T, node string) (*httptest.Server, *appchat.OwnershipManager) {
 	t.Helper()
 	srv, leases, _ := e.startCoreWith(t, node, false)
 	return srv, leases
 }
 
 // startCoreWith is startCore with the chaos switch and access to the Router.
-func (e *env) startCoreWith(t *testing.T, node string, skipFanout bool) (*httptest.Server, *sequencer.Leases, *Router) {
+func (e *env) startCoreWith(t *testing.T, node string, skipFanout bool) (*httptest.Server, *appchat.OwnershipManager, *corewire.Core) {
 	t.Helper()
-	return e.startCoreConf(t, node, func(c *Config) { c.SkipFanout = skipFanout })
+	return e.startCoreConf(t, node, func(c *corewire.Config) { c.SkipFanout = skipFanout })
 }
 
-// startCoreConf is startCore with any Config field changed by tweak before the Router is built.
-func (e *env) startCoreConf(t *testing.T, node string, tweak func(*Config)) (*httptest.Server, *sequencer.Leases, *Router) {
+// startCoreConf is startCore with any corewire.Config field changed by tweak before the Router is built.
+func (e *env) startCoreConf(t *testing.T, node string, tweak func(*corewire.Config)) (*httptest.Server, *appchat.OwnershipManager, *corewire.Core) {
 	t.Helper()
 	var h http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	ib := inbox.New(e.rdb)
-	seq := sequencer.New(e.st)
-	leases := sequencer.NewLeases(e.rdb, node, srv.URL, seq.Forget)
-	cfg := Config{Node: node, Addr: srv.URL, Store: e.st, Seq: seq, Leases: leases,
+	seq := appchat.NewSequencer(e.st.Messages())
+	leases := corewire.RedisLeases(e.rdb, node, srv.URL, seq.Forget)
+	cfg := corewire.Config{Node: node, Addr: srv.URL, Store: e.st, Seq: seq, Leases: leases,
 		Fanout: fanout.New(e.st, e.reg, ib, e.rdb), Inbox: ib}
 	tweak(&cfg)
-	rt := New(cfg)
+	rt := corewire.New(cfg)
 	h = rt.Handler()
 	t.Cleanup(func() { srv.Close(); rt.Wait() })
 	return srv, leases, rt
@@ -76,8 +79,8 @@ func post(t *testing.T, base, path, user, device string, in, out any) int {
 	t.Helper()
 	body, _ := json.Marshal(in)
 	req, _ := http.NewRequest(http.MethodPost, base+path, bytes.NewReader(body))
-	req.Header.Set(HeaderUser, user)
-	req.Header.Set(HeaderDevice, device)
+	req.Header.Set(httpchat.HeaderUser, user)
+	req.Header.Set(httpchat.HeaderDevice, device)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +184,7 @@ func TestForwardToOwner(t *testing.T) {
 	if ack.Seq != 1 {
 		t.Fatalf("ack = %+v", ack)
 	}
-	if _, owns := leases2.Epoch(sequencer.PartitionOf(1)); owns {
+	if _, owns := leases2.Epoch(conversation.PartitionOf(1)); owns {
 		t.Fatal("core-2 should not own the partition")
 	}
 }
@@ -321,8 +324,8 @@ func TestOutOfOrderIs409(t *testing.T) {
 	srv, _ := e.startCore(t, "core-1")
 	body, _ := json.Marshal(proto.SendMsg{ConvID: 1, ClientMsgID: "o-2", Body: "hi", DevSeq: 2})
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/send", bytes.NewReader(body))
-	req.Header.Set(HeaderUser, "alice")
-	req.Header.Set(HeaderDevice, "phone")
+	req.Header.Set(httpchat.HeaderUser, "alice")
+	req.Header.Set(httpchat.HeaderDevice, "phone")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

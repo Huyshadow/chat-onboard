@@ -1,9 +1,10 @@
-package router
+package chat_test
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"net/http"
 	"testing"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/redis/go-redis/v9"
 )
@@ -107,7 +107,7 @@ func TestSnapshotOnFinalPageOnly(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
 	for i := int64(1); i <= proto.SyncPageSize; i++ {
-		if _, _, err := e.st.Append(ctx, store.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: sequencer.PartitionOf(1),
+		if _, _, err := e.st.Append(ctx, store.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: conversation.PartitionOf(1),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprint("p-", i), Body: "x"}); err != nil {
 			t.Fatal(err)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/e2ee"
 	"github.com/huydang/backend/internal/fanout"
@@ -22,8 +24,6 @@ import (
 	"github.com/huydang/backend/internal/keys"
 	"github.com/huydang/backend/internal/media"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/router"
-	"github.com/huydang/backend/internal/sequencer"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
@@ -52,10 +52,10 @@ func startE2E(t *testing.T) e2eStack {
 	rdb := testenv.Redis(t)
 	reg := registry.New(rdb)
 	ib := inbox.New(rdb)
-	seq := sequencer.New(st)
-	leases := sequencer.NewLeases(rdb, "core-1", "http://unused", seq.Forget)
+	seq := appchat.NewSequencer(st.Messages())
+	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
-	rt := router.New(router.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq, Leases: leases,
+	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq, Leases: leases,
 		Fanout: fanout.New(st, reg, ib, rdb), Inbox: ib})
 	mux := http.NewServeMux()
 	mux.Handle("/", rt.Handler())
