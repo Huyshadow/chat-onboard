@@ -3,6 +3,7 @@
 .tools/
 .run/
 node_modules/
+.ua/
 *.log
 .env
 .env.*
