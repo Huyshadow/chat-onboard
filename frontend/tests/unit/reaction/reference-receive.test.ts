@@ -136,6 +136,34 @@ describe('reference client receive path', () => {
     expect(b.frameOf('c1', 3)).toEqual({ frameId: null, revision: 0, status: 'confirmed' });
   });
 
+  it('ready() resolves only after the catch-up of every synced conversation, with no quiesce', async () => {
+    const clock = createFakeScheduler();
+    const server = createServer(1, clock);
+    server.core.addMember('c2', 'u2');
+    server.core.seedMessages('c2', 4);
+    const store = createReferenceStore();
+    const b = createReferenceClient({ actor: devB, server, store, clock, random: rng(3), convIds: ['c1', 'c2'] });
+    await b.ready();
+    expect(store.snapshot().cursors.get('c1')).toBe(SEEDED);
+    expect(store.snapshot().cursors.get('c2')).toBe(4);
+    expect(store.snapshot().messages.size).toBe(SEEDED + 4);
+    // The minimum over the synced conversations.
+    expect(b.stats().eventCursor).toBe(4);
+  });
+
+  it('ready() does not wait for a catch-up while the app is offline', async () => {
+    const clock = createFakeScheduler();
+    const server = createServer(1, clock);
+    const store = createReferenceStore();
+    const b = createReferenceClient({ actor: devB, server, store, clock, random: rng(3), convIds: ['c1'] });
+    await b.setOnline(false);
+    await b.ready();
+    expect(b.stats().eventCursor).toBe(0);
+    await b.setOnline(true);
+    await b.quiesce();
+    expect(b.stats().eventCursor).toBe(SEEDED);
+  });
+
   it("shows a peer's select as confirmed at the new revision, fires onFrameChange once and plays nothing", async () => {
     const { a, b } = await setup();
     const seen = changesOf(b);

@@ -655,6 +655,11 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
 
   load();
 
+  // A conversation that holds every event it knows of: nothing fetching, paused or buffered, and the cursor at the target.
+  function caughtUp(sync: ConvSync): boolean {
+    return !sync.fetching && !sync.waiting && !sync.paused && sync.through === null && sync.buffer.size === 0 && sync.cursor >= sync.target;
+  }
+
   // Work this client still has to do: a reconnect pending, or with the link up, an op to send or a
   // conversation that is catching up, paused with a retry scheduled, or holding buffered events.
   function inFlight(): boolean {
@@ -668,10 +673,18 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
   }
 
   return {
-    ready() {
+    // Connects, then steps virtual time until every synced conversation has caught up (like quiesce, bounded).
+    // While the app is offline there is nothing to catch up on, so it resolves at once.
+    async ready() {
       started = true;
       connect();
-      return Promise.resolve();
+      const start = clock.now();
+      for (let round = 0; round < QUIESCE_ROUNDS && clock.now() - start <= QUIESCE_MAX_MS; round += 1) {
+        if (!online || (link && [...syncs.values()].every(caughtUp))) return;
+        clock.advance(QUIESCE_STEP_MS);
+        await Promise.resolve();
+      }
+      throw new Error('did not catch up');
     },
     select(convId, messageSeq, frameId) {
       tap(convId, messageSeq, frameId);

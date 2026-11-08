@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { recordCheck, renderMarkdown, summarize, type Check, type Row } from '../../helpers/reaction/report';
+import { recordCheck, renderMarkdown, summarize, writeReport, type Check, type Row } from '../../helpers/reaction/report';
 
 const expected: Record<Row, string[]> = {
   animation: ['a', 'b'],
@@ -68,5 +68,17 @@ describe('report', () => {
     const idx = ['animation', 'spam', 'sync', 'o2o', 'dal'].map((r) => md.indexOf(`| ${r} |`));
     expect(idx.every((i) => i > 0)).toBe(true);
     expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+  });
+
+  it('writeReport writes kr1-report.json and kr1-report.md', () => {
+    const out = join(dir, 'out', 'nested');
+    const checks = [check('animation', 'a', 'pass')];
+    const rows = summarize(checks, expected);
+    writeReport(out, rows, checks);
+    const json = JSON.parse(readFileSync(join(out, 'kr1-report.json'), 'utf8')) as { generatedAt: string; rows: unknown; checks: unknown };
+    expect(Number.isNaN(Date.parse(json.generatedAt))).toBe(false);
+    expect(json.rows).toEqual(rows);
+    expect(json.checks).toEqual(checks);
+    expect(readFileSync(join(out, 'kr1-report.md'), 'utf8')).toBe(renderMarkdown(rows));
   });
 });

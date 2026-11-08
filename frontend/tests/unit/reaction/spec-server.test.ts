@@ -89,6 +89,20 @@ describe('createSpecServer', () => {
     expect(b.frames.filter((f) => f.type === 'ACK')).toHaveLength(0);
   });
 
+  it('inject applies at once, fans the event out to member links and returns the reply without sending it', () => {
+    const a = connect(u1d1);
+    const c = connect(u2);
+    const o = connect(outsider);
+    const reply = server.inject(u1d1, select('o1', '1'));
+    expect(reply).toMatchObject({ type: 'ACK', outcome: 'APPLIED', op_id: 'o1' });
+    expect(server.core.inspect().ops.get('o1')).toBeDefined();
+    clock.advance(1000);
+    expect(events(a)).toHaveLength(1);
+    expect(events(c)).toHaveLength(1);
+    expect(events(o)).toHaveLength(0);
+    expect(a.frames.filter((f) => f.type === 'ACK')).toHaveLength(0);
+  });
+
   it('hands out copies so a client cannot corrupt server history', () => {
     const a = connect(u1d1);
     a.link.send(select('o1', '1'));

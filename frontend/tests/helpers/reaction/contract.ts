@@ -18,10 +18,14 @@ export interface HarnessStats {
   // or loaded from history). Must stay 0; plays for the user's own click are not counted.
   playCalls: number;
   outboxSize: number;
+  // The minimum event cursor over the conversations the app syncs (E2EBootstrap.conversations). With one
+  // conversation that is its cursor; after catch-up it equals that conversation's server high-water mark.
   eventCursor: number;
 }
 
 export interface ReactionHarnessClient {
+  // Resolves once the socket is connected and the app has caught up on every conversation in
+  // E2EBootstrap.conversations (cursor at the server high-water mark at that time).
   ready(): Promise<void>;
   select(convId: string, messageSeq: number, frameId: string): void;
   remove(convId: string, messageSeq: number): void;
@@ -39,6 +43,9 @@ export interface E2EBootstrap {
   assetBaseUrl: string;
   userId: string;
   deviceId: string;
+  // The conversations the app syncs, and exactly those. The wire protocol has no frame announcing which
+  // conversations exist, so a client that connects and goes offline at once could never learn them otherwise.
+  conversations: string[];
 }
 
 export const KR1 = {

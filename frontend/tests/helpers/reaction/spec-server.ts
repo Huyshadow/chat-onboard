@@ -1,5 +1,5 @@
 import type { Scheduler } from '../../../src/platform/scheduler';
-import type { ServerEvent, ServerFrame, WireOp } from './contract';
+import type { AckFrame, RejectFrame, ServerEvent, ServerFrame, WireOp } from './contract';
 import { createSpecCore, type Actor, type SpecCore } from './spec-core';
 
 export interface Faults {
@@ -38,6 +38,8 @@ export interface SpecServer {
   ): void;
   fetchMessage(actor: Actor, req: { convId: string; seq: number }, cb: (r: MessageReply) => void): void;
   failFetch(nth: number): void;
+  // Applies an op now, fans its event out like a normal accepted op; the reply goes to no link.
+  inject(actor: Actor, op: WireOp): AckFrame | RejectFrame;
 }
 
 interface Link {
@@ -123,6 +125,10 @@ export function createSpecServer(o: SpecServerOptions): SpecServer {
     });
   }
 
+  function fanOut(event: ServerEvent) {
+    for (const other of [...links]) if (core.isMember(other.actor, event.conversation_id)) deliver(other, event);
+  }
+
   function fetchLater<T>(compute: () => T, cb: (r: T | { ok: false }) => void) {
     fetchCount += 1;
     const fail = failing.delete(fetchCount);
@@ -147,7 +153,7 @@ export function createSpecServer(o: SpecServerOptions): SpecServer {
             const { reply, event } = core.apply(actor, sent, o.now());
             deliver(link, reply);
             if (!event) return;
-            for (const other of [...links]) if (core.isMember(other.actor, event.conversation_id)) deliver(other, event);
+            fanOut(event);
           }, latency());
         },
         close() {
@@ -173,6 +179,11 @@ export function createSpecServer(o: SpecServerOptions): SpecServer {
     },
     failFetch(nth) {
       failing.add(fetchCount + nth);
+    },
+    inject(actor, op) {
+      const { reply, event } = core.apply(actor, structuredClone(op), o.now());
+      if (event) fanOut(event);
+      return reply;
     },
   };
 }
