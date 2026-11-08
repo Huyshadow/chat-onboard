@@ -1,7 +1,5 @@
 package chat
 
-import "github.com/huydang/backend/internal/domain/conversation"
-
 type Attachment struct {
 	MediaID string
 	Name    string
@@ -30,9 +28,3 @@ type Message struct {
 	Recalled                                bool
 	Sealed                                  []byte
 }
-type Receipt struct {
-	ConvID, UpToSeq int64
-	User, Device    string
-}
-
-var _ = conversation.Partitions

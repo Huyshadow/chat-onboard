@@ -18,9 +18,13 @@ import (
 // These fixtures name the regressions this checker must reject. Keeping them under
 // testdata lets us parse invalid dependencies without compiling them into the binary.
 func TestDependencyCheckerRejectsForbiddenFixtures(t *testing.T) {
-	for _, name := range []string{"domain-postgres", "application-proto", "server-crypto"} {
+	for _, name := range []string{"domain-postgres", "application-proto", "application-contract", "application-sibling", "application-sdk", "unit-cross", "client-to-core", "tools-to-core", "platform-redis", "server-crypto"} {
 		t.Run(name, func(t *testing.T) {
-			graph, err := readGraph("testdata/" + name)
+			fixture := name
+			if name == "application-proto" {
+				fixture = "application-contract"
+			}
+			graph, err := readGraph("testdata/" + fixture)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -28,6 +32,16 @@ func TestDependencyCheckerRejectsForbiddenFixtures(t *testing.T) {
 				t.Fatal("forbidden dependency was accepted")
 			}
 		})
+	}
+}
+
+func TestDependencyCheckerAcceptsAllowedFixture(t *testing.T) {
+	graph, err := readGraph("testdata/allowed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, issue := range violations(graph, nil) {
+		t.Error(issue)
 	}
 }
 
@@ -192,7 +206,7 @@ func readAllowances(path string) (map[string]int, error) {
 	out := map[string]int{}
 	for _, row := range rows {
 		edge := row.Package + " -> " + row.Import
-		if row.Task < 1 || row.Task > 14 || row.Package == "" || row.Import == "" || out[edge] != 0 {
+		if row.Task < 100 || row.Task > 116 || row.Package == "" || row.Import == "" || out[edge] != 0 {
 			return nil, fmt.Errorf("invalid or duplicate legacy edge: %+v", row)
 		}
 		out[edge] = row.Task
@@ -203,61 +217,65 @@ func readAllowances(path string) (map[string]int, error) {
 func within(path, parent string) bool { return path == parent || strings.HasPrefix(path, parent+"/") }
 func standard(imp string) bool        { return !strings.Contains(strings.Split(imp, "/")[0], ".") }
 
-// Keep the final matrix explicit. Legacy edges are accepted only for legacy
-// sources: a new domain/application package cannot borrow an old exception.
+type place struct{ Unit, Layer string }
+
+func classify(pkg string) place {
+	for _, layer := range []string{"domain", "contract", "platform", "testenv", "tools"} {
+		if within(pkg, "internal/"+layer) {
+			return place{"", layer}
+		}
+	}
+	if within(pkg, "cmd") {
+		return place{"", "cmd"}
+	}
+	if within(pkg, "migrations") {
+		return place{"", "migrations"}
+	}
+	for _, unit := range []string{"core", "cs", "client"} {
+		for _, layer := range []string{"application", "adapters"} {
+			if within(pkg, "internal/"+unit+"/"+layer) {
+				return place{unit, layer}
+			}
+		}
+	}
+	return place{"", "legacy"}
+}
+
+// The matrix is explicit; only legacy packages may use recorded exceptions.
 func permitted(pkg, imp string) bool {
+	src := classify(pkg)
+	local := strings.HasPrefix(imp, module)
+	dst := strings.TrimPrefix(imp, module)
+	target := classify(dst)
+	if local && target.Layer == "testenv" && src.Layer != "testenv" {
+		return false
+	}
 	if standard(imp) {
 		return imp != "C"
 	}
-	dst := strings.TrimPrefix(imp, module)
-	local := strings.HasPrefix(imp, module)
-	if local && within(dst, "internal/testenv") {
-		return false
-	}
-	domain := local && within(dst, "internal/domain")
-	ports := local && within(dst, "internal/application/ports")
-	pure := local && (dst == "internal/platform/breaker" || dst == "internal/platform/ring")
-	switch {
-	case within(pkg, "internal/testenv"):
-		// Test fixture implementations remain I/O-capable; inbound production
-		// imports of testenv were rejected above.
+	switch src.Layer {
+	case "cmd", "testenv":
 		return true
-	case within(pkg, "cmd"):
-		return true
-	case !layered(pkg):
-		// Legacy outer packages may bridge into the new layers during migration.
-		return local && (within(dst, "internal/domain") || within(dst, "internal/application") || within(dst, "internal/infrastructure") || within(dst, "internal/adapter") || within(dst, "internal/platform") || within(dst, "internal/contract"))
-	case within(pkg, "internal/domain"), within(pkg, "internal/application/ports"):
-		return domain
-	case within(pkg, "internal/application"):
-		// Same-feature helpers and shared ports are allowed; cross-feature
-		// cooperation crosses a port instead of a concrete service import.
-		parts := strings.Split(pkg, "/")
-		return domain || ports || pure || (local && (within(pkg, "internal/application/load") || within(pkg, "internal/application/simulation")) && within(dst, "internal/application/client")) || (local && len(parts) >= 3 && within(dst, strings.Join(parts[:3], "/")))
-	case within(pkg, "internal/platform/httpx"):
-		return local && within(dst, "internal/contract")
-	case within(pkg, "internal/contract"), within(pkg, "internal/platform"):
-		return false
-	case within(pkg, "internal/adapter"):
-		return domain || (local && (within(dst, "internal/application") || within(dst, "internal/contract") || within(dst, "internal/platform") || within(dst, "internal/adapter")))
-	case within(pkg, "internal/infrastructure"):
-		return !local || domain || ports || (local && (within(dst, "internal/contract") || within(dst, "internal/infrastructure") || within(dst, "internal/platform") || dst == "migrations"))
-	case pkg == "migrations":
-		return false
+	case "legacy":
+		return legacyBridge(pkg, imp)
+	case "domain":
+		return local && target.Layer == "domain"
+	case "contract":
+		return local && target.Layer == "contract"
+	case "platform":
+		return (local && target.Layer == "contract") || imp == "github.com/google/uuid"
+	case "application":
+		return (local && (target.Layer == "domain" || dst == "internal/platform/breaker" || dst == "internal/platform/ring" || dst == pkg)) || imp == "github.com/google/uuid" || imp == "golang.org/x/sync/singleflight"
+	case "adapters":
+		return !local || target.Layer == "domain" || target.Layer == "contract" || target.Layer == "platform" || (target.Unit == src.Unit && (target.Layer == "application" || target.Layer == "adapters")) || (src.Unit == "core" && target.Layer == "migrations")
+	case "tools":
+		return !local || target.Unit == "client" || target.Layer == "domain" || target.Layer == "contract" || target.Layer == "platform"
 	default:
-		// Unmigrated packages may consume the new wire contract immediately.
-		return local && within(dst, "internal/contract")
+		return false
 	}
 }
 
-func layered(pkg string) bool {
-	for _, root := range []string{"internal/domain", "internal/application", "internal/adapter", "internal/infrastructure", "internal/platform", "internal/contract"} {
-		if within(pkg, root) {
-			return true
-		}
-	}
-	return false
-}
+func layered(pkg string) bool { return classify(pkg).Layer != "legacy" }
 
 func violations(graph importGraph, legacy map[string]int) []string {
 	var issues []string
@@ -279,16 +297,12 @@ func violations(graph importGraph, legacy map[string]int) []string {
 }
 
 func serverRoot(pkg string) bool {
-	for _, root := range []string{
-		"internal/router", "internal/cs", "internal/store", "internal/sequencer", "internal/fanout", "internal/relay", "internal/media", "internal/keys", "internal/members", "internal/inbox", "internal/registry", "internal/auth",
-		"internal/application/chat", "internal/application/conversation", "internal/application/delivery", "internal/application/media", "internal/application/identity", "internal/application/audit", "internal/application/stats",
-		"internal/adapter/http/chat", "internal/adapter/http/media", "internal/adapter/http/keys", "internal/adapter/http/ops", "internal/adapter/tcp",
-	} {
+	for _, root := range []string{"internal/router", "internal/store", "internal/sequencer", "internal/fanout", "internal/relay", "internal/media", "internal/keys", "internal/members", "internal/inbox", "internal/registry"} {
 		if within(pkg, root) {
 			return true
 		}
 	}
-	return false
+	return pkg == "internal/cs" || within(pkg, "internal/core") || within(pkg, "internal/cs/application") || within(pkg, "internal/cs/adapters")
 }
 
 // Walk transitively: a wrapper around clientcrypto is still a crypto dependency.
@@ -312,7 +326,7 @@ func serverCryptoViolations(graph importGraph) []string {
 					continue
 				}
 				next := append(append([]string{}, path...), dst)
-				if within(dst, "internal/e2ee") || within(dst, "internal/infrastructure/security/clientcrypto") {
+				if within(dst, "internal/e2ee") || within(dst, "internal/client/adapters/e2ee") || within(dst, "internal/client/adapters/cryptosession") {
 					issues = append(issues, "server imports client crypto: "+strings.Join(next, " -> "))
 				} else {
 					visit(dst, next)
@@ -328,7 +342,7 @@ func serverCryptoViolations(graph importGraph) []string {
 // Legacy wrappers are outer migration adapters. They must be able to delegate
 // inward without adding an exception, while new inner layers stay strict.
 func TestLegacyBridgesCanDependOnMigratedLayers(t *testing.T) {
-	for _, dst := range []string{"domain/chat", "application/chat", "infrastructure/postgres", "adapter/http/chat", "platform/ring"} {
+	for _, dst := range []string{"domain/chat", "core/application/chat", "core/adapters/postgres", "client/application", "platform/ring", "contract/proto"} {
 		graph := importGraph{"internal/router": {module + "internal/" + dst: true}}
 		if issues := violations(graph, nil); len(issues) != 0 {
 			t.Errorf("legacy inward bridge %s: %v", dst, issues)
@@ -337,13 +351,9 @@ func TestLegacyBridgesCanDependOnMigratedLayers(t *testing.T) {
 }
 
 func legacyBridge(pkg, imp string) bool {
-	if layered(pkg) {
+	if classify(pkg).Layer != "legacy" || !strings.HasPrefix(imp, module) {
 		return false
 	}
-	for _, root := range []string{"internal/domain", "internal/application", "internal/infrastructure", "internal/adapter", "internal/platform"} {
-		if within(imp, root) {
-			return true
-		}
-	}
-	return false
+	target := classify(strings.TrimPrefix(imp, module))
+	return target.Unit != "" || target.Layer == "domain" || target.Layer == "contract" || target.Layer == "platform" || target.Layer == "tools"
 }
