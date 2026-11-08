@@ -303,19 +303,19 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
   6. `Deliver.Schedule`.
   7. Return the result.
 
-- [ ] **Step 1: Pin the existing behaviour.** Run `go test -p 1 -race -count=1 ./internal/router` and record the pass list, which includes `TestNonMemberIsForbidden`, `TestForwardToOwner`, `TestForwardIsResigned`, `TestRecallForwardedKeepsNotAllowed`, `TestOutOfOrderIs409`, and the e2ee and attachment tests.
-- [ ] **Step 2: Write the failing tests in `send_test.go`.**
+- [x] **Step 1: Pin the existing behaviour.** Run `go test -p 1 -race -count=1 ./internal/router` and record the pass list, which includes `TestNonMemberIsForbidden`, `TestForwardToOwner`, `TestForwardIsResigned`, `TestRecallForwardedKeepsNotAllowed`, `TestOutOfOrderIs409`, and the e2ee and attachment tests.
+- [x] **Step 2: Write the failing tests in `send_test.go`.**
   - `TestForwardedRequestNeverForwardsAgain`: the fake Ownership says another node owns the partition and `Forwarded=true`. Assert `ErrRetry` and zero Forwarder calls.
   - `TestCancelledRequestStillDelivers`: cancel the ctx inside the fake `Deliver.Schedule`, and assert Schedule was called once with the committed message. The scheduler implementation must detach; that is asserted in R5.
   - `TestSendOrderOfChecks`: a table test. Not a member gives `ErrForbidden` before any mode or attachment call. A mode error gives `ErrRetry`. An unusable attachment gives `ErrAttachmentUnusable` before any ownership call.
   - `TestFencedHealsAndRetries`: Append returns `conversation.ErrFenced`. Assert `Fenced(p, epoch, seen)` is called and `ErrRetry` is returned.
 
   Add `TestMessageMappingRoundTrip` to `core/adapters/http/chat/mapping_test.go`. It covers a nil versus a set attachment, nil versus empty `Sealed`, `Kind ""`, and `TS` in ms, and asserts that domain to contract and back gives a `reflect.DeepEqual` match. Expected: compile failure.
-- [ ] **Step 3: Implement `send.go`, `modes.go`, `errors.go` and `ports.go`.** Run `go test -count=1 ./internal/core/application/chat`. Expected: PASS.
-- [ ] **Step 4: Rewire the router** as described under Files. In `cmd/chat/core.go` nothing changes yet, because `router.New` builds the service internally from `Config`.
-- [ ] **Step 5: Run the router tests.** `go test -p 1 -race -count=1 ./internal/router`. Expected: the same pass list as Step 1.
-- [ ] **Step 6: Gate.** `scripts/ca-gate.sh R3a ./internal/core/... ./internal/router ./internal/sequencer ./cmd/chat`.
-- [ ] **Step 7: Commit:** `refactor: extract the SEND use case from HTTP routing`.
+- [x] **Step 3: Implement `send.go`, `modes.go`, `errors.go` and `ports.go`.** Run `go test -count=1 ./internal/core/application/chat`. Expected: PASS.
+- [x] **Step 4: Rewire the router** as described under Files. In `cmd/chat/core.go` nothing changes yet, because `router.New` builds the service internally from `Config`.
+- [x] **Step 5: Run the router tests.** `go test -p 1 -race -count=1 ./internal/router`. Expected: the same pass list as Step 1.
+- [x] **Step 6: Gate.** `scripts/ca-gate.sh R3a ./internal/core/... ./internal/router ./internal/sequencer ./cmd/chat`.
+- [x] **Step 7: Commit:** `refactor: extract the SEND use case from HTTP routing`.
 
 ### Task R3b: Move SYNC and INBOX (code 104)
 

@@ -13,7 +13,6 @@
 package router
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,7 +24,10 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/domain/chat"
+	identitydom "github.com/huydang/backend/internal/domain/identity"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/platform/auth"
@@ -151,7 +153,7 @@ type Router struct {
 	closed bool
 	bg     sync.WaitGroup
 
-	modes e2eeModes // ZL-M7: which conversations are end-to-end encrypted
+	send *appchat.SendService // the SEND use case (core/application/chat)
 }
 
 // New builds a Router. The HTTP client is for forwarding to the owner core; its short
@@ -170,10 +172,15 @@ func New(cfg Config) *Router {
 	if cfg.Members == nil {
 		cfg.Members = cfg.Store
 	}
-	return &Router{cfg: cfg, client: httpx.NewClient(forwardTimeout), slots: make(chan struct{}, cfg.MaxFanouts),
+	rt := &Router{cfg: cfg, client: httpx.NewClient(forwardTimeout), slots: make(chan struct{}, cfg.MaxFanouts),
 		receipts: make(chan struct{}, cfg.MaxReceipts), senders: newSenderCache(),
-		breakers: breaker.NewSet(breaker.DefaultThreshold, breaker.DefaultCooldown, time.Now),
-		modes:    e2eeModes{on: map[int64]bool{}, off: map[int64]time.Time{}}}
+		breakers: breaker.NewSet(breaker.DefaultThreshold, breaker.DefaultCooldown, time.Now)}
+	rt.send = appchat.NewSendService(appchat.SendDeps{
+		Node: cfg.Node, Members: cfg.Members, Modes: cfg.Store, Attachments: routerAttachments{cfg.Store},
+		Owners: cfg.Leases, Epochs: cfg.Store, Seq: cfg.Seq.Core(),
+		Forward: routerForwarder{rt}, Deliver: routerScheduler{rt},
+	})
+	return rt
 }
 
 // Handler exposes the four endpoints. All are POST with a JSON body, mirroring the frame
@@ -264,10 +271,10 @@ func (rt *Router) runIn(slots chan struct{}, job func(ctx context.Context)) bool
 
 // errRetry marks failures where the client should simply resend: nothing harmful happened,
 // and dedupe makes the resend safe. It maps to HTTP 503 + code "retry".
-var errRetry = errors.New("retry")
+var errRetry = appchat.ErrRetry
 
 // errBadRequest marks a request that will never succeed as sent (HTTP 400).
-var errBadRequest = errors.New("bad request")
+var errBadRequest = appchat.ErrBadRequest
 
 // identity reads the authenticated user/device the CS attached. Missing headers mean a
 // caller other than our CS, so refuse.
@@ -309,27 +316,11 @@ func (rt *Router) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, in.ClientMsgID)
 		return
 	}
-	if !rt.authorize(w, r.Context(), in.ConvID, user, in.ClientMsgID) {
-		return
-	}
-	if !rt.modeAllows(w, r.Context(), in) {
-		return
-	}
-	// The attachment is checked and rewritten HERE, on whichever core received the SEND, and
-	// again on the owner if we forward. What gets stored is the server's version (ZL-M3).
-	if in.Attachment != nil {
-		att, err := rt.cfg.Store.AttachmentFor(r.Context(), user, *in.Attachment)
-		if errors.Is(err, store.ErrMediaUnusable) {
-			writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, in.ClientMsgID)
-			return
-		}
-		if err != nil {
-			writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, in.ClientMsgID)
-			return
-		}
-		in.Attachment = &att
-	}
-	ack, err := rt.sequence(r, user, device, in)
+	res, err := rt.send.Execute(r.Context(), appchat.SendCommand{
+		Caller:    identitydom.Caller{User: user, Device: device},
+		Message:   httpchat.SendToDomain(in),
+		Forwarded: r.Header.Get(HeaderForwarded) != "",
+	})
 	if err != nil {
 		status, e := statusFor(err, in.ClientMsgID)
 		if status == http.StatusInternalServerError {
@@ -338,6 +329,8 @@ func (rt *Router) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, status, e)
 		return
 	}
+	ack := proto.AckMsg{ClientMsgID: res.ClientMsgID, ServerMsgID: res.ServerMsgID,
+		ConvID: res.ConvID, Seq: res.Seq, TS: res.TS}
 	writeJSON(w, http.StatusOK, ack)
 }
 
@@ -347,17 +340,20 @@ func (rt *Router) handleSend(w http.ResponseWriter, r *http.Request) {
 //
 //	out of order (expect N)  409 out_of_order + expect   final verdict, client renumbers/goes back
 //	not allowed (recall)     409 not_allowed             final, client drops the message
+//	not a member             403 forbidden               final
 //	bad request              400 bad_request             final, client drops the message
 //	retry                    503 retry                   resend, dedupe makes it safe
 //	anything else            500 retry                   logged; resend
 func statusFor(err error, ref string) (int, proto.ErrorMsg) {
-	var ooo *store.OutOfOrderError
+	var ooo *chat.OutOfOrderError
 	switch {
 	case errors.As(err, &ooo):
 		return http.StatusConflict, proto.ErrorMsg{Code: proto.CodeOutOfOrder, Ref: ref, Expect: ooo.Expect}
-	case errors.Is(err, store.ErrNotAllowed):
+	case errors.Is(err, chat.ErrNotAllowed):
 		return http.StatusConflict, proto.ErrorMsg{Code: proto.CodeNotAllowed, Ref: ref}
-	case errors.Is(err, errBadRequest):
+	case errors.Is(err, appchat.ErrForbidden):
+		return http.StatusForbidden, proto.ErrorMsg{Code: proto.CodeForbidden, Ref: ref}
+	case errors.Is(err, errBadRequest), errors.Is(err, appchat.ErrAttachmentUnusable), errors.Is(err, chat.ErrIDReused):
 		return http.StatusBadRequest, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: ref}
 	case errors.Is(err, errRetry):
 		return http.StatusServiceUnavailable, proto.ErrorMsg{Code: proto.CodeRetry, Ref: ref}
@@ -371,9 +367,9 @@ func statusFor(err error, ref string) (int, proto.ErrorMsg) {
 func errorFromOwner(status int, e proto.ErrorMsg) error {
 	switch {
 	case status == http.StatusConflict && e.Code == proto.CodeOutOfOrder:
-		return &store.OutOfOrderError{Expect: e.Expect}
+		return &chat.OutOfOrderError{Expect: e.Expect}
 	case status == http.StatusConflict && e.Code == proto.CodeNotAllowed:
-		return store.ErrNotAllowed
+		return chat.ErrNotAllowed
 	case status == http.StatusConflict || status == http.StatusBadRequest:
 		return errBadRequest
 	}
@@ -406,63 +402,6 @@ func sendResult(status int) string {
 		return "conflict" // out_of_order or not_allowed: the client's state, not a server fault
 	}
 	return proto.CodeRetry
-}
-
-// sequence finds the partition owner and gets the message committed there (edge ⑤).
-// Returns the ACK, possibly from another core if we forwarded.
-func (rt *Router) sequence(r *http.Request, user, device string, in proto.SendMsg) (proto.AckMsg, error) {
-	ctx := r.Context()
-	p := sequencer.PartitionOf(in.ConvID)
-	epoch, mine := rt.cfg.Leases.Epoch(p)
-	if !mine {
-		owner, found, err := rt.cfg.Leases.Owner(ctx, p)
-		switch {
-		case err != nil:
-			return proto.AckMsg{}, err
-		case found && owner.Node != rt.cfg.Node:
-			// A forwarded request that lands on a non-owner means ownership moved mid-flight.
-			// Forwarding again could ping-pong between cores; give up and let the client retry.
-			if r.Header.Get(HeaderForwarded) != "" {
-				return proto.AckMsg{}, errRetry
-			}
-			return rt.forward(ctx, owner, user, device, in)
-		case found:
-			// Redis says we own it but we don't think so: we just lost it. Don't guess.
-			return proto.AckMsg{}, errRetry
-		}
-		epoch, mine, err = rt.cfg.Leases.TryAcquireWithinShare(ctx, p)
-		if err != nil || !mine {
-			return proto.AckMsg{}, errRetry
-		}
-	}
-
-	msg, _, err := rt.cfg.Seq.Append(ctx, epoch, store.NewMessage{
-		ConvID: in.ConvID, SenderUser: user, SenderDevice: device,
-		ClientMsgID: in.ClientMsgID, Body: in.Body, DevSeq: in.DevSeq, Inc: in.Inc,
-		Attachment: in.Attachment,
-		Kind:       in.Kind, RefSeq: in.RefSeq, Sealed: in.Sealed,
-	})
-	if errors.Is(err, store.ErrFenced) {
-		seen, perr := rt.cfg.Store.PartitionEpoch(ctx, p)
-		if perr == nil {
-			perr = rt.cfg.Leases.Fenced(ctx, p, epoch, seen)
-		}
-		slog.Warn("fenced", "partition", p, "epoch", epoch, "pg_epoch", seen, "heal_err", perr)
-		return proto.AckMsg{}, errRetry
-	}
-	if errors.Is(err, store.ErrIDReused) {
-		return proto.AckMsg{}, errBadRequest
-	}
-	if err != nil {
-		return proto.AckMsg{}, err
-	}
-	slog.Debug("appended", "trace", trace.ID(trace.From(ctx)), "conv", msg.ConvID, "seq", msg.Seq)
-	// Fan out now, even for a duplicate: if the first attempt committed but its fan-out never ran
-	// (core crashed right after COMMIT), this retry is the only thing that will bump the
-	// receivers' inbox pointers (repeats are harmless: Bump is a max-merge, clients drop known seqs).
-	rt.startFanout(trace.From(ctx), msg)
-	return proto.AckMsg{ClientMsgID: in.ClientMsgID, ServerMsgID: msg.ServerMsgID,
-		ConvID: msg.ConvID, Seq: msg.Seq, TS: msg.TS}, nil
 }
 
 // startFanout runs delivery after the ACK, on a context detached from the request: the CS
@@ -501,52 +440,6 @@ func (rt *Router) startFanout(tp string, msg proto.Message) {
 
 // Fanout exposes the Router's fan-out so main can give the same instance to the sweeper.
 func (rt *Router) Fanout() *fanout.Fanout { return rt.cfg.Fanout }
-
-// forward sends the SEND to the owner core and relays its answer. The identity headers go
-// along unchanged, plus a marker so the owner never forwards a second time.
-//
-// The owner's breaker (ZL-M6 WP5) turns a frozen owner into an immediate "retry" instead of a
-// 5s wait per request; its lease expires within LeaseTTL anyway, and then a live core takes the
-// partition over.
-func (rt *Router) forward(ctx context.Context, owner sequencer.Owner, user, device string, in proto.SendMsg) (proto.AckMsg, error) {
-	br := rt.breakers.For(owner.Addr)
-	if !br.Allow() {
-		metrics.BreakerOpen.Add(1)
-		return proto.AckMsg{}, errRetry
-	}
-	body, _ := json.Marshal(in)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, owner.Addr+"/send", bytes.NewReader(body))
-	if err != nil {
-		return proto.AckMsg{}, err
-	}
-	req.Header.Set(HeaderUser, user)
-	req.Header.Set(HeaderDevice, device)
-	req.Header.Set(HeaderForwarded, rt.cfg.Node)
-	req.Header.Set(trace.Header, trace.Child(trace.From(ctx)))
-	slog.Debug("forwarding", "trace", trace.ID(trace.From(ctx)), "owner", owner.Node, "conv", in.ConvID)
-	if rt.cfg.AuthSecret != nil {
-		auth.SignRequest(rt.cfg.AuthSecret, req, time.Now())
-	}
-	resp, err := rt.client.Do(req)
-	if err != nil {
-		// Counted even when the request's context ended first: the CS gives up after its own
-		// timeout, usually before ours, precisely because this owner is hanging.
-		br.Failure()
-		return proto.AckMsg{}, errRetry
-	}
-	br.Success()
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		var e proto.ErrorMsg
-		json.NewDecoder(resp.Body).Decode(&e)
-		return proto.AckMsg{}, errorFromOwner(resp.StatusCode, e)
-	}
-	var ack proto.AckMsg
-	if err := json.NewDecoder(resp.Body).Decode(&ack); err != nil {
-		return proto.AckMsg{}, errRetry
-	}
-	return ack, nil
-}
 
 // authorize writes a 403 and returns false if the user isn't a member of conv. Every
 // endpoint that names a conversation calls it: reading someone else's chat via SYNC is as

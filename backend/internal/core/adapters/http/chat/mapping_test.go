@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/domain/chat"
 	"reflect"
 	"testing"
 )
@@ -43,5 +44,31 @@ func TestSendMappingPreservesLegacyFields(t *testing.T) {
 	in := proto.SendMsg{ConvID: 7, ClientMsgID: "id", Body: "", DevSeq: 2, Inc: "life", Attachment: &proto.Attachment{MediaID: "m", Name: "n", Size: 3, Mime: "x", SHA256: "hash"}, Kind: "recall", RefSeq: 1, Sealed: []byte{0, 1, 255}}
 	if out := SendToContract(SendToDomain(in)); !reflect.DeepEqual(in, out) {
 		t.Fatalf("roundtrip = %+v want %+v", out, in)
+	}
+}
+
+// TestMessageMappingRoundTrip: wire → domain → wire must give back exactly what went in, for
+// every field the legacy code distinguished: a missing versus a set attachment, nil versus empty
+// Sealed, the empty Kind of a normal message, and the millisecond TS.
+func TestMessageMappingRoundTrip(t *testing.T) {
+	att := &proto.Attachment{MediaID: "m-1", Name: "a.txt", Size: 3, Mime: "text/plain", SHA256: "abc"}
+	for name, in := range map[string]proto.Message{
+		"plain, no attachment, nil sealed": {ConvID: 7, Seq: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", Body: "hi", TS: 1762230000123},
+		"attachment set":                   {ConvID: 7, Seq: 2, ServerMsgID: "s-2", Sender: "alice", SenderDevice: "phone", TS: 1762230000124, Attachment: att},
+		"sealed empty, not nil":            {ConvID: 7, Seq: 3, ServerMsgID: "s-3", Sender: "alice", SenderDevice: "phone", TS: 1762230000125, Sealed: []byte{}},
+		"sealed bytes":                     {ConvID: 7, Seq: 4, ServerMsgID: "s-4", Sender: "alice", SenderDevice: "phone", TS: 1762230000126, Sealed: []byte{0, 1, 255}},
+		"recall":                           {ConvID: 7, Seq: 5, ServerMsgID: "s-5", Sender: "alice", SenderDevice: "phone", TS: 1762230000127, Kind: "recall", RefSeq: 1},
+		"recalled original":                {ConvID: 7, Seq: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", TS: 1762230000123, Recalled: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if out := MessageToContract(MessageToDomain(in)); !reflect.DeepEqual(in, out) {
+				t.Fatalf("wire→domain→wire = %#v, want %#v", out, in)
+			}
+		})
+	}
+	dom := chat.Message{ConvID: 7, Seq: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", Body: "x", TS: 1762230000123,
+		Attachment: &chat.Attachment{MediaID: "m", Name: "n", Size: 1, Mime: "x", SHA256: "h"}, Sealed: []byte{}}
+	if out := MessageToDomain(MessageToContract(dom)); !reflect.DeepEqual(dom, out) {
+		t.Fatalf("domain→wire→domain = %#v, want %#v", out, dom)
 	}
 }
