@@ -1,5 +1,5 @@
-// Package store is the durable data plane in Postgres: the Conversation Log, the Dedupe
-// window and the fencing check (artifact §2 nodes "Conversation Log" and "Dedupe window",
+// Package store is the durable data plane in Postgres: the Conversation Log, the
+// Dedupe window and the fencing check (artifact §2 nodes "Conversation Log" and "Dedupe window",
 // §2b.5–6). Real Chat would use an LSM store like Scylla; Postgres keeps the same rules
 // (one copy per message, (conv_id, seq) key, quorum-before-ACK ≈ commit-before-ACK) with
 // infrastructure you already know.
@@ -7,31 +7,30 @@ package store
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/migrations"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
+	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ErrFenced means the writer's lease epoch is older than one already used for this
-// partition: a newer Sequencer owns it now. The caller must stop writing for that partition.
-var ErrFenced = errors.New("store: fenced by a newer epoch")
+// Temporary aliases for the errors that moved to the domain; they go away in R7.
+var (
+	ErrFenced     = conversation.ErrFenced
+	ErrIDReused   = chat.ErrIDReused
+	ErrNotAllowed = chat.ErrNotAllowed
+)
 
-// ErrIDReused means a device reused one client_msg_id for a different conversation. That is
-// a client bug; answering with the other conversation's ACK would corrupt the client's
-// cursor for that conversation, so the request is refused instead.
-var ErrIDReused = errors.New("store: client_msg_id already used in another conversation")
-
-// Store is a connection pool. All methods are safe for concurrent use.
+// Store is a connection pool. All methods are safe for concurrent use. The embedded Pool owns
+// the connections and the schema/partition methods that moved to core/adapters/postgres; pool is
+// the same pgx pool, kept for the repositories that have not moved yet.
 type Store struct {
+	*postgres.Pool
 	pool *pgxpool.Pool
 
 	// SkipNotify leaves out Append's pg_notify. Running cores set it: they poll the durable
@@ -61,72 +60,26 @@ type NewMessage struct {
 
 // OutOfOrderError means the message's DevSeq is not the next one expected for its
 // (user, device, conversation). Nothing was written. Expect tells the client where to resume.
-type OutOfOrderError struct {
-	Expect int64
-}
-
-// Error makes OutOfOrderError an error.
-func (e *OutOfOrderError) Error() string {
-	return fmt.Sprintf("store: out of order, expected dev_seq %d", e.Expect)
-}
+type OutOfOrderError = chat.OutOfOrderError
 
 // Open connects a pool and pings it, so a wrong URL fails at startup, not on the first SEND.
 func Open(ctx context.Context, url string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, url)
+	p, err := postgres.Open(ctx, url)
 	if err != nil {
 		return nil, err
 	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, err
-	}
-	return &Store{pool: pool}, nil
+	return &Store{Pool: p, pool: p.LegacyPool()}, nil
 }
 
-// WithPoolMax returns url with pgx's pool_max_conns set to n (0 leaves pgx's default,
-// max(4, NumCPU)). The pool size is the "L" of Little's Law (ZL-M7 A4): at λ commits per second
-// that each hold a connection for W, the pool needs λ×W connections, and beyond that requests
-// queue inside Acquire, which PoolStats makes visible.
-func WithPoolMax(url string, n int) string {
-	if n <= 0 {
-		return url
-	}
-	base, query, _ := strings.Cut(url, "?")
-	param := "pool_max_conns=" + strconv.Itoa(n)
-	if query == "" {
-		return base + "?" + param
-	}
-	return base + "?" + param + "&" + query
-}
+// WithPoolMax returns url with pgx's pool_max_conns set to n (see postgres.WithPoolMax).
+func WithPoolMax(url string, n int) string { return postgres.WithPoolMax(url, n) }
 
-// PoolStats is the pool's saturation, published on /debug/vars as "pg_pool" (ZL-M7 A4):
-// acquired vs max is utilisation; empty_acquires counts requests that found no free connection
-// and had to wait, and empty_wait_ms is how long they waited in total. A rising wait with a flat
-// commit rate is the signature of a slow query eating the pool.
-func (s *Store) PoolStats() map[string]any {
-	st := s.pool.Stat()
-	return map[string]any{
-		"max":            st.MaxConns(),
-		"acquired":       st.AcquiredConns(),
-		"idle":           st.IdleConns(),
-		"total":          st.TotalConns(),
-		"acquires":       st.AcquireCount(),
-		"empty_acquires": st.EmptyAcquireCount(),
-		"empty_wait_ms":  st.EmptyAcquireWaitTime().Milliseconds(),
-		"canceled":       st.CanceledAcquireCount(),
-	}
-}
-
-// Ping checks that Postgres answers (the core's readiness check, ZL-M6).
-func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
-
-// Close releases all pooled connections.
-func (s *Store) Close() { s.pool.Close() }
-
-// Migrate applies the embedded schema. It is idempotent, so `chat migrate` is safe to rerun.
-func (s *Store) Migrate(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, migrations.SQL)
-	return err
+// Messages returns the Conversation Log over this store's pool. SkipNotify is read when it is
+// called, not when the store was opened: cores and tests set it after Open.
+func (s *Store) Messages() *postgres.Messages {
+	m := postgres.NewMessages(s.Pool)
+	m.SkipNotify = s.SkipNotify
+	return m
 }
 
 // IsMember answers the Router's authorize question: may this user write to / read this conv?
@@ -149,14 +102,9 @@ func (s *Store) Members(ctx context.Context, convID int64) ([]string, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// MaxSeq returns the highest seq written for conv (0 if none). The Sequencer calls it when it
-// first touches a conversation after taking a partition: the Log, not memory, is the source
-// of truth for "where did the previous owner stop?"
+// MaxSeq returns the highest seq written for conv (0 if none); see postgres.Messages.MaxSeq.
 func (s *Store) MaxSeq(ctx context.Context, convID int64) (int64, error) {
-	var n int64
-	err := s.pool.QueryRow(ctx,
-		`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conv_id = $1`, convID).Scan(&n)
-	return n, err
+	return s.Messages().MaxSeq(ctx, convID)
 }
 
 // msgColumns is the one column list scanMessage reads, used by every query that returns
@@ -189,157 +137,32 @@ func scanMessage(row pgx.Row) (proto.Message, error) {
 	return m, err
 }
 
-// Append persists one message in a single transaction with four steps, and returns
-// (message, duplicate, error). Order matters:
-//
-//  1. Dedupe first. If (user, device, client_msg_id) already exists this is a retry: return
-//     the original row with dup=true, so the client gets the same seq and server id as the
-//     first time. If that row belongs to another conversation, return ErrIDReused.
-//  2. Device order (ZL-M2). If DevSeq > 0 it must be last+1 for (user, device, inc, conv),
-//     else OutOfOrderError. This runs AFTER dedupe on purpose: a retry of a committed message
-//     has an old DevSeq and must get its original ACK back, not an "out of order" refusal.
-//     Within one core the Sequencer's per-conv mutex serializes this check with the insert.
-//     Across cores (an old and a new owner during a handover) that mutex doesn't exist, so the
-//     partial UNIQUE index on dev_seq is the real guarantee: a second message with the same
-//     number fails the INSERT.
-//     2b. Recall rules (ZL-M4): a recall locks its target and checks it (lockRecallable);
-//     after the insert, the target is blanked (blankRecalled).
-//  3. Fencing. UPDATE partition_epoch to our epoch only if no higher epoch was seen. Zero
-//     rows updated means a newer owner exists, so return ErrFenced. The UPDATE also takes a
-//     row lock, so an old and a new owner can't both pass the check in the same instant:
-//     the second waits, then sees the new epoch.
-//  4. Insert with a UUIDv7 server id (time-ordered, like a Snowflake id), plus its outbox row
-//     (ZL-M2), so the commit also records "this still has to be fanned out".
-//
-// Only after COMMIT returns does the caller ACK. That is "persist before ACK" (§4 detail 3).
+// Append persists one message atomically (see postgres.Messages.Append for the four steps and
+// their order) and returns (message, duplicate, error). It maps the legacy record to the domain
+// one and the stored message back to the wire shape.
 func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, error) {
-	tx, err := s.pool.Begin(ctx)
+	out, dup, err := s.Messages().Append(ctx, m.ToDomain())
 	if err != nil {
 		return proto.Message{}, false, err
 	}
-	defer tx.Rollback(ctx)
-
-	if existing, found, err := findDuplicate(ctx, tx, m); err != nil {
-		return proto.Message{}, false, err
-	} else if found {
-		return existing, true, nil
-	}
-
-	if m.DevSeq > 0 {
-		var last int64
-		if err := tx.QueryRow(ctx,
-			`SELECT COALESCE(MAX(dev_seq), 0) FROM messages
-			 WHERE sender_user = $1 AND sender_device = $2 AND inc = $3 AND conv_id = $4 AND dev_seq > 0`,
-			m.SenderUser, m.SenderDevice, m.Inc, m.ConvID).Scan(&last); err != nil {
-			return proto.Message{}, false, err
-		}
-		if m.DevSeq != last+1 {
-			return proto.Message{}, false, &OutOfOrderError{Expect: last + 1}
-		}
-	}
-
-	if m.Kind == proto.KindRecall {
-		if err := lockRecallable(ctx, tx, m); errors.Is(err, ErrNotAllowed) {
-			// A racing copy of this same recall may have committed while we waited on the
-			// lock; this fresh statement sees it, and that is a duplicate ACK, not a refusal.
-			if existing, found, derr := findDuplicate(ctx, tx, m); derr != nil {
-				return proto.Message{}, false, derr
-			} else if found {
-				return existing, true, nil
-			}
-			return proto.Message{}, false, err
-		} else if err != nil {
-			return proto.Message{}, false, err
-		}
-	}
-
-	tag, err := tx.Exec(ctx,
-		`UPDATE partition_epoch SET epoch = $2 WHERE partition = $1 AND epoch <= $2`,
-		m.Partition, m.Epoch)
-	if err != nil {
-		return proto.Message{}, false, err
-	}
-	if tag.RowsAffected() == 0 {
-		return proto.Message{}, false, ErrFenced
-	}
-
-	id, err := uuid.NewV7()
-	if err != nil {
-		return proto.Message{}, false, err
-	}
-	// media_id is copied out of the attachment into its own column so CanReadMedia can find
-	// "messages that reference this file" through an index (ZL-M3).
-	var mediaID any
-	if m.Attachment != nil {
-		mediaID = m.Attachment.MediaID
-	}
-	var refSeq any
-	if m.RefSeq > 0 {
-		refSeq = m.RefSeq
-	}
-	out, err := scanMessage(tx.QueryRow(ctx,
-		`INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
-		                       client_msg_id, body, epoch, dev_seq, inc, media_id, attachment, kind, ref_seq, sealed)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-		 RETURNING `+msgColumns,
-		m.ConvID, m.Seq, id, m.SenderUser, m.SenderDevice, m.ClientMsgID, m.Body, m.Epoch, m.DevSeq, m.Inc,
-		mediaID, m.Attachment, storedKind(m.Kind), refSeq, m.Sealed))
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.ConstraintName == "messages_recall_once" {
-		return proto.Message{}, false, ErrNotAllowed
-	}
-	if err != nil {
-		return proto.Message{}, false, err
-	}
-	if m.Kind == proto.KindRecall {
-		if err := blankRecalled(ctx, tx, m); err != nil {
-			return proto.Message{}, false, err
-		}
-		// ZL-M7 A8: the recall's audit record commits or rolls back with the recall. Lock order
-		// is partition row (above) then the audit lock, and nothing holding the audit lock ever
-		// waits for a partition row, so the two can't deadlock.
-		if err := appendAudit(ctx, tx, AuditEvent{ActorUser: m.SenderUser, ActorDevice: m.SenderDevice,
-			Action: "message.recall", Object: recallObject(m.ConvID, m.RefSeq), Outcome: "allow"}); err != nil {
-			return proto.Message{}, false, err
-		}
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, seq) VALUES ($1, $2)`, m.ConvID, m.Seq); err != nil {
-		return proto.Message{}, false, err
-	}
-	// Wake every core's sweeper (ZL-M2b). Postgres queues the notification inside the
-	// transaction and delivers it only on COMMIT, so a rolled-back message wakes nobody.
-	if !s.SkipNotify {
-		payload := strconv.FormatInt(m.ConvID, 10) + ":" + strconv.FormatInt(m.Seq, 10)
-		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, OutboxChannel, payload); err != nil {
-			return proto.Message{}, false, err
-		}
-	}
-	return out, false, tx.Commit(ctx)
+	return httpchat.MessageToContract(out), dup, nil
 }
 
-// findDuplicate looks up an earlier message with the same (sender_user, sender_device,
-// client_msg_id) inside tx, so a retry gets the original back. The same key already used in a
-// different conversation is ErrIDReused. Append calls it twice for recalls: up front, and again
-// after a refused lock, because a concurrent copy may have committed in between.
-func findDuplicate(ctx context.Context, tx pgx.Tx, m NewMessage) (proto.Message, bool, error) {
-	existing, err := scanMessage(tx.QueryRow(ctx,
-		`SELECT `+msgColumns+` FROM messages
-		 WHERE sender_user = $1 AND sender_device = $2 AND client_msg_id = $3`,
-		m.SenderUser, m.SenderDevice, m.ClientMsgID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return proto.Message{}, false, nil
+// ToDomain maps the legacy record to the domain NewMessage field for field. It is a temporary
+// bridge for the store and sequencer wrappers and goes away with them.
+func (m NewMessage) ToDomain() chat.NewMessage {
+	var a *chat.Attachment
+	if m.Attachment != nil {
+		a = &chat.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size,
+			Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}
 	}
-	if err != nil {
-		return proto.Message{}, false, err
-	}
-	if existing.ConvID != m.ConvID {
-		return proto.Message{}, false, ErrIDReused
-	}
-	return existing, true, nil
+	return chat.NewMessage{ConvID: m.ConvID, Seq: m.Seq, Epoch: m.Epoch, Partition: m.Partition,
+		SenderUser: m.SenderUser, SenderDevice: m.SenderDevice, ClientMsgID: m.ClientMsgID, Body: m.Body,
+		DevSeq: m.DevSeq, Inc: m.Inc, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Sealed: m.Sealed}
 }
 
 // OutboxChannel is the LISTEN/NOTIFY channel that announces new outbox rows.
-const OutboxChannel = "outbox"
+const OutboxChannel = postgres.OutboxChannel
 
 // Listen holds one connection in LISTEN on channel and calls fn with each notification's
 // payload until ctx ends (returns nil) or the connection fails (returns the error, so the
@@ -485,24 +308,6 @@ func (s *Store) OutboxSize(ctx context.Context) (int64, error) {
 	var n int64
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM outbox`).Scan(&n)
 	return n, err
-}
-
-// PartitionCount returns how many fencing rows partition_epoch has. It must equal
-// sequencer.Partitions; the core checks that at startup (ZL-M6, audit A6), because the number 16
-// lives in both Go and the SQL seed.
-func (s *Store) PartitionCount(ctx context.Context) (int, error) {
-	var n int
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM partition_epoch`).Scan(&n)
-	return n, err
-}
-
-// PartitionEpoch returns the highest epoch Postgres has accepted for partition p. When a
-// write is fenced, the Router passes this to Leases.Fenced so the Redis epoch counter can be
-// moved past it (they drift apart if Redis loses data).
-func (s *Store) PartitionEpoch(ctx context.Context, p int) (int64, error) {
-	var e int64
-	err := s.pool.QueryRow(ctx, `SELECT epoch FROM partition_epoch WHERE partition = $1`, p).Scan(&e)
-	return e, err
 }
 
 // Range returns up to limit messages of conv with seq > fromSeq, oldest first: the read

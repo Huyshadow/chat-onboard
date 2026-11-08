@@ -221,7 +221,7 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
   The bodies are `sequencer.go:44-156` as they are: per-conversation mutex around allocation and append, lazy MaxSeq, cache reset on any error, no advance on a duplicate.
 - Produces, in `core/adapters/postgres`: `(*Messages) MaxSeq` and `Append` satisfy `appchat.MessageAppender`, and `(*Pool) PartitionEpoch(ctx, p int) (int64, error)`.
 
-- [ ] **Step 1: Write the failing test `TestAppendRollbackLeavesNoPartialRows`** in `core/adapters/postgres/rollback_test.go`, against the **legacy** `store.Store` first so the current behaviour is pinned:
+- [x] **Step 1: Write the failing test `TestAppendRollbackLeavesNoPartialRows`** in `core/adapters/postgres/rollback_test.go`, against the **legacy** `store.Store` first so the current behaviour is pinned:
   - Append a normal message M1 (seq 1) to conv C.
   - In the test DB, create `CREATE FUNCTION chat_test_fail_outbox() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'injected'; END$$` and `CREATE TRIGGER chat_test_fail_outbox BEFORE INSERT ON outbox FOR EACH ROW WHEN (NEW.conv_id = <C>) EXECUTE FUNCTION chat_test_fail_outbox()`. Drop both in `t.Cleanup`.
   - Append a recall of M1 and assert a non-nil error.
@@ -229,19 +229,19 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
   - Drop the trigger, append M2 through the sequencer, and assert `Seq == 2`.
 
   This test must **pass** against legacy code. Run it now: `go test -p 1 -count=1 -run TestAppendRollbackLeavesNoPartialRows ./internal/core/adapters/postgres`. Expected: PASS. If it fails, the legacy code already breaks the invariant: stop and report.
-- [ ] **Step 2: Add `TestSequencerUsesAppenderPort`** to `core/application/chat/sequencer_test.go`. It uses a small fake `MessageAppender` that records calls:
+- [x] **Step 2: Add `TestSequencerUsesAppenderPort`** to `core/application/chat/sequencer_test.go`. It uses a small fake `MessageAppender` that records calls:
   - Two concurrent Appends to one conv get seq 1 and 2.
   - An error from Append resets the cache, so the next call asks MaxSeq again.
   - A duplicate result does not advance the sequence.
 
   Run it. Expected: FAIL to compile (`NewSequencer` undefined).
-- [ ] **Step 3: Create `Pool`, `Messages`, the codec, recall and the audit transaction**, moving the bodies as they are. Add the domain errors.
-- [ ] **Step 4: Create `appchat.Sequencer` and `ports.go`.** Run the Step 2 test. Expected: PASS.
-- [ ] **Step 5: Turn `store` and `sequencer` into delegating bridges** as described under Files. `go build ./...`.
-- [ ] **Step 6: Move the listed tests.** Re-point `TestAppendRollbackLeavesNoPartialRows` to `postgres.NewMessages` plus `appchat.NewSequencer`. `go test -p 1 -race -count=1 ./internal/core/... ./internal/store ./internal/sequencer`. Expected: PASS with no skips.
-- [ ] **Step 7: Clean up the allowances.** Remove any `legacy.json` rows with code 102. There should be none, because `store` keeps its own rows until R7.
-- [ ] **Step 8: Gate.** `scripts/ca-gate.sh R2 ./internal/core/... ./internal/domain/... ./internal/store ./internal/sequencer ./internal/router ./cmd/chat`, then `scripts/ca-gate.sh --full R2`.
-- [ ] **Step 9: Commit** `refactor: isolate atomic message persistence and sequencing in core`. **Milestone: request a review.**
+- [x] **Step 3: Create `Pool`, `Messages`, the codec, recall and the audit transaction**, moving the bodies as they are. Add the domain errors.
+- [x] **Step 4: Create `appchat.Sequencer` and `ports.go`.** Run the Step 2 test. Expected: PASS.
+- [x] **Step 5: Turn `store` and `sequencer` into delegating bridges** as described under Files. `go build ./...`.
+- [x] **Step 6: Move the listed tests.** Re-point `TestAppendRollbackLeavesNoPartialRows` to `postgres.NewMessages` plus `appchat.NewSequencer`. `go test -p 1 -race -count=1 ./internal/core/... ./internal/store ./internal/sequencer`. Expected: PASS with no skips.
+- [x] **Step 7: Clean up the allowances.** Remove any `legacy.json` rows with code 102. There should be none, because `store` keeps its own rows until R7.
+- [x] **Step 8: Gate.** `scripts/ca-gate.sh R2 ./internal/core/... ./internal/domain/... ./internal/store ./internal/sequencer ./internal/router ./cmd/chat`, then `scripts/ca-gate.sh --full R2`.
+- [x] **Step 9: Commit** `refactor: isolate atomic message persistence and sequencing in core`. **Milestone: request a review.**
 
 ### Task R3a: Move the SEND use case out of the router (code 103)
 

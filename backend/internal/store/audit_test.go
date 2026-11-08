@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
-
-	"github.com/huydang/backend/internal/contract/proto"
 )
 
 // ev builds an audit event for tests.
@@ -140,33 +137,5 @@ func TestConcurrentAuditKeepsChainLinear(t *testing.T) {
 	rep, err := st.VerifyAudit(ctx)
 	if err != nil || rep.Rows != 50 || rep.BadID != 0 {
 		t.Fatalf("report = %+v err %v, want 50 rows that verify", rep, err)
-	}
-}
-
-// TestRecallIsAudited: a recall writes its audit row in the same transaction as the recall
-// itself, so there is never a recall without its record, or a record of a recall that rolled
-// back. A duplicate (retried) recall is not a new action and writes nothing.
-func TestRecallIsAudited(t *testing.T) {
-	st := open(t)
-	ctx := context.Background()
-	if _, _, err := st.Append(ctx, msg(1, 1, "m1")); err != nil {
-		t.Fatal(err)
-	}
-	rc := NewMessage{ConvID: 1, Seq: 2, Epoch: 1, Partition: 1, SenderUser: "alice", SenderDevice: "phone",
-		ClientMsgID: "r1", Kind: proto.KindRecall, RefSeq: 1}
-	for range 2 { // the second is a retry
-		if _, _, err := st.Append(ctx, rc); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tail, err := st.AuditTail(ctx, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tail) != 1 || tail[0].Action != "message.recall" || tail[0].Object != "conv/1/seq/1" || tail[0].ActorUser != "alice" {
-		t.Fatalf("audit = %+v, want one message.recall of conv/1/seq/1 by alice", tail)
-	}
-	if time.Since(tail[0].At) > time.Minute {
-		t.Fatalf("audit time %v is not now", tail[0].At)
 	}
 }

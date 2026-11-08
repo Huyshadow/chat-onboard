@@ -147,13 +147,6 @@ func TestJobStateUnknownMedia(t *testing.T) {
 	}
 }
 
-// TestOutOfOrderErrorMessage: the text carries the dev_seq the client must resume from.
-func TestOutOfOrderErrorMessage(t *testing.T) {
-	if got := (&OutOfOrderError{Expect: 7}).Error(); !strings.Contains(got, "7") {
-		t.Fatalf("message %q does not name the expected dev_seq", got)
-	}
-}
-
 // TestDevicesListsWithoutPopping: Devices (the safety-number input) returns every published
 // device of the user in device order, never another user's, and must not consume prekeys.
 func TestDevicesListsWithoutPopping(t *testing.T) {
@@ -174,25 +167,6 @@ func TestDevicesListsWithoutPopping(t *testing.T) {
 	}
 	if none, err := st.Devices(ctx, "nobody"); err != nil || len(none) != 0 {
 		t.Fatalf("Devices(nobody) = %+v (%v), want empty", none, err)
-	}
-}
-
-// TestMigrateIsIdempotent: `chat migrate` is rerun on every deploy; running it over a database
-// with data must neither fail nor touch the rows.
-func TestMigrateIsIdempotent(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	if _, _, err := st.Append(ctx, msg(1, 1, "m-1")); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		must(t, st.Migrate(ctx))
-	}
-	if max, _ := st.MaxSeq(ctx, 1); max != 1 {
-		t.Fatalf("max seq %d after migrate, want 1", max)
-	}
-	if ok, _ := st.IsMember(ctx, 1, "alice"); !ok {
-		t.Fatal("seed membership lost after migrate")
 	}
 }
 
