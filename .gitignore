@@ -3,6 +3,7 @@
 .tools/
 .run/
 node_modules/
+.pnpm-store/
 .ua/
 *.log
 .env
