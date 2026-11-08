@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/huydang/backend/internal/contract/presence"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/platform/observability/trace"
 )
 
@@ -27,7 +27,7 @@ func TestTraceFollowsTheMessage(t *testing.T) {
 	leases1.Tick(ctx)
 	leases2.Tick(ctx)
 	must(t, e.reg.Register(ctx, "bob", "pc", "cs-9"))
-	sub := e.rdb.Subscribe(ctx, fanout.ChannelFor(e.rdb, "cs-9"))
+	sub := e.rdb.Subscribe(ctx, presence.DeliveryChannel(e.rdb.Options().DB, "cs-9"))
 	defer sub.Close()
 	if _, err := sub.Receive(ctx); err != nil {
 		t.Fatal(err)

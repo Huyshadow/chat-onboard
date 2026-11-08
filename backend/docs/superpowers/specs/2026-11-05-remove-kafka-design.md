@@ -1,5 +1,7 @@
 # Remove Kafka from the backend (before continuing Clean Architecture)
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 Date: 2026-11-05
 Status: Draft for user review. Design approved in conversation on 2026-11-05; this written spec has not been reviewed yet, and no implementation plan exists yet.
 Repository: backend

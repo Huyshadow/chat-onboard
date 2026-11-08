@@ -1,5 +1,7 @@
 # Clean Architecture baseline — Task 1
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../architecture.md) for the current map.
+
 > **Note 2026-11-05:** Kafka was removed from the backend ([design](../superpowers/specs/2026-11-05-remove-kafka-design.md)). The Kafka record and the skipped-test sections below describe the pre-removal baseline; post-removal results are in [kafka-removal-results.md](kafka-removal-results.md).
 
 > **Note 2026-11-06:** The read replica and the etcd lease backend were removed from the backend ([results](etcd-replica-removal-results.md)). The replica/etcd containers, variables and tests named below describe the pre-removal baseline.

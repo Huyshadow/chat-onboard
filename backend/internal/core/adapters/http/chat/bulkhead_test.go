@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"github.com/huydang/backend/cmd/chat/corewire"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ func TestFanoutSpillsWhenFull(t *testing.T) {
 	e := newEnv(t)
 	srv, _, rt := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.MaxFanouts = 1 })
 	release := make(chan struct{})
-	if !rt.Bulkheads().Background(func(context.Context) { <-release }) {
+	if !rt.Scheduler().Background(func(context.Context) { <-release }) {
 		t.Fatal("the only slot was not free")
 	}
 	defer close(release)
@@ -32,8 +33,17 @@ func TestFanoutSpillsWhenFull(t *testing.T) {
 	if metrics.FanoutSpilled.Value()-spilled != 1 {
 		t.Fatal("the spill was not counted")
 	}
-	rows, err := e.st.OutboxPartition(ctx, 1, 10)
-	if err != nil || len(rows) != 1 || rows[0].Seq != ack.Seq {
+	pg, err := pgx.Connect(ctx, testenv.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close(ctx)
+	var rows []int64
+	res, err := pg.Query(ctx, `SELECT seq FROM outbox WHERE part = 1 ORDER BY conv_id, seq`)
+	if err == nil {
+		rows, err = pgx.CollectRows(res, pgx.RowTo[int64])
+	}
+	if err != nil || len(rows) != 1 || rows[0] != ack.Seq {
 		t.Fatalf("outbox = %+v (%v), want the spilled message for the sweeper", rows, err)
 	}
 }
@@ -44,7 +54,7 @@ func TestNoBackgroundAfterWait(t *testing.T) {
 	e := newEnv(t)
 	_, _, rt := e.startCoreConf(t, "core-1", func(*corewire.Config) {})
 	rt.Wait()
-	if rt.Bulkheads().Background(func(context.Context) {}) {
+	if rt.Scheduler().Background(func(context.Context) {}) {
 		t.Fatal("background job started after Wait")
 	}
 }
@@ -68,7 +78,7 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 	release, releaseFanout := make(chan struct{}), make(chan struct{})
 	defer close(release)
 	fanoutDone := make(chan struct{})
-	if !rt.Bulkheads().Background(func(context.Context) { <-releaseFanout; close(fanoutDone) }) {
+	if !rt.Scheduler().Background(func(context.Context) { <-releaseFanout; close(fanoutDone) }) {
 		t.Fatal("the only fan-out slot was not free")
 	}
 	post(t, srv.URL, "/read", "carol", "pc", proto.ReadMsg{ConvID: 2, UpToSeq: 1}, nil)
@@ -76,12 +86,12 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 		t.Fatalf("alice got %+v: a full fan-out bulkhead silenced carol's receipt", rc)
 	}
 
-	if !rt.Bulkheads().ReceiptJob(func(context.Context) { <-release }) {
+	if !rt.Scheduler().ReceiptJob(func(context.Context) { <-release }) {
 		t.Fatal("the only receipt slot was not free")
 	}
 	close(releaseFanout) // free the fan-out slot: only the receipt bulkhead is full now
 	<-fanoutDone
-	testenv.Eventually(t, time.Second, "the fan-out slot to be free", func() bool { return rt.Bulkheads().FanoutsRunning() == 0 })
+	testenv.Eventually(t, time.Second, "the fan-out slot to be free", func() bool { return rt.Scheduler().FanoutsRunning() == 0 })
 	spilled := metrics.FanoutSpilled.Value()
 	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "rb-2", Body: "again"}, nil); code != http.StatusOK {
 		t.Fatalf("send = %d", code)

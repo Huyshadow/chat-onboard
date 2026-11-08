@@ -1,5 +1,7 @@
 # ZL-M7 "handbook": apply the CS-fundamentals handbook to the repo
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 **Date:** 2026-10-23 · **Branch:** `zl-m7-handbook` · **Learning docs:** `SRC/learning/chat/HANDBOOK-CHECKLIST.md`
 (chapter-by-chapter checklist, backlog A1–A20), `SRC/learning/chat/E2EE.md` (E2EE design).
 

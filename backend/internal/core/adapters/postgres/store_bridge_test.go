@@ -2,22 +2,23 @@ package postgres_test
 
 import (
 	"context"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
+	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
 
 // openStore gives each test a legacy Store (which shares its pool with the postgres adapter) on a
 // freshly reset database. The tests below still need store features that have not moved yet.
-func openStore(t *testing.T) *store.Store {
+func openStore(t *testing.T) *postgres.Pool {
 	t.Helper()
-	st, err := store.Open(context.Background(), testenv.PGURL(t))
+	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +68,8 @@ func age(t *testing.T, d time.Duration) {
 func TestRecallBlanksOriginal(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
-	msgs := st.Messages()
-	m, err := st.CreateMedia(ctx, store.Media{ID: uuid.NewString(), Owner: "alice", SHA256: "rc",
+	msgs := postgres.NewMessages(st)
+	m, err := st.CreateMedia(ctx, appmedia.Media{ID: uuid.NewString(), Owner: "alice", SHA256: "rc",
 		Size: 1, Mime: "image/png", Name: "a.png", ChunkSize: 524288})
 	must(t, err)
 	must(t, st.CompleteMedia(ctx, m.ID))
@@ -86,7 +87,7 @@ func TestRecallBlanksOriginal(t *testing.T) {
 	if ev.Kind != proto.KindRecall || ev.RefSeq != 1 || ev.Body != "" || ev.Recalled {
 		t.Fatalf("event = %+v, want kind recall, ref 1, empty body", ev)
 	}
-	page, err := st.Range(ctx, 1, 0, 10)
+	page, err := msgs.Range(ctx, 1, 0, 10)
 	must(t, err)
 	if len(page) != 2 {
 		t.Fatalf("range = %+v, want 2 rows", page)
@@ -111,7 +112,7 @@ func TestRecallBlanksOriginal(t *testing.T) {
 // back. A duplicate (retried) recall is not a new action and writes nothing.
 func TestRecallIsAudited(t *testing.T) {
 	st := openStore(t)
-	msgs := st.Messages()
+	msgs := postgres.NewMessages(st)
 	ctx := context.Background()
 	if _, _, err := msgs.Append(ctx, msg(1, 1, "m1")); err != nil {
 		t.Fatal(err)
@@ -140,14 +141,14 @@ func TestRecallIsAudited(t *testing.T) {
 func TestMigrateIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
-	msgs := st.Messages()
+	msgs := postgres.NewMessages(st)
 	if _, _, err := msgs.Append(ctx, msg(1, 1, "m-1")); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
 		must(t, st.Migrate(ctx))
 	}
-	if max, _ := st.MaxSeq(ctx, 1); max != 1 {
+	if max, _ := postgres.NewMessages(st).MaxSeq(ctx, 1); max != 1 {
 		t.Fatalf("max seq %d after migrate, want 1", max)
 	}
 	if ok, _ := st.IsMember(ctx, 1, "alice"); !ok {
@@ -161,21 +162,21 @@ func TestMigrateIsIdempotent(t *testing.T) {
 func TestOutboxWrittenWithMessage(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
-	msgs := st.Messages()
+	msgs := postgres.NewMessages(st)
 	if _, _, err := msgs.Append(ctx, msg(1, 1, "o-1")); err != nil {
 		t.Fatal(err)
 	}
-	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(proto.Message) error { return nil })
+	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(chat.Message) error { return nil })
 	if err != nil || n != 0 {
 		t.Fatalf("fresh row claimed: n=%d err=%v", n, err)
 	}
 	age(t, 5*time.Second)
-	var got []proto.Message
-	n, err = st.ClaimStale(ctx, 2*time.Second, 10, func(m proto.Message) error { got = append(got, m); return nil })
+	var got []chat.Message
+	n, err = st.ClaimStale(ctx, 2*time.Second, 10, func(m chat.Message) error { got = append(got, m); return nil })
 	if err != nil || n != 1 || got[0].Seq != 1 || got[0].Body != "hi" {
 		t.Fatalf("claim: n=%d err=%v got=%+v", n, err, got)
 	}
-	n, _ = st.ClaimStale(ctx, 2*time.Second, 10, func(proto.Message) error { return nil })
+	n, _ = st.ClaimStale(ctx, 2*time.Second, 10, func(chat.Message) error { return nil })
 	if n != 0 {
 		t.Fatalf("row not deleted after a successful fan-out (claimed again: %d)", n)
 	}
@@ -187,7 +188,7 @@ func TestOutboxWrittenWithMessage(t *testing.T) {
 func TestRecallAuditRowVerifiesInChain(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
-	msgs := st.Messages()
+	msgs := postgres.NewMessages(st)
 	if _, _, err := msgs.Append(ctx, msg(1, 1, "m1")); err != nil {
 		t.Fatal(err)
 	}

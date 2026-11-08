@@ -1,0 +1,138 @@
+{
+  "started": "2026-11-04T14:34:06.025215+07:00",
+  "duration_ns": 90000000000,
+  "run": "fixed",
+  "config": {
+    "auth": true,
+    "cs": 2,
+    "ramp": "10s",
+    "seed": 7,
+    "users": 100
+  },
+  "graph": {
+    "users": 100,
+    "one_to_one": 40,
+    "groups": 10,
+    "big_group_members": 25,
+    "avg_convs_per_user": 3,
+    "memberships": 300,
+    "ConvFirst": 8776460000
+  },
+  "phases": [
+    {
+      "name": "ramp",
+      "from": "2026-11-04T14:34:06.025215+07:00",
+      "to": "2026-11-04T14:34:16.025215+07:00",
+      "rate_per_user": 0.5
+    },
+    {
+      "name": "steady",
+      "from": "2026-11-04T14:34:16.025215+07:00",
+      "to": "2026-11-04T14:35:16.025215+07:00",
+      "rate_per_user": 1
+    }
+  ],
+  "latency": {
+    "ack": {
+      "ramp": {
+        "n": 10,
+        "p50_ns": 1000000,
+        "p95_ns": 2000000,
+        "p99_ns": 3000000,
+        "max_ns": 4000000
+      },
+      "steady": {
+        "n": 60,
+        "p50_ns": 2000000,
+        "p95_ns": 4000000,
+        "p99_ns": 6000000,
+        "max_ns": 8000000
+      }
+    },
+    "deliver": {
+      "steady": {
+        "n": 60,
+        "p50_ns": 3000000,
+        "p95_ns": 6000000,
+        "p99_ns": 9000000,
+        "max_ns": 12000000
+      }
+    }
+  },
+  "counts": {
+    "acked": 70,
+    "sent": 70
+  },
+  "error_codes": {
+    "rate_limited": 2
+  },
+  "errors": [
+    "one error"
+  ],
+  "sessions_per_node": {
+    "cs-a": 50,
+    "cs-b": 50
+  },
+  "check": {
+    "log_rows": 70,
+    "acked": 70,
+    "acked_not_in_log": 0,
+    "unacked": 0,
+    "owed": 140,
+    "missing_at_drain": 1,
+    "lost": 0,
+    "missing_sample": [
+      "conv 1 seq 2"
+    ],
+    "outbox_left": 0,
+    "ok": true
+  },
+  "vars_delta": {
+    "core": {
+      "sends": 70
+    }
+  },
+  "logs": {
+    "files": [
+      "core.log"
+    ],
+    "lines": 12,
+    "by_level": {
+      "INFO": 12
+    },
+    "warn_error_messages": {
+      "WARN core: slow": 1
+    },
+    "panics": 0,
+    "races": 0,
+    "samples": [
+      "WARN core: slow"
+    ]
+  },
+  "machine": [
+    "core  cpu 1%  mem 10MiB"
+  ],
+  "deskflow": {
+    "ran": true,
+    "exit_error": "none",
+    "report": {
+      "ok": true
+    },
+    "ok": true,
+    "ack_p99_ms": 130,
+    "deliver_p99_ms": 66,
+    "missing": 0
+  },
+  "chaos": [
+    "kill cs-a"
+  ],
+  "slos": [
+    {
+      "name": "ack p99",
+      "target": "\u003c 500ms",
+      "actual": "6ms",
+      "pass": true
+    }
+  ],
+  "ok": true
+}

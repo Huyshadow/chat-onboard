@@ -72,9 +72,10 @@ bash scripts/codegraph.sh impact Append --depth 2
 ```
 
 These are starting queries, not captured results. Check returned paths to distinguish
-same-named methods. Relevant source entry points include `Router.handleSend` in
-`internal/router/router.go`, `Store.Append` in `internal/store/store.go`, and
-`Fanout.Deliver` in `internal/fanout/fanout.go`. Read the returned line ranges when
+same-named methods. Relevant source entry points include `Handler.handleSend` in
+`internal/core/adapters/http/chat/handler.go`, `Messages.Append` in
+`internal/core/adapters/postgres/messages.go`, and `Fanout.Deliver` in
+`internal/core/application/delivery/fanout.go`. Read the returned line ranges when
 you need transaction ordering, error handling, or delivery behavior. Keep initial
 traversal to 1–2 hops and avoid requesting the entire graph or all source bodies.
 

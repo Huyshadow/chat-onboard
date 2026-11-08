@@ -22,7 +22,7 @@ type check func(ctx context.Context) error
 //	/healthz        200 while the process runs (liveness: restart me if this fails)
 //	/readyz         200 only if every dependency answers within 1s, else 503 + which one failed
 //	                (readiness: send me traffic only if this passes)
-//	/debug/vars     expvar counters (internal/metrics) as JSON
+//	/debug/vars     expvar counters (internal/platform/observability/metrics) as JSON
 //	/debug/pprof/   the Go profiler
 //
 // Liveness and readiness are separate on purpose: a core whose Redis is down is alive (killing

@@ -3,10 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
+	appaudit "github.com/huydang/backend/internal/core/application/audit"
 	"strings"
 	"testing"
 
-	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
@@ -15,18 +16,18 @@ import (
 // the database, and `tail` shows who did what without any content.
 func TestAuditCommand(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Audit(ctx, store.AuditEvent{ActorUser: "bob", ActorDevice: "laptop", Action: "media.read", Object: "media/x", Outcome: "deny"})
+	st.Audit(ctx, appaudit.Event{ActorUser: "bob", ActorDevice: "laptop", Action: "media.read", Object: "media/x", Outcome: "deny"})
 	var out bytes.Buffer
-	if err := audit(ctx, st, []string{"verify"}, &out); err != nil || !strings.HasPrefix(out.String(), "ok: 1 rows, head ") {
+	if err := audit(ctx, appaudit.NewService(st), []string{"verify"}, &out); err != nil || !strings.HasPrefix(out.String(), "ok: 1 rows, head ") {
 		t.Fatalf("verify = %q, %v", out.String(), err)
 	}
 	out.Reset()
-	if err := audit(ctx, st, []string{"tail", "5"}, &out); err != nil || !strings.Contains(out.String(), "deny   bob/laptop  media.read") {
+	if err := audit(ctx, appaudit.NewService(st), []string{"tail", "5"}, &out); err != nil || !strings.Contains(out.String(), "deny   bob/laptop  media.read") {
 		t.Fatalf("tail = %q, %v", out.String(), err)
 	}
 }
@@ -41,12 +42,12 @@ func TestRunAudit(t *testing.T) {
 	}
 	pg := testenv.PGURL(t)
 	t.Setenv("CHAT_PG", pg)
-	st, err := store.Open(ctx, pg)
+	st, err := postgres.Open(ctx, pg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Audit(ctx, store.AuditEvent{ActorUser: "carol", ActorDevice: "web", Action: "msg.recall", Object: "conv/1/#3", Outcome: "ok"})
+	st.Audit(ctx, appaudit.Event{ActorUser: "carol", ActorDevice: "web", Action: "msg.recall", Object: "conv/1/#3", Outcome: "ok"})
 	out := captureStdout(t)
 	if err := runAudit(ctx, []string{"verify"}); err != nil || !strings.HasPrefix(out.String(), "ok: 1 rows, head ") {
 		t.Fatalf("verify = %q, %v", out.String(), err)
@@ -78,13 +79,13 @@ func TestRunAuditUnreachable(t *testing.T) {
 func TestAuditVerifyReportsBrokenChain(t *testing.T) {
 	ctx := context.Background()
 	pg := testenv.PGURL(t)
-	st, err := store.Open(ctx, pg)
+	st, err := postgres.Open(ctx, pg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.Audit(ctx, store.AuditEvent{ActorUser: "bob", ActorDevice: "laptop", Action: "media.read", Object: "media/x", Outcome: "ok"})
-	st.Audit(ctx, store.AuditEvent{ActorUser: "bob", ActorDevice: "laptop", Action: "media.read", Object: "media/y", Outcome: "ok"})
+	st.Audit(ctx, appaudit.Event{ActorUser: "bob", ActorDevice: "laptop", Action: "media.read", Object: "media/x", Outcome: "ok"})
+	st.Audit(ctx, appaudit.Event{ActorUser: "bob", ActorDevice: "laptop", Action: "media.read", Object: "media/y", Outcome: "ok"})
 	conn, err := pgx.Connect(ctx, pg)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +99,7 @@ func TestAuditVerifyReportsBrokenChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err = audit(ctx, st, []string{"verify"}, &out)
+	err = audit(ctx, appaudit.NewService(st), []string{"verify"}, &out)
 	if err == nil || !strings.HasPrefix(out.String(), "BROKEN at row ") {
 		t.Fatalf("verify = %q, %v; want BROKEN and an error", out.String(), err)
 	}

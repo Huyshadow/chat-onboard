@@ -1,5 +1,7 @@
 # ZL-M1 Tiny Chat Backend Implementation Plan
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A small Go backend (CS + core + CLI) on Postgres + Redis that makes the Chat artifact's §2 message path runnable and breakable, with a wire protocol DeskFlow will code against.

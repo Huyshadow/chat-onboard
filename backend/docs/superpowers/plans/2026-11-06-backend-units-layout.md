@@ -474,22 +474,23 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go` an
   type StaleOutbox interface{ ClaimStale(ctx context.Context, olderThan time.Duration, limit int, fn func(chat.Message) error) (int, error) }
   type Tracing interface{ Detach(from context.Context) context.Context } // copies the traceparent onto a fresh ctx
   ```
+  (Recorded deviation, R5: `Inbox.BumpMany`, `Presence.LookupMany` and the per-node `Publisher` calls are replaced by `Recipients{BumpAndLocate, Locate}` and a batch `Publisher{PublishMessage, PublishReceipt}` taking `map[string][]Target`, because the legacy fan-out bumps every inbox, moves the sender's cursor and looks up every session in ONE pipeline and publishes in a second; separate ports would have made it four round trips. `Scheduler` takes a `SchedulerConfig{MaxFanouts, MaxReceipts, Skip}` and a `Tracing{From, With, ID}` port, and owns both bulkheads, so `httpchat` keeps no delivery code. `Sweeper` exposes `Wake`/`Drain`/`Pending`; the LISTEN reconnect loop is `corewire.ListenOutbox`.)
   **Derive `BumpMany`, `LookupMany` and the Publisher batching from the actual pipeline in `fanout.Deliver` (`fanout.go:72-149`).** Each port method must perform the same Redis round trips as today. Count them in a test (see Step 1).
 - Produces:
   - `func NewFanout(m Members, in Inbox, p Presence, pub Publisher) *Fanout` with `Deliver(ctx, chat.Message) error` and `DeliverReceipt(ctx, chat.ReceiptState, users []string) error`.
   - `func NewScheduler(f *Fanout, done OutboxCompletion, tr Tracing, maxFanouts int, skip bool, m SchedulerMetrics) *Scheduler` with `Schedule(ctx, chat.Message)`, `RunReceipt(job func(ctx)) bool` and `Wait()`. It satisfies `appchat.DeliveryScheduler` and `appchat.ReceiptRunner`.
   - `func NewSweeper(s StaleOutbox, f *Fanout, staleAfter time.Duration) *Sweeper` with `Run(ctx)` and `SweepOnce(ctx) (int, error)`. `Listen` stays an adapter (`postgres.Listen`), wired in `cmd`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `TestDuplicateSendStillStartsFanout` already exists (from the Kafka removal) in the HTTP chat adapter. Keep it as is. It must pass unchanged once the scheduler is `appdelivery.Scheduler`.
   - `TestScheduleDetachesFromCaller` (in `appdelivery`, pure): cancel the caller ctx right after `Schedule`. Assert the fanout job sees a ctx that is not cancelled and carries the same traceparent.
   - `TestFanoutRoundTrips` (in `core/adapters/redis`): use a Redis `Hook` that counts pipelines. Delivering to a 3-member conversation uses the same number of round trips as the legacy `fanout` at R4's commit. Record that number in the test as a constant, with a comment saying where it came from.
-- [ ] **Step 2: Move the tests by name.**
+- [x] **Step 2: Move the tests by name.**
   - Inbox, registry and fanout tests, `TestFanoutSpillsWhenFull`, `TestNoBackgroundAfterWait`, `TestUnregisterFromStaleNode` and `TestSweeperDeliversWhenFastPathDies` go to their new owners.
   - The `TestOutboxCompletion*` tests, `TestDoneOutboxDeletesOnlyThatRow`, `TestClaimStaleCarriesRecall`, `TestOutboxKeepsFailedRows`, `TestFailingOutboxRowBacksOff`, `TestOutboxSkipLocked`, `TestListenGetsCommitNotification`, `TestHotQueriesUseTheirIndex` and `TestWriteSkewNeedsAConstraintOrSerializable` go to `core/adapters/postgres`.
-- [ ] **Step 3: Implement it.** Rewire `cmd/chat/core.go`'s `startBackground` and the shutdown. The drain order is unchanged.
-- [ ] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/core/... ./internal/cs ./cmd/chat`. Expected: PASS with no skips. `drain_test.go` must pass.
-- [ ] **Step 5: Gate and commit.** `scripts/ca-gate.sh R5 ./internal/core/... ./internal/contract/... ./internal/registry ./internal/cs ./cmd/chat`, then `--full R5`. Remove the code-108 rows. Commit: `refactor: isolate direct delivery and outbox recovery`. **Milestone: request a review.**
+- [x] **Step 3: Implement it.** Rewire `cmd/chat/core.go`'s `startBackground` and the shutdown. The drain order is unchanged.
+- [x] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/core/... ./internal/cs ./cmd/chat`. Expected: PASS with no skips. `drain_test.go` must pass.
+- [x] **Step 5: Gate and commit.** `scripts/ca-gate.sh R5 ./internal/core/... ./internal/contract/... ./internal/registry ./internal/cs ./cmd/chat`, then `--full R5`. Remove the code-108 rows. Commit: `refactor: isolate direct delivery and outbox recovery`. **Milestone: request a review.**
 
 ### Task R6a: Media upload and download (code 109)
 
@@ -523,10 +524,12 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go` an
   **Derive the Blobs methods from the actual filesystem calls in `media.go:99-576`.** Rename for clarity only. Callers never pass a path; the adapter owns `dir`.
 - Use cases: `UploadService` has `Init`, `PutChunk`, `Status` and `Complete`, and `DownloadService.Open(ctx, caller, id)` returns a `Download{Media; Body io.ReadSeekCloser; Size int64}`. Keep 512 KiB chunks, the 200 MiB cap, content addressing, the MIME policy and quarantine. HTTP keeps `Range`/`HEAD` semantics, status codes and `WithAuth` behaviour.
 
-- [ ] **Step 1: Add the contract tests.** `TestDownloadHeadAndRange` in `httpmedia`: HEAD, `bytes=0-9`, `bytes=-5`, and an unsatisfiable range (416 with `Content-Range: bytes */<size>`). Assert the headers and status against values captured from the legacy handler in the same test run (run it once on the legacy handler to fill in the expected table, then hard-code the table).
-- [ ] **Step 2: Move these tests by name:** `TestUploadResumeDownload`, `TestLostChunkFileIsResent`, `TestFinishedFileNeverReplaced`, `TestReadFollowsConversation`, `TestNULInNameIsBadRequest`, `TestMediaTrustsTheTokenNotTheHeader`, the store media tests (`TestCreateMediaIsContentAddressed`, `TestChunksAndComplete`, `TestMarkChunkAfterComplete`, `TestAttachmentRules`) and the router's `media_test.go`.
-- [ ] **Step 3: Implement it and rewire.** Then `go test -p 1 -race -count=1 ./internal/core/... ./internal/media ./internal/store ./cmd/chat`. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6a ./internal/core/... ./internal/media ./internal/store ./cmd/chat`. Commit: `refactor: separate media use cases from HTTP and filesystem`.
+- [x] **Step 1: Add the contract tests.** `TestDownloadHeadAndRange` in `httpmedia`: HEAD, `bytes=0-9`, `bytes=-5`, and an unsatisfiable range (416 with `Content-Range: bytes */<size>`). Assert the headers and status against values captured from the legacy handler in the same test run (run it once on the legacy handler to fill in the expected table, then hard-code the table).
+- [x] **Step 2: Move these tests by name:** `TestUploadResumeDownload`, `TestLostChunkFileIsResent`, `TestFinishedFileNeverReplaced`, `TestReadFollowsConversation`, `TestNULInNameIsBadRequest`, `TestMediaTrustsTheTokenNotTheHeader`, the store media tests (`TestCreateMediaIsContentAddressed`, `TestChunksAndComplete`, `TestMarkChunkAfterComplete`, `TestAttachmentRules`) and the router's `media_test.go`.
+- [x] **Step 3: Implement it and rewire.** Then `go test -p 1 -race -count=1 ./internal/core/... ./internal/media ./internal/store ./cmd/chat`. Expected: PASS.
+- [x] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6a ./internal/core/... ./internal/media ./internal/store ./cmd/chat`. Commit: `refactor: separate media use cases from HTTP and filesystem`.
+
+**Executed (R6a deviations, details in `docs/qa/units-layout/R6a.md`):** `Blobs` is `PutChunk`/`Assemble`/`DropChunks`/`Open` with `accept` callbacks (the policy stays in the use case; `ChunkExists` has no legacy caller); an `Auditor` port was added for the pre-R7 audit chain; `appmedia.ErrMediaUnusable` also matches the new domain `chat.ErrAttachmentUnusable`, which `appchat.ErrAttachmentUnusable` aliases; the code-109 rows are removed at R6b as step 4 of R6b says.
 
 ### Task R6b: Media saga (code 110, milestone)
 
@@ -538,12 +541,14 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go` an
 **Interfaces:**
 - Produces: `type JobRunner interface{ RunJob(ctx context.Context, run func(Job) StepOutcome, compensate func(Job, error) error) error }`, `type Scanner interface{ Scan(ctx context.Context, mediaID string) error }` and `type Previewer interface{ Preview(ctx context.Context, mediaID string) error }`, plus `func NewProcessor(j JobRunner, s Scanner, p Previewer, blobs Blobs) *Processor` with `Run(ctx)` and `Once(ctx) error`. Derive Scanner and Previewer from `process.go:63-160`.
 
-- [ ] **Step 1: Write the failing tests** (real Postgres, in `core/adapters/postgres`):
+- [x] **Step 1: Write the failing tests** (real Postgres, in `core/adapters/postgres`):
   - `TestCompleteMediaAndJobCreationRollbackTogether`: a trigger on `media_jobs` raises an error. After that, `CompleteMedia` returns an error, `media.complete` is still false, and no job row exists. Use the same trigger technique as R2.
   - `TestConcurrentProcessorsCannotAdvanceSameJob`: two goroutines call `RunJob` against one due job. Exactly one callback runs; the other gets `ErrNoJob`.
-- [ ] **Step 2: Move these tests:** `TestRunJob*`, `TestJobStateUnknownMedia`, `TestSagaHappyPath`, `TestSagaResumesAfterCrash`, `TestSagaCompensatesOnScanFailure`, and the scanner boundary tests.
-- [ ] **Step 3: Implement it.** Do not replace the locked callback with claim-then-release. Run `go test -p 1 -race -count=1 ./internal/core/...`. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6b ./internal/core/... ./cmd/chat`, then `--full R6b`. Remove the code-109 and code-110 rows. Commit: `refactor: isolate media saga policy without changing lock semantics`. **Milestone: request a review.**
+- [x] **Step 2: Move these tests:** `TestRunJob*`, `TestJobStateUnknownMedia`, `TestSagaHappyPath`, `TestSagaResumesAfterCrash`, `TestSagaCompensatesOnScanFailure`, and the scanner boundary tests.
+- [x] **Step 3: Implement it.** Do not replace the locked callback with claim-then-release. Run `go test -p 1 -race -count=1 ./internal/core/...`. Expected: PASS.
+- [x] **Step 4: Gate and commit.** `scripts/ca-gate.sh R6b ./internal/core/... ./cmd/chat`, then `--full R6b`. Remove the code-109 and code-110 rows. Commit: `refactor: isolate media saga policy without changing lock semantics`. **Milestone: request a review.**
+
+**Executed (R6b deviations, details in `docs/qa/units-layout/R6b.md`):** `NewProcessor(j, s, p)` has no `Blobs` parameter (`Previewer.Remove` is the compensation); `Previewer`/`Scanner` take the media id; the saga's crash test wraps the real previewer instead of using a private hook; `store/jobs_test.go`'s key-directory test moved to `devices_test.go`.
 
 ### Task R7: Identity, keys and audit (code 111)
 
@@ -558,10 +563,12 @@ Delete `internal/sequencer` and `internal/members`. Update `cmd/chat/core.go` an
 **Interfaces:**
 - Produces: `KeyDirectory` with `PublishKeys`, `Bundles`, `Devices`, `PreKeyCount` and `ConvDevices`, and `Mailbox` with `PostMail`, `FetchMail` and `AckMail`. These ports carry the exact signatures of `store/keys.go:51-225`, with the records retyped to `appidentity`. Services take an `identity.Caller` that was verified by the HTTP adapter (`platform/auth.Caller`), never a user claimed in the request body. `appaudit.Store` has `Audit`, `VerifyAudit` and `AuditTail`, with the signatures of `store/audit.go:85-152`.
 
-- [ ] **Step 1: Write the test `TestAuditRecordsPreserveVerificationData`** in `appaudit`. It is the deleted domain test from R0, recreated against the new records and the postgres adapter, with a microsecond `At` and binary hashes.
-- [ ] **Step 2: Move these tests:** `TestPrekeyPopIsOnce`, `TestReinstallDropsOldPrekeys`, `TestBundlesCoverEveryDevice`, `TestDevicesListsWithoutPopping`, `TestMailUntilAck`, `TestAckDeletesOnlyWhatWasRead`, `TestMailSenderIsTheCaller`, `TestConvKeysAreMembersOnly`, `TestEnableE2EEIsOneWayFromNow`, `TestAuditChainVerifies`, `TestAuditRowsAreAppendOnly`, `TestConcurrentAuditKeepsChainLinear`, `TestTamperedRowIsDetected`, `TestDeletedRowIsDetected`, the `cmd/chat` audit tests, and the auth configured and unconfigured cases.
-- [ ] **Step 3: Implement it and delete `store` and `keys`.** `go build ./... && go test -p 1 -race -count=1 ./internal/core/... ./cmd/chat`. Expected: PASS.
-- [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R7 ./internal/core/... ./cmd/chat`. Remove the code-111 rows. Commit: `refactor: isolate identity key and audit boundaries`.
+- [x] **Step 1: Write the test `TestRecordsPreserveAuditVerificationData`** (kept under its baseline name; it lives in the Postgres adapter package, beside the code it verifies). It is the deleted domain test from R0, recreated against the new records and the postgres adapter, with a microsecond `At` and binary hashes.
+- [x] **Step 2: Move these tests:** `TestPrekeyPopIsOnce`, `TestReinstallDropsOldPrekeys`, `TestBundlesCoverEveryDevice`, `TestDevicesListsWithoutPopping`, `TestMailUntilAck`, `TestAckDeletesOnlyWhatWasRead`, `TestMailSenderIsTheCaller`, `TestConvKeysAreMembersOnly`, `TestEnableE2EEIsOneWayFromNow`, `TestAuditChainVerifies`, `TestAuditRowsAreAppendOnly`, `TestConcurrentAuditKeepsChainLinear`, `TestTamperedRowIsDetected`, `TestDeletedRowIsDetected`, the `cmd/chat` audit tests, and the auth configured and unconfigured cases.
+- [x] **Step 3: Implement it and delete `store` and `keys`.** `go build ./... && go test -p 1 -race -count=1 ./internal/core/... ./cmd/chat`. Expected: PASS.
+- [x] **Step 4: Gate and commit.** `scripts/ca-gate.sh R7 ./internal/core/... ./cmd/chat`. Remove the code-111 rows. Commit: `refactor: isolate identity key and audit boundaries`.
+
+**Executed (R7 deviations, details in `docs/qa/units-layout/R7.md`):** the application packages take a `Caller` and own the validation that used to live in the HTTP handler (key sizes, prekey and mail limits, empty batches); the handler maps `ErrBadRequest`, `ErrNotMember` and `ErrNoDevice` to the old status codes. `corewire.Config` now takes `*postgres.Pool` plus a `*postgres.Messages` (so `SkipNotify` is set on the messages repository, where it lives) and `corewire.NewKeys` wires `/keys/`. The tests moved by name; `TestKeysAuthConfiguredAndUnconfigured`, `TestPublishUsesTheCallerAndChecksSizes`, `TestConvKeysRefuseNonMembers`, `TestMailPostSetsSenderAndChecksLimits` are new.
 
 ### Task R8: The cs unit (code 112, milestone)
 
@@ -586,10 +593,12 @@ Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update
   The exported names are the private ones capitalized. The bodies don't change.
 - `tcp.Config` replaces `cs.Config`. It holds `Node`, `MaxConns`, `MediaURL`, `SendRate`, `SendBurst`, `AuthSecret`, a `Core *corehttp.Client` and a `Presence`/`Subscriber` from `cs/adapters/redis`. There is no `*redis.Client` in `tcp.Config`; `cmd` builds the Redis adapters.
 
-- [ ] **Step 1: Write the failing fixture test `TestTCPAdapterHasNoSDK`.** It asserts that `internal/cs/adapters/tcp` doesn't import `go-redis`. Then move all 16 cs test files by name to the package that owns the code under test. The v1/v2/v3 compatibility tests, the `ERROR.ref` tests and the single-writer tests go to `tcp`. The retry and rate tests go to `session`.
+- [x] **Step 1: Write the failing fixture test `TestTCPAdapterHasNoSDK`.** It asserts that `internal/cs/adapters/tcp` doesn't import `go-redis`. Then move all 16 cs test files by name to the package that owns the code under test. The v1/v2/v3 compatibility tests, the `ERROR.ref` tests and the single-writer tests go to `tcp`. The retry and rate tests go to `session`.
 - [ ] **Step 2: Split the code** as in the table. `go build ./...`.
 - [ ] **Step 3: Run the tests.** `go test -p 1 -race -count=1 ./internal/cs/... ./cmd/chat`. This includes `drain_test.go` and the TLS round-trip and untrusted-server tests. Expected: PASS.
 - [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R8 ./internal/cs/... ./internal/contract/... ./cmd/chat`, then `--full R8`. Remove the code-112 rows. Commit: `refactor: isolate CS adapters and session policies`. **Milestone: request a review.**
+
+**Executed (R8, details in `docs/qa/units-layout/R8.md`):** the code split and the test moves are done and the new packages build, but Steps 2 (`go build ./...`), 3 and 4 were not run: the cloud box had no Go 1.26.10 and no Postgres-backed dependencies, so they are left unticked for the Mac run. Deviations: the `Presence`/`Subscriber` ports live in `tcp/ports.go` with a callback-style `Subscribe`; `corehttp.Call` takes `user, device`; the two retry tests that drive HTTP are in `corehttp`, not `session`.
 
 ### Task R9a: Client state and crypto (code 113)
 
@@ -628,6 +637,8 @@ Delete the remaining files at `internal/cs/*.go` and `internal/registry`. Update
 - [ ] **Step 3: Implement it.** Move these tests: the `cli` state tests (`SaveLazy`/fsync, concurrent save, legacy incarnation), the crypto tests, the upload-resume tests, and all `internal/e2ee` tests.
 - [ ] **Step 4: Check the tests.** `go test -p 1 -race -count=1 ./internal/client/... ./internal/cli`. Expected: PASS.
 - [ ] **Step 5: Gate and commit.** `scripts/ca-gate.sh R9a ./internal/client/... ./internal/cli ./internal/load ./internal/sim ./cmd/chat`. Commit: `refactor: separate client state and crypto from the CLI`.
+
+**Executed (R9a, details in `docs/qa/units-layout/R9a.md`):** the code split, the goldens and the test moves are done; the client packages build and the application, filesystem and e2ee tests pass in the cloud box. The gate and the Postgres-backed tests were not run (no Go 1.26.10, no databases), so Step 5 stays unticked for the Mac run. Deviations: `NewFileStateStore` is in `client/adapters/filesystem` (an application package cannot import an adapter); `Open` needed no mapping inside the adapter; `Client.crypto` became the `application.Crypto` interface so the dead-directory test uses a fake.
 
 ### Task R9b: Client engine, TCP adapter and terminal (code 114)
 
@@ -676,6 +687,8 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - [ ] **Step 3: Implement it, rewire `cmd/chat/cli.go`, and delete `internal/cli`.** `go test -p 1 -race -count=1 ./internal/client/... ./cmd/chat`. Expected: PASS.
 - [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R9b ./internal/client/... ./internal/load ./internal/sim ./cmd/chat`. Remove the code-113 and code-114 rows. Commit: `refactor: split the client into engine, TCP and terminal adapters`.
 
+**Executed (R9b, details in `docs/qa/units-layout/R9b.md`):** engine, events, TCP adapter, terminal and the composition root are done and `internal/cli` is deleted; the client unit tests and the 17 end-to-end tests pass in the cloud box against the scripted CS. The gate and the Postgres-backed tests were not run, so Step 4 stays unticked for the Mac run. Deviations: the composition is `cmd/chat/clientwire` (not `cmd/chat/cli.go`); `lagWriter` is in `tcp`; `Commands` has `Inbox`; events gained `InboxResult` and a few fields; file upload orchestration is `terminal/files.go`.
+
 ### Task R10: Tools (code 115)
 
 **Files:**
@@ -687,6 +700,8 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - [ ] **Step 2: Move the packages and fix the imports.** `go test -p 1 -race -count=1 ./internal/tools/... ./cmd/chat`. Expected: PASS.
 - [ ] **Step 3: Run the healthy load scenario** from `docs/qa/fixtures/clean-architecture/load-settings.json`, with exactly the same command as in `docs/qa/clean-architecture-baseline.md`. Record the ACK, delivery and error counts and p50/p95/p99 next to the baseline in the PR body. Investigate any difference that isn't explained.
 - [ ] **Step 4: Gate and commit.** `scripts/ca-gate.sh R10 ./internal/tools/... ./cmd/chat`. Remove the code-115 rows. Commit: `refactor: move load and simulation tools`.
+
+**Executed (R10, details in `docs/qa/units-layout/R10.md`):** `load` and `sim` moved to `internal/tools/{load,sim}`, the last five allowance rows are gone and both allowance files are `[]`. `TestReportJSONStable` exists in both packages (load against `load-baseline.json`, sim against a new `sim-report.golden.json`). Nothing of `load`/`sim` could be compiled with their real dependencies or tested here, the gate was not run and Step 3 (the healthy load scenario) was not run; those stay for the Mac. Deviation: `sim` only imported `load` for `SampleMachine`, and tools may not import tools, so the sampler moved to `internal/platform/machine`.
 
 ### Task R11: Closure, docs and the final gate (code 116, milestone)
 
@@ -701,6 +716,8 @@ This mirrors the frontend's `chat/application/engine.ts` (semantic events in, co
 - [ ] **Step 3: Run the final gates:** `scripts/ca-gate.sh --full R11`, `scripts/qa.sh gate` and `git diff --check`. Expected: all pass, with zero skips and no missing test names.
 - [ ] **Step 4: Run the DeskFlow transport check.** Set `DESKFLOW_DIR` to the real DeskFlow checkout and run `pnpm test:transport` there, with the documented isolated backend. Do not modify DeskFlow. Record the result.
 - [ ] **Step 5: Commit:** `docs: finalize the backend unit layout and verification evidence`. **Milestone: final whole-branch review.**
+
+**Executed (R11, details in `docs/qa/units-layout/R11.md`; overall status in `docs/qa/clean-architecture-results.md`):** the legacy machinery is gone from the architecture test and `TestNoLegacyPackagesRemain` exists; `docs/architecture.md`, the results file and the path updates are written. Steps 3 and 4 (the final gates, `scripts/qa.sh gate`, `git diff --check`, the DeskFlow transport check) were **not run**; they stay unticked for the Mac. Two legacy-named tests keep their names but changed meaning (see `R11.md`).
 
 ## Plan self-review
 

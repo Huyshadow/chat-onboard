@@ -3,6 +3,10 @@ package conversation_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
+	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
+	"github.com/huydang/backend/internal/domain/chat"
 	"sync"
 	"testing"
 	"time"
@@ -10,20 +14,17 @@ import (
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
-	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/inbox"
-	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/store"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
 
 // fixture is a cache on the test database plus a raw connection to change membership.
-func fixture(t *testing.T, ttl time.Duration, listen bool) (*appconv.MembershipCache, *store.Store, *pgx.Conn) {
+func fixture(t *testing.T, ttl time.Duration, listen bool) (*appconv.MembershipCache, *postgres.Pool, *pgx.Conn) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	st, err := store.Open(ctx, testenv.PGURL(t))
+	st, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestRemovedMemberStopsReceiving(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := testenv.Redis(t)
-	reg := registry.New(rdb)
+	reg := csredis.NewPresence(rdb)
 	reg.Register(ctx, "dave", "pc", "cs-m")
 	sub := rdb.Subscribe(ctx, proto.ChannelIn(rdb.Options().DB, "cs-m"))
 	if _, err := sub.Receive(ctx); err != nil {
@@ -109,8 +110,8 @@ func TestRemovedMemberStopsReceiving(t *testing.T) {
 		ok, _ := c.IsMember(ctx, 1, "dave")
 		return !ok
 	})
-	fan := fanout.New(c, reg, inbox.New(rdb), rdb)
-	if err := fan.Deliver(ctx, proto.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone"}); err != nil {
+	fan := appdelivery.NewFanout(c, redisadapter.NewRecipients(rdb), redisadapter.NewPublisher(rdb))
+	if err := fan.Deliver(ctx, chat.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone"}); err != nil {
 		t.Fatal(err)
 	}
 	select {

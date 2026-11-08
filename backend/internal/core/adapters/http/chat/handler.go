@@ -78,9 +78,9 @@ type Config struct {
 	Inbox    *appchat.InboxService
 	Receipts *appchat.ReceiptService
 
-	// Bulkheads are the background pools the use cases run their delivery in; the Handler only
-	// waits for them at shutdown (Handler.Wait).
-	Bulkheads *Bulkheads
+	// Background is the scheduler the use cases run their delivery in; the Handler only waits for
+	// it at shutdown (Handler.Wait).
+	Background interface{ Wait() }
 
 	// AuthSecret (ZL-M7 A9) makes the core refuse any call whose identity headers the CS (or a
 	// forwarding core) did not sign with it. nil keeps the trusting demo: anyone who reaches the
@@ -134,7 +134,7 @@ func (rt *Handler) requireSigned(next http.Handler) http.Handler {
 // delivery halfway (it would be recovered by SYNC anyway, but clean is nicer). After Wait no new
 // background job starts: a handler that outlived the HTTP drain timeout can no longer call
 // bg.Add while bg.Wait runs, which sync.WaitGroup forbids (ZL-M6, audit shutdown (b)).
-func (rt *Handler) Wait() { rt.cfg.Bulkheads.Wait() }
+func (rt *Handler) Wait() { rt.cfg.Background.Wait() }
 
 // identity reads the authenticated user/device the CS attached. Missing headers mean a
 // caller other than our CS, so refuse.

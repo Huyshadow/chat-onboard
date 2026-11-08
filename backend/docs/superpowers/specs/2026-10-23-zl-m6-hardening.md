@@ -1,5 +1,7 @@
 # ZL-M6: Hardening (design)
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 **Date:** 2026-10-23 · **Source:** `docs/superpowers/specs/2026-10-23-codebase-audit-handoff.md` (the audit; its
 §2–§9 are the requirements, its item ids S1…, C1…, A1… are used here unchanged).
 **Scope:** every work package WP0–WP10 of the audit's §9, plus an end-to-end suite that runs every README demo

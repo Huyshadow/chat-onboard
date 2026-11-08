@@ -6,13 +6,13 @@ import (
 	"expvar"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
+	"github.com/huydang/backend/internal/domain/chat"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
-	"github.com/huydang/backend/internal/store"
 )
 
 // TestBodyTooLarge (audit S2): READ, DELIVERED and SYNC used to decode their body with no size
@@ -86,7 +86,7 @@ func sendsOf(result string) int64 {
 // as, or the receiving core would answer the client differently from the owner (a final
 // "out of order, expect 7" turned into a blind retry, or a retry into a final refusal).
 func TestStatusForRoundTrip(t *testing.T) {
-	for _, err := range []error{&store.OutOfOrderError{Expect: 7}, store.ErrNotAllowed, appchat.ErrBadRequest, appchat.ErrRetry, errors.New("boom")} {
+	for _, err := range []error{&chat.OutOfOrderError{Expect: 7}, chat.ErrNotAllowed, appchat.ErrBadRequest, appchat.ErrRetry, errors.New("boom")} {
 		status, e := httpchat.StatusFor(err, "ref-1")
 		if e.Ref != "ref-1" {
 			t.Errorf("%v: ref %q lost", err, e.Ref)

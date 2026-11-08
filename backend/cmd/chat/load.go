@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huydang/backend/internal/load"
+	"github.com/huydang/backend/internal/tools/load"
 )
 
 // runLoad runs the stress test against a running cluster (see README "Load and stress test")

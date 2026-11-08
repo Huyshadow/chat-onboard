@@ -1,5 +1,7 @@
 # Handoff: remove Kafka, then continue the backend Clean Architecture
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 Date: 2026-11-05. Read this first, then the spec and plan below. Nothing has been implemented yet.
 
 ## Goal
