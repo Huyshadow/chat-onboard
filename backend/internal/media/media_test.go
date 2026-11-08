@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/router"
 	"github.com/huydang/backend/internal/store"
 	"github.com/huydang/backend/internal/testenv"

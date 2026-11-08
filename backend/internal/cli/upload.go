@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/router"
 )
 
 // videoTypes covers the extensions Go's built-in table lacks (it falls back to OS files, which
@@ -80,8 +79,8 @@ func UploadWithToken(ctx context.Context, base, user, device, token, path string
 		if err != nil {
 			return err
 		}
-		req.Header.Set(router.HeaderUser, user)
-		req.Header.Set(router.HeaderDevice, device)
+		req.Header.Set(proto.HeaderUser, user)
+		req.Header.Set(proto.HeaderDevice, device)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}

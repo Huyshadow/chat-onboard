@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/huydang/backend/internal/cli"
-	"github.com/huydang/backend/internal/tlsx"
+	"github.com/huydang/backend/internal/platform/tlsx"
 )
 
 // runCLI starts zcli. The state file is per (user, device), like a real install.

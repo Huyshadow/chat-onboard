@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/huydang/backend/internal/httpx"
+	"github.com/huydang/backend/internal/platform/httpx"
 )
 
 // check is one readiness dependency: nil means usable right now.

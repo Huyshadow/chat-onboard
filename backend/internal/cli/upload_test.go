@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/huydang/backend/internal/auth"
+	"github.com/huydang/backend/internal/platform/auth"
 	"io"
 	"net/http"
 	"net/http/httptest"

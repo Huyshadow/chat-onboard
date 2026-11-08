@@ -28,13 +28,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/huydang/backend/internal/auth"
-	"github.com/huydang/backend/internal/breaker"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/httpx"
-	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/platform/auth"
+	"github.com/huydang/backend/internal/platform/breaker"
+	"github.com/huydang/backend/internal/platform/httpx"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
+	"github.com/huydang/backend/internal/platform/observability/trace"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/trace"
 	"github.com/redis/go-redis/v9"
 )
 

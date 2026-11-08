@@ -16,7 +16,7 @@ import (
 	"github.com/huydang/backend/internal/keys"
 	"github.com/huydang/backend/internal/media"
 	"github.com/huydang/backend/internal/members"
-	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/registry"
 	"github.com/huydang/backend/internal/relay"
 	"github.com/huydang/backend/internal/router"

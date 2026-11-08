@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/huydang/backend/internal/cs"
-	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
+	"github.com/huydang/backend/internal/platform/tlsx"
 	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/tlsx"
 )
 
 // runCS starts a Connection Server.

@@ -159,13 +159,13 @@ Every task ends with `G`. Tasks R2, R5, R6b, R8 and R11 also end with `F`, and a
 **Interfaces:**
 - Produces: the same exported APIs under the new paths (listed in the spec's disposition table).
 
-- [ ] **Step 1: Check the rules are identical.** Confirm that `router.ValidFileName` and `domain/chat.ValidFileName` have identical logic (`len(s) <= 255 && !strings.ContainsRune(s, 0)`). If they differ, stop and report; do not choose one.
-- [ ] **Step 2: Move each package.** For each row, run `git mv internal/<old> internal/<new>`, then `grep -rl '"github.com/huydang/backend/internal/<old>"' --include='*.go' . | xargs sed -i '' 's#"github.com/huydang/backend/internal/<old>"#"github.com/huydang/backend/internal/<new>"#'`. Run `go build ./...` after each row.
-- [ ] **Step 3: Apply the two caller edits and the `ValidFileName` delegation.**
-- [ ] **Step 4: Clean up the allowances.** Delete every row with code 101 from `legacy.json` and from the ceiling. Run `go test -count=1 ./internal/architecture`. Expected: PASS.
-- [ ] **Step 5: Update the agent instructions.** In `CLAUDE.md` and `AGENTS.md`, update the package map lines for the moved packages (paths only).
-- [ ] **Step 6: Gate.** `scripts/ca-gate.sh R1 ./internal/platform/... ./internal/router ./internal/cs ./internal/media ./internal/keys ./internal/cli ./internal/load ./internal/sim ./cmd/chat`.
-- [ ] **Step 7: Commit:** `refactor: move shared helpers into platform`.
+- [x] **Step 1: Check the rules are identical.** Confirm that `router.ValidFileName` and `domain/chat.ValidFileName` have identical logic (`len(s) <= 255 && !strings.ContainsRune(s, 0)`). If they differ, stop and report; do not choose one.
+- [x] **Step 2: Move each package.** For each row, run `git mv internal/<old> internal/<new>`, then `grep -rl '"github.com/huydang/backend/internal/<old>"' --include='*.go' . | xargs sed -i '' 's#"github.com/huydang/backend/internal/<old>"#"github.com/huydang/backend/internal/<new>"#'`. Run `go build ./...` after each row.
+- [x] **Step 3: Apply the two caller edits and the `ValidFileName` delegation.**
+- [x] **Step 4: Clean up the allowances.** Delete every row with code 101 from `legacy.json` and from the ceiling. Run `go test -count=1 ./internal/architecture`. Expected: PASS.
+- [x] **Step 5: Update the agent instructions.** In `CLAUDE.md` and `AGENTS.md`, update the package map lines for the moved packages (paths only).
+- [x] **Step 6: Gate.** `scripts/ca-gate.sh R1 ./internal/platform/... ./internal/router ./internal/cs ./internal/media ./internal/keys ./internal/cli ./internal/load ./internal/sim ./cmd/chat`.
+- [x] **Step 7: Commit:** `refactor: move shared helpers into platform`.
 
 ### Task R2: Move the atomic append and the sequencer into core (code 102, milestone)
 

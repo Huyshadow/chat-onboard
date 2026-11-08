@@ -23,9 +23,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/httpx"
+	"github.com/huydang/backend/internal/platform/auth"
+	"github.com/huydang/backend/internal/platform/httpx"
 	"github.com/huydang/backend/internal/store"
 )
 

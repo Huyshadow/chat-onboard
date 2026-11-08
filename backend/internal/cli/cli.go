@@ -27,7 +27,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/ring"
+	"github.com/huydang/backend/internal/platform/ring"
 )
 
 // writeTimeout bounds one frame write on the socket. The lag simulator uses the same bound, so a

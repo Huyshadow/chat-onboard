@@ -32,7 +32,7 @@ internal/fanout inbox pointers and CS delivery
 internal/relay  durable outbox recovery
 internal/cli    local client, durable outbox and E2EE integration
 internal/media  HTTP chunked/resumable media flow
-internal/auth  opt-in identity verification
+internal/platform/auth  opt-in identity verification
 internal/e2ee  client-only cryptographic primitives
 internal/keys  HTTP key directory and mailbox
 internal/testenv shared real Postgres/Redis test setup

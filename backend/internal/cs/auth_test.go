@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/platform/auth"
 )
 
 var csSecret = []byte("cs-test-secret-cs-test-secret-cs")

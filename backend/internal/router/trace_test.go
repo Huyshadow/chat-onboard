@@ -10,7 +10,7 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/fanout"
-	"github.com/huydang/backend/internal/trace"
+	"github.com/huydang/backend/internal/platform/observability/trace"
 )
 
 // TestTraceFollowsTheMessage (ZL-M7 A19, handbook ch15 "traces for causality"): a SEND enters a
