@@ -300,11 +300,11 @@
 **Interfaces:**
 - Produces: `LoginForm({ busy, error, notice, onSubmit(login: string, password: string): void })` — fields "Account name" (`autocomplete="username"`) and "Password" (`type="password"`, `autocomplete="current-password"`), button "Sign in" / "Signing in…", `role="alert"` error line. Uses existing theme tokens only.
 
-- [ ] **Step 1: Failing tests:** component: submits trimmed login and raw password; disabled while busy; renders error and notice. Playwright `web-chat.spec.ts`: no element labelled "Server"; signing in uses account name + password from `DESKFLOW_WEB_E2E_PASSWORD`.
-- [ ] **Step 2:** `pnpm vitest run tests/component/login-form` → FAIL.
-- [ ] **Step 3:** Implement; remove the server field and the "no passwords" note from `WebChat.tsx`.
-- [ ] **Step 4:** → PASS; `pnpm lint && pnpm typecheck && pnpm test` green.
-- [ ] **Step 5:** Commit `feat(web): account name and password login form`.
+- [x] **Step 1: Failing tests:** component: submits trimmed login and raw password; disabled while busy; renders error and notice. Playwright `web-chat.spec.ts`: no element labelled "Server"; signing in uses account name + password from `DESKFLOW_WEB_E2E_PASSWORD`.
+- [x] **Step 2:** `pnpm vitest run tests/component/login-form` → FAIL.
+- [x] **Step 3:** Implement; remove the server field and the "no passwords" note from `WebChat.tsx`.
+- [x] **Step 4:** → PASS; `pnpm lint && pnpm typecheck && pnpm test` green.
+- [x] **Step 5:** Commit `feat(web): account name and password login form`.
 
 ## PR 4 — branch `feat/auth-electron` (based on `feat/auth-web`)
 
