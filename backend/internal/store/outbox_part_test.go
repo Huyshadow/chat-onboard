@@ -18,16 +18,16 @@ func put(t *testing.T, st *Store, conv, seq int64) {
 	}
 }
 
-// keys lists (conv, seq) of msgs for easy comparison.
+// keys lists (conv, event_seq) of msgs for easy comparison: the outbox is keyed by the event.
 func keys(msgs []proto.Message) []OutboxKey {
 	out := make([]OutboxKey, len(msgs))
 	for i, m := range msgs {
-		out[i] = OutboxKey{ConvID: m.ConvID, Seq: m.Seq}
+		out[i] = OutboxKey{ConvID: m.ConvID, EventSeq: m.EventSeq}
 	}
 	return out
 }
 
-// TestOutboxPartitionOrder (D9): one partition's rows, ordered by (conv_id, seq), nothing from
+// TestOutboxPartitionOrder (D9): one partition's rows, ordered by (conv_id, event_seq), nothing from
 // other partitions. conv 17 shares partition 1 with conv 1.
 func TestOutboxPartitionOrder(t *testing.T) {
 	st := open(t)

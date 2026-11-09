@@ -299,3 +299,50 @@ func TestUpgradeAddsReactionRevision(t *testing.T) {
 	}
 	requireConstraints(t, conn, map[string]string{"messages_reaction_revision_check": "messages"})
 }
+
+// TestUpgradeKeepsPendingOutbox: an outbox row still pending when the migration runs must survive
+// the key change and be keyed by its message's creation event, not dropped. After the migration the
+// primary key is (conv_id, event_seq), so a second row for the same message (what a reaction will
+// add) no longer collides, and the partition index follows the key.
+func TestUpgradeKeepsPendingOutbox(t *testing.T) {
+	conn := applyIn(t, schemaFor(t), preM9)
+	mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
+		client_msg_id, body, epoch) VALUES
+		(5, 1, gen_random_uuid(), 'zed', 'tablet', 'z-1', 'one', 0),
+		(5, 2, gen_random_uuid(), 'zed', 'tablet', 'z-2', 'two', 0)`)
+	mustExec(t, conn, `INSERT INTO outbox (conv_id, seq) VALUES (5, 2)`)
+
+	mustExec(t, conn, migrations.SQL)
+	mustExec(t, conn, migrations.SQL)
+
+	ctx := context.Background()
+	var seq, eventSeq int64
+	if err := conn.QueryRow(ctx, `SELECT seq, event_seq FROM outbox WHERE conv_id = 5`).Scan(&seq, &eventSeq); err != nil {
+		t.Fatalf("pending outbox row lost by the migration: %v", err)
+	}
+	if seq != 2 || eventSeq != 2 {
+		t.Fatalf("outbox row = (seq %d, event_seq %d), want (2, 2): its message's creation event", seq, eventSeq)
+	}
+
+	var pk string
+	if err := conn.QueryRow(ctx,
+		`SELECT string_agg(a.attname, ',' ORDER BY a.attname)
+		   FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
+		  WHERE i.indrelid = 'outbox'::regclass AND i.indisprimary`).Scan(&pk); err != nil {
+		t.Fatal(err)
+	}
+	if pk != "conv_id,event_seq" {
+		t.Fatalf("outbox primary key = %s, want conv_id,event_seq", pk)
+	}
+
+	var def string
+	if err := conn.QueryRow(ctx, `SELECT pg_get_indexdef('outbox_part'::regclass)`).Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(def, "(part, conv_id, event_seq)") {
+		t.Fatalf("outbox_part = %s, want it to end in (part, conv_id, event_seq)", def)
+	}
+
+	// The point of the new key: a second row for message 2 (a later reaction event).
+	mustExec(t, conn, `INSERT INTO outbox (conv_id, seq, event_seq) VALUES (5, 2, 3)`)
+}

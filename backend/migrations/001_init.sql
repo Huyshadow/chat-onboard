@@ -595,3 +595,51 @@ SELECT conv_id, max(event_seq) + 1 FROM observation_events GROUP BY conv_id
 ON CONFLICT (conv_id) DO UPDATE
     SET next_event_seq = GREATEST(conv_event_counter.next_event_seq, EXCLUDED.next_event_seq)
     WHERE conv_event_counter.next_event_seq < EXCLUDED.next_event_seq;
+
+-- Outbox re-key and lease (ZL-M9, RC-7). A reaction on message 5 must not collide with message 5's
+-- own pending row, so the outbox is keyed by the EVENT, not the message. `seq` stays NOT NULL and
+-- still names the message the event is about (ClaimStale joins messages on it).
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS event_seq    bigint;
+-- A lease replaces the old long claim transaction: locked_until says "a sweeper owns this row until
+-- then", lock_token says WHICH sweeper, so a late sweeper can't delete a row someone else reclaimed.
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS locked_until timestamptz;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS lock_token   uuid;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS last_error   text NOT NULL DEFAULT '';
+
+-- Rows pending at upgrade time keep their place: their event_seq is the message_created event the
+-- observation_events backfill above already wrote for them.
+UPDATE outbox o SET event_seq = e.event_seq
+  FROM observation_events e
+ WHERE o.event_seq IS NULL
+   AND e.conv_id = o.conv_id AND e.message_seq = o.seq AND e.kind = 'message_created';
+
+-- Switch the key once. The guard reads the CURRENT primary key columns, so a rerun (key already
+-- (conv_id, event_seq)) does nothing. The constraint is dropped by looked-up name, not by a
+-- hard-coded one, because the name belongs to whichever binary created the table.
+DO $$
+DECLARE pk text;
+BEGIN
+    IF (SELECT array_agg(a.attname ORDER BY a.attname) = ARRAY['conv_id', 'seq']::name[]
+          FROM pg_index i
+          JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
+         WHERE i.indrelid = 'outbox'::regclass AND i.indisprimary) THEN
+        -- None expected after the backfill; a row with no event cannot be keyed, and its message
+        -- is still in the log for SYNC to deliver.
+        DELETE FROM outbox WHERE event_seq IS NULL;
+        ALTER TABLE outbox ALTER COLUMN event_seq SET NOT NULL;
+        SELECT conname INTO pk FROM pg_constraint WHERE conrelid = 'outbox'::regclass AND contype = 'p';
+        EXECUTE format('ALTER TABLE outbox DROP CONSTRAINT %I', pk);
+        ALTER TABLE outbox ADD PRIMARY KEY (conv_id, event_seq);
+    END IF;
+END $$;
+
+-- The pump's partition index follows the key. Rebuilt only when its definition differs, so a rerun
+-- does not rewrite an index on a busy table.
+DO $$
+BEGIN
+    IF to_regclass('outbox_part') IS NULL
+       OR pg_get_indexdef(to_regclass('outbox_part')) NOT LIKE '%(part, conv_id, event_seq)' THEN
+        DROP INDEX IF EXISTS outbox_part;
+        CREATE INDEX outbox_part ON outbox (part, conv_id, event_seq);
+    END IF;
+END $$;

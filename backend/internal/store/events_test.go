@@ -106,9 +106,9 @@ func TestEventSeqNoGapOnRollback(t *testing.T) {
 		t.Fatalf("stale epoch: err = %v, want ErrFenced", err)
 	}
 
-	// A leftover outbox row for seq 2 makes the outbox insert collide, after the message and its
-	// event were already written in the same transaction.
-	if _, err := st.pool.Exec(ctx, `INSERT INTO outbox (conv_id, seq) VALUES (1, 2)`); err != nil {
+	// A leftover outbox row for event_seq 2 (the next event) makes the outbox insert collide,
+	// after the message and its event were already written in the same transaction.
+	if _, err := st.pool.Exec(ctx, `INSERT INTO outbox (conv_id, seq, event_seq) VALUES (1, 2, 2)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.Append(ctx, msg(2, 2, "late-failure")); err == nil {
