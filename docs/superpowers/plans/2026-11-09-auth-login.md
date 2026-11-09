@@ -187,11 +187,11 @@
   - Per session, a timer at `exp + auth.Leeway` enqueues ERROR `token_expired` and closes. No timer when auth is off.
   - At HELLO, a token with a `sid` is refused with ERROR `session_revoked` if `EXISTS auth:revoked:<sid>`; if that Redis call errors, refuse with ERROR `retry` (fail closed).
 
-- [ ] **Step 1: Failing tests:** `TestHelloBadTokenIsUnauthenticated`; `TestHelloWithRevokedSidRefused` (set the key, HELLO with a still-valid token → ERROR `session_revoked`); `TestHelloRedisDownFailsClosed` (point the revocation check at a closed Redis client → ERROR `retry`); `TestRevokedSidIsKicked` (two sessions, different sids; publish one → that one gets ERROR `session_revoked` and EOF, the other stays); `TestSessionClosedAtTokenExpiry` (token `exp = now+1s`, expect ERROR `token_expired` within `1s + Leeway + 1s`; use a test-only `Config.Leeway` override set to 0 to keep it fast); `TestTokenWithoutSidStillAccepted`.
-- [ ] **Step 2:** `go test -p 1 ./internal/cs/ -run 'Hello|Revoked|Expiry|Sid'` → FAIL.
-- [ ] **Step 3:** Implement. The existing re-subscribe `closeAll` already covers a missed kick after a Redis blip.
-- [ ] **Step 4:** → PASS; full `go test -p 1 ./internal/cs/` green.
-- [ ] **Step 5:** Commit `feat(cs): kick revoked sessions and close at token expiry`.
+- [x] **Step 1: Failing tests:** `TestHelloBadTokenIsUnauthenticated`; `TestHelloWithRevokedSidRefused` (set the key, HELLO with a still-valid token → ERROR `session_revoked`); `TestHelloRedisDownFailsClosed` (point the revocation check at a closed Redis client → ERROR `retry`); `TestRevokedSidIsKicked` (two sessions, different sids; publish one → that one gets ERROR `session_revoked` and EOF, the other stays); `TestSessionClosedAtTokenExpiry` (token `exp = now+1s`, expect ERROR `token_expired` within `1s + Leeway + 1s`; use a test-only `Config.Leeway` override set to 0 to keep it fast); `TestTokenWithoutSidStillAccepted`.
+- [x] **Step 2:** `go test -p 1 ./internal/cs/ -run 'Hello|Revoked|Expiry|Sid'` → FAIL.
+- [x] **Step 3:** Implement. The existing re-subscribe `closeAll` already covers a missed kick after a Redis blip.
+- [x] **Step 4:** → PASS; full `go test -p 1 ./internal/cs/` green.
+- [x] **Step 5:** Commit `feat(cs): kick revoked sessions and close at token expiry`.
 
 ### Task 6: Backend end-to-end on a real database
 

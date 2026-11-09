@@ -232,6 +232,15 @@ const (
 	// than its per-device limit. Nothing was committed. A v1 socket gets plain "retry" instead,
 	// because an old client treats every code it doesn't know as final and drops the message.
 	CodeRateLimited = "rate_limited"
+
+	// Session auth refusals (auth-login). unauthenticated answers a HELLO whose token fails to
+	// verify (it used to be bad_request, which stays for a malformed HELLO). session_revoked and
+	// token_expired close a live socket: the account session ended (logout, reuse, disable) or the
+	// access token ran out. The client fetches a fresh token and reconnects; none of these is a
+	// SEND failure, so none carries a ref. A v1 socket gets bad_request / forbidden (compat.go).
+	CodeUnauthenticated = "unauthenticated"
+	CodeSessionRevoked  = "session_revoked"
+	CodeTokenExpired    = "token_expired"
 )
 
 // ReceiptMsg (ZL-M4) is one user's progress in a conversation: every message up to

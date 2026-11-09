@@ -15,8 +15,9 @@ import (
 
 // outFrame is one frame waiting in a session's outbox.
 type outFrame struct {
-	typ proto.Type
-	v   any
+	typ  proto.Type
+	v    any
+	last bool // the writer closes the socket after this frame went out (kick, token expiry)
 }
 
 // session is one device's socket on this CS (the "bảng session trong RAM" of the artifact).
@@ -25,6 +26,8 @@ type session struct {
 	user   string
 	device string
 	v      int                // protocol version from HELLO
+	sid    string             // account session id from the token; "" for a token without one or auth off
+	expiry *time.Timer        // fires token_expired at exp+leeway; nil when auth is off
 	sends  *appsession.Bucket // SEND rate limit (ZL-M6); nil = unlimited
 	out    chan outFrame
 	done   chan struct{}
@@ -53,14 +56,26 @@ func newSession(conn net.Conn, user, device string, v int) *session {
 // A full outbox means the client is not reading fast enough (bad network, frozen app). We
 // cut the socket: the client reconnects and SYNCs, and the messages are safe in the Log.
 // Dropping the connection is cheaper and more honest than buffering without limit.
-func (s *session) enqueue(typ proto.Type, v any) bool {
+func (s *session) enqueue(typ proto.Type, v any) bool { return s.put(outFrame{typ: typ, v: v}) }
+
+// finish queues a last ERROR and closes the socket once it has been written. A plain enqueue then
+// close would race the writer and drop the frame the client needs to know why it was cut. A v1
+// socket gets the code it understands.
+func (s *session) finish(e proto.ErrorMsg) {
+	if s.v < 2 {
+		e = errorForV1(e)
+	}
+	s.put(outFrame{typ: proto.Error, v: e, last: true})
+}
+
+func (s *session) put(f outFrame) bool {
 	select {
 	case <-s.done:
 		return false
 	default:
 	}
 	select {
-	case s.out <- outFrame{typ, v}:
+	case s.out <- f:
 		return true
 	default:
 		// Backpressure used to be silent; now it is a warning and a counter (ZL-M6), because a
@@ -88,6 +103,10 @@ func (s *session) writeLoop() {
 				s.close()
 				return
 			}
+			if f.last {
+				s.close()
+				return
+			}
 		case <-s.done:
 			return
 		}
@@ -100,6 +119,9 @@ func (s *session) close() {
 	s.once.Do(func() {
 		close(s.done)
 		s.cancel()
+		if s.expiry != nil {
+			s.expiry.Stop()
+		}
 		s.cursors.Clear()
 		s.conn.Close()
 	})

@@ -22,6 +22,12 @@ func TestErrorForV1RewritesIdentityCodes(t *testing.T) {
 			t.Errorf("%s -> %+v, want forbidden with ref c-1 kept", code, got)
 		}
 	}
+	for code, want := range map[string]string{proto.CodeUnauthenticated: proto.CodeBadRequest,
+		proto.CodeSessionRevoked: proto.CodeForbidden, proto.CodeTokenExpired: proto.CodeForbidden} {
+		if got := errorForV1(proto.ErrorMsg{Code: code}); got.Code != want {
+			t.Errorf("%s -> %q, want %q", code, got.Code, want)
+		}
+	}
 	if got := errorForV1(proto.ErrorMsg{Code: proto.CodeNotAllowed}); got.Code != proto.CodeNotAllowed {
 		t.Errorf("not_allowed -> %q, want unchanged", got.Code)
 	}
