@@ -67,7 +67,7 @@ describe('WebSocket to TCP relay behind the web server', () => {
     cs = fakeServer('cs-relay-test', new Map([[1, []]]));
     csPort = await cs.listen();
     logs = [];
-    bridge = await startWebServer({ port: 0, assetsDir: root, chatServer: `localhost:${csPort}`, log: (event, fields) => { logs.push([event, fields]); } });
+    bridge = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList(`localhost:${csPort}`), authUrl: 'http://127.0.0.1:1', log: (event, fields) => { logs.push([event, fields]); } });
   });
   afterEach(async () => { await bridge?.close(); await cs?.close(); await rm(root, { recursive: true, force: true }); });
 
@@ -162,15 +162,15 @@ describe('WebSocket to TCP relay behind the web server', () => {
   });
 
   it('serves the relay target at /api/config and widens the CSP for the loopback WebSocket', async () => {
-    expect(await (await fetch(`${bridge.url}/api/config`)).json()).toEqual({ chatServer: `localhost:${csPort}` });
+    expect(await (await fetch(`${bridge.url}/api/config`)).json()).toEqual({ chatServer: `127.0.0.1:${csPort}` });
     const csp = (await fetch(bridge.url)).headers.get('content-security-policy') ?? '';
     const port = new URL(bridge.url).port;
     expect(csp).toContain(`connect-src 'self' ws://127.0.0.1:${port}`);
     expect(csp).toContain("worker-src 'self'");
   });
 
-  it('refuses to start without a valid loopback chatServer', async () => {
-    await expect(startWebServer({ port: 0, assetsDir: root, chatServer: 'example.com:7001' })).rejects.toThrow();
+  it('refuses a chat server list with a remote entry', () => {
+    expect(() => parseServerList('example.com:7001')).toThrow();
   });
 });
 

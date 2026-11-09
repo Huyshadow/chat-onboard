@@ -272,7 +272,7 @@
   - `createWebChatSession({ user, device, servers, getToken })`.
   - Sessions map keyed by `sha256(refresh token)`; on rotation the entry is re-keyed and the response sets the new cookie.
 
-- [ ] **Step 1: Failing tests** (fake auth client):
+- [x] **Step 1: Failing tests** (fake auth client):
   - `login sets both cookies with exact attributes` (assert the full `Set-Cookie` strings from Global Constraints).
   - `wrong password returns invalid_credentials copy`; `rate limited copy`.
   - `request without session but with deskflow_rt rebuilds` (simulates restart).
@@ -285,10 +285,10 @@
   - `logout is idempotent` (second signOut with no cookie → 200 signed-out snapshot, no auth call).
   - `deskflow_device is reused across logins`.
   - `no request field can choose a server` (a `server` key in the body → 400).
-- [ ] **Step 2:** `pnpm vitest run tests/unit/scripts` → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** → PASS.
-- [ ] **Step 5:** Commit `feat(web): bridge login with refresh cookie and logout`.
+- [x] **Step 2:** `pnpm vitest run tests/unit/scripts` → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** → PASS.
+- [x] **Step 5:** Commit `feat(web): bridge login with refresh cookie and logout`.
 
 ### Task 10: Login form and web UI
 
