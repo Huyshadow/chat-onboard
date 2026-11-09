@@ -198,14 +198,14 @@ export interface IndexedDbStoreDeps { /* existing */ fenced?: boolean }   // tru
 export function wsConnect(relayUrl: string): Connect;   // ignores host/port: the relay owns the target
 ```
 
-- [ ] **Step 1: Fence tests (failing)** in `indexeddb-only.test.ts`:
+- [x] **Step 1: Fence tests (failing)** in `indexeddb-only.test.ts`:
   - "stale epoch save aborts": open store A `fenced`, queue an outbox entry and `save`; open store B `fenced` on the same DB (epoch 2) with a different outbox and `save`; then A `save` with an empty outbox → `{ ok: false }`, `chat.writer_fenced` logged; B `load()` still has its outbox entry.
   - "stale epoch append aborts": same shape with `append` lowering the cursor → `ok: false`; cursor unchanged.
   - Unfenced stores (2a conformance suite) are unaffected: `pnpm vitest run tests/contract/chat-persistence` stays green.
-- [ ] **Step 2:** Implement the fence: on open with `fenced`, one `readwrite` tx over `meta` reads `writerEpoch` (default 0), puts `+1`, keeps it. `append` and `savePage` add `meta` to their tx scope, `get('writerEpoch')` first, and `tx.abort()` in its `onsuccess` if it differs (abort rolls back every put in the tx, including ones queued after the get). Map that abort to `ok: false` + `chat.writer_fenced { epoch }`, not the generic `E_IDB` failure log.
-- [ ] **Step 3: `ws-socket.ts`.** `binaryType = 'arraybuffer'`; `open` → `connect`; `message` → `data` with `new Uint8Array(ev.data)`; `close`/`error` mapped; `destroyed` true after `destroy()` or the `close` event. Unit test with a fake `WebSocket` class (open, message, close, error, write after destroy is a no-op).
-- [ ] **Step 4:** `pnpm vitest run tests/contract tests/unit/chat`, `pnpm typecheck`, `pnpm lint` → PASS.
-- [ ] **Step 5: Commit** `feat(chat): fence IndexedDB writes by writer epoch and add a WebSocket ByteSocket`.
+- [x] **Step 2:** Implement the fence: on open with `fenced`, one `readwrite` tx over `meta` reads `writerEpoch` (default 0), puts `+1`, keeps it. `append` and `savePage` add `meta` to their tx scope, `get('writerEpoch')` first, and `tx.abort()` in its `onsuccess` if it differs (abort rolls back every put in the tx, including ones queued after the get). Map that abort to `ok: false` + `chat.writer_fenced { epoch }`, not the generic `E_IDB` failure log.
+- [x] **Step 3: `ws-socket.ts`.** `binaryType = 'arraybuffer'`; `open` → `connect`; `message` → `data` with `new Uint8Array(ev.data)`; `close`/`error` mapped; `destroyed` true after `destroy()` or the `close` event. Unit test with a fake `WebSocket` class (open, message, close, error, write after destroy is a no-op).
+- [x] **Step 4:** `pnpm vitest run tests/contract tests/unit/chat`, `pnpm typecheck`, `pnpm lint` → PASS.
+- [x] **Step 5: Commit** `feat(chat): fence IndexedDB writes by writer epoch and add a WebSocket ByteSocket`.
 
 ---
 
