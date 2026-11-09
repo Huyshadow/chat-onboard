@@ -70,17 +70,17 @@
   - `Claims.Sid string \`json:"sid,omitempty"\``
   - `func VerifyForLogout(secret []byte, token string, now time.Time, maxAge time.Duration) (Claims, error)` — every `Verify` check except `exp`; instead `iat` must be within `maxAge` of `now`. Used only by `/auth/logout` so a user can always sign out.
 
-- [ ] **Step 1: Write failing tests** in `password_test.go`:
+- [x] **Step 1: Write failing tests** in `password_test.go`:
   - `TestHashVerifyRoundTrip`: `VerifyPassword(HashPassword("s3cret"), "s3cret") == true`, `"wrong"` → false; the hash starts with `$argon2id$v=19$m=19456,t=2,p=1$`.
   - `TestHashesAreSalted`: two hashes of the same password differ.
   - `TestVerifyRejectsGarbage`: `VerifyPassword("not-a-hash", "x") == false`, and a PHC string with `m=1` → false (parameters are read from the string but anything below the constants is refused).
   - `TestNormalizeLogin`: `" Alice "` → `"alice"`; `""`, `"a b"`, 65 chars, `"ALICE@x"` → `ErrBadLogin`.
   - In `auth_test.go`, `TestSidRoundTrip`: `Mint` with `Sid: "s1"` → `Verify` returns `Sid == "s1"`; a token without `sid` still verifies with `Sid == ""`.
   - `TestVerifyForLogout`: a token expired 20 minutes ago with `iat` 35 minutes ago verifies with `maxAge = 7*24h`; with `iat` 8 days ago → `ErrExpired`; a bad signature → `ErrSignature`.
-- [ ] **Step 2:** `cd backend && go test ./internal/auth/` → FAIL (undefined).
-- [ ] **Step 3:** `go get golang.org/x/crypto@latest`, implement per Global Constraints.
-- [ ] **Step 4:** `go test ./internal/auth/` → PASS.
-- [ ] **Step 5:** Commit `feat(auth): Argon2id passwords, login names and sid claim`.
+- [x] **Step 2:** `cd backend && go test ./internal/auth/` → FAIL (undefined).
+- [x] **Step 3:** `go get golang.org/x/crypto@latest`, implement per Global Constraints.
+- [x] **Step 4:** `go test ./internal/auth/` → PASS.
+- [x] **Step 5:** Commit `feat(auth): Argon2id passwords, login names and sid claim`.
 
 ### Task 2: Migration and session store
 

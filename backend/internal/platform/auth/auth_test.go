@@ -163,3 +163,48 @@ func TestBearerParsing(t *testing.T) {
 		}
 	}
 }
+
+// TestSidRoundTrip: the session id travels in the token and comes back from Verify; a token
+// minted without one (every pre-login token) still verifies, with an empty Sid.
+func TestSidRoundTrip(t *testing.T) {
+	tok := Mint(secret, Claims{Sub: "alice", Dev: "phone", Sid: "s1", Iss: Issuer, Aud: Audience,
+		Iat: now.Unix(), Exp: now.Add(10 * time.Minute).Unix()})
+	c, err := Verify(secret, tok, now)
+	if err != nil || c.Sid != "s1" {
+		t.Fatalf("claims = %+v, err = %v", c, err)
+	}
+	c, err = Verify(secret, mint(t), now)
+	if err != nil || c.Sid != "" {
+		t.Fatalf("claims = %+v, err = %v", c, err)
+	}
+}
+
+// TestVerifyForLogout: logout accepts an expired token so a user can always sign out, but only
+// one issued within maxAge, and every other check (signature, issuer, audience) still applies.
+func TestVerifyForLogout(t *testing.T) {
+	const maxAge = 7 * 24 * time.Hour
+	mk := func(iat, exp time.Time) string {
+		return Mint(secret, Claims{Sub: "alice", Dev: "phone", Sid: "s1", Iss: Issuer, Aud: Audience,
+			Iat: iat.Unix(), Exp: exp.Unix()})
+	}
+	expired := mk(now.Add(-35*time.Minute), now.Add(-20*time.Minute))
+	if _, err := Verify(secret, expired, now); !errors.Is(err, ErrExpired) {
+		t.Fatalf("Verify of expired token = %v", err)
+	}
+	c, err := VerifyForLogout(secret, expired, now, maxAge)
+	if err != nil || c.Sid != "s1" {
+		t.Fatalf("claims = %+v, err = %v", c, err)
+	}
+	old := mk(now.Add(-8*24*time.Hour), now.Add(-8*24*time.Hour+15*time.Minute))
+	if _, err := VerifyForLogout(secret, old, now, maxAge); !errors.Is(err, ErrExpired) {
+		t.Fatalf("old token err = %v", err)
+	}
+	if _, err := VerifyForLogout([]byte("another-secret-another-secret-12"), expired, now, maxAge); !errors.Is(err, ErrSignature) {
+		t.Fatalf("bad signature err = %v", err)
+	}
+	bad := Mint(secret, Claims{Sub: "alice", Dev: "phone", Iss: "other", Aud: Audience,
+		Iat: now.Unix(), Exp: now.Unix()})
+	if _, err := VerifyForLogout(secret, bad, now, maxAge); !errors.Is(err, ErrClaims) {
+		t.Fatalf("wrong issuer err = %v", err)
+	}
+}

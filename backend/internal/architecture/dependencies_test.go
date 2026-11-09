@@ -280,7 +280,8 @@ func permitted(pkg, imp string) bool {
 	case "contract":
 		return local && target.Layer == "contract"
 	case "platform":
-		return (local && target.Layer == "contract") || imp == "github.com/google/uuid"
+		// argon2 is the password hash in platform/auth (auth-login Task 1); it is not in the standard library.
+		return (local && target.Layer == "contract") || imp == "github.com/google/uuid" || imp == "golang.org/x/crypto/argon2"
 	case "application":
 		return (local && (target.Layer == "domain" || dst == "internal/platform/breaker" || dst == "internal/platform/ring" || dst == pkg)) || imp == "github.com/google/uuid" || imp == "golang.org/x/sync/singleflight"
 	case "adapters":
