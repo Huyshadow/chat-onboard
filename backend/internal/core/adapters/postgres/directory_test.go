@@ -39,14 +39,14 @@ func TestSearchUsersRanksExactThenPrefixThenWordThenSubstring(t *testing.T) {
 	// Matches for w: a display name that is exactly it, an account that starts with it, a display name with
 	// a word that starts with it, and a substring. "Mia Lenz"-like partial overlaps are not offered.
 	me := account(t, st, "me"+w, "Me Myself")
-	account(t, st, "a"+w, "Alena "+w[:3])       // w only inside the account name: substring
-	account(t, st, "ana"+w[:2], "Ana "+w+"son") // a word of the display name starts with w... after "Ana "
-	account(t, st, w+"art", "Start")            // the account starts with w
-	account(t, st, "exact"+w[:2], w)            // the display name is exactly w
-	account(t, st, "mia"+w[:3], "Mia "+w[:4])   // only part of w: not a match
+	account(t, st, "a"+w, "Alena")            // w only inside the account name: substring
+	account(t, st, "ana"+w, "Ana "+w+"son")   // a word of the display name starts with w
+	account(t, st, w+"art", "Start")          // the account starts with w
+	account(t, st, "exact"+w, w)              // the display name is exactly w
+	account(t, st, "mia"+w[1:], "Mia "+w[:4]) // only part of w: not a match
 	hits, total, err := st.SearchUsers(context.Background(), me, w, 10)
 	must(t, err)
-	want := []string{"exact" + w[:2], w + "art", "ana" + w[:2], "a" + w}
+	want := []string{"exact" + w, w + "art", "ana" + w, "a" + w}
 	if got := ids(hits); fmt.Sprint(got) != fmt.Sprint(want) || total != 4 {
 		t.Fatalf("hits = %v total %d, want %v 4", got, total, want)
 	}
