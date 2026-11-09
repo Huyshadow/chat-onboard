@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { encodeFrame, FrameDecoder, FrameType, MAX_FRAME, type Frame } from '../../../src/chat/adapters/server/frame';
-import { attachRelay, chatServerAddress } from '../../../scripts/web/relay';
+import { attachRelay, chatServerAddress, parseServerList } from '../../../scripts/web/relay';
 import { startWebServer } from '../../../scripts/web/server';
 import { fakeServer } from '../../helpers/fake-cs';
 import { listen } from '../../helpers/listen';
@@ -40,6 +40,18 @@ describe('chatServerAddress', () => {
     expect(chatServerAddress('localhost:7001')).toEqual({ host: '127.0.0.1', port: 7001 });
     expect(chatServerAddress('127.0.0.1:80')).toEqual({ host: '127.0.0.1', port: 80 });
     expect(chatServerAddress('[::1]:7002')).toEqual({ host: '::1', port: 7002 });
+  });
+});
+
+describe('parseServerList', () => {
+  it('turns a comma-separated loopback list into connect targets, in order', () => {
+    expect(parseServerList('127.0.0.1:7001, localhost:7002,[::1]:7003')).toEqual([
+      { host: '127.0.0.1', port: 7001 }, { host: '127.0.0.1', port: 7002 }, { host: '::1', port: 7003 },
+    ]);
+  });
+
+  it.each(['', ' , ', 'example.com:7001', '127.0.0.1:7001,example.com:7002', '127.0.0.1'])('refuses %j', (raw) => {
+    expect(() => parseServerList(raw)).toThrow();
   });
 });
 

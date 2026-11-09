@@ -233,11 +233,11 @@
   - ERROR `unauthenticated` or `session_revoked` → stop (no reconnect), `onState('signedOut', null)`. ERROR `token_expired` → reconnect immediately on the same server with a fresh `getToken()`. `getToken` rejecting with `AuthError('session_ended')` → `signedOut`; any other rejection → treat as connect failure.
   - Failover: each failure advances to the next index (wrapping); `backoffDelay` applies only after `servers.length` consecutive failures. Successful connect stays put.
 
-- [ ] **Step 1: Failing tests:** `starts at the device hash index`; `fails over to the next server`; `full pass of failures backs off then reconnects` (all fail → one backoff wait → the server that comes back is used; state never `signedOut`); `sends token in HELLO and asks for a fresh one per dial`; `token_expired reconnects without backoff`; `session_revoked stops and reports signedOut`; `getToken session_ended reports signedOut`.
-- [ ] **Step 2:** `cd frontend && pnpm vitest run tests/unit/chat/chat-client` → FAIL.
-- [ ] **Step 3:** Implement; update every `createChatClient` caller to compile (`session.ts`, Electron runtime) with a temporary `servers: [one]` until Tasks 9/12.
-- [ ] **Step 4:** → PASS; `pnpm typecheck` green.
-- [ ] **Step 5:** Commit `feat(chat): server list failover and token at HELLO`.
+- [x] **Step 1: Failing tests:** `starts at the device hash index`; `fails over to the next server`; `full pass of failures backs off then reconnects` (all fail → one backoff wait → the server that comes back is used; state never `signedOut`); `sends token in HELLO and asks for a fresh one per dial`; `token_expired reconnects without backoff`; `session_revoked stops and reports signedOut`; `getToken session_ended reports signedOut`.
+- [x] **Step 2:** `cd frontend && pnpm vitest run tests/unit/chat/chat-client` → FAIL.
+- [x] **Step 3:** Implement; update every `createChatClient` caller to compile (`session.ts`, Electron runtime) with a temporary `servers: [one]` until Tasks 9/12.
+- [x] **Step 4:** → PASS; `pnpm typecheck` green.
+- [x] **Step 5:** Commit `feat(chat): server list failover and token at HELLO`.
 
 ### Task 8: Auth HTTP client and token keeper
 
