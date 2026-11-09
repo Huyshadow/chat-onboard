@@ -362,6 +362,22 @@ Test reset (`internal/testenv/testenv.go`, `e2e/harness_test.go`): TRUNCATE adds
 `conv_members`, `reacts` are not truncated, so the seed survives; auto-registration recreates truncated
 counter rows. Tests that revoke or disable use unique names.
 
+## 8. Changes found while planning
+
+Reading the code for the implementation plan changed these points; they override the sections above.
+
+1. There is no add-member code path: membership rows come from raw SQL (`internal/load`, `internal/sim`,
+   tests). Membership registration and the `group_full` cap are therefore one `BEFORE INSERT OR UPDATE
+   OF left_at` trigger function, `conv_members_admit()`, which inserts the user, the conversation and its
+   counter row, then enforces the cap. No Go `group_full` mapping until an add-member API exists.
+2. The members cache, fan-out and router all read through `store.Members` / `store.IsMember`; the
+   `left_at IS NULL` filter goes there and in `store.ConvDevices`, not in each caller.
+3. The Postgres receipt fallback belongs in the SYNC receipt snapshot (`router.go`, the
+   `Inbox.Receipts` call), not `INBOX_RESULT`.
+4. `client_op_reused` is produced by ApplyReaction (RC-9) and ships with it, not with ZL-M9.
+5. Fan-out completion must delete outbox rows by `event_seq`, so `proto.Message` gains `EventSeq int64`
+   tagged `json:"-"` (internal, never on the wire), set by `store.Append`.
+
 Gate before merge: `go test ./...` (architecture boundary tests included) and the e2e suite pass;
 `chat sim` at 1,000 users shows no send p99 regression. If the auto-registration statement regresses it,
 add an in-process cache of known (user, device) pairs that skips the statement after the first send.
