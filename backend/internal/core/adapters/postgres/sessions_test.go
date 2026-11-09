@@ -81,6 +81,37 @@ func TestCreateUserAndLookup(t *testing.T) {
 	}
 }
 
+// TestCreateUserClaimsLoginlessUser: Append auto-registers users with no login (the seed alice and
+// bob are such rows). CreateUser must give one a login rather than collide on the user_id key,
+// and only once.
+func TestCreateUserClaimsLoginlessUser(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	user := uniq("auto")
+	if _, _, err := st.Append(ctx, sendAs(user, "phone", "c-1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UserForLogin(ctx, user); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("auto-registered user already has a login: err = %v", err)
+	}
+	if err := st.CreateUser(ctx, user, "Auto User", "phc-claimed"); err != nil {
+		t.Fatalf("CreateUser on a login-less user: %v", err)
+	}
+	u, err := st.UserForLogin(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.ID != user || u.DisplayName != "Auto User" || u.PasswordHash != "phc-claimed" {
+		t.Fatalf("UserForLogin = %+v", u)
+	}
+	if err := st.CreateUser(ctx, user, "Again", "phc-other"); !errors.Is(err, ErrUserExists) {
+		t.Fatalf("second CreateUser: err = %v, want ErrUserExists", err)
+	}
+	if u2, _ := st.UserForLogin(ctx, user); u2.PasswordHash != "phc-claimed" {
+		t.Fatal("a refused CreateUser overwrote the password hash")
+	}
+}
+
 func TestCreateSessionRevokesSameDevice(t *testing.T) {
 	st := open(t)
 	user := loginUser(t, st, "dev")
@@ -150,6 +181,11 @@ func TestRefreshGraceReplay(t *testing.T) {
 	if _, err := st.RefreshSession(ctx, a, b, testGrace); err != nil {
 		t.Fatal(err)
 	}
+	// Put the real rotation 10 s in the past so a replay that wrongly re-stamped it is visible.
+	if _, err := st.pgx.Exec(ctx, `UPDATE auth_sessions SET rotated_at = now() - interval '10 seconds' WHERE session_id = $1::uuid`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	rotated := readRow(t, st, s.ID).rotatedAt
 	// The client lost the response carrying B and presents A again, still inside the window.
 	if _, err := st.RefreshSession(ctx, a, c, testGrace); err != nil {
 		t.Fatalf("grace replay: %v", err)
@@ -158,9 +194,71 @@ func TestRefreshGraceReplay(t *testing.T) {
 	if row.refresh != c || row.previous == nil || *row.previous != a {
 		t.Fatalf("row after replay = %+v, want refresh C and previous A", row)
 	}
-	// B went out in the lost response and is now dead.
+	if rotated == nil || row.rotatedAt == nil || !row.rotatedAt.Equal(*rotated) {
+		t.Fatalf("a grace replay moved rotated_at: %v -> %v", rotated, row.rotatedAt)
+	}
+	// B went out in the lost response and is now dead; presenting it does not end the session.
 	if _, err := st.RefreshSession(ctx, b, uniq("D"), testGrace); !errors.Is(err, ErrSessionEnded) {
 		t.Fatalf("refresh with the superseded token: err = %v, want ErrSessionEnded", err)
+	}
+	if readRow(t, st, s.ID).revokedAt != nil {
+		t.Fatal("presenting the dead token revoked the session")
+	}
+	// C, the current token, still refreshes.
+	if _, err := st.RefreshSession(ctx, c, uniq("E"), testGrace); err != nil {
+		t.Fatalf("refresh with the current token after a replay: %v", err)
+	}
+}
+
+// TestRefreshGraceDoesNotSlide: replaying A inside the window must not extend it. Once 31 s have
+// passed since the real rotation, A is reuse and revokes the session, even though a replay
+// happened at 20 s.
+func TestRefreshGraceDoesNotSlide(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	user := loginUser(t, st, "slide")
+	a, b, c := uniq("A"), uniq("B"), uniq("C")
+	s := newSession(t, st, user, "web-1", a)
+	if _, err := st.RefreshSession(ctx, a, b, testGrace); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pgx.Exec(ctx, `UPDATE auth_sessions SET rotated_at = now() - interval '20 seconds' WHERE session_id = $1::uuid`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RefreshSession(ctx, a, c, testGrace); err != nil {
+		t.Fatalf("replay at 20 s: %v", err)
+	}
+	if _, err := st.pgx.Exec(ctx, `UPDATE auth_sessions SET rotated_at = rotated_at - interval '11 seconds' WHERE session_id = $1::uuid`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := st.RefreshSession(ctx, a, uniq("D"), testGrace)
+	var ended *SessionEndedError
+	if !errors.As(err, &ended) || ended.SessionID != s.ID {
+		t.Fatalf("A at 31 s after the real rotation: err = %v, want *SessionEndedError", err)
+	}
+}
+
+// TestRefreshOldTokenOnRevokedSession: a previous token presented after the session was already
+// revoked is a plain ErrSessionEnded, not a second reuse (so no second kick).
+func TestRefreshOldTokenOnRevokedSession(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	user := loginUser(t, st, "oldrev")
+	a, b := uniq("A"), uniq("B")
+	s := newSession(t, st, user, "web-1", a)
+	if _, err := st.RefreshSession(ctx, a, b, testGrace); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeSession(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pgx.Exec(ctx, `UPDATE auth_sessions SET rotated_at = now() - interval '31 seconds' WHERE session_id = $1::uuid`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := st.RefreshSession(ctx, a, uniq("C"), testGrace)
+	var ended *SessionEndedError
+	if !errors.Is(err, ErrSessionEnded) || errors.As(err, &ended) {
+		t.Fatalf("old token on a revoked session: err = %v, want plain ErrSessionEnded", err)
 	}
 }
 

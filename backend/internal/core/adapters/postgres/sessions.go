@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -54,18 +55,35 @@ type Session struct {
 // computed inside Postgres so every expiry and grace check uses the one database clock.
 func secs(d time.Duration) float64 { return d.Seconds() }
 
-// CreateUser adds an account that can log in. login must already be normalized (auth.NormalizeLogin)
-// and becomes both user_id and login_name_norm. A user_id that exists (even an auto-registered one
-// with no login) or a taken login conflicts the same way.
+// CreateUser gives an account a login. login must already be normalized (auth.NormalizeLogin) and
+// becomes both user_id and login_name_norm.
+//
+// Every database already holds login-less users: the seed (alice, bob) and anything Append
+// auto-registered or the backfill created. Those rows have login_name_norm and password_hash NULL
+// (the two are set together), so CreateUser claims such a row by filling in the login fields and
+// the display name. The DO UPDATE is guarded by login_name_norm IS NULL: a user that already has
+// a login is never overwritten, which shows as zero affected rows and ErrUserExists. A login
+// already held by a different user_id hits the unique index (23505) and is ErrUserExists too.
 func (p *Pool) CreateUser(ctx context.Context, login, display, passwordHash string) error {
-	_, err := p.pgx.Exec(ctx, `
+	tag, err := p.pgx.Exec(ctx, `
 		INSERT INTO users (user_id, display_name, login_name_norm, password_hash)
-		VALUES ($1, $2, $1, $3)`, login, display, passwordHash)
+		VALUES ($1, $2, $1, $3)
+		ON CONFLICT (user_id) DO UPDATE
+		SET display_name = EXCLUDED.display_name,
+		    login_name_norm = EXCLUDED.login_name_norm,
+		    password_hash = EXCLUDED.password_hash
+		WHERE users.login_name_norm IS NULL`, login, display, passwordHash)
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == pgUniqueViolation {
 		return ErrUserExists
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrUserExists
+	}
+	return nil
 }
 
 // UserForLogin finds an account by its normalized login name, disabled or not: the caller decides
@@ -179,10 +197,14 @@ func (p *Pool) CreateSession(ctx context.Context, n NewSession) (Session, error)
 //   - presentedHash is the previous token after grace: someone replayed a stolen or stale token.
 //     Revoke the session, commit that, and return *SessionEndedError so the caller can kick (case 3).
 //
-// Every rotation, a grace replay included, stamps rotated_at = now() and keeps previous_token_hash
-// equal to the token the client presented. expires_at is never touched: a session is 7 days from
-// login, however often it refreshes. The grace test runs on the database clock, like every other
-// time in this file.
+// Both rotations keep previous_token_hash equal to the token the client presented, but only case 1
+// stamps rotated_at = now(). A grace replay leaves it alone so the window stays anchored to the
+// real rotation: if replays moved it, whoever held a stolen previous token could keep the window
+// open forever, and the legitimate holder of the newest token would just get ErrSessionEnded
+// instead of tripping reuse detection. After grace from the original rotation the old token is
+// reuse and revokes the session. expires_at is never touched: a session is 7 days from login,
+// however often it refreshes. The grace test runs on the database clock, like every other time in
+// this file.
 func (p *Pool) RefreshSession(ctx context.Context, presentedHash, newHash string, grace time.Duration) (Session, error) {
 	tx, err := p.pgx.Begin(ctx)
 	if err != nil {
@@ -230,7 +252,8 @@ func (p *Pool) RefreshSession(ctx context.Context, presentedHash, newHash string
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE auth_sessions
-		SET previous_token_hash = $2, refresh_token_hash = $3, rotated_at = now()
+		SET previous_token_hash = $2, refresh_token_hash = $3,
+		    rotated_at = CASE WHEN refresh_token_hash = $2 THEN now() ELSE rotated_at END
 		WHERE session_id = $1::uuid`, out.ID, presentedHash, newHash); err != nil {
 		return Session{}, err
 	}
