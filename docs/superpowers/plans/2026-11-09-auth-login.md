@@ -252,11 +252,11 @@
   - `TokenSet = { accessToken; accessExpiresIn; refreshToken; sessionExpiresIn; user: { id; displayName } }` (zod-parsed).
   - `createTokenKeeper({ auth, initial: TokenSet, now?, onRotated(t: TokenSet): void | Promise<void> })` → `{ getToken(): Promise<string>; current(): TokenSet; }` — refreshes when under 60 s left; single-flight; persists via `onRotated` **before** resolving.
 
-- [ ] **Step 1: Failing tests:** error-code mapping for 401/403/429/500/network; `getToken refreshes under 60s`; `concurrent getToken shares one refresh`; `onRotated runs before getToken resolves`; `session_ended propagates`.
-- [ ] **Step 2:** `pnpm vitest run tests/unit/chat/auth-client tests/unit/chat/token-keeper` → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** → PASS.
-- [ ] **Step 5:** Commit `feat(chat): auth client and single-flight token keeper`.
+- [x] **Step 1: Failing tests:** error-code mapping for 401/403/429/500/network; `getToken refreshes under 60s`; `concurrent getToken shares one refresh`; `onRotated runs before getToken resolves`; `session_ended propagates`.
+- [x] **Step 2:** `pnpm vitest run tests/unit/chat/auth-client tests/unit/chat/token-keeper` → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** → PASS.
+- [x] **Step 5:** Commit `feat(chat): auth client and single-flight token keeper`.
 
 ### Task 9: Web bridge login, cookies, logout
 
