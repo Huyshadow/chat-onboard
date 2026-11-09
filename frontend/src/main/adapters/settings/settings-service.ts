@@ -15,12 +15,12 @@ import { createSettingsApplication } from '@main/application/settings';
 import { SettingsNotSavedError } from '@shared/domain/settings-domain';
 
 export const SETTINGS_FILE = 'settings.json';
-export const SETTINGS_VERSION = 6;
+export const SETTINGS_VERSION = 7;
 
 export interface SettingsService {
   view(): SettingsView;
   update(patch: SettingsPatch): Promise<SettingsView>;
-  /** Main-only: the renderer reaches this through chat:configure, which validates and mints the device id. */
+  /** Main-only: the renderer reaches this through chat:login, which mints the device id (electron-<uuid>) on a first sign-in. */
   setChat(chat: ChatSettings | null): Promise<SettingsView>;
   onChange(listener: (view: SettingsView) => void): () => void;
 }

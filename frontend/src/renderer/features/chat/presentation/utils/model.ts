@@ -3,7 +3,7 @@ import type { ViewMessage } from '@renderer/features/chat/application/history-mo
 import { chatStateCopy } from './ui-copy';
 
 export function identityOf(status: ChatStatus): string | null {
-  return status.user && status.server ? `${status.user}@${status.server}` : null;
+  return status.user;
 }
 
 // A pending row has only its clientMsgId and keeps it after the ACK, so keying by it first keeps the row (and its
@@ -47,6 +47,7 @@ export function statusTone(state: ChatStatus['state']): 'ok' | 'warn' | 'bad' | 
     case 'db_failed':
       return 'bad';
     case 'off':
+    case 'signedOut':
       return 'idle';
   }
 }
@@ -54,6 +55,7 @@ export function statusTone(state: ChatStatus['state']): 'ok' | 'warn' | 'bad' | 
 export function describeStatus(status: ChatStatus): string {
   switch (status.state) {
     case 'off':
+    case 'signedOut':
       return 'Not signed in.';
     case 'offline':
       return 'Offline. Reconnecting…';

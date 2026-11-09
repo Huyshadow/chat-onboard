@@ -3,9 +3,15 @@ import { copyFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, type BrowserWindow, MessageChannelMain, powerMonitor, protocol, safeStorage, webContents } from 'electron';
-import { chatAttach, chatConfigure, chatOpenPort, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
+import { chatAttach, chatLogin, chatLogout, chatOpenPort, chatTryAgain, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
 import { chatChanged, chatStatusChanged, chatUploadProgress } from '@shared/ipc/events';
 import type { Logger } from '@platform/logger';
+import { createAuthClient } from '@chat/adapters/auth/auth-client';
+import type { ChatServerAddress } from '@shared/domain/chat-session-domain';
+import { createTokenKeeper } from '@chat/application/token-keeper';
+import { createDesktopAuth, type DesktopAuth } from '../application/desktop-auth';
+import { codeOf } from '../application/desktop-auth-ports';
+import { createRefreshStore } from '../adapters/auth/refresh-store';
 import { createChatHost } from '../adapters/chat/chat-host';
 import { createChatMedia } from '../adapters/chat/chat-media';
 import { createDbHost } from '../adapters/db/db-host';
@@ -28,6 +34,11 @@ export interface ChatDeps {
   windows: WindowTracker<BrowserWindow>;
   dialogs: Pick<Dialogs<BrowserWindow>, 'pickFile' | 'pickSavePath'>;
   buildDir: string;
+  /** Where the chat servers are (CHAT_SERVER) and the account service (CHAT_AUTH_URL): the app's, never the user's. */
+  servers: ChatServerAddress[];
+  authUrl: string;
+  /** Replaces the account session; the tests inject theirs. */
+  auth?: DesktopAuth;
 }
 
 // copyFile, never shell.openPath: the user gets the bytes where they chose, and nothing is launched.
@@ -46,9 +57,26 @@ async function copyAsDownload(from: string, to: string, log: Logger): Promise<vo
   }
 }
 
-export function composeChat({ log, settings, broadcast, windows, dialogs, buildDir }: ChatDeps) {
+export function composeChat({ log, settings, broadcast, windows, dialogs, buildDir, servers, authUrl, auth: injected }: ChatDeps) {
   const userDataDir = app.getPath('userData');
-  const host = createChatHost({ spawn: () => spawnChatWorker(path.join(buildDir, 'chat-worker.cjs'), log), log });
+  const auth =
+    injected ??
+    createDesktopAuth({
+      auth: createAuthClient({ baseUrl: authUrl }),
+      store: createRefreshStore({ safeStorage, file: path.join(userDataDir, 'auth-session.bin') }),
+      createKeeper: createTokenKeeper,
+    });
+  // The worker holds no credentials. An account session the server has ended also ends the local one: the
+  // worker's own sign-out is only its answer to this error, main closes the store and shows the login.
+  const getToken = async (): Promise<string> => {
+    try {
+      return await auth.getToken();
+    } catch (err) {
+      if (codeOf(err) === 'session_ended') void chat.sessionEnded().catch((e: unknown) => log.error('chat.session_end_failed', { err: e }));
+      throw err;
+    }
+  };
+  const host = createChatHost({ spawn: () => spawnChatWorker(path.join(buildDir, 'chat-worker.cjs'), log), log, getToken });
   const db = createDbHost({ spawn: () => spawnDbWorker(path.join(buildDir, 'db-worker.cjs'), log), log });
   const keys = createKeyStore({ safeStorage, log });
   host.onChanged((convId) => broadcast(chatChanged, { convId }));
@@ -74,7 +102,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
       const saved = settings.view().settings.chat;
       const target = db.openTarget();
       if (!chat.dalReady() || !saved || target?.file !== path.join(chatDirFor(userDataDir, saved), 'chat.db')) return null;
-      return `${saved.user}@${saved.server}@${saved.device}`;
+      return `${saved.user}@${saved.device}`;
     },
     log,
   });
@@ -97,6 +125,8 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
     },
     media,
     ports,
+    auth,
+    servers,
   });
   host.onStatus(announce);
   host.onUploadProgress((progress) => broadcast(chatUploadProgress, progress));
@@ -104,7 +134,9 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
   return {
     handlers: {
       [chatStatus.name]: chat.status,
-      [chatConfigure.name]: chat.configure,
+      [chatLogin.name]: chat.login,
+      [chatLogout.name]: chat.logout,
+      [chatTryAgain.name]: chat.tryAgain,
       [chatAttach.name]: chat.attach,
       [chatSaveAttachment.name]: chat.saveAttachment,
       [chatOpenPort.name]: chat.openPort,

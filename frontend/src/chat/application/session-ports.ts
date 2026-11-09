@@ -5,8 +5,7 @@ import type { MessageSubmission } from './message-submission';
 export interface SessionIdentity {
   user: string;
   device: string;
-  host: string;
-  port: number;
+  servers: { host: string; port: number }[];
 }
 
 export type SelectedAttachment = Pick<OutboxAttachment, 'source' | 'name' | 'size' | 'mime'>;

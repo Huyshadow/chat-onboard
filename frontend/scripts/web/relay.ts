@@ -2,26 +2,12 @@ import type http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { ChatAddress } from '@chat/adapters/server/client-core';
 import { MAX_FRAME } from '@chat/adapters/server/frame';
-import { ChatServer } from '@shared/ipc/channels/chat';
+import { chatServerAddress, parseServerList } from '@chat/adapters/server/server-list';
 
 const HIGH_WATER = 4 * MAX_FRAME;
 
-/** The TCP target of a validated loopback `host:port` chat server. */
-export function chatServerAddress(server: string): { host: string; port: number } {
-  const split = server.lastIndexOf(':');
-  const host = server.slice(0, split).toLowerCase() === '[::1]' ? '::1' : '127.0.0.1';
-  return { host, port: Number(server.slice(split + 1)) };
-}
-
-/** The chat servers of `CHAT_SERVER`: comma-separated loopback `host:port` entries, kept in order (the client
- * starts at a device-specific one and fails over along the list). Throws on an empty list or a bad entry. */
-export function parseServerList(raw: string): ChatAddress[] {
-  const entries = raw.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '');
-  if (entries.length === 0) throw new Error('CHAT_SERVER lists no chat server');
-  return entries.map((entry) => chatServerAddress(ChatServer.parse(entry)));
-}
+export { chatServerAddress, parseServerList };
 
 /** Relays raw bytes between `/relay` WebSockets and the one configured chat server. The browser never
  * picks the target: the query string is ignored. Returns a function that detaches the relay. */

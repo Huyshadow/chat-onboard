@@ -10,6 +10,7 @@ import { createDisposableStack } from './adapters/lifecycle/disposables';
 import { installQuitFlush } from './adapters/lifecycle/quit-flush';
 import { APP_ORIGIN } from './adapters/security/origins';
 import { createDialogs } from './adapters/shell/dialogs';
+import { parseServerList } from '@chat/adapters/server/server-list';
 import { runPreReady } from './startup';
 import { createWindowTracker } from './adapters/windows/window-tracker';
 
@@ -35,7 +36,7 @@ async function bootstrap(): Promise<void> {
   const dialogs = createDialogs({ dialog, parent: () => windows.current(), downloadsDir: () => app.getPath('downloads') });
   // Settings load before the first window so its background and first paint already use the saved theme.
   const settings = await composeSettings({ log, broadcast: ipc.broadcast });
-  const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname }));
+  const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname, servers: parseServerList(process.env.CHAT_SERVER ?? '127.0.0.1:7001,127.0.0.1:7002'), authUrl: process.env.CHAT_AUTH_URL ?? 'http://127.0.0.1:8100' }));
   const shown = composeWindows({
     log,
     readyAt,

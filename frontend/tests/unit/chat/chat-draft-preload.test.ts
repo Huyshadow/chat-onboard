@@ -5,8 +5,11 @@ import { EVENTS } from '../../../src/shared/ipc/channel-names';
 const electron = vi.hoisted(() => ({
   desktop: undefined as unknown,
   listeners: new Map<string, ((event: unknown, payload: unknown) => void)[]>(),
-  invoke: vi.fn(async () => ({ ok: true })),
+  invoke: vi.fn(async (_channel: string, _envelope?: unknown): Promise<unknown> => ({ ok: true })),
 }));
+// The login reply says only that it worked; the preload reads who signed in from the status that follows it.
+const answer = async (channel: string): Promise<unknown> =>
+  channel === 'chat:login' ? { ok: true, data: { ok: true } } : channel === 'chat:status' ? { ok: true, data: { user: 'bob' } } : { ok: true };
 vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld: (_name: string, value: unknown) => { electron.desktop = value; } },
   ipcRenderer: {
@@ -40,58 +43,88 @@ function portEnd() {
 }
 let api: DesktopApi['chat'];
 beforeEach(async () => {
-  vi.resetModules(); electron.listeners.clear(); electron.invoke.mockReset(); electron.invoke.mockResolvedValue({ ok: true });
+  vi.resetModules(); electron.listeners.clear(); electron.invoke.mockReset(); electron.invoke.mockImplementation(answer);
   await import('../../../src/preload/preload');
   api = (electron.desktop as DesktopApi).chat;
+});
+
+describe('preload account calls', () => {
+  it('exposes login and logout, not configure', () => {
+    expect(typeof api.login).toBe('function');
+    expect(typeof api.logout).toBe('function');
+    expect('configure' in api).toBe(false);
+  });
+
+  it('sends the account name and password to chat:login and returns what main answered', async () => {
+    const result = await api.login({ login: 'bob', password: 'pw' });
+    expect(electron.invoke).toHaveBeenCalledWith('chat:login', expect.objectContaining({ payload: { login: 'bob', password: 'pw' } }));
+    expect(result).toEqual({ ok: true, data: { ok: true } });
+  });
+
+  it('adopts the signed-in user from the status that follows a login', async () => {
+    emit(EVENTS.chatStatusChanged, { user: 'alice' });
+    const old = api.saveDraft({ convId: 1, text: 'alice' });
+    await api.login({ login: 'bob', password: 'pw' });
+    const stale = portEnd(); emit(EVENTS.dalPort, { session: 'alice@device-a' }, stale);
+    expect(stale.isClosed()).toBe(true);
+    expect(await old).toMatchObject({ ok: false });
+  });
+
+  it('a refused login changes no session', async () => {
+    electron.invoke.mockImplementation(async (channel: string) => (channel === 'chat:login' ? { ok: true, data: { ok: false, code: 'invalid_credentials' } } : answer(channel)));
+    emit(EVENTS.chatStatusChanged, { user: 'alice' });
+    expect(await api.login({ login: 'bob', password: 'bad' })).toEqual({ ok: true, data: { ok: false, code: 'invalid_credentials' } });
+    expect(electron.invoke).not.toHaveBeenCalledWith('chat:status', expect.anything());
+  });
 });
 
 describe('preload draft session boundaries', () => {
   it('does not replay queued saves into the next account', async () => {
     expect(typeof api.saveDraft).toBe('function');
     const old = api.saveDraft({ convId: 1, text: 'alice draft' });
-    await api.configure({ user: 'bob', server: 'localhost:7001' });
-    const next = portEnd(); emit(EVENTS.dalPort, { portId: 'next', session: 'bob@localhost:7001@device-b' }, next);
+    await api.login({ login: 'bob', password: 'pw' });
+    const next = portEnd(); emit(EVENTS.dalPort, { portId: 'next', session: 'bob@device-b' }, next);
     expect(next.sent).toEqual([]);
     expect(await old).toMatchObject({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE' } });
   });
 
   it.each(['status', 'settings'] as const)('invalidates queued writes when another window changes the active identity via %s', async (via) => {
-    emit(EVENTS.chatStatusChanged, { user: 'alice', server: 'localhost:7001' });
+    emit(EVENTS.chatStatusChanged, { user: 'alice' });
     const old = api.saveDraft({ convId: 1, text: 'alice' });
-    if (via === 'settings') emit(EVENTS.settingsChanged, { settings: { chat: { user: 'bob', server: 'localhost:7001', device: 'device-b' } } });
-    emit(EVENTS.chatStatusChanged, { user: 'bob', server: 'localhost:7001' });
-    const next = portEnd(); emit(EVENTS.dalPort, { session: 'bob@localhost:7001@device-b' }, next);
+    if (via === 'settings') emit(EVENTS.settingsChanged, { settings: { chat: { user: 'bob', device: 'device-b' } } });
+    emit(EVENTS.chatStatusChanged, { user: 'bob' });
+    const next = portEnd(); emit(EVENTS.dalPort, { session: 'bob@device-b' }, next);
     expect(next.sent).toEqual([]);
     expect(await old).toMatchObject({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE' } });
   });
 
   it('rejects delayed old ports after local configure and device rotation', async () => {
-    emit(EVENTS.settingsChanged, { settings: { chat: { user: 'alice', server: 'localhost:7001', device: 'device-a' } } });
-    await api.configure({ user: 'bob', server: 'localhost:7001' });
-    emit(EVENTS.settingsChanged, { settings: { chat: { user: 'bob', server: 'localhost:7001', device: 'device-b' } } });
+    emit(EVENTS.settingsChanged, { settings: { chat: { user: 'alice', device: 'device-a' } } });
+    await api.login({ login: 'bob', password: 'pw' });
+    emit(EVENTS.settingsChanged, { settings: { chat: { user: 'bob', device: 'device-b' } } });
     const draft = api.saveDraft({ convId: 1, text: 'bob' });
-    const stale = portEnd(); emit(EVENTS.dalPort, { session: 'alice@localhost:7001@device-a' }, stale);
+    const stale = portEnd(); emit(EVENTS.dalPort, { session: 'alice@device-a' }, stale);
     expect(stale.isClosed()).toBe(true); expect(stale.sent).toEqual([]);
-    const current = portEnd(); emit(EVENTS.dalPort, { session: 'bob@localhost:7001@device-b' }, current);
+    const current = portEnd(); emit(EVENTS.dalPort, { session: 'bob@device-b' }, current);
     current.answer(0, { saved: true }); expect(await draft).toMatchObject({ ok: true });
     emit(EVENTS.settingsChanged, { settings: { chat: null } });
-    emit(EVENTS.settingsChanged, { settings: { chat: { user: 'bob', server: 'localhost:7001', device: 'device-new' } } });
+    emit(EVENTS.settingsChanged, { settings: { chat: { user: 'bob', device: 'device-new' } } });
     const newer = api.saveDraft({ convId: 1, text: 'new device' });
-    const oldDevice = portEnd(); emit(EVENTS.dalPort, { session: 'bob@localhost:7001@device-b' }, oldDevice);
+    const oldDevice = portEnd(); emit(EVENTS.dalPort, { session: 'bob@device-b' }, oldDevice);
     expect(oldDevice.isClosed()).toBe(true); expect(oldDevice.sent).toEqual([]);
-    const newDevice = portEnd(); emit(EVENTS.dalPort, { session: 'bob@localhost:7001@device-new' }, newDevice);
+    const newDevice = portEnd(); emit(EVENTS.dalPort, { session: 'bob@device-new' }, newDevice);
     newDevice.answer(0, { saved: true }); expect(await newer).toMatchObject({ ok: true });
   });
 
   it('rejects pending stale success and supports same-session detach/recovery', async () => {
     expect(typeof api.saveDraft).toBe('function');
-    const first = portEnd(); emit(EVENTS.dalPort, { session: 'alice@localhost:7001@device-a' }, first);
+    const first = portEnd(); emit(EVENTS.dalPort, { session: 'alice@device-a' }, first);
     const old = api.saveDraft({ convId: 1, text: 'old' });
     emit(EVENTS.dalPort, null);
     first.answer(0, { saved: true });
     expect(await old).toMatchObject({ ok: false });
     const current = api.saveDraft({ convId: 1, text: 'new' });
-    const recovered = portEnd(); emit(EVENTS.dalPort, { session: 'alice@localhost:7001@device-a' }, recovered);
+    const recovered = portEnd(); emit(EVENTS.dalPort, { session: 'alice@device-a' }, recovered);
     expect(recovered.sent.map((m) => m.envelope.payload)).toEqual([{ convId: 1, text: 'new' }]);
     recovered.answer(0, { saved: true });
     expect(await current).toMatchObject({ ok: true });
@@ -101,15 +134,15 @@ describe('preload draft session boundaries', () => {
     expect(typeof api.saveDraft).toBe('function');
     let finish: (reply: { ok: boolean; error?: { code: string } }) => void = () => {};
     electron.invoke.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const configuring = api.configure(null);
+    const configuring = api.logout();
     const draft = api.saveDraft({ convId: 1, text: 'stale' });
-    const next = portEnd(); emit(EVENTS.dalPort, { session: 'alice@localhost:7001@device-a' }, next);
+    const next = portEnd(); emit(EVENTS.dalPort, { session: 'alice@device-a' }, next);
     expect(next.sent).toEqual([]);
     expect(await draft).toMatchObject({ ok: false });
     finish({ ok: false, error: { code: 'E_NOT_SAVED' } });
     await configuring;
     const recovered = api.saveDraft({ convId: 1, text: 'kept' });
-    const fresh = portEnd(); emit(EVENTS.dalPort, { session: 'alice@localhost:7001@device-a' }, fresh);
+    const fresh = portEnd(); emit(EVENTS.dalPort, { session: 'alice@device-a' }, fresh);
     expect(fresh.sent).toHaveLength(1);
     fresh.answer(0, { saved: true });
     expect(await recovered).toMatchObject({ ok: true });

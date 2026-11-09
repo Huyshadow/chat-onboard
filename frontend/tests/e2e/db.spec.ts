@@ -5,14 +5,12 @@ import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { FrameType } from '../../src/chat/adapters/server/frame';
 import { fakeServer } from '../helpers/fake-cs';
-import { chatPid, collectLogs, dbPid, launchApp, type DesktopWindow } from './helpers';
+import { chatPid, collectLogs, dbPid, launchApp, signInDesktop, type DesktopWindow } from './helpers';
 
 type Pids = (app: ElectronApplication) => Promise<number | null>;
 
-async function signIn(page: Page, port: number, user = 'bob', conversation = 1) {
-  await page.getByLabel('Name').fill(user);
-  await page.getByLabel('Server').fill(`localhost:${port}`);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+async function signIn(page: Page, user = 'bob', conversation = 1) {
+  await signInDesktop(page, user);
   await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
   await page.getByRole('button', { name: new RegExp(`Conversation ${conversation}`) }).click();
 }
@@ -54,11 +52,11 @@ test.describe('DB process', () => {
     const history = new Map([[1, [{ seq: 1, body: 'existing encrypted history' }]]]);
     const first = fakeServer('cs-1', history);
     const port = await first.listen();
-    const one = await launchApp();
+    const one = await launchApp({ chatPort: port });
     let active = one.app;
     let server = first;
     try {
-      await signIn(one.page, port);
+      await signIn(one.page);
       await expect(one.page.getByTestId('chat-message')).toContainText(['existing encrypted history']);
       await first.close();
       await expect(one.page.getByTestId('chat-status')).not.toHaveAttribute('data-state', 'online');
@@ -90,7 +88,7 @@ test.describe('DB process', () => {
       const oldHistory = '{"convId":1,"seq":1,"body":"old source stays alone"}\n';
       await writeFile(path.join(dir, 'state.json'), oldState);
       await writeFile(path.join(dir, 'conv-1.jsonl'), oldHistory);
-      const two = await launchApp({ userDataDir: one.userDataDir }); active = two.app;
+      const two = await launchApp({ userDataDir: one.userDataDir, chatPort: port }); active = two.app;
       await expect.poll(async () => {
         const r = await messages(two.page, 1);
         return r.ok ? r.data.messages.map((m) => [m.body, m.state]) : null;
@@ -118,14 +116,14 @@ test.describe('DB process', () => {
   test('DeskFlow DB is its own process once signed in and is gone after sign-out', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
     const port = await server.listen();
-    const { app, page } = await launchApp();
+    const { app, page } = await launchApp({ chatPort: port });
     expect(await dbPid(app)).toBeNull();
-    await signIn(page, port);
+    await signIn(page);
     expect(await dbPid(app)).not.toBeNull();
     expect(await dbPid(app)).not.toBe(await chatPid(app));
 
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(page.getByLabel('Name')).toBeVisible();
+    await expect(page.getByLabel('Account name')).toBeVisible();
     await expect.poll(() => dbPid(app), { timeout: 10_000 }).toBeNull();
 
     await app.close();
@@ -135,8 +133,8 @@ test.describe('DB process', () => {
   test('reads come back after the DB process is killed', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
     const port = await server.listen();
-    const { app, page } = await launchApp();
-    await signIn(page, port);
+    const { app, page } = await launchApp({ chatPort: port });
+    await signIn(page);
     await expect(page.getByTestId('chat-message')).toHaveText([/chào bob/]);
     const before = await listed(page);
 
@@ -157,8 +155,8 @@ test.describe('DB process', () => {
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
     const server = fakeServer('cs-1', history);
     const port = await server.listen();
-    const { app, page } = await launchApp();
-    await signIn(page, port);
+    const { app, page } = await launchApp({ chatPort: port });
+    await signIn(page);
     await sendAndSettle(page, 'before the db kill');
 
     await killAndAwaitReplacement(app, dbPid);
@@ -185,8 +183,8 @@ test.describe('DB process', () => {
   test('reads keep answering across a chat kill, and commands work once a replacement chat process is up', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
     const port = await server.listen();
-    const { app, page } = await launchApp();
-    await signIn(page, port);
+    const { app, page } = await launchApp({ chatPort: port });
+    await signIn(page);
     const dbBefore = await dbPid(app);
 
     const old = await chatPid(app);
@@ -209,14 +207,14 @@ test.describe('DB process', () => {
   test('chat.db holds no message body in plaintext', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob xin chào' }]]]));
     const port = await server.listen();
-    const { app, page, userDataDir } = await launchApp();
-    await signIn(page, port);
+    const { app, page, userDataDir } = await launchApp({ chatPort: port });
+    await signIn(page);
     await sendAndSettle(page, 'needle-4f9c1e-plaintext-probe');
     await expect(page.getByTestId('chat-message')).toHaveCount(2);
     const dir = await identityDir(userDataDir);
 
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(page.getByLabel('Name')).toBeVisible();
+    await expect(page.getByLabel('Account name')).toBeVisible();
     await expect.poll(() => dbPid(app), { timeout: 10_000 }).toBeNull();
 
     const files = (await readdir(dir)).filter((name) => name.startsWith('chat.db'));
@@ -236,8 +234,8 @@ test.describe('DB process', () => {
     const first = fakeServer('cs-1', history);
     const port = await first.listen();
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'df-e2e-keylost-'));
-    const one = await launchApp({ userDataDir });
-    await signIn(one.page, port);
+    const one = await launchApp({ userDataDir, chatPort: port });
+    await signIn(one.page);
     await first.close();
     await expect(one.page.getByTestId('chat-status')).not.toHaveAttribute('data-state', 'online');
     const offline = one.page.getByLabel('Message', { exact: true });
@@ -250,7 +248,7 @@ test.describe('DB process', () => {
     await writeFile(path.join(dir, 'key.bin'), Buffer.alloc(64, 7));
     const second = fakeServer('cs-2', history);
     await second.listen(port);
-    const two = await launchApp({ userDataDir });
+    const two = await launchApp({ userDataDir, chatPort: port });
     const panel = two.page.getByTestId('chat-status');
     await expect(panel).toHaveAttribute('data-state', 'key_lost');
     await expect(panel).toContainText('The key that protects your chat data could not be read.');
@@ -271,15 +269,17 @@ test.describe('DB process', () => {
   test('after switching identity the new user reads none of the old one\'s conversations', async () => {
     const a = fakeServer('cs-a', new Map([[1, [{ seq: 1, body: 'for bob only' }]]]));
     const b = fakeServer('cs-b', new Map([[2, [{ seq: 1, body: 'for carol only' }]]]));
-    const portA = await a.listen();
-    const portB = await b.listen();
-    const { app, page } = await launchApp();
-    await signIn(page, portA);
+    // The app's chat server is fixed at launch (CHAT_SERVER), so the second user's server takes over the same port.
+    const port = await a.listen();
+    const { app, page } = await launchApp({ chatPort: port });
+    await signIn(page);
     await expect(page.getByTestId('chat-message')).toHaveText([/for bob only/]);
 
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(page.getByLabel('Name')).toBeVisible();
-    await signIn(page, portB, 'carol', 2);
+    await expect(page.getByLabel('Account name')).toBeVisible();
+    await a.close();
+    await b.listen(port);
+    await signIn(page, 'carol', 2);
     await expect(page.getByTestId('chat-message')).toHaveText([/for carol only/]);
 
     const list = await conversations(page);
@@ -288,21 +288,20 @@ test.describe('DB process', () => {
     expect(old.ok && old.data.messages).toEqual([]);
 
     await app.close();
-    await a.close();
     await b.close();
   });
 
   test('both window ports are brokered and neither ever reaches the page', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
     const port = await server.listen();
-    const { app, page } = await launchApp();
+    const { app, page } = await launchApp({ chatPort: port });
     const logs = collectLogs(app);
     await page.evaluate(() => {
       const w = window as unknown as { __portsSeen: number };
       w.__portsSeen = 0;
       window.addEventListener('message', (e) => (w.__portsSeen += e.ports.length));
     });
-    await signIn(page, port);
+    await signIn(page);
     await expect.poll(() => logs.filter((l) => l.event === 'port.brokered').map((l) => l.link)).toEqual(expect.arrayContaining(['chatPort', 'dalPort', 'chatDal']));
     await killAndAwaitReplacement(app, dbPid);
     await expect.poll(() => logs.filter((l) => l.event === 'port.brokered' && l.link === 'dalPort').length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);

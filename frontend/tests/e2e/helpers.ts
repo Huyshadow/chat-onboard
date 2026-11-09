@@ -1,13 +1,19 @@
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { fakeAuth } from '../helpers/fake-auth';
 import type { DesktopApi } from '../../src/shared/desktop-api';
 
 export type DesktopWindow = Window & { desktop: DesktopApi };
 
+/** The password the fake account service accepts for every account. */
+export const E2E_PASSWORD = process.env.DESKFLOW_WEB_E2E_PASSWORD ?? 'e2e-password';
+
+/** `chatPort`: the fake chat server on loopback. The app's chat servers and account service are its own (CHAT_SERVER,
+ * CHAT_AUTH_URL), so they are given here, at launch, and never typed into the window. */
 export async function launchApp(
-  opts: { userDataDir?: string } = {},
+  opts: { userDataDir?: string; chatPort?: number } = {},
 ): Promise<{ app: ElectronApplication; page: Page; userDataDir: string }> {
   const userDataDir = opts.userDataDir ?? (await mkdtemp(path.join(os.tmpdir(), 'df-ud-')));
   // colorScheme: null turns off Playwright's default light emulation, which would otherwise pin
@@ -17,15 +23,31 @@ export async function launchApp(
   const executablePath = process.platform === 'darwin'
     ? path.resolve(`out/Chat Learning-darwin-${process.arch}/Chat Learning.app/Contents/MacOS/Chat Learning`)
     : path.resolve(`out/Chat Learning-${process.platform}-${process.arch}/${process.platform === 'win32' ? 'Chat Learning.exe' : 'Chat Learning'}`);
+  const auth = await fakeAuth(E2E_PASSWORD);
   const app = await electron.launch({
     ...(packaged && { executablePath }),
     args: [...(packaged ? [] : ['.']), `--user-data-dir=${userDataDir}`, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])],
     colorScheme: null,
-    env: { ...(process.env as Record<string, string>), DESKFLOW_LOG_LEVEL: 'debug' },
+    env: {
+      ...(process.env as Record<string, string>),
+      DESKFLOW_LOG_LEVEL: 'debug',
+      CHAT_AUTH_URL: auth.url,
+      // Without a chat server the app has none to dial: a closed loopback port, never a real backend that may be running.
+      CHAT_SERVER: `127.0.0.1:${opts.chatPort ?? 9}`,
+    },
   });
+  app.on('close', () => void auth.close());
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   return { app, page, userDataDir };
+}
+
+/** The login screen: account name and the fake account service's password. */
+export async function signInDesktop(page: Page, login = 'bob'): Promise<void> {
+  await page.getByLabel('Account name').fill(login);
+  await page.getByLabel('Password', { exact: true }).fill(E2E_PASSWORD);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByTestId('chat-status')).toBeVisible();
 }
 
 export async function stubPicker(app: ElectronApplication, picked: string | null): Promise<void> {

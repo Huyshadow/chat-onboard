@@ -206,7 +206,7 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
   // null: a server whose HELLO_OK names no media service.
   const start = async (media: string | null = 'http://127.0.0.1:8001') => {
     runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
-    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }] } });
     await settle();
     client.onState('syncing', 'cs-1', media ?? undefined);
     client.engine.onConnected();
@@ -595,7 +595,7 @@ describe('runtime: an empty node name (C14)', () => {
   it('still takes the media base from HELLO_OK', async () => {
     const t = runtimeSetup();
     t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
-    t.runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    t.runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }] } });
     await t.settle();
     t.client().onState('syncing', '', 'http://127.0.0.1:8001');
     t.client().engine.onConnected();

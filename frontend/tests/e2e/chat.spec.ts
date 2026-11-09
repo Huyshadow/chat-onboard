@@ -9,7 +9,7 @@ import { createMediaClient } from '../../src/chat/adapters/media/media-api';
 import { uploadFile } from '../../src/chat/adapters/media/uploader';
 import { fakeServer } from '../helpers/fake-cs';
 import { fakeZlM3 } from '../helpers/fake-zl-m3';
-import { chatPid, launchApp } from './helpers';
+import { chatPid, launchApp, signInDesktop } from './helpers';
 
 // A real 240×160 gradient PNG, so <img> decodes it and the screenshot shows an actual photo bubble.
 function gradientPng(width: number, height: number): Buffer {
@@ -64,11 +64,9 @@ test.describe('M8 chat', () => {
     const first = fakeServer('cs-1', history);
     const port = await first.listen();
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'df-e2e-chat-'));
-    const { app, page } = await launchApp({ userDataDir });
+    const { app, page } = await launchApp({ userDataDir, chatPort: port });
 
-    await page.getByLabel('Name').fill('bob');
-    await page.getByLabel('Server').fill(`localhost:${port}`);
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await signInDesktop(page);
     await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
     await expect(page.getByTestId('chat-status')).toContainText('cs-1');
 
@@ -96,10 +94,8 @@ test.describe('M8 chat', () => {
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
     const server = fakeServer('cs-1', history);
     const port = await server.listen();
-    const { app, page } = await launchApp();
-    await page.getByLabel('Name').fill('bob');
-    await page.getByLabel('Server').fill(`localhost:${port}`);
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    const { app, page } = await launchApp({ chatPort: port });
+    await signInDesktop(page);
     await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
     await page.getByRole('button', { name: /Conversation 1/ }).click();
     await expect(page.getByTestId('chat-message')).toHaveText([/chào bob/]);
@@ -173,7 +169,7 @@ test.describe('M8 chat', () => {
     const picked = path.join(userDataDir, 'cat.png');
     const savedTo = path.join(userDataDir, 'saved.png');
     await writeFile(picked, PNG);
-    const { app, page } = await launchApp({ userDataDir });
+    const { app, page } = await launchApp({ userDataDir, chatPort: port });
     await app.evaluate(
       ({ dialog }, paths) => {
         dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [paths.picked] })) as typeof dialog.showOpenDialog;
@@ -182,9 +178,7 @@ test.describe('M8 chat', () => {
       { picked, savedTo },
     );
 
-    await page.getByLabel('Name').fill('bob');
-    await page.getByLabel('Server').fill(`localhost:${port}`);
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await signInDesktop(page);
     await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
     await page.getByRole('button', { name: /Conversation 1/ }).click();
 
@@ -231,11 +225,9 @@ test.describe('M8 chat', () => {
     media.shared.add(photo.media_id);
     const cs = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: '', attachment: photo }]]]), { media: mediaUrl, record: media.record });
     const port = await cs.listen();
-    const { app, page } = await launchApp();
+    const { app, page } = await launchApp({ chatPort: port });
 
-    await page.getByLabel('Name').fill('bob');
-    await page.getByLabel('Server').fill(`localhost:${port}`);
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await signInDesktop(page);
     await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
     await page.getByRole('button', { name: /Conversation 1/ }).click();
     const img = page.getByTestId('chat-message').first().getByRole('img', { name: 'from-alice.png' });

@@ -6,8 +6,8 @@ export type DesktopUser = AuthUser;
 export interface DesktopAuth {
   /** Opens the remembered session at startup. null: nothing remembered, or it is over (the login screen shows). */
   restore(): Promise<{ user: DesktopUser } | null>;
-  /** The password is used for this one call and not kept. Rejects with the auth client's `AuthError`. */
-  login(login: string, password: string): Promise<{ user: DesktopUser }>;
+  /** The password is used for this one call and not kept. `deviceId` is the device the chat worker will say HELLO with. Rejects with the auth client's `AuthError`. */
+  login(login: string, password: string, deviceId: string): Promise<{ user: DesktopUser }>;
   /** Forgets the session on this device first, then tells the server (one retry). */
   logout(): Promise<{ notice: string | null }>;
   /** A valid access token for the chat worker; rejects `session_ended` when there is no session or it is over. */
@@ -19,11 +19,10 @@ export function createDesktopAuth(opts: {
   auth: AuthPort;
   store: SessionStore;
   createKeeper: CreateTokenKeeper;
-  deviceId: string;
   now?: () => number;
   logoutRetryMs?: number;
 }): DesktopAuth {
-  const { auth, store, deviceId, createKeeper } = opts;
+  const { auth, store, createKeeper } = opts;
   const now = opts.now ?? Date.now;
   let keeper: TokenKeeperPort | null = null;
 
@@ -72,7 +71,7 @@ export function createDesktopAuth(opts: {
         return { user: saved.user };
       }
     },
-    async login(login, password) {
+    async login(login, password, deviceId) {
       if (keeper) await this.logout();
       const tokens = await auth.login({ login, password, deviceId, platform: 'electron' });
       adopt(tokens);

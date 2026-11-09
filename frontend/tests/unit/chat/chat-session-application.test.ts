@@ -6,7 +6,7 @@ import { createMessageSubmission } from '../../../src/chat/application/message-s
 import { createClientIdClock } from '../../../src/chat/application/client-id';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
-const identity = { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 };
+const identity = { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }] };
 const send = { op: 'send', convId: 1, body: 'hello', requestKey: 'key' } as const;
 const attach = { op: 'attach', convId: 1, body: '', requestKey: 'photo', file: { source: 'selected', name: 'a.png', size: 1, mime: 'image/png' } } as const;
 const settle = async () => { for (let n = 0; n < 30; n++) await Promise.resolve(); };

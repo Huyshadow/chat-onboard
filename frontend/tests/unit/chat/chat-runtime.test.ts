@@ -17,7 +17,7 @@ import { createFakeScheduler } from '../../helpers/fake-scheduler';
 const CID = '99999999-0000-4000-8000-000000000001';
 const KEY = '99999999-0000-4000-8000-0000000000aa';
 
-const IDENTITY = { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } as const;
+const IDENTITY = { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }, { host: '127.0.0.1', port: 7002 }] } as const;
 
 function memoryStore() {
   const initial: PersistenceSnapshot = { convs: new Map(), outbox: new Map(), ids: { last: 0, recent: new Map() } };
@@ -90,13 +90,56 @@ describe('chat runtime', () => {
       openStore: () => Promise.reject(new Error('no store')),
     });
     runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
-    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    runtime.handle({ type: 'start', identity: IDENTITY });
     await new Promise((r) => setTimeout(r, 0));
     expect(posts).toContainEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
     expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>).some((l) => l.event === 'chat.store_unavailable')).toBe(true);
     runtime.handle({ type: 'request', correlationId: CID, requestId: 'r1', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
     await new Promise((r) => setTimeout(r, 0));
     expect(posts.at(-1)).toMatchObject({ type: 'reply', requestId: 'r1', ok: false });
+  });
+
+  it('dials the identity\'s servers in order', async () => {
+    const t = setup();
+    await t.start();
+    expect(t.client().servers).toEqual([{ host: '127.0.0.1', port: 7001 }, { host: '127.0.0.1', port: 7002 }]);
+  });
+
+  it('asks main for a token and resolves with the one it sends back', async () => {
+    const t = setup();
+    await t.start();
+    const token = t.client().getToken();
+    expect(t.posts.filter((p) => p.type === 'tokenRequest')).toEqual([{ type: 'tokenRequest', id: 1 }]);
+    t.runtime.handle({ type: 'token', id: 1, token: 'access-1' });
+    await expect(token).resolves.toBe('access-1');
+  });
+
+  it('answers concurrent token requests by id, in any order', async () => {
+    const t = setup();
+    await t.start();
+    const first = t.client().getToken();
+    const second = t.client().getToken();
+    t.runtime.handle({ type: 'token', id: 2, token: 'b' });
+    t.runtime.handle({ type: 'token', id: 1, token: 'a' });
+    await expect(Promise.all([first, second])).resolves.toEqual(['a', 'b']);
+  });
+
+  it('rejects with the code main names, so the client can tell session_ended from a transient failure', async () => {
+    const t = setup();
+    await t.start();
+    const ended = t.client().getToken();
+    t.runtime.handle({ type: 'tokenError', id: 1, code: 'session_ended' });
+    await expect(ended).rejects.toMatchObject({ code: 'session_ended' });
+    const offline = t.client().getToken();
+    t.runtime.handle({ type: 'tokenError', id: 2, code: 'unavailable' });
+    await expect(offline).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('ignores a token for a request it never made', async () => {
+    const t = setup();
+    await t.start();
+    t.runtime.handle({ type: 'token', id: 99, token: 'stray' });
+    expect(t.logs().some((l) => l.event === 'chat.bad_message')).toBe(false);
   });
 
   it('answers E_CHAT_NOT_CONFIGURED before start', async () => {
@@ -108,7 +151,7 @@ describe('chat runtime', () => {
 
   it('ignores a malformed message from main', async () => {
     const t = setup();
-    t.runtime.handle({ type: 'start', identity: { user: 'Bob!', device: 'pc', host: '10.0.0.5', port: 7001 } });
+    t.runtime.handle({ type: 'start', identity: { user: 'Bob!', device: 'pc', servers: [{ host: '10.0.0.5', port: 7001 }] } });
     await t.settle();
     expect(t.posts).toEqual([]);
   });
@@ -508,7 +551,7 @@ describe('chat runtime renderer port', () => {
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
     t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
-    t.runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    t.runtime.handle({ type: 'start', identity: IDENTITY });
     p.request('q1', 'chat:markRead', { convId: 1 });
     await t.settle();
     await t.settle();

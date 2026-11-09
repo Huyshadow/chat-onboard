@@ -5,7 +5,7 @@ import { chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscar
 import type { PortChannel } from '../shared/ipc/chat-port';
 import type { ResultOf } from '../shared/ipc/contract';
 import type { RequestEnvelopeShape } from '../shared/ipc/errors';
-import type { ChatStatus, chatStatus } from '../shared/ipc/channels/chat';
+import type { ChatStatus, chatLogin, chatStatus } from '../shared/ipc/channels/chat';
 import type { SettingsView } from '../shared/ipc/channels/settings';
 import type { DalWindowChannel } from '../shared/ipc/dal';
 import { createPortClient } from '../shared/ipc/port-client';
@@ -65,14 +65,14 @@ function observeIdentity(next: string | null): void {
 
 // Observe main independently of the page's subscriptions: another window can configure chat.
 ipcRenderer.on(EVENTS.chatStatusChanged, (_event, status: ChatStatus) => {
-  observeIdentity(status.user && status.server ? `${status.user}@${status.server}` : null);
+  observeIdentity(status.user);
 });
 ipcRenderer.on(EVENTS.settingsChanged, (_event, view: SettingsView) => {
   const chat = view.settings.chat;
-  const next = chat ? `${chat.user}@${chat.server}@${chat.device}` : null;
+  const next = chat ? `${chat.user}@${chat.device}` : null;
   if (expectedSession !== next) invalidateDal();
   expectedSession = next;
-  activeIdentity = chat ? `${chat.user}@${chat.server}` : null;
+  activeIdentity = chat ? chat.user : null;
 });
 
 ipcRenderer.on(EVENTS.chatPort, (event, payload: unknown) => {
@@ -132,10 +132,21 @@ const desktop: DesktopApi = {
   chat: {
     status: async () => {
       const result = await invoke<ResultOf<typeof chatStatus>>(CHANNELS.chatStatus, undefined);
-      if (result.ok) observeIdentity(result.data.user && result.data.server ? `${result.data.user}@${result.data.server}` : null);
+      if (result.ok) observeIdentity(result.data.user);
       return result;
     },
-    configure: (req) => transition(() => invoke(CHANNELS.chatConfigure, req === null ? null : { user: req.user, server: req.server }), req ? `${req.user}@${req.server}` : null),
+    // Who signed in is read from the status that follows: the reply names no one, and a refused login changes nothing.
+    login: ({ login, password }) =>
+      transition(async () => {
+        const result = await invoke<ResultOf<typeof chatLogin>>(CHANNELS.chatLogin, { login, password });
+        if (result.ok && result.data.ok) {
+          const status = await invoke<ResultOf<typeof chatStatus>>(CHANNELS.chatStatus, undefined);
+          if (status.ok) observeIdentity(status.data.user);
+        }
+        return result;
+      }),
+    logout: () => transition(() => invoke(CHANNELS.chatLogout, undefined), null),
+    tryAgain: () => transition(() => invoke(CHANNELS.chatTryAgain, undefined)),
     conversations: () => dalCall(chatConversations, undefined),
     messages: ({ convId, beforeSeq, limit }) => dalCall(chatMessages, { convId, beforeSeq, limit }),
     loadDraft: ({ convId }) => dalCall(chatLoadDraft, { convId }),

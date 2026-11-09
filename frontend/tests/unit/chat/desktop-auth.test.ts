@@ -23,7 +23,7 @@ function setup(stored: StoredSession | null = null) {
     clear: vi.fn(async () => { calls.push('clear'); saved = null; }),
   };
   let clock = NOW;
-  const desktop = createDesktopAuth({ auth, store, createKeeper: createTokenKeeper, deviceId: 'electron-1', now: () => clock, logoutRetryMs: 1 });
+  const desktop = createDesktopAuth({ auth, store, createKeeper: createTokenKeeper, now: () => clock, logoutRetryMs: 1 });
   return { desktop, auth, store, calls, saved: () => saved, advance: (ms: number) => { clock += ms; } };
 }
 const stored = (over: Partial<StoredSession> = {}): StoredSession => ({ refreshToken: 'rt-0', sessionExpiresAt: NOW + 3_600_000, user: { id: 'bob', displayName: 'Bob' }, ...over });
@@ -69,7 +69,7 @@ describe('desktop auth', () => {
 
   it('login saves before resolving, with the absolute session expiry', async () => {
     const t = setup();
-    const result = await t.desktop.login('bob', 'pw');
+    const result = await t.desktop.login('bob', 'pw', 'electron-1');
     expect(result).toEqual({ user: { id: 'bob', displayName: 'Bob' } });
     expect(t.calls).toEqual(['login', 'save']);
     expect(t.saved()).toEqual({ refreshToken: 'rt-1', sessionExpiresAt: NOW + 604_800_000, user: { id: 'bob', displayName: 'Bob' } });
@@ -79,14 +79,14 @@ describe('desktop auth', () => {
   it('a wrong password rejects with the auth error and stores nothing', async () => {
     const t = setup();
     vi.mocked(t.auth.login).mockRejectedValueOnce(new AuthError('invalid_credentials'));
-    await expect(t.desktop.login('bob', 'x')).rejects.toMatchObject({ code: 'invalid_credentials' });
+    await expect(t.desktop.login('bob', 'x', 'electron-1')).rejects.toMatchObject({ code: 'invalid_credentials' });
     expect(t.store.save).not.toHaveBeenCalled();
   });
 
   it('a save that fails does not block login or token refreshes', async () => {
     const t = setup();
     t.store.save.mockRejectedValue(new Error('no keyring'));
-    await expect(t.desktop.login('bob', 'pw')).resolves.toBeTruthy();
+    await expect(t.desktop.login('bob', 'pw', 'electron-1')).resolves.toBeTruthy();
     await expect(t.desktop.getToken()).resolves.toBe('at-1');
   });
 

@@ -56,10 +56,21 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
   let dal: PortClient | null = null;
   const selectedSources = new Map<string, string>();
 
+  // The worker holds no credentials: each token is asked of main and answered by id.
+  let tokenId = 0;
+  const tokens = new Map<number, { resolve(token: string): void; reject(err: Error): void }>();
+  const getToken = () =>
+    new Promise<string>((resolve, reject) => {
+      const id = ++tokenId;
+      tokens.set(id, { resolve, reject });
+      deps.post({ type: 'tokenRequest', id });
+    });
+
   const wiring = createSessionResources({
     // The desktop always supplies attachments, so the registry it is handed is its own AttachmentSourceRegistry.
     openStore: (sources) => openStore(dal!, sources as AttachmentSourceRegistry),
     connect: nodeConnect,
+    getToken,
     ...(deps.createClient && { createClient: deps.createClient }),
     attachments: {
       sources: createAttachmentSourceRegistry,
@@ -152,6 +163,13 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         return;
       }
       const msg = parsed.data;
+      if (msg.type === 'token' || msg.type === 'tokenError') {
+        const waiting = tokens.get(msg.id);
+        tokens.delete(msg.id);
+        if (msg.type === 'token') waiting?.resolve(msg.token);
+        else waiting?.reject(Object.assign(new Error(`auth ${msg.code}`), { code: msg.code }));
+        return;
+      }
       if (msg.type === 'rendererPort') {
         const port = rendererPorts?.[0];
         if (port && 'post' in port) ports.attach(port, msg.portId, msg.windowId);
