@@ -27,6 +27,7 @@ import (
 	"github.com/huydang/backend/internal/auth"
 	"github.com/huydang/backend/internal/breaker"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/cursors"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/httpx"
 	"github.com/huydang/backend/internal/inbox"
@@ -106,6 +107,11 @@ type Config struct {
 	// best-effort receipts can never take the slots (or the Postgres connections) that
 	// messages need. 0 means DefaultMaxReceipts.
 	MaxReceipts int
+
+	// Cursors (ZL-M9 RC-15) makes the receipt cursors durable: every DELIVERED and READ is also
+	// marked here and flushed to Postgres in batches, and SYNC falls back to Postgres when
+	// Redis has none. nil keeps receipts in Redis only.
+	Cursors *cursors.Flusher
 
 	// AuthSecret (ZL-M7 A9) makes the core refuse any call whose identity headers the CS (or a
 	// forwarding core) did not sign with it. nil keeps the trusting demo: anyone who reaches the
@@ -625,6 +631,11 @@ func (rt *Router) moveReceipts(w http.ResponseWriter, ctx context.Context, user 
 		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
 		return
 	}
+	// Redis is what answers the live receipts; the flusher copies the cursors to Postgres a
+	// moment later, so a Redis flush costs at most one tick of receipts.
+	if rt.cfg.Cursors != nil {
+		rt.cfg.Cursors.Mark(store.Cursor{ConvID: conv, User: user, Delivered: mv.DeliveredTo, Read: mv.ReadTo})
+	}
 	w.WriteHeader(http.StatusNoContent)
 	if mv.Moved() {
 		rt.notifyReceipt(user, conv, mv)
@@ -685,7 +696,15 @@ func (rt *Router) handleSync(w http.ResponseWriter, r *http.Request) {
 	// Only the page that catches the client up carries the snapshot (decision 19). Best-effort:
 	// a Redis error costs the snapshot, not the messages.
 	if !res.More {
-		if rcpts, err := rt.cfg.Inbox.Receipts(r.Context(), in.ConvID); err == nil {
+		rcpts, err := rt.cfg.Inbox.Receipts(r.Context(), in.ConvID)
+		if err == nil && len(rcpts) == 0 {
+			// Redis answered but knows nothing: it was flushed or replaced. The flusher kept a
+			// copy in Postgres; a failure there costs the snapshot, like a Redis error does.
+			if pg, perr := rt.cfg.Store.Receipts(r.Context(), in.ConvID); perr == nil {
+				rcpts = pg
+			}
+		}
+		if err == nil {
 			res.Receipts = slices.DeleteFunc(rcpts, func(rc proto.ReceiptMsg) bool { return rc.User == user })
 		}
 		// The byte budget covers messages only; a group with thousands of receipt holders could

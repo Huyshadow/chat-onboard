@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/huydang/backend/internal/cursors"
 	"github.com/huydang/backend/internal/fanout"
 	"github.com/huydang/backend/internal/inbox"
 	"github.com/huydang/backend/internal/keys"
@@ -39,6 +40,9 @@ const corePoolDefault = 24
 //  2. the outbox sweeper stops, and so does the media saga worker (ZL-M8; a step cut short is
 //     simply run again by another core), so none starts new work.
 //  3. rt.Wait: background fan-outs of already-ACKed messages finish.
+//     3b. the receipt-cursor flusher (ZL-M9) stops and writes what it holds. It has its own context
+//     like the lease loop: handlers Mark cursors until step 1 is done, so a flusher stopped by
+//     the signal's context would write its last batch while handlers could still add to it.
 //  4. the lease loop stops, and Release gives the partitions back at once instead of after the
 //     lease TTL. The lease loop has its OWN context (ZL-M6, audit shutdown (a)): until then it
 //     shared the signal's context, so renewal stopped the instant SIGTERM arrived while step 1
@@ -94,8 +98,17 @@ func runCore(ctx context.Context, args []string) error {
 	mem := members.New(st, members.DefaultTTL)
 	metrics.Gauge("members_loads", func() any { return mem.Loads() })
 	fan := fanout.New(mem, reg, ib, rdb)
+	// ZL-M9 RC-15: receipt cursors reach Postgres in batches, once a second, from this flusher.
+	flusher := cursors.New(st, time.Second)
+	cursorCtx, stopCursors := context.WithCancel(context.Background())
+	cursorsDone := make(chan struct{})
+	go func() {
+		defer close(cursorsDone)
+		flusher.Run(cursorCtx)
+	}()
+	defer stopCursors()
 	cfg := router.Config{Node: *node, Addr: *advertise, Store: st, Seq: seq,
-		Leases: leases, Fanout: fan, Inbox: ib, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret()}
+		Leases: leases, Fanout: fan, Inbox: ib, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret(), Cursors: flusher}
 	completed := store.NewOutboxBatcher(st)
 	defer completed.Close()
 	cfg.DoneOutbox = completed.Enqueue
@@ -142,6 +155,9 @@ func runCore(ctx context.Context, args []string) error {
 		return err
 	}
 	<-shutdownDone
+	// No handler can Mark a cursor any more: stop the flusher, which writes a last batch.
+	stopCursors()
+	<-cursorsDone
 	background.Wait()
 	<-sagaDone
 	rt.Wait()
