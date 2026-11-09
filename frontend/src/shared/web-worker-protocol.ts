@@ -1,0 +1,58 @@
+import { z } from 'zod/mini';
+import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
+import { CHAT_NAME_PATTERN, MAX_CHAT_BODY } from './limits';
+import { WebChatSnapshot, WebMessage } from './web-chat';
+
+/** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
+
+const Id = z.number().check(z.int(), z.minimum(1));
+const Text = (max: number) => z.string().check(z.minLength(1), z.maxLength(max));
+
+const WorkerAction = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('configure'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)), server: Text(64) }),
+  z.object({ type: z.literal('send'), convId: Id, body: Text(MAX_CHAT_BODY), requestKey: Text(64) }),
+  z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
+  z.object({ type: z.literal('signOut') }),
+]);
+
+export type ToWorker =
+  | { type: 'attach'; user: string; server: string }
+  | { type: 'action'; id: number; action: ChatViewAction; convId?: number }
+  | { type: 'useHere' }
+  | { type: 'signOut'; clearLocal: boolean };
+
+export const ToWorker = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)), server: Text(64) }),
+  z.object({ type: z.literal('action'), id: z.number().check(z.int(), z.minimum(0)), action: WorkerAction, convId: z.optional(Id) }),
+  z.object({ type: z.literal('useHere') }),
+  z.object({ type: z.literal('signOut'), clearLocal: z.boolean() }),
+]);
+const toWorkerConforms: z.ZodMiniType<ToWorker> = ToWorker;
+void toWorkerConforms;
+
+export type WorkerStatus = ChatViewState | 'elsewhere' | 'error';
+
+/**
+ * `snapshot` replaces the page's messages for every conversation in `byConv`; `snapshot.messages` is the same set
+ * flattened. The attach snapshot covers every conversation, a later one only the conversation that overflowed a delta.
+ * Keys of `byConv` are conversation ids as JSON object keys.
+ */
+export type FromWorker =
+  | { type: 'snapshot'; snapshot: ChatViewSnapshot; byConv: Record<string, ChatViewMessage[]> }
+  | { type: 'delta'; upsert: ChatViewMessage[]; remove: string[]; conversations?: number[] }
+  | { type: 'status'; state: WorkerStatus; node?: string | null; message?: string }
+  | { type: 'reply'; id: number; ok: boolean; error?: string };
+
+export const FromWorker = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
+  z.object({ type: z.literal('delta'), upsert: z.array(WebMessage), remove: z.array(z.string()), conversations: z.optional(z.array(Id)) }),
+  z.object({
+    type: z.literal('status'),
+    state: z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'elsewhere', 'error']),
+    node: z.optional(z.nullable(z.string())),
+    message: z.optional(z.string()),
+  }),
+  z.object({ type: z.literal('reply'), id: z.number().check(z.int(), z.minimum(0)), ok: z.boolean(), error: z.optional(z.string()) }),
+]);
+const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
+void fromWorkerConforms;

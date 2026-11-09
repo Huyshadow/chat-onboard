@@ -1,7 +1,7 @@
 import * as fsp from 'node:fs/promises';
 import type { Logger } from '../platform/logger';
 import type { ChatClient, ClientOptions } from './adapters/server/client';
-import { nodeConnect } from './adapters/server/socket';
+import { nodeConnect } from './adapters/server/node-socket';
 import { createMediaClient, type MediaClient, type MediaClientOptions } from './adapters/media/media-api';
 import { hashFile } from './adapters/media/read-chunks';
 import { uploadFile, type UploadOptions } from './adapters/media/uploader';
@@ -12,6 +12,7 @@ import { createSessionResources } from './session-wiring';
 import { IpcError } from '../shared/ipc/errors';
 import type { ChatPersistence } from './application/persistence';
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './adapters/media/attachment-source-registry';
+import { createUploadManager } from './adapters/media/upload-manager';
 import type { ServedPort } from '../platform/port-router';
 import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/port-client';
 import { openChatPersistence } from './adapters/storage/dal-store';
@@ -70,6 +71,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         return { ...file, source: sources.register(path) };
       },
       createMediaClient: deps.createMediaClient ?? createMediaClient,
+      createUploads: createUploadManager,
       upload: deps.upload ?? uploadFile,
       hash: deps.hashFile ?? hashFile,
       statFile,

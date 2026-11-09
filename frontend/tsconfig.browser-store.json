@@ -8,7 +8,9 @@
     "src/chat/adapters/storage/indexeddb-*.ts",
     "src/chat/adapters/storage/chat-session-store.ts",
     "src/chat/adapters/server/ws-socket.ts",
+    "src/chat/browser-runtime.ts",
     "tests/unit/chat/ws-socket.test.ts",
+    "tests/unit/chat/browser-runtime.test.ts",
     "tests/contract/chat-persistence",
     "tests/contract/chat-session-store.test.ts",
     "tests/browser"

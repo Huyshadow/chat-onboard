@@ -1,5 +1,5 @@
 import type { Logger } from '../platform/logger';
-import { createChatClient, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client';
+import { createChatClientCore, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createClientIdClock } from './application/client-id';
 import { createMessageSubmission, type MessageSubmission } from './application/message-submission';
@@ -13,7 +13,7 @@ import type { SessionIdentity, SessionResources } from './application/session-po
 import { RECENT_REQUESTS } from '../shared/limits';
 import { createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
 import type { AttachmentSourceRegistry } from './adapters/media/attachment-source-registry';
-import { createUploadManager, type UploadManager } from './adapters/media/upload-manager';
+import type { UploadManager, UploadManagerDeps } from './adapters/media/upload-manager';
 
 /** The only thing the wiring does to a session's source registry; each composition root owns the rest. */
 export interface SourceRegistry {
@@ -26,6 +26,8 @@ export interface AttachmentWiring {
   /** Per session: the registry and `isCurrent` belong to the session being opened. */
   inspect(sources: AttachmentSourceRegistry, isCurrent: () => boolean): SessionResources['inspectAttachment'];
   createMediaClient(opts: MediaClientOptions): MediaClient;
+  /** Injected, not imported: the upload manager reads files, and the browser Worker bundle must stay free of Node modules. */
+  createUploads(deps: UploadManagerDeps): UploadManager;
   upload(opts: UploadOptions): Promise<{ mediaId: string }>;
   hash(file: string): Promise<string>;
   statFile(file: string): Promise<{ isFile(): boolean; size: number }>;
@@ -69,7 +71,7 @@ type Uploads = Pick<UploadManager, 'kick' | 'abort' | 'stop' | 'failAll' | 'rese
 const NO_UPLOADS: Uploads = { kick: () => undefined, abort: () => undefined, stop: () => undefined, failAll: () => undefined, resetAttempts: () => undefined };
 
 export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
-  const makeClient = deps.createClient ?? createChatClient;
+  const makeClient = deps.createClient ?? createChatClientCore;
   const { now, schedule, attachments } = deps;
 
   function pending(s: Session): number {
@@ -163,7 +165,7 @@ export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
     });
     submission = messageSubmission;
     const uploads: Uploads = media
-      ? createUploadManager({
+      ? media.wiring.createUploads({
           user,
           device,
           engine,

@@ -1,5 +1,3 @@
-import net from 'node:net';
-
 /** The slice of a byte-stream socket the chat client uses; Node's `net.Socket` and a browser WebSocket both fit. */
 export interface ByteSocket {
   write(bytes: Uint8Array): void;
@@ -11,9 +9,3 @@ export interface ByteSocket {
 }
 
 export type Connect = (port: number, host: string) => ByteSocket;
-
-export function nodeConnect(port: number, host: string): ByteSocket {
-  const socket = net.connect({ port, host });
-  socket.setNoDelay(true);
-  return socket;
-}
