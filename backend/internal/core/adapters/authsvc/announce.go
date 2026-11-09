@@ -14,9 +14,9 @@ import (
 
 // RevokedTTL is how long a revoked session id stays refused at HELLO: the 15-minute access token
 // lifetime plus a minute of slack. After that every access token the session ever signed has
-// expired on its own, so the key has nothing left to deny. It is a constant, not config: it must
-// stay at least the access TTL, and the auth service owns that value.
-const RevokedTTL = 15*time.Minute + time.Minute // 960 s
+// expired on its own, so the key has nothing left to deny. It is derived from DefaultAccessTTL,
+// not repeated, and New refuses a longer AccessTTL, so the two cannot drift apart.
+const RevokedTTL = DefaultAccessTTL + time.Minute // 960 s
 
 // RevokedKey is the Redis key the CS checks at HELLO. Exported so the CS and the tests build it
 // the same way instead of repeating the string.

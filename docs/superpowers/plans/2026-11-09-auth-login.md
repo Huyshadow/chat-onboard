@@ -153,7 +153,7 @@
   - Request body limit 4 KiB; `platform` ∈ `web|electron|cli`.
 - Role: `chat auth --listen 127.0.0.1:8100`, exits with an error if `CHAT_AUTH_SECRET` is empty; ops endpoints on the same listener with `pg` and `redis` ready checks.
 
-- [ ] **Step 1: Failing tests** (`httptest` against `New(...)` with `testenv` store and Redis, injectable `Now`):
+- [x] **Step 1: Failing tests** (`httptest` against `New(...)` with `testenv` store and Redis, injectable `Now`):
   - `TestLoginOK`: user created via store; 200, both tokens, `access_expires_in == 900`, `session_expires_in == 604800`; access token verifies with `Sub=alice`, `Dev=web-1`, non-empty `Sid`.
   - `TestLoginWrongPasswordAndUnknownUserSameBody`: both 401 `{"error":"invalid_credentials"}`.
   - `TestLoginRateLimited`: 5 bad attempts → 6th is 429 with `Retry-After` header; a correct password is also 429 inside the window.
@@ -166,10 +166,10 @@
   - `TestLoginAfterLogoutNewSession`: log in again on the same device → 200 with a different `sid`.
   - `TestLogoutWithoutSid`: a `chat token`-style token (no `sid`) → 401 `session_ended`.
   - `TestBadRequests`: oversized body, missing fields, bad platform → 400 `bad_request`.
-- [ ] **Step 2:** `go test -p 1 ./internal/authsvc/` → FAIL.
-- [ ] **Step 3:** Implement; login path: `NormalizeLogin` → rate check → `UserForLogin` (on `ErrNoUser` or disabled → `DummyVerify`) → `VerifyPassword` → on failure `INCR`+`EXPIRE 60` → `CreateSession`.
-- [ ] **Step 4:** → PASS; `go vet ./... && go test -p 1 ./internal/... ./cmd/...` green.
-- [ ] **Step 5:** Commit `feat(auth): chat auth login, refresh and logout service`.
+- [x] **Step 2:** `go test -p 1 ./internal/authsvc/` → FAIL.
+- [x] **Step 3:** Implement; login path: `NormalizeLogin` → rate check → `UserForLogin` (on `ErrNoUser` or disabled → `DummyVerify`) → `VerifyPassword` → on failure `INCR`+`EXPIRE 60` → `CreateSession`.
+- [x] **Step 4:** → PASS; `go vet ./... && go test -p 1 ./internal/... ./cmd/...` green.
+- [x] **Step 5:** Commit `feat(auth): chat auth login, refresh and logout service`.
 
 ## PR 2 — branch `feat/auth-cs-enforce` (based on `feat/auth-service`)
 
