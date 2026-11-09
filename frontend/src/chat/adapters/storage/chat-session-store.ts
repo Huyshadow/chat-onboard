@@ -13,9 +13,14 @@ export interface ChatSessionRecord {
 
 export interface ChatSessionStore {
   resolve(user: string, server: string): Promise<ChatSessionRecord>;
-  forget(user: string, server: string): Promise<void>;
+  /** Rejects with 'chat store delete blocked by another tab' if a connection stays open for `blockedMs` (default 5 s). */
+  forget(user: string, server: string, opts?: { blockedMs?: number }): Promise<void>;
+  /** Read-only: unlike `resolve`, never creates a record or bumps `lastActive`. */
+  peek(user: string, server: string): Promise<ChatSessionRecord | null>;
   close(): void;
 }
+
+const DEFAULT_BLOCKED_MS = 5_000;
 
 export const CHAT_SESSION_DB = 'chat-session';
 
@@ -54,13 +59,23 @@ function openDb(idb: IDBFactory): Promise<IDBDatabase> {
   });
 }
 
-// A blocked delete means another connection to that database is still open; the browser
-// finishes the delete as soon as it closes, so we keep waiting for success or error.
-function deleteDb(idb: IDBFactory, name: string): Promise<void> {
+// A blocked delete means another connection to that database is still open. The browser still finishes
+// the delete as soon as it closes, but we stop waiting after `blockedMs` so the caller can say so.
+function deleteDb(idb: IDBFactory, name: string, blockedMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = idb.deleteDatabase(name);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    request.onblocked = () => {
+      timer ??= setTimeout(() => reject(new Error('chat store delete blocked by another tab')), blockedMs);
+    };
+    request.onsuccess = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    request.onerror = () => {
+      clearTimeout(timer);
+      reject(request.error);
+    };
   });
 }
 
@@ -86,14 +101,20 @@ export async function openChatSessionStore(deps: ChatSessionStoreDeps): Promise<
       return record;
     },
 
-    async forget(user, server) {
+    async peek(user, server) {
+      const tx = db.transaction(SESSIONS, 'readonly');
+      const existing = (await done(tx.objectStore(SESSIONS).get(identityOf(user, server)))) as ChatSessionRecord | undefined;
+      return existing ?? null;
+    },
+
+    async forget(user, server, opts) {
       const identity = identityOf(user, server);
       const tx = db.transaction(SESSIONS, 'readwrite');
       const sessions = tx.objectStore(SESSIONS);
       const existing = (await done(sessions.get(identity))) as ChatSessionRecord | undefined;
       sessions.delete(identity);
       await committed(tx);
-      if (existing) await deleteDb(idb, existing.dbName);
+      if (existing) await deleteDb(idb, existing.dbName, opts?.blockedMs ?? DEFAULT_BLOCKED_MS);
     },
 
     close() {

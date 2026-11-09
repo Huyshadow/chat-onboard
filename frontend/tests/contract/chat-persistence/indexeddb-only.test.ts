@@ -1,5 +1,5 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openChatSessionStore } from '../../../src/chat/adapters/storage/chat-session-store';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
 import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
@@ -48,6 +48,29 @@ describe('indexeddb only', () => {
     expect(upgraded.version).toBe(2);
     upgraded.close();
     store.close();
+  });
+
+  it('versionchange fires onClosed once, logs chat.store_closed, and later writes fail', async () => {
+    const idb = new IDBFactory();
+    const events: Record<string, unknown>[] = [];
+    const log = createLogger([(line) => { const { ts: _ts, level: _level, ...rest } = JSON.parse(line) as Record<string, unknown>; events.push(rest); }]);
+    const store = await openIndexedDbStore({ ...deps(idb, 'chat-vc-signal'), log });
+    const closed = vi.fn();
+    store.onClosed(closed);
+    (await openRaw(idb, 'chat-vc-signal', 2)).close();
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(events).toContainEqual({ event: 'chat.store_closed' });
+    expect((await store.append(batch(1, [msg(1, 1)], 1))).ok).toBe(false);
+  });
+
+  it('close() does not fire onClosed (only external closes are reported)', async () => {
+    const idb = new IDBFactory();
+    const store = await openIndexedDbStore(deps(idb, 'chat-own-close'));
+    const closed = vi.fn();
+    store.onClosed(closed);
+    store.close();
+    await tick();
+    expect(closed).not.toHaveBeenCalled();
   });
 
   it('a blocked open that later succeeds leaves no connection open', async () => {

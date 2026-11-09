@@ -14,9 +14,13 @@ export interface IndexedDbStoreDeps {
   log: Logger;
 }
 
-export type IndexedDbStore = ChatPersistence & ChatHistory & { close(): void };
+export type IndexedDbStore = ChatPersistence & ChatHistory & {
+  close(): void;
+  /** Fires once when another connection (a newer tab, `deleteDatabase`) forces this one closed; never for our own `close()`. */
+  onClosed(cb: () => void): () => void;
+};
 
-function openDb(idb: IDBFactory, dbName: string): Promise<IDBDatabase> {
+function openDb(idb: IDBFactory, dbName: string, onVersionChange: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = idb.open(dbName, CHAT_DB_VERSION);
     request.onupgradeneeded = (event) => upgradeChatDb(request.result, event.oldVersion);
@@ -33,7 +37,10 @@ function openDb(idb: IDBFactory, dbName: string): Promise<IDBDatabase> {
         db.close();
         return;
       }
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => {
+        db.close();
+        onVersionChange();
+      };
       resolve(db);
     };
   });
@@ -75,7 +82,14 @@ async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<Pe
 /** Browser chat store. Accepted writes share one queue so a later save cannot rewind an append. */
 export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<IndexedDbStore> {
   const { idb, keyRange, dbName, sources, log } = deps;
-  const db = await openDb(idb, dbName);
+  const closedListeners = new Set<() => void>();
+  let closedExternally = false;
+  const db = await openDb(idb, dbName, () => {
+    if (closedExternally) return;
+    closedExternally = true;
+    log.info('chat.store_closed', {});
+    for (const listener of [...closedListeners]) listener();
+  });
   let current: PersistenceSnapshot;
   try {
     current = await readAll(db, sources);
@@ -223,5 +237,9 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     async flush() { await writes; },
     readHistory: readPage,
     close() { db.close(); },
+    onClosed(cb) {
+      closedListeners.add(cb);
+      return () => { closedListeners.delete(cb); };
+    },
   };
 }

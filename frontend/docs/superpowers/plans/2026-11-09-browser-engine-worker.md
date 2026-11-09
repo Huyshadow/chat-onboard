@@ -169,16 +169,16 @@ forget(user: string, server: string, opts?: { blockedMs?: number }): Promise<voi
 peek(user: string, server: string): Promise<ChatSessionRecord | null>;              // read-only; never creates a record (unlike resolve)
 ```
 
-- [ ] **Step 1: Failing tests** (fake-indexeddb):
+- [x] **Step 1: Failing tests** (fake-indexeddb):
   - "versionchange fires onClosed": open a store, register `onClosed(spy)`, raw `idb.open(dbName, 2)` → `spy` called once; later `append` → `ok: false`.
   - "close() does not fire onClosed" (only external closes are reported).
   - "forget reports a blocked delete": hold a raw connection to the identity DB with no `onversionchange` handler, `forget(..., { blockedMs: 50 })` → rejects with the exact message; the session record is still removed.
   - "peek does not create": `peek` on an unknown identity → `null`, and a following `resolve` still creates a new device id; after `resolve`, `peek` returns the same record; after `forget`, `null`.
-- [ ] **Step 2:** `pnpm vitest run tests/contract` → the four FAIL.
-- [ ] **Step 3:** Implement. Replace the existing `db.onversionchange = () => db.close()` (`indexeddb-store.ts:36`) with: `db.close()`, mark closed, log `chat.store_closed`, call listeners. `forget`: delete the record first, then `deleteDatabase` with `onblocked` starting a `blockedMs` timer that rejects; `onsuccess` clears it. `peek`: one `readonly` get.
-- [ ] **Step 4: Chromium case** in the idb-conformance page: open store, open the same DB at version 2 from the page, expect the `onClosed` flag set. `pnpm test:idb-browser` → PASS.
-- [ ] **Step 5:** `pnpm vitest run tests/contract`, `pnpm typecheck`, `pnpm lint` → PASS.
-- [ ] **Step 6: Commit** `feat(chat): report external store closes and bound forget`.
+- [x] **Step 2:** `pnpm vitest run tests/contract` → the four FAIL.
+- [x] **Step 3:** Implement. Replace the existing `db.onversionchange = () => db.close()` (`indexeddb-store.ts:36`) with: `db.close()`, mark closed, log `chat.store_closed`, call listeners. `forget`: delete the record first, then `deleteDatabase` with `onblocked` starting a `blockedMs` timer that rejects; `onsuccess` clears it. `peek`: one `readonly` get.
+- [x] **Step 4: Chromium case** in the idb-conformance page: open store, open the same DB at version 2 from the page, expect the `onClosed` flag set. `pnpm test:idb-browser` → PASS.
+- [x] **Step 5:** `pnpm vitest run tests/contract`, `pnpm typecheck`, `pnpm lint` → PASS.
+- [x] **Step 6: Commit** `feat(chat): report external store closes and bound forget`.
 
 ---
 
