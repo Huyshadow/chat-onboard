@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeLatest, oldestSeq, prependOlder, type ViewMessage } from '../../src/renderer/features/chat/application/history-model';
-import { avatarInitial, continuesGroup, describeStatus, GROUP_GAP_MS, identityOf, rowKey, statusTone } from '../../src/renderer/features/chat/presentation/utils/model';
+import { avatarInitial, continuesGroup, describeStatus, GROUP_GAP_MS, hueOf, identityOf, listTime, rowKey, statusTone } from '../../src/renderer/features/chat/presentation/utils/model';
 
 const sent = (seq: number): ViewMessage => ({ convId: 1, seq, clientMsgId: null, sender: 'alice', body: `m${seq}`, ts: seq, mine: false, state: 'sent', attachment: null });
 const pending = (id: string): ViewMessage => ({ convId: 1, seq: null, clientMsgId: id, sender: 'bob', body: id, ts: 99, mine: true, state: 'pending', attachment: null });
@@ -96,5 +96,23 @@ describe('message grouping', () => {
   it('never folds a pending or failed message into the one before, so its status line shows', () => {
     const list = [m('bob', 0), m('bob', 1_000, 'failed')];
     expect(continuesGroup(list, 1)).toBe(false);
+  });
+});
+
+describe('sender colours and list times', () => {
+  it('hashes a name to one of six hues, the same one each time', () => {
+    expect(hueOf('alice')).toBe(hueOf('alice'));
+    for (const name of ['alice', 'bob', 'priya', 'lena', 'maya', 'x']) expect(hueOf(name)).toBeGreaterThanOrEqual(0);
+    expect(new Set(['alice', 'bob', 'priya', 'lena', 'maya', 'carol', 'dan'].map(hueOf)).size).toBeGreaterThan(2);
+    expect(hueOf(7)).toBeLessThan(6);
+  });
+
+  it('shows the clock today, Yesterday, a weekday this week and a date after that', () => {
+    const now = new Date(2026, 10, 9, 15, 0).getTime();
+    expect(listTime(null, now)).toBe('');
+    expect(listTime(new Date(2026, 10, 9, 10, 42).getTime(), now)).toMatch(/10[:.]42/);
+    expect(listTime(new Date(2026, 10, 8, 23, 0).getTime(), now)).toBe('Yesterday');
+    expect(listTime(new Date(2026, 10, 5, 9, 0).getTime(), now)).toBe(new Date(2026, 10, 5).toLocaleDateString([], { weekday: 'short' }));
+    expect(listTime(new Date(2026, 9, 20, 9, 0).getTime(), now)).toBe(new Date(2026, 9, 20).toLocaleDateString([], { month: 'short', day: 'numeric' }));
   });
 });

@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { AttachmentView } from './AttachmentView';
 import type { UploadProgress } from '../utils/attachment-display';
 import type { ViewMessage } from '@renderer/features/chat/application/history-model';
-import { avatarInitial } from '../utils/model';
+import { avatarInitial, hueOf } from '../utils/model';
 
 export interface RowActions {
   retry(clientMsgId: string): void;
@@ -21,7 +21,7 @@ export interface MessageRowProps {
 
 export const MessageRow = memo(function MessageRow({ message: m, continued, onlineEpoch, progress, actions }: MessageRowProps) {
   return (
-    <li className="chat-message" data-testid="chat-message" data-mine={m.mine} data-state={m.state} data-continued={continued}>
+    <li className="chat-message" data-testid="chat-message" data-mine={m.mine} data-state={m.state} data-continued={continued} data-hue={m.mine ? undefined : hueOf(m.sender)}>
       {!m.mine && (
         <span className="chat-avatar" aria-hidden="true">
           {avatarInitial(m.sender)}
@@ -29,7 +29,7 @@ export const MessageRow = memo(function MessageRow({ message: m, continued, onli
       )}
       <div className="chat-bubble">
         {/* The side of the thread shows who wrote a sent message of yours; screen readers still need the name. */}
-        <span className={m.mine && m.state === 'sent' ? 'chat-meta sr-only' : 'chat-meta'}>
+        <span className={m.mine && m.state === 'sent' ? 'chat-meta chat-sender sr-only' : 'chat-meta chat-sender'}>
           {m.mine ? 'You' : m.sender}
           {m.state === 'pending' && ' · sending…'}
           {m.state === 'uploading' && ' · uploading'}

@@ -4,6 +4,7 @@ import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/des
 import { trailing } from '@renderer/lib/trailing';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import { ConversationView } from './ConversationView';
+import { hueOf, listTime } from '../utils/model';
 import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
 
 function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
@@ -77,7 +78,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
   const hits = useMessageSearch(access, identity, query);
 
   return (
-    <div className="chat-layout">
+    <div className="chat-layout" data-pane={selected === null ? 'list' : 'thread'}>
       <nav aria-label="Conversations">
         <h2 className="chat-nav-title">Messages</h2>
         <input type="search" aria-label="Search messages" placeholder="Search cached messages…" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -100,14 +101,17 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
             {conversations === null && <li>Loading…</li>}
             {conversations?.length === 0 && <li>No conversations yet.</li>}
             {conversations?.map((c) => (
-              <li key={c.convId}>
+              <li key={c.convId} data-hue={hueOf(c.convId)} data-unread={c.unread > 0}>
                 <button type="button" aria-current={selected === c.convId ? 'true' : undefined} onClick={() => setSelected(c.convId)}>
                   <span className="chat-avatar" aria-hidden="true">{c.convId}</span>
-                  <span className="chat-conv-title">
-                    Conversation {c.convId}
-                    {c.unread > 0 && <span className="chat-unread"> {c.unread}</span>}
-                  </span>
-                  {c.preview && <span className="chat-meta chat-conv-preview">{c.preview}</span>}
+                  <span className="chat-conv-title">Conversation {c.convId}</span>
+                  <span className="chat-conv-time" aria-hidden="true">{listTime(c.lastTs)}</span>
+                  {(c.preview || c.unread > 0) && (
+                    <span className="chat-meta chat-conv-preview">
+                      {c.preview}
+                      {c.unread > 0 && <span className="chat-unread"> {c.unread}</span>}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
@@ -116,10 +120,18 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
       </nav>
       {selected === null ? (
         <div className="chat-pick">
-          <p className="empty">Pick a conversation to start.</p>
+          <div className="empty">
+            <span className="chat-pick-mark" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+                <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5a2.5 2.5 0 0 1-2.5 2.5H9l-3.5 3v-3A2.5 2.5 0 0 1 4 10.5z" />
+              </svg>
+            </span>
+            <h2>Start a conversation</h2>
+            <p>Pick a conversation to start.</p>
+          </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} onBack={() => setSelected(null)} />
       )}
     </div>
   );

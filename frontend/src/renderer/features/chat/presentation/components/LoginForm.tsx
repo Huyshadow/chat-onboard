@@ -16,19 +16,35 @@ export function LoginForm({ busy, error, notice, onSubmit }: {
   }
 
   return (
-    <form className="chat-signin" onSubmit={submit}>
-      <h2>Sign in to chat</h2>
-      {notice && <p className="muted" role="status">{notice}</p>}
-      <label>
-        Account name
-        <input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" placeholder="alice" maxLength={64} disabled={busy} required />
-      </label>
-      <label>
-        Password
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={4096} disabled={busy} required />
-      </label>
-      <button className="btn-primary" disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'}</button>
-      {error && <p role="alert">{error}</p>}
-    </form>
+    <div className="chat-login">
+      <aside className="chat-login-hero" aria-hidden="true">
+        <div className="chat-login-brand">
+          <span>
+            <svg viewBox="0 0 20 20" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round">
+              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5a2.5 2.5 0 0 1-2.5 2.5H9l-3.5 3v-3A2.5 2.5 0 0 1 4 10.5z" />
+            </svg>
+          </span>
+          Chat
+        </div>
+        <div className="chat-login-bubbles"><i /><i /><i /></div>
+        <p className="chat-login-tagline">Your conversations, in one place.</p>
+      </aside>
+      <div className="chat-login-form">
+        <form className="chat-signin" onSubmit={submit}>
+          <h2>Sign in to chat</h2>
+          {notice && <p className="muted" role="status">{notice}</p>}
+          <label>
+            Account name
+            <input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" placeholder="alice" maxLength={64} disabled={busy} required />
+          </label>
+          <label>
+            Password
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={4096} disabled={busy} required />
+          </label>
+          <button className="btn-primary" disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'}</button>
+          {error && <p role="alert">{error}</p>}
+        </form>
+      </div>
+    </div>
   );
 }
