@@ -131,18 +131,20 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 // IsMember answers the Router's authorize question: may this user write to / read this conv?
 // Every request path checks it, because the client is never trusted with access decisions.
+// Someone who left (left_at set) keeps their row (and reactions), but loses access.
 func (s *Store) IsMember(ctx context.Context, convID int64, user string) (bool, error) {
 	var ok bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL)`,
 		convID, user).Scan(&ok)
 	return ok, err
 }
 
 // Members lists who should receive a message in conv (input to Fan-out). Real systems
 // cache this and invalidate on a membership event (Kafka topic group.membership in §2b.3).
+// Someone who left keeps their row (and reactions), but loses access: they are not listed.
 func (s *Store) Members(ctx context.Context, convID int64) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT user_id FROM conv_members WHERE conv_id = $1`, convID)
+	rows, err := s.pool.Query(ctx, `SELECT user_id FROM conv_members WHERE conv_id = $1 AND left_at IS NULL`, convID)
 	if err != nil {
 		return nil, err
 	}

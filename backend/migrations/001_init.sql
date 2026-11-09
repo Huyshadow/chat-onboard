@@ -332,17 +332,118 @@ DO $$ BEGIN
     END IF;
 END $$;
 
--- The membership half of registration. Membership rows come from raw SQL (internal/load,
--- internal/sim, tests), not from one Go path, so the rule lives where every insert passes: a
--- BEFORE INSERT row trigger registers the user first, which is what lets the FK above hold.
--- Later ZL-M9 tasks extend this same function (conversation rows, the group_full cap).
+-- Conversations (RC-4, RC-15 member half). One row per conversation, so a message and a member
+-- have something to point at, and the cap below has something to lock.
+CREATE TABLE IF NOT EXISTS conversations (
+    conv_id    bigint      PRIMARY KEY,
+    kind       text        NOT NULL DEFAULT 'group' CHECK (kind IN ('direct', 'group')),
+    title      text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Its own row so a reaction burst doesn't lock what message sends need (RC-4 edge case #1).
+-- Task 5 raises next_event_seq past the events a backfilled conversation already has.
+CREATE TABLE IF NOT EXISTS conv_event_counter (
+    conv_id        bigint PRIMARY KEY REFERENCES conversations (conv_id),
+    next_event_seq bigint NOT NULL DEFAULT 1
+);
+
+-- Member fields. Active member = left_at IS NULL: leaving is an UPDATE, not a DELETE, so the
+-- leaver's row (and, later, their reactions) survives while their access does not.
+-- delivered_seq / read_seq are the receipt cursors, one pair per (user, conversation).
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS role          text        NOT NULL DEFAULT 'member';
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS joined_at     timestamptz NOT NULL DEFAULT now();
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS left_at       timestamptz;
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS delivered_seq bigint      NOT NULL DEFAULT 0;
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS read_seq      bigint      NOT NULL DEFAULT 0;
+
+-- Backfill BEFORE the FKs, like users above: 2 members is a direct chat, anything else (including
+-- a conversation that only has messages) a group. Every conversation also gets its counter.
+INSERT INTO conversations (conv_id, kind)
+SELECT c.conv_id, CASE WHEN count(m.user_id) = 2 THEN 'direct' ELSE 'group' END
+FROM (SELECT conv_id FROM conv_members UNION SELECT conv_id FROM messages) AS c
+LEFT JOIN conv_members m ON m.conv_id = c.conv_id
+GROUP BY c.conv_id
+ON CONFLICT DO NOTHING;
+
+INSERT INTO conv_event_counter (conv_id) SELECT conv_id FROM conversations
+ON CONFLICT DO NOTHING;
+
+-- Guarded constraints; every guard filters on conrelid for the reason given at the identity FKs.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'conv_members_conv_fk' AND conrelid = 'conv_members'::regclass) THEN
+        ALTER TABLE conv_members ADD CONSTRAINT conv_members_conv_fk
+            FOREIGN KEY (conv_id) REFERENCES conversations (conv_id);
+    END IF;
+END $$;
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'messages_conv_fk' AND conrelid = 'messages'::regclass) THEN
+        ALTER TABLE messages ADD CONSTRAINT messages_conv_fk
+            FOREIGN KEY (conv_id) REFERENCES conversations (conv_id);
+    END IF;
+END $$;
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'conv_members_role_check' AND conrelid = 'conv_members'::regclass) THEN
+        ALTER TABLE conv_members ADD CONSTRAINT conv_members_role_check
+            CHECK (role IN ('owner', 'member'));
+    END IF;
+END $$;
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'conv_members_left_check' AND conrelid = 'conv_members'::regclass) THEN
+        ALTER TABLE conv_members ADD CONSTRAINT conv_members_left_check
+            CHECK (left_at IS NULL OR left_at >= joined_at);
+    END IF;
+END $$;
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'conv_members_receipt_check' AND conrelid = 'conv_members'::regclass) THEN
+        ALTER TABLE conv_members ADD CONSTRAINT conv_members_receipt_check
+            CHECK (0 <= read_seq AND read_seq <= delivered_seq);
+    END IF;
+END $$;
+
+-- The membership half of registration and the 1,000-member cap. Membership rows come from raw
+-- SQL (internal/load, internal/sim, tests), not from one Go path, so the rule lives where every
+-- insert passes. A BEFORE row trigger registers the user, the conversation and its counter (which
+-- is what lets the FKs above hold), then enforces the cap:
+--   - the conversation row is locked FOR UPDATE, so two joins to one conversation run one after
+--     the other and the second counts the first. Lock order is users -> conversations everywhere
+--     (store.register does the same), so the two can't deadlock on each other.
+--   - active members OTHER than this row are counted, so re-saving an active member, or the seed
+--     INSERT ... ON CONFLICT DO NOTHING that reruns on every migrate, never trips the cap.
+--   - at 1,000 the insert (or the un-leave UPDATE) fails with check_violation / 'group_full'.
+-- One function and one trigger, not two: Postgres fires same-event triggers in name order, and the
+-- cap needs the conversation row to exist, so registration and the cap must be in one body.
+-- On UPDATE the three inserts are no-ops (the rows exist) and only a re-activation is counted.
+-- Deadlock note: the users insert takes the new user's key. Two transactions that each add the same
+-- NEW users to a conversation in opposite order could wait on each other; a multi-row add-member
+-- path must insert its users in sorted order (none exists yet; raw SQL callers insert one
+-- conversation's members in a single statement).
 CREATE OR REPLACE FUNCTION conv_members_admit() RETURNS trigger AS $$
 BEGIN
     INSERT INTO users (user_id, display_name) VALUES (NEW.user_id, NEW.user_id)
     ON CONFLICT DO NOTHING;
+    INSERT INTO conversations (conv_id) VALUES (NEW.conv_id) ON CONFLICT DO NOTHING;
+    INSERT INTO conv_event_counter (conv_id) VALUES (NEW.conv_id) ON CONFLICT DO NOTHING;
+    IF NEW.left_at IS NULL THEN
+        PERFORM 1 FROM conversations WHERE conv_id = NEW.conv_id FOR UPDATE;
+        IF (SELECT count(*) FROM conv_members
+            WHERE conv_id = NEW.conv_id AND user_id <> NEW.user_id AND left_at IS NULL) >= 1000 THEN
+            RAISE EXCEPTION 'group_full' USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS conv_members_admit ON conv_members;
-CREATE TRIGGER conv_members_admit BEFORE INSERT ON conv_members
+CREATE TRIGGER conv_members_admit BEFORE INSERT OR UPDATE OF left_at ON conv_members
     FOR EACH ROW EXECUTE FUNCTION conv_members_admit();

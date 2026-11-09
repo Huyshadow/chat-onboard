@@ -124,8 +124,13 @@ func requireConstraints(t *testing.T, conn *pgx.Conn, want map[string]string) {
 func TestMigrateTwiceIsNoop(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), migrations.SQL)
 	requireConstraints(t, conn, map[string]string{
-		"conv_members_user_fk":      "conv_members",
-		"messages_sender_device_fk": "messages",
+		"conv_members_user_fk":       "conv_members",
+		"messages_sender_device_fk":  "messages",
+		"conv_members_conv_fk":       "conv_members",
+		"messages_conv_fk":           "messages",
+		"conv_members_role_check":    "conv_members",
+		"conv_members_left_check":    "conv_members",
+		"conv_members_receipt_check": "conv_members",
 	})
 	before := constraintSnapshot(t, conn)
 	mustExec(t, conn, migrations.SQL)
@@ -176,7 +181,55 @@ func TestUpgradeBackfillsIdentity(t *testing.T) {
 		t.Fatalf("backfilled platform = %q, want unknown", platform)
 	}
 	requireConstraints(t, conn, map[string]string{
-		"conv_members_user_fk":      "conv_members",
-		"messages_sender_device_fk": "messages",
+		"conv_members_user_fk":       "conv_members",
+		"messages_sender_device_fk":  "messages",
+		"conv_members_conv_fk":       "conv_members",
+		"messages_conv_fk":           "messages",
+		"conv_members_role_check":    "conv_members",
+		"conv_members_left_check":    "conv_members",
+		"conv_members_receipt_check": "conv_members",
+	})
+}
+
+// TestUpgradeBackfillsConversations: members and messages that predate the conversations table
+// get a row each: exactly two members is a direct chat, anything else a group, and every one gets
+// its event counter at 1. The FKs are added after the backfill, or they would fail on this data.
+func TestUpgradeBackfillsConversations(t *testing.T) {
+	conn := applyIn(t, schemaFor(t), preM9)
+	mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
+		client_msg_id, body, epoch) VALUES (5, 1, gen_random_uuid(), 'zed', 'tablet', 'z-1', 'hi', 0)`)
+	mustExec(t, conn, `INSERT INTO conv_members (conv_id, user_id) VALUES (5, 'zed')`)
+
+	mustExec(t, conn, migrations.SQL)
+	mustExec(t, conn, migrations.SQL)
+
+	rows, err := conn.Query(context.Background(),
+		`SELECT c.conv_id, c.kind, e.next_event_seq FROM conversations c
+		 LEFT JOIN conv_event_counter e USING (conv_id) ORDER BY c.conv_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var id, next int64
+		var kind string
+		if err := rows.Scan(&id, &kind, &next); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%d/%s/next=%d", id, kind, next))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := "1/direct/next=1 2/group/next=1 5/group/next=1"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("conversations = %v, want %s", got, want)
+	}
+	requireConstraints(t, conn, map[string]string{
+		"conv_members_conv_fk":       "conv_members",
+		"messages_conv_fk":           "messages",
+		"conv_members_role_check":    "conv_members",
+		"conv_members_left_check":    "conv_members",
+		"conv_members_receipt_check": "conv_members",
 	})
 }

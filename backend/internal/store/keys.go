@@ -145,11 +145,12 @@ func (s *Store) PreKeyCount(ctx context.Context, user, device string) (int, erro
 
 // ConvDevices lists the published identity of every device of every member of conv: the set a
 // sender must hand its sender key to. This is the point where a client trusts the server.
+// Someone who left keeps their row (and reactions), but loses access: their devices are not listed.
 func (s *Store) ConvDevices(ctx context.Context, conv int64) ([]DeviceKeys, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT d.user_id, d.device, d.ik_sig, d.ik_dh, d.spk_id, d.spk, d.spk_sig
 		   FROM conv_members m JOIN e2e_devices d ON d.user_id = m.user_id
-		  WHERE m.conv_id = $1 ORDER BY d.user_id, d.device`, conv)
+		  WHERE m.conv_id = $1 AND m.left_at IS NULL ORDER BY d.user_id, d.device`, conv)
 	if err != nil {
 		return nil, err
 	}

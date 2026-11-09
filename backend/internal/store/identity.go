@@ -21,18 +21,16 @@ var (
 // the source of users and devices, the first message is the only place that sees a new one.
 //
 // One statement, three parts:
-//   - two data-modifying CTEs insert the user, then the device, with ON CONFLICT DO NOTHING. A
-//     conflict never UPDATEs, so registration can never un-revoke a device or re-enable a user.
-//     Two cores registering the same new user at once race on the users key; the loser waits for
-//     the winner's commit, then does nothing.
+//   - four data-modifying CTEs insert the user, the device, the conversation and its event
+//     counter, with ON CONFLICT DO NOTHING. A conflict never UPDATEs, so registration can never
+//     un-revoke a device or re-enable a user. Two cores registering the same new user (or
+//     conversation) at once race on its key; the loser waits for the winner's commit, then does
+//     nothing. The order, users before conversations, matches conv_members_admit().
 //   - the final SELECT reads disabled_at / revoked_at through LEFT JOINs. Rows inserted by this very
 //     statement are invisible to its snapshot and read as NULL, which is right: a row we just
 //     created is never disabled.
-//   - the devices foreign key is checked at the END of the statement, after both inserts, so
-//     the device may reference the user created by its sibling CTE.
-//
-// conv is unused until a later ZL-M9 task registers the conversation and its event counter in
-// this same statement; callers pass it now so they do not change then.
+//   - foreign keys are checked at the END of the statement, after all inserts, so the device may
+//     reference the user and the counter the conversation created by their sibling CTEs.
 func register(ctx context.Context, tx pgx.Tx, user, device string, conv int64) error {
 	var disabledAt, revokedAt *time.Time
 	err := tx.QueryRow(ctx, `
@@ -40,12 +38,16 @@ func register(ctx context.Context, tx pgx.Tx, user, device string, conv int64) e
 		    INSERT INTO users (user_id, display_name) VALUES ($1, $1) ON CONFLICT DO NOTHING
 		), d AS (
 		    INSERT INTO devices (user_id, device_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+		), c AS (
+		    INSERT INTO conversations (conv_id) VALUES ($3) ON CONFLICT DO NOTHING
+		), ev AS (
+		    INSERT INTO conv_event_counter (conv_id) VALUES ($3) ON CONFLICT DO NOTHING
 		)
 		SELECT us.disabled_at, dv.revoked_at
 		FROM (SELECT 1) AS one
 		LEFT JOIN users us   ON us.user_id = $1
 		LEFT JOIN devices dv ON dv.user_id = $1 AND dv.device_id = $2`,
-		user, device).Scan(&disabledAt, &revokedAt)
+		user, device, conv).Scan(&disabledAt, &revokedAt)
 	if err != nil {
 		return err
 	}
