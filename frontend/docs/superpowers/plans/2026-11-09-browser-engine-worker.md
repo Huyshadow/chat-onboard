@@ -148,10 +148,10 @@ export function createSessionResources(deps: SessionWiringDeps):
 ```
 `SourceRegistry` is the minimal `{ clear(): void }` both `AttachmentSourceRegistry` and `BlobSourceRegistry` satisfy.
 
-- [ ] **Step 1:** Move `openSession`, `Connection`, `Session`, `pending`, `postStatus`, `postOffline`, `postUnavailable` from `runtime.ts` into `session-wiring.ts` verbatim. Lines that touch `sources`, `selectedSources`, `uploads`, `statFile` move behind `deps.attachments`; with it absent, `inspectAttachment` → `null`, `mediaAvailable` → `false`, `kickAttachments`/`resetAttachment` no-ops, and the upload manager is not created.
-- [ ] **Step 2:** `runtime.ts` keeps `ChatRuntimeDeps` unchanged, builds `attachments` from its existing deps, and passes `openStore: (sources) => openStore(dal!, sources)` and `connect` (default `nodeConnect`; when a test passes `deps.createClient`, keep using it as today). The `statFile` default (`fsp.stat`) and the `node:fs/promises` import stay in `runtime.ts`, which is the desktop composition root; `session-wiring.ts` only receives `statFile` through `attachments`.
-- [ ] **Step 3:** `pnpm vitest run tests/unit/chat tests/unit/extraction`, `pnpm typecheck`, `pnpm lint` → no new failures. `grep -n "node:" src/chat/session-wiring.ts` → empty.
-- [ ] **Step 4: Commit** `refactor(chat): extract portable session wiring from the desktop runtime`.
+- [x] **Step 1:** Move `openSession`, `Connection`, `Session`, `pending`, `postStatus`, `postOffline`, `postUnavailable` from `runtime.ts` into `session-wiring.ts` verbatim. Lines that touch `sources`, `selectedSources`, `uploads`, `statFile` move behind `deps.attachments`; with it absent, `inspectAttachment` → `null`, `mediaAvailable` → `false`, `kickAttachments`/`resetAttachment` no-ops, and the upload manager is not created.
+- [x] **Step 2:** `runtime.ts` keeps `ChatRuntimeDeps` unchanged, builds `attachments` from its existing deps, and passes `openStore: (sources) => openStore(dal!, sources)` and `connect` (default `nodeConnect`; when a test passes `deps.createClient`, keep using it as today). The `statFile` default (`fsp.stat`) and the `node:fs/promises` import stay in `runtime.ts`, which is the desktop composition root; `session-wiring.ts` only receives `statFile` through `attachments`.
+- [x] **Step 3:** `pnpm vitest run tests/unit/chat tests/unit/extraction`, `pnpm typecheck`, `pnpm lint` → no new failures. `grep -n "node:" src/chat/session-wiring.ts` → empty.
+- [x] **Step 4: Commit** `refactor(chat): extract portable session wiring from the desktop runtime`.
 
 ---
 
