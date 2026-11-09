@@ -320,11 +320,11 @@
   - `createRefreshStore({ safeStorage, file })` → `{ load(): Promise<StoredSession | null>; save(s: StoredSession): Promise<void>; clear(): Promise<void> }`; `StoredSession = { refreshToken; sessionExpiresAt: number /* local ms */; user: { id; displayName } }`. Encrypted with `safeStorage.encryptString`, written atomically like `key-store.ts`.
   - `createDesktopAuth({ auth, store, deviceId, now? })` → `{ restore(): Promise<{ user } | null>; login(login, password): Promise<{ user }>; logout(): Promise<{ notice: string | null }>; getToken(): Promise<string>; }`.
 
-- [ ] **Step 1: Failing tests:** `restore refreshes a stored session`; `expired stored session is discarded offline` (no fetch call); `restore with auth unavailable keeps the token and returns user` (offline start still opens history); `login saves before resolving`; `logout with auth down` (store cleared, notice copy); `session_ended clears the store`; refresh store round-trip and corrupted file → `null`.
-- [ ] **Step 2:** `pnpm vitest run tests/unit/chat/desktop-auth tests/unit/chat/refresh-store` → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** → PASS.
-- [ ] **Step 5:** Commit `feat(desktop): main-process login with safeStorage refresh token`.
+- [x] **Step 1: Failing tests:** `restore refreshes a stored session`; `expired stored session is discarded offline` (no fetch call); `restore with auth unavailable keeps the token and returns user` (offline start still opens history); `login saves before resolving`; `logout with auth down` (store cleared, notice copy); `session_ended clears the store`; refresh store round-trip and corrupted file → `null`.
+- [x] **Step 2:** `pnpm vitest run tests/unit/chat/desktop-auth tests/unit/chat/refresh-store` → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** → PASS.
+- [x] **Step 5:** Commit `feat(desktop): main-process login with safeStorage refresh token`.
 
 ### Task 12: Electron IPC, worker token channel, UI
 
