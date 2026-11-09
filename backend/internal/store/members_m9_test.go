@@ -22,6 +22,7 @@ func resetConvs(t *testing.T, st *Store, convs ...int64) {
 		for _, c := range convs {
 			for _, q := range []string{
 				`DELETE FROM outbox WHERE conv_id = $1`,
+				`DELETE FROM observation_events WHERE conv_id = $1`, // references messages
 				`DELETE FROM messages WHERE conv_id = $1`,
 				`DELETE FROM conv_members WHERE conv_id = $1`,
 				`DELETE FROM conv_event_counter WHERE conv_id = $1`,
@@ -72,8 +73,10 @@ func TestAppendRegistersConversation(t *testing.T) {
 	if n := count(t, st, `SELECT count(*) FROM conversations WHERE conv_id = 4242 AND kind = 'group'`); n != 1 {
 		t.Fatalf("conversations rows for 4242 = %d, want 1", n)
 	}
-	if n := count(t, st, `SELECT count(*) FROM conv_event_counter WHERE conv_id = 4242 AND next_event_seq = 1`); n != 1 {
-		t.Fatalf("conv_event_counter rows for 4242 with next_event_seq 1 = %d, want 1", n)
+	// The counter row exists (register made it at 1) and the send's message_created event took
+	// number 1, so it now reads 2.
+	if n := count(t, st, `SELECT count(*) FROM conv_event_counter WHERE conv_id = 4242 AND next_event_seq = 2`); n != 1 {
+		t.Fatalf("conv_event_counter rows for 4242 with next_event_seq 2 = %d, want 1", n)
 	}
 	// A second message must find both rows and not fail on them.
 	m2 := sendAs(m.SenderUser, "phone", "c-2", 2)

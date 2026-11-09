@@ -120,6 +120,31 @@ func requireConstraints(t *testing.T, conn *pgx.Conn, want map[string]string) {
 	}
 }
 
+// requireEventsTable fails unless observation_events has the shape of spec 5.4: its primary key,
+// three foreign keys, the kind CHECK plus five table CHECKs, and the four indexes. Its
+// constraints are unnamed (Postgres names them), so they are counted by type on this table.
+func requireEventsTable(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
+	ctx := context.Background()
+	for typ, want := range map[string]int{"p": 1, "f": 3, "c": 6} {
+		var n int
+		if err := conn.QueryRow(ctx,
+			`SELECT count(*) FROM pg_constraint WHERE conrelid = 'observation_events'::regclass AND contype = $1`,
+			typ).Scan(&n); err != nil || n != want {
+			t.Errorf("observation_events constraints of type %q = %d (err %v), want %d", typ, n, err, want)
+		}
+	}
+	for _, idx := range []string{"observation_events_dedupe", "observation_events_one_created",
+		"observation_events_revision", "observation_events_usage"} {
+		var n int
+		if err := conn.QueryRow(ctx,
+			`SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1`,
+			idx).Scan(&n); err != nil || n != 1 {
+			t.Errorf("index %s: count=%d err=%v, want 1 in this schema", idx, n, err)
+		}
+	}
+}
+
 // TestMigrateTwiceIsNoop: the single schema file is rerun on every `chat migrate` and every test
 // reset, so a second run must change nothing, constraints and indexes included.
 func TestMigrateTwiceIsNoop(t *testing.T) {
@@ -134,6 +159,7 @@ func TestMigrateTwiceIsNoop(t *testing.T) {
 		"conv_members_receipt_check":       "conv_members",
 		"messages_reaction_revision_check": "messages",
 	})
+	requireEventsTable(t, conn)
 	before := constraintSnapshot(t, conn)
 	mustExec(t, conn, migrations.SQL)
 	if after := constraintSnapshot(t, conn); after != before {
@@ -196,7 +222,7 @@ func TestUpgradeBackfillsIdentity(t *testing.T) {
 
 // TestUpgradeBackfillsConversations: members and messages that predate the conversations table
 // get a row each: exactly two members is a direct chat, anything else a group, and every one gets
-// its event counter at 1. The FKs are added after the backfill, or they would fail on this data.
+// its event counter at 1 (one past its events: conv 5 has one message, so 2). The FKs are added after the backfill, or they would fail on this data.
 func TestUpgradeBackfillsConversations(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), preM9)
 	mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
@@ -224,7 +250,8 @@ func TestUpgradeBackfillsConversations(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	want := "1/direct/next=1 2/group/next=1 5/group/next=1"
+	// conv 5 holds one message, whose backfilled message_created event moves its counter to 2.
+	want := "1/direct/next=1 2/group/next=1 5/group/next=2"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("conversations = %v, want %s", got, want)
 	}

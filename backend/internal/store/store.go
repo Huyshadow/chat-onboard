@@ -191,8 +191,8 @@ func scanMessage(row pgx.Row) (proto.Message, error) {
 	return m, err
 }
 
-// Append persists one message in a single transaction with four steps, and returns
-// (message, duplicate, error). Order matters:
+// Append persists one message in a single transaction, and returns (message, duplicate, error).
+// Order matters:
 //
 //  0. Register (ZL-M9). Make sure the sender's user and device rows exist, and refuse a disabled
 //     user or a revoked device (ErrUserDisabled / ErrDeviceRevoked). It comes before dedupe on
@@ -215,8 +215,15 @@ func scanMessage(row pgx.Row) (proto.Message, error) {
 //     rows updated means a newer owner exists, so return ErrFenced. The UPDATE also takes a
 //     row lock, so an old and a new owner can't both pass the check in the same instant:
 //     the second waits, then sees the new epoch.
-//  4. Insert with a UUIDv7 server id (time-ordered, like a Snowflake id), plus its outbox row
-//     (ZL-M2), so the commit also records "this still has to be fanned out".
+//  4. Insert with a UUIDv7 server id (time-ordered, like a Snowflake id). A recall then blanks
+//     its target and writes its audit record (ZL-M4, ZL-M7).
+//  5. Event (ZL-M9). Write the message_created row of observation_events, numbered by the
+//     conversation's counter, and return that number as Message.EventSeq. It is taken here, inside
+//     the transaction, so a failure anywhere after it rolls the number back and the log has no gap.
+//  6. Outbox row (ZL-M2), so the commit also records "this still has to be fanned out".
+//  7. Optional pg_notify, which Postgres delivers only if the transaction commits.
+//
+// A dedupe hit (step 1) returns the original message with its original EventSeq.
 //
 // Only after COMMIT returns does the caller ACK. That is "persist before ACK" (§4 detail 3).
 func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, error) {
@@ -314,6 +321,9 @@ func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, 
 			return proto.Message{}, false, err
 		}
 	}
+	if out.EventSeq, err = appendCreatedEvent(ctx, tx, m); err != nil {
+		return proto.Message{}, false, err
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, seq) VALUES ($1, $2)`, m.ConvID, m.Seq); err != nil {
 		return proto.Message{}, false, err
 	}
@@ -330,7 +340,7 @@ func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, 
 
 // findDuplicate looks up an earlier message with the same (sender_user, sender_device,
 // client_msg_id) inside tx, so a retry gets the original back. The same key already used in a
-// different conversation is ErrIDReused. Append calls it twice for recalls: up front, and again
+// different conversation is ErrIDReused. The original's EventSeq is read back from its event row. Append calls it twice for recalls: up front, and again
 // after a refused lock, because a concurrent copy may have committed in between.
 func findDuplicate(ctx context.Context, tx pgx.Tx, m NewMessage) (proto.Message, bool, error) {
 	existing, err := scanMessage(tx.QueryRow(ctx,
@@ -345,6 +355,16 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m NewMessage) (proto.Message,
 	}
 	if existing.ConvID != m.ConvID {
 		return proto.Message{}, false, ErrIDReused
+	}
+	// The retry must see the same event_seq as the first ACK. A message with no event (written
+	// by a binary that predates ZL-M9 and not yet backfilled) keeps EventSeq 0 rather than failing
+	// the retry forever; `chat migrate` gives it one.
+	err = tx.QueryRow(ctx,
+		`SELECT event_seq FROM observation_events
+		 WHERE conv_id = $1 AND message_seq = $2 AND kind = 'message_created'`,
+		existing.ConvID, existing.Seq).Scan(&existing.EventSeq)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return proto.Message{}, false, err
 	}
 	return existing, true, nil
 }

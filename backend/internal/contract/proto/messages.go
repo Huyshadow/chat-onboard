@@ -119,6 +119,12 @@ type Message struct {
 	// conversation: a Sender Key message only the members' devices can open. Body is "" then.
 	// base64 in JSON. The CS replaces it with a placeholder Body for v1/v2 sockets (cs/compat.go).
 	Sealed []byte `json:"sealed,omitempty"`
+
+	// EventSeq (ZL-M9) is the number of this message's message_created row in the conversation's
+	// observation_events log. It is internal: store.Append sets it so fan-out can key the outbox
+	// row by event, and it never goes on the wire (json:"-"), so v1 to v3 frames are unchanged.
+	// Messages read back with Range leave it 0.
+	EventSeq int64 `json:"-"`
 }
 
 // ReadMsg says "this user has read conv X up to seq N". It is a cursor, not a list of

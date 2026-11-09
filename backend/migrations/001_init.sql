@@ -517,3 +517,81 @@ DO $$ BEGIN
             CHECK (reaction_revision >= 0);
     END IF;
 END $$;
+
+-- Observation events (RC-6). One append-only log per conversation of everything a client can
+-- observe happening to a message: it was created, a reaction was added or removed, the reactions
+-- were cleared. (conv_id, event_seq) is the order; event_seq comes from conv_event_counter, inside
+-- the same transaction as the change, so a rollback leaves no gap.
+--   - A NOOP event (re-adding a react the member already has, removing one they don't) is still a
+--     row: it consumes an event_seq, so the counter never has holes, and SYNC skips is_noop rows.
+--     It bumps no reaction_revision and changes no message_reactions row.
+--   - message_created events are written by store.Append (events.go) and, for messages that
+--     predate this table, by the backfill below.
+--   - The FK to reacts is composite and has a nullable column, so it is skipped when react_id IS
+--     NULL (message_created, reactions_cleared).
+CREATE TABLE IF NOT EXISTS observation_events (
+    conv_id           bigint      NOT NULL,
+    event_seq         bigint      NOT NULL,
+    kind              text        NOT NULL CHECK (kind IN
+                      ('message_created', 'reaction_added', 'reaction_removed', 'reactions_cleared')),
+    message_seq       bigint      NOT NULL,
+    actor_user        text        NOT NULL,
+    actor_device      text        NOT NULL,
+    client_event_id   text        NOT NULL,
+    react_key         text,
+    react_id          uuid,
+    reaction_revision bigint      NOT NULL DEFAULT 0,
+    is_noop           boolean     NOT NULL DEFAULT false,
+    created_at        timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (conv_id, event_seq),
+    FOREIGN KEY (conv_id, message_seq)     REFERENCES messages (conv_id, seq),
+    FOREIGN KEY (actor_user, actor_device) REFERENCES devices (user_id, device_id),
+    FOREIGN KEY (react_id, react_key)      REFERENCES reacts (react_id, react_key),
+    CHECK (kind <> 'message_created'
+           OR (NOT is_noop AND react_key IS NULL AND react_id IS NULL AND reaction_revision = 0)),
+    CHECK (kind <> 'reaction_added'    OR (react_key IS NOT NULL AND react_id IS NOT NULL)),
+    CHECK (kind <> 'reaction_removed'  OR react_key IS NOT NULL),
+    CHECK (kind <> 'reactions_cleared' OR (NOT is_noop AND react_key IS NULL AND react_id IS NULL)),
+    CHECK (kind = 'message_created' OR is_noop OR reaction_revision > 0)
+);
+
+-- One namespace for add and remove: a retried client_op_id can never become a second event.
+-- Messages and recalls keep their dedupe in messages_dedupe.
+CREATE UNIQUE INDEX IF NOT EXISTS observation_events_dedupe
+    ON observation_events (actor_user, actor_device, client_event_id)
+    WHERE kind IN ('reaction_added', 'reaction_removed');
+-- A message has at most one creation event. This is also how a dedupe hit finds its event_seq.
+CREATE UNIQUE INDEX IF NOT EXISTS observation_events_one_created
+    ON observation_events (conv_id, message_seq) WHERE kind = 'message_created';
+-- Each real (non-noop) reaction change moves the message's reaction_revision to a new value.
+CREATE UNIQUE INDEX IF NOT EXISTS observation_events_revision
+    ON observation_events (conv_id, message_seq, reaction_revision)
+    WHERE kind <> 'message_created' AND NOT is_noop;
+-- "Which reacts does this user use most": the usage ranking reads added, non-noop events.
+CREATE INDEX IF NOT EXISTS observation_events_usage
+    ON observation_events (actor_user, react_key) WHERE kind = 'reaction_added' AND NOT is_noop;
+
+-- Backfill: every message (recall rows included) without a message_created event gets one,
+-- numbered AFTER the conversation's current highest event_seq (0 if it has none), in seq order.
+-- Numbering from the current max, not from 1, is what makes a rerun safe: an old binary may have
+-- written event-less messages into a conversation that already has events, and numbering from 1
+-- would collide with them. The max subquery sees the statement's snapshot, so all rows of one
+-- conversation share the same base. ON CONFLICT DO NOTHING covers a concurrent writer.
+INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id)
+SELECT m.conv_id,
+       COALESCE((SELECT max(e.event_seq) FROM observation_events e WHERE e.conv_id = m.conv_id), 0)
+           + row_number() OVER (PARTITION BY m.conv_id ORDER BY m.seq),
+       'message_created', m.seq, m.sender_user, m.sender_device, m.client_msg_id
+FROM messages m
+WHERE NOT EXISTS (SELECT 1 FROM observation_events e
+                  WHERE e.conv_id = m.conv_id AND e.message_seq = m.seq AND e.kind = 'message_created')
+ON CONFLICT DO NOTHING;
+
+-- Then raise each counter to one past its conversation's highest event_seq. It only ever moves
+-- forward (GREATEST, and the WHERE skips rows already ahead, so a rerun writes nothing); the
+-- counter row exists for every conversation with a message (backfilled above).
+INSERT INTO conv_event_counter (conv_id, next_event_seq)
+SELECT conv_id, max(event_seq) + 1 FROM observation_events GROUP BY conv_id
+ON CONFLICT (conv_id) DO UPDATE
+    SET next_event_seq = GREATEST(conv_event_counter.next_event_seq, EXCLUDED.next_event_seq)
+    WHERE conv_event_counter.next_event_seq < EXCLUDED.next_event_seq;
