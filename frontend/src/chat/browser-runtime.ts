@@ -1,0 +1,454 @@
+import type { Logger } from '../platform/logger';
+import type { StoredMessage, OutboxEntry } from '../shared/domain/chat-domain';
+import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
+import { CHAT_PAGE } from '../shared/limits';
+import type { FromWorker, ToWorker } from '../shared/web-worker-protocol';
+import type { Connect } from './adapters/server/socket';
+import { createBlobSourceRegistry } from './adapters/storage/blob-source-registry';
+import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
+import { openIndexedDbStore, type IndexedDbStore } from './adapters/storage/indexeddb-store';
+import type { FromChat } from './adapters/port/port-protocol';
+import { WEB_SESSION_LIMITS } from './application/web-session';
+import { createChatSession, SessionFailure, type ChatSession } from './application/session';
+import type { SessionResources } from './application/session-ports';
+import { createSessionResources } from './session-wiring';
+
+export interface BrowserRuntimeDeps {
+  post(m: FromWorker): void;
+  locks: LockManager;
+  idb: IDBFactory;
+  keyRange: typeof IDBKeyRange;
+  connect: Connect;
+  /** The one chat server the bridge relays to; `attach` must name it. */
+  relayServer: string;
+  log: Logger;
+  schedule(fn: () => void, ms: number): () => void;
+  now(): number;
+  newId(): string;
+}
+
+/** Bursts of `changed` collapse into one read of the store: one delta per interval, not one per message. */
+export const DELTA_COALESCE_MS = 20;
+
+export interface BrowserRuntime {
+  handle(msg: ToWorker): void;
+}
+
+/** What the page already has for one conversation, so a delta carries only what changed. */
+interface ConvView {
+  /** Highest `seq` posted to the page. */
+  lastSeq: number;
+  /** Outbox entries the page shows as pending or failed, by key, with the state it was told. */
+  pending: Map<string, ChatViewMessage['state']>;
+  /** Keys of own sends the page already shows as sent: a stale outbox entry must not turn them back into pending. */
+  sentKeys: Set<string>;
+}
+
+const SENT_KEYS_KEPT = 1_000;
+
+/** One tab's tenure as the writer of one identity: from acquiring the Web Lock to losing or releasing it. */
+interface Holding {
+  readonly user: string;
+  readonly server: string;
+  readonly release: () => void;
+  /** Set once teardown starts; nothing is posted to the page after that except by teardown itself. */
+  closing: boolean;
+  store: IndexedDbStore | null;
+  /** The store opened before the session starts, handed to the session's first `openStore`. */
+  preopened: IndexedDbStore | null;
+  unwatchStore: (() => void) | null;
+  resources: SessionResources | null;
+  application: ChatSession | null;
+  convs: Map<number, ConvView>;
+  dirty: Set<number>;
+  /** Cancels the pending delta run; null when none is scheduled or one is running. */
+  cancelDelta: (() => void) | null;
+  deltaRunning: boolean;
+  /** What the last status told the page, so a conversation snapshot carries the same state. */
+  conn: { state: ChatViewSnapshot['state']; node: string | null };
+}
+
+const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
+
+function mapSent(m: StoredMessage): ChatViewMessage {
+  return { key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent', attachment: m.attachment?.name ?? null };
+}
+
+function mapPending(e: OutboxEntry, user: string): ChatViewMessage {
+  return { key: e.clientMsgId, convId: e.convId, seq: null, sender: user, body: e.body, ts: e.ts, state: e.state === 'failed' ? 'failed' : 'pending', attachment: null };
+}
+
+export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
+  const { post, locks, idb, log, schedule, now } = deps;
+  const target = (() => {
+    const split = deps.relayServer.lastIndexOf(':');
+    return { host: deps.relayServer.slice(0, split), port: Number(deps.relayServer.slice(split + 1)) };
+  })();
+  let identity: { user: string; server: string } | null = null;
+  let holding: Holding | null = null;
+  /** True from the moment a lock request is in flight until it settles into holding or elsewhere. */
+  let acquiring = false;
+
+  async function withSessions<T>(work: (sessions: ChatSessionStore) => Promise<T>): Promise<T> {
+    const sessions = await openChatSessionStore({ idb, now, newId: deps.newId });
+    try { return await work(sessions); } finally { sessions.close(); }
+  }
+
+  const status = (state: Extract<FromWorker, { type: 'status' }>['state'], extra: { node?: string | null; message?: string } = {}) => post({ type: 'status', state, ...extra });
+
+  function fail(err: unknown, message: string) {
+    log.error('chat.runtime_failed', { err });
+    status('error', { message });
+  }
+
+  // ---- views of the store -------------------------------------------------------------------------------
+
+  const pendingOf = (h: Holding, convId: number): ChatViewMessage[] =>
+    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).map((e) => mapPending(e, h.user));
+
+  function conversationList(h: Holding): number[] {
+    return [...h.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations);
+  }
+
+  /** One page of history for a conversation (newest `CHAT_PAGE`) plus its outbox, as the attach snapshot shows it. */
+  async function conversationPage(h: Holding, convId: number, outbox: Iterable<OutboxEntry>): Promise<ChatViewMessage[]> {
+    const page = await h.store!.readHistory(convId, { limit: CHAT_PAGE });
+    const view = h.convs.get(convId)!;
+    view.lastSeq = page.messages.at(-1)?.seq ?? 0;
+    view.pending.clear();
+    const sent = page.messages.map(mapSent);
+    view.sentKeys = new Set(sent.filter((m) => !m.key.includes(':')).map((m) => m.key));
+    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).map((e) => mapPending(e, h.user));
+    for (const m of pending) view.pending.set(m.key, m.state);
+    return [...sent, ...pending];
+  }
+
+  function snapshotOf(h: Holding, byConv: Record<string, ChatViewMessage[]>): ChatViewSnapshot {
+    const all = Object.values(byConv).flat();
+    const pending = all.filter((m) => m.state !== 'sent');
+    const sent = all.filter((m) => m.state === 'sent');
+    return {
+      state: h.conn.state,
+      user: h.user,
+      server: h.server,
+      node: h.conn.node,
+      conversations: conversationList(h),
+      messages: [...sent.slice(-(WEB_SESSION_LIMITS.snapshotMessages - pending.length)), ...pending],
+    };
+  }
+
+  // TODO(reactions): see plan "Pending: reactions". A reaction changes an older message without a new `seq`, so the
+  // "seq above lastSeq" rule below misses it; the engine will have to report changed message keys.
+  /** Messages and outbox changes the page does not have yet for one conversation, or null when it must be re-snapshotted. */
+  async function conversationDelta(h: Holding, convId: number): Promise<{ upsert: ChatViewMessage[]; remove: string[] } | null> {
+    const view = h.convs.get(convId)!;
+    const fresh: StoredMessage[] = [];
+    let beforeSeq: number | undefined;
+    for (;;) {
+      const page = await h.store!.readHistory(convId, { limit: CHAT_PAGE, ...(beforeSeq !== undefined && { beforeSeq }) });
+      fresh.unshift(...page.messages.filter((m) => m.seq > view.lastSeq));
+      if (fresh.length > WEB_SESSION_LIMITS.snapshotMessages) return null;
+      const oldest = page.messages[0];
+      if (!oldest || oldest.seq <= view.lastSeq || !page.hasMore) break;
+      beforeSeq = oldest.seq;
+    }
+    const upsert = fresh.map(mapSent);
+    for (const m of upsert) if (m.seq !== null && !m.key.includes(':')) view.sentKeys.add(m.key);
+    if (view.sentKeys.size > SENT_KEYS_KEPT) for (const key of [...view.sentKeys].slice(0, view.sentKeys.size - SENT_KEYS_KEPT)) view.sentKeys.delete(key);
+    const outbox = pendingOf(h, convId).filter((m) => !view.sentKeys.has(m.key));
+    const remove: string[] = [];
+    for (const m of outbox) {
+      if (view.pending.get(m.key) === m.state) continue;
+      view.pending.set(m.key, m.state);
+      upsert.push(m);
+    }
+    const present = new Set(outbox.map((m) => m.key));
+    for (const key of [...view.pending.keys()]) {
+      if (present.has(key)) continue;
+      view.pending.delete(key);
+      // Acked: the sent message in this delta already replaces it under the same key.
+      if (!view.sentKeys.has(key)) remove.push(key);
+    }
+    if (fresh.length > 0) view.lastSeq = fresh[fresh.length - 1]!.seq;
+    return { upsert, remove };
+  }
+
+  async function runDeltas(h: Holding) {
+    h.cancelDelta = null;
+    h.deltaRunning = true;
+    try {
+      const convIds = [...h.dirty].sort((a, b) => a - b);
+      h.dirty.clear();
+      const upsert: ChatViewMessage[] = [];
+      const remove: string[] = [];
+      let listChanged = false;
+      for (const convId of convIds) {
+        if (!h.convs.has(convId)) {
+          h.convs.set(convId, { lastSeq: 0, pending: new Map(), sentKeys: new Set() });
+          listChanged = true;
+        }
+        const delta = await conversationDelta(h, convId);
+        if (h.closing) return;
+        if (delta) {
+          upsert.push(...delta.upsert);
+          remove.push(...delta.remove);
+          continue;
+        }
+        // Too much for one delta: the page gets this conversation's newest page instead.
+        const byConv = { [convId]: await conversationPage(h, convId, h.resources?.engine.outbox.values() ?? []) };
+        if (h.closing) return;
+        post({ type: 'snapshot', snapshot: snapshotOf(h, byConv), byConv });
+      }
+      if (upsert.length > 0 || remove.length > 0 || listChanged) {
+        post({ type: 'delta', upsert, remove, ...(listChanged && { conversations: conversationList(h) }) });
+      }
+    } catch (err) {
+      log.error('chat.delta_failed', { err });
+    } finally {
+      h.deltaRunning = false;
+      if (h.dirty.size > 0 && !h.closing) planDelta(h);
+    }
+  }
+
+  function planDelta(h: Holding) {
+    if (h.cancelDelta || h.deltaRunning) return;
+    h.cancelDelta = schedule(() => { void runDeltas(h); }, DELTA_COALESCE_MS);
+  }
+
+  function changed(h: Holding, convId: number) {
+    h.dirty.add(convId);
+    planDelta(h);
+  }
+
+  // ---- the writer's tenure ------------------------------------------------------------------------------
+
+  function openStore(h: Holding, dbName: string): Promise<IndexedDbStore> {
+    return openIndexedDbStore({ idb, keyRange: deps.keyRange, dbName, sources: createBlobSourceRegistry(), log, fenced: true }).then((store) => {
+      h.unwatchStore?.();
+      h.store = store;
+      h.unwatchStore = store.onClosed(() => storeClosed(h, store));
+      return store;
+    });
+  }
+
+  /** Another connection (a newer version, a delete from another tab) closed our database. */
+  function storeClosed(h: Holding, store: IndexedDbStore) {
+    if (h.closing || h.store !== store) return;
+    const application = h.application;
+    if (!application) return;
+    // Synchronously: the session must stop using the closed database before anything else runs.
+    const stopped = application.storeChanged(false);
+    void (async () => {
+      try {
+        await stopped;
+        // Reopening is only right while the identity still exists: a sign-out elsewhere deletes the record first.
+        const record = await withSessions((sessions) => sessions.peek(h.user, h.server));
+        if (h.closing) return;
+        if (record) {
+          await application.storeChanged(true);
+          return;
+        }
+        await teardown(h, { flush: false });
+        h.release();
+        identity = null;
+        status('off');
+      } catch (err) {
+        fail(err, 'Chat storage is unavailable.');
+      }
+    })();
+  }
+
+  function onChat(h: Holding, message: FromChat) {
+    if (h.closing) return;
+    if (message.type === 'changed') {
+      changed(h, message.convId);
+    } else if (message.type === 'status') {
+      if (message.state === 'unavailable') status('error', { message: 'Chat storage is unavailable.' });
+      else {
+        h.conn = { state: message.state, node: message.node };
+        status(message.state, { node: message.node });
+      }
+    }
+  }
+
+  async function teardown(h: Holding, opts: { flush: boolean }) {
+    h.closing = true;
+    h.cancelDelta?.();
+    h.cancelDelta = null;
+    if (holding === h) holding = null;
+    h.unwatchStore?.();
+    h.unwatchStore = null;
+    // Losing the lock: close first so nothing the stopping session still has queued can reach the database.
+    if (!opts.flush) h.store?.close();
+    try { await h.application?.stop(); } catch (err) { log.error('chat.runtime_failed', { err }); }
+    h.store?.close();
+    h.preopened?.close();
+  }
+
+  /** The lock was taken from us: stop without flushing and let the page offer "use here". */
+  function lose(h: Holding) {
+    if (h.closing) return;
+    void teardown(h, { flush: false }).then(() => status('elsewhere'));
+  }
+
+  async function become(h: Holding) {
+    const { user, server } = h;
+    let record: ChatSessionRecord;
+    try {
+      record = await withSessions((sessions) => sessions.resolve(user, server));
+      if (h.closing) return;
+      const store = await openStore(h, record.dbName);
+      h.preopened = store;
+      if (h.closing) return;
+      const restored = await store.load();
+      for (const convId of restored.convs.keys()) h.convs.set(convId, { lastSeq: 0, pending: new Map(), sentKeys: new Set() });
+      const byConv: Record<string, ChatViewMessage[]> = {};
+      for (const convId of [...restored.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations)) {
+        byConv[convId] = await conversationPage(h, convId, restored.outbox.values());
+      }
+      if (h.closing) return;
+      post({ type: 'snapshot', snapshot: snapshotOf(h, byConv), byConv });
+      status('connecting');
+      const wiring = createSessionResources({
+        openStore: async () => {
+          if (h.preopened) {
+            const first = h.preopened;
+            h.preopened = null;
+            return first;
+          }
+          return openStore(h, record.dbName);
+        },
+        connect: deps.connect,
+        log,
+        post: (message) => onChat(h, message),
+        schedule,
+        now,
+      });
+      const application = createChatSession({
+        open: Object.assign(async (id: Parameters<typeof wiring>[0], isCurrent: () => boolean) => {
+          const resources = await wiring(id, isCurrent);
+          h.resources = resources;
+          return resources;
+        }, { postOffline: wiring.postOffline, postUnavailable: wiring.postUnavailable }),
+        schedule,
+        state: (state) => {
+          if (h.closing) return;
+          if (state === 'offline') wiring.postOffline();
+          else wiring.postUnavailable();
+        },
+        failed: (event, err, attempt) => {
+          if (event === 'openFailed') log.error('chat.store_unavailable', { err, attempt });
+          else if (event === 'flushFailed') log.warn('chat.flush_failed', err === undefined ? { reason: 'pending writes are not durable' } : { err });
+          else log.error('chat.runtime_failed', { err });
+        },
+      });
+      h.application = application;
+      await application.storeChanged(true);
+      await application.start({ user, device: record.deviceId, host: target.host, port: target.port });
+    } catch (err) {
+      if (h.closing) return;
+      await teardown(h, { flush: false });
+      h.release();
+      fail(err, 'Could not open local chat storage.');
+    }
+  }
+
+  function acquire(steal: boolean) {
+    if (!identity || holding || acquiring) return;
+    const { user, server } = identity;
+    acquiring = true;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const h: Holding = {
+      user, server, release: () => release(), closing: false, store: null, preopened: null, unwatchStore: null,
+      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, conn: { state: 'connecting', node: null },
+    };
+    const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
+      acquiring = false;
+      if (!lock) {
+        status('elsewhere');
+        return undefined;
+      }
+      holding = h;
+      void become(h);
+      return held;
+    });
+    request.catch((err: unknown) => {
+      acquiring = false;
+      if (isAbort(err)) lose(h);
+      else fail(err, 'Could not acquire the chat lock.');
+    });
+  }
+
+  // ---- messages from the page ---------------------------------------------------------------------------
+
+  async function runAction(msg: Extract<ToWorker, { type: 'action' }>) {
+    const reply = (ok: boolean, error?: string) => post({ type: 'reply', id: msg.id, ok, ...(error !== undefined && { error }) });
+    const application = holding?.application;
+    if (!application) {
+      reply(false, identity ? 'Chat is open in another tab.' : 'Not signed in.');
+      return;
+    }
+    const { action } = msg;
+    try {
+      if (action.type === 'send') {
+        const body = action.body.trim();
+        if (!body) { reply(false, 'Message is empty.'); return; }
+        await application.execute({ op: 'send', convId: action.convId, body, requestKey: action.requestKey });
+        reply(true);
+      } else if (action.type === 'retry') {
+        const result = await application.execute({ op: 'retry', clientMsgId: action.clientMsgId });
+        if ('retried' in result && result.retried) reply(true);
+        else reply(false, 'Nothing to retry.');
+      } else {
+        reply(false, 'Use attach and signOut instead.');
+      }
+    } catch (err) {
+      if (err instanceof SessionFailure) reply(false, 'Chat is not connected.');
+      else { log.error('chat.request_failed', { err }); reply(false, 'Chat request failed.'); }
+    }
+  }
+
+  async function signOut(clearLocal: boolean) {
+    const current = identity;
+    if (!current) return;
+    const h = holding;
+    try {
+      if (h) await teardown(h, { flush: true });
+      if (clearLocal) await withSessions((sessions) => sessions.forget(current.user, current.server));
+    } catch (err) {
+      fail(err, err instanceof Error ? err.message : 'Could not clear local data.');
+      h?.release();
+      identity = null;
+      return;
+    }
+    h?.release();
+    identity = null;
+    status('off');
+  }
+
+  return {
+    handle(msg) {
+      switch (msg.type) {
+        case 'attach':
+          if (identity) { log.warn('chat.attach_ignored', {}); return; }
+          if (msg.server !== deps.relayServer) {
+            status('error', { message: `This bridge relays to ${deps.relayServer}.` });
+            return;
+          }
+          identity = { user: msg.user, server: msg.server };
+          acquire(false);
+          return;
+        case 'useHere':
+          acquire(true);
+          return;
+        case 'action':
+          void runAction(msg);
+          return;
+        case 'signOut':
+          void signOut(msg.clearLocal);
+          return;
+      }
+    },
+  };
+}

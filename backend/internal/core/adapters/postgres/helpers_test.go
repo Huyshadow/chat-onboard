@@ -93,13 +93,13 @@ func exec(t *testing.T, sql string) {
 // lives with the tests.
 func outboxPartition(st fixture, p, limit int) ([]OutboxKey, error) {
 	rows, err := st.pgx.Query(context.Background(),
-		`SELECT conv_id, seq FROM outbox WHERE part = $1 ORDER BY conv_id, seq LIMIT $2`, p, limit)
+		`SELECT conv_id, event_seq FROM outbox WHERE part = $1 ORDER BY conv_id, event_seq LIMIT $2`, p, limit)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (OutboxKey, error) {
 		var k OutboxKey
-		err := r.Scan(&k.ConvID, &k.Seq)
+		err := r.Scan(&k.ConvID, &k.EventSeq)
 		return k, err
 	})
 }

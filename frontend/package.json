@@ -20,12 +20,16 @@
     "test": "vitest run",
     "test:transport": "DESKFLOW_TEST_TRANSPORT=tcp vitest run tests/unit/chat/chat-client.test.ts tests/unit/chat/media-client.test.ts",
     "test:watch": "vitest",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json",
-    "e2e": "pnpm web:build && electron-forge package && playwright test",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json && tsc -p tsconfig.browser-store.json && tsc -p tsconfig.worker.json",
+    "e2e": "pnpm web:build && electron-forge package && vite build --config vite.idb-conformance.config.ts && playwright test",
     "stress": "vitest run --config vitest.stress.config.ts",
+    "test:reaction": "vitest run tests/unit/reaction && vitest run --config vitest.stress.config.ts tests/stress/reaction",
+    "e2e:reaction": "pnpm web:build && playwright test tests/e2e/reaction",
+    "kr1": "bash scripts/kr1.sh",
     "lint": "eslint .",
     "e2e:quick": "playwright test",
     "build:mac": "electron-forge make --platform=darwin",
+    "test:idb-browser": "vite build --config vite.idb-conformance.config.ts && playwright test tests/e2e/idb-conformance.spec.ts",
     "test:live": "bash scripts/test-live.sh"
   },
   "pnpm": {
@@ -57,6 +61,7 @@
     "@types/node": "24.19.0",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "5.2.0",
     "@vitest/coverage-v8": "5.0.2",
     "electron": "43.8.1",
@@ -68,6 +73,7 @@
     "typescript": "5.9.3",
     "typescript-eslint": "8.71.1",
     "vite": "7.3.6",
-    "vitest": "5.0.2"
+    "vitest": "5.0.2",
+    "ws": "8.22.0"
   }
 }

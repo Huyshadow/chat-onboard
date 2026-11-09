@@ -50,9 +50,10 @@ type Publisher interface {
 	PublishReceipt(ctx context.Context, rc chat.ReceiptState, byNode map[string][]Target) error
 }
 
-// OutboxCompletion deletes the outbox row of a message whose fast-path delivery succeeded.
+// OutboxCompletion deletes the outbox row of a message whose fast-path delivery succeeded. The
+// row is keyed by the message's event (ZL-M9), so it is named by eventSeq, not by the message seq.
 type OutboxCompletion interface {
-	DoneOutbox(ctx context.Context, convID, seq int64) error
+	DoneOutbox(ctx context.Context, convID, eventSeq int64) error
 }
 
 // StaleOutbox is the sweeper's unit of work: lock up to limit outbox rows older than olderThan,

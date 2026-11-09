@@ -13,6 +13,7 @@ type SyncDeps struct {
 	Members  Membership
 	Primary  MessageReader
 	Inbox    InboxReader
+	Stored   ReceiptSnapshots // optional (ZL-M9 RC-15): the durable receipts, when Redis has none
 	PageSize int
 }
 
@@ -41,6 +42,13 @@ func (s *SyncService) Receipts(ctx context.Context, caller identity.Caller, conv
 	rcpts, err := s.d.Inbox.Receipts(ctx, conv)
 	if err != nil {
 		return nil, err
+	}
+	if len(rcpts) == 0 && s.d.Stored != nil {
+		// Redis answered but knows nothing: it was flushed or replaced. The flusher kept a copy in
+		// Postgres; a failure there costs the snapshot, like a Redis error does.
+		if pg, perr := s.d.Stored.Receipts(ctx, conv); perr == nil {
+			rcpts = pg
+		}
 	}
 	return slices.DeleteFunc(rcpts, func(rc chat.ReceiptState) bool { return rc.User == caller.User }), nil
 }

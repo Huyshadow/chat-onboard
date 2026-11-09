@@ -15,6 +15,13 @@ var ErrIDReused = errors.New("store: client_msg_id already used in another conve
 // error for all of them, so a refusal doesn't reveal whether seq N exists.
 var ErrNotAllowed = errors.New("store: recall not allowed")
 
+// ErrUserDisabled and ErrDeviceRevoked (ZL-M9) mean the sender's account or device was switched
+// off. Both are final: the core answers 403 and a v1 client drops the message.
+var (
+	ErrUserDisabled  = errors.New("store: user disabled")
+	ErrDeviceRevoked = errors.New("store: device revoked")
+)
+
 type OutOfOrderError struct{ Expect int64 }
 
 func (e *OutOfOrderError) Error() string {

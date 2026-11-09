@@ -32,13 +32,16 @@ export class FrameError extends Error {
   }
 }
 
-export function encodeFrame(type: FrameType, payload: unknown): Buffer {
-  const body = Buffer.from(JSON.stringify(payload), 'utf8');
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export function encodeFrame(type: FrameType, payload: unknown): Uint8Array {
+  const body = encoder.encode(JSON.stringify(payload));
   if (body.length + 1 > MAX_FRAME) throw new FrameError('frame too large');
-  const out = Buffer.allocUnsafe(5 + body.length);
-  out.writeUInt32BE(body.length + 1, 0);
+  const out = new Uint8Array(5 + body.length);
+  new DataView(out.buffer).setUint32(0, body.length + 1);
   out[4] = type;
-  body.copy(out, 5);
+  out.set(body, 5);
   return out;
 }
 
@@ -46,26 +49,27 @@ export function encodeFrame(type: FrameType, payload: unknown): Buffer {
  * Turns a TCP byte stream back into frames. Any error leaves the stream unsynchronised (we no longer
  * know where the next frame starts), so the caller must drop the connection, not skip and continue.
  * Bytes are copied into one growable buffer: a frame trickled a byte at a time costs at most MAX_FRAME,
- * not a Buffer object per write.
+ * not a Uint8Array object per write.
  */
 export class FrameDecoder {
-  private buf = Buffer.alloc(0);
+  private buf: Uint8Array = new Uint8Array(0);
+  private view: DataView = new DataView(this.buf.buffer);
   private start = 0;
   private end = 0;
 
-  push(chunk: Buffer): Frame[] {
+  push(chunk: Uint8Array): Frame[] {
     this.append(chunk);
     const frames: Frame[] = [];
     for (;;) {
       if (this.end - this.start < 4) break;
-      const length = this.buf.readUInt32BE(this.start);
+      const length = this.view.getUint32(this.start);
       // Checked from the header alone: a hostile length must not make us wait for, or allocate, a GiB.
       if (length === 0 || length > MAX_FRAME) throw new FrameError(`bad frame length ${length}`);
       if (this.end - this.start < 4 + length) break;
       const type = this.buf[this.start + 4]!;
       let payload: unknown;
       try {
-        payload = JSON.parse(this.buf.toString('utf8', this.start + 5, this.start + 4 + length));
+        payload = JSON.parse(decoder.decode(this.buf.subarray(this.start + 5, this.start + 4 + length)));
       } catch {
         throw new FrameError('frame body is not JSON');
       }
@@ -75,26 +79,31 @@ export class FrameDecoder {
     if (this.start === this.end) {
       this.start = this.end = 0;
       // A one-off large frame should not pin its buffer for the life of the connection.
-      if (this.buf.length > 64 * 1024) this.buf = Buffer.alloc(0);
+      if (this.buf.length > 64 * 1024) this.replace(new Uint8Array(0));
     }
     return frames;
   }
 
-  private append(chunk: Buffer) {
+  private append(chunk: Uint8Array) {
     if (this.end + chunk.length > this.buf.length) {
       const live = this.end - this.start;
       const needed = live + chunk.length;
       if (needed <= this.buf.length && this.start > 0) {
-        this.buf.copy(this.buf, 0, this.start, this.end);
+        this.buf.copyWithin(0, this.start, this.end);
       } else {
-        const next = Buffer.allocUnsafe(Math.max(needed, this.buf.length * 2, 4_096));
-        this.buf.copy(next, 0, this.start, this.end);
-        this.buf = next;
+        const next = new Uint8Array(Math.max(needed, this.buf.length * 2, 4_096));
+        next.set(this.buf.subarray(this.start, this.end));
+        this.replace(next);
       }
       this.start = 0;
       this.end = live;
     }
-    chunk.copy(this.buf, this.end);
+    this.buf.set(chunk, this.end);
     this.end += chunk.length;
+  }
+
+  private replace(buf: Uint8Array) {
+    this.buf = buf;
+    this.view = new DataView(buf.buffer);
   }
 }

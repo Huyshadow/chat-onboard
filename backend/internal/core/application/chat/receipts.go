@@ -14,6 +14,7 @@ type ReceiptDeps struct {
 	Seqs      SeqReader
 	Cursors   Cursors
 	Senders   Senders
+	Persist   CursorSink // optional (ZL-M9 RC-15): nil keeps receipts in Redis only
 	Publisher ReceiptPublisher
 	Runner    ReceiptRunner
 	Metrics   ReceiptMetrics
@@ -71,6 +72,11 @@ func (s *ReceiptService) moveReceipts(ctx context.Context, user string, conv, de
 	mv, err := s.d.Cursors.MoveReceipts(ctx, user, conv, delivered, read)
 	if err != nil {
 		return ErrRetry
+	}
+	// Redis is what answers the live receipts; the flusher copies the cursors to Postgres a
+	// moment later, so a Redis flush costs at most one tick of receipts.
+	if s.d.Persist != nil {
+		s.d.Persist.Mark(chat.ReceiptState{ConvID: conv, User: user, DeliveredSeq: mv.DeliveredTo, ReadSeq: mv.ReadTo})
 	}
 	if mv.Moved() {
 		s.notifyReceipt(user, conv, mv)

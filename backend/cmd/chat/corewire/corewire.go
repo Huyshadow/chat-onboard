@@ -66,6 +66,11 @@ type Config struct {
 	// messages need. 0 means appdelivery.DefaultMaxReceipts.
 	MaxReceipts int
 
+	// Cursors (ZL-M9 RC-15) makes the receipt cursors durable: every DELIVERED and READ is also
+	// marked here and flushed to Postgres in batches, and SYNC falls back to Postgres when Redis
+	// has none. nil keeps receipts in Redis only.
+	Cursors appchat.CursorSink
+
 	// AuthSecret (ZL-M7 A9) makes the core refuse any call whose identity headers the CS (or a
 	// forwarding core) did not sign with it. nil keeps the trusting demo: anyone who reaches the
 	// port can claim any user.
@@ -110,12 +115,12 @@ func New(cfg Config) *Core {
 	})
 	sync := appchat.NewSyncService(appchat.SyncDeps{
 		Members: cfg.Members, Primary: cfg.Messages,
-		Inbox: inbox, PageSize: proto.SyncPageSize,
+		Inbox: inbox, Stored: cfg.Store, PageSize: proto.SyncPageSize,
 	})
 	sidebar := appchat.NewInboxService(inbox)
 	receipts := appchat.NewReceiptService(appchat.ReceiptDeps{
 		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
-		Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
+		Persist: cfg.Cursors, Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
 	})
 	return &Core{
 		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts,

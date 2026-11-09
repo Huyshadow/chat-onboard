@@ -1,0 +1,327 @@
+// Framework-free conformance cases: they run under Vitest (SQLite and fake-indexeddb) and in a real browser page.
+// Where SQLite and IndexedDB disagree, SQLite is correct and the case or the adapter is wrong, never the DAL.
+import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
+import type { ChatHistory, HistoryPage } from '@chat/application/history';
+import { createPersistenceCoordinator, type AppendBatch, type ChatPersistence, type PersistenceSnapshot } from '@chat/application/persistence';
+
+export type Store = ChatPersistence & ChatHistory;
+
+export interface Check {
+  equal(actual: unknown, expected: unknown, label: string): void;
+  ok(value: unknown, label: string): void;
+}
+
+export interface Backend {
+  name: string;
+  /** Fresh, empty data. */
+  open(): Promise<Store>;
+  /** Closes the current store and opens the same data again. */
+  reopen(): Promise<Store>;
+  /** The next append or save fails inside the backend. */
+  breakNextWrite(): void;
+  attachment(): { source: string; name: string; size: number; mime: string };
+  /** Both sources resolve to the same bytes. */
+  sameAttachment(a: string, b: string): Promise<boolean>;
+  dispose(): Promise<void>;
+}
+
+export interface Case {
+  name: string;
+  run(backend: Backend, check: Check): Promise<void>;
+}
+
+export function msg(convId: number, seq: number, body = `m${seq}`): StoredMessage {
+  return { convId, seq, serverMsgId: `s-${convId}-${seq}`, sender: 'alice', body, ts: 1_700_000_000_000 + seq };
+}
+
+export function batch(convId: number, messages: StoredMessage[], cursor: number, id = 1): AppendBatch {
+  return {
+    batchId: id,
+    generation: 1,
+    observedConversationRevision: id,
+    convId,
+    messages,
+    proposed: { cursor, lastSeq: Math.max(...messages.map((m) => m.seq)), readSeq: 0 },
+  };
+}
+
+export function seqs(page: HistoryPage): number[] {
+  return page.messages.map((m) => m.seq);
+}
+
+export function plain(s: PersistenceSnapshot): {
+  convs: [number, { cursor: number; lastSeq: number; readSeq: number; above: number[] }][];
+  outbox: OutboxEntry[];
+  last: number;
+  recent: [string, string][];
+} {
+  return {
+    convs: [...s.convs]
+      .sort(([a], [b]) => a - b)
+      .map(([id, c]) => [id, { cursor: c.cursor, lastSeq: c.lastSeq, readSeq: c.readSeq, above: [...c.above].sort((a, b) => a - b) }]),
+    outbox: [...s.outbox.values()],
+    last: s.ids.last,
+    recent: [...s.ids.recent],
+  };
+}
+
+/** A valid v4 UUID whose last group is the zero-padded index, for request keys. */
+export const key = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+/** An outbox entry in conversation 1 with a pending body of 'p'; override only what a case cares about. */
+export function entry(clientMsgId: string, partial: Partial<OutboxEntry> = {}): OutboxEntry {
+  return { clientMsgId, convId: 1, body: 'p', ts: 1, state: 'pending', ...partial };
+}
+
+/** Builds a snapshot from plain values. Outbox order is the array order; the default ids are empty. */
+export function snapshot(
+  convs: Record<number, { cursor: number; lastSeq: number; readSeq: number }>,
+  outbox: OutboxEntry[],
+  ids: PersistenceSnapshot['ids'] = { last: 0, recent: new Map() },
+): PersistenceSnapshot {
+  return {
+    convs: new Map(Object.entries(convs).map(([id, c]): [number, ConvState] => [Number(id), { ...c, above: new Set() }])),
+    outbox: new Map(outbox.map((e) => [e.clientMsgId, e])),
+    ids,
+  };
+}
+
+/** Fields both backends store for a sent message (SQLite does not return serverMsgId). */
+const view = (p: HistoryPage) => p.messages.map(({ convId, seq, sender, body, ts }) => ({ convId, seq, sender, body, ts }));
+
+export const CASES: Case[] = [
+  {
+    name: 'C1 empty load',
+    async run(backend, check) {
+      const s = await backend.open();
+      check.equal(plain(await s.load()), { convs: [], outbox: [], last: 0, recent: [] }, 'fresh snapshot is empty');
+      check.equal(await s.readHistory(1, { limit: 50 }), { messages: [], hasMore: false }, 'fresh history is empty');
+    },
+  },
+  {
+    name: 'C2 append echoes identity',
+    async run(backend, check) {
+      const s = await backend.open();
+      const result = await s.append({ ...batch(1, [msg(1, 1)], 1, 7), generation: 3 });
+      check.equal(
+        result,
+        { batchId: 7, generation: 3, observedConversationRevision: 7, ok: true, committed: { cursor: 1, lastSeq: 1, readSeq: 0 } },
+        'result carries the batch identity and the committed meta',
+      );
+    },
+  },
+  {
+    name: 'C3 pages arrive out of order',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.append(batch(1, [msg(1, 4), msg(1, 5), msg(1, 6)], 0, 1));
+      const early = batch(1, [msg(1, 1, 'Xin chào 👋'), msg(1, 2, 'tiếng Việt có dấu'), msg(1, 3)], 6, 2);
+      await s.append({ ...early, proposed: { cursor: 6, lastSeq: 6, readSeq: 0 } });
+      const page = await s.readHistory(1, { limit: 50 });
+      check.equal(seqs(page), [1, 2, 3, 4, 5, 6], 'history is ascending by seq');
+      check.equal(view(page)[0]?.body, 'Xin chào 👋', 'emoji body round-trips');
+      check.equal(view(page)[1]?.body, 'tiếng Việt có dấu', 'diacritics round-trip');
+    },
+  },
+  {
+    name: 'C4 numeric seq order',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.append(batch(1, [msg(1, 2), msg(1, 10), msg(1, 100)], 100));
+      check.equal(seqs(await s.readHistory(1, { limit: 50 })), [2, 10, 100], 'seq sorts as a number, not as text');
+    },
+  },
+  {
+    name: 'C5 first write wins',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.append(batch(1, [msg(1, 1, 'a')], 1, 1));
+      const again = await s.append(batch(1, [msg(1, 1, 'b')], 1, 2));
+      check.equal(again.ok, true, 'a duplicate message is not a failure');
+      const page = await s.readHistory(1, { limit: 50 });
+      check.equal(view(page).map((m) => m.body), ['a'], 'the first body is kept and there is one message');
+    },
+  },
+  {
+    name: 'C6 cursor hides the gap',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.append({ ...batch(1, [msg(1, 1), msg(1, 2), msg(1, 4)], 2, 1), proposed: { cursor: 2, lastSeq: 4, readSeq: 0 } });
+      check.equal(seqs(await s.readHistory(1, { limit: 50 })), [1, 2], 'a message above the cursor stays hidden');
+      await s.append({ ...batch(1, [msg(1, 3)], 4, 2), proposed: { cursor: 4, lastSeq: 4, readSeq: 0 } });
+      check.equal(seqs(await s.readHistory(1, { limit: 50 })), [1, 2, 3, 4], 'filling the gap shows every message');
+    },
+  },
+  {
+    name: 'C7 history paging',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.append(batch(1, [1, 2, 3, 4, 5, 6, 7].map((n) => msg(1, n)), 7));
+      const newest = await s.readHistory(1, { limit: 3 });
+      check.equal(seqs(newest), [5, 6, 7], 'the newest page is ascending');
+      check.equal(newest.hasMore, true, 'older messages remain');
+      const middle = await s.readHistory(1, { beforeSeq: 5, limit: 3 });
+      check.equal(seqs(middle), [2, 3, 4], 'the page before seq 5');
+      check.equal(middle.hasMore, true, 'seq 1 remains');
+      const oldest = await s.readHistory(1, { beforeSeq: 2, limit: 3 });
+      check.equal(seqs(oldest), [1], 'the oldest page is short');
+      check.equal(oldest.hasMore, false, 'nothing older than seq 1');
+      const none = await s.readHistory(1, { beforeSeq: 1, limit: 3 });
+      check.equal(none, { messages: [], hasMore: false }, 'nothing exists before seq 1');
+      check.equal(await s.readHistory(99, { limit: 3 }), { messages: [], hasMore: false }, 'an unknown conversation is empty');
+    },
+  },
+  {
+    name: 'C8 save round-trip',
+    async run(backend, check) {
+      const s = await backend.open();
+      const saved = snapshot(
+        { 1: { cursor: 3, lastSeq: 5, readSeq: 2 }, 2: { cursor: 0, lastSeq: 0, readSeq: 0 } },
+        [
+          entry('101', { state: 'pending', convId: 1, body: 'p', ts: 1 }),
+          entry('102', { state: 'failed', convId: 2, body: 'f', ts: 2 }),
+          entry('103', { state: 'uploading', convId: 1, body: 'u', ts: 3 }),
+        ],
+        { last: 42, recent: new Map([[key(1), '101'], [key(2), '102']]) },
+      );
+      check.equal(await s.save(saved), { ok: true }, 'save reports success');
+      check.equal(plain(await (await backend.reopen()).load()), plain(saved), 'convs, outbox order, last id and recent keys survive a reopen');
+    },
+  },
+  {
+    name: 'C9 save replaces outbox, keeps convs',
+    async run(backend, check) {
+      const s = await backend.open();
+      const meta = { cursor: 1, lastSeq: 1, readSeq: 0 };
+      await s.save(snapshot({ 1: meta, 2: meta }, [entry('201'), entry('202')]));
+      await s.save(snapshot({ 2: { ...meta, cursor: 9 } }, [entry('202')]));
+      const after = plain(await (await backend.reopen()).load());
+      check.equal(after.outbox.map((e) => e.clientMsgId), ['202'], 'the outbox is replaced, not merged');
+      check.equal(after.convs.map(([id]) => id), [1, 2], 'a save never deletes a conversation');
+      check.equal(after.convs.find(([id]) => id === 2)?.[1].cursor, 9, 'a saved conversation is updated');
+    },
+  },
+  {
+    name: 'C10 save caps recent',
+    async run(backend, check) {
+      const s = await backend.open();
+      const recent = new Map(Array.from({ length: 70 }, (_, i): [string, string] => [key(i + 1), String(i + 1)]));
+      await s.save(snapshot({}, [], { last: 0, recent }));
+      check.equal(
+        plain(await (await backend.reopen()).load()).recent.map(([k]) => k),
+        Array.from({ length: 64 }, (_, i) => key(i + 7)),
+        'only the last 64 request keys are kept, in order',
+      );
+    },
+  },
+  {
+    name: 'C11 flush makes writes durable',
+    async run(backend, check) {
+      const s = await backend.open();
+      void s.append(batch(1, [msg(1, 1), msg(1, 2)], 2));
+      void s.save(snapshot({ 1: { cursor: 2, lastSeq: 2, readSeq: 0 } }, [entry('301')]));
+      await s.flush();
+      const again = await backend.reopen();
+      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1, 2], 'the append is durable once flush resolves');
+      check.equal([...(await again.load()).outbox.keys()], ['301'], 'the save is durable once flush resolves');
+    },
+  },
+  {
+    name: 'C12 writes are serialized',
+    async run(backend, check) {
+      const s = await backend.open();
+      const a = s.append(batch(1, [1, 2, 3, 4, 5].map((n) => msg(1, n)), 5));
+      const b = s.save(snapshot({ 1: { cursor: 7, lastSeq: 7, readSeq: 0 } }, []));
+      await Promise.all([a, b]);
+      const again = await backend.reopen();
+      check.equal(plain(await again.load()).convs[0]?.[1].cursor, 7, 'the save issued after the append is applied after it and wins');
+      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1, 2, 3, 4, 5], 'every appended message is present');
+    },
+  },
+  {
+    name: 'C13 refused write reports and recovers',
+    async run(backend, check) {
+      const s = await backend.open();
+      backend.breakNextWrite();
+      const refused = await s.append(batch(1, [msg(1, 1)], 1));
+      check.equal(refused, { batchId: 1, generation: 1, observedConversationRevision: 1, ok: false }, 'a refused append echoes the batch identity');
+      check.ok(!('committed' in refused), 'a refused append reports no committed meta');
+      check.equal(await s.readHistory(1, { limit: 50 }), { messages: [], hasMore: false }, 'a refused append stores nothing');
+      check.equal((await s.append(batch(1, [msg(1, 1)], 1, 2))).ok, true, 'the same message is accepted once the backend recovers');
+      const saved = snapshot({ 1: { cursor: 1, lastSeq: 1, readSeq: 0 } }, [entry('601')]);
+      backend.breakNextWrite();
+      check.equal(await s.save(saved), { ok: false }, 'a refused save reports failure');
+      check.equal(await s.save(saved), { ok: true }, 'the same save succeeds once the backend recovers');
+      const again = await backend.reopen();
+      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1], 'the retried append stored the message once');
+      const loaded = plain(await again.load());
+      check.equal(loaded.outbox.map((e) => e.clientMsgId), ['601'], 'the retried save wrote its outbox entry');
+      check.equal(loaded.convs, [[1, { cursor: 1, lastSeq: 1, readSeq: 0, above: [] }]], 'the retried save wrote its conversation state');
+    },
+  },
+  {
+    name: 'C14 outbox attachment round-trip',
+    async run(backend, check) {
+      const s = await backend.open();
+      const att = backend.attachment();
+      const saved = { ...att, sha256: 'a'.repeat(64) };
+      check.equal(await s.save(snapshot({}, [entry('501', { state: 'uploading', attachment: saved })])), { ok: true }, 'save with an attachment succeeds');
+      const loaded = (await (await backend.reopen()).load()).outbox.get('501')?.attachment;
+      check.ok(loaded, 'the attachment survives a reopen');
+      if (!loaded) return;
+      check.equal({ name: loaded.name, size: loaded.size, mime: loaded.mime, sha256: loaded.sha256 }, { name: saved.name, size: saved.size, mime: saved.mime, sha256: saved.sha256 }, 'attachment metadata survives a reopen');
+      check.equal(await backend.sameAttachment(att.source, loaded.source), true, 'the loaded source resolves to the saved bytes');
+    },
+  },
+  {
+    name: 'C15 coordinator end to end',
+    async run(backend, check) {
+      const store = await backend.open();
+      const state = await store.load();
+      const coordinator = createPersistenceCoordinator({
+        persistence: store,
+        initial: state,
+        capture: () => state,
+        recover(id, cursor) {
+          const c = state.convs.get(id);
+          if (c) {
+            c.cursor = cursor;
+            c.above.clear();
+          }
+        },
+      });
+      for (let seq = 1; seq <= 450; seq++) {
+        state.convs.set(1, { cursor: seq, lastSeq: seq, readSeq: 0, above: new Set() });
+        coordinator.appendMessage(msg(1, seq));
+      }
+      check.equal(await coordinator.saveState(), true, 'the coordinator saves the state');
+      check.equal(await coordinator.flush(), true, 'the coordinator flushes every page');
+      const again = await backend.reopen();
+      check.equal((await again.load()).convs.get(1)?.cursor, 450, 'the cursor reached the last message');
+      const page = await again.readHistory(1, { limit: 200 });
+      check.equal(page.messages.length, 200, 'the newest page is full');
+      check.equal(seqs(page).at(-1), 450, 'the newest page ends at the last message');
+      check.equal(page.hasMore, true, 'older messages remain');
+      const stored: number[] = [];
+      let older: HistoryPage = page;
+      for (let guard = 0; guard < 10; guard++) {
+        stored.unshift(...seqs(older));
+        if (!older.hasMore) break;
+        older = await again.readHistory(1, { beforeSeq: seqs(older)[0], limit: 200 });
+      }
+      check.equal(stored, Array.from({ length: 450 }, (_, i) => i + 1), 'all 450 messages are stored, contiguous and in order');
+    },
+  },
+  {
+    name: 'C16 save with an unknown attachment source fails and writes nothing',
+    async run(backend, check) {
+      const s = await backend.open();
+      const meta = { 1: { cursor: 0, lastSeq: 0, readSeq: 0 } };
+      check.equal(await s.save(snapshot(meta, [entry('401')])), { ok: true }, 'a save without attachments succeeds');
+      const unknown = { source: 'not-registered', name: 'x', size: 1, mime: 'text/plain' };
+      check.equal(await s.save(snapshot(meta, [entry('402', { attachment: unknown })])), { ok: false }, 'an unregistered attachment source is refused');
+      const after = await (await backend.reopen()).load();
+      check.equal([...after.outbox.keys()], ['401'], 'the refused save wrote nothing');
+    },
+  },
+];

@@ -274,7 +274,9 @@ func permitted(pkg, imp string) bool {
 	case "cmd", "testenv":
 		return true
 	case "domain":
-		return local && target.Layer == "domain"
+		// uuid is a plain value type, allowed here as it already is in platform and application:
+		// reaction.Asset carries a react's id (ZL-M9 RC-3).
+		return (local && target.Layer == "domain") || imp == "github.com/google/uuid"
 	case "contract":
 		return local && target.Layer == "contract"
 	case "platform":

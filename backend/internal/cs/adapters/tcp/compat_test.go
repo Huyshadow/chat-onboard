@@ -1,12 +1,69 @@
 package tcp
 
 import (
+	"context"
+	"fmt"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/testenv"
+	"github.com/jackc/pgx/v5"
 )
+
+// TestErrorForV1RewritesIdentityCodes (ZL-M9): DeskFlow (v1) knows "forbidden" as a final refusal and
+// has nothing for user_disabled / device_revoked, so a v1 socket gets forbidden. Other codes, and the
+// rest of the ERROR, pass through unchanged.
+func TestErrorForV1RewritesIdentityCodes(t *testing.T) {
+	for _, code := range []string{proto.CodeUserDisabled, proto.CodeDeviceRevoked} {
+		got := errorForV1(proto.ErrorMsg{Code: code, Ref: "c-1"})
+		if got.Code != proto.CodeForbidden || got.Ref != "c-1" {
+			t.Errorf("%s -> %+v, want forbidden with ref c-1 kept", code, got)
+		}
+	}
+	if got := errorForV1(proto.ErrorMsg{Code: proto.CodeNotAllowed}); got.Code != proto.CodeNotAllowed {
+		t.Errorf("not_allowed -> %q, want unchanged", got.Code)
+	}
+}
+
+// TestDisabledUserSeesFinalCodePerVersion: the rewrite is wired to the socket, not just a function.
+// A disabled user's SEND over a v1 socket is answered forbidden, over a current socket user_disabled,
+// both with the SEND's ref so the client can fail exactly that message.
+func TestDisabledUserSeesFinalCodePerVersion(t *testing.T) {
+	s := startStackFull(t)
+	user := fmt.Sprintf("disabled-%d", time.Now().UnixNano()) // users are never truncated: a name of its own
+	const conv = 9101                                         // conv 1 and 2 are the seed's
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, testenv.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		conn.Exec(context.Background(), `DELETE FROM conv_members WHERE conv_id = $1`, conv)
+		conn.Close(context.Background())
+	})
+	// The members trigger registers the user, so the router's membership check passes.
+	if _, err := conn.Exec(ctx, `INSERT INTO conv_members (conv_id, user_id) VALUES ($1, $2)`, conv, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.DisableUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		v    int
+		want string
+	}{{1, proto.CodeForbidden}, {proto.ProtocolVersion, proto.CodeUserDisabled}} {
+		ref := fmt.Sprintf("c-v%d", c.v)
+		cl := dialV(t, s.addr, user, "phone", c.v)
+		cl.write(proto.Send, proto.SendMsg{ConvID: conv, ClientMsgID: ref, Body: "hi"})
+		var e proto.ErrorMsg
+		cl.expect(proto.Error, &e)
+		if e.Code != c.want || e.Ref != ref {
+			t.Errorf("v%d socket: error = %+v, want %s with ref %s", c.v, e, c.want, ref)
+		}
+	}
+}
 
 // TestV1SeesRecallAsText (Review Focus #3): bob's client predates recall. He must see readable
 // placeholders, on DELIVER and on SYNC, never an empty bubble; and he may not send a recall.

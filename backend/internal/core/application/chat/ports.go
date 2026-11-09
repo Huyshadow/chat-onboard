@@ -103,6 +103,20 @@ type Cursors interface {
 	MarkRead(ctx context.Context, user string, convID, seq int64) error
 }
 
+// CursorSink is told about every cursor move so it can make the cursors durable out of band
+// (ZL-M9 RC-15). Redis answers the live receipts; the sink copies them to Postgres a moment later,
+// so a Redis flush costs at most one tick of receipts. It is optional: nil keeps receipts in
+// Redis only. CursorFlusher is the implementation.
+type CursorSink interface {
+	Mark(c chat.ReceiptState)
+}
+
+// ReceiptSnapshots is the durable copy of the receipt cursors. SYNC falls back to it when Redis
+// answers with nothing, which is what a flushed or replaced Redis looks like. Optional.
+type ReceiptSnapshots interface {
+	Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, error)
+}
+
 // Senders lists who sent normal messages in (from, to] of a conversation, other than except.
 type Senders interface {
 	SendersIn(ctx context.Context, convID, from, to int64, except string) ([]string, error)

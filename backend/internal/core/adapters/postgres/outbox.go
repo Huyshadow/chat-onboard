@@ -7,87 +7,136 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/jackc/pgx/v5"
 )
 
-// DoneOutbox deletes the outbox row once fan-out for (conv, seq) succeeded. Deleting a row
-// that is already gone (the sweeper got there first, or a retry re-ran fan-out) is a no-op.
-func (p *Pool) DoneOutbox(ctx context.Context, convID, seq int64) error {
-	_, err := p.pgx.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND seq = $2`, convID, seq)
+// DoneOutbox deletes the outbox row once fan-out for (conv, eventSeq) succeeded. Deleting a row
+// that is already gone (the sweeper got there first, or a retry re-ran fan-out) is a no-op. It
+// does not check the lease token: the fast path just delivered the event, so the row is done
+// whoever holds a lease on it.
+func (p *Pool) DoneOutbox(ctx context.Context, convID, eventSeq int64) error {
+	_, err := p.pgx.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND event_seq = $2`, convID, eventSeq)
 	return err
 }
 
-// ClaimStale is the sweeper's unit of work. In ONE transaction it:
+// OutboxLease is how long a sweeper owns the rows it claimed. It has to outlast one fan-out
+// batch; if the sweeper dies, the rows become claimable again when it passes.
+const OutboxLease = 30 * time.Second
+
+// maxLastError caps the text kept in outbox.last_error so one huge error can't bloat the row.
+const maxLastError = 500
+
+// claimed is one outbox row a sweeper holds a lease on: the message to deliver plus the token
+// that proves the lease at delete time.
+type claimed struct {
+	msg      chat.Message
+	eventSeq int64
+	token    uuid.UUID
+}
+
+// ClaimStale is the sweeper's unit of work. It:
 //
-//  1. locks up to limit outbox rows older than olderThan (their core had that long to fan out
-//     and didn't, so we assume it died),
-//  2. calls fn for each message,
-//  3. deletes the rows whose fn succeeded, pushes failed ones later (attempts/next_try), and
-//     commits.
+//  1. claims up to limit outbox rows older than olderThan (their core had that long to fan out
+//     and didn't, so we assume it died) in ONE short statement: it stamps each row with
+//     locked_until = now + OutboxLease and a fresh lock_token, and commits,
+//  2. calls fn for each message with NO transaction open,
+//  3. per row, deletes it if fn succeeded, or records the failure and backs it off.
 //
-// FOR UPDATE OF o SKIP LOCKED is what lets every core run a sweeper safely: a row locked by
-// one sweeper is invisible to the others until that transaction ends, so two cores split the
-// backlog instead of both delivering it. It is the same idea as partitions in a Kafka
-// consumer group, done with row locks. If this process dies mid-sweep, the transaction rolls
-// back, the locks vanish and the rows are swept again: at-least-once, never zero.
+// Why a lease and not one long transaction (the earlier design): the transaction held row locks
+// and a pooled connection for as long as the slowest fan-out took, so a stuck Redis could starve
+// the pool. A lease holds nothing: FOR UPDATE SKIP LOCKED only protects the claim statement, and
+// from then on locked_until keeps other sweepers away, so two cores still split the backlog
+// instead of both delivering it.
 //
-// Returns how many rows were delivered and deleted.
+// At-least-once still holds. If this process dies after the claim, locked_until passes and the
+// row is claimed again. The token is what makes a slow sweeper safe: its DELETE and failure
+// UPDATE both say "AND lock_token = $token", so after another sweeper reclaimed the row (a new
+// token) they match nothing and cannot undo that claim.
+//
+// Returns how many rows were delivered and deleted by this call.
 func (p *Pool) ClaimStale(ctx context.Context, olderThan time.Duration, limit int, fn func(chat.Message) error) (int, error) {
-	tx, err := p.pgx.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx,
-		`SELECT `+msgColumns+`
-		   FROM (SELECT conv_id, seq, next_try FROM outbox
-		          WHERE created_at < now() - make_interval(secs => $1)
-		            AND next_try <= now()
-		          ORDER BY next_try
-		          LIMIT $2
-		            FOR UPDATE SKIP LOCKED) o
+	rows, err := p.pgx.Query(ctx,
+		`WITH claimed AS (
+		     UPDATE outbox
+		        SET locked_until = clock_timestamp() + make_interval(secs => $3),
+		            lock_token   = gen_random_uuid()
+		      WHERE (conv_id, event_seq) IN (
+		            SELECT conv_id, event_seq FROM outbox
+		             WHERE created_at < now() - make_interval(secs => $1)
+		               AND next_try <= now()
+		               AND (locked_until IS NULL OR locked_until < now())
+		             ORDER BY next_try
+		             LIMIT $2
+		               FOR UPDATE SKIP LOCKED)
+		  RETURNING conv_id, seq, event_seq, lock_token, next_try)
+		 SELECT `+msgColumns+`, c.event_seq, c.lock_token
+		   FROM claimed c
 		   JOIN messages USING (conv_id, seq)
-		  ORDER BY o.next_try`,
-		olderThan.Seconds(), limit)
+		  ORDER BY c.next_try, conv_id, c.event_seq`,
+		olderThan.Seconds(), limit, OutboxLease.Seconds())
 	if err != nil {
 		return 0, err
 	}
-	var msgs []chat.Message
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			rows.Close()
-			return 0, err
-		}
-		msgs = append(msgs, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	batch, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (claimed, error) {
+		var c claimed
+		var err error
+		c.msg, err = scanMessageWith(r, &c.eventSeq, &c.token)
+		// fan-out clears the row by (conv, event_seq), so the message must carry the row's own
+		// event_seq, not one derived from its seq.
+		c.msg.EventSeq = c.eventSeq
+		return c, err
+	})
+	if err != nil {
 		return 0, err
 	}
+	return p.deliverClaimed(ctx, batch, fn)
+}
+
+// deliverClaimed runs fn over claimed rows and settles each one under its token.
+func (p *Pool) deliverClaimed(ctx context.Context, batch []claimed, fn func(chat.Message) error) (int, error) {
 	done := 0
-	for _, m := range msgs {
-		if fn(m) != nil {
-			// Back off this row (1s, 2s, … capped at 30s) so it can't hog the head of every
-			// sweep while newer rows wait (review 2, finding #7).
-			if _, err := tx.Exec(ctx,
-				`UPDATE outbox SET attempts = attempts + 1,
+	for _, c := range batch {
+		if ferr := fn(c.msg); ferr != nil {
+			// Back off this row (1s, 2s, … capped at 30s, plus up to 1s of jitter so rows that
+			// failed together don't all come due together) so it can't hog the head of every
+			// sweep while newer rows wait (review 2, finding #7). The lease is dropped so the
+			// row is claimable as soon as next_try passes.
+			msg := ferr.Error()
+			if len(msg) > maxLastError {
+				// Keep complete UTF-8 characters: splitting one makes Postgres reject the
+				// settlement instead of releasing the lease and scheduling the retry.
+				end := maxLastError
+				for end > 0 && msg[end]&0xc0 == 0x80 {
+					end--
+				}
+				msg = msg[:end]
+			}
+			if _, err := p.pgx.Exec(ctx,
+				`UPDATE outbox SET attempts = attempts + 1, last_error = $4,
+				        locked_until = NULL, lock_token = NULL,
 				        next_try = clock_timestamp() + make_interval(secs => LEAST(attempts + 1, 30))
-				  WHERE conv_id = $1 AND seq = $2`, m.ConvID, m.Seq); err != nil {
-				return 0, err
+				                   + random() * interval '1 second'
+				  WHERE conv_id = $1 AND event_seq = $2 AND lock_token = $3`,
+				c.msg.ConvID, c.eventSeq, c.token, msg); err != nil {
+				return done, err
 			}
 			continue
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND seq = $2`, m.ConvID, m.Seq); err != nil {
-			return 0, err
+		tag, err := p.pgx.Exec(ctx,
+			`DELETE FROM outbox WHERE conv_id = $1 AND event_seq = $2 AND lock_token = $3`,
+			c.msg.ConvID, c.eventSeq, c.token)
+		if err != nil {
+			return done, err
 		}
-		done++
+		done += int(tag.RowsAffected())
 	}
-	return done, tx.Commit(ctx)
+	return done, nil
 }
 
 // OutboxKey names one outbox row.
-type OutboxKey struct{ ConvID, Seq int64 }
+type OutboxKey struct{ ConvID, EventSeq int64 }
 
 // DeleteOutbox removes completed rows in one statement, after fan-out succeeds (OutboxBatcher
 // batches the calls). Rows already gone are skipped, so a retry is harmless.
@@ -96,13 +145,13 @@ func (p *Pool) DeleteOutbox(ctx context.Context, keys []OutboxKey) error {
 		return nil
 	}
 	convs := make([]int64, len(keys))
-	seqs := make([]int64, len(keys))
+	evs := make([]int64, len(keys))
 	for i, k := range keys {
-		convs[i], seqs[i] = k.ConvID, k.Seq
+		convs[i], evs[i] = k.ConvID, k.EventSeq
 	}
 	_, err := p.pgx.Exec(ctx,
-		`DELETE FROM outbox o USING unnest($1::bigint[], $2::bigint[]) AS k(conv_id, seq)
-		  WHERE o.conv_id = k.conv_id AND o.seq = k.seq`, convs, seqs)
+		`DELETE FROM outbox o USING unnest($1::bigint[], $2::bigint[]) AS k(conv_id, event_seq)
+		  WHERE o.conv_id = k.conv_id AND o.event_seq = k.event_seq`, convs, evs)
 	return err
 }
 
@@ -139,7 +188,7 @@ func NewOutboxBatcher(p *Pool) *OutboxBatcher {
 
 // Enqueue accepts a completion only after fan-out succeeded. A cancelled caller or closed
 // worker cannot discard a durable row; the caller reports the error and recovery still works.
-func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, seq int64) error {
+func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, eventSeq int64) error {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.closed {
@@ -149,10 +198,10 @@ func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, seq int64) error {
 		return err
 	}
 	select {
-	case b.queue <- OutboxKey{ConvID: conv, Seq: seq}:
+	case b.queue <- OutboxKey{ConvID: conv, EventSeq: eventSeq}:
 		return nil
 	default:
-		return b.p.DoneOutbox(ctx, conv, seq)
+		return b.p.DoneOutbox(ctx, conv, eventSeq)
 	}
 }
 

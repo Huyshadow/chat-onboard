@@ -119,6 +119,12 @@ type Message struct {
 	// conversation: a Sender Key message only the members' devices can open. Body is "" then.
 	// base64 in JSON. The CS replaces it with a placeholder Body for v1/v2 sockets (cs/compat.go).
 	Sealed []byte `json:"sealed,omitempty"`
+
+	// EventSeq (ZL-M9) is the number of this message's message_created row in the conversation's
+	// observation_events log. It is internal: store.Append sets it so fan-out can key the outbox
+	// row by event, and it never goes on the wire (json:"-"), so v1 to v3 frames are unchanged.
+	// Messages read back with Range leave it 0.
+	EventSeq int64 `json:"-"`
 }
 
 // ReadMsg says "this user has read conv X up to seq N". It is a cursor, not a list of
@@ -209,6 +215,11 @@ const (
 	CodeBadRequest = "bad_request"
 	CodeOutOfOrder = "out_of_order" // an earlier dev_seq hasn't committed yet; nothing was written
 	CodeNotAllowed = "not_allowed"  // final: a recall the rules refuse (not yours, >24h, twice, unknown)
+
+	// ZL-M9 identity refusals. Both are final (HTTP 403): the account or device was switched off,
+	// so resending cannot help. A v1 socket gets "forbidden" instead (internal/cs/compat.go).
+	CodeUserDisabled  = "user_disabled"  // final: the sender's account is disabled
+	CodeDeviceRevoked = "device_revoked" // final: the sender's device was revoked
 
 	// CodeRateLimited (ZL-M6, v2 only) is "retry" with a known wait: this device sends faster
 	// than its per-device limit. Nothing was committed. A v1 socket gets plain "retry" instead,

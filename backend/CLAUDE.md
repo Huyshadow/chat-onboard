@@ -50,9 +50,13 @@ deploy/, scripts/, migrations/ local infrastructure and operations
 ## Non-negotiable invariants
 
 - `conversation.Partitions` is fixed at 16; leases and epoch fencing follow `conv_id % 16`.
-- `postgres.Messages.Append` keeps dedupe, Postgres epoch fencing, message insert, outbox insert, and optional
-  notify in one transaction, in that order. Recall blanks the original in that transaction.
-  ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
+- `postgres.Messages.Append` is one transaction, in this order: register (user/device rows; refuses a
+  disabled user or revoked device) → dedupe → dev_seq → recall lock → epoch fencing → message insert →
+  recall blank/audit → `message_created` event → outbox insert (keyed by `event_seq`) → optional
+  notify. ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
+- The outbox is keyed `(conv_id, event_seq)` and swept with a lease: `ClaimStale` stamps
+  `locked_until` and `lock_token`, runs fan-out with no transaction open, and deletes or backs off
+  only `WHERE lock_token = $token`. An expired lease is claimed again, so delivery stays at-least-once.
 - Postgres is the source of truth. Fast fan-out may duplicate or fail; the durable outbox must
   remain recoverable by the outbox sweeper (core/application/delivery).
 - `migrations/001_init.sql` is the single idempotent schema file. Append guarded statements with a

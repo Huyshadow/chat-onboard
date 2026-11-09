@@ -209,7 +209,7 @@ func TestOutboxCompletionBatchesWrites(t *testing.T) {
 		t.Fatalf("cleanup used %d separate acquisitions for 100 messages", acquired)
 	}
 	rows, err := outboxPartition(st, 1, 200)
-	if err != nil || len(rows) != 1 || rows[0].Seq != 101 {
+	if err != nil || len(rows) != 1 || rows[0].EventSeq != 101 {
 		t.Fatalf("uncompleted outbox row lost: %+v %v", rows, err)
 	}
 	otherRows, err := outboxPartition(st, 2, 10)
@@ -303,8 +303,8 @@ func TestOutboxCompletionConcurrentClose(t *testing.T) {
 		t.Fatalf("remaining %d accepted %d", len(rows), len(accepted))
 	}
 	for _, row := range rows {
-		if accepted[row.Seq] {
-			t.Fatalf("accepted hint %d was not drained", row.Seq)
+		if accepted[row.EventSeq] {
+			t.Fatalf("accepted hint %d was not drained", row.EventSeq)
 		}
 	}
 }
@@ -327,7 +327,7 @@ func TestOutboxCompletionOverflowFallsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := outboxPartition(st, 1, 10)
-	if err != nil || len(rows) != 1 || rows[0].Seq != 1 {
+	if err != nil || len(rows) != 1 || rows[0].EventSeq != 1 {
 		t.Fatalf("overflow fallback lost queued work: %+v %v", rows, err)
 	}
 }
@@ -352,7 +352,7 @@ func TestOutboxCompletionTimerFlushesWhileOpen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(rows) == 1 && rows[0].Seq == 2
+		return len(rows) == 1 && rows[0].EventSeq == 2
 	})
 }
 
@@ -379,7 +379,7 @@ func TestOutboxCompletionThresholdFlushesWithoutTick(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(rows) == 1 && rows[0].Seq == 129
+		return len(rows) == 1 && rows[0].EventSeq == 129
 	})
 }
 
@@ -510,5 +510,36 @@ func TestHotQueriesUseTheirIndex(t *testing.T) {
 		if c.index == "messages_pkey" && strings.Contains(plan, "Sort") {
 			t.Errorf("%s: plan sorts; the (conv_id, seq) index should return rows in order:\n%s", c.name, plan)
 		}
+	}
+}
+
+// TestEnqueueClearsByEventSeq: a completion names the outbox row by its event_seq. Row (1, seq 1)
+// is re-keyed to event_seq 9, so Enqueue(1, 9) clears it while Enqueue(1, 1), which names the
+// message's seq, clears nothing.
+func TestEnqueueClearsByEventSeq(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	st.SkipNotify = true
+	if _, _, err := st.Append(ctx, msg(1, 1, "evkey-1")); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, `UPDATE outbox SET event_seq = 9`)
+
+	b := NewOutboxBatcher(st.Pool)
+	if err := b.Enqueue(ctx, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	if n, err := st.OutboxSize(ctx); err != nil || n != 1 {
+		t.Fatalf("OutboxSize after a completion for the wrong event_seq = %d (err %v), want 1", n, err)
+	}
+
+	b = NewOutboxBatcher(st.Pool)
+	if err := b.Enqueue(ctx, 1, 9); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	if n, err := st.OutboxSize(ctx); err != nil || n != 0 {
+		t.Fatalf("OutboxSize after Enqueue(1, 9) = %d (err %v), want 0", n, err)
 	}
 }

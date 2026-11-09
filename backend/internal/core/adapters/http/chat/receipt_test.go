@@ -13,7 +13,11 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/cmd/chat/corewire"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
+	"github.com/huydang/backend/internal/testenv"
+	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -155,5 +159,47 @@ func TestReceiptSendersLoadedOncePerRange(t *testing.T) {
 	}
 	if loads := metrics.ReceiptSenderLoads.Value() - before; loads != 1 {
 		t.Fatalf("%d sender lookups for one range, want 1", loads)
+	}
+}
+
+// resetBobCursors puts bob's stored cursors in conv 1 back to 0 now and when the test ends.
+// conv_members is not truncated between tests, so a cursor flushed here would otherwise be
+// there for the next test (or the next -count run) to find.
+func resetBobCursors(t *testing.T, e *env) {
+	t.Helper()
+	conn, err := pgx.Connect(context.Background(), testenv.URL(t))
+	must(t, err)
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	reset := func() {
+		if _, err := conn.Exec(context.Background(),
+			`UPDATE conv_members SET delivered_seq = 0, read_seq = 0 WHERE conv_id = 1 AND user_id = 'bob'`); err != nil {
+			t.Errorf("reset bob's cursors: %v", err)
+		}
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// TestSyncReceiptsFallBackToPostgres (ZL-M9 RC-15): Redis holds the receipt cursors, and Redis can
+// be flushed or replaced. A READ is flushed to Postgres, Redis loses everything, and the SYNC
+// snapshot still lists the cursor, read from conv_members.
+func TestSyncReceiptsFallBackToPostgres(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	resetBobCursors(t, e)
+	flusher := appchat.NewCursorFlusher(e.st, time.Hour) // only the explicit Flush below writes
+	srv, _, _ := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.Cursors = flusher })
+	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "fb-1", Body: "hi"}, nil)
+	if code := post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1}, nil); code != http.StatusNoContent {
+		t.Fatalf("read status %d", code)
+	}
+	must(t, flusher.Flush(ctx))
+	must(t, e.rdb.FlushDB(ctx).Err())
+
+	var page proto.SyncResultMsg
+	post(t, srv.URL, "/sync", "alice", "phone", proto.SyncMsg{ConvID: 1}, &page)
+	want := proto.ReceiptMsg{ConvID: 1, User: "bob", DeliveredSeq: 1, ReadSeq: 1}
+	if len(page.Receipts) != 1 || page.Receipts[0] != want {
+		t.Fatalf("snapshot after FLUSHDB = %+v, want [%+v] from Postgres", page.Receipts, want)
 	}
 }

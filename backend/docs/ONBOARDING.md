@@ -36,8 +36,8 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 | `cmd/chat/cli.go`, `load.go`, `sim.go` | Interactive client, load runner and simulation setup |
 | `internal/contract/proto` | Length-prefixed TCP frames, JSON payloads, identity headers and delivery envelopes |
 | `internal/cs` | The connection server: `application/session` (core pick order, retry budget, rate limit, cursor coalescing) and `adapters/{tcp,redis,corehttp}` (TCP sessions and protocol compatibility in `compat.go`, presence and delivery channel, calls to the cores) |
-| `internal/core/application` | Core rules: `chat` (send, sync, inbox, receipts, sequencer, ownership), `conversation` (membership cache), `delivery` (fan-out, scheduler, outbox sweeper), `media`, `identity`, `audit` |
-| `internal/core/adapters` | Core I/O: `http/{chat,media,keys}` (handlers, authorization, forwarding to the owner), `postgres` (message log, dedupe, fencing, outbox, media jobs, keys, audit), `redis` (leases, peers, inbox, presence, publisher), `filesystem` (media bytes) |
+| `internal/core/application` | Core rules: `chat` (send, sync, inbox, receipts and the cursor flusher, sequencer, ownership), `conversation` (membership cache), `delivery` (fan-out, scheduler, outbox sweeper), `media`, `identity`, `audit` |
+| `internal/core/adapters` | Core I/O: `http/{chat,media,keys}` (handlers, authorization, forwarding to the owner), `postgres` (message log, dedupe, fencing, outbox, media jobs, keys, audit, receipt cursors, reacts; ZL-M9 tables `users`, `devices`, `auth_sessions`, `conversations`, `conv_event_counter`, `reacts`, `message_reactions`, `observation_events`; the outbox is keyed by `event_seq` and leased), `redis` (leases, peers, inbox, presence, publisher), `filesystem` (media bytes) |
 | `internal/client` | The terminal client: `application` (engine, durable state, seal decisions) and `adapters/{tcp,http,filesystem,e2ee,cryptosession,terminal}` |
 | `internal/domain`, `internal/contract` | Plain values shared by units (`chat`, `conversation`, `identity`) and what units agree on (`proto` frames, `presence` registry schema) |
 | `internal/platform` | `auth`, `tlsx`, `breaker`, `ring`, `httpx`, `machine` and `observability/{metrics,trace}` |
@@ -54,7 +54,7 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 CLI saves pending message → TCP SEND → CS → HTTP /send on any core
   → Router checks identity/membership and finds partition owner
   → local Sequencer (or HTTP forward to owner)
-  → store.Append: dedupe → epoch fence → message + outbox → commit
+  → store.Append: register → dedupe → epoch fence → message → message_created event → outbox → commit
   → ACK to sender
   → fanout: bump Redis inbox pointers → publish cs:<node> → DELIVER to devices
 ```

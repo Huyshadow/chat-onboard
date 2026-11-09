@@ -392,6 +392,9 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 		if errors.As(err, &ce) {
 			e.Code, e.Expect = ce.Code, ce.Expect
 		}
+		if sess.v < 2 {
+			e = errorForV1(e) // a core's new final codes reach DeskFlow as ones it knows
+		}
 		sess.enqueue(proto.Error, e)
 		return
 	}

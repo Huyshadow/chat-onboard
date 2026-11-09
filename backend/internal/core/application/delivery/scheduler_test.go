@@ -83,7 +83,7 @@ func TestScheduleDetachesFromCaller(t *testing.T) {
 	sched := appdelivery.NewScheduler(fan, done, fakeTracing{}, appdelivery.SchedulerConfig{}, nopMetrics{})
 
 	caller, cancel := context.WithCancel(fakeTracing{}.With(context.Background(), "00-trace-parent-01"))
-	sched.Schedule(caller, chat.Message{ConvID: 7, Seq: 3, Sender: "alice", SenderDevice: "phone"})
+	sched.Schedule(caller, chat.Message{ConvID: 7, Seq: 2, EventSeq: 3, Sender: "alice", SenderDevice: "phone"})
 	cancel() // the request is over
 	sched.Wait()
 
@@ -99,6 +99,6 @@ func TestScheduleDetachesFromCaller(t *testing.T) {
 		t.Fatal("the fan-out job never ran")
 	}
 	if len(done.rows) != 1 || done.rows[0] != 7003 {
-		t.Fatalf("outbox rows cleared = %v, want conv 7 seq 3 once", done.rows)
+		t.Fatalf("outbox rows cleared = %v, want conv 7 event_seq 3 once", done.rows)
 	}
 }

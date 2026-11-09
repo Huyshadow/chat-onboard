@@ -201,6 +201,17 @@ Also from the handbook, outside security: SIGTERM now fails `/readyz` for `--dra
 `--pg-max-conns` and `pg_pool` / `runtime` / `members_loads` on `/debug/vars`; single-flight on the membership cache;
 the core directory scored by Redis' clock. Each has a test named in the reading order below (rows 30–37).
 
+## Schema gaps (ZL-M9)
+
+One guarded section at the end of `migrations/001_init.sql` closes the schema gaps the protocol work needs, plus the
+store, relay and router code that keeps them consistent: identity (`users`, `devices`, `auth_sessions`, registered on
+first send), `conversations` with member fields and a 1,000-member cap, durable receipt cursors flushed from Redis, the
+`reacts` catalogue and `message_reactions`, the `observation_events` log with a `message_created` event on every append,
+and the outbox re-keyed by `event_seq` with a leased relay (a slow fan-out no longer holds a transaction; an expired
+lease is claimed again, and a late sweeper's token-checked delete cannot undo a newer claim). The migration is safe to
+run twice and keeps outbox rows that were pending at upgrade. **Restart every core together**: a core still on the old
+binary inserts outbox rows without `event_seq` and fails, so rolling mixed-version deploys are not supported for this step.
+
 ## Distributed-systems lab (ZL-M8)
 
 Two larger pieces from the handbook, each opt-in and each with a test that pins its failure scenario. (The read

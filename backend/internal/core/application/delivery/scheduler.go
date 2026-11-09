@@ -84,7 +84,7 @@ func (s *Scheduler) Schedule(ctx context.Context, msg chat.Message) {
 			slog.Warn("fanout incomplete; the outbox sweeper will retry", "conv", msg.ConvID, "seq", msg.Seq, "err", err)
 			return
 		}
-		if err := s.done.DoneOutbox(ctx, msg.ConvID, msg.Seq); err != nil {
+		if err := s.done.DoneOutbox(ctx, msg.ConvID, msg.EventSeq); err != nil {
 			slog.Warn("could not clear outbox row; the sweeper will deliver it again (harmless)", "err", err)
 		}
 	})

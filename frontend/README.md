@@ -16,7 +16,7 @@ Use Node 24 (the copied database uses built-in `node:sqlite`) and pnpm 10.33:
 ```sh
 cd chat-learning
 pnpm install --frozen-lockfile
-pnpm web                 # browser UI + Node bridge at http://127.0.0.1:4173
+DESKFLOW_CHAT_SERVER=localhost:7001 pnpm web   # browser UI + relay at http://127.0.0.1:4173 (open that exact URL)
 ```
 
 In another terminal, from this same directory:
@@ -71,13 +71,14 @@ chat/DB workers and the necessary preloads. Workspace/notes/indexing, tray/menu
 composition and automatic updates are not started. The desktop API exposes chat, app information, settings and performance reporting. There is no workspace screen or indexing worker in this copy.
 Chat attachments remain to show the actual HTTP byte-transfer implementation.
 
-**SQLite is the desktop's local chat database. The copied browser bridge uses
-memory, not SQLite.** Browser refresh retains a live bridge session; stopping the
-bridge/signing out loses its unsent messages. Accepted history can return from
-the backend through SYNC. The backend's own database services are outside this
-client extraction. Desktop IndexedDB is only a renderer cache, not the durable
-SQLite store; settings/key files also remain as supporting local files.
-
+**SQLite is the desktop's local chat database. The browser runs the chat engine
+in a Worker and keeps its history and queued sends in IndexedDB.** A browser
+refresh keeps both; sign in again to resume. `?bridge=node` is the temporary
+in-memory bridge: stopping it or signing out loses its unsent messages. Accepted
+history can return from the backend through SYNC. The backend's own database
+services are outside this client extraction. Desktop IndexedDB is only a renderer
+cache, not the durable SQLite store; settings/key files also remain as supporting
+local files.
 
 Current desktop profiles retain SQLite history, queued sends, IDs and drafts when
 upgraded from schema v1/v2 to v3. Settings through v5 upgrade to v6 while retaining

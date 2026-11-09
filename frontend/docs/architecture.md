@@ -66,12 +66,15 @@ Every process uses the same vocabulary, so the tree shows which file is a rule, 
 src/chat/                      chat worker
   application/                 rules and ports (no I/O)
   adapters/
-    server/                    client, frame, protocol, engine       (TCP to the chat server)
+    server/                    client-core, client, frame, protocol, engine, node-socket, ws-socket (TCP or WebSocket bytes to the chat server)
     port/                      port-ops, port-protocol, port-server  (MessagePort to main)
-    storage/                   dal-store                             (DAL over the port)
+    storage/                   dal-store (DAL over the port), indexeddb-store, indexeddb-schema, chat-session-store (browser IndexedDB)
     media/                     media client, chunking, upload-manager, attachment-source-registry
   chat-worker.ts               worker entry (forge.config.ts)
-  runtime.ts                   composition root
+  runtime.ts                   composition root (desktop)
+  session-wiring.ts            portable wiring shared by both roots (no Node imports)
+  browser-runtime.ts           composition root (browser Worker)
+  web/chat.worker.ts           browser Worker entry
 
 src/db/                        database worker (no application/: it holds no business rules)
   adapters/
@@ -109,7 +112,11 @@ Known cross-process imports that these rules do not forbid, left as they were be
 
 ## Browser bridge and renderer policies
 
-`scripts/web/` is a Node host of chat application modules, not a dependency available to main or renderer application code. `createWebChatSession` validates input, owns the TCP client and wires the existing engine into `createWebSessionApplication`, which holds the temporary session's rules: one id per request key, a changed payload under a used key is refused, 200 outbox entries (failed ones count), 1000 request keys, 2000 retained messages, and snapshots of at most 200 conversations and 300 messages. Cookies, loopback mapping, device ids and sockets stay in the adapter. Browser sessions are temporary memory and die with the bridge; they do not use desktop durable submission.
+The browser runs the chat engine in a Worker. `src/chat/web/chat.worker.ts` is the only file that touches the Worker global: it parses `ToWorker` messages and builds the dependencies. `src/chat/browser-runtime.ts` is that Worker's composition root: it takes the Web Lock and writer epoch for the identity, opens the fenced IndexedDB store (`openIndexedDbStore`), calls the portable `session-wiring.ts` that desktop `runtime.ts` also calls, and posts `snapshot`, `delta`, `status` and `reply` messages (`src/shared/web-worker-protocol.ts`). Transport is a `ByteSocket` over WebSocket (`adapters/server/ws-socket.ts`) to the bridge's `/relay`, which `scripts/web/relay.ts` copies to the single `DESKFLOW_CHAT_SERVER`. On the page, `createWorkerChatApi` implements `WebChatApi` over that protocol and `WorkerGate` handles the "elsewhere" and Worker-error states, so `WebChat.tsx` is unchanged. The Worker bundle imports no Node module; `tests/unit/chat/browser-bundle.test.ts` builds it and fails if one comes back.
+
+`?bridge=node` keeps the earlier path for now: `scripts/web/` is a Node host of chat application modules, not a dependency available to main or renderer application code. `createWebChatSession` validates input, owns the TCP client and wires the existing engine into `createWebSessionApplication`, which holds the temporary session's rules: one id per request key, a changed payload under a used key is refused, 200 outbox entries (failed ones count), 1000 request keys, 2000 retained messages, and snapshots of at most 200 conversations and 300 messages. Cookies, loopback mapping, device ids and sockets stay in the adapter. Sessions on this path are temporary memory and die with the bridge; they do not use desktop durable submission.
+
+Known debt (D3): the browser engine still depends on the Node relay for transport. It goes when the Go backend gains a native WebSocket endpoint; `?bridge=node` and `cache-db.ts` go with piece 4, once the browser Worker Playwright suite is green and `?bridge=node` has not been needed for a release. `pnpm web` requires `DESKFLOW_CHAT_SERVER` even for `?bridge=node`, and the page must be opened at the exact URL it prints: the relay's Origin check rejects a `localhost` versus `127.0.0.1` mismatch.
 
 In the renderer, access is injected at the entry points. `renderer/main.tsx` builds `createDesktopChatAccess(desktop)` (history, read marking, cache, search and the preload chat API); `renderer/web/main.tsx` builds `createBrowserChatAccess(...)` (a snapshot and the configure, signOut, send and retry actions only). `ChatAccess` is a union discriminated by `kind`, and the browser never receives a desktop-only capability. Coordinators own the asynchronous policy and hooks keep only React state, visibility and scroll refs: the conversation coordinator (cache-first paint, 50 ms coalescing, newest-load-wins, visible-only reads, load-older races), the draft coordinator (300 ms debounce, typing before load, unmount flush) and the browser coordinator (poll versus action epochs, stable request keys across uncertain sends, selection fallback).
 
