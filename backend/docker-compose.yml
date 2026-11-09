@@ -11,6 +11,10 @@ services:
       POSTGRES_PASSWORD: chat
       POSTGRES_DB: chat
     ports: ["127.0.0.1:55432:5432"]
+    # Named volume so the database survives `docker compose down` / container re-creation.
+    # Wipe it on purpose with `docker compose down -v`.
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U chat"]
       interval: 2s
@@ -79,3 +83,6 @@ services:
     depends_on:
       core-app: {condition: service_healthy}
 
+
+volumes:
+  postgres_data:
