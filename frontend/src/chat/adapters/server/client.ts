@@ -1,8 +1,8 @@
-import net from 'node:net';
 import { backoffDelay } from '@chat/application/backoff';
 import type { Engine } from './engine';
 import { encodeFrame, FrameDecoder, FrameType } from './frame';
 import { parseInbound, PROTOCOL_VERSION } from './protocol';
+import { nodeConnect, type ByteSocket, type Connect } from './socket';
 
 export type ConnState = 'offline' | 'connecting' | 'syncing' | 'online';
 
@@ -15,7 +15,7 @@ export interface ClientOptions {
   /** media: HELLO_OK's raw media base URL, unvalidated (the runtime applies the loopback policy). */
   onState(state: ConnState, node: string | null, media?: string): void;
   onProtocolError?(reason: string): void;
-  connect?: (port: number, host: string) => net.Socket;
+  connect?: Connect;
   random?: () => number;
   pingMs?: number;
   deadMs?: number;
@@ -32,12 +32,12 @@ export interface ChatClient {
 }
 
 export function createChatClient(opts: ClientOptions): ChatClient {
-  const connect = opts.connect ?? ((port, host) => net.connect({ port, host }));
+  const connect = opts.connect ?? nodeConnect;
   const pingMs = opts.pingMs ?? 10_000;
   const deadMs = opts.deadMs ?? 25_000;
   const helloTimeoutMs = opts.helloTimeoutMs ?? 5_000;
   const stableMs = opts.stableMs ?? 30_000;
-  let socket: net.Socket | null = null;
+  let socket: ByteSocket | null = null;
   let attempt = 0;
   let recoveryEligible = false;
   let recoverUntil = 0;
@@ -74,7 +74,6 @@ export function createChatClient(opts: ClientOptions): ChatClient {
     socket = s;
     ready = false;
     const decoder = new FrameDecoder();
-    s.setNoDelay(true);
 
     s.on('connect', () => {
       lastFrameAt = Date.now();
@@ -82,7 +81,7 @@ export function createChatClient(opts: ClientOptions): ChatClient {
       helloTimer = setTimeout(() => drop('hello timeout'), helloTimeoutMs);
     });
 
-    s.on('data', (chunk: Buffer) => {
+    s.on('data', (chunk) => {
       let frames;
       try {
         frames = decoder.push(chunk);

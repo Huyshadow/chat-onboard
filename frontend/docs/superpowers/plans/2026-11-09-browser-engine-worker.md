@@ -84,8 +84,8 @@ Leave a `// TODO(reactions): see plan "Pending: reactions"` comment at the delta
 
 ### Task 0: Baseline
 
-- [ ] **Step 1:** `git log --oneline -1` → `365224b` or a later plan commit on `feat/browser-engine-worker`.
-- [ ] **Step 2:** Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:transport`. Record every failing test file by name; later tasks compare against this list.
+- [x] **Step 1:** `git log --oneline -1` → `365224b` or a later plan commit on `feat/browser-engine-worker`.
+- [x] **Step 2:** Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:transport`. Record every failing test file by name; later tasks compare against this list.
 
 ---
 
@@ -114,12 +114,12 @@ export function encodeFrame(type: FrameType, payload: unknown): Uint8Array;
 export class FrameDecoder { push(chunk: Uint8Array): Frame[] }
 ```
 
-- [ ] **Step 1: Golden tests first** (against the current `Buffer` code, so they pin today's bytes): `encodeFrame(FrameType.Ping, {})` → `[0,0,0,3,3,123,125]`; `encodeFrame(FrameType.Send, { body: 'Xin chào 👋' })` → hex string recorded from the current implementation; decoder fed (a) two frames in one chunk, (b) one frame byte by byte, (c) a frame split 3/rest → same `Frame[]`. Run `pnpm vitest run tests/unit/chat/chat-frame.test.ts` → PASS.
-- [ ] **Step 2:** Rewrite `frame.ts` with `TextEncoder`/`TextDecoder`, `Uint8Array.set` and `DataView.getUint32/setUint32`. Keep the growable buffer, `MAX_FRAME` check from the header, and the 64 KiB shrink rule.
-- [ ] **Step 3:** Add `socket.ts`. `nodeConnect` wraps `net.connect({ port, host })`, calls `setNoDelay(true)`, and forwards `data` as `Uint8Array` (a `Buffer` already is one). `client.ts`: `connect?: Connect`, default `nodeConnect`; drop the `setNoDelay` call and the `node:net` import. Sockets injected through `connect` (tests) no longer get `setNoDelay`; that is intended.
-- [ ] **Step 4:** `chat-client.test.ts` and `chat-client-recovery.test.ts` inject a real `new net.Socket()`, which should satisfy `ByteSocket` structurally. Change only types/`Buffer` literals if the compiler asks.
-- [ ] **Step 5:** `pnpm vitest run tests/unit/chat`, `pnpm test:transport`, `pnpm typecheck`, `pnpm lint` → no new failures vs. task 0.
-- [ ] **Step 6: Commit** `refactor(chat): move the frame codec to Uint8Array and the client to a ByteSocket port`.
+- [x] **Step 1: Golden tests first** (against the current `Buffer` code, so they pin today's bytes): `encodeFrame(FrameType.Ping, {})` → `[0,0,0,3,3,123,125]`; `encodeFrame(FrameType.Send, { body: 'Xin chào 👋' })` → hex string recorded from the current implementation; decoder fed (a) two frames in one chunk, (b) one frame byte by byte, (c) a frame split 3/rest → same `Frame[]`. Run `pnpm vitest run tests/unit/chat/chat-frame.test.ts` → PASS.
+- [x] **Step 2:** Rewrite `frame.ts` with `TextEncoder`/`TextDecoder`, `Uint8Array.set` and `DataView.getUint32/setUint32`. Keep the growable buffer, `MAX_FRAME` check from the header, and the 64 KiB shrink rule.
+- [x] **Step 3:** Add `socket.ts`. `nodeConnect` wraps `net.connect({ port, host })`, calls `setNoDelay(true)`, and forwards `data` as `Uint8Array` (a `Buffer` already is one). `client.ts`: `connect?: Connect`, default `nodeConnect`; drop the `setNoDelay` call and the `node:net` import. Sockets injected through `connect` (tests) no longer get `setNoDelay`; that is intended.
+- [x] **Step 4:** `chat-client.test.ts` and `chat-client-recovery.test.ts` inject a real `new net.Socket()`, which should satisfy `ByteSocket` structurally. Change only types/`Buffer` literals if the compiler asks.
+- [x] **Step 5:** `pnpm vitest run tests/unit/chat`, `pnpm test:transport`, `pnpm typecheck`, `pnpm lint` → no new failures vs. task 0.
+- [x] **Step 6: Commit** `refactor(chat): move the frame codec to Uint8Array and the client to a ByteSocket port`.
 
 ---
 
