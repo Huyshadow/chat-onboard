@@ -3,27 +3,63 @@
 Read these paths relative to this directory. A useful first exercise is to search
 for `FrameType.Ack`, `FrameType.Deliver`, `queueSend` and `appendPage`.
 
-## 1. Browser HTTP and chat TCP are different connections
+## 1. Browser: Worker, relay and chat TCP are different connections
 
 ```mermaid
 flowchart LR
-  Browser -->|HTTP JSON commands + snapshot polling| Bridge[Node bridge]
-  Bridge -->|TCP framed bytes| Server[External backend server]
+  Page[Browser page: WebChat] -->|postMessage: attach, action, useHere, signOut| Worker[Chat Worker: browser-runtime.ts]
+  Worker -->|postMessage: snapshot, delta, status, reply| Page
+  Worker -->|IndexedDB: history, outbox, ids| IDB[(Browser IndexedDB)]
+  Worker -->|WebSocket bytes at /relay| Relay[Node relay: scripts/web/relay.ts]
+  Relay -->|TCP framed bytes| Server[External backend server]
   Desktop[macOS chat worker] -->|TCP framed bytes| Server
   Desktop -->|DAL MessagePort writes| DB[SQLite worker: encrypted chat.db]
   DB -->|DAL MessagePort reads| UI[macOS renderer through preload]
 ```
 
+Read `src/renderer/web/main.tsx` → `src/renderer/features/chat/adapters/web/worker-api.ts` →
+`src/chat/web/chat.worker.ts` → `src/chat/browser-runtime.ts` →
+`src/chat/session-wiring.ts` (the wiring desktop `runtime.ts` shares) →
+`src/chat/adapters/server/ws-socket.ts` → `scripts/web/relay.ts`.
+
+A browser cannot open the raw TCP socket. The Worker runs the same chat engine as
+desktop, and its transport is a WebSocket to the bridge's `/relay`, which copies
+bytes to and from the one server named by `DESKFLOW_CHAT_SERVER`. The relay does
+not parse frames and the page cannot choose the target. The page keeps a local copy
+of the Worker's view (`worker-api.ts`) and answers `snapshot` from it; the Worker
+sends one snapshot on attach and deltas after each flush. Opening the page at
+`localhost` when the bridge printed `127.0.0.1` (or the reverse) makes the relay's
+Origin check reject the socket: open the exact printed URL.
+
+A reply to a `send` action means the Worker queued the send in its durable outbox,
+not that the chat server's ACK arrived. The page later sees a delta in which the
+message changed from `pending` to `sent`. One tab per identity holds a Web Lock and
+the only writer epoch for that identity's database; another tab shows "Chat is open
+in another tab" and its "Use here" button takes the lock over. Writes from the old
+holder are fenced by the epoch, so a takeover mid-save loses no queued message.
+
+### The temporary `?bridge=node` path
+
+Opening the page with `?bridge=node` uses the previous design instead: the browser
+sends HTTP JSON commands and polls snapshots, and the Node bridge owns the TCP
+client and the engine.
+
 Read `src/renderer/features/chat/adapters/web/api.ts` → `scripts/web/server.ts` →
 `scripts/web/actions.ts` → `scripts/web/session.ts` →
-`src/chat/application/web-session.ts` (the temporary-session rules). A browser cannot open the
-raw TCP socket directly. The bridge translates HTTP actions into engine calls.
-Its GET snapshots are ordinary polling responses. There is no SSE, WebSocket or
-streaming HTTP text-chat endpoint in this version.
+`src/chat/application/web-session.ts` (the temporary-session rules). Its GET snapshots
+are ordinary polling responses. There is no SSE, WebSocket or streaming HTTP text-chat
+endpoint on this path. An HTTP success for the send action means the bridge queued
+the send, not that the ACK arrived. Its sessions live in memory and die with the bridge.
 
-An HTTP success for the send action means the bridge queued the send. It does
-not mean the chat server ACK arrived. The UI later sees a snapshot whose state
-changed to `sent` after the engine processes the ACK.
+`pnpm web` needs `DESKFLOW_CHAT_SERVER` (for example `localhost:7001`), including when
+you only use `?bridge=node`, because the bridge always starts the relay.
+
+Known debt (design decision D3): the browser engine still needs this Node relay for
+transport. The follow-up that removes it is a native WebSocket endpoint in the Go
+backend, after which the relay and `scripts/web/relay.ts` can be deleted. The owner and
+the backend piece are still to be named before piece 4. `?bridge=node` and
+`cache-db.ts` go in piece 4 as well (D4), once the browser Worker Playwright suite
+is green and `?bridge=node` has not been needed for a release.
 
 ## 2. Desktop UI to durable outbox
 
@@ -145,7 +181,7 @@ partially imported history and queued sends are never silently trusted or resume
 
 Desktop renderer IndexedDB caches help display/search history. They are separate
 from the SQLite worker and do not replace its durable transactions. The browser
-bridge's Map-based storage is also separate and deliberately temporary.
+`?bridge=node` bridge's Map-based storage is also separate and deliberately temporary. The browser Worker has its own durable store in IndexedDB (`indexeddb-store.ts`).
 
 ## 6. HTTP byte transfers for attachments
 
