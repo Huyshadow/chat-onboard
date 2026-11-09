@@ -447,3 +447,73 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS conv_members_admit ON conv_members;
 CREATE TRIGGER conv_members_admit BEFORE INSERT OR UPDATE OF left_at ON conv_members
     FOR EACH ROW EXECUTE FUNCTION conv_members_admit();
+
+-- Reacts (RC-3, RC-5). reacts is the catalogue: one row per VERSION of a react. A react changes by
+-- adding a version and retiring the old one, never by editing it, because messages already sent
+-- keep pointing at the asset they were sent with (retired rows stay for rendering).
+--   - paths are relative to the client's asset root; the CHECKs refuse anything that starts with
+--     a scheme ("https:", "data:"), so a bad row can't make a client fetch from elsewhere.
+--   - reacts_one_published: at most one published version per key, enforced here and not in Go.
+--   - UNIQUE (react_id, react_key) exists only to be the target of the composite FK below.
+CREATE TABLE IF NOT EXISTS reacts (
+    react_id       uuid        PRIMARY KEY,
+    react_key      text        NOT NULL,
+    asset_version  int         NOT NULL CHECK (asset_version > 0),
+    display_name   text        NOT NULL,
+    renderer       text        NOT NULL CHECK (renderer IN ('svg', 'dotlottie')),
+    static_path    text        NOT NULL CHECK (static_path !~ '^[a-z]+:'),
+    animation_path text        CHECK (animation_path !~ '^[a-z]+:'),
+    content_sha256 text        NOT NULL,
+    duration_ms    int         CHECK (duration_ms > 0),
+    status         text        NOT NULL DEFAULT 'published' CHECK (status IN ('published', 'retired')),
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (react_key, asset_version),
+    UNIQUE (react_id, react_key)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reacts_one_published ON reacts (react_key) WHERE status = 'published';
+
+-- The six default reacts, so the demo and the tests have a catalogue without running
+-- `chat reacts load`. The hash is a placeholder of 64 zeros; the loader writes the real one.
+INSERT INTO reacts (react_id, react_key, asset_version, display_name, renderer, static_path, content_sha256)
+SELECT v.id::uuid, v.k, 1, initcap(v.k), 'svg', 'reacts/' || v.k || '/1.svg', repeat('0', 64)
+FROM (VALUES
+    ('00000000-0000-7000-8000-000000000001', 'like'),
+    ('00000000-0000-7000-8000-000000000002', 'heart'),
+    ('00000000-0000-7000-8000-000000000003', 'haha'),
+    ('00000000-0000-7000-8000-000000000004', 'wow'),
+    ('00000000-0000-7000-8000-000000000005', 'sad'),
+    ('00000000-0000-7000-8000-000000000006', 'angry')
+) AS v(id, k)
+ON CONFLICT DO NOTHING;
+
+-- One row per (message, user, react). The reaction hangs off users, not conv_members, so a person
+-- leaving (a left_at UPDATE, or even a DELETE of their member row) keeps what they reacted.
+-- There is no ON DELETE CASCADE: messages are never deleted (recall blanks the row, it does not
+-- remove it). The composite FK to reacts stops a row claiming 'heart' while pointing at the
+-- 'like' asset. Recall and the reaction write both lock the message row FOR UPDATE, which is what
+-- keeps a reaction off a recalled message; no trigger is needed for that.
+CREATE TABLE IF NOT EXISTS message_reactions (
+    conv_id     bigint      NOT NULL,
+    message_seq bigint      NOT NULL,
+    user_id     text        NOT NULL REFERENCES users (user_id),
+    react_key   text        NOT NULL,
+    react_id    uuid        NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (conv_id, message_seq, user_id, react_key),
+    FOREIGN KEY (conv_id, message_seq) REFERENCES messages (conv_id, seq),
+    FOREIGN KEY (react_id, react_key)  REFERENCES reacts (react_id, react_key)
+);
+-- Serves "count per react" for a message and "who reacted with this, oldest first" pages; the
+-- primary key is ordered by user, which neither of those wants.
+CREATE INDEX IF NOT EXISTS message_reactions_by_react
+    ON message_reactions (conv_id, message_seq, react_key, created_at, user_id);
+
+-- Bumped by every reaction change on the message, so a client can tell its copy of the counts is old.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS reaction_revision bigint NOT NULL DEFAULT 0;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'messages_reaction_revision_check' AND conrelid = 'messages'::regclass) THEN
+        ALTER TABLE messages ADD CONSTRAINT messages_reaction_revision_check
+            CHECK (reaction_revision >= 0);
+    END IF;
+END $$;

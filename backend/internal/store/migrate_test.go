@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/huydang/backend/migrations"
@@ -124,13 +125,14 @@ func requireConstraints(t *testing.T, conn *pgx.Conn, want map[string]string) {
 func TestMigrateTwiceIsNoop(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), migrations.SQL)
 	requireConstraints(t, conn, map[string]string{
-		"conv_members_user_fk":       "conv_members",
-		"messages_sender_device_fk":  "messages",
-		"conv_members_conv_fk":       "conv_members",
-		"messages_conv_fk":           "messages",
-		"conv_members_role_check":    "conv_members",
-		"conv_members_left_check":    "conv_members",
-		"conv_members_receipt_check": "conv_members",
+		"conv_members_user_fk":             "conv_members",
+		"messages_sender_device_fk":        "messages",
+		"conv_members_conv_fk":             "conv_members",
+		"messages_conv_fk":                 "messages",
+		"conv_members_role_check":          "conv_members",
+		"conv_members_left_check":          "conv_members",
+		"conv_members_receipt_check":       "conv_members",
+		"messages_reaction_revision_check": "messages",
 	})
 	before := constraintSnapshot(t, conn)
 	mustExec(t, conn, migrations.SQL)
@@ -181,13 +183,14 @@ func TestUpgradeBackfillsIdentity(t *testing.T) {
 		t.Fatalf("backfilled platform = %q, want unknown", platform)
 	}
 	requireConstraints(t, conn, map[string]string{
-		"conv_members_user_fk":       "conv_members",
-		"messages_sender_device_fk":  "messages",
-		"conv_members_conv_fk":       "conv_members",
-		"messages_conv_fk":           "messages",
-		"conv_members_role_check":    "conv_members",
-		"conv_members_left_check":    "conv_members",
-		"conv_members_receipt_check": "conv_members",
+		"conv_members_user_fk":             "conv_members",
+		"messages_sender_device_fk":        "messages",
+		"conv_members_conv_fk":             "conv_members",
+		"messages_conv_fk":                 "messages",
+		"conv_members_role_check":          "conv_members",
+		"conv_members_left_check":          "conv_members",
+		"conv_members_receipt_check":       "conv_members",
+		"messages_reaction_revision_check": "messages",
 	})
 }
 
@@ -226,10 +229,46 @@ func TestUpgradeBackfillsConversations(t *testing.T) {
 		t.Fatalf("conversations = %v, want %s", got, want)
 	}
 	requireConstraints(t, conn, map[string]string{
-		"conv_members_conv_fk":       "conv_members",
-		"messages_conv_fk":           "messages",
-		"conv_members_role_check":    "conv_members",
-		"conv_members_left_check":    "conv_members",
-		"conv_members_receipt_check": "conv_members",
+		"conv_members_conv_fk":             "conv_members",
+		"messages_conv_fk":                 "messages",
+		"conv_members_role_check":          "conv_members",
+		"conv_members_left_check":          "conv_members",
+		"conv_members_receipt_check":       "conv_members",
+		"messages_reaction_revision_check": "messages",
 	})
+}
+
+// TestUpgradeAddsReactionRevision: messages that predate ZL-M9 get reaction_revision 0 and keep
+// everything else, recalled_at included; the reacts tables arrive seeded, and a second run adds
+// nothing.
+func TestUpgradeAddsReactionRevision(t *testing.T) {
+	conn := applyIn(t, schemaFor(t), preM9)
+	mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
+		client_msg_id, body, epoch, recalled_at) VALUES (1, 1, gen_random_uuid(), 'alice', 'phone', 'r-1', '', 0,
+		timestamptz '2026-01-02 03:04:05+00'), (1, 2, gen_random_uuid(), 'alice', 'phone', 'r-2', 'hi', 0, NULL)`)
+
+	mustExec(t, conn, migrations.SQL)
+	mustExec(t, conn, migrations.SQL)
+
+	var rev1, rev2 int64
+	var recalled1 *time.Time
+	var recalled2 *time.Time
+	ctx := context.Background()
+	if err := conn.QueryRow(ctx, `SELECT reaction_revision, recalled_at FROM messages WHERE seq = 1`).Scan(&rev1, &recalled1); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT reaction_revision, recalled_at FROM messages WHERE seq = 2`).Scan(&rev2, &recalled2); err != nil {
+		t.Fatal(err)
+	}
+	if rev1 != 0 || rev2 != 0 {
+		t.Fatalf("reaction_revision = %d, %d, want 0, 0", rev1, rev2)
+	}
+	if recalled1 == nil || !recalled1.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) || recalled2 != nil {
+		t.Fatalf("recalled_at = %v, %v, want the original timestamp and NULL", recalled1, recalled2)
+	}
+	var seeded int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM reacts WHERE status = 'published' AND asset_version = 1`).Scan(&seeded); err != nil || seeded != 6 {
+		t.Fatalf("seeded published reacts = %d (err %v), want 6", seeded, err)
+	}
+	requireConstraints(t, conn, map[string]string{"messages_reaction_revision_check": "messages"})
 }
