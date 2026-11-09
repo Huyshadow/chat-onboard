@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
 // sloReport is one `chat slo` measurement: over the window, how many events, how many were good

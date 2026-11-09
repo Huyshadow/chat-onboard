@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/huydang/backend/internal/auth"
+	"github.com/huydang/backend/internal/platform/auth"
 )
 
 // authSecret is CHAT_AUTH_SECRET as bytes, or nil when unset (ZL-M7 A9). It is read from the

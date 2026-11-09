@@ -27,4 +27,7 @@ type Message struct {
 	RefSeq                                  int64
 	Recalled                                bool
 	Sealed                                  []byte
+	// EventSeq (ZL-M9) is the number of this message's message_created row in the conversation's
+	// observation_events log. The outbox is keyed by it, so delivery completion names it.
+	EventSeq int64
 }

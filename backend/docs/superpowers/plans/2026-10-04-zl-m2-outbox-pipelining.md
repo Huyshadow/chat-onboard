@@ -1,5 +1,7 @@
 # ZL-M2 Outbox + Pipelining Implementation Plan
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use `- [ ]`.
 
 **Goal:** Durable fan-out via a Postgres transactional outbox + sweeper, and pipelined client sends kept in order by a per-device sequence.

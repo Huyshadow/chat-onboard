@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/huydang/backend/internal/cs"
-	"github.com/huydang/backend/internal/metrics"
-	"github.com/huydang/backend/internal/registry"
-	"github.com/huydang/backend/internal/tlsx"
+	"github.com/huydang/backend/internal/cs/adapters/corehttp"
+	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
+	"github.com/huydang/backend/internal/cs/adapters/tcp"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
+	"github.com/huydang/backend/internal/platform/tlsx"
 )
 
 // runCS starts a Connection Server.
@@ -37,7 +38,7 @@ func runCS(ctx context.Context, args []string) error {
 
 	rdb := redisClient()
 	defer rdb.Close()
-	if err := cs.CheckNodeFree(ctx, rdb, *node); err != nil {
+	if err := csredis.CheckNodeFree(ctx, rdb, *node); err != nil {
 		return err
 	}
 	ln, err := net.Listen("tcp", *listen)
@@ -51,9 +52,11 @@ func runCS(ctx context.Context, args []string) error {
 		}
 		ln = tls.NewListener(ln, conf)
 	}
-	srv := cs.New(cs.Config{Node: *node, Cores: coreList,
-		Registry: registry.New(rdb), Redis: rdb, MediaURL: *mediaURL, SendRate: *sendRate, SendBurst: *sendBurst,
-		AuthSecret: authSecret()})
+	secret := authSecret()
+	srv := tcp.New(tcp.Config{Node: *node,
+		Core:     corehttp.New(corehttp.Config{Cores: coreList, AuthSecret: secret}),
+		Presence: csredis.NewPresence(rdb), Subscriber: csredis.NewSubscriber(rdb, *node),
+		MediaURL: *mediaURL, SendRate: *sendRate, SendBurst: *sendBurst, AuthSecret: secret})
 	metrics.Gauge("cs_sessions", func() any { return srv.Sessions() })
 	if *admin != "" {
 		mux := http.NewServeMux()

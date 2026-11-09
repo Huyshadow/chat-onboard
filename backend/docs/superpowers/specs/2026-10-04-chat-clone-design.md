@@ -1,5 +1,7 @@
 # Chat Clone (tiny) — Design
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 Date: 2026-10-04 · Owner: Huy · Source: artifact "Chat Desktop — Bản đồ hệ thống" v2
 (https://claude.ai/artifact/HJhBq3nNzJXKMbkaSpPgQF)
 

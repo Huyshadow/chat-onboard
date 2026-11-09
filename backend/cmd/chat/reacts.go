@@ -7,8 +7,8 @@ import (
 	"io"
 	"os"
 
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"github.com/huydang/backend/internal/domain/reaction"
-	"github.com/huydang/backend/internal/store"
 )
 
 // runReacts is `chat reacts load <manifest.json>` (ZL-M9 RC-3): the operator side of the react
@@ -18,7 +18,7 @@ func runReacts(ctx context.Context, args []string) error {
 	if len(args) != 2 || args[0] != "load" {
 		return errors.New("usage: chat reacts load <manifest.json>")
 	}
-	st, err := store.Open(ctx, pgURL())
+	st, err := postgres.Open(ctx, pgURL())
 	if err != nil {
 		return err
 	}
@@ -28,7 +28,7 @@ func runReacts(ctx context.Context, args []string) error {
 
 // reactsLoad loads one manifest file into st and reports how many reacts it held (split from
 // runReacts for tests).
-func reactsLoad(ctx context.Context, st *store.Store, path string, out io.Writer) error {
+func reactsLoad(ctx context.Context, st *postgres.Pool, path string, out io.Writer) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err

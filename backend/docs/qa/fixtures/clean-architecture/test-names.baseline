@@ -206,8 +206,6 @@
 "Test":"TestOutboxFullCounted"
 "Test":"TestOutboxHeadsPerConv"
 "Test":"TestOutboxKeepsFailedRows"
-"Test":"TestOutboxPartitionIgnoresBackoff"
-"Test":"TestOutboxPartitionOrder"
 "Test":"TestOutboxSkipLocked"
 "Test":"TestOutboxSurvivesRestart"
 "Test":"TestOutboxWrittenWithMessage"

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/huydang/backend/internal/tlsx"
+	"github.com/huydang/backend/internal/platform/tlsx"
 )
 
 // runCert is `chat cert [--host 127.0.0.1,localhost] [--out .run/tls]` (ZL-M8): it writes a

@@ -35,17 +35,14 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 | `cmd/chat/config.go`, `migrate.go`, `ops.go` | Shared connection/logging configuration, schema setup, health/readiness/drain |
 | `cmd/chat/cli.go`, `load.go`, `sim.go` | Interactive client, load runner and simulation setup |
 | `internal/contract/proto` | Length-prefixed TCP frames, JSON payloads, identity headers and delivery envelopes |
-| `internal/cs` | TCP sessions, core calls, rate limits and protocol compatibility (`compat.go`) |
-| `internal/router` | Core HTTP chat API, authorization and forwarding to the conversation owner |
-| `internal/sequencer` | Conversation ordering, 16 partitions, Redis leases and epochs |
-| `internal/store` | Postgres transactions: message log, dedupe, fencing, outbox, media jobs, keys and audit. ZL-M9 tables: `users`, `devices`, `auth_sessions`, `conversations`, `conv_event_counter`, `reacts`, `message_reactions`, `observation_events`; the outbox is keyed by `event_seq` and leased |
-| `internal/fanout`, `inbox`, `registry` | Redis inbox/cursor pointers, online-device hints and delivery to CS nodes |
-| `internal/relay` | Direct-mode recovery of committed outbox rows left by failed fast-path delivery |
-| `internal/media` | HTTP uploads/downloads and media processing saga; bytes bypass chat frames |
-| `internal/auth`, `keys`, `tlsx` | Optional identity verification, HTTP device-key directory/mailbox and TLS helpers |
-| `internal/e2ee`, `cli` | Client cryptography and durable client outbox, SYNC and upload behavior |
-| `internal/members`, `breaker`, `httpx`, `metrics`, `trace`, `ring` | Membership cache, circuit breaker, HTTP helpers, observability and CS selection |
-| `internal/load`, `sim` | Stress tests and simulated user workflows |
+| `internal/cs` | The connection server: `application/session` (core pick order, retry budget, rate limit, cursor coalescing) and `adapters/{tcp,redis,corehttp}` (TCP sessions and protocol compatibility in `compat.go`, presence and delivery channel, calls to the cores) |
+| `internal/core/application` | Core rules: `chat` (send, sync, inbox, receipts and the cursor flusher, sequencer, ownership), `conversation` (membership cache), `delivery` (fan-out, scheduler, outbox sweeper), `media`, `identity`, `audit` |
+| `internal/core/adapters` | Core I/O: `http/{chat,media,keys}` (handlers, authorization, forwarding to the owner), `postgres` (message log, dedupe, fencing, outbox, media jobs, keys, audit, receipt cursors, reacts; ZL-M9 tables `users`, `devices`, `auth_sessions`, `conversations`, `conv_event_counter`, `reacts`, `message_reactions`, `observation_events`; the outbox is keyed by `event_seq` and leased), `redis` (leases, peers, inbox, presence, publisher), `filesystem` (media bytes) |
+| `internal/client` | The terminal client: `application` (engine, durable state, seal decisions) and `adapters/{tcp,http,filesystem,e2ee,cryptosession,terminal}` |
+| `internal/domain`, `internal/contract` | Plain values shared by units (`chat`, `conversation`, `identity`) and what units agree on (`proto` frames, `presence` registry schema) |
+| `internal/platform` | `auth`, `tlsx`, `breaker`, `ring`, `httpx`, `machine` and `observability/{metrics,trace}` |
+| `internal/tools/{load,sim}` | Stress tests and simulated user workflows |
+| `internal/architecture` | The import-graph test that enforces the layer rules in [`architecture.md`](architecture.md) |
 | `internal/testenv`, `e2e` | Real-service test fixtures and live system scenarios |
 | `migrations/001_init.sql` | Single embedded, idempotent schema plus demo seed |
 | `docker-compose.yml`, `deploy`, `scripts` | Local services, kind manifests and demo/QA/E2E operations |

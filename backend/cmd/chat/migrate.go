@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/huydang/backend/internal/store"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 )
 
 // runMigrate applies the schema and seed (idempotent).
 func runMigrate(ctx context.Context) error {
-	st, err := store.Open(ctx, pgURL())
+	st, err := postgres.Open(ctx, pgURL())
 	if err != nil {
 		return err
 	}

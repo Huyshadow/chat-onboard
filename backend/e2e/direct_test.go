@@ -432,6 +432,15 @@ func TestStartupGuards(t *testing.T) {
 		"--media-dir", t.TempDir(), "--kafka", "localhost:1"); !strings.Contains(out, "flag provided but not defined: -kafka") {
 		t.Fatalf("removed --kafka flag: %s", out)
 	}
+	for _, flag := range []struct{ name, value string }{
+		{"lease", "redis"}, {"etcd", "http://localhost:1"}, {"pg-replica", "postgres://localhost/unused"},
+	} {
+		if out := c.startFailing("removed-"+flag.name, "core", "--node", "e2e-core-3",
+			"--listen", fmt.Sprintf("127.0.0.1:%d", corePort(3)), "--media-dir", t.TempDir(), "--"+flag.name, flag.value); !strings.Contains(out, "flag provided but not defined: -"+flag.name) {
+			t.Fatalf("removed --%s flag: %s", flag.name, out)
+		}
+	}
+
 }
 
 // TestBodyLimitsOverHTTP (ZL-M6, audit S2/S5) against a real core: a 2 MiB SYNC body and an

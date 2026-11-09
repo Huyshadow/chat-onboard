@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/metrics"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
 // snap builds a histogram snapshot with total events of which good were ≤ 500ms.

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,9 +14,8 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/store"
+	"github.com/huydang/backend/internal/platform/tlsx"
 	"github.com/huydang/backend/internal/testenv"
-	"github.com/huydang/backend/internal/tlsx"
 )
 
 // TestRunMigrate: `chat migrate` creates the schema and the seed conversations, says so, and
@@ -31,7 +31,7 @@ func TestRunMigrate(t *testing.T) {
 	if got := strings.Count(out.String(), "migrated: conv 1 = alice,bob · conv 2 = alice,bob,carol"); got != 2 {
 		t.Fatalf("stdout = %q, want the migrated line twice", out.String())
 	}
-	st, err := store.Open(context.Background(), os.Getenv("CHAT_PG"))
+	st, err := postgres.Open(context.Background(), os.Getenv("CHAT_PG"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,12 +281,12 @@ func TestRunCLISendsThroughTheCluster(t *testing.T) {
 	}()
 	fmt.Fprintln(w, "send 1 hello from the cli test")
 	testenv.Eventually(t, 10*time.Second, "the message to be committed", func() bool {
-		st, err := store.Open(context.Background(), os.Getenv("CHAT_PG"))
+		st, err := postgres.Open(context.Background(), os.Getenv("CHAT_PG"))
 		if err != nil {
 			return false
 		}
 		defer st.Close()
-		msgs, err := st.Range(context.Background(), 1, 0, 10)
+		msgs, err := postgres.NewMessages(st).Range(context.Background(), 1, 0, 10)
 		return err == nil && len(msgs) == 1 && msgs[0].Body == "hello from the cli test"
 	})
 	fmt.Fprintln(w, "quit")

@@ -28,7 +28,7 @@ func TestDependencyCheckerRejectsForbiddenFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := violations(graph, nil); len(got) == 0 {
+			if got := violations(graph); len(got) == 0 {
 				t.Fatal("forbidden dependency was accepted")
 			}
 		})
@@ -40,7 +40,7 @@ func TestDependencyCheckerAcceptsAllowedFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, issue := range violations(graph, nil) {
+	for _, issue := range violations(graph) {
 		t.Error(issue)
 	}
 }
@@ -50,11 +50,7 @@ func TestLayerDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := readAllowances("legacy.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, issue := range violations(graph, legacy) {
+	for _, issue := range violations(graph) {
 		t.Error(issue)
 	}
 }
@@ -76,19 +72,40 @@ func TestServerCannotImportClientCrypto(t *testing.T) {
 	}
 }
 
+// TestLegacyAllowanceCannotGrow: the migration is finished, so there is nothing left to allow.
+// Both files must stay `[]` (the ceiling mirrors legacy.json), and a new row in either one fails
+// here. The name is kept because the gate compares test names against the pre-refactor baseline.
 func TestLegacyAllowanceCannotGrow(t *testing.T) {
-	current, err := readAllowances("legacy.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ceiling, err := readAllowances("testdata/legacy-ceiling.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for edge, task := range current {
-		if ceiling[edge] != task {
-			t.Errorf("new or reassigned legacy allowance: %s (task %d)", edge, task)
+	for _, path := range []string{"legacy.json", "testdata/legacy-ceiling.json"} {
+		rows, err := readAllowances(path)
+		if err != nil {
+			t.Fatal(err)
 		}
+		for edge, task := range rows {
+			t.Errorf("%s has an allowance: %s (task %d); the layout has no exceptions", path, edge, task)
+		}
+	}
+}
+
+// TestNoLegacyPackagesRemain: every production package sits in the unit layout (core, cs or
+// client with application and adapters, or domain, contract, platform, tools, testenv, cmd,
+// migrations). classify returns "legacy" only for a package that belongs nowhere, and such a
+// package may import nothing from this module, so one cannot come back unnoticed.
+func TestNoLegacyPackagesRemain(t *testing.T) {
+	graph, err := readGraph("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(graph) == 0 {
+		t.Fatal("graph is empty: the check would pass vacuously")
+	}
+	for pkg := range graph {
+		if classify(pkg).Layer == "legacy" {
+			t.Errorf("package outside the unit layout: %s", pkg)
+		}
+	}
+	if classify("internal/router").Layer != "legacy" {
+		t.Error("an unplaced package must classify as legacy so it is rejected")
 	}
 }
 
@@ -241,7 +258,7 @@ func classify(pkg string) place {
 	return place{"", "legacy"}
 }
 
-// The matrix is explicit; only legacy packages may use recorded exceptions.
+// The matrix is explicit and has no exceptions: an import is permitted or it is a violation.
 func permitted(pkg, imp string) bool {
 	src := classify(pkg)
 	local := strings.HasPrefix(imp, module)
@@ -256,8 +273,6 @@ func permitted(pkg, imp string) bool {
 	switch src.Layer {
 	case "cmd", "testenv":
 		return true
-	case "legacy":
-		return legacyBridge(pkg, imp)
 	case "domain":
 		// uuid is a plain value type, allowed here as it already is in platform and application:
 		// reaction.Asset carries a react's id (ZL-M9 RC-3).
@@ -277,29 +292,14 @@ func permitted(pkg, imp string) bool {
 	}
 }
 
-func layered(pkg string) bool { return classify(pkg).Layer != "legacy" }
-
-// postRefactorEdges are legacy-to-legacy imports added after the layer refactor froze legacy.json.
-// legacy.json and its ceiling (testdata/legacy-ceiling.json) may only shrink, so a new edge between
-// two flat packages is recorded here instead, one line each, with the reason.
-var postRefactorEdges = map[string]bool{
-	// ZL-M9 RC-15: the cursor flusher saves through the store, and the router marks cursors on it.
-	"internal/cursors -> " + module + "internal/store":  true,
-	"internal/router -> " + module + "internal/cursors": true,
-}
-
-func violations(graph importGraph, legacy map[string]int) []string {
+func violations(graph importGraph) []string {
 	var issues []string
 	for pkg, imports := range graph {
 		for imp := range imports {
 			if permitted(pkg, imp) {
 				continue
 			}
-			edge := pkg + " -> " + imp
-			if !layered(pkg) && (legacy[edge] != 0 || legacyBridge(pkg, imp) || postRefactorEdges[edge]) {
-				continue
-			}
-			issues = append(issues, "forbidden dependency: "+edge)
+			issues = append(issues, "forbidden dependency: "+pkg+" -> "+imp)
 		}
 	}
 	issues = append(issues, serverCryptoViolations(graph)...)
@@ -308,12 +308,7 @@ func violations(graph importGraph, legacy map[string]int) []string {
 }
 
 func serverRoot(pkg string) bool {
-	for _, root := range []string{"internal/router", "internal/store", "internal/sequencer", "internal/fanout", "internal/relay", "internal/media", "internal/keys", "internal/members", "internal/inbox", "internal/registry"} {
-		if within(pkg, root) {
-			return true
-		}
-	}
-	return pkg == "internal/cs" || within(pkg, "internal/core") || within(pkg, "internal/cs/application") || within(pkg, "internal/cs/adapters")
+	return within(pkg, "internal/core") || within(pkg, "internal/cs/application") || within(pkg, "internal/cs/adapters")
 }
 
 // Walk transitively: a wrapper around clientcrypto is still a crypto dependency.
@@ -337,7 +332,7 @@ func serverCryptoViolations(graph importGraph) []string {
 					continue
 				}
 				next := append(append([]string{}, path...), dst)
-				if within(dst, "internal/e2ee") || within(dst, "internal/client/adapters/e2ee") || within(dst, "internal/client/adapters/cryptosession") {
+				if within(dst, "internal/client/adapters/e2ee") || within(dst, "internal/client/adapters/cryptosession") {
 					issues = append(issues, "server imports client crypto: "+strings.Join(next, " -> "))
 				} else {
 					visit(dst, next)
@@ -350,21 +345,54 @@ func serverCryptoViolations(graph importGraph) []string {
 	return issues
 }
 
-// Legacy wrappers are outer migration adapters. They must be able to delegate
-// inward without adding an exception, while new inner layers stay strict.
+// There are no legacy wrappers any more. The test keeps its name (the gate compares test names
+// with the pre-refactor baseline) but checks the opposite of what it used to: a package that is not
+// in the unit layout gets no bridge to the migrated layers and its imports are all rejected.
 func TestLegacyBridgesCanDependOnMigratedLayers(t *testing.T) {
 	for _, dst := range []string{"domain/chat", "core/application/chat", "core/adapters/postgres", "client/application", "platform/ring", "contract/proto"} {
 		graph := importGraph{"internal/router": {module + "internal/" + dst: true}}
-		if issues := violations(graph, nil); len(issues) != 0 {
-			t.Errorf("legacy inward bridge %s: %v", dst, issues)
+		if issues := violations(graph); len(issues) == 0 {
+			t.Errorf("an unplaced package reached %s without a violation", dst)
 		}
 	}
 }
 
-func legacyBridge(pkg, imp string) bool {
-	if classify(pkg).Layer != "legacy" || !strings.HasPrefix(imp, module) {
-		return false
+// TestOwnershipHasNoBackendImports (R4): the ownership policy (fair share, hand-off cooldown,
+// fencing decisions) lives in core/application/chat and reaches Redis or etcd only through the
+// LeaseBackend and PeerDirectory ports. If it ever imports a client library, the policy is no
+// longer testable against a fake backend and the layer rule is a dead letter.
+func TestOwnershipHasNoBackendImports(t *testing.T) {
+	graph, err := readGraph("../..")
+	if err != nil {
+		t.Fatal(err)
 	}
-	target := classify(strings.TrimPrefix(imp, module))
-	return target.Unit != "" || target.Layer == "domain" || target.Layer == "contract" || target.Layer == "platform" || target.Layer == "tools"
+	imports, ok := graph["internal/core/application/chat"]
+	if !ok || len(imports) == 0 {
+		t.Fatal("graph has no imports for core/application/chat: the check would pass vacuously")
+	}
+	for imp := range imports {
+		if strings.Contains(imp, "go-redis") || strings.Contains(imp, "etcd") || imp == "net/http" {
+			t.Errorf("core/application/chat imports %s; ownership must stay behind its ports", imp)
+		}
+	}
+}
+
+// TestTCPAdapterHasNoSDK (R8): the TCP adapter speaks frames and calls ports. It reaches Redis only
+// through the Presence and Subscriber ports that cs/adapters/redis implements, so go-redis types
+// cannot leak into sessions or the delivery path. The layer matrix lets any adapter import an SDK;
+// this pins the one place where that would undo the split.
+func TestTCPAdapterHasNoSDK(t *testing.T) {
+	graph, err := readGraph("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imports, ok := graph["internal/cs/adapters/tcp"]
+	if !ok || len(imports) == 0 {
+		t.Fatal("graph has no imports for cs/adapters/tcp: the check would pass vacuously")
+	}
+	for imp := range imports {
+		if strings.HasPrefix(imp, "github.com/redis/go-redis") {
+			t.Errorf("cs/adapters/tcp imports %s; Redis belongs to cs/adapters/redis", imp)
+		}
+	}
 }

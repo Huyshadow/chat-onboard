@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/huydang/backend/internal/store"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
@@ -19,7 +19,7 @@ import (
 func TestReactsLoad(t *testing.T) {
 	ctx := context.Background()
 	pg := testenv.PGURL(t)
-	st, err := store.Open(ctx, pg)
+	st, err := postgres.Open(ctx, pg)
 	if err != nil {
 		t.Fatal(err)
 	}

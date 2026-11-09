@@ -1,0 +1,154 @@
+package delivery
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/huydang/backend/internal/domain/chat"
+)
+
+// DefaultMaxFanouts is the bulkhead size: enough for bursts, small enough that a slow Redis
+// can't pile up tens of thousands of goroutines each holding a message for 10s.
+const DefaultMaxFanouts = 256
+
+// DefaultMaxReceipts is the receipt bulkhead. Found by `chat sim`: in a 200-member group one
+// message brings back ~320 DELIVERED/READ, and sharing fan-out's 256 slots let them take every
+// pool connection. Most jobs are now only a Redis publish (senderCache answers the lookup), so
+// the bulkhead can be wide; the Postgres side is capped separately by maxSenderLoads.
+const DefaultMaxReceipts = 64
+
+// jobBudget is how long one background job may run, on its own context.
+const jobBudget = 10 * time.Second
+
+// SchedulerConfig sizes the two pools. 0 (or less) means the Default constants.
+type SchedulerConfig struct {
+	MaxFanouts, MaxReceipts int
+
+	// Skip is the chaos switch (chat core --chaos-skip-fanout): commit and ACK as usual, but never
+	// run the fast-path fan-out, exactly like a core that crashed right after its ACK. Only the
+	// outbox sweeper can deliver those messages. Never set in normal runs.
+	Skip bool
+}
+
+// Scheduler runs the core's background work after the ACK. It holds the two worker pools of the
+// core: fan-outs after an ACK, and receipt notifications. Each is a counting semaphore, and both
+// share one shutdown wait. It satisfies appchat.DeliveryScheduler and appchat.ReceiptRunner.
+type Scheduler struct {
+	fan  *Fanout
+	done OutboxCompletion
+	tr   Tracing
+	m    SchedulerMetrics
+	skip bool
+
+	slots        chan struct{} // the fan-out bulkhead: one token per running background fan-out
+	receiptSlots chan struct{} // the receipt bulkhead, apart so receipts never starve messages
+
+	mu     sync.Mutex // guards closed and bg.Add against Wait
+	closed bool
+	bg     sync.WaitGroup
+}
+
+// NewScheduler builds the scheduler of fan-out f. done clears a message's outbox row after a
+// successful delivery.
+func NewScheduler(f *Fanout, done OutboxCompletion, tr Tracing, cfg SchedulerConfig, m SchedulerMetrics) *Scheduler {
+	if cfg.MaxFanouts <= 0 {
+		cfg.MaxFanouts = DefaultMaxFanouts
+	}
+	if cfg.MaxReceipts <= 0 {
+		cfg.MaxReceipts = DefaultMaxReceipts
+	}
+	return &Scheduler{fan: f, done: done, tr: tr, m: m, skip: cfg.Skip,
+		slots: make(chan struct{}, cfg.MaxFanouts), receiptSlots: make(chan struct{}, cfg.MaxReceipts)}
+}
+
+// Schedule runs delivery after the ACK, on a context detached from the request: the CS
+// may hang up once it has its ACK, and that must not cancel delivery to everyone else.
+// This is the artifact's "hot path" (Sequencer → Fan-out directly). On success it deletes the
+// message's outbox row; on failure it leaves the row for the sweeper, which is the durable path.
+func (s *Scheduler) Schedule(ctx context.Context, msg chat.Message) {
+	tp := s.tr.From(ctx)
+	slog.Debug("appended", "trace", s.tr.ID(tp), "conv", msg.ConvID, "seq", msg.Seq)
+	if s.skip {
+		slog.Warn("chaos: skipping fast-path fan-out; the outbox sweeper must deliver", "conv", msg.ConvID, "seq", msg.Seq)
+		return
+	}
+	started := s.Background(func(ctx context.Context) {
+		ctx = s.tr.With(ctx, tp) // the detached context keeps the request's trace (ZL-M7 A19)
+		s.m.FanoutStarted()
+		start := time.Now()
+		err := s.fan.Deliver(ctx, msg)
+		s.m.FanoutFinished(time.Since(start))
+		if err != nil {
+			slog.Warn("fanout incomplete; the outbox sweeper will retry", "conv", msg.ConvID, "seq", msg.Seq, "err", err)
+			return
+		}
+		if err := s.done.DoneOutbox(ctx, msg.ConvID, msg.EventSeq); err != nil {
+			slog.Warn("could not clear outbox row; the sweeper will deliver it again (harmless)", "err", err)
+		}
+	})
+	if !started {
+		// Spill to the durable path: the outbox row committed with the message is still there,
+		// and the sweeper delivers it within ~0.5–0.6s by poll. Nothing is lost; the
+		// bulkhead only trades a little latency for bounded memory.
+		s.m.Spilled()
+		slog.Warn("fan-out bulkhead full; leaving this message to the outbox sweeper", "conv", msg.ConvID, "seq", msg.Seq)
+	}
+}
+
+// Wait blocks until background fan-outs finish, so a graceful shutdown doesn't cut a
+// delivery halfway (it would be recovered by SYNC anyway, but clean is nicer). After Wait no new
+// background job starts: a handler that outlived the HTTP drain timeout can no longer call
+// bg.Add while bg.Wait runs, which sync.WaitGroup forbids (ZL-M6, audit shutdown (b)).
+func (s *Scheduler) Wait() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.bg.Wait()
+}
+
+// Background runs job on a context detached from the request (10s budget), inside the
+// bulkhead (ZL-M6, audit P5). It returns false, without running job, when every slot is taken
+// or the core is shutting down; the caller then falls back to its durable path. Before the
+// bulkhead each ACK started a goroutine unconditionally, so a slow Redis turned 10,000 sends
+// into 10,000 goroutines waiting on it.
+func (s *Scheduler) Background(job func(ctx context.Context)) bool {
+	return s.runIn(s.slots, job)
+}
+
+// ReceiptJob is Background for receipt notifications, in the receipt bulkhead.
+func (s *Scheduler) ReceiptJob(job func(ctx context.Context)) bool {
+	return s.runIn(s.receiptSlots, job)
+}
+
+// Run implements appchat.ReceiptRunner: a receipt job in the receipt bulkhead.
+func (s *Scheduler) Run(job func(ctx context.Context)) bool { return s.ReceiptJob(job) }
+
+// runIn starts job if slots has room; both bulkheads share the shutdown wait.
+func (s *Scheduler) runIn(slots chan struct{}, job func(ctx context.Context)) bool {
+	select {
+	case slots <- struct{}{}:
+	default:
+		return false
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		<-slots
+		return false
+	}
+	s.bg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.bg.Done()
+		defer func() { <-slots }()
+		ctx, cancel := context.WithTimeout(context.Background(), jobBudget)
+		defer cancel()
+		job(ctx)
+	}()
+	return true
+}
+
+// FanoutsRunning is how many background fan-outs hold a slot right now.
+func (s *Scheduler) FanoutsRunning() int { return len(s.slots) }

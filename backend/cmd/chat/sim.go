@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huydang/backend/internal/sim"
+	"github.com/huydang/backend/internal/tools/sim"
 )
 
 // runSim runs `chat sim`, a day in the life of N people against a running cluster (see README

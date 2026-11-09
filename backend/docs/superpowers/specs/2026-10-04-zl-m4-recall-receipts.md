@@ -1,5 +1,7 @@
 # ZL-M4: message recall + delivery/read receipts
 
+> **Code moved.** The `internal/...` paths below name the layout at the time this was written. The packages now live in the unit layout (`core`, `cs`, `client`, `tools`, `domain`, `contract`, `platform`); see [`docs/architecture.md`](../../architecture.md) for the current map.
+
 **Builds on:** ZL-M3 media (`messages.media_id`, `messages.attachment`, `Message.Attachment`).
 Code starts only after ZL-M3 is committed: both milestones change `migrations/001_init.sql`,
 `internal/proto/messages.go` and `store.Append`, and they share one working tree.

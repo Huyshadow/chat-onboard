@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/huydang/backend/internal/cli"
-	"github.com/huydang/backend/internal/tlsx"
+	"github.com/huydang/backend/cmd/chat/clientwire"
+	appclient "github.com/huydang/backend/internal/client/application"
+	"github.com/huydang/backend/internal/platform/tlsx"
 )
 
 // runCLI starts zcli. The state file is per (user, device), like a real install.
@@ -18,7 +19,7 @@ func runCLI(ctx context.Context, args []string) error {
 	user := fs.String("user", "alice", "user id")
 	device := fs.String("device", "phone", "device id")
 	addrs := fs.String("cs", "127.0.0.1:7001,127.0.0.1:7002", "comma-separated CS addresses")
-	window := fs.Int("window", cli.DefaultWindow, "max unACKed messages per conversation (1 = one at a time)")
+	window := fs.Int("window", appclient.DefaultWindow, "max unACKed messages per conversation (1 = one at a time)")
 	lag := fs.Duration("lag", 0, "simulated one-way network delay on outgoing frames, e.g. 60ms")
 	csPick := fs.String("cs-pick", "list", "list = try --cs in the order given; ring = consistent-hash home CS per device (ZL-M7)")
 	tlsCA := fs.String("tls-ca", "", "dial the CS over TLS, trusting this certificate (ZL-M8)")
@@ -32,7 +33,7 @@ func runCLI(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	return cli.Run(ctx, cli.Options{
+	return clientwire.Run(ctx, clientwire.Options{
 		User: *user, Device: *device, Addrs: strings.Split(*addrs, ","),
 		StatePath: filepath.Join(home, ".backend", *user+"-"+*device+".json"),
 		In:        os.Stdin, Out: os.Stdout, Window: *window, Lag: *lag, Token: *token, RingPick: *csPick == "ring", TLS: tlsConf,
