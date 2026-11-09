@@ -47,7 +47,7 @@ func TestDisabledUserSeesFinalCodePerVersion(t *testing.T) {
 	if _, err := conn.Exec(ctx, `INSERT INTO conv_members (conv_id, user_id) VALUES ($1, $2)`, conv, user); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.st.DisableUser(ctx, user); err != nil {
+	if _, err := s.st.DisableUser(ctx, user); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {

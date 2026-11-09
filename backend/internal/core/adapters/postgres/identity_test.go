@@ -103,7 +103,7 @@ func TestAppendRefusesDisabledUser(t *testing.T) {
 	if _, _, err := st.Append(ctx, sendAs(user, "phone", "c-1", 1)); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DisableUser(ctx, user); err != nil {
+	if _, err := st.DisableUser(ctx, user); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := st.Append(ctx, sendAs(user, "phone", "c-2", 2))

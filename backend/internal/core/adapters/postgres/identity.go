@@ -61,10 +61,3 @@ func (p *Pool) RevokeDevice(ctx context.Context, user, device string) error {
 		user, device)
 	return err
 }
-
-// DisableUser switches a whole account off: every device's next Append fails with ErrUserDisabled.
-func (p *Pool) DisableUser(ctx context.Context, user string) error {
-	_, err := p.pgx.Exec(ctx,
-		`UPDATE users SET disabled_at = COALESCE(disabled_at, now()) WHERE user_id = $1`, user)
-	return err
-}

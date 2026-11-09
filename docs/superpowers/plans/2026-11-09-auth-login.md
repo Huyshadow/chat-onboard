@@ -101,7 +101,7 @@
   - `Session{ID, UserID, DisplayName, DeviceID string; ExpiresAt time.Time}`
 - Migration SQL: exactly spec §1.1.
 
-- [ ] **Step 1: Write failing tests** (`testenv.PGURL(t)`):
+- [x] **Step 1: Write failing tests** (`testenv.PGURL(t)`):
   - `TestCreateUserAndLookup`: create `alice`, `UserForLogin` returns the hash; second create → `ErrUserExists`.
   - `TestCreateSessionRevokesSameDevice`: two `CreateSession` for alice/`web-1` → exactly one row with `revoked_at IS NULL`; a session for `web-2` is untouched.
   - `TestCreateSessionRevokedDevice`: `RevokeDevice` then `CreateSession` → `ErrDeviceRevoked`.
@@ -111,10 +111,10 @@
   - `TestRefreshExpiredAndRevoked`: `expires_at` in the past → `ErrSessionEnded`; revoked → `ErrSessionEnded`; disabled user → `ErrSessionEnded`.
   - `TestDisableUserRevokesAll`: two devices, `DisableUser` returns both ids, both revoked.
   - `TestDeleteExpiredSessions`: one row expired 2 days ago, one live → deletes 1.
-- [ ] **Step 2:** `go test -p 1 ./internal/store/ -run 'Session|CreateUser|DisableUser'` → FAIL.
-- [ ] **Step 3:** Implement. Refresh uses one transaction with `SELECT … FOR UPDATE` on `refresh_token_hash = $1 OR previous_token_hash = $1`.
-- [ ] **Step 4:** Same command → PASS; also `go test -p 1 ./internal/store/` stays green (migration is idempotent).
-- [ ] **Step 5:** Commit `feat(store): auth sessions with rotation, grace replay and reuse detection`.
+- [x] **Step 2:** `go test -p 1 ./internal/store/ -run 'Session|CreateUser|DisableUser'` → FAIL.
+- [x] **Step 3:** Implement. Refresh uses one transaction with `SELECT … FOR UPDATE` on `refresh_token_hash = $1 OR previous_token_hash = $1`.
+- [x] **Step 4:** Same command → PASS; also `go test -p 1 ./internal/store/` stays green (migration is idempotent).
+- [x] **Step 5:** Commit `feat(store): auth sessions with rotation, grace replay and reuse detection`.
 
 ### Task 3: `chat user add | disable | enable`
 
