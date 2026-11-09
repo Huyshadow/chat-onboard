@@ -202,7 +202,7 @@
 **Interfaces:**
 - Consumes: Tasks 3–5; harness `newCluster`, `launch`, `waitReady`; e2e database `chat_e2e`.
 
-- [ ] **Step 1: Write the test** `TestLoginChatAndLogout` (build tag `e2e`, like the others):
+- [x] **Step 1: Write the test** `TestLoginChatAndLogout` (build tag `e2e`, like the others):
   1. cluster up with `CHAT_AUTH_SECRET` set and `auth` started; `addUser` alice and bob (passwords generated per test, never logged).
   2. both log in; both HELLO on one CS with their access tokens → HELLO_OK.
   3. alice SENDs to Conversation 1 → ACK; bob receives DELIVER with the same body.
@@ -212,9 +212,9 @@
   - `TestLogoutOneDeviceKeepsOther`: alice logs in as `web-1` and `electron-1`, both HELLO; logout `web-1` → only that socket closes; `electron-1` still sends and gets ACK.
   - `TestDisableKicksEveryDevice`: alice on two devices; `chat user disable alice` → both sockets get `session_revoked`; login → 401 `invalid_credentials`; `chat user enable alice` → login 200.
   - `TestWrongPasswordE2E`: 401 `invalid_credentials`, no `auth_sessions` row added.
-- [ ] **Step 2:** Write the harness helpers first (they are not under test), then run `cd backend && go test -tags e2e -p 1 -count=1 -run 'Login|Logout|Disable|WrongPassword' ./e2e/` → expect PASS if Tasks 1–5 are correct; any FAIL is a real bug in Tasks 1–5 to fix there.
-- [ ] **Step 3:** Run the whole e2e package once to confirm nothing else broke.
-- [ ] **Step 4:** Commit `test(e2e): login, chat on a real database, logout`.
+- [x] **Step 2:** Write the harness helpers first (they are not under test), then run `cd backend && go test -tags e2e -p 1 -count=1 -run 'Login|Logout|Disable|WrongPassword' ./e2e/` → expect PASS if Tasks 1–5 are correct; any FAIL is a real bug in Tasks 1–5 to fix there.
+- [x] **Step 3:** Run the whole e2e package once to confirm nothing else broke.
+- [x] **Step 4:** Commit `test(e2e): login, chat on a real database, logout`.
 
 ## PR 3 — branch `feat/auth-web` (based on `feat/auth-cs-enforce`)
 
