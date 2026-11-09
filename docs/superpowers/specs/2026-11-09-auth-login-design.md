@@ -123,6 +123,12 @@ The auth service deletes sessions whose `expires_at` is more than one day past, 
 ### 2.1 Shared TCP client (`frontend/src/chat/adapters/server`)
 
 - `ClientOptions` gains `getToken(): Promise<string>`. HELLO carries the access token.
+- `ClientOptions` takes a list of CS addresses (`CHAT_SERVER=127.0.0.1:7001,127.0.0.1:7002`).
+  Spread: the first connect starts at index `hash(device_id) % n`, so devices spread across
+  nodes and a device returns to the same node on reconnect. Failover: on a connect failure or
+  a dropped connection, try the next address in order (wrapping), with the existing backoff
+  applied after a full pass fails. Once connected, the client stays on that node until it
+  drops; it does not move back to its preferred node. Users never see an address.
 - The client calls `getToken` before every connect and reconnect. Owners refresh when the access
   token has under 60s left.
 - A HELLO rejection for auth, or a close with reason `session_revoked` / `token_expired`:
@@ -131,8 +137,9 @@ The auth service deletes sessions whose `expires_at` is more than one day past, 
 
 ### 2.2 Web bridge (`frontend/scripts/web`)
 
-- `CHAT_SERVER` and `CHAT_AUTH_URL` come from the environment, defaulting to the local demo
-  (`127.0.0.1:7001`, `http://127.0.0.1:8100`). No server in any request from the browser.
+- `CHAT_SERVER` (comma-separated list) and `CHAT_AUTH_URL` come from the environment,
+  defaulting to the local demo (`127.0.0.1:7001,127.0.0.1:7002`, `http://127.0.0.1:8100`). No
+  server in any request from the browser. Changing servers means restarting the bridge.
 - Action `login {login, password}` replaces `configure`. The bridge calls `/auth/login`, then
   starts the chat session for the returned `user.id`.
 - Cookies:
@@ -236,6 +243,15 @@ Each based on the previous branch. `gh pr list --head <branch>` is checked for e
 | Same user, browser and Electron | Separate devices and sessions; logout on one does not affect the other. |
 | Bridge restart | Session rebuilt from the cookie (§2.2). |
 
+### Chat server nodes
+
+| Case | Handling |
+|---|---|
+| Preferred CS down at connect | Next address in the list; backoff only after every address failed. |
+| Connected CS dies | Reconnect to the next address with a fresh token; the client's existing sync fills the gap. |
+| Every CS down | "Reconnecting…" with backoff; not a sign-out. |
+| A CS returns | Connected clients stay where they are; new connects use the hash start again. |
+
 ## 6. Testing
 
 Backend:
@@ -250,7 +266,9 @@ Backend:
   the client reconnects.
 
 Frontend:
-- Client: `getToken` before each connect; `token_expired` reconnects; `session_revoked` stops.
+- Client: `getToken` before each connect; `token_expired` reconnects; `session_revoked` stops;
+  start index from the device id hash; failover to the next address; backoff only after a full
+  pass.
 - Bridge, against a fake auth server: login/refresh/logout; cookie attributes; rebuild after
   restart; two concurrent requests trigger one refresh; logout with auth down clears locally;
   switching account signs the old one out.
