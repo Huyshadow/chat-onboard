@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -243,5 +244,42 @@ func TestReceiptCheck(t *testing.T) {
 	}
 	if _, err := st.pool.Exec(ctx, `UPDATE conv_members SET read_seq = 3, delivered_seq = 5 WHERE conv_id = 1 AND user_id = 'alice'`); err != nil {
 		t.Fatalf("read_seq 3 <= delivered_seq 5: %v", err)
+	}
+}
+
+// TestLeaverLosesMediaAccess: media access follows the conversation, so someone who left (left_at
+// set, row kept) can no longer download a file shared there, while the others still can.
+func TestLeaverLosesMediaAccess(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	restore := func() {
+		st.pool.Exec(context.Background(), `UPDATE conv_members SET left_at = NULL WHERE conv_id = 2 AND user_id = 'carol'`)
+		st.pool.Exec(context.Background(), `DELETE FROM messages WHERE conv_id = 2`)
+	}
+	restore()
+	t.Cleanup(restore)
+
+	m, err := st.CreateMedia(ctx, newMedia("leaver"))
+	must(t, err)
+	must(t, st.CompleteMedia(ctx, m.ID))
+	att, err := st.AttachmentFor(ctx, "alice", proto.Attachment{MediaID: m.ID})
+	must(t, err)
+	in := msg(1, 1, "leaver-file")
+	in.ConvID, in.Partition, in.Attachment = 2, 2, &att
+	if _, _, err := st.Append(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	if ok, err := st.CanReadMedia(ctx, m.ID, "carol"); err != nil || !ok {
+		t.Fatalf("active member carol: CanReadMedia = %v, %v, want true", ok, err)
+	}
+	if _, err := st.pool.Exec(ctx, `UPDATE conv_members SET left_at = now() WHERE conv_id = 2 AND user_id = 'carol'`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.CanReadMedia(ctx, m.ID, "carol"); err != nil || ok {
+		t.Fatalf("carol after leaving: CanReadMedia = %v, %v, want false", ok, err)
+	}
+	if ok, err := st.CanReadMedia(ctx, m.ID, "bob"); err != nil || !ok {
+		t.Fatalf("bob (still a member): CanReadMedia = %v, %v, want true", ok, err)
 	}
 }
