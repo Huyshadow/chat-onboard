@@ -652,3 +652,15 @@ BEGIN
         CREATE INDEX outbox_part ON outbox (part, conv_id, event_seq);
     END IF;
 END $$;
+
+-- Create conversation (DeskFlow "New chat"). Conversation ids used to come only from seeds and the
+-- first message of an id nobody had used; the API draws them from a sequence. A rerun of this file
+-- must not move the sequence back, so it is set once, past every id that exists, while it is unused.
+-- CreateConversation also draws again on a collision, because a test or a script can still insert
+-- an id by hand above the sequence.
+CREATE SEQUENCE IF NOT EXISTS conversation_id_seq;
+DO $$ BEGIN
+    IF NOT (SELECT is_called FROM conversation_id_seq) THEN
+        PERFORM setval('conversation_id_seq', GREATEST((SELECT COALESCE(max(conv_id), 0) FROM conversations), 1), false);
+    END IF;
+END $$;
