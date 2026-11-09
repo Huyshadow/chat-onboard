@@ -334,6 +334,11 @@ func TestDevSeqUniqueBackstop(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
+	// A raw INSERT skips Append's registration, and messages now has a foreign key to devices.
+	if _, err := conn.Exec(ctx, `INSERT INTO users (user_id, display_name) VALUES ('alice', 'alice') ON CONFLICT DO NOTHING;
+		INSERT INTO devices (user_id, device_id) VALUES ('alice', 'phone') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
 	_, err = conn.Exec(ctx, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
 		client_msg_id, body, epoch, dev_seq, inc) VALUES (1, 2, gen_random_uuid(), 'alice', 'phone', 'x-2', 'b', 1, 1, 'A')`)
 	if err == nil {

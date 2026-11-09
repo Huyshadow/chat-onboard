@@ -38,7 +38,7 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 | `internal/cs` | TCP sessions, core calls, rate limits and protocol compatibility (`compat.go`) |
 | `internal/router` | Core HTTP chat API, authorization and forwarding to the conversation owner |
 | `internal/sequencer` | Conversation ordering, 16 partitions, Redis leases and epochs |
-| `internal/store` | Postgres transactions: message log, dedupe, fencing, outbox, media jobs, keys and audit |
+| `internal/store` | Postgres transactions: message log, dedupe, fencing, outbox, media jobs, keys and audit. ZL-M9 tables: `users`, `devices`, `auth_sessions`, `conversations`, `conv_event_counter`, `reacts`, `message_reactions`, `observation_events`; the outbox is keyed by `event_seq` and leased |
 | `internal/fanout`, `inbox`, `registry` | Redis inbox/cursor pointers, online-device hints and delivery to CS nodes |
 | `internal/relay` | Direct-mode recovery of committed outbox rows left by failed fast-path delivery |
 | `internal/media` | HTTP uploads/downloads and media processing saga; bytes bypass chat frames |
@@ -57,7 +57,7 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 CLI saves pending message → TCP SEND → CS → HTTP /send on any core
   → Router checks identity/membership and finds partition owner
   → local Sequencer (or HTTP forward to owner)
-  → store.Append: dedupe → epoch fence → message + outbox → commit
+  → store.Append: register → dedupe → epoch fence → message → message_created event → outbox → commit
   → ACK to sender
   → fanout: bump Redis inbox pointers → publish cs:<node> → DELIVER to devices
 ```

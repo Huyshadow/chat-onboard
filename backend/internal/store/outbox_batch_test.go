@@ -211,3 +211,34 @@ func TestOutboxCompletionThresholdFlushesWithoutTick(t *testing.T) {
 		return len(rows) == 1 && rows[0].Seq == 129
 	})
 }
+
+// TestEnqueueClearsByEventSeq: a completion names the outbox row by its event_seq. Row (1, seq 1)
+// is re-keyed to event_seq 9, so Enqueue(1, 9) clears it while Enqueue(1, 1), which names the
+// message's seq, clears nothing.
+func TestEnqueueClearsByEventSeq(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	st.SkipNotify = true
+	if _, _, err := st.Append(ctx, msg(1, 1, "evkey-1")); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, `UPDATE outbox SET event_seq = 9`)
+
+	b := NewOutboxBatcher(st)
+	if err := b.Enqueue(ctx, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	if n, err := st.OutboxSize(ctx); err != nil || n != 1 {
+		t.Fatalf("OutboxSize after a completion for the wrong event_seq = %d (err %v), want 1", n, err)
+	}
+
+	b = NewOutboxBatcher(st)
+	if err := b.Enqueue(ctx, 1, 9); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	if n, err := st.OutboxSize(ctx); err != nil || n != 0 {
+		t.Fatalf("OutboxSize after Enqueue(1, 9) = %d (err %v), want 0", n, err)
+	}
+}

@@ -34,9 +34,15 @@ func forPreV3(m proto.Message) proto.Message {
 // errorForV1 rewrites an ERROR for a v1 socket (ZL-M6): rate_limited becomes retry. DeskFlow (v1)
 // marks a SEND failed for good on any code but "retry", so a code it doesn't know would make a
 // user's message fail just for being typed fast.
+//
+// user_disabled and device_revoked (ZL-M9) become forbidden: DeskFlow already treats that as final,
+// which is exactly what these are, and it has no wording for the new codes.
 func errorForV1(e proto.ErrorMsg) proto.ErrorMsg {
-	if e.Code == proto.CodeRateLimited {
+	switch e.Code {
+	case proto.CodeRateLimited:
 		e.Code, e.RetryAfterMs = proto.CodeRetry, 0
+	case proto.CodeUserDisabled, proto.CodeDeviceRevoked:
+		e.Code = proto.CodeForbidden
 	}
 	return e
 }

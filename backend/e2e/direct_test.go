@@ -350,6 +350,9 @@ func TestDemo13RateLimit(t *testing.T) {
 func TestQuoteHeavySync(t *testing.T) {
 	c := newCluster(t)
 	c.up()
+	// A raw INSERT skips Append's registration, and messages has a foreign key to devices.
+	sql(t, `INSERT INTO users (user_id, display_name) VALUES ('alice', 'alice') ON CONFLICT DO NOTHING`)
+	sql(t, `INSERT INTO devices (user_id, device_id) VALUES ('alice', 'phone') ON CONFLICT DO NOTHING`)
 	sql(t, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device, client_msg_id, body, epoch)
 	        SELECT 1, g, gen_random_uuid(), 'alice', 'phone', 'q-' || g, repeat('"', 4000), 0 FROM generate_series(1, 200) g`)
 	ctx := context.Background()

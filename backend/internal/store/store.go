@@ -131,18 +131,20 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 // IsMember answers the Router's authorize question: may this user write to / read this conv?
 // Every request path checks it, because the client is never trusted with access decisions.
+// Someone who left (left_at set) keeps their row (and reactions), but loses access.
 func (s *Store) IsMember(ctx context.Context, convID int64, user string) (bool, error) {
 	var ok bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL)`,
 		convID, user).Scan(&ok)
 	return ok, err
 }
 
 // Members lists who should receive a message in conv (input to Fan-out). Real systems
 // cache this and invalidate on a membership event (Kafka topic group.membership in §2b.3).
+// Someone who left keeps their row (and reactions), but loses access: they are not listed.
 func (s *Store) Members(ctx context.Context, convID int64) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT user_id FROM conv_members WHERE conv_id = $1`, convID)
+	rows, err := s.pool.Query(ctx, `SELECT user_id FROM conv_members WHERE conv_id = $1 AND left_at IS NULL`, convID)
 	if err != nil {
 		return nil, err
 	}
@@ -174,13 +176,18 @@ func collectMessages(rows pgx.Rows) ([]proto.Message, error) {
 // scanMessage turns one row (in msgColumns order) into the wire Message. A NULL attachment
 // leaves Message.Attachment nil and kind 'msg' becomes "", so a normal text message encodes
 // exactly as it did in v1.
-func scanMessage(row pgx.Row) (proto.Message, error) {
+func scanMessage(row pgx.Row) (proto.Message, error) { return scanMessageWith(row) }
+
+// scanMessageWith is scanMessage for a query that selects extra columns after msgColumns (the
+// outbox queries add event_seq and the lease token); extra are the Scan destinations for them.
+func scanMessageWith(row pgx.Row, extra ...any) (proto.Message, error) {
 	var m proto.Message
 	var id uuid.UUID
 	var at time.Time
 	var kind string
-	err := row.Scan(&m.ConvID, &m.Seq, &id, &m.Sender, &m.SenderDevice, &m.Body, &at, &m.Attachment,
-		&kind, &m.RefSeq, &m.Recalled, &m.Sealed)
+	dest := append([]any{&m.ConvID, &m.Seq, &id, &m.Sender, &m.SenderDevice, &m.Body, &at, &m.Attachment,
+		&kind, &m.RefSeq, &m.Recalled, &m.Sealed}, extra...)
+	err := row.Scan(dest...)
 	m.ServerMsgID = id.String()
 	m.TS = at.UnixMilli()
 	if kind != kindMsg {
@@ -189,10 +196,15 @@ func scanMessage(row pgx.Row) (proto.Message, error) {
 	return m, err
 }
 
-// Append persists one message in a single transaction with four steps, and returns
-// (message, duplicate, error). Order matters:
+// Append persists one message in a single transaction, and returns (message, duplicate, error).
+// Order matters:
 //
-//  1. Dedupe first. If (user, device, client_msg_id) already exists this is a retry: return
+//  0. Register (ZL-M9). Make sure the sender's user and device rows exist, and refuse a disabled
+//     user or a revoked device (ErrUserDisabled / ErrDeviceRevoked). It comes before dedupe on
+//     purpose: a revoked device retrying a message that already committed must be refused, not
+//     handed the old ACK, or a revoked device would keep talking to the server. It also has to
+//     precede the insert, whose foreign key needs the device row.
+//  1. Dedupe. If (user, device, client_msg_id) already exists this is a retry: return
 //     the original row with dup=true, so the client gets the same seq and server id as the
 //     first time. If that row belongs to another conversation, return ErrIDReused.
 //  2. Device order (ZL-M2). If DevSeq > 0 it must be last+1 for (user, device, inc, conv),
@@ -208,8 +220,15 @@ func scanMessage(row pgx.Row) (proto.Message, error) {
 //     rows updated means a newer owner exists, so return ErrFenced. The UPDATE also takes a
 //     row lock, so an old and a new owner can't both pass the check in the same instant:
 //     the second waits, then sees the new epoch.
-//  4. Insert with a UUIDv7 server id (time-ordered, like a Snowflake id), plus its outbox row
-//     (ZL-M2), so the commit also records "this still has to be fanned out".
+//  4. Insert with a UUIDv7 server id (time-ordered, like a Snowflake id). A recall then blanks
+//     its target and writes its audit record (ZL-M4, ZL-M7).
+//  5. Event (ZL-M9). Write the message_created row of observation_events, numbered by the
+//     conversation's counter, and return that number as Message.EventSeq. It is taken here, inside
+//     the transaction, so a failure anywhere after it rolls the number back and the log has no gap.
+//  6. Outbox row (ZL-M2), so the commit also records "this still has to be fanned out".
+//  7. Optional pg_notify, which Postgres delivers only if the transaction commits.
+//
+// A dedupe hit (step 1) returns the original message with its original EventSeq.
 //
 // Only after COMMIT returns does the caller ACK. That is "persist before ACK" (§4 detail 3).
 func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, error) {
@@ -218,6 +237,10 @@ func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, 
 		return proto.Message{}, false, err
 	}
 	defer tx.Rollback(ctx)
+
+	if err := register(ctx, tx, m.SenderUser, m.SenderDevice, m.ConvID); err != nil {
+		return proto.Message{}, false, err
+	}
 
 	if existing, found, err := findDuplicate(ctx, tx, m); err != nil {
 		return proto.Message{}, false, err
@@ -303,13 +326,19 @@ func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, 
 			return proto.Message{}, false, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, seq) VALUES ($1, $2)`, m.ConvID, m.Seq); err != nil {
+	if out.EventSeq, err = appendCreatedEvent(ctx, tx, m); err != nil {
+		return proto.Message{}, false, err
+	}
+	// The outbox row is keyed by the event, not the message (ZL-M9): a later reaction on this
+	// message gets its own row instead of colliding with this one.
+	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, seq, event_seq) VALUES ($1, $2, $3)`,
+		m.ConvID, m.Seq, out.EventSeq); err != nil {
 		return proto.Message{}, false, err
 	}
 	// Wake every core's sweeper (ZL-M2b). Postgres queues the notification inside the
 	// transaction and delivers it only on COMMIT, so a rolled-back message wakes nobody.
 	if !s.SkipNotify {
-		payload := strconv.FormatInt(m.ConvID, 10) + ":" + strconv.FormatInt(m.Seq, 10)
+		payload := strconv.FormatInt(m.ConvID, 10) + ":" + strconv.FormatInt(out.EventSeq, 10)
 		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, OutboxChannel, payload); err != nil {
 			return proto.Message{}, false, err
 		}
@@ -319,7 +348,7 @@ func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, 
 
 // findDuplicate looks up an earlier message with the same (sender_user, sender_device,
 // client_msg_id) inside tx, so a retry gets the original back. The same key already used in a
-// different conversation is ErrIDReused. Append calls it twice for recalls: up front, and again
+// different conversation is ErrIDReused. The original's EventSeq is read back from its event row. Append calls it twice for recalls: up front, and again
 // after a refused lock, because a concurrent copy may have committed in between.
 func findDuplicate(ctx context.Context, tx pgx.Tx, m NewMessage) (proto.Message, bool, error) {
 	existing, err := scanMessage(tx.QueryRow(ctx,
@@ -334,6 +363,16 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m NewMessage) (proto.Message,
 	}
 	if existing.ConvID != m.ConvID {
 		return proto.Message{}, false, ErrIDReused
+	}
+	// The retry must see the same event_seq as the first ACK. A message with no event (written
+	// by a binary that predates ZL-M9 and not yet backfilled) keeps EventSeq 0 rather than failing
+	// the retry forever; `chat migrate` gives it one.
+	err = tx.QueryRow(ctx,
+		`SELECT event_seq FROM observation_events
+		 WHERE conv_id = $1 AND message_seq = $2 AND kind = 'message_created'`,
+		existing.ConvID, existing.Seq).Scan(&existing.EventSeq)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return proto.Message{}, false, err
 	}
 	return existing, true, nil
 }
@@ -377,89 +416,152 @@ func (s *Store) Listen(ctx context.Context, channel string, onReady func(), fn f
 	}
 }
 
-// DoneOutbox deletes the outbox row once fan-out for (conv, seq) succeeded. Deleting a row
-// that is already gone (the sweeper got there first, or a retry re-ran fan-out) is a no-op.
-func (s *Store) DoneOutbox(ctx context.Context, convID, seq int64) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND seq = $2`, convID, seq)
+// DoneOutbox deletes the outbox row once fan-out for (conv, eventSeq) succeeded. Deleting a row
+// that is already gone (the sweeper got there first, or a retry re-ran fan-out) is a no-op. It
+// does not check the lease token: the fast path just delivered the event, so the row is done
+// whoever holds a lease on it.
+func (s *Store) DoneOutbox(ctx context.Context, convID, eventSeq int64) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND event_seq = $2`, convID, eventSeq)
 	return err
 }
 
-// ClaimStale is the relay's unit of work. In ONE transaction it:
+// OutboxLease is how long a sweeper owns the rows it claimed. It has to outlast one fan-out
+// batch; if the sweeper dies, the rows become claimable again when it passes.
+const OutboxLease = 30 * time.Second
+
+// maxLastError caps the text kept in outbox.last_error so one huge error can't bloat the row.
+const maxLastError = 500
+
+// claimed is one outbox row a sweeper holds a lease on: the message to deliver plus the token
+// that proves the lease at delete time.
+type claimed struct {
+	msg      proto.Message
+	eventSeq int64
+	token    uuid.UUID
+}
+
+// ClaimStale is the relay's unit of work. It:
 //
-//  1. locks up to limit outbox rows older than olderThan (their core had that long to fan out
-//     and didn't, so we assume it died),
-//  2. calls fn for each message,
-//  3. deletes the rows whose fn succeeded, pushes failed ones later (attempts/next_try), and
-//     commits.
+//  1. claims up to limit outbox rows older than olderThan (their core had that long to fan out
+//     and didn't, so we assume it died) in ONE short statement: it stamps each row with
+//     locked_until = now + OutboxLease and a fresh lock_token, and commits,
+//  2. calls fn for each message with NO transaction open,
+//  3. per row, deletes it if fn succeeded, or records the failure and backs it off.
 //
-// FOR UPDATE OF o SKIP LOCKED is what lets every core run a sweeper safely: a row locked by
-// one sweeper is invisible to the others until that transaction ends, so two cores split the
-// backlog instead of both delivering it. It is the same idea as partitions in a Kafka
-// consumer group, done with row locks. If this process dies mid-sweep, the transaction rolls
-// back, the locks vanish and the rows are swept again: at-least-once, never zero.
+// Why a lease and not one long transaction (the earlier design): the transaction held row locks
+// and a pooled connection for as long as the slowest fan-out took, so a stuck Redis could starve
+// the pool. A lease holds nothing: FOR UPDATE SKIP LOCKED only protects the claim statement, and
+// from then on locked_until keeps other sweepers away, so two cores still split the backlog
+// instead of both delivering it.
 //
-// Returns how many rows were delivered and deleted.
+// At-least-once still holds. If this process dies after the claim, locked_until passes and the
+// row is claimed again. The token is what makes a slow sweeper safe: its DELETE and failure
+// UPDATE both say "AND lock_token = $token", so after another sweeper reclaimed the row (a new
+// token) they match nothing and cannot undo that claim.
+//
+// Returns how many rows were delivered and deleted by this call.
 func (s *Store) ClaimStale(ctx context.Context, olderThan time.Duration, limit int, fn func(proto.Message) error) (int, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx,
-		`SELECT `+msgColumns+`
-		   FROM (SELECT conv_id, seq, next_try FROM outbox
-		          WHERE created_at < now() - make_interval(secs => $1)
-		            AND next_try <= now()
-		          ORDER BY next_try
-		          LIMIT $2
-		            FOR UPDATE SKIP LOCKED) o
+	rows, err := s.pool.Query(ctx,
+		`WITH claimed AS (
+		     UPDATE outbox
+		        SET locked_until = clock_timestamp() + make_interval(secs => $3),
+		            lock_token   = gen_random_uuid()
+		      WHERE (conv_id, event_seq) IN (
+		            SELECT conv_id, event_seq FROM outbox
+		             WHERE created_at < now() - make_interval(secs => $1)
+		               AND next_try <= now()
+		               AND (locked_until IS NULL OR locked_until < now())
+		             ORDER BY next_try
+		             LIMIT $2
+		               FOR UPDATE SKIP LOCKED)
+		  RETURNING conv_id, seq, event_seq, lock_token, next_try)
+		 SELECT `+msgColumns+`, c.event_seq, c.lock_token
+		   FROM claimed c
 		   JOIN messages USING (conv_id, seq)
-		  ORDER BY o.next_try`,
-		olderThan.Seconds(), limit)
+		  ORDER BY c.next_try, conv_id, c.event_seq`,
+		olderThan.Seconds(), limit, OutboxLease.Seconds())
 	if err != nil {
 		return 0, err
 	}
-	msgs, err := collectMessages(rows)
+	batch, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (claimed, error) {
+		var c claimed
+		var err error
+		c.msg, err = scanMessageWith(r, &c.eventSeq, &c.token)
+		// fan-out clears the row by (conv, event_seq), so the message must carry the row's own
+		// event_seq, not one derived from its seq.
+		c.msg.EventSeq = c.eventSeq
+		return c, err
+	})
 	if err != nil {
 		return 0, err
 	}
+	return s.deliverClaimed(ctx, batch, fn)
+}
+
+// deliverClaimed runs fn over claimed rows and settles each one under its token.
+func (s *Store) deliverClaimed(ctx context.Context, batch []claimed, fn func(proto.Message) error) (int, error) {
 	done := 0
-	for _, m := range msgs {
-		if fn(m) != nil {
-			// Back off this row (1s, 2s, … capped at 30s) so it can't hog the head of every
-			// sweep while newer rows wait (review 2, finding #7).
-			if _, err := tx.Exec(ctx,
-				`UPDATE outbox SET attempts = attempts + 1,
+	for _, c := range batch {
+		if ferr := fn(c.msg); ferr != nil {
+			// Back off this row (1s, 2s, … capped at 30s, plus up to 1s of jitter so rows that
+			// failed together don't all come due together) so it can't hog the head of every
+			// sweep while newer rows wait (review 2, finding #7). The lease is dropped so the
+			// row is claimable as soon as next_try passes.
+			msg := ferr.Error()
+			if len(msg) > maxLastError {
+				// Keep complete UTF-8 characters: splitting one makes Postgres reject the
+				// settlement instead of releasing the lease and scheduling the retry.
+				end := maxLastError
+				for end > 0 && msg[end]&0xc0 == 0x80 {
+					end--
+				}
+				msg = msg[:end]
+			}
+			if _, err := s.pool.Exec(ctx,
+				`UPDATE outbox SET attempts = attempts + 1, last_error = $4,
+				        locked_until = NULL, lock_token = NULL,
 				        next_try = clock_timestamp() + make_interval(secs => LEAST(attempts + 1, 30))
-				  WHERE conv_id = $1 AND seq = $2`, m.ConvID, m.Seq); err != nil {
-				return 0, err
+				                   + random() * interval '1 second'
+				  WHERE conv_id = $1 AND event_seq = $2 AND lock_token = $3`,
+				c.msg.ConvID, c.eventSeq, c.token, msg); err != nil {
+				return done, err
 			}
 			continue
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND seq = $2`, m.ConvID, m.Seq); err != nil {
-			return 0, err
+		tag, err := s.pool.Exec(ctx,
+			`DELETE FROM outbox WHERE conv_id = $1 AND event_seq = $2 AND lock_token = $3`,
+			c.msg.ConvID, c.eventSeq, c.token)
+		if err != nil {
+			return done, err
 		}
-		done++
+		done += int(tag.RowsAffected())
 	}
-	return done, tx.Commit(ctx)
+	return done, nil
 }
 
 // OutboxKey names one outbox row.
-type OutboxKey struct{ ConvID, Seq int64 }
+type OutboxKey struct{ ConvID, EventSeq int64 }
 
 // OutboxPartition returns up to limit outbox rows of partition p as messages, ordered by
-// (conv_id, seq), for inspection: tests and diagnostics read the outbox through it. No row
-// locks, and attempts/next_try are ignored on purpose; they belong to the sweeper (ClaimStale).
+// (conv_id, event_seq), for inspection: tests and diagnostics read the outbox through it. No row
+// locks, and attempts/next_try/the lease are ignored on purpose; they belong to the sweeper
+// (ClaimStale).
 func (s *Store) OutboxPartition(ctx context.Context, p, limit int) ([]proto.Message, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT `+msgColumns+`
-		   FROM (SELECT conv_id, seq FROM outbox WHERE part = $1 ORDER BY conv_id, seq LIMIT $2) o
+		`SELECT `+msgColumns+`, o.event_seq
+		   FROM (SELECT conv_id, seq, event_seq FROM outbox WHERE part = $1
+		          ORDER BY conv_id, event_seq LIMIT $2) o
 		   JOIN messages USING (conv_id, seq)
-		  ORDER BY conv_id, seq`, p, limit)
+		  ORDER BY conv_id, o.event_seq`, p, limit)
 	if err != nil {
 		return nil, err
 	}
-	return collectMessages(rows)
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (proto.Message, error) {
+		var ev int64
+		m, err := scanMessageWith(r, &ev)
+		m.EventSeq = ev
+		return m, err
+	})
 }
 
 // DeleteOutbox removes completed rows in one statement, after fan-out succeeds (OutboxBatcher
@@ -469,13 +571,13 @@ func (s *Store) DeleteOutbox(ctx context.Context, keys []OutboxKey) error {
 		return nil
 	}
 	convs := make([]int64, len(keys))
-	seqs := make([]int64, len(keys))
+	evs := make([]int64, len(keys))
 	for i, k := range keys {
-		convs[i], seqs[i] = k.ConvID, k.Seq
+		convs[i], evs[i] = k.ConvID, k.EventSeq
 	}
 	_, err := s.pool.Exec(ctx,
-		`DELETE FROM outbox o USING unnest($1::bigint[], $2::bigint[]) AS k(conv_id, seq)
-		  WHERE o.conv_id = k.conv_id AND o.seq = k.seq`, convs, seqs)
+		`DELETE FROM outbox o USING unnest($1::bigint[], $2::bigint[]) AS k(conv_id, event_seq)
+		  WHERE o.conv_id = k.conv_id AND o.event_seq = k.event_seq`, convs, evs)
 	return err
 }
 

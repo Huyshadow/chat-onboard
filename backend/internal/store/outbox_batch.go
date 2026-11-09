@@ -33,7 +33,7 @@ func NewOutboxBatcher(st *Store) *OutboxBatcher {
 
 // Enqueue accepts a completion only after fan-out succeeded. A cancelled caller or closed
 // worker cannot discard a durable row; the caller reports the error and recovery still works.
-func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, seq int64) error {
+func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, eventSeq int64) error {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.closed {
@@ -43,10 +43,10 @@ func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, seq int64) error {
 		return err
 	}
 	select {
-	case b.queue <- OutboxKey{ConvID: conv, Seq: seq}:
+	case b.queue <- OutboxKey{ConvID: conv, EventSeq: eventSeq}:
 		return nil
 	default:
-		return b.st.DoneOutbox(ctx, conv, seq)
+		return b.st.DoneOutbox(ctx, conv, eventSeq)
 	}
 }
 
