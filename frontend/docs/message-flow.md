@@ -38,28 +38,14 @@ the only writer epoch for that identity's database; another tab shows "Chat is o
 in another tab" and its "Use here" button takes the lock over. Writes from the old
 holder are fenced by the epoch, so a takeover mid-save loses no queued message.
 
-### The temporary `?bridge=node` path
-
-Opening the page with `?bridge=node` uses the previous design instead: the browser
-sends HTTP JSON commands and polls snapshots, and the Node bridge owns the TCP
-client and the engine.
-
-Read `src/renderer/features/chat/adapters/web/api.ts` → `scripts/web/server.ts` →
-`scripts/web/actions.ts` → `scripts/web/session.ts` →
-`src/chat/application/web-session.ts` (the temporary-session rules). Its GET snapshots
-are ordinary polling responses. There is no SSE, WebSocket or streaming HTTP text-chat
-endpoint on this path. An HTTP success for the send action means the bridge queued
-the send, not that the ACK arrived. Its sessions live in memory and die with the bridge.
-
-`pnpm web` needs `DESKFLOW_CHAT_SERVER` (for example `localhost:7001`), including when
-you only use `?bridge=node`, because the bridge always starts the relay.
+`pnpm web` needs `DESKFLOW_CHAT_SERVER` (for example `localhost:7001`), because the
+server always starts the relay.
 
 Known debt (design decision D3): the browser engine still needs this Node relay for
 transport. The follow-up that removes it is a native WebSocket endpoint in the Go
 backend, after which the relay and `scripts/web/relay.ts` can be deleted. The owner and
-the backend piece are still to be named before piece 4. `?bridge=node` and
-`cache-db.ts` go in piece 4 as well (D4), once the browser Worker Playwright suite
-is green and `?bridge=node` has not been needed for a release.
+the backend piece are still to be named before piece 4. `cache-db.ts` goes in piece 4
+as well (D4). The earlier `?bridge=node` HTTP-polling path has been removed.
 
 ## 2. Desktop UI to durable outbox
 
@@ -118,7 +104,6 @@ application ports live in `src/shared/domain/chat-domain.ts` and
 
 | Signal | Meaning in this code |
 | --- | --- |
-| HTTP send response | Browser bridge queued the command |
 | SEND | Client asks the server to accept a chat message |
 | ACK | Server accepted a SEND and assigned sequence/server ID/time |
 | DELIVER | Server sends a message to a connected client |
@@ -181,7 +166,7 @@ partially imported history and queued sends are never silently trusted or resume
 
 Desktop renderer IndexedDB caches help display/search history. They are separate
 from the SQLite worker and do not replace its durable transactions. The browser
-`?bridge=node` bridge's Map-based storage is also separate and deliberately temporary. The browser Worker has its own durable store in IndexedDB (`indexeddb-store.ts`).
+Worker has its own durable store in IndexedDB (`indexeddb-store.ts`).
 
 ## 6. HTTP byte transfers for attachments
 

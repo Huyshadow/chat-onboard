@@ -48,7 +48,7 @@ case "${1:-up}" in
     for port in 8001 8002 9101 9102; do
       if ready "$port"; then echo "Backend :$port ready"; else echo "Backend :$port unavailable"; failed=1; fi
     done
-    if curl -fsS --max-time 2 http://127.0.0.1:4173/api/chat >/dev/null; then
+    if curl -fsS --max-time 2 http://127.0.0.1:4173/api/config >/dev/null; then
       echo 'Frontend http://127.0.0.1:4173 ready'
     else echo 'Frontend unavailable'; failed=1; fi
     exit "$failed"

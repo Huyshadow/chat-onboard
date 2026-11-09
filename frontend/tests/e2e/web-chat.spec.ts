@@ -4,9 +4,9 @@ import { startWebServer } from '../../scripts/web/server';
 import { fakeServer } from '../helpers/fake-cs';
 import { launchApp } from './helpers';
 
-// `worker` runs the engine in the page's Worker; `node` (?bridge=node) keeps it in the Node bridge, which restores a refresh and reports its own shutdown.
+// The browser runs the engine in the page's Worker.
 test.describe.serial('browser ↔ Electron chat', () => {
-  for (const mode of ['worker', 'node'] as const) test(`${mode}: exchanges a ping and pong once and restores refresh${mode === 'node' ? ', and reports bridge shutdown' : ''}`, async ({ browserName: _browserName }, info) => {
+  test('exchanges a ping and pong once and restores refresh', async ({ browserName: _browserName }, info) => {
     test.setTimeout(90_000);
     const actualServer = process.env.DESKFLOW_WEB_E2E_SERVER;
     const fixture = actualServer ? undefined : fakeServer('cs-web-test', new Map([[1, []]]), { fanout: true });
@@ -22,7 +22,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
       const web = await context.newPage();
       const webErrors: string[] = [];
       web.on('pageerror', (error) => webErrors.push(error.message));
-      await web.goto(mode === 'node' ? `${bridge.url}/?bridge=node` : bridge.url);
+      await web.goto(bridge.url);
       await expect(web.getByRole('heading', { name: 'Sign in to chat' })).toBeVisible();
       await web.screenshot({ path: info.outputPath('browser-signin.png'), fullPage: true });
       await web.setViewportSize({ width: 390, height: 844 });
@@ -61,12 +61,10 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await expect(webPong).toHaveCount(1);
       await expect(webPong).toContainText('bob');
       await web.reload();
-      if (mode === 'worker') {
-        // The Worker keeps no session across a reload: signing in again restores the stored history.
-        await web.getByLabel('Name', { exact: true }).fill('alice');
-        await web.getByLabel('Server', { exact: true }).fill(server);
-        await web.getByRole('button', { name: 'Sign in', exact: true }).click();
-      }
+      // The Worker keeps no session across a reload: signing in again restores the stored history.
+      await web.getByLabel('Name', { exact: true }).fill('alice');
+      await web.getByLabel('Server', { exact: true }).fill(server);
+      await web.getByRole('button', { name: 'Sign in', exact: true }).click();
       await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online');
       await expect(webPing).toHaveCount(1);
       await expect(webPong).toHaveCount(1);
@@ -96,8 +94,6 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await expect(page.getByTestId('chat-message').filter({ hasText: pong })).toHaveCount(1);
       await web.getByRole('button', { name: 'Sign out', exact: true }).click();
       await expect(web.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
-      await bridge.close();
-      if (mode === 'node') await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'bridge_unavailable', { timeout: 10_000 });
       await context.tracing.stop({ path: info.outputPath('browser-trace.zip') });
       await info.attach('Browser trace', { path: info.outputPath('browser-trace.zip'), contentType: 'application/zip' });
     } finally {

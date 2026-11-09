@@ -19,6 +19,8 @@ pnpm install --frozen-lockfile
 DESKFLOW_CHAT_SERVER=localhost:7001 pnpm web   # browser UI + relay at http://127.0.0.1:4173 (open that exact URL)
 ```
 
+Instead of passing the variable inline, copy `.env.example` to `.env` (git-ignored); `pnpm web` loads it.
+
 In another terminal, from this same directory:
 
 ```sh
@@ -54,7 +56,7 @@ ID differ from DeskFlow so normal launches use a separate application profile.
 
 | Folder | Purpose |
 | --- | --- |
-| `src/renderer/web`, `web` | Browser chat page and validated HTTP adapter |
+| `src/renderer/web`, `web` | Browser chat page and Worker-backed adapter |
 | `scripts/web` | HTTP server and temporary browser sessions |
 | `src/renderer/features/chat` | Desktop chat: `application/` policy, `adapters/` (cache, search, access) and `presentation/` (UI, hooks, styles) |
 | `src/preload` | Sandboxed bridge and validated MessagePort clients |
@@ -73,8 +75,7 @@ Chat attachments remain to show the actual HTTP byte-transfer implementation.
 
 **SQLite is the desktop's local chat database. The browser runs the chat engine
 in a Worker and keeps its history and queued sends in IndexedDB.** A browser
-refresh keeps both; sign in again to resume. `?bridge=node` is the temporary
-in-memory bridge: stopping it or signing out loses its unsent messages. Accepted
+refresh keeps both; sign in again to resume. Accepted
 history can return from the backend through SYNC. The backend's own database
 services are outside this client extraction. Desktop IndexedDB is only a renderer
 cache, not the durable SQLite store; settings/key files also remain as supporting
