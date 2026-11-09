@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,8 +90,10 @@ func TestExpiredLeaseIsReclaimed(t *testing.T) {
 	// "Dies" after the claim: fn fails the test's sweeper by blocking until the test ends, so the
 	// row stays leased and undeleted.
 	release := make(chan struct{})
-	claimBlocked(t, st, release)
-	t.Cleanup(func() { close(release) })
+	var once sync.Once
+	releaseA := func() { once.Do(func() { close(release) }) }
+	_, doneA := claimBlocked(t, st, release)
+	t.Cleanup(releaseA) // only matters if the test fails early; the normal path waits on doneA below
 
 	if n, _ := st.ClaimStale(ctx, 2*time.Second, 10, func(proto.Message) error { return nil }); n != 0 {
 		t.Fatalf("row claimed while its lease was live (n=%d)", n)
@@ -101,6 +104,13 @@ func TestExpiredLeaseIsReclaimed(t *testing.T) {
 	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(m proto.Message) error { got = append(got, m); return nil })
 	if err != nil || n != 1 || len(got) != 1 || got[0].Seq != 1 {
 		t.Fatalf("after the lease expired: n=%d err=%v got=%+v, want the row delivered", n, err, got)
+	}
+
+	// Let the "dead" sweeper finish before the store closes. Its token is stale now, so its
+	// DELETE removes nothing and it reports 0.
+	releaseA()
+	if n := <-doneA; n != 0 {
+		t.Fatalf("the sweeper whose lease expired reports %d deleted, want 0", n)
 	}
 }
 

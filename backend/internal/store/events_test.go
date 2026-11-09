@@ -119,6 +119,11 @@ func TestEventSeqNoGapOnRollback(t *testing.T) {
 		t.Fatalf("events after rollback = %d (err %v), want 1: the failed send left an event behind", events, err)
 	}
 
+	// Clear the planted row: the next send gets event_seq 2 again, and the outbox key is
+	// (conv_id, event_seq), so the leftover would collide with it.
+	if _, err := st.pool.Exec(ctx, `DELETE FROM outbox WHERE conv_id = 1 AND event_seq = 2`); err != nil {
+		t.Fatal(err)
+	}
 	next, _, err := st.Append(ctx, msg(3, 2, "c-3"))
 	if err != nil || next.EventSeq != first.EventSeq+1 {
 		t.Fatalf("next EventSeq = %d (err %v), want %d: a rollback left a gap", next.EventSeq, err, first.EventSeq+1)
