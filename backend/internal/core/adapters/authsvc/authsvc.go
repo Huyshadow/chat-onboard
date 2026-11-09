@@ -178,44 +178,84 @@ func validPlatform(p string) bool { return p == "web" || p == "electron" || p ==
 // failKey is the per-login failure counter.
 func failKey(login string) string { return "auth:fail:" + login }
 
-// incrFail adds one to the counter and starts the 60 s window only when the counter is created,
-// atomically in one script. Done as INCR then EXPIRE, a crash or timeout between the two would
-// leave a counter without expiry and lock the login out for good; extending the TTL on every
-// failure would let an attacker's own guesses keep it locked.
-var incrFail = redis.NewScript(`
+// reserve is the rate limiter's one atomic step: it counts this attempt BEFORE the password is
+// checked and returns the new count and the key's remaining TTL in milliseconds. The 60 s window
+// starts only when the counter is created (INCR returning 1), and never moves afterwards: extending
+// it on every attempt would let an attacker's own guesses keep a login locked. A counter that
+// exists without any expiry (a crash between two commands, a hand-made key) is given one here, so
+// it cannot lock the login for good. One script, not INCR then EXPIRE, so no interleaving or crash
+// can separate the count from its TTL.
+//
+// Counting first is what makes the limit hold under concurrency. Read-check-verify-then-count would
+// let N parallel wrong guesses all pass the check before the first failure was recorded; the Argon2
+// semaphore only queues them. Here the 6th concurrent attempt is already over the limit when it
+// arrives, and is rejected without any Argon2 work.
+var reserve = redis.NewScript(`
 local n = redis.call('INCR', KEYS[1])
-if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+local ttl = redis.call('PTTL', KEYS[1])
+if n == 1 or ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1]) * 1000
+end
+return {n, ttl}`)
+
+// release gives a reservation back after a correct password, so successful logins do not count as
+// failures. It only decrements: the TTL is neither extended nor recreated, and a counter that
+// reaches zero is deleted. (If the key expired in between, DECR makes a TTL-less -1 that the same
+// script deletes.)
+var release = redis.NewScript(`
+local n = redis.call('DECR', KEYS[1])
+if n <= 0 then redis.call('DEL', KEYS[1]) end
 return n`)
 
-// limited reports whether login is locked out, and for how many more seconds. Redis being
-// unreachable is an error: the limiter fails closed (the caller answers 503) rather than letting
-// unlimited guesses through. A counter that somehow has no TTL is given one, so it cannot lock
-// the login forever.
-func (s *Service) limited(ctx context.Context, login string) (bool, int, error) {
-	key := failKey(login)
-	n, err := s.cfg.Redis.Get(ctx, key).Int()
-	if errors.Is(err, redis.Nil) {
-		return false, 0, nil
-	}
+// redisWriteTimeout bounds the Redis writes that must finish even if the client has gone away.
+const redisWriteTimeout = 2 * time.Second
+
+// detached returns a context for a security-relevant Redis write: it keeps the request's values
+// but not its cancellation, with a short deadline of its own. The revocation is already committed
+// in Postgres when Announce runs; if a disconnecting client could abort it, the deny key would
+// never be written and the kick never sent, leaving the revoked session's access token usable for
+// up to 15 minutes. The attempt counter's reserve and release use it for the same reason: a
+// half-applied count would be a free guess or a stuck lockout.
+func detached(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(parent), redisWriteTimeout)
+}
+
+// announce is Announce on a detached context (see detached).
+func (s *Service) announce(parent context.Context, sid string) error {
+	ctx, cancel := detached(parent)
+	defer cancel()
+	return Announce(ctx, s.cfg.Redis, sid)
+}
+
+// reserveAttempt counts one login attempt for login and reports whether it is over the limit and,
+// if so, how many seconds to wait. Redis being unreachable is an error: the limiter fails closed
+// (the caller answers 503) rather than letting unlimited guesses through.
+func (s *Service) reserveAttempt(parent context.Context, login string) (over bool, retry int, err error) {
+	ctx, cancel := detached(parent)
+	defer cancel()
+	res, err := reserve.Run(ctx, s.cfg.Redis, []string{failKey(login)}, int(failWindow.Seconds())).Int64Slice()
 	if err != nil {
 		return false, 0, err
 	}
-	ttl, err := s.cfg.Redis.TTL(ctx, key).Result()
-	if err != nil {
-		return false, 0, err
+	if len(res) != 2 {
+		return false, 0, fmt.Errorf("authsvc: reserve script returned %v", res)
 	}
-	if ttl < 0 {
-		if ttl == -1 { // exists, no expiry
-			if err := s.cfg.Redis.Expire(ctx, key, failWindow).Err(); err != nil {
-				return false, 0, err
-			}
-		}
-		ttl = failWindow
-	}
-	if n < maxFailures {
+	if res[0] <= maxFailures {
 		return false, 0, nil
 	}
-	return true, max(1, int((ttl+time.Second-1)/time.Second)), nil
+	ms := time.Duration(res[1]) * time.Millisecond
+	return true, max(1, int((ms+time.Second-1)/time.Second)), nil
+}
+
+// releaseAttempt undoes a reservation for an attempt that was not a failed guess: a correct
+// password, or an error on our side before the password was judged.
+func (s *Service) releaseAttempt(parent context.Context, login string) {
+	ctx, cancel := detached(parent)
+	defer cancel()
+	if err := release.Run(ctx, s.cfg.Redis, []string{failKey(login)}).Err(); err != nil {
+		slog.Error("auth: release login attempt", "err", err)
+	}
 }
 
 // verify checks pw against hash on one of the derivation slots. A user who is unknown, disabled
@@ -233,8 +273,8 @@ func (s *Service) verify(ctx context.Context, hash string, real bool, pw string)
 	return auth.VerifyPassword(hash, pw), nil
 }
 
-// login: normalize -> rate check -> look up -> verify (dummy for unknown/disabled) -> on failure
-// count it -> create the session. A login name that cannot be valid is plain invalid_credentials
+// login: normalize -> reserve an attempt (429 if over the limit) -> look up -> verify (dummy for
+// unknown/disabled) -> keep the reservation on failure, release it on success -> create the session. A login name that cannot be valid is plain invalid_credentials
 // without a derivation: the name format is public, and no such account can exist.
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	var req loginReq
@@ -251,35 +291,37 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	locked, retry, err := s.limited(ctx, login)
+	over, retry, err := s.reserveAttempt(ctx, login)
 	if err != nil {
 		slog.Error("auth: rate limiter unavailable", "err", err)
 		fail(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
-	if locked {
+	if over {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		fail(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
+	// From here the attempt is reserved. It stays counted only if the password turns out wrong;
+	// every other way out gives it back.
 	u, err := s.cfg.Store.UserForLogin(ctx, login)
 	if err != nil && !errors.Is(err, postgres.ErrNoUser) {
+		s.releaseAttempt(ctx, login)
 		internalErr(w, "look up user", err)
 		return
 	}
 	real := err == nil && !u.Disabled && u.PasswordHash != ""
 	ok, err := s.verify(ctx, u.PasswordHash, real, req.Password)
 	if err != nil {
-		fail(w, http.StatusServiceUnavailable, "unavailable") // the client went away while waiting
+		s.releaseAttempt(ctx, login) // the client went away while waiting for a slot
+		fail(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
 	if !ok {
-		if err := incrFail.Run(ctx, s.cfg.Redis, []string{failKey(login)}, int(failWindow.Seconds())).Err(); err != nil {
-			slog.Error("auth: count failed login", "err", err)
-		}
 		fail(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
+	s.releaseAttempt(ctx, login)
 	refresh, hash, err := newRefreshToken()
 	if err != nil {
 		internalErr(w, "generate refresh token", err)
@@ -360,7 +402,7 @@ func (s *Service) refresh(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &reuse):
 		slog.Warn("auth: refresh token reuse, session revoked", "sid", reuse.SessionID)
-		if aerr := Announce(ctx, s.cfg.Redis, reuse.SessionID); aerr != nil {
+		if aerr := s.announce(ctx, reuse.SessionID); aerr != nil {
 			slog.Error("auth: announce reuse revocation", "sid", reuse.SessionID, "err", aerr)
 		}
 		fail(w, http.StatusUnauthorized, "session_ended")
@@ -395,7 +437,7 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, "revoke session", err)
 		return
 	}
-	if err := Announce(ctx, s.cfg.Redis, c.Sid); err != nil {
+	if err := s.announce(ctx, c.Sid); err != nil {
 		slog.Error("auth: announce logout", "sid", c.Sid, "err", err)
 		fail(w, http.StatusServiceUnavailable, "unavailable")
 		return

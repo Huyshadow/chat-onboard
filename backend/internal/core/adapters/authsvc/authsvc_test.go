@@ -524,6 +524,96 @@ func TestArgonConcurrencyIsBounded(t *testing.T) {
 	}
 }
 
+// TestRateLimitHoldsUnderConcurrency: the attempt is counted before the password is checked, so a
+// burst of parallel wrong guesses cannot all slip past the limit. At most five may be judged
+// (401); every other one is refused (429) without Argon2 work.
+func TestRateLimitHoldsUnderConcurrency(t *testing.T) {
+	e := newEnv(t)
+	login := e.user("alice")
+	const n = 20
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = e.login(login, "wrong", "web-1").Code
+		}()
+	}
+	wg.Wait()
+	var unauthorized, limited int
+	for _, c := range codes {
+		switch c {
+		case 401:
+			unauthorized++
+		case 429:
+			limited++
+		default:
+			t.Fatalf("unexpected status %d in %v", c, codes)
+		}
+	}
+	if unauthorized > maxFailures || limited < n-maxFailures || limited == 0 {
+		t.Fatalf("%d x 401, %d x 429 of %d concurrent wrong logins; want at most %d x 401 and the rest 429",
+			unauthorized, limited, n, maxFailures)
+	}
+}
+
+// TestSuccessfulLoginsAreNotCounted: a correct password gives its reservation back, so many good
+// logins never lock the account, and the counter is gone afterwards.
+func TestSuccessfulLoginsAreNotCounted(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	login := e.user("alice")
+	for i := range 8 {
+		if w := e.login(login, testPassword, fmt.Sprintf("web-%d", i)); w.Code != 200 {
+			t.Fatalf("login %d = %d %s", i, w.Code, w.Body)
+		}
+	}
+	if n, _ := e.rdb.Exists(ctx, "auth:fail:"+login).Result(); n != 0 {
+		t.Fatal("successful logins left a failure counter behind")
+	}
+	// A success after two failures leaves exactly those two failures, with the window untouched.
+	other := e.user("bob")
+	e.login(other, "wrong", "d")
+	e.login(other, "wrong", "d")
+	ttlBefore, _ := e.rdb.TTL(ctx, "auth:fail:"+other).Result()
+	if w := e.login(other, testPassword, "d"); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	if got, _ := e.rdb.Get(ctx, "auth:fail:"+other).Int(); got != 2 {
+		t.Fatalf("counter after fail, fail, success = %d, want 2", got)
+	}
+	if ttl, _ := e.rdb.TTL(ctx, "auth:fail:"+other).Result(); ttl <= 0 || ttl > ttlBefore {
+		t.Fatalf("ttl %v after release, was %v: release must not recreate or extend it", ttl, ttlBefore)
+	}
+}
+
+// TestRevocationWritesSurviveCancelledRequest: refresh reuse has already committed the revocation
+// in Postgres when the kick is sent. If the client has hung up, the deny key and the publish must
+// still happen, or the dead session's access token would work for up to 15 minutes.
+func TestRevocationWritesSurviveCancelledRequest(t *testing.T) {
+	e := newEnv(t)
+	kicks := e.subscribe()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := e.svc.announce(ctx, "sid-cancelled"); err != nil {
+		t.Fatalf("announce on a cancelled request context: %v", err)
+	}
+	if n, _ := e.rdb.Exists(context.Background(), RevokedKey("sid-cancelled")).Result(); n != 1 {
+		t.Fatal("deny key missing after a cancelled request")
+	}
+	wantKick(t, kicks, "sid-cancelled")
+
+	// The attempt counter is reserved and released the same way.
+	if over, _, err := e.svc.reserveAttempt(ctx, "ghost"); err != nil || over {
+		t.Fatalf("reserve on a cancelled context = %v, %v", over, err)
+	}
+	e.svc.releaseAttempt(ctx, "ghost")
+	if n, _ := e.rdb.Exists(context.Background(), "auth:fail:ghost").Result(); n != 0 {
+		t.Fatal("release on a cancelled context left the counter behind")
+	}
+}
+
 func TestCleanupStopsWithContext(t *testing.T) {
 	e := newEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
