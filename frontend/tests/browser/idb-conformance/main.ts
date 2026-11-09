@@ -1,6 +1,9 @@
 // Runs the framework-free conformance cases against the browser's real IndexedDB; the Playwright spec reads the results.
 import { CASES, type Check } from '../../contract/chat-persistence/cases';
 import { createIndexedDbBackend } from '../../contract/chat-persistence/indexeddb-backend';
+import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
+import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
+import { createLogger } from '../../../src/platform/logger';
 
 interface CaseResult {
   name: string;
@@ -23,7 +26,29 @@ const check: Check = {
   },
 };
 
-const state: Window['__idbConformance'] = { done: false, total: CASES.length, results: [] };
+// Needs a real second connection, which the SQLite backends in the shared CASES do not have.
+const BROWSER_ONLY: { name: string; run(): Promise<void> }[] = [
+  {
+    name: 'a version upgrade from another connection closes the store and fires onClosed',
+    async run() {
+      const dbName = `chat-onclosed-${crypto.randomUUID()}`;
+      const store = await openIndexedDbStore({ idb: indexedDB, keyRange: IDBKeyRange, dbName, sources: createBlobSourceRegistry(), log: createLogger([]) });
+      let closed = false;
+      store.onClosed(() => { closed = true; });
+      const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(dbName, 2);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(new Error('upgrade blocked: the store did not close on versionchange'));
+      });
+      upgraded.close();
+      indexedDB.deleteDatabase(dbName);
+      check.ok(closed, 'onClosed was not called');
+    },
+  },
+];
+
+const state: Window['__idbConformance'] = { done: false, total: CASES.length + BROWSER_ONLY.length, results: [] };
 window.__idbConformance = state;
 
 async function runAll(): Promise<void> {
@@ -36,6 +61,14 @@ async function runAll(): Promise<void> {
       state.results.push({ name: c.name, ok: false, error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
     } finally {
       await backend.dispose();
+    }
+  }
+  for (const c of BROWSER_ONLY) {
+    try {
+      await c.run();
+      state.results.push({ name: c.name, ok: true });
+    } catch (error) {
+      state.results.push({ name: c.name, ok: false, error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
     }
   }
   state.done = true;

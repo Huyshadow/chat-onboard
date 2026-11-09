@@ -50,7 +50,7 @@ test('the chat persistence cases pass on real Chromium IndexedDB', async () => {
       expect(pageErrors).toEqual([]);
       expect(results.filter((r) => !r.ok)).toEqual([]);
       expect(results.length).toBe(total);
-      expect(results.length).toBe(16);
+      expect(results.length).toBe(17);
     } finally {
       await browser.close();
     }

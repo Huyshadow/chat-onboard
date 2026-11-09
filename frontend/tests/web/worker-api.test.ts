@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import { createWebSessionApplication, WEB_SESSION_LIMITS } from '../../src/chat/application/web-session';
+import type { WebSessionEngine } from '../../src/chat/application/web-session-ports';
+import { createWorkerChatApi } from '../../src/renderer/features/chat/adapters/web/worker-api';
+import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
+import type { OutboxEntry, StoredMessage } from '../../src/shared/domain/chat-domain';
+import { MAX_SNAPSHOT_MESSAGES } from '../../src/shared/limits';
+import { SIGNED_OUT } from '../../src/shared/web-chat';
+import type { FromWorker, ToWorker } from '../../src/shared/web-worker-protocol';
+
+class FakeWorker extends EventTarget {
+  posted: ToWorker[] = [];
+  postMessage(message: ToWorker) { this.posted.push(message); }
+  emit(data: unknown) { this.dispatchEvent(Object.assign(new Event('message'), { data })); }
+  fail(type: 'error' | 'messageerror') { this.dispatchEvent(new Event(type)); }
+}
+
+function setup() {
+  const worker = new FakeWorker();
+  const api = createWorkerChatApi(worker);
+  return { worker, api };
+}
+
+const stored = (seq: number, convId = 1): StoredMessage => ({ convId, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `message ${seq}`, ts: seq });
+const view = (m: StoredMessage): ChatViewMessage => ({ key: `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent', attachment: null });
+const pendingView = (key: string, state: 'pending' | 'failed' = 'pending', convId = 1): ChatViewMessage => ({ key, convId, seq: null, sender: 'alice', body: `body ${key}`, ts: 1_000, state, attachment: null });
+const head = (messages: ChatViewMessage[], convs = [1]): ChatViewSnapshot => ({ state: 'online', user: 'alice', server: 'localhost:7001', node: 'cs-test', conversations: convs, messages });
+const snapshotMessage = (messages: ChatViewMessage[], convs = [1]): FromWorker => {
+  const byConv: Record<string, ChatViewMessage[]> = {};
+  for (const id of convs) byConv[id] = messages.filter((m) => m.convId === id);
+  return { type: 'snapshot', snapshot: head(messages, convs), byConv };
+};
+
+describe('worker chat api', () => {
+  it('keeps the page and the bridge on the same snapshot limit', () => {
+    expect(MAX_SNAPSHOT_MESSAGES).toBe(WEB_SESSION_LIMITS.snapshotMessages);
+  });
+
+  it('shows the signed-out view until the worker says otherwise', async () => {
+    expect(await setup().api.snapshot()).toEqual(SIGNED_OUT);
+  });
+
+  it('equals a fresh attach after a snapshot and two deltas', async () => {
+    const { worker, api } = setup();
+    const sent = Array.from({ length: 305 }, (_, i) => stored(i + 1));
+    const pending: OutboxEntry = { clientMsgId: 'p1', convId: 1, body: 'body p1', ts: 1_000, state: 'pending' };
+    const engine: WebSessionEngine = {
+      convs: new Map([[1, { cursor: 0, lastSeq: 0, readSeq: 0, above: new Set<number>() }]]),
+      outbox: new Map([[pending.clientMsgId, pending]]),
+      queueSend: () => Promise.resolve(true),
+      retry: () => false,
+    };
+    const memory = { messages: new Map<string, StoredMessage>(), requests: new Map() };
+    const fresh = createWebSessionApplication({ user: 'alice', server: 'localhost:7001', engine, clock: { next: () => '1' }, memory, connection: () => ({ state: 'online', node: 'cs-test' }), stop: () => {} });
+    for (const m of sent) fresh.recordMessage(m);
+
+    worker.emit(snapshotMessage(sent.slice(0, 205).map(view)));
+    worker.emit({ type: 'delta', upsert: sent.slice(205, 255).map(view), remove: [] });
+    worker.emit({ type: 'delta', upsert: [...sent.slice(255).map(view), pendingView('p1')], remove: [] });
+    const expected = fresh.snapshot(1);
+    expect(expected.messages).toHaveLength(MAX_SNAPSHOT_MESSAGES);
+    expect(await api.snapshot(1)).toEqual(expected);
+  });
+
+  it('updates a message in place when its state changes', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1)), pendingView('p1'), pendingView('p2')]));
+    worker.emit({ type: 'delta', upsert: [pendingView('p1', 'failed')], remove: [] });
+    const { messages } = await api.snapshot(1);
+    expect(messages.map((m) => [m.key, m.state])).toEqual([['1:1', 'sent'], ['p1', 'failed'], ['p2', 'pending']]);
+  });
+
+  it('moves a pending message to the sent ones when the same key arrives sent', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1)), pendingView('p1')]));
+    worker.emit({ type: 'delta', upsert: [{ ...view(stored(2)), key: 'p1', sender: 'alice' }, view(stored(3))], remove: [] });
+    expect((await api.snapshot(1)).messages.map((m) => [m.key, m.state])).toEqual([['1:1', 'sent'], ['p1', 'sent'], ['1:3', 'sent']]);
+  });
+
+  it('drops removed keys', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1)), pendingView('p1')]));
+    worker.emit({ type: 'delta', upsert: [], remove: ['p1', 'unknown'] });
+    expect((await api.snapshot(1)).messages.map((m) => m.key)).toEqual(['1:1']);
+  });
+
+  it('applies a delta conversation list', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1))]));
+    worker.emit({ type: 'delta', upsert: [view(stored(1, 7))], remove: [], conversations: [1, 7] });
+    expect((await api.snapshot()).conversations).toEqual([1, 7]);
+  });
+
+  it('filters by conversation and a later snapshot replaces only the conversations it names', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1)), view(stored(2)), view(stored(1, 2))], [1, 2]));
+    expect((await api.snapshot(2)).messages.map((m) => m.key)).toEqual(['2:1']);
+    worker.emit({ type: 'snapshot', snapshot: head([view(stored(9))], [1, 2]), byConv: { 1: [view(stored(9))] } });
+    expect((await api.snapshot()).messages.map((m) => m.key)).toEqual(['1:9', '2:1']);
+  });
+
+  it('follows status changes in state and node', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1))]));
+    worker.emit({ type: 'status', state: 'syncing', node: null });
+    expect(await api.snapshot(1)).toMatchObject({ state: 'syncing', node: null, user: 'alice' });
+  });
+
+  it('returns to the signed-out view when the worker reports off', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1))]));
+    worker.emit({ type: 'status', state: 'off' });
+    expect(await api.snapshot(1)).toEqual(SIGNED_OUT);
+  });
+
+  it('reports every status to subscribers, replays the latest one, and stops after unsubscribe', () => {
+    const { worker, api } = setup();
+    const seen: string[] = [];
+    worker.emit({ type: 'status', state: 'elsewhere' });
+    const off = api.onStatus((s) => seen.push(s.state));
+    worker.emit({ type: 'status', state: 'online', node: 'cs' });
+    off();
+    worker.emit({ type: 'status', state: 'offline' });
+    expect(seen).toEqual(['elsewhere', 'online']);
+  });
+
+  it('posts an action with an id and resolves the local view once the worker replies ok', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1))]));
+    const action = { type: 'send', convId: 1, body: 'hi', requestKey: 'k1' } as const;
+    const result = api.action(action, 1);
+    expect(worker.posted).toHaveLength(1);
+    const posted = worker.posted[0] as Extract<ToWorker, { type: 'action' }>;
+    expect(posted).toMatchObject({ type: 'action', action, convId: 1 });
+    worker.emit({ type: 'delta', upsert: [pendingView('p1')], remove: [] });
+    worker.emit({ type: 'reply', id: posted.id, ok: true });
+    expect((await result).messages.map((m) => m.key)).toEqual(['1:1', 'p1']);
+  });
+
+  it('rejects with the worker error when a reply is not ok', async () => {
+    const { worker, api } = setup();
+    const result = api.action({ type: 'retry', clientMsgId: 'p1' });
+    const { id } = worker.posted[0] as Extract<ToWorker, { type: 'action' }>;
+    worker.emit({ type: 'reply', id, ok: false, error: 'Nothing to retry.' });
+    await expect(result).rejects.toThrow('Nothing to retry.');
+  });
+
+  it('gives each action its own id and ignores a reply nobody waits for', async () => {
+    const { worker, api } = setup();
+    const first = api.action({ type: 'retry', clientMsgId: 'a' });
+    const second = api.action({ type: 'retry', clientMsgId: 'b' });
+    const ids = worker.posted.map((m) => (m as Extract<ToWorker, { type: 'action' }>).id);
+    expect(new Set(ids).size).toBe(2);
+    worker.emit({ type: 'reply', id: 9999, ok: false, error: 'stray' });
+    worker.emit({ type: 'reply', id: ids[1]!, ok: true });
+    worker.emit({ type: 'reply', id: ids[0]!, ok: true });
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+  });
+
+  it('attaches on configure and signs out without clearing local data', async () => {
+    const { worker, api } = setup();
+    await api.action({ type: 'configure', user: 'alice', server: 'localhost:7001' });
+    await api.action({ type: 'signOut' });
+    expect(worker.posted).toEqual([
+      { type: 'attach', user: 'alice', server: 'localhost:7001' },
+      { type: 'signOut', clearLocal: false },
+    ]);
+  });
+
+  it('posts useHere', () => {
+    const { worker, api } = setup();
+    api.useHere();
+    expect(worker.posted).toEqual([{ type: 'useHere' }]);
+  });
+
+  it.each(['error', 'messageerror'] as const)('turns a worker %s into an error status and fails waiting actions', async (type) => {
+    const { worker, api } = setup();
+    const seen: Extract<FromWorker, { type: 'status' }>[] = [];
+    api.onStatus((s) => seen.push(s));
+    const waiting = api.action({ type: 'retry', clientMsgId: 'a' });
+    worker.fail(type);
+    expect(seen.at(-1)).toMatchObject({ type: 'status', state: 'error' });
+    expect(seen.at(-1)?.message).toBeTruthy();
+    await expect(waiting).rejects.toThrow();
+  });
+
+  it('ignores messages that do not parse', async () => {
+    const { worker, api } = setup();
+    const seen: unknown[] = [];
+    api.onStatus((s) => seen.push(s));
+    worker.emit(snapshotMessage([view(stored(1))]));
+    worker.emit({ type: 'delta', upsert: 'nope', remove: [] });
+    worker.emit({ type: 'snapshot', snapshot: { state: 'weird' }, byConv: {} });
+    worker.emit({ type: 'status', state: 'bogus' });
+    worker.emit('hello');
+    worker.emit(null);
+    expect((await api.snapshot(1)).messages.map((m) => m.key)).toEqual(['1:1']);
+    expect(seen).toEqual([]);
+  });
+});

@@ -3,6 +3,8 @@
 /** The server's cap on a message body (backend router.MaxBody). */
 export const MAX_CHAT_BODY = 4_000;
 export const CHAT_PAGE = 200;
+/** Most messages one browser snapshot carries; the bridge and the page's local view both cut to it. */
+export const MAX_SNAPSHOT_MESSAGES = 300;
 export const MAX_QUERY_CHARS = 200;
 export const MAX_CHAT_SEARCH_HITS = 50;
 export const CHAT_SEARCH_PAGE = 200;

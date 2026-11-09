@@ -75,6 +75,35 @@ describe('chat-session store', () => {
     store.close();
   });
 
+  it('S6 forget reports a blocked delete, and the session record is still removed', async () => {
+    const deps = makeDeps();
+    const store = await openChatSessionStore(deps);
+    const first = await store.resolve('alice', SERVER);
+
+    // Another tab's connection that never closes on versionchange: the delete stays blocked.
+    const open = deps.idb.open(first.dbName, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('rows', { keyPath: 'id' });
+    const held = await done(open);
+
+    await expect(store.forget('alice', SERVER, { blockedMs: 50 })).rejects.toThrow('chat store delete blocked by another tab');
+
+    const next = await store.resolve('alice', SERVER);
+    expect(next.deviceId).not.toBe(first.deviceId);
+    held.close();
+    store.close();
+  });
+
+  it('S7 peek never creates a record', async () => {
+    const store = await openChatSessionStore(makeDeps());
+    expect(await store.peek('alice', SERVER)).toBeNull();
+    const created = await store.resolve('alice', SERVER);
+    expect(created.deviceId).toBe('web-id1');
+    expect(await store.peek('alice', SERVER)).toEqual(created);
+    await store.forget('alice', SERVER);
+    expect(await store.peek('alice', SERVER)).toBeNull();
+    store.close();
+  });
+
   it('S5 records carry exactly the four documented keys', async () => {
     const store = await openChatSessionStore(makeDeps());
     const record = await store.resolve('alice', SERVER);

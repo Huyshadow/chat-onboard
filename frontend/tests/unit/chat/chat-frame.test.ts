@@ -7,9 +7,9 @@ const hello = encodeFrame(FrameType.Hello, { v: 1, user: 'bob', device: 'pc' });
 describe('encodeFrame', () => {
   it('writes [u32 BE length][type][JSON], length counting the type byte', () => {
     const body = Buffer.from(JSON.stringify({ v: 1, user: 'bob', device: 'pc' }));
-    expect(hello.readUInt32BE(0)).toBe(body.length + 1);
+    expect(new DataView(hello.buffer).getUint32(0)).toBe(body.length + 1);
     expect(hello[4]).toBe(1);
-    expect(hello.subarray(5).equals(body)).toBe(true);
+    expect(Array.from(hello.subarray(5))).toEqual(Array.from(body));
   });
 
   it('matches the Go type numbering', () => {
@@ -49,6 +49,44 @@ describe('FrameDecoder', () => {
   it('rejects a body that is not JSON', () => {
     const bad = Buffer.concat([Buffer.from([0, 0, 0, 3, 7]), Buffer.from('{x')]);
     expect(() => new FrameDecoder().push(bad)).toThrow(FrameError);
+  });
+});
+
+const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+describe('frame codec golden bytes', () => {
+  it('encodes a Ping to the exact wire bytes', () => {
+    expect(Array.from(encodeFrame(FrameType.Ping, {}))).toEqual([0, 0, 0, 3, 3, 123, 125]);
+  });
+
+  it('encodes a non-ASCII Send to the exact wire bytes (UTF-8, length counts bytes)', () => {
+    expect(toHex(encodeFrame(FrameType.Send, { body: 'Xin chào 👋' }))).toBe(
+      '0000001a057b22626f6479223a2258696e206368c3a06f20f09f918b227d',
+    );
+  });
+
+  const ping = encodeFrame(FrameType.Ping, {});
+  const send = encodeFrame(FrameType.Send, { body: 'Xin chào 👋' });
+  const expected = [
+    { type: FrameType.Ping, payload: {} },
+    { type: FrameType.Send, payload: { body: 'Xin chào 👋' } },
+  ];
+
+  it('decodes two frames delivered in one chunk', () => {
+    expect(new FrameDecoder().push(Buffer.concat([ping, send]))).toEqual(expected);
+  });
+
+  it('decodes a frame fed one byte at a time', () => {
+    const decoder = new FrameDecoder();
+    const out = [...send].flatMap((byte) => decoder.push(Buffer.from([byte])));
+    expect(out).toEqual([expected[1]]);
+  });
+
+  it('decodes a frame split after 3 bytes and the rest, alongside a merged neighbour', () => {
+    const stream = Buffer.concat([ping, send]);
+    const decoder = new FrameDecoder();
+    const out = [...decoder.push(stream.subarray(0, 3)), ...decoder.push(stream.subarray(3))];
+    expect(out).toEqual(expected);
   });
 });
 

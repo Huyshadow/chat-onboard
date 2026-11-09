@@ -12,11 +12,19 @@ export interface IndexedDbStoreDeps {
   dbName: string;
   sources: BlobSourceRegistry;
   log: Logger;
+  /** True: bump `meta.writerEpoch` on open and abort any append or save once a newer holder has bumped it again. */
+  fenced?: boolean;
 }
 
-export type IndexedDbStore = ChatPersistence & ChatHistory & { close(): void };
+type WriteOutcome = 'ok' | 'fenced' | 'failed';
 
-function openDb(idb: IDBFactory, dbName: string): Promise<IDBDatabase> {
+export type IndexedDbStore = ChatPersistence & ChatHistory & {
+  close(): void;
+  /** Fires once when another connection (a newer tab, `deleteDatabase`) forces this one closed; never for our own `close()`. */
+  onClosed(cb: () => void): () => void;
+};
+
+function openDb(idb: IDBFactory, dbName: string, onVersionChange: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = idb.open(dbName, CHAT_DB_VERSION);
     request.onupgradeneeded = (event) => upgradeChatDb(request.result, event.oldVersion);
@@ -33,7 +41,10 @@ function openDb(idb: IDBFactory, dbName: string): Promise<IDBDatabase> {
         db.close();
         return;
       }
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => {
+        db.close();
+        onVersionChange();
+      };
       resolve(db);
     };
   });
@@ -72,12 +83,32 @@ async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<Pe
   };
 }
 
+async function claimWriterEpoch(db: IDBDatabase): Promise<number> {
+  const tx = db.transaction(['meta'], 'readwrite', { durability: 'strict' });
+  const finished = committed(tx);
+  const meta = tx.objectStore('meta');
+  const row = await done(meta.get('writerEpoch') as IDBRequest<MetaRow | undefined>);
+  const epoch = (row?.k === 'writerEpoch' ? row.v : 0) + 1;
+  meta.put({ k: 'writerEpoch', v: epoch } satisfies MetaRow);
+  await finished;
+  return epoch;
+}
+
 /** Browser chat store. Accepted writes share one queue so a later save cannot rewind an append. */
 export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<IndexedDbStore> {
-  const { idb, keyRange, dbName, sources, log } = deps;
-  const db = await openDb(idb, dbName);
+  const { idb, keyRange, dbName, sources, log, fenced = false } = deps;
+  const closedListeners = new Set<() => void>();
+  let closedExternally = false;
+  const db = await openDb(idb, dbName, () => {
+    if (closedExternally) return;
+    closedExternally = true;
+    log.info('chat.store_closed', {});
+    for (const listener of [...closedListeners]) listener();
+  });
   let current: PersistenceSnapshot;
+  let epoch = 0;
   try {
+    if (fenced) epoch = await claimWriterEpoch(db);
     current = await readAll(db, sources);
   } catch (error) {
     db.close();
@@ -90,12 +121,29 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     return result;
   };
 
-  async function appendPage(captured: AppendBatch): Promise<boolean> {
+  /** First request of a fenced write: aborts the whole transaction, including puts queued after it, once a newer holder owns the epoch. */
+  function guardEpoch(tx: IDBTransaction): () => boolean {
+    let tripped = false;
+    if (fenced) {
+      const request = tx.objectStore('meta').get('writerEpoch') as IDBRequest<MetaRow | undefined>;
+      request.onsuccess = () => {
+        const row = request.result;
+        if (row?.k === 'writerEpoch' && row.v === epoch) return;
+        tripped = true;
+        tx.abort();
+      };
+    }
+    return () => tripped;
+  }
+
+  async function appendPage(captured: AppendBatch): Promise<WriteOutcome> {
     let tx: IDBTransaction | undefined;
     let finished: Promise<void> | undefined;
+    let wasFenced = () => false;
     try {
-      tx = db.transaction(['messages', 'convs'], 'readwrite', { durability: 'strict' });
+      tx = db.transaction(fenced ? ['messages', 'convs', 'meta'] : ['messages', 'convs'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
+      wasFenced = guardEpoch(tx);
       const messages = tx.objectStore('messages');
       for (const message of captured.messages) {
         const request = messages.add(message);
@@ -108,11 +156,11 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       }
       tx.objectStore('convs').put({ convId: captured.convId, ...captured.proposed } satisfies ConvRow);
       await finished;
-      return true;
+      return 'ok';
     } catch {
       try { tx?.abort(); } catch { /* already finished */ }
       finished?.catch(() => undefined);
-      return false;
+      return wasFenced() ? 'fenced' : 'failed';
     }
   }
 
@@ -139,12 +187,14 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     };
   }
 
-  async function savePage(rows: { convs: ConvRow[]; outbox: OutboxRow[]; recent: [string, string][] }, last: number): Promise<boolean> {
+  async function savePage(rows: { convs: ConvRow[]; outbox: OutboxRow[]; recent: [string, string][] }, last: number): Promise<WriteOutcome> {
     let tx: IDBTransaction | undefined;
     let finished: Promise<void> | undefined;
+    let wasFenced = () => false;
     try {
       tx = db.transaction(['convs', 'outbox', 'meta'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
+      wasFenced = guardEpoch(tx);
       const convs = tx.objectStore('convs');
       for (const row of rows.convs) convs.put(row);
       const outbox = tx.objectStore('outbox');
@@ -154,11 +204,11 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       meta.put({ k: 'lastClientId', v: last } satisfies MetaRow);
       meta.put({ k: 'recentRequests', v: rows.recent } satisfies MetaRow);
       await finished;
-      return true;
+      return 'ok';
     } catch {
       try { tx?.abort(); } catch { /* already finished */ }
       finished?.catch(() => undefined);
-      return false;
+      return wasFenced() ? 'fenced' : 'failed';
     }
   }
 
@@ -196,8 +246,10 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const captured: AppendBatch = { ...batch, messages: batch.messages.map((message) => ({ ...message, ...(message.attachment && { attachment: { ...message.attachment } }) })), proposed: { ...batch.proposed } };
       const identity = { batchId: captured.batchId, generation: captured.generation, observedConversationRevision: captured.observedConversationRevision };
       return serialize(async () => {
-        if (await appendPage(captured)) return { ...identity, ok: true, committed: { ...captured.proposed } };
-        log.error('chat.append_failed', { convId: captured.convId, count: captured.messages.length, code: 'E_IDB' });
+        const outcome = await appendPage(captured);
+        if (outcome === 'ok') return { ...identity, ok: true, committed: { ...captured.proposed } };
+        if (outcome === 'fenced') log.warn('chat.writer_fenced', { epoch });
+        else log.error('chat.append_failed', { convId: captured.convId, count: captured.messages.length, code: 'E_IDB' });
         return { ...identity, ok: false };
       });
     },
@@ -207,8 +259,10 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         if (captured.convs.size > MAX_DAL_CONVS) log.warn('chat.convs_capped', { dropped: captured.convs.size - MAX_DAL_CONVS, cap: MAX_DAL_CONVS });
         const rows = toRows(captured);
         if (!rows) return { ok: false };
-        if (!(await savePage(rows, captured.ids.last))) {
-          log.error('chat.state_save_failed', { code: 'E_IDB' });
+        const outcome = await savePage(rows, captured.ids.last);
+        if (outcome !== 'ok') {
+          if (outcome === 'fenced') log.warn('chat.writer_fenced', { epoch });
+          else log.error('chat.state_save_failed', { code: 'E_IDB' });
           return { ok: false };
         }
         // Only a committed save changes what load() returns.
@@ -223,5 +277,9 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     async flush() { await writes; },
     readHistory: readPage,
     close() { db.close(); },
+    onClosed(cb) {
+      closedListeners.add(cb);
+      return () => { closedListeners.delete(cb); };
+    },
   };
 }

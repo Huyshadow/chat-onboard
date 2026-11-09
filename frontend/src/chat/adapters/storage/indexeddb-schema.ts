@@ -22,7 +22,10 @@ export interface ConvRow {
   readSeq: number;
 }
 
-export type MetaRow = { k: 'lastClientId'; v: number } | { k: 'recentRequests'; v: [string, string][] };
+export type MetaRow =
+  | { k: 'lastClientId'; v: number }
+  | { k: 'recentRequests'; v: [string, string][] }
+  | { k: 'writerEpoch'; v: number };
 
 export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   if (oldVersion < 1) {

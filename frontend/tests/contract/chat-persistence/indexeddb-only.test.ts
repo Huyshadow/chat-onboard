@@ -1,5 +1,5 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openChatSessionStore } from '../../../src/chat/adapters/storage/chat-session-store';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
 import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
@@ -50,6 +50,29 @@ describe('indexeddb only', () => {
     store.close();
   });
 
+  it('versionchange fires onClosed once, logs chat.store_closed, and later writes fail', async () => {
+    const idb = new IDBFactory();
+    const events: Record<string, unknown>[] = [];
+    const log = createLogger([(line) => { const { ts: _ts, level: _level, ...rest } = JSON.parse(line) as Record<string, unknown>; events.push(rest); }]);
+    const store = await openIndexedDbStore({ ...deps(idb, 'chat-vc-signal'), log });
+    const closed = vi.fn();
+    store.onClosed(closed);
+    (await openRaw(idb, 'chat-vc-signal', 2)).close();
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(events).toContainEqual({ event: 'chat.store_closed' });
+    expect((await store.append(batch(1, [msg(1, 1)], 1))).ok).toBe(false);
+  });
+
+  it('close() does not fire onClosed (only external closes are reported)', async () => {
+    const idb = new IDBFactory();
+    const store = await openIndexedDbStore(deps(idb, 'chat-own-close'));
+    const closed = vi.fn();
+    store.onClosed(closed);
+    store.close();
+    await tick();
+    expect(closed).not.toHaveBeenCalled();
+  });
+
   it('a blocked open that later succeeds leaves no connection open', async () => {
     const { idb, closed } = blockedThenOpenedFactory();
     await expect(openIndexedDbStore(deps(idb, 'chat-blocked'))).rejects.toThrow('chat store upgrade blocked by another tab');
@@ -62,6 +85,68 @@ describe('indexeddb only', () => {
     await expect(openChatSessionStore({ idb, now: () => 1, newId: () => 'x' })).rejects.toThrow('chat store upgrade blocked by another tab');
     await tick();
     expect(closed()).toBe(1);
+  });
+
+  describe('writer epoch fence', () => {
+    const capture = () => {
+      const events: Record<string, unknown>[] = [];
+      const log = createLogger([(line) => { const { ts: _ts, level: _level, ...rest } = JSON.parse(line) as Record<string, unknown>; events.push(rest); }]);
+      return { events, log };
+    };
+
+    it('stale epoch save aborts and leaves the new holder\'s outbox intact', async () => {
+      const idb = new IDBFactory();
+      const { events, log } = capture();
+      const stale = await openIndexedDbStore({ ...deps(idb, 'chat-fence-save'), log, fenced: true });
+      expect(await stale.save(snapshot({ 1: { cursor: 0, lastSeq: 0, readSeq: 0 } }, [entry('a1')]))).toEqual({ ok: true });
+
+      const holder = await openIndexedDbStore({ ...deps(idb, 'chat-fence-save'), fenced: true });
+      expect(await holder.save(snapshot({ 1: { cursor: 0, lastSeq: 0, readSeq: 0 } }, [entry('b1')]))).toEqual({ ok: true });
+
+      expect(await stale.save(snapshot({ 1: { cursor: 0, lastSeq: 0, readSeq: 0 } }, []))).toEqual({ ok: false });
+      expect(events).toContainEqual({ event: 'chat.writer_fenced', epoch: 1 });
+      expect(events.some((e) => e.event === 'chat.state_save_failed')).toBe(false);
+
+      const again = await openIndexedDbStore(deps(idb, 'chat-fence-save'));
+      expect([...(await again.load()).outbox.keys()]).toEqual(['b1']);
+      again.close();
+      holder.close();
+      stale.close();
+    });
+
+    it('stale epoch append aborts and does not rewind the cursor', async () => {
+      const idb = new IDBFactory();
+      const { events, log } = capture();
+      const stale = await openIndexedDbStore({ ...deps(idb, 'chat-fence-append'), log, fenced: true });
+      expect((await stale.append(batch(1, [msg(1, 1)], 1))).ok).toBe(true);
+
+      const holder = await openIndexedDbStore({ ...deps(idb, 'chat-fence-append'), fenced: true });
+      expect((await holder.append(batch(1, [msg(1, 2)], 2, 2))).ok).toBe(true);
+
+      expect((await stale.append(batch(1, [msg(1, 3)], 1, 3))).ok).toBe(false);
+      expect(events).toContainEqual({ event: 'chat.writer_fenced', epoch: 1 });
+      expect(events.some((e) => e.event === 'chat.append_failed')).toBe(false);
+
+      const again = await openIndexedDbStore(deps(idb, 'chat-fence-append'));
+      expect((await again.load()).convs.get(1)?.cursor).toBe(2);
+      expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.seq)).toEqual([1, 2]);
+      again.close();
+      holder.close();
+      stale.close();
+    });
+
+    it('the current holder keeps writing, and unfenced stores ignore the epoch', async () => {
+      const idb = new IDBFactory();
+      const holder = await openIndexedDbStore({ ...deps(idb, 'chat-fence-ok'), fenced: true });
+      expect((await holder.append(batch(1, [msg(1, 1)], 1))).ok).toBe(true);
+      expect(await holder.save(snapshot({ 1: { cursor: 1, lastSeq: 1, readSeq: 0 } }, [entry('k1')]))).toEqual({ ok: true });
+
+      const plain = await openIndexedDbStore(deps(idb, 'chat-fence-ok'));
+      expect((await plain.append(batch(1, [msg(1, 2)], 2, 2))).ok).toBe(true);
+      expect(await plain.save(snapshot({ 1: { cursor: 2, lastSeq: 2, readSeq: 0 } }, []))).toEqual({ ok: true });
+      holder.close();
+      plain.close();
+    });
   });
 
   it('identities are isolated', async () => {

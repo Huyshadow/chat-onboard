@@ -46,9 +46,9 @@ Read `README.md` for commands and `docs/message-flow.md` for the message flow.
 
 - `src/main/` owns Electron lifecycle, privileged APIs and worker composition.
 - `src/preload/` exposes validated desktop APIs to the sandboxed renderer.
-- `src/chat/` owns transport, framing, reconnect and the chat engine.
-- `src/db/` owns the desktop SQLite store. Renderer IndexedDB is a cache.
-- `scripts/web/` owns the browser HTTP bridge; its sessions use temporary memory.
+- `src/chat/` owns transport, framing, reconnect and the chat engine. `session-wiring.ts` is the portable wiring (no Node imports); `runtime.ts` composes it for the desktop worker and `browser-runtime.ts` for the browser Worker.
+- `src/db/` owns the desktop SQLite store. Renderer IndexedDB is a cache. The browser Worker's durable store is its own IndexedDB database.
+- `scripts/web/` owns the loopback WebSocket-to-TCP relay for the browser Worker and the temporary `?bridge=node` HTTP bridge; only the `?bridge=node` sessions use temporary memory.
 - The external backend backend is a separate repository.
 
 ## Verification

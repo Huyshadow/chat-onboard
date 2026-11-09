@@ -12,7 +12,7 @@ test('web: long sent history scrolls inside the thread without scrolling the doc
   let browser: Browser | undefined;
   try {
     const server = `localhost:${await fixture.listen()}`;
-    bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), port: 0 });
+    bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), chatServer: server, port: 0 });
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1280, height: 801 } });
     await page.goto(bridge.url);
@@ -48,7 +48,7 @@ for (const platform of ['web', 'desktop'] as const) {
       const server = `localhost:${await fixture.listen()}`;
       let page;
       if (platform === 'web') {
-        bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), port: 0 });
+        bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), chatServer: server, port: 0 });
         browser = await chromium.launch();
         page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
         await page.goto(bridge.url);
