@@ -509,7 +509,13 @@ func (s *Store) deliverClaimed(ctx context.Context, batch []claimed, fn func(pro
 			// row is claimable as soon as next_try passes.
 			msg := ferr.Error()
 			if len(msg) > maxLastError {
-				msg = msg[:maxLastError]
+				// Keep complete UTF-8 characters: splitting one makes Postgres reject the
+				// settlement instead of releasing the lease and scheduling the retry.
+				end := maxLastError
+				for end > 0 && msg[end]&0xc0 == 0x80 {
+					end--
+				}
+				msg = msg[:end]
 			}
 			if _, err := s.pool.Exec(ctx,
 				`UPDATE outbox SET attempts = attempts + 1, last_error = $4,

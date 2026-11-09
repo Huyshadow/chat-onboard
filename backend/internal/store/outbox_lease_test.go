@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -173,6 +174,35 @@ func TestFailedPublishRecordsError(t *testing.T) {
 	if attempts != 1 || lastErr != "boom" || !unlocked || !later {
 		t.Fatalf("after a failed publish: attempts=%d last_error=%q unlocked=%v next_try_later=%v; want 1, boom, true, true",
 			attempts, lastErr, unlocked, later)
+	}
+}
+
+// A byte limit must not split a Unicode error character: PostgreSQL rejects invalid UTF-8,
+// which would leave the failed row leased instead of recording its retry.
+func TestFailedPublishRecordsUnicodeError(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	if _, _, err := st.Append(ctx, msg(1, 1, "unicode-error-1")); err != nil {
+		t.Fatal(err)
+	}
+	age(t, 5*time.Second)
+	prefix := strings.Repeat("a", maxLastError-1)
+	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(proto.Message) error {
+		return errors.New(prefix + "é")
+	})
+	if err != nil || n != 0 {
+		t.Fatalf("failed Unicode publish: n=%d err=%v, want 0 delivered and no settlement error", n, err)
+	}
+	var attempts int
+	var lastErr string
+	var unlocked, later bool
+	if err := st.pool.QueryRow(ctx,
+		`SELECT attempts, last_error, locked_until IS NULL AND lock_token IS NULL, next_try > now()
+		   FROM outbox WHERE conv_id = 1`).Scan(&attempts, &lastErr, &unlocked, &later); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 || lastErr != prefix || !unlocked || !later {
+		t.Fatalf("Unicode retry: attempts=%d last_error=%q unlocked=%v later=%v", attempts, lastErr, unlocked, later)
 	}
 }
 
