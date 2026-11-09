@@ -26,9 +26,9 @@ All paths are relative to `frontend/`. Run every command from `frontend/`.
 - **Where to run:** `pnpm` commands need the macOS terminal (the repo's `node_modules` were installed on macOS).
 - **Do not push or open PRs** unless the user asks. If asked, follow the root `CLAUDE.md`: stacked draft PRs, and run `gh pr list --head <branch>` first. Suggested stack: (1) tasks 1–2, (2) tasks 3–4, (3) task 5, (4) task 6, (5) tasks 7–9.
 
-## Spec gaps resolved by this plan (confirm with the user before task 4)
+## Spec gaps resolved by this plan (confirmed by the user 2026-11-09)
 
-Tasks 4–7 depend on these. Do not start task 4 until the user has confirmed them.
+Tasks 4–7 depend on these. All eight are confirmed, with `chatServer` kept required (gap 1).
 
 1. **The bridge has no chat server today.** `scripts/web/server.ts` takes the server from the page's `configure` action. §4.6 needs a server-side target, so `startWebServer` gains a required `chatServer` option and `scripts/web/main.ts` reads it from `DESKFLOW_CHAT_SERVER` (fails fast if unset). This also applies to `pnpm web` users who only use `?bridge=node` (documented in task 9). In the Worker path the page's Server field must equal it; otherwise the Worker reports `error` "This bridge relays to <server>." The `?bridge=node` path still uses the page's value.
 2. **`WebChatApi.action` needs a reply.** §4.5 lists Worker → UI `snapshot`, `delta`, `status`. This plan adds `reply { id, ok, error? }` so `action()` can resolve or reject.
@@ -234,7 +234,7 @@ startWebServer(options: { ...; chatServer: string })   // ChatServer.parse at st
   - backpressure, asserted through observable behaviour only (no private `ws` fields such as `_socket`): (a) inject a `connect` returning a stub TCP socket whose `write` returns `false` → after the first message the stub sees no further `write` until it emits `drain`, then the queued bytes arrive in order; (b) a stub TCP socket emitting more than `4 * MAX_FRAME` bytes to a WebSocket client that is not reading → the stub's `pause()` is called, and `resume()` after the client reads.
   - `/api/config` returns `{ chatServer }`.
 - [ ] **Step 2:** Implement with `new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME + 4 })` on `server.on('upgrade')`. Check `req.url` path `/relay`, `Origin === url`, `Host === new URL(url).host`, `sec-fetch-site !== 'cross-site'` before `handleUpgrade`; reject with `HTTP/1.1 403 Forbidden\r\n\r\n` + `socket.destroy()`. One TCP connection per WebSocket; either side closing closes the other. The Origin check is exact, so a page opened as `localhost` instead of the `url` host is rejected; that is intended (document it in task 9).
-- [ ] **Step 3:** `server.ts`: require `chatServer`, add `/api/config`, call `attachRelay`, CSP `connect-src 'self' ws://127.0.0.1:<port>` (built from `url`), and add `worker-src 'self'`. `main.ts`: read `DESKFLOW_CHAT_SERVER`, throw `DESKFLOW_CHAT_SERVER must be set (e.g. localhost:<port>).` if missing, and print the relay target in the startup line. `session.ts` uses `chatServerAddress`. Update `tests/e2e/web-chat.spec.ts` to pass `chatServer: server`.
+- [ ] **Step 3:** `server.ts`: require `chatServer`, add `/api/config`, call `attachRelay`, CSP `connect-src 'self' ws://127.0.0.1:<port>` (built from `url`), and add `worker-src 'self'`. `main.ts`: read `DESKFLOW_CHAT_SERVER`, throw `DESKFLOW_CHAT_SERVER must be set (e.g. localhost:<port>).` if missing, and print the relay target in the startup line. `session.ts` uses `chatServerAddress`. Update every `startWebServer` caller to pass `chatServer`: `tests/e2e/web-chat.spec.ts` (`chatServer: server`), `tests/e2e/chat-layout.spec.ts`, `tests/e2e/reaction/target.ts` and `tests/unit/scripts/web-server.test.ts`. `grep -rn startWebServer tests scripts` must show none without it.
 - [ ] **Step 4:** `pnpm vitest run tests/unit/web`, `pnpm typecheck`, `pnpm lint`, `pnpm web:build` → PASS.
 - [ ] **Step 5: Commit** `feat(web): relay WebSocket bytes to the configured chat server`.
 
