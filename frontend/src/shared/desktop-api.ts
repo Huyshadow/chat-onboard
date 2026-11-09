@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -24,6 +24,9 @@ export interface DesktopApi {
     login(req: RequestIn<typeof chatLogin>): Promise<ResultOf<typeof chatLogin>>;
     logout(): Promise<ResultOf<typeof chatLogout>>;
     tryAgain(): Promise<ResultOf<typeof chatTryAgain>>;
+    searchUsers(req: RequestIn<typeof chatSearchUsers>): Promise<ResultOf<typeof chatSearchUsers>>;
+    createConversation(req: RequestIn<typeof chatCreateConversation>): Promise<ResultOf<typeof chatCreateConversation>>;
+    conversationTitles(): Promise<ResultOf<typeof chatConversationTitles>>;
     conversations(): Promise<ResultOf<typeof chatConversations>>;
     messages(req: RequestIn<typeof chatMessages>): Promise<ResultOf<typeof chatMessages>>;
     loadDraft(req: RequestIn<typeof chatLoadDraft>): Promise<ResultOf<typeof chatLoadDraft>>;

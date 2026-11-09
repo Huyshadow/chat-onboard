@@ -128,6 +128,44 @@ export const chatTryAgain = defineChannel({
   log: [],
 });
 
+/** How many people a search offers at once; the page says how many matched in all and asks for more letters. */
+export const SEARCH_HITS = 5;
+const ConvKind = z.enum(['direct', 'group']);
+
+export const chatSearchUsers = defineChannel({
+  name: CHANNELS.chatSearchUsers,
+  request: z.object({ query: z.string().trim().min(2).max(64) }).strict(),
+  response: z
+    .object({ users: z.array(z.object({ id: ChatUser, displayName: z.string().max(128) }).strict()).max(SEARCH_HITS), total: z.number().int().nonnegative() })
+    .strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 12_000,
+  log: [],
+});
+
+export const chatCreateConversation = defineChannel({
+  name: CHANNELS.chatCreateConversation,
+  request: z.object({ kind: ConvKind, title: z.string().max(200).optional(), members: z.array(ChatUser).min(1).max(100) }).strict(),
+  response: z.object({ convId: ConvId, kind: ConvKind, title: z.string().max(200).nullable(), created: z.boolean() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE', 'E_NOT_FOUND'],
+  timeoutMs: 12_000,
+  log: ['kind'],
+});
+
+export const ConversationTitle = z
+  .object({ convId: ConvId, kind: ConvKind, title: z.string().max(200).nullable(), peer: ChatUser.nullable(), memberCount: z.number().int().nonnegative() })
+  .strict();
+export type ConversationTitle = z.infer<typeof ConversationTitle>;
+
+export const chatConversationTitles = defineChannel({
+  name: CHANNELS.chatConversationTitles,
+  request: z.undefined(),
+  response: z.object({ items: z.array(ConversationTitle).max(500) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 12_000,
+  log: [],
+});
+
 export const chatConversations = defineChannel({
   name: CHANNELS.chatConversations,
   request: z.undefined(),

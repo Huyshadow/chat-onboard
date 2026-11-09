@@ -147,6 +147,10 @@ const desktop: DesktopApi = {
       }),
     logout: () => transition(() => invoke(CHANNELS.chatLogout, undefined), null),
     tryAgain: () => transition(() => invoke(CHANNELS.chatTryAgain, undefined)),
+    // Account-service calls made by main with the access token: the page never holds one.
+    searchUsers: ({ query }) => invoke(CHANNELS.chatSearchUsers, { query }),
+    createConversation: ({ kind, title, members }) => invoke(CHANNELS.chatCreateConversation, { kind, title, members }),
+    conversationTitles: () => invoke(CHANNELS.chatConversationTitles, undefined),
     conversations: () => dalCall(chatConversations, undefined),
     messages: ({ convId, beforeSeq, limit }) => dalCall(chatMessages, { convId, beforeSeq, limit }),
     loadDraft: ({ convId }) => dalCall(chatLoadDraft, { convId }),

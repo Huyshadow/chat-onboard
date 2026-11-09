@@ -15,6 +15,16 @@ const MESSAGES = {
 
 export const chatMessageFor = messagesFrom(MESSAGES);
 
+const NEW_CONVERSATION_MESSAGES = {
+  E_CHAT_NOT_CONFIGURED: 'Sign in to chat first.',
+  E_CHAT_UNAVAILABLE: 'The directory is not responding. Try again in a moment.',
+  E_NOT_FOUND: 'That person is not available.',
+  E_VALIDATION: 'Check the group name and the people you picked.',
+} satisfies ErrorMessages;
+
+/** What "New chat" says about a failed search or create; the generic copy above talks about files. */
+export const newConversationMessageFor = messagesFrom(NEW_CONVERSATION_MESSAGES);
+
 const STATE_COPY = {
   keystore_unavailable: 'Chat needs the system keychain to protect its data, and it is not available on this computer.',
   key_lost:

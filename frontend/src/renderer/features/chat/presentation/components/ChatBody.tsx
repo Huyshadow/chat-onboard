@@ -1,10 +1,12 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { Conversation } from '@shared/ipc/channels/chat';
+import type { Conversation, ConversationTitle } from '@shared/ipc/channels/chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { trailing } from '@renderer/lib/trailing';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import { ConversationView } from './ConversationView';
-import { hueOf, listTime } from '../utils/model';
+import { avatarInitial, hueOf, listTime } from '../utils/model';
+import { useConversationTitles } from '../hooks/useConversationTitles';
+import { NewConversationDialog } from './NewConversationDialog';
 import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
 
 function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
@@ -76,11 +78,31 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
   const [selected, setSelected] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const hits = useMessageSearch(access, identity, query);
+  const [titles, reloadTitles] = useConversationTitles(access, identity);
+  const [creating, setCreating] = useState(false);
+
+  const titleOf = useMemo(() => new Map<number, ConversationTitle>(titles.map((t) => [t.convId, t])), [titles]);
+  // A conversation the chat process has not heard a message of yet (a new one) is listed from the account service.
+  const rows = useMemo<Conversation[] | null>(() => {
+    const known = new Set(conversations?.map((c) => c.convId));
+    const fresh = titles.filter((t) => !known.has(t.convId)).map((t): Conversation => ({ convId: t.convId, lastSeq: 0, readSeq: 0, unread: 0, preview: null, lastTs: null }));
+    return conversations === null && fresh.length === 0 ? null : [...fresh, ...(conversations ?? [])];
+  }, [conversations, titles]);
+  const directChats = useMemo(() => new Map(titles.flatMap((t) => (t.kind === 'direct' && t.peer ? [[t.peer, t.convId] as const] : []))), [titles]);
+  const open = selected === null ? undefined : titleOf.get(selected);
 
   return (
     <div className="chat-layout" data-pane={selected === null ? 'list' : 'thread'}>
       <nav aria-label="Conversations">
-        <h2 className="chat-nav-title">Messages</h2>
+        <div className="chat-nav-head">
+          <h2 className="chat-nav-title">Messages</h2>
+          <button type="button" className="btn-primary chat-new" onClick={() => setCreating(true)}>
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M10 4v12M4 10h12" />
+            </svg>
+            New chat
+          </button>
+        </div>
         <input type="search" aria-label="Search messages" placeholder="Search cached messages…" value={query} onChange={(e) => setQuery(e.target.value)} />
         {hits ? (
           <ul className="chat-hits">
@@ -98,13 +120,13 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </ul>
         ) : (
           <ul className="chat-convs">
-            {conversations === null && <li>Loading…</li>}
-            {conversations?.length === 0 && <li>No conversations yet.</li>}
-            {conversations?.map((c) => (
-              <li key={c.convId} data-hue={hueOf(c.convId)} data-unread={c.unread > 0}>
+            {rows === null && <li>Loading…</li>}
+            {rows?.length === 0 && <li>No conversations yet.</li>}
+            {rows?.map((c) => (
+              <li key={c.convId} data-hue={hueOf(c.convId)} data-unread={c.unread > 0} data-kind={titleOf.get(c.convId)?.kind ?? 'group'}>
                 <button type="button" aria-current={selected === c.convId ? 'true' : undefined} onClick={() => setSelected(c.convId)}>
-                  <span className="chat-avatar" aria-hidden="true">{c.convId}</span>
-                  <span className="chat-conv-title">Conversation {c.convId}</span>
+                  <span className="chat-avatar" aria-hidden="true">{titleOf.get(c.convId)?.title ? avatarInitial(titleOf.get(c.convId)!.title!) : c.convId}</span>
+                  <span className="chat-conv-title">{titleOf.get(c.convId)?.title ?? `Conversation ${c.convId}`}</span>
                   <span className="chat-conv-time" aria-hidden="true">{listTime(c.lastTs)}</span>
                   {(c.preview || c.unread > 0) && (
                     <span className="chat-meta chat-conv-preview">
@@ -131,7 +153,19 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} onBack={() => setSelected(null)} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} onBack={() => setSelected(null)} />
+      )}
+      {creating && (
+        <NewConversationDialog
+          access={access}
+          directChats={directChats}
+          onClose={() => setCreating(false)}
+          onOpen={(convId) => {
+            reloadTitles();
+            setCreating(false);
+            setSelected(convId);
+          }}
+        />
       )}
     </div>
   );

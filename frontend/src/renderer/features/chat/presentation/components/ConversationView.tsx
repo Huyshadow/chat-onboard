@@ -7,7 +7,7 @@ import type { ChatCachePort } from '@renderer/features/chat/application/chat-acc
 import { Composer } from './Composer';
 import { MessageRow, type RowActions } from './MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
-import { continuesGroup, hueOf, rowKey } from '../utils/model';
+import { avatarInitial, continuesGroup, hueOf, rowKey } from '../utils/model';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
 
@@ -20,9 +20,13 @@ export interface ConversationViewProps {
   sendBlockedBy?: string | undefined;
   /** On a narrow window the thread replaces the list; Back returns to it. */
   onBack?(): void;
+  /** What the account service calls it; null until known, and the number stands in. */
+  title?: string | null;
+  kind?: 'direct' | 'group' | null;
+  memberCount?: number | null;
 }
 
-export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null }: ConversationViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
   // Bumped each time chat comes back online: an image that failed while offline gets another try.
@@ -70,8 +74,8 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   }, [access, scroll]);
 
   return (
-    <section aria-label={`Conversation ${convId}`} className="chat-conv">
-      <header className="chat-thread-header" data-hue={hueOf(convId)}>
+    <section aria-label={title ?? `Conversation ${convId}`} className="chat-conv">
+      <header className="chat-thread-header" data-hue={hueOf(convId)} data-kind={kind ?? 'group'}>
         {onBack && (
           <button type="button" className="chat-back" aria-label="Back to conversations" onClick={onBack}>
             <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -79,8 +83,11 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
             </svg>
           </button>
         )}
-        <span className="chat-avatar" aria-hidden="true">{convId}</span>
-        <div><h3>Conversation {convId}</h3><p className="chat-meta">Group conversation</p></div>
+        <span className="chat-avatar" aria-hidden="true">{title ? avatarInitial(title) : convId}</span>
+        <div>
+          <h3>{title ?? `Conversation ${convId}`}</h3>
+          <p className="chat-meta">{kind === 'direct' ? 'Direct message' : memberCount ? `${memberCount} members` : 'Group conversation'}</p>
+        </div>
       </header>
       <ol className="chat-messages" ref={list} onScroll={scroll.onScroll}>
         {hasMore === true && <LoadOlder root={list} onLoad={loadOlder} />}
