@@ -132,6 +132,21 @@ func (p *Pool) DisableUser(ctx context.Context, user string) ([]string, error) {
 	return ids, tx.Commit(ctx)
 }
 
+// EnableUser is the operator's undo for DisableUser: it clears disabled_at so the account can log
+// in and send again. The sessions DisableUser revoked stay revoked on purpose: re-enabling is a
+// decision about the account, and a stolen refresh token must not come back to life with it. The
+// user has to log in again. Enabling an enabled user is a no-op; an unknown user is ErrNoUser.
+func (p *Pool) EnableUser(ctx context.Context, user string) error {
+	tag, err := p.pgx.Exec(ctx, `UPDATE users SET disabled_at = NULL WHERE user_id = $1`, user)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoUser
+	}
+	return nil
+}
+
 // CreateSession is login's database half, in one transaction: upsert the device (a conflict never
 // un-revokes it), refuse a revoked device, revoke the user+device's other live sessions, insert
 // the new one. One live session per device means a second login on the same browser replaces the

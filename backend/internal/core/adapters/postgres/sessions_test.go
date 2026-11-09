@@ -112,6 +112,36 @@ func TestCreateUserClaimsLoginlessUser(t *testing.T) {
 	}
 }
 
+// TestEnableUser: enable clears the flag so Append works again, leaves the revoked sessions
+// revoked, is idempotent, and reports an unknown user.
+func TestEnableUser(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	user := loginUser(t, st, "enable")
+	s := newSession(t, st, user, "web-1", uniq("h"))
+	if _, err := st.DisableUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnableUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnableUser(ctx, user); err != nil {
+		t.Fatalf("second EnableUser: %v", err)
+	}
+	if u, err := st.UserForLogin(ctx, user); err != nil || u.Disabled {
+		t.Fatalf("after enable: %+v, %v", u, err)
+	}
+	if _, _, err := st.Append(ctx, sendAs(user, "phone", "c-1", 1)); err != nil {
+		t.Fatalf("append after enable: %v", err)
+	}
+	if readRow(t, st, s.ID).revokedAt == nil {
+		t.Fatal("enable un-revoked a session")
+	}
+	if err := st.EnableUser(ctx, uniq("ghost")); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("unknown user: err = %v, want ErrNoUser", err)
+	}
+}
+
 func TestCreateSessionRevokesSameDevice(t *testing.T) {
 	st := open(t)
 	user := loginUser(t, st, "dev")

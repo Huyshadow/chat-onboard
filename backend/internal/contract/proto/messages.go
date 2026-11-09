@@ -21,6 +21,13 @@ const KindRecall = "recall"
 // it can't decrypt (ZL-M7, cs/compat.go).
 const SealedPlaceholder = "(encrypted message: update your app to read it)"
 
+// ChannelAuthRevoked is the Redis pub/sub channel the auth service publishes a revoked session id
+// on (logout, refresh-token reuse, `chat user disable`). Every CS subscribes and closes the
+// connections whose HELLO token carried that sid. Unlike the per-node cs:<node> channels it is
+// not namespaced by Redis DB: pub/sub channels are global to a Redis server, and the one auth
+// service and its CSes share a server by construction.
+const ChannelAuthRevoked = "auth:revoked"
+
 // HelloMsg is the first frame on every socket: who I am and which device I am.
 // The device id is what makes multi-device work (artifact §5): one user, many sockets.
 // Without CHAT_AUTH_SECRET there is no credential check; with it, Token is verified (edge ③).

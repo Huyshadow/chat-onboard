@@ -130,11 +130,11 @@
   - `func userDisable(ctx context.Context, st *store.Store, rdb *redis.Client, login string) error` — for each revoked id: `SET auth:revoked:<id> 1 EX 960`, then `PUBLISH auth:revoked <id>`. Put this pair in one exported helper `authsvc.Announce(ctx, rdb, sid)` (create `backend/internal/authsvc/announce.go` in this task) so Task 4 reuses it.
   - `func userEnable(ctx context.Context, st *store.Store, login string) error` — needs `(*Store).EnableUser(ctx, login) error` (add to `sessions.go`): clears `disabled_at`, sessions stay revoked.
 
-- [ ] **Step 1: Failing tests:** `TestUserAddReadsStdin` (row exists, hash verifies the stdin password, nothing printed contains the password); `TestUserAddRejectsEmptyPassword`; `TestUserDisablePublishesKicks` (subscribe to `auth:revoked` on `testenv.Redis`, disable → receive both ids, and both `auth:revoked:<id>` keys exist with TTL ≤ 960 s); `TestUserEnable` (disable then enable → `UserForLogin` reports not disabled; old sessions still revoked).
-- [ ] **Step 2:** `go test -p 1 ./cmd/chat/ -run User` → FAIL.
-- [ ] **Step 3:** Implement following `token.go`'s flag-set style.
-- [ ] **Step 4:** → PASS.
-- [ ] **Step 5:** Commit `feat(cli): chat user add, disable and enable`.
+- [x] **Step 1: Failing tests:** `TestUserAddReadsStdin` (row exists, hash verifies the stdin password, nothing printed contains the password); `TestUserAddRejectsEmptyPassword`; `TestUserDisablePublishesKicks` (subscribe to `auth:revoked` on `testenv.Redis`, disable → receive both ids, and both `auth:revoked:<id>` keys exist with TTL ≤ 960 s); `TestUserEnable` (disable then enable → `UserForLogin` reports not disabled; old sessions still revoked).
+- [x] **Step 2:** `go test -p 1 ./cmd/chat/ -run User` → FAIL.
+- [x] **Step 3:** Implement following `token.go`'s flag-set style.
+- [x] **Step 4:** → PASS.
+- [x] **Step 5:** Commit `feat(cli): chat user add, disable and enable`.
 
 ### Task 4: `chat auth` service
 
