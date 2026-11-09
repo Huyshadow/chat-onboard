@@ -24,7 +24,8 @@ export async function startTarget(): Promise<Target> {
   if (!fs.existsSync(path.join(assetsDir, 'index.html'))) {
     throw new Error(`web client build not found at ${ASSETS_DIR}/index.html; run \`pnpm web:build\` first`);
   }
-  const server = await startWebServer({ assetsDir, port: 0 });
+  // The harness never uses the relay; it signs in over the HTTP bridge with its own server, so the relay target is a placeholder.
+  const server = await startWebServer({ assetsDir, chatServer: 'localhost:1', port: 0 });
   return { url: server.url, close: () => server.close() };
 }
 

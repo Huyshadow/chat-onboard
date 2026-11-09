@@ -3,9 +3,11 @@ import http from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { WebChatAction } from './actions';
+import { attachRelay } from './relay';
 import { createWebChatSession, type WebChatSession } from './session';
 import { SIGNED_OUT, WebChatSnapshot } from '@shared/web-chat';
 import { ConvId } from '@shared/ipc/primitives';
+import { ChatServer } from '@shared/ipc/channels/chat';
 
 const TTL = 30 * 60 * 1000;
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -14,9 +16,10 @@ class HttpError extends Error {
 }
 
 export async function startWebServer(options: {
-  assetsDir: string; port?: number; now?: () => number;
+  assetsDir: string; chatServer: string; port?: number; now?: () => number; log?: (event: string, fields: object) => void;
   createSession?: (config: { user: string; server: string }) => WebChatSession;
 }) {
+  const chatServer = ChatServer.parse(options.chatServer);
   const root = await realpath(options.assetsDir);
   const now = options.now ?? Date.now;
   const sessions = new Map<string, { chat: WebChatSession; touched: number }>();
@@ -38,7 +41,7 @@ export async function startWebServer(options: {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ws://${new URL(url).host}; worker-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
     try {
       if (closed || req.headers.host !== new URL(url).host || req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'Local same-origin requests only.');
       const target = new URL(req.url ?? '/', url);
@@ -99,6 +102,7 @@ export async function startWebServer(options: {
         return;
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Use GET.');
+      if (target.pathname === '/api/config') { json(res, 200, { chatServer }); return; }
       let name: string;
       try { name = decodeURIComponent(target.pathname); } catch { throw new HttpError(404, 'Not found.'); }
       if (name === '/') name = '/index.html';
@@ -117,6 +121,7 @@ export async function startWebServer(options: {
     }
   }
   const server = http.createServer((req, res) => { void handle(req, res); });
+  const detachRelay = attachRelay(server, { url: () => url, chatServer, log: options.log });
   server.requestTimeout = 10_000;
   server.headersTimeout = 10_000;
   try {
@@ -134,6 +139,7 @@ export async function startWebServer(options: {
       if (closed) return;
       closed = true;
       clearInterval(timer);
+      detachRelay();
       for (const entry of sessions.values()) entry.chat.stop();
       sessions.clear();
       await new Promise<void>((resolve, reject) => {

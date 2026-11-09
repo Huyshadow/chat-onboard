@@ -225,7 +225,7 @@ export function attachRelay(server: http.Server, opts: { url: () => string; chat
 startWebServer(options: { ...; chatServer: string })   // ChatServer.parse at start; GET /api/config → { chatServer }
 ```
 
-- [ ] **Step 1: Failing tests** against `fakeServer` from `tests/helpers/fake-cs.ts` and `new WebSocket(...)` from `ws`:
+- [x] **Step 1: Failing tests** against `fakeServer` from `tests/helpers/fake-cs.ts` and `new WebSocket(...)` from `ws`:
   - round-trip: send a HELLO frame over `/relay`, receive HELLO_OK bytes.
   - fixed target: `/relay?host=127.0.0.1&port=<other>` still reaches `chatServer`; a second listener on `<other>` sees no connection.
   - cross-origin: upgrade with `Origin: http://evil.test` → 403, `chat.relay_rejected { reason: 'origin' }`; wrong `Host` → 403.
@@ -233,10 +233,10 @@ startWebServer(options: { ...; chatServer: string })   // ChatServer.parse at st
   - split/merged: two frames in one WS message, then one frame across three messages → `fakeServer` receives both intact; server → browser frames concatenated arrive decodable by `FrameDecoder`.
   - backpressure, asserted through observable behaviour only (no private `ws` fields such as `_socket`): (a) inject a `connect` returning a stub TCP socket whose `write` returns `false` → after the first message the stub sees no further `write` until it emits `drain`, then the queued bytes arrive in order; (b) a stub TCP socket emitting more than `4 * MAX_FRAME` bytes to a WebSocket client that is not reading → the stub's `pause()` is called, and `resume()` after the client reads.
   - `/api/config` returns `{ chatServer }`.
-- [ ] **Step 2:** Implement with `new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME + 4 })` on `server.on('upgrade')`. Check `req.url` path `/relay`, `Origin === url`, `Host === new URL(url).host`, `sec-fetch-site !== 'cross-site'` before `handleUpgrade`; reject with `HTTP/1.1 403 Forbidden\r\n\r\n` + `socket.destroy()`. One TCP connection per WebSocket; either side closing closes the other. The Origin check is exact, so a page opened as `localhost` instead of the `url` host is rejected; that is intended (document it in task 9).
-- [ ] **Step 3:** `server.ts`: require `chatServer`, add `/api/config`, call `attachRelay`, CSP `connect-src 'self' ws://127.0.0.1:<port>` (built from `url`), and add `worker-src 'self'`. `main.ts`: read `DESKFLOW_CHAT_SERVER`, throw `DESKFLOW_CHAT_SERVER must be set (e.g. localhost:<port>).` if missing, and print the relay target in the startup line. `session.ts` uses `chatServerAddress`. Update every `startWebServer` caller to pass `chatServer`: `tests/e2e/web-chat.spec.ts` (`chatServer: server`), `tests/e2e/chat-layout.spec.ts`, `tests/e2e/reaction/target.ts` and `tests/unit/scripts/web-server.test.ts`. `grep -rn startWebServer tests scripts` must show none without it.
-- [ ] **Step 4:** `pnpm vitest run tests/unit/web`, `pnpm typecheck`, `pnpm lint`, `pnpm web:build` → PASS.
-- [ ] **Step 5: Commit** `feat(web): relay WebSocket bytes to the configured chat server`.
+- [x] **Step 2:** Implement with `new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME + 4 })` on `server.on('upgrade')`. Check `req.url` path `/relay`, `Origin === url`, `Host === new URL(url).host`, `sec-fetch-site !== 'cross-site'` before `handleUpgrade`; reject with `HTTP/1.1 403 Forbidden\r\n\r\n` + `socket.destroy()`. One TCP connection per WebSocket; either side closing closes the other. The Origin check is exact, so a page opened as `localhost` instead of the `url` host is rejected; that is intended (document it in task 9).
+- [x] **Step 3:** `server.ts`: require `chatServer`, add `/api/config`, call `attachRelay`, CSP `connect-src 'self' ws://127.0.0.1:<port>` (built from `url`), and add `worker-src 'self'`. `main.ts`: read `DESKFLOW_CHAT_SERVER`, throw `DESKFLOW_CHAT_SERVER must be set (e.g. localhost:<port>).` if missing, and print the relay target in the startup line. `session.ts` uses `chatServerAddress`. Update every `startWebServer` caller to pass `chatServer`: `tests/e2e/web-chat.spec.ts` (`chatServer: server`), `tests/e2e/chat-layout.spec.ts`, `tests/e2e/reaction/target.ts` and `tests/unit/scripts/web-server.test.ts`. `grep -rn startWebServer tests scripts` must show none without it.
+- [x] **Step 4:** `pnpm vitest run tests/unit/web`, `pnpm typecheck`, `pnpm lint`, `pnpm web:build` → PASS.
+- [x] **Step 5: Commit** `feat(web): relay WebSocket bytes to the configured chat server`.
 
 ---
 

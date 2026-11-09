@@ -14,7 +14,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
     let app: ElectronApplication | undefined;
     try {
       const server = actualServer ?? `localhost:${await fixture!.listen()}`;
-      bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), port: 0 });
+      bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), chatServer: server, port: 0 });
       browser = await chromium.launch({ headless: true });
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       await context.tracing.start({ screenshots: true, snapshots: true });

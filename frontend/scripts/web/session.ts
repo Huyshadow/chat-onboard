@@ -4,6 +4,7 @@ import { createClientIdClock } from '@chat/application/client-id';
 import { createWebSessionApplication } from '@chat/application/web-session';
 import type { WebRequestRecord } from '@chat/application/web-session-ports';
 import { createEngine } from '@chat/adapters/server/engine';
+import { chatServerAddress } from './relay';
 import { ChatServer, ChatUser, chatSend } from '@shared/ipc/channels/chat';
 import type { StoredMessage } from '@shared/ipc/dal';
 import type { WebChatSnapshot } from '@shared/web-chat';
@@ -15,8 +16,7 @@ export function createWebChatSession(
 ) {
   const user = ChatUser.parse(input.user);
   const server = ChatServer.parse(input.server);
-  const split = server.lastIndexOf(':');
-  const host = server.slice(0, split).toLowerCase() === '[::1]' ? '::1' : '127.0.0.1';
+  const address = chatServerAddress(server);
   const clock = createClientIdClock({ now: deps.now });
   let state: ConnState = 'offline';
   let node: string | null = null;
@@ -30,7 +30,7 @@ export function createWebChatSession(
     observeServerTs: (ts) => clock.observe(ts),
   });
   const client: ChatClient = (deps.createClient ?? createChatClient)({
-    user, device: `web-${randomUUID()}`, host, port: Number(server.slice(split + 1)), engine,
+    user, device: `web-${randomUUID()}`, host: address.host, port: address.port, engine,
     onState: (next, nextNode) => { state = next; node = nextNode; },
   });
   const session = createWebSessionApplication({

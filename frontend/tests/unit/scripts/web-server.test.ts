@@ -18,7 +18,7 @@ describe('loopback browser bridge', () => {
     await mkdir(path.join(root, 'assets'));
     await writeFile(path.join(root, 'index.html'), '<h1>DeskFlow web</h1>');
     await writeFile(path.join(root, 'assets', 'app.js'), 'export {};');
-    server = await startWebServer({ port: 0, assetsDir: root, now: () => now,
+    server = await startWebServer({ port: 0, assetsDir: root, chatServer: 'localhost:7001', now: () => now,
       createSession: (config) => ({
         snapshot: (): WebChatSnapshot => ({ ...SIGNED_OUT, ...config, state: 'online', conversations: [1] }),
         send: async () => '42', retry: () => true, stop: () => { stops++; },
@@ -62,7 +62,7 @@ describe('loopback browser bridge', () => {
     const cookie = (await post(configure)).headers.get('set-cookie')!.split(';')[0]!;
     expect(await (await fetch(`${server.url}/api/chat`, { headers: { Cookie: cookie } })).json()).toMatchObject({ user: 'alice' });
     await server.close();
-    server = await startWebServer({ port: 0, assetsDir: root, now: () => now, createSession: () => { throw new Error('unused'); } });
+    server = await startWebServer({ port: 0, assetsDir: root, chatServer: 'localhost:7001', now: () => now, createSession: () => { throw new Error('unused'); } });
     expect(await (await fetch(`${server.url}/api/chat`, { headers: { Cookie: cookie } })).json()).toEqual(SIGNED_OUT);
     expect((await post({ type: 'send', convId: 1, body: 'hi', requestKey: crypto.randomUUID() }, cookie)).status).toBe(401);
   });
