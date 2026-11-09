@@ -346,6 +346,8 @@ func (rt *Router) handleSend(w http.ResponseWriter, r *http.Request) {
 //
 //	out of order (expect N)  409 out_of_order + expect   final verdict, client renumbers/goes back
 //	not allowed (recall)     409 not_allowed             final, client drops the message
+//	user disabled (ZL-M9)    403 user_disabled           final, client drops the message
+//	device revoked (ZL-M9)   403 device_revoked          final, client drops the message
 //	bad request              400 bad_request             final, client drops the message
 //	retry                    503 retry                   resend, dedupe makes it safe
 //	anything else            500 retry                   logged; resend
@@ -356,6 +358,10 @@ func statusFor(err error, ref string) (int, proto.ErrorMsg) {
 		return http.StatusConflict, proto.ErrorMsg{Code: proto.CodeOutOfOrder, Ref: ref, Expect: ooo.Expect}
 	case errors.Is(err, store.ErrNotAllowed):
 		return http.StatusConflict, proto.ErrorMsg{Code: proto.CodeNotAllowed, Ref: ref}
+	case errors.Is(err, store.ErrUserDisabled):
+		return http.StatusForbidden, proto.ErrorMsg{Code: proto.CodeUserDisabled, Ref: ref}
+	case errors.Is(err, store.ErrDeviceRevoked):
+		return http.StatusForbidden, proto.ErrorMsg{Code: proto.CodeDeviceRevoked, Ref: ref}
 	case errors.Is(err, errBadRequest):
 		return http.StatusBadRequest, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: ref}
 	case errors.Is(err, errRetry):
@@ -373,6 +379,10 @@ func errorFromOwner(status int, e proto.ErrorMsg) error {
 		return &store.OutOfOrderError{Expect: e.Expect}
 	case status == http.StatusConflict && e.Code == proto.CodeNotAllowed:
 		return store.ErrNotAllowed
+	case status == http.StatusForbidden && e.Code == proto.CodeUserDisabled:
+		return store.ErrUserDisabled
+	case status == http.StatusForbidden && e.Code == proto.CodeDeviceRevoked:
+		return store.ErrDeviceRevoked
 	case status == http.StatusConflict || status == http.StatusBadRequest:
 		return errBadRequest
 	}

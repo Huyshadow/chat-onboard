@@ -241,3 +241,108 @@ CREATE TABLE IF NOT EXISTS media_jobs (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS media_jobs_due ON media_jobs (next_try) WHERE state = 'running';
+
+-- ZL-M9: the Reaction Chat data model (spec: docs/superpowers/specs/2026-11-09-backend-schema-gaps-design.md).
+-- Everything below is appended, never edited above, and every statement is safe to run again:
+-- CREATE ... IF NOT EXISTS, backfills with ON CONFLICT DO NOTHING, CREATE OR REPLACE FUNCTION
+-- + DROP TRIGGER IF EXISTS, and a pg_constraint check around every ADD CONSTRAINT (Postgres has
+-- no ADD CONSTRAINT IF NOT EXISTS).
+--
+-- Identity (RC-26, RC-27). Until RC-27 makes login the source of users and devices, the write
+-- paths REGISTER what they see: store.Append (register in identity.go) for the sender's user and
+-- device, and the conv_members_admit() trigger below for members added by raw SQL. That lets every
+-- identity FK be enforced now instead of "later, when login exists".
+--
+-- users: login_name_norm and password_hash are NULL for an auto-registered or backfilled user (it
+-- cannot log in) and set TOGETHER by signup. A NOT NULL login name would make auto-registering
+-- "Alice" and "alice" fail a send on the unique index.
+CREATE TABLE IF NOT EXISTS users (
+    user_id         text        PRIMARY KEY,
+    display_name    text        NOT NULL CHECK (length(display_name) > 0),
+    login_name_norm text        UNIQUE CHECK (length(login_name_norm) > 0),
+    phone_e164      text        UNIQUE,
+    password_hash   text,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    disabled_at     timestamptz,
+    CHECK ((login_name_norm IS NULL) = (password_hash IS NULL))
+);
+
+-- devices is keyed (user_id, device_id), not device_id alone: device names ("phone") are only
+-- unique per user, the same bug messages_dedupe already fixed once. revoked_at is what makes a
+-- stolen device stop working; auto-registration never clears it (ON CONFLICT DO NOTHING).
+CREATE TABLE IF NOT EXISTS devices (
+    user_id      text        NOT NULL REFERENCES users (user_id),
+    device_id    text        NOT NULL,
+    platform     text        NOT NULL DEFAULT 'unknown'
+                 CHECK (platform IN ('web', 'electron', 'cli', 'unknown')),
+    label        text,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    last_seen_at timestamptz,
+    revoked_at   timestamptz,
+    PRIMARY KEY (user_id, device_id)
+);
+
+-- auth_sessions is for RC-27 login; nothing writes it yet. Only the HASH of the refresh token is
+-- stored, so a database leak does not hand out working sessions.
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    session_id         uuid        PRIMARY KEY,
+    user_id            text        NOT NULL,
+    device_id          text        NOT NULL,
+    refresh_token_hash text        NOT NULL UNIQUE,
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    expires_at         timestamptz NOT NULL,
+    revoked_at         timestamptz,
+    CHECK (expires_at > created_at),
+    FOREIGN KEY (user_id, device_id) REFERENCES devices (user_id, device_id)
+);
+CREATE INDEX IF NOT EXISTS auth_sessions_user_device ON auth_sessions (user_id, device_id);
+CREATE INDEX IF NOT EXISTS auth_sessions_expiry ON auth_sessions (expires_at) WHERE revoked_at IS NULL;
+
+-- Backfill BEFORE the FKs: a database that already holds messages and members needs a user and a
+-- device row for each of them, or ADD CONSTRAINT would fail on the existing data.
+INSERT INTO users (user_id, display_name)
+SELECT u, u FROM (
+    SELECT user_id AS u FROM conv_members
+    UNION
+    SELECT sender_user FROM messages
+) AS seen
+ON CONFLICT DO NOTHING;
+
+INSERT INTO devices (user_id, device_id)
+SELECT DISTINCT sender_user, sender_device FROM messages
+ON CONFLICT DO NOTHING;
+
+-- Guarded FKs. The guard must look at THIS table: pg_constraint holds every schema's constraints,
+-- and a name alone can match a constraint of the same name in another schema (the migration tests
+-- run in a private schema while public already has these). Without the conrelid filter the guard
+-- would skip the ADD and the tests would pass without the constraint ever existing.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'conv_members_user_fk' AND conrelid = 'conv_members'::regclass) THEN
+        ALTER TABLE conv_members ADD CONSTRAINT conv_members_user_fk
+            FOREIGN KEY (user_id) REFERENCES users (user_id);
+    END IF;
+END $$;
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'messages_sender_device_fk' AND conrelid = 'messages'::regclass) THEN
+        ALTER TABLE messages ADD CONSTRAINT messages_sender_device_fk
+            FOREIGN KEY (sender_user, sender_device) REFERENCES devices (user_id, device_id);
+    END IF;
+END $$;
+
+-- The membership half of registration. Membership rows come from raw SQL (internal/load,
+-- internal/sim, tests), not from one Go path, so the rule lives where every insert passes: a
+-- BEFORE INSERT row trigger registers the user first, which is what lets the FK above hold.
+-- Later ZL-M9 tasks extend this same function (conversation rows, the group_full cap).
+CREATE OR REPLACE FUNCTION conv_members_admit() RETURNS trigger AS $$
+BEGIN
+    INSERT INTO users (user_id, display_name) VALUES (NEW.user_id, NEW.user_id)
+    ON CONFLICT DO NOTHING;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS conv_members_admit ON conv_members;
+CREATE TRIGGER conv_members_admit BEFORE INSERT ON conv_members
+    FOR EACH ROW EXECUTE FUNCTION conv_members_admit();

@@ -84,7 +84,7 @@ func sendsOf(result string) int64 {
 // as, or the receiving core would answer the client differently from the owner (a final
 // "out of order, expect 7" turned into a blind retry, or a retry into a final refusal).
 func TestStatusForRoundTrip(t *testing.T) {
-	for _, err := range []error{&store.OutOfOrderError{Expect: 7}, store.ErrNotAllowed, errBadRequest, errRetry, errors.New("boom")} {
+	for _, err := range []error{&store.OutOfOrderError{Expect: 7}, store.ErrNotAllowed, store.ErrUserDisabled, store.ErrDeviceRevoked, errBadRequest, errRetry, errors.New("boom")} {
 		status, e := statusFor(err, "ref-1")
 		if e.Ref != "ref-1" {
 			t.Errorf("%v: ref %q lost", err, e.Ref)

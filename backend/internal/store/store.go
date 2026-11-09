@@ -192,7 +192,12 @@ func scanMessage(row pgx.Row) (proto.Message, error) {
 // Append persists one message in a single transaction with four steps, and returns
 // (message, duplicate, error). Order matters:
 //
-//  1. Dedupe first. If (user, device, client_msg_id) already exists this is a retry: return
+//  0. Register (ZL-M9). Make sure the sender's user and device rows exist, and refuse a disabled
+//     user or a revoked device (ErrUserDisabled / ErrDeviceRevoked). It comes before dedupe on
+//     purpose: a revoked device retrying a message that already committed must be refused, not
+//     handed the old ACK, or a revoked device would keep talking to the server. It also has to
+//     precede the insert, whose foreign key needs the device row.
+//  1. Dedupe. If (user, device, client_msg_id) already exists this is a retry: return
 //     the original row with dup=true, so the client gets the same seq and server id as the
 //     first time. If that row belongs to another conversation, return ErrIDReused.
 //  2. Device order (ZL-M2). If DevSeq > 0 it must be last+1 for (user, device, inc, conv),
@@ -218,6 +223,10 @@ func (s *Store) Append(ctx context.Context, m NewMessage) (proto.Message, bool, 
 		return proto.Message{}, false, err
 	}
 	defer tx.Rollback(ctx)
+
+	if err := register(ctx, tx, m.SenderUser, m.SenderDevice, m.ConvID); err != nil {
+		return proto.Message{}, false, err
+	}
 
 	if existing, found, err := findDuplicate(ctx, tx, m); err != nil {
 		return proto.Message{}, false, err

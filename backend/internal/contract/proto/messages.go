@@ -210,6 +210,11 @@ const (
 	CodeOutOfOrder = "out_of_order" // an earlier dev_seq hasn't committed yet; nothing was written
 	CodeNotAllowed = "not_allowed"  // final: a recall the rules refuse (not yours, >24h, twice, unknown)
 
+	// ZL-M9 identity refusals. Both are final (HTTP 403): the account or device was switched off,
+	// so resending cannot help. A v1 socket gets "forbidden" instead (internal/cs/compat.go).
+	CodeUserDisabled  = "user_disabled"  // final: the sender's account is disabled
+	CodeDeviceRevoked = "device_revoked" // final: the sender's device was revoked
+
 	// CodeRateLimited (ZL-M6, v2 only) is "retry" with a known wait: this device sends faster
 	// than its per-device limit. Nothing was committed. A v1 socket gets plain "retry" instead,
 	// because an old client treats every code it doesn't know as final and drops the message.

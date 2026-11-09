@@ -68,7 +68,7 @@ func PGURL(t *testing.T) string {
 		// audit_log refuses TRUNCATE (ZL-M7); the owner can switch that off, which is exactly the
 		// power its hash chain exists to expose. Tests need a clean log, so they use it.
 		"ALTER TABLE audit_log DISABLE TRIGGER USER",
-		"TRUNCATE messages, outbox, media, media_chunks, media_jobs, audit_log, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
+		"TRUNCATE messages, outbox, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
 		"ALTER TABLE audit_log ENABLE TRIGGER USER",
 		"UPDATE partition_epoch SET epoch = 0",
 	} {
