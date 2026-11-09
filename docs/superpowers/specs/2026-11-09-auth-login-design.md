@@ -103,6 +103,14 @@ The auth service publishes the session id on Redis channel `auth:revoked`. Every
 and closes each connection whose HELLO token carried that `sid`. The pub/sub message is not
 durable; §5 covers the backstop.
 
+Revocation also writes `SET auth:revoked:<sid> 1 EX 960` (access TTL plus a minute). At HELLO
+the CS refuses a token whose `sid` has that key, so an access token copied before logout cannot
+open a new connection in its remaining minutes. If Redis cannot answer, the HELLO is refused
+(fail closed); the client treats that as a connect failure and retries.
+
+`chat user enable <login>` clears `disabled_at` (an operator undo for `disable`; sessions it
+revoked stay revoked).
+
 ### 1.5 Errors
 
 - 400: malformed body.
@@ -228,6 +236,7 @@ Each based on the previous branch. `gh pr list --head <branch>` is checked for e
 
 | Case | Handling |
 |---|---|
+| Access token copied before logout, used for a new HELLO | Refused: `auth:revoked:<sid>` key (§1.4). |
 | Missed `auth:revoked` message | The CS closes every connection at its token's `exp` plus leeway with `token_expired`; the client reconnects with a fresh token. A missed kick leaves a connection open 15 minutes at most. |
 | `chat user disable` | Revokes all sessions and kicks each. |
 | Expired, revoked or reused session | 401 `session_ended`, login screen with the message. |
@@ -276,3 +285,34 @@ Frontend:
   token discarded; logout; `session_ended` handling.
 - IPC/preload contract tests for `chat:login` / `chat:logout`.
 - Playwright e2e (web and Electron) log in with a password.
+
+End to end on a real database (requested in review). Each runner uses its own database, never
+the demo one:
+- Backend (`backend/e2e`, database `chat_e2e`): real `chat auth`, core and CS processes. alice
+  and bob are created with `chat user add`, log in over HTTP, HELLO with their tokens; alice
+  sends in Conversation 1; bob receives the DELIVER; the row is in `messages` with alice's user
+  and device; an `auth_sessions` row exists per login; logout revokes it and bob's connection
+  drops.
+- Browser (`scripts/test-live.sh ui`, database `chat_ui_test`): two Playwright contexts log in as
+  alice and bob through the real bridge; alice sends; bob sees it; the message is in `messages`
+  (checked with `psql` through `docker compose exec`); reloading alice's page keeps her signed in
+  and shows the history; Sign out returns to the login form; a wrong password shows
+  "Invalid account name or password".
+
+Side-by-side demo (requested for presenting): one command opens the Electron app (left half of
+the screen) and a visible Chromium window (right half) against the local stack and plays the
+scenario in §7 with pauses between steps, as a Playwright run that also asserts each step.
+
+## 7. Demo scenario
+
+PC (Electron) = alice, browser = bob, both against `./run.sh`'s stack.
+
+1. Browser: wrong password → "Invalid account name or password".
+2. PC logs in as alice, browser logs in as bob.
+3. alice sends, bob sees it; bob replies, alice sees it.
+4. Browser reloads → bob still signed in, history shown.
+5. Browser signs out → login form; PC stays online; alice sends again.
+6. Browser logs back in as bob → the message sent while he was out is there (saved).
+7. Operator runs `chat user disable bob` → browser shows "Your session ended, please sign in
+   again" within a second; bob's login now fails; `chat user enable bob` → login works.
+8. PC signs out → login form; relaunching the PC app shows the login form (token deleted).
