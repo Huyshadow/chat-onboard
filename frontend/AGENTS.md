@@ -48,7 +48,7 @@ Read `README.md` for commands and `docs/message-flow.md` for the message flow.
 - `src/preload/` exposes validated desktop APIs to the sandboxed renderer.
 - `src/chat/` owns transport, framing, reconnect and the chat engine. `session-wiring.ts` is the portable wiring (no Node imports); `runtime.ts` composes it for the desktop worker and `browser-runtime.ts` for the browser Worker.
 - `src/db/` owns the desktop SQLite store. Renderer IndexedDB is a cache. The browser Worker's durable store is its own IndexedDB database.
-- `scripts/web/` owns the loopback WebSocket-to-TCP relay for the browser Worker and the temporary `?bridge=node` HTTP bridge; only the `?bridge=node` sessions use temporary memory.
+- `scripts/web/` owns the loopback static server and the WebSocket-to-TCP relay for the browser Worker.
 - The external backend backend is a separate repository.
 
 ## Verification

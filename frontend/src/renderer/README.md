@@ -11,7 +11,7 @@
 | `features/chat/presentation/hooks/` | React bindings: state, visibility and scroll refs around the coordinators |
 | `features/chat/adapters/cache/` | IndexedDB cache and its schemas |
 | `features/chat/adapters/search/` | Search client, worker and matching logic |
-| `features/chat/adapters/desktop/`, `adapters/web/` | Desktop access (preload API, cache, search) and browser access (HTTP snapshot and actions) behind the application's `ChatAccess` ports |
+| `features/chat/adapters/desktop/`, `adapters/web/` | Desktop access (preload API, cache, search) and browser access (Worker snapshot and actions) behind the application's `ChatAccess` ports |
 | `features/chat/presentation/utils/` | Message model, UI copy, attachment display and scroll calculations |
 | `lib/` | Renderer utilities used across features. `main.tsx` and `web/main.tsx` are the composition roots |
 
@@ -22,7 +22,7 @@ which loads `app/theme.css` followed by `features/chat/presentation/chat.css`. K
 stylesheets so browser and desktop stay aligned.
 
 Access is injected, never imported: `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
-`web/main.tsx` builds `createBrowserChatAccess(createWebChatApi())` and passes it to `WebChat`. Desktop access
+`web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`. Desktop access
 owns history, read marking, cache, search and the preload chat API; browser access owns only a snapshot and
 the configure/signOut/send/retry actions, so the browser never acquires a desktop-only capability.
 
