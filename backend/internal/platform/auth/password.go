@@ -23,6 +23,16 @@ const (
 	argonKeyLen  = 32
 )
 
+// Upper bounds on the parameters VerifyPassword will honor from a stored string. The string is
+// data, so without a cap a row with m=4294967295 would make argon2.IDKey try to allocate ~4 TiB
+// (a fatal OOM, not a recoverable error) and a huge t would pin a CPU. 4x the current memory and
+// 10 passes leave room to raise the cost later without letting a bad row take the process down.
+const (
+	argonMaxMemory  = 4 * argonMemory // KiB
+	argonMaxTime    = 10
+	argonMaxThreads = 8
+)
+
 // ErrBadLogin means a login name broke the rules in NormalizeLogin.
 var ErrBadLogin = errors.New("auth: login must be 1-64 characters of a-z 0-9 . _ -")
 
@@ -62,7 +72,8 @@ func HashPassword(pw string) (string, error) {
 
 // VerifyPassword reports whether pw matches the PHC string. It re-derives with the parameters
 // IN the string (so old hashes keep working after the constants are raised) but returns false for
-// anything malformed or weaker than the constants, and compares in constant time.
+// anything malformed, weaker than the constants or above the caps (see argonMaxMemory), and
+// compares in constant time.
 func VerifyPassword(encoded, pw string) bool {
 	parts := strings.Split(encoded, "$")
 	// "$argon2id$v=19$m,t,p$salt$hash" splits into a leading "" and five fields.
@@ -79,6 +90,9 @@ func VerifyPassword(encoded, pw string) bool {
 		return false
 	}
 	if m < argonMemory || t < argonTime || p < argonThreads {
+		return false
+	}
+	if m > argonMaxMemory || t > argonMaxTime || p > argonMaxThreads {
 		return false
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
