@@ -128,6 +128,48 @@ describe('ChatPanel sign-in', () => {
   });
 });
 
+describe('ChatPanel shell', () => {
+  it('shows the Desktop tag and the device from the status', async () => {
+    signedIn();
+    render(<ChatPanel access={desktopAccess()} />);
+    await flush();
+    const tag = (await screen.findByText('Desktop')).closest('.platform-tag')!;
+    expect(tag.getAttribute('title')).toBe('electron-abc');
+    // A status push that changes only the device re-renders the header.
+    act(() => fakeDesktop.emit('chatStatus', { ...ONLINE, device: 'electron-xyz' }));
+    expect(screen.getByText('Desktop').closest('.platform-tag')!.getAttribute('title')).toBe('electron-xyz');
+  });
+
+  it('still shows the blocked screen and Reset flow for key_lost', async () => {
+    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'key_lost' }));
+    api.chat.resetData.mockResolvedValue(ok({ ...ONLINE, state: 'offline' }));
+    api.chat.conversations.mockResolvedValue(ok({ items: [] }));
+    render(<ChatPanel access={desktopAccess()} />);
+    const blocked = await screen.findByTestId('chat-status');
+    expect(blocked.dataset.state).toBe('key_lost');
+    expect(screen.queryByText('Desktop')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset chat data' }));
+    expect(screen.getByText('Delete local chat data?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(api.chat.resetData).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('chat-status').dataset.state).toBe('offline'));
+  });
+
+  it('a failed sign-out keeps the chat and shows the error alert', async () => {
+    signedIn();
+    api.chat.logout.mockResolvedValue(fail('E_NOT_SAVED'));
+    render(<ChatPanel access={desktopAccess()} />);
+    await flush();
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/could not be saved/);
+    expect(screen.getByTestId('chat-status').dataset.state).toBe('online');
+    expect(screen.queryByLabelText('Account name')).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Search messages' })).toBeTruthy();
+  });
+});
+
 describe('ChatPanel conversations', () => {
   it('lists conversations with unread counts and previews, and reloads on a change', async () => {
     signedIn([conv(1, { unread: 3, preview: 'hello there' }), conv(2)]);

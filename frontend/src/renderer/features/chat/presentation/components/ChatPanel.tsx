@@ -3,9 +3,9 @@ import type { ChatStatus } from '@shared/ipc/channels/chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { loginFailureCopy, SESSION_ENDED } from '@shared/domain/auth-copy';
 import { ChatBody } from './ChatBody';
-import { LoginForm } from './LoginForm';
+import { ChatShell } from './ChatShell';
 import { BLOCKED_STATES, chatMessageFor, chatStateCopy, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
-import { avatarInitial, describeStatus, identityOf, statusTone } from '../utils/model';
+import { describeStatus, identityOf, statusTone } from '../utils/model';
 import { useChatCache } from '../hooks/useChatCache';
 import { useChatStatus } from '../hooks/useChatStatus';
 import { LoadingState } from './LoadingState';
@@ -77,47 +77,36 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
   }
 
   return (
-    <section aria-label="Chat" className="chat chat-rail">
-      {loggedOut ? (
-        <LoginForm busy={busy} error={error} notice={status.state === 'signedOut' ? SESSION_ENDED : notice} onSubmit={(login, password) => void signIn(login, password)} />
-      ) : (
-        <>
-          <header className="chat-header">
-            <span className="chat-account" data-testid="chat-status" data-state={status.state} title={describeStatus(status)}>
-              <span className="chat-avatar" aria-hidden="true">
-                {avatarInitial(status.user ?? '')}
-              </span>
-              <span className="status-dot" data-tone={statusTone(status.state)} aria-hidden="true" />
-              {/* The dot is the sighted reading; the words are for screen readers and the banner below. */}
-              <span className="sr-only">
-                <strong>{status.user}</strong> {describeStatus(status)}
-                {status.pending > 0 && ` · ${status.pending} unsent`}
-              </span>
-            </span>
-            <span className="chat-rail-title" aria-hidden="true">
-              Messages
-            </span>
-            <button type="button" className="chat-rail-btn chat-rail-end" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}>
-              <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8M12 6.5 15.5 10 12 13.5M15.5 10H8" />
-              </svg>
-            </button>
-          </header>
-          <ChatBody access={access} identity={identity} cache={cache} visible={visible} />
-        </>
-      )}
-      {!loggedOut && status.state !== 'online' && (
-        <div className="chat-banner" data-tone={statusTone(status.state)}>
-          <span aria-hidden="true">{describeStatus(status)}</span>
-          {status.state === 'unavailable' && (
-            <button type="button" className="btn-ghost" onClick={() => void tryAgain()}>
-              Try again
-            </button>
-          )}
-        </div>
-      )}
-      {error && !loggedOut && <p role="alert">{error}</p>}
-    </section>
+    <ChatShell
+      platform="desktop"
+      rail
+      statusTestId="chat-status"
+      device={status.device}
+      user={status.user}
+      displayName={null}
+      signedIn={!loggedOut}
+      loading={null}
+      statusState={status.state}
+      tone={statusTone(status.state)}
+      statusText={describeStatus(status)}
+      pending={status.pending}
+      notice={status.state === 'signedOut' ? SESSION_ENDED : notice}
+      error={error}
+      busy={busy}
+      banner={
+        status.state === 'online'
+          ? null
+          : {
+              text: describeStatus(status),
+              tone: statusTone(status.state),
+              action: status.state === 'unavailable' ? { label: 'Try again', onClick: () => void tryAgain() } : undefined,
+            }
+      }
+      onSignIn={(login, password) => void signIn(login, password)}
+      onSignOut={() => void signOut()}
+    >
+      {identity && <ChatBody access={access} identity={identity} cache={cache} visible={visible} />}
+    </ChatShell>
   );
 }
 
