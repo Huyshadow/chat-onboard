@@ -103,7 +103,7 @@ test.describe('DB process', () => {
       expect(await readFile(path.join(dir, 'state.json'), 'utf8')).toBe(oldState);
       expect(await readFile(path.join(dir, 'conv-1.jsonl'), 'utf8')).toBe(oldHistory);
       const settings = JSON.parse(await readFile(path.join(one.userDataDir, 'settings.json'), 'utf8'));
-      expect(settings.version).toBe(6);
+      expect(settings.version).toBe(7);
       const upgraded = new DatabaseSync(path.join(dir, 'chat.db'));
       try { expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 }); }
       finally { upgraded.close(); }

@@ -49,6 +49,11 @@ case ${1:-all} in
     done
     if [[ $ui_ready != true ]]; then echo 'UI backend failed readiness; inspect .run/live/ui-*.log' >&2; exit 1; fi
     cd "$APP"
+    # The specs launch the built app (`electron .`), which `pnpm start` leaves pointing at a dev server that
+    # is gone once it exits: blank windows. Build the web client, the IndexedDB page and a production bundle first.
+    pnpm web:build
+    pnpm exec vite build --config vite.idb-conformance.config.ts
+    pnpm exec electron-forge package
     DESKFLOW_WEB_E2E_SERVER=localhost:17001 pnpm exec playwright test > ".run/live/electron-direct-e2e.log" 2>&1
     ;;
   all)

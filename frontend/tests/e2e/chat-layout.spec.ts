@@ -2,7 +2,7 @@ import path from 'node:path';
 import { chromium, expect, test, type Browser, type ElectronApplication } from '@playwright/test';
 import { startWebServer } from '../../scripts/web/server';
 import { fakeServer } from '../helpers/fake-cs';
-import { launchApp } from './helpers';
+import { launchApp, signInDesktop } from './helpers';
 
 test('web: long sent history scrolls inside the thread without scrolling the document', async () => {
   const fixture = fakeServer('layout-overflow-test', new Map([[1, Array.from({ length: 60 }, (_, i) => ({
@@ -45,7 +45,8 @@ for (const platform of ['web', 'desktop'] as const) {
     let browser: Browser | undefined;
     let app: ElectronApplication | undefined;
     try {
-      const server = `localhost:${await fixture.listen()}`;
+      const port = await fixture.listen();
+      const server = `localhost:${port}`;
       let page;
       if (platform === 'web') {
         bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), chatServer: server, port: 0 });
@@ -53,13 +54,17 @@ for (const platform of ['web', 'desktop'] as const) {
         page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
         await page.goto(bridge.url);
       } else {
-        const desktop = await launchApp();
+        const desktop = await launchApp({ chatPort: port });
         app = desktop.app;
         page = desktop.page;
       }
-      await page.getByLabel('Name', { exact: true }).fill('alice');
-      await page.getByLabel('Server', { exact: true }).fill(server);
-      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      if (platform === 'web') {
+        await page.getByLabel('Name', { exact: true }).fill('alice');
+        await page.getByLabel('Server', { exact: true }).fill(server);
+        await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      } else {
+        await signInDesktop(page, 'alice');
+      }
       await page.getByRole('button', { name: /^Conversation 1\b/ }).click();
       const nav = await page.getByRole('navigation', { name: 'Conversations' }).boundingBox();
       const thread = await page.locator('.chat-conv').boundingBox();
