@@ -74,6 +74,15 @@ type Config struct {
 	// the same user and device. The corehttp client is given the same secret and signs every core
 	// call, so the core can tell it came from a CS. nil keeps the trusting demo.
 	AuthSecret []byte
+
+	// Revocations is checked at HELLO for a token that carries a sid. nil skips the check (auth
+	// off, or a CS wired without the auth service).
+	Revocations Revocations
+
+	// Leeway is how long past its exp a token's socket stays open: 0 means auth.Leeway (the
+	// same skew allowance Verify gives), a negative value means none. Tests use it to avoid the
+	// 30 s wait.
+	Leeway time.Duration
 }
 
 // Server holds every live session on this node.
@@ -105,7 +114,7 @@ func New(cfg Config) *Server {
 // Subscribing FIRST matters: a client that connects and registers before we listen could
 // have messages published to a channel nobody reads yet.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
-	sub, done, err := s.cfg.Subscriber.Subscribe(ctx, s.deliver, s.resubscribed)
+	sub, done, err := s.cfg.Subscriber.Subscribe(ctx, s.deliver, s.kick, s.resubscribed)
 	if err != nil {
 		return fmt.Errorf("subscribe: %w", err)
 	}
@@ -181,6 +190,27 @@ func (s *Server) deliver(env proto.Envelope) {
 	}
 }
 
+// kick closes every socket whose token carried sid, after telling it why. Several devices of one
+// account session can be connected at once (one sid per login, one login per device, but a
+// device reconnects under the same sid), so this matches on sid, not on (user, device).
+func (s *Server) kick(sid string) {
+	if sid == "" {
+		return
+	}
+	s.mu.Lock()
+	var hit []*session
+	for _, sess := range s.sessions {
+		if sess.sid == sid {
+			hit = append(hit, sess)
+		}
+	}
+	s.mu.Unlock()
+	for _, sess := range hit {
+		slog.Info("session revoked; closing", "user", sess.user, "device", sess.device, "sid", sid)
+		sess.finish(proto.ErrorMsg{Code: proto.CodeSessionRevoked, Message: "session ended"})
+	}
+}
+
 // resubscribed is called when the delivery channel was re-subscribed.
 //
 // Re-subscribe = resync (ZL-M6, audit C2). go-redis reconnects a dropped pub/sub connection and
@@ -206,9 +236,13 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 	var hello proto.HelloMsg
 	if json.Unmarshal(body, &hello) != nil || hello.V < proto.MinProtocolVersion || hello.V > proto.ProtocolVersion ||
-		hello.User == "" || hello.Device == "" || !s.authenticated(hello) {
-		conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-		proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad HELLO"})
+		hello.User == "" || hello.Device == "" {
+		refuseHello(conn, hello.V, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad HELLO"})
+		return
+	}
+	claims, refusal := s.authenticated(ctx, hello)
+	if refusal != nil {
+		refuseHello(conn, hello.V, *refusal)
 		return
 	}
 
@@ -217,6 +251,17 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	// the outbox is FIFO: a DELIVER queued before HELLO_OK reached the client first, and a client
 	// that requires HELLO_OK as the first frame dropped the connection.
 	sess := newSession(conn, hello.User, hello.Device, hello.V)
+	sess.sid = claims.Sid
+	if s.cfg.AuthSecret != nil {
+		// The socket does not outlive its access token. The client reconnects with a fresh one
+		// (fetched from the auth service), which is also what makes a revoked session's refresh
+		// token useless: after at most one token life the old socket is gone even if a kick was
+		// missed.
+		sess.expiry = time.AfterFunc(time.Until(time.Unix(claims.Exp, 0).Add(s.leeway())), func() {
+			slog.Info("access token expired; closing", "user", sess.user, "device", sess.device)
+			sess.finish(proto.ErrorMsg{Code: proto.CodeTokenExpired, Message: "access token expired"})
+		})
+	}
 	if s.cfg.SendRate > 0 {
 		sess.sends = appsession.NewBucket(s.cfg.SendRate, s.cfg.SendBurst, time.Now)
 	}
@@ -246,14 +291,38 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 }
 
-// authenticated reports whether hello may open a session (ZL-M7 A9, edge ③). Without a secret
+// refuseHello answers a refused HELLO with one ERROR and lets the caller hang up. A v1 client gets
+// the code it knows.
+func refuseHello(conn net.Conn, v int, e proto.ErrorMsg) {
+	if v < 2 {
+		e = errorForV1(e)
+	}
+	conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	proto.WriteFrame(conn, proto.Error, e)
+}
+
+// leeway is how long past exp a token's socket stays open.
+func (s *Server) leeway() time.Duration {
+	switch {
+	case s.cfg.Leeway < 0:
+		return 0
+	case s.cfg.Leeway == 0:
+		return auth.Leeway
+	}
+	return s.cfg.Leeway
+}
+
+// authenticated decides whether hello may open a session (ZL-M7 A9, edge ③). Without a secret
 // every HELLO may. With one, its token must verify (signature, expiry, issuer, audience) and name
 // exactly this user AND device: a valid token for alice's laptop must not open alice's phone,
-// or stealing one device's token would let you impersonate all of them. A refusal is logged
-// with the reason for the operator; the client only sees "bad HELLO".
-func (s *Server) authenticated(hello proto.HelloMsg) bool {
+// or stealing one device's token would let you impersonate all of them. A token that carries a
+// sid must also not be revoked: logout leaves a deny key for the rest of the token's life, so a
+// copied access token stops working at once. If Redis cannot answer, the HELLO is refused with
+// retry (fail closed). A refusal is logged with the reason for the operator; the client only sees
+// the code.
+func (s *Server) authenticated(ctx context.Context, hello proto.HelloMsg) (auth.Claims, *proto.ErrorMsg) {
 	if s.cfg.AuthSecret == nil {
-		return true
+		return auth.Claims{}, nil
 	}
 	c, err := auth.Verify(s.cfg.AuthSecret, hello.Token, time.Now())
 	if err == nil && (c.Sub != hello.User || c.Dev != hello.Device) {
@@ -261,9 +330,20 @@ func (s *Server) authenticated(hello proto.HelloMsg) bool {
 	}
 	if err != nil {
 		slog.Warn("HELLO refused", "user", hello.User, "device", hello.Device, "err", err)
-		return false
+		return c, &proto.ErrorMsg{Code: proto.CodeUnauthenticated, Message: "bad token"}
 	}
-	return true
+	if c.Sid != "" && s.cfg.Revocations != nil {
+		revoked, err := s.cfg.Revocations.Revoked(ctx, c.Sid)
+		if err != nil {
+			slog.Warn("HELLO refused: revocation check failed", "user", hello.User, "device", hello.Device, "err", err)
+			return c, &proto.ErrorMsg{Code: proto.CodeRetry, Message: "try again"}
+		}
+		if revoked {
+			slog.Warn("HELLO refused: session revoked", "user", hello.User, "device", hello.Device, "sid", c.Sid)
+			return c, &proto.ErrorMsg{Code: proto.CodeSessionRevoked, Message: "session ended"}
+		}
+	}
+	return c, nil
 }
 
 // dispatch maps one client frame to its core endpoint and reply frame. Requests from one

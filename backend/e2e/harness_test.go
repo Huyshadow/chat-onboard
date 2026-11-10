@@ -117,11 +117,16 @@ func createDB(base string) (string, error) {
 // and home as HOME so zcli state files live in the test's own directory.
 func env(home string) []string {
 	out := append(os.Environ(), "CHAT_PG="+pgURL, "CHAT_REDIS_DB="+strconv.Itoa(e2eRedisDB))
+	out = append(out, procEnv...)
 	if home != "" {
 		out = append(out, "HOME="+home)
 	}
 	return out
 }
+
+// procEnv is extra environment for every process the current test starts. withAuth sets it (the
+// signing secret); its cleanup clears it. Tests run one at a time (-p 1, no t.Parallel).
+var procEnv []string
 
 // ---- processes -------------------------------------------------------------------------------
 
@@ -253,6 +258,9 @@ func newCluster(t *testing.T) *cluster {
 	for _, q := range []string{
 		"TRUNCATE observation_events, conv_event_counter, message_reactions, messages, outbox, media, media_chunks, media_jobs, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
 		"UPDATE partition_epoch SET epoch = 0",
+		// Logins are claimed per test: alice and bob exist as login-less seed users, and
+		// `chat user add` fails on one that already has a login.
+		"UPDATE users SET login_name_norm = NULL, password_hash = NULL, disabled_at = NULL WHERE user_id IN ('alice', 'bob', 'carol')",
 		"DELETE FROM conv_members WHERE conv_id NOT IN (1, 2) OR user_id NOT IN ('alice', 'bob', 'carol') OR (conv_id = 1 AND user_id = 'carol')",
 	} {
 		sql(t, q)
@@ -274,7 +282,10 @@ func newCluster(t *testing.T) *cluster {
 
 // args builds a node's command line.
 func (c *cluster) args(name string) []string {
-	n, _ := strconv.Atoi(name[len(name)-1:])
+	n, _ := strconv.Atoi(name[len(name)-1:]) // "auth" has no number; its case below ignores n
+	if name == "auth" {
+		return []string{"auth", "--listen", authAddr}
+	}
 	switch {
 	case strings.HasPrefix(name, "core-"):
 		return []string{"core", "--node", "e2e-" + name, "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(n)),
@@ -320,6 +331,9 @@ func (c *cluster) startFailing(name string, args ...string) string {
 
 // readyURL is the node's /readyz, or "" for a node without one.
 func readyURL(name string) string {
+	if name == "auth" {
+		return "http://" + authAddr + "/readyz"
+	}
 	n, _ := strconv.Atoi(name[len(name)-1:])
 	switch {
 	case strings.HasPrefix(name, "core-"):

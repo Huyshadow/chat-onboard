@@ -187,11 +187,11 @@
   - Per session, a timer at `exp + auth.Leeway` enqueues ERROR `token_expired` and closes. No timer when auth is off.
   - At HELLO, a token with a `sid` is refused with ERROR `session_revoked` if `EXISTS auth:revoked:<sid>`; if that Redis call errors, refuse with ERROR `retry` (fail closed).
 
-- [ ] **Step 1: Failing tests:** `TestHelloBadTokenIsUnauthenticated`; `TestHelloWithRevokedSidRefused` (set the key, HELLO with a still-valid token → ERROR `session_revoked`); `TestHelloRedisDownFailsClosed` (point the revocation check at a closed Redis client → ERROR `retry`); `TestRevokedSidIsKicked` (two sessions, different sids; publish one → that one gets ERROR `session_revoked` and EOF, the other stays); `TestSessionClosedAtTokenExpiry` (token `exp = now+1s`, expect ERROR `token_expired` within `1s + Leeway + 1s`; use a test-only `Config.Leeway` override set to 0 to keep it fast); `TestTokenWithoutSidStillAccepted`.
-- [ ] **Step 2:** `go test -p 1 ./internal/cs/ -run 'Hello|Revoked|Expiry|Sid'` → FAIL.
-- [ ] **Step 3:** Implement. The existing re-subscribe `closeAll` already covers a missed kick after a Redis blip.
-- [ ] **Step 4:** → PASS; full `go test -p 1 ./internal/cs/` green.
-- [ ] **Step 5:** Commit `feat(cs): kick revoked sessions and close at token expiry`.
+- [x] **Step 1: Failing tests:** `TestHelloBadTokenIsUnauthenticated`; `TestHelloWithRevokedSidRefused` (set the key, HELLO with a still-valid token → ERROR `session_revoked`); `TestHelloRedisDownFailsClosed` (point the revocation check at a closed Redis client → ERROR `retry`); `TestRevokedSidIsKicked` (two sessions, different sids; publish one → that one gets ERROR `session_revoked` and EOF, the other stays); `TestSessionClosedAtTokenExpiry` (token `exp = now+1s`, expect ERROR `token_expired` within `1s + Leeway + 1s`; use a test-only `Config.Leeway` override set to 0 to keep it fast); `TestTokenWithoutSidStillAccepted`.
+- [x] **Step 2:** `go test -p 1 ./internal/cs/ -run 'Hello|Revoked|Expiry|Sid'` → FAIL.
+- [x] **Step 3:** Implement. The existing re-subscribe `closeAll` already covers a missed kick after a Redis blip.
+- [x] **Step 4:** → PASS; full `go test -p 1 ./internal/cs/` green.
+- [x] **Step 5:** Commit `feat(cs): kick revoked sessions and close at token expiry`.
 
 ### Task 6: Backend end-to-end on a real database
 
@@ -202,7 +202,7 @@
 **Interfaces:**
 - Consumes: Tasks 3–5; harness `newCluster`, `launch`, `waitReady`; e2e database `chat_e2e`.
 
-- [ ] **Step 1: Write the test** `TestLoginChatAndLogout` (build tag `e2e`, like the others):
+- [x] **Step 1: Write the test** `TestLoginChatAndLogout` (build tag `e2e`, like the others):
   1. cluster up with `CHAT_AUTH_SECRET` set and `auth` started; `addUser` alice and bob (passwords generated per test, never logged).
   2. both log in; both HELLO on one CS with their access tokens → HELLO_OK.
   3. alice SENDs to Conversation 1 → ACK; bob receives DELIVER with the same body.
@@ -212,9 +212,9 @@
   - `TestLogoutOneDeviceKeepsOther`: alice logs in as `web-1` and `electron-1`, both HELLO; logout `web-1` → only that socket closes; `electron-1` still sends and gets ACK.
   - `TestDisableKicksEveryDevice`: alice on two devices; `chat user disable alice` → both sockets get `session_revoked`; login → 401 `invalid_credentials`; `chat user enable alice` → login 200.
   - `TestWrongPasswordE2E`: 401 `invalid_credentials`, no `auth_sessions` row added.
-- [ ] **Step 2:** Write the harness helpers first (they are not under test), then run `cd backend && go test -tags e2e -p 1 -count=1 -run 'Login|Logout|Disable|WrongPassword' ./e2e/` → expect PASS if Tasks 1–5 are correct; any FAIL is a real bug in Tasks 1–5 to fix there.
-- [ ] **Step 3:** Run the whole e2e package once to confirm nothing else broke.
-- [ ] **Step 4:** Commit `test(e2e): login, chat on a real database, logout`.
+- [x] **Step 2:** Write the harness helpers first (they are not under test), then run `cd backend && go test -tags e2e -p 1 -count=1 -run 'Login|Logout|Disable|WrongPassword' ./e2e/` → expect PASS if Tasks 1–5 are correct; any FAIL is a real bug in Tasks 1–5 to fix there.
+- [x] **Step 3:** Run the whole e2e package once to confirm nothing else broke.
+- [x] **Step 4:** Commit `test(e2e): login, chat on a real database, logout`.
 
 ## PR 3 — branch `feat/auth-web` (based on `feat/auth-cs-enforce`)
 

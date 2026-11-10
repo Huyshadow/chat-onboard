@@ -62,7 +62,7 @@ func startStackWith(t *testing.T, tweak func(*Config)) stack {
 	seq := appchat.NewSequencer(postgres.NewMessages(st))
 	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
 	leases.Tick(ctx)
-	cfg := Config{Node: "cs-1", Presence: reg, MediaURL: "http://media.test"}
+	cfg := Config{Node: "cs-1", Presence: reg, MediaURL: "http://media.test", Revocations: csredis.NewRevocations(rdb)}
 	tweak(&cfg)
 	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
 		Leases: leases, Redis: rdb, AuthSecret: cfg.AuthSecret})

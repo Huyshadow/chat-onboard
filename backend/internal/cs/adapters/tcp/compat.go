@@ -37,12 +37,18 @@ func forPreV3(m proto.Message) proto.Message {
 //
 // user_disabled and device_revoked (ZL-M9) become forbidden: DeskFlow already treats that as final,
 // which is exactly what these are, and it has no wording for the new codes.
+//
+// unauthenticated stays bad_request (what a refused HELLO always was); session_revoked and
+// token_expired end a socket the user may not sign back into on their own, which is forbidden to
+// a client that only knows the old codes.
 func errorForV1(e proto.ErrorMsg) proto.ErrorMsg {
 	switch e.Code {
 	case proto.CodeRateLimited:
 		e.Code, e.RetryAfterMs = proto.CodeRetry, 0
-	case proto.CodeUserDisabled, proto.CodeDeviceRevoked:
+	case proto.CodeUserDisabled, proto.CodeDeviceRevoked, proto.CodeSessionRevoked, proto.CodeTokenExpired:
 		e.Code = proto.CodeForbidden
+	case proto.CodeUnauthenticated:
+		e.Code = proto.CodeBadRequest
 	}
 	return e
 }

@@ -19,12 +19,18 @@ type Presence interface {
 	Unregister(ctx context.Context, user, device, node string) error
 }
 
-// Subscriber reads this node's delivery channel (edge ⑪, receiving side). Subscribe returns once
-// the subscription is confirmed, so the CS can start accepting sockets knowing no message will be
+// Revocations says whether an account session was revoked (logout, refresh-token reuse, operator
+// disable). The error case means "could not tell": HELLO then refuses with retry.
+type Revocations interface {
+	Revoked(ctx context.Context, sid string) (bool, error)
+}
+
+// Subscriber reads this node's delivery channel (edge ⑪, receiving side) and the shared revocation
+// channel. Subscribe returns once both subscriptions are confirmed, so the CS can start accepting sockets knowing no message will be
 // published to a channel nobody reads. After that deliver is called for every fan-out Envelope, in
-// order, and resubscribed whenever the underlying connection was re-established (messages
+// order, revoked with each revoked session id, and resubscribed whenever the underlying connection was re-established (messages
 // published meanwhile are lost). The returned channel is closed when the subscription has ended;
 // closing the io.Closer ends it.
 type Subscriber interface {
-	Subscribe(ctx context.Context, deliver func(proto.Envelope), resubscribed func()) (io.Closer, <-chan struct{}, error)
+	Subscribe(ctx context.Context, deliver func(proto.Envelope), revoked func(sid string), resubscribed func()) (io.Closer, <-chan struct{}, error)
 }

@@ -55,7 +55,7 @@ func runCS(ctx context.Context, args []string) error {
 	secret := authSecret()
 	srv := tcp.New(tcp.Config{Node: *node,
 		Core:     corehttp.New(corehttp.Config{Cores: coreList, AuthSecret: secret}),
-		Presence: csredis.NewPresence(rdb), Subscriber: csredis.NewSubscriber(rdb, *node),
+		Presence: csredis.NewPresence(rdb), Subscriber: csredis.NewSubscriber(rdb, *node), Revocations: csredis.NewRevocations(rdb),
 		MediaURL: *mediaURL, SendRate: *sendRate, SendBurst: *sendBurst, AuthSecret: secret})
 	metrics.Gauge("cs_sessions", func() any { return srv.Sessions() })
 	if *admin != "" {
