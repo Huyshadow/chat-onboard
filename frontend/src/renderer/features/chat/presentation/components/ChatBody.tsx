@@ -6,6 +6,7 @@ import type { ChatCachePort } from '@renderer/features/chat/application/chat-acc
 import { ConversationView } from './ConversationView';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
 import { useConversationTitles } from '../hooks/useConversationTitles';
+import { useDesktopOnline } from '../hooks/useDesktopOnline';
 import { NewConversationDialog } from './NewConversationDialog';
 import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
 import { LoadingState } from './LoadingState';
@@ -79,7 +80,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
   const [selected, setSelected] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const hits = useMessageSearch(access, identity, query);
-  const [titles, reloadTitles] = useConversationTitles(access, identity);
+  const [titles, reloadTitles] = useConversationTitles(access.directory, identity, useDesktopOnline(access));
   const [creating, setCreating] = useState(false);
 
   const titleOf = useMemo(() => new Map<number, ConversationTitle>(titles.map((t) => [t.convId, t])), [titles]);
@@ -160,7 +161,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
       )}
       {creating && (
         <NewConversationDialog
-          access={access}
+          directory={access.directory}
           directChats={directChats}
           onClose={() => setCreating(false)}
           onOpen={(convId) => {

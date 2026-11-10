@@ -1,12 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { DirectoryPort, NewConversationRequest, Person } from '@renderer/features/chat/application/directory-port';
 import { avatarInitial, hueOf } from '../utils/model';
 import { newConversationMessageFor } from '../utils/ui-copy';
-
-interface Person {
-  id: string;
-  displayName: string;
-}
 
 export const MIN_QUERY = 2;
 /** The wait after the last keystroke before a search goes out. */
@@ -16,8 +11,8 @@ const MAX_TITLE = 64;
 
 /** "New chat": find a person by name or account, then start a direct chat with one or a group with several.
  * It is search first. There is no list of everyone: a few ranked hits, and how many matched in all. */
-export function NewConversationDialog({ access, directChats, onOpen, onClose }: {
-  access: Pick<DesktopRendererAccess, 'chat'>;
+export function NewConversationDialog({ directory, directChats, onOpen, onClose }: {
+  directory: DirectoryPort;
   /** The direct chats that exist, by the other person's account name. */
   directChats: ReadonlyMap<string, number>;
   onOpen(convId: number): void;
@@ -43,7 +38,7 @@ export function NewConversationDialog({ access, directChats, onOpen, onClose }: 
     }
     let alive = true;
     const timer = setTimeout(() => {
-      void access.chat.searchUsers({ query: text }).then((res) => {
+      void directory.searchUsers({ query: text }).then((res) => {
         if (!alive) return;
         if (res.ok) {
           setFound(res.data);
@@ -58,13 +53,13 @@ export function NewConversationDialog({ access, directChats, onOpen, onClose }: 
       alive = false;
       clearTimeout(timer);
     };
-  }, [access, query]);
+  }, [directory, query]);
 
-  async function create(req: { kind: 'direct' | 'group'; title?: string; members: string[] }) {
+  async function create(req: NewConversationRequest) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const res = await access.chat.createConversation(req);
+    const res = await directory.createConversation(req);
     setBusy(false);
     if (res.ok) onOpen(res.data.convId);
     else setError(newConversationMessageFor(res.error.code));

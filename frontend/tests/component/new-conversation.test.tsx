@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fail, fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, conv, desktopAccess, flush, signedIn } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
+import { NewConversationDialog } from '../../src/renderer/features/chat/presentation/components/NewConversationDialog';
+import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
 
 vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
 vi.mock('../../src/renderer/features/chat/adapters/search/search-client', () => ({ createChatSearch: () => ({ search: async () => [], dispose: () => undefined }) }));
@@ -129,6 +131,25 @@ describe('New chat dialog: a direct chat', () => {
     fireEvent.click(await within(dialog).findByRole('button', { name: /Bob Tran/ }));
     expect((await within(dialog).findByRole('alert')).textContent).toMatch(/not available/);
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+});
+
+describe('New chat dialog: through a DirectoryPort', () => {
+  it('renders and creates through a stub DirectoryPort with no desktop access', async () => {
+    const stub: DirectoryPort = {
+      conversations: vi.fn(async () => ok({ items: [] })),
+      searchUsers: vi.fn(async () => ok({ users: [bob], total: 1 })),
+      createConversation: vi.fn(async () => ok({ convId: 7, kind: 'direct' as const, title: null, created: true })),
+    };
+    const onOpen = vi.fn();
+    const onClose = vi.fn();
+    render(<NewConversationDialog directory={stub} directChats={new Map()} onOpen={onOpen} onClose={onClose} />);
+    const dialog = screen.getByRole('dialog', { name: 'New conversation' });
+    await typeQuery(dialog, 'bo');
+    await waitFor(() => expect(stub.searchUsers).toHaveBeenCalledWith({ query: 'bo' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Bob Tran/ }));
+    await waitFor(() => expect(stub.createConversation).toHaveBeenCalledWith({ kind: 'direct', members: ['bob'] }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith(7));
   });
 });
 
