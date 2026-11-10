@@ -26,6 +26,24 @@ export function continuesGroup(messages: readonly ViewMessage[], i: number): boo
   return cur.ts - prev.ts <= GROUP_GAP_MS;
 }
 
+/** Which of the six sender colours a name takes: a stable hash, so the same person is the same colour everywhere. */
+export function hueOf(key: string | number): number {
+  let h = 0;
+  for (const ch of String(key)) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
+  return h % 6;
+}
+
+/** The time a conversation row shows: the clock for today, "Yesterday", the weekday for this week, else the date. */
+export function listTime(ts: number | null, now: number = Date.now()): string {
+  if (ts === null) return '';
+  const day = (t: number) => new Date(new Date(t).setHours(0, 0, 0, 0)).getTime();
+  const days = Math.round((day(now) - day(ts)) / 86_400_000);
+  if (days <= 0) return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return new Date(ts).toLocaleDateString([], { weekday: 'short' });
+  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
 /** One letter for an avatar: the first letter of the name, upper-cased; "?" when there is none. */
 export function avatarInitial(name: string): string {
   const first = Array.from(name.trim())[0];

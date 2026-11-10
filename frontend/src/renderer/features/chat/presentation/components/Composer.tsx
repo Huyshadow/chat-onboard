@@ -87,14 +87,14 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, onErr
         />
         <div className="chat-composer-bar">
           <button type="button" className="btn-ghost chat-attach" onClick={() => void attach()} disabled={sending || !!sendBlockedBy} aria-describedby="chat-composer-hint">
-            <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16">
-              <path d="M11.5 7.5 7 12a3 3 0 0 1-4.2-4.2l5.3-5.3a2 2 0 0 1 2.8 2.8L5.6 10.6a1 1 0 0 1-1.4-1.4L9 4.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20">
+              <path d="M14.5 9.5 9 15a3.5 3.5 0 0 1-5-5l6.5-6.5a2.3 2.3 0 0 1 3.3 3.3L7.3 13.2a1.1 1.1 0 0 1-1.6-1.6L11 6.3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
-            Attach
+            <span className="sr-only">Attach</span>
           </button>
           <button type="button" className="btn-primary chat-send" onClick={() => void send()} disabled={sending || !!sendBlockedBy || draft.trim() === ''} aria-label="Send">
-            <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10 15.5v-11M5 9.5l5-5 5 5" />
             </svg>
           </button>
         </div>

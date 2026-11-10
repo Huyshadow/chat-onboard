@@ -4,21 +4,37 @@
   color-scheme: light dark;
 
   --bg: #ffffff;
-  --bg-subtle: #eef3f8;
-  --surface: #f2f2f4;
-  --surface-hover: #e9e9ec;
+  --bg-subtle: #e9eff8;
+  --surface: #eef2f9;
+  --surface-hover: #e5efff;
   --surface-raised: #ffffff;
-  --border: #e3e3e8;
-  --border-strong: #c9c9d1;
-  --fg: #1d1d1f;
-  --muted: #5f5f66;
-  --subtle: #8a8a93;
+  --border: #dce4f0;
+  --border-strong: #c5d3ea;
+  --fg: #17171a;
+  --muted: #4b4b54;
+  --subtle: #62626b;
 
-  --accent: #287dcc;
-  --accent-hover: #206bb3;
+  --accent: #0068ff;
+  --accent-hover: #0054d1;
   --accent-fg: #ffffff;
-  --accent-subtle: #e8f2fc;
-  --accent-subtle-fg: #2068a8;
+  --accent-subtle: #e5efff;
+  --accent-subtle-fg: #0050c8;
+
+  /* Chat: the rail is the accent; a sent bubble is a light tint of it, a received one is the raised surface. */
+  --bubble-out: #cfe3ff;
+  --bubble-out-fg: #0b2a5b;
+  --bubble-out-meta: #3d5c8c;
+  --online: #2bc36b;
+  --rail-fg: #ffffff;
+  --rail-hover: rgb(255 255 255 / 0.18);
+  --rail-current: rgb(255 255 255 / 0.22);
+  /* Sender colours: a soft ground and the strong text on it, picked by a hash of the name. */
+  --hue-0-bg: #fbe4d5; --hue-0-fg: #8f3a0e;
+  --hue-1-bg: #ddf0e6; --hue-1-fg: #14663f;
+  --hue-2-bg: #eadff8; --hue-2-fg: #5b2e97;
+  --hue-3-bg: #fce3ec; --hue-3-fg: #96294f;
+  --hue-4-bg: #e3e3de; --hue-4-fg: #2e2e33;
+  --hue-5-bg: #cfe1ff; --hue-5-fg: #0050c8;
 
   --danger: #c4314b;
   --danger-subtle: #fdecef;
@@ -28,6 +44,7 @@
   --mark-bg: #fff3a3;
   --mark-fg: inherit;
 
+  /* No web font: the app loads nothing from the network. */
   --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --text-xs: 11px;
@@ -44,8 +61,8 @@
   --space-6: 32px;
 
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
   --radius-pill: 999px;
 
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
@@ -59,6 +76,18 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    /* Dark mode is not designed yet: these only keep the new structure legible. */
+    --bubble-out: #254a7d;
+    --bubble-out-fg: #eaf2ff;
+    --bubble-out-meta: #a9c3e8;
+    --online: #4ccb7f;
+    --hue-0-bg: #4a2d1c; --hue-0-fg: #f5b690;
+    --hue-1-bg: #1f3d2d; --hue-1-fg: #8fdcb0;
+    --hue-2-bg: #392a52; --hue-2-fg: #cfb3f0;
+    --hue-3-bg: #4a2433; --hue-3-fg: #f2a5be;
+    --hue-4-bg: #3a3a3f; --hue-4-fg: #d4d4da;
+    --hue-5-bg: #253d51; --hue-5-fg: #8bc7f7;
+
     --bg: #1e1e1e;
     --bg-subtle: #17212b;
     --surface: #2a2a2e;
@@ -147,7 +176,7 @@ button {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 32px;
+  min-height: 44px;
   padding: 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

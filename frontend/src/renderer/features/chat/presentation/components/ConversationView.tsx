@@ -7,7 +7,7 @@ import type { ChatCachePort } from '@renderer/features/chat/application/chat-acc
 import { Composer } from './Composer';
 import { MessageRow, type RowActions } from './MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
-import { continuesGroup, rowKey } from '../utils/model';
+import { continuesGroup, hueOf, rowKey } from '../utils/model';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
 
@@ -18,9 +18,11 @@ export interface ConversationViewProps {
   cache: ChatCachePort | null;
   visible: boolean;
   sendBlockedBy?: string | undefined;
+  /** On a narrow window the thread replaces the list; Back returns to it. */
+  onBack?(): void;
 }
 
-export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack }: ConversationViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
   // Bumped each time chat comes back online: an image that failed while offline gets another try.
@@ -69,7 +71,14 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
 
   return (
     <section aria-label={`Conversation ${convId}`} className="chat-conv">
-      <header className="chat-thread-header">
+      <header className="chat-thread-header" data-hue={hueOf(convId)}>
+        {onBack && (
+          <button type="button" className="chat-back" aria-label="Back to conversations" onClick={onBack}>
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 4.5 6.5 10l5.5 5.5" />
+            </svg>
+          </button>
+        )}
         <span className="chat-avatar" aria-hidden="true">{convId}</span>
         <div><h3>Conversation {convId}</h3><p className="chat-meta">Group conversation</p></div>
       </header>

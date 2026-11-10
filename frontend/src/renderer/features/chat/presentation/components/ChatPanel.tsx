@@ -76,33 +76,44 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
   }
 
   return (
-    <section aria-label="Chat" className="chat">
+    <section aria-label="Chat" className="chat chat-rail">
       {loggedOut ? (
         <LoginForm busy={busy} error={error} notice={status.state === 'signedOut' ? SESSION_ENDED : notice} onSubmit={(login, password) => void signIn(login, password)} />
       ) : (
         <>
           <header className="chat-header">
-            <span className="chat-avatar" aria-hidden="true">
-              {avatarInitial(status.user ?? '')}
+            <span className="chat-account" data-testid="chat-status" data-state={status.state} title={describeStatus(status)}>
+              <span className="chat-avatar" aria-hidden="true">
+                {avatarInitial(status.user ?? '')}
+              </span>
+              <span className="status-dot" data-tone={statusTone(status.state)} aria-hidden="true" />
+              {/* The dot is the sighted reading; the words are for screen readers and the banner below. */}
+              <span className="sr-only">
+                <strong>{status.user}</strong> {describeStatus(status)}
+                {status.pending > 0 && ` · ${status.pending} unsent`}
+              </span>
             </span>
-            <span className="chat-header-text" data-testid="chat-status" data-state={status.state}>
-              <strong>{status.user}</strong>
-                <span className="chat-meta">
-                  <span className="status-dot" data-tone={statusTone(status.state)} /> {describeStatus(status)}
-                  {status.pending > 0 && ` · ${status.pending} unsent`}
-                </span>
+            <span className="chat-rail-title" aria-hidden="true">
+              Messages
             </span>
-            {status.state === 'unavailable' && (
-              <button type="button" className="btn-ghost" onClick={() => void tryAgain()}>
-                Try again
-              </button>
-            )}
-            <button type="button" className="btn-ghost" onClick={() => void signOut()}>
-              Sign out
+            <button type="button" className="chat-rail-btn chat-rail-end" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}>
+              <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M8 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8M12 6.5 15.5 10 12 13.5M15.5 10H8" />
+              </svg>
             </button>
           </header>
           <ChatBody access={access} identity={identity} cache={cache} visible={visible} />
         </>
+      )}
+      {!loggedOut && status.state !== 'online' && (
+        <div className="chat-banner" data-tone={statusTone(status.state)}>
+          <span aria-hidden="true">{describeStatus(status)}</span>
+          {status.state === 'unavailable' && (
+            <button type="button" className="btn-ghost" onClick={() => void tryAgain()}>
+              Try again
+            </button>
+          )}
+        </div>
       )}
       {error && !loggedOut && <p role="alert">{error}</p>}
     </section>
