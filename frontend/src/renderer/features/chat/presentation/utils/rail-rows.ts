@@ -9,6 +9,15 @@ export interface KnownConversation {
   unread: number;
 }
 
+/** One message the search found; the same shape the desktop's search returns. */
+export interface RailHit {
+  convId: number;
+  seq: number;
+  sender: string;
+  body: string;
+  ts: number;
+}
+
 export interface RailRow {
   convId: number;
   title: string | null;

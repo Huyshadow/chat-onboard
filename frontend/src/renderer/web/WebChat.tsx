@@ -11,6 +11,7 @@ import { ConversationRail } from '../features/chat/presentation/components/Conve
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
 import { useConversationTitles } from '../features/chat/presentation/hooks/useConversationTitles';
 import { avatarInitial, hueOf, statusTone } from '../features/chat/presentation/utils/model';
+import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
 import { knownFromLoaded, mergeRows } from '../features/chat/presentation/utils/rail-rows';
 import type { ThemeChoice } from '../features/chat/presentation/components/ThemeMenu';
 import { applyTheme, themeStore, type ThemeStore } from './themeStore';
@@ -215,6 +216,7 @@ interface WebBodyProps {
 function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coordinator, act, send, directory, directoryIds }: WebBodyProps) {
   const [titles, reloadTitles] = useConversationTitles(directory, user, snapshot.state === 'online');
   const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState('');
   // A chat made here is real before the directory's list says so; it is trusted until a list loaded after it settles the matter.
   const created = useRef(new Set<number>());
   const awaitingList = useRef(false);
@@ -233,6 +235,8 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
     [snapshot.state, snapshot.conversations, loaded],
   );
   const rows = useMemo(() => mergeRows(known, titles), [known, titles]);
+  // The search covers the messages this page holds, not all history, and says so when nothing matches.
+  const hits = useMemo(() => (query.trim() === '' ? null : searchLoaded(loaded, query)), [loaded, query]);
   const directChats = useMemo(() => new Map(titles.flatMap((t) => (t.kind === 'direct' && t.peer ? [[t.peer, t.convId] as const] : []))), [titles]);
   const open = selected === undefined ? undefined : titles.find((t) => t.convId === selected);
   const title = open?.title ?? null;
@@ -249,7 +253,7 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
         onSelect={select}
         onNew={() => setCreating(true)}
         creating={creating}
-        search={null}
+        search={{ query, onQuery: setQuery, hits, emptyText: 'No loaded message matches.' }}
         footer={(
           <details className="chat-session-note">
             <summary>About browser sessions</summary>

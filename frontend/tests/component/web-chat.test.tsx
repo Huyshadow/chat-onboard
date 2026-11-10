@@ -338,6 +338,52 @@ describe('browser chat screen', () => {
       expect(list().queryByRole('button', { name: /Weekend hike/ })).toBeNull();
     });
 
+    describe('message search', () => {
+      const searchable: WebChatSnapshot = {
+        ...online,
+        conversations: [1, 2],
+        messages: [
+          ...online.messages,
+          { key: '2:1', convId: 2, seq: 1, sender: 'priya', body: 'Học tiếng Việt mỗi ngày', ts: 2, state: 'sent', attachment: null },
+        ],
+      };
+      const box = () => screen.findByRole('searchbox', { name: 'Search messages' });
+
+      it('typing in Search messages shows hits and choosing one opens its conversation', async () => {
+        const { container } = render(<WebChat createDirectory={noDirectory} access={access(staticApi(searchable))} auth={restored()} pollMs={60_000} />);
+        fireEvent.change(await box(), { target: { value: 'TIENG viet' } });
+        const hit = await list().findByRole('button', { name: /priya/ });
+        expect(within(hit).getByText('Học tiếng Việt mỗi ngày')).toBeTruthy();
+        expect(list().queryByRole('button', { name: /Conversation 1\b/ })).toBeNull();
+        fireEvent.click(hit);
+        await waitFor(() => expect(container.querySelector<HTMLElement>('.chat-layout')!.dataset.pane).toBe('thread'));
+        expect(within(screen.getByRole('log', { name: 'Messages' })).getByText('Học tiếng Việt mỗi ngày')).toBeTruthy();
+      });
+
+      it('a miss shows "No loaded message matches."', async () => {
+        render(<WebChat createDirectory={noDirectory} access={access(staticApi(searchable))} auth={restored()} pollMs={60_000} />);
+        fireEvent.change(await box(), { target: { value: 'zebra' } });
+        expect(await list().findByText('No loaded message matches.')).toBeTruthy();
+      });
+
+      it('clearing the box restores the list', async () => {
+        render(<WebChat createDirectory={noDirectory} access={access(staticApi(searchable))} auth={restored()} pollMs={60_000} />);
+        const input = await box();
+        fireEvent.change(input, { target: { value: 'pong' } });
+        await list().findByRole('button', { name: /bob/ });
+        expect(list().queryByRole('button', { name: /Conversation 2\b/ })).toBeNull();
+        fireEvent.change(input, { target: { value: '' } });
+        expect(await list().findByRole('button', { name: /Conversation 2\b/ })).toBeTruthy();
+        expect(list().getByRole('button', { name: /Conversation 1\b/ })).toBeTruthy();
+      });
+
+      it('a whitespace-only query keeps the list', async () => {
+        render(<WebChat createDirectory={noDirectory} access={access(staticApi(searchable))} auth={restored()} pollMs={60_000} />);
+        fireEvent.change(await box(), { target: { value: '   ' } });
+        expect(await list().findByRole('button', { name: /Conversation 2\b/ })).toBeTruthy();
+      });
+    });
+
     it('session_ended from the directory signs the page out and says why', async () => {
       let current: WebChatSnapshot = online;
       const logout = vi.fn(async () => ({ notice: null }));

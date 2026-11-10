@@ -1,15 +1,9 @@
 import type { ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
-import type { RailRow } from '../utils/rail-rows';
+import type { RailHit, RailRow } from '../utils/rail-rows';
 import { LoadingState } from './LoadingState';
 
-export interface RailHit {
-  convId: number;
-  seq: number;
-  sender: string;
-  body: string;
-  ts: number;
-}
+export type { RailHit };
 
 export interface RailSearch {
   query: string;
