@@ -81,8 +81,8 @@ test.describe('browser engine Worker', () => {
       await send(page, 'two');
       await expect(message(page, 'two')).toHaveAttribute('data-state', 'pending');
 
+      // The session cookie survives the reload, so the page restores itself instead of showing the form.
       await page.reload();
-      await signIn(page, h.server);
       await expect(message(page, 'one')).toHaveAttribute('data-state', 'sent');
       await expect(message(page, 'two')).toHaveAttribute('data-state', 'pending');
       await expect(message(page, 'two')).toContainText('sending…');
