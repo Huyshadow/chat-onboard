@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { encodeFrame, FrameDecoder, FrameType, MAX_FRAME, type Frame } from '../../../src/chat/adapters/server/frame';
-import { attachRelay, chatServerAddress } from '../../../scripts/web/relay';
+import { attachRelay, chatServerAddress, parseServerList } from '../../../scripts/web/relay';
 import { startWebServer } from '../../../scripts/web/server';
 import { fakeServer } from '../../helpers/fake-cs';
 import { listen } from '../../helpers/listen';
@@ -43,6 +43,18 @@ describe('chatServerAddress', () => {
   });
 });
 
+describe('parseServerList', () => {
+  it('turns a comma-separated loopback list into connect targets, in order', () => {
+    expect(parseServerList('127.0.0.1:7001, localhost:7002,[::1]:7003')).toEqual([
+      { host: '127.0.0.1', port: 7001 }, { host: '127.0.0.1', port: 7002 }, { host: '::1', port: 7003 },
+    ]);
+  });
+
+  it.each(['', ' , ', 'example.com:7001', '127.0.0.1:7001,example.com:7002', '127.0.0.1'])('refuses %j', (raw) => {
+    expect(() => parseServerList(raw)).toThrow();
+  });
+});
+
 describe('WebSocket to TCP relay behind the web server', () => {
   let root: string;
   let cs: ReturnType<typeof fakeServer>;
@@ -55,7 +67,7 @@ describe('WebSocket to TCP relay behind the web server', () => {
     cs = fakeServer('cs-relay-test', new Map([[1, []]]));
     csPort = await cs.listen();
     logs = [];
-    bridge = await startWebServer({ port: 0, assetsDir: root, chatServer: `localhost:${csPort}`, log: (event, fields) => { logs.push([event, fields]); } });
+    bridge = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList(`localhost:${csPort}`), authUrl: 'http://127.0.0.1:1', log: (event, fields) => { logs.push([event, fields]); } });
   });
   afterEach(async () => { await bridge?.close(); await cs?.close(); await rm(root, { recursive: true, force: true }); });
 
@@ -150,15 +162,15 @@ describe('WebSocket to TCP relay behind the web server', () => {
   });
 
   it('serves the relay target at /api/config and widens the CSP for the loopback WebSocket', async () => {
-    expect(await (await fetch(`${bridge.url}/api/config`)).json()).toEqual({ chatServer: `localhost:${csPort}` });
+    expect(await (await fetch(`${bridge.url}/api/config`)).json()).toEqual({ chatServer: `127.0.0.1:${csPort}` });
     const csp = (await fetch(bridge.url)).headers.get('content-security-policy') ?? '';
     const port = new URL(bridge.url).port;
     expect(csp).toContain(`connect-src 'self' ws://127.0.0.1:${port}`);
     expect(csp).toContain("worker-src 'self'");
   });
 
-  it('refuses to start without a valid loopback chatServer', async () => {
-    await expect(startWebServer({ port: 0, assetsDir: root, chatServer: 'example.com:7001' })).rejects.toThrow();
+  it('refuses a chat server list with a remote entry', () => {
+    expect(() => parseServerList('example.com:7001')).toThrow();
   });
 });
 

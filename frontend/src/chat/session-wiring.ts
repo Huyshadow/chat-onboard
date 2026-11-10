@@ -53,7 +53,7 @@ export interface SessionOpener {
 }
 
 interface Connection {
-  state: ConnState;
+  state: Exclude<ConnState, 'signedOut'>;
   node: string | null;
   /** Validated media base URL from the current HELLO_OK; null while offline or when the server's was refused. */
   mediaBase: string | null;
@@ -182,8 +182,8 @@ export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
         })
       : NO_UPLOADS;
     client = makeClient({
-      host,
-      port,
+      servers: [{ host, port }],
+      getToken: async () => '', // until the worker asks the main process for a token (Electron auth)
       user,
       device,
       engine,

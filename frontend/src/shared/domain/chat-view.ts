@@ -15,14 +15,19 @@ export interface ChatViewMessage {
 export interface ChatViewSnapshot {
   state: ChatViewState;
   user: string | null;
+  /** The signed-in account's display name (the Node bridge sets it; the worker runtime has no accounts). */
+  displayName?: string | null;
   server: string | null;
   node: string | null;
+  /** One line for the login screen: why the user is signed out ("Your session ended, ..."). */
+  notice?: string | null;
   conversations: number[];
   messages: ChatViewMessage[];
 }
 
 export type ChatViewAction =
   | { type: 'configure'; user: string; server: string }
+  | { type: 'login'; login: string; password: string }
   | { type: 'send'; convId: number; body: string; requestKey: string }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'signOut' };

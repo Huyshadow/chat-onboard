@@ -233,11 +233,11 @@
   - ERROR `unauthenticated` or `session_revoked` → stop (no reconnect), `onState('signedOut', null)`. ERROR `token_expired` → reconnect immediately on the same server with a fresh `getToken()`. `getToken` rejecting with `AuthError('session_ended')` → `signedOut`; any other rejection → treat as connect failure.
   - Failover: each failure advances to the next index (wrapping); `backoffDelay` applies only after `servers.length` consecutive failures. Successful connect stays put.
 
-- [ ] **Step 1: Failing tests:** `starts at the device hash index`; `fails over to the next server`; `full pass of failures backs off then reconnects` (all fail → one backoff wait → the server that comes back is used; state never `signedOut`); `sends token in HELLO and asks for a fresh one per dial`; `token_expired reconnects without backoff`; `session_revoked stops and reports signedOut`; `getToken session_ended reports signedOut`.
-- [ ] **Step 2:** `cd frontend && pnpm vitest run tests/unit/chat/chat-client` → FAIL.
-- [ ] **Step 3:** Implement; update every `createChatClient` caller to compile (`session.ts`, Electron runtime) with a temporary `servers: [one]` until Tasks 9/12.
-- [ ] **Step 4:** → PASS; `pnpm typecheck` green.
-- [ ] **Step 5:** Commit `feat(chat): server list failover and token at HELLO`.
+- [x] **Step 1: Failing tests:** `starts at the device hash index`; `fails over to the next server`; `full pass of failures backs off then reconnects` (all fail → one backoff wait → the server that comes back is used; state never `signedOut`); `sends token in HELLO and asks for a fresh one per dial`; `token_expired reconnects without backoff`; `session_revoked stops and reports signedOut`; `getToken session_ended reports signedOut`.
+- [x] **Step 2:** `cd frontend && pnpm vitest run tests/unit/chat/chat-client` → FAIL.
+- [x] **Step 3:** Implement; update every `createChatClient` caller to compile (`session.ts`, Electron runtime) with a temporary `servers: [one]` until Tasks 9/12.
+- [x] **Step 4:** → PASS; `pnpm typecheck` green.
+- [x] **Step 5:** Commit `feat(chat): server list failover and token at HELLO`.
 
 ### Task 8: Auth HTTP client and token keeper
 
@@ -252,11 +252,11 @@
   - `TokenSet = { accessToken; accessExpiresIn; refreshToken; sessionExpiresIn; user: { id; displayName } }` (zod-parsed).
   - `createTokenKeeper({ auth, initial: TokenSet, now?, onRotated(t: TokenSet): void | Promise<void> })` → `{ getToken(): Promise<string>; current(): TokenSet; }` — refreshes when under 60 s left; single-flight; persists via `onRotated` **before** resolving.
 
-- [ ] **Step 1: Failing tests:** error-code mapping for 401/403/429/500/network; `getToken refreshes under 60s`; `concurrent getToken shares one refresh`; `onRotated runs before getToken resolves`; `session_ended propagates`.
-- [ ] **Step 2:** `pnpm vitest run tests/unit/chat/auth-client tests/unit/chat/token-keeper` → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** → PASS.
-- [ ] **Step 5:** Commit `feat(chat): auth client and single-flight token keeper`.
+- [x] **Step 1: Failing tests:** error-code mapping for 401/403/429/500/network; `getToken refreshes under 60s`; `concurrent getToken shares one refresh`; `onRotated runs before getToken resolves`; `session_ended propagates`.
+- [x] **Step 2:** `pnpm vitest run tests/unit/chat/auth-client tests/unit/chat/token-keeper` → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** → PASS.
+- [x] **Step 5:** Commit `feat(chat): auth client and single-flight token keeper`.
 
 ### Task 9: Web bridge login, cookies, logout
 
@@ -272,7 +272,7 @@
   - `createWebChatSession({ user, device, servers, getToken })`.
   - Sessions map keyed by `sha256(refresh token)`; on rotation the entry is re-keyed and the response sets the new cookie.
 
-- [ ] **Step 1: Failing tests** (fake auth client):
+- [x] **Step 1: Failing tests** (fake auth client):
   - `login sets both cookies with exact attributes` (assert the full `Set-Cookie` strings from Global Constraints).
   - `wrong password returns invalid_credentials copy`; `rate limited copy`.
   - `request without session but with deskflow_rt rebuilds` (simulates restart).
@@ -285,10 +285,10 @@
   - `logout is idempotent` (second signOut with no cookie → 200 signed-out snapshot, no auth call).
   - `deskflow_device is reused across logins`.
   - `no request field can choose a server` (a `server` key in the body → 400).
-- [ ] **Step 2:** `pnpm vitest run tests/unit/scripts` → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** → PASS.
-- [ ] **Step 5:** Commit `feat(web): bridge login with refresh cookie and logout`.
+- [x] **Step 2:** `pnpm vitest run tests/unit/scripts` → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** → PASS.
+- [x] **Step 5:** Commit `feat(web): bridge login with refresh cookie and logout`.
 
 ### Task 10: Login form and web UI
 
@@ -300,11 +300,11 @@
 **Interfaces:**
 - Produces: `LoginForm({ busy, error, notice, onSubmit(login: string, password: string): void })` — fields "Account name" (`autocomplete="username"`) and "Password" (`type="password"`, `autocomplete="current-password"`), button "Sign in" / "Signing in…", `role="alert"` error line. Uses existing theme tokens only.
 
-- [ ] **Step 1: Failing tests:** component: submits trimmed login and raw password; disabled while busy; renders error and notice. Playwright `web-chat.spec.ts`: no element labelled "Server"; signing in uses account name + password from `DESKFLOW_WEB_E2E_PASSWORD`.
-- [ ] **Step 2:** `pnpm vitest run tests/component/login-form` → FAIL.
-- [ ] **Step 3:** Implement; remove the server field and the "no passwords" note from `WebChat.tsx`.
-- [ ] **Step 4:** → PASS; `pnpm lint && pnpm typecheck && pnpm test` green.
-- [ ] **Step 5:** Commit `feat(web): account name and password login form`.
+- [x] **Step 1: Failing tests:** component: submits trimmed login and raw password; disabled while busy; renders error and notice. Playwright `web-chat.spec.ts`: no element labelled "Server"; signing in uses account name + password from `DESKFLOW_WEB_E2E_PASSWORD`.
+- [x] **Step 2:** `pnpm vitest run tests/component/login-form` → FAIL.
+- [x] **Step 3:** Implement; remove the server field and the "no passwords" note from `WebChat.tsx`.
+- [x] **Step 4:** → PASS; `pnpm lint && pnpm typecheck && pnpm test` green.
+- [x] **Step 5:** Commit `feat(web): account name and password login form`.
 
 ## PR 4 — branch `feat/auth-electron` (based on `feat/auth-web`)
 
