@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AuthError } from '../../../src/chat/adapters/auth/auth-client';
-import { chatServersOf, createWebTokenSource } from '../../../src/chat/web/web-token';
+import { chatServersOf, createWebDeviceSource, createWebTokenSource } from '../../../src/chat/web/web-token';
 
 const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
 
@@ -30,5 +30,17 @@ describe('chatServersOf', () => {
   });
   it.each([{}, { chatServers: 'x' }, { chatServers: [1] }, { chatServers: [] }, { chatServers: ['example.com:1'] }])('refuses %j', (config) => {
     expect(() => chatServersOf(config)).toThrow();
+  });
+});
+
+describe('createWebDeviceSource', () => {
+  it('returns the device the browser signed in with', async () => {
+    expect(await createWebDeviceSource(reply(200, { user: { id: 'alice' }, device: 'web-1' }))()).toBe('web-1');
+  });
+  it('a session with no device is session_ended', async () => {
+    await expect(createWebDeviceSource(reply(200, { user: null, notice: 'x' }))()).rejects.toMatchObject({ code: 'session_ended' });
+  });
+  it.each([[503, { error: 'unavailable' }], [500, null]])('status %i is only unavailable', async (status, body) => {
+    await expect(createWebDeviceSource(reply(status, body))()).rejects.toMatchObject({ code: 'unavailable' });
   });
 });

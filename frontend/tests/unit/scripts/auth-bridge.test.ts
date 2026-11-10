@@ -124,7 +124,7 @@ describe('auth bridge', () => {
     await fake.auth.refresh('refresh-1');
     const restarted = createAuthBridge({ auth: fake.auth, newId: () => 'x', sleep: async () => undefined });
     const reply = await restarted.session({ refresh: 'refresh-1', device: DEVICE });
-    expect(reply.body).toEqual({ user: { id: 'alice', displayName: 'Alice' } });
+    expect(reply.body).toEqual({ user: { id: 'alice', displayName: 'Alice' }, device: DEVICE });
     expect(cookieValue(reply.cookies, 'deskflow_rt')).toBe('refresh-3');
   });
 
@@ -175,6 +175,15 @@ describe('auth bridge', () => {
   it('token without any cookie is session_ended', async () => {
     const { bridge } = setup();
     expect((await bridge.token({ refresh: null, device: null })).status).toBe(401);
+  });
+
+  it('a refresh cookie without its device cookie ends the session: the tokens name a device the Worker could not use', async () => {
+    const { bridge, fake } = setup();
+    await bridge.login({ refresh: null, device: null, body: { login: 'alice', password: 'pw' } });
+    const reply = await bridge.session({ refresh: 'refresh-1', device: null });
+    expect(reply.body).toEqual({ user: null, notice: SESSION_ENDED });
+    expect(reply.cookies).toEqual(expect.arrayContaining([expect.stringMatching(/^deskflow_rt=; .*Max-Age=0$/)]));
+    expect(fake.calls.refresh).toEqual([]);
   });
 
   it('session without a cookie is signed out without a notice', async () => {

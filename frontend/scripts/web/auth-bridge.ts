@@ -192,10 +192,17 @@ export function createAuthBridge(deps: {
     async session(req) {
       purge();
       if (!req.refresh) return { status: 200, body: { user: null }, cookies: [] };
+      // The access token names the device it was issued to, and the chat server refuses a HELLO from any other.
+      // The Worker takes its device id from here, so a refresh cookie whose device cookie is gone cannot go on.
+      const device = deviceOf(req);
+      if (device === null) {
+        void signOutCookie(req.refresh);
+        return { status: 200, body: { user: null, notice: SESSION_ENDED }, cookies: clear() };
+      }
       try {
         const entry = await resolve(req.refresh);
         const cookies = current(entry) === req.refresh ? [] : [setCookie(REFRESH_COOKIE, current(entry), maxAge(entry))];
-        return { status: 200, body: { user: entry.keeper.current().user }, cookies };
+        return { status: 200, body: { user: entry.keeper.current().user, device }, cookies };
       } catch (err) {
         const reply = failed(err, clear());
         // A browser asking who it is gets an answer, not an error: signed out, with the reason when there is one.

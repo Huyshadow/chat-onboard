@@ -86,7 +86,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<string> } = {}) {
+async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<string>; deviceId?: () => Promise<string> } = {}) {
   const base = new IDBFactory();
   const opened: string[] = [];
   // Counts opens by name; everything else is the real fake-indexeddb.
@@ -126,6 +126,7 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
       connect: nodeConnect,
       servers: [{ host: '127.0.0.1', port }],
       getToken: opts.getToken ?? (async () => 'access-token'),
+      ...(opts.deviceId && { deviceId: opts.deviceId }),
       log,
       schedule: (fn, ms) => {
         if (gated && ms === DELTA_COALESCE_MS) {
@@ -235,6 +236,21 @@ describe('browser runtime', () => {
     const next = t.peer();
     t.attach(next);
     await waitFor(() => next.statuses().includes('signedOut'), 'second attach runs instead of being ignored');
+  });
+
+  it('says HELLO with the device the bridge issued the tokens to, not the store\'s own', async () => {
+    const t = await setup({ deviceId: async () => 'web-issued-device' });
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    expect(t.server.received.find((f) => f.type === 1)?.payload).toMatchObject({ device: 'web-issued-device' });
+  });
+
+  it('a device lookup that finds the session gone signs out', async () => {
+    const t = await setup({ deviceId: async () => { throw new AuthError('session_ended'); } });
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('signedOut'), 'status signedOut');
   });
 
   it('an unreachable account service keeps retrying and never signs out', async () => {

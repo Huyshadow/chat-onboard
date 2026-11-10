@@ -56,7 +56,7 @@ describe('loopback web server', () => {
       const token = await post('token', {}, { cookie });
       expect(await token.json()).toMatchObject({ accessToken: expect.stringMatching(/^access-/) });
       const session = await fetch(`${server.url}/api/auth/session`, { headers: { cookie } });
-      expect(await session.json()).toEqual({ user: { id: 'alice', displayName: 'Alice' } });
+      expect(await session.json()).toEqual({ user: { id: 'alice', displayName: 'Alice' }, device: expect.stringMatching(/^web-/) });
     });
 
     it('a wrong password is a 401 with the copy and no cookie', async () => {

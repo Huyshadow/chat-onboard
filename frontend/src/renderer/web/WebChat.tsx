@@ -93,8 +93,9 @@ export function WebChat({ access, auth, pollMs = 500 }: { access: BrowserChatAcc
     try {
       const who = await auth.login(login, password);
       setAccount(who);
-      await act({ type: 'configure', user: who.id });
+      if (!(await act({ type: 'configure', user: who.id }))) setAccount(null);
     } catch (err) {
+      setAccount(null);
       setLoginError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
       setSigningIn(false);
@@ -130,7 +131,9 @@ export function WebChat({ access, auth, pollMs = 500 }: { access: BrowserChatAcc
         </header>
         {(error || outage) && <p role="alert">{error ?? outage}</p>}
         {!signedIn ? (
-          restoring ? <LoadingState label={restoreNote ?? 'Restoring your session…'} rows={3} />
+          // Signed in as `account` but the Worker has not posted its first snapshot yet: keep the loading state,
+          // never flash the login form at someone who is already signed in.
+          restoring || account ? <LoadingState label={account ? 'Opening chat…' : restoreNote ?? 'Restoring your session…'} rows={3} />
             : <LoginForm busy={busy || signingIn} error={loginError} notice={snapshot.notice ?? notice} onSubmit={(login, password) => void signIn(login, password)} />
         ) : (
           <div className="chat-layout">

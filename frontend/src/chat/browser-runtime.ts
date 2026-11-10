@@ -3,6 +3,7 @@ import type { StoredMessage, OutboxEntry } from '../shared/domain/chat-domain';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
 import type { FromWorker, ToWorker } from '../shared/web-worker-protocol';
+import { AuthError } from './adapters/auth/auth-client';
 import type { ChatAddress } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createBlobSourceRegistry } from './adapters/storage/blob-source-registry';
@@ -24,6 +25,8 @@ export interface BrowserRuntimeDeps {
   servers: ChatAddress[];
   /** A fresh access token for HELLO. Rejecting with `AuthError('session_ended')` ends the session. */
   getToken(): Promise<string>;
+  /** The device id the tokens are issued to; HELLO must carry the same one. Without it the store's own id is used. */
+  deviceId?(): Promise<string>;
   log: Logger;
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
@@ -347,7 +350,18 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       });
       h.application = application;
       await application.storeChanged(true);
-      await application.start({ user, device: record.deviceId, servers: deps.servers });
+      let device = record.deviceId;
+      if (deps.deviceId) {
+        try {
+          device = await deps.deviceId();
+        } catch (err) {
+          if (h.closing) return;
+          if (err instanceof AuthError && err.code === 'session_ended') { void signOut(false, 'signedOut'); return; }
+          throw err;
+        }
+        if (h.closing) return;
+      }
+      await application.start({ user, device, servers: deps.servers });
     } catch (err) {
       if (h.closing) return;
       await teardown(h, { flush: false });

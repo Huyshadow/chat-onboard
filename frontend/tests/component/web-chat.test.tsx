@@ -62,6 +62,17 @@ describe('browser chat screen', () => {
     expect(screen.getByText('Alice')).toBeTruthy();
   });
 
+  it('never flashes the login form at a restored session while the chat opens', async () => {
+    let snapshot: WebChatSnapshot = SIGNED_OUT;
+    const api: WebChatApi = { snapshot: async () => snapshot, action: async () => snapshot };
+    render(<WebChat access={createBrowserChatAccess(api)} auth={anonymous({ session: async () => ({ user: ALICE, notice: null }) })} pollMs={20} />);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Opening chat…'));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    snapshot = online;
+    await screen.findByText(online.messages[0]!.body);
+  });
+
   it('keeps asking, and says so, when the bridge cannot be reached', async () => {
     const auth = anonymous({ session: async () => { throw new Error('down'); } });
     render(<WebChat access={createBrowserChatAccess({ snapshot: async () => SIGNED_OUT, action: async () => SIGNED_OUT })} auth={auth} pollMs={60_000} />);
@@ -102,7 +113,8 @@ describe('browser chat screen', () => {
     render(<WebChat access={createBrowserChatAccess(api)} auth={auth} pollMs={20} />);
     await screen.findByText(online.messages[0]!.body);
     current = { ...SIGNED_OUT, notice: SESSION_ENDED };
-    expect((await screen.findByRole('status')).textContent).toBe(SESSION_ENDED);
+    await screen.findByLabelText('Account name');
+    expect(screen.getByRole('status').textContent).toBe(SESSION_ENDED);
     expect(calls).toEqual(['logout']);
   });
 

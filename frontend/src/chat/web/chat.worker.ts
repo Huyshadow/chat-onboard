@@ -2,7 +2,7 @@ import { createLogger } from '../../platform/logger';
 import { ToWorker, type FromWorker } from '../../shared/web-worker-protocol';
 import { wsConnect } from '../adapters/server/ws-socket';
 import { createBrowserRuntime, type BrowserRuntime } from '../browser-runtime';
-import { chatServersOf, createWebTokenSource } from './web-token';
+import { chatServersOf, createWebDeviceSource, createWebTokenSource } from './web-token';
 
 // The only file that touches the Worker global: parse, build deps, forward. The rest never needs WebWorker types.
 const post = (message: FromWorker) => self.postMessage(message);
@@ -42,6 +42,7 @@ readChatServers().then(
       connect: wsConnect(new URL('/relay', self.location.origin.replace(/^http/, 'ws')).href),
       servers,
       getToken: createWebTokenSource(),
+      deviceId: createWebDeviceSource(),
       log,
       schedule: (fn, ms) => {
         const timer = setTimeout(fn, ms);

@@ -23,3 +23,20 @@ export function chatServersOf(config: unknown) {
   if (typeof config !== 'object' || config === null || !('chatServers' in config) || !Array.isArray(config.chatServers) || !config.chatServers.every((s) => typeof s === 'string')) throw new Error('bad config');
   return parseServerList(config.chatServers.join(','));
 }
+
+/** The device id this browser signed in with, from the bridge. The tokens are issued to it, so HELLO must carry it. */
+export function createWebDeviceSource(doFetch: typeof fetch = fetch): () => Promise<string> {
+  return async () => {
+    let res: Response;
+    try {
+      res = await doFetch('/api/auth/session', { cache: 'no-store' });
+    } catch {
+      throw new AuthError('unavailable');
+    }
+    const body: unknown = res.ok ? await res.json().catch(() => null) : null;
+    if (typeof body === 'object' && body !== null && 'device' in body && typeof body.device === 'string' && body.device !== '') return body.device;
+    // Signed in nowhere (the cookie is gone or the session ended): not a transient failure.
+    if (res.ok) throw new AuthError('session_ended');
+    throw new AuthError('unavailable');
+  };
+}

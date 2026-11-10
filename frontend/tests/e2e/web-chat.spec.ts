@@ -58,8 +58,8 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await expect(webPong).toHaveCount(1);
       await expect(webPong).toContainText('bob');
       await web.reload();
-      // The Worker keeps no session across a reload: signing in again restores the stored history.
-      await signInWeb(web, 'alice');
+      // The HttpOnly cookie survives the reload: the page restores the session by itself and the stored history with it.
+      await expect(web.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
       await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online');
       await expect(webPing).toHaveCount(1);
       await expect(webPong).toHaveCount(1);
