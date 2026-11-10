@@ -36,6 +36,10 @@
   --hue-4-bg: #e3e3de; --hue-4-fg: #2e2e33;
   --hue-5-bg: #cfe1ff; --hue-5-fg: #0050c8;
 
+  /* Platform tag: which kind of client this chat is on. */
+  --tag-desktop-bg: #dbe8ff; --tag-desktop-fg: #0b3a8a;
+  --tag-browser-bg: #d3f3ee; --tag-browser-fg: #0b514a;
+
   --danger: #c4314b;
   --danger-subtle: #fdecef;
   --success: #1f8a4c;
@@ -87,6 +91,8 @@
     --hue-3-bg: #4a2433; --hue-3-fg: #f2a5be;
     --hue-4-bg: #3a3a3f; --hue-4-fg: #d4d4da;
     --hue-5-bg: #253d51; --hue-5-fg: #8bc7f7;
+    --tag-desktop-bg: #1d3f7a; --tag-desktop-fg: #cfe1ff;
+    --tag-browser-bg: #1d4a45; --tag-browser-fg: #bff0ea;
 
     --bg: #1e1e1e;
     --bg-subtle: #17212b;
