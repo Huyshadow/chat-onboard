@@ -10,13 +10,22 @@ load_env() {
   if [[ ! -f $ENV_FILE ]]; then
     need openssl
     umask 077
-    {
-      printf 'CHAT_AUTH_SECRET=%s\n' "$(openssl rand -base64 32)"
-      printf 'CHAT_DEMO_PASSWORD=%s\n' "$(openssl rand -base64 12)"
-    } >"$ENV_FILE"
+    : >"$ENV_FILE"
     chmod 600 "$ENV_FILE"
-    echo 'Created backend/.env with a new signing key and demo password.'
+    echo 'Created backend/.env.'
   fi
+  # The signing key and the demo password: generated when missing, never replaced (that would sign everyone out).
+  if ! grep -q '^CHAT_AUTH_SECRET=' "$ENV_FILE"; then
+    need openssl
+    printf 'CHAT_AUTH_SECRET=%s\n' "$(openssl rand -base64 32)" >>"$ENV_FILE"
+    echo 'Added a new CHAT_AUTH_SECRET to backend/.env.'
+  fi
+  if ! grep -q '^CHAT_DEMO_PASSWORD=' "$ENV_FILE"; then
+    need openssl
+    printf 'CHAT_DEMO_PASSWORD=%s\n' "$(openssl rand -base64 12)" >>"$ENV_FILE"
+    echo 'Added a new CHAT_DEMO_PASSWORD to backend/.env.'
+  fi
+  chmod 600 "$ENV_FILE"
   # App settings: added when missing, never overwriting a value already in the file.
   local entry
   for entry in 'NO_DESKTOP=0' 'CHAT_SERVER=127.0.0.1:7001,127.0.0.1:7002' 'CHAT_AUTH_URL=http://127.0.0.1:8100'; do
@@ -119,11 +128,16 @@ case "${1:-up}" in
     else echo 'Frontend unavailable'; failed=1; fi
     exit "$failed"
     ;;
+  env)
+    # Only create or complete backend/.env; start nothing.
+    load_env
+    echo 'backend/.env is ready.'
+    ;;
   demo)
     # The side-by-side auth demo (its own Electron window on the left, a browser on the right).
     # Start the stack first, without the run.sh desktop app: NO_DESKTOP=1 ./run.sh
     cd frontend
     exec pnpm demo:auth
     ;;
-  *) echo 'Usage: ./run.sh [up [--no-desktop]|down|status|demo]' >&2; exit 2 ;;
+  *) echo 'Usage: ./run.sh [up [--no-desktop]|down|status|demo|env]' >&2; exit 2 ;;
 esac
