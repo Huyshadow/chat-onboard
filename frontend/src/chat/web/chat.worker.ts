@@ -2,6 +2,7 @@ import { createLogger } from '../../platform/logger';
 import { ToWorker, type FromWorker } from '../../shared/web-worker-protocol';
 import { wsConnect } from '../adapters/server/ws-socket';
 import { createBrowserRuntime, type BrowserRuntime } from '../browser-runtime';
+import { chatServersOf, createWebTokenSource } from './web-token';
 
 // The only file that touches the Worker global: parse, build deps, forward. The rest never needs WebWorker types.
 const post = (message: FromWorker) => self.postMessage(message);
@@ -25,22 +26,22 @@ self.onmessage = (event: MessageEvent<unknown>) => {
   else queued.push(event.data);
 };
 
-async function readChatServer(): Promise<string> {
+async function readChatServers() {
   const response = await fetch('/api/config', { cache: 'no-store' });
-  const config: unknown = await response.json();
-  if (!response.ok || typeof config !== 'object' || config === null || !('chatServer' in config) || typeof config.chatServer !== 'string') throw new Error('bad config');
-  return config.chatServer;
+  if (!response.ok) throw new Error('bad config');
+  return chatServersOf(await response.json());
 }
 
-readChatServer().then(
-  (chatServer) => {
+readChatServers().then(
+  (servers) => {
     runtime = createBrowserRuntime({
       post,
       locks: navigator.locks,
       idb: indexedDB,
       keyRange: IDBKeyRange,
       connect: wsConnect(new URL('/relay', self.location.origin.replace(/^http/, 'ws')).href),
-      relayServer: chatServer,
+      servers,
+      getToken: createWebTokenSource(),
       log,
       schedule: (fn, ms) => {
         const timer = setTimeout(fn, ms);

@@ -3,6 +3,7 @@ import { chromium, expect, test, type Browser, type ElectronApplication } from '
 import { startWebServer } from '../../scripts/web/server';
 import { fakeServer } from '../helpers/fake-cs';
 import { launchApp, signInDesktop } from './helpers';
+import { signInWeb, webOptions } from '../helpers/web-accounts';
 
 test('web: long sent history scrolls inside the thread without scrolling the document', async () => {
   const fixture = fakeServer('layout-overflow-test', new Map([[1, Array.from({ length: 60 }, (_, i) => ({
@@ -12,13 +13,11 @@ test('web: long sent history scrolls inside the thread without scrolling the doc
   let browser: Browser | undefined;
   try {
     const server = `localhost:${await fixture.listen()}`;
-    bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), chatServer: server, port: 0 });
+    bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client')));
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1280, height: 801 } });
     await page.goto(bridge.url);
-    await page.getByLabel('Name', { exact: true }).fill('alice');
-    await page.getByLabel('Server', { exact: true }).fill(server);
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await signInWeb(page, 'alice');
     await expect(page.locator('.chat-message')).toHaveCount(60);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 801 });
@@ -49,7 +48,7 @@ for (const platform of ['web', 'desktop'] as const) {
       const server = `localhost:${port}`;
       let page;
       if (platform === 'web') {
-        bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), chatServer: server, port: 0 });
+        bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client')));
         browser = await chromium.launch();
         page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
         await page.goto(bridge.url);
@@ -59,9 +58,7 @@ for (const platform of ['web', 'desktop'] as const) {
         page = desktop.page;
       }
       if (platform === 'web') {
-        await page.getByLabel('Name', { exact: true }).fill('alice');
-        await page.getByLabel('Server', { exact: true }).fill(server);
-        await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+        await signInWeb(page, 'alice');
       } else {
         await signInDesktop(page, 'alice');
       }

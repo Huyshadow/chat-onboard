@@ -9,20 +9,20 @@ const Id = z.number().check(z.int(), z.minimum(1));
 const Text = (max: number) => z.string().check(z.minLength(1), z.maxLength(max));
 
 const WorkerAction = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('configure'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)), server: Text(64) }),
+  z.object({ type: z.literal('configure'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
   z.object({ type: z.literal('send'), convId: Id, body: Text(MAX_CHAT_BODY), requestKey: Text(64) }),
   z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('signOut') }),
 ]);
 
 export type ToWorker =
-  | { type: 'attach'; user: string; server: string }
+  | { type: 'attach'; user: string }
   | { type: 'action'; id: number; action: ChatViewAction; convId?: number }
   | { type: 'useHere' }
   | { type: 'signOut'; clearLocal: boolean };
 
 export const ToWorker = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)), server: Text(64) }),
+  z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
   z.object({ type: z.literal('action'), id: z.number().check(z.int(), z.minimum(0)), action: WorkerAction, convId: z.optional(Id) }),
   z.object({ type: z.literal('useHere') }),
   z.object({ type: z.literal('signOut'), clearLocal: z.boolean() }),
@@ -30,7 +30,8 @@ export const ToWorker = z.discriminatedUnion('type', [
 const toWorkerConforms: z.ZodMiniType<ToWorker> = ToWorker;
 void toWorkerConforms;
 
-export type WorkerStatus = ChatViewState | 'elsewhere' | 'error';
+/** `signedOut`: the account service ended the session (revoked, expired or disabled); the page shows the login with that reason. */
+export type WorkerStatus = ChatViewState | 'elsewhere' | 'error' | 'signedOut';
 
 /**
  * `snapshot` replaces the page's messages for every conversation in `byConv`; `snapshot.messages` is the same set
@@ -48,7 +49,7 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('delta'), upsert: z.array(WebMessage), remove: z.array(z.string()), conversations: z.optional(z.array(Id)) }),
   z.object({
     type: z.literal('status'),
-    state: z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'elsewhere', 'error']),
+    state: z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'elsewhere', 'error', 'signedOut']),
     node: z.optional(z.nullable(z.string())),
     message: z.optional(z.string()),
   }),

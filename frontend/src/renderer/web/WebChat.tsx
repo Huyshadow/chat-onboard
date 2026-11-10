@@ -1,18 +1,27 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { MAX_CHAT_BODY } from '@shared/limits';
+import { SESSION_ENDED } from '@shared/domain/auth-copy';
 import { SIGNED_OUT } from '@shared/web-chat';
+import type { WebAccount, WebAuthApi } from '../features/chat/adapters/web/auth-api';
 import type { BrowserChatAccess } from '../features/chat/application/chat-access';
 import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '../features/chat/application/browser-chat';
+import { LoadingState } from '../features/chat/presentation/components/LoadingState';
+import { LoginForm } from '../features/chat/presentation/components/LoginForm';
 import { avatarInitial, statusTone } from '../features/chat/presentation/utils/model';
 
 const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, selected: 1, error: null, outage: null, busy: false };
 
-export function WebChat({ access, pollMs = 500 }: { access: BrowserChatAccess; pollMs?: number }) {
+export function WebChat({ access, auth, pollMs = 500 }: { access: BrowserChatAccess; auth: WebAuthApi; pollMs?: number }) {
   const [view, setView] = useState<BrowserChatView>(INITIAL_VIEW);
   const [coordinator, setCoordinator] = useState<BrowserChatCoordinator | null>(null);
-  const [user, setUser] = useState('');
-  const [server, setServer] = useState('localhost:7001');
   const [draft, setDraft] = useState('');
+  const [account, setAccount] = useState<WebAccount | null>(null);
+  // True until the bridge has said who this browser is (the refresh cookie survives a reload).
+  const [restoring, setRestoring] = useState(true);
+  const [restoreNote, setRestoreNote] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const { snapshot, selected, error, outage, busy } = view;
 
   useEffect(() => {
@@ -23,6 +32,39 @@ export function WebChat({ access, pollMs = 500 }: { access: BrowserChatAccess; p
       setCoordinator(null);
     };
   }, [access]);
+
+  // A reload keeps the HttpOnly cookie: ask the bridge who we are and, if signed in, start the Worker for that account.
+  // The bridge or account service being down is retried, never treated as signed out.
+  useEffect(() => {
+    if (!coordinator) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function restore() {
+      try {
+        const result = await auth.session();
+        if (!alive) return;
+        if (result.user) {
+          setAccount(result.user);
+          await coordinator!.act({ type: 'configure', user: result.user.id });
+        } else setNotice(result.notice);
+        if (alive) { setRestoring(false); setRestoreNote(null); }
+      } catch {
+        if (!alive) return;
+        setRestoreNote('Reconnecting…');
+        timer = setTimeout(() => { void restore(); }, 2000);
+      }
+    }
+    void restore();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [coordinator, auth]);
+
+  // The account service ended the session while the page was open (revoked, disabled, expired): drop the cookie too.
+  useEffect(() => {
+    if (snapshot.user === null && snapshot.notice === SESSION_ENDED) {
+      setAccount(null);
+      void auth.logout();
+    }
+  }, [snapshot.user, snapshot.notice, auth]);
 
   // The loop restarts when the selection changes, so a newly picked conversation is fetched at once.
   useEffect(() => {
@@ -44,9 +86,24 @@ export function WebChat({ access, pollMs = 500 }: { access: BrowserChatAccess; p
     return accepted;
   }
 
-  async function signIn(event: FormEvent) {
-    event.preventDefault();
-    await act({ type: 'configure', user: user.trim().toLowerCase(), server: server.trim() });
+  async function signIn(login: string, password: string) {
+    setLoginError(null);
+    setNotice(null);
+    setSigningIn(true);
+    try {
+      const who = await auth.login(login, password);
+      setAccount(who);
+      await act({ type: 'configure', user: who.id });
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Sign-in failed.');
+    } finally {
+      setSigningIn(false);
+    }
+  }
+  async function signOut() {
+    if (!(await act({ type: 'signOut' }))) return;
+    setAccount(null);
+    setNotice((await auth.logout()).notice);
   }
   async function send(event?: FormEvent) {
     event?.preventDefault();
@@ -63,23 +120,18 @@ export function WebChat({ access, pollMs = 500 }: { access: BrowserChatAccess; p
         <header className="chat-header">
           {signedIn && <span className="chat-avatar" aria-hidden="true">{avatarInitial(snapshot.user ?? '')}</span>}
           <span className="chat-header-text">
-            <strong>{snapshot.user ?? 'Chat Learning'}</strong>
+            <strong>{account?.displayName ?? snapshot.user ?? 'Chat Learning'}</strong>
             <span className="chat-meta" data-testid="web-status" data-state={connection}>
               <span className="status-dot" data-tone={outage ? 'bad' : statusTone(snapshot.state)} />
               {statusText}{snapshot.node && ` · ${snapshot.node}`}
             </span>
           </span>
-          {signedIn && <button className="btn-ghost" type="button" disabled={busy} onClick={() => void act({ type: 'signOut' })}>Sign out</button>}
+          {signedIn && <button className="btn-ghost" type="button" disabled={busy} onClick={() => void signOut()}>Sign out</button>}
         </header>
         {(error || outage) && <p role="alert">{error ?? outage}</p>}
         {!signedIn ? (
-          <form className="chat-signin" onSubmit={(event) => void signIn(event)}>
-            <h2>Sign in to chat</h2>
-            <p className="muted">Chat with the local backend server. It has no passwords, so it only accepts a server on this machine.</p>
-            <label>Name<input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" placeholder="alice" maxLength={64} required /></label>
-            <label>Server<input value={server} onChange={(e) => setServer(e.target.value)} maxLength={64} required /></label>
-            <button className="btn-primary" disabled={busy} type="submit">{busy ? 'Connecting…' : 'Sign in'}</button>
-          </form>
+          restoring ? <LoadingState label={restoreNote ?? 'Restoring your session…'} rows={3} />
+            : <LoginForm busy={busy || signingIn} error={loginError} notice={snapshot.notice ?? notice} onSubmit={(login, password) => void signIn(login, password)} />
         ) : (
           <div className="chat-layout">
             <nav aria-label="Conversations">
@@ -97,7 +149,9 @@ export function WebChat({ access, pollMs = 500 }: { access: BrowserChatAccess; p
                 ))}
               </ul>
               {snapshot.conversations.length === 0 && (
-                <p className="chat-meta">{snapshot.state === 'online' ? 'No conversations yet. The demo uses seeded conversation 1.' : 'Waiting for the server…'}</p>
+                snapshot.state === 'online'
+                  ? <p className="chat-meta">No conversations yet. The demo uses seeded conversation 1.</p>
+                  : <LoadingState label={snapshot.state === 'offline' ? 'Offline. Reconnecting…' : 'Connecting to the server…'} rows={3} />
               )}
               <details className="chat-session-note">
                 <summary>About browser sessions</summary>

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { chromium, expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { startWebServer } from '../../scripts/web/server';
 import { fakeServer } from '../helpers/fake-cs';
+import { signInWeb, webOptions } from '../helpers/web-accounts';
 
 type FakeHistory = Parameters<typeof fakeServer>[1];
 type FakeServer = ReturnType<typeof fakeServer>;
@@ -16,7 +17,7 @@ async function harness(node: string, seed: FakeMessage[] = []) {
   let fixture: FakeServer = fakeServer(node, history, { fanout: true });
   const port = await fixture.listen();
   const server = `127.0.0.1:${port}`;
-  const bridge = await startWebServer({ assetsDir, chatServer: server, port: 0 });
+  const bridge = await startWebServer(webOptions(server, assetsDir));
   const browser: Browser = await chromium.launch({ headless: true });
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   return {
@@ -50,9 +51,7 @@ async function harness(node: string, seed: FakeMessage[] = []) {
 }
 
 async function signIn(page: Page, server: string, name = 'alice') {
-  await page.getByLabel('Name', { exact: true }).fill(name);
-  await page.getByLabel('Server', { exact: true }).fill(server);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await signInWeb(page, name);
 }
 
 async function send(page: Page, body: string) {
@@ -108,8 +107,8 @@ test.describe('browser engine Worker', () => {
       await online(first);
 
       const second = await h.context.newPage();
+      // The tabs share one cookie jar: the second restores the session by itself, finds the chat held, and offers to take it over.
       await second.goto(h.bridge.url);
-      await signIn(second, h.server);
       await expect(second.getByText('Chat is open in another tab')).toBeVisible();
       await expect(second.getByRole('button', { name: 'Use here' })).toBeVisible();
       await expect(first.getByText('Chat is open in another tab')).toHaveCount(0);
@@ -129,7 +128,6 @@ test.describe('browser engine Worker', () => {
       await online(a);
       const b = await h.context.newPage();
       await b.goto(h.bridge.url);
-      await signIn(b, h.server);
       await expect(b.getByRole('button', { name: 'Use here' })).toBeVisible();
 
       await h.fixture.close();

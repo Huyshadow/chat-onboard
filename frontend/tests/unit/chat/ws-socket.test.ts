@@ -25,9 +25,11 @@ class FakeWebSocket extends EventTarget {
 const connect = (url = 'ws://127.0.0.1:1/relay') => wsConnect(url, FakeWebSocket as unknown as typeof WebSocket);
 
 describe('wsConnect', () => {
-  it('dials the relay url, ignoring the host and port the client passes', () => {
+  it('dials the relay url and names the wanted server in ?server= (the relay decides whether it may)', () => {
     connect('ws://127.0.0.1:5173/relay')(9999, 'example.test');
-    expect(FakeWebSocket.last.url).toBe('ws://127.0.0.1:5173/relay');
+    expect(FakeWebSocket.last.url).toBe('ws://127.0.0.1:5173/relay?server=example.test%3A9999');
+    connect('ws://127.0.0.1:5173/relay')(7002, '::1');
+    expect(new URL(FakeWebSocket.last.url).searchParams.get('server')).toBe('[::1]:7002');
     expect(FakeWebSocket.last.binaryType).toBe('arraybuffer');
   });
 

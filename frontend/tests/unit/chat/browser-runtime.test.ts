@@ -1,5 +1,6 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AuthError } from '../../../src/chat/adapters/auth/auth-client';
 import { nodeConnect } from '../../../src/chat/adapters/server/node-socket';
 import { createBrowserRuntime, DELTA_COALESCE_MS } from '../../../src/chat/browser-runtime';
 import type { Logger } from '../../../src/platform/logger';
@@ -85,7 +86,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function setup(opts: { gateDeltas?: boolean } = {}) {
+async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<string> } = {}) {
   const base = new IDBFactory();
   const opened: string[] = [];
   // Counts opens by name; everything else is the real fake-indexeddb.
@@ -123,7 +124,8 @@ async function setup(opts: { gateDeltas?: boolean } = {}) {
       idb,
       keyRange: IDBKeyRange,
       connect: nodeConnect,
-      relayServer,
+      servers: [{ host: '127.0.0.1', port }],
+      getToken: opts.getToken ?? (async () => 'access-token'),
       log,
       schedule: (fn, ms) => {
         if (gated && ms === DELTA_COALESCE_MS) {
@@ -176,7 +178,7 @@ async function setup(opts: { gateDeltas?: boolean } = {}) {
   }
 
   const lockName = `chat:${USER}@${relayServer}`;
-  const attach = (p: Peer) => p.send({ type: 'attach', user: USER, server: relayServer });
+  const attach = (p: Peer) => p.send({ type: 'attach', user: USER });
   const dbNames = () => opened.filter((n) => n !== 'chat-session');
   return { base, opened, history, server, relayServer, lock, lockName, logs, peer, attach, storedMessages, deletable, blockWrites, dbNames, openGate };
 }
@@ -207,13 +209,40 @@ describe('browser runtime', () => {
     expect(t.dbNames()).toHaveLength(1);
   });
 
-  it('server mismatch answers an error and requests no lock', async () => {
+  it('attach carries no server: the bridge decides which chat servers the Worker dials', async () => {
     const t = await setup();
     const p = t.peer();
-    p.send({ type: 'attach', user: USER, server: 'localhost:1' });
-    await waitFor(() => p.statuses().includes('error'), 'status error');
-    expect(p.posted).toContainEqual({ type: 'status', state: 'error', message: `This bridge relays to ${t.relayServer}.` });
-    expect(t.lock.state.requests).toBe(0);
+    p.send({ type: 'attach', user: USER, server: 'localhost:1' } as unknown as ToWorker);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    expect(t.lock.state.requests).toBe(1);
+  });
+
+  it('asks for a token before dialing and sends it in HELLO', async () => {
+    const asked: number[] = [];
+    const t = await setup({ getToken: async () => { asked.push(Date.now()); return 'access-token'; } });
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    expect(asked.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('an ended session stops the Worker, posts signedOut and frees the lock for the next sign-in', async () => {
+    const t = await setup({ getToken: async () => { throw new AuthError('session_ended'); } });
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('signedOut'), 'status signedOut');
+    expect(p.statuses().at(-1)).toBe('signedOut');
+    const next = t.peer();
+    t.attach(next);
+    await waitFor(() => next.statuses().includes('signedOut'), 'second attach runs instead of being ignored');
+  });
+
+  it('an unreachable account service keeps retrying and never signs out', async () => {
+    const t = await setup({ getToken: async () => { throw new AuthError('unavailable'); } });
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('offline'), 'status offline');
+    expect(p.statuses()).not.toContain('signedOut');
   });
 
   it('lock loss stops without flush: the store is closed and nothing lands afterwards', async () => {

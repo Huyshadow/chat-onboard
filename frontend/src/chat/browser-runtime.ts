@@ -3,6 +3,7 @@ import type { StoredMessage, OutboxEntry } from '../shared/domain/chat-domain';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
 import type { FromWorker, ToWorker } from '../shared/web-worker-protocol';
+import type { ChatAddress } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createBlobSourceRegistry } from './adapters/storage/blob-source-registry';
 import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
@@ -19,8 +20,10 @@ export interface BrowserRuntimeDeps {
   idb: IDBFactory;
   keyRange: typeof IDBKeyRange;
   connect: Connect;
-  /** The one chat server the bridge relays to; `attach` must name it. */
-  relayServer: string;
+  /** The chat servers the bridge relays to, in the order it lists them; the client starts at its device's index and fails over. */
+  servers: ChatAddress[];
+  /** A fresh access token for HELLO. Rejecting with `AuthError('session_ended')` ends the session. */
+  getToken(): Promise<string>;
   log: Logger;
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
@@ -80,10 +83,8 @@ function mapPending(e: OutboxEntry, user: string): ChatViewMessage {
 
 export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   const { post, locks, idb, log, schedule, now } = deps;
-  const target = (() => {
-    const split = deps.relayServer.lastIndexOf(':');
-    return { host: deps.relayServer.slice(0, split), port: Number(deps.relayServer.slice(split + 1)) };
-  })();
+  // Names this bridge's chat servers in the lock and the local session store: the same account on another bridge is another session.
+  const serverLabel = deps.servers.map((a) => `${a.host}:${a.port}`).join(',');
   let identity: { user: string; server: string } | null = null;
   let holding: Holding | null = null;
   /** True from the moment a lock request is in flight until it settles into holding or elsewhere. */
@@ -319,8 +320,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           return openStore(h, record.dbName);
         },
         connect: deps.connect,
-        // The browser worker never holds a token (the Node bridge does); this path is kept only until it is removed.
-        getToken: async () => '',
+        getToken: deps.getToken,
+        onSignedOut: () => { void signOut(false, 'signedOut'); },
         log,
         post: (message) => onChat(h, message),
         schedule,
@@ -346,7 +347,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       });
       h.application = application;
       await application.storeChanged(true);
-      await application.start({ user, device: record.deviceId, servers: [target] });
+      await application.start({ user, device: record.deviceId, servers: deps.servers });
     } catch (err) {
       if (h.closing) return;
       await teardown(h, { flush: false });
@@ -411,7 +412,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     }
   }
 
-  async function signOut(clearLocal: boolean) {
+  /** `final` is the status the page ends on: `off` for a person's sign-out, `signedOut` when the account service ended the session. */
+  async function signOut(clearLocal: boolean, final: 'off' | 'signedOut' = 'off') {
     const current = identity;
     if (!current) return;
     const h = holding;
@@ -426,7 +428,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     }
     h?.release();
     identity = null;
-    status('off');
+    status(final);
   }
 
   return {
@@ -434,11 +436,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       switch (msg.type) {
         case 'attach':
           if (identity) { log.warn('chat.attach_ignored', {}); return; }
-          if (msg.server !== deps.relayServer) {
-            status('error', { message: `This bridge relays to ${deps.relayServer}.` });
-            return;
-          }
-          identity = { user: msg.user, server: msg.server };
+          identity = { user: msg.user, server: serverLabel };
           acquire(false);
           return;
         case 'useHere':

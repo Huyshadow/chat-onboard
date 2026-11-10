@@ -1,24 +1,67 @@
 import http from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { attachRelay } from './relay';
-import { ChatServer } from '@shared/ipc/channels/chat';
+import { createAuthClient, type AuthClient } from '@chat/adapters/auth/auth-client';
+import type { ChatAddress } from '@chat/adapters/server/client-core';
+import { createAuthBridge, DEVICE_COOKIE, REFRESH_COOKIE, type AuthBridge, type BridgeRequest } from './auth-bridge';
+import { addressKey, attachRelay } from './relay';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+const MAX_BODY = 8 * 1024;
+
+function cookiesOf(header: string | undefined): Map<string, string> {
+  const jar = new Map<string, string>();
+  for (const part of (header ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0) jar.set(part.slice(0, at).trim(), part.slice(at + 1).trim());
+  }
+  return jar;
+}
+
+async function readJson(req: http.IncomingMessage): Promise<unknown> {
+  if (!/^application\/json(;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'Send JSON.');
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) throw new HttpError(413, 'Request too large.');
+    chunks.push(chunk as Buffer);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'Invalid request.'); }
+}
+
 export async function startWebServer(options: {
-  assetsDir: string; chatServer: string; port?: number; log?: (event: string, fields: object) => void;
+  assetsDir: string; chatServers: ChatAddress[]; authUrl: string; port?: number;
+  /** Test seam: the account-service client. */
+  createAuth?: (baseUrl: string) => AuthClient;
+  log?: (event: string, fields: object) => void;
 }) {
-  const chatServer = ChatServer.parse(options.chatServer);
+  if (options.chatServers.length === 0) throw new Error('At least one chat server is required.');
+  const chatServers = options.chatServers.map(addressKey);
+  const bridge: AuthBridge = createAuthBridge({ auth: (options.createAuth ?? ((baseUrl) => createAuthClient({ baseUrl })))(options.authUrl) });
   const root = await realpath(options.assetsDir);
   let url = '';
   let closed = false;
   function json(res: http.ServerResponse, status: number, data: unknown) {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(data));
+  }
+  /** The page's four auth calls. Cookies never reach script (HttpOnly); a POST must come from this origin. */
+  async function authRoute(req: http.IncomingMessage, res: http.ServerResponse, name: string) {
+    const route = name.slice('/api/auth/'.length);
+    const get = route === 'session';
+    if (!get && route !== 'login' && route !== 'token' && route !== 'logout') throw new HttpError(404, 'Not found.');
+    if (req.method !== (get ? 'GET' : 'POST')) throw new HttpError(405, get ? 'Use GET.' : 'Use POST.');
+    if (!get && req.headers.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
+    const jar = cookiesOf(req.headers.cookie);
+    const request: BridgeRequest = { refresh: jar.get(REFRESH_COOKIE) || null, device: jar.get(DEVICE_COOKIE) || null, body: route === 'login' ? await readJson(req) : undefined };
+    const reply = await bridge[route](request);
+    if (reply.cookies.length > 0) res.setHeader('Set-Cookie', reply.cookies);
+    json(res, reply.status, reply.body);
   }
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -29,8 +72,9 @@ export async function startWebServer(options: {
       if (closed || req.headers.host !== new URL(url).host || req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'Local same-origin requests only.');
       const target = new URL(req.url ?? '/', url);
       if (target.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
+      if (target.pathname.startsWith('/api/auth/')) { await authRoute(req, res, target.pathname); return; }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Use GET.');
-      if (target.pathname === '/api/config') { json(res, 200, { chatServer }); return; }
+      if (target.pathname === '/api/config') { json(res, 200, { chatServers }); return; }
       let name: string;
       try { name = decodeURIComponent(target.pathname); } catch { throw new HttpError(404, 'Not found.'); }
       if (name === '/') name = '/index.html';
@@ -49,7 +93,7 @@ export async function startWebServer(options: {
     }
   }
   const server = http.createServer((req, res) => { void handle(req, res); });
-  const detachRelay = attachRelay(server, { url: () => url, chatServer, log: options.log });
+  const detachRelay = attachRelay(server, { url: () => url, servers: options.chatServers, log: options.log });
   server.requestTimeout = 10_000;
   server.headersTimeout = 10_000;
   await new Promise<void>((resolve, reject) => {

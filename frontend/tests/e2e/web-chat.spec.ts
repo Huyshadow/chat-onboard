@@ -3,6 +3,7 @@ import { chromium, expect, test, type Browser, type ElectronApplication } from '
 import { startWebServer } from '../../scripts/web/server';
 import { fakeServer } from '../helpers/fake-cs';
 import { launchApp, signInDesktop } from './helpers';
+import { signInWeb, webOptions } from '../helpers/web-accounts';
 
 // The browser runs the engine in the page's Worker.
 test.describe.serial('browser ↔ Electron chat', () => {
@@ -15,7 +16,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
     let app: ElectronApplication | undefined;
     try {
       const server = actualServer ?? `localhost:${await fixture!.listen()}`;
-      bridge = await startWebServer({ assetsDir: path.resolve('.run/web-chat/client'), chatServer: server, port: 0 });
+      bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client')));
       browser = await chromium.launch({ headless: true });
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       await context.tracing.start({ screenshots: true, snapshots: true });
@@ -29,9 +30,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await web.screenshot({ path: info.outputPath('browser-mobile.png'), fullPage: true });
       await expect.poll(() => web.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await web.setViewportSize({ width: 1280, height: 900 });
-      await web.getByLabel('Name', { exact: true }).fill('alice');
-      await web.getByLabel('Server', { exact: true }).fill(server);
-      await web.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await signInWeb(web, 'alice');
       await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online');
       await web.getByRole('button', { name: 'Conversation 1', exact: true }).click();
 
@@ -60,9 +59,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await expect(webPong).toContainText('bob');
       await web.reload();
       // The Worker keeps no session across a reload: signing in again restores the stored history.
-      await web.getByLabel('Name', { exact: true }).fill('alice');
-      await web.getByLabel('Server', { exact: true }).fill(server);
-      await web.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await signInWeb(web, 'alice');
       await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online');
       await expect(webPing).toHaveCount(1);
       await expect(webPong).toHaveCount(1);
