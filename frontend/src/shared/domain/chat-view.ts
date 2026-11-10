@@ -19,6 +19,8 @@ export interface ChatViewSnapshot {
   displayName?: string | null;
   server: string | null;
   node: string | null;
+  /** The id of this device, which the chat header shows; null or absent until the runtime knows it. */
+  device?: string | null;
   /** One line for the login screen: why the user is signed out ("Your session ended, ..."). */
   notice?: string | null;
   conversations: number[];

@@ -246,6 +246,25 @@ describe('browser runtime', () => {
     expect(t.server.received.find((f) => f.type === 1)?.payload).toMatchObject({ device: 'web-issued-device' });
   });
 
+  it('attach snapshot carries the device the session said HELLO with', async () => {
+    const t = await setup({ deviceId: async () => 'web-issued-device' });
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    const snapshots = p.posted.flatMap((m) => (m.type === 'snapshot' ? [m.snapshot] : []));
+    expect(snapshots.at(-1)?.device).toBe('web-issued-device');
+    expect(snapshots.some((s) => s.device != null && s.device !== 'web-issued-device')).toBe(false);
+  });
+
+  it('attach snapshot carries the store\'s own device when the bridge issues none', async () => {
+    const t = await setup();
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    const snapshot = p.posted.flatMap((m) => (m.type === 'snapshot' ? [m.snapshot] : []))[0];
+    expect(snapshot?.device).toMatch(/^web-/);
+  });
+
   it('a device lookup that finds the session gone signs out', async () => {
     const t = await setup({ deviceId: async () => { throw new AuthError('session_ended'); } });
     const p = t.peer();
