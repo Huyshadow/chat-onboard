@@ -10,6 +10,8 @@ import { ChatShell } from '../features/chat/presentation/components/ChatShell';
 import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
 import { useConversationTitles } from '../features/chat/presentation/hooks/useConversationTitles';
+import { usePresence } from '../features/chat/presentation/hooks/usePresence';
+import { PresenceLabel } from '../features/chat/presentation/components/PresenceLabel';
 import { avatarInitial, hueOf, statusTone } from '../features/chat/presentation/utils/model';
 import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
 import { knownFromLoaded, mergeRows } from '../features/chat/presentation/utils/rail-rows';
@@ -214,7 +216,8 @@ interface WebBodyProps {
 }
 
 function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coordinator, act, send, directory, directoryIds }: WebBodyProps) {
-  const [titles, reloadTitles] = useConversationTitles(directory, user, snapshot.state === 'online');
+  const online = snapshot.state === 'online';
+  const [titles, reloadTitles] = useConversationTitles(directory, user, online);
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
   // A chat made here is real before the directory's list says so; it is trusted until a list loaded after it settles the matter.
@@ -239,6 +242,9 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
   const hits = useMemo(() => (query.trim() === '' ? null : searchLoaded(loaded, query)), [loaded, query]);
   const directChats = useMemo(() => new Map(titles.flatMap((t) => (t.kind === 'direct' && t.peer ? [[t.peer, t.convId] as const] : []))), [titles]);
   const open = selected === undefined ? undefined : titles.find((t) => t.convId === selected);
+  // One poll for the list and the open thread: the people of the direct chats.
+  const peers = useMemo(() => [...new Set(directChats.keys())], [directChats]);
+  const presence = usePresence(directory, user, peers, online);
   const title = open?.title ?? null;
   const select = (convId: number | undefined) => {
     coordinator?.selectConversation(convId);
@@ -253,6 +259,7 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
         onSelect={select}
         onNew={() => setCreating(true)}
         creating={creating}
+        presence={presence}
         search={{ query, onQuery: setQuery, hits, emptyText: 'No loaded message matches.' }}
         footer={(
           <details className="chat-session-note">
@@ -275,6 +282,7 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
         </div>
       ) : (
         <Thread snapshot={snapshot} selected={selected} title={title} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null}
+          presence={open?.peer ? presence.get(open.peer) : undefined}
           busy={busy} draft={draft} setDraft={setDraft} act={act} send={send} onBack={() => select(undefined)} />
       )}
       {creating && (
@@ -302,6 +310,7 @@ interface ThreadProps {
   title: string | null;
   kind: 'direct' | 'group' | null;
   memberCount: number | null;
+  presence: boolean | undefined;
   busy: boolean;
   draft: string;
   setDraft(draft: string): void;
@@ -310,7 +319,7 @@ interface ThreadProps {
   onBack(): void;
 }
 
-function Thread({ snapshot, selected, title, kind, memberCount, busy, draft, setDraft, act, send, onBack }: ThreadProps) {
+function Thread({ snapshot, selected, title, kind, memberCount, presence, busy, draft, setDraft, act, send, onBack }: ThreadProps) {
   const messages = snapshot.messages.filter((m) => m.convId === selected);
   return (
     <section className="chat-conv" aria-label="Conversation">
@@ -323,7 +332,10 @@ function Thread({ snapshot, selected, title, kind, memberCount, busy, draft, set
         <span className="chat-avatar" aria-hidden="true">{title ? avatarInitial(title) : selected}</span>
         <div>
           <h3>{title ?? `Conversation ${selected}`}</h3>
-          <p className="chat-meta">{kind === 'direct' ? 'Direct message' : memberCount ? `${memberCount} members` : 'Group conversation'}</p>
+          <p className="chat-meta">
+            {kind === 'direct' ? 'Direct message' : memberCount ? `${memberCount} members` : 'Group conversation'}
+            {kind === 'direct' && <PresenceLabel online={presence} />}
+          </p>
         </div>
       </header>
       <ol className="chat-messages" role="log" aria-label="Messages" aria-live="polite">

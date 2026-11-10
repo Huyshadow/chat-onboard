@@ -140,6 +140,7 @@ describe('New chat dialog: through a DirectoryPort', () => {
       conversations: vi.fn(async () => ok({ items: [] })),
       searchUsers: vi.fn(async () => ok({ users: [bob], total: 1 })),
       createConversation: vi.fn(async () => ok({ convId: 7, kind: 'direct' as const, title: null, created: true })),
+      presence: vi.fn(async () => ok({ online: [] })),
     };
     const onOpen = vi.fn();
     const onClose = vi.fn();

@@ -138,13 +138,55 @@ describe('directory bridge', () => {
     expect(await bridge.create({ ...REQ, body: { kind: 'direct', members: ['ghost'] } })).toMatchObject({ status: 404, body: { error: 'unknown_member' } });
   });
 
+  it('presence calls GET /presence with the token and the names', async () => {
+    const { bridge, calls } = setup({ upstream: () => Response.json({ online: ['bob'] }) });
+    const reply = await bridge.presence(REQ, { users: ' bob, cy ,,bob' });
+    expect(reply).toEqual({ status: 200, body: { online: ['bob'] }, cookies: [] });
+    const upstream = new URL(calls[0]!.url);
+    expect(upstream.origin + upstream.pathname).toBe('http://auth.test/presence');
+    expect(upstream.searchParams.get('users')).toBe('bob,cy');
+    expect(calls[0]).toMatchObject({ method: 'GET', authorization: 'Bearer access-1' });
+  });
+
+  it('presence takes 100 names and a 101st is bad_request before calling upstream', async () => {
+    const { bridge, calls } = setup({ upstream: () => Response.json({ online: [] }) });
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `u${i}`).join(',');
+    expect((await bridge.presence(REQ, { users: names(100) })).status).toBe(200);
+    expect(await bridge.presence(REQ, { users: names(101) })).toMatchObject({ status: 400, body: { error: 'bad_request' } });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('presence rejects a name that is not an account name', async () => {
+    const { bridge, calls } = setup();
+    for (const users of ['bob,Not A Name', '../admin', 'x'.repeat(65)]) {
+      expect(await bridge.presence(REQ, { users })).toMatchObject({ status: 400, body: { error: 'bad_request' } });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('presence with no names still asks upstream, which answers an empty list', async () => {
+    const { bridge, calls } = setup({ upstream: () => Response.json({ online: [] }) });
+    expect(await bridge.presence(REQ, { users: null })).toMatchObject({ status: 200, body: { online: [] } });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('presence follows the same session and failure rules as the other calls', async () => {
+    const ended = setup({ token: { status: 401, body: { error: 'session_ended' }, cookies: [] } });
+    expect(await ended.bridge.presence(REQ, { users: 'bob' })).toMatchObject({ status: 401, body: { error: 'session_ended' } });
+    const down = setup({ upstream: () => new Response('boom', { status: 500 }) });
+    expect(await down.bridge.presence(REQ, { users: 'bob' })).toMatchObject({ status: 503, body: { error: 'unavailable' } });
+    const bad = setup({ upstream: () => Response.json({ online: 'bob' }) });
+    expect(await bad.bridge.presence(REQ, { users: 'bob' })).toMatchObject({ status: 503, body: { error: 'unavailable' } });
+  });
+
   it('no request path or header is forwarded beyond the fixed upstream path', async () => {
     const { bridge, calls } = setup({ upstream: () => Response.json({ conversations: [], users: [], total: 0, conv_id: 1, kind: 'direct', created: false }) });
     const hostile = { refresh: 'rt', device: 'web-x', body: { kind: 'direct', members: ['bob'] } };
     await bridge.conversations(hostile);
     await bridge.users(hostile, { q: '../../admin', limit: '5' });
     await bridge.create(hostile);
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/conversations', '/users/search', '/conversations']);
+    await bridge.presence(hostile, { users: 'bob' });
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/conversations', '/users/search', '/conversations', '/presence']);
     for (const call of calls) {
       expect(new URL(call.url).origin).toBe('http://auth.test');
       expect(call.headers.filter((name) => name !== 'content-type')).toEqual(['authorization']);

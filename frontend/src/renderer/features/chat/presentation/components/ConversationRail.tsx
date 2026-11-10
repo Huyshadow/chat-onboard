@@ -22,12 +22,14 @@ export interface ConversationRailProps {
   creating: boolean;
   /** Null where the platform has no message search: the box is not drawn. */
   search: RailSearch | null;
+  /** Who is online, by account name; a direct row shows a dot once its person has an answer. Omitted where a platform has none. */
+  presence?: ReadonlyMap<string, boolean>;
   /** Anything a platform adds below the list, such as a note about browser sessions. */
   footer?: ReactNode;
 }
 
 /** The conversation list both apps draw: header with New chat, an optional search box, then the rows or the search hits. */
-export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, footer }: ConversationRailProps) {
+export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, presence, footer }: ConversationRailProps) {
   return (
     <nav aria-label="Conversations">
       <div className="chat-nav-head">
@@ -74,6 +76,9 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
                 <span className="chat-conv-time" aria-hidden="true">{listTime(c.lastTs)}</span>
                 {c.preview && <span className="chat-meta chat-conv-preview">{c.preview}</span>}
                 {c.unread > 0 && <span className="chat-unread">{c.unread}</span>}
+                {c.kind === 'direct' && c.peer !== null && presence?.has(c.peer) && (
+                  <span className="chat-presence-dot" role="img" aria-label={presence.get(c.peer) ? 'Online' : 'Offline'} data-online={presence.get(c.peer)} />
+                )}
               </button>
             </li>
           ))}

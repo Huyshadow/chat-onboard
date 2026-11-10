@@ -9,6 +9,7 @@ export const CHANNELS = {
   chatSearchUsers: 'chat:searchUsers',
   chatCreateConversation: 'chat:createConversation',
   chatConversationTitles: 'chat:conversationTitles',
+  chatPresence: 'chat:presence',
   chatConversations: 'chat:conversations',
   chatMessages: 'chat:messages',
   chatLoadDraft: 'chat:loadDraft',

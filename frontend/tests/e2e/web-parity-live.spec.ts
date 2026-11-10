@@ -66,4 +66,41 @@ test.describe('browser conversation list and New chat against a real account ser
       await bridge?.close();
     }
   });
+
+  test('alice sees a person Offline, then Active now once they sign in', async () => {
+    test.setTimeout(120_000);
+    const peer = `peer-${crypto.randomUUID().slice(0, 8)}`;
+    execFileSync(path.resolve('.run/live/chat'), ['user', 'add', peer, '--password-stdin'], { input: `${password}\n`, env: process.env, stdio: ['pipe', 'ignore', 'inherit'] });
+    let bridge: Awaited<ReturnType<typeof startWebServer>> | undefined;
+    let browser: Browser | undefined;
+    try {
+      bridge = await startWebServer(webOptions(server!, path.resolve('.run/web-chat/client')));
+      browser = await chromium.launch();
+      const alice = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+      await alice.goto(bridge.url);
+      await signInWeb(alice, 'alice', password!);
+      await expect(alice.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
+
+      // Their browser is closed: the chat opens with the person Offline, in the list and in the header.
+      await alice.getByRole('button', { name: 'New chat' }).click();
+      const dialog = alice.getByRole('dialog', { name: 'New conversation' });
+      await dialog.getByRole('searchbox', { name: 'Find people' }).fill(peer);
+      await dialog.getByRole('button', { name: new RegExp(peer, 'i') }).click();
+      const thread = alice.getByRole('region', { name: 'Conversation' });
+      await expect(thread.getByText('Offline')).toBeVisible({ timeout: 15_000 });
+      const row = alice.getByRole('button', { name: new RegExp(peer, 'i') });
+      await expect(row.getByRole('img', { name: 'Offline' })).toBeVisible();
+
+      // They sign in; the next poll (every 20 s) shows them as active.
+      const them = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+      await them.goto(bridge.url);
+      await signInWeb(them, peer, password!);
+      await expect(them.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
+      await expect(thread.getByText('Active now')).toBeVisible({ timeout: 35_000 });
+      await expect(row.getByRole('img', { name: 'Online' })).toBeVisible();
+    } finally {
+      await browser?.close();
+      await bridge?.close();
+    }
+  });
 });

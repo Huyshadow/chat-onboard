@@ -151,6 +151,7 @@ const desktop: DesktopApi = {
     searchUsers: ({ query }) => invoke(CHANNELS.chatSearchUsers, { query }),
     createConversation: ({ kind, title, members }) => invoke(CHANNELS.chatCreateConversation, { kind, title, members }),
     conversationTitles: () => invoke(CHANNELS.chatConversationTitles, undefined),
+    presence: ({ users }) => invoke(CHANNELS.chatPresence, { users }),
     conversations: () => dalCall(chatConversations, undefined),
     messages: ({ convId, beforeSeq, limit }) => dalCall(chatMessages, { convId, beforeSeq, limit }),
     loadDraft: ({ convId }) => dalCall(chatLoadDraft, { convId }),

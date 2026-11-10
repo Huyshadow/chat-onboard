@@ -45,6 +45,9 @@ export function createWebDirectory(opts: { fetch?: typeof fetch; onSessionEnded?
     searchUsers: ({ query }) =>
       call(`/api/directory/users?${new URLSearchParams({ q: query })}`, { method: 'GET' }, (body) =>
         isRecord(body) && Array.isArray(body.users) && body.users.every(isPerson) && isCount(body.total) ? { users: body.users, total: body.total } : null),
+    presence: ({ users }) =>
+      call(`/api/directory/presence?${new URLSearchParams({ users: users.join(',') })}`, { method: 'GET' }, (body) =>
+        isRecord(body) && Array.isArray(body.online) && body.online.every((name) => typeof name === 'string') ? { online: body.online as string[] } : null),
     createConversation: (req) =>
       call('/api/directory/conversations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req) }, (body) =>
         isRecord(body) && isConvId(body.convId) && isKind(body.kind) && (body.title === null || typeof body.title === 'string') && typeof body.created === 'boolean'

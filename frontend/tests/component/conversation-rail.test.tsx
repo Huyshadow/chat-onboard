@@ -6,7 +6,7 @@ import { listTime } from '../../src/renderer/features/chat/presentation/utils/mo
 
 afterEach(cleanup);
 
-const row = (convId: number, over: Partial<RailRow> = {}): RailRow => ({ convId, title: null, kind: 'group', preview: null, lastTs: null, unread: 0, ...over });
+const row = (convId: number, over: Partial<RailRow> = {}): RailRow => ({ convId, title: null, kind: 'group', peer: null, preview: null, lastTs: null, unread: 0, ...over });
 
 function props(over: Partial<ConversationRailProps> = {}): ConversationRailProps {
   return {

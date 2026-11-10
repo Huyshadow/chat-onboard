@@ -1,5 +1,5 @@
 import { createDirectoryClient, DirectoryError, type DirectoryClient, type DirectoryErrorCode } from '@chat/adapters/directory/directory-client';
-import { chatCreateConversation, chatSearchUsers, SEARCH_HITS } from '@shared/ipc/channels/chat';
+import { chatCreateConversation, chatPresence, chatSearchUsers, SEARCH_HITS } from '@shared/ipc/channels/chat';
 import type { AuthBridge, BridgeReply, BridgeRequest } from './auth-bridge';
 
 export interface DirectoryBridge {
@@ -7,6 +7,8 @@ export interface DirectoryBridge {
   users(req: BridgeRequest, query: { q: string | null; limit: string | null }): Promise<BridgeReply>;
   /** `req.body` is the parsed JSON of the page's POST. */
   create(req: BridgeRequest): Promise<BridgeReply>;
+  /** `users` is the page's comma-separated account names: at most 100, each a valid account name. */
+  presence(req: BridgeRequest, query: { users: string | null }): Promise<BridgeReply>;
 }
 
 const STATUS: Record<DirectoryErrorCode, number> = { session_ended: 401, bad_request: 400, unknown_member: 404, unavailable: 503 };
@@ -46,6 +48,13 @@ export function createDirectoryBridge(deps: { bridge: Pick<AuthBridge, 'token'>;
       const parsed = chatSearchUsers.request.safeParse({ query: query.q });
       if (!parsed.success) return fail('bad_request');
       return withClient(req, (client) => client.search(parsed.data.query, clampLimit(query.limit)));
+    },
+
+    async presence(req, query) {
+      const names = [...new Set((query.users ?? '').split(',').map((name) => name.trim()).filter(Boolean))];
+      const parsed = chatPresence.request.safeParse({ users: names });
+      if (!parsed.success) return fail('bad_request');
+      return withClient(req, async (client) => ({ online: await client.presence(parsed.data.users) }));
     },
 
     async create(req) {

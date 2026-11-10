@@ -20,6 +20,7 @@ const directoryCalls: Array<{ url: string; method: string; authorization: string
 const directoryFetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input));
   directoryCalls.push({ url: String(input), method: init?.method ?? 'GET', authorization: new Headers(init?.headers).get('authorization') });
+  if (url.pathname === '/presence') return Response.json({ online: ['bob'] });
   if (url.pathname === '/users/search') return Response.json({ users: [{ id: 'bob', display_name: 'Bob' }], total: 1 });
   if (init?.method === 'POST') return Response.json({ conv_id: 7, kind: 'direct', created: true });
   return Response.json({ conversations: [{ conv_id: 7, kind: 'direct', title: null, peer: 'bob', member_count: 2 }] });
@@ -124,6 +125,25 @@ describe('loopback web server', () => {
       expect(made.status).toBe(200);
       expect(await made.json()).toEqual({ convId: 7, kind: 'direct', title: null, created: true });
       expect(directoryCalls.map((c) => c.method)).toEqual(['GET', 'POST']);
+    });
+
+    it('GET presence reaches the account service with the session\'s access token', async () => {
+      const cookie = await signIn();
+      const res = await fetch(`${base()}/presence?users=bob,cy`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ online: ['bob'] });
+      expect(directoryCalls).toHaveLength(1);
+      expect(new URL(directoryCalls[0]!.url).pathname).toBe('/presence');
+      expect(new URL(directoryCalls[0]!.url).searchParams.get('users')).toBe('bob,cy');
+      expect(directoryCalls[0]!.authorization).toMatch(/^Bearer access-\d+$/);
+    });
+
+    it('presence is GET only and needs a session', async () => {
+      const cookie = await signIn();
+      expect((await fetch(`${base()}/presence?users=bob`, { method: 'POST', headers: { cookie, origin: server.url } })).status).toBe(405);
+      const res = await fetch(`${base()}/presence?users=bob`);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: 'session_ended' });
     });
 
     it('refuses a POST without a same-origin Origin before calling the account service', async () => {

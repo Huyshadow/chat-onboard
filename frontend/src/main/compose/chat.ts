@@ -3,7 +3,7 @@ import { copyFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, type BrowserWindow, MessageChannelMain, powerMonitor, protocol, safeStorage, webContents } from 'electron';
-import { chatAttach, chatConversationTitles, chatCreateConversation, chatLogin, chatLogout, chatOpenPort, chatSearchUsers, chatTryAgain, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
+import { chatAttach, chatConversationTitles, chatPresence, chatCreateConversation, chatLogin, chatLogout, chatOpenPort, chatSearchUsers, chatTryAgain, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
 import { chatChanged, chatStatusChanged, chatUploadProgress } from '@shared/ipc/events';
 import type { Logger } from '@platform/logger';
 import { createAuthClient } from '@chat/adapters/auth/auth-client';
@@ -142,6 +142,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
       [chatSearchUsers.name]: chat.searchUsers,
       [chatCreateConversation.name]: chat.createConversation,
       [chatConversationTitles.name]: chat.conversationTitles,
+      [chatPresence.name]: chat.presence,
       [chatAttach.name]: chat.attach,
       [chatSaveAttachment.name]: chat.saveAttachment,
       [chatOpenPort.name]: chat.openPort,

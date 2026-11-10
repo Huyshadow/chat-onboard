@@ -7,6 +7,7 @@ import { ConversationView } from './ConversationView';
 import { mergeRows } from '../utils/rail-rows';
 import { useConversationTitles } from '../hooks/useConversationTitles';
 import { useDesktopOnline } from '../hooks/useDesktopOnline';
+import { usePresence } from '../hooks/usePresence';
 import { NewConversationDialog } from './NewConversationDialog';
 import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
 import { ConversationRail } from './ConversationRail';
@@ -80,7 +81,8 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
   const [selected, setSelected] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const hits = useMessageSearch(access, identity, query);
-  const [titles, reloadTitles] = useConversationTitles(access.directory, identity, useDesktopOnline(access));
+  const online = useDesktopOnline(access);
+  const [titles, reloadTitles] = useConversationTitles(access.directory, identity, online);
   const [creating, setCreating] = useState(false);
 
   const titleOf = useMemo(() => new Map<number, ConversationTitle>(titles.map((t) => [t.convId, t])), [titles]);
@@ -91,6 +93,9 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
   );
   const directChats = useMemo(() => new Map(titles.flatMap((t) => (t.kind === 'direct' && t.peer ? [[t.peer, t.convId] as const] : []))), [titles]);
   const open = selected === null ? undefined : titleOf.get(selected);
+  // One poll for the list and the open thread: the people of the direct chats.
+  const peers = useMemo(() => [...new Set(directChats.keys())], [directChats]);
+  const presence = usePresence(access.directory, identity, peers, online);
 
   return (
     <div className="chat-layout" data-pane={selected === null ? 'list' : 'thread'}>
@@ -100,6 +105,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
         onSelect={setSelected}
         onNew={() => setCreating(true)}
         creating={creating}
+        presence={presence}
         search={{ query, onQuery: setQuery, hits, emptyText: 'No cached message matches.' }}
       />
       {selected === null ? (
@@ -115,7 +121,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} onBack={() => setSelected(null)} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} />
       )}
       {creating && (
         <NewConversationDialog

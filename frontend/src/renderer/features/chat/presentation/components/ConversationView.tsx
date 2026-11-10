@@ -5,6 +5,7 @@ import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/des
 import type { UploadProgress } from '../utils/attachment-display';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import { Composer } from './Composer';
+import { PresenceLabel } from './PresenceLabel';
 import { MessageRow, type RowActions } from './MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
 import { avatarInitial, continuesGroup, hueOf, rowKey } from '../utils/model';
@@ -24,9 +25,11 @@ export interface ConversationViewProps {
   title?: string | null;
   kind?: 'direct' | 'group' | null;
   memberCount?: number | null;
+  /** Whether the other person of a direct chat is online; undefined until the account service has answered. */
+  presence?: boolean | undefined;
 }
 
-export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence }: ConversationViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
   // Bumped each time chat comes back online: an image that failed while offline gets another try.
@@ -86,7 +89,10 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
         <span className="chat-avatar" aria-hidden="true">{title ? avatarInitial(title) : convId}</span>
         <div>
           <h3>{title ?? `Conversation ${convId}`}</h3>
-          <p className="chat-meta">{kind === 'direct' ? 'Direct message' : memberCount ? `${memberCount} members` : 'Group conversation'}</p>
+          <p className="chat-meta">
+            {kind === 'direct' ? 'Direct message' : memberCount ? `${memberCount} members` : 'Group conversation'}
+            {kind === 'direct' && <PresenceLabel online={presence} />}
+          </p>
         </div>
       </header>
       <ol className="chat-messages" ref={list} onScroll={scroll.onScroll}>

@@ -18,6 +18,7 @@ import {
   type chatSearchUsers,
   type chatCreateConversation,
   type chatConversationTitles,
+  type chatPresence,
   SEARCH_HITS,
   type chatStatus,
   LoginFailure,
@@ -208,6 +209,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
   const createConversation: Handler<typeof chatCreateConversation> = (req) =>
     viaDirectory(() => deps.directory.create({ kind: req.kind, ...(req.title !== undefined && { title: req.title }), members: req.members }));
   const conversationTitles: Handler<typeof chatConversationTitles> = async () => ({ items: await viaDirectory(() => deps.directory.list()) });
+  const presence: Handler<typeof chatPresence> = async (req) => ({ online: await viaDirectory(() => deps.directory.presence(req.users)) });
 
   const resume = (): Promise<void> => session.resume();
 
@@ -294,5 +296,5 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return { chat: ports.openWindowLink('chatPort', id), dal: ports.openWindowLink('dalPort', id) };
   };
 
-  return { status, login, logout, tryAgain, searchUsers, createConversation, conversationTitles, sessionEnded: () => session.sessionEnded(), openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady: session.dalReady };
+  return { status, login, logout, tryAgain, searchUsers, createConversation, conversationTitles, presence, sessionEnded: () => session.sessionEnded(), openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady: session.dalReady };
 }

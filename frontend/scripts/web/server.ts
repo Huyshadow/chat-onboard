@@ -70,7 +70,7 @@ export async function startWebServer(options: {
   /** The page's directory calls: fixed routes, each answered from a fixed upstream path (see `createDirectoryBridge`). */
   async function directoryRoute(req: http.IncomingMessage, res: http.ServerResponse, target: URL) {
     const route = target.pathname.slice('/api/directory/'.length);
-    if (route !== 'users' && route !== 'conversations') throw new HttpError(404, 'Not found.');
+    if (route !== 'users' && route !== 'conversations' && route !== 'presence') throw new HttpError(404, 'Not found.');
     const methods = route === 'conversations' ? ['GET', 'POST'] : ['GET'];
     if (!methods.includes(req.method ?? '')) throw new HttpError(405, route === 'conversations' ? 'Use GET or POST.' : 'Use GET.');
     const post = req.method === 'POST';
@@ -79,7 +79,9 @@ export async function startWebServer(options: {
     const request: BridgeRequest = { refresh: jar.get(REFRESH_COOKIE) || null, device: jar.get(DEVICE_COOKIE) || null, body: post ? await readJson(req) : undefined };
     const reply = route === 'users'
       ? await directory.users(request, { q: target.searchParams.get('q'), limit: target.searchParams.get('limit') })
-      : await (post ? directory.create(request) : directory.conversations(request));
+      : route === 'presence'
+        ? await directory.presence(request, { users: target.searchParams.get('users') })
+        : await (post ? directory.create(request) : directory.conversations(request));
     if (reply.cookies.length > 0) res.setHeader('Set-Cookie', reply.cookies);
     json(res, reply.status, reply.body);
   }

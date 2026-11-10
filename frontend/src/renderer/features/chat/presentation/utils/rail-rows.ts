@@ -22,6 +22,8 @@ export interface RailRow {
   convId: number;
   title: string | null;
   kind: 'direct' | 'group';
+  /** The other person's account in a direct chat; presence is asked about this. */
+  peer: string | null;
   preview: string | null;
   lastTs: number | null;
   unread: number;
@@ -34,11 +36,11 @@ export function mergeRows(known: KnownConversation[] | null, titles: Conversatio
   const knownIds = new Set(known?.map((k) => k.convId));
   const fresh = titles
     .filter((t) => !knownIds.has(t.convId))
-    .map((t): RailRow => ({ convId: t.convId, title: t.title, kind: t.kind, preview: null, lastTs: null, unread: 0 }));
+    .map((t): RailRow => ({ convId: t.convId, title: t.title, kind: t.kind, peer: t.peer, preview: null, lastTs: null, unread: 0 }));
   if (known === null && fresh.length === 0) return null;
   const listed = (known ?? []).map((k): RailRow => {
     const t = titleOf.get(k.convId);
-    return { convId: k.convId, title: t?.title ?? null, kind: t?.kind ?? 'group', preview: k.preview, lastTs: k.lastTs, unread: k.unread };
+    return { convId: k.convId, title: t?.title ?? null, kind: t?.kind ?? 'group', peer: t?.peer ?? null, preview: k.preview, lastTs: k.lastTs, unread: k.unread };
   });
   return [...fresh, ...listed];
 }

@@ -28,4 +28,6 @@ export interface DirectoryPort {
   conversations(): Promise<AccessResult<{ items: ConversationTitle[] }>>;
   searchUsers(req: { query: string }): Promise<AccessResult<{ users: Person[]; total: number }>>;
   createConversation(req: NewConversationRequest): Promise<AccessResult<{ convId: number; kind: 'direct' | 'group'; title: string | null; created: boolean }>>;
+  /** Which of these accounts are online; the account service only answers for people who share a conversation with the caller. */
+  presence(req: { users: string[] }): Promise<AccessResult<{ online: string[] }>>;
 }

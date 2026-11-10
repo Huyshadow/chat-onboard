@@ -79,6 +79,26 @@ describe('web directory', () => {
     expect(await setup(() => new Response('<html>', { status: 200 })).directory.createConversation({ kind: 'direct', members: ['bob'] })).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE' } });
   });
 
+  it('presence GETs /api/directory/presence with the names and returns who is online', async () => {
+    const { directory, calls } = setup(() => Response.json({ online: ['bob'] }));
+    expect(await directory.presence({ users: ['bob', 'cy'] })).toEqual({ ok: true, data: { online: ['bob'] } });
+    const url = new URL(calls[0]!.url, 'http://page.test');
+    expect(url.pathname).toBe('/api/directory/presence');
+    expect(url.searchParams.get('users')).toBe('bob,cy');
+    expect(calls[0]!.init).toMatchObject({ method: 'GET', credentials: 'same-origin' });
+  });
+
+  it('presence: a session_ended reply signs out, a bad body or a failure is unavailable', async () => {
+    const ended = setup(() => Response.json({ error: 'session_ended' }, { status: 401 }));
+    expect(await ended.directory.presence({ users: ['bob'] })).toEqual({ ok: false, error: { code: 'E_CHAT_NOT_CONFIGURED' } });
+    expect(ended.onSessionEnded).toHaveBeenCalledTimes(1);
+    for (const reply of [() => Response.json({ online: 'bob' }), () => Response.json({ online: [3] }), () => new Response('boom', { status: 500 })]) {
+      const { directory, onSessionEnded } = setup(reply);
+      expect(await directory.presence({ users: ['bob'] })).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE' } });
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    }
+  });
+
   it('works without options, using the global fetch and no sign-out hook', async () => {
     expect(typeof createWebDirectory().conversations).toBe('function');
   });

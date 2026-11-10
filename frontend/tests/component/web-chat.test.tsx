@@ -30,6 +30,7 @@ const stub = (over: Partial<DirectoryPort> = {}): DirectoryPort => ({
   conversations: async () => ok({ items: [] }),
   searchUsers: async () => ok({ users: [], total: 0 }),
   createConversation: async () => fail('E_CHAT_UNAVAILABLE'),
+  presence: async () => fail('E_CHAT_UNAVAILABLE'),
   ...over,
 });
 const noDirectory = () => stub();
