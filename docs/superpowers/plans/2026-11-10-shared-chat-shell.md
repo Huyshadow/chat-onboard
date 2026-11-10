@@ -6,7 +6,7 @@
 
 **Architecture:** `ChatShell` is a presentational component: it takes a platform-neutral model plus the signed-in body as `children`, and holds no chat logic. `ChatPanel` and `WebChat` stay the only places that know their own access type and map their state into it. The device id reaches the UI through two small data additions: `ChatStatus.device` (desktop IPC) and `ChatViewSnapshot.device` (browser worker).
 
-**Tech Stack:** TypeScript, React 18, zod (`zod` on IPC, `zod/mini` on the web protocol), Vitest + Testing Library (`tests/component`), plain CSS (`theme.css`, `chat.css`).
+**Tech Stack:** TypeScript 5.9, React 19.3 (automatic JSX runtime; React 19's types have no global `JSX` namespace, so components leave their return type inferred, as the rest of the code does), zod 4 (`zod` on IPC, `zod/mini` on the web protocol), Vitest 5 with two projects (`node` for `tests/unit`, `tests/contract`, `tests/web`; `component` on happy-dom for `tests/component`) and Testing Library, plain CSS (`theme.css`, `chat.css`), pnpm 10, Node 22.12 or newer.
 
 **Spec:** `docs/superpowers/specs/2026-11-10-shared-chat-shell-design.md`
 
@@ -84,7 +84,7 @@ All paths below are under `frontend/` unless they start with `docs/`. Run comman
 - Test: `tests/component/platform-tag.test.tsx`
 
 **Interfaces:**
-- Produces: `export type Platform = ChatAccess['kind']` and `export function PlatformTag(props: { platform: Platform; device?: string | null }): JSX.Element` rendering `<span class="platform-tag" data-platform="desktop|browser" title={device}>` with an `aria-hidden` SVG then the word.
+- Produces: `export type Platform = ChatAccess['kind']` and `export function PlatformTag(props: { platform: Platform; device?: string | null })` (return type inferred) rendering `<span class="platform-tag" data-platform="desktop|browser" title={device}>` with an `aria-hidden` SVG then the word.
 - Tokens: `--tag-desktop-bg/-fg` = `#dbe8ff`/`#0b3a8a` light, `#1d3f7a`/`#cfe1ff` dark; `--tag-browser-bg/-fg` = `#d3f3ee`/`#0b514a` light, `#1d4a45`/`#bff0ea` dark.
 
 - [ ] **Step 1: Write the failing test** `tests/component/platform-tag.test.tsx`: `says Desktop with a title for the device`, `says Browser`, `the icon is hidden from assistive tech` (`svg[aria-hidden="true"]`), `has no title without a device`, `carries data-platform`.
@@ -128,7 +128,7 @@ export interface ChatShellProps {
   rail?: boolean;                    // adds the desktop `chat-rail` class
   children: ReactNode;
 }
-export function ChatShell(props: ChatShellProps): JSX.Element;
+export function ChatShell(props: ChatShellProps);   // return type inferred
 ```
 
 - [ ] **Step 1: Write failing tests** in `tests/component/chat-shell.test.tsx`: `shows the tag, name and device` (header has "Desktop", the display name, the device text); `leaves the device line out when the device is null` (no element with the device class, tag still there); `renders the login form when signed out, with the notice`; `renders the loading label while loading`; `renders the error as an alert`; `renders the banner and its action, calling onClick`; `calls onSignOut from the Sign out button`; `keeps the status test id, data-state and the sr-only reading`; `a long display name and device sit in single-line truncating elements` (the elements carry the truncation classes).
