@@ -16,7 +16,7 @@ Use Node 24 (the copied database uses built-in `node:sqlite`) and pnpm 10.33:
 ```sh
 cd chat-learning
 pnpm install --frozen-lockfile
-DESKFLOW_CHAT_SERVER=localhost:7001 pnpm web   # browser UI + relay at http://127.0.0.1:4173 (open that exact URL)
+pnpm web   # browser UI + relay at http://127.0.0.1:4173 (open that exact URL); CHAT_SERVER and CHAT_AUTH_URL override the local defaults
 ```
 
 Instead of passing the variable inline, copy `.env.example` to `.env` (git-ignored); `pnpm web` loads it.
@@ -29,14 +29,13 @@ pnpm start               # macOS Electron chat application
 
 Both need the existing **backend** backend, which is a separate repository and
 is not included here. Use the same running local server, normally
-`localhost:7001`. Sign in as `alice` in the browser and `bob` in the app, then
+`127.0.0.1:7001`. Sign in as `alice` in the browser and `bob` in the app (the password is `CHAT_DEMO_PASSWORD` in `backend/.env`), then
 select Conversation 1. That conversation must exist and contain both users.
 If your backend is the sibling of the original DeskFlow repository, start it
 from that repository with `scripts/demo.sh up` when needed. Moving this copy
 changes relative paths; it does not move the backend.
 
-These are the original local learning protocols: no passwords/TLS; both the
-bridge and allowed chat-server addresses are limited to loopback.
+Sign-in uses the backend's account service; the bridge and the allowed chat-server addresses are limited to loopback, and there is no TLS.
 
 ## Build
 
