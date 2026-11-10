@@ -372,9 +372,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         if (h.closing) return;
         if (device !== h.device) {
           h.device = device;
-          const byConv = await attachPages(h, h.resources?.engine.outbox.values() ?? []);
-          if (h.closing) return;
-          post({ type: 'snapshot', snapshot: snapshotOf(h, byConv), byConv });
+          // Only the header changed (the session has not started, so the attach pages are still current): repost it
+          // without pages instead of reading every conversation again. An empty `byConv` replaces nothing on the page.
+          post({ type: 'snapshot', snapshot: snapshotOf(h, {}), byConv: {} });
         }
       }
       await application.start({ user, device, servers: deps.servers });

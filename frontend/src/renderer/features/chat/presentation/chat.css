@@ -54,11 +54,6 @@
   margin-right: auto;
   min-width: 0;
 }
-.chat-header-text .chat-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
 /* The shared shell header: a name and platform tag on one line, the device id beneath. Both strings can be long, so they truncate. */
 .chat-header-line {
   display: flex;
@@ -643,10 +638,6 @@
   .chat-signin {
     padding: var(--space-5);
   }
-  .chat-header-text {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
 }
 
 
@@ -700,6 +691,9 @@
   place-items: center;
   width: 44px;
   height: 44px;
+}
+/* Only the dark rail stacks the account block above the tag; the light web row keeps it centred in the header. */
+.chat-rail .chat-account {
   margin-bottom: var(--space-3);
 }
 .chat-rail .chat-header .chat-avatar {
@@ -723,9 +717,6 @@
 .chat-account .status-dot[data-tone='ok'] {
   background: var(--online);
 }
-.chat-rail-title {
-  display: none;
-}
 /* Outside the dark rail the header is a light row: the dot rings in the row's colour, the sign-out icon uses text colour,
    and a header with no avatar (signed out) shows the dot inline. */
 .chat:not(.chat-rail) .chat-account .status-dot {
@@ -739,11 +730,20 @@
 .chat:not(.chat-rail) .chat-rail-btn:hover:not(:disabled) {
   background: var(--bg-subtle);
 }
+.chat:not(.chat-rail) .chat-rail-btn:focus-visible {
+  outline-color: var(--accent);
+}
+/* The avatar fills the 44px account block, so the status dot sits on its corner as it does on the rail. */
+.chat:not(.chat-rail) .chat-header .chat-avatar {
+  width: 44px;
+  height: 44px;
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
 .chat-account:not(:has(.chat-avatar)) {
   display: inline-flex;
   width: auto;
   height: auto;
-  margin-bottom: 0;
 }
 .chat-account:not(:has(.chat-avatar)) .status-dot {
   position: static;
@@ -1061,14 +1061,33 @@
     width: 40px;
     height: 40px;
   }
-  .chat-rail-title {
-    display: block;
-    flex: 1;
-    font-size: var(--text-xl);
-    font-weight: 700;
-  }
   .chat-rail-end {
     margin-top: 0;
+  }
+  /* The top bar has the room the 68px rail lacks: name and tag on one line, the device beneath, Sign out at the end. */
+  .chat-rail:has(.chat-layout) > .chat-header .chat-header-text {
+    justify-items: start;
+    margin-right: auto;
+    text-align: left;
+  }
+  .chat-rail:has(.chat-layout) > .chat-header .chat-header-name,
+  .chat-rail:has(.chat-layout) > .chat-header .chat-header-device {
+    position: static;
+    width: auto;
+    height: auto;
+    clip: auto;
+  }
+  /* --muted is unreadable on the accent bar, so the device id is the bar's text colour, dimmed. */
+  .chat-rail:has(.chat-layout) > .chat-header .chat-header-device {
+    color: var(--rail-fg);
+    opacity: 0.8;
+  }
+  .chat-rail:has(.chat-layout) > .chat-header .platform-tag {
+    flex-direction: row;
+    height: 22px;
+    padding: 0 var(--space-2);
+    gap: var(--space-1);
+    font-size: var(--text-sm);
   }
   .chat-rail:has(.chat-layout) .chat-layout > nav {
     max-height: none;

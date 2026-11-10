@@ -93,7 +93,10 @@ describe('browser chat screen', () => {
     render(<WebChat access={createBrowserChatAccess({ snapshot: async () => SIGNED_OUT, action: async () => SIGNED_OUT })} auth={auth} pollMs={60_000} />);
     await screen.findByRole('button', { name: 'Sign in' });
     typeCredentials('alice', 'nope');
-    expect((await screen.findByRole('alert')).textContent).toBe(INVALID_CREDENTIALS);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(INVALID_CREDENTIALS);
+    expect(alert.closest('form.chat-signin')).not.toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
   });
 
@@ -146,8 +149,20 @@ describe('browser chat screen', () => {
   it('shows a bridge outage instead of a stale Online status', async () => {
     const api: WebChatApi = { snapshot: async () => { throw new Error('Bridge unavailable.'); }, action: async () => online };
     render(<WebChat access={createBrowserChatAccess(api)} auth={anonymous()} pollMs={60_000} />);
-    await screen.findByRole('alert');
+    const alert = await screen.findByRole('alert');
     expect(screen.getByTestId('web-status').getAttribute('data-state')).toBe('bridge_unavailable');
+    expect(alert.closest('form.chat-signin')).not.toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('shows a bridge outage as a single shell alert while the session is still being restored', async () => {
+    const api: WebChatApi = { snapshot: async () => { throw new Error('Bridge unavailable.'); }, action: async () => online };
+    const auth = anonymous({ session: () => new Promise(() => {}) });
+    const { container } = render(<WebChat access={createBrowserChatAccess(api)} auth={auth} pollMs={60_000} />);
+    const alert = await screen.findByRole('alert');
+    expect(container.querySelector('.chat-login')).toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert.closest('form')).toBeNull();
   });
 
   const withDevice = (device: string | null): WebChatSnapshot => ({ ...online, device });

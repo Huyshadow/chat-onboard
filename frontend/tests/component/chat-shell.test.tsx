@@ -68,16 +68,14 @@ describe('ChatShell', () => {
     expect(screen.getByLabelText('Account name')).toBeTruthy();
   });
 
-  it('with alwaysHeader and signed out, renders the error as an alert after the body and not in the login form', () => {
+  it('with alwaysHeader and signed out, the error is inside the login form and there is no second alert', () => {
     const { container } = render(
       <ChatShell {...props({ signedIn: false, user: null, displayName: null, alwaysHeader: true, statusTestId: 'web-status', error: 'Bridge unavailable' })} />,
     );
     const alerts = screen.getAllByRole('alert');
     expect(alerts).toHaveLength(1);
     expect(alerts[0]!.textContent).toBe('Bridge unavailable');
-    const form = container.querySelector('.chat-login')!;
-    expect(form.contains(alerts[0]!)).toBe(false);
-    expect(form.compareDocumentPosition(alerts[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.querySelector('.chat-signin')!.contains(alerts[0]!)).toBe(true);
   });
 
   it('without alwaysHeader and signed out, the error goes to the login form and there is no second alert', () => {
@@ -85,6 +83,17 @@ describe('ChatShell', () => {
     const alerts = screen.getAllByRole('alert');
     expect(alerts).toHaveLength(1);
     expect(container.querySelector('.chat-login')!.contains(alerts[0]!)).toBe(true);
+  });
+
+  it('while loading with alwaysHeader, there is no form, so the shell renders the error as the only alert after the body', () => {
+    const { container } = render(
+      <ChatShell {...props({ signedIn: false, user: null, displayName: null, alwaysHeader: true, loading: 'Restoring your session…', statusTestId: 'web-status', error: 'Bridge unavailable' })} />,
+    );
+    expect(container.querySelector('.chat-login')).toBeNull();
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.textContent).toBe('Bridge unavailable');
+    expect(alerts[0]!.parentElement).toBe(container.querySelector('section.chat'));
   });
 
   it('renders the loading label while loading', () => {

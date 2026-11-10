@@ -79,7 +79,7 @@ export function ChatShell({
       ) : loading !== null ? (
         <LoadingState label={loading} rows={3} />
       ) : (
-        <LoginForm busy={busy} error={alwaysHeader ? null : error} notice={notice} onSubmit={onSignIn} />
+        <LoginForm busy={busy} error={error} notice={notice} onSubmit={onSignIn} />
       )}
       {signedIn && banner && (
         <div className="chat-banner" data-tone={banner.tone}>
@@ -91,7 +91,8 @@ export function ChatShell({
           )}
         </div>
       )}
-      {(signedIn || alwaysHeader) && error && <p role="alert">{error}</p>}
+      {/* Signed out with the form showing, the form hosts the error; the shell's alert covers the body and the loading state. */}
+      {(signedIn || loading !== null) && error && <p role="alert">{error}</p>}
     </section>
   );
 }

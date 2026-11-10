@@ -37,6 +37,7 @@ export type WorkerStatus = ChatViewState | 'elsewhere' | 'error' | 'signedOut';
  * `snapshot` replaces the page's messages for every conversation in `byConv`; `snapshot.messages` is the same set
  * flattened. The attach snapshot covers every conversation, a later one only the conversation that overflowed a delta.
  * Keys of `byConv` are conversation ids as JSON object keys.
+ * A snapshot with an empty `byConv` carries only the header fields (state, device) and leaves the page's messages alone.
  */
 export type FromWorker =
   | { type: 'snapshot'; snapshot: ChatViewSnapshot; byConv: Record<string, ChatViewMessage[]> }
