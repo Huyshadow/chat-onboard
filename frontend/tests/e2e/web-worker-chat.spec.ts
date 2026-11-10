@@ -117,6 +117,12 @@ test.describe('browser engine Worker', () => {
       await expect(second.getByRole('button', { name: 'Use here' })).toBeVisible();
       await expect(first.getByText('Chat is open in another tab')).toHaveCount(0);
       await online(first);
+
+      // Taking the chat over puts the first tab on hold, and it says it moved rather than that it was never here.
+      await second.getByRole('button', { name: 'Use here' }).click();
+      await expect(first.getByRole('heading', { name: 'Chat moved to another tab' })).toBeVisible();
+      await expect(first.getByText('Chat is open in another tab')).toHaveCount(0);
+      await expect(first.getByRole('button', { name: 'Use here' })).toBeFocused();
     } finally {
       await h.dispose();
     }
@@ -142,7 +148,7 @@ test.describe('browser engine Worker', () => {
       // Straight after the last send: its save may still be in flight in the first tab's Worker.
       await b.getByRole('button', { name: 'Use here' }).click();
 
-      await expect(a.getByText('Chat is open in another tab')).toBeVisible();
+      await expect(a.getByRole('heading', { name: 'Chat moved to another tab' })).toBeVisible();
       await open(b);
       await expect(messages(b)).toHaveCount(20, { timeout: 30_000 });
       for (const body of bodies) await expect(message(b, body)).toHaveAttribute('data-state', 'pending');
