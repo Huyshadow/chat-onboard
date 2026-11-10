@@ -81,6 +81,46 @@ Tests requiring PostgreSQL/Redis/Kafka need the test environment documented in
 [backend/CLAUDE.md](backend/CLAUDE.md); tests may skip if it is absent. Never run
 integration tests against the demo database.
 
+## End-to-end tests
+
+Set up once: Docker Desktop running, then `cd frontend && pnpm install && pnpm exec playwright install chromium`.
+
+Backend (Go, real processes; its own database `chat_e2e`, Redis DB 2 and ports 17xxx-19xxx, so demo data is safe):
+
+```sh
+cd backend
+scripts/e2e.sh --fg              # whole suite in the foreground
+scripts/e2e.sh                   # in the background; progress: scripts/e2e.sh status, log: .run/e2e.log
+scripts/e2e.sh --fg -run Drill7  # only tests matching a regexp
+```
+
+Some drills pause Redis, so do not run a demo or `pnpm test:live` at the same time.
+
+Frontend (Playwright, browser and Electron):
+
+```sh
+cd frontend
+pnpm e2e > /tmp/e2e.log 2>&1 &   # builds the web app, packages Electron, runs Playwright
+pnpm e2e:quick                   # Playwright only, when already built
+```
+
+These use a fake TCP fixture by default, so they do not prove the Go backend works. Do not run two packaging jobs together.
+
+Both together, against the real backend and a real database (a separate Docker stack, so `./run.sh` can stay up):
+
+```sh
+cd frontend
+pnpm test:live all     # backend gate, backend e2e, then the browser and Electron checks
+pnpm test:live backend # only the New chat and auth e2e over real nodes
+pnpm test:live ui      # only the browser login and chat specs on a real database
+pnpm test:live down    # stop the test containers
+```
+
+`pnpm test:live all` includes `go test -race` over the whole backend and takes a long time. Check the output for
+`SKIP` lines before calling a run green. `DEMO_PAUSE_MS=0 DEMO_SLOWMO_MS=0 ./run.sh demo` is a quick end-to-end check of
+sign-in, sessions and the operator commands. What is automated and what is not is listed in
+[docs/testing/login-and-new-chat.md](docs/testing/login-and-new-chat.md).
+
 ## Repository
 
 `frontend/` comes from `Huyshadow/chat-learning`; `backend/` comes from
