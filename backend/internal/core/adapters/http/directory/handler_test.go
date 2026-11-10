@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/huydang/backend/internal/contract/presence"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/testenv"
+	"github.com/jackc/pgx/v5"
 )
 
 var secret = []byte("directory-test-secret-of-sufficient-length")
@@ -22,16 +25,35 @@ type env struct {
 	st  *postgres.Pool
 	h   http.Handler
 	tag string
+	url string
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
+
+// newEnvWith wires a presence reader; nil leaves the handler without one.
+func newEnvWith(t *testing.T, reader PresenceReader) *env {
 	t.Helper()
-	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
+	url := testenv.PGURL(t) // resets the test database, so it is asked for once
+	st, err := postgres.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	return &env{t: t, st: st, h: New(Config{Store: st, Secret: secret}), tag: fmt.Sprintf("q%dz", time.Now().UnixNano()%1_000_000_000)}
+	return &env{t: t, st: st, url: url, h: New(Config{Store: st, Secret: secret, Presence: reader}), tag: fmt.Sprintf("q%dz", time.Now().UnixNano()%1_000_000_000)}
+}
+
+// exec runs SQL the store has no method for (a member leaving), on its own connection.
+func (e *env) exec(sql string, args ...any) {
+	e.t.Helper()
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, e.url)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, sql, args...); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // account makes an account that can log in, named base+tag so no other test's accounts match.
@@ -205,5 +227,189 @@ func TestOtherMethodsAre405(t *testing.T) {
 	me := e.account("me", "Me")
 	if w := e.call("DELETE", "/conversations", "", me); w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("DELETE = %d, want 405", w.Code)
+	}
+}
+
+// stubPresence answers Lookup from a map and records who it was asked about.
+type stubPresence struct {
+	sessions map[string][]presence.Session
+	err      error
+	asked    []string
+}
+
+func (s *stubPresence) Lookup(_ context.Context, user string) ([]presence.Session, error) {
+	s.asked = append(s.asked, user)
+	return s.sessions[user], s.err
+}
+
+func (s *stubPresence) connect(user string) {
+	if s.sessions == nil {
+		s.sessions = map[string][]presence.Session{}
+	}
+	s.sessions[user] = []presence.Session{{Device: "pc", Node: "cs-1"}}
+}
+
+type presenceOut struct {
+	Online []string `json:"online"`
+}
+
+// chat makes a direct chat of two accounts.
+func (e *env) chat(a, b string) int64 {
+	e.t.Helper()
+	got, err := e.st.CreateConversation(context.Background(), postgres.NewConversation{Creator: a, Kind: "direct", Members: []string{b}})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return got.ConvID
+}
+
+func TestPresenceReportsAPeerWhoSharesAConversationAndHasASession(t *testing.T) {
+	sp := &stubPresence{}
+	e := newEnvWith(t, sp)
+	me, bob := e.account("me", "Me"), e.account("bob", "Bob")
+	e.chat(me, bob)
+	sp.connect(bob)
+	out := decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+bob, "", me), 200)
+	if fmt.Sprint(out.Online) != fmt.Sprint([]string{bob}) {
+		t.Fatalf("online = %v, want [%s]", out.Online, bob)
+	}
+}
+
+func TestPresenceDoesNotReportAPeerWithNoSession(t *testing.T) {
+	e := newEnvWith(t, &stubPresence{})
+	me, bob := e.account("me", "Me"), e.account("bob", "Bob")
+	e.chat(me, bob)
+	body := e.call("GET", "/presence?users="+bob, "", me)
+	if got := strings.TrimSpace(body.Body.String()); got != `{"online":[]}` {
+		t.Fatalf("body = %s, want {\"online\":[]} (an empty list, not null)", got)
+	}
+}
+
+func TestPresenceDoesNotReportAStranger(t *testing.T) {
+	sp := &stubPresence{}
+	e := newEnvWith(t, sp)
+	me, stranger := e.account("me", "Me"), e.account("str", "Stranger")
+	sp.connect(stranger)
+	out := decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+stranger, "", me), 200)
+	if len(out.Online) != 0 || len(sp.asked) != 0 {
+		t.Fatalf("online = %v, asked = %v: a stranger must look the same as an offline user and never be looked up", out.Online, sp.asked)
+	}
+}
+
+func TestPresenceDoesNotReportAMemberWhoLeft(t *testing.T) {
+	sp := &stubPresence{}
+	e := newEnvWith(t, sp)
+	me, bob := e.account("me", "Me"), e.account("bob", "Bob")
+	conv := e.chat(me, bob)
+	sp.connect(bob)
+	e.exec(`UPDATE conv_members SET left_at = now() WHERE conv_id = $1 AND user_id = $2`, conv, bob)
+	if out := decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+bob, "", me), 200); len(out.Online) != 0 {
+		t.Fatalf("online = %v after bob left", out.Online)
+	}
+	// The caller leaving ends it from the other side too: they no longer share an active conversation.
+	conv2 := e.chat(me, e.account("cy", "Cy"))
+	cy := "cy" + e.tag
+	sp.connect(cy)
+	e.exec(`UPDATE conv_members SET left_at = now() WHERE conv_id = $1 AND user_id = $2`, conv2, me)
+	if out := decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+cy, "", me), 200); len(out.Online) != 0 {
+		t.Fatalf("online = %v after the caller left", out.Online)
+	}
+}
+
+func TestPresenceDoesNotReportADisabledPeerWithALingeringSession(t *testing.T) {
+	sp := &stubPresence{}
+	e := newEnvWith(t, sp)
+	me, bob := e.account("me", "Me"), e.account("bob", "Bob")
+	e.chat(me, bob)
+	sp.connect(bob)
+	if _, err := e.st.DisableUser(context.Background(), bob); err != nil {
+		t.Fatal(err)
+	}
+	if out := decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+bob, "", me), 200); len(out.Online) != 0 {
+		t.Fatalf("online = %v for a disabled account", out.Online)
+	}
+}
+
+func TestPresenceIgnoresTheCallerAndDuplicatesAndSorts(t *testing.T) {
+	sp := &stubPresence{}
+	e := newEnvWith(t, sp)
+	me, ann, bob := e.account("me", "Me"), e.account("ann", "Ann"), e.account("bob", "Bob")
+	e.chat(me, ann)
+	e.chat(me, bob)
+	sp.connect(me)
+	sp.connect(ann)
+	sp.connect(bob)
+	q := strings.Join([]string{bob, " " + ann + " ", me, bob, "", ann, ",", bob}, ",")
+	out := decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+neturl.QueryEscape(q), "", me), 200)
+	if fmt.Sprint(out.Online) != fmt.Sprint([]string{ann, bob}) {
+		t.Fatalf("online = %v, want [%s %s] sorted, without the caller", out.Online, ann, bob)
+	}
+	for _, u := range sp.asked {
+		if u == me {
+			t.Fatal("the caller was looked up")
+		}
+	}
+	if len(sp.asked) != 2 {
+		t.Fatalf("asked = %v, want one lookup per distinct peer", sp.asked)
+	}
+}
+
+func TestPresenceAccepts100DistinctNamesAnd101Is400(t *testing.T) {
+	e := newEnvWith(t, &stubPresence{})
+	me := e.account("me", "Me")
+	names := func(n int) string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("nobody%d", i)
+		}
+		return strings.Join(out, ",")
+	}
+	decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+names(100), "", me), 200)
+	wantErr(t, e.call("GET", "/presence?users="+names(101), "", me), http.StatusBadRequest, "bad_request")
+	// Repeats and the caller do not count toward the 100.
+	decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+names(100)+","+names(100)+","+me, "", me), 200)
+}
+
+func TestPresenceRefusesANameOver64Characters(t *testing.T) {
+	e := newEnvWith(t, &stubPresence{})
+	me := e.account("me", "Me")
+	wantErr(t, e.call("GET", "/presence?users="+strings.Repeat("x", 65), "", me), http.StatusBadRequest, "bad_request")
+	decodeJSON[presenceOut](t, e.call("GET", "/presence?users="+strings.Repeat("x", 64), "", me), 200)
+}
+
+func TestPresenceWithNoNamesIsAnEmptyList(t *testing.T) {
+	e := newEnvWith(t, &stubPresence{})
+	me := e.account("me", "Me")
+	for _, path := range []string{"/presence", "/presence?users=", "/presence?users=,%20,"} {
+		if got := strings.TrimSpace(e.call("GET", path, "", me).Body.String()); got != `{"online":[]}` {
+			t.Fatalf("%s = %s, want {\"online\":[]}", path, got)
+		}
+	}
+}
+
+func TestPresenceLookupErrorIs500AndNotAnEmptyAnswer(t *testing.T) {
+	sp := &stubPresence{err: fmt.Errorf("redis down")}
+	e := newEnvWith(t, sp)
+	me, bob := e.account("me", "Me"), e.account("bob", "Bob")
+	e.chat(me, bob)
+	wantErr(t, e.call("GET", "/presence?users="+bob, "", me), http.StatusInternalServerError, "internal")
+}
+
+func TestPresenceNeedsAToken(t *testing.T) {
+	e := newEnvWith(t, &stubPresence{})
+	wantErr(t, e.call("GET", "/presence?users=ab", "", ""), http.StatusUnauthorized, "session_ended")
+}
+
+func TestPresenceWithoutAReaderIs503(t *testing.T) {
+	e := newEnv(t)
+	me := e.account("me", "Me")
+	wantErr(t, e.call("GET", "/presence?users=ab", "", me), http.StatusServiceUnavailable, "unavailable")
+}
+
+func TestPresenceIsGetOnly(t *testing.T) {
+	e := newEnvWith(t, &stubPresence{})
+	me := e.account("me", "Me")
+	if w := e.call("POST", "/presence?users=ab", "{}", me); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /presence = %d, want 405", w.Code)
 	}
 }

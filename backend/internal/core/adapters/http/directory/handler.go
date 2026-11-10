@@ -1,5 +1,5 @@
 // Package directory is the HTTP half of "New chat": find a person, start a conversation, and read
-// the conversation list with its titles. It rides on the auth service's listener and the same
+// the conversation list with its titles, and who among the people they chat with is online. It rides on the auth service's listener and the same
 // short-lived access token as /media and /keys, so a caller is who the token says and nothing in
 // the body or the query can name someone else.
 package directory
@@ -30,16 +30,17 @@ const (
 	defaultHits = 5
 )
 
-// Config wires the handler. Now defaults to time.Now.
+// Config wires the handler. Now defaults to time.Now. Presence may be nil: /presence then answers 503.
 type Config struct {
-	Store  *postgres.Pool
-	Secret []byte
-	Now    func() time.Time
+	Store    *postgres.Pool
+	Secret   []byte
+	Now      func() time.Time
+	Presence PresenceReader
 }
 
 type service struct{ cfg Config }
 
-// New routes the three endpoints; the method is part of the pattern, so anything else gets 405.
+// New routes the four endpoints; the method is part of the pattern, so anything else gets 405.
 func New(cfg Config) http.Handler {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -49,6 +50,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /users/search", s.authed(s.search))
 	mux.HandleFunc("GET /conversations", s.authed(s.list))
 	mux.HandleFunc("POST /conversations", s.authed(s.create))
+	mux.HandleFunc("GET /presence", s.authed(s.presence))
 	return mux
 }
 

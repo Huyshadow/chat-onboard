@@ -247,3 +247,35 @@ func (p *Pool) ListConversations(ctx context.Context, user string) ([]Conversati
 	}
 	return out, rows.Err()
 }
+
+// SharedActivePeers keeps the candidates user may ask about: accounts that share a conversation with
+// them in which both are still members (left_at IS NULL) and that are not disabled. The caller is never
+// one of their own peers. A stranger, someone who left and an unknown name all drop out the same way,
+// so the answer cannot be used to learn who exists. Sorted by account name.
+func (p *Pool) SharedActivePeers(ctx context.Context, user string, candidates []string) ([]string, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	rows, err := p.pgx.Query(ctx, `
+		SELECT DISTINCT o.user_id
+		FROM conv_members me
+		JOIN conv_members o ON o.conv_id = me.conv_id
+		JOIN users u ON u.user_id = o.user_id
+		WHERE me.user_id = $1 AND me.left_at IS NULL
+		  AND o.user_id = ANY ($2) AND o.user_id <> $1 AND o.left_at IS NULL
+		  AND u.disabled_at IS NULL
+		ORDER BY o.user_id`, user, candidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

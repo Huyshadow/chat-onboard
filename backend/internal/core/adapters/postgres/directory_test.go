@@ -308,3 +308,51 @@ func TestListConversationsLeavesOutOnesTheUserLeft(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedActivePeersKeepsOnlyPeopleWhoShareAnActiveConversation(t *testing.T) {
+	st := open(t)
+	w := word(t)
+	me, ann, bob, cy, dee, eve := account(t, st, "me"+w, "Me"), account(t, st, "ann"+w, "Ann"), account(t, st, "bob"+w, "Bob"), account(t, st, "cy"+w, "Cy"), account(t, st, "dee"+w, "Dee"), account(t, st, "eve"+w, "Eve")
+	ctx := context.Background()
+	_, err := st.CreateConversation(ctx, NewConversation{Creator: me, Kind: "direct", Members: []string{ann}})
+	must(t, err)
+	g, err := st.CreateConversation(ctx, NewConversation{Creator: me, Kind: "group", Title: "Trip", Members: []string{bob, cy}})
+	must(t, err)
+	// cy left the group; dee shares a chat with me but is disabled; eve shares nothing.
+	_, err = st.pgx.Exec(ctx, `UPDATE conv_members SET left_at = now() WHERE conv_id = $1 AND user_id = $2`, g.ConvID, cy)
+	must(t, err)
+	_, err = st.CreateConversation(ctx, NewConversation{Creator: me, Kind: "direct", Members: []string{dee}})
+	must(t, err)
+	_, err = st.DisableUser(ctx, dee)
+	must(t, err)
+	got, err := st.SharedActivePeers(ctx, me, []string{eve, dee, cy, bob, ann, me, "nobody" + w})
+	must(t, err)
+	if fmt.Sprint(got) != fmt.Sprint([]string{ann, bob}) {
+		t.Fatalf("peers = %v, want [%s %s]: the caller, a stranger, a left member, a disabled account and an unknown name are all dropped", got, ann, bob)
+	}
+}
+
+func TestSharedActivePeersWithNoCandidatesIsEmpty(t *testing.T) {
+	st := open(t)
+	got, err := st.SharedActivePeers(context.Background(), "someone", nil)
+	must(t, err)
+	if len(got) != 0 {
+		t.Fatalf("peers = %v, want none", got)
+	}
+}
+
+func TestSharedActivePeersIsHeldToTheCallersOwnMembership(t *testing.T) {
+	st := open(t)
+	w := word(t)
+	me, ann := account(t, st, "me"+w, "Me"), account(t, st, "ann"+w, "Ann")
+	ctx := context.Background()
+	c, err := st.CreateConversation(ctx, NewConversation{Creator: me, Kind: "direct", Members: []string{ann}})
+	must(t, err)
+	_, err = st.pgx.Exec(ctx, `UPDATE conv_members SET left_at = now() WHERE conv_id = $1 AND user_id = $2`, c.ConvID, me)
+	must(t, err)
+	got, err := st.SharedActivePeers(ctx, me, []string{ann})
+	must(t, err)
+	if len(got) != 0 {
+		t.Fatalf("peers = %v after the caller left", got)
+	}
+}
