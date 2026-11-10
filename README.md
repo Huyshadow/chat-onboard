@@ -23,8 +23,8 @@ Open <http://127.0.0.1:4173> and sign in as `alice`; use **New chat** to find pe
 Accounts have a name and a password; the apps never ask for a server. The first
 `./run.sh` writes `backend/.env` (git-ignored, mode 600) with a random
 `CHAT_AUTH_SECRET` (signs the access tokens) and `CHAT_DEMO_PASSWORD` (the password
-of `alice` and `bob`). Read it from that file; nothing prints it. An older database
-that holds `alice` or `bob` under a different password is reset to it on launch.
+of `alice`, `bob` and `carol`). Read it from that file; nothing prints it. An older database
+that holds one of them under a different password is reset to it on launch.
 
 Sign-in gives a 15-minute access token and a 7-day session. The browser keeps the
 session in an HttpOnly cookie, Electron in the OS keychain, and both sign out
