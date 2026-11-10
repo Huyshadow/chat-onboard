@@ -11,7 +11,7 @@ import type { HostStatus } from '../../../src/main/adapters/chat/chat-host';
 import type { KeyLoad } from '../../../src/main/adapters/db/key-store';
 import type { ToDb } from '../../../src/db/adapters/control/control-protocol';
 import { createInvokeHandler } from '../../../src/platform/router';
-import { chatConfigure } from '../../../src/shared/ipc/channels/chat';
+import { chatLogout } from '../../../src/shared/ipc/channels/chat';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const log = createLogger([]);
@@ -25,7 +25,7 @@ async function handlersFixture() {
     if (failSettings) throw new Error('disk failure');
     await fs.rename(from, to);
   } } });
-  await settings.setChat({ user: 'alice', server: 'localhost:7001', device: 'device-a' });
+  await settings.setChat({ user: 'alice', device: 'device-a' });
   let status: HostStatus = { state: 'online', node: 'node-a', pending: 0, mediaBase: null };
   let key: KeyLoad = { status: 'ok', key: randomBytes(32) };
   let dbState: 'open' | 'off' | 'unavailable' = 'open';
@@ -48,6 +48,8 @@ async function handlersFixture() {
     ports: { openWindowLink: () => false, retargetDal: () => {} },
     files: { pickFile: async () => null, pickSavePath: async () => null, stat: async () => ({ isFile: () => true, size: 1 }), copy: async () => {} },
     media: { resolve: async () => null }, newDevice: () => 'device-new',
+    auth: { restore: async () => ({ user: { id: 'alice', displayName: 'Alice' } }), login: async (login: string) => ({ user: { id: login, displayName: login } }), logout: async () => ({ notice: null }) },
+    servers: [{ host: '127.0.0.1', port: 7001 }],
   };
   return { handlers: makeChatHandlers(deps), deps, settings, actions, targets,
     failSettings: () => { failSettings = true; }, cleanup: (value: boolean) => { cleared = value; },
@@ -60,10 +62,10 @@ async function handlersFixture() {
 describe('draft cleanup during chat configuration', () => {
   it('clears drafts and stops the session only after clearing', async () => {
     const f = await handlersFixture();
-    const result = await f.handlers.configure(null, ctx);
+    await expect(f.handlers.logout(undefined, ctx)).resolves.toEqual({ notice: null });
     expect(f.actions).toEqual(['clear', 'stop', 'close']);
-    expect(result).toMatchObject({ state: 'off', user: null });
-    expect(result.storageWarning).toBeUndefined();
+    expect(f.handlers.currentStatus()).toMatchObject({ state: 'off', user: null });
+    expect(f.handlers.currentStatus().storageWarning).toBeUndefined();
     expect(f.settings.view().settings.chat).toBeNull();
   });
 
@@ -75,21 +77,22 @@ describe('draft cleanup during chat configuration', () => {
     f.deps.db.clearDrafts = async () => { await wait('clear', 2500); return { cleared: false }; };
     f.deps.host.configure = async () => { await wait('stop', 2000); };
     f.deps.db.open = async () => { await wait('close', 2000); return { ok: true }; };
-    const invoke = createInvokeHandler(chatConfigure, f.handlers.configure, { logger: log, isTrustedSender: () => true, validateResponses: true,
+    const invoke = createInvokeHandler(chatLogout, f.handlers.logout, { logger: log, isTrustedSender: () => true, validateResponses: true,
       timeoutSignal: (ms) => { const c = new AbortController(); clock.schedule(() => c.abort(new DOMException('timed out', 'TimeoutError')), ms); return c.signal; } });
-    const response = invoke(null, { correlationId: ctx.correlationId, payload: null });
+    const response = invoke(undefined, { correlationId: ctx.correlationId, payload: undefined });
     await vi.waitFor(() => expect(phases).toEqual(['clear']));
     clock.advance(2500);
     await vi.waitFor(() => expect(phases).toEqual(['clear', 'stop']));
     clock.advance(2000);
     await vi.waitFor(() => expect(phases).toEqual(['clear', 'stop', 'close']));
     clock.advance(2000);
-    expect(await response).toMatchObject({ ok: true, data: { user: null, storageWarning: 'draft_cleanup_incomplete' } });
+    expect(await response).toMatchObject({ ok: true, data: { notice: null } });
+    expect(f.handlers.currentStatus()).toMatchObject({ user: null, storageWarning: 'draft_cleanup_incomplete' });
   });
 
   it('returns E_NOT_SAVED if sign-out settings cannot persist', async () => {
     const f = await handlersFixture(); f.failSettings();
-    await expect(f.handlers.configure(null, ctx)).rejects.toMatchObject({ code: 'E_NOT_SAVED' });
+    await expect(f.handlers.logout(undefined, ctx)).rejects.toMatchObject({ code: 'E_NOT_SAVED' });
     expect(f.actions).toEqual(['clear', 'stop', 'close']);
     expect(f.handlers.currentStatus()).toMatchObject({ state: 'off', user: null });
   });
@@ -98,16 +101,16 @@ describe('draft cleanup during chat configuration', () => {
     const f = await handlersFixture(); f.blocked(blocked);
     await f.handlers.resume();
     f.actions.length = 0; f.cleanup(false);
-    const result = await f.handlers.configure(null, ctx);
-    expect(result).toMatchObject({ state: 'off', user: null, storageWarning: 'draft_cleanup_incomplete' });
+    await f.handlers.logout(undefined, ctx);
+    expect(f.handlers.currentStatus()).toMatchObject({ state: 'off', user: null, storageWarning: 'draft_cleanup_incomplete' });
     expect(f.handlers.currentStatus().storageWarning).toBe('draft_cleanup_incomplete');
     expect(f.settings.view().settings.chat).toBeNull();
   });
 
   it('clears storage warnings on successful configuration', async () => {
     const f = await handlersFixture();
-    f.cleanup(false); await f.handlers.configure(null, ctx);
-    await f.handlers.configure({ user: 'alice', server: 'localhost:7001' }, ctx);
+    f.cleanup(false); await f.handlers.logout(undefined, ctx);
+    await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
     expect(f.targets.at(-1)).toMatchObject({ user: 'alice' });
     expect(f.handlers.currentStatus().storageWarning).toBeUndefined();
   });

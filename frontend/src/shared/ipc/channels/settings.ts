@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { ChatServer } from './chat';
 import { ChatName } from '../primitives';
 
 export const ThemeSource = z.enum(['system', 'light', 'dark']);
@@ -10,7 +9,6 @@ export type ThemeSource = z.infer<typeof ThemeSource>;
 export const ChatSettings = z
   .object({
     user: ChatName,
-    server: ChatServer,
     device: ChatName,
   })
   .strict();

@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { FrameType } from '../../src/chat/adapters/server/frame';
 import { fakeServer } from '../helpers/fake-cs';
-import { chatPid, collectLogs, launchApp, type DesktopWindow } from './helpers';
+import { chatPid, collectLogs, launchApp, signInDesktop, type DesktopWindow } from './helpers';
 
 // One scenario per pattern DeskFlow took from the Chat PC 26.10.11 teardown (~/Desktop/chat-pc-teardown.html),
 // run against the packaged app. Each test names the finding it checks.
@@ -10,10 +10,8 @@ const HOUR = 3_600_000;
 const KEY_1 = '99999999-0000-4000-8000-0000000000a1';
 const KEY_2 = '99999999-0000-4000-8000-0000000000a2';
 
-async function signIn(page: Page, port: number) {
-  await page.getByLabel('Name').fill('bob');
-  await page.getByLabel('Server').fill(`localhost:${port}`);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+async function signIn(page: Page) {
+  await signInDesktop(page);
   await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
   await page.getByRole('button', { name: /Conversation 1/ }).click();
 }
@@ -40,8 +38,8 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     // The server runs an hour ahead of this machine: an id that follows the server clock is easy to tell apart.
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { clock: () => Date.now() + HOUR });
     const port = await server.listen();
-    const { app, page } = await launchApp();
-    await signIn(page, port);
+    const { app, page } = await launchApp({ chatPort: port });
+    await signIn(page);
 
     // No live ACK or DELIVER yet, so no offset: the first id is local time.
     const before = Date.now();
@@ -68,9 +66,9 @@ test.describe('Chat PC patterns in DeskFlow', () => {
   test('#send stages: a send is logged stage by stage under its id, and its text never reaches the log', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
     const port = await server.listen();
-    const { app, page } = await launchApp();
+    const { app, page } = await launchApp({ chatPort: port });
     const logs = collectLogs(app);
-    await signIn(page, port);
+    await signIn(page);
 
     const id = await send(page, 'secret words 42', KEY_1);
     await expect(page.getByTestId('chat-message').last()).toHaveAttribute('data-state', 'sent');
@@ -85,8 +83,8 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
     const first = fakeServer('cs-1', history);
     const port = await first.listen();
-    const { app, page } = await launchApp();
-    await signIn(page, port);
+    const { app, page } = await launchApp({ chatPort: port });
+    await signIn(page);
 
     await first.close();
     await expect(page.getByTestId('chat-status')).not.toHaveAttribute('data-state', 'online');
@@ -116,9 +114,9 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     let running: ElectronApplication | undefined;
     try {
       const port = await server.listen();
-      const first = await launchApp();
+      const first = await launchApp({ chatPort: port });
       running = first.app;
-      await signIn(first.page, port);
+      await signIn(first.page);
       await server.close();
       server = undefined;
       await expect(first.page.getByTestId('chat-status')).not.toHaveAttribute('data-state', 'online');
@@ -127,7 +125,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
       await first.app.close();
       running = undefined;
 
-      const second = await launchApp({ userDataDir: first.userDataDir });
+      const second = await launchApp({ userDataDir: first.userDataDir, chatPort: port });
       running = second.app;
       await second.page.getByRole('button', { name: /Conversation 1/ }).click();
       const restored = second.page.getByTestId('chat-message').last();
@@ -153,7 +151,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
   test('#ipc port broker: chat and DB reads run over brokered ports, and neither port ever enters the page, even when it is replaced', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
     const port = await server.listen();
-    const { app, page } = await launchApp();
+    const { app, page } = await launchApp({ chatPort: port });
     const logs = collectLogs(app);
     // Chat re-posts its port into the page with window.postMessage; DeskFlow's stays in the preload.
     await page.evaluate(() => {
@@ -161,7 +159,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
       w.__portsSeen = 0;
       window.addEventListener('message', (e) => (w.__portsSeen += e.ports.length));
     });
-    await signIn(page, port);
+    await signIn(page);
     await expect(page.getByTestId('chat-message')).toHaveText([/chào bob/]);
     await expect.poll(() => logs.some((l) => l.event === 'ipc.call' && l.proc === 'db' && l.via === 'port' && l.channel === 'chat:messages')).toBe(true);
 
@@ -183,7 +181,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     expect([...links].sort()).toEqual(['chatDal', 'chatPort', 'dalPort']);
     expect(page$.values.every((t) => t === 'function')).toBe(true);
     expect(page$.chatKeys).toEqual(
-      ['attach', 'configure', 'conversations', 'discard', 'loadDraft', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'send', 'status'].sort(),
+      ['attach', 'conversations', 'discard', 'loadDraft', 'login', 'logout', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'send', 'status', 'tryAgain'].sort(),
     );
 
     await app.close();

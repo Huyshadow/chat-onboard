@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fail, fakeDesktop, ok } from '../helpers/fake-desktop';
+import { fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, bodies, composer, conv, convList, createFakeCache, flush, msg, ONLINE, openConversation, page, signedIn, type FakeCache, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
 import { AttachmentView } from '../../src/renderer/features/chat/presentation/components/AttachmentView';
@@ -34,24 +34,14 @@ afterEach(() => {
 });
 
 describe('ChatPanel controls', () => {
-  it('Try again in the header signs in again with the stored identity; a refusal shows its message', async () => {
+  it('Try again in the header opens the stored identity again', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'unavailable' }));
     api.chat.conversations.mockResolvedValue(ok({ items: [] }));
-    api.chat.configure.mockResolvedValueOnce(ok(ONLINE));
+    api.chat.tryAgain.mockResolvedValueOnce(ok(ONLINE));
     render(<ChatPanel access={desktopAccess()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith({ user: 'bob', server: 'localhost:7001' }));
+    await waitFor(() => expect(api.chat.tryAgain).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
-  });
-
-  it('the sign-in server box is editable and sent as typed', async () => {
-    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
-    api.chat.configure.mockResolvedValue(fail('E_VALIDATION'));
-    render(<ChatPanel access={desktopAccess()} />);
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'bob' } });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Server' }), { target: { value: 'localhost:7002' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith({ user: 'bob', server: 'localhost:7002' }));
   });
 
   it('clicking a search hit opens its conversation', async () => {

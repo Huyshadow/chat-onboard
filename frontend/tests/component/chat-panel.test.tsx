@@ -27,27 +27,66 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+const OFF = { ...ONLINE, state: 'off', user: null } as const;
+
+function typeCredentials(login: string, password: string) {
+  fireEvent.change(screen.getByLabelText('Account name'), { target: { value: login } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: password } });
+}
+
 describe('ChatPanel sign-in', () => {
-  it('shows the sign-in form when chat is off and signs in with a normalised name', async () => {
-    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
-    api.chat.configure.mockResolvedValue(ok(ONLINE));
+  it('shows the login form when chat is off and signs in with the account name and password', async () => {
+    api.chat.status.mockResolvedValueOnce(ok(OFF)).mockResolvedValue(ok(ONLINE));
+    api.chat.login.mockResolvedValue(ok({ ok: true }));
     api.chat.conversations.mockResolvedValue(ok({ items: [] }));
     render(<ChatPanel access={desktopAccess()} />);
     expect(screen.getByText('Loading…')).toBeTruthy();
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: '  Bob ' } });
+    await screen.findByLabelText('Account name');
+    typeCredentials('  bob ', 'pw');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith({ user: 'bob', server: 'localhost:7001' }));
+    await waitFor(() => expect(api.chat.login).toHaveBeenCalledWith({ login: 'bob', password: 'pw' }));
     expect((await screen.findByTestId('chat-status')).textContent).toContain('bob');
     expect(await screen.findByText('No conversations yet.')).toBeTruthy();
   });
 
-  it('shows a sign-in error', async () => {
-    api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
-    api.chat.configure.mockResolvedValue(fail('E_VALIDATION'));
+  it.each([
+    ['invalid_credentials', 'Invalid account name or password'],
+    ['rate_limited', 'Too many attempts, try again in a minute'],
+    ['unavailable', 'Sign-in is unavailable, try again in a moment'],
+  ] as const)('shows the account service\'s refusal %s', async (code, copy) => {
+    api.chat.status.mockResolvedValue(ok(OFF));
+    api.chat.login.mockResolvedValue(ok({ ok: false, code }));
     render(<ChatPanel access={desktopAccess()} />);
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'bob' } });
+    await screen.findByLabelText('Account name');
+    typeCredentials('bob', 'bad');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/lowercase name/);
+    expect((await screen.findByRole('alert')).textContent).toBe(copy);
+  });
+
+  it('shows an IPC failure of the login', async () => {
+    api.chat.status.mockResolvedValue(ok(OFF));
+    api.chat.login.mockResolvedValue(fail('E_NOT_SAVED'));
+    render(<ChatPanel access={desktopAccess()} />);
+    await screen.findByLabelText('Account name');
+    typeCredentials('bob', 'pw');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/could not be saved/);
+  });
+
+  it('a session the server ended shows the login with the session-ended notice', async () => {
+    api.chat.status.mockResolvedValue(ok({ ...OFF, state: 'signedOut' }));
+    render(<ChatPanel access={desktopAccess()} />);
+    expect((await screen.findByRole('status')).textContent).toBe('Your session ended, please sign in again');
+    expect(screen.getByLabelText('Account name')).toBeTruthy();
+  });
+
+  it('a status event that ends the session switches a signed-in panel to the login', async () => {
+    signedIn();
+    render(<ChatPanel access={desktopAccess()} />);
+    await flush();
+    act(() => fakeDesktop.emit('chatStatus', { ...OFF, state: 'signedOut' }));
+    expect(await screen.findByLabelText('Account name')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Your session ended, please sign in again');
   });
 
   it('a status event wins over the snapshot, and the header follows status events', async () => {
@@ -66,13 +105,24 @@ describe('ChatPanel sign-in', () => {
 
   it('signs out and clears the cached identity', async () => {
     signedIn();
-    api.chat.configure.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
+    api.chat.logout.mockResolvedValue(ok({ notice: null }));
     render(<ChatPanel access={desktopAccess()} />);
     await flush();
+    api.chat.status.mockResolvedValue(ok(OFF));
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(cache.clearIdentity).toHaveBeenCalledWith(IDENTITY));
-    expect(api.chat.configure).toHaveBeenCalledWith(null);
+    expect(api.chat.logout).toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('says so on the login when the server could not be told of the sign-out', async () => {
+    signedIn();
+    api.chat.logout.mockResolvedValue(ok({ notice: 'Signed out on this device; the server will expire the session.' }));
+    render(<ChatPanel access={desktopAccess()} />);
+    await flush();
+    api.chat.status.mockResolvedValue(ok(OFF));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect((await screen.findByRole('status')).textContent).toBe('Signed out on this device; the server will expire the session.');
   });
 });
 
@@ -320,20 +370,20 @@ describe('ChatPanel keystore states', () => {
   it('keeps Sign out and a non-destructive Try again in both keystore states', async () => {
     for (const state of ['keystore_unavailable', 'key_lost'] as const) {
       api.chat.status.mockResolvedValue(ok({ ...ONLINE, state }));
-      api.chat.configure.mockClear();
-      api.chat.configure.mockResolvedValue(ok({ ...ONLINE, state: 'online' }));
+      api.chat.tryAgain.mockClear();
+      api.chat.tryAgain.mockResolvedValue(ok({ ...ONLINE, state: 'online' }));
       const view = render(<ChatPanel access={desktopAccess()} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-      await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith({ user: ONLINE.user, server: ONLINE.server }));
+      await waitFor(() => expect(api.chat.tryAgain).toHaveBeenCalled());
       expect(api.chat.resetData).not.toHaveBeenCalled();
       view.unmount();
       cleanup();
       api.chat.status.mockResolvedValue(ok({ ...ONLINE, state }));
-      api.chat.configure.mockClear();
-      api.chat.configure.mockResolvedValue(ok({ ...ONLINE, state: 'off', user: null, server: null }));
+      api.chat.logout.mockClear();
+      api.chat.logout.mockResolvedValue(ok({ notice: null }));
       render(<ChatPanel access={desktopAccess()} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
-      await waitFor(() => expect(api.chat.configure).toHaveBeenCalledWith(null));
+      await waitFor(() => expect(api.chat.logout).toHaveBeenCalled());
       cleanup();
     }
   });

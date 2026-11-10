@@ -98,7 +98,7 @@ describe('chat runtime: media base URL from HELLO_OK', () => {
       },
     });
     runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
-    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }] } });
     const refusals = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'chat.media_base_refused');
     return { client: () => client, refusals, settle: () => new Promise((r) => setTimeout(r, 0)) };
   }

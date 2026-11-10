@@ -3,7 +3,7 @@ import type { ChatStatus } from '@shared/ipc/channels/chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 
 function sameStatus(a: ChatStatus, b: ChatStatus): boolean {
-  return a.state === b.state && a.node === b.node && a.user === b.user && a.server === b.server && a.pending === b.pending;
+  return a.state === b.state && a.node === b.node && a.user === b.user && a.pending === b.pending;
 }
 
 export function useChatStatus(access: Pick<DesktopRendererAccess, 'chat'>): [ChatStatus | null, (next: ChatStatus) => void] {

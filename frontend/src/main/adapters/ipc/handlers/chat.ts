@@ -1,10 +1,10 @@
-import { randomBytes } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { createDesktopAttachmentActions } from '@main/application/attachment-actions';
 import { AttachmentActionError } from '@main/application/attachment-action-ports';
 import { createDesktopChatSession } from '@main/application/chat-session';
-import { ChatSessionError } from '@shared/domain/chat-session-domain';
+import { ChatSessionError, type ChatServerAddress } from '@shared/domain/chat-session-domain';
 import { MediaError } from '@chat/adapters/media/media-api';
 import type { AttachOp } from '@chat/adapters/port/port-protocol';
 import {
@@ -12,8 +12,11 @@ import {
   type chatOpenPort,
   type chatResetData,
   type chatSaveAttachment,
-  type chatConfigure,
+  type chatLogin,
+  type chatLogout,
+  type chatTryAgain,
   type chatStatus,
+  LoginFailure,
   type ChatStatus,
 } from '@shared/ipc/channels/chat';
 import type { ChatSettings } from '@shared/ipc/channels/settings';
@@ -28,6 +31,7 @@ import type { ResolvedMedia } from '@main/adapters/media/media-protocol';
 import type { SettingsService } from '@main/adapters/settings/settings-service';
 import type { Handler, HandlerContext } from '@platform/router';
 import { ClientMsgId } from '@shared/ipc/primitives';
+import type { DesktopAuth } from '@main/application/desktop-auth';
 
 export interface DialogPrompt {
   title: string;
@@ -56,6 +60,10 @@ export interface ChatHandlerDeps {
   media: { resolve(mediaId: string): Promise<ResolvedMedia | null> };
   ports: Pick<PortBroker, 'openWindowLink' | 'retargetDal'>;
   newDevice?: () => string;
+  /** The account session: sign-in, sign-out, the remembered session at startup, and the worker's access tokens. */
+  auth: Pick<DesktopAuth, 'restore' | 'login' | 'logout'>;
+  /** The chat servers the worker dials, in failover order. */
+  servers: ChatServerAddress[];
 }
 
 const SAVE_NAME_MAX_CHARS = 120;
@@ -94,7 +102,7 @@ export function chatDirFor(userDataDir: string, chat: ChatSettings): string {
 }
 
 export function makeChatHandlers(deps: ChatHandlerDeps) {
-  const newDevice = deps.newDevice ?? (() => `deskflow-${randomBytes(4).toString('hex')}`);
+  const newDevice = deps.newDevice ?? (() => `electron-${randomUUID()}`);
   const current = () => deps.settings.view().settings.chat;
 
   // The chat process is a separate crash domain: what it says is checked against the same schema the
@@ -136,14 +144,35 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     announce: () => deps.changed?.(),
     signedOut: deps.onSignedOut ? (previous) => deps.onSignedOut!(chatDirFor(deps.userDataDir, previous)) : undefined,
     newDevice,
+    servers: deps.servers,
+    auth: deps.auth,
     log: deps.log,
   });
 
   const currentStatus = (): ChatStatus => session.status();
   const status: Handler<typeof chatStatus> = async () => currentStatus();
 
-  const configure: Handler<typeof chatConfigure> = async (req) => {
-    await session.configure(req);
+  // Only the account service's refusals are answers; anything else (a settings write that failed) is the IPC error it is.
+  const login: Handler<typeof chatLogin> = async (req) => {
+    try {
+      await session.login(req.login, req.password);
+    } catch (err) {
+      const code = LoginFailure.safeParse((err as { code?: unknown } | null)?.code);
+      if (!code.success) throw err;
+      return { ok: false, code: code.data };
+    }
+    deps.changed?.();
+    return { ok: true };
+  };
+
+  const logout: Handler<typeof chatLogout> = async () => {
+    const result = await session.logout();
+    deps.changed?.();
+    return result;
+  };
+
+  const tryAgain: Handler<typeof chatTryAgain> = async () => {
+    await session.tryAgain();
     return currentStatus();
   };
 
@@ -232,5 +261,5 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return { chat: ports.openWindowLink('chatPort', id), dal: ports.openWindowLink('dalPort', id) };
   };
 
-  return { status, configure, openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady: session.dalReady };
+  return { status, login, logout, tryAgain, sessionEnded: () => session.sessionEnded(), openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady: session.dalReady };
 }

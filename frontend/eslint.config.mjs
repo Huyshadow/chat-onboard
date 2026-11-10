@@ -19,7 +19,7 @@ const node = ['node:*', 'fs', 'fs/*', 'path', 'os', 'child_process', 'crypto', '
 // by import, type-only import, re-export, dynamic import, import type expression or a path that escapes the
 // folder. Plain shared values import only each other, so schemas depend on them and never the reverse.
 // tests/unit/extraction/architecture-boundaries.test.ts runs fixtures through this exact configuration.
-const PLAIN_SHARED = ['chat-domain', 'chat-view', 'chat-session-domain', 'settings-domain'];
+const PLAIN_SHARED = ['chat-domain', 'chat-view', 'chat-session-domain', 'settings-domain', 'auth-copy'];
 const sibling = '\\./(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))';
 const noEscapingImports = (message) => [
   'error',
@@ -53,7 +53,7 @@ const architectureBoundaries = [
   adapters('src/main', ['renderer', 'preload'], ['compose/.*', 'main', 'startup'], 'A desktop adapter imports the desktop application and plain shared values; never the renderer or preload, and never the compose modules, main entry or startup that wire it.'),
   adapters('src/chat', ['main', 'renderer', 'preload', 'indexer', 'db'], ['runtime', 'chat-worker'], 'A chat adapter imports the chat application and plain shared values only: no other process, and never the runtime or worker entry that composes it.'),
   application(['src/chat/application/**/*.ts'], 2, ['chat-domain', 'chat-view'], 'The chat application imports only its own modules and the plain shared chat values.'),
-  application(['src/main/application/**/*.ts'], 2, ['chat-session-domain', 'settings-domain'], 'The desktop application imports only its own modules and the plain session and settings values.'),
+  application(['src/main/application/**/*.ts'], 2, ['chat-session-domain', 'settings-domain', 'auth-copy'], 'The desktop application imports only its own modules and the plain session and settings values.'),
   application(['src/renderer/features/chat/application/**/*.ts'], 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.'),
   {
     files: ['src/shared/domain/**/*.ts'],

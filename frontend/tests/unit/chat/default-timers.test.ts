@@ -80,7 +80,7 @@ describe('default timers', () => {
     });
     const runtime = createChatRuntime({ post: (m) => posts.push(m), log: createLogger([]), openStore });
     runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
-    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', host: '127.0.0.1', port: 7001 } });
+    runtime.handle({ type: 'start', identity: { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }] } });
     await vi.advanceTimersByTimeAsync(0);
     expect(openStore).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(STORE_RETRY_MS[0]);

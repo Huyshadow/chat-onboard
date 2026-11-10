@@ -20,13 +20,12 @@ export const ChatServer = z
     return LOOPBACK.has(match[1]!.toLowerCase()) && port >= 1 && port <= 65_535;
   }, 'must be localhost:<port>, 127.0.0.1:<port> or [::1]:<port>');
 
-export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed']);
+export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed', 'signedOut']);
 export const ChatStatus = z
   .object({
     state: ChatState,
     node: z.string().max(128).nullable(),
     user: ChatUser.nullable(),
-    server: z.string().max(64).nullable(),
     pending: z.number().int().nonnegative(),
     storageWarning: z.literal('draft_cleanup_incomplete').optional(),
   })
@@ -96,12 +95,35 @@ export const chatStatus = defineChannel({
   log: [],
 });
 
-export const chatConfigure = defineChannel({
-  name: CHANNELS.chatConfigure,
-  request: z.object({ user: ChatUser, server: ChatServer }).strict().nullable(),
+/** What the account service said when it refused a login; `unavailable` (network, 5xx) is the only one worth retrying as is. */
+export const LoginFailure = z.enum(['invalid_credentials', 'session_ended', 'device_revoked', 'rate_limited', 'bad_request', 'unavailable']);
+
+export const chatLogin = defineChannel({
+  name: CHANNELS.chatLogin,
+  // The password is used for this one call and is neither stored nor logged (no field is in `log`).
+  request: z.object({ login: z.string().min(1).max(64), password: z.string().min(1).max(4_096) }).strict(),
+  response: z.discriminatedUnion('ok', [z.object({ ok: z.literal(true) }).strict(), z.object({ ok: z.literal(false), code: LoginFailure }).strict()]),
+  errors: ['E_NOT_SAVED'],
+  // The account call (10 s at most) and the store opening; a sign-in over an old session also drains its worker.
+  timeoutMs: 20_000,
+  log: [],
+});
+
+export const chatLogout = defineChannel({
+  name: CHANNELS.chatLogout,
+  request: z.undefined(),
+  response: z.object({ notice: z.string().max(200).nullable() }).strict(),
+  errors: ['E_NOT_SAVED'],
+  // Draft cleanup plus both worker drains can take 6.5 seconds during an unresponsive sign-out, then the account call.
+  timeoutMs: 20_000,
+  log: [],
+});
+
+export const chatTryAgain = defineChannel({
+  name: CHANNELS.chatTryAgain,
+  request: z.undefined(),
   response: ChatStatus,
   errors: ['E_NOT_SAVED'],
-  // Draft cleanup plus both worker drains can take 6.5 seconds during an unresponsive sign-out.
   timeoutMs: 10_000,
   log: [],
 });

@@ -16,4 +16,10 @@ export const SETTINGS_MIGRATIONS: Migrations = {
     const chat = previous.chat;
     return { appearance: previous.appearance, chat: chat === null ? null : { user: chat.user, server: chat.server, device: chat.device } };
   },
+  // The chat servers belong to the app (CHAT_SERVER), not to the user's profile.
+  6: (data) => {
+    const previous = data as { appearance: unknown; chat: { user: unknown; device: unknown } | null };
+    const chat = previous.chat;
+    return { appearance: previous.appearance, chat: chat === null ? null : { user: chat.user, device: chat.device } };
+  },
 };

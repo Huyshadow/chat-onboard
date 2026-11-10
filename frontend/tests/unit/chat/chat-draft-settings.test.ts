@@ -11,7 +11,7 @@ const log = createLogger([]);
 async function fixture(version = 4) {
   const dir = await fs.mkdtemp(join(tmpdir(), 'chat-settings-'));
   dirs.push(dir);
-  const chat = { user: 'alice', server: 'localhost:7001', device: 'device-a' };
+  const chat = { user: 'alice', device: 'device-a' };
   await fs.writeFile(join(dir, 'settings.json'), JSON.stringify({ version, appearance: { theme: 'dark' }, chat }));
   let fail = false;
   const service = await createSettingsService({ dir, log, applyTheme: () => {}, fs: { ...fs, rename: async (from, to) => {
@@ -26,7 +26,7 @@ describe('chat settings persistence', () => {
   it('upgrades v4 and serializes chat and appearance updates', async () => {
     const { service, dir } = await fixture();
     await Promise.all([service.update({ appearance: { theme: 'light' } }), service.setChat(null)]);
-    expect(JSON.parse(await fs.readFile(join(dir, 'settings.json'), 'utf8'))).toEqual({ version: 6, appearance: { theme: 'light' }, chat: null });
+    expect(JSON.parse(await fs.readFile(join(dir, 'settings.json'), 'utf8'))).toEqual({ version: 7, appearance: { theme: 'light' }, chat: null });
     expect(SettingsPatch.safeParse({ legacyDraftSuppressed: [] }).success).toBe(false);
   });
   it('keeps ordinary settings updates effective in memory after failed persistence', async () => {

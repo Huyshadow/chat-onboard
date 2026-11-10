@@ -36,6 +36,8 @@ export interface AttachmentWiring {
 export interface SessionWiringDeps {
   openStore(sources: SourceRegistry): Promise<ChatPersistence>;
   connect: Connect;
+  /** A valid access token for the chat server's HELLO; rejects with a `code` (`session_ended` ends the session). */
+  getToken(): Promise<string>;
   /** Replaces the TCP client wholesale; the desktop runtime's tests inject theirs here. */
   createClient?(opts: ClientOptions): ChatClient;
   attachments?: AttachmentWiring;
@@ -117,7 +119,7 @@ export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
     const held = [...restored.outbox.keys(), ...restored.ids.recent.values()].map(Number).filter(Number.isSafeInteger);
     restored.ids.last = Math.max(restored.ids.last, ...held);
     const { ids } = restored;
-    const { user, device, host, port } = identity;
+    const { user, device, servers } = identity;
     const conn: Connection = { state: 'offline', node: null, mediaBase: null };
     const clock = createClientIdClock({ now, last: ids.last });
     let current: Session | null = null;
@@ -182,8 +184,8 @@ export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
         })
       : NO_UPLOADS;
     client = makeClient({
-      servers: [{ host, port }],
-      getToken: async () => '', // until the worker asks the main process for a token (Electron auth)
+      servers,
+      getToken: deps.getToken,
       user,
       device,
       engine,

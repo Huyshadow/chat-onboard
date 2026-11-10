@@ -10,8 +10,8 @@ export const ChatIdentity = z
   .object({
     user: ChatName,
     device: ChatName,
-    host: z.enum(['127.0.0.1', '::1']),
-    port: z.number().int().min(1).max(65_535),
+    // Loopback addresses only; the client starts at a device-specific one and fails over along the list.
+    servers: z.array(z.object({ host: z.enum(['127.0.0.1', '::1']), port: z.number().int().min(1).max(65_535) }).strict()).min(1).max(8),
   })
   .strict();
 export type ChatIdentity = z.infer<typeof ChatIdentity>;
@@ -54,6 +54,9 @@ export const ToChat = z.discriminatedUnion('type', [
   z.object({ type: z.literal('rendererPort'), portId: z.uuid(), windowId: z.number().int().nonnegative() }).strict(),
   // Arrives with this process's end of the channel main brokered to the DB process.
   z.object({ type: z.literal('dalPort'), portId: z.uuid() }).strict(),
+  // Answers to a worker's tokenRequest. `code` is the auth service's failure; only session_ended ends the session.
+  z.object({ type: z.literal('token'), id: z.number().int().positive(), token: z.string().min(1).max(4_096) }).strict(),
+  z.object({ type: z.literal('tokenError'), id: z.number().int().positive(), code: z.enum(['session_ended', 'unavailable']) }).strict(),
 ]);
 export type ToChat = z.infer<typeof ToChat>;
 
@@ -67,6 +70,8 @@ export const FromChat = z.discriminatedUnion('type', [
     .strict(),
   z.object({ type: z.literal('changed'), convId: ConvId }).strict(),
   z.object({ type: z.literal('needDal') }).strict(),
+  // The worker holds no credentials: it asks main for an access token whenever the client needs one.
+  z.object({ type: z.literal('tokenRequest'), id: z.number().int().positive() }).strict(),
   z.object({ type: z.literal('uploadProgress'), clientMsgId: ClientMsgId, done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict(),
   z
     .object({

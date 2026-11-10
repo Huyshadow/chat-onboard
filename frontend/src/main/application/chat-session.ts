@@ -1,8 +1,6 @@
 import {
   blockedState,
   ChatSessionError,
-  endpointFor,
-  sameServer,
   type ChatConfiguration,
   type ChatTarget,
   type DatabaseFailure,
@@ -17,6 +15,7 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
   let keyState: KeyState | null = null;
   let dbFailure: DatabaseFailure | null = null;
   let started = false;
+  let ended = false;
   let leaving = 0;
   let configuration = 0;
   let dalConfiguration: number | null = null;
@@ -27,17 +26,16 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
     const worker = deps.worker.status();
     const blocked = blockedState(keyState, chat !== null && deps.database.unavailable(), dbFailure);
     return {
-      state: blocked ?? worker.state,
+      state: ended ? 'signedOut' : (blocked ?? worker.state),
       node: worker.node,
       user: chat?.user ?? null,
-      server: chat?.server ?? null,
       pending: worker.pending,
       ...(storageWarning && { storageWarning }),
     };
   }
 
   async function startChat(chat: ChatTarget): Promise<void> {
-    await deps.worker.start(endpointFor(chat));
+    await deps.worker.start({ user: chat.user, device: chat.device, servers: deps.servers });
     started = true;
   }
 
@@ -82,7 +80,7 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
       return;
     }
     const now = current();
-    if (generation === configuration && now?.user === chat.user && now.device === chat.device && now.server === chat.server) {
+    if (generation === configuration && now?.user === chat.user && now.device === chat.device) {
       dalConfiguration = generation;
       deps.retargetDal();
       await startChat(chat);
@@ -98,7 +96,7 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
     return run;
   }
 
-  async function configureNow(input: ChatConfiguration | null, generation: number): Promise<void> {
+  async function configureNow(input: ChatConfiguration | null, generation: number, opts: { device?: string; ended?: boolean }): Promise<void> {
     if (input === null) {
       const previous = current();
       let cleanup = { cleared: true };
@@ -107,34 +105,72 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
       await deps.database.open(null);
       keyState = null;
       await deps.settings.save(null);
+      ended = opts.ended === true;
       if (previous) await deps.signedOut?.(previous);
       storageWarning = cleanup.cleared ? undefined : 'draft_cleanup_incomplete';
       return;
     }
     const previous = current();
-    // The device id names the local store, so it is kept only for the same user on the same server: a store
-    // carries the outbox and cursors of the server that issued them.
-    const kept = previous !== null && previous.user === input.user && sameServer(previous.server, input.server);
-    const chat: ChatTarget = { user: input.user, server: input.server, device: kept ? previous.device : deps.newDevice() };
+    // The device id names the local store, so it is kept only for the same user: a store carries that user's outbox and cursors.
+    const chat: ChatTarget = { user: input.user, device: opts.device ?? (previous?.user === input.user ? previous.device : deps.newDevice()) };
+    ended = false;
     await deps.settings.save(chat);
     await signIn(chat, generation);
+  }
+
+  async function configure(input: ChatConfiguration | null, opts: { device?: string; ended?: boolean } = {}): Promise<void> {
+    const generation = ++configuration;
+    leaving++;
+    try {
+      await serial(() => configureNow(input, generation, opts));
+    } finally {
+      leaving--;
+    }
   }
 
   return {
     status,
     dalReady: () => dalConfiguration === configuration,
 
-    async configure(input) {
-      const generation = ++configuration;
-      leaving++;
-      try {
-        await serial(() => configureNow(input, generation));
-      } finally {
-        leaving--;
-      }
+    async login(login, password) {
+      // The account service ties the session to the device the chat worker will say HELLO with, so it is chosen before
+      // the call, when the user is not known yet: the install's saved device, or a new one on a first sign-in.
+      const device = current()?.device ?? deps.newDevice();
+      const { user } = await deps.auth.login(login, password, device);
+      await configure({ user: user.id }, { device });
     },
 
+    async logout() {
+      await configure(null);
+      return deps.auth.logout();
+    },
+
+    async sessionEnded() {
+      if (current() === null) return;
+      await configure(null, { ended: true });
+      deps.announce();
+    },
+
+    configure: (input) => configure(input),
+
     resume: () =>
+      serial(async () => {
+        const restored = await deps.auth.restore();
+        const chat = current();
+        if (restored && chat?.user === restored.user.id) {
+          await signIn(chat);
+          return;
+        }
+        // Nothing remembered, or it is over, or it is another account's: the login screen shows, and what the
+        // saved identity opened stays on disk. The files of the identity the screen leaves are not read here.
+        if (restored) await deps.auth.logout();
+        if (chat) {
+          await deps.settings.save(null);
+          await deps.signedOut?.(chat);
+        }
+      }),
+
+    tryAgain: () =>
       serial(async () => {
         const chat = current();
         if (chat) await signIn(chat);

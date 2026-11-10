@@ -24,6 +24,6 @@ stylesheets so browser and desktop stay aligned.
 Access is injected, never imported: `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
 `web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`. Desktop access
 owns history, read marking, cache, search and the preload chat API; browser access owns only a snapshot and
-the configure/signOut/send/retry actions, so the browser never acquires a desktop-only capability.
+the login/logout/send/retry actions, so the browser never acquires a desktop-only capability.
 
 For the browser flow, start with `web/WebChat.tsx`, then `application/browser-chat.ts` and `web/api.ts`.

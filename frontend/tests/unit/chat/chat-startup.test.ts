@@ -19,14 +19,37 @@ function fixture() {
     ports: { openWindowLink: () => false, retargetDal: () => { retargets.push(chat?.user ?? 'none'); } },
     files: { pickFile: async () => null, pickSavePath: async () => null, stat: async () => ({ isFile: () => true, size: 1 }), copy: async () => {} },
     media: { resolve: async () => null }, newDevice: () => 'device-a',
+    auth: { restore: async () => ({ user: { id: 'alice', displayName: 'Alice' } }), login: async (login: string) => ({ user: { id: login, displayName: login } }), logout: async () => ({ notice: null }) },
+    servers: [{ host: '127.0.0.1', port: 7001 }],
   } as unknown as ChatHandlerDeps;
   return { deps, actions, retargets, gate, handlers: makeChatHandlers(deps) };
 }
 describe('direct SQLite chat startup', () => {
   it('opens the key and empty database before starting chat', async () => {
     const f = fixture();
-    await f.handlers.configure({ user: 'alice', server: 'localhost:7001' }, ctx);
+    await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
     expect(f.actions).toEqual(['key', 'open', 'start']);
+  });
+  it('mints an electron-<uuid> device on a first sign-in, and the auth call carries the same one', async () => {
+    const f = fixture();
+    delete (f.deps as { newDevice?: unknown }).newDevice;
+    const calls: string[] = [];
+    f.deps.auth.login = async (login: string, _password: string, deviceId: string) => { calls.push(deviceId); return { user: { id: login, displayName: login } }; };
+    const handlers = makeChatHandlers(f.deps);
+    await handlers.login({ login: 'alice', password: 'pw' }, ctx);
+    expect(calls[0]).toMatch(/^electron-[0-9a-f-]{36}$/);
+    expect(f.deps.settings.view().settings.chat).toEqual({ user: 'alice', device: calls[0] });
+  });
+  it('answers a refused login with its code and opens nothing', async () => {
+    const f = fixture();
+    f.deps.auth.login = async () => { throw Object.assign(new Error('auth invalid_credentials'), { code: 'invalid_credentials' }); };
+    await expect(f.handlers.login({ login: 'alice', password: 'bad' }, ctx)).resolves.toEqual({ ok: false, code: 'invalid_credentials' });
+    expect(f.actions).toEqual([]);
+  });
+  it('lets a failure that is not the account service\'s through as an error', async () => {
+    const f = fixture();
+    f.deps.auth.login = async () => { throw new Error('disk full'); };
+    await expect(f.handlers.login({ login: 'alice', password: 'pw' }, ctx)).rejects.toThrow('disk full');
   });
   it('sign-out while opening the DB prevents the obsolete identity from starting', async () => {
     const f = fixture();
@@ -37,15 +60,15 @@ describe('direct SQLite chat startup', () => {
       if (target) { opening(); await new Promise<void>((resolve) => { release = resolve; }); }
       return { ok: true };
     };
-    const signIn = f.handlers.configure({ user: 'alice', server: 'localhost:7001' }, ctx);
+    const signIn = f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
     await entered;
-    const signOut = f.handlers.configure(null, ctx);
+    const signOut = f.handlers.logout(undefined, ctx);
     release();
     await Promise.all([signIn, signOut]);
     expect(f.actions).not.toContain('start');
     expect(f.handlers.currentStatus().user).toBeNull();
   });
-  it('a configure that arrives during the settings write supersedes the one being written', async () => {
+  it('a sign-in that arrives during the settings write supersedes the one being written', async () => {
     const f = fixture();
     let release!: () => void;
     let writing!: () => void;
@@ -55,9 +78,9 @@ describe('direct SQLite chat startup', () => {
       writing();
       await new Promise<void>((resolve) => { release = resolve; });
     };
-    const first = f.handlers.configure({ user: 'alice', server: 'localhost:7001' }, ctx);
+    const first = f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
     await entered;
-    const second = f.handlers.configure({ user: 'bob', server: 'localhost:7001' }, ctx);
+    const second = f.handlers.login({ login: 'bob', password: 'pw' }, ctx);
     release();
     await Promise.all([first, second]);
     // Alice's store may open, but she is never started and no renderer is pointed at her database.

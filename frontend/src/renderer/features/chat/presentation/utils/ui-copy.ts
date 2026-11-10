@@ -5,7 +5,7 @@ const MESSAGES = {
   E_CHAT_NOT_CONFIGURED: 'Sign in to chat first.',
   E_CHAT_UNAVAILABLE: 'Chat is not responding. It restarts on its own; try again in a moment.',
   E_NOT_SAVED: 'Signed in for this session, but the setting could not be saved.',
-  E_VALIDATION: 'Use a lowercase name and a localhost server, like localhost:7001.',
+  E_VALIDATION: 'Enter an account name and password.',
   E_ATTACHMENT_TOO_LARGE: 'Files up to 200 MB can be sent.',
   E_ATTACHMENT_UNREADABLE: 'That file could not be read. Pick it again.',
   E_MEDIA_UNAVAILABLE: 'This chat server does not share files right now.',

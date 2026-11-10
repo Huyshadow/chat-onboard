@@ -319,6 +319,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           return openStore(h, record.dbName);
         },
         connect: deps.connect,
+        // The browser worker never holds a token (the Node bridge does); this path is kept only until it is removed.
+        getToken: async () => '',
         log,
         post: (message) => onChat(h, message),
         schedule,
@@ -344,7 +346,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       });
       h.application = application;
       await application.storeChanged(true);
-      await application.start({ user, device: record.deviceId, host: target.host, port: target.port });
+      await application.start({ user, device: record.deviceId, servers: [target] });
     } catch (err) {
       if (h.closing) return;
       await teardown(h, { flush: false });

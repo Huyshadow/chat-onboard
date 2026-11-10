@@ -56,7 +56,9 @@ function createFake() {
     }),
     chat: stub<DesktopApi['chat']>({
       status: unavailable,
-      configure: unavailable,
+      login: unavailable,
+      logout: unavailable,
+      tryAgain: unavailable,
       conversations: unavailable,
       messages: unavailable,
       loadDraft: unavailable,

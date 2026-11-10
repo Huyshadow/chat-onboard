@@ -29,6 +29,8 @@ export interface UploadProgress {
 export interface ChatHostOptions {
   spawn(): ChatLink;
   log: Logger;
+  /** The account's access token, for the worker's HELLO. A rejection with `code` 'session_ended' is relayed as such. */
+  getToken(): Promise<string>;
   newId?: () => string;
   now?: () => number;
   requestTimeoutMs?: number;
@@ -110,6 +112,11 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
     for (const id of [...pending.keys()]) settle(id, { ok: false, code: 'E_CHAT_UNAVAILABLE' });
   }
 
+  // Only the worker that asked is answered: a replaced one is gone, and its ids mean nothing to the next.
+  function answerToken(gen: number, l: ChatLink | null, reply: ToChat) {
+    if (gen === generation && l !== null && l === link) l.post(reply);
+  }
+
   function onMessage(gen: number, raw: unknown) {
     const parsed = FromChat.safeParse(raw);
     if (!parsed.success) {
@@ -142,6 +149,15 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
             changedHeld.delete(convId);
             announceChanged(convId);
           }, changedCoalesceMs),
+        );
+        return;
+      }
+      case 'tokenRequest': {
+        const l = link;
+        const { id } = m;
+        opts.getToken().then(
+          (token) => answerToken(gen, l, { type: 'token', id, token }),
+          (err: unknown) => answerToken(gen, l, { type: 'tokenError', id, code: (err as { code?: unknown } | null)?.code === 'session_ended' ? 'session_ended' : 'unavailable' }),
         );
         return;
       }

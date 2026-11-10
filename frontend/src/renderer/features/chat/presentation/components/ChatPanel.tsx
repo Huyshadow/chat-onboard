@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import { loginFailureCopy, SESSION_ENDED } from '@shared/domain/auth-copy';
 import { ChatBody } from './ChatBody';
+import { LoginForm } from './LoginForm';
 import { BLOCKED_STATES, chatMessageFor, chatStateCopy, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
 import { avatarInitial, describeStatus, identityOf, statusTone } from '../utils/model';
 import { useChatCache } from '../hooks/useChatCache';
@@ -10,27 +12,47 @@ import { useChatStatus } from '../hooks/useChatStatus';
 export function ChatPanel({ visible = true, access }: { visible?: boolean; access: DesktopRendererAccess }) {
   const [status, setStatus] = useChatStatus(access);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const cache = useChatCache(access);
+
+  async function refresh() {
+    const res = await access.chat.status();
+    if (res.ok) setStatus(res.data);
+    else setError(chatMessageFor(res.error.code));
+  }
 
   async function signOut() {
     const identity = status ? identityOf(status) : null;
-    const res = await access.chat.configure(null);
+    const res = await access.chat.logout();
     if (res.ok) {
-      setStatus(res.data);
+      setNotice(res.data.notice);
+      await refresh();
       if (identity) await cache?.clearIdentity(identity);
     } else setError(chatMessageFor(res.error.code));
   }
 
   async function tryAgain() {
-    if (!status?.user || !status.server) return;
     setError(null);
-    const res = await access.chat.configure({ user: status.user, server: status.server });
+    const res = await access.chat.tryAgain();
     if (res.ok) setStatus(res.data);
     else setError(chatMessageFor(res.error.code));
   }
 
+  async function signIn(login: string, password: string) {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    const res = await access.chat.login({ login, password });
+    setBusy(false);
+    if (!res.ok) setError(chatMessageFor(res.error.code));
+    else if (!res.data.ok) setError(loginFailureCopy(res.data.code));
+    else await refresh();
+  }
+
   if (!status) return <p>Loading…</p>;
   const identity = identityOf(status);
+  const loggedOut = status.state === 'off' || status.state === 'signedOut' || !identity;
 
   if (isBlocked(status.state)) {
     const state = status.state;
@@ -55,8 +77,8 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
 
   return (
     <section aria-label="Chat" className="chat">
-      {status.state === 'off' || !identity ? (
-        <SignIn access={access} onSignedIn={setStatus} />
+      {loggedOut ? (
+        <LoginForm busy={busy} error={error} notice={status.state === 'signedOut' ? SESSION_ENDED : notice} onSubmit={(login, password) => void signIn(login, password)} />
       ) : (
         <>
           <header className="chat-header">
@@ -82,7 +104,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
           <ChatBody access={access} identity={identity} cache={cache} visible={visible} />
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && !loggedOut && <p role="alert">{error}</p>}
     </section>
   );
 }
@@ -125,36 +147,5 @@ function ResetChatData({ access, onReset }: { access: DesktopRendererAccess; onR
       )}
       {error && <p role="alert">{error}</p>}
     </>
-  );
-}
-
-function SignIn({ access, onSignedIn }: { access: DesktopRendererAccess; onSignedIn(status: ChatStatus): void }) {
-  const [user, setUser] = useState('');
-  const [server, setServer] = useState('localhost:7001');
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    const res = await access.chat.configure({ user: user.trim().toLowerCase(), server: server.trim() });
-    if (res.ok) onSignedIn(res.data);
-    else setError(chatMessageFor(res.error.code));
-  }
-
-  return (
-    <form className="chat-signin" onSubmit={(e) => void submit(e)}>
-      <h2>Sign in to chat</h2>
-      <p className="muted">Chat with the local backend server. It has no passwords, so it only accepts a server on this machine.</p>
-      <label>
-        Name <input value={user} onChange={(e) => setUser(e.target.value)} placeholder="bob" maxLength={64} required />
-      </label>
-      <label>
-        Server <input value={server} onChange={(e) => setServer(e.target.value)} maxLength={64} required />
-      </label>
-      <button type="submit" className="btn-primary">
-        Sign in
-      </button>
-      {error && <p role="alert">{error}</p>}
-    </form>
   );
 }
