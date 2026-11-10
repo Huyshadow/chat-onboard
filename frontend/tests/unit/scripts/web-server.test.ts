@@ -15,6 +15,16 @@ const fakeAuth: AuthClient = {
   async logout() { return undefined; },
 };
 
+/** The account service's directory, as the bridge sees it: every call is recorded, then answered by path. */
+const directoryCalls: Array<{ url: string; method: string; authorization: string | null }> = [];
+const directoryFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = new URL(String(input));
+  directoryCalls.push({ url: String(input), method: init?.method ?? 'GET', authorization: new Headers(init?.headers).get('authorization') });
+  if (url.pathname === '/users/search') return Response.json({ users: [{ id: 'bob', display_name: 'Bob' }], total: 1 });
+  if (init?.method === 'POST') return Response.json({ conv_id: 7, kind: 'direct', created: true });
+  return Response.json({ conversations: [{ conv_id: 7, kind: 'direct', title: null, peer: 'bob', member_count: 2 }] });
+}) as typeof fetch;
+
 describe('loopback web server', () => {
   let root: string;
   let server: Awaited<ReturnType<typeof startWebServer>>;
@@ -23,7 +33,8 @@ describe('loopback web server', () => {
     await mkdir(path.join(root, 'assets'));
     await writeFile(path.join(root, 'index.html'), '<h1>DeskFlow web</h1>');
     await writeFile(path.join(root, 'assets', 'app.js'), 'export {};');
-    server = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList('localhost:7001,localhost:7002'), authUrl: 'http://127.0.0.1:1', createAuth: () => fakeAuth });
+    server = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList('localhost:7001,localhost:7002'), authUrl: 'http://127.0.0.1:1', createAuth: () => fakeAuth, directoryFetch });
+    directoryCalls.length = 0;
   });
   afterEach(async () => { await server?.close(); await rm(root, { recursive: true, force: true }); });
 
@@ -82,6 +93,68 @@ describe('loopback web server', () => {
     it('serves nothing for GET on the POST routes or unknown names', async () => {
       expect((await fetch(`${server.url}/api/auth/login`)).status).toBe(405);
       expect((await fetch(`${server.url}/api/auth/other`)).status).toBe(404);
+    });
+  });
+
+  describe('directory calls', () => {
+    const base = () => `${server.url}/api/directory`;
+    const signIn = async () => {
+      const login = await fetch(`${server.url}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.url }, body: JSON.stringify({ login: 'alice', password: 'pw' }) });
+      return login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    };
+    const create = (headers: Record<string, string>) =>
+      fetch(`${base()}/conversations`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ kind: 'direct', members: ['bob'] }) });
+
+    it('GET users reaches the account service with the session\'s access token', async () => {
+      const cookie = await signIn();
+      const res = await fetch(`${base()}/users?q=${encodeURIComponent('bo&b')}&limit=50`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ users: [{ id: 'bob', displayName: 'Bob' }], total: 1 });
+      expect(directoryCalls).toHaveLength(1);
+      expect(directoryCalls[0]!.authorization).toMatch(/^Bearer access-\d+$/);
+      expect(new URL(directoryCalls[0]!.url).searchParams.get('q')).toBe('bo&b');
+      expect(new URL(directoryCalls[0]!.url).searchParams.get('limit')).toBe('5');
+    });
+
+    it('GET conversations lists, and POST conversations creates, from the same origin', async () => {
+      const cookie = await signIn();
+      const list = await fetch(`${base()}/conversations`, { headers: { cookie } });
+      expect(await list.json()).toEqual({ conversations: [{ convId: 7, kind: 'direct', title: null, peer: 'bob', memberCount: 2 }] });
+      const made = await create({ cookie, origin: server.url });
+      expect(made.status).toBe(200);
+      expect(await made.json()).toEqual({ convId: 7, kind: 'direct', title: null, created: true });
+      expect(directoryCalls.map((c) => c.method)).toEqual(['GET', 'POST']);
+    });
+
+    it('refuses a POST without a same-origin Origin before calling the account service', async () => {
+      const cookie = await signIn();
+      expect((await create({ cookie })).status).toBe(403);
+      expect((await create({ cookie, origin: 'http://evil.test' })).status).toBe(403);
+      expect(directoryCalls).toHaveLength(0);
+    });
+
+    it('answers 405 for a wrong method, 404 for any other name, 415 for a non-JSON POST', async () => {
+      const cookie = await signIn();
+      expect((await fetch(`${base()}/users`, { method: 'POST', headers: { cookie, origin: server.url } })).status).toBe(405);
+      expect((await fetch(`${base()}/conversations`, { method: 'DELETE', headers: { cookie, origin: server.url } })).status).toBe(405);
+      expect((await fetch(`${base()}/anything-else`, { headers: { cookie } })).status).toBe(404);
+      expect((await fetch(`${base()}/users/extra`, { headers: { cookie } })).status).toBe(404);
+      expect((await create({ cookie, origin: server.url, 'content-type': 'text/plain' })).status).toBe(415);
+      expect(directoryCalls).toHaveLength(0);
+    });
+
+    it('answers 401 session_ended when there is no session cookie', async () => {
+      const res = await fetch(`${base()}/conversations`);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: 'session_ended' });
+      expect(directoryCalls).toHaveLength(0);
+    });
+
+    it('carries the no-store and CSP headers like every other response', async () => {
+      const res = await fetch(`${base()}/conversations`, { headers: { cookie: await signIn() } });
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('content-security-policy')).toContain("connect-src 'self'");
+      expect(res.headers.get('content-type')).toContain('application/json');
     });
   });
 

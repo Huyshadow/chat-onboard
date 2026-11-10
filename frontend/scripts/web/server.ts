@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createAuthClient, type AuthClient } from '@chat/adapters/auth/auth-client';
 import type { ChatAddress } from '@chat/adapters/server/client-core';
 import { createAuthBridge, DEVICE_COOKIE, REFRESH_COOKIE, type AuthBridge, type BridgeRequest } from './auth-bridge';
+import { createDirectoryBridge } from './directory-bridge';
 import { addressKey, attachRelay } from './relay';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -38,11 +39,14 @@ export async function startWebServer(options: {
   assetsDir: string; chatServers: ChatAddress[]; authUrl: string; port?: number;
   /** Test seam: the account-service client. */
   createAuth?: (baseUrl: string) => AuthClient;
+  /** Test seam: the `fetch` the directory routes use to reach the account service. */
+  directoryFetch?: typeof fetch;
   log?: (event: string, fields: object) => void;
 }) {
   if (options.chatServers.length === 0) throw new Error('At least one chat server is required.');
   const chatServers = options.chatServers.map(addressKey);
   const bridge: AuthBridge = createAuthBridge({ auth: (options.createAuth ?? ((baseUrl) => createAuthClient({ baseUrl })))(options.authUrl) });
+  const directory = createDirectoryBridge({ bridge, baseUrl: options.authUrl, fetch: options.directoryFetch });
   const root = await realpath(options.assetsDir);
   let url = '';
   let closed = false;
@@ -63,6 +67,22 @@ export async function startWebServer(options: {
     if (reply.cookies.length > 0) res.setHeader('Set-Cookie', reply.cookies);
     json(res, reply.status, reply.body);
   }
+  /** The page's directory calls: fixed routes, each answered from a fixed upstream path (see `createDirectoryBridge`). */
+  async function directoryRoute(req: http.IncomingMessage, res: http.ServerResponse, target: URL) {
+    const route = target.pathname.slice('/api/directory/'.length);
+    if (route !== 'users' && route !== 'conversations') throw new HttpError(404, 'Not found.');
+    const methods = route === 'conversations' ? ['GET', 'POST'] : ['GET'];
+    if (!methods.includes(req.method ?? '')) throw new HttpError(405, route === 'conversations' ? 'Use GET or POST.' : 'Use GET.');
+    const post = req.method === 'POST';
+    if (post && req.headers.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
+    const jar = cookiesOf(req.headers.cookie);
+    const request: BridgeRequest = { refresh: jar.get(REFRESH_COOKIE) || null, device: jar.get(DEVICE_COOKIE) || null, body: post ? await readJson(req) : undefined };
+    const reply = route === 'users'
+      ? await directory.users(request, { q: target.searchParams.get('q'), limit: target.searchParams.get('limit') })
+      : await (post ? directory.create(request) : directory.conversations(request));
+    if (reply.cookies.length > 0) res.setHeader('Set-Cookie', reply.cookies);
+    json(res, reply.status, reply.body);
+  }
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
@@ -73,6 +93,7 @@ export async function startWebServer(options: {
       const target = new URL(req.url ?? '/', url);
       if (target.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
       if (target.pathname.startsWith('/api/auth/')) { await authRoute(req, res, target.pathname); return; }
+      if (target.pathname.startsWith('/api/directory/')) { await directoryRoute(req, res, target); return; }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Use GET.');
       if (target.pathname === '/api/config') { json(res, 200, { chatServers }); return; }
       let name: string;
