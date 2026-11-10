@@ -60,11 +60,13 @@ var (
 	ErrClaims    = errors.New("auth: wrong issuer, audience or subject")
 )
 
-// Claims is the token payload: who (sub), which device (dev), minted by whom (iss) for whom
+// Claims is the token payload: who (sub), which device (dev), which login session (sid, empty
+// for tokens minted before login existed, e.g. `chat token`), minted by whom (iss) for whom
 // (aud), and when it stops being valid (exp).
 type Claims struct {
 	Sub string `json:"sub"`
 	Dev string `json:"dev"`
+	Sid string `json:"sid,omitempty"`
 	Iss string `json:"iss"`
 	Aud string `json:"aud"`
 	Iat int64  `json:"iat"`
@@ -100,6 +102,37 @@ func Mint(secret []byte, c Claims) string {
 // Only then is the identity returned, and authorization (membership, CanReadMedia) still runs
 // on every resource afterwards: authentication says who, not what they may touch.
 func Verify(secret []byte, token string, now time.Time) (Claims, error) {
+	c, err := parseSigned(secret, token)
+	if err != nil {
+		return Claims{}, err
+	}
+	if now.After(time.Unix(c.Exp, 0).Add(Leeway)) || time.Unix(c.Iat, 0).After(now.Add(Leeway)) {
+		return Claims{}, ErrExpired
+	}
+	return checkClaims(c)
+}
+
+// VerifyForLogout is Verify without the exp check: /auth/logout must work for a user whose
+// 15-minute access token has just expired, or they could not sign out. Instead the token must have
+// been issued within maxAge (the refresh lifetime) and not in the future, so an old leaked token
+// cannot be used to end a session forever. Signature, algorithm, issuer, audience and identity are
+// checked exactly as in Verify; only /auth/logout may call it, because it ends a session and
+// grants no access.
+func VerifyForLogout(secret []byte, token string, now time.Time, maxAge time.Duration) (Claims, error) {
+	c, err := parseSigned(secret, token)
+	if err != nil {
+		return Claims{}, err
+	}
+	iat := time.Unix(c.Iat, 0)
+	if now.Sub(iat) > maxAge || iat.After(now.Add(Leeway)) {
+		return Claims{}, ErrExpired
+	}
+	return checkClaims(c)
+}
+
+// parseSigned is Verify's steps 1-3 plus decoding: it returns claims only once the shape,
+// pinned algorithm and signature have passed, so nothing in them is believed before that.
+func parseSigned(secret []byte, token string) (Claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return Claims{}, ErrMalformed
@@ -126,9 +159,11 @@ func Verify(secret []byte, token string, now time.Time) (Claims, error) {
 	if json.Unmarshal(payload, &c) != nil {
 		return Claims{}, ErrMalformed
 	}
-	if now.After(time.Unix(c.Exp, 0).Add(Leeway)) || time.Unix(c.Iat, 0).After(now.Add(Leeway)) {
-		return Claims{}, ErrExpired
-	}
+	return c, nil
+}
+
+// checkClaims is Verify's last step: iss, aud, and that sub and dev are present.
+func checkClaims(c Claims) (Claims, error) {
 	if c.Iss != Issuer || c.Aud != Audience || c.Sub == "" || c.Dev == "" {
 		return Claims{}, ErrClaims
 	}

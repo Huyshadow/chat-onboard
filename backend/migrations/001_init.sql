@@ -282,8 +282,10 @@ CREATE TABLE IF NOT EXISTS devices (
     PRIMARY KEY (user_id, device_id)
 );
 
--- auth_sessions is for RC-27 login; nothing writes it yet. Only the HASH of the refresh token is
--- stored, so a database leak does not hand out working sessions.
+-- auth_sessions is written by the `chat auth` service (login, refresh, logout) and by `chat user
+-- disable`. Only the HASH of the refresh token is stored, so a database leak does not hand out
+-- working sessions. previous_token_hash and rotated_at (added below) let a refresh be replayed
+-- inside a short grace window and let a stale token past it be recognised as reuse.
 CREATE TABLE IF NOT EXISTS auth_sessions (
     session_id         uuid        PRIMARY KEY,
     user_id            text        NOT NULL,
@@ -297,6 +299,13 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 );
 CREATE INDEX IF NOT EXISTS auth_sessions_user_device ON auth_sessions (user_id, device_id);
 CREATE INDEX IF NOT EXISTS auth_sessions_expiry ON auth_sessions (expires_at) WHERE revoked_at IS NULL;
+
+-- Auth-login: refresh-token rotation. Refresh looks a presented hash up in refresh_token_hash OR
+-- previous_token_hash, so the previous column gets its own partial index.
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS previous_token_hash text;
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS rotated_at timestamptz;
+CREATE INDEX IF NOT EXISTS auth_sessions_previous ON auth_sessions (previous_token_hash)
+    WHERE previous_token_hash IS NOT NULL;
 
 -- Backfill BEFORE the FKs: a database that already holds messages and members needs a user and a
 -- device row for each of them, or ADD CONSTRAINT would fail on the existing data.
