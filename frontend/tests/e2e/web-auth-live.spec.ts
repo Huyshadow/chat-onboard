@@ -23,7 +23,7 @@ test.describe('browser login against a real database', () => {
         await page.goto(bridge!.url);
         await signInWeb(page, name, password!);
         await expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
-        await page.getByRole('button', { name: 'Conversation 1', exact: true }).click();
+        await page.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
         return page;
       };
       const alice = await open('alice');
@@ -43,7 +43,7 @@ test.describe('browser login against a real database', () => {
       await alice.reload();
       await expect(alice.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
       await expect(alice.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
-      await alice.getByRole('button', { name: 'Conversation 1', exact: true }).click();
+      await alice.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
       await expect(alice.getByTestId('web-message').filter({ hasText: body })).toHaveCount(1);
 
       // Signing out takes alice to the login form and leaves bob online.

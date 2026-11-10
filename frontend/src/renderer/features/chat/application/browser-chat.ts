@@ -1,4 +1,4 @@
-import type { ChatViewAction, ChatViewSnapshot } from '@shared/domain/chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserChatAccess } from './chat-access';
 
 export type BrowserAction =
@@ -9,6 +9,9 @@ export type BrowserAction =
 
 export interface BrowserChatView {
   snapshot: ChatViewSnapshot;
+  /** Every message the page holds, all conversations. */
+  loaded: readonly ChatViewMessage[];
+  /** Nothing is selected until the person picks a conversation. */
   selected: number | undefined;
   error: string | null;
   outage: string | null;
@@ -20,6 +23,8 @@ export interface BrowserChatDeps {
   signedOut: ChatViewSnapshot;
   publish(view: BrowserChatView): void;
   newRequestKey(): string;
+  /** The conversations the account directory lists: one the worker has not heard of yet (a new chat) is still real. */
+  directoryIds(): ReadonlySet<number>;
   initialSelected?: number;
 }
 
@@ -28,13 +33,14 @@ export interface BrowserChatCoordinator {
   poll(): Promise<void>;
   /** Resolves true when the bridge accepted the action. */
   act(action: BrowserAction): Promise<boolean>;
-  selectConversation(convId: number): void;
+  /** Undefined goes back to the list with nothing selected. */
+  selectConversation(convId: number | undefined): void;
   dispose(): void;
 }
 
 export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChatCoordinator {
   let snapshot = deps.signedOut;
-  let selected: number | undefined = deps.initialSelected ?? 1;
+  let selected: number | undefined = deps.initialSelected;
   let error: string | null = null;
   let outage: string | null = null;
   let busy = false;
@@ -45,10 +51,11 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   // An uncertain send (a timeout) may still have gone through; retrying the same text reuses its key.
   let sendKey: { convId: number; body: string; requestKey: string } | null = null;
 
-  const publish = () => deps.publish({ snapshot, selected, error, outage, busy });
+  const publish = () => deps.publish({ snapshot, loaded: deps.access.loaded(), selected, error, outage, busy });
   const apply = (next: ChatViewSnapshot) => {
     snapshot = next;
-    selected = selected !== undefined && next.conversations.includes(selected) ? selected : next.conversations.includes(1) ? 1 : next.conversations[0];
+    // A selection stays while either source knows it, and is cleared (never moved to another chat) when neither does.
+    if (selected !== undefined && !next.conversations.includes(selected) && !deps.directoryIds().has(selected)) selected = undefined;
   };
   const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 

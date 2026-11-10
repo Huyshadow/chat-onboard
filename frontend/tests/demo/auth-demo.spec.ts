@@ -90,9 +90,9 @@ test.describe('auth demo: Electron and browser side by side', () => {
     const pcOnline = () => expect(pc.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
     const webOnline = () => expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
     const openConversation = async () => {
-      // Electron titles a direct conversation after the other person; the browser still says "Conversation 1".
-      await pc.getByRole('button', { name: /^(Conversation 1|Bob|Alice)\b/ }).click();
-      await web.getByRole('button', { name: 'Conversation 1', exact: true }).click();
+      // Both apps title a direct conversation after the other person once the directory knows it.
+      await pc.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
+      await web.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
     };
 
     await step('Browser: a wrong password is refused', async () => {
@@ -120,7 +120,7 @@ test.describe('auth demo: Electron and browser side by side', () => {
       await web.reload();
       await expect(web.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
       await webOnline();
-      await web.getByRole('button', { name: 'Conversation 1', exact: true }).click();
+      await web.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
       await expect(webMessage(a)).toHaveCount(1);
       await expect(webMessage(b)).toHaveCount(1);
     });
@@ -136,7 +136,7 @@ test.describe('auth demo: Electron and browser side by side', () => {
     await step('Browser signs back in as bob: the message sent while he was out is there', async () => {
       await signInWeb(web, 'bob', PASSWORD);
       await webOnline();
-      await web.getByRole('button', { name: 'Conversation 1', exact: true }).click();
+      await web.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
       await expect(webMessage(c)).toHaveCount(1);
     });
 

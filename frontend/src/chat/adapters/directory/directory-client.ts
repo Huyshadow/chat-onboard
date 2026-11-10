@@ -1,6 +1,5 @@
 import { z } from 'zod';
-
-export const DIRECTORY_TIMEOUT_MS = 10_000;
+import { DIRECTORY_TIMEOUT_MS } from '@shared/limits';
 
 /** `session_ended` is the one that signs the user out; `unavailable` (network, 5xx, anything unexpected) never does. */
 export type DirectoryErrorCode = 'session_ended' | 'bad_request' | 'unknown_member' | 'unavailable';

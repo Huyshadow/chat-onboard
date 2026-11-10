@@ -7,6 +7,8 @@ export const CHAT_PAGE = 200;
 export const MAX_SNAPSHOT_MESSAGES = 300;
 export const MAX_QUERY_CHARS = 200;
 export const MAX_CHAT_SEARCH_HITS = 50;
+/** How long a call to the account service's directory (titles, people, new chat) may take, from the app or the bridge. */
+export const DIRECTORY_TIMEOUT_MS = 10_000;
 export const CHAT_SEARCH_PAGE = 200;
 export const MAX_CLIENT_MSG_ID = 64;
 // A retried send can arrive after the ACK took its entry out of the outbox; the key to id mapping has to outlive it.

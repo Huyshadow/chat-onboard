@@ -17,6 +17,8 @@ export interface WorkerChatApi extends WebChatApi {
 export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>): WorkerChatApi {
   let head: Omit<WebChatSnapshot, 'messages'> = SIGNED_OUT;
   let messages = new Map<string, ChatViewMessage>();
+  // `loaded()` hands out one array until a message changes, so what is derived from it can be memoized.
+  let loadedList: readonly ChatViewMessage[] | null = null;
   let latest: StatusMessage | null = null;
   const listeners = new Set<(s: StatusMessage) => void>();
   const waiting = new Map<number, { resolve: (s: WebChatSnapshot) => void; reject: (e: Error) => void; convId: number | undefined }>();
@@ -51,11 +53,13 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         const next = new Map([...messages].filter(([, m]) => !replaced.has(m.convId)));
         for (const list of Object.values(message.byConv)) for (const m of list) next.set(m.key, m);
         messages = next;
+        loadedList = null;
         const { messages: _flat, ...rest } = message.snapshot;
         head = rest;
         return;
       }
       case 'delta':
+        loadedList = null;
         for (const key of message.remove) messages.delete(key);
         for (const m of message.upsert) messages.set(m.key, m);
         if (message.conversations) head = { ...head, conversations: message.conversations };
@@ -67,6 +71,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
           // Sign-out sends no snapshot, so `off` is the page's cue to forget the session; `signedOut` adds why.
           head = message.state === 'signedOut' ? { ...SIGNED_OUT, notice: SESSION_ENDED } : SIGNED_OUT;
           messages = new Map();
+          loadedList = null;
         } else {
           head = { ...head, state: message.state, ...(message.node !== undefined && { node: message.node }) };
         }
@@ -91,6 +96,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
 
   return {
     snapshot: (convId) => Promise.resolve(view(convId)),
+    loaded: () => (loadedList ??= [...messages.values()]),
     action(action: WebAction, convId) {
       if (action.type === 'configure') {
         post({ type: 'attach', user: action.user });

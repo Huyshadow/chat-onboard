@@ -23,7 +23,9 @@ stylesheets so browser and desktop stay aligned.
 
 Access is injected, never imported: `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
 `web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`. Desktop access
-owns history, read marking, cache, search and the preload chat API; browser access owns only a snapshot and
-the login/logout/send/retry actions, so the browser never acquires a desktop-only capability.
+owns history, read marking, cache, search and the preload chat API; browser access owns only a snapshot, the
+messages the page holds and the login/logout/send/retry actions, so the browser never acquires a desktop-only capability.
+Both platforms give the conversation list and the New chat dialog a `DirectoryPort` (IPC on desktop, the bridge's
+`/api/directory/*` routes in the browser).
 
 For the browser flow, start with `web/WebChat.tsx`, then `application/browser-chat.ts` and `web/api.ts`.

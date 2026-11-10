@@ -63,6 +63,30 @@ describe('worker chat api', () => {
     expect(await api.snapshot(1)).toEqual(expected);
   });
 
+  it('loaded() returns messages of every conversation, unsliced, including pending', () => {
+    const { worker, api } = setup();
+    const many = Array.from({ length: 305 }, (_, i) => view(stored(i + 1)));
+    const other = [view(stored(1, 2)), view(stored(2, 2))];
+    worker.emit({ type: 'snapshot', snapshot: head([], [1, 2]), byConv: { 1: many, 2: other } });
+    worker.emit({ type: 'delta', upsert: [pendingView('p1', 'pending', 2)], remove: [] });
+    const loaded = api.loaded();
+    expect(loaded).toHaveLength(305 + 2 + 1);
+    expect(loaded.map((m) => m.key)).toEqual(expect.arrayContaining(['1:1', '1:305', '2:2', 'p1']));
+    expect(loaded.filter((m) => m.convId === 2)).toHaveLength(3);
+  });
+
+  it('loaded() keeps its identity until a message changes, and is empty after the session ends', () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1))]));
+    const first = api.loaded();
+    expect(api.loaded()).toBe(first);
+    worker.emit({ type: 'delta', upsert: [view(stored(2))], remove: [] });
+    expect(api.loaded()).not.toBe(first);
+    expect(api.loaded().map((m) => m.key)).toEqual(['1:1', '1:2']);
+    worker.emit({ type: 'status', state: 'off' });
+    expect(api.loaded()).toEqual([]);
+  });
+
   it('updates a message in place when its state changes', async () => {
     const { worker, api } = setup();
     worker.emit(snapshotMessage([view(stored(1)), pendingView('p1'), pendingView('p2')]));

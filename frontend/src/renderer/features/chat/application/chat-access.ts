@@ -1,4 +1,4 @@
-import type { ChatViewAction, ChatViewSnapshot } from '@shared/domain/chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { CachedRow, ViewMessage } from './history-model';
 
 export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };
@@ -35,11 +35,13 @@ export interface DesktopChatAccess {
   cache: { open(): Promise<ChatCachePort> };
 }
 
-/** Browser only: a polled snapshot and a few actions; no history, cache, drafts or search. */
+/** Browser only: a polled snapshot and a few actions; no history, cache or drafts. */
 export interface BrowserChatAccess {
   kind: 'browser';
   snapshot(convId?: number): Promise<ChatViewSnapshot>;
   action(action: ChatViewAction, convId?: number): Promise<ChatViewSnapshot>;
+  /** Every message the page holds, all conversations, unsliced: what the list previews and the search read. */
+  loaded(): readonly ChatViewMessage[];
 }
 
 export type ChatAccess = DesktopChatAccess | BrowserChatAccess;

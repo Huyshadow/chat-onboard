@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
 import type { RailRow } from '../utils/rail-rows';
 import { LoadingState } from './LoadingState';
@@ -27,10 +28,12 @@ export interface ConversationRailProps {
   creating: boolean;
   /** Null where the platform has no message search: the box is not drawn. */
   search: RailSearch | null;
+  /** Anything a platform adds below the list, such as a note about browser sessions. */
+  footer?: ReactNode;
 }
 
 /** The conversation list both apps draw: header with New chat, an optional search box, then the rows or the search hits. */
-export function ConversationRail({ rows, selected, onSelect, onNew, creating, search }: ConversationRailProps) {
+export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, footer }: ConversationRailProps) {
   return (
     <nav aria-label="Conversations">
       <div className="chat-nav-head">
@@ -82,6 +85,7 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
           ))}
         </ul>
       )}
+      {footer}
     </nav>
   );
 }

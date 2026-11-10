@@ -1,3 +1,4 @@
+import type { ChatViewMessage } from '@shared/domain/chat-view';
 import type { ConversationTitle } from '@renderer/features/chat/application/directory-port';
 
 /** What a platform knows of a conversation from its messages. */
@@ -31,4 +32,22 @@ export function mergeRows(known: KnownConversation[] | null, titles: Conversatio
     return { convId: k.convId, title: t?.title ?? null, kind: t?.kind ?? 'group', preview: k.preview, lastTs: k.lastTs, unread: k.unread };
   });
   return [...fresh, ...listed];
+}
+
+/** What the browser knows of each conversation, from the messages the page holds: the newest sent or pending message is
+ * the preview and sets the time. The newest conversation comes first and one with no message yet goes last. The browser
+ * keeps no read state, so nothing is unread. */
+export function knownFromLoaded(conversations: number[], loaded: readonly ChatViewMessage[]): KnownConversation[] {
+  const newest = new Map<number, ChatViewMessage>();
+  for (const m of loaded) {
+    if (m.state === 'failed') continue;
+    const current = newest.get(m.convId);
+    if (!current || m.ts >= current.ts) newest.set(m.convId, m);
+  }
+  return conversations
+    .map((convId): KnownConversation => {
+      const m = newest.get(convId);
+      return { convId, preview: m?.body ?? null, lastTs: m?.ts ?? null, unread: 0 };
+    })
+    .sort((a, b) => (b.lastTs ?? -1) - (a.lastTs ?? -1));
 }

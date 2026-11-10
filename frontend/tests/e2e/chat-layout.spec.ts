@@ -18,6 +18,7 @@ test('web: long sent history scrolls inside the thread without scrolling the doc
     const page = await browser.newPage({ viewport: { width: 1280, height: 801 } });
     await page.goto(bridge.url);
     await signInWeb(page, 'alice');
+    await page.getByRole('button', { name: /^Conversation 1\b/ }).click();
     await expect(page.locator('.chat-message')).toHaveCount(60);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 801 });
@@ -25,7 +26,7 @@ test('web: long sent history scrolls inside the thread without scrolling the doc
       const messages = page.locator('.chat-messages');
       expect(await messages.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
       await messages.evaluate(el => { el.scrollTop = el.scrollHeight; });
-      await expect(page.getByText('Sent message 60', { exact: true })).toBeInViewport();
+      await expect(page.getByRole('log', { name: 'Messages' }).getByText('Sent message 60', { exact: true })).toBeInViewport();
       await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport();
       expect(await page.evaluate(() => scrollY)).toBe(0);
     }

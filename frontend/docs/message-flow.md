@@ -31,6 +31,10 @@ sends one snapshot on attach and deltas after each flush. Opening the page at
 `localhost` when the bridge printed `127.0.0.1` (or the reverse) makes the relay's
 Origin check reject the socket: open the exact printed URL.
 
+The conversation list's names, "New chat" and its people search are not chat frames: the page reaches the account
+service's directory through the bridge's fixed same-origin routes (`/api/directory/users` and `/api/directory/conversations`,
+`scripts/web/directory-bridge.ts`), so the page's CSP never has to allow another origin.
+
 A reply to a `send` action means the Worker queued the send in its durable outbox,
 not that the chat server's ACK arrived. The page later sees a delta in which the
 message changed from `pending` to `sent`. One tab per identity holds a Web Lock and
