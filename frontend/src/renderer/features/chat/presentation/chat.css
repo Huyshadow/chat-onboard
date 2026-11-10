@@ -1,3 +1,24 @@
+/* The 68px rail shows the platform tag only (icon above the word, centred under the avatar). The name and device
+   stay in the DOM, visually hidden: they are available by tooltip (the tag's title is the device id) and to screen readers. */
+.chat-rail:has(.chat-layout) > .chat-header .chat-header-text {
+  justify-items: center;
+  margin: 0;
+}
+.chat-rail:has(.chat-layout) > .chat-header .chat-header-name,
+.chat-rail:has(.chat-layout) > .chat-header .chat-header-device {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.chat-rail:has(.chat-layout) > .chat-header .platform-tag {
+  flex-direction: column;
+  height: auto;
+  padding: var(--space-1);
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+}
 /* Shared browser and desktop chat shell. */
 .chat {
   display: flex;

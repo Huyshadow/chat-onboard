@@ -68,6 +68,25 @@ describe('ChatShell', () => {
     expect(screen.getByLabelText('Account name')).toBeTruthy();
   });
 
+  it('with alwaysHeader and signed out, renders the error as an alert after the body and not in the login form', () => {
+    const { container } = render(
+      <ChatShell {...props({ signedIn: false, user: null, displayName: null, alwaysHeader: true, statusTestId: 'web-status', error: 'Bridge unavailable' })} />,
+    );
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.textContent).toBe('Bridge unavailable');
+    const form = container.querySelector('.chat-login')!;
+    expect(form.contains(alerts[0]!)).toBe(false);
+    expect(form.compareDocumentPosition(alerts[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('without alwaysHeader and signed out, the error goes to the login form and there is no second alert', () => {
+    const { container } = render(<ChatShell {...props({ signedIn: false, error: 'Invalid account name or password' })} />);
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(container.querySelector('.chat-login')!.contains(alerts[0]!)).toBe(true);
+  });
+
   it('renders the loading label while loading', () => {
     render(<ChatShell {...props({ signedIn: false, loading: 'Opening chat…' })} />);
     expect(screen.getByText('Opening chat…')).toBeTruthy();
@@ -77,11 +96,6 @@ describe('ChatShell', () => {
   it('renders the error as an alert', () => {
     render(<ChatShell {...props({ error: 'Something broke' })} />);
     expect(screen.getByRole('alert').textContent).toBe('Something broke');
-  });
-
-  it('sends the error to the login form, not a second alert, when signed out', () => {
-    render(<ChatShell {...props({ signedIn: false, error: 'Invalid account name or password' })} />);
-    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
   it('renders the banner and its action, calling onClick', () => {
@@ -107,7 +121,8 @@ describe('ChatShell', () => {
     expect(status.getAttribute('data-state')).toBe('offline');
     expect(status.getAttribute('title')).toBe('Offline');
     expect(status.querySelector('.status-dot')!.getAttribute('data-tone')).toBe('warn');
-    expect(status.querySelector('.sr-only')!.textContent).toContain('Offline · 2 unsent');
+    expect(status.querySelector('.sr-only')!.textContent).toBe('Alice Liddell Offline · 2 unsent');
+    expect(status.querySelector('.sr-only strong')!.textContent).toBe('Alice Liddell');
   });
 
   it('a long display name and device sit in single-line truncating elements', () => {

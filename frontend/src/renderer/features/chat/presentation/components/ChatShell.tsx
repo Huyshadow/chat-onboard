@@ -40,6 +40,7 @@ export function ChatShell({
   notice, error, busy, banner, onSignIn, onSignOut, rail = false, alwaysHeader = false, children,
 }: ChatShellProps) {
   const showHeader = signedIn || alwaysHeader;
+  const name = displayName ?? user ?? 'Chat Learning';
   return (
     <section aria-label="Chat" className={rail ? 'chat chat-rail' : 'chat'}>
       {showHeader && (
@@ -53,13 +54,13 @@ export function ChatShell({
             <span className="status-dot" data-tone={tone} aria-hidden="true" />
             {/* The dot is the sighted reading; the words are for screen readers and the banner below. */}
             <span className="sr-only">
-              {statusText}
+              <strong>{name}</strong> {statusText}
               {pending > 0 && ` · ${pending} unsent`}
             </span>
           </span>
           <span className="chat-header-text">
             <span className="chat-header-line">
-              <strong className="chat-header-name">{displayName ?? user ?? 'Chat Learning'}</strong>
+              <strong className="chat-header-name">{name}</strong>
               <PlatformTag platform={platform} device={device} />
             </span>
             {device !== null && <span className="chat-header-device">{device}</span>}
@@ -78,7 +79,7 @@ export function ChatShell({
       ) : loading !== null ? (
         <LoadingState label={loading} rows={3} />
       ) : (
-        <LoginForm busy={busy} error={error} notice={notice} onSubmit={onSignIn} />
+        <LoginForm busy={busy} error={alwaysHeader ? null : error} notice={notice} onSubmit={onSignIn} />
       )}
       {signedIn && banner && (
         <div className="chat-banner" data-tone={banner.tone}>
@@ -90,7 +91,7 @@ export function ChatShell({
           )}
         </div>
       )}
-      {signedIn && error && <p role="alert">{error}</p>}
+      {(signedIn || alwaysHeader) && error && <p role="alert">{error}</p>}
     </section>
   );
 }
