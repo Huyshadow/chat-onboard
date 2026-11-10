@@ -40,7 +40,7 @@ describe('ChatPanel sign-in', () => {
     api.chat.login.mockResolvedValue(ok({ ok: true }));
     api.chat.conversations.mockResolvedValue(ok({ items: [] }));
     render(<ChatPanel access={desktopAccess()} />);
-    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Opening chat…');
     await screen.findByLabelText('Account name');
     typeCredentials('  bob ', 'pw');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -76,7 +76,8 @@ describe('ChatPanel sign-in', () => {
   it('a session the server ended shows the login with the session-ended notice', async () => {
     api.chat.status.mockResolvedValue(ok({ ...OFF, state: 'signedOut' }));
     render(<ChatPanel access={desktopAccess()} />);
-    expect((await screen.findByRole('status')).textContent).toBe('Your session ended, please sign in again');
+    await screen.findByLabelText('Account name');
+    expect(screen.getByRole('status').textContent).toBe('Your session ended, please sign in again');
     expect(screen.getByLabelText('Account name')).toBeTruthy();
   });
 
@@ -122,7 +123,8 @@ describe('ChatPanel sign-in', () => {
     await flush();
     api.chat.status.mockResolvedValue(ok(OFF));
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
-    expect((await screen.findByRole('status')).textContent).toBe('Signed out on this device; the server will expire the session.');
+    await screen.findByLabelText('Account name');
+    expect(screen.getByRole('status').textContent).toBe('Signed out on this device; the server will expire the session.');
   });
 });
 

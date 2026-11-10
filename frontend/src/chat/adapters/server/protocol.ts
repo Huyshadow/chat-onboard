@@ -6,7 +6,10 @@ import { FrameType } from './frame';
 
 // Payload shapes from SRC/backend internal/proto/messages.go. Parsed loosely (extra keys allowed):
 // a newer server may add fields, and v in HELLO is what signals an incompatible change.
-export const PROTOCOL_VERSION = 1;
+// v2 because the server answers a v1 socket with the codes of old clients: `session_revoked` and `token_expired` both
+// arrive as `forbidden`, so a v1 client could neither sign out when its session ended nor swap an expired token.
+// v2 adds recall messages, DELIVERED and RECEIPT frames; this client reads an unknown frame type as nothing.
+export const PROTOCOL_VERSION = 2;
 export const SYNC_PAGE_SIZE = 200;
 
 const Seq = z.number().int().nonnegative();

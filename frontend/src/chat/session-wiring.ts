@@ -38,6 +38,8 @@ export interface SessionWiringDeps {
   connect: Connect;
   /** A valid access token for the chat server's HELLO; rejects with a `code` (`session_ended` ends the session). */
   getToken(): Promise<string>;
+  /** The account service ended the session (the client stopped for good): the host should sign out. */
+  onSignedOut?(): void;
   /** Replaces the TCP client wholesale; the desktop runtime's tests inject theirs here. */
   createClient?(opts: ClientOptions): ChatClient;
   attachments?: AttachmentWiring;
@@ -192,6 +194,7 @@ export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
       connect: deps.connect,
       onState: (state, node, mediaUrl) => {
         if (!isCurrent()) return;
+        if (state === 'signedOut') { deps.onSignedOut?.(); return; }
         // 'syncing' and 'online' come from the engine's phase; the client only knows the socket.
         if (state !== 'offline' && state !== 'connecting' && state !== 'syncing') return;
         conn.state = state;

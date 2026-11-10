@@ -8,6 +8,7 @@ import { BLOCKED_STATES, chatMessageFor, chatStateCopy, resetMessageFor, RESET_C
 import { avatarInitial, describeStatus, identityOf, statusTone } from '../utils/model';
 import { useChatCache } from '../hooks/useChatCache';
 import { useChatStatus } from '../hooks/useChatStatus';
+import { LoadingState } from './LoadingState';
 
 export function ChatPanel({ visible = true, access }: { visible?: boolean; access: DesktopRendererAccess }) {
   const [status, setStatus] = useChatStatus(access);
@@ -50,7 +51,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
     else await refresh();
   }
 
-  if (!status) return <p>Loading…</p>;
+  if (!status) return <section aria-label="Chat" className="chat"><LoadingState label="Opening chat…" rows={3} /></section>;
   const identity = identityOf(status);
   const loggedOut = status.state === 'off' || status.state === 'signedOut' || !identity;
 

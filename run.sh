@@ -1,118 +1,102 @@
 #!/usr/bin/env bash
-# Start from any directory.
-#   ./run.sh [up]   secure backend (login service on :8100, tokens enforced) + seeded accounts + Electron app
-#   ./run.sh web    trusting backend (no login) + browser UI; the browser has no login yet
-#   ./run.sh down | status
+# Start from any directory; Ctrl-C stops the browser server, backend stays up.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")" && pwd)
 export PATH="$ROOT/.tools/bin:$ROOT/.tools/go/bin:/Applications/Docker.app/Contents/Resources/bin:$PATH"
 cd "$ROOT"
-RUN="$ROOT/backend/.run"
+ENV_FILE="$ROOT/backend/.env"
+# backend/.env is git-ignored. It holds the signing key and the demo password; nothing here ever prints them.
+load_env() {
+  if [[ ! -f $ENV_FILE ]]; then
+    need openssl
+    umask 077
+    {
+      printf 'CHAT_AUTH_SECRET=%s\n' "$(openssl rand -base64 32)"
+      printf 'CHAT_DEMO_PASSWORD=%s\n' "$(openssl rand -base64 12)"
+    } >"$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    echo 'Created backend/.env with a new signing key and demo password.'
+  fi
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+}
+# demo_login_ok: true when CHAT_DEMO_PASSWORD signs the account in; the probe session is signed out again.
+demo_login_ok() {
+  local body token
+  body=$(printf '{"login":"%s","password":"%s","device_id":"run-sh-probe","platform":"cli"}' "$1" "$CHAT_DEMO_PASSWORD" \
+    | curl -s --max-time 5 -X POST http://127.0.0.1:8100/auth/login -H 'content-type: application/json' --data-binary @-) || return 1
+  token=$(printf '%s' "$body" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+  [[ -n $token ]] || return 1
+  curl -s --max-time 5 -o /dev/null -X POST http://127.0.0.1:8100/auth/logout -H "authorization: Bearer $token" || true
+}
+chat_user_add() {
+  printf '%s\n' "$CHAT_DEMO_PASSWORD" | backend/bin/chat user add "$1" --display "$2" --password-stdin 2>&1
+}
+add_demo_user() {
+  local user=$1 display out
+  display="$(printf '%s' "${user:0:1}" | tr '[:lower:]' '[:upper:]')${user:1}"
+  if out=$(chat_user_add "$user" "$display"); then return 0; fi
+  [[ $out == *'already exists'* ]] || { echo "Could not add $user: $out" >&2; exit 1; }
+  demo_login_ok "$user" && return 0
+  (cd backend && docker compose exec -T postgres psql -U chat -d chat -q -c "UPDATE users SET login_name_norm = NULL, password_hash = NULL WHERE user_id = '$user'" >/dev/null)
+  out=$(chat_user_add "$user" "$display") || { echo "Could not reset $user: $out" >&2; exit 1; }
+  echo "Reset $user to CHAT_DEMO_PASSWORD."
+}
 need() { command -v "$1" >/dev/null || { echo "Missing $1. See README.md prerequisites." >&2; exit 1; }; }
 ready() { curl -fsS --max-time 2 "http://127.0.0.1:$1/readyz" >/dev/null 2>&1; }
-backend_ready() { ready 8001 && ready 8002 && ready 9101 && ready 9102; }
-
-# secret NAME: a random value kept in the gitignored backend/.run/, created once (mode 600).
-secret() {
-  mkdir -p "$RUN"
-  [[ -s "$RUN/$1" ]] || (umask 077; openssl rand -hex 24 >"$RUN/$1")
-  cat "$RUN/$1"
-}
-
-# start_backend secure|trusting: reuse a ready backend only if it runs in the wanted mode.
-start_backend() {
-  local mode=$1 has_auth=false
-  ready 8100 && has_auth=true
-  if backend_ready; then
-    if [[ $mode == secure && $has_auth == false ]] || [[ $mode == trusting && $has_auth == true ]]; then
-      echo "A backend is already running in the other mode. Run ./run.sh down first." >&2
-      exit 1
-    fi
-    echo 'Backend already ready; reusing it.'
-  else
-    for port in 7001 7002 8001 8002 8100 9101 9102; do
-      if nc -z 127.0.0.1 "$port" 2>/dev/null; then
-        echo "Port $port is in use by a partial or existing backend. Run ./run.sh down before retrying." >&2
-        exit 1
-      fi
-    done
-    if [[ $mode == secure ]]; then
-      CHAT_AUTH_SECRET=$(secret auth-secret) bash backend/scripts/demo.sh up
-    else
-      bash backend/scripts/demo.sh up
-    fi
-  fi
-  local want=(8001 8002 9101 9102) ok=false
-  [[ $mode == secure ]] && want+=(8100)
-  for ((attempt=0; attempt<60; attempt++)); do
-    ok=true
-    for p in "${want[@]}"; do ready "$p" || ok=false; done
-    [[ $ok == true ]] && break
-    sleep 1
-  done
-  [[ $ok == true ]] || { echo 'Backend readiness timed out; inspect backend/.run/*.log.' >&2; exit 1; }
-  # Membership is seeded by migrate; INBOX also needs an entry to show an empty chat.
-  # NX preserves the ordering of an existing conversation without inserting a message.
-  for demo_user in alice bob; do
-    (cd backend && docker compose exec -T redis redis-cli ZADD "inbox:{$demo_user}" NX 0 1 >/dev/null)
-  done
-}
-
-# seed_accounts: give alice, bob and carol a login. The password is $CHAT_DEMO_PASSWORD, else a
-# random one kept in backend/.run/demo-password; it goes to `chat user add` on stdin only.
-seed_accounts() {
-  local pw=${CHAT_DEMO_PASSWORD:-$(secret demo-password)} u out
-  for u in alice bob carol; do
-    # A second run finds the account already there; any other failure is real.
-    if ! out=$(printf '%s\n' "$pw" | (cd backend && bin/chat user add "$u" --password-stdin) 2>&1) && [[ $out != *'already exists'* ]]; then
-      echo "Could not create account $u: $out" >&2
-      exit 1
-    fi
-  done
-  if [[ -n ${CHAT_DEMO_PASSWORD:-} ]]; then
-    echo 'Accounts alice, bob, carol: password is $CHAT_DEMO_PASSWORD.'
-  else
-    echo 'Accounts alice, bob, carol: password is in backend/.run/demo-password.'
-  fi
-}
-
 case "${1:-up}" in
-  up|web)
-    for tool in node pnpm go docker curl nc openssl; do need "$tool"; done
+  up)
+    for tool in node pnpm go docker curl nc; do need "$tool"; done
     docker info >/dev/null 2>&1 || { echo 'Start Docker Desktop first.' >&2; exit 1; }
     docker compose version >/dev/null
-    mode=secure; [[ ${1:-up} == web ]] && mode=trusting
-    start_backend "$mode"
+    load_env
+    if ready 8001 && ready 8002 && ready 9101 && ready 9102 && ready 8100; then
+      echo 'Backend already ready; reusing it.'
+    else
+      for port in 7001 7002 8001 8002 8100 9101 9102; do
+        if nc -z 127.0.0.1 "$port" 2>/dev/null; then
+          echo "Port $port is in use by a partial or existing backend. Run ./run.sh down before retrying." >&2
+          exit 1
+        fi
+      done
+      bash backend/scripts/demo.sh up
+    fi
+    backend_ready=false
+    for ((attempt=0; attempt<60; attempt++)); do
+      if ready 8001 && ready 8002 && ready 9101 && ready 9102 && ready 8100; then backend_ready=true; break; fi
+      sleep 1
+    done
+    [[ $backend_ready == true ]] || { echo 'Backend readiness timed out; inspect backend/.run/*.log.' >&2; exit 1; }
+    # Membership is seeded by migrate; INBOX also needs an entry to show an empty chat.
+    # NX preserves the ordering of an existing conversation without inserting a message.
+    for demo_user in alice bob; do
+      (cd backend && docker compose exec -T redis redis-cli ZADD "inbox:{$demo_user}" NX 0 1 >/dev/null)
+    done
+    # The demo accounts. A new database gets them with CHAT_DEMO_PASSWORD; an existing one that holds
+    # them under another password (an older run) gets them reset, because these two are demo-only.
+    for demo_user in alice bob carol; do add_demo_user "$demo_user"; done
+    echo 'Sign in as alice, bob or carol; the password is CHAT_DEMO_PASSWORD in backend/.env'
     cd frontend
     if [[ ! -d node_modules ]]; then pnpm install --frozen-lockfile; fi
-    if [[ $mode == secure && ! -d node_modules/electron/dist ]]; then
-      echo 'Downloading the Electron binary (pnpm skips its install script).'
-      node node_modules/electron/install.js
-    fi
-    if [[ $mode == secure ]]; then
-      (cd "$ROOT"; seed_accounts)
-      echo 'Desktop app: chat servers localhost:7001,7002 · login service http://127.0.0.1:8100'
-      exec env CHAT_SERVER=127.0.0.1:7001,127.0.0.1:7002 CHAT_AUTH_URL=http://127.0.0.1:8100 pnpm start
-    fi
-    echo 'Frontend: http://127.0.0.1:4173 · chat server: localhost:7001 (no login)'
-    # The browser relay needs its one chat server; a frontend/.env, if present, overrides this.
-    exec env DESKFLOW_CHAT_SERVER="${DESKFLOW_CHAT_SERVER:-localhost:7001}" pnpm web
+    echo 'Frontend: http://127.0.0.1:4173 · chat servers: 127.0.0.1:7001,127.0.0.1:7002 · accounts: 127.0.0.1:8100'
+    exec pnpm web
     ;;
   down)
     need docker
     bash backend/scripts/demo.sh down
-    echo 'Backend stopped; database containers retained. Stop the app with Ctrl-C in its terminal.'
+    echo 'Backend stopped; database containers retained. Stop the frontend with Ctrl-C in its terminal.'
     ;;
   status)
     failed=0
-    for port in 8001 8002 9101 9102; do
+    for port in 8001 8002 8100 9101 9102; do
       if ready "$port"; then echo "Backend :$port ready"; else echo "Backend :$port unavailable"; failed=1; fi
     done
-    if ready 8100; then echo 'Login service :8100 ready (secure mode)'; else echo 'Login service :8100 not running (trusting mode, or backend down)'; fi
     if curl -fsS --max-time 2 http://127.0.0.1:4173/api/config >/dev/null; then
-      echo 'Web frontend http://127.0.0.1:4173 ready'
-    else echo 'Web frontend not running'; fi
+      echo 'Frontend http://127.0.0.1:4173 ready'
+    else echo 'Frontend unavailable'; failed=1; fi
     exit "$failed"
     ;;
-  *) echo 'Usage: ./run.sh [up|web|down|status]' >&2; exit 2 ;;
+  *) echo 'Usage: ./run.sh [up|down|status]' >&2; exit 2 ;;
 esac

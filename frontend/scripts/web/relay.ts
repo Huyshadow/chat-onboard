@@ -3,19 +3,24 @@ import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { MAX_FRAME } from '@chat/adapters/server/frame';
+import type { ChatAddress } from '@chat/adapters/server/client-core';
 import { chatServerAddress, parseServerList } from '@chat/adapters/server/server-list';
 
 const HIGH_WATER = 4 * MAX_FRAME;
 
 export { chatServerAddress, parseServerList };
 
-/** Relays raw bytes between `/relay` WebSockets and the one configured chat server. The browser never
- * picks the target: the query string is ignored. Returns a function that detaches the relay. */
+/** `host:port` as the config lists it and the Worker echoes it back in `?server=` (IPv6 in brackets). */
+export const addressKey = (a: ChatAddress): string => `${a.host.includes(':') ? `[${a.host}]` : a.host}:${a.port}`;
+
+/** Relays raw bytes between `/relay` WebSockets and the configured chat servers. The browser never names a
+ * target of its own: `?server=host:port` must be one of the configured entries (it selects the one to fail
+ * over to), and without it the first is used. Returns a function that detaches the relay. */
 export function attachRelay(
   server: http.Server,
-  opts: { url: () => string; chatServer: string; log?: (event: string, fields: object) => void; connect?: typeof net.connect },
+  opts: { url: () => string; servers: ChatAddress[]; log?: (event: string, fields: object) => void; connect?: typeof net.connect },
 ): () => void {
-  const target = chatServerAddress(opts.chatServer);
+  const byKey = new Map(opts.servers.map((a) => [addressKey(a), a]));
   const connect = opts.connect ?? net.connect;
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME + 4 });
 
@@ -25,7 +30,7 @@ export function attachRelay(
     socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy());
   }
 
-  function pipe(ws: WebSocket) {
+  function pipe(ws: WebSocket, target: ChatAddress) {
     const tcp = connect({ host: target.host, port: target.port });
 
     // Browser → TCP: while the socket is full, hold the rest here and stop reading the WebSocket.
@@ -66,15 +71,18 @@ export function attachRelay(
 
   const onUpgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = opts.url();
-    const path = new URL(req.url ?? '/', 'http://relay.invalid').pathname;
+    const parsed = new URL(req.url ?? '/', 'http://relay.invalid');
+    const wanted = parsed.searchParams.get('server');
+    const target = wanted === null ? opts.servers[0] : byKey.get(wanted);
     const reason =
-      path !== '/relay' ? 'path'
+      parsed.pathname !== '/relay' ? 'path'
       : req.headers.origin !== url ? 'origin'
       : req.headers.host !== new URL(url).host ? 'host'
       : req.headers['sec-fetch-site'] === 'cross-site' ? 'site'
+      : target === undefined ? 'target'
       : undefined;
-    if (reason) { refuse(socket, reason); return; }
-    wss.handleUpgrade(req, socket, head, pipe);
+    if (reason || !target) { refuse(socket, reason ?? 'target'); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => pipe(ws, target));
   };
   server.on('upgrade', onUpgrade);
   return () => {

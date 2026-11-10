@@ -46,7 +46,7 @@ describe('browser chat coordinator', () => {
   it('an older poll cannot replace a newer action result', async () => {
     const f = fixture();
     const polling = f.coordinator.poll();
-    const acting = f.coordinator.act({ type: 'configure', user: 'alice', server: 'localhost:7001' });
+    const acting = f.coordinator.act({ type: 'configure', user: 'alice' });
     f.actions[0]!.reply.resolve(online([1], 'fresh'));
     await acting;
     f.snapshots[0]!.reply.resolve(SIGNED_OUT);

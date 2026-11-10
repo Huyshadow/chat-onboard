@@ -67,7 +67,7 @@ describe('WebSocket to TCP relay behind the web server', () => {
     cs = fakeServer('cs-relay-test', new Map([[1, []]]));
     csPort = await cs.listen();
     logs = [];
-    bridge = await startWebServer({ port: 0, assetsDir: root, chatServer: `localhost:${csPort}`, log: (event, fields) => { logs.push([event, fields]); } });
+    bridge = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList(`localhost:${csPort}`), authUrl: 'http://127.0.0.1:1', log: (event, fields) => { logs.push([event, fields]); } });
   });
   afterEach(async () => { await bridge?.close(); await cs?.close(); await rm(root, { recursive: true, force: true }); });
 
@@ -98,6 +98,20 @@ describe('WebSocket to TCP relay behind the web server', () => {
     expect(seen).not.toHaveBeenCalled();
     socket.close();
     await new Promise<void>((resolve) => other.close(() => resolve()));
+  });
+
+  it('connects to the configured server named in ?server= and refuses any other', async () => {
+    const named = new WebSocket(`${bridge.url.replace('http:', 'ws:')}/relay?server=127.0.0.1:${csPort}`, { headers: { Origin: bridge.url } });
+    await new Promise<void>((resolve, reject) => { named.once('open', resolve); named.once('error', reject); });
+    named.close();
+    const status = await new Promise<number>((resolve, reject) => {
+      const socket = new WebSocket(`${bridge.url.replace('http:', 'ws:')}/relay?server=127.0.0.1:9`, { headers: { Origin: bridge.url } });
+      socket.once('unexpected-response', (_req, res) => { res.resume(); resolve(res.statusCode ?? 0); });
+      socket.once('open', () => reject(new Error('upgrade was accepted')));
+      socket.once('error', () => undefined);
+    });
+    expect(status).toBe(403);
+    expect(logs).toContainEqual(['chat.relay_rejected', { reason: 'target' }]);
   });
 
   it('rejects a cross-origin upgrade and logs why', async () => {
@@ -162,7 +176,7 @@ describe('WebSocket to TCP relay behind the web server', () => {
   });
 
   it('serves the relay target at /api/config and widens the CSP for the loopback WebSocket', async () => {
-    expect(await (await fetch(`${bridge.url}/api/config`)).json()).toEqual({ chatServer: `localhost:${csPort}` });
+    expect(await (await fetch(`${bridge.url}/api/config`)).json()).toEqual({ chatServers: [`127.0.0.1:${csPort}`] });
     const csp = (await fetch(bridge.url)).headers.get('content-security-policy') ?? '';
     const port = new URL(bridge.url).port;
     expect(csp).toContain(`connect-src 'self' ws://127.0.0.1:${port}`);
@@ -198,7 +212,7 @@ describe('relay backpressure', () => {
     await listen(server);
     url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
     stub = stubTcp();
-    detach = attachRelay(server, { url: () => url, chatServer: 'localhost:1', connect: (() => stub) as unknown as typeof net.connect });
+    detach = attachRelay(server, { url: () => url, servers: parseServerList('localhost:1'), connect: (() => stub) as unknown as typeof net.connect });
   });
   afterEach(async () => {
     detach();

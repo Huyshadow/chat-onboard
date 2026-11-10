@@ -2,10 +2,13 @@ import type { ByteSocket, Connect } from './socket';
 
 const OPEN = 1;
 
-/** Browser `ByteSocket` over a WebSocket to the bridge relay. The relay owns the target, so the host and port the client passes are ignored. */
+/** Browser `ByteSocket` over a WebSocket to the bridge relay. The relay owns the targets: the server the client
+ * wants goes along as `?server=host:port` and is honoured only if it is one the bridge was configured with. */
 export function wsConnect(relayUrl: string, WebSocketImpl: typeof WebSocket = WebSocket): Connect {
-  return (): ByteSocket => {
-    const ws = new WebSocketImpl(relayUrl);
+  return (port, host): ByteSocket => {
+    const target = new URL(relayUrl);
+    target.searchParams.set('server', `${host.includes(':') ? `[${host}]` : host}:${port}`);
+    const ws = new WebSocketImpl(target.href);
     ws.binaryType = 'arraybuffer';
     let destroyed = false;
     ws.addEventListener('close', () => { destroyed = true; });

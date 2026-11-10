@@ -8,30 +8,62 @@ Prerequisites: Node 24, pnpm 10.33.0, Go 1.26.10 or newer, Docker Desktop
 running with Docker Compose, curl and openssl. Install pnpm with `npm install -g pnpm@10.33.0`.
 
 ```sh
-./run.sh        # secure backend + login service + Electron app
-./run.sh web    # trusting backend, no login + browser UI (the browser has no login yet)
+./run.sh
 ```
 
-`./run.sh` prepares everything it needs: it builds the backend, starts PostgreSQL/Redis,
-two core and two TCP nodes and the login service (`chat auth`, :8100) with a random signing
-secret kept in `backend/.run/auth-secret`, applies migrations, creates the accounts `alice`,
-`bob` and `carol` (password in `backend/.run/demo-password`, or `$CHAT_DEMO_PASSWORD` if set),
-installs frontend dependencies and the Electron binary if missing, and opens the desktop app.
-Sign in as `alice`; run a second copy with another `--user-data-dir` for `bob`. Use **New chat**
-to find people and start a direct chat or a group.
+This builds the backend, starts PostgreSQL/Redis, two core/TCP nodes and the
+account service (`chat auth`, port 8100), applies migrations, waits for readiness,
+lists the empty demo Conversation 1 for Alice and Bob, creates the demo accounts (`alice`, `bob`, `carol`),
+then builds and serves the browser frontend.
+Open <http://127.0.0.1:4173> and sign in as `alice`; use **New chat** to find people and start a direct chat or a group; use a separate browser profile
+(or the Electron app) for `bob`. Conversation 1 contains Alice and Bob.
 
-The two modes cannot share a running backend: `./run.sh` refuses to reuse one started in the
-other mode, so run `./run.sh down` when switching.
+## Signing in
+
+Accounts have a name and a password; the apps never ask for a server. The first
+`./run.sh` writes `backend/.env` (git-ignored, mode 600) with a random
+`CHAT_AUTH_SECRET` (signs the access tokens) and `CHAT_DEMO_PASSWORD` (the password
+of `alice`, `bob` and `carol`). Read it from that file; nothing prints it. An older database
+that holds one of them under a different password is reset to it on launch.
+
+Sign-in gives a 15-minute access token and a 7-day session. The browser keeps the
+session in an HttpOnly cookie, Electron in the OS keychain, and both sign out
+everywhere the account is used when you sign out. The apps find the chat servers
+and the account service through `CHAT_SERVER` (default `127.0.0.1:7001,127.0.0.1:7002`,
+tried in turn) and `CHAT_AUTH_URL` (default `http://127.0.0.1:8100`).
+
+Operator commands (run in `backend/` with `set -a; source .env; set +a`):
+
+```sh
+printf '%s\n' "$PASSWORD" | bin/chat user add carol --display Carol --password-stdin
+bin/chat user disable bob   # revokes bob's sessions and closes his live connections
+bin/chat user enable bob    # bob can sign in again
+```
 
 ```sh
 ./run.sh status
 ./run.sh down
 ```
 
-Ctrl-C in the launch terminal stops the app. `down` stops the backend and database
-containers without deleting them. PostgreSQL currently uses the container's writable layer:
-**do not delete its container** if you need its data. Logs are in `backend/.run/`.
+Ctrl-C in the launch terminal stops the frontend. `down` stops the backend and
+database containers without deleting the containers. PostgreSQL keeps its data in the
+named Docker volume `backend_postgres_data`, so accounts and chats survive removing the
+container; `docker compose down -v` or `docker volume rm` deletes them. Redis (inbox order)
+has no named volume and starts empty if its container is removed.
+An existing healthy backend is reused; a partially running backend must be stopped
+before starting again. Logs are in `backend/.run/` and the frontend terminal.
+
+For Electron, run `cd frontend && pnpm start` in another terminal while the backend runs (it signs in the same way).
 The default launcher runs in direct mode; Kafka is optional and has its own backend demos.
+
+## Demo for an audience
+
+With `./run.sh` running in one terminal, run `cd frontend && pnpm demo:auth` in another. The Electron app takes the
+left half of the screen and a browser the right half, and both walk through nine steps against the real stack: a wrong
+password, two people signing in, a chat, a reload, signing out on one device while the other stays online, an operator
+disabling and re-enabling an account, restarting the app, and too many wrong passwords. Each step puts its title on both
+windows. `DEMO_PAUSE_MS` (default 3000) sets the pause between steps and `DEMO_SLOWMO_MS` (default 600) the delay before
+each click; `DEMO_PAUSE_MS=6000 pnpm demo:auth` is slower, `DEMO_PAUSE_MS=0 DEMO_SLOWMO_MS=0 pnpm demo:auth` is a quick check.
 
 ## Check the code
 

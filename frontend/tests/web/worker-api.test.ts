@@ -5,6 +5,7 @@ import { createWorkerChatApi } from '../../src/renderer/features/chat/adapters/w
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 import type { OutboxEntry, StoredMessage } from '../../src/shared/domain/chat-domain';
 import { MAX_SNAPSHOT_MESSAGES } from '../../src/shared/limits';
+import { SESSION_ENDED } from '../../src/shared/domain/auth-copy';
 import { SIGNED_OUT } from '../../src/shared/web-chat';
 import type { FromWorker, ToWorker } from '../../src/shared/web-worker-protocol';
 
@@ -113,6 +114,13 @@ describe('worker chat api', () => {
     expect(await api.snapshot(1)).toEqual(SIGNED_OUT);
   });
 
+  it('returns to the signed-out view with the session-ended notice when the account service ends the session', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1))]));
+    worker.emit({ type: 'status', state: 'signedOut' });
+    expect(await api.snapshot(1)).toEqual({ ...SIGNED_OUT, notice: SESSION_ENDED });
+  });
+
   it('reports every status to subscribers, replays the latest one, and stops after unsubscribe', () => {
     const { worker, api } = setup();
     const seen: string[] = [];
@@ -159,10 +167,10 @@ describe('worker chat api', () => {
 
   it('attaches on configure and signs out without clearing local data', async () => {
     const { worker, api } = setup();
-    await api.action({ type: 'configure', user: 'alice', server: 'localhost:7001' });
+    await api.action({ type: 'configure', user: 'alice' });
     await api.action({ type: 'signOut' });
     expect(worker.posted).toEqual([
-      { type: 'attach', user: 'alice', server: 'localhost:7001' },
+      { type: 'attach', user: 'alice' },
       { type: 'signOut', clearLocal: false },
     ]);
   });

@@ -1,4 +1,5 @@
 import { MAX_SNAPSHOT_MESSAGES } from '@shared/limits';
+import { SESSION_ENDED } from '@shared/domain/auth-copy';
 import type { ChatViewMessage } from '@shared/domain/chat-view';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ToWorker } from '@shared/web-worker-protocol';
@@ -62,9 +63,9 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       case 'status':
         if (message.state === 'elsewhere' || message.state === 'error') {
           // The Worker keeps its state; the gate decides what the page shows meanwhile.
-        } else if (message.state === 'off') {
-          // Sign-out sends no snapshot, so `off` is the page's cue to forget the session.
-          head = SIGNED_OUT;
+        } else if (message.state === 'off' || message.state === 'signedOut') {
+          // Sign-out sends no snapshot, so `off` is the page's cue to forget the session; `signedOut` adds why.
+          head = message.state === 'signedOut' ? { ...SIGNED_OUT, notice: SESSION_ENDED } : SIGNED_OUT;
           messages = new Map();
         } else {
           head = { ...head, state: message.state, ...(message.node !== undefined && { node: message.node }) };
@@ -92,7 +93,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     snapshot: (convId) => Promise.resolve(view(convId)),
     action(action: WebAction, convId) {
       if (action.type === 'configure') {
-        post({ type: 'attach', user: action.user, server: action.server });
+        post({ type: 'attach', user: action.user });
         return Promise.resolve(view(convId));
       }
       if (action.type === 'signOut') {

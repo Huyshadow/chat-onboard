@@ -26,8 +26,7 @@ export interface ChatViewSnapshot {
 }
 
 export type ChatViewAction =
-  | { type: 'configure'; user: string; server: string }
-  | { type: 'login'; login: string; password: string }
+  | { type: 'configure'; user: string }
   | { type: 'send'; convId: number; body: string; requestKey: string }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'signOut' };

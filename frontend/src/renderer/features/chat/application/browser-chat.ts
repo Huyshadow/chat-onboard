@@ -2,7 +2,7 @@ import type { ChatViewAction, ChatViewSnapshot } from '@shared/domain/chat-view'
 import type { BrowserChatAccess } from './chat-access';
 
 export type BrowserAction =
-  | { type: 'configure'; user: string; server: string }
+  | { type: 'configure'; user: string }
   | { type: 'send'; body: string }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'signOut' };

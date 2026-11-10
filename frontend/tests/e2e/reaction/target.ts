@@ -4,6 +4,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test';
 import type { E2EBootstrap, ReactionHarnessClient } from '../../helpers/reaction/contract';
 import { startWebServer } from '../../../scripts/web/server';
 import { installProbes } from './probes';
+import { webOptions } from '../../helpers/web-accounts';
 
 declare global {
   interface Window {
@@ -25,7 +26,7 @@ export async function startTarget(): Promise<Target> {
     throw new Error(`web client build not found at ${ASSETS_DIR}/index.html; run \`pnpm web:build\` first`);
   }
   // The harness never uses the relay; it signs in over the HTTP bridge with its own server, so the relay target is a placeholder.
-  const server = await startWebServer({ assetsDir, chatServer: 'localhost:1', port: 0 });
+  const server = await startWebServer(webOptions('localhost:1', assetsDir));
   return { url: server.url, close: () => server.close() };
 }
 
