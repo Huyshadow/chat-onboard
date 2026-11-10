@@ -29,6 +29,7 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
       state: ended ? 'signedOut' : (blocked ?? worker.state),
       node: worker.node,
       user: chat?.user ?? null,
+      device: chat?.device ?? null,
       pending: worker.pending,
       ...(storageWarning && { storageWarning }),
     };

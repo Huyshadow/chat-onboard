@@ -26,6 +26,7 @@ export const ChatStatus = z
     state: ChatState,
     node: z.string().max(128).nullable(),
     user: ChatUser.nullable(),
+    device: z.string().max(128).nullable(),
     pending: z.number().int().nonnegative(),
     storageWarning: z.literal('draft_cleanup_incomplete').optional(),
   })
