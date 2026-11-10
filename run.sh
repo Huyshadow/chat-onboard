@@ -110,7 +110,8 @@ case "${1:-up}" in
       sleep 1
     done
     echo 'Starting the Electron app (skip it with NO_DESKTOP=1 ./run.sh)'
-    pnpm start & desktop_pid=$!
+    # </dev/null: electron-forge reads the terminal, and a background process group that does is stopped (SIGTTIN).
+    pnpm start </dev/null & desktop_pid=$!
     wait "$web_pid"
     ;;
   down)
