@@ -6,6 +6,7 @@ import { AuthError, type AuthClient, type TokenSet } from '../../src/chat/adapte
 /** Set by the live runner, which signs in to a real `chat auth`; without it the specs use the fake accounts below. */
 const LIVE_PASSWORD = process.env.DESKFLOW_WEB_E2E_PASSWORD;
 const LIVE_AUTH_URL = process.env.CHAT_AUTH_URL;
+const LIVE_SERVER = process.env.DESKFLOW_WEB_E2E_SERVER;
 export const E2E_PASSWORD = LIVE_PASSWORD ?? 'e2e-password';
 
 /** An account service that knows every account name and one shared password, rotating refresh tokens like the real one. */
@@ -31,9 +32,10 @@ export function fakeAccounts(): AuthClient {
   };
 }
 
-/** Options for `startWebServer`: the given chat server and either the fake accounts or, in the live runner, the real ones. */
+/** Options for `startWebServer`: the given chat server and either the fake accounts or, for the live runner's own chat
+ * server only, the real ones (specs that bring a fake chat server keep the fake accounts). */
 export function webOptions(server: string, assetsDir: string): Parameters<typeof startWebServer>[0] {
-  const live = LIVE_PASSWORD !== undefined && LIVE_AUTH_URL !== undefined;
+  const live = LIVE_PASSWORD !== undefined && LIVE_AUTH_URL !== undefined && server === LIVE_SERVER;
   return {
     assetsDir, chatServers: parseServerList(server), port: 0,
     authUrl: live ? LIVE_AUTH_URL : 'http://127.0.0.1:1',

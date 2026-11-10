@@ -21,6 +21,8 @@ case ${1:-all} in
     go test -tags e2e -p 1 -count=1 -json -timeout 90m ./e2e/ > "$APP/.run/live/backend-e2e.jsonl"
     ;;
   ui)
+    # Ports are overridable so a second runner (or a lab run) holding the defaults does not block this one.
+    ui_core_port=${UI_CORE_PORT:-18001} ui_cs_port=${UI_CS_PORT:-17001} ui_admin_port=${UI_ADMIN_PORT:-19101} ui_auth_port=${UI_AUTH_PORT:-18100}
     go build -o "$APP/.run/live/chat" ./cmd/chat
     # This database is exclusive to this runner; no demo DB is reset or seeded.
     if ! docker compose exec -T postgres psql -U chat -tAc "SELECT 1 FROM pg_database WHERE datname='chat_ui_test'" | grep -q 1; then
@@ -34,17 +36,28 @@ case ${1:-all} in
     for ui_user in alice bob; do
       docker compose exec -T redis redis-cli -n "$CHAT_REDIS_DB" ZADD "inbox:{$ui_user}" NX 0 1 >/dev/null
     done
-    ui_core_pid= ui_cs_pid=
+    # Sign-in is real here: a throwaway signing key and password, a `chat auth` on its own port, and the two
+    # accounts the specs use. Nothing is written to disk or printed.
+    export CHAT_AUTH_SECRET="$(openssl rand -base64 32)"
+    export DESKFLOW_WEB_E2E_PASSWORD="$(openssl rand -base64 12)"
+    # The accounts of an earlier run keep the earlier password: clear their logins in this exclusive database first.
+    docker compose exec -T postgres psql -U chat -d chat_ui_test -q -c "UPDATE users SET login_name_norm = NULL, password_hash = NULL WHERE user_id IN ('alice', 'bob')" >/dev/null
+    for ui_user in alice bob; do
+      printf '%s\n' "$DESKFLOW_WEB_E2E_PASSWORD" | "$APP/.run/live/chat" user add "$ui_user" --password-stdin >/dev/null
+    done
+    ui_core_pid= ui_cs_pid= ui_auth_pid=
     cleanup() {
+      if [[ -n $ui_auth_pid ]]; then kill "$ui_auth_pid" 2>/dev/null || true; wait "$ui_auth_pid" 2>/dev/null || true; fi
       if [[ -n $ui_cs_pid ]]; then kill "$ui_cs_pid" 2>/dev/null || true; wait "$ui_cs_pid" 2>/dev/null || true; fi
       if [[ -n $ui_core_pid ]]; then kill "$ui_core_pid" 2>/dev/null || true; wait "$ui_core_pid" 2>/dev/null || true; fi
     }
     trap cleanup EXIT INT TERM
-    "$APP/.run/live/chat" core --node ui-core --listen 127.0.0.1:18001 --media-dir "$APP/.run/live/ui-media" > "$APP/.run/live/ui-core.log" 2>&1 & ui_core_pid=$!
-    "$APP/.run/live/chat" cs --node ui-cs --listen 127.0.0.1:17001 --admin 127.0.0.1:19101 --core http://127.0.0.1:18001 > "$APP/.run/live/ui-cs.log" 2>&1 & ui_cs_pid=$!
+    "$APP/.run/live/chat" core --node ui-core --listen 127.0.0.1:$ui_core_port --media-dir "$APP/.run/live/ui-media" > "$APP/.run/live/ui-core.log" 2>&1 & ui_core_pid=$!
+    "$APP/.run/live/chat" cs --node ui-cs --listen 127.0.0.1:$ui_cs_port --admin 127.0.0.1:$ui_admin_port --core http://127.0.0.1:$ui_core_port > "$APP/.run/live/ui-cs.log" 2>&1 & ui_cs_pid=$!
+    "$APP/.run/live/chat" auth --listen 127.0.0.1:$ui_auth_port > "$APP/.run/live/ui-auth.log" 2>&1 & ui_auth_pid=$!
     ui_ready=false
     for ((attempt=0; attempt<120; attempt++)); do
-      if curl --silent --fail http://127.0.0.1:18001/readyz >/dev/null && curl --silent --fail http://127.0.0.1:19101/readyz >/dev/null; then ui_ready=true; break; fi
+      if curl --silent --fail http://127.0.0.1:$ui_core_port/readyz >/dev/null && curl --silent --fail http://127.0.0.1:$ui_admin_port/readyz >/dev/null && curl --silent --fail http://127.0.0.1:$ui_auth_port/readyz >/dev/null; then ui_ready=true; break; fi
       sleep 0.5
     done
     if [[ $ui_ready != true ]]; then echo 'UI backend failed readiness; inspect .run/live/ui-*.log' >&2; exit 1; fi
@@ -54,7 +67,7 @@ case ${1:-all} in
     pnpm web:build
     pnpm exec vite build --config vite.idb-conformance.config.ts
     pnpm exec electron-forge package
-    DESKFLOW_WEB_E2E_SERVER=localhost:17001 pnpm exec playwright test > ".run/live/electron-direct-e2e.log" 2>&1
+    CHAT_SERVER=127.0.0.1:$ui_cs_port CHAT_AUTH_URL=http://127.0.0.1:$ui_auth_port DESKFLOW_WEB_E2E_SERVER=localhost:$ui_cs_port pnpm exec playwright test "${@:2}" > ".run/live/electron-direct-e2e.log" 2>&1
     ;;
   all)
     bash "$APP/scripts/test-live.sh" up
@@ -63,5 +76,5 @@ case ${1:-all} in
     bash "$APP/scripts/test-live.sh" ui
     ;;
   down) docker compose stop ;;
-  *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui|all|down]' >&2; exit 2 ;;
+  *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui [playwright args]|all|down]' >&2; exit 2 ;;
 esac

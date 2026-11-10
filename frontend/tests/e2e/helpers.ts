@@ -13,7 +13,7 @@ export const E2E_PASSWORD = process.env.DESKFLOW_WEB_E2E_PASSWORD ?? 'e2e-passwo
 /** `chatPort`: the fake chat server on loopback. The app's chat servers and account service are its own (CHAT_SERVER,
  * CHAT_AUTH_URL), so they are given here, at launch, and never typed into the window. */
 export async function launchApp(
-  opts: { userDataDir?: string; chatPort?: number } = {},
+  opts: { userDataDir?: string; chatPort?: number; live?: { chatServer: string; authUrl: string } } = {},
 ): Promise<{ app: ElectronApplication; page: Page; userDataDir: string }> {
   const userDataDir = opts.userDataDir ?? (await mkdtemp(path.join(os.tmpdir(), 'df-ud-')));
   // colorScheme: null turns off Playwright's default light emulation, which would otherwise pin
@@ -23,7 +23,8 @@ export async function launchApp(
   const executablePath = process.platform === 'darwin'
     ? path.resolve(`out/Chat Learning-darwin-${process.arch}/Chat Learning.app/Contents/MacOS/Chat Learning`)
     : path.resolve(`out/Chat Learning-${process.platform}-${process.arch}/${process.platform === 'win32' ? 'Chat Learning.exe' : 'Chat Learning'}`);
-  const auth = await fakeAuth(E2E_PASSWORD);
+  // `live`: a real stack (the side-by-side demo). Otherwise the app talks to a fake account service of this process.
+  const auth = opts.live ? null : await fakeAuth(E2E_PASSWORD);
   const app = await electron.launch({
     ...(packaged && { executablePath }),
     args: [...(packaged ? [] : ['.']), `--user-data-dir=${userDataDir}`, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])],
@@ -31,12 +32,12 @@ export async function launchApp(
     env: {
       ...(process.env as Record<string, string>),
       DESKFLOW_LOG_LEVEL: 'debug',
-      CHAT_AUTH_URL: auth.url,
+      CHAT_AUTH_URL: opts.live?.authUrl ?? auth!.url,
       // Without a chat server the app has none to dial: a closed loopback port, never a real backend that may be running.
-      CHAT_SERVER: `127.0.0.1:${opts.chatPort ?? 9}`,
+      CHAT_SERVER: opts.live?.chatServer ?? `127.0.0.1:${opts.chatPort ?? 9}`,
     },
   });
-  app.on('close', () => void auth.close());
+  app.on('close', () => void auth?.close());
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   return { app, page, userDataDir };
