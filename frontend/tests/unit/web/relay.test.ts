@@ -67,7 +67,7 @@ describe('WebSocket to TCP relay behind the web server', () => {
     cs = fakeServer('cs-relay-test', new Map([[1, []]]));
     csPort = await cs.listen();
     logs = [];
-    bridge = await startWebServer({ port: 0, assetsDir: root, chatServer: `localhost:${csPort}`, log: (event, fields) => { logs.push([event, fields]); } });
+    bridge = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList(`localhost:${csPort}`), authUrl: 'http://127.0.0.1:1', log: (event, fields) => { logs.push([event, fields]); } });
   });
   afterEach(async () => { await bridge?.close(); await cs?.close(); await rm(root, { recursive: true, force: true }); });
 
