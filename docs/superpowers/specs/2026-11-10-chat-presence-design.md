@@ -20,7 +20,10 @@ list, and "Active now" / "Offline" (or "N online" for a group) in the thread hea
   "Offline".
 
 Out of scope: "last seen" times, typing indicators, push updates, hiding your own presence
-(a setting), the browser client.
+(a setting).
+
+It works the same on the desktop and in the browser: both call `DirectoryPort.presence` from the
+browser parity spec (`2026-11-10-browser-parity-design.md`).
 
 ## 1. Backend
 
@@ -43,7 +46,11 @@ node, refreshed on a TTL) and the core can read it with `Presence.Lookup(user)`
   `{ users: string[] }` (max 100) and response `{ online: string[] }`, errors
   `E_CHAT_NOT_CONFIGURED` and `E_CHAT_UNAVAILABLE`. The main process forwards it to the core like
   `chat:conversationTitles`, and the preload and `desktop-api` types gain it.
-- Hook `usePresence(access, identity, users)` in `presentation/hooks/`: polls every 20s,
+- Browser: the bridge route `GET /api/directory/presence?users=a,b` (browser parity spec) calls
+  `GET /presence` on the auth service with the session's access token. The page-side
+  `DirectoryPort` for the browser calls it; nothing else in the page changes.
+- Hook `usePresence(directory, identity, users)` in `presentation/hooks/`, taking the shared
+  `DirectoryPort` and so identical on both platforms: polls every 20s,
   and also at once on mount and when the user set changes, in chunks of 100. It pauses while the window is
   hidden and refreshes when it becomes visible or the chat comes back online. It returns
   `Map<string, boolean>` with a user absent until the first answer.
