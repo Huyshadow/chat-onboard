@@ -53,13 +53,13 @@ function startClient(port: number) {
 }
 
 describe('chat client against a fake CS', () => {
-  it('says HELLO with protocol v1, syncs history, and goes online on the node it landed on', async () => {
+  it('says HELLO with protocol v2 (a v1 socket gets session_revoked and token_expired as `forbidden`), syncs history, and goes online on the node it landed on', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'hi' }, { seq: 2, body: 'there' }]]]));
     const port = await server.listen();
     cleanup.push(() => server.close());
     const { engine, states } = startClient(port);
     await until(() => states.some(([s]) => s === 'online'));
-    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 1, user: 'bob', device: 'deskflow-test', token: 'tok' } });
+    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 2, user: 'bob', device: 'deskflow-test', token: 'tok' } });
     expect(states).toContainEqual(['syncing', 'cs-1']);
     expect(engine.convs.get(1)!.cursor).toBe(2);
   });

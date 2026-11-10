@@ -54,6 +54,15 @@ before starting again. Logs are in `backend/.run/` and the frontend terminal.
 For Electron, run `cd frontend && pnpm start` in another terminal while the backend runs (it signs in the same way).
 The default launcher runs in direct mode; Kafka is optional and has its own backend demos.
 
+## Demo for an audience
+
+With `./run.sh` running in one terminal, run `cd frontend && pnpm demo:auth` in another. The Electron app takes the
+left half of the screen and a browser the right half, and both walk through nine steps against the real stack: a wrong
+password, two people signing in, a chat, a reload, signing out on one device while the other stays online, an operator
+disabling and re-enabling an account, restarting the app, and too many wrong passwords. Each step puts its title on both
+windows. `DEMO_PAUSE_MS` (default 3000) sets the pause between steps and `DEMO_SLOWMO_MS` (default 600) the delay before
+each click; `DEMO_PAUSE_MS=6000 pnpm demo:auth` is slower, `DEMO_PAUSE_MS=0 DEMO_SLOWMO_MS=0 pnpm demo:auth` is a quick check.
+
 ## Check the code
 
 ```sh
