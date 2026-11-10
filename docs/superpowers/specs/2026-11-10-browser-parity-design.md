@@ -8,8 +8,9 @@ on this one, so each of them applies to the desktop and the browser alike.
 Amended 2026-11-10 after a second brainstorming round, on the request "the browser should have
 everything the desktop has: search, create a conversation, list conversations, and a better warning
 when another tab is open". Two changes to the first draft: browser message search is now in scope
-(section 5), and the other-tab screens are redesigned (section 6). Presence is a follow-up and is not
-part of this piece.
+(section 5), and the other-tab screens are redesigned (section 6). Presence is specified separately
+in `2026-11-10-chat-presence-design.md`; it adds a method to `DirectoryPort` and a fourth bridge
+route on top of this spec.
 
 ## Goal
 
@@ -82,7 +83,7 @@ only `session_ended` signs the user out.
 
 ## 3. Bridge routes
 
-`scripts/web/server.ts` gets three allowlisted routes under `/api/directory/`, next to
+`scripts/web/server.ts` gets three allowlisted routes (the presence spec adds a fourth) under `/api/directory/`, next to
 `/api/auth/*`:
 
 | Route | Calls on the auth service |

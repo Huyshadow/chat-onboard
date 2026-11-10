@@ -2,13 +2,14 @@
 
 Date: 2026-11-10. Status: design approved in brainstorming, pending written-spec review.
 
-Stacked on `2026-11-10-chat-ui-polish-design.md`, whose thread header reserves the status slot
-this spec fills.
+Stacked on `2026-11-10-browser-parity-design.md` (the shared list and `DirectoryPort`). Amended
+2026-11-10 against the code that shipped in PR #79: the thread header is `chat-thread-header` in
+`ConversationView.tsx` and has no reserved status slot, so this spec adds the status line itself.
 
 ## Goal
 
 Show whether the other person is on or off in the chat panel: a dot on each direct chat in the
-list, and "Active now" / "Offline" (or "N online" for a group) in the thread header.
+list, and "Active now" / "Offline" in the thread header of a direct chat.
 
 ## Decisions
 
@@ -20,10 +21,16 @@ list, and "Active now" / "Offline" (or "N online" for a group) in the thread hea
   "Offline".
 
 Out of scope: "last seen" times, typing indicators, push updates, hiding your own presence
-(a setting).
+(a setting), and groups. A group shows no presence: `ConversationTitle` carries only
+`memberCount`, not the member names, so "N online" cannot be computed without widening
+`GET /conversations`. That is a follow-up if wanted.
 
-It works the same on the desktop and in the browser: both call `DirectoryPort.presence` from the
-browser parity spec (`2026-11-10-browser-parity-design.md`).
+It works the same on the desktop and in the browser. This spec adds
+`presence(users: string[]): Promise<string[]>` to the `DirectoryPort` of the browser parity spec
+(`2026-11-10-browser-parity-design.md`) and a fourth bridge route,
+`GET /api/directory/presence?users=a,b`, which calls `GET /presence` on the auth service the same
+way the other three routes call theirs (refresh cookie, access token, fixed upstream path, `users`
+clamped to 100).
 
 ## 1. Backend
 
@@ -54,14 +61,15 @@ node, refreshed on a TTL) and the core can read it with `Presence.Lookup(user)`
   and also at once on mount and when the user set changes, in chunks of 100. It pauses while the window is
   hidden and refreshes when it becomes visible or the chat comes back online. It returns
   `Map<string, boolean>` with a user absent until the first answer.
-- `ChatBody` owns the hook so the list and the open thread share one poll. Its users are the
-  `peer` of every direct chat plus the `members` of the open group.
+- `ChatBody` and the browser body own the hook so the list and the open thread share one poll. Its
+  users are the `peer` of every direct chat in the list.
 
 ## 3. Where it shows
 
 - List: a green or grey dot at the bottom-right of a direct chat's avatar. A group row has none.
-- Thread header (the `ThreadStatus` slot): a direct chat shows `● Active now` or `○ Offline`; a
-  group shows `● 2 online` next to "6 members". No answer yet shows nothing.
+- Thread header (a new status line in `chat-thread-header`, `ConversationView.tsx`): a direct chat
+  shows `● Active now` or `○ Offline`; a group keeps its member count and shows no presence. No
+  answer yet shows nothing.
 - The dot has an accessible name ("Online" / "Offline"), and colour is not the only cue: the
   header carries the words.
 
@@ -71,7 +79,12 @@ node, refreshed on a TTL) and the core can read it with `Presence.Lookup(user)`
   not; the 100 cap; an unauthenticated call is refused. Run against real Postgres and Redis
   (`-p 1`, test databases only).
 - `usePresence`: chunking, pause when hidden, keep the last answer on a failed poll.
-- Component: list dot and header text for direct (on, off, unknown) and group.
+- Component: list dot and header text for direct (on, off, unknown); a group row and header show
+  none. The same component tests run for the desktop and the browser body.
+- Bridge: the presence route follows the same cases as the other directory routes (cookie, token,
+  fixed upstream path, cross-origin refused, `users` clamped) in the browser parity spec's tests.
+- E2E (`tests/e2e/web-chat.spec.ts`): alice in the browser sees bob "Offline", then "Active now"
+  after bob signs in elsewhere (allow for the 20s poll or a test-only short interval).
 - Check the IPC contract test still enumerates every channel.
 - Run the frontend typecheck, lint and unit tests; report anything skipped.
 
