@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { loginFailureCopy, SESSION_ENDED } from '@shared/domain/auth-copy';
@@ -9,6 +9,7 @@ import { describeStatus, identityOf, statusTone } from '../utils/model';
 import { useChatCache } from '../hooks/useChatCache';
 import { useChatStatus } from '../hooks/useChatStatus';
 import { LoadingState } from './LoadingState';
+import type { ThemeChoice } from './ThemeMenu';
 
 export function ChatPanel({ visible = true, access }: { visible?: boolean; access: DesktopRendererAccess }) {
   const [status, setStatus] = useChatStatus(access);
@@ -16,6 +17,29 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const cache = useChatCache(access);
+  const [theme, setTheme] = useState<ThemeChoice>('system');
+  const [themeError, setThemeError] = useState<string | null>(null);
+
+  // The theme lives in settings.json; main applies it with nativeTheme, which also flips prefers-color-scheme here.
+  useEffect(() => {
+    let alive = true;
+    void access.settings.get().then((res) => {
+      if (alive && res.ok) setTheme(res.data.settings.appearance.theme);
+    });
+    const off = access.settings.onChanged((view) => setTheme(view.settings.appearance.theme));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [access]);
+
+  // A failed save keeps the old selection: the choice is only shown once settings say it is stored.
+  async function changeTheme(next: ThemeChoice) {
+    setThemeError(null);
+    const res = await access.settings.update({ appearance: { theme: next } });
+    if (res.ok) setTheme(res.data.settings.appearance.theme);
+    else setThemeError(THEME_NOT_SAVED);
+  }
 
   async function refresh() {
     const res = await access.chat.status();
@@ -104,11 +128,16 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
       }
       onSignIn={(login, password) => void signIn(login, password)}
       onSignOut={() => void signOut()}
+      theme={theme}
+      onThemeChange={(next) => void changeTheme(next)}
+      themeError={themeError}
     >
       {identity && <ChatBody access={access} identity={identity} cache={cache} visible={visible} />}
     </ChatShell>
   );
 }
+
+const THEME_NOT_SAVED = 'The theme could not be saved.';
 
 function isBlocked(state: ChatStatus['state']): state is BlockedState {
   return (BLOCKED_STATES as readonly string[]).includes(state);

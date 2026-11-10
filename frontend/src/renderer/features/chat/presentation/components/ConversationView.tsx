@@ -100,12 +100,13 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
             onlineEpoch={m.attachment ? onlineEpoch : 0}
             progress={m.clientMsgId ? progress.get(m.clientMsgId) : undefined}
             actions={actions}
+            showSender={kind !== 'direct'}
           />
         ))}
       </ol>
       <div className="chat-dock">
         {error && <p role="alert">{error}</p>}
-        <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} onError={setError} />
+        <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} onError={setError} />
       </div>
     </section>
   );

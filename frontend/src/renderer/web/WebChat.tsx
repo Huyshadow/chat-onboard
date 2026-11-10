@@ -8,10 +8,18 @@ import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoord
 import { ChatShell } from '../features/chat/presentation/components/ChatShell';
 import { LoadingState } from '../features/chat/presentation/components/LoadingState';
 import { avatarInitial, statusTone } from '../features/chat/presentation/utils/model';
+import type { ThemeChoice } from '../features/chat/presentation/components/ThemeMenu';
+import { applyTheme, themeStore, type ThemeStore } from './themeStore';
 
 const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, selected: 1, error: null, outage: null, busy: false };
 
-export function WebChat({ access, auth, pollMs = 500 }: { access: BrowserChatAccess; auth: WebAuthApi; pollMs?: number }) {
+export function WebChat({ access, auth, pollMs = 500, themes = themeStore }: { access: BrowserChatAccess; auth: WebAuthApi; pollMs?: number; themes?: ThemeStore }) {
+  const [theme, setTheme] = useState<ThemeChoice>(() => themes.read());
+  function changeTheme(next: ThemeChoice) {
+    themes.write(next);
+    applyTheme(next);
+    setTheme(next);
+  }
   const [view, setView] = useState<BrowserChatView>(INITIAL_VIEW);
   const [coordinator, setCoordinator] = useState<BrowserChatCoordinator | null>(null);
   const [draft, setDraft] = useState('');
@@ -140,6 +148,8 @@ export function WebChat({ access, auth, pollMs = 500 }: { access: BrowserChatAcc
         banner={outage || snapshot.state !== 'online' ? { text: `${statusText}${snapshot.node ? ` · ${snapshot.node}` : ''}`, tone } : null}
         onSignIn={(login, password) => void signIn(login, password)}
         onSignOut={() => void signOut()}
+        theme={theme}
+        onThemeChange={changeTheme}
       >
         <WebBody snapshot={snapshot} selected={selected} busy={busy} draft={draft} setDraft={setDraft}
           coordinator={coordinator} act={act} send={send} />

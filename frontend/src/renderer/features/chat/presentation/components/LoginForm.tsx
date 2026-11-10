@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from 'react';
+import { PlatformTag, type Platform } from './PlatformTag';
 
 /** Account name and password. The caller owns the request: this form only gathers the two values and shows its outcome. */
-export function LoginForm({ busy, error, notice, onSubmit }: {
+export function LoginForm({ platform, device = null, busy, error, notice, onSubmit }: {
+  platform: Platform;
+  device?: string | null;
   busy: boolean;
   error: string | null;
   notice: string | null;
@@ -26,13 +29,21 @@ export function LoginForm({ busy, error, notice, onSubmit }: {
           </span>
           Chat
         </div>
-        <div className="chat-login-bubbles"><i /><i /><i /></div>
+        <div className="chat-login-bubbles">
+          <p>Are we still on for tonight?</p>
+          <p data-mine="">Yes! Booked the table for 7.</p>
+          <p>See you at 6!</p>
+        </div>
         <p className="chat-login-tagline">Your conversations, in one place.</p>
       </aside>
       <div className="chat-login-form">
         <form className="chat-signin" onSubmit={submit}>
-          <h2>Sign in to chat</h2>
-          {notice && <p className="muted" role="status">{notice}</p>}
+          <PlatformTag platform={platform} device={device} />
+          <div className="chat-login-intro">
+            <h2>Sign in to chat</h2>
+            <p>Use your account name and password.</p>
+          </div>
+          {notice && <p role="status">{notice}</p>}
           <label>
             Account name
             <input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" placeholder="alice" maxLength={64} disabled={busy} required />
@@ -43,6 +54,7 @@ export function LoginForm({ busy, error, notice, onSubmit }: {
           </label>
           <button className="btn-primary" disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'}</button>
           {error && <p role="alert">{error}</p>}
+          <p className="chat-login-note">Accounts are created by an administrator.</p>
         </form>
       </div>
     </div>

@@ -17,9 +17,11 @@ export interface MessageRowProps {
   onlineEpoch: number;
   progress: UploadProgress | undefined;
   actions: RowActions;
+  /** Their name above the bubble: only a group needs it, a direct chat has one other person. */
+  showSender?: boolean;
 }
 
-export const MessageRow = memo(function MessageRow({ message: m, continued, onlineEpoch, progress, actions }: MessageRowProps) {
+export const MessageRow = memo(function MessageRow({ message: m, continued, onlineEpoch, progress, actions, showSender = true }: MessageRowProps) {
   return (
     <li className="chat-message" data-testid="chat-message" data-mine={m.mine} data-state={m.state} data-continued={continued} data-hue={m.mine ? undefined : hueOf(m.sender)}>
       {!m.mine && (
@@ -29,7 +31,7 @@ export const MessageRow = memo(function MessageRow({ message: m, continued, onli
       )}
       <div className="chat-bubble">
         {/* The side of the thread shows who wrote a sent message of yours; screen readers still need the name. */}
-        <span className={m.mine && m.state === 'sent' ? 'chat-meta chat-sender sr-only' : 'chat-meta chat-sender'}>
+        <span className={(m.mine && m.state === 'sent') || (!m.mine && !showSender) ? 'chat-meta chat-sender sr-only' : 'chat-meta chat-sender'}>
           {m.mine ? 'You' : m.sender}
           {m.state === 'pending' && ' · sending…'}
           {m.state === 'uploading' && ' · uploading'}

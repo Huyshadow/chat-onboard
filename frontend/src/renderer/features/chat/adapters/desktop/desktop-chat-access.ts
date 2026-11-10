@@ -6,6 +6,7 @@ import { createChatSearch } from '../search/search-client';
 /** Desktop access for the renderer: the application ports plus the operations the panel calls directly. */
 export interface DesktopRendererAccess extends DesktopChatAccess {
   chat: DesktopApi['chat'];
+  settings: DesktopApi['settings'];
   search: { create(): ReturnType<typeof createChatSearch> };
 }
 
@@ -14,6 +15,7 @@ export function createDesktopChatAccess(api: DesktopApi): DesktopRendererAccess 
   return {
     kind: 'desktop',
     chat: api.chat,
+    settings: api.settings,
     history: {
       messages: (query) => api.chat.messages(query),
       onChanged: (listener) => api.chat.onChanged(listener),

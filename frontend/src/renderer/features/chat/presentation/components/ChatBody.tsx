@@ -97,14 +97,20 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
       <nav aria-label="Conversations">
         <div className="chat-nav-head">
           <h2 className="chat-nav-title">Messages</h2>
-          <button type="button" className="btn-primary chat-new" onClick={() => setCreating(true)}>
-            <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <path d="M10 4v12M4 10h12" />
+          <button type="button" className="chat-new" aria-label="New chat" title="New chat" aria-haspopup="dialog" aria-expanded={creating} onClick={() => setCreating(true)}>
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10.5 4H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9.5" />
+              <path d="M13.6 3.6a1.4 1.4 0 0 1 2 2L9.5 11.7 7 12.4l.7-2.5z" />
             </svg>
-            New chat
           </button>
         </div>
-        <input type="search" aria-label="Search messages" placeholder="Search cached messages…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <label className="chat-search">
+          <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+            <circle cx="9" cy="9" r="5.5" />
+            <path d="m13.5 13.5 3 3" />
+          </svg>
+          <input type="search" aria-label="Search messages" placeholder="Search messages" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
         {hits ? (
           <ul className="chat-hits">
             {hits.length === 0 && <li>No cached message matches.</li>}
@@ -129,12 +135,8 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
                   <span className="chat-avatar" aria-hidden="true">{titleOf.get(c.convId)?.title ? avatarInitial(titleOf.get(c.convId)!.title!) : c.convId}</span>
                   <span className="chat-conv-title">{titleOf.get(c.convId)?.title ?? `Conversation ${c.convId}`}</span>
                   <span className="chat-conv-time" aria-hidden="true">{listTime(c.lastTs)}</span>
-                  {(c.preview || c.unread > 0) && (
-                    <span className="chat-meta chat-conv-preview">
-                      {c.preview}
-                      {c.unread > 0 && <span className="chat-unread"> {c.unread}</span>}
-                    </span>
-                  )}
+                  {c.preview && <span className="chat-meta chat-conv-preview">{c.preview}</span>}
+                  {c.unread > 0 && <span className="chat-unread">{c.unread}</span>}
                 </button>
               </li>
             ))}
