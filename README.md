@@ -14,7 +14,8 @@ running with Docker Compose, curl and openssl. Install pnpm with `npm install -g
 This builds the backend, starts PostgreSQL/Redis, two core/TCP nodes and the
 account service (`chat auth`, port 8100), applies migrations, waits for readiness,
 lists the empty demo Conversation 1 for Alice and Bob, creates the demo accounts (`alice`, `bob`, `carol`),
-then builds and serves the browser frontend.
+then builds and serves the browser frontend and opens the Electron desktop app next to it
+(`NO_DESKTOP=1 ./run.sh` or `./run.sh up --no-desktop` skips the desktop app).
 Open <http://127.0.0.1:4173> and sign in as `alice`; use **New chat** to find people and start a direct chat or a group; use a separate browser profile
 (or the Electron app) for `bob`. Conversation 1 contains Alice and Bob.
 
@@ -45,7 +46,7 @@ bin/chat user enable bob    # bob can sign in again
 ./run.sh down
 ```
 
-Ctrl-C in the launch terminal stops the frontend. `down` stops the backend and
+Ctrl-C in the launch terminal stops the frontend and the desktop app. `down` stops the backend and
 database containers without deleting the containers. PostgreSQL keeps its data in the
 named Docker volume `backend_postgres_data`, so accounts and chats survive removing the
 container; `docker compose down -v` or `docker volume rm` deletes them. Redis (inbox order)
@@ -53,12 +54,12 @@ has no named volume and starts empty if its container is removed.
 An existing healthy backend is reused; a partially running backend must be stopped
 before starting again. Logs are in `backend/.run/` and the frontend terminal.
 
-For Electron, run `cd frontend && pnpm start` in another terminal while the backend runs (it signs in the same way).
+To start Electron on its own, run `cd frontend && pnpm start` while the backend runs (it signs in the same way).
 The default launcher runs in direct mode; Kafka is optional and has its own backend demos.
 
 ## Demo for an audience
 
-With `./run.sh` running in one terminal, run `cd frontend && pnpm demo:auth` in another. The Electron app takes the
+Start the stack with `NO_DESKTOP=1 ./run.sh` in one terminal (the demo opens its own Electron window), then run `./run.sh demo` (same as `cd frontend && pnpm demo:auth`) in another. The Electron app takes the
 left half of the screen and a browser the right half, and both walk through nine steps against the real stack: a wrong
 password, two people signing in, a chat, a reload, signing out on one device while the other stays online, an operator
 disabling and re-enabling an account, restarting the app, and too many wrong passwords. Each step puts its title on both

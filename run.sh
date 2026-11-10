@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start from any directory; Ctrl-C stops the browser server, backend stays up.
+# Start from any directory; Ctrl-C stops the browser server and the Electron app, backend stays up.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")" && pwd)
 export PATH="$ROOT/.tools/bin:$ROOT/.tools/go/bin:/Applications/Docker.app/Contents/Resources/bin:$PATH"
@@ -17,10 +17,18 @@ load_env() {
     chmod 600 "$ENV_FILE"
     echo 'Created backend/.env with a new signing key and demo password.'
   fi
+  # App settings: added when missing, never overwriting a value already in the file.
+  local entry
+  for entry in 'NO_DESKTOP=0' 'CHAT_SERVER=127.0.0.1:7001,127.0.0.1:7002' 'CHAT_AUTH_URL=http://127.0.0.1:8100'; do
+    grep -q "^${entry%%=*}=" "$ENV_FILE" || { printf '%s\n' "$entry" >>"$ENV_FILE"; echo "Added ${entry%%=*} to backend/.env."; }
+  done
+  # A value given on the command line (NO_DESKTOP=1 ./run.sh) wins over the file.
+  local keep_no_desktop=${NO_DESKTOP-} keep_server=${CHAT_SERVER-} keep_auth_url=${CHAT_AUTH_URL-}
   set -a
   # shellcheck disable=SC1090
   source "$ENV_FILE"
   set +a
+  NO_DESKTOP=${keep_no_desktop:-$NO_DESKTOP} CHAT_SERVER=${keep_server:-$CHAT_SERVER} CHAT_AUTH_URL=${keep_auth_url:-$CHAT_AUTH_URL}
 }
 # demo_login_ok: true when CHAT_DEMO_PASSWORD signs the account in; the probe session is signed out again.
 demo_login_ok() {
@@ -81,7 +89,20 @@ case "${1:-up}" in
     cd frontend
     if [[ ! -d node_modules ]]; then pnpm install --frozen-lockfile; fi
     echo 'Frontend: http://127.0.0.1:4173 · chat servers: 127.0.0.1:7001,127.0.0.1:7002 · accounts: 127.0.0.1:8100'
-    exec pnpm web
+    if [[ ${NO_DESKTOP:-} == 1 || ${2:-} == --no-desktop ]]; then exec pnpm web; fi
+    # Browser server and the Electron app together; each in its own process group so Ctrl-C stops both.
+    set -m
+    pnpm web & web_pid=$!
+    desktop_pid=
+    trap '[[ -n $desktop_pid ]] && kill -- "-$desktop_pid" 2>/dev/null; kill -- "-$web_pid" 2>/dev/null; exit 0' INT TERM
+    for ((attempt=0; attempt<180; attempt++)); do
+      curl -fsS --max-time 2 http://127.0.0.1:4173/api/config >/dev/null 2>&1 && break
+      kill -0 "$web_pid" 2>/dev/null || { echo 'Frontend server exited before it was ready.' >&2; exit 1; }
+      sleep 1
+    done
+    echo 'Starting the Electron app (skip it with NO_DESKTOP=1 ./run.sh)'
+    pnpm start & desktop_pid=$!
+    wait "$web_pid"
     ;;
   down)
     need docker
@@ -98,5 +119,11 @@ case "${1:-up}" in
     else echo 'Frontend unavailable'; failed=1; fi
     exit "$failed"
     ;;
-  *) echo 'Usage: ./run.sh [up|down|status]' >&2; exit 2 ;;
+  demo)
+    # The side-by-side auth demo (its own Electron window on the left, a browser on the right).
+    # Start the stack first, without the run.sh desktop app: NO_DESKTOP=1 ./run.sh
+    cd frontend
+    exec pnpm demo:auth
+    ;;
+  *) echo 'Usage: ./run.sh [up [--no-desktop]|down|status|demo]' >&2; exit 2 ;;
 esac
