@@ -46,8 +46,10 @@ bin/chat user enable bob    # bob can sign in again
 ```
 
 Ctrl-C in the launch terminal stops the frontend. `down` stops the backend and
-database containers without deleting the containers. PostgreSQL currently uses the
-container's writable layer: **do not delete its container** if you need its data.
+database containers without deleting the containers. PostgreSQL keeps its data in the
+named Docker volume `backend_postgres_data`, so accounts and chats survive removing the
+container; `docker compose down -v` or `docker volume rm` deletes them. Redis (inbox order)
+has no named volume and starts empty if its container is removed.
 An existing healthy backend is reused; a partially running backend must be stopped
 before starting again. Logs are in `backend/.run/` and the frontend terminal.
 

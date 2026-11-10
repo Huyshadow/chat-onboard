@@ -90,7 +90,8 @@ test.describe('auth demo: Electron and browser side by side', () => {
     const pcOnline = () => expect(pc.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
     const webOnline = () => expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
     const openConversation = async () => {
-      await pc.getByRole('button', { name: /Conversation 1\b/ }).click();
+      // Electron titles a direct conversation after the other person; the browser still says "Conversation 1".
+      await pc.getByRole('button', { name: /^(Conversation 1|Bob|Alice)\b/ }).click();
       await web.getByRole('button', { name: 'Conversation 1', exact: true }).click();
     };
 
@@ -153,6 +154,9 @@ test.describe('auth demo: Electron and browser side by side', () => {
     });
 
     await step('PC signs out; relaunching the app shows the login form (the stored token is gone)', async () => {
+      // On the half-width window an open thread fills the screen; Sign out lives on the conversation list.
+      const back = pc.getByRole('button', { name: 'Back to conversations' });
+      if (await back.isVisible()) await back.click();
       await pc.getByRole('button', { name: 'Sign out' }).first().click();
       await expect(pc.getByLabel('Account name')).toBeVisible();
       await pc.waitForTimeout(1000); // the app finishes telling the account service before anyone quits it
