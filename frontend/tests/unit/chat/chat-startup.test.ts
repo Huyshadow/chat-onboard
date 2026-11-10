@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { makeChatHandlers, type ChatHandlerDeps } from '../../../src/main/adapters/ipc/handlers/chat';
 import { createLogger } from '../../../src/platform/logger';
 import type { ChatSettings } from '../../../src/shared/ipc/channels/settings';
@@ -21,6 +21,7 @@ function fixture() {
     media: { resolve: async () => null }, newDevice: () => 'device-a',
     auth: { restore: async () => ({ user: { id: 'alice', displayName: 'Alice' } }), login: async (login: string) => ({ user: { id: login, displayName: login } }), logout: async () => ({ notice: null }) },
     servers: [{ host: '127.0.0.1', port: 7001 }],
+    directory: { search: async () => ({ users: [], total: 0 }), create: async () => ({ convId: 1, kind: 'direct', title: null, created: true }), list: async () => [] },
   } as unknown as ChatHandlerDeps;
   return { deps, actions, retargets, gate, handlers: makeChatHandlers(deps) };
 }
@@ -87,5 +88,57 @@ describe('direct SQLite chat startup', () => {
     expect(f.actions).toEqual(['key', 'open', 'key', 'open', 'start']);
     expect(f.retargets).toEqual(['bob']);
     expect(f.handlers.currentStatus().user).toBe('bob');
+  });
+});
+
+describe('directory calls from the page', () => {
+  const failWith = (code: string) => Object.assign(new Error(`directory ${code}`), { code });
+
+  it('refuses every call while signed out, without asking the account service', async () => {
+    const f = fixture();
+    let asked = 0;
+    f.deps.directory.search = async () => { asked++; return { users: [], total: 0 }; };
+    const handlers = makeChatHandlers(f.deps);
+    await expect(handlers.searchUsers({ query: 'bo' }, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
+    await expect(handlers.createConversation({ kind: 'direct', members: ['bob'] }, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
+    await expect(handlers.conversationTitles(undefined, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
+    expect(asked).toBe(0);
+  });
+
+  it('searches for the page of five and passes the answer through', async () => {
+    const f = fixture();
+    const asked: unknown[] = [];
+    f.deps.directory.search = async (q, limit) => { asked.push([q, limit]); return { users: [{ id: 'bob', displayName: 'Bob' }], total: 38 }; };
+    await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
+    await expect(f.handlers.searchUsers({ query: 'bo' }, ctx)).resolves.toEqual({ users: [{ id: 'bob', displayName: 'Bob' }], total: 38 });
+    expect(asked).toEqual([['bo', 5]]);
+  });
+
+  it('creates, and lists the conversations with their titles', async () => {
+    const f = fixture();
+    f.deps.directory.create = async (req) => ({ convId: 9, kind: req.kind, title: req.title ?? null, created: true });
+    f.deps.directory.list = async () => [{ convId: 9, kind: 'group', title: 'Trip', peer: null, memberCount: 3 }];
+    await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
+    await expect(f.handlers.createConversation({ kind: 'group', title: 'Trip', members: ['bob', 'cy'] }, ctx)).resolves.toEqual({ convId: 9, kind: 'group', title: 'Trip', created: true });
+    await expect(f.handlers.conversationTitles(undefined, ctx)).resolves.toEqual({ items: [{ convId: 9, kind: 'group', title: 'Trip', peer: null, memberCount: 3 }] });
+  });
+
+  it.each([
+    ['unknown_member', 'E_NOT_FOUND', false],
+    ['bad_request', 'E_VALIDATION', false],
+    ['unavailable', 'E_CHAT_UNAVAILABLE', true],
+  ])('maps the account service\'s %s to %s', async (code, mapped, retryable) => {
+    const f = fixture();
+    f.deps.directory.create = async () => { throw failWith(code); };
+    await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
+    await expect(f.handlers.createConversation({ kind: 'direct', members: ['bob'] }, ctx)).rejects.toMatchObject({ code: mapped, retryable });
+  });
+
+  it('an ended session closes the local one and shows the login', async () => {
+    const f = fixture();
+    f.deps.directory.list = async () => { throw failWith('session_ended'); };
+    await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
+    await expect(f.handlers.conversationTitles(undefined, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
+    await vi.waitFor(() => expect(f.handlers.currentStatus()).toMatchObject({ state: 'signedOut', user: null }));
   });
 });

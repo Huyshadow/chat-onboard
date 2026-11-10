@@ -3,10 +3,11 @@ import { copyFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, type BrowserWindow, MessageChannelMain, powerMonitor, protocol, safeStorage, webContents } from 'electron';
-import { chatAttach, chatLogin, chatLogout, chatOpenPort, chatTryAgain, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
+import { chatAttach, chatConversationTitles, chatCreateConversation, chatLogin, chatLogout, chatOpenPort, chatSearchUsers, chatTryAgain, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
 import { chatChanged, chatStatusChanged, chatUploadProgress } from '@shared/ipc/events';
 import type { Logger } from '@platform/logger';
 import { createAuthClient } from '@chat/adapters/auth/auth-client';
+import { createDirectoryClient } from '@chat/adapters/directory/directory-client';
 import type { ChatServerAddress } from '@shared/domain/chat-session-domain';
 import { createTokenKeeper } from '@chat/application/token-keeper';
 import { createDesktopAuth, type DesktopAuth } from '../application/desktop-auth';
@@ -127,6 +128,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
     ports,
     auth,
     servers,
+    directory: createDirectoryClient({ baseUrl: authUrl, getToken: () => auth.getToken() }),
   });
   host.onStatus(announce);
   host.onUploadProgress((progress) => broadcast(chatUploadProgress, progress));
@@ -137,6 +139,9 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
       [chatLogin.name]: chat.login,
       [chatLogout.name]: chat.logout,
       [chatTryAgain.name]: chat.tryAgain,
+      [chatSearchUsers.name]: chat.searchUsers,
+      [chatCreateConversation.name]: chat.createConversation,
+      [chatConversationTitles.name]: chat.conversationTitles,
       [chatAttach.name]: chat.attach,
       [chatSaveAttachment.name]: chat.saveAttachment,
       [chatOpenPort.name]: chat.openPort,

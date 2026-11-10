@@ -50,6 +50,7 @@ async function handlersFixture() {
     media: { resolve: async () => null }, newDevice: () => 'device-new',
     auth: { restore: async () => ({ user: { id: 'alice', displayName: 'Alice' } }), login: async (login: string) => ({ user: { id: login, displayName: login } }), logout: async () => ({ notice: null }) },
     servers: [{ host: '127.0.0.1', port: 7001 }],
+    directory: { search: async () => ({ users: [], total: 0 }), create: async () => ({ convId: 1, kind: 'direct', title: null, created: true }), list: async () => [] },
   };
   return { handlers: makeChatHandlers(deps), deps, settings, actions, targets,
     failSettings: () => { failSettings = true; }, cleanup: (value: boolean) => { cleared = value; },

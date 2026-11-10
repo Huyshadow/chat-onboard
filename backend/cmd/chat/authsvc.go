@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/core/adapters/authsvc"
+	"github.com/huydang/backend/internal/core/adapters/http/directory"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 )
 
@@ -52,6 +53,10 @@ func runAuth(ctx context.Context, args []string) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/auth/", svc.Handler())
+	// "New chat": people search, create conversation and the titled list, on the same listener and token.
+	dir := directory.New(directory.Config{Store: st, Secret: secret})
+	mux.Handle("/users/", dir)
+	mux.Handle("/conversations", dir)
 	addOps(mux, map[string]check{
 		"postgres": st.Ping,
 		"redis":    func(c context.Context) error { return rdb.Ping(c).Err() },

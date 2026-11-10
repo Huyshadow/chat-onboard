@@ -47,6 +47,13 @@ func TestRunAuthServesAndStops(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unknown login = %d, want 401", resp.StatusCode)
 	}
+	// The directory (search, create conversation, conversation list) is on the same listener and
+	// needs an access token: no token is the same session_ended as everywhere else.
+	for _, path := range []string{"/users/search?q=ab", "/conversations"} {
+		if code, body := httpGet("http://" + addr + path); code != http.StatusUnauthorized || !strings.Contains(body, "session_ended") {
+			t.Fatalf("GET %s without a token = %d %q, want 401 session_ended", path, code, body)
+		}
+	}
 	stop()
 	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
 		c.Close()

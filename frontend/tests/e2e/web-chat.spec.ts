@@ -2,7 +2,7 @@ import path from 'node:path';
 import { chromium, expect, test, type Browser, type ElectronApplication } from '@playwright/test';
 import { startWebServer } from '../../scripts/web/server';
 import { fakeServer } from '../helpers/fake-cs';
-import { launchApp } from './helpers';
+import { launchApp, signInDesktop } from './helpers';
 
 // The browser runs the engine in the page's Worker.
 test.describe.serial('browser ↔ Electron chat', () => {
@@ -35,12 +35,10 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online');
       await web.getByRole('button', { name: 'Conversation 1', exact: true }).click();
 
-      const desktop = await launchApp();
+      const desktop = await launchApp({ chatPort: Number(server.split(':').pop()) });
       app = desktop.app;
       let page = desktop.page;
-      await page.getByLabel('Name', { exact: true }).fill('bob');
-      await page.getByLabel('Server', { exact: true }).fill(server);
-      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await signInDesktop(page, 'bob');
       await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
       await page.getByRole('button', { name: /Conversation 1\b/ }).click();
 
@@ -85,7 +83,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
       // rather than depending on the still-mounted React state or renderer cache.
       await app.close();
       app = undefined;
-      const reopened = await launchApp({ userDataDir: desktop.userDataDir });
+      const reopened = await launchApp({ userDataDir: desktop.userDataDir, chatPort: Number(server.split(':').pop()) });
       app = reopened.app;
       page = reopened.page;
       await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');

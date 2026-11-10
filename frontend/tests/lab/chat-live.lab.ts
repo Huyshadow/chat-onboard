@@ -98,9 +98,14 @@ async function boot(user = 'bob', existing?: LiveProfile) {
   const lines: Record<string, unknown>[] = [];
   const log = createLogger([(l) => lines.push(JSON.parse(l) as Record<string, unknown>)]);
   const link = openDalLink(dir, key);
-  const runtime = createChatRuntime({ post: (m) => posts.push(m), log, openStore: (_dal, sources) => openChatPersistence(link.client, log, sources) });
+  // The worker asks main for each token. This stack runs without CHAT_AUTH_SECRET, so any well-formed one is accepted.
+  const post = (m: FromChat) => {
+    posts.push(m);
+    if (m.type === 'tokenRequest') queueMicrotask(() => runtime.handle({ type: 'token', id: m.id, token: 'lab-token' }));
+  };
+  const runtime = createChatRuntime({ post, log, openStore: (_dal, sources) => openChatPersistence(link.client, log, sources) });
   runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
-  runtime.handle({ type: 'start', identity: { user, device, host: '127.0.0.1', port: CS_PORT } });
+  runtime.handle({ type: 'start', identity: { user, device, servers: [{ host: '127.0.0.1', port: CS_PORT }] } });
   const ask = createPortAsk(runtime, posts, randomUUID());
   let n = 0;
   const request = async (op: Record<string, unknown>) => {
@@ -145,7 +150,7 @@ async function boot(user = 'bob', existing?: LiveProfile) {
 function freshConv(): number {
   const conv = 100_000 + Math.floor(Math.random() * 900_000_000);
   sql(`insert into conv_members values (${conv},'alice'),(${conv},'bob') on conflict do nothing`);
-  cleanups.push(() => { sql(`delete from conv_members where conv_id = ${conv}; delete from messages where conv_id = ${conv}`); });
+  cleanups.push(() => { sql(`delete from conv_members where conv_id = ${conv}; delete from observation_events where conv_id = ${conv}; delete from messages where conv_id = ${conv}`); });
   return conv;
 }
 

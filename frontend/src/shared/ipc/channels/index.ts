@@ -1,5 +1,5 @@
 import { appGetInfo } from './app';
-import { chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatOpenPort, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './chat';
+import { chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatOpenPort, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './chat';
 import { perfRendererReady } from './perf';
 import { settingsGet, settingsUpdate } from './settings';
 
@@ -11,6 +11,9 @@ export const IPC_CHANNELS = [
   chatLogin,
   chatLogout,
   chatTryAgain,
+  chatSearchUsers,
+  chatCreateConversation,
+  chatConversationTitles,
   chatAttach,
   chatSaveAttachment,
   chatOpenPort,

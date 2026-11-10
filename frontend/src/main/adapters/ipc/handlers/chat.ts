@@ -15,6 +15,10 @@ import {
   type chatLogin,
   type chatLogout,
   type chatTryAgain,
+  type chatSearchUsers,
+  type chatCreateConversation,
+  type chatConversationTitles,
+  SEARCH_HITS,
   type chatStatus,
   LoginFailure,
   type ChatStatus,
@@ -32,6 +36,7 @@ import type { SettingsService } from '@main/adapters/settings/settings-service';
 import type { Handler, HandlerContext } from '@platform/router';
 import { ClientMsgId } from '@shared/ipc/primitives';
 import type { DesktopAuth } from '@main/application/desktop-auth';
+import type { DirectoryClient } from '@chat/adapters/directory/directory-client';
 
 export interface DialogPrompt {
   title: string;
@@ -64,6 +69,8 @@ export interface ChatHandlerDeps {
   auth: Pick<DesktopAuth, 'restore' | 'login' | 'logout'>;
   /** The chat servers the worker dials, in failover order. */
   servers: ChatServerAddress[];
+  /** Search, create and list on the account service ("New chat"). */
+  directory: DirectoryClient;
 }
 
 const SAVE_NAME_MAX_CHARS = 120;
@@ -176,6 +183,32 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return currentStatus();
   };
 
+  // The account service's refusals as the page knows them. An ended session also closes the local one, as when
+  // the chat server's token request is refused: the page then shows the login.
+  async function viaDirectory<T>(work: () => Promise<T>): Promise<T> {
+    if (current() === null) throw new IpcError('E_CHAT_NOT_CONFIGURED', 'Sign in to chat first');
+    try {
+      return await work();
+    } catch (err) {
+      switch ((err as { code?: unknown } | null)?.code) {
+        case 'session_ended':
+          void session.sessionEnded().catch((e: unknown) => deps.log.error('chat.session_end_failed', { err: e }));
+          throw new IpcError('E_CHAT_NOT_CONFIGURED', 'Sign in to chat first');
+        case 'unknown_member':
+          throw new IpcError('E_NOT_FOUND', 'That person is not available');
+        case 'bad_request':
+          throw new IpcError('E_VALIDATION', 'That conversation cannot be created');
+        default:
+          throw new IpcError('E_CHAT_UNAVAILABLE', 'The directory is not responding', true);
+      }
+    }
+  }
+
+  const searchUsers: Handler<typeof chatSearchUsers> = (req) => viaDirectory(() => deps.directory.search(req.query, SEARCH_HITS));
+  const createConversation: Handler<typeof chatCreateConversation> = (req) =>
+    viaDirectory(() => deps.directory.create({ kind: req.kind, ...(req.title !== undefined && { title: req.title }), members: req.members }));
+  const conversationTitles: Handler<typeof chatConversationTitles> = async () => ({ items: await viaDirectory(() => deps.directory.list()) });
+
   const resume = (): Promise<void> => session.resume();
 
   const resetData: Handler<typeof chatResetData> = async () => {
@@ -261,5 +294,5 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     return { chat: ports.openWindowLink('chatPort', id), dal: ports.openWindowLink('dalPort', id) };
   };
 
-  return { status, login, logout, tryAgain, sessionEnded: () => session.sessionEnded(), openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady: session.dalReady };
+  return { status, login, logout, tryAgain, searchUsers, createConversation, conversationTitles, sessionEnded: () => session.sessionEnded(), openPort, attach, saveAttachment, resetData, resume, currentStatus, dalReady: session.dalReady };
 }

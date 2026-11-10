@@ -5,30 +5,32 @@ Chat learning workspace: React/Electron frontend and Go backend with PostgreSQL 
 ## Run both apps
 
 Prerequisites: Node 24, pnpm 10.33.0, Go 1.26.10 or newer, Docker Desktop
-running with Docker Compose, and curl. Install pnpm with `npm install -g pnpm@10.33.0`.
+running with Docker Compose, curl and openssl. Install pnpm with `npm install -g pnpm@10.33.0`.
 
 ```sh
-./run.sh
+./run.sh        # secure backend + login service + Electron app
+./run.sh web    # trusting backend, no login + browser UI (the browser has no login yet)
 ```
 
-This builds the backend, starts PostgreSQL/Redis and two core/TCP nodes,
-applies migrations, waits for readiness, lists the empty demo Conversation 1 for
-Alice and Bob, then builds and serves the browser frontend.
-Open <http://127.0.0.1:4173> and sign in as `alice` with server `localhost:7001`.
-Use a separate browser profile for `bob`; Conversation 1 contains Alice and Bob.
+`./run.sh` prepares everything it needs: it builds the backend, starts PostgreSQL/Redis,
+two core and two TCP nodes and the login service (`chat auth`, :8100) with a random signing
+secret kept in `backend/.run/auth-secret`, applies migrations, creates the accounts `alice`,
+`bob` and `carol` (password in `backend/.run/demo-password`, or `$CHAT_DEMO_PASSWORD` if set),
+installs frontend dependencies and the Electron binary if missing, and opens the desktop app.
+Sign in as `alice`; run a second copy with another `--user-data-dir` for `bob`. Use **New chat**
+to find people and start a direct chat or a group.
+
+The two modes cannot share a running backend: `./run.sh` refuses to reuse one started in the
+other mode, so run `./run.sh down` when switching.
 
 ```sh
 ./run.sh status
 ./run.sh down
 ```
 
-Ctrl-C in the launch terminal stops the frontend. `down` stops the backend and
-database containers without deleting the containers. PostgreSQL currently uses the
-container's writable layer: **do not delete its container** if you need its data.
-An existing healthy backend is reused; a partially running backend must be stopped
-before starting again. Logs are in `backend/.run/` and the frontend terminal.
-
-For Electron, run `cd frontend && pnpm start` in another terminal while the backend runs.
+Ctrl-C in the launch terminal stops the app. `down` stops the backend and database
+containers without deleting them. PostgreSQL currently uses the container's writable layer:
+**do not delete its container** if you need its data. Logs are in `backend/.run/`.
 The default launcher runs in direct mode; Kafka is optional and has its own backend demos.
 
 ## Check the code

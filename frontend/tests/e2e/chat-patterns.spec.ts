@@ -181,7 +181,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     expect([...links].sort()).toEqual(['chatDal', 'chatPort', 'dalPort']);
     expect(page$.values.every((t) => t === 'function')).toBe(true);
     expect(page$.chatKeys).toEqual(
-      ['attach', 'conversations', 'discard', 'loadDraft', 'login', 'logout', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'send', 'status', 'tryAgain'].sort(),
+      ['attach', 'conversationTitles', 'conversations', 'createConversation', 'discard', 'loadDraft', 'login', 'logout', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'searchUsers', 'send', 'status', 'tryAgain'].sort(),
     );
 
     await app.close();
