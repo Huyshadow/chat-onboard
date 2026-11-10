@@ -4,6 +4,7 @@
 # the failure modes from the artifact.
 #
 #   scripts/demo.sh up                 build, start infra, start cs-1 cs-2 core-1 core-2
+#                                      (plus `auth` on :8100 when CHAT_AUTH_SECRET is set)
 #   scripts/demo.sh kill <node>        kill -9 a node (crash: no cleanup, leases expire by TTL)
 #   scripts/demo.sh stop <node>        SIGTERM a node (graceful: leases released immediately)
 #   scripts/demo.sh start <node>       start one node again; `start core-3` adds a third core
@@ -27,7 +28,9 @@ start_node() {
     core-1) args=(core --node core-1 --listen 127.0.0.1:8001) ;;
     core-2) args=(core --node core-2 --listen 127.0.0.1:8002) ;;
     core-3) args=(core --node core-3 --listen 127.0.0.1:8003) ;;
-    *) echo "unknown node $node (cs-1 cs-2 core-1 core-2 core-3)"; exit 1 ;;
+    # The login service (needs CHAT_AUTH_SECRET). It has no --node flag, so only its pid file finds it.
+    auth)   args=(auth --listen 127.0.0.1:8100) ;;
+    *) echo "unknown node $node (cs-1 cs-2 core-1 core-2 core-3 auth)"; exit 1 ;;
   esac
   if [[ -n $extra ]]; then args+=("$extra"); fi
   "$BIN" "${args[@]}" >>"$RUN/$node.log" 2>&1 &
@@ -92,6 +95,8 @@ case "${1:-}" in
     for n in core-1 core-2; do start_node $n; done
     sleep 1
     for n in cs-1 cs-2; do start_node $n; done
+    # With CHAT_AUTH_SECRET set every node above already verifies tokens; add the login service.
+    if [[ -n ${CHAT_AUTH_SECRET:-} ]]; then start_node auth; fi
     cat <<MSG
 
 Ready. Open three terminals:
@@ -128,7 +133,7 @@ MSG
     printf "%s" "$owners" | grep -v '^$' | sort | uniq -c | sed 's/^/  /'
     ;;
   down)
-    for n in cs-1 cs-2 core-1 core-2 core-3; do signal_node TERM $n || true; done
+    for n in auth cs-1 cs-2 core-1 core-2 core-3; do signal_node TERM $n || true; done
     docker compose stop
     ;;
   *) sed -n '2,14p' "$0" ;;
