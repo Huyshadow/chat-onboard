@@ -130,7 +130,9 @@ describe('ChatShell', () => {
     const { container } = render(<ChatShell {...props({ displayName: long, device: long })} />);
     expect(container.querySelector('.chat-header-name')!.textContent).toBe(long);
     expect(container.querySelector('.chat-header-device')!.textContent).toBe(long);
-    expect(container.querySelector('.chat-header-text')).not.toBeNull();
+    // The ellipsis CSS keys on these classes (and the text column is the shrinkable parent).
+    expect(container.querySelector('.chat-header-text > .chat-header-line > strong.chat-header-name')).not.toBeNull();
+    expect(container.querySelector('.chat-header-text > span.chat-header-device')).not.toBeNull();
   });
 
   it('adds the rail class only when asked', () => {

@@ -1,24 +1,3 @@
-/* The 68px rail shows the platform tag only (icon above the word, centred under the avatar). The name and device
-   stay in the DOM, visually hidden: they are available by tooltip (the tag's title is the device id) and to screen readers. */
-.chat-rail:has(.chat-layout) > .chat-header .chat-header-text {
-  justify-items: center;
-  margin: 0;
-}
-.chat-rail:has(.chat-layout) > .chat-header .chat-header-name,
-.chat-rail:has(.chat-layout) > .chat-header .chat-header-device {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
-.chat-rail:has(.chat-layout) > .chat-header .platform-tag {
-  flex-direction: column;
-  height: auto;
-  padding: var(--space-1);
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-}
 /* Shared browser and desktop chat shell. */
 .chat {
   display: flex;
@@ -73,6 +52,7 @@
   display: grid;
   line-height: 1.3;
   margin-right: auto;
+  min-width: 0;
 }
 .chat-header-text .chat-meta {
   display: inline-flex;
@@ -80,9 +60,6 @@
   gap: var(--space-1);
 }
 /* The shared shell header: a name and platform tag on one line, the device id beneath. Both strings can be long, so they truncate. */
-.chat-header-text {
-  min-width: 0;
-}
 .chat-header-line {
   display: flex;
   align-items: center;
@@ -692,6 +669,27 @@
   background: var(--accent);
   color: var(--rail-fg);
 }
+/* The 68px rail shows the platform tag only (icon above the word, centred under the avatar). The name and device
+   stay in the DOM, visually hidden: they are available by tooltip (the tag's title is the device id) and to screen readers. */
+.chat-rail:has(.chat-layout) > .chat-header .chat-header-text {
+  justify-items: center;
+  margin: 0;
+}
+.chat-rail:has(.chat-layout) > .chat-header .chat-header-name,
+.chat-rail:has(.chat-layout) > .chat-header .chat-header-device {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.chat-rail:has(.chat-layout) > .chat-header .platform-tag {
+  flex-direction: column;
+  height: auto;
+  padding: var(--space-1);
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+}
 .chat-rail:has(.chat-layout) .chat-layout > nav {
   border-right: 1px solid var(--border);
 }
@@ -750,10 +748,6 @@
 .chat-account:not(:has(.chat-avatar)) .status-dot {
   position: static;
   border: 0;
-}
-/* The 68px rail has room for the avatar and the sign-out icon only. */
-.chat-rail:has(.chat-layout) > .chat-header .chat-header-text {
-  display: none;
 }
 .chat-rail-btn {
   width: 48px;
