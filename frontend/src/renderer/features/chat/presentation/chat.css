@@ -58,6 +58,27 @@
   align-items: center;
   gap: var(--space-1);
 }
+/* The shared shell header: a name and platform tag on one line, the device id beneath. Both strings can be long, so they truncate. */
+.chat-header-text {
+  min-width: 0;
+}
+.chat-header-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.chat-header-name,
+.chat-header-device {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-header-device {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
 
 .chat-signin {
   display: grid;
@@ -684,6 +705,33 @@
   background: var(--online);
 }
 .chat-rail-title {
+  display: none;
+}
+/* Outside the dark rail the header is a light row: the dot rings in the row's colour, the sign-out icon uses text colour,
+   and a header with no avatar (signed out) shows the dot inline. */
+.chat:not(.chat-rail) .chat-account .status-dot {
+  border-color: var(--surface-raised);
+}
+.chat:not(.chat-rail) .chat-rail-btn {
+  width: 40px;
+  min-height: 40px;
+  color: var(--muted);
+}
+.chat:not(.chat-rail) .chat-rail-btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+}
+.chat-account:not(:has(.chat-avatar)) {
+  display: inline-flex;
+  width: auto;
+  height: auto;
+  margin-bottom: 0;
+}
+.chat-account:not(:has(.chat-avatar)) .status-dot {
+  position: static;
+  border: 0;
+}
+/* The 68px rail has room for the avatar and the sign-out icon only. */
+.chat-rail:has(.chat-layout) > .chat-header .chat-header-text {
   display: none;
 }
 .chat-rail-btn {
