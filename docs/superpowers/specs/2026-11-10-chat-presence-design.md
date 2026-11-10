@@ -26,7 +26,7 @@ Out of scope: "last seen" times, typing indicators, push updates, hiding your ow
 `GET /conversations`. That is a follow-up if wanted.
 
 It works the same on the desktop and in the browser. This spec adds
-`presence(users: string[]): Promise<string[]>` to the `DirectoryPort` of the browser parity spec
+`presence(req: { users: string[] }): Promise<AccessResult<{ online: string[] }>>` to the `DirectoryPort` of the browser parity spec
 (`2026-11-10-browser-parity-design.md`) and a fourth bridge route,
 `GET /api/directory/presence?users=a,b`, which calls `GET /presence` on the auth service the same
 way the other three routes call theirs (refresh cookie, access token, fixed upstream path, `users`

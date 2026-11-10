@@ -39,7 +39,14 @@ browser drafts that survive a reload, offline sending beyond what the Worker alr
 changing the auth flow, and warning the tab that holds the chat when a second tab opens (that needs
 a BroadcastChannel and is a possible follow-up).
 
-## 1. `ChatPlatform`
+## 1. `ChatPlatform` (scoped down in the implementation plan)
+
+The plan (`docs/superpowers/plans/2026-11-10-browser-parity-search-presence.md`) does not build the
+full `ChatPlatform` object below. It builds only what the requested features need: the
+`DirectoryPort` (section 2), one shared `ConversationRail` and `mergeRows`, and the capability
+flags as explicit props (the rail's `search` is `null` where a platform has no search). The thread
+header, bubbles and composer stay per-platform for now. Unifying them behind `ChatPlatform` is a
+follow-up; the interface below is the direction, not this piece's deliverable.
 
 ```ts
 interface ChatPlatform {
@@ -64,9 +71,11 @@ interface ChatPlatform {
 
 ```ts
 interface DirectoryPort {
-  conversations(): Promise<ConversationTitle[]>;
-  searchUsers(query: string, limit: number): Promise<{ users: Person[]; total: number }>;
-  createConversation(req: { kind: 'direct' | 'group'; title?: string; members: string[] }): Promise<{ convId: number }>;
+  // Each returns AccessResult<T> ({ ok: true; data } | { ok: false; error: { code } }) with the desktop
+  // IPC codes, so the dialog's existing error copy works unchanged on both platforms.
+  conversations(): Promise<AccessResult<{ items: ConversationTitle[] }>>;
+  searchUsers(req: { query: string }): Promise<AccessResult<{ users: Person[]; total: number }>>;
+  createConversation(req: { kind: 'direct' | 'group'; title?: string; members: string[] }): Promise<AccessResult<{ convId: number; kind: 'direct' | 'group'; title: string | null; created: boolean }>>;
 }
 ```
 
@@ -104,7 +113,7 @@ only `session_ended` signs the user out.
 
 - The list is built the way the desktop does it: the conversations the Worker knows plus the ones
   that only the directory knows (a brand-new chat), merged by `conversation id`. That merge moves
-  out of `ChatBody` into a shared hook, `useChatRows`.
+  out of `ChatBody` into a shared pure function, `mergeRows`.
 - Titles and member names come from `DirectoryPort.conversations()`, reloaded when the chat comes
   back online and after a chat is created, as the desktop does today.
 - The browser coordinator starts with nothing selected. Today it selects conversation 1 (the
@@ -128,7 +137,9 @@ only `session_ended` signs the user out.
 - The same search box as the desktop, shown because `capabilities.messageSearch` is true.
 - It runs in the page, over the messages the browser already holds (the page's message map, which
   the Worker fills with the newest page of every listed conversation plus deltas). No new Worker
-  action, no new storage.
+  action, no new storage. The coordinator's `snapshot(selectedConvId)` only returns the selected
+  conversation's messages, so the page's API gains a `loaded()` accessor that returns every message
+  the page holds, unsliced; the list previews and the search both read it.
 - The matcher is the desktop's `bodyMatcher` (every folded word must appear, so "tieng viet" finds
   "tiếng Việt"). It moves to a pure module both platforms import; the desktop search worker keeps
   its cursor walk and calls the same matcher. The same hit limit and newest-first order apply.
