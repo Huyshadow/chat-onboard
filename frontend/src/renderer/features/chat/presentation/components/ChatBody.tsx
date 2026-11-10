@@ -8,6 +8,7 @@ import { avatarInitial, hueOf, listTime } from '../utils/model';
 import { useConversationTitles } from '../hooks/useConversationTitles';
 import { NewConversationDialog } from './NewConversationDialog';
 import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
+import { LoadingState } from './LoadingState';
 
 function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
@@ -120,7 +121,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </ul>
         ) : (
           <ul className="chat-convs">
-            {rows === null && <li>Loading…</li>}
+            {rows === null && <li><LoadingState label="Loading conversations…" rows={3} /></li>}
             {rows?.length === 0 && <li>No conversations yet.</li>}
             {rows?.map((c) => (
               <li key={c.convId} data-hue={hueOf(c.convId)} data-unread={c.unread > 0} data-kind={titleOf.get(c.convId)?.kind ?? 'group'}>
