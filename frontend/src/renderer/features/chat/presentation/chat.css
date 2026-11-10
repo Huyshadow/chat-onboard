@@ -491,9 +491,38 @@
   height: 44px;
   font-size: 17px;
 }
+/* Back sits flat on the header, not in the global boxed button; shown only when one pane fits (see the narrow rules). */
 .chat-back {
   display: none;
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.chat-back svg {
+  transition: transform var(--fast) var(--ease);
+}
+.chat-back:hover:not(:disabled) {
+  background: var(--surface);
   color: var(--fg);
+}
+.chat-back:hover:not(:disabled) svg {
+  transform: translateX(-2px);
+}
+.chat-back:active:not(:disabled) {
+  background: var(--raised-line);
+}
+.chat-back:focus-visible {
+  outline-offset: 0;
 }
 
 /* Messages run edge to edge, no centred column: yours on the right edge, theirs on the left. */
@@ -1423,6 +1452,8 @@
   .chat-spinner { animation-duration: 2.4s; }
   .chat-skeleton-avatar,
   .chat-skeleton-lines span { animation: none; }
+  .chat-back svg { transition: none; }
+  .chat-back:hover:not(:disabled) svg { transform: none; }
 }
 
 .platform-tag {
