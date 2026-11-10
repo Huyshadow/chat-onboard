@@ -13,16 +13,19 @@ its header show which platform and device the user is on.
 - One shared `ChatShell` owns the frame. The two clients become thin wrappers that map their own
   state into it.
 - The panel header (the account bar at the top of the app, not the per-chat thread header, which
-  is in `2026-11-10-chat-ui-polish-design.md`) shows `Name` with a `Desktop · <device>` or
-  `Browser · <device>` label under it. With no device id yet it shows the platform only.
+  is in `2026-11-10-chat-ui-polish-design.md`) shows `Name` and, next to it, a platform tag
+  bubble: a small pill with an icon and the word **Desktop** or **Browser**, with the device id
+  under the name in muted text. The tag is the first thing the eye lands on after the name, so a
+  user always knows which one they are using. Both the icon (monitor / globe) and the word carry
+  the meaning, so the colour is never the only cue. With no device id yet the muted line is left
+  out and the tag stays.
 - The platform comes from the access `kind` (`'desktop' | 'browser'`) that `ChatAccess` already
   has. No user-agent sniffing.
-- The bodies stay separate. The desktop body (`ChatBody`) needs history, search, drafts and the
-  cache; the browser has none of those. Merging the bodies would fake those features in the
-  browser or strip them from desktop. That is a separate, larger step.
+- The shell is the shared frame only. The chat body inside it is shared too, but that is the
+  browser parity spec (`2026-11-10-browser-parity-design.md`); this spec does not move it.
 
-Out of scope: merging the bodies, new browser features, restyling beyond the header label,
-changing how device ids are minted.
+Out of scope: the shared body, new browser features, restyling beyond the header tag, changing
+how device ids are minted.
 
 ## 1. `ChatShell`
 
@@ -35,7 +38,7 @@ Props are a platform-neutral model plus a slot:
 - `signedIn`, `loading` (with an optional label), `onSignIn(login, password)`, `onSignOut()`
 - `children`: the signed-in body
 
-It renders the header (avatar, status dot, name, platform/device label, sign-out), the
+It renders the header (avatar, status dot, name, platform tag, device id, sign-out), the
 `LoginForm` when signed out, `LoadingState` while restoring, the `role="alert"` error and the
 status banner. It holds no chat logic and calls no access API.
 
@@ -47,8 +50,9 @@ shell takes them as a prop so the e2e selectors do not change.
 - `ChatPanel` keeps `useChatStatus`, `useChatCache`, the blocked-state screens and
   `ResetChatData`. It maps `ChatStatus` into the shell and passes `ChatBody` as `children`.
 - `WebChat` keeps the coordinator, the session restore and the polling. It maps the snapshot
-  and `WebAccount` into the shell and passes a new `BrowserBody` (its conversation list and
-  thread, moved out of `WebChat.tsx` unchanged) as `children`.
+  and `WebAccount` into the shell and passes its existing conversation list and thread, moved
+  out of `WebChat.tsx` unchanged, as `children`. The browser parity spec later replaces that body
+  with the shared one.
 
 ## 3. Device id
 
