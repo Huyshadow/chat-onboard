@@ -7,7 +7,7 @@ afterEach(cleanup);
 describe('login form', () => {
   it('submits the trimmed account name and the raw password', () => {
     const onSubmit = vi.fn();
-    render(<LoginForm busy={false} error={null} notice={null} onSubmit={onSubmit} />);
+    render(<LoginForm platform="desktop" busy={false} error={null} notice={null} onSubmit={onSubmit} />);
     const name = screen.getByLabelText('Account name') as HTMLInputElement;
     const password = screen.getByLabelText('Password') as HTMLInputElement;
     expect(name.autocomplete).toBe('username');
@@ -20,21 +20,30 @@ describe('login form', () => {
   });
 
   it('is disabled and says so while busy', () => {
-    render(<LoginForm busy error={null} notice={null} onSubmit={() => undefined} />);
+    render(<LoginForm platform="desktop" busy error={null} notice={null} onSubmit={() => undefined} />);
     expect((screen.getByRole('button', { name: 'Signing in…' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByLabelText('Account name') as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText('Password') as HTMLInputElement).disabled).toBe(true);
   });
 
   it('renders the error as an alert and the notice as a status line', () => {
-    render(<LoginForm busy={false} error="Invalid account name or password" notice="Your session ended, please sign in again" onSubmit={() => undefined} />);
+    render(<LoginForm platform="desktop" busy={false} error="Invalid account name or password" notice="Your session ended, please sign in again" onSubmit={() => undefined} />);
     expect(screen.getByRole('alert').textContent).toBe('Invalid account name or password');
     expect(screen.getByRole('status').textContent).toBe('Your session ended, please sign in again');
   });
 
   it('has no server field and no passwords-free note', () => {
-    render(<LoginForm busy={false} error={null} notice={null} onSubmit={() => undefined} />);
+    render(<LoginForm platform="desktop" busy={false} error={null} notice={null} onSubmit={() => undefined} />);
     expect(screen.queryByLabelText(/server/i)).toBeNull();
     expect(screen.queryByText(/no passwords/i)).toBeNull();
+  });
+
+  it('names the platform, the task and who makes accounts', () => {
+    const { rerender } = render(<LoginForm platform="desktop" busy={false} error={null} notice={null} onSubmit={() => undefined} />);
+    expect(screen.getByText('Desktop')).toBeTruthy();
+    expect(screen.getByText('Use your account name and password.')).toBeTruthy();
+    expect(screen.getByText('Accounts are created by an administrator.')).toBeTruthy();
+    rerender(<LoginForm platform="browser" busy={false} error={null} notice={null} onSubmit={() => undefined} />);
+    expect(screen.getByText('Browser')).toBeTruthy();
   });
 });

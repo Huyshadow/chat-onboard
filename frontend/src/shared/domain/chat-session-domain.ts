@@ -33,6 +33,7 @@ export interface DesktopChatStatus {
   state: WorkerState | BlockedState | SessionState;
   node: string | null;
   user: string | null;
+  device: string | null;
   pending: number;
   storageWarning?: 'draft_cleanup_incomplete';
 }

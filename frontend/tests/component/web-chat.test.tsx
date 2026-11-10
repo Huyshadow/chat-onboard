@@ -59,7 +59,8 @@ describe('browser chat screen', () => {
     answer({ user: ALICE, notice: null });
     await screen.findByText(online.messages[0]!.body);
     expect(configured).toEqual([{ type: 'configure', user: 'alice' }]);
-    expect(screen.getByText('Alice')).toBeTruthy();
+    // The shell shows the name in the header and again in the status reading for screen readers.
+    expect(document.querySelector('.chat-header-name')!.textContent).toBe('Alice');
   });
 
   it('never flashes the login form at a restored session while the chat opens', async () => {
@@ -92,7 +93,10 @@ describe('browser chat screen', () => {
     render(<WebChat access={createBrowserChatAccess({ snapshot: async () => SIGNED_OUT, action: async () => SIGNED_OUT })} auth={auth} pollMs={60_000} />);
     await screen.findByRole('button', { name: 'Sign in' });
     typeCredentials('alice', 'nope');
-    expect((await screen.findByRole('alert')).textContent).toBe(INVALID_CREDENTIALS);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(INVALID_CREDENTIALS);
+    expect(alert.closest('form.chat-signin')).not.toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
   });
 
@@ -145,8 +149,61 @@ describe('browser chat screen', () => {
   it('shows a bridge outage instead of a stale Online status', async () => {
     const api: WebChatApi = { snapshot: async () => { throw new Error('Bridge unavailable.'); }, action: async () => online };
     render(<WebChat access={createBrowserChatAccess(api)} auth={anonymous()} pollMs={60_000} />);
-    await screen.findByRole('alert');
+    const alert = await screen.findByRole('alert');
     expect(screen.getByTestId('web-status').getAttribute('data-state')).toBe('bridge_unavailable');
+    expect(alert.closest('form.chat-signin')).not.toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('shows a bridge outage as a single shell alert while the session is still being restored', async () => {
+    const api: WebChatApi = { snapshot: async () => { throw new Error('Bridge unavailable.'); }, action: async () => online };
+    const auth = anonymous({ session: () => new Promise(() => {}) });
+    const { container } = render(<WebChat access={createBrowserChatAccess(api)} auth={auth} pollMs={60_000} />);
+    const alert = await screen.findByRole('alert');
+    expect(container.querySelector('.chat-login')).toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(alert.closest('form')).toBeNull();
+  });
+
+  const withDevice = (device: string | null): WebChatSnapshot => ({ ...online, device });
+  const restoredAlice = () => anonymous({ session: async () => ({ user: ALICE, notice: null }) });
+
+  it('shows the Browser tag and the device from the snapshot', async () => {
+    const api: WebChatApi = { snapshot: async () => withDevice('web-device-1'), action: async () => withDevice('web-device-1') };
+    const { container } = render(<WebChat access={createBrowserChatAccess(api)} auth={restoredAlice()} pollMs={60_000} />);
+    await screen.findByText(online.messages[0]!.body);
+    const tag = container.querySelector('.platform-tag')!;
+    expect(tag.textContent).toBe('Browser');
+    expect(tag.getAttribute('title')).toBe('web-device-1');
+    expect(container.querySelector('.chat-header-device')!.textContent).toBe('web-device-1');
+  });
+
+  it('shows the tag only before the snapshot has a device', async () => {
+    const api: WebChatApi = { snapshot: async () => withDevice(null), action: async () => withDevice(null) };
+    const { container } = render(<WebChat access={createBrowserChatAccess(api)} auth={restoredAlice()} pollMs={60_000} />);
+    await screen.findByText(online.messages[0]!.body);
+    expect(container.querySelector('.platform-tag')!.textContent).toBe('Browser');
+    expect(container.querySelector('.platform-tag')!.hasAttribute('title')).toBe(false);
+    expect(container.querySelector('.chat-header-device')).toBeNull();
+  });
+
+  it('updates the tag title when a later snapshot supplies the device', async () => {
+    let current = withDevice(null);
+    const api: WebChatApi = { snapshot: async () => current, action: async () => current };
+    const { container } = render(<WebChat access={createBrowserChatAccess(api)} auth={restoredAlice()} pollMs={20} />);
+    await screen.findByText(online.messages[0]!.body);
+    expect(container.querySelector('.platform-tag')!.hasAttribute('title')).toBe(false);
+    current = withDevice('web-device-2');
+    await waitFor(() => expect(container.querySelector('.platform-tag')!.getAttribute('title')).toBe('web-device-2'));
+  });
+
+  it('keeps web-status state bridge_unavailable with a bad tone when the bridge is down', async () => {
+    const api: WebChatApi = { snapshot: async () => { throw new Error('Bridge unavailable.'); }, action: async () => online };
+    render(<WebChat access={createBrowserChatAccess(api)} auth={anonymous()} pollMs={60_000} />);
+    await screen.findByRole('alert');
+    const status = screen.getByTestId('web-status');
+    expect(status.getAttribute('data-state')).toBe('bridge_unavailable');
+    expect(status.querySelector('.status-dot')!.getAttribute('data-tone')).toBe('bad');
   });
 
   it('ignores a stale poll that finishes after sign-in', async () => {

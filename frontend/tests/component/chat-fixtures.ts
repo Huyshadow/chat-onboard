@@ -10,7 +10,7 @@ const access = createDesktopChatAccess(api);
 /** One stable object, as the app has: a new one per render would re-wire every effect that depends on it. */
 export const desktopAccess = () => access;
 
-export const ONLINE: ChatStatus = { state: 'online', node: 'cs-1', user: 'bob', pending: 0 };
+export const ONLINE: ChatStatus = { state: 'online', node: 'cs-1', user: 'bob', device: 'electron-abc', pending: 0 };
 export const IDENTITY = 'bob';
 
 export const msg = (seq: number, over: Partial<ChatMessage> = {}): ChatMessage => ({

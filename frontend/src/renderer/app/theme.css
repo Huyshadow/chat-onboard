@@ -1,43 +1,68 @@
-/* main sets nativeTheme.themeSource, which is what prefers-color-scheme answers here.
-   --bg must match WINDOW_BACKGROUND in src/main/shell/theme.ts or the window flashes on load. */
+/* The chat UI redesign palette (design canvas "Chat UI redesign"). Light is the default; the dark values are defined twice:
+   for the OS setting (main sets nativeTheme.themeSource, which is what prefers-color-scheme answers here, and the browser
+   follows its own OS) and for an explicit data-theme="dark" on <html>.
+   --bg must match WINDOW_BACKGROUND in src/main/adapters/shell/theme.ts or the window flashes on load. */
 :root {
   color-scheme: light dark;
 
   --bg: #ffffff;
-  --bg-subtle: #e9eff8;
-  --surface: #eef2f9;
-  --surface-hover: #e5efff;
+  --bg-subtle: #f1f4fa;
+  --surface: #e9eff8;
+  --surface-hover: #e0ebff;
   --surface-raised: #ffffff;
   --border: #dce4f0;
-  --border-strong: #c5d3ea;
+  --border-strong: #b4c4e0;
   --fg: #17171a;
   --muted: #4b4b54;
   --subtle: #62626b;
 
-  --accent: #0068ff;
-  --accent-hover: #0054d1;
+  --accent: #005ae0;
+  --accent-hover: color-mix(in srgb, var(--accent), #000000 12%);
   --accent-fg: #ffffff;
+  --accent-busy: #4f86dd;
   --accent-subtle: #e5efff;
   --accent-subtle-fg: #0050c8;
 
-  /* Chat: the rail is the accent; a sent bubble is a light tint of it, a received one is the raised surface. */
+  /* Chat surfaces. */
+  --raised-line: #c5d3ea;
+  --input: #ffffff;
+  --selected: #e0ebff;
+  --icon: #4b4b54;
+  --ghost: #0050c8;
+  --pill: #e9eff8;
+  --label: #2e2e33;
+  --bubble-in: #eef2f9;
+  --bubble-in-line: #dce4f0;
+  --bubble-in-meta: #62626b;
   --bubble-out: #cfe3ff;
+  --bubble-out-line: #a9c7f5;
   --bubble-out-fg: #0b2a5b;
   --bubble-out-meta: #3d5c8c;
+  --bubble-out-pending: #6f9be0;
   --online: #2bc36b;
-  --rail-fg: #ffffff;
-  --rail-hover: rgb(255 255 255 / 0.18);
-  --rail-current: rgb(255 255 255 / 0.22);
-  /* Sender colours: a soft ground and the strong text on it, picked by a hash of the name. */
-  --hue-0-bg: #fbe4d5; --hue-0-fg: #8f3a0e;
-  --hue-1-bg: #ddf0e6; --hue-1-fg: #14663f;
-  --hue-2-bg: #eadff8; --hue-2-fg: #5b2e97;
-  --hue-3-bg: #fce3ec; --hue-3-fg: #96294f;
-  --hue-4-bg: #e3e3de; --hue-4-fg: #2e2e33;
-  --hue-5-bg: #cfe1ff; --hue-5-fg: #0050c8;
+  --online-fg: #17703d;
+  --offline: #8b92a3;
+  /* Sender colours: a soft ground and the strong text on it, picked by a hash of the name. The name above a bubble
+     takes --hue-N-name, which is the strong text unless a dark value says otherwise. */
+  --hue-0-bg: #fbe4d5; --hue-0-fg: #8f3a0e; --hue-0-name: #8f3a0e;
+  --hue-1-bg: #ddf0e6; --hue-1-fg: #14663f; --hue-1-name: #14663f;
+  --hue-2-bg: #eadff8; --hue-2-fg: #5b2e97; --hue-2-name: #5b2e97;
+  --hue-3-bg: #fce3ec; --hue-3-fg: #96294f; --hue-3-name: #96294f;
+  --hue-4-bg: #e3e3de; --hue-4-fg: #2e2e33; --hue-4-name: #2e2e33;
+  --hue-5-bg: #cfe1ff; --hue-5-fg: #0050c8; --hue-5-name: #0050c8;
 
-  --danger: #c4314b;
+  /* Platform tag: which kind of client this chat is on. */
+  --tag-desktop-bg: #dbe8ff; --tag-desktop-fg: #0b3a8a;
+  --tag-browser-bg: #d3f3ee; --tag-browser-fg: #0b514a;
+
+  --pressed-bg: #e0ebff;
+  --pressed-line: #a9c7f5;
+  --result-tag-bg: #e9eff8;
+  --result-tag-fg: #4b4b54;
+  --info-line: #c5d3ea;
+  --danger: #b02a42;
   --danger-subtle: #fdecef;
+  --danger-line: #f2b8c3;
   --success: #1f8a4c;
   --warning: #a35c00;
 
@@ -67,46 +92,77 @@
 
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
   --shadow-md: 0 4px 16px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.06);
+  --scrim: rgb(23 23 26 / 0.45);
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 120ms;
 
   --sidebar-width: 220px;
+  --list-width: 340px;
+  --header-height: 72px;
+  --focus: #3d8bff;
+}
+
+@media (min-width: 1440px) {
+  :root {
+    --list-width: 380px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    /* Dark mode is not designed yet: these only keep the new structure legible. */
-    --bubble-out: #254a7d;
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --bg: #14161b;
+    --bg-subtle: #181b22;
+    --surface: #1f2430;
+    --surface-hover: #232b3d;
+    --surface-raised: #1c1f26;
+    --border: #2a2f3b;
+    --border-strong: #3a4560;
+    --fg: #e8eaf0;
+    --muted: #a3a9b8;
+    --subtle: #8b92a3;
+
+    --accent: #0a5fe8;
+    --accent-busy: #1f4a8f;
+    --accent-subtle: #1f2a3d;
+    --accent-subtle-fg: #cfe1ff;
+
+    --raised-line: #2f3646;
+    --input: #1c1f26;
+    --selected: #232b3d;
+    --icon: #cdd2de;
+    --ghost: #cfe1ff;
+    --pill: #232733;
+    --label: #cdd2de;
+    --bubble-in: #232733;
+    --bubble-in-line: #2f3646;
+    --bubble-in-meta: #9aa1b2;
+    --bubble-out: #1f4a8f;
+    --bubble-out-line: #2c5cae;
     --bubble-out-fg: #eaf2ff;
-    --bubble-out-meta: #a9c3e8;
-    --online: #4ccb7f;
-    --hue-0-bg: #4a2d1c; --hue-0-fg: #f5b690;
-    --hue-1-bg: #1f3d2d; --hue-1-fg: #8fdcb0;
-    --hue-2-bg: #392a52; --hue-2-fg: #cfb3f0;
-    --hue-3-bg: #4a2433; --hue-3-fg: #f2a5be;
-    --hue-4-bg: #3a3a3f; --hue-4-fg: #d4d4da;
-    --hue-5-bg: #253d51; --hue-5-fg: #8bc7f7;
+    --bubble-out-meta: #b6cdf5;
+    --bubble-out-pending: #5b86c9;
+    --online-fg: #7fe0a6;
+    --offline: #6b7280;
+    --hue-0-bg: #5a3220; --hue-0-fg: #ffd7bf; --hue-0-name: #ffd7bf;
+    --hue-1-bg: #1d4a35; --hue-1-fg: #c4f0d9; --hue-1-name: #7fe0a6;
+    --hue-2-bg: #43296b; --hue-2-fg: #e3d3ff; --hue-2-name: #e3d3ff;
+    --hue-3-bg: #6b2640; --hue-3-fg: #ffd0e0; --hue-3-name: #ff9fbd;
+    --hue-4-bg: #33363f; --hue-4-fg: #e3e3de; --hue-4-name: #e3e3de;
+    --hue-5-bg: #1d3f7a; --hue-5-fg: #cfe1ff; --hue-5-name: #8fbaff;
+    --tag-desktop-bg: #1d3f7a; --tag-desktop-fg: #cfe1ff;
+    --tag-browser-bg: #1d4a45; --tag-browser-fg: #bff0ea;
 
-    --bg: #1e1e1e;
-    --bg-subtle: #17212b;
-    --surface: #2a2a2e;
-    --surface-hover: #343439;
-    --surface-raised: #26262a;
-    --border: #36363c;
-    --border-strong: #4a4a52;
-    --fg: #ececf0;
-    --muted: #a6a6ae;
-    --subtle: #7c7c85;
-
-    --accent: #3684c6;
-    --accent-hover: #4298df;
-    --accent-fg: #ffffff;
-    --accent-subtle: #253d51;
-    --accent-subtle-fg: #8bc7f7;
-
-    --danger: #ff6b81;
-    --danger-subtle: #3a1f26;
+      --pressed-bg: #25324b;
+      --pressed-line: #5b8fe0;
+      --result-tag-bg: #2a3042;
+      --result-tag-fg: #cdd2de;
+    --info-line: #2c3f60;
+    --danger: #ffb3bf;
+    --danger-subtle: #3b1f27;
+    --danger-line: #6b2c3a;
     --success: #4ccb7f;
     --warning: #f0b45a;
 
@@ -115,7 +171,76 @@
 
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-md: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
+    --scrim: rgb(8 9 12 / 0.62);
   }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #14161b;
+  --bg-subtle: #181b22;
+  --surface: #1f2430;
+  --surface-hover: #232b3d;
+  --surface-raised: #1c1f26;
+  --border: #2a2f3b;
+  --border-strong: #3a4560;
+  --fg: #e8eaf0;
+  --muted: #a3a9b8;
+  --subtle: #8b92a3;
+
+  --accent: #0a5fe8;
+  --accent-busy: #1f4a8f;
+  --accent-subtle: #1f2a3d;
+  --accent-subtle-fg: #cfe1ff;
+
+  --raised-line: #2f3646;
+  --input: #1c1f26;
+  --selected: #232b3d;
+  --icon: #cdd2de;
+  --ghost: #cfe1ff;
+  --pill: #232733;
+  --label: #cdd2de;
+  --bubble-in: #232733;
+  --bubble-in-line: #2f3646;
+  --bubble-in-meta: #9aa1b2;
+  --bubble-out: #1f4a8f;
+  --bubble-out-line: #2c5cae;
+  --bubble-out-fg: #eaf2ff;
+  --bubble-out-meta: #b6cdf5;
+  --bubble-out-pending: #5b86c9;
+  --online-fg: #7fe0a6;
+  --offline: #6b7280;
+  --hue-0-bg: #5a3220; --hue-0-fg: #ffd7bf; --hue-0-name: #ffd7bf;
+  --hue-1-bg: #1d4a35; --hue-1-fg: #c4f0d9; --hue-1-name: #7fe0a6;
+  --hue-2-bg: #43296b; --hue-2-fg: #e3d3ff; --hue-2-name: #e3d3ff;
+  --hue-3-bg: #6b2640; --hue-3-fg: #ffd0e0; --hue-3-name: #ff9fbd;
+  --hue-4-bg: #33363f; --hue-4-fg: #e3e3de; --hue-4-name: #e3e3de;
+  --hue-5-bg: #1d3f7a; --hue-5-fg: #cfe1ff; --hue-5-name: #8fbaff;
+  --tag-desktop-bg: #1d3f7a; --tag-desktop-fg: #cfe1ff;
+  --tag-browser-bg: #1d4a45; --tag-browser-fg: #bff0ea;
+
+  --pressed-bg: #25324b;
+  --pressed-line: #5b8fe0;
+  --result-tag-bg: #2a3042;
+  --result-tag-fg: #cdd2de;
+  --info-line: #2c3f60;
+  --danger: #ffb3bf;
+  --danger-subtle: #3b1f27;
+  --danger-line: #6b2c3a;
+  --success: #4ccb7f;
+  --warning: #f0b45a;
+
+  --mark-bg: #6b5a00;
+  --mark-fg: #fff8d6;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
+  --scrim: rgb(8 9 12 / 0.62);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 
 *,
@@ -198,7 +323,7 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -230,7 +355,7 @@ textarea {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--input);
   transition: border-color var(--fast) var(--ease);
 }
 input:focus,
@@ -254,6 +379,7 @@ a {
 
 [role='alert'] {
   padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger-line);
   border-radius: var(--radius-sm);
   background: var(--danger-subtle);
   color: var(--danger);

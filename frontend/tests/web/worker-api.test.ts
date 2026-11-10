@@ -100,6 +100,14 @@ describe('worker chat api', () => {
     expect((await api.snapshot()).messages.map((m) => m.key)).toEqual(['1:9', '2:1']);
   });
 
+  it('snapshot() keeps the device from the worker\'s snapshot', async () => {
+    const { worker, api } = setup();
+    worker.emit({ type: 'snapshot', snapshot: { ...head([view(stored(1))]), device: 'web-abc' }, byConv: { 1: [view(stored(1))] } });
+    expect(await api.snapshot()).toMatchObject({ device: 'web-abc' });
+    worker.emit({ type: 'status', state: 'syncing', node: null });
+    expect(await api.snapshot()).toMatchObject({ device: 'web-abc' });
+  });
+
   it('follows status changes in state and node', async () => {
     const { worker, api } = setup();
     worker.emit(snapshotMessage([view(stored(1))]));

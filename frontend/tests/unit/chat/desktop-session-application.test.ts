@@ -63,6 +63,14 @@ describe('desktop chat session: sign-in and blocked states', () => {
     expect(f.session.status()).toMatchObject({ user: 'alice', state: 'off' });
   });
 
+  it('status carries the device of the current target', async () => {
+    const f = fixture();
+    expect(f.session.status().device).toBeNull();
+    f.deps.newDevice = () => 'electron-abc';
+    await f.session.configure(bob);
+    expect(f.session.status().device).toBe('electron-abc');
+  });
+
   it('an unavailable key store blocks the worker and closes the database', async () => {
     const f = fixture();
     f.state.keyError = Object.assign(new Error('denied'), { code: 'EACCES' });

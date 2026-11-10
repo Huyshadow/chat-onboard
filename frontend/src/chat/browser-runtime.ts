@@ -57,6 +57,8 @@ interface Holding {
   readonly user: string;
   readonly server: string;
   readonly release: () => void;
+  /** The device id this tab's session says HELLO with; null until it is known. */
+  device: string | null;
   /** Set once teardown starts; nothing is posted to the page after that except by teardown itself. */
   closing: boolean;
   store: IndexedDbStore | null;
@@ -127,6 +129,14 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     return [...sent, ...pending];
   }
 
+  /** The newest page of every listed conversation, as the attach snapshot shows them. */
+  async function attachPages(h: Holding, outbox: Iterable<OutboxEntry>): Promise<Record<string, ChatViewMessage[]>> {
+    const entries = [...outbox];
+    const byConv: Record<string, ChatViewMessage[]> = {};
+    for (const convId of conversationList(h)) byConv[convId] = await conversationPage(h, convId, entries);
+    return byConv;
+  }
+
   function snapshotOf(h: Holding, byConv: Record<string, ChatViewMessage[]>): ChatViewSnapshot {
     const all = Object.values(byConv).flat();
     const pending = all.filter((m) => m.state !== 'sent');
@@ -136,6 +146,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       user: h.user,
       server: h.server,
       node: h.conn.node,
+      device: h.device,
       conversations: conversationList(h),
       messages: [...sent.slice(-(WEB_SESSION_LIMITS.snapshotMessages - pending.length)), ...pending],
     };
@@ -306,10 +317,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       if (h.closing) return;
       const restored = await store.load();
       for (const convId of restored.convs.keys()) h.convs.set(convId, { lastSeq: 0, pending: new Map(), sentKeys: new Set() });
-      const byConv: Record<string, ChatViewMessage[]> = {};
-      for (const convId of [...restored.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations)) {
-        byConv[convId] = await conversationPage(h, convId, restored.outbox.values());
-      }
+      // With a bridge-issued id the store's own is not the one HELLO carries, so the page learns it once it is resolved.
+      h.device = deps.deviceId ? null : record.deviceId;
+      const byConv = await attachPages(h, restored.outbox.values());
       if (h.closing) return;
       post({ type: 'snapshot', snapshot: snapshotOf(h, byConv), byConv });
       status('connecting');
@@ -360,6 +370,12 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           throw err;
         }
         if (h.closing) return;
+        if (device !== h.device) {
+          h.device = device;
+          // Only the header changed (the session has not started, so the attach pages are still current): repost it
+          // without pages instead of reading every conversation again. An empty `byConv` replaces nothing on the page.
+          post({ type: 'snapshot', snapshot: snapshotOf(h, {}), byConv: {} });
+        }
       }
       await application.start({ user, device, servers: deps.servers });
     } catch (err) {
@@ -377,7 +393,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const h: Holding = {
-      user, server, release: () => release(), closing: false, store: null, preopened: null, unwatchStore: null,
+      user, server, release: () => release(), device: null, closing: false, store: null, preopened: null, unwatchStore: null,
       resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, conn: { state: 'connecting', node: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {

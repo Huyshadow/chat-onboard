@@ -246,6 +246,48 @@ describe('browser runtime', () => {
     expect(t.server.received.find((f) => f.type === 1)?.payload).toMatchObject({ device: 'web-issued-device' });
   });
 
+  it('attach snapshot carries the device the session said HELLO with', async () => {
+    const t = await setup({ deviceId: async () => 'web-issued-device' });
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    const snapshots = p.posted.flatMap((m) => (m.type === 'snapshot' ? [m.snapshot] : []));
+    expect(snapshots.at(-1)?.device).toBe('web-issued-device');
+    expect(snapshots.some((s) => s.device != null && s.device !== 'web-issued-device')).toBe(false);
+  });
+
+  it('resolving the bridge device reposts the snapshot head without re-reading any conversation', async () => {
+    const t = await setup({ deviceId: async () => 'web-issued-device' });
+    const a = t.peer();
+    t.attach(a);
+    await waitFor(() => a.statuses().includes('syncing'), 'status syncing');
+    t.server.push(1, 1, 'kept');
+    await waitFor(() => viewOf(a.posted).length === 1, 'the message');
+    a.send({ type: 'signOut', clearLocal: false });
+    await waitFor(() => a.statuses().at(-1) === 'off', 'status off');
+    // A reload: the store now holds conversation 1, so the first attach snapshot has pages to read.
+    const b = t.peer();
+    t.attach(b);
+    await waitFor(() => b.statuses().includes('online'), 'status online');
+    const snapshots = b.posted.flatMap((m) => (m.type === 'snapshot' ? [m] : []));
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0]?.snapshot.device ?? null).toBeNull();
+    expect(Object.keys(snapshots[0]!.byConv)).toEqual(['1']);
+    expect(snapshots[1]?.snapshot.device).toBe('web-issued-device');
+    expect(snapshots[1]?.byConv).toEqual({});
+    expect(snapshots[1]?.snapshot.messages).toEqual([]);
+    expect(viewOf(b.posted).map((m) => m.body)).toEqual(['kept']);
+  });
+
+  it('attach snapshot carries the store\'s own device when the bridge issues none', async () => {
+    const t = await setup();
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    const snapshot = p.posted.flatMap((m) => (m.type === 'snapshot' ? [m.snapshot] : []))[0];
+    expect(snapshot?.device).toMatch(/^web-/);
+  });
+
   it('a device lookup that finds the session gone signs out', async () => {
     const t = await setup({ deviceId: async () => { throw new AuthError('session_ended'); } });
     const p = t.peer();

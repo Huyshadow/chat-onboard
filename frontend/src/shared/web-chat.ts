@@ -13,6 +13,7 @@ const messageConforms: z.ZodMiniType<ChatViewMessage> = WebMessage;
 export const WebChatSnapshot = z.object({
   state: z.enum(['off', 'offline', 'connecting', 'syncing', 'online']),
   user: z.nullable(z.string()), displayName: z.optional(z.nullable(z.string())), server: z.nullable(z.string()), node: z.nullable(z.string()),
+  device: z.optional(z.nullable(z.string())),
   notice: z.optional(z.nullable(z.string())),
   conversations: z.array(Id).check(z.maxLength(200)),
   messages: z.array(WebMessage).check(z.maxLength(MAX_SNAPSHOT_MESSAGES)),

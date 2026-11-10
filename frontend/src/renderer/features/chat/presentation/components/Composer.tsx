@@ -12,10 +12,11 @@ export interface ComposerProps {
   convId: number;
   cache: ChatCachePort | null;
   sendBlockedBy?: string | undefined;
+  placeholder?: string | undefined;
   onError(message: string | null): void;
 }
 
-export function Composer({ access, identity, convId, cache, sendBlockedBy, onError }: ComposerProps) {
+export function Composer({ access, identity, convId, cache, sendBlockedBy, placeholder = 'Write a message…', onError }: ComposerProps) {
   const [draft, setDraft] = useDraft(cache, identity, convId);
   const [sending, setSending] = useState(false);
   // One idempotency key per draft: a retry of a send that timed out reuses it; editing makes a new one.
@@ -83,7 +84,7 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, onErr
             setDraft(e.target.value);
           }}
           onKeyDown={onKeyDown}
-          placeholder="Write a message…"
+          placeholder={placeholder}
         />
         <div className="chat-composer-bar">
           <button type="button" className="btn-ghost chat-attach" onClick={() => void attach()} disabled={sending || !!sendBlockedBy} aria-describedby="chat-composer-hint">

@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Local DeskFlow browser chat for testing messages with the desktop app." />
     <title>DeskFlow · Browser chat</title>
+    <script>
+      // Before the bundle: a stored dark or light choice is applied now, so the page does not flash the other theme.
+      try {
+        var theme = localStorage.getItem('deskflow.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
