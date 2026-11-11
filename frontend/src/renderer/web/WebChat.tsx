@@ -1,19 +1,14 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { MAX_CHAT_BODY } from '@shared/limits';
+import { useState, type FormEvent } from 'react';
 import type { WebAuthApi } from '../features/chat/adapters/web/auth-api';
 import type { BrowserChatAccess } from '../features/chat/application/chat-access';
-import type { BrowserAction, BrowserChatView } from '../features/chat/application/browser-chat';
+import type { BrowserAction } from '../features/chat/application/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory-port';
 import { ChatShell } from '../features/chat/presentation/components/ChatShell';
-import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
-import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
 import { useBrowserChat } from '../features/chat/presentation/hooks/useBrowserChat';
 import { useWebSession } from '../features/chat/presentation/hooks/useWebSession';
-import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';
-import { PresenceLabel } from '../features/chat/presentation/components/PresenceLabel';
-import { avatarInitial, hueOf, statusTone } from '../features/chat/presentation/utils/model';
-import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
+import { statusTone } from '../features/chat/presentation/utils/model';
 import { themeStore, type ThemeStore } from './themeStore';
+import { ChatLayout } from './ChatLayout';
 import { useThemeChoice } from './useThemeChoice';
 
 export interface WebChatProps {
@@ -29,7 +24,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
   const { theme, changeTheme } = useThemeChoice(themes);
   const chat = useBrowserChat(access, pollMs);
   const [draft, setDraft] = useState('');
-  const { snapshot, loaded, selected, error, outage, busy } = chat.view;
+  const { snapshot, selected, error, outage, busy } = chat.view;
 
   async function act(action: BrowserAction): Promise<boolean> {
     const accepted = await chat.act(action);
@@ -79,165 +74,9 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         theme={theme}
         onThemeChange={changeTheme}
       >
-        <WebBody user={snapshot.user ?? ''} snapshot={snapshot} loaded={loaded} selected={selected} busy={busy} draft={draft} setDraft={setDraft}
-          select={select} act={act} send={send} directory={directory} setDirectoryIds={chat.setDirectoryIds} />
+        <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory}
+          controls={{ draft, setDraft, act, send }} />
       </ChatShell>
     </main>
-  );
-}
-
-interface WebBodyProps {
-  user: string;
-  snapshot: BrowserChatView['snapshot'];
-  loaded: BrowserChatView['loaded'];
-  selected: number | undefined;
-  busy: boolean;
-  draft: string;
-  setDraft(draft: string): void;
-  select(convId: number | undefined): void;
-  act(action: BrowserAction): Promise<boolean>;
-  send(event?: FormEvent): Promise<void>;
-  directory: DirectoryPort;
-  setDirectoryIds(ids: ReadonlySet<number>): void;
-}
-
-function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, select, act, send, directory, setDirectoryIds }: WebBodyProps) {
-  const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
-    directory, user, snapshot, loaded, setDirectoryIds,
-  });
-  const [creating, setCreating] = useState(false);
-  const [query, setQuery] = useState('');
-
-  // The search covers the messages this page holds, not all history, and says so when nothing matches.
-  const hits = useMemo(() => (query.trim() === '' ? null : searchLoaded(loaded, query)), [loaded, query]);
-  const open = selected === undefined ? undefined : titles.find((t) => t.convId === selected);
-  const title = open?.title ?? null;
-
-  return (
-    <div className="chat-layout" data-pane={selected === undefined ? 'list' : 'thread'}>
-      <ConversationRail
-        rows={rows}
-        selected={selected ?? null}
-        onSelect={select}
-        onNew={() => setCreating(true)}
-        creating={creating}
-        presence={presence}
-        search={{ query, onQuery: setQuery, hits, emptyText: 'No loaded message matches.' }}
-        footer={(
-          <details className="chat-session-note">
-            <summary>About browser sessions</summary>
-            <p>Browser sessions are temporary. Unsent messages are lost on sign-out, 30 minutes of inactivity, or bridge shutdown.</p>
-          </details>
-        )}
-      />
-      {selected === undefined ? (
-        <div className="chat-pick">
-          <div className="empty">
-            <span className="chat-pick-mark" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-                <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5a2.5 2.5 0 0 1-2.5 2.5H9l-3.5 3v-3A2.5 2.5 0 0 1 4 10.5z" />
-              </svg>
-            </span>
-            <h2>Start a conversation</h2>
-            <p>Pick a conversation to start.</p>
-          </div>
-        </div>
-      ) : (
-        <Thread snapshot={snapshot} selected={selected} title={title} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null}
-          presence={open?.peer ? presence.get(open.peer) : undefined}
-          busy={busy} draft={draft} setDraft={setDraft} act={act} send={send} onBack={() => select(undefined)} />
-      )}
-      {creating && (
-        <NewConversationDialog
-          directory={directory}
-          directChats={directChats}
-          onClose={() => setCreating(false)}
-          onOpen={(convId) => {
-            noteCreated(convId);
-            setCreating(false);
-            select(convId);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-interface ThreadProps {
-  snapshot: BrowserChatView['snapshot'];
-  selected: number;
-  title: string | null;
-  kind: 'direct' | 'group' | null;
-  memberCount: number | null;
-  presence: boolean | undefined;
-  busy: boolean;
-  draft: string;
-  setDraft(draft: string): void;
-  act(action: BrowserAction): Promise<boolean>;
-  send(event?: FormEvent): Promise<void>;
-  onBack(): void;
-}
-
-function Thread({ snapshot, selected, title, kind, memberCount, presence, busy, draft, setDraft, act, send, onBack }: ThreadProps) {
-  const messages = snapshot.messages.filter((m) => m.convId === selected);
-  return (
-    <section className="chat-conv" aria-label="Conversation">
-      <header className="chat-thread-header" data-hue={hueOf(selected)} data-kind={kind ?? 'group'}>
-        <button type="button" className="chat-back" aria-label="Back to conversations" onClick={onBack}>
-          <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 4.5 6.5 10l5.5 5.5" />
-          </svg>
-        </button>
-        <span className="chat-avatar" aria-hidden="true">{title ? avatarInitial(title) : selected}</span>
-        <div>
-          <h3>{title ?? `Conversation ${selected}`}</h3>
-          <p className="chat-meta">
-            {kind === 'direct' ? 'Direct message' : memberCount ? `${memberCount} members` : 'Group conversation'}
-            {kind === 'direct' && <PresenceLabel online={presence} />}
-          </p>
-        </div>
-      </header>
-      <ol className="chat-messages" role="log" aria-label="Messages" aria-live="polite">
-        {messages.map((m) => (
-          <li key={m.key} className="chat-message" data-testid="web-message" data-state={m.state} data-mine={m.sender === snapshot.user}>
-            {m.sender !== snapshot.user && <span className="chat-avatar" aria-hidden="true">{avatarInitial(m.sender)}</span>}
-            <div className="chat-bubble">
-              <span className={m.sender === snapshot.user && m.state === 'sent' ? 'chat-meta sr-only' : 'chat-meta'}>
-                {m.sender === snapshot.user ? 'You' : m.sender}
-                {m.state === 'pending' && ' · sending…'}
-                {m.state === 'failed' && <span className="chat-failed"> · not sent</span>}
-              </span>
-              <span className="chat-body">{m.body}</span>
-              <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
-              {m.attachment && <small className="chat-meta">Attachment: {m.attachment} (open in desktop)</small>}
-              {m.state === 'failed' && (
-                <button className="chat-link" type="button" disabled={busy} onClick={() => void act({ type: 'retry', clientMsgId: m.key })}>Retry</button>
-              )}
-            </div>
-          </li>
-        ))}
-        {messages.length === 0 && <li className="chat-pick"><p className="empty">No messages yet. Say hello!</p></li>}
-      </ol>
-      <div className="chat-dock">
-        <form className="chat-composer" onSubmit={(event) => void send(event)}>
-          <textarea aria-label="Message" aria-describedby="chat-composer-hint" value={draft} maxLength={MAX_CHAT_BODY} rows={1}
-            disabled={busy} placeholder="Write a message…"
-            onChange={(e) => setDraft(e.target.value)} onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void send();
-              }
-            }} />
-          <div className="chat-composer-bar">
-            <button type="submit" className="btn-primary chat-send" aria-label="Send" disabled={busy || !draft.trim()}>
-              <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-              </svg>
-            </button>
-          </div>
-        </form>
-        <p id="chat-composer-hint" className="chat-meta chat-hint">Enter to send · Shift+Enter for a new line</p>
-      </div>
-    </section>
   );
 }
