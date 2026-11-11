@@ -103,6 +103,13 @@ describe('browser chat screen', () => {
     await screen.findByRole('button', { name: /Conversation 1\b/ });
   });
 
+  it('does not show a browser-session note under the list', async () => {
+    const api: Api = { snapshot: async () => online, action: async () => online };
+    render(<WebChat createDirectory={noDirectory} access={access(api)} auth={anonymous({ session: async () => ({ user: ALICE, notice: null }) })} pollMs={20} />);
+    await screen.findByRole('navigation', { name: 'Conversations' });
+    expect(screen.queryByText('About browser sessions')).toBeNull();
+  });
+
   it('keeps asking, and says so, when the bridge cannot be reached', async () => {
     const auth = anonymous({ session: async () => { throw new Error('down'); } });
     render(<WebChat createDirectory={noDirectory} access={access({ snapshot: async () => SIGNED_OUT, action: async () => SIGNED_OUT })} auth={auth} pollMs={60_000} />);

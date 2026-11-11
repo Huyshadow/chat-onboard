@@ -39,12 +39,6 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
         creating={creating}
         presence={presence}
         search={{ query, onQuery: setQuery, hits, emptyText: 'No loaded message matches.' }}
-        footer={(
-          <details className="chat-session-note">
-            <summary>About browser sessions</summary>
-            <p>Browser sessions are temporary. Unsent messages are lost on sign-out, 30 minutes of inactivity, or bridge shutdown.</p>
-          </details>
-        )}
       />
       {selected === undefined ? (
         <div className="chat-pick">
