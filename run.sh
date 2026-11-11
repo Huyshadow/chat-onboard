@@ -62,22 +62,35 @@ add_demo_user() {
   echo "Reset $user to CHAT_DEMO_PASSWORD."
 }
 need() { command -v "$1" >/dev/null || { echo "Missing $1. See README.md prerequisites." >&2; exit 1; }; }
+# free_port: kills whatever listens on the port (SIGTERM, then SIGKILL after 5s) and waits until it is free.
+free_port() {
+  local pids attempt
+  pids=$(lsof -ti "tcp:$1" -sTCP:LISTEN 2>/dev/null || true)
+  [[ -n $pids ]] || return 0
+  echo "Port $1 is in use; stopping pid(s) ${pids//$'\n'/ }."
+  # shellcheck disable=SC2086
+  kill $pids 2>/dev/null || true
+  for ((attempt=0; attempt<50; attempt++)); do
+    nc -z 127.0.0.1 "$1" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  # shellcheck disable=SC2086
+  kill -9 $(lsof -ti "tcp:$1" -sTCP:LISTEN 2>/dev/null || true) 2>/dev/null || true
+  sleep 0.5
+  ! nc -z 127.0.0.1 "$1" 2>/dev/null || { echo "Could not free port $1." >&2; exit 1; }
+}
 ready() { curl -fsS --max-time 2 "http://127.0.0.1:$1/readyz" >/dev/null 2>&1; }
 case "${1:-up}" in
   up)
-    for tool in node pnpm go docker curl nc; do need "$tool"; done
+    for tool in node pnpm go docker curl nc lsof; do need "$tool"; done
     docker info >/dev/null 2>&1 || { echo 'Start Docker Desktop first.' >&2; exit 1; }
     docker compose version >/dev/null
     load_env
     if ready 8001 && ready 8002 && ready 9101 && ready 9102 && ready 8100; then
       echo 'Backend already ready; reusing it.'
     else
-      for port in 7001 7002 8001 8002 8100 9101 9102; do
-        if nc -z 127.0.0.1 "$port" 2>/dev/null; then
-          echo "Port $port is in use by a partial or existing backend. Run ./run.sh down before retrying." >&2
-          exit 1
-        fi
-      done
+      # A partial or stale backend still holds some ports: free them first, then init.
+      for port in 7001 7002 8001 8002 8100 9101 9102; do free_port "$port"; done
       bash backend/scripts/demo.sh up
     fi
     backend_ready=false
