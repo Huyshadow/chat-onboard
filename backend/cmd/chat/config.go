@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -26,14 +27,20 @@ func pgURL() string {
 	return os.Getenv("CHAT_PG")
 }
 
-// redisClient: see pgURL.
-func redisClient() *redis.Client {
-	db, _ := strconv.Atoi(env("CHAT_REDIS_DB", "0"))
+// redisClient: see pgURL. CHAT_REDIS (host:port) has no default either: go-redis would quietly use
+// localhost:6379, a different Redis from the demo's, so a missing value is an error. An unset
+// CHAT_REDIS_DB selects database 0.
+func redisClient() (*redis.Client, error) {
+	addr := os.Getenv("CHAT_REDIS")
+	if addr == "" {
+		return nil, errors.New("CHAT_REDIS is not set (backend/.env; see .env.example)")
+	}
+	db, _ := strconv.Atoi(os.Getenv("CHAT_REDIS_DB"))
 	// ContextTimeoutEnabled (ZL-M6, found by the e2e suite): go-redis ignores context deadlines
 	// unless told otherwise, so with Redis paused a 1s readiness check hung for the full read
 	// timeout times every retry, and the 2s Release deadline and 10s fan-out budget were never
 	// enforced. Every deadline this code sets on a Redis call is meant to hold.
-	return redis.NewClient(&redis.Options{Addr: env("CHAT_REDIS", "localhost:56379"), DB: db, ContextTimeoutEnabled: true})
+	return redis.NewClient(&redis.Options{Addr: addr, DB: db, ContextTimeoutEnabled: true}), nil
 }
 
 // newServer builds the core's HTTP server with the timeouts a client-facing server needs (ZL-M6,

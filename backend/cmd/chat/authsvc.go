@@ -42,7 +42,10 @@ func runAuth(ctx context.Context, args []string) error {
 		return err
 	}
 	defer st.Close()
-	rdb := redisClient()
+	rdb, err := redisClient()
+	if err != nil {
+		return err
+	}
 	defer rdb.Close()
 
 	svc := authsvc.New(authsvc.Config{Store: st, Redis: rdb, Secret: secret})

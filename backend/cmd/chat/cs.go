@@ -36,7 +36,10 @@ func runCS(ctx context.Context, args []string) error {
 	}
 	setLogger(*node, "cs")
 
-	rdb := redisClient()
+	rdb, err := redisClient()
+	if err != nil {
+		return err
+	}
 	defer rdb.Close()
 	if err := csredis.CheckNodeFree(ctx, rdb, *node); err != nil {
 		return err
