@@ -64,7 +64,10 @@ func runUser(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 		}
 		fmt.Fprintf(out, "user %s added\n", norm)
 	case "disable":
-		rdb := redisClient()
+		rdb, err := redisClient()
+		if err != nil {
+			return err
+		}
 		defer rdb.Close()
 		if err := userDisable(ctx, st, rdb, login); err != nil {
 			return err

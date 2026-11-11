@@ -17,6 +17,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN=.run
 BIN=bin/chat
+# backend/.env (git-ignored) holds CHAT_PG and the other settings; ../run.sh creates it. Values already in the environment win.
+if [[ -f .env ]]; then
+  while IFS='=' read -r key value; do
+    [[ $key =~ ^[A-Z_][A-Z0-9_]*$ && -z ${!key+x} ]] && export "$key=$value"
+  done <.env
+fi
 mkdir -p "$RUN"
 
 # start_node launches one role in the background and records its pid.

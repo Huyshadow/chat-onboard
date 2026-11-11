@@ -31,6 +31,15 @@ load_env() {
   for entry in 'NO_DESKTOP=0' 'CHAT_SERVER=127.0.0.1:7001,127.0.0.1:7002' 'CHAT_AUTH_URL=http://127.0.0.1:8100'; do
     grep -q "^${entry%%=*}=" "$ENV_FILE" || { printf '%s\n' "$entry" >>"$ENV_FILE"; echo "Added ${entry%%=*} to backend/.env."; }
   done
+  # CHAT_PG: the demo Postgres from backend/docker-compose.yml (its POSTGRES_USER/PASSWORD/DB, host port 55432).
+  grep -q '^CHAT_PG=' "$ENV_FILE" || {
+    printf 'CHAT_PG=postgres://%s:%s@localhost:%s/%s\n' chat chat 55432 chat >>"$ENV_FILE"
+    echo 'Added CHAT_PG to backend/.env.'
+  }
+  # CHAT_REDIS / CHAT_REDIS_DB: the demo Redis from backend/docker-compose.yml (host port 56379, database 0).
+  for entry in "CHAT_REDIS=localhost:56379" 'CHAT_REDIS_DB=0'; do
+    grep -q "^${entry%%=*}=" "$ENV_FILE" || { printf '%s\n' "$entry" >>"$ENV_FILE"; echo "Added ${entry%%=*} to backend/.env."; }
+  done
   # A value given on the command line (NO_DESKTOP=1 ./run.sh) wins over the file.
   local keep_no_desktop=${NO_DESKTOP-} keep_server=${CHAT_SERVER-} keep_auth_url=${CHAT_AUTH_URL-}
   set -a

@@ -10,7 +10,8 @@
 //	chat user add <login> [--display name] --password-stdin | disable <login> | enable <login>
 //	chat load [--cs a,b] [--steps 50,100,...] [--step 20s] [--conv-size 2] [--users N] [--out file.json]
 //
-// CHAT_PG and CHAT_REDIS override the connection settings (defaults match docker-compose).
+// CHAT_PG and CHAT_REDIS are required, CHAT_REDIS_DB defaults to 0 (backend/.env, loaded by
+// run.sh and scripts/demo.sh).
 package main
 
 import (

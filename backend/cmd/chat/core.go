@@ -71,7 +71,10 @@ func runCore(ctx context.Context, args []string) error {
 	// Cores poll the durable outbox every 100ms instead.
 	msgs := postgres.NewMessages(st)
 	msgs.SkipNotify = true
-	rdb := redisClient()
+	rdb, err := redisClient()
+	if err != nil {
+		return err
+	}
 	defer rdb.Close()
 	if n, err := st.PartitionCount(ctx); err != nil || n != conversation.Partitions {
 		return fmt.Errorf("partition_epoch has %d rows (err %v), the code expects %d: the schema and conversation.Partitions disagree", n, err, conversation.Partitions)

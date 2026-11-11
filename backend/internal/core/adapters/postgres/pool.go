@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -17,6 +18,9 @@ type Pool struct{ pgx *pgxpool.Pool }
 
 // Open connects a pool and pings it, so a wrong URL fails at startup, not on the first SEND.
 func Open(ctx context.Context, url string) (*Pool, error) {
+	if url == "" {
+		return nil, errors.New("postgres URL is empty: set CHAT_PG (backend/.env; see .env.example)")
+	}
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, err
