@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
 import { MAX_CHAT_BODY } from '@shared/limits';
-import { SESSION_ENDED } from '@shared/domain/auth-copy';
 import { SIGNED_OUT } from '@shared/web-chat';
-import type { WebAccount, WebAuthApi } from '../features/chat/adapters/web/auth-api';
+import type { WebAuthApi } from '../features/chat/adapters/web/auth-api';
 import type { BrowserChatAccess } from '../features/chat/application/chat-access';
 import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '../features/chat/application/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory-port';
 import { ChatShell } from '../features/chat/presentation/components/ChatShell';
 import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
+import { useWebSession } from '../features/chat/presentation/hooks/useWebSession';
 import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';
 import { PresenceLabel } from '../features/chat/presentation/components/PresenceLabel';
 import { avatarInitial, hueOf, statusTone } from '../features/chat/presentation/utils/model';
@@ -37,82 +37,18 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
   const [view, setView] = useState<BrowserChatView>(INITIAL_VIEW);
   const [coordinator, setCoordinator] = useState<BrowserChatCoordinator | null>(null);
   const [draft, setDraft] = useState('');
-  const [account, setAccount] = useState<WebAccount | null>(null);
-  // True until the bridge has said who this browser is (the refresh cookie survives a reload).
-  const [restoring, setRestoring] = useState(true);
-  const [restoreNote, setRestoreNote] = useState<string | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const { snapshot, loaded, selected, error, outage, busy } = view;
   // The conversations the account directory lists, kept by the body; the coordinator keeps a selection while one knows it.
   const directoryIds = useRef<ReadonlySet<number>>(new Set());
-  const live = useRef<BrowserChatCoordinator | null>(null);
-  const ending = useRef(false);
 
   useEffect(() => {
     const next = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: setView, newRequestKey: () => crypto.randomUUID(), directoryIds: () => directoryIds.current });
-    live.current = next;
     setCoordinator(next);
     return () => {
       next.dispose();
-      live.current = null;
       setCoordinator(null);
     };
   }, [access]);
-
-  // The account service ended the session while a directory call was in flight: stop the Worker, drop the cookie, say why.
-  // The same ending as a session the Worker reports revoked (the effect below), reached from the directory instead.
-  const endSession = useCallback(() => {
-    if (ending.current) return;
-    ending.current = true;
-    void (async () => {
-      // An action in flight refuses a second one, so the sign-out waits its turn.
-      for (let attempt = 0; attempt < 5; attempt++) {
-        if (await live.current?.act({ type: 'signOut' })) break;
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-      setAccount(null);
-      setNotice(SESSION_ENDED);
-      void auth.logout();
-      ending.current = false;
-    })();
-  }, [auth]);
-  // Built once: a new port on every render would reload everything that depends on it.
-  const [directory] = useState(() => createDirectory(endSession));
-
-  // A reload keeps the HttpOnly cookie: ask the bridge who we are and, if signed in, start the Worker for that account.
-  // The bridge or account service being down is retried, never treated as signed out.
-  useEffect(() => {
-    if (!coordinator) return;
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function restore() {
-      try {
-        const result = await auth.session();
-        if (!alive) return;
-        if (result.user) {
-          setAccount(result.user);
-          await coordinator!.act({ type: 'configure', user: result.user.id });
-        } else setNotice(result.notice);
-        if (alive) { setRestoring(false); setRestoreNote(null); }
-      } catch {
-        if (!alive) return;
-        setRestoreNote('Reconnecting…');
-        timer = setTimeout(() => { void restore(); }, 2000);
-      }
-    }
-    void restore();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [coordinator, auth]);
-
-  // The account service ended the session while the page was open (revoked, disabled, expired): drop the cookie too.
-  useEffect(() => {
-    if (snapshot.user === null && snapshot.notice === SESSION_ENDED) {
-      setAccount(null);
-      void auth.logout();
-    }
-  }, [snapshot.user, snapshot.notice, auth]);
 
   // The loop restarts when the selection changes, so a newly picked conversation is fetched at once.
   useEffect(() => {
@@ -134,26 +70,10 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
     return accepted;
   }
 
-  async function signIn(login: string, password: string) {
-    setLoginError(null);
-    setNotice(null);
-    setSigningIn(true);
-    try {
-      const who = await auth.login(login, password);
-      setAccount(who);
-      if (!(await act({ type: 'configure', user: who.id }))) setAccount(null);
-    } catch (err) {
-      setAccount(null);
-      setLoginError(err instanceof Error ? err.message : 'Sign-in failed.');
-    } finally {
-      setSigningIn(false);
-    }
-  }
-  async function signOut() {
-    if (!(await act({ type: 'signOut' }))) return;
-    setAccount(null);
-    setNotice((await auth.logout()).notice);
-  }
+  const session = useWebSession({ auth, coordinator, act, snapshot });
+  // Built once: a new port on every render would reload everything that depends on it.
+  const [directory] = useState(() => createDirectory(session.endSession));
+
   async function send(event?: FormEvent) {
     event?.preventDefault();
     if (busy || selected === undefined || !draft.trim()) return;
@@ -164,9 +84,6 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
   const connection = outage ? 'bridge_unavailable' : snapshot.state;
   const statusText = outage ? 'Bridge unavailable' : snapshot.state === 'off' ? 'Ready to connect' : snapshot.state;
   const tone = outage ? 'bad' : statusTone(snapshot.state);
-  // Signed in as `account` but the Worker has not posted its first snapshot yet: keep the loading state,
-  // never flash the login form at someone who is already signed in.
-  const loading = !signedIn && (restoring || account) ? (account ? 'Opening chat…' : restoreNote ?? 'Restoring your session…') : null;
   return (
     <main className="app-main">
       <ChatShell
@@ -175,19 +92,19 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         statusTestId="web-status"
         device={snapshot.device ?? null}
         user={snapshot.user}
-        displayName={account?.displayName ?? null}
+        displayName={session.account?.displayName ?? null}
         signedIn={signedIn}
-        loading={loading}
+        loading={session.loading}
         statusState={connection}
         tone={tone}
         statusText={statusText}
         pending={0}
-        notice={snapshot.notice ?? notice}
-        error={error ?? outage ?? loginError}
-        busy={busy || signingIn}
+        notice={snapshot.notice ?? session.notice}
+        error={error ?? outage ?? session.loginError}
+        busy={busy || session.signingIn}
         banner={outage || snapshot.state !== 'online' ? { text: `${statusText}${snapshot.node ? ` · ${snapshot.node}` : ''}`, tone } : null}
-        onSignIn={(login, password) => void signIn(login, password)}
-        onSignOut={() => void signOut()}
+        onSignIn={(login, password) => void session.signIn(login, password)}
+        onSignOut={() => void session.signOut()}
         theme={theme}
         onThemeChange={changeTheme}
       >
