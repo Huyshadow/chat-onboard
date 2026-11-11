@@ -623,18 +623,6 @@
   line-height: 16px;
   color: var(--bubble-in-meta);
 }
-.chat-session-note {
-  margin-top: auto;
-  padding: var(--space-3);
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-.chat-session-note summary {
-  cursor: pointer;
-}
-.chat-session-note p {
-  padding-top: var(--space-2);
-}
 .chat-failed {
   color: var(--danger);
 }
@@ -1056,9 +1044,6 @@
     min-height: 44px;
     height: 44px;
     border-radius: 10px;
-  }
-  .chat-session-note {
-    display: none;
   }
 
   .chat-layout > nav {

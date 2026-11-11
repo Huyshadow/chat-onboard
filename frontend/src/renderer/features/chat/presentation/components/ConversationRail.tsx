@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
 import type { RailHit, RailRow } from '../utils/rail-rows';
 import { LoadingState } from './LoadingState';
@@ -24,12 +23,10 @@ export interface ConversationRailProps {
   search: RailSearch | null;
   /** Who is online, by account name; a direct row shows a dot once its person has an answer. Omitted where a platform has none. */
   presence?: ReadonlyMap<string, boolean>;
-  /** Anything a platform adds below the list, such as a note about browser sessions. */
-  footer?: ReactNode;
 }
 
 /** The conversation list both apps draw: header with New chat, an optional search box, then the rows or the search hits. */
-export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, presence, footer }: ConversationRailProps) {
+export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, presence }: ConversationRailProps) {
   return (
     <nav aria-label="Conversations">
       <div className="chat-nav-head">
@@ -84,7 +81,6 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
           ))}
         </ul>
       )}
-      {footer}
     </nav>
   );
 }
