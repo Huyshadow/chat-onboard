@@ -6,6 +6,7 @@ import type { WebAccount, WebAuthApi } from '../features/chat/adapters/web/auth-
 import type { BrowserChatAccess } from '../features/chat/application/chat-access';
 import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '../features/chat/application/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory-port';
+import { createKnownConversations } from '../features/chat/application/known-conversations';
 import { ChatShell } from '../features/chat/presentation/components/ChatShell';
 import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
@@ -221,16 +222,12 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
   // A chat made here is real before the directory's list says so; it is trusted until a list loaded after it settles the matter.
-  const created = useRef(new Set<number>());
-  const awaitingList = useRef(false);
+  const [knownIds] = useState(createKnownConversations);
 
   useEffect(() => {
-    if (awaitingList.current) {
-      awaitingList.current = false;
-      created.current.clear();
-    }
-    directoryIds.current = new Set([...titles.map((t) => t.convId), ...created.current]);
-  }, [titles, directoryIds]);
+    knownIds.listed(titles.map((t) => t.convId));
+    directoryIds.current = knownIds.ids();
+  }, [titles, knownIds, directoryIds]);
   useEffect(() => () => { directoryIds.current = new Set(); }, [directoryIds]);
 
   const known = useMemo(
@@ -291,9 +288,8 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
           directChats={directChats}
           onClose={() => setCreating(false)}
           onOpen={(convId) => {
-            created.current.add(convId);
-            awaitingList.current = true;
-            directoryIds.current = new Set([...directoryIds.current, convId]);
+            knownIds.trust(convId);
+            directoryIds.current = knownIds.ids();
             reloadTitles();
             setCreating(false);
             select(convId);
