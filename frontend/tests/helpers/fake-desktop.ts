@@ -62,6 +62,7 @@ function createFake() {
       searchUsers: unavailable,
       createConversation: unavailable,
       conversationTitles: unavailable,
+      presence: unavailable,
       conversations: unavailable,
       messages: unavailable,
       loadDraft: unavailable,

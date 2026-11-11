@@ -1,3 +1,4 @@
+import { bodyMatcher } from '@shared/text/body-matcher';
 import { foldTerm } from '@shared/text/fold';
 import type { IdbEnv, StoredMessage } from '../cache/cache-db';
 import { CachedMessage, type SearchHit } from '../cache/cache-schema';
@@ -5,13 +6,6 @@ import { CachedMessage, type SearchHit } from '../cache/cache-schema';
 export const MAX_SEARCH_HITS = 50;
 
 export type { SearchHit };
-
-/** Every folded query word must appear in the folded body: "tieng viet" finds "tiếng Việt". */
-export function bodyMatcher(query: string): ((folded: string) => boolean) | null {
-  const words = foldTerm(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return null;
-  return (folded) => words.every((w) => folded.includes(w));
-}
 
 /**
  * Walks one identity's cached messages with a cursor (never loads the whole store at once) and keeps

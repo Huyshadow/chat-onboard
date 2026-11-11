@@ -11,6 +11,7 @@ import (
 	"github.com/huydang/backend/internal/core/adapters/authsvc"
 	"github.com/huydang/backend/internal/core/adapters/http/directory"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
+	coreredis "github.com/huydang/backend/internal/core/adapters/redis"
 )
 
 // runAuth is `chat auth --listen 127.0.0.1:8100`: the login service (spec section 1). It refuses
@@ -53,10 +54,12 @@ func runAuth(ctx context.Context, args []string) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/auth/", svc.Handler())
-	// "New chat": people search, create conversation and the titled list, on the same listener and token.
-	dir := directory.New(directory.Config{Store: st, Secret: secret})
+	// "New chat": people search, create conversation and the titled list, and who is online among the people the
+	// caller chats with, on the same listener and token.
+	dir := directory.New(directory.Config{Store: st, Secret: secret, Presence: coreredis.NewPresence(rdb)})
 	mux.Handle("/users/", dir)
 	mux.Handle("/conversations", dir)
+	mux.Handle("/presence", dir)
 	addOps(mux, map[string]check{
 		"postgres": st.Ping,
 		"redis":    func(c context.Context) error { return rdb.Ping(c).Err() },

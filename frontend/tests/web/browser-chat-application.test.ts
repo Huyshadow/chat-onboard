@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BrowserChatAccess } from '../../src/renderer/features/chat/application/chat-access';
 import { createBrowserChatCoordinator, type BrowserChatView } from '../../src/renderer/features/chat/application/browser-chat';
-import type { ChatViewAction, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 const SIGNED_OUT: ChatViewSnapshot = { state: 'off', user: null, server: null, node: null, conversations: [], messages: [] };
 const online = (conversations: number[], body = ''): ChatViewSnapshot => ({ state: 'online', user: 'alice', server: 'localhost:7001', node: 'cs', conversations, messages: body ? [{ key: 'k', convId: 1, seq: 1, sender: 'bob', body, ts: 1, state: 'sent', attachment: null }] : [] });
@@ -13,19 +13,22 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fixture() {
+function fixture(directoryIds: number[] = []) {
+  const known = new Set(directoryIds);
+  const held: ChatViewMessage[] = [];
   const snapshots: { convId: number | undefined; reply: ReturnType<typeof deferred<ChatViewSnapshot>> }[] = [];
   const actions: { action: ChatViewAction; convId: number | undefined; reply: ReturnType<typeof deferred<ChatViewSnapshot>> }[] = [];
   const access: BrowserChatAccess = {
     kind: 'browser',
     snapshot: (convId) => { const reply = deferred<ChatViewSnapshot>(); snapshots.push({ convId, reply }); return reply.promise; },
     action: (action, convId) => { const reply = deferred<ChatViewSnapshot>(); actions.push({ action, convId, reply }); return reply.promise; },
+    loaded: () => held,
   };
   const views: BrowserChatView[] = [];
   let key = 0;
-  const coordinator = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: (v) => views.push(v), newRequestKey: () => `key-${++key}` });
+  const coordinator = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: (v) => views.push(v), newRequestKey: () => `key-${++key}`, directoryIds: () => known });
   const last = () => views.at(-1)!;
-  return { coordinator, snapshots, actions, views, last };
+  return { coordinator, snapshots, actions, views, last, known, held };
 }
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -39,7 +42,7 @@ describe('browser chat coordinator', () => {
     const again = f.coordinator.poll();
     f.snapshots[1]!.reply.resolve(online([1, 2]));
     await again;
-    expect(f.last()).toMatchObject({ outage: null, selected: 1 });
+    expect(f.last()).toMatchObject({ outage: null, selected: undefined });
     expect(f.last().snapshot.conversations).toEqual([1, 2]);
   });
 
@@ -75,6 +78,7 @@ describe('browser chat coordinator', () => {
 
   it('keeps one request key across an uncertain send of the same text, then mints a new one', async () => {
     const f = fixture();
+    f.coordinator.selectConversation(1);
     const first = f.coordinator.act({ type: 'send', body: 'hi' });
     f.actions[0]!.reply.reject(new Error('timeout'));
     expect(await first).toBe(false);
@@ -95,6 +99,7 @@ describe('browser chat coordinator', () => {
 
   it('a different conversation or text starts a new key', async () => {
     const f = fixture();
+    f.coordinator.selectConversation(1);
     const a = f.coordinator.act({ type: 'send', body: 'hi' });
     f.actions[0]!.reply.reject(new Error('timeout'));
     await a;
@@ -107,6 +112,7 @@ describe('browser chat coordinator', () => {
 
   it('edited text after an uncertain send gets a new key', async () => {
     const f = fixture();
+    f.coordinator.selectConversation(1);
     const a = f.coordinator.act({ type: 'send', body: 'hi' });
     f.actions[0]!.reply.reject(new Error('timeout'));
     await a;
@@ -126,8 +132,30 @@ describe('browser chat coordinator', () => {
     expect(f.actions).toHaveLength(0);
   });
 
-  it('falls back to conversation 1, then the first, when the selection disappears', async () => {
-    const f = fixture();
+  it('nothing is selected at start, whatever the worker lists', async () => {
+    const f = fixture([5]);
+    const p = f.coordinator.poll();
+    f.snapshots[0]!.reply.resolve(online([1, 2]));
+    await p;
+    expect(f.last().selected).toBeUndefined();
+  });
+
+  it('a selected conversation the worker does not list stays selected while directoryIds has it', async () => {
+    const f = fixture([9]);
+    f.coordinator.selectConversation(9);
+    const p = f.coordinator.poll();
+    f.snapshots[0]!.reply.resolve(online([1, 2]));
+    await p;
+    expect(f.last().selected).toBe(9);
+    f.known.delete(9);
+    const again = f.coordinator.poll();
+    f.snapshots[1]!.reply.resolve(online([1, 2]));
+    await again;
+    expect(f.last().selected).toBeUndefined();
+  });
+
+  it('a selection that is in neither source is cleared, not moved to another conversation', async () => {
+    const f = fixture([3]);
     f.coordinator.selectConversation(7);
     let p = f.coordinator.poll();
     f.snapshots[0]!.reply.resolve(online([1, 2, 7]));
@@ -136,11 +164,37 @@ describe('browser chat coordinator', () => {
     p = f.coordinator.poll();
     f.snapshots[1]!.reply.resolve(online([1, 2]));
     await p;
-    expect(f.last().selected).toBe(1);
-    p = f.coordinator.poll();
-    f.snapshots[2]!.reply.resolve(online([4, 5]));
+    expect(f.last().selected).toBeUndefined();
+  });
+
+  it('an action result that drops the selection clears it too', async () => {
+    const f = fixture();
+    f.coordinator.selectConversation(4);
+    const acting = f.coordinator.act({ type: 'configure', user: 'alice' });
+    f.actions[0]!.reply.resolve(online([1]));
+    await acting;
+    expect(f.last().selected).toBeUndefined();
+  });
+
+  it('selecting undefined goes back to nothing selected, and a send then has no target', async () => {
+    const f = fixture();
+    f.coordinator.selectConversation(2);
+    expect(f.last().selected).toBe(2);
+    f.coordinator.selectConversation(undefined);
+    expect(f.last().selected).toBeUndefined();
+    expect(await f.coordinator.act({ type: 'send', body: 'hi' })).toBe(false);
+  });
+
+  it('the view carries loaded: every message the page holds', async () => {
+    const f = fixture();
+    const kept: ChatViewMessage = { key: '2:1', convId: 2, seq: 1, sender: 'bob', body: 'elsewhere', ts: 1, state: 'sent', attachment: null };
+    f.held.push(kept);
+    const p = f.coordinator.poll();
+    f.snapshots[0]!.reply.resolve(online([1, 2]));
     await p;
-    expect(f.last().selected).toBe(4);
+    expect(f.last().loaded).toEqual([kept]);
+    f.coordinator.selectConversation(1);
+    expect(f.last().loaded).toEqual([kept]);
   });
 
   it('a poll for the previous conversation cannot replace the newly selected one', async () => {
@@ -171,6 +225,7 @@ describe('browser chat coordinator', () => {
 
   it('sign-out invalidates a pending poll and forgets the retained send key', async () => {
     const f = fixture();
+    f.coordinator.selectConversation(1);
     const first = f.coordinator.act({ type: 'send', body: 'hi' });
     f.actions[0]!.reply.reject(new Error('timeout'));
     await first;
@@ -184,6 +239,8 @@ describe('browser chat coordinator', () => {
     const signedBackIn = f.coordinator.poll();
     f.snapshots[1]!.reply.resolve(online([1]));
     await signedBackIn;
+    // Signing out cleared the selection; the person picks a conversation again.
+    f.coordinator.selectConversation(1);
     const next = f.coordinator.act({ type: 'send', body: 'hi' });
     f.actions[2]!.reply.resolve(online([1]));
     await next;

@@ -42,6 +42,27 @@ describe('directory client requests', () => {
     ]);
   });
 
+  it('presence asks for the users with the access token and returns who is online', async () => {
+    const fetchMock = vi.fn(async () => reply(200, { online: ['bob'] }));
+    const out = await client(fetchMock as never).presence(['bob', 'cy']);
+    expect(out).toEqual(['bob']);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new URL(url).pathname).toBe('/presence');
+    expect(new URL(url).searchParams.get('users')).toBe('bob,cy');
+    expect(init.method).toBe('GET');
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer access-1');
+  });
+
+  it('presence parses {online: []}', async () => {
+    expect(await client((async () => reply(200, { online: [] })) as never).presence(['bob'])).toEqual([]);
+  });
+
+  it('presence with a bad body is unavailable', async () => {
+    for (const body of [{ online: 'bob' }, { online: [3] }, {}, null]) {
+      await expect(client((async () => reply(200, body)) as never).presence(['bob'])).rejects.toMatchObject({ code: 'unavailable' });
+    }
+  });
+
   it('takes the token for each call, so a refreshed one is used', async () => {
     const tokens = ['a', 'b'];
     const fetchMock = vi.fn(async () => reply(200, { conversations: [] }));

@@ -10,6 +10,22 @@ function channel(name: string): AnyChannel {
   return found as AnyChannel;
 }
 
+describe('chat:presence channel', () => {
+  const def = IPC_CHANNELS.find((c) => c.name === 'chat:presence');
+
+  it('is an IPC channel that takes at most 100 account names and returns at most 100', () => {
+    expect(def).toBeDefined();
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `u${i}`);
+    expect(def!.request.safeParse({ users: names(100) }).success).toBe(true);
+    expect(def!.request.safeParse({ users: names(101) }).success).toBe(false);
+    expect(def!.request.safeParse({ users: ['Not A Name'] }).success).toBe(false);
+    expect(def!.response.safeParse({ online: names(100) }).success).toBe(true);
+    expect(def!.response.safeParse({ online: names(101) }).success).toBe(false);
+    expect([...def!.errors]).toEqual(['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE']);
+    expect(def!.log).toEqual([]);
+  });
+});
+
 describe('chat storage contracts', () => {
   it('preserves draft whitespace and rejects oversized or untrusted payload fields', () => {
     const save = channel('chatSaveDraft');

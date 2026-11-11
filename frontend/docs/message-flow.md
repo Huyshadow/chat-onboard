@@ -31,12 +31,19 @@ sends one snapshot on attach and deltas after each flush. Opening the page at
 `localhost` when the bridge printed `127.0.0.1` (or the reverse) makes the relay's
 Origin check reject the socket: open the exact printed URL.
 
+The conversation list's names, "New chat" and its people search are not chat frames: the page reaches the account
+service's directory through the bridge's fixed same-origin routes (`/api/directory/users` and `/api/directory/conversations`,
+`scripts/web/directory-bridge.ts`), so the page's CSP never has to allow another origin.
+
 A reply to a `send` action means the Worker queued the send in its durable outbox,
 not that the chat server's ACK arrived. The page later sees a delta in which the
 message changed from `pending` to `sent`. One tab per identity holds a Web Lock and
-the only writer epoch for that identity's database; another tab shows "Chat is open
-in another tab" and its "Use here" button takes the lock over. Writes from the old
-holder are fenced by the epoch, so a takeover mid-save loses no queued message.
+the only writer epoch for that identity's database. Another tab shows a themed screen in
+the chat's frame (`web/TabNotice.tsx`): "Chat is open in another tab" if it never ran the
+chat, or "Chat moved to another tab" if it did and was displaced. The page tells the two
+apart itself, so the Worker protocol is unchanged. Its "Use here" button takes the lock
+over. Writes from the old holder are fenced by the epoch, so a takeover mid-save loses no
+queued message.
 
 `pnpm web` needs `DESKFLOW_CHAT_SERVER` (for example `localhost:7001`), because the
 server always starts the relay.

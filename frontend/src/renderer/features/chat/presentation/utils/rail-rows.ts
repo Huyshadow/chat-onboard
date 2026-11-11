@@ -1,0 +1,64 @@
+import type { ChatViewMessage } from '@shared/domain/chat-view';
+import type { ConversationTitle } from '@renderer/features/chat/application/directory-port';
+
+/** What a platform knows of a conversation from its messages. */
+export interface KnownConversation {
+  convId: number;
+  preview: string | null;
+  lastTs: number | null;
+  unread: number;
+}
+
+/** One message the search found; the same shape the desktop's search returns. */
+export interface RailHit {
+  convId: number;
+  seq: number;
+  sender: string;
+  body: string;
+  ts: number;
+}
+
+export interface RailRow {
+  convId: number;
+  title: string | null;
+  kind: 'direct' | 'group';
+  /** The other person's account in a direct chat; presence is asked about this. */
+  peer: string | null;
+  preview: string | null;
+  lastTs: number | null;
+  unread: number;
+}
+
+/** The list's rows: conversations only the directory knows (a new one has no messages yet) first, then the ones the
+ * platform knows in its own order, each named by the directory when it can. Null while neither source has loaded. */
+export function mergeRows(known: KnownConversation[] | null, titles: ConversationTitle[]): RailRow[] | null {
+  const titleOf = new Map(titles.map((t) => [t.convId, t]));
+  const knownIds = new Set(known?.map((k) => k.convId));
+  const fresh = titles
+    .filter((t) => !knownIds.has(t.convId))
+    .map((t): RailRow => ({ convId: t.convId, title: t.title, kind: t.kind, peer: t.peer, preview: null, lastTs: null, unread: 0 }));
+  if (known === null && fresh.length === 0) return null;
+  const listed = (known ?? []).map((k): RailRow => {
+    const t = titleOf.get(k.convId);
+    return { convId: k.convId, title: t?.title ?? null, kind: t?.kind ?? 'group', peer: t?.peer ?? null, preview: k.preview, lastTs: k.lastTs, unread: k.unread };
+  });
+  return [...fresh, ...listed];
+}
+
+/** What the browser knows of each conversation, from the messages the page holds: the newest sent or pending message is
+ * the preview and sets the time. The newest conversation comes first and one with no message yet goes last. The browser
+ * keeps no read state, so nothing is unread. */
+export function knownFromLoaded(conversations: number[], loaded: readonly ChatViewMessage[]): KnownConversation[] {
+  const newest = new Map<number, ChatViewMessage>();
+  for (const m of loaded) {
+    if (m.state === 'failed') continue;
+    const current = newest.get(m.convId);
+    if (!current || m.ts >= current.ts) newest.set(m.convId, m);
+  }
+  return conversations
+    .map((convId): KnownConversation => {
+      const m = newest.get(convId);
+      return { convId, preview: m?.body ?? null, lastTs: m?.ts ?? null, unread: 0 };
+    })
+    .sort((a, b) => (b.lastTs ?? -1) - (a.lastTs ?? -1));
+}

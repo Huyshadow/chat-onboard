@@ -32,7 +32,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await web.setViewportSize({ width: 1280, height: 900 });
       await signInWeb(web, 'alice');
       await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online');
-      await web.getByRole('button', { name: 'Conversation 1', exact: true }).click();
+      await web.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
 
       const desktop = await launchApp({ chatPort: Number(server.split(':').pop()) });
       app = desktop.app;
@@ -61,6 +61,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
       // The HttpOnly cookie survives the reload: the page restores the session by itself and the stored history with it.
       await expect(web.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
       await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online');
+      await web.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
       await expect(webPing).toHaveCount(1);
       await expect(webPong).toHaveCount(1);
       await web.setViewportSize({ width: 390, height: 844 });

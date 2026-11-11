@@ -1,6 +1,5 @@
 import { z } from 'zod';
-
-export const DIRECTORY_TIMEOUT_MS = 10_000;
+import { DIRECTORY_TIMEOUT_MS } from '@shared/limits';
 
 /** `session_ended` is the one that signs the user out; `unavailable` (network, 5xx, anything unexpected) never does. */
 export type DirectoryErrorCode = 'session_ended' | 'bad_request' | 'unknown_member' | 'unavailable';
@@ -22,6 +21,8 @@ export interface DirectoryClient {
   search(query: string, limit: number): Promise<SearchResult>;
   create(req: NewConversation): Promise<CreatedConversation>;
   list(): Promise<ListedConversation[]>;
+  /** Which of these accounts are online. Only people who share a conversation with the caller are ever reported. */
+  presence(users: string[]): Promise<string[]>;
 }
 
 const Kind = z.enum(['direct', 'group']);
@@ -30,6 +31,8 @@ const CreatedWire = z.object({ conv_id: z.number().int().positive(), kind: Kind,
 const ListWire = z.object({
   conversations: z.array(z.object({ conv_id: z.number().int().positive(), kind: Kind, title: z.string().nullable(), peer: z.string().nullable(), member_count: z.number().int().nonnegative() })),
 });
+
+const PresenceWire = z.object({ online: z.array(z.string().min(1)) });
 
 const CODES = new Set<string>(['session_ended', 'bad_request', 'unknown_member']);
 const BY_STATUS: Record<number, DirectoryErrorCode> = { 400: 'bad_request', 401: 'session_ended' };
@@ -88,6 +91,10 @@ export function createDirectoryClient(opts: { baseUrl: string; getToken(): Promi
     async list() {
       const wire = parsed(ListWire, await call('GET', '/conversations'));
       return wire.conversations.map((c) => ({ convId: c.conv_id, kind: c.kind, title: c.title, peer: c.peer, memberCount: c.member_count }));
+    },
+    async presence(users) {
+      const params = new URLSearchParams({ users: users.join(',') });
+      return parsed(PresenceWire, await call('GET', `/presence?${params}`)).online;
     },
   };
 }

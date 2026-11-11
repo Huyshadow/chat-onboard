@@ -18,6 +18,7 @@ function fakeApi() {
   const api: WorkerChatApi = {
     snapshot: async () => SIGNED_OUT,
     action: async () => SIGNED_OUT,
+    loaded: () => [],
     useHere,
     onStatus: (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   };

@@ -64,6 +64,8 @@ const messages = (page: Page) => page.getByTestId('web-message');
 /** The message whose body is exactly `body`; a substring match would also hit `queued 10` for `queued 1`. */
 const message = (page: Page, body: string) => messages(page).filter({ has: page.getByText(body, { exact: true }) });
 const online = (page: Page) => expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
+/** Nothing is selected until the person picks a chat, and a page that has just started or restarted holds no selection. */
+const open = (page: Page) => page.getByRole('button', { name: /^Conversation 1\b/ }).click();
 
 test.describe('browser engine Worker', () => {
   test('keeps history and the queued outbox across a reload, then delivers the outbox', async () => {
@@ -74,6 +76,7 @@ test.describe('browser engine Worker', () => {
       await page.goto(h.bridge.url);
       await signIn(page, h.server);
       await online(page);
+      await open(page);
       await send(page, 'one');
       await expect(message(page, 'one')).toHaveAttribute('data-state', 'sent');
 
@@ -83,6 +86,7 @@ test.describe('browser engine Worker', () => {
 
       // The session cookie survives the reload, so the page restores itself instead of showing the form.
       await page.reload();
+      await open(page);
       await expect(message(page, 'one')).toHaveAttribute('data-state', 'sent');
       await expect(message(page, 'two')).toHaveAttribute('data-state', 'pending');
       await expect(message(page, 'two')).toContainText('sending…');
@@ -113,6 +117,12 @@ test.describe('browser engine Worker', () => {
       await expect(second.getByRole('button', { name: 'Use here' })).toBeVisible();
       await expect(first.getByText('Chat is open in another tab')).toHaveCount(0);
       await online(first);
+
+      // Taking the chat over puts the first tab on hold, and it says it moved rather than that it was never here.
+      await second.getByRole('button', { name: 'Use here' }).click();
+      await expect(first.getByRole('heading', { name: 'Chat moved to another tab' })).toBeVisible();
+      await expect(first.getByText('Chat is open in another tab')).toHaveCount(0);
+      await expect(first.getByRole('button', { name: 'Use here' })).toBeFocused();
     } finally {
       await h.dispose();
     }
@@ -126,6 +136,7 @@ test.describe('browser engine Worker', () => {
       await a.goto(h.bridge.url);
       await signIn(a, h.server);
       await online(a);
+      await open(a);
       const b = await h.context.newPage();
       await b.goto(h.bridge.url);
       await expect(b.getByRole('button', { name: 'Use here' })).toBeVisible();
@@ -137,7 +148,8 @@ test.describe('browser engine Worker', () => {
       // Straight after the last send: its save may still be in flight in the first tab's Worker.
       await b.getByRole('button', { name: 'Use here' }).click();
 
-      await expect(a.getByText('Chat is open in another tab')).toBeVisible();
+      await expect(a.getByRole('heading', { name: 'Chat moved to another tab' })).toBeVisible();
+      await open(b);
       await expect(messages(b)).toHaveCount(20, { timeout: 30_000 });
       for (const body of bodies) await expect(message(b, body)).toHaveAttribute('data-state', 'pending');
 
@@ -188,6 +200,7 @@ test.describe('browser engine Worker', () => {
       await startLongTaskObserver(page);
       await signIn(page, h.server, 'carol');
       await online(page);
+      await open(page);
       // Paced so each Worker delta stays under the 300-message snapshot threshold, as live traffic does.
       for (let batch = 0; batch < 40; batch++) {
         for (let i = 1; i <= 25; i++) {
@@ -220,6 +233,7 @@ test.describe('browser engine Worker', () => {
       await startLongTaskObserver(page);
       await signIn(page, h.server);
       await online(page);
+      await open(page);
       await expect(message(page, 'bulk 1000')).toHaveCount(1, { timeout: 60_000 });
       await expect(message(page, 'bulk 801')).toHaveCount(1);
       const long = await longTasks(page);

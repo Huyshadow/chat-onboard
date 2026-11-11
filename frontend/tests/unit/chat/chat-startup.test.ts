@@ -21,7 +21,7 @@ function fixture() {
     media: { resolve: async () => null }, newDevice: () => 'device-a',
     auth: { restore: async () => ({ user: { id: 'alice', displayName: 'Alice' } }), login: async (login: string) => ({ user: { id: login, displayName: login } }), logout: async () => ({ notice: null }) },
     servers: [{ host: '127.0.0.1', port: 7001 }],
-    directory: { search: async () => ({ users: [], total: 0 }), create: async () => ({ convId: 1, kind: 'direct', title: null, created: true }), list: async () => [] },
+    directory: { search: async () => ({ users: [], total: 0 }), create: async () => ({ convId: 1, kind: 'direct', title: null, created: true }), list: async () => [], presence: async () => [] },
   } as unknown as ChatHandlerDeps;
   return { deps, actions, retargets, gate, handlers: makeChatHandlers(deps) };
 }
@@ -102,6 +102,7 @@ describe('directory calls from the page', () => {
     await expect(handlers.searchUsers({ query: 'bo' }, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
     await expect(handlers.createConversation({ kind: 'direct', members: ['bob'] }, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
     await expect(handlers.conversationTitles(undefined, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
+    await expect(handlers.presence({ users: ['bob'] }, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
     expect(asked).toBe(0);
   });
 
@@ -121,6 +122,25 @@ describe('directory calls from the page', () => {
     await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
     await expect(f.handlers.createConversation({ kind: 'group', title: 'Trip', members: ['bob', 'cy'] }, ctx)).resolves.toEqual({ convId: 9, kind: 'group', title: 'Trip', created: true });
     await expect(f.handlers.conversationTitles(undefined, ctx)).resolves.toEqual({ items: [{ convId: 9, kind: 'group', title: 'Trip', peer: null, memberCount: 3 }] });
+  });
+
+  it('chat:presence forwards the users to the directory and passes who is online through', async () => {
+    const f = fixture();
+    const asked: unknown[] = [];
+    f.deps.directory.presence = async (users) => { asked.push(users); return ['bob']; };
+    await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
+    await expect(f.handlers.presence({ users: ['bob', 'cy'] }, ctx)).resolves.toEqual({ online: ['bob'] });
+    expect(asked).toEqual([['bob', 'cy']]);
+  });
+
+  it('chat:presence maps session_ended like conversationTitles, and any other failure to unavailable', async () => {
+    const f = fixture();
+    await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
+    f.deps.directory.presence = async () => { throw failWith('unavailable'); };
+    await expect(f.handlers.presence({ users: ['bob'] }, ctx)).rejects.toMatchObject({ code: 'E_CHAT_UNAVAILABLE', retryable: true });
+    f.deps.directory.presence = async () => { throw failWith('session_ended'); };
+    await expect(f.handlers.presence({ users: ['bob'] }, ctx)).rejects.toMatchObject({ code: 'E_CHAT_NOT_CONFIGURED' });
+    await vi.waitFor(() => expect(f.handlers.currentStatus()).toMatchObject({ state: 'signedOut', user: null }));
   });
 
   it.each([

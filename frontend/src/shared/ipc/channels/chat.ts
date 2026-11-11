@@ -167,6 +167,16 @@ export const chatConversationTitles = defineChannel({
   log: [],
 });
 
+/** Which of these accounts are online. The account service only answers for people who share a conversation with the caller. */
+export const chatPresence = defineChannel({
+  name: CHANNELS.chatPresence,
+  request: z.object({ users: z.array(ChatUser).max(100) }).strict(),
+  response: z.object({ online: z.array(ChatUser).max(100) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 12_000,
+  log: [],
+});
+
 export const chatConversations = defineChannel({
   name: CHANNELS.chatConversations,
   request: z.undefined(),
