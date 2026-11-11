@@ -6,16 +6,13 @@ import type { WebAccount, WebAuthApi } from '../features/chat/adapters/web/auth-
 import type { BrowserChatAccess } from '../features/chat/application/chat-access';
 import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '../features/chat/application/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory-port';
-import { createKnownConversations } from '../features/chat/application/known-conversations';
 import { ChatShell } from '../features/chat/presentation/components/ChatShell';
 import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
-import { useConversationTitles } from '../features/chat/presentation/hooks/useConversationTitles';
-import { usePresence } from '../features/chat/presentation/hooks/usePresence';
+import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';
 import { PresenceLabel } from '../features/chat/presentation/components/PresenceLabel';
 import { avatarInitial, hueOf, statusTone } from '../features/chat/presentation/utils/model';
 import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
-import { knownFromLoaded, mergeRows } from '../features/chat/presentation/utils/rail-rows';
 import type { ThemeChoice } from '../features/chat/presentation/components/ThemeMenu';
 import { applyTheme, themeStore, type ThemeStore } from './themeStore';
 
@@ -217,31 +214,15 @@ interface WebBodyProps {
 }
 
 function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coordinator, act, send, directory, directoryIds }: WebBodyProps) {
-  const online = snapshot.state === 'online';
-  const [titles, reloadTitles] = useConversationTitles(directory, user, online);
+  const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
+    directory, user, snapshot, loaded, setDirectoryIds: (ids) => { directoryIds.current = ids; },
+  });
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
-  // A chat made here is real before the directory's list says so; it is trusted until a list loaded after it settles the matter.
-  const [knownIds] = useState(createKnownConversations);
 
-  useEffect(() => {
-    knownIds.listed(titles.map((t) => t.convId));
-    directoryIds.current = knownIds.ids();
-  }, [titles, knownIds, directoryIds]);
-  useEffect(() => () => { directoryIds.current = new Set(); }, [directoryIds]);
-
-  const known = useMemo(
-    () => (snapshot.state === 'online' || snapshot.conversations.length > 0 ? knownFromLoaded(snapshot.conversations, loaded) : null),
-    [snapshot.state, snapshot.conversations, loaded],
-  );
-  const rows = useMemo(() => mergeRows(known, titles), [known, titles]);
   // The search covers the messages this page holds, not all history, and says so when nothing matches.
   const hits = useMemo(() => (query.trim() === '' ? null : searchLoaded(loaded, query)), [loaded, query]);
-  const directChats = useMemo(() => new Map(titles.flatMap((t) => (t.kind === 'direct' && t.peer ? [[t.peer, t.convId] as const] : []))), [titles]);
   const open = selected === undefined ? undefined : titles.find((t) => t.convId === selected);
-  // One poll for the list and the open thread: the people of the direct chats.
-  const peers = useMemo(() => [...new Set(directChats.keys())], [directChats]);
-  const presence = usePresence(directory, user, peers, online);
   const title = open?.title ?? null;
   const select = (convId: number | undefined) => {
     coordinator?.selectConversation(convId);
@@ -288,9 +269,7 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
           directChats={directChats}
           onClose={() => setCreating(false)}
           onOpen={(convId) => {
-            knownIds.trust(convId);
-            directoryIds.current = knownIds.ids();
-            reloadTitles();
+            noteCreated(convId);
             setCreating(false);
             select(convId);
           }}
