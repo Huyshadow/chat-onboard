@@ -1,22 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { MAX_CHAT_BODY } from '@shared/limits';
-import { SIGNED_OUT } from '@shared/web-chat';
 import type { WebAuthApi } from '../features/chat/adapters/web/auth-api';
 import type { BrowserChatAccess } from '../features/chat/application/chat-access';
-import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '../features/chat/application/browser-chat';
+import type { BrowserAction, BrowserChatView } from '../features/chat/application/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory-port';
 import { ChatShell } from '../features/chat/presentation/components/ChatShell';
 import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
+import { useBrowserChat } from '../features/chat/presentation/hooks/useBrowserChat';
 import { useWebSession } from '../features/chat/presentation/hooks/useWebSession';
 import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';
 import { PresenceLabel } from '../features/chat/presentation/components/PresenceLabel';
 import { avatarInitial, hueOf, statusTone } from '../features/chat/presentation/utils/model';
 import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
-import type { ThemeChoice } from '../features/chat/presentation/components/ThemeMenu';
-import { applyTheme, themeStore, type ThemeStore } from './themeStore';
-
-const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, loaded: [], selected: undefined, error: null, outage: null, busy: false };
+import { themeStore, type ThemeStore } from './themeStore';
+import { useThemeChoice } from './useThemeChoice';
 
 export interface WebChatProps {
   access: BrowserChatAccess;
@@ -28,52 +26,25 @@ export interface WebChatProps {
 }
 
 export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = themeStore }: WebChatProps) {
-  const [theme, setTheme] = useState<ThemeChoice>(() => themes.read());
-  function changeTheme(next: ThemeChoice) {
-    themes.write(next);
-    applyTheme(next);
-    setTheme(next);
-  }
-  const [view, setView] = useState<BrowserChatView>(INITIAL_VIEW);
-  const [coordinator, setCoordinator] = useState<BrowserChatCoordinator | null>(null);
+  const { theme, changeTheme } = useThemeChoice(themes);
+  const chat = useBrowserChat(access, pollMs);
   const [draft, setDraft] = useState('');
-  const { snapshot, loaded, selected, error, outage, busy } = view;
-  // The conversations the account directory lists, kept by the body; the coordinator keeps a selection while one knows it.
-  const directoryIds = useRef<ReadonlySet<number>>(new Set());
-
-  useEffect(() => {
-    const next = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: setView, newRequestKey: () => crypto.randomUUID(), directoryIds: () => directoryIds.current });
-    setCoordinator(next);
-    return () => {
-      next.dispose();
-      setCoordinator(null);
-    };
-  }, [access]);
-
-  // The loop restarts when the selection changes, so a newly picked conversation is fetched at once.
-  useEffect(() => {
-    if (!coordinator) return;
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      await coordinator!.poll();
-      if (alive) timer = setTimeout(() => { void poll(); }, pollMs);
-    }
-    void poll();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [coordinator, selected, pollMs]);
+  const { snapshot, loaded, selected, error, outage, busy } = chat.view;
 
   async function act(action: BrowserAction): Promise<boolean> {
-    if (!coordinator) return false;
-    const accepted = await coordinator.act(action);
+    const accepted = await chat.act(action);
     if (accepted && (action.type === 'signOut' || action.type === 'configure')) setDraft('');
     return accepted;
   }
 
-  const session = useWebSession({ auth, coordinator, act, snapshot });
+  const session = useWebSession({ auth, coordinator: chat.coordinator, act, snapshot });
   // Built once: a new port on every render would reload everything that depends on it.
   const [directory] = useState(() => createDirectory(session.endSession));
 
+  const select = (convId: number | undefined) => {
+    chat.select(convId);
+    setDraft('');
+  };
   async function send(event?: FormEvent) {
     event?.preventDefault();
     if (busy || selected === undefined || !draft.trim()) return;
@@ -109,7 +80,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         onThemeChange={changeTheme}
       >
         <WebBody user={snapshot.user ?? ''} snapshot={snapshot} loaded={loaded} selected={selected} busy={busy} draft={draft} setDraft={setDraft}
-          coordinator={coordinator} act={act} send={send} directory={directory} directoryIds={directoryIds} />
+          select={select} act={act} send={send} directory={directory} setDirectoryIds={chat.setDirectoryIds} />
       </ChatShell>
     </main>
   );
@@ -123,16 +94,16 @@ interface WebBodyProps {
   busy: boolean;
   draft: string;
   setDraft(draft: string): void;
-  coordinator: BrowserChatCoordinator | null;
+  select(convId: number | undefined): void;
   act(action: BrowserAction): Promise<boolean>;
   send(event?: FormEvent): Promise<void>;
   directory: DirectoryPort;
-  directoryIds: MutableRefObject<ReadonlySet<number>>;
+  setDirectoryIds(ids: ReadonlySet<number>): void;
 }
 
-function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coordinator, act, send, directory, directoryIds }: WebBodyProps) {
+function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, select, act, send, directory, setDirectoryIds }: WebBodyProps) {
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
-    directory, user, snapshot, loaded, setDirectoryIds: (ids) => { directoryIds.current = ids; },
+    directory, user, snapshot, loaded, setDirectoryIds,
   });
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
@@ -141,10 +112,6 @@ function WebBody({ user, snapshot, loaded, selected, busy, draft, setDraft, coor
   const hits = useMemo(() => (query.trim() === '' ? null : searchLoaded(loaded, query)), [loaded, query]);
   const open = selected === undefined ? undefined : titles.find((t) => t.convId === selected);
   const title = open?.title ?? null;
-  const select = (convId: number | undefined) => {
-    coordinator?.selectConversation(convId);
-    setDraft('');
-  };
 
   return (
     <div className="chat-layout" data-pane={selected === undefined ? 'list' : 'thread'}>
