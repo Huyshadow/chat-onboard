@@ -108,6 +108,8 @@ case "${1:-up}" in
     # them under another password (an older run) gets them reset, because these two are demo-only.
     for demo_user in alice bob carol; do add_demo_user "$demo_user"; done
     echo 'Sign in as alice, bob or carol; the password is CHAT_DEMO_PASSWORD in backend/.env'
+    # A stale browser server from an earlier run still holds the frontend port.
+    free_port 4173
     cd frontend
     if [[ ! -d node_modules ]]; then pnpm install --frozen-lockfile; fi
     echo 'Frontend: http://127.0.0.1:4173 · chat servers: 127.0.0.1:7001,127.0.0.1:7002 · accounts: 127.0.0.1:8100'
