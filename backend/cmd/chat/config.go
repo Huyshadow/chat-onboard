@@ -18,11 +18,12 @@ func env(key, def string) string {
 	return def
 }
 
-// pgURL and redisClient centralize connection settings for every role. CHAT_REDIS_DB (ZL-M6)
-// picks the Redis database, so tests and the e2e suite run real processes without touching the
-// demo's data in DB 0.
+// pgURL and redisClient centralize connection settings for every role. CHAT_PG has no default:
+// it carries credentials, so it comes from the environment (backend/.env, which run.sh loads)
+// and postgres.Open reports it when missing. CHAT_REDIS_DB (ZL-M6) picks the Redis database, so
+// tests and the e2e suite run real processes without touching the demo's data in DB 0.
 func pgURL() string {
-	return env("CHAT_PG", "postgres://chat:chat@localhost:55432/chat")
+	return os.Getenv("CHAT_PG")
 }
 
 // redisClient: see pgURL.

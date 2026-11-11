@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,5 +95,15 @@ func TestPartitionCountMatches(t *testing.T) {
 	st := open(t)
 	if n, err := st.PartitionCount(context.Background()); err != nil || n != 16 {
 		t.Fatalf("PartitionCount = %d, %v; want 16", n, err)
+	}
+}
+
+// TestOpenWithoutURLNamesTheVariable: CHAT_PG has no default in code, so an unset variable reaches
+// Open as "". pgx would silently fall back to libpq defaults (localhost, the OS user); Open must
+// instead fail at once and say which variable to set.
+func TestOpenWithoutURLNamesTheVariable(t *testing.T) {
+	_, err := Open(context.Background(), "")
+	if err == nil || !strings.Contains(err.Error(), "CHAT_PG") {
+		t.Fatalf("Open(\"\") = %v, want an error naming CHAT_PG", err)
 	}
 }
