@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fail, fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, conv, desktopAccess, flush, signedIn } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-import { NewConversationDialog } from '../../src/renderer/features/chat/presentation/components/NewConversationDialog';
+import { NewConversationDialog, defaultGroupName } from '../../src/renderer/features/chat/presentation/components/NewConversationDialog';
 import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
 
 vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
@@ -163,13 +163,12 @@ describe('New chat dialog: a group', () => {
     return dialog;
   }
 
-  it('needs two people and a name; chips come off again', async () => {
+  it('needs two people, not a name; chips come off again', async () => {
     const dialog = await groupDialog();
     const create = within(dialog).getByRole('button', { name: 'Create group' }) as HTMLButtonElement;
     await typeQuery(dialog, 'an');
     fireEvent.click(await within(dialog).findByRole('button', { name: /Lena Ortiz/ }));
     expect(within(dialog).getByRole('button', { name: 'Remove Lena Ortiz' })).toBeTruthy();
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Group name' }), { target: { value: 'Hike' } });
     expect(create.disabled).toBe(true);
     fireEvent.click(await within(dialog).findByRole('button', { name: /Bob Tran/ }));
     expect(create.disabled).toBe(false);
@@ -183,10 +182,32 @@ describe('New chat dialog: a group', () => {
     await typeQuery(dialog, 'an');
     fireEvent.click(await within(dialog).findByRole('button', { name: /Lena Ortiz/ }));
     fireEvent.click(await within(dialog).findByRole('button', { name: /Bob Tran/ }));
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Group name' }), { target: { value: '  Hike ' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Group name (optional)' }), { target: { value: '  Hike ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create group' }));
     await waitFor(() => expect(api.chat.createConversation).toHaveBeenCalledWith({ kind: 'group', title: 'Hike', members: ['lena', 'bob'] }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.querySelector<HTMLElement>('.chat-layout')?.dataset.pane).toBe('thread');
+  });
+
+  it('names the group after its people when no name is typed', async () => {
+    api.chat.createConversation.mockResolvedValue(ok({ convId: 13, kind: 'group', title: 'Lena Ortiz, Bob Tran', created: true }));
+    const dialog = await groupDialog();
+    await typeQuery(dialog, 'an');
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Lena Ortiz/ }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Bob Tran/ }));
+    expect(within(dialog).getByRole('textbox', { name: 'Group name (optional)' }).getAttribute('placeholder')).toBe('Lena Ortiz, Bob Tran');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create group' }));
+    await waitFor(() => expect(api.chat.createConversation).toHaveBeenCalledWith({ kind: 'group', title: 'Lena Ortiz, Bob Tran', members: ['lena', 'bob'] }));
+  });
+});
+
+describe('defaultGroupName', () => {
+  const person = (displayName: string) => ({ id: displayName.toLowerCase(), displayName });
+  it('joins the names and fits the title limit with a +N tail', () => {
+    expect(defaultGroupName([person('Bob'), person('Lena')])).toBe('Bob, Lena');
+    const many = Array.from({ length: 30 }, (_, i) => person(`Person ${i}`));
+    const name = defaultGroupName(many);
+    expect(name.length).toBeLessThanOrEqual(64);
+    expect(name).toMatch(/, Person \d+ \+\d+$/);
   });
 });

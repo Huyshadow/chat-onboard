@@ -9,6 +9,17 @@ export const SEARCH_DELAY_MS = 250;
 export const MAX_GROUP_PICKS = 100;
 const MAX_TITLE = 64;
 
+/** The name a group gets when none is typed: the people's names, as many as fit, then "+N" for the rest. */
+export function defaultGroupName(people: readonly Person[]): string {
+  const names = people.map((p) => p.displayName);
+  for (let shown = names.length; shown > 0; shown--) {
+    const rest = names.length - shown;
+    const text = names.slice(0, shown).join(', ') + (rest > 0 ? ` +${rest}` : '');
+    if (text.length <= MAX_TITLE) return text;
+  }
+  return names[0]?.slice(0, MAX_TITLE) ?? '';
+}
+
 /** "New chat": find a person by name or account, then start a direct chat with one or a group with several.
  * It is search first. There is no list of everyone: a few ranked hits, and how many matched in all. */
 export function NewConversationDialog({ directory, directChats, onOpen, onClose }: {
@@ -83,8 +94,9 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
     }
   }
 
-  const name = title.trim();
-  const canCreate = mode === 'group' && picked.length >= 2 && name !== '' && !busy;
+  const fallbackName = defaultGroupName(picked);
+  const name = title.trim() || fallbackName;
+  const canCreate = mode === 'group' && picked.length >= 2 && !busy;
 
   return (
     <div className="chat-dialog-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -110,14 +122,13 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
         {mode === 'group' && (
           <>
             <label className="chat-dialog-field">
-              Group name
-              <input type="text" value={title} maxLength={MAX_TITLE} onChange={(e) => setTitle(e.target.value)} placeholder="Weekend hike" />
+              Group name (optional)
+              <input type="text" value={title} maxLength={MAX_TITLE} onChange={(e) => setTitle(e.target.value)} placeholder={fallbackName || 'The people you add'} />
             </label>
             {picked.length > 0 && (
               <ul className="chat-chips" aria-label="People in the group">
                 {picked.map((p) => (
                   <li key={p.id} data-hue={hueOf(p.id)}>
-                    <span className="chat-avatar" aria-hidden="true">{avatarInitial(p.displayName)}</span>
                     {p.displayName}
                     <button type="button" className="chat-chip-remove" aria-label={`Remove ${p.displayName}`} onClick={() => setPicked((c) => c.filter((x) => x.id !== p.id))}>
                       ×

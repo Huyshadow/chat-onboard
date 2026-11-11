@@ -1315,19 +1315,12 @@
   align-items: center;
   gap: var(--space-2);
   height: 32px;
-  padding: 0 6px 0 4px;
+  padding: 0 6px 0 12px;
   border-radius: 16px;
   background: var(--hue-bg);
   color: var(--hue-fg);
   font-size: 13px;
   font-weight: 600;
-}
-.chat-chips .chat-avatar {
-  width: 24px;
-  height: 24px;
-  font-size: var(--text-sm);
-  background: color-mix(in srgb, var(--hue-fg) 18%, var(--hue-bg));
-  color: var(--hue-fg);
 }
 .chat-chip-remove {
   width: 44px;
