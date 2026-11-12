@@ -37,7 +37,7 @@ describe('chat database', () => {
   let lines: string[] = [];
   const log = createLogger([(line) => lines.push(line)]);
   const unreadable = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l['event'] === 'db.row_unreadable');
-  const open = () => openChatDatabase({ file, key, log });
+  const open = () => openChatDatabase({ file, key, log, user: 'alice' });
 
   beforeEach(() => {
     lines = [];
@@ -66,8 +66,8 @@ describe('chat database', () => {
     createV1();
     const upgraded = new DatabaseSync(file);
     try {
-      applySchema(upgraded);
-      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+      applySchema(upgraded, 'alice');
+      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
     } finally { upgraded.close(); }
     for (let n = 0; n < 2; n++) {
       const db = open();
@@ -86,10 +86,10 @@ describe('chat database', () => {
     }
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
       expect(raw.prepare("SELECT name FROM sqlite_master WHERE name = 'messages_search_order'").get()).toEqual({ name: 'messages_search_order' });
     } finally { raw.close(); }
-    expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
+    expect(() => openChatDatabase({ file, key: randomBytes(32), log, user: 'alice' })).toThrow(KeyMismatchError);
   });
 
   it('applies the v2 migration on fresh files and preserves drafts on repeated opens', () => {
@@ -100,7 +100,7 @@ describe('chat database', () => {
     try { expect(again.loadDraft(1)).toEqual({ text: 'fresh' }); }
     finally { again.close(); }
     const raw = new DatabaseSync(file);
-    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 }); }
+    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 }); }
     finally { raw.close(); }
   });
 
@@ -147,7 +147,7 @@ describe('chat database', () => {
     expect(db.load().convs).toEqual([{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }]);
     db.close();
     const raw = new DatabaseSync(file);
-    expect(raw.prepare('SELECT seq FROM messages ORDER BY seq').all()).toEqual([{ seq: 1 }]);
+    expect(raw.prepare('SELECT message_seq AS seq FROM messages ORDER BY message_seq').all()).toEqual([{ seq: 1 }]);
     raw.close();
 
     const again = open();
@@ -240,8 +240,8 @@ describe('chat database', () => {
       recentRequests: [],
     });
     db.close();
-    tamper('UPDATE outbox SET body_enc = zeroblob(40) WHERE client_msg_id = ?', 'bad1');
-    tamper('UPDATE outbox SET body_enc = zeroblob(40) WHERE client_msg_id = ?', 'bad2');
+    tamper('UPDATE client_outbox SET body_enc = zeroblob(40) WHERE op_id = ?', 'bad1');
+    tamper('UPDATE client_outbox SET body_enc = zeroblob(40) WHERE op_id = ?', 'bad2');
     const again = open();
     const snap = again.load();
     expect(snap.outbox.map((e) => e.clientMsgId)).toEqual(['good']);
@@ -266,7 +266,7 @@ describe('chat database', () => {
     });
     db.close();
     const raw = new DatabaseSync(file);
-    raw.exec("UPDATE outbox SET attachment_enc = (SELECT attachment_enc FROM outbox WHERE client_msg_id = 'a') WHERE client_msg_id = 'b'");
+    raw.exec("UPDATE client_outbox SET attachment_enc = (SELECT attachment_enc FROM client_outbox WHERE op_id = 'a') WHERE op_id = 'b'");
     raw.close();
     const again = open();
     expect(again.load().outbox.map((e) => e.clientMsgId)).toEqual(['a']);
@@ -297,13 +297,13 @@ describe('chat database', () => {
       recentRequests: [],
     });
     db.close();
-    tamper('UPDATE messages SET attachment_enc = zeroblob(40) WHERE conv_id = 1 AND seq = ?', '1');
+    tamper('UPDATE messages SET attachment_enc = zeroblob(40) WHERE conv_id = 1 AND message_seq = ?', '1');
     const again = open();
     expect(again.mediaInfo(mediaId)).toEqual(info);
     expect(unreadable()).toHaveLength(1);
     again.close();
 
-    tamper('UPDATE outbox SET attachment_enc = zeroblob(40) WHERE client_msg_id = ?', 'q');
+    tamper('UPDATE client_outbox SET attachment_enc = zeroblob(40) WHERE op_id = ?', 'q');
     lines = [];
     const last = open();
     expect(last.mediaInfo(mediaId)).toBeNull();
@@ -328,8 +328,8 @@ describe('chat database', () => {
       recentRequests: [],
     });
     db.close();
-    tamper("UPDATE outbox SET state = 'bogus' WHERE client_msg_id = ?", 'bogus');
-    tamper("UPDATE outbox SET ts = 'x' WHERE client_msg_id = ?", 'badts');
+    tamper("UPDATE client_outbox SET state = 'bogus' WHERE op_id = ?", 'bogus');
+    tamper("UPDATE client_outbox SET ts = 'x' WHERE op_id = ?", 'badts');
     tamper('UPDATE conv_state SET cursor = -3 WHERE conv_id = 2');
     const again = open();
     const snap = again.load();
@@ -358,7 +358,7 @@ describe('chat database', () => {
     db.appendPage({ convId: 1, messages: [msg(1, 1, { attachment: info })], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
     db.close();
     const other = randomUUID();
-    tamper('UPDATE messages SET media_id = ? WHERE seq = 1', other);
+    tamper('UPDATE messages SET media_id = ? WHERE message_seq = 1', other);
     const again = open();
     expect(again.mediaInfo(other)).toBeNull();
     expect(unreadable()).toHaveLength(1);
@@ -371,10 +371,10 @@ describe('chat database', () => {
     db.saveState({ convs: [], outbox: [{ clientMsgId: '1:2', convId: 1, body: 'queued', ts: 5, state: 'pending' }], lastClientId: 0, recentRequests: [] });
     db.close();
     const raw = new DatabaseSync(file);
-    raw.prepare('UPDATE messages SET sender = ? WHERE seq = 1').run('mallory');
-    raw.prepare('UPDATE messages SET ts = ? WHERE seq = 2').run(999);
-    const stolen = raw.prepare('SELECT body_enc FROM messages WHERE seq = 3').get() as { body_enc: Uint8Array };
-    raw.prepare('UPDATE outbox SET body_enc = ? WHERE client_msg_id = ?').run(stolen.body_enc, '1:2');
+    raw.prepare('UPDATE messages SET sender_user_id = ? WHERE message_seq = 1').run('mallory');
+    raw.prepare('UPDATE messages SET created_at = ? WHERE message_seq = 2').run(999);
+    const stolen = raw.prepare('SELECT body_enc FROM messages WHERE message_seq = 3').get() as { body_enc: Uint8Array };
+    raw.prepare('UPDATE client_outbox SET body_enc = ? WHERE op_id = ?').run(stolen.body_enc, '1:2');
     raw.close();
     const again = open();
     expect(again.messages('bob', { convId: 1, limit: 10 }).messages.map((m) => m.seq)).toEqual([3]);
@@ -388,7 +388,7 @@ describe('chat database', () => {
 
   it('a database made with one key refuses to open with another', () => {
     open().close();
-    expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
+    expect(() => openChatDatabase({ file, key: randomBytes(32), log, user: 'alice' })).toThrow(KeyMismatchError);
     open().close();
   });
 
@@ -397,7 +397,7 @@ describe('chat database', () => {
     db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
     db.close();
     tamper("DELETE FROM ids WHERE k = 'canary'");
-    expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
+    expect(() => openChatDatabase({ file, key: randomBytes(32), log, user: 'alice' })).toThrow(KeyMismatchError);
     const raw = new DatabaseSync(file);
     expect(raw.prepare("SELECT 1 FROM ids WHERE k = 'canary'").get()).toBeUndefined();
     raw.close();
@@ -408,7 +408,7 @@ describe('chat database', () => {
     open().close();
     tamper("DELETE FROM ids WHERE k = 'canary'");
     open().close();
-    expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
+    expect(() => openChatDatabase({ file, key: randomBytes(32), log, user: 'alice' })).toThrow(KeyMismatchError);
   });
 
   it('load() reads at most MAX_DAL_CONVS conversations and MAX_DAL_OUTBOX outbox rows and logs db.load_capped when it cut', () => {
@@ -417,7 +417,7 @@ describe('chat database', () => {
     raw.exec('BEGIN');
     const conv = raw.prepare('INSERT INTO conv_state (conv_id, cursor, last_seq, read_seq) VALUES (?, 0, 0, 0)');
     for (let i = 1; i <= MAX_DAL_CONVS + 3; i++) conv.run(i);
-    const ob = raw.prepare('INSERT INTO outbox (client_msg_id, conv_id, body_enc, ts, state, attachment_enc, media_id, position) VALUES (?, 1, zeroblob(40), 1, ?, NULL, NULL, ?)');
+    const ob = raw.prepare("INSERT INTO client_outbox (op_id, conv_id, kind, body_enc, ts, state, attachment_enc, media_id, position) VALUES (?, 1, 'send', zeroblob(40), 1, ?, NULL, NULL, ?)");
     for (let i = 0; i < MAX_DAL_OUTBOX + 3; i++) ob.run(`c${i}`, 'pending', i);
     raw.exec('COMMIT');
     raw.close();

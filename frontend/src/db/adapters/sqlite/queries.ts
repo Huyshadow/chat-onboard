@@ -51,9 +51,10 @@ const decodeStoredAttachment = (key: Buffer, enc: Uint8Array, aad: string): Stor
 export function listConversations(q: QueryContext): { items: Conversation[] } {
   const rows = q.db
     .prepare(
-      `SELECT c.conv_id, c.last_seq, c.read_seq, m.seq, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
-       FROM conv_state c LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.seq = c.cursor
-       ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
+      `SELECT c.conv_id, c.last_seq, c.read_seq, m.message_seq AS seq, m.sender_user_id AS sender, m.server_msg_id, m.body_enc,
+         m.created_at AS ts, m.attachment_enc
+       FROM conv_state c LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.message_seq = c.cursor AND m.state = 'acked'
+       ORDER BY COALESCE(m.created_at, 0) DESC, c.conv_id ASC LIMIT ?`,
     )
     .all(CHAT_PAGE) as unknown as ConvListRow[];
   let skipped = 0;
@@ -112,7 +113,8 @@ export function listMessages(
     const top = Math.min(conv.cursor, (req.beforeSeq ?? Infinity) - 1);
     const rows = q.db
       .prepare(
-        'SELECT conv_id, seq, sender, server_msg_id, body_enc, ts, attachment_enc, client_msg_id FROM messages WHERE conv_id = ? AND seq <= ? ORDER BY seq DESC LIMIT ?',
+        `SELECT conv_id, message_seq AS seq, sender_user_id AS sender, server_msg_id, body_enc, created_at AS ts, attachment_enc, client_msg_id
+         FROM messages WHERE conv_id = ? AND state = 'acked' AND message_seq <= ? ORDER BY message_seq DESC LIMIT ?`,
       )
       .all(req.convId, top, limit + 1) as unknown as MessageRow[];
     hasMore = rows.length > limit;
@@ -141,7 +143,7 @@ export function listMessages(
   if (req.beforeSeq === undefined) {
     const rows = q.db
       .prepare(
-        'SELECT client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM outbox WHERE conv_id = ? ORDER BY position DESC LIMIT ?',
+        'SELECT op_id AS client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM client_outbox WHERE conv_id = ? ORDER BY position DESC LIMIT ?',
       )
       .all(req.convId, MAX_UNSENT_LISTED) as unknown as OutboxListRow[];
     for (const r of rows.reverse()) {

@@ -105,8 +105,10 @@ test.describe('DB process', () => {
       const settings = JSON.parse(await readFile(path.join(one.userDataDir, 'settings.json'), 'utf8'));
       expect(settings.version).toBe(7);
       const upgraded = new DatabaseSync(path.join(dir, 'chat.db'));
-      try { expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 }); }
-      finally { upgraded.close(); }
+      try {
+        expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+        expect(upgraded.prepare("SELECT state FROM messages WHERE local_id = 'm:1:1'").get()).toEqual({ state: 'acked' });
+      } finally { upgraded.close(); }
     } finally {
       await active.close().catch(() => {});
       await server.close();

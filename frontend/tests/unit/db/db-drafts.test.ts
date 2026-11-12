@@ -16,7 +16,7 @@ describe('encrypted chat drafts', () => {
   let opened: ChatDatabase[];
   const log = createLogger([]);
   const open = (path = file, encryptionKey = key) => {
-    const db = openChatDatabase({ file: path, key: encryptionKey, log });
+    const db = openChatDatabase({ file: path, key: encryptionKey, log, user: 'alice' });
     opened.push(db);
     return db;
   };

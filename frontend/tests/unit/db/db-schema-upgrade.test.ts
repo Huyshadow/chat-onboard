@@ -38,7 +38,7 @@ function fixture() {
   raw.prepare('INSERT INTO ids VALUES (?,?)').run('canary', seal(key, 'deskflow-db-canary-v1', 'deskflow:canary').toString('base64'));
   raw.exec('INSERT INTO draft_tombstones VALUES (2); INSERT INTO draft_migration VALUES (1,1)');
   raw.close();
-  return { file, key, open: () => openChatDatabase({ file, key, log }) };
+  return { file, key, open: () => openChatDatabase({ file, key, log, user: 'alice' }) };
 }
 describe('supported SQLite profile upgrades', () => {
   it('reopens encrypted v2 history, outbox, IDs and drafts through v3 without import tables', () => {
@@ -53,8 +53,8 @@ describe('supported SQLite profile upgrades', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
-      expect(raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((r) => r.name)).toEqual(['conv_state', 'drafts', 'ids', 'messages', 'outbox']);
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+      expect(raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((r) => r.name)).toEqual(['client_outbox', 'conv_state', 'conversation_members', 'conversations', 'drafts', 'ids', 'message_reactions', 'messages', 'read_state', 'sync_cursors', 'user_sync_cursor']);
     } finally { raw.close(); }
   });
   it('refuses interrupted imports without trusting partial state or changing its marker', () => {
@@ -72,7 +72,7 @@ describe('supported SQLite profile upgrades', () => {
   });
   it('keeps wrong-key and future-schema protection', () => {
     const f = fixture();
-    expect(() => openChatDatabase({ file: f.file, key: randomBytes(32), log })).toThrow('key does not match');
+    expect(() => openChatDatabase({ file: f.file, key: randomBytes(32), log, user: 'alice' })).toThrow('key does not match');
     const raw = new DatabaseSync(f.file); raw.exec('PRAGMA user_version=99'); raw.close();
     expect(f.open).toThrow('schema is newer');
   });

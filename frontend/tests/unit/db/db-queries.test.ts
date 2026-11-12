@@ -11,7 +11,7 @@ import { chatConversations, chatMessages } from '../../../src/shared/ipc/channel
 import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
 
 function msg(convId: number, seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
-  return { convId, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
+  return { convId, seq, serverMsgId: `s${convId}-${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
 }
 
 describe('chat database queries', () => {
@@ -34,7 +34,7 @@ describe('chat database queries', () => {
     lines = [];
     dir = mkdtempSync(join(tmpdir(), 'deskflow-dbq-'));
     file = join(dir, 'chat.db');
-    db = openChatDatabase({ file, key, log });
+    db = openChatDatabase({ file, key, log, user: 'alice' });
   });
   afterEach(() => {
     db.close();
@@ -104,7 +104,7 @@ describe('chat database queries', () => {
   it('skips a tampered row and logs db.row_unreadable once', () => {
     seed(1, [1, 2, 3], { cursor: 9, lastSeq: 9, readSeq: 0 });
     const raw = new DatabaseSync(file);
-    raw.exec('UPDATE messages SET seq = 9 WHERE seq = 2');
+    raw.exec('UPDATE messages SET message_seq = 9 WHERE message_seq = 2');
     raw.close();
     const page = db.messages('me', { convId: 1, limit: 10 });
     expect(page.messages.map((m) => m.seq)).toEqual([1, 3]);
@@ -135,11 +135,11 @@ describe('chat database queries', () => {
       recentRequests: [],
     });
     const raw = new DatabaseSync(file);
-    raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 1 AND seq = 1");
-    raw.exec(`UPDATE messages SET sender = '${'s'.repeat(70)}' WHERE conv_id = 1 AND seq = 2`);
-    raw.exec(`UPDATE messages SET client_msg_id = '${'c'.repeat(300)}' WHERE conv_id = 1 AND seq = 3`);
-    raw.exec("UPDATE outbox SET state = 'bogus' WHERE client_msg_id = 'o1'");
-    raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 2");
+    raw.exec("UPDATE messages SET created_at = 'x' WHERE conv_id = 1 AND message_seq = 1");
+    raw.exec(`UPDATE messages SET sender_user_id = '${'s'.repeat(70)}' WHERE conv_id = 1 AND message_seq = 2`);
+    raw.exec(`UPDATE messages SET client_msg_id = '${'c'.repeat(300)}' WHERE conv_id = 1 AND message_seq = 3`);
+    raw.exec("UPDATE client_outbox SET state = 'bogus' WHERE op_id = 'o1'");
+    raw.exec("UPDATE messages SET created_at = 'x' WHERE conv_id = 2");
     raw.exec('UPDATE conv_state SET cursor = -1 WHERE conv_id = 3');
     raw.close();
     const page = db.messages('me', { convId: 1, limit: 10 });

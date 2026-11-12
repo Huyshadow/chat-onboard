@@ -26,10 +26,11 @@ export async function searchMessages(q: QueryContext, query: string, signal: Abo
   try {
     while (hits.length < MAX_CHAT_SEARCH_HITS) {
       signal.throwIfAborted();
-      const columns = 'SELECT conv_id, seq, sender, server_msg_id, body_enc, ts FROM messages';
+      const columns = "SELECT conv_id, message_seq AS seq, sender_user_id AS sender, server_msg_id, body_enc, created_at AS ts FROM messages WHERE state = 'acked'";
+      const order = 'ORDER BY created_at DESC, conv_id DESC, message_seq DESC LIMIT ?';
       const rows = (after
-        ? q.db.prepare(`${columns} WHERE (ts, conv_id, seq) < (?, ?, ?) ORDER BY ts DESC, conv_id DESC, seq DESC LIMIT ?`).all(after.ts, after.conv_id, after.seq, CHAT_SEARCH_PAGE)
-        : q.db.prepare(`${columns} ORDER BY ts DESC, conv_id DESC, seq DESC LIMIT ?`).all(CHAT_SEARCH_PAGE)) as unknown as SearchRow[];
+        ? q.db.prepare(`${columns} AND (created_at, conv_id, message_seq) < (?, ?, ?) ${order}`).all(after.ts, after.conv_id, after.seq, CHAT_SEARCH_PAGE)
+        : q.db.prepare(`${columns} ${order}`).all(CHAT_SEARCH_PAGE)) as unknown as SearchRow[];
       for (const r of rows) {
         try {
           const body = open(q.key, r.body_enc, aad.message({ convId: r.conv_id, seq: r.seq, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id }));

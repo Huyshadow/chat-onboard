@@ -13,6 +13,7 @@ import {
   type StoredMessage,
 } from '@shared/ipc/dal';
 import { MAX_DAL_CONVS, MAX_DAL_OUTBOX } from '@shared/limits';
+import { ackedLocalId } from '@shared/domain/chat-events';
 import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
@@ -75,12 +76,14 @@ interface AttachmentRow {
 function verifyCanary(db: DatabaseSync, key: Buffer): void {
   const row = db.prepare('SELECT v FROM ids WHERE k = ?').get(CANARY_KEY) as { v: string } | undefined;
   if (!row) {
-    const sealed = db.prepare('SELECT conv_id, seq, sender, ts, server_msg_id, body_enc FROM messages LIMIT 1').get() as
+    const sealed = db
+      .prepare("SELECT conv_id, message_seq AS seq, sender_user_id AS sender, created_at AS ts, server_msg_id, body_enc FROM messages WHERE state = 'acked' LIMIT 1")
+      .get() as
       | { conv_id: number; seq: number; sender: string; ts: number; server_msg_id: string; body_enc: Uint8Array }
       | undefined;
     const queued = sealed
       ? undefined
-      : (db.prepare('SELECT client_msg_id, conv_id, body_enc FROM outbox LIMIT 1').get() as
+      : (db.prepare('SELECT op_id AS client_msg_id, conv_id, body_enc FROM client_outbox LIMIT 1').get() as
           | { client_msg_id: string; conv_id: number; body_enc: Uint8Array }
           | undefined);
     try {
@@ -100,15 +103,15 @@ function verifyCanary(db: DatabaseSync, key: Buffer): void {
   throw new KeyMismatchError();
 }
 
-export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger }): ChatDatabase {
-  const { key, log } = opts;
+export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger; user: string }): ChatDatabase {
+  const { key, log, user } = opts;
   const lifetime = new AbortController();
   const db = new DatabaseSync(opts.file);
   try {
     db.exec('PRAGMA journal_mode = WAL');
     db.exec('PRAGMA synchronous = NORMAL');
     db.exec('PRAGMA foreign_keys = ON');
-    applySchema(db);
+    applySchema(db, user);
     verifyCanary(db, key);
     if (db.prepare("SELECT 1 FROM ids WHERE k = 'migrating'").get()) throw new InterruptedImportError();
   } catch (err) {
@@ -117,26 +120,38 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
   }
 
   const insertMessage = db.prepare(
-    'INSERT OR IGNORE INTO messages (conv_id, seq, server_msg_id, sender, body_enc, ts, attachment_enc, media_id, client_msg_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    "INSERT OR IGNORE INTO messages (local_id, conv_id, message_seq, server_msg_id, sender_user_id, body_enc, created_at, attachment_enc, media_id, client_msg_id, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'acked')",
   );
   const upsertConv = db.prepare(
     'INSERT INTO conv_state (conv_id, cursor, last_seq, read_seq) VALUES (?, ?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET cursor = excluded.cursor, last_seq = excluded.last_seq, read_seq = excluded.read_seq',
   );
-  const clearOutbox = db.prepare('DELETE FROM outbox');
+  const upsertConversation = db.prepare(
+    `INSERT INTO conversations (conv_id, last_msg_seq, updated_at)
+       VALUES (:conv, :seq, (SELECT MAX(created_at) FROM messages WHERE conv_id = :conv AND state = 'acked'))
+     ON CONFLICT (conv_id) DO UPDATE SET last_msg_seq = MAX(last_msg_seq, excluded.last_msg_seq), updated_at = excluded.updated_at`,
+  );
+  const upsertReadState = db.prepare(
+    'INSERT INTO read_state (conv_id, user_id, last_read_seq) VALUES (?, ?, ?) ON CONFLICT (conv_id, user_id) DO UPDATE SET last_read_seq = excluded.last_read_seq',
+  );
+  const clearOutbox = db.prepare('DELETE FROM client_outbox');
+  const clearPending = db.prepare("DELETE FROM messages WHERE state = 'pending'");
   const insertOutbox = db.prepare(
-    'INSERT INTO outbox (client_msg_id, conv_id, body_enc, ts, state, attachment_enc, media_id, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    "INSERT INTO client_outbox (op_id, conv_id, kind, body_enc, ts, state, attachment_enc, media_id, position) VALUES (?, ?, 'send', ?, ?, ?, ?, ?, ?)",
+  );
+  const insertPending = db.prepare(
+    "INSERT INTO messages (local_id, conv_id, sender_user_id, client_msg_id, body_enc, attachment_enc, media_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
   );
   const upsertId = db.prepare('INSERT INTO ids (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v');
   const selectConvs = db.prepare('SELECT conv_id, cursor, last_seq, read_seq FROM conv_state ORDER BY conv_id LIMIT ?');
   const selectOutbox = db.prepare(
-    'SELECT client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM outbox ORDER BY position LIMIT ?',
+    'SELECT op_id AS client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM client_outbox ORDER BY position LIMIT ?',
   );
   const selectId = db.prepare('SELECT v FROM ids WHERE k = ?');
   const selectMessageMedia = db.prepare(
-    'SELECT conv_id, seq, attachment_enc FROM messages WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
+    "SELECT conv_id, message_seq AS seq, attachment_enc FROM messages WHERE media_id = ? AND attachment_enc IS NOT NULL AND state = 'acked' LIMIT 1",
   );
   const selectOutboxMedia = db.prepare(
-    'SELECT client_msg_id, attachment_enc FROM outbox WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
+    'SELECT op_id AS client_msg_id, attachment_enc FROM client_outbox WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
   );
 
   function transaction<T>(work: () => T): T {
@@ -153,6 +168,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
   function storeMessage(m: StoredMessage): number {
     const params: SQLInputValue[] = [
+      ackedLocalId(m.convId, m.seq),
       m.convId,
       m.seq,
       m.serverMsgId,
@@ -168,18 +184,14 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
   function writeState(snapshot: ChatSnapshot): void {
     clearOutbox.run();
+    clearPending.run();
     snapshot.outbox.forEach((e, position) => {
-      const params: SQLInputValue[] = [
-        e.clientMsgId,
-        e.convId,
-        seal(key, e.body, aad.outbox(e.clientMsgId, e.convId)),
-        e.ts,
-        e.state,
-        e.attachment ? seal(key, JSON.stringify(e.attachment), aad.outboxAttachment(e.clientMsgId)) : null,
-        e.attachment?.mediaId ?? null,
-        position,
-      ];
-      insertOutbox.run(...params);
+      const bodyEnc = seal(key, e.body, aad.outbox(e.clientMsgId, e.convId));
+      const attachmentEnc = e.attachment ? seal(key, JSON.stringify(e.attachment), aad.outboxAttachment(e.clientMsgId)) : null;
+      const mediaId = e.attachment?.mediaId ?? null;
+      insertOutbox.run(e.clientMsgId, e.convId, bodyEnc, e.ts, e.state, attachmentEnc, mediaId, position);
+      insertPending.run(e.clientMsgId, e.convId, user, e.clientMsgId, bodyEnc, attachmentEnc, mediaId, e.ts);
+      upsertConversation.run({ conv: e.convId, seq: 0 });
     });
     for (const meta of snapshot.convs) putConv(meta);
     upsertId.run('lastClientId', String(snapshot.lastClientId));
@@ -188,6 +200,8 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
   function putConv(meta: ConvMeta): void {
     upsertConv.run(meta.convId, meta.cursor, meta.lastSeq, meta.readSeq);
+    upsertConversation.run({ conv: meta.convId, seq: meta.lastSeq });
+    upsertReadState.run(meta.convId, user, meta.readSeq);
   }
 
   function readId(k: string): string | undefined {
