@@ -293,8 +293,12 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     if (holding === h) holding = null;
     h.unwatchStore?.();
     h.unwatchStore = null;
-    // Losing the lock: close first so nothing the stopping session still has queued can reach the database.
-    if (!opts.flush) h.store?.close();
+    // Losing the lock: close the store and drop the socket first, so nothing the stopping session still has queued
+    // can reach the database or the server while the new holder runs. `stop()` waits behind any command in flight.
+    if (!opts.flush) {
+      h.store?.close();
+      h.resources?.halt();
+    }
     try { await h.application?.stop(); } catch (err) { log.error('chat.runtime_failed', { err }); }
     h.store?.close();
     h.preopened?.close();

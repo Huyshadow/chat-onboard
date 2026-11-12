@@ -2,6 +2,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthError } from '../../../src/chat/adapters/auth/auth-client';
 import { nodeConnect } from '../../../src/chat/adapters/server/node-socket';
+import type { ByteSocket } from '../../../src/chat/adapters/server/socket';
 import { createBrowserRuntime, DELTA_COALESCE_MS } from '../../../src/chat/browser-runtime';
 import type { Logger } from '../../../src/platform/logger';
 import type { ChatViewMessage } from '../../../src/shared/domain/chat-view';
@@ -115,6 +116,8 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
   let gated = opts.gateDeltas ?? false;
   const heldDeltas: (() => void)[] = [];
   const openGate = () => { gated = false; for (const run of heldDeltas.splice(0)) run(); };
+  /** Every socket any peer dialed, in order. */
+  const sockets: ByteSocket[] = [];
 
   function peer(): Peer {
     const posted: FromWorker[] = [];
@@ -123,7 +126,11 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
       locks: lock.locks,
       idb,
       keyRange: IDBKeyRange,
-      connect: nodeConnect,
+      connect: (socketPort, host) => {
+        const socket = nodeConnect(socketPort, host);
+        sockets.push(socket);
+        return socket;
+      },
       servers: [{ host: '127.0.0.1', port }],
       getToken: opts.getToken ?? (async () => 'access-token'),
       ...(opts.deviceId && { deviceId: opts.deviceId }),
@@ -167,11 +174,11 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
     });
   }
 
-  /** Keeps a readwrite transaction on `messages` open, so the runtime's writes queue behind it. */
-  async function blockWrites(dbName: string): Promise<() => void> {
+  /** Keeps a readwrite transaction on `storeName` open, so the runtime's writes to it queue behind it. */
+  async function blockWrites(dbName: string, storeName = 'messages'): Promise<() => void> {
     const request = base.open(dbName);
     const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
-    const store = db.transaction('messages', 'readwrite').objectStore('messages');
+    const store = db.transaction(storeName, 'readwrite').objectStore(storeName);
     let released = false;
     const tick = () => { if (!released) store.count().onsuccess = tick; };
     tick();
@@ -181,7 +188,7 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
   const lockName = `chat:${USER}@${relayServer}`;
   const attach = (p: Peer) => p.send({ type: 'attach', user: USER });
   const dbNames = () => opened.filter((n) => n !== 'chat-session');
-  return { base, opened, history, server, relayServer, lock, lockName, logs, peer, attach, storedMessages, deletable, blockWrites, dbNames, openGate };
+  return { base, opened, history, server, relayServer, lock, lockName, logs, peer, attach, storedMessages, deletable, blockWrites, dbNames, openGate, sockets };
 }
 
 describe('browser runtime', () => {
@@ -320,6 +327,23 @@ describe('browser runtime', () => {
     expect(viewOf(p.posted)).toHaveLength(1);
     expect(t.dbNames()).toHaveLength(1);
     expect(before).toBe(1);
+  });
+
+  it('lock loss drops the socket at once, even while a send still waits on its save', async () => {
+    const t = await setup();
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    const [name] = t.dbNames();
+    // The send's save queues behind this transaction, so the session's command chain stays busy.
+    const unblock = await t.blockWrites(name!, 'outbox');
+    cleanups.push(unblock);
+    p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', requestKey: 'req-1' } });
+    await sleep(50);
+    expect(p.posted.some((m) => m.type === 'reply' && m.id === 1)).toBe(false);
+    t.lock.steal(t.lockName);
+    // The new holder is already running: the old socket must not wait for the chain to drain.
+    await waitFor(() => t.sockets.length > 0 && t.sockets.every((s) => s.destroyed), 'every socket closed', 1000);
   });
 
   it('posts a delta only after the write is durable', async () => {
