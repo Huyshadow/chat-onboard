@@ -9,7 +9,7 @@ import { SchemaError } from './adapters/sqlite/schema';
 export interface DbRuntimeDeps {
   post(message: FromDb): void;
   log: Logger;
-  openDatabase?(opts: { file: string; key: Buffer; log: Logger }): ChatDatabase;
+  openDatabase?(opts: { file: string; key: Buffer; log: Logger; user: string }): ChatDatabase;
   timeoutSignal?(ms: number): AbortSignal;
 }
 
@@ -110,7 +110,7 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
       return;
     }
     try {
-      db = openDatabase({ file: msg.file, key, log });
+      db = openDatabase({ file: msg.file, key, log, user: msg.user });
       user = msg.user;
       post({ type: 'opened', ok: true });
     } catch (err) {

@@ -1,10 +1,25 @@
 import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
-import type { StoredMessage } from '@shared/domain/chat-domain';
+import type { StoredAttachment, StoredMessage } from '@shared/domain/chat-domain';
 import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
 import type { BlobSourceRegistry } from './blob-source-registry';
-import { CHAT_DB_VERSION, committed, done, upgradeChatDb, type ConvRow, type MetaRow, type OutboxRow } from './indexeddb-schema';
+import {
+  CHAT_DB_VERSION,
+  ackedRow,
+  clientOutboxRow,
+  committed,
+  done,
+  pendingRow,
+  upgradeChatDb,
+  type ClientOutboxRow,
+  type ConversationRow,
+  type ConvRow,
+  type MessageRow,
+  type MetaRow,
+  type OutboxRow,
+  type ReadStateRow,
+} from './indexeddb-schema';
 
 export interface IndexedDbStoreDeps {
   idb: IDBFactory;
@@ -12,6 +27,8 @@ export interface IndexedDbStoreDeps {
   dbName: string;
   sources: BlobSourceRegistry;
   log: Logger;
+  /** The signed-in user: sender of pending bubbles and owner of the readState rows. */
+  user: string;
   /** True: bump `meta.writerEpoch` on open and abort any append or save once a newer holder has bumped it again. */
   fenced?: boolean;
 }
@@ -24,10 +41,10 @@ export type IndexedDbStore = ChatPersistence & ChatHistory & {
   onClosed(cb: () => void): () => void;
 };
 
-function openDb(idb: IDBFactory, dbName: string, onVersionChange: () => void): Promise<IDBDatabase> {
+function openDb(idb: IDBFactory, dbName: string, user: string, onVersionChange: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = idb.open(dbName, CHAT_DB_VERSION);
-    request.onupgradeneeded = (event) => upgradeChatDb(request.result, event.oldVersion);
+    request.onupgradeneeded = (event) => upgradeChatDb(request.result, request.transaction!, event.oldVersion, user);
     let abandoned = false;
     request.onblocked = () => {
       abandoned = true;
@@ -50,6 +67,21 @@ function openDb(idb: IDBFactory, dbName: string, onVersionChange: () => void): P
   });
 }
 
+/** An acked row as the history port returns it; v2-only fields stay in storage. */
+function storedMessage(row: MessageRow): StoredMessage {
+  const { convId, messageSeq, serverMsgId, senderUserId, body, createdAt, attachment, clientMsgId } = row;
+  return {
+    convId,
+    seq: messageSeq!,
+    serverMsgId: serverMsgId!,
+    sender: senderUserId,
+    body,
+    ts: createdAt,
+    ...(attachment && { attachment: attachment as StoredAttachment }),
+    ...(clientMsgId !== undefined && { clientMsgId }),
+  };
+}
+
 const copy = (value: PersistenceSnapshot): PersistenceSnapshot => ({
   convs: new Map([...value.convs].map(([id, state]) => [id, { ...state, above: new Set(state.above) }])),
   outbox: new Map([...value.outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
@@ -57,10 +89,10 @@ const copy = (value: PersistenceSnapshot): PersistenceSnapshot => ({
 });
 
 async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<PersistenceSnapshot> {
-  const tx = db.transaction(['convs', 'outbox', 'meta'], 'readonly');
+  const tx = db.transaction(['convs', 'clientOutbox', 'meta'], 'readonly');
   const [convs, outbox, meta] = await Promise.all([
     done(tx.objectStore('convs').getAll() as IDBRequest<ConvRow[]>),
-    done(tx.objectStore('outbox').getAll() as IDBRequest<OutboxRow[]>),
+    done(tx.objectStore('clientOutbox').getAll() as IDBRequest<ClientOutboxRow[]>),
     done(tx.objectStore('meta').getAll() as IDBRequest<MetaRow[]>),
   ]);
   const lastClientId = meta.find((row) => row.k === 'lastClientId');
@@ -70,8 +102,8 @@ async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<Pe
     outbox: new Map(
       outbox
         .sort((a, b) => a.position - b.position)
-        .map((row) => [row.clientMsgId, {
-          clientMsgId: row.clientMsgId,
+        .map((row) => [row.opId, {
+          clientMsgId: row.opId,
           convId: row.convId,
           body: row.body,
           ts: row.ts,
@@ -96,10 +128,10 @@ async function claimWriterEpoch(db: IDBDatabase): Promise<number> {
 
 /** Browser chat store. Accepted writes share one queue so a later save cannot rewind an append. */
 export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<IndexedDbStore> {
-  const { idb, keyRange, dbName, sources, log, fenced = false } = deps;
+  const { idb, keyRange, dbName, sources, log, user, fenced = false } = deps;
   const closedListeners = new Set<() => void>();
   let closedExternally = false;
-  const db = await openDb(idb, dbName, () => {
+  const db = await openDb(idb, dbName, user, () => {
     if (closedExternally) return;
     closedExternally = true;
     log.info('chat.store_closed', {});
@@ -141,12 +173,13 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     let finished: Promise<void> | undefined;
     let wasFenced = () => false;
     try {
-      tx = db.transaction(fenced ? ['messages', 'convs', 'meta'] : ['messages', 'convs'], 'readwrite', { durability: 'strict' });
+      const stores = ['messages', 'convs', 'conversations', 'readState'];
+      tx = db.transaction(fenced ? [...stores, 'meta'] : stores, 'readwrite', { durability: 'strict' });
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
       const messages = tx.objectStore('messages');
       for (const message of captured.messages) {
-        const request = messages.add(message);
+        const request = messages.add(ackedRow(message));
         // A duplicate [convId, seq] is the first-write-wins case, not a failure: keep the transaction alive.
         request.onerror = (event) => {
           if (request.error?.name !== 'ConstraintError') return;
@@ -155,6 +188,20 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         };
       }
       tx.objectStore('convs').put({ convId: captured.convId, ...captured.proposed } satisfies ConvRow);
+      const conversations = tx.objectStore('conversations');
+      const existing = conversations.get(captured.convId) as IDBRequest<ConversationRow | undefined>;
+      existing.onsuccess = () => {
+        const prior = existing.result;
+        const times = captured.messages.map((m) => m.ts);
+        if (prior?.updatedAt !== undefined) times.push(prior.updatedAt);
+        conversations.put({
+          ...prior,
+          convId: captured.convId,
+          lastMsgSeq: Math.max(prior?.lastMsgSeq ?? 0, captured.proposed.lastSeq),
+          ...(times.length > 0 && { updatedAt: Math.max(...times) }),
+        } satisfies ConversationRow);
+      };
+      tx.objectStore('readState').put({ convId: captured.convId, userId: user, lastReadSeq: captured.proposed.readSeq } satisfies ReadStateRow);
       await finished;
       return 'ok';
     } catch {
@@ -192,14 +239,41 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     let finished: Promise<void> | undefined;
     let wasFenced = () => false;
     try {
-      tx = db.transaction(['convs', 'outbox', 'meta'], 'readwrite', { durability: 'strict' });
+      tx = db.transaction(['convs', 'clientOutbox', 'messages', 'conversations', 'readState', 'meta'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
       const convs = tx.objectStore('convs');
-      for (const row of rows.convs) convs.put(row);
-      const outbox = tx.objectStore('outbox');
-      outbox.clear();
-      for (const row of rows.outbox) outbox.put(row);
+      const conversations = tx.objectStore('conversations');
+      const readState = tx.objectStore('readState');
+      for (const row of rows.convs) {
+        convs.put(row);
+        readState.put({ convId: row.convId, userId: user, lastReadSeq: row.readSeq } satisfies ReadStateRow);
+        const existing = conversations.get(row.convId) as IDBRequest<ConversationRow | undefined>;
+        existing.onsuccess = () => {
+          const prior = existing.result;
+          conversations.put({
+            ...prior,
+            convId: row.convId,
+            lastMsgSeq: Math.max(prior?.lastMsgSeq ?? 0, row.lastSeq),
+          } satisfies ConversationRow);
+        };
+      }
+      const outbox = tx.objectStore('clientOutbox');
+      const messages = tx.objectStore('messages');
+      // Pending bubbles are keyed by client message id, so deleting the old outbox keys never touches an 'm:' row.
+      const oldKeys = outbox.getAllKeys();
+      oldKeys.onsuccess = () => {
+        for (const key of oldKeys.result) messages.delete(key);
+        outbox.clear();
+        for (const row of rows.outbox) {
+          outbox.put(clientOutboxRow(row));
+          messages.put(pendingRow(row, user));
+          const conversation = conversations.get(row.convId);
+          conversation.onsuccess = () => {
+            if (conversation.result === undefined) conversations.put({ convId: row.convId, lastMsgSeq: 0 } satisfies ConversationRow);
+          };
+        }
+      };
       const meta = tx.objectStore('meta');
       meta.put({ k: 'lastClientId', v: last } satisfies MetaRow);
       meta.put({ k: 'recentRequests', v: rows.recent } satisfies MetaRow);
@@ -226,11 +300,11 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         const top = Math.min(conv.cursor, (req.beforeSeq ?? Number.POSITIVE_INFINITY) - 1);
         if (top < 1 || limit < 1) { resolve(empty); return; }
         const rows: StoredMessage[] = [];
-        const cursorRequest = tx.objectStore('messages').openCursor(keyRange.bound([convId, 1], [convId, top]), 'prev');
+        const cursorRequest = tx.objectStore('messages').index('convSeq').openCursor(keyRange.bound([convId, 1], [convId, top]), 'prev');
         cursorRequest.onsuccess = () => {
           const cursor = cursorRequest.result;
           if (cursor && rows.length < limit + 1) {
-            rows.push(cursor.value as StoredMessage);
+            rows.push(storedMessage(cursor.value as MessageRow));
             cursor.continue();
             return;
           }

@@ -47,7 +47,7 @@ export function createIndexedDbBackend(env: { idb: IDBFactory; keyRange: typeof 
   let store: IndexedDbStore | undefined;
 
   async function connect(): Promise<Store> {
-    store = await openIndexedDbStore({ idb, keyRange: env.keyRange, dbName, sources, log: quiet });
+    store = await openIndexedDbStore({ idb, keyRange: env.keyRange, dbName, sources, log: quiet, user: 'alice' });
     return store;
   }
 
