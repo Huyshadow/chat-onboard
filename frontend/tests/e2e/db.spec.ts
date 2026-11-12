@@ -9,6 +9,20 @@ import { chatPid, collectLogs, dbPid, launchApp, signInDesktop, type DesktopWind
 
 type Pids = (app: ElectronApplication) => Promise<number | null>;
 
+// Shipped v3 DDL (as in tests/unit/db/db-schema-v4.test.ts); rows are copied back from the v4 tables. drafts, conv_state and ids are shared.
+const TO_V3 = `BEGIN;
+CREATE TABLE messages_v3 (conv_id INTEGER NOT NULL, seq INTEGER NOT NULL, server_msg_id TEXT NOT NULL, sender TEXT NOT NULL, body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT, client_msg_id TEXT, PRIMARY KEY (conv_id, seq)) WITHOUT ROWID;
+INSERT INTO messages_v3 SELECT conv_id, message_seq, server_msg_id, sender_user_id, body_enc, created_at, attachment_enc, media_id, client_msg_id FROM messages WHERE state = 'acked';
+CREATE TABLE outbox (client_msg_id TEXT PRIMARY KEY, conv_id INTEGER NOT NULL, body_enc BLOB NOT NULL, ts REAL NOT NULL, state TEXT NOT NULL, attachment_enc BLOB, media_id TEXT, position INTEGER NOT NULL);
+INSERT INTO outbox SELECT op_id, conv_id, body_enc, ts, state, attachment_enc, media_id, position FROM client_outbox WHERE kind = 'send';
+DROP TABLE messages; DROP TABLE client_outbox; DROP TABLE conversations; DROP TABLE read_state;
+DROP TABLE conversation_members; DROP TABLE message_reactions; DROP TABLE sync_cursors; DROP TABLE user_sync_cursor;
+ALTER TABLE messages_v3 RENAME TO messages;
+CREATE INDEX messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
+CREATE INDEX messages_search_order ON messages (ts DESC, conv_id DESC, seq DESC);
+PRAGMA user_version = 3;
+COMMIT;`;
+
 async function signIn(page: Page, user = 'bob', conversation = 1) {
   await signInDesktop(page, user);
   await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
@@ -79,10 +93,12 @@ test.describe('DB process', () => {
       }))).toEqual(['current SQLite draft']);
       const dir = await identityDir(one.userDataDir);
       await one.app.close();
-      // Recreate the two import-only tables in a real encrypted profile to exercise the v2 upgrade.
+      // Rebuild the real encrypted profile as a genuine v3 file (same rows and ciphertexts) to exercise the v3 → v4 upgrade.
       const raw = new DatabaseSync(path.join(dir, 'chat.db'));
       try {
-        raw.exec('CREATE TABLE draft_tombstones (conv_id INTEGER PRIMARY KEY); CREATE TABLE draft_migration (id INTEGER PRIMARY KEY CHECK (id=1), complete INTEGER NOT NULL CHECK (complete IN (0,1))); PRAGMA user_version=2');
+        raw.exec(TO_V3);
+        expect(raw.prepare('SELECT conv_id, seq FROM messages').all()).toEqual([{ conv_id: 1, seq: 1 }]);
+        expect(raw.prepare('SELECT COUNT(*) AS n FROM outbox').get()).toEqual({ n: 1 });
       } finally { raw.close(); }
       const oldState = '{"version":3,"convs":{},"outbox":[],"lastClientId":0,"recentRequests":[]}';
       const oldHistory = '{"convId":1,"seq":1,"body":"old source stays alone"}\n';
