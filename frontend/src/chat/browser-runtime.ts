@@ -238,7 +238,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   // ---- the writer's tenure ------------------------------------------------------------------------------
 
   function openStore(h: Holding, dbName: string): Promise<IndexedDbStore> {
-    return openIndexedDbStore({ idb, keyRange: deps.keyRange, dbName, sources: createBlobSourceRegistry(), log, fenced: true }).then((store) => {
+    return openIndexedDbStore({ idb, keyRange: deps.keyRange, dbName, sources: createBlobSourceRegistry(), log, user: h.user, fenced: true }).then((store) => {
       h.unwatchStore?.();
       h.store = store;
       h.unwatchStore = store.onClosed(() => storeClosed(h, store));

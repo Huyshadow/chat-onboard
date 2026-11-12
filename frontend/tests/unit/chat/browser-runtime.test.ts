@@ -336,7 +336,7 @@ describe('browser runtime', () => {
     await waitFor(() => p.statuses().includes('online'), 'status online');
     const [name] = t.dbNames();
     // The send's save queues behind this transaction, so the session's command chain stays busy.
-    const unblock = await t.blockWrites(name!, 'outbox');
+    const unblock = await t.blockWrites(name!, 'clientOutbox');
     cleanups.push(unblock);
     p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', requestKey: 'req-1' } });
     await sleep(50);
