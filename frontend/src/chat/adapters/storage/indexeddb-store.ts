@@ -239,14 +239,27 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     let finished: Promise<void> | undefined;
     let wasFenced = () => false;
     try {
-      tx = db.transaction(['convs', 'clientOutbox', 'messages', 'conversations', 'meta'], 'readwrite', { durability: 'strict' });
+      tx = db.transaction(['convs', 'clientOutbox', 'messages', 'conversations', 'readState', 'meta'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
       const convs = tx.objectStore('convs');
-      for (const row of rows.convs) convs.put(row);
+      const conversations = tx.objectStore('conversations');
+      const readState = tx.objectStore('readState');
+      for (const row of rows.convs) {
+        convs.put(row);
+        readState.put({ convId: row.convId, userId: user, lastReadSeq: row.readSeq } satisfies ReadStateRow);
+        const existing = conversations.get(row.convId) as IDBRequest<ConversationRow | undefined>;
+        existing.onsuccess = () => {
+          const prior = existing.result;
+          conversations.put({
+            ...prior,
+            convId: row.convId,
+            lastMsgSeq: Math.max(prior?.lastMsgSeq ?? 0, row.lastSeq),
+          } satisfies ConversationRow);
+        };
+      }
       const outbox = tx.objectStore('clientOutbox');
       const messages = tx.objectStore('messages');
-      const conversations = tx.objectStore('conversations');
       // Pending bubbles are keyed by client message id, so deleting the old outbox keys never touches an 'm:' row.
       const oldKeys = outbox.getAllKeys();
       oldKeys.onsuccess = () => {

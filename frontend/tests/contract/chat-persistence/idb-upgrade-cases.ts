@@ -219,6 +219,87 @@ export const IDB_UPGRADE_CASES: IdbUpgradeCase[] = [
     },
   },
   {
+    name: 'mirrors a save-only read advance after append',
+    async run(idb, keyRange, check) {
+      const name = freshName();
+      const store = await openStore(idb, keyRange, name);
+      try {
+        check.ok((await store.append({
+          batchId: 1, generation: 1, observedConversationRevision: 0, convId: 1,
+          messages: [{ convId: 1, seq: 1, serverMsgId: 's1', sender: 'bob', body: 'new', ts: 100 }],
+          proposed: { cursor: 1, lastSeq: 1, readSeq: 0 },
+        })).ok, 'append ok');
+        check.equal(await store.save(snapshot({ 1: { cursor: 1, lastSeq: 1, readSeq: 1 } }, [])), { ok: true }, 'save ok');
+      } finally {
+        store.close();
+      }
+      const db = await openRaw(idb, name);
+      try {
+        check.equal(await all(db, 'readState'), [{ convId: 1, userId: 'alice', lastReadSeq: 1 }], 'readState after save without another append');
+        check.equal(await all(db, 'conversations'), [{ convId: 1, lastMsgSeq: 1, updatedAt: 100 }], 'save retains message timestamp');
+      } finally {
+        db.close();
+      }
+    },
+  },
+  {
+    name: 'mirrors a save-only conversation without inventing a timestamp',
+    async run(idb, keyRange, check) {
+      const name = freshName();
+      const store = await openStore(idb, keyRange, name);
+      try {
+        check.equal(await store.save(snapshot({ 9: { cursor: 0, lastSeq: 5, readSeq: 2 } }, [])), { ok: true }, 'save ok');
+      } finally {
+        store.close();
+      }
+      const db = await openRaw(idb, name);
+      try {
+        check.equal(await all(db, 'conversations'), [{ convId: 9, lastMsgSeq: 5 }], 'save-only conversation');
+        check.equal(await all(db, 'readState'), [{ convId: 9, userId: 'alice', lastReadSeq: 2 }], 'save-only readState');
+      } finally {
+        db.close();
+      }
+    },
+  },
+  {
+    name: 'save preserves conversation metadata and never rewinds lastMsgSeq',
+    async run(idb, keyRange, check) {
+      const name = freshName();
+      const db = await upgradedRaw(idb, keyRange, name);
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('conversations', 'readwrite');
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error);
+          tx.objectStore('conversations').put({ convId: 1, kind: 'group', title: 'Study', lastMsgSeq: 8, updatedAt: 200 });
+        });
+      } finally {
+        db.close();
+      }
+      const store = await openStore(idb, keyRange, name);
+      try {
+        check.equal(await store.save(snapshot({ 1: { cursor: 1, lastSeq: 3, readSeq: 1 } }, [])), { ok: true }, 'save older seq');
+        const raw = await openRaw(idb, name);
+        try {
+          check.equal(pick(await get(raw, 'conversations', 1), ['convId', 'kind', 'title', 'lastMsgSeq', 'updatedAt']),
+            { convId: 1, kind: 'group', title: 'Study', lastMsgSeq: 8, updatedAt: 200 }, 'older seq preserves aggregate');
+        } finally {
+          raw.close();
+        }
+        check.equal(await store.save(snapshot({ 1: { cursor: 1, lastSeq: 10, readSeq: 1 } }, [])), { ok: true }, 'save newer seq');
+      } finally {
+        store.close();
+      }
+      const after = await openRaw(idb, name);
+      try {
+        check.equal(pick(await get(after, 'conversations', 1), ['convId', 'kind', 'title', 'lastMsgSeq', 'updatedAt']),
+          { convId: 1, kind: 'group', title: 'Study', lastMsgSeq: 10, updatedAt: 200 }, 'newer seq advances aggregate and retains metadata');
+      } finally {
+        after.close();
+      }
+    },
+  },
+  {
     name: 'changes nothing when opened again',
     async run(idb, keyRange, check) {
       const name = freshName();
