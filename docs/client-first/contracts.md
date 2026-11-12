@@ -53,7 +53,7 @@ Notes:
 - **ACK means committed PostgreSQL acceptance.** The server sends `ACK` only after the message (or command) is durably committed. A socket write, a Redis publish or an in-memory enqueue is not an ACK.
 - **DELIVERED is never inferred from a socket push.** A pushed `DELIVER` frame only means "the server told this socket". A delivered state exists only from an explicit server receipt.
 - **A cursor advances only through a fully applied interval, in the same local transaction as the data.** The cursor must never claim a row that is not on disk. If any part of an interval fails to apply or store, the cursor stays behind the first missing item and the conversation re-syncs from there.
-- **Interim cursor (D7).** Until `SYNC_EVENTS` is live the cursor is `conv_state.cursor` (SQLite) and `convs` (IndexedDB), and it counts message seqs. `sync_cursors` stays empty.
+- **Interim cursor (D7).** Until `SYNC_EVENTS` is live the cursor is `conv_state.cursor` (SQLite) and `convs` (IndexedDB), and it counts message seqs. `sync_cursors` stays empty. A `messageSeq` is never written into `sync_cursors.last_event_seq` or `ConvProjection.lastEventSeq` as if it were an `eventSeq`: they are different counters, and `messageSeq` can have holes.
 - **Cutover bootstrap** is defined in spec §5: `BOOTSTRAP_START`, capture H, replay through H, then tail after H, applying each page and its cursor atomically. `user_events` discovery (DCR-5) runs before the per-chat bootstrap.
 
 ## 4. Event envelope v1
@@ -138,6 +138,8 @@ Local shapes the projection produces:
 8. Every event that is applied or ignored as a no-op sets `lastEventSeq = eventSeq` and counts in `applied`.
 
 C4 (#112) wraps one `applyEvents` result into one local transaction together with its cursor, per section 3.
+
+Interim SYNC (before `SYNC_EVENTS` is live): spec §5 has each SYNC message projected as `message_created`, but exactly how C4 does that, including which `eventSeq` the projection sees, is defined by C4, not here. The gap check in rule 3 is a hard guarantee only on the `SYNC_EVENTS` path, where `eventSeq` is contiguous per conversation.
 
 ## 5. Feature flags and compatibility
 
