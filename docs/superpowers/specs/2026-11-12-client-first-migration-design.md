@@ -31,7 +31,7 @@ The detailed implementation plan covers C0–C2 only. C3, C4 and the server trac
 | D5 | **No direct Postgres or Redis changes by Claude.** Each server schema change is a DCR that Huy reviews and applies. Claude writes Go only against tables that have already been applied. | Team policy |
 | D6 | **Extend the existing chat engine and don't add a second one.** `frontend/src/chat/application/engine.ts` stays the only sync owner. The wire mapping lives in `frontend/src/chat/adapters/server/engine.ts`. | This brainstorm |
 | D7 | **The interim cursor stays message-based.** Until `SYNC_EVENTS` is live, sync keeps using `conv_state.cursor` (SQLite) / `convs` (IndexedDB), and `sync_cursors` stays empty. At cutover each chat bootstraps once (rebuild to H, then replay H+1). | Avoids writing message seqs into an event cursor |
-| D8 | Media and E2EE are non-goals. They must keep working as they do today, but no new tables are designed for them. | Design page §9 |
+| D8 | Media and E2EE are non-goals here. They keep working as they do today (the CLI's E2EE included), and no new tables are designed for them. Bringing E2EE to Electron and Chrome is a separate follow-up project: [GUI E2EE note](https://app.notion.com/p/416c53c1d44c81f79c45d2f2e77900d1). | Design page §9 |
 | D9 | A reaction event applies, and the cursor advances, even when its parent message isn't cached. Reactions are keyed by `(conv_id, message_seq, user_id, react_key)`. | Design page §2, §7 |
 | D10 | Reactions are commands that carry the desired state (set / unset), never a toggle. | Design page §7 |
 
@@ -141,7 +141,7 @@ Interim limits, all gone after cutover:
 |---|---|---|
 | 0 | Rename `observation_events`→`sync_events`, `outbox`→`event_outbox`, `conv_members`→`memberships` | Everything after it |
 | 1 | `conv_event_counter` → `conv_counters`, adding `next_message_seq`, backfilled from `max(seq)+1` | #103 |
-| 2 | `sync_events`: `event_id` uuid, `client_event_id`→`op_id`, `payload_version` + `replay_payload` jsonb, backfilled from the typed columns (the typed columns stay until #143) | #103, #106 |
+| 2 | `sync_events`: `event_id` uuid, `client_event_id`→`op_id`, `payload_version` + `replay_payload` jsonb, backfilled from the typed columns (the typed columns stay until #143). A `message_created` payload carries `messages.sealed` (base64) unchanged, so CLI E2EE, and later GUI E2EE, keep working through replay and bootstrap. Recall still blanks it | #103, #106 |
 | 3 | `message_reactions.active` + per-reaction `revision`; UNIQUE `(conv_id, server_msg_id)` on `messages` | #105 |
 | 4 | `memberships` per stint: `joined_event_seq` / `left_event_seq`, PK `(conv_id, user_id, joined_event_seq)`, partial UNIQUE on the open stint, index `(user_id, conv_id)` on the open stint, `version`. `read_seq` moves to a new `read_state` table | #106, #107, new issue |
 | 5 | `user_events` + `users.next_user_event_seq` | New issue (discovery) |
