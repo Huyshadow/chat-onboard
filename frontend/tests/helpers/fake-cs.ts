@@ -23,6 +23,8 @@ export function fakeServer(
   } = {},
 ) {
   const liveTs = (seq: number) => (opts.clock ? opts.clock() : seq);
+  // Unique across conversations, as backend's UUIDs are: the browser store indexes server_msg_id as unique.
+  const serverMsgId = (conv: number, seq: number) => `s${conv}.${seq}`;
   const failNext = new Set<'sync' | 'inbox' | 'send'>();
   const sockets = new Set<net.Socket>();
   const received: { type: number; payload: Record<string, unknown> }[] = [];
@@ -61,7 +63,7 @@ export function fakeServer(
             messages:
               ms.length === 0
                 ? null
-                : ms.map((m) => ({ conv_id: conv, seq: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts: m.seq, ...(m.attachment && { attachment: m.attachment }) })),
+                : ms.map((m) => ({ conv_id: conv, seq: m.seq, server_msg_id: serverMsgId(conv, m.seq), sender: m.sender ?? 'alice', body: m.body, ts: m.seq, ...(m.attachment && { attachment: m.attachment }) })),
           });
         }
         if (f.type === FrameType.Send && !fail('send', p.client_msg_id as string)) {
@@ -79,9 +81,9 @@ export function fakeServer(
           const attachment = ref && rec ? { media_id: ref.media_id, name: ref.name, ...rec } : undefined;
           if (!existing) list.push({ seq, body: p.body as string, id: p.client_msg_id as string, sender: user, ...(attachment && { attachment }) });
           history.set(conv, list);
-          reply(FrameType.Ack, { client_msg_id: p.client_msg_id, server_msg_id: `s${seq}`, conv_id: conv, seq, ts: liveTs(seq) });
+          reply(FrameType.Ack, { client_msg_id: p.client_msg_id, server_msg_id: serverMsgId(conv, seq), conv_id: conv, seq, ts: liveTs(seq) });
           if (opts.fanout && !existing) {
-            const delivery = encodeFrame(FrameType.Deliver, { conv_id: conv, seq, server_msg_id: `s${seq}`, sender: user, body: p.body, ts: liveTs(seq), ...(attachment && { attachment }) });
+            const delivery = encodeFrame(FrameType.Deliver, { conv_id: conv, seq, server_msg_id: serverMsgId(conv, seq), sender: user, body: p.body, ts: liveTs(seq), ...(attachment && { attachment }) });
             for (const peer of sockets) if (peer !== sock) peer.write(delivery);
           }
         }
@@ -100,7 +102,7 @@ export function fakeServer(
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
     push(conv: number, seq: number, body: string) {
-      const frame = encodeFrame(FrameType.Deliver, { conv_id: conv, seq, server_msg_id: `s${seq}`, sender: 'alice', body, ts: liveTs(seq) });
+      const frame = encodeFrame(FrameType.Deliver, { conv_id: conv, seq, server_msg_id: serverMsgId(conv, seq), sender: 'alice', body, ts: liveTs(seq) });
       for (const s of sockets) s.write(frame);
     },
   };
