@@ -4,18 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop } from '../helpers/fake-desktop';
 import { api, composer, flush, msg, ONLINE, openConversation, page, range, signedIn, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-import { rowKey } from '../../src/renderer/features/chat/presentation/utils/model';
 import type { ChatBodyProps } from '../../src/renderer/features/chat/presentation/components/ChatBody';
-import type { MessageRowProps } from '../../src/renderer/features/chat/presentation/components/MessageRow';
+import type { MessageRowProps } from '../../src/renderer/features/chat/presentation/components/thread/MessageRow';
 
 const renders = vi.hoisted(() => ({ rows: new Map<string, number>(), body: 0 }));
 
 vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
 
-vi.mock('../../src/renderer/features/chat/presentation/components/MessageRow', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/presentation/components/MessageRow')>();
+vi.mock('../../src/renderer/features/chat/presentation/components/thread/MessageRow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/presentation/components/thread/MessageRow')>();
   const Counted = memo(function Counted(props: MessageRowProps) {
-    const key = rowKey(props.message);
+    const key = props.message.key;
     renders.rows.set(key, (renders.rows.get(key) ?? 0) + 1);
     return <actual.MessageRow {...props} />;
   });
