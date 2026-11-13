@@ -7,8 +7,8 @@
   flex-direction: column;
   height: 100vh;
   width: 100vw;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--background);
+  color: var(--text-primary);
 }
 
 .chat-background {
@@ -51,7 +51,7 @@
   padding: 0 20px;
   flex-shrink: 0;
   background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
 }
 .chat-header-text {
   display: grid;
@@ -78,7 +78,7 @@
   text-overflow: ellipsis;
 }
 .chat-header-device {
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
   line-height: 16px;
 }
@@ -132,13 +132,13 @@
   border-radius: 8px;
   background: transparent;
   box-shadow: none;
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 .chat-rail-btn:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--surface-pressed);
 }
 .chat-rail-btn:focus-visible {
-  outline-color: var(--focus);
+  outline-color: var(--border-selected);
 }
 
 /* The settings button and its popover: the popover opens under the button and stays inside the window. */
@@ -157,8 +157,8 @@
   padding: var(--space-3);
   border: 1px solid var(--raised-line);
   border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
 }
 .theme-group {
   display: grid;
@@ -166,7 +166,7 @@
 }
 .theme-title {
   padding: 0 var(--space-2) var(--space-1);
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -180,10 +180,10 @@
   cursor: pointer;
 }
 .theme-choice:hover {
-  background: var(--surface);
+  background: var(--surface-pressed);
 }
 .theme-choice:has(input:checked) {
-  background: var(--selected);
+  background: var(--surface-selected);
   font-weight: 600;
 }
 .theme-choice input {
@@ -191,14 +191,14 @@
   min-height: 0;
   margin: 0;
   padding: 0;
-  accent-color: var(--accent);
+  accent-color: var(--brand);
 }
 
 .chat-banner {
   margin: 0;
   padding: 6px var(--space-4);
   background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
 }
 /* The state under the header when the connection is not online: wide enough to read, with its retry. */
 .chat-banner[data-tone] {
@@ -291,6 +291,6 @@
   .chat:has(.chat-layout:not([data-pane])) .chat-layout > nav {
     flex: none;
     max-height: 148px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
   }
 }

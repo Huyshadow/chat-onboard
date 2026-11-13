@@ -4,7 +4,7 @@
   display: flex;
   flex: 1;
   min-height: 0;
-  background: var(--bg);
+  background: var(--background);
 }
 .chat-login-hero {
   display: flex;
@@ -14,7 +14,7 @@
   justify-content: space-between;
   padding: 48px;
   background: var(--bg-subtle);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--divider);
 }
 .chat-login-brand {
   display: flex;
@@ -29,7 +29,7 @@
   width: 40px;
   height: 40px;
   border-radius: var(--radius-md);
-  background: var(--accent);
+  background: var(--brand);
   color: #ffffff;
 }
 .chat-login-bubbles {
@@ -93,7 +93,7 @@
 .chat-login-intro p {
   font-size: var(--text-md);
   line-height: 20px;
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 .chat-login .chat-signin label {
   display: grid;
@@ -108,7 +108,7 @@
   border-color: var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--input);
-  color: var(--fg);
+  color: var(--text-primary);
   font-size: 15px;
   font-weight: 400;
 }
@@ -116,7 +116,7 @@
   outline: 0;
 }
 .chat-login .chat-signin input:focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--border-selected);
   outline-offset: 2px;
 }
 .chat-login .chat-signin [role='status'],
@@ -145,7 +145,7 @@
 .chat-login-note {
   font-size: 13px;
   line-height: 18px;
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 
 @media (max-width: 900px) {

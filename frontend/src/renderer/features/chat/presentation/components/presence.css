@@ -11,7 +11,7 @@
   height: 13px;
   margin: 0 -2px -2px 0;
   box-sizing: border-box;
-  border: 2px solid var(--bg);
+  border: 2px solid var(--background);
   border-radius: 50%;
   background: var(--border-strong);
 }
@@ -19,10 +19,10 @@
   background: var(--online);
 }
 .chat-convs button:hover .chat-presence-dot {
-  border-color: var(--surface);
+  border-color: var(--surface-pressed);
 }
 .chat-convs button[aria-current='true'] .chat-presence-dot {
-  border-color: var(--selected);
+  border-color: var(--surface-selected);
 }
 /* "● Active now" / "○ Offline" after "Direct message" in the thread header. The words are the cue; colour backs them up. */
 .chat-presence {

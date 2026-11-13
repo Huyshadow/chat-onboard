@@ -5,7 +5,7 @@
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4);
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: var(--text-md);
 }
 .chat-loading-line {
@@ -17,7 +17,7 @@
   width: 16px;
   height: 16px;
   border: 2px solid var(--border-strong);
-  border-top-color: var(--accent);
+  border-top-color: var(--brand);
   border-radius: var(--radius-pill);
   animation: chat-spin 0.8s linear infinite;
 }
@@ -33,7 +33,7 @@
 }
 .chat-skeleton-avatar,
 .chat-skeleton-lines span {
-  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-hover) 50%, var(--surface) 75%);
+  background: linear-gradient(90deg, var(--surface-pressed) 25%, var(--surface-hover) 50%, var(--surface-pressed) 75%);
   background-size: 200% 100%;
   animation: chat-shimmer 1.4s var(--ease) infinite;
 }

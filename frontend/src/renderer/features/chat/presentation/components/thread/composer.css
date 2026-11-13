@@ -7,7 +7,7 @@
   gap: 6px;
   flex-shrink: 0;
   padding: 12px 20px 16px;
-  background: var(--bg);
+  background: var(--background);
 }
 .chat-composer {
   display: flex;
@@ -20,7 +20,7 @@
   transition: border-color var(--fast) var(--ease);
 }
 .chat-composer:focus-within {
-  border-color: var(--focus);
+  border-color: var(--border-selected);
 }
 .chat-composer textarea {
   /* Grows with its text up to a point, like the composers people already know. */
@@ -33,7 +33,7 @@
   padding: 7px 0;
   border: none;
   background: transparent;
-  color: var(--fg);
+  color: var(--text-primary);
   font-size: 15px;
   resize: none;
   line-height: 22px;
@@ -57,10 +57,10 @@
 .chat-attach {
   order: -1;
   border: 0;
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 .chat-attach:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--surface-pressed);
 }
 .chat-send {
   order: 2;
@@ -75,7 +75,7 @@
   text-align: left;
   font-size: var(--text-sm);
   line-height: 16px;
-  color: var(--subtle);
+  color: var(--text-tertiary);
 }
 
 @media (max-width: 760px) {

@@ -2,7 +2,7 @@
    Loaded first among the feature files, so every area can refine them. */
 
 .chat-meta {
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
 }
 
@@ -13,8 +13,8 @@
   height: 32px;
   flex: none;
   border-radius: 50%;
-  background: var(--surface);
-  color: var(--muted);
+  background: var(--surface-pressed);
+  color: var(--text-secondary);
   font-size: 13px;
   font-weight: 600;
 }
@@ -45,7 +45,7 @@
 }
 .chat-link:hover:not(:disabled) {
   background: none;
-  color: var(--accent-subtle-fg);
+  color: var(--link);
 }
 
 .platform-tag {

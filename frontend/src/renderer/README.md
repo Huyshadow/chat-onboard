@@ -25,6 +25,13 @@ platform tag), `shell.css` (grid, account header, theme menu, pane switching), `
 `web/tab-notice.css`, `presence.css`. A rule's narrow- and medium-window media queries live in its area's file. Make a
 visual change in the file of the area it changes so browser and desktop stay aligned.
 
+Tokens live in `app/theme.css` and use the ZaUI names the design canvas uses (`--background`, `--surface`, `--surface-pressed`,
+`--surface-selected`, `--text-primary/secondary/tertiary`, `--text-on-color`, `--brand`, `--link`, `--divider`, `--border`,
+`--border-selected`, `--shadow-card/popover`). The values are still the pre-canvas ones; the canvas values replace them in
+`theme.css` alone. Tokens ZaUI has no role for (`--bg-subtle`, `--surface-hover`, `--accent-*`, `--bubble-*`, `--hue-*`,
+`--online`, ...) keep their names. `--background` must equal `WINDOW_BACKGROUND` in `src/main/adapters/shell/theme.ts`
+(a unit test checks it).
+
 Access is injected, never imported: `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
 `web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`. Desktop access
 owns history, read marking, cache, search and the preload chat API; browser access owns only a snapshot, the

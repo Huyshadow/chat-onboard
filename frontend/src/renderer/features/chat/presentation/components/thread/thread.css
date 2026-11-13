@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: var(--space-5);
-  background: var(--bg);
+  background: var(--background);
 }
 /* Nothing open: the empty thread invites a pick. */
 .chat-pick .empty {
@@ -13,10 +13,10 @@
   justify-items: center;
   gap: var(--space-2);
   border: 0;
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 .chat-pick .empty h2 {
-  color: var(--fg);
+  color: var(--text-primary);
   font-size: 22px;
   font-weight: 700;
 }
@@ -38,7 +38,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--bg);
+  background: var(--background);
 }
 .chat-thread-header {
   display: flex;
@@ -48,7 +48,7 @@
   flex-shrink: 0;
   padding: 0 20px;
   background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
 }
 .chat-thread-header > div {
   display: grid;
@@ -84,7 +84,7 @@
   border-radius: var(--radius-md);
   background: transparent;
   box-shadow: none;
-  color: var(--muted);
+  color: var(--text-secondary);
   transition:
     background var(--fast) var(--ease),
     color var(--fast) var(--ease);
@@ -93,8 +93,8 @@
   transition: transform var(--fast) var(--ease);
 }
 .chat-back:hover:not(:disabled) {
-  background: var(--surface);
-  color: var(--fg);
+  background: var(--surface-pressed);
+  color: var(--text-primary);
 }
 .chat-back:hover:not(:disabled) svg {
   transform: translateX(-2px);
@@ -195,7 +195,7 @@
 .chat-messages li[data-state='failed'] .chat-bubble {
   border-color: var(--danger);
   background: var(--danger-subtle);
-  color: var(--fg);
+  color: var(--text-primary);
 }
 .chat-time {
   justify-self: start;

@@ -1,32 +1,37 @@
-/* The chat UI redesign palette (design canvas "Chat UI redesign"). Light is the default; the dark values are defined twice:
+/* The chat UI redesign palette (design canvas "Chat UI redesign"). Token names follow ZaUI (--background, --surface,
+   --surface-pressed, --surface-selected, --text-*, --brand, --link, --divider, --border-selected, --shadow-*); the values are
+   still the pre-canvas ones, and tokens ZaUI has no role for keep their own names (--bg-subtle, --accent-*, --bubble-*, ...).
+   Light is the default; the dark values are defined twice:
    for the OS setting (main sets nativeTheme.themeSource, which is what prefers-color-scheme answers here, and the browser
    follows its own OS) and for an explicit data-theme="dark" on <html>.
-   --bg must match WINDOW_BACKGROUND in src/main/adapters/shell/theme.ts or the window flashes on load. */
+   --background must match WINDOW_BACKGROUND in src/main/adapters/shell/theme.ts or the window flashes on load. */
 :root {
   color-scheme: light dark;
 
-  --bg: #ffffff;
+  --background: #ffffff;
   --bg-subtle: #f1f4fa;
-  --surface: #e9eff8;
+  --surface-pressed: #e9eff8;
   --surface-hover: #e0ebff;
-  --surface-raised: #ffffff;
+  --surface: #ffffff;
   --border: #dce4f0;
+  --divider: #dce4f0;
   --border-strong: #b4c4e0;
-  --fg: #17171a;
-  --muted: #4b4b54;
-  --subtle: #62626b;
+  --text-primary: #17171a;
+  --text-secondary: #4b4b54;
+  --text-tertiary: #62626b;
 
-  --accent: #005ae0;
-  --accent-hover: color-mix(in srgb, var(--accent), #000000 12%);
-  --accent-fg: #ffffff;
+  --brand: #005ae0;
+  --accent-hover: color-mix(in srgb, var(--brand), #000000 12%);
+  --text-on-color: #ffffff;
   --accent-busy: #4f86dd;
   --accent-subtle: #e5efff;
   --accent-subtle-fg: #0050c8;
+  --link: #0050c8;
 
   /* Chat surfaces. */
   --raised-line: #c5d3ea;
   --input: #ffffff;
-  --selected: #e0ebff;
+  --surface-selected: #e0ebff;
   --icon: #4b4b54;
   --ghost: #0050c8;
   --pill: #e9eff8;
@@ -90,8 +95,8 @@
   --radius-lg: 18px;
   --radius-pill: 999px;
 
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
-  --shadow-md: 0 4px 16px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.06);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.06);
+  --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.06);
   --scrim: rgb(23 23 26 / 0.45);
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -100,7 +105,7 @@
   --sidebar-width: 220px;
   --list-width: 340px;
   --header-height: 72px;
-  --focus: #3d8bff;
+  --border-selected: #3d8bff;
 }
 
 @media (min-width: 1440px) {
@@ -113,25 +118,27 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
 
-    --bg: #14161b;
+    --background: #14161b;
     --bg-subtle: #181b22;
-    --surface: #1f2430;
+    --surface-pressed: #1f2430;
     --surface-hover: #232b3d;
-    --surface-raised: #1c1f26;
+    --surface: #1c1f26;
     --border: #2a2f3b;
+    --divider: #2a2f3b;
     --border-strong: #3a4560;
-    --fg: #e8eaf0;
-    --muted: #a3a9b8;
-    --subtle: #8b92a3;
+    --text-primary: #e8eaf0;
+    --text-secondary: #a3a9b8;
+    --text-tertiary: #8b92a3;
 
-    --accent: #0a5fe8;
+    --brand: #0a5fe8;
     --accent-busy: #1f4a8f;
     --accent-subtle: #1f2a3d;
     --accent-subtle-fg: #cfe1ff;
+    --link: #cfe1ff;
 
     --raised-line: #2f3646;
     --input: #1c1f26;
-    --selected: #232b3d;
+    --surface-selected: #232b3d;
     --icon: #cdd2de;
     --ghost: #cfe1ff;
     --pill: #232733;
@@ -169,8 +176,8 @@
     --mark-bg: #6b5a00;
     --mark-fg: #fff8d6;
 
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-    --shadow-md: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
     --scrim: rgb(8 9 12 / 0.62);
   }
 }
@@ -178,25 +185,27 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --bg: #14161b;
+  --background: #14161b;
   --bg-subtle: #181b22;
-  --surface: #1f2430;
+  --surface-pressed: #1f2430;
   --surface-hover: #232b3d;
-  --surface-raised: #1c1f26;
+  --surface: #1c1f26;
   --border: #2a2f3b;
+  --divider: #2a2f3b;
   --border-strong: #3a4560;
-  --fg: #e8eaf0;
-  --muted: #a3a9b8;
-  --subtle: #8b92a3;
+  --text-primary: #e8eaf0;
+  --text-secondary: #a3a9b8;
+  --text-tertiary: #8b92a3;
 
-  --accent: #0a5fe8;
+  --brand: #0a5fe8;
   --accent-busy: #1f4a8f;
   --accent-subtle: #1f2a3d;
   --accent-subtle-fg: #cfe1ff;
+  --link: #cfe1ff;
 
   --raised-line: #2f3646;
   --input: #1c1f26;
-  --selected: #232b3d;
+  --surface-selected: #232b3d;
   --icon: #cdd2de;
   --ghost: #cfe1ff;
   --pill: #232733;
@@ -234,8 +243,8 @@
   --mark-bg: #6b5a00;
   --mark-fg: #fff8d6;
 
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-md: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
   --scrim: rgb(8 9 12 / 0.62);
 }
 
@@ -263,8 +272,8 @@ body,
 
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--background);
+  color: var(--text-primary);
   font: var(--text-md) / 1.5 var(--font);
   -webkit-font-smoothing: antialiased;
 }
@@ -305,8 +314,8 @@ button {
   padding: 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
   cursor: pointer;
   transition:
     background var(--fast) var(--ease),
@@ -323,14 +332,14 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--border-selected);
   outline-offset: 2px;
 }
 
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--text-on-color);
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
@@ -360,11 +369,11 @@ textarea {
 }
 input:focus,
 textarea:focus {
-  border-color: var(--accent);
+  border-color: var(--brand);
 }
 input::placeholder,
 textarea::placeholder {
-  color: var(--subtle);
+  color: var(--text-tertiary);
 }
 
 mark {
@@ -374,7 +383,7 @@ mark {
 }
 
 a {
-  color: var(--accent-subtle-fg);
+  color: var(--link);
 }
 
 [role='alert'] {
@@ -387,7 +396,7 @@ a {
 }
 
 .muted {
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 
 /* --- App shell ------------------------------------------------------------------------------------ */
@@ -423,8 +432,8 @@ a {
   width: 26px;
   height: 26px;
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--brand);
+  color: var(--text-on-color);
   font-size: var(--text-sm);
 }
 
@@ -438,12 +447,12 @@ a {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-weight: 500;
 }
 .app-tabs button[aria-pressed='true'] {
-  background: var(--surface);
-  color: var(--fg);
+  background: var(--surface-pressed);
+  color: var(--text-primary);
 }
 
 .app-sidebar-footer {
@@ -452,7 +461,7 @@ a {
   gap: var(--space-3);
   padding: 0 var(--space-2);
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 .app-info {
   display: grid;
@@ -502,7 +511,7 @@ a {
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--subtle);
+  color: var(--text-tertiary);
 }
 .segmented {
   display: grid;
@@ -510,7 +519,7 @@ a {
   grid-auto-columns: 1fr;
   padding: 2px;
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--surface-pressed);
 }
 .segmented label {
   position: relative;
@@ -519,7 +528,7 @@ a {
   padding: var(--space-1);
   border-radius: 4px;
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 /* The real radio stays in place (invisible, full-size) so keyboard, screen readers and tests use it. */
@@ -531,12 +540,12 @@ a {
   cursor: pointer;
 }
 .segmented label:has(input:checked) {
-  background: var(--surface-raised);
-  color: var(--fg);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
 }
 .segmented label:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--brand);
   outline-offset: 1px;
 }
 
@@ -565,7 +574,7 @@ a {
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-raised);
+  background: var(--surface);
 }
 .card-title {
   font-weight: 600;
@@ -580,7 +589,7 @@ a {
   width: 8px;
   height: 8px;
   border-radius: var(--radius-pill);
-  background: var(--subtle);
+  background: var(--text-tertiary);
 }
 .status-dot[data-tone='ok'] {
   background: var(--success);
@@ -599,6 +608,6 @@ a {
   padding: var(--space-6) var(--space-4);
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
-  color: var(--muted);
+  color: var(--text-secondary);
   text-align: center;
 }

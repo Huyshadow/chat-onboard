@@ -20,7 +20,7 @@
   padding: 20px;
   border: 1px solid var(--raised-line);
   border-radius: var(--radius-lg);
-  background: var(--surface-raised);
+  background: var(--surface);
   box-shadow: 0 24px 64px rgb(0 0 0 / 0.5);
 }
 .chat-dialog-head {
@@ -35,7 +35,7 @@
 .chat-dialog-close {
   width: 44px;
   padding: 0;
-  color: var(--muted);
+  color: var(--text-secondary);
 }
 .chat-dialog-modes {
   display: grid;
@@ -43,7 +43,7 @@
   grid-auto-columns: 1fr;
   padding: 3px;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-pressed);
 }
 .chat-dialog-modes label {
   position: relative;
@@ -51,14 +51,14 @@
   place-items: center;
   min-height: 40px;
   border-radius: 10px;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-weight: 600;
   cursor: pointer;
 }
 .chat-dialog-modes label[data-checked='true'] {
-  background: var(--surface-raised);
-  color: var(--fg);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
 }
 .chat-dialog-modes input {
   position: absolute;
@@ -68,13 +68,13 @@
   cursor: pointer;
 }
 .chat-dialog-modes label:has(input:focus-visible) {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--border-selected);
   outline-offset: 1px;
 }
 .chat-dialog-field {
   display: grid;
   gap: 6px;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -83,8 +83,8 @@
   padding: 0 12px;
   border-color: var(--border-strong);
   border-radius: var(--radius-md);
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--background);
+  color: var(--text-primary);
   font-size: 15px;
   font-weight: 400;
 }
@@ -112,11 +112,11 @@
   border-radius: 10px;
   background: transparent;
   box-shadow: none;
-  color: var(--fg);
+  color: var(--text-primary);
   text-align: left;
 }
 .chat-dialog-results button:hover:not(:disabled) {
-  background: var(--selected);
+  background: var(--surface-selected);
 }
 .chat-result-text {
   display: grid;
@@ -189,7 +189,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding-top: 14px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--divider);
 }
 .chat-dialog-foot .btn-primary {
   min-height: 40px;

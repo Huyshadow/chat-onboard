@@ -7,7 +7,7 @@
   min-width: 0;
   min-height: 0;
   background: var(--bg-subtle);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--divider);
 }
 .chat-nav-head {
   display: flex;
@@ -33,7 +33,7 @@
   padding: 0;
   border: 1px solid var(--raised-line);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-pressed);
   box-shadow: none;
   color: var(--ghost);
 }
@@ -55,14 +55,14 @@
   padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface);
-  color: var(--muted);
+  background: var(--surface-pressed);
+  color: var(--text-secondary);
 }
 .chat-search:focus-within {
-  border-color: var(--focus);
+  border-color: var(--border-selected);
 }
 .chat-search:has(input:focus-visible) {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--border-selected);
   outline-offset: 2px;
 }
 .chat-search svg {
@@ -77,7 +77,7 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--fg);
+  color: var(--text-primary);
   font-size: 13px;
   outline: 0;
 }
@@ -116,15 +116,15 @@
   border-radius: var(--radius-md);
   background: transparent;
   box-shadow: none;
-  color: var(--fg);
+  color: var(--text-primary);
   text-align: left;
 }
 .chat-convs button:hover:not(:disabled),
 .chat-hits button:hover:not(:disabled) {
-  background: var(--surface);
+  background: var(--surface-pressed);
 }
 .chat-convs button[aria-current='true'] {
-  background: var(--selected);
+  background: var(--surface-selected);
 }
 .chat-convs button {
   grid-template-columns: 44px minmax(0, 1fr) auto;
@@ -156,7 +156,7 @@
   grid-column: 3;
   grid-row: 1;
   align-self: end;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: var(--text-sm);
   line-height: 16px;
 }
@@ -180,7 +180,7 @@
 .chat-convs li[data-unread='true'] .chat-conv-title,
 .chat-convs li[data-unread='true'] .chat-conv-time,
 .chat-convs li[data-unread='true'] .chat-conv-preview {
-  color: var(--fg);
+  color: var(--text-primary);
   font-weight: 700;
 }
 .chat-unread {
@@ -188,8 +188,8 @@
   height: 20px;
   padding: 0 6px;
   border-radius: 10px;
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--brand);
+  color: var(--text-on-color);
   font-size: var(--text-sm);
   font-weight: 600;
   line-height: 20px;
