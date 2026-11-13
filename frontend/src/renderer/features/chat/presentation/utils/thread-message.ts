@@ -41,12 +41,12 @@ export function fromViewMessage(m: ViewMessage): ThreadMessage {
   return t;
 }
 
-/** The browser retries by key, so only your own rows carry it as their clientMsgId. */
+/** The browser retries by key. Only your own rows can fail, so a failed row keeps it even before the user is known. */
 export function fromChatViewMessage(m: ChatViewMessage, user: string | null): ThreadMessage {
   const mine = user !== null && m.sender === user;
   return {
     key: m.key,
-    clientMsgId: mine ? m.key : null,
+    clientMsgId: mine || m.state === 'failed' ? m.key : null,
     mine,
     sender: m.sender,
     body: m.body,

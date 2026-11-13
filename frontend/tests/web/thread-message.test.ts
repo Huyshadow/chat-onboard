@@ -47,6 +47,10 @@ describe('fromChatViewMessage', () => {
     expect(fromChatViewMessage(chat({}), null)).toMatchObject({ mine: false, clientMsgId: null });
   });
 
+  it('keeps a failed row retryable while the user is not known yet', () => {
+    expect(fromChatViewMessage(chat({ state: 'failed' }), null)).toMatchObject({ mine: false, clientMsgId: 'k1' });
+  });
+
   it('gives others\' sent rows no clientMsgId', () => {
     expect(fromChatViewMessage(chat({ sender: 'alice', seq: 3 }), 'bob')).toMatchObject({ mine: false, clientMsgId: null, attachment: null });
   });
