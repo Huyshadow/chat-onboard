@@ -10,9 +10,9 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-13-chat-ui-v2-design.md` (Step 2 section), `docs/superpowers/specs/2026-11-13-chat-ui-v2-handoff.md` (facts for step 2).
 
-## Open calls for the owner (answer before Task 2)
+## Open calls for the owner: answered 2026-11-13
 
-The tasks below assume the **recommended** answer to each. If the owner picks otherwise, only the named step changes.
+The owner accepted the **recommended** answer to all three (values kept, imports from `styles.css`, no alias block). The alternatives are kept below for the record.
 
 1. **Token values.** The design says "no visual change" *and* "values copied from the canvas's `tokens.css`". They conflict: `--surface` is `#e9eff8` today and white in ZaUI; `--selected` is a tint today and the blue mark colour in ZaUI; `--danger`, `--border`, `--radius-sm/lg`, the brand blue and the greys all differ. **Recommended: keep today's values under the ZaUI names; step 3 flips to the canvas values in `theme.css` alone.** Alternative: take the canvas values now (a visible colour change in step 2; Task 3's pixel gate becomes a by-eye review and step 3 is layout only).
 2. **Where the split files are imported.** The design says "imported by the component". **Recommended: import all of them from `styles.css` in one explicit order**, because two entry points load the CSS and the cascade between equal-specificity rules would otherwise depend on the module-graph order. Alternative: each component imports its own file (Task 2 step 3 and the README text change).
