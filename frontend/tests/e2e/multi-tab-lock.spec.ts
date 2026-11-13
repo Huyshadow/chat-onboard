@@ -54,7 +54,7 @@ async function harness(node: string) {
 const online = (page: Page) => expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
 const blocked = (page: Page) => expect(page.getByText(BLOCKED)).toBeVisible({ timeout: 15_000 });
 const open = (page: Page) => page.getByRole('button', { name: /^Conversation 1\b/ }).click();
-const message = (page: Page, body: string) => page.getByTestId('web-message').filter({ has: page.getByText(body, { exact: true }) });
+const message = (page: Page, body: string) => page.getByTestId('chat-message').filter({ has: page.getByText(body, { exact: true }) });
 const hellos = (fixture: FakeServer) => fixture.received.filter((r) => r.type === FrameType.Hello).length;
 
 /** What a page settled into: running the chat, or told another tab holds it. */

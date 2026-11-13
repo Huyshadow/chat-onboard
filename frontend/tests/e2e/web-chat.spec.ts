@@ -44,7 +44,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
       const suffix = crypto.randomUUID().slice(0, 8);
       const ping = `ping from web ${suffix} · Xin chào 👋`;
       const pong = `pong from app ${suffix} · 你好`;
-      const webPing = web.getByTestId('web-message').filter({ hasText: ping });
+      const webPing = web.getByTestId('chat-message').filter({ hasText: ping });
       const desktopPing = page.getByTestId('chat-message').filter({ hasText: ping });
       await web.getByLabel('Message', { exact: true }).fill(ping);
       await web.getByLabel('Message', { exact: true }).press('Enter');
@@ -54,7 +54,7 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await page.getByLabel('Message', { exact: true }).fill(pong);
       await page.getByLabel('Message', { exact: true }).press('Enter');
       await expect(page.getByTestId('chat-message').filter({ hasText: pong })).toHaveAttribute('data-state', 'sent');
-      const webPong = web.getByTestId('web-message').filter({ hasText: pong });
+      const webPong = web.getByTestId('chat-message').filter({ hasText: pong });
       await expect(webPong).toHaveCount(1);
       await expect(webPong).toContainText('bob');
       await web.reload();

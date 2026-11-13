@@ -48,11 +48,11 @@ test.describe('browser conversation list and New chat against a real account ser
       const input = alice.getByLabel('Message', { exact: true });
       await input.fill(body);
       await input.press('Enter');
-      await expect(alice.getByTestId('web-message').filter({ hasText: body })).toHaveAttribute('data-state', 'sent', { timeout: 15_000 });
+      await expect(alice.getByTestId('chat-message').filter({ hasText: body })).toHaveAttribute('data-state', 'sent', { timeout: 15_000 });
 
       // Their list learns the chat from the message; its row previews it, and opening it shows the text.
       await them.getByRole('button', { name: new RegExp(body) }).click({ timeout: 20_000 });
-      await expect(them.getByTestId('web-message').filter({ hasText: body })).toHaveCount(1);
+      await expect(them.getByTestId('chat-message').filter({ hasText: body })).toHaveCount(1);
 
       // A reload clears the selection. Searching finds the message among those the page holds, and the hit opens its chat.
       await them.reload();
@@ -60,7 +60,7 @@ test.describe('browser conversation list and New chat against a real account ser
       await expect(them.getByRole('heading', { name: 'Start a conversation' })).toBeVisible();
       await them.getByRole('searchbox', { name: 'Search messages' }).fill(body);
       await them.getByRole('button', { name: /^#\d+ · alice/ }).click({ timeout: 15_000 });
-      await expect(them.getByTestId('web-message').filter({ hasText: body })).toHaveCount(1);
+      await expect(them.getByTestId('chat-message').filter({ hasText: body })).toHaveCount(1);
     } finally {
       await browser?.close();
       await bridge?.close();

@@ -33,7 +33,7 @@ test.describe('browser login against a real database', () => {
       const input = alice.getByLabel('Message', { exact: true });
       await input.fill(body);
       await input.press('Enter');
-      await expect(bob.getByTestId('web-message').filter({ hasText: body })).toHaveCount(1, { timeout: 15_000 });
+      await expect(bob.getByTestId('chat-message').filter({ hasText: body })).toHaveCount(1, { timeout: 15_000 });
 
       // The message is in the real database, written once, by the account that sent it.
       await expect.poll(() => execFileSync('docker', ['compose', 'exec', '-T', 'postgres', 'psql', '-U', 'chat', '-d', 'chat_ui_test', '-tAc',
@@ -44,7 +44,7 @@ test.describe('browser login against a real database', () => {
       await expect(alice.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
       await expect(alice.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });
       await alice.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
-      await expect(alice.getByTestId('web-message').filter({ hasText: body })).toHaveCount(1);
+      await expect(alice.getByTestId('chat-message').filter({ hasText: body })).toHaveCount(1);
 
       // Signing out takes alice to the login form and leaves bob online.
       await alice.getByRole('button', { name: 'Sign out' }).click();
