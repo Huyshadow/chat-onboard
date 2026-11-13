@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ComposerView } from '../../src/renderer/features/chat/presentation/components/thread/ComposerView';
 import { MessageList } from '../../src/renderer/features/chat/presentation/components/thread/MessageList';
 import { ThreadHeader } from '../../src/renderer/features/chat/presentation/components/thread/ThreadHeader';
 import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
@@ -65,5 +66,59 @@ describe('ThreadHeader', () => {
     render(<ThreadHeader {...props} onBack={onBack} />);
     fireEvent.click(screen.getByRole('button', { name: 'Back to conversations' }));
     expect(onBack).toHaveBeenCalledOnce();
+  });
+});
+
+describe('ComposerView', () => {
+  const base = { onDraftChange: () => {}, onSend: () => {}, busy: false };
+  const send = () => screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
+  const box = () => screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+
+  it('enables Send only for a draft with text', () => {
+    render(<ComposerView {...base} draft="  " />);
+    expect(send().disabled).toBe(true);
+    cleanup();
+    render(<ComposerView {...base} draft="hi" />);
+    expect(send().disabled).toBe(false);
+  });
+
+  it('keeps the draft readable but not editable while busy', () => {
+    render(<ComposerView {...base} draft="hi" busy />);
+    expect(send().disabled).toBe(true);
+    expect(box().readOnly).toBe(true);
+    expect(box().disabled).toBe(false);
+  });
+
+  it('disables the textarea when sending is blocked', () => {
+    render(<ComposerView {...base} draft="hi" blockedBy="x" />);
+    expect(box().disabled).toBe(true);
+    expect(send().disabled).toBe(true);
+  });
+
+  it('sends on Enter, not on Shift+Enter or during IME composition', () => {
+    const onSend = vi.fn();
+    render(<ComposerView {...base} draft="hi" onSend={onSend} />);
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledOnce();
+    fireEvent.keyDown(box(), { key: 'Enter', shiftKey: true });
+    fireEvent.keyDown(box(), { key: 'Enter', isComposing: true });
+    expect(onSend).toHaveBeenCalledOnce();
+  });
+
+  it('sends from the Send button', () => {
+    const onSend = vi.fn();
+    render(<ComposerView {...base} draft="hi" onSend={onSend} />);
+    fireEvent.click(send());
+    expect(onSend).toHaveBeenCalledOnce();
+  });
+
+  it('offers Attach only when given onAttach', () => {
+    render(<ComposerView {...base} draft="" />);
+    expect(screen.queryByRole('button', { name: 'Attach' })).toBeNull();
+    cleanup();
+    const onAttach = vi.fn();
+    render(<ComposerView {...base} draft="" onAttach={onAttach} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Attach' }));
+    expect(onAttach).toHaveBeenCalledOnce();
   });
 });
