@@ -1,5 +1,6 @@
 import type { ChatStatus } from '@shared/ipc/channels/chat';
 import type { ViewMessage } from '@renderer/features/chat/application/history-model';
+import type { ThreadMessage } from './thread-message';
 import { chatStateCopy } from './ui-copy';
 
 export function identityOf(status: ChatStatus): string | null {
@@ -17,7 +18,7 @@ export function rowKey(m: Pick<ViewMessage, 'seq' | 'clientMsgId'>): string {
 export const GROUP_GAP_MS = 5 * 60_000;
 
 /** Whether message i only continues the previous one (same sender, sent state, a few minutes apart). */
-export function continuesGroup(messages: readonly ViewMessage[], i: number): boolean {
+export function continuesGroup(messages: readonly Pick<ThreadMessage, 'sender' | 'mine' | 'state' | 'ts'>[], i: number): boolean {
   const prev = messages[i - 1];
   const cur = messages[i];
   if (!prev || !cur) return false;
