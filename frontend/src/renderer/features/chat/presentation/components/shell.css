@@ -1,0 +1,296 @@
+/* The chat shell, laid out as the design canvas "Chat UI redesign" draws it:
+   a 56px account header across the top, the chat list (340px, 380px from 1440px) beside the thread.
+   Drawn by ChatShell, ChatBody and the theme menu; its media rules switch between one pane and two. */
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.chat-background {
+  display: flex;
+  height: 100vh;
+  width: 100%;
+}
+
+.chat:has(.chat-layout) {
+  display: grid;
+  grid-template-columns: var(--list-width) minmax(0, 1fr);
+  grid-template-rows: var(--header-height) minmax(0, 1fr) auto;
+  grid-template-areas: 'account account' 'sidebar thread' 'notice notice';
+}
+.chat:has(.chat-layout) > .chat-header {
+  grid-area: account;
+}
+.chat:has(.chat-layout) > .chat-layout {
+  display: contents;
+}
+.chat:has(.chat-layout) .chat-layout > nav {
+  grid-area: sidebar;
+}
+.chat:has(.chat-layout) .chat-layout > .chat-conv,
+.chat:has(.chat-layout) .chat-layout > .chat-pick {
+  grid-area: thread;
+}
+.chat > .chat-banner,
+.chat > [role='alert'] {
+  grid-area: notice;
+}
+
+/* --- Account header ------------------------------------------------------------------------------- */
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--header-height);
+  padding: 0 20px;
+  flex-shrink: 0;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+}
+.chat-header-text {
+  display: grid;
+  gap: 2px;
+  margin-right: auto;
+  min-width: 0;
+}
+/* The shared shell header: a name and platform tag on one line, the device id beneath. Both strings can be long, so they truncate. */
+.chat-header-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.chat-header-name {
+  font-size: 16px;
+  line-height: 22px;
+}
+.chat-header-name,
+.chat-header-device {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-header-device {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 16px;
+}
+
+.chat-account {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.chat-account .chat-avatar {
+  width: 44px;
+  height: 44px;
+  background: var(--hue-5-bg);
+  color: var(--hue-5-fg);
+  font-size: 17px;
+}
+/* The connection state on the avatar: the dot's colour is the whole message, its words are for screen readers. */
+.chat-account .status-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--bg-subtle);
+}
+.chat-account .status-dot[data-tone='ok'] {
+  background: var(--online);
+}
+/* A header with no avatar (signed out) shows the dot inline. */
+.chat-account:not(:has(.chat-avatar)) {
+  display: inline-flex;
+  width: auto;
+  height: auto;
+}
+.chat-account:not(:has(.chat-avatar)) .status-dot {
+  position: static;
+  border: 0;
+}
+
+/* Icon buttons that sit flat on a bar: Sign out, Back. */
+.chat-rail-btn {
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+.chat-rail-btn:hover:not(:disabled) {
+  background: var(--surface);
+}
+.chat-rail-btn:focus-visible {
+  outline-color: var(--focus);
+}
+
+/* The settings button and its popover: the popover opens under the button and stays inside the window. */
+.theme-menu {
+  position: relative;
+  flex: none;
+}
+.theme-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: var(--space-2);
+  width: min(220px, calc(100vw - 16px));
+  padding: var(--space-3);
+  border: 1px solid var(--raised-line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-md);
+}
+.theme-group {
+  display: grid;
+  gap: 2px;
+}
+.theme-title {
+  padding: 0 var(--space-2) var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.theme-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.theme-choice:hover {
+  background: var(--surface);
+}
+.theme-choice:has(input:checked) {
+  background: var(--selected);
+  font-weight: 600;
+}
+.theme-choice input {
+  width: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.chat-banner {
+  margin: 0;
+  padding: 6px var(--space-4);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+}
+/* The state under the header when the connection is not online: wide enough to read, with its retry. */
+.chat-banner[data-tone] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  background: var(--accent-subtle);
+  color: var(--accent-subtle-fg);
+  font-size: var(--text-sm);
+}
+.chat-banner[data-tone='bad'] {
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
+
+/* The pane wrapper the list and the thread sit in. */
+.chat-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* --- Medium windows: a narrower list ---------------------------------------------------------------- */
+
+@media (max-width: 1023px) {
+  :root {
+    --list-width: 272px;
+  }
+}
+
+/* --- Narrow windows: the list or the thread, never both ------------------------------------------- */
+
+@media (max-width: 760px) {
+  .chat:has(.chat-layout) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--header-height) minmax(0, 1fr) auto;
+    grid-template-areas: 'account' 'sidebar' 'notice';
+  }
+  .chat-header {
+    gap: 10px;
+    padding: 0 8px 0 16px;
+  }
+  .chat-account,
+  .chat-account .chat-avatar {
+    width: 40px;
+    height: 40px;
+  }
+  .chat-header-text {
+    display: flex;
+    align-items: center;
+  }
+  /* The device id is the tag's hover title here. */
+  .chat-header-device {
+    display: none;
+  }
+  .chat-header-name {
+    font-size: 15px;
+    line-height: 20px;
+  }
+  :root {
+    --header-height: 64px;
+  }
+  .chat-rail-btn {
+    width: 44px;
+    min-height: 44px;
+    height: 44px;
+    border-radius: 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  /* One pane at a time: a conversation opens over the list, and Back returns to it. */
+  .chat:has(.chat-layout[data-pane='thread']) {
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: 'thread' 'notice';
+  }
+  .chat:has(.chat-layout[data-pane='thread']) > .chat-header,
+  .chat:has(.chat-layout[data-pane='thread']) .chat-layout > nav,
+  .chat:has(.chat-layout[data-pane='list']) .chat-layout > .chat-pick {
+    display: none;
+  }
+}
+
+/* The web client's list has no pane switch yet: below 760px it stacks the list above the thread. */
+@media (max-width: 760px) {
+  .chat:has(.chat-layout:not([data-pane])) {
+    grid-template-rows: var(--header-height) auto minmax(0, 1fr) auto;
+    grid-template-areas: 'account' 'sidebar' 'thread' 'notice';
+  }
+  .chat:has(.chat-layout:not([data-pane])) .chat-layout > nav {
+    flex: none;
+    max-height: 148px;
+    border-bottom: 1px solid var(--border);
+  }
+}

@@ -1,2 +1,12 @@
 @import './app/theme.css';
-@import './features/chat/presentation/chat.css';
+@import './features/chat/presentation/components/shared.css';
+@import './features/chat/presentation/components/shell.css';
+@import './features/chat/presentation/components/rail.css';
+@import './features/chat/presentation/components/thread/thread.css';
+@import './features/chat/presentation/components/attachment.css';
+@import './features/chat/presentation/components/thread/composer.css';
+@import './features/chat/presentation/components/new-chat.css';
+@import './features/chat/presentation/components/loading.css';
+@import './features/chat/presentation/components/login.css';
+@import './web/tab-notice.css';
+@import './features/chat/presentation/components/presence.css';

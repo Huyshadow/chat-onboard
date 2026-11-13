@@ -18,8 +18,12 @@
 Desktop reading order: `app/App.tsx` → `features/chat/presentation/components/ChatPanel.tsx`
 → `ChatBody.tsx` → `ConversationView.tsx` → `thread/MessageRow.tsx` and `Composer.tsx`.
 Each component imports the hooks and helpers it uses directly. Both entry points import `styles.css`,
-which loads `app/theme.css` followed by `features/chat/presentation/chat.css`. Keep visual changes in those source
-stylesheets so browser and desktop stay aligned.
+which loads `app/theme.css` and then one stylesheet per area, in this order (it is the only place they are imported, so
+the cascade is the same in both apps): `components/shared.css` (metadata line, avatar and sender hues, text actions,
+platform tag), `shell.css` (grid, account header, theme menu, pane switching), `rail.css` (conversation list),
+`thread/thread.css`, `attachment.css`, `thread/composer.css`, `new-chat.css`, `loading.css`, `login.css`,
+`web/tab-notice.css`, `presence.css`. A rule's narrow- and medium-window media queries live in its area's file. Make a
+visual change in the file of the area it changes so browser and desktop stay aligned.
 
 Access is injected, never imported: `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
 `web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`. Desktop access

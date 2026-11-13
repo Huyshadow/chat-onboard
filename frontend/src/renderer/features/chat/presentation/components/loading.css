@@ -1,0 +1,71 @@
+/* Loading: a labelled spinner, and placeholder rows that keep a list's shape while it loads. Drawn by LoadingState. */
+
+.chat-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+.chat-loading-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.chat-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: var(--radius-pill);
+  animation: chat-spin 0.8s linear infinite;
+}
+.chat-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.chat-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.chat-skeleton-avatar,
+.chat-skeleton-lines span {
+  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-hover) 50%, var(--surface) 75%);
+  background-size: 200% 100%;
+  animation: chat-shimmer 1.4s var(--ease) infinite;
+}
+.chat-skeleton-avatar {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+}
+.chat-skeleton-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.chat-skeleton-lines span {
+  display: block;
+  height: 10px;
+  border-radius: var(--radius-sm);
+}
+.chat-skeleton-lines span:last-child {
+  width: 60%;
+}
+@keyframes chat-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes chat-shimmer {
+  to { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-spinner { animation-duration: 2.4s; }
+  .chat-skeleton-avatar,
+  .chat-skeleton-lines span { animation: none; }
+}

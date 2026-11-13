@@ -1,0 +1,70 @@
+/* Pieces more than one area draws: the metadata line, the avatar and its sender hue, text-weight actions, the platform tag.
+   Loaded first among the feature files, so every area can refine them. */
+
+.chat-meta {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.chat-avatar {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+/* A sender's colour: their avatar, and their name above the first bubble of a run. */
+[data-hue='0'] { --hue-bg: var(--hue-0-bg); --hue-fg: var(--hue-0-fg); --hue-name: var(--hue-0-name); }
+[data-hue='1'] { --hue-bg: var(--hue-1-bg); --hue-fg: var(--hue-1-fg); --hue-name: var(--hue-1-name); }
+[data-hue='2'] { --hue-bg: var(--hue-2-bg); --hue-fg: var(--hue-2-fg); --hue-name: var(--hue-2-name); }
+[data-hue='3'] { --hue-bg: var(--hue-3-bg); --hue-fg: var(--hue-3-fg); --hue-name: var(--hue-3-name); }
+[data-hue='4'] { --hue-bg: var(--hue-4-bg); --hue-fg: var(--hue-4-fg); --hue-name: var(--hue-4-name); }
+[data-hue='5'] { --hue-bg: var(--hue-5-bg); --hue-fg: var(--hue-5-fg); --hue-name: var(--hue-5-name); }
+.chat-message[data-hue] .chat-avatar,
+.chat-convs [data-hue] .chat-avatar,
+.chat-thread-header[data-hue] .chat-avatar {
+  background: var(--hue-bg);
+  color: var(--hue-fg);
+}
+
+/* Text-weight actions inside a message: a full button per message would outshout the message. */
+.chat-link {
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.chat-link:hover:not(:disabled) {
+  background: none;
+  color: var(--accent-subtle-fg);
+}
+
+.platform-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 22px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.platform-tag[data-platform='desktop'] {
+  background: var(--tag-desktop-bg);
+  color: var(--tag-desktop-fg);
+}
+.platform-tag[data-platform='browser'] {
+  background: var(--tag-browser-bg);
+  color: var(--tag-browser-fg);
+}
