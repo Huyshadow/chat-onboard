@@ -1,4 +1,4 @@
-# Handoff: Chat UI v2 (updated 2026-11-13, after step 0)
+# Handoff: Chat UI v2 (updated 2026-11-13, after step 1)
 
 ## Where things are
 
@@ -12,14 +12,14 @@
 | Step | Branch | Base | State |
 |---|---|---|---|
 | 0 harness guard | `chore/harness-db-guard` | `main` | Built, pushed, **draft PR #153**. 22/22 hook tests pass |
-| 1 shared thread | `refactor/shared-thread` | `chore/harness-db-guard` | **Plan written and committed; not built yet.** Not pushed |
-| 2 CSS split + ZaUI tokens | `refactor/chat-css-split` | step 1 | Not started; plan it when step 1 is done |
+| 1 shared thread | `refactor/shared-thread` | `chore/harness-db-guard` | **Built, pushed, draft PR #154** ("Depends on #153"). Reviewed; one fix applied |
+| 2 CSS split + ZaUI tokens | `refactor/chat-css-split` | step 1 | **Branch created locally (holds only this handoff commit), not pushed. No plan yet: write it first** |
 | 3 restyle | `feat/chat-ui-v2-restyle` | step 2 | Not started |
 | 4 receipts | `feat/seen-receipts` | step 3 | Not started |
 | 5 backend proposal doc | `docs/chat-v2-backend-proposal` | step 4 | Not started |
 
 Each step gets its own plan in `docs/superpowers/plans/` when it starts, because each one builds on code the previous step
-changes. Step 1's plan: `docs/superpowers/plans/2026-11-13-chat-ui-v2-step1-shared-thread.md`.
+changes. Step 1's plan (done): `docs/superpowers/plans/2026-11-13-chat-ui-v2-step1-shared-thread.md`.
 
 ## What the owner decided
 
@@ -32,36 +32,43 @@ changes. Step 1's plan: `docs/superpowers/plans/2026-11-13-chat-ui-v2-step1-shar
 | Receipts | **Zalo style**, in **both 1:1 and group**: Sent → Received → Seen (1:1: peer avatar; group: "Seen by N" + reader avatars), on your last message only |
 | Kinds | Every UI change applies to 1:1 and group threads alike |
 | PRs | One stacked draft PR per step (CLAUDE.md); run `gh pr list --head <branch>` first |
+| Step 1 calls | Accepted: browser adopts the desktop row (no Discard, sender names kept in direct chats until step 3); browser textarea `readOnly` while sending; day separators, first-of-run sender name, back-button unread count → step 3; `ThreadMessage.receipt` → step 4 |
+| Execution method | **Native** (`superpowers:executing-plans`): all tasks inline, then one fresh reviewer on the whole branch. Worked well for step 1; keep it unless the owner says otherwise |
 
-## Step 1 decisions waiting on the owner
+## Step 1 result (PR #154)
 
-The plan makes three calls the owner has not confirmed yet. Ask before building if they have not answered:
-
-1. "No visual change" is exact for desktop. The browser adopts the desktop row (runs via `data-continued`, sender hue,
-   `chat-sender`/`chat-actions` wrappers); no Discard in the browser (it has no discard action); browser keeps visible
-   sender names in direct chats until step 3.
-2. The browser textarea becomes `readOnly` while a send is in flight (was `disabled`), same as desktop.
-3. Deferred: `dayKey`/day separators, first-of-run sender name and the back button's unread count go to step 3;
-   `ThreadMessage.receipt` goes to step 4.
-
-Execution method was offered as **Native (recommended)**: implement all 5 tasks in one session, then one fresh reviewer
-on the whole branch; or Subagent-driven (one implementer + reviewer per task). Not chosen yet.
+- `presentation/utils/thread-message.ts`: `ThreadMessage`, `fromViewMessage` (WeakMap-cached, key = `rowKey`),
+  `fromChatViewMessage(m, user)` (a failed row keeps `clientMsgId = key` even when `user` is null).
+- `presentation/components/thread/`: `ThreadHeader`, `MessageList` (`role="log"`, `aria-label="Messages"`, `extra` slot for
+  LoadOlder, `emptyText`), `MessageRow` (moved here; Discard only when `actions.discard` exists; Retry/Discard `disabled={busy}`),
+  `ComposerView` (`<form className="chat-composer">`, Send `type="submit"`, Attach only with `onAttach`, IME-safe Enter).
+- `ConversationView`, `Composer`, `web/BrowserThread.tsx` are containers now. Test id is `chat-message` everywhere.
+- Deferred minors from the review (owner decides): browser rows re-render on every snapshot (`useMemo` the converted list on
+  `[snapshot.messages, selected, snapshot.user]` and the actions on `[act]`); no Safari `keyCode 229` IME test.
 
 ## Facts found in the code (so nobody re-checks them)
 
-- Desktop and browser share `features/chat/presentation/*`, except the thread: the browser draws its own in
-  `renderer/web/BrowserThread.tsx` (used only by `web/ChatLayout.tsx`).
-- Desktop rows are `ViewMessage` (`application/history-model.ts`, has `clientMsgId`, `mine`, `uploading` state, object
-  attachment). Browser rows are `ChatViewMessage` (`@shared/domain/chat-view.ts`, has `key`, no `mine`, attachment is a
-  file name string, browser actions only `retry`).
-- `MessageRow` is `memo`ed; keep converted messages identity-stable (plan: `WeakMap` cache) or upload progress re-renders
-  every row.
-- Region labels differ and tests rely on both: desktop `<section aria-label={title}>`, browser `aria-label="Conversation"`
-  (`tests/component/presence-ui.test.tsx`). The browser list is `role="log" name="Messages"` (`tests/component/web-chat.test.tsx`).
-- e2e test ids: `chat-message` (desktop, ~45 uses) and `web-message` (browser, in `multi-tab-lock`, `web-chat`,
-  `web-auth-live`, `web-parity-live`, `web-worker-chat` specs and `tests/demo/auth-demo.spec.ts`). Step 1 renames
-  `web-message` → `chat-message` in one mechanical commit.
-- No day separators exist today; `continuesGroup` in `presentation/utils/model.ts` is the run rule.
+### Environment and tests
+- A fresh worktree has no `node_modules`: run `pnpm install --frozen-lockfile` in `frontend/` first (≈10 s).
+- **Before `pnpm e2e`, `rm -rf .vite out .run test-results` in `frontend/`.** Stale build output made `web-chat.spec.ts`
+  fail at desktop sign-in ("Invalid account name or password") although the code was fine; a clean rebuild passed.
+- e2e baseline on step 1: **37 passed, 6 failed, 10 skipped.** The 6 failures are `tests/e2e/reaction/*` (they need
+  `window.__reactionHarness`, which is in neither `main` nor this stack) and are expected. Skips: `web-auth-live`,
+  `web-parity-live` (need `pnpm test:live` + local stack) and `reaction-goals` placeholders.
+- No `@testing-library/jest-dom`: assert `(el as HTMLButtonElement).disabled`, not `toBeDisabled()`.
+- `tests/component/chat-perf.test.tsx` mocks `components/thread/MessageRow` by path and counts renders by `props.message.key`.
+  Move or rename `MessageRow` again → update that mock.
+- Screenshot check without PIL: the e2e already writes `test-results/chat-layout-{desktop,web}-…/{wide,compact,dark}.png`,
+  `chat-M8…/chat-media*.png` and `web-chat…/{desktop,browser}-pingpong.png`. Build the base branch in a temporary
+  `git worktree add --detach <scratch> <base>`, run `chat-layout.spec.ts web-chat.spec.ts` there, and compare by eye.
+  On desktop `compact` = `wide` (the spec resizes only the web page). Hashes always differ (device id, overlay scrollbar).
+
+### Code
+- Desktop rows are `ViewMessage` (`application/history-model.ts`); browser rows are `ChatViewMessage`
+  (`@shared/domain/chat-view.ts`). Both now go through `ThreadMessage`.
+- Region labels: desktop `<section aria-label={title ?? `Conversation ${convId}`}>`, browser `aria-label="Conversation"`
+  (`tests/component/presence-ui.test.tsx`). The list is `role="log" name="Messages"` in both (`tests/component/web-chat.test.tsx`).
+- `continuesGroup` in `presentation/utils/model.ts` is the run rule (now typed on a `Pick<ThreadMessage, …>`). No day separators yet.
 - Stack: React 19.3, vitest (`node` project: `tests/web`, `tests/unit`; `component` project: `tests/component`,
   happy-dom), Playwright e2e (`pnpm e2e`; live specs need `pnpm test:live` and the local stack).
 - Both clients send `PROTOCOL_VERSION = 2` (`frontend/src/chat/adapters/server/protocol.ts`), so the server already
@@ -69,18 +76,30 @@ on the whole branch; or Subagent-driven (one implementer + reviewer per task). N
 - `messages.ref_seq` exists, but `postgres/messages.go:133,194` fills it only for recall. The schema has
   `reaction_added`/`reaction_removed` events (`001_init.sql:561`) but no writer. Typing fan-out goes through Redis.
 
+### For step 2 (CSS)
+- `frontend/src/renderer/styles.css` is two lines: `@import './app/theme.css';` then
+  `@import './features/chat/presentation/chat.css';`. It is imported by `renderer/main.tsx` (desktop) and
+  `renderer/web/main.tsx` (browser); `renderer/README.md` describes this order.
+- `features/chat/presentation/chat.css` is **1572 lines with 6 `@media` blocks**; `app/theme.css` is **604 lines, ~136
+  custom properties**. Step 2 splits `chat.css` per area next to its component and renames tokens to the ZaUI names
+  (design doc, Step 2 section); no visual change.
+- Class names the shared thread components rely on (keep them): `chat-message`, `chat-bubble`, `chat-meta`, `chat-sender`,
+  `chat-body`, `chat-time`, `chat-actions`, `chat-link`, `chat-failed`, `chat-thread-header`, `chat-back`, `chat-avatar`,
+  `chat-messages`, `chat-pick`, `chat-older`, `chat-sentinel`, `chat-composer`, `chat-composer-bar`, `chat-attach`,
+  `chat-send`, `chat-hint`, `chat-dock`, `chat-conv`; attributes `data-mine`, `data-state`, `data-continued`, `data-hue`, `data-kind`.
+
 ## Next action
 
-1. Get the owner's answer on the three step 1 calls and the execution method (or take their answer from the prompt).
-2. In the worktree, `git switch refactor/shared-thread`, then execute the step 1 plan.
-3. Finish with Task 5: `gh pr list --head refactor/shared-thread --state all`, push, draft PR with base
-   `chore/harness-db-guard`, "Depends on #153".
-4. Then plan step 2 with `superpowers:writing-plans`.
+1. In the worktree, `git switch refactor/chat-css-split` (based on `refactor/shared-thread`, local only).
+2. Write the step 2 plan with `superpowers:writing-plans` from the design doc's Step 2 section into
+   `docs/superpowers/plans/2026-11-13-chat-ui-v2-step2-css-split.md`; commit it. Surface any calls that need the owner.
+3. Execute it Native style, one reviewer on the whole branch, then `gh pr list --head refactor/chat-css-split --state all`,
+   push, draft PR with base `refactor/shared-thread`, "Depends on #154".
 
 ## Prompt for a fresh session
 
-> In `.claude/worktrees/chat-ui-v2`, switch to branch `refactor/shared-thread` and read
-> `docs/superpowers/specs/2026-11-13-chat-ui-v2-handoff.md`, the design doc and
-> `docs/superpowers/plans/2026-11-13-chat-ui-v2-step1-shared-thread.md`. I accept the plan's three step 1 calls.
-> Execute it Native style (superpowers:executing-plans), then one reviewer on the whole branch, then open the stacked
-> draft PR on `chore/harness-db-guard` (#153). Don't touch the Postgres/Redis adapters or migrations.
+> In `.claude/worktrees/chat-ui-v2`, switch to branch `refactor/chat-css-split` and read
+> `docs/superpowers/specs/2026-11-13-chat-ui-v2-handoff.md` and the design doc. Write the step 2 plan (CSS split + ZaUI
+> tokens) with superpowers:writing-plans and show me any calls it makes that need my answer. Once I answer, execute it
+> Native style (superpowers:executing-plans), then one reviewer on the whole branch, then open the stacked draft PR on
+> `refactor/shared-thread` (#154). Don't touch the Postgres/Redis adapters or migrations.
