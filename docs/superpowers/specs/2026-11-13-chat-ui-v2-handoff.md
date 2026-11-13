@@ -13,7 +13,7 @@
 |---|---|---|---|
 | 0 harness guard | `chore/harness-db-guard` | `main` | Built, pushed, **draft PR #153**. 22/22 hook tests pass |
 | 1 shared thread | `refactor/shared-thread` | `chore/harness-db-guard` | **Built, pushed, draft PR #154** ("Depends on #153"). Reviewed; one fix applied |
-| 2 CSS split + ZaUI tokens | `refactor/chat-css-split` | step 1 | **Built; whole-branch review and draft PR pending** (plan: `docs/superpowers/plans/2026-11-13-chat-ui-v2-step2-css-split.md`) |
+| 2 CSS split + ZaUI tokens | `refactor/chat-css-split` | step 1 | **Built, reviewed, pushed, draft PR #155** ("Depends on #154"; plan: `docs/superpowers/plans/2026-11-13-chat-ui-v2-step2-css-split.md`) |
 | 3 restyle | `feat/chat-ui-v2-restyle` | step 2 | Not started |
 | 4 receipts | `feat/seen-receipts` | step 3 | Not started |
 | 5 backend proposal doc | `docs/chat-v2-backend-proposal` | step 4 | Not started |
@@ -121,8 +121,9 @@ changes. Step 1's plan (done): `docs/superpowers/plans/2026-11-13-chat-ui-v2-ste
 
 ## Next action
 
-1. Step 2 PR: after the whole-branch review, `gh pr list --head refactor/chat-css-split --state all`, push, draft PR with base
-   `refactor/shared-thread`, "Depends on #154"; then fill its number into the table above.
+1. Step 2 is draft PR #155 (base `refactor/shared-thread`). Review minors deferred, owner decides: this handoff's "Facts" still says
+   `styles.css` is two lines; the design doc's Step 2 section still says "imported by the component" / "copied from the canvas" /
+   "aliases" (overruled by the owner's calls above); README and architecture doc do not mention `web/tab-notice.css`.
 2. Step 3 (`feat/chat-ui-v2-restyle`, based on `refactor/chat-css-split`): write its plan with `superpowers:writing-plans` from the
    design doc's Step 3 section and "What step 3 must do with the tokens" above; surface calls that need the owner; execute Native.
 
