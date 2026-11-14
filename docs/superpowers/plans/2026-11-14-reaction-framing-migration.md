@@ -13,8 +13,9 @@ Steps 3-4 are lower priority ("we will not focus but can go for this"): build th
   `internal/testenv` containers.
 - Each step ends with: `cd backend && go test ./...` (server steps), `cd frontend && npm test` and the
   type check (client steps), then a commit.
-- Execution order: 1 → 2 → 5 → 6 → 7 → 8, then 3 → 4. The PR stack keeps the spec's numbering; if 3-4 are built
-  last, they are stacked on 8 instead and the PR titles say so.
+- Execution order (user, 14 Nov: DB changes for client and server first):
+  2 (client DB) → 6a (server DB schema) → 1 (harness) → 5 → 6b (Postgres/Redis code) → 7 → 8, then 3 → 4.
+  The PR stack follows this order; the spec's step numbers are kept as names.
 
 ## Step 1. Harness rules (`test/reaction-harness-owner-rule`)
 
@@ -67,14 +68,20 @@ ports, in-memory fake); core HTTP endpoint under `backend/internal/core/adapters
    writes `FrameAck/FrameReject/EventSyncResult`. Rate limit with the existing `session/rate.go`.
 5. Server dev flag to use the in-memory store until step 6 (off by default). Commit.
 
-## Step 6. Server: Postgres and Redis (`feat/reaction-postgres`)
+## Step 6a. Server DB schema (`feat/server-schema-frames`), built second, right after step 2
 
-Files: `backend/migrations/002_message_frames.sql` (and `embed.go` if it lists files),
-`backend/internal/core/adapters/postgres/frames.go` (+ test), `events.go`, `outbox.go`, `messages.go`
-(`blankRecalled`), `backend/internal/core/adapters/redis/publisher.go`, `backend/internal/cs/adapters/redis/subscriber.go`.
+Files: `backend/migrations/002_message_frames.sql` (and `embed.go` if it lists files), a migration test.
 
 1. Migration (additive): `message_frames`, `observation_events.kind` CHECK extended, dedupe index extended,
-   usage index. Test: migrate a fresh testenv DB and one at 001.
+   usage index. Test: migrate a fresh testenv DB and one at 001; old kinds and `message_reactions` untouched.
+2. No Go code reads the table yet. Commit.
+
+## Step 6b. Server: Postgres and Redis code (`feat/reaction-postgres`)
+
+Files: `backend/internal/core/adapters/postgres/frames.go` (+ test), `events.go`, `outbox.go`, `messages.go`
+(`blankRecalled`), `backend/internal/core/adapters/redis/publisher.go`, `backend/internal/cs/adapters/redis/subscriber.go`.
+
+1. (Migration is done in 6a.)
 2. `FrameStore` on `Pool`: `FOR UPDATE` on the message row, owner/left check data, prior result by
    `(user, device, op_id)`, write frame + `reaction_revision` + event (`nextEventSeq`) + outbox row + `pg_notify`
    in one transaction. Adapter tests reuse the step-5 service tests against Postgres.
