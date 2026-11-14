@@ -92,7 +92,7 @@ None of these reasons is stated by Zalo.
 | Server storage stays small and flat | Lose the phone without a backup and the history is gone. A new or corrupt PC can't rebuild without the phone online |
 | Fits E2EE if it is ever turned on, and keeps little data on the server | Every device holds its own copy, which needs gap tracking, de-duplication (`cliMsgId` and sender) and swapping a local id for the server id. Each is a source of bugs |
 | Opens instantly, works offline, search is local | No transaction spans the message and conversation writes. A crash in between leaves the chat list behind the messages |
-| One SQLite file per chat: writes in one chat don't block others, and a corrupt file affects one chat | Schema upgrades ship to every client: 17 databases with their own versions, tables nothing writes to, media in two places picked by a server flag |
+| One SQLite file per chat: writes in one chat don't block others, and a corrupt message file affects one chat (a corrupt core file still wipes every FULL-impact database and restarts the app) | Schema upgrades ship to every client: 17 databases with their own versions, tables nothing writes to, media in two places picked by a server flag |
 | A broken side database (sync, settings) doesn't take down the main one | Server-side features are hard: search across devices, moderation, spam, analytics, export |
 | | **Silent loss:** after 3 failed tries a received batch is dropped and the read position moves past it. No gap is recorded, so the phone never fills it |
 
@@ -125,6 +125,8 @@ An earlier unpublished summary (chat, 13 Nov 2026) made three claims this page c
 - "The phone is the only source of history." It is the source only for the traced gap-sync path.
 - "Receipts are a watermark, not per message." They are both.
 - "E2EE and VNG's losses are reasons for the design." E2EE is not deployed, and the losses came about 10 years after the design.
+
+14 Nov 2026: "a corrupt file affects one chat" holds only for a chat's message file. A corrupt core file (Core index, MsgInfo, Media, Res, Reaction, E2ee, DBState) deletes all of those and forces a restart; see `zalo-db-broken-at-startup.md`.
 
 The *Zalo PC: Database Table Design* page is unchanged. Its gap-sync description ("History gaps still to be fetched from the phone") is accurate for that table.
 

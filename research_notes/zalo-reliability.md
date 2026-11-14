@@ -21,7 +21,7 @@ Checked on 13 Nov 2026 against <b>Zalo for macOS 26.11.10 (build 26.11.10.3400)<
 
 <b>Saving progress.</b> The app keeps a cursor: the last server event it has fully handled. It moves the cursor only after every chat in that event is saved, and only to the lowest unfinished event. This is how the app avoids skipping anything on a reconnect, with one exception (below).
 
-<b>Repairing.</b> When the app knows it missed something (the server says its queue for you overflowed, or the local database was corrupt), it records a missing time range and later pulls those messages from your phone.
+<b>Repairing.</b> When the app knows it missed something (the server says its queue for you overflowed, or the local database was corrupt), it records a missing time range and later pulls those messages from your phone. A corrupt chat message file is deleted silently and refilled; a corrupt core file (Core index, MsgInfo, Media, Res, Reaction, E2ee, DBState) deletes all of those together and forces a restart (see <code>zalo-db-broken-at-startup.md</code>).
 
 ## Scorecard
 
@@ -189,4 +189,5 @@ This section is opinion, not a finding.
 
 - <mention url="https://app.notion.com/p/417c53c1d44c81f4a608f463508638fd"/> (receive path, group section) says the client "does not reorder by timestamp" for plain messages. <b>Wrong for the storage layer:</b> each incoming batch is sorted by time, then message id, before it is saved (see check 5). The processor before it does not reorder, which is probably what that line meant.
 - <mention url="https://app.notion.com/p/417c53c1d44c81f1b67ac8adf8b0926e"/>: every claim re-checked against the installed build and still holds. Its "still unknown" item about the stored time is now <b>likely</b> settled (see above).
+- "Database corruption" as a gap reason (this page, checks 2 and 7): the per-chat file layout limits the damage only for message files. A corrupt core file wipes every FULL-impact database and restarts the app (corrected 14 Nov 2026, <code>zalo-db-broken-at-startup.md</code>).
 - The evidence notes record the Zalo version but not the rea version. Add "rea 6.8.0" to them.
