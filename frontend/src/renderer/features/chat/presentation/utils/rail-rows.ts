@@ -62,3 +62,22 @@ export function knownFromLoaded(conversations: number[], loaded: readonly ChatVi
     })
     .sort((a, b) => (b.lastTs ?? -1) - (a.lastTs ?? -1));
 }
+
+export type RailTab = 'all' | 'unread' | 'groups';
+
+/** The rows a tab shows: every row, the ones with unread messages, or only group chats. */
+export function filterRows(rows: readonly RailRow[], tab: RailTab): RailRow[] {
+  if (tab === 'unread') return rows.filter((r) => r.unread > 0);
+  if (tab === 'groups') return rows.filter((r) => r.kind === 'group');
+  return [...rows];
+}
+
+/** A badge's text: the count, or "99+" above 99. */
+export function unreadText(n: number): string {
+  return n > 99 ? '99+' : String(n);
+}
+
+/** Unread messages across the list, leaving out one conversation (the one being read); 0 while the list has not loaded. */
+export function totalUnread(rows: readonly RailRow[] | null, except: number | null = null): number {
+  return (rows ?? []).reduce((sum, r) => (r.convId === except ? sum : sum + r.unread), 0);
+}
