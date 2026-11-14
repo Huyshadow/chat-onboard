@@ -40,6 +40,8 @@ Files under `~/Library/Application Support/ZaloData/Database/_production/`:
 | ZLog | Shared | metas, modules, pages (no file) | PARTIAL |
 | DBState | Shared | data_transform | FULL |
 
+Corruption column (corrected 14 Nov 2026): only `SQLITE_CORRUPT` / `SQLITE_NOTADB` count. PARTIAL = that file alone is deleted, recreated empty and the query retried once, silently; a chat's `Core/Message/<convId>.db` is PARTIAL by its table setting although Core is FULL. FULL = every FULL database is deleted together, input is blocked and the app relaunches, then history comes back from the phone. See `zalo-db-broken-at-startup.md`.
+
 ## How the messaging tables relate
 
 Conversation id is the spine: 1:1 id = other person's user id, group id = `g` + group id. All links are logical.

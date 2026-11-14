@@ -140,6 +140,9 @@ sequenceDiagram
 
 ## Corrections to earlier pages
 
+Applied to the repo notes on 14 Nov 2026 (`zalo-pc-db-guide.md`, `zalo-reliability.md`, `zalo-local-history-tradeoffs.md`, the Database Table Design copy and the proposal full-version copy).
+
+
 - **Proposal page, "When the local database is broken", comparison table:** "One file per chat, so a bad file affects one chat" is true only for message files. "Repair starts by itself" is true for a chat file; for a core file the user must confirm a restart.
 - **`zalo-pc-db-guide.md`, "Corruption impact" column:** FULL was described as "the app treats it as serious". It means: all FULL databases are deleted together and the app restarts.
 - **`zalo-reliability.md` and `zalo-local-history-tradeoffs.md`:** "a corrupt file affects one chat" needs the same limit.

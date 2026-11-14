@@ -206,5 +206,14 @@ Huy asked how Zalo handles a SQLite file that is dead before the app starts.
 - Write-up: `research_notes/zalo-db-broken-at-startup.md`, Notion child of the hub: https://app.notion.com/p/417c53c1d44c8139bcadcffc94281535
 - Main points: no startup check (likely); only `SQLITE_CORRUPT` / `SQLITE_NOTADB` count; the file is deleted, never repaired; partial impact (a chat's message file) is silent with one retry; full impact (Core index, MsgInfo, Media, Res, Reaction, E2ee, DBState) deletes all full-impact DBs and forces a restart; SQLite backup/restore code is compiled off.
 - Proposal page changed: pointer line added under "When the local database is broken"; the two Zalo cells in its comparison table ("How much breaks", "Repair starts") corrected. The repo snapshot `2026-11-13-reaction-framing-proposal-full-version.md` still has the old cells.
-- Not corrected yet (listed on the new page): Database Table Design "Corruption" column, reliability page, why-history-lives-on-device page, and the repo notes `zalo-pc-db-guide.md`, `zalo-reliability.md`, `zalo-local-history-tradeoffs.md`.
+- Corrected in the repo on 14 Nov 2026: `zalo-pc-db-guide.md`, `zalo-reliability.md`, `zalo-local-history-tradeoffs.md`, the Database Table Design copy and the full-version note's two cells. The matching Notion pages (Database Table Design, reliability, why-history-lives-on-device) were updated the same day too.
 - Open: reopen-limit trigger, what `restartByZAM` deletes, SQLite process crash, wrong key treated as corruption.
+
+## Zalo decisions and trade-offs page (14 Nov 2026; Notion + repo)
+
+Huy asked for Zalo PC's current decisions and trade-offs as its own page, not added to the proposal.
+- Notion: new child of the v2 hub, "Zalo PC vs our proposal: decisions and trade-offs for the MVP (checked 14 Nov 2026)", https://app.notion.com/p/418c53c1d44c817d910cd000c5b10d92. Scoped to the MVP requirements: tables for messaging (order, send status), history/reconnect, Reaction Framing, plus a speed table. Each row: Zalo decision / gain / cost / our proposal (copy, avoid or different, and whether the demo has it). Out-of-MVP items (17 DBs, E2EE, media, large groups) listed only.
+- Repo copy: `zalo-pc-decisions-tradeoffs.md`.
+- A first version was briefly added as section 4 of the proposal page and the full-version note; both were removed at Huy's request.
+- Re-checked against installed Zalo 26.11.10: all numbers match. Precision: the reaction drop is the 11th tap to the same chat within 300 ms (`batch_size:10`); the one reaction retry is only for 112, timeout or no network.
+- Details page correction kept: the "Pending send" row no longer says Zalo's send "stays stuck as sending"; it describes the startup resend (`sm_tl`, 2 s, 1000 entries, 24 h).

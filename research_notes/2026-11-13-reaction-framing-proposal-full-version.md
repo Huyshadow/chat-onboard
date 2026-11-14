@@ -556,8 +556,8 @@ sequenceDiagram
 
 | Point | Zalo PC | Ours today | Note |
 | --- | --- | --- | --- |
-| How much breaks | One file per chat, so a bad file affects one chat | One file for all chats, so a bad file stops chat | Zalo's layout limits the damage. Ours is simpler |
-| Repair starts | By itself: a missing range with reason <code>db_corruption</code> is recorded | The user presses Reset chat data | Ours is manual on purpose: a reset loses unsent messages |
+| How much breaks | A bad chat message file affects one chat; a bad core file (Core index, MsgInfo, Media, Res, Reaction, E2ee, DBState) wipes all of those | One file for all chats, so a bad file stops chat | Zalo's layout limits the damage. Ours is simpler |
+| Repair starts | Chat file: by itself, file deleted, recreated, and a <code>db_corruption</code> range refilled from the phone. Core file: the user must confirm a forced restart | The user presses Reset chat data | Ours is manual on purpose: a reset loses unsent messages |
 | History comes from | The user's phone, only when it is online | Our server | Ours always works, because the server keeps the history |
 | Unsent messages | Not traced | Lost, the screen says so | Known cost |
 
