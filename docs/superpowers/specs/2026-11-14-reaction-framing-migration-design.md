@@ -191,7 +191,8 @@ messages carry `frame_asset_id` and `frame_revision`.
 
 ### Step 6. Server: Postgres and Redis
 
-Claude writes `backend/migrations/002_message_frames.sql`, the adapter and the fan-out change in this PR (allowed
+Claude appends a guarded "Reaction Framing (RF-1)" section to `backend/migrations/001_init.sql` (the repo keeps
+one idempotent schema file, `backend/CLAUDE.md`), writes the adapter and the fan-out change in this PR (allowed
 by the user, 14 Nov). Until it merges, steps 7-8 can run against the in-memory `FrameStore` on the real server.
 The Redis fan-out gains an `Event` branch so frame events reach other members' sockets.
 

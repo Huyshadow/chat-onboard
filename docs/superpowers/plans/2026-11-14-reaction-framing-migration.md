@@ -70,10 +70,13 @@ ports, in-memory fake); core HTTP endpoint under `backend/internal/core/adapters
 
 ## Step 6a. Server DB schema (`feat/server-schema-frames`), built second, right after step 2
 
-Files: `backend/migrations/002_message_frames.sql` (and `embed.go` if it lists files), a migration test.
+Files: `backend/migrations/001_init.sql` (a guarded "Reaction Framing (RF-1)" section appended: `backend/CLAUDE.md`
+keeps one idempotent schema file, no second migration system), `internal/testenv/testenv.go` (TRUNCATE
+`message_frames`), `internal/core/adapters/postgres/frames_migrate_test.go`.
 
-1. Migration (additive): `message_frames`, `observation_events.kind` CHECK extended, dedupe index extended,
-   usage index. Test: migrate a fresh testenv DB and one at 001; old kinds and `message_reactions` untouched.
+1. Schema (additive): `message_frames`, `observation_events.kind` CHECK extended, two frame CHECKs, dedupe index
+   extended, frame usage index. Tests: schema rules on a fresh DB, upgrade from the pre-RF-1 schema
+   (`testdata/001_init_pre_frames.sql`) keeps per-user reactions, a rerun changes nothing.
 2. No Go code reads the table yet. Commit.
 
 ## Step 6b. Server: Postgres and Redis code (`feat/reaction-postgres`)
