@@ -175,13 +175,16 @@
 
 .chat-chips {
   list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
+  /* The 6px of padding is room inside the scroller for a remove button's 44px hit area, which overhangs its 32px chip by 6px
+     (overflow would clip it); the margin gives it back, so the chips sit where they would without it. */
+  margin: 6px 0 0;
+  padding: 6px 20px;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  /* Three rows, then the chips scroll: up to 100 people can be picked and must not push the footer out. */
-  max-height: 112px;
+  /* Three rows (3 x 32px and two 8px gaps) and the padding, then the chips scroll: up to 100 people can be picked and
+     must not push the footer out. */
+  max-height: 124px;
   overflow-y: auto;
 }
 .chat-chips li {

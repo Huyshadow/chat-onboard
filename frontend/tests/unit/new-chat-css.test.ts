@@ -45,6 +45,10 @@ describe('New chat dialog styles', () => {
 
   it('keeps the footer reachable: chips are capped, the card scrolls, header and footer stay pinned', () => {
     expect(rule('.chat-chips')).toMatch(/max-height:\s*\d+px/);
+    // The scroller's padding holds the remove button's 44px hit area (6px past its 32px chip) so overflow does not clip it,
+    // and the cap still shows three rows (112px) plus that padding.
+    expect(Number(/(?<![-\w])padding:\s*(\d+)px/.exec(rule('.chat-chips'))?.[1])).toBeGreaterThanOrEqual(6);
+    expect(Number(/max-height:\s*(\d+)px/.exec(rule('.chat-chips'))?.[1])).toBeGreaterThanOrEqual(124);
     expect(rule('.chat-chips')).toMatch(/overflow-y:\s*auto/);
     expect(rule('.chat-dialog')).toMatch(/overflow-y:\s*auto/);
     expect(rule('.chat-dialog > .chat-dialog-results')).toMatch(/min-height:\s*[1-9]\d*px/);
