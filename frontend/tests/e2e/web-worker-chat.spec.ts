@@ -89,7 +89,7 @@ test.describe('browser engine Worker', () => {
       await open(page);
       await expect(message(page, 'one')).toHaveAttribute('data-state', 'sent');
       await expect(message(page, 'two')).toHaveAttribute('data-state', 'pending');
-      await expect(message(page, 'two')).toContainText('sending…');
+      await expect(message(page, 'two')).toContainText('Sending…');
 
       await h.restart();
       await expect(message(page, 'two')).toHaveAttribute('data-state', 'sent', { timeout: 30_000 });
