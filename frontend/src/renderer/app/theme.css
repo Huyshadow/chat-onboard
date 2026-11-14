@@ -102,6 +102,11 @@
   /* The unread count. */
   --badge: var(--red-60);
   --badge-fg: var(--white-a100);
+  /* The time of an unread conversation row: --selected (blue-55 is 4.0:1 on the hover ground and 4.4:1 on the light selected
+     ground, so those two step to --link-pressed; the dark selected ground keeps --selected). */
+  --time-unread: var(--selected);
+  --time-unread-hover: var(--link-pressed);
+  --time-unread-selected: var(--link-pressed);
   /* Muted text drawn straight on --background or on the composer pill (the placeholder, Discard): gray-60 is 4.3:1 on the
      light --background, so light steps to gray-70. */
   --text-muted: var(--gray-70);
@@ -234,6 +239,7 @@
     --border-danger: var(--red-40);
     --badge: var(--red-40);
     --badge-fg: var(--black-a100);
+    --time-unread-selected: var(--selected);
     --text-muted: var(--gray-40);
     --day-pill-bg: var(--surface);
     --day-pill-fg: var(--text-tertiary);
@@ -319,6 +325,7 @@
   --border-danger: var(--red-40);
   --badge: var(--red-40);
   --badge-fg: var(--black-a100);
+  --time-unread-selected: var(--selected);
   --text-muted: var(--gray-40);
   --day-pill-bg: var(--surface);
   --day-pill-fg: var(--text-tertiary);

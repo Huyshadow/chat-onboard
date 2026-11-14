@@ -58,6 +58,24 @@ describe('ChatPanel layout panes', () => {
   });
 });
 
+describe('Back from a thread', () => {
+  const unreadOf = (back: HTMLElement) => document.getElementById(back.getAttribute('aria-describedby') ?? '')?.textContent;
+
+  it('counts the unread messages of the other conversations, not the open one', async () => {
+    signedIn([conv(1, { unread: 5 }), conv(2, { unread: 4 }), conv(3, { unread: 2 })]);
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    expect(unreadOf(screen.getByRole('button', { name: 'Back to conversations' }))).toBe('6 unread');
+  });
+
+  it('shows no count when nothing else is unread', async () => {
+    signedIn([conv(1, { unread: 5 }), conv(2)]);
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    expect(screen.getByRole('button', { name: 'Back to conversations' }).hasAttribute('aria-describedby')).toBe(false);
+  });
+});
+
 describe('ChatPanel rail', () => {
   it('names the sign-out button and the account, and reads the connection from the dot', async () => {
     api.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'offline' }));

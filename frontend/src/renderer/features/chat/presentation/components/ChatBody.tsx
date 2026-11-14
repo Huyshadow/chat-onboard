@@ -4,7 +4,7 @@ import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/des
 import { trailing } from '@renderer/lib/trailing';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import { ConversationView } from './ConversationView';
-import { mergeRows } from '../utils/rail-rows';
+import { mergeRows, totalUnread } from '../utils/rail-rows';
 import { useConversationTitles } from '../hooks/useConversationTitles';
 import { useDesktopOnline } from '../hooks/useDesktopOnline';
 import { usePresence } from '../hooks/usePresence';
@@ -121,7 +121,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
       )}
       {creating && (
         <NewConversationDialog

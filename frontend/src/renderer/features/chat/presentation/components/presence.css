@@ -1,22 +1,22 @@
 /* Presence: the dot on a direct chat's avatar and the words in the thread header. Drawn by ConversationRail and PresenceLabel. */
 
 /* The dot sits on the bottom-right of a direct chat's avatar. It is placed by the row's grid, so it can come last in the
-   markup and the row's accessible name still starts with the title. */
+   markup and the row's accessible name still starts with the title. The ring is the row's own ground so the dot reads as cut out of the avatar. */
 .chat-convs .chat-presence-dot {
   grid-row: 1 / 3;
   grid-column: 1;
   align-self: end;
   justify-self: end;
-  width: 13px;
-  height: 13px;
-  margin: 0 -2px -2px 0;
+  width: 14px;
+  height: 14px;
+  margin: 0;
   box-sizing: border-box;
-  border: 2px solid var(--background);
+  border: 2px solid var(--surface);
   border-radius: 50%;
   background: var(--border-strong);
 }
 .chat-convs .chat-presence-dot[data-online='true'] {
-  background: var(--online);
+  background: var(--success);
 }
 .chat-convs button:hover .chat-presence-dot {
   border-color: var(--surface-pressed);

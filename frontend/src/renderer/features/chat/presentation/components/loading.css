@@ -57,6 +57,14 @@
 .chat-skeleton-lines span:last-child {
   width: 60%;
 }
+/* In the conversation list the placeholder rows match a row: a 48px avatar, inset like the rows. */
+.chat-convs .chat-loading {
+  padding: var(--space-3) var(--space-4);
+}
+.chat-convs .chat-skeleton-avatar {
+  width: 48px;
+  height: 48px;
+}
 @keyframes chat-spin {
   to { transform: rotate(360deg); }
 }
