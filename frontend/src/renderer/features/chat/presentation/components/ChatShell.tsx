@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import { avatarInitial, type statusTone } from '../utils/model';
 import { LoadingState } from './LoadingState';
 import { LoginForm } from './LoginForm';
-import { PlatformTag, type Platform } from './PlatformTag';
-import { ThemeMenu, type ThemeChoice } from './ThemeMenu';
+import { AppRail } from './AppRail';
+import type { Platform } from './PlatformTag';
+import type { ThemeChoice } from './ThemeMenu';
 
 type Tone = ReturnType<typeof statusTone>;
 
@@ -22,63 +23,53 @@ export interface ChatShellProps {
   statusText: string;
   statusTestId: 'chat-status' | 'web-status';
   pending: number;
+  /** Unread messages across the list, for the rail's Messages indicator. */
+  unread?: number;
   notice: string | null;
   error: string | null;
   busy: boolean;
   banner: { text: string; tone: Tone; action?: { label: string; onClick(): void } } | null;
   onSignIn(login: string, password: string): void;
   onSignOut(): void;
-  /** The theme choice and how to change it; without them the header has no settings button. */
+  /** The theme choice and how to change it; without them the rail has no settings button. */
   theme?: ThemeChoice;
   onThemeChange?(theme: ThemeChoice): void;
   themeError?: string | null;
   /** Adds the desktop `chat-rail` class. */
   rail?: boolean;
-  /** Keep the header (status, name, tag) while signed out; the avatar and Sign out button still need a signed-in account. */
+  /** Keep the rail (account button with its status, theme) while signed out; the avatar letter, Messages and Sign out still need a signed-in account. */
   alwaysHeader?: boolean;
   children: ReactNode;
 }
 
-/** The frame both clients share: who and where (header), the login form / loading state / body, and the banner and error. */
+/** The frame both clients share: the app rail (who and where), the login form / loading state / body, and the banner and error along the bottom edge. */
 export function ChatShell({
-  platform, device, user, displayName, signedIn, loading, statusState, tone, statusText, statusTestId, pending,
+  platform, device, user, displayName, signedIn, loading, statusState, tone, statusText, statusTestId, pending, unread = 0,
   notice, error, busy, banner, onSignIn, onSignOut, theme, onThemeChange, themeError = null, rail = false, alwaysHeader = false, children,
 }: ChatShellProps) {
-  const showHeader = signedIn || alwaysHeader;
+  const showRail = signedIn || alwaysHeader;
   const name = displayName ?? user ?? 'Chat Learning';
   return (
     <section aria-label="Chat" className={rail ? 'chat chat-rail' : 'chat'}>
-      {showHeader && (
-        <header className="chat-header">
-          <span className="chat-account" data-testid={statusTestId} data-state={statusState} title={statusText}>
-            {signedIn && (
-              <span className="chat-avatar" aria-hidden="true">
-                {avatarInitial(user ?? '')}
-              </span>
-            )}
-            <span className="status-dot" data-tone={tone} aria-hidden="true" />
-            {/* The dot is the sighted reading; the words are for screen readers and the banner below. */}
-            <span className="sr-only">
-              <strong>{name}</strong> {statusText}
-              {pending > 0 && ` · ${pending} unsent`}
-            </span>
-          </span>
-          <span className="chat-header-text">
-            <span className="chat-header-line">
-              <strong className="chat-header-name">{name}</strong>
-              <PlatformTag platform={platform} device={device} />
-            </span>
-            {device !== null && <span className="chat-header-device">{device}</span>}
-          </span>
-          {theme !== undefined && onThemeChange && <ThemeMenu value={theme} onChange={onThemeChange} error={themeError} />}
-          {signedIn && (
-            <button type="button" className="chat-rail-btn chat-rail-end" aria-label="Sign out" title="Sign out" disabled={busy} onClick={onSignOut}>
-              <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8M12 6.5 15.5 10 12 13.5M15.5 10H8" />
-              </svg>
-            </button>
-          )}
-        </header>
+      {showRail && (
+        <AppRail
+          platform={platform}
+          device={device}
+          name={name}
+          initial={signedIn ? avatarInitial(user ?? '') : null}
+          tone={tone}
+          statusState={statusState}
+          statusText={statusText}
+          statusTestId={statusTestId}
+          pending={pending}
+          unread={unread}
+          signedIn={signedIn}
+          busy={busy}
+          theme={theme}
+          onThemeChange={onThemeChange}
+          themeError={themeError}
+          onSignOut={onSignOut}
+        />
       )}
       {signedIn ? (
         children
@@ -89,6 +80,13 @@ export function ChatShell({
       )}
       {signedIn && banner && (
         <div className="chat-banner" data-tone={banner.tone}>
+          <svg className="chat-banner-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            {banner.tone === 'bad' ? (
+              <path d="M12 3.5 2.5 20h19L12 3.5zM12 10v4.5M12 17.5h.01" />
+            ) : (
+              <path d="M2 8.5a15 15 0 0 1 20 0M5.5 12a10 10 0 0 1 13 0M9 15.5a5 5 0 0 1 6 0M12 19h.01" />
+            )}
+          </svg>
           <span aria-hidden="true">{banner.text}</span>
           {banner.action && (
             <button type="button" className="btn-ghost" onClick={banner.action.onClick}>

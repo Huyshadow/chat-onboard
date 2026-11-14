@@ -1,6 +1,7 @@
 @import './app/theme.css';
 @import './features/chat/presentation/components/shared.css';
 @import './features/chat/presentation/components/shell.css';
+@import './features/chat/presentation/components/app-rail.css';
 @import './features/chat/presentation/components/rail.css';
 @import './features/chat/presentation/components/thread/thread.css';
 @import './features/chat/presentation/components/attachment.css';

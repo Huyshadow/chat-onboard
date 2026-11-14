@@ -117,6 +117,15 @@
   --composer-bg: var(--background);
   /* The line round a message of yours: blue on light, none on dark. */
   --mine-line: var(--blue-25);
+  /* The app rail: a brand-blue strip with white icons in light (the current item on a white-a20 tile), the --surface rail
+     with tertiary icons in dark. The phone app bar is brand blue in both themes (app-rail.css sets that locally). */
+  --rail-bg: var(--brand);
+  --rail-icon: var(--icon-on-color);
+  --rail-current-bg: var(--white-a20);
+  --rail-current-icon: var(--icon-on-color);
+  --rail-hover: var(--white-a20);
+  --rail-edge: transparent;
+  --rail-avatar-ring: var(--white-a80);
 
   --shadow-card: 0 1px 2px rgba(20, 20, 21, 0.06), 0 1px 1px rgba(20, 20, 21, 0.09);
   --shadow-popover: 0 6px 16px rgba(20, 20, 21, 0.12), 0 2px 6px rgba(20, 20, 21, 0.08);
@@ -195,7 +204,6 @@
   --fast: 120ms;
 
   --list-width: 340px;
-  --header-height: 72px;
 }
 
 @media (min-width: 1440px) {
@@ -245,6 +253,13 @@
     --day-pill-fg: var(--text-tertiary);
     --composer-bg: var(--surface-pressed);
     --mine-line: transparent;
+    --rail-bg: var(--surface);
+    --rail-icon: var(--icon-tertiary);
+    --rail-current-bg: var(--surface-selected);
+    --rail-current-icon: var(--selected);
+    --rail-hover: var(--surface-pressed);
+    --rail-edge: var(--divider);
+    --rail-avatar-ring: var(--border-selected);
 
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-popover: 0 6px 16px rgba(0, 0, 0, 0.5);
@@ -331,6 +346,13 @@
   --day-pill-fg: var(--text-tertiary);
   --composer-bg: var(--surface-pressed);
   --mine-line: transparent;
+  --rail-bg: var(--surface);
+  --rail-icon: var(--icon-tertiary);
+  --rail-current-bg: var(--surface-selected);
+  --rail-current-icon: var(--selected);
+  --rail-hover: var(--surface-pressed);
+  --rail-edge: var(--divider);
+  --rail-avatar-ring: var(--border-selected);
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-popover: 0 6px 16px rgba(0, 0, 0, 0.5);

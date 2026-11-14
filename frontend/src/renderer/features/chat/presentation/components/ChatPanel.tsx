@@ -19,6 +19,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
   const cache = useChatCache(access);
   const [theme, setTheme] = useState<ThemeChoice>('system');
   const [themeError, setThemeError] = useState<string | null>(null);
+  const [unread, setUnread] = useState(0);
 
   // The theme lives in settings.json; main applies it with nativeTheme, which also flips prefers-color-scheme here.
   useEffect(() => {
@@ -114,6 +115,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
       tone={statusTone(status.state)}
       statusText={describeStatus(status)}
       pending={status.pending}
+      unread={loggedOut ? 0 : unread}
       notice={status.state === 'signedOut' ? SESSION_ENDED : notice}
       error={error}
       busy={busy}
@@ -132,7 +134,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
       onThemeChange={(next) => void changeTheme(next)}
       themeError={themeError}
     >
-      {identity && <ChatBody access={access} identity={identity} cache={cache} visible={visible} />}
+      {identity && <ChatBody access={access} identity={identity} cache={cache} visible={visible} onUnreadChange={setUnread} />}
     </ChatShell>
   );
 }

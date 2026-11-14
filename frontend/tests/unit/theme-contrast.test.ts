@@ -86,6 +86,11 @@ const PAIRS: [fg: string, bg: string][] = [
   ['--text-muted', '--composer-bg'],
   ['--text-primary', '--composer-bg'],
   ['--day-pill-fg', '--day-pill-bg'],
+  // The banner strip along the bottom of the window. The app rail's text is covered above: its badge (--badge-fg on
+  // --badge), the account letter (hue 4), the phone app bar's "Messages" title (--text-on-color on --brand) and the
+  // account card (--text-primary and --text-tertiary on --surface).
+  ['--text-primary', '--surface-highlight'],
+  ['--link-pressed', '--surface-highlight'],
   ...HUES.map((n): [string, string] => [`--hue-${n}-fg`, `--hue-${n}-bg`]),
   ...HUES.flatMap((n): [string, string][] => [
     [`--hue-${n}-name`, '--surface'],
@@ -98,6 +103,28 @@ const THEMES = {
   'dark, by the OS setting': ":root:not([data-theme='light'])",
   'dark, by the explicit theme attribute': ":root[data-theme='dark']",
 };
+
+// Icons the chat draws, at the 3:1 of non-text contrast; the third name is the ground under a translucent second one.
+const ICON_PAIRS: [fg: string, bg: string, under: string][] = [
+  ['--rail-icon', '--rail-bg', '--background'],
+  ['--rail-current-icon', '--rail-current-bg', '--rail-bg'],
+  ['--rail-icon', '--rail-hover', '--rail-bg'],
+  // The phone app bar is brand blue in both themes.
+  ['--icon-on-color', '--brand', '--background'],
+];
+
+describe('icon contrast is at least 3:1', () => {
+  for (const [theme, selector] of Object.entries(THEMES)) {
+    describe(theme, () => {
+      it.each(ICON_PAIRS)('%s on %s over %s', (fg, bg, under) => {
+        const body = block(selector);
+        const page = parse(resolve(body, '--background'));
+        const ground = flatten(parse(resolve(body, under)), page);
+        expect(contrast(parse(resolve(body, fg)), flatten(parse(resolve(body, bg)), ground))).toBeGreaterThanOrEqual(3);
+      });
+    });
+  }
+});
 
 describe('text contrast is at least 4.5:1', () => {
   for (const [theme, selector] of Object.entries(THEMES)) {

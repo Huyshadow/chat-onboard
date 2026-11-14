@@ -133,6 +133,8 @@ describe('ChatPanel shell', () => {
     signedIn();
     render(<ChatPanel access={desktopAccess()} />);
     await flush();
+    // The tag is in the account popover on the rail.
+    fireEvent.click(await screen.findByRole('button', { name: /^Account: .* \(Desktop\)$/ }));
     const tag = (await screen.findByText('Desktop')).closest('.platform-tag')!;
     expect(tag.getAttribute('title')).toBe('electron-abc');
     // A status push that changes only the device re-renders the header.

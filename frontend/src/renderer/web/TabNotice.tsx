@@ -12,7 +12,7 @@ const COPY = {
 } as const;
 
 /** What the browser shows instead of the chat when this tab cannot run it, drawn in the shell's frame (platform tag and
- * theme menu in the header) so it reads as part of the same app. It sits outside `WebChat`, so it keeps its own theme choice. */
+ * theme menu in a top bar) so it reads as part of the same app. It sits outside `WebChat`, so it keeps its own theme choice. */
 export function TabNotice({ variant, message, onUseHere, onReload }: { variant: TabNoticeVariant; message?: string; onUseHere(): void; onReload(): void }) {
   const [theme, setTheme] = useState<ThemeChoice>(() => themeStore.read());
   const primary = useRef<HTMLButtonElement>(null);
@@ -28,13 +28,9 @@ export function TabNotice({ variant, message, onUseHere, onReload }: { variant: 
   return (
     <main className="app-main">
       <section aria-label="Chat" className="chat tab-notice">
-        <header className="chat-header">
-          <span className="chat-header-text">
-            <span className="chat-header-line">
-              <strong className="chat-header-name">Chat</strong>
-              <PlatformTag platform="browser" />
-            </span>
-          </span>
+        <header className="tab-notice-bar">
+          <strong className="tab-notice-title">Chat</strong>
+          <PlatformTag platform="browser" />
           <ThemeMenu value={theme} onChange={changeTheme} />
         </header>
         <div className="tab-notice-body">

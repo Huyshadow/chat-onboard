@@ -74,9 +74,11 @@ export interface ChatBodyProps {
   cache: ChatCachePort | null;
   visible: boolean;
   sendBlockedBy?: string | undefined;
+  /** Told the unread total of the list whenever it changes, for the rail's Messages indicator. */
+  onUnreadChange?(unread: number): void;
 }
 
-export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy }: ChatBodyProps) {
+export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy, onUnreadChange }: ChatBodyProps) {
   const conversations = useConversations(access, identity);
   const [selected, setSelected] = useState<number | null>(null);
   const [query, setQuery] = useState('');
@@ -91,6 +93,8 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
     () => mergeRows(conversations?.map((c) => ({ convId: c.convId, preview: c.preview, lastTs: c.lastTs, unread: c.unread })) ?? null, titles),
     [conversations, titles],
   );
+  const unread = totalUnread(rows);
+  useEffect(() => onUnreadChange?.(unread), [unread, onUnreadChange]);
   const directChats = useMemo(() => new Map(titles.flatMap((t) => (t.kind === 'direct' && t.peer ? [[t.peer, t.convId] as const] : []))), [titles]);
   const open = selected === null ? undefined : titleOf.get(selected);
   // One poll for the list and the open thread: the people of the direct chats.

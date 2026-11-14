@@ -87,6 +87,24 @@ describe('ChatPanel rail', () => {
     expect(account.querySelector('.status-dot')?.getAttribute('data-tone')).toBe('warn');
   });
 
+  it('totals the unread messages of the list on the rail', async () => {
+    signedIn([conv(1, { unread: 5 }), conv(2, { unread: 4 }), conv(3)]);
+    render(<ChatPanel access={desktopAccess()} />);
+    await flush();
+    const messages = await screen.findByRole('img', { name: 'Messages, 9 unread' });
+    expect(messages.textContent).toContain('9');
+    // Reading a conversation keeps counting it until the list says it is read.
+    await openConversation(1);
+    expect(screen.getByRole('img', { name: 'Messages, 9 unread' })).toBeTruthy();
+  });
+
+  it('shows no count on the rail when nothing is unread', async () => {
+    signedIn([conv(1)]);
+    render(<ChatPanel access={desktopAccess()} />);
+    await flush();
+    expect(await screen.findByRole('img', { name: 'Messages' })).toBeTruthy();
+  });
+
   it('shows a banner with Try again once chat stopped, and none while online', async () => {
     signedIn();
     const view = render(<ChatPanel access={desktopAccess()} />);
