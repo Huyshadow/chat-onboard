@@ -1,8 +1,11 @@
-# Handoff: Chat UI v2 (updated 2026-11-13, after step 2)
+# Handoff: Chat UI v2 (updated 2026-11-14, step 3 planned, waiting on the owner's answers)
 
 ## Where things are
 
-- **Worktree:** `.claude/worktrees/chat-ui-v2`. The main checkout (`feat/chat-ui-v2`) is untouched; work only in the worktree.
+- **Worktree:** `.claude/worktrees/chat-ui-v2`, on `feat/chat-ui-v2-restyle`. The main checkout (`feat/chat-ui-v2`) is untouched
+  and equal to `origin/main` (`b207d90`); work only in the worktree.
+- **Checked 2026-11-14:** PRs #153, #154, #155 are open drafts, mergeable, with no review and no CI checks reported. Local and
+  remote tips match for all three branches. The stack is 0 commits behind `origin/main`, so no rebase is needed.
 - **Design doc:** `docs/superpowers/specs/2026-11-13-chat-ui-v2-design.md`. **Approved by the owner on 2026-11-13**, including the
   step 4 addition: the clients send `DELIVERED` (resend after reconnect; e2e "B online but not in the chat → Received; B opens
   it → Seen").
@@ -14,7 +17,7 @@
 | 0 harness guard | `chore/harness-db-guard` | `main` | Built, pushed, **draft PR #153**. 22/22 hook tests pass |
 | 1 shared thread | `refactor/shared-thread` | `chore/harness-db-guard` | **Built, pushed, draft PR #154** ("Depends on #153"). Reviewed; one fix applied |
 | 2 CSS split + ZaUI tokens | `refactor/chat-css-split` | step 1 | **Built, reviewed, pushed, draft PR #155** ("Depends on #154"; plan: `docs/superpowers/plans/2026-11-13-chat-ui-v2-step2-css-split.md`) |
-| 3 restyle | `feat/chat-ui-v2-restyle` | step 2 | Not started |
+| 3 restyle | `feat/chat-ui-v2-restyle` | step 2 | **Plan written** (`docs/superpowers/plans/2026-11-13-chat-ui-v2-step3-restyle.md`, 7 tasks). Branch is local only (not pushed, no PR). No code yet: **blocked on 3 owner calls** (see Next action) |
 | 4 receipts | `feat/seen-receipts` | step 3 | Not started |
 | 5 backend proposal doc | `docs/chat-v2-backend-proposal` | step 4 | Not started |
 
@@ -110,9 +113,9 @@ changes. Step 1's plan (done): `docs/superpowers/plans/2026-11-13-chat-ui-v2-ste
   `reaction_added`/`reaction_removed` events (`001_init.sql:561`) but no writer. Typing fan-out goes through Redis.
 
 ### For step 2 (CSS)
-- `frontend/src/renderer/styles.css` is two lines: `@import './app/theme.css';` then
-  `@import './features/chat/presentation/chat.css';`. It is imported by `renderer/main.tsx` (desktop) and
-  `renderer/web/main.tsx` (browser); `renderer/README.md` describes this order.
+- `frontend/src/renderer/styles.css` imports `./app/theme.css` and then the eleven per-area stylesheets (order in "Step 2
+  result" above). It is imported by `renderer/main.tsx` (desktop) and `renderer/web/main.tsx` (browser);
+  `renderer/README.md` describes this order.
 - (Done in step 2, see above.) `chat.css` was 1572 lines with 6 `@media` blocks; `app/theme.css` is 604 lines.
 - Class names the shared thread components rely on (keep them): `chat-message`, `chat-bubble`, `chat-meta`, `chat-sender`,
   `chat-body`, `chat-time`, `chat-actions`, `chat-link`, `chat-failed`, `chat-thread-header`, `chat-back`, `chat-avatar`,
@@ -121,16 +124,24 @@ changes. Step 1's plan (done): `docs/superpowers/plans/2026-11-13-chat-ui-v2-ste
 
 ## Next action
 
-1. Step 2 is draft PR #155 (base `refactor/shared-thread`). Review minors deferred, owner decides: this handoff's "Facts" still says
-   `styles.css` is two lines; the design doc's Step 2 section still says "imported by the component" / "copied from the canvas" /
-   "aliases" (overruled by the owner's calls above); README and architecture doc do not mention `web/tab-notice.css`.
-2. Step 3 (`feat/chat-ui-v2-restyle`, based on `refactor/chat-css-split`): write its plan with `superpowers:writing-plans` from the
-   design doc's Step 3 section and "What step 3 must do with the tokens" above; surface calls that need the owner; execute Native.
+1. **The owner answers the step 3 plan's three open calls** (the plan assumes the recommended answer to each):
+   1. Account area: the canvas has no top header. Recommended **C**, the rail avatar opens an account popover with the name,
+      platform tag, device id and connection text (A: keep a slim top header; B: rail only, details in the avatar's tooltip).
+   2. Contrast: several canvas colour pairs miss 4.5:1. Recommended: use the next darker ramp step and pin it with a unit test
+      (alternative: the canvas's exact values, about 3.0 to 4.3:1 on those pairs).
+   3. Message status: the canvas draws a blue ✓✓ on every sent message. Recommended: step 3 draws only Sending and Not sent and
+      leaves a status slot; the ticks arrive with step 4 (alternative: draw ✓✓ now, which reads as Seen before receipts exist).
+2. Then execute the plan Native (Tasks 1 to 7), one fresh reviewer on the whole branch, `gh pr list --head feat/chat-ui-v2-restyle
+   --state all`, push, and open the draft PR on `refactor/chat-css-split` with "Depends on #155".
+3. Step 1's deferred minors still wait for the owner: browser rows re-render on every snapshot; no Safari `keyCode 229` IME test.
+4. Step 2's deferred doc minors were fixed on this branch on 2026-11-14 (this handoff's `styles.css` fact, the design doc's Step 2
+   section, `frontend/README.md` naming `web/tab-notice.css`). They reach `main` with step 3's PR, not with #155.
 
 ## Prompt for a fresh session
 
-> In `.claude/worktrees/chat-ui-v2`, create branch `feat/chat-ui-v2-restyle` from `refactor/chat-css-split` and read
-> `docs/superpowers/specs/2026-11-13-chat-ui-v2-handoff.md` and the design doc. Write the step 3 plan (restyle to the canvas) with
-> superpowers:writing-plans and show me any calls it makes that need my answer. Once I answer, execute it Native style
-> (superpowers:executing-plans), then one reviewer on the whole branch, then open the stacked draft PR on
-> `refactor/chat-css-split`. Don't touch the Postgres/Redis adapters or migrations.
+> In `.claude/worktrees/chat-ui-v2` (branch `feat/chat-ui-v2-restyle`), read
+> `docs/superpowers/specs/2026-11-13-chat-ui-v2-handoff.md`, the design doc and
+> `docs/superpowers/plans/2026-11-13-chat-ui-v2-step3-restyle.md`. My answers to its three open calls are: 1 = …, 2 = …, 3 = ….
+> Update the plan if an answer differs from the recommended one, then execute it Native style (superpowers:executing-plans),
+> then one reviewer on the whole branch, then open the stacked draft PR on `refactor/chat-css-split`. Don't touch the
+> Postgres/Redis adapters or migrations.
