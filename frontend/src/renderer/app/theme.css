@@ -1,40 +1,131 @@
-/* The chat UI redesign palette (design canvas "Chat UI redesign"). Token names follow ZaUI (--background, --surface,
-   --surface-pressed, --surface-selected, --text-*, --brand, --link, --divider, --border-selected, --shadow-*); the values are
-   still the pre-canvas ones, and tokens ZaUI has no role for keep their own names (--bg-subtle, --accent-*, --bubble-*, ...).
+/* The chat UI palette: ZaUI tokens with the values of the "Chat UI redesign v2" canvas (ds/zauizalodesignsystem tokens.css),
+   copied by hand. Where a canvas pair misses 4.5:1 the next ramp step is used and tests/unit/theme-contrast.test.ts pins it:
+   --text-on-color is white-a100 (white-a95 blends to 4.4:1 on --brand), avatar grounds, --badge and --danger-text.
+   Tokens ZaUI has no role for keep their own names and pre-canvas values (--bg-subtle, --accent-*, --bubble-*, ...) until
+   the area that uses them is restyled.
    Light is the default; the dark values are defined twice:
    for the OS setting (main sets nativeTheme.themeSource, which is what prefers-color-scheme answers here, and the browser
    follows its own OS) and for an explicit data-theme="dark" on <html>.
-   --background must match WINDOW_BACKGROUND in src/main/adapters/shell/theme.ts or the window flashes on load. */
+   --background must match WINDOW_BACKGROUND in src/main/adapters/shell/theme.ts or the window flashes on load, so it is
+   written as a hex (gray-15 / black-a100), not as var(). */
 :root {
   color-scheme: light dark;
 
-  --background: #ffffff;
-  --bg-subtle: #f1f4fa;
-  --surface-pressed: #e9eff8;
-  --surface-hover: #e0ebff;
-  --surface: #ffffff;
-  --border: #dce4f0;
-  --divider: #dce4f0;
-  --border-strong: #b4c4e0;
-  --text-primary: #17171a;
-  --text-secondary: #4b4b54;
-  --text-tertiary: #62626b;
+  /* Raw ramp (the same in both themes). */
+  --blue-10: rgb(240, 247, 255);
+  --blue-15: rgb(219, 235, 255);
+  --blue-25: rgb(173, 209, 255);
+  --blue-30: rgb(143, 191, 255);
+  --blue-40: rgb(92, 160, 255);
+  --blue-55: rgb(0, 104, 255);
+  --blue-70: rgb(0, 69, 173);
+  --blue-80: rgb(0, 55, 138);
+  --blue-85: rgb(0, 43, 107);
+  --blue-90: rgb(0, 33, 82);
+  --blue-95: rgb(0, 24, 61);
+  --red-10: rgb(255, 240, 240);
+  --red-15: rgb(255, 219, 219);
+  --red-25: rgb(255, 173, 173);
+  --red-30: rgb(255, 143, 143);
+  --red-40: rgb(255, 92, 92);
+  --red-55: rgb(245, 0, 0);
+  --red-60: rgb(219, 0, 0);
+  --red-70: rgb(173, 0, 0);
+  --red-85: rgb(107, 0, 0);
+  --red-90: rgb(82, 0, 0);
+  --red-95: rgb(61, 0, 0);
+  --green-10: rgb(230, 250, 237);
+  --green-15: rgb(199, 240, 213);
+  --green-40: rgb(94, 204, 137);
+  --green-55: rgb(52, 183, 100);
+  --green-60: rgb(38, 158, 84);
+  --green-70: rgb(28, 120, 64);
+  --yellow-10: rgb(255, 248, 219);
+  --yellow-40: rgb(247, 209, 74);
+  --yellow-60: rgb(232, 186, 2);
+  --yellow-70: rgb(181, 144, 0);
+  --gray-10: rgb(247, 247, 248);
+  --gray-15: rgb(235, 237, 239);
+  --gray-20: rgb(224, 227, 229);
+  --gray-25: rgb(211, 214, 218);
+  --gray-30: rgb(194, 199, 203);
+  --gray-40: rgb(169, 173, 178);
+  --gray-50: rgb(144, 148, 152);
+  --gray-60: rgb(111, 112, 113);
+  --gray-70: rgb(87, 87, 87);
+  --gray-80: rgb(61, 61, 61);
+  --gray-85: rgb(46, 46, 46);
+  --gray-90: rgb(33, 33, 33);
+  --gray-100: rgb(13, 13, 13);
+  --white-a0: rgba(255, 255, 255, 0);
+  --white-a20: rgba(255, 255, 255, 0.2);
+  --white-a50: rgba(255, 255, 255, 0.5);
+  --white-a60: rgba(255, 255, 255, 0.6);
+  --white-a70: rgba(255, 255, 255, 0.7);
+  --white-a80: rgba(255, 255, 255, 0.8);
+  --white-a95: rgba(255, 255, 255, 0.95);
+  --white-a100: rgb(255, 255, 255);
+  --black-a10: rgba(0, 0, 0, 0.1);
+  --black-a30: rgba(0, 0, 0, 0.3);
+  --black-a50: rgba(0, 0, 0, 0.5);
+  --black-a100: rgb(0, 0, 0);
 
-  --brand: #005ae0;
+  --background: #ebedef;
+  --surface: var(--white-a100);
+  --surface-pressed: var(--gray-15);
+  --surface-selected: var(--blue-10);
+  --surface-highlight: var(--blue-10);
+  --surface-disabled: var(--gray-15);
+  --text-primary: var(--gray-100);
+  --text-secondary: var(--gray-50);
+  --text-tertiary: var(--gray-60);
+  --text-on-color: var(--white-a100);
+  --text-disabled: var(--gray-40);
+  --icon-primary: var(--gray-100);
+  --icon-tertiary: var(--gray-60);
+  --icon-on-color: var(--white-a100);
+  --brand: var(--blue-55);
+  --link: var(--blue-55);
+  --link-pressed: var(--blue-70);
+  --selected: var(--blue-55);
+  --danger: var(--red-55);
+  --danger-pressed: var(--red-70);
+  --danger-text: var(--red-70);
+  --success: var(--green-60);
+  --warning: var(--yellow-60);
+  --informative: var(--blue-55);
+  --divider: var(--gray-15);
+  --border: var(--gray-25);
+  --border-strong: var(--gray-30);
+  --border-selected: var(--blue-55);
+  --border-danger: var(--red-55);
+  /* The unread count. */
+  --badge: var(--red-60);
+  --badge-fg: var(--white-a100);
+
+  --shadow-card: 0 1px 2px rgba(20, 20, 21, 0.06), 0 1px 1px rgba(20, 20, 21, 0.09);
+  --shadow-popover: 0 6px 16px rgba(20, 20, 21, 0.12), 0 2px 6px rgba(20, 20, 21, 0.08);
+  --shadow-sheet: 0 -4px 24px rgba(20, 20, 21, 0.12);
+
+  /* Sender colours, picked by a hash of the name: a solid avatar ground with white initials (dark on yellow), and the
+     name above a bubble, which must read on --surface and --background. */
+  --hue-0-bg: var(--blue-55);   --hue-0-fg: var(--white-a100); --hue-0-name: var(--blue-70);
+  --hue-1-bg: var(--green-70);  --hue-1-fg: var(--white-a100); --hue-1-name: var(--green-70);
+  --hue-2-bg: var(--red-70);    --hue-2-fg: var(--white-a100); --hue-2-name: var(--red-70);
+  --hue-3-bg: var(--yellow-40); --hue-3-fg: var(--gray-100);   --hue-3-name: var(--gray-100);
+  --hue-4-bg: var(--blue-80);   --hue-4-fg: var(--white-a100); --hue-4-name: var(--blue-80);
+  --hue-5-bg: var(--gray-60);   --hue-5-fg: var(--white-a100); --hue-5-name: var(--gray-70);
+
+  /* No ZaUI role yet: pre-canvas values. */
+  --bg-subtle: #f1f4fa;
+  --surface-hover: #e0ebff;
   --accent-hover: color-mix(in srgb, var(--brand), #000000 12%);
-  --text-on-color: #ffffff;
   --accent-busy: #4f86dd;
   --accent-subtle: #e5efff;
   --accent-subtle-fg: #0050c8;
-  --link: #0050c8;
-
-  /* Chat surfaces. */
   --raised-line: #c5d3ea;
   --input: #ffffff;
-  --surface-selected: #e0ebff;
-  --icon: #4b4b54;
   --ghost: #0050c8;
-  --pill: #e9eff8;
   --label: #2e2e33;
   --bubble-in: #eef2f9;
   --bubble-in-line: #dce4f0;
@@ -45,16 +136,6 @@
   --bubble-out-meta: #3d5c8c;
   --bubble-out-pending: #6f9be0;
   --online: #2bc36b;
-  --online-fg: #17703d;
-  --offline: #8b92a3;
-  /* Sender colours: a soft ground and the strong text on it, picked by a hash of the name. The name above a bubble
-     takes --hue-N-name, which is the strong text unless a dark value says otherwise. */
-  --hue-0-bg: #fbe4d5; --hue-0-fg: #8f3a0e; --hue-0-name: #8f3a0e;
-  --hue-1-bg: #ddf0e6; --hue-1-fg: #14663f; --hue-1-name: #14663f;
-  --hue-2-bg: #eadff8; --hue-2-fg: #5b2e97; --hue-2-name: #5b2e97;
-  --hue-3-bg: #fce3ec; --hue-3-fg: #96294f; --hue-3-name: #96294f;
-  --hue-4-bg: #e3e3de; --hue-4-fg: #2e2e33; --hue-4-name: #2e2e33;
-  --hue-5-bg: #cfe1ff; --hue-5-fg: #0050c8; --hue-5-name: #0050c8;
 
   /* Platform tag: which kind of client this chat is on. */
   --tag-desktop-bg: #dbe8ff; --tag-desktop-fg: #0b3a8a;
@@ -65,11 +146,8 @@
   --result-tag-bg: #e9eff8;
   --result-tag-fg: #4b4b54;
   --info-line: #c5d3ea;
-  --danger: #b02a42;
   --danger-subtle: #fdecef;
   --danger-line: #f2b8c3;
-  --success: #1f8a4c;
-  --warning: #a35c00;
 
   --mark-bg: #fff3a3;
   --mark-fg: inherit;
@@ -90,22 +168,19 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  --radius-sm: 6px;
+  --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 18px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
   --radius-pill: 999px;
 
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.06);
-  --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.06);
   --scrim: rgb(23 23 26 / 0.45);
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 120ms;
 
-  --sidebar-width: 220px;
   --list-width: 340px;
   --header-height: 72px;
-  --border-selected: #3d8bff;
 }
 
 @media (min-width: 1440px) {
@@ -118,30 +193,57 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
 
-    --background: #14161b;
-    --bg-subtle: #181b22;
-    --surface-pressed: #1f2430;
-    --surface-hover: #232b3d;
-    --surface: #1c1f26;
-    --border: #2a2f3b;
-    --divider: #2a2f3b;
-    --border-strong: #3a4560;
-    --text-primary: #e8eaf0;
-    --text-secondary: #a3a9b8;
-    --text-tertiary: #8b92a3;
+    --background: #000000;
+    --surface: var(--gray-90);
+    --surface-pressed: var(--gray-80);
+    --surface-selected: var(--blue-90);
+    --surface-highlight: var(--blue-90);
+    --surface-disabled: var(--gray-85);
+    --text-primary: var(--gray-10);
+    --text-secondary: var(--gray-50);
+    --text-tertiary: var(--gray-50);
+    --text-on-color: var(--white-a100);
+    --text-disabled: var(--gray-70);
+    --icon-primary: var(--gray-10);
+    --icon-tertiary: var(--gray-50);
+    --icon-on-color: var(--white-a100);
+    --brand: var(--blue-55);
+    --link: var(--blue-40);
+    --link-pressed: var(--blue-30);
+    --selected: var(--blue-40);
+    --danger: var(--red-40);
+    --danger-pressed: var(--red-30);
+    --danger-text: var(--red-40);
+    --success: var(--green-40);
+    --warning: var(--yellow-40);
+    --informative: var(--blue-40);
+    --divider: var(--gray-85);
+    --border: var(--gray-80);
+    --border-strong: var(--gray-70);
+    --border-selected: var(--blue-40);
+    --border-danger: var(--red-40);
+    --badge: var(--red-40);
+    --badge-fg: var(--black-a100);
 
-    --brand: #0a5fe8;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-popover: 0 6px 16px rgba(0, 0, 0, 0.5);
+    --shadow-sheet: 0 -4px 24px rgba(0, 0, 0, 0.5);
+
+    --hue-0-name: var(--blue-40);
+    --hue-1-name: var(--green-40);
+    --hue-2-name: var(--red-40);
+    --hue-3-name: var(--yellow-40);
+    --hue-4-name: var(--blue-30);
+    --hue-5-name: var(--gray-50);
+
+    --bg-subtle: #181b22;
+    --surface-hover: #232b3d;
     --accent-busy: #1f4a8f;
     --accent-subtle: #1f2a3d;
     --accent-subtle-fg: #cfe1ff;
-    --link: #cfe1ff;
-
     --raised-line: #2f3646;
     --input: #1c1f26;
-    --surface-selected: #232b3d;
-    --icon: #cdd2de;
     --ghost: #cfe1ff;
-    --pill: #232733;
     --label: #cdd2de;
     --bubble-in: #232733;
     --bubble-in-line: #2f3646;
@@ -151,33 +253,19 @@
     --bubble-out-fg: #eaf2ff;
     --bubble-out-meta: #b6cdf5;
     --bubble-out-pending: #5b86c9;
-    --online-fg: #7fe0a6;
-    --offline: #6b7280;
-    --hue-0-bg: #5a3220; --hue-0-fg: #ffd7bf; --hue-0-name: #ffd7bf;
-    --hue-1-bg: #1d4a35; --hue-1-fg: #c4f0d9; --hue-1-name: #7fe0a6;
-    --hue-2-bg: #43296b; --hue-2-fg: #e3d3ff; --hue-2-name: #e3d3ff;
-    --hue-3-bg: #6b2640; --hue-3-fg: #ffd0e0; --hue-3-name: #ff9fbd;
-    --hue-4-bg: #33363f; --hue-4-fg: #e3e3de; --hue-4-name: #e3e3de;
-    --hue-5-bg: #1d3f7a; --hue-5-fg: #cfe1ff; --hue-5-name: #8fbaff;
     --tag-desktop-bg: #1d3f7a; --tag-desktop-fg: #cfe1ff;
     --tag-browser-bg: #1d4a45; --tag-browser-fg: #bff0ea;
-
-      --pressed-bg: #25324b;
-      --pressed-line: #5b8fe0;
-      --result-tag-bg: #2a3042;
-      --result-tag-fg: #cdd2de;
+    --pressed-bg: #25324b;
+    --pressed-line: #5b8fe0;
+    --result-tag-bg: #2a3042;
+    --result-tag-fg: #cdd2de;
     --info-line: #2c3f60;
-    --danger: #ffb3bf;
     --danger-subtle: #3b1f27;
     --danger-line: #6b2c3a;
-    --success: #4ccb7f;
-    --warning: #f0b45a;
 
     --mark-bg: #6b5a00;
     --mark-fg: #fff8d6;
 
-    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
-    --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
     --scrim: rgb(8 9 12 / 0.62);
   }
 }
@@ -185,30 +273,57 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --background: #14161b;
-  --bg-subtle: #181b22;
-  --surface-pressed: #1f2430;
-  --surface-hover: #232b3d;
-  --surface: #1c1f26;
-  --border: #2a2f3b;
-  --divider: #2a2f3b;
-  --border-strong: #3a4560;
-  --text-primary: #e8eaf0;
-  --text-secondary: #a3a9b8;
-  --text-tertiary: #8b92a3;
+  --background: #000000;
+  --surface: var(--gray-90);
+  --surface-pressed: var(--gray-80);
+  --surface-selected: var(--blue-90);
+  --surface-highlight: var(--blue-90);
+  --surface-disabled: var(--gray-85);
+  --text-primary: var(--gray-10);
+  --text-secondary: var(--gray-50);
+  --text-tertiary: var(--gray-50);
+  --text-on-color: var(--white-a100);
+  --text-disabled: var(--gray-70);
+  --icon-primary: var(--gray-10);
+  --icon-tertiary: var(--gray-50);
+  --icon-on-color: var(--white-a100);
+  --brand: var(--blue-55);
+  --link: var(--blue-40);
+  --link-pressed: var(--blue-30);
+  --selected: var(--blue-40);
+  --danger: var(--red-40);
+  --danger-pressed: var(--red-30);
+  --danger-text: var(--red-40);
+  --success: var(--green-40);
+  --warning: var(--yellow-40);
+  --informative: var(--blue-40);
+  --divider: var(--gray-85);
+  --border: var(--gray-80);
+  --border-strong: var(--gray-70);
+  --border-selected: var(--blue-40);
+  --border-danger: var(--red-40);
+  --badge: var(--red-40);
+  --badge-fg: var(--black-a100);
 
-  --brand: #0a5fe8;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-popover: 0 6px 16px rgba(0, 0, 0, 0.5);
+  --shadow-sheet: 0 -4px 24px rgba(0, 0, 0, 0.5);
+
+  --hue-0-name: var(--blue-40);
+  --hue-1-name: var(--green-40);
+  --hue-2-name: var(--red-40);
+  --hue-3-name: var(--yellow-40);
+  --hue-4-name: var(--blue-30);
+  --hue-5-name: var(--gray-50);
+
+  --bg-subtle: #181b22;
+  --surface-hover: #232b3d;
   --accent-busy: #1f4a8f;
   --accent-subtle: #1f2a3d;
   --accent-subtle-fg: #cfe1ff;
-  --link: #cfe1ff;
-
   --raised-line: #2f3646;
   --input: #1c1f26;
-  --surface-selected: #232b3d;
-  --icon: #cdd2de;
   --ghost: #cfe1ff;
-  --pill: #232733;
   --label: #cdd2de;
   --bubble-in: #232733;
   --bubble-in-line: #2f3646;
@@ -218,33 +333,19 @@
   --bubble-out-fg: #eaf2ff;
   --bubble-out-meta: #b6cdf5;
   --bubble-out-pending: #5b86c9;
-  --online-fg: #7fe0a6;
-  --offline: #6b7280;
-  --hue-0-bg: #5a3220; --hue-0-fg: #ffd7bf; --hue-0-name: #ffd7bf;
-  --hue-1-bg: #1d4a35; --hue-1-fg: #c4f0d9; --hue-1-name: #7fe0a6;
-  --hue-2-bg: #43296b; --hue-2-fg: #e3d3ff; --hue-2-name: #e3d3ff;
-  --hue-3-bg: #6b2640; --hue-3-fg: #ffd0e0; --hue-3-name: #ff9fbd;
-  --hue-4-bg: #33363f; --hue-4-fg: #e3e3de; --hue-4-name: #e3e3de;
-  --hue-5-bg: #1d3f7a; --hue-5-fg: #cfe1ff; --hue-5-name: #8fbaff;
   --tag-desktop-bg: #1d3f7a; --tag-desktop-fg: #cfe1ff;
   --tag-browser-bg: #1d4a45; --tag-browser-fg: #bff0ea;
-
   --pressed-bg: #25324b;
   --pressed-line: #5b8fe0;
   --result-tag-bg: #2a3042;
   --result-tag-fg: #cdd2de;
   --info-line: #2c3f60;
-  --danger: #ffb3bf;
   --danger-subtle: #3b1f27;
   --danger-line: #6b2c3a;
-  --success: #4ccb7f;
-  --warning: #f0b45a;
 
   --mark-bg: #6b5a00;
   --mark-fg: #fff8d6;
 
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
   --scrim: rgb(8 9 12 / 0.62);
 }
 
@@ -401,84 +502,13 @@ a {
 
 /* --- App shell ------------------------------------------------------------------------------------ */
 
-.app {
-  display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  height: 100%;
-}
-
-.app-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-3);
-  border-right: 1px solid var(--border);
-  background: var(--bg-subtle);
-  overflow-y: auto;
-}
-
-.app-brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-2);
-  font-size: var(--text-lg);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-.app-brand-mark {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: var(--radius-sm);
-  background: var(--brand);
-  color: var(--text-on-color);
-  font-size: var(--text-sm);
-}
-
-.app-tabs {
-  display: grid;
-  gap: 2px;
-}
-.app-tabs button {
-  justify-content: flex-start;
-  width: 100%;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-.app-tabs button[aria-pressed='true'] {
-  background: var(--surface-pressed);
-  color: var(--text-primary);
-}
-
-.app-sidebar-footer {
-  margin-top: auto;
-  display: grid;
-  gap: var(--space-3);
-  padding: 0 var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-.app-info {
-  display: grid;
-  margin: 0;
-  line-height: 1.6;
-}
-/* The labels stay for screen readers; sighted users read "0.1.0 · darwin · Electron 44" as a line. */
-.sr-only,
-.app-info dt {
+/* Labels for screen readers only. */
+.sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
-}
-.app-info dd {
-  margin: 0;
 }
 
 .app-main {
@@ -486,103 +516,8 @@ a {
   height: 100%;
   overflow: hidden;
 }
-.app-view {
-  height: 100%;
-  overflow-y: auto;
-  padding: var(--space-5) var(--space-6);
-}
-.app-view[data-view='chat'] {
-  padding: 0;
-  overflow: hidden;
-}
-
-/* --- Settings: the theme switch as a segmented control ------------------------------------------- */
-
-.settings-panel fieldset {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.settings-panel legend {
-  padding: 0 0 var(--space-2);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
-}
-.segmented {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-pressed);
-}
-.segmented label {
-  position: relative;
-  display: grid;
-  place-items: center;
-  padding: var(--space-1);
-  border-radius: 4px;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-/* The real radio stays in place (invisible, full-size) so keyboard, screen readers and tests use it. */
-.segmented input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  margin: 0;
-  cursor: pointer;
-}
-.segmented label:has(input:checked) {
-  background: var(--surface);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-card);
-}
-.segmented label:has(input:focus-visible) {
-  outline: 2px solid var(--brand);
-  outline-offset: 1px;
-}
 
 /* --- Shared building blocks ---------------------------------------------------------------------- */
-
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-
-.card-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--space-2);
-}
-.card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-.card-title {
-  font-weight: 600;
-}
-.card-actions {
-  display: flex;
-  gap: var(--space-2);
-}
 
 .status-dot {
   display: inline-block;

@@ -1,7 +1,7 @@
 import type { ThemeSource } from '@shared/ipc/channels/settings';
 
 // Must match --background in the renderer's theme.css (tests/unit/theme-window-background.test.ts pins it); this is what shows before the page paints.
-export const WINDOW_BACKGROUND = { light: '#ffffff', dark: '#14161b' } as const;
+export const WINDOW_BACKGROUND = { light: '#ebedef', dark: '#000000' } as const;
 
 export interface NativeThemeLike {
   themeSource: ThemeSource;
