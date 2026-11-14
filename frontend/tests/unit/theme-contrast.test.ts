@@ -91,6 +91,14 @@ const PAIRS: [fg: string, bg: string][] = [
   // account card (--text-primary and --text-tertiary on --surface).
   ['--text-primary', '--surface-highlight'],
   ['--link-pressed', '--surface-highlight'],
+  // The New chat dialog: a chip's name on the selected ground (--selected is 4.4:1 there in light, so light steps to --link-pressed).
+  ['--chip-fg', '--surface-selected'],
+  ['--chip-fg', '--surface'],
+  // Its Cancel button, the unselected Direct / Group label (--text-tertiary is 4.2:1 on the light gray-15 ground, so --text-muted)
+  // and the result tag. A result row under the pointer is --surface-selected, which is covered above.
+  ['--text-primary', '--surface-pressed'],
+  ['--text-muted', '--surface-pressed'],
+  ['--result-tag-fg', '--result-tag-bg'],
   ...HUES.map((n): [string, string] => [`--hue-${n}-fg`, `--hue-${n}-bg`]),
   ...HUES.flatMap((n): [string, string][] => [
     [`--hue-${n}-name`, '--surface'],

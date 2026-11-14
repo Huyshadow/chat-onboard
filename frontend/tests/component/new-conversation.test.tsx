@@ -162,31 +162,143 @@ describe('New chat dialog: a group', () => {
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Group' }));
     return dialog;
   }
+  const chips = (dialog: HTMLElement) => within(dialog).queryAllByRole('listitem').filter((li) => li.closest('.chat-chips'));
+
+  it('draws each result as a checkbox row and not as a button', async () => {
+    const dialog = await groupDialog();
+    await typeQuery(dialog, 'an');
+    const lena = await within(dialog).findByRole('checkbox', { name: /Lena Ortiz/ });
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(3);
+    expect(within(dialog).queryByRole('button', { name: /Lena Ortiz/ })).toBeNull();
+    expect((lena as HTMLInputElement).checked).toBe(false);
+    expect(lena.closest('label')?.textContent).toMatch(/lena/);
+  });
+
+  it('keeps the direct list as buttons with no checkboxes', async () => {
+    signedIn([]);
+    api.chat.searchUsers.mockResolvedValue(ok({ users: [bob, priya], total: 2 }));
+    const dialog = await openDialog();
+    await typeQuery(dialog, 'an');
+    expect(await within(dialog).findByRole('button', { name: /Bob Tran/ })).toBeTruthy();
+    expect(within(dialog).queryAllByRole('checkbox')).toHaveLength(0);
+  });
+
+  it('checking a result adds exactly one chip, and unchecking takes it away', async () => {
+    const dialog = await groupDialog();
+    await typeQuery(dialog, 'an');
+    const box = (await within(dialog).findByRole('checkbox', { name: /Lena Ortiz/ })) as HTMLInputElement;
+    fireEvent.click(box);
+    expect(box.checked).toBe(true);
+    expect(chips(dialog)).toHaveLength(1);
+    expect(within(chips(dialog)[0]!).getByText('Lena Ortiz')).toBeTruthy();
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+    expect(chips(dialog)).toHaveLength(0);
+  });
+
+  it('removing a chip unchecks its row, which stays in the results', async () => {
+    const dialog = await groupDialog();
+    await typeQuery(dialog, 'an');
+    const box = (await within(dialog).findByRole('checkbox', { name: /Bob Tran/ })) as HTMLInputElement;
+    fireEvent.click(box);
+    expect(box.checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Bob Tran' }));
+    expect(chips(dialog)).toHaveLength(0);
+    expect(box.isConnected).toBe(true);
+    expect((within(dialog).getByRole('checkbox', { name: /Bob Tran/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('keeps a person checked when a new search returns them', async () => {
+    const dialog = await groupDialog();
+    await typeQuery(dialog, 'an');
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Priya Shah/ }));
+    api.chat.searchUsers.mockResolvedValue(ok({ users: [priya, bob], total: 2 }));
+    await typeQuery(dialog, 'pri');
+    await waitFor(() => expect(api.chat.searchUsers).toHaveBeenLastCalledWith({ query: 'pri' }));
+    await waitFor(() => expect(within(dialog).getAllByRole('checkbox')).toHaveLength(2));
+    expect((within(dialog).getByRole('checkbox', { name: /Priya Shah/ }) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByRole('checkbox', { name: /Bob Tran/ }) as HTMLInputElement).checked).toBe(false);
+    expect(chips(dialog)).toHaveLength(1);
+  });
 
   it('needs two people and a name; chips come off again', async () => {
     const dialog = await groupDialog();
     const create = within(dialog).getByRole('button', { name: 'Create group' }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
     await typeQuery(dialog, 'an');
-    fireEvent.click(await within(dialog).findByRole('button', { name: /Lena Ortiz/ }));
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Lena Ortiz/ }));
     expect(within(dialog).getByRole('button', { name: 'Remove Lena Ortiz' })).toBeTruthy();
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Group name' }), { target: { value: 'Hike' } });
     expect(create.disabled).toBe(true);
-    fireEvent.click(await within(dialog).findByRole('button', { name: /Bob Tran/ }));
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Bob Tran/ }));
     expect(create.disabled).toBe(false);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Bob Tran' }));
     expect(create.disabled).toBe(true);
+  });
+
+  it('keeps Create group disabled without a name even with two people', async () => {
+    const dialog = await groupDialog();
+    await typeQuery(dialog, 'an');
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Lena Ortiz/ }));
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Bob Tran/ }));
+    expect((within(dialog).getByRole('button', { name: 'Create group' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('creates the group with the title and the people', async () => {
     api.chat.createConversation.mockResolvedValue(ok({ convId: 12, kind: 'group', title: 'Hike', created: true }));
     const dialog = await groupDialog();
     await typeQuery(dialog, 'an');
-    fireEvent.click(await within(dialog).findByRole('button', { name: /Lena Ortiz/ }));
-    fireEvent.click(await within(dialog).findByRole('button', { name: /Bob Tran/ }));
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Lena Ortiz/ }));
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Bob Tran/ }));
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Group name' }), { target: { value: '  Hike ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create group' }));
     await waitFor(() => expect(api.chat.createConversation).toHaveBeenCalledWith({ kind: 'group', title: 'Hike', members: ['lena', 'bob'] }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.querySelector<HTMLElement>('.chat-layout')?.dataset.pane).toBe('thread');
+  });
+
+  it('gives Close and each chip remove a 44px hit area on a real button', async () => {
+    const dialog = await groupDialog();
+    await typeQuery(dialog, 'an');
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Lena Ortiz/ }));
+    const close = within(dialog).getByRole('button', { name: 'Close' });
+    const remove = within(dialog).getByRole('button', { name: 'Remove Lena Ortiz' });
+    for (const button of [close, remove]) {
+      expect(button.tagName).toBe('BUTTON');
+      expect(button.classList.contains('chat-hit')).toBe(true);
+    }
+    // happy-dom has no layout: the 44px rule on .chat-hit is asserted in tests/unit/new-chat-css.test.ts.
+  });
+});
+
+describe('New chat dialog: the frame', () => {
+  const stub = (): DirectoryPort => ({
+    conversations: vi.fn(async () => ok({ items: [] })),
+    searchUsers: vi.fn(async () => ok({ users: [bob, priya], total: 2 })),
+    createConversation: vi.fn(async () => ok({ convId: 7, kind: 'direct' as const, title: null, created: true })),
+    presence: vi.fn(async () => ok({ online: [] })),
+  });
+
+  it('closes on Cancel, in both kinds', () => {
+    const onClose = vi.fn();
+    render(<NewConversationDialog directory={stub()} directChats={new Map()} onOpen={vi.fn()} onClose={onClose} />);
+    const dialog = screen.getByRole('dialog', { name: 'New conversation' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(within(dialog).queryByRole('button', { name: 'Create group' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Group' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows an online dot only for a person whose presence is known', async () => {
+    const presence = new Map([['bob', true], ['priya', false]]);
+    render(<NewConversationDialog directory={stub()} directChats={new Map()} presence={presence} onOpen={vi.fn()} onClose={vi.fn()} />);
+    const dialog = screen.getByRole('dialog', { name: 'New conversation' });
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Group' }));
+    await typeQuery(dialog, 'an');
+    const bobRow = (await within(dialog).findByRole('checkbox', { name: /Bob Tran/ })).closest('label')!;
+    expect(within(bobRow).getByRole('img', { name: 'Online' })).toBeTruthy();
+    expect(within(dialog.querySelector('li:last-child') as HTMLElement).getByRole('img', { name: 'Offline' })).toBeTruthy();
   });
 });

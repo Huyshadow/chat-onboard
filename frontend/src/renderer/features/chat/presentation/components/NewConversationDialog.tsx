@@ -11,10 +11,13 @@ const MAX_TITLE = 64;
 
 /** "New chat": find a person by name or account, then start a direct chat with one or a group with several.
  * It is search first. There is no list of everyone: a few ranked hits, and how many matched in all. */
-export function NewConversationDialog({ directory, directChats, onOpen, onClose }: {
+export function NewConversationDialog({ directory, directChats, presence, onOpen, onClose }: {
   directory: DirectoryPort;
   /** The direct chats that exist, by the other person's account name. */
   directChats: ReadonlyMap<string, number>;
+  /** Who is online, by account name; a result shows a dot once its person has an answer (the account service only answers
+   * for people the caller already shares a conversation with). Omitted where a platform has none. */
+  presence?: ReadonlyMap<string, boolean>;
   onOpen(convId: number): void;
   onClose(): void;
 }) {
@@ -76,6 +79,9 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
     });
   }
 
+  const isPicked = (id: string) => picked.some((p) => p.id === id);
+  const unpick = (id: string) => setPicked((current) => current.filter((p) => p.id !== id));
+
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.stopPropagation();
@@ -91,9 +97,9 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
       <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="chat-dialog" onKeyDown={onKeyDown}>
         <header className="chat-dialog-head">
           <h2 id={titleId}>New conversation</h2>
-          <button type="button" className="btn-ghost chat-dialog-close" aria-label="Close" onClick={onClose}>
-            <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <path d="M5 5l10 10M15 5 5 15" />
+          <button type="button" className="btn-ghost chat-hit chat-dialog-close" aria-label="Close" onClick={onClose}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6 6 18" />
             </svg>
           </button>
         </header>
@@ -119,8 +125,10 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
                   <li key={p.id} data-hue={hueOf(p.id)}>
                     <span className="chat-avatar" aria-hidden="true">{avatarInitial(p.displayName)}</span>
                     {p.displayName}
-                    <button type="button" className="chat-chip-remove" aria-label={`Remove ${p.displayName}`} onClick={() => setPicked((c) => c.filter((x) => x.id !== p.id))}>
-                      ×
+                    <button type="button" className="chat-hit chat-chip-remove" aria-label={`Remove ${p.displayName}`} onClick={() => unpick(p.id)}>
+                      <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                        <path d="M6 6l12 12M18 6 6 18" />
+                      </svg>
                     </button>
                   </li>
                 ))}
@@ -131,7 +139,13 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
 
         <label className="chat-dialog-field">
           Find people
-          <input ref={searchRef} type="search" role="searchbox" aria-label="Find people" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name or account" autoComplete="off" />
+          <span className="chat-dialog-search">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input ref={searchRef} type="search" role="searchbox" aria-label="Find people" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name or account" autoComplete="off" />
+          </span>
         </label>
 
         <div className="chat-dialog-results" aria-live="polite">
@@ -141,18 +155,31 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
               <ul>
                 {found.users.map((p) => {
                   const chatting = mode === 'direct' && directChats.has(p.id);
-                  const added = picked.some((x) => x.id === p.id);
+                  const person = (
+                    <>
+                      <span className="chat-pick-who">
+                        <span className="chat-avatar" aria-hidden="true">{avatarInitial(p.displayName)}</span>
+                        {presence?.has(p.id) && <span className="chat-presence-dot" role="img" aria-label={presence.get(p.id) ? 'Online' : 'Offline'} data-online={presence.get(p.id)} />}
+                      </span>
+                      <span className="chat-result-text">
+                        <span>{p.displayName}</span>
+                        <span className="chat-meta">{p.id}</span>
+                      </span>
+                    </>
+                  );
                   return (
                     <li key={p.id} data-hue={hueOf(p.id)}>
-                      <button type="button" disabled={busy} onClick={() => choose(p)}>
-                        <span className="chat-avatar" aria-hidden="true">{avatarInitial(p.displayName)}</span>
-                        <span className="chat-result-text">
-                          <span>{p.displayName}</span>
-                          <span className="chat-meta">{p.id}</span>
-                        </span>
-                        {chatting && <span className="chat-result-tag">Already chatting</span>}
-                        {mode === 'group' && added && <span className="chat-result-tag">Added</span>}
-                      </button>
+                      {mode === 'direct' ? (
+                        <button type="button" className="chat-pick" disabled={busy} onClick={() => choose(p)}>
+                          {person}
+                          {chatting && <span className="chat-result-tag">Already chatting</span>}
+                        </button>
+                      ) : (
+                        <label className="chat-pick">
+                          {person}
+                          <input type="checkbox" checked={isPicked(p.id)} disabled={busy || (!isPicked(p.id) && picked.length >= MAX_GROUP_PICKS)} onChange={() => choose(p)} />
+                        </label>
+                      )}
                     </li>
                   );
                 })}
@@ -165,9 +192,12 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
 
         {error && <p role="alert">{error}</p>}
 
-        {mode === 'group' && (
-          <footer className="chat-dialog-foot">
-            <p className="chat-meta">{picked.length < 2 ? 'Pick at least 2 people.' : `${picked.length} people`}</p>
+        <footer className="chat-dialog-foot">
+          {mode === 'group' && <p className="chat-meta">{picked.length < 2 ? 'Pick at least 2 people.' : `${picked.length} people`}</p>}
+          <button type="button" className="chat-dialog-cancel" onClick={onClose}>
+            Cancel
+          </button>
+          {mode === 'group' && (
             <button
               type="button"
               className="btn-primary"
@@ -176,8 +206,8 @@ export function NewConversationDialog({ directory, directChats, onOpen, onClose 
             >
               Create group
             </button>
-          </footer>
-        )}
+          )}
+        </footer>
       </div>
     </div>
   );

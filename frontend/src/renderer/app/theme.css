@@ -107,6 +107,9 @@
   --time-unread: var(--selected);
   --time-unread-hover: var(--link-pressed);
   --time-unread-selected: var(--link-pressed);
+  /* A chip's name in the New chat dialog, on --surface-selected: --selected is 4.4:1 there in light, so light steps to
+     --link-pressed; dark keeps --selected. */
+  --chip-fg: var(--link-pressed);
   /* Muted text drawn straight on --background or on the composer pill (the placeholder, Discard): gray-60 is 4.3:1 on the
      light --background, so light steps to gray-70. */
   --text-muted: var(--gray-70);
@@ -248,6 +251,7 @@
     --badge: var(--red-40);
     --badge-fg: var(--black-a100);
     --time-unread-selected: var(--selected);
+    --chip-fg: var(--selected);
     --text-muted: var(--gray-40);
     --day-pill-bg: var(--surface);
     --day-pill-fg: var(--text-tertiary);
@@ -341,6 +345,7 @@
   --badge: var(--red-40);
   --badge-fg: var(--black-a100);
   --time-unread-selected: var(--selected);
+  --chip-fg: var(--selected);
   --text-muted: var(--gray-40);
   --day-pill-bg: var(--surface);
   --day-pill-fg: var(--text-tertiary);

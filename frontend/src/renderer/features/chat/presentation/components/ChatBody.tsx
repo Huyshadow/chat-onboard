@@ -131,6 +131,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
         <NewConversationDialog
           directory={access.directory}
           directChats={directChats}
+          presence={presence}
           onClose={() => setCreating(false)}
           onOpen={(convId) => {
             reloadTitles();

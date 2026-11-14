@@ -61,6 +61,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
         <NewConversationDialog
           directory={directory}
           directChats={directChats}
+          presence={presence}
           onClose={() => setCreating(false)}
           onOpen={(convId) => {
             noteCreated(convId);
