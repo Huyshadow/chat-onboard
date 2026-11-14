@@ -1,0 +1,118 @@
+{
+  "method": "Static code reading; no user data",
+  "files": [
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/Em8I.js",
+      "bytes": 173413,
+      "sha256": "0fa521bf7198fe6f0dea3a3c3a45d11d06dde66116eecdc65713cb45984c176b",
+      "matching_split_copies": [
+        "mods/znoti/Em8I.js"
+      ]
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/XS0u.js",
+      "bytes": 117562,
+      "sha256": "39c473b679215718337a4e0e55b1d0243604a2dd6571481e56916e6e0dd11202",
+      "matching_split_copies": [
+        "mods/znoti/XS0u.js"
+      ]
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/3OF5.js",
+      "bytes": 2559939,
+      "sha256": "6b90180cee040c7b4fe62957223e768055b9021b7388c6f7a1034898e8168b8b",
+      "matching_split_copies": [
+        "mods/main-startup/3OF5.js"
+      ]
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/bdot.js",
+      "bytes": 14065,
+      "sha256": "6d410cfc5cdbec997c6608985f2b48fed34f71be05a9ef597163884a2fdb8b4f",
+      "matching_split_copies": [
+        "mods/znoti/bdot.js"
+      ]
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/afi_2b.js",
+      "bytes": 16341,
+      "sha256": "6c11355495380b4a76cf476374b605ffe9090dba802120c65cd0174ffe0e94f8",
+      "matching_split_copies": [
+        "mods/znoti/afi_2b.js"
+      ]
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/TeMN.js",
+      "bytes": 803,
+      "sha256": "e39404715fa552c526c720220f8fb75521c8a53db4961a48e81759e02592cb5c",
+      "matching_split_copies": [
+        "mods/znoti/TeMN.js"
+      ]
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/asar/app/package.json",
+      "bytes": 4000,
+      "sha256": "b7eccff1a85224360193d7d4b14aafac4d3f904d9478b579b3f3b1b4a30b4d2d"
+    },
+    {
+      "path": "/Applications/Zalo.app/Contents/Resources/app.asar",
+      "bytes": 183869581,
+      "sha256": "9217d0e419c4f2b89033cf23e89073de0052d7417e6e16270afc2d68e31896d2"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/Cv_2bn.js",
+      "bytes": 5628,
+      "sha256": "a31a5cf1ad752e548acf6f78211527480d37c65d0b5bbded6213d406a6e763b1"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/gogR.js",
+      "bytes": 1219,
+      "sha256": "d31e098d605b40b9f20f190b97ba79ff94456da21872584ec04ae5e7f59738af"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/dThN.js",
+      "bytes": 231629,
+      "sha256": "8a8e60031c0dcb893c00ef3490bea0dbd664587c37ae023d861d7c1a3f68d852"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/fBUP.js",
+      "bytes": 141854,
+      "sha256": "8a9d9b4f342dce06e0e5687989bdd72bb554d18c6f1291bba80e41de8985de14"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/wYG4.js",
+      "bytes": 3659,
+      "sha256": "a0d54ec911a8cd9b273f55ad04fbc841da3387782071b2883f71783040b01ff6"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/fdn9.js",
+      "bytes": 31048,
+      "sha256": "a0415f9779a2fd1f20294ef00a37baf7441d533247ef83c105379a412224eba6"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/RZHG.js",
+      "bytes": 17235,
+      "sha256": "fad81e6589dfc81c10c0b71d62972550b2271735468d73ae282109396102a487"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/all/Qtro.js",
+      "bytes": 4750,
+      "sha256": "ebddfd50a0b10b30883fb3aab3d39b00998fc9b8846728b2a65a5154d5836a39"
+    },
+    {
+      "path": "/private/tmp/zalo-sync-receipts-shared/CdmT.js",
+      "bytes": 330109,
+      "sha256": "8b6820b3c9be91a986c41bc8f3b047357ad8f9d8aefa5dc0c8a247af5d045c7f"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/asar/app/pc-dist/shared-worker.cfeba43a9a8e4e40dda3.js",
+      "bytes": 434296,
+      "sha256": "6304c3fece19686a4a65d46044eca49a6df5fc1f8b4b65064ca5e728ef1aaf53"
+    },
+    {
+      "path": "/private/tmp/claude-501/-Users-lap15231-Desktop-Onboarding-Project-chat-onboard/4ffbaf6f-caf5-42af-9257-795520391232/scratchpad/asar/app/pc-dist/sync-v2-sub-worker.cfeba43a9a8e4e40dda3.js",
+      "bytes": 21939856,
+      "sha256": "7e1709e554104a46873f64ff0d7a40361682f495dff3daf33b42dc75ede50578"
+    }
+  ]
+}

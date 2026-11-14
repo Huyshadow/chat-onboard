@@ -1,0 +1,62 @@
+{
+  "inspection_date": "2026-11-12",
+  "scope": "public unauthenticated static resources; no cookies or authorization headers",
+  "entrypoint": "https://chat.zalo.me/",
+  "declared_build_token": "081738ba2350940a6b28",
+  "resources": [
+    {
+      "url": "https://chat.zalo.me/",
+      "scratch_path": "/private/tmp/zalo-public-web.html",
+      "bytes": 4991,
+      "sha256": "7cb634703d2c766feb074cd195f9db2e47f5554625f88330537514e083f40bc4"
+    },
+    {
+      "url": "https://zalo-chat-static.zadn.vn/v1/render.081738ba2350940a6b28.js",
+      "scratch_path": "/private/tmp/zalo-web-render.js",
+      "bytes": 203673,
+      "sha256": "b9244a51f741d50d7f4cb75d827726f1ee4ffd28672aab7d1bba2ae39dbf5553"
+    },
+    {
+      "url": "https://zalo-chat-static.zadn.vn/v1/dal-worker.081738ba2350940a6b28.js",
+      "scratch_path": "/private/tmp/zalo-web-dal-worker.js",
+      "bytes": 53744,
+      "sha256": "67ff4abff36f1824464b3a781a493552f59ff38d7147cf4277fe13ae528a5c07"
+    },
+    {
+      "url": "https://zalo-chat-static.zadn.vn/v1/lazy/0.c94b307c60405fc53745.js",
+      "scratch_path": "/private/tmp/zalo-web-public/0.c94b307c60405fc53745.js",
+      "bytes": 1903,
+      "sha256": "dd981837fd1e86057e5752deba4e5c0a57aedc074def69316b8733019d23b7f7"
+    },
+    {
+      "url": "https://zalo-chat-static.zadn.vn/v1/lazy/1.c72c0957b455ab70b73c.js",
+      "scratch_path": "/private/tmp/zalo-web-public/1.c72c0957b455ab70b73c.js",
+      "bytes": 16302277,
+      "sha256": "29784a88e51221a64f854b059e49e68707ae58cee7a4114bc722ce028a887bf1"
+    },
+    {
+      "url": "https://zalo-chat-static.zadn.vn/v1/lazy/9.0d5fb520ed26de83653f.js",
+      "scratch_path": "/private/tmp/zalo-web-public/9.0d5fb520ed26de83653f.js",
+      "bytes": 1457,
+      "sha256": "3716c066aa472649a7b2050fc5872d759bd47793a9c800fe111fdd81eee7bf96"
+    },
+    {
+      "url": "https://zalo-chat-static.zadn.vn/v1/lazy/default-embed-render.0f437fad1343714f4897.js",
+      "scratch_path": "/private/tmp/zalo-web-public/default-embed-render.0f437fad1343714f4897.js",
+      "bytes": 946093,
+      "sha256": "d9b8e96d5fba1d18cb992569c57b41b2dbc6b4b1e194bb17cee312cccfe4dfcb"
+    },
+    {
+      "url": "https://zalo-chat-static.zadn.vn/v1/lazy/default-trusted-device-bridge-web-startup.cc5992c1dd3c583c7102.js",
+      "scratch_path": "/private/tmp/zalo-web-public/default-trusted-device-bridge-web-startup.cc5992c1dd3c583c7102.js",
+      "bytes": 10640,
+      "sha256": "6ce43f982ab12d73ee87c3f6377017f7ce598d04e4273b40147b7bd7eb923ec2"
+    },
+    {
+      "url": "https://zalo-chat-static.zadn.vn/v1/lazy/web-startup.a00a02c532982ab4915a.js",
+      "scratch_path": "/private/tmp/zalo-web-public/web-startup.a00a02c532982ab4915a.js",
+      "bytes": 2393291,
+      "sha256": "5dc90183d21e826518884e9b67e74d9d265593816952984e9d4ac0cde132cf01"
+    }
+  ]
+}
