@@ -62,3 +62,30 @@ export interface OutboxEntry {
 export interface PersistedOutboxEntry extends Omit<OutboxEntry, 'attachment'> {
   attachment?: PersistedOutboxAttachment;
 }
+
+/** The reaction frame on a stored message; a message never framed reads `{ frameId: null, frameRev: 0 }`. */
+export interface MessageFrame {
+  frameId: string | null;
+  frameRev: number;
+}
+
+/** A cached conversation for the offline chat list. */
+export interface ConversationRecord {
+  convId: number;
+  kind: 'direct' | 'group';
+  title: string | null;
+  peerUser: string | null;
+  peerName: string | null;
+  memberCount: number;
+  updatedAt: number;
+}
+
+/** A cached reaction asset from the react catalog. */
+export interface ReactRecord {
+  reactId: string;
+  reactKey: string;
+  renderer: string;
+  staticPath: string;
+  animationPath: string | null;
+  sha256: string;
+}

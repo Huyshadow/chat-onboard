@@ -67,7 +67,7 @@ describe('chat database', () => {
     const upgraded = new DatabaseSync(file);
     try {
       applySchema(upgraded);
-      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
     } finally { upgraded.close(); }
     for (let n = 0; n < 2; n++) {
       const db = open();
@@ -86,7 +86,7 @@ describe('chat database', () => {
     }
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
       expect(raw.prepare("SELECT name FROM sqlite_master WHERE name = 'messages_search_order'").get()).toEqual({ name: 'messages_search_order' });
     } finally { raw.close(); }
     expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
@@ -100,7 +100,7 @@ describe('chat database', () => {
     try { expect(again.loadDraft(1)).toEqual({ text: 'fresh' }); }
     finally { again.close(); }
     const raw = new DatabaseSync(file);
-    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 }); }
+    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 }); }
     finally { raw.close(); }
   });
 

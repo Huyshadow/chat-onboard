@@ -1,0 +1,18 @@
+import type { ConversationRecord, MessageFrame, ReactRecord } from '@shared/domain/chat-domain';
+
+/** Reaction frames, the per-conversation event cursor and the offline caches; both storage adapters implement it. */
+export interface ReactionStorage {
+  /** Null when the message is not stored. */
+  frame(convId: number, seq: number): Promise<MessageFrame | null>;
+  /** Stores the frame only when `frameRev` is newer than the stored one; false when stale or the message is not stored. */
+  setFrame(convId: number, seq: number, frameId: string | null, frameRev: number): Promise<boolean>;
+  eventCursor(convId: number): Promise<number>;
+  /** Moves the cursor forward only and returns it; a conversation with no stored state stays at 0. */
+  advanceEventCursor(convId: number, eventSeq: number): Promise<number>;
+  upsertConversations(rows: ConversationRecord[]): Promise<void>;
+  /** Ordered by convId. */
+  conversations(): Promise<ConversationRecord[]>;
+  upsertReacts(rows: ReactRecord[]): Promise<void>;
+  /** Ordered by reactId. */
+  reacts(): Promise<ReactRecord[]>;
+}

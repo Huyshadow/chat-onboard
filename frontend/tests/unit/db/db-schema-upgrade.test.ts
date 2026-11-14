@@ -41,7 +41,7 @@ function fixture() {
   return { file, key, open: () => openChatDatabase({ file, key, log }) };
 }
 describe('supported SQLite profile upgrades', () => {
-  it('reopens encrypted v2 history, outbox, IDs and drafts through v3 without import tables', () => {
+  it('reopens encrypted v2 history, outbox, IDs and drafts through v4 without import tables', () => {
     const f = fixture();
     for (let i = 0; i < 2; i++) {
       const db = f.open();
@@ -53,8 +53,33 @@ describe('supported SQLite profile upgrades', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
-      expect(raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((r) => r.name)).toEqual(['conv_state', 'drafts', 'ids', 'messages', 'outbox']);
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+      expect(raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((r) => r.name)).toEqual(['conv_state', 'conversations', 'drafts', 'ids', 'messages', 'outbox', 'reacts']);
+    } finally { raw.close(); }
+  });
+  it('reopens a real v3 profile as v4 with data intact and the new columns at their defaults', () => {
+    const f = fixture();
+    const v3 = new DatabaseSync(f.file);
+    v3.exec('BEGIN; DROP TABLE draft_tombstones; DROP TABLE draft_migration; PRAGMA user_version = 3; COMMIT');
+    v3.close();
+    for (let i = 0; i < 2; i++) {
+      const db = f.open();
+      try {
+        expect(db.messages('alice', { convId: 1, limit: 10 }).messages.map((m) => [m.seq, m.body, m.state])).toEqual([[1, 'history secret', 'sent'], [null, 'queued secret', 'pending']]);
+        expect(db.load()).toEqual({ convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }], outbox: [{ clientMsgId: 'c2', convId: 1, body: 'queued secret', ts: 101, state: 'pending' }], lastClientId: 42, recentRequests: [['99999999-0000-4000-8000-000000000001', 'c2']] });
+        expect(db.loadDraft(1)).toEqual({ text: 'draft secret' });
+        expect(db.reactions.frame(1, 1)).toEqual({ frameId: null, frameRev: 0 });
+        expect(db.reactions.eventCursor(1)).toBe(0);
+        expect(db.reactions.conversations()).toEqual([]);
+        expect(db.reactions.reacts()).toEqual([]);
+      } finally { db.close(); }
+    }
+    const raw = new DatabaseSync(f.file);
+    try {
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+      expect(raw.prepare('SELECT frame_id, frame_rev FROM messages').all()).toEqual([{ frame_id: null, frame_rev: 0 }]);
+      expect(raw.prepare('SELECT event_cursor FROM conv_state').all()).toEqual([{ event_cursor: 0 }]);
+      expect(() => raw.exec("INSERT INTO conversations VALUES (9, 'channel', NULL, NULL, NULL, 1, 0)")).toThrow(/CHECK/);
     } finally { raw.close(); }
   });
   it('refuses interrupted imports without trusting partial state or changing its marker', () => {

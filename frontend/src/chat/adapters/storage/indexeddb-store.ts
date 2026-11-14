@@ -1,10 +1,22 @@
 import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
-import type { StoredMessage } from '@shared/domain/chat-domain';
+import type { ReactionStorage } from '@chat/application/reaction-storage';
+import type { MessageFrame, StoredMessage } from '@shared/domain/chat-domain';
 import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
 import type { BlobSourceRegistry } from './blob-source-registry';
-import { CHAT_DB_VERSION, committed, done, upgradeChatDb, type ConvRow, type MetaRow, type OutboxRow } from './indexeddb-schema';
+import {
+  CHAT_DB_VERSION,
+  committed,
+  done,
+  upgradeChatDb,
+  type ConversationRow,
+  type ConvRow,
+  type MessageRow,
+  type MetaRow,
+  type OutboxRow,
+  type ReactRow,
+} from './indexeddb-schema';
 
 export interface IndexedDbStoreDeps {
   idb: IDBFactory;
@@ -21,7 +33,7 @@ type WriteOutcome = 'ok' | 'fenced' | 'failed' | 'quota';
 /** The browser refuses a write it has no room for either at once (the put throws) or when the transaction aborts. */
 const isQuota = (err: unknown) => err instanceof DOMException && err.name === 'QuotaExceededError';
 
-export type IndexedDbStore = ChatPersistence & ChatHistory & {
+export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionStorage & {
   close(): void;
   /** Fires once when another connection (a newer tab, `deleteDatabase`) forces this one closed; never for our own `close()`. */
   onClosed(cb: () => void): () => void;
@@ -58,6 +70,19 @@ const copy = (value: PersistenceSnapshot): PersistenceSnapshot => ({
   outbox: new Map([...value.outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
   ids: { last: value.ids.last, recent: new Map(value.ids.recent) },
 });
+
+/** Puts a conv row without losing the event cursor of the row it replaces. */
+function putConvRow(convs: IDBObjectStore, row: ConvRow): void {
+  const existing = convs.get(row.convId) as IDBRequest<ConvRow | undefined>;
+  existing.onsuccess = () => {
+    const eventCursor = existing.result?.eventCursor;
+    convs.put(eventCursor ? { ...row, eventCursor } : row);
+  };
+}
+
+function requireRevision(n: number): void {
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error('invalid revision');
+}
 
 async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<PersistenceSnapshot> {
   const tx = db.transaction(['convs', 'outbox', 'meta'], 'readonly');
@@ -157,7 +182,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
           event.stopPropagation();
         };
       }
-      tx.objectStore('convs').put({ convId: captured.convId, ...captured.proposed } satisfies ConvRow);
+      putConvRow(tx.objectStore('convs'), { convId: captured.convId, ...captured.proposed });
       await finished;
       return 'ok';
     } catch {
@@ -199,7 +224,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
       const convs = tx.objectStore('convs');
-      for (const row of rows.convs) convs.put(row);
+      for (const row of rows.convs) putConvRow(convs, row);
       const outbox = tx.objectStore('outbox');
       outbox.clear();
       for (const row of rows.outbox) outbox.put(row);
@@ -213,6 +238,27 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       finished?.catch(() => undefined);
       return wasFenced() ? 'fenced' : isQuota(err) || isQuota(tx?.error) ? 'quota' : 'failed';
     }
+  }
+
+  /** A serialized, fenced write; `work` queues its requests and returns a reader for the result once committed. */
+  function writeTx<T>(stores: string[], work: (tx: IDBTransaction) => () => T): Promise<T> {
+    return serialize(async () => {
+      const tx = db.transaction(fenced ? [...stores, 'meta'] : stores, 'readwrite', { durability: 'strict' });
+      const finished = committed(tx);
+      const wasFenced = guardEpoch(tx);
+      const result = work(tx);
+      try {
+        await finished;
+      } catch (error) {
+        if (wasFenced()) log.warn('chat.writer_fenced', { epoch });
+        throw error;
+      }
+      return result();
+    });
+  }
+
+  function read<T>(store: string, request: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    return done(request(db.transaction(store, 'readonly').objectStore(store)));
   }
 
   function readPage(convId: number, req: { beforeSeq?: number; limit: number }): Promise<HistoryPage> {
@@ -279,6 +325,63 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     },
     async flush() { await writes; },
     readHistory: readPage,
+    async frame(convId, seq): Promise<MessageFrame | null> {
+      const row = await read('messages', (s) => s.get([convId, seq]) as IDBRequest<MessageRow | undefined>);
+      return row ? { frameId: row.frameId ?? null, frameRev: row.frameRev ?? 0 } : null;
+    },
+    async setFrame(convId, seq, frameId, frameRev) {
+      requireRevision(frameRev);
+      return writeTx(['messages'], (tx) => {
+        let applied = false;
+        const messages = tx.objectStore('messages');
+        const request = messages.get([convId, seq]) as IDBRequest<MessageRow | undefined>;
+        request.onsuccess = () => {
+          const row = request.result;
+          if (!row || frameRev <= (row.frameRev ?? 0)) return;
+          messages.put({ ...row, frameId, frameRev } satisfies MessageRow);
+          applied = true;
+        };
+        return () => applied;
+      });
+    },
+    async eventCursor(convId) {
+      return (await read('convs', (s) => s.get(convId) as IDBRequest<ConvRow | undefined>))?.eventCursor ?? 0;
+    },
+    async advanceEventCursor(convId, eventSeq) {
+      requireRevision(eventSeq);
+      return writeTx(['convs'], (tx) => {
+        let cursor = 0;
+        const convs = tx.objectStore('convs');
+        const request = convs.get(convId) as IDBRequest<ConvRow | undefined>;
+        request.onsuccess = () => {
+          const row = request.result;
+          if (!row) return;
+          cursor = Math.max(row.eventCursor ?? 0, eventSeq);
+          if (cursor !== row.eventCursor) convs.put({ ...row, eventCursor: cursor } satisfies ConvRow);
+        };
+        return () => cursor;
+      });
+    },
+    async upsertConversations(rows) {
+      await writeTx(['conversations'], (tx) => {
+        const store = tx.objectStore('conversations');
+        for (const row of rows) store.put({ ...row } satisfies ConversationRow);
+        return () => undefined;
+      });
+    },
+    conversations() {
+      return read('conversations', (s) => s.getAll() as IDBRequest<ConversationRow[]>);
+    },
+    async upsertReacts(rows) {
+      await writeTx(['reacts'], (tx) => {
+        const store = tx.objectStore('reacts');
+        for (const row of rows) store.put({ ...row } satisfies ReactRow);
+        return () => undefined;
+      });
+    },
+    reacts() {
+      return read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
+    },
     close() { db.close(); },
     onClosed(cb) {
       closedListeners.add(cb);
