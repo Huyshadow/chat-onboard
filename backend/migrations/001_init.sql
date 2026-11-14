@@ -664,3 +664,86 @@ DO $$ BEGIN
         PERFORM setval('conversation_id_seq', GREATEST((SELECT COALESCE(max(conv_id), 0) FROM conversations), 1), false);
     END IF;
 END $$;
+
+-- Reaction Framing (RF-1, docs/superpowers/specs/2026-11-14-reaction-framing-migration-design.md).
+-- One shared frame per message, not one reaction per member: a member picks a frame and everyone
+-- in the chat sees the same one. Purely additive: message_reactions and the reaction_* event kinds
+-- stay as they are, for a possible per-user model later.
+--   - One row per framed message; removing the frame deletes the row, so "no row" = no frame.
+--   - updated_by is the OWNER: only they may replace or remove it, an empty frame is open to any
+--     active member, and an owner who left no longer holds it. That rule needs membership and the
+--     actor, so it lives in Go (domain/reaction Decide), not in a CHECK.
+--   - messages.reaction_revision is the frame revision: 0 = never framed, +1 on every real select
+--     or remove, compared-and-set under the message row's FOR UPDATE lock (the same lock recall
+--     takes, which keeps a frame off a recalled message; recall deletes the frame row).
+--   - The composite FK to reacts stops a row claiming 'heart' while pointing at the 'like' asset,
+--     as in message_reactions. No ON DELETE CASCADE: messages are never deleted.
+CREATE TABLE IF NOT EXISTS message_frames (
+    conv_id     bigint      NOT NULL,
+    message_seq bigint      NOT NULL,
+    react_id    uuid        NOT NULL,
+    react_key   text        NOT NULL,
+    updated_by  text        NOT NULL REFERENCES users (user_id),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (conv_id, message_seq),
+    FOREIGN KEY (conv_id, message_seq) REFERENCES messages (conv_id, seq),
+    FOREIGN KEY (react_id, react_key)  REFERENCES reacts (react_id, react_key)
+);
+
+-- Frame changes go in the same observation log as messages, so a client catches up on both with
+-- one cursor. The kind CHECK is replaced once: the guard reads the CURRENT definition, so a rerun
+-- does nothing. The old CHECK is unnamed in the CREATE above, so it is dropped by looked-up name.
+DO $$
+DECLARE c text;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conrelid = 'observation_events'::regclass
+                     AND conname = 'observation_events_kind_check'
+                     AND pg_get_constraintdef(oid) LIKE '%frame_removed%') THEN
+        FOR c IN SELECT conname FROM pg_constraint
+                  WHERE conrelid = 'observation_events'::regclass AND contype = 'c'
+                    AND pg_get_constraintdef(oid) LIKE '%kind = ANY%' LOOP
+            EXECUTE format('ALTER TABLE observation_events DROP CONSTRAINT %I', c);
+        END LOOP;
+        ALTER TABLE observation_events ADD CONSTRAINT observation_events_kind_check CHECK (kind IN
+            ('message_created', 'reaction_added', 'reaction_removed', 'reactions_cleared',
+             'frame_selected', 'frame_removed'));
+    END IF;
+END $$;
+
+-- A select names the react it put on the message; a remove names none (the frame is gone). The
+-- table CHECK "is_noop OR reaction_revision > 0" already covers frame events: a no-op (picking
+-- the frame that is already there, removing an empty one) still takes an event_seq, keeps the
+-- revision, and observation_events_revision keeps each real change on its own revision.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'observation_events_frame_selected_check'
+                     AND conrelid = 'observation_events'::regclass) THEN
+        ALTER TABLE observation_events ADD CONSTRAINT observation_events_frame_selected_check
+            CHECK (kind <> 'frame_selected' OR (react_key IS NOT NULL AND react_id IS NOT NULL));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'observation_events_frame_removed_check'
+                     AND conrelid = 'observation_events'::regclass) THEN
+        ALTER TABLE observation_events ADD CONSTRAINT observation_events_frame_removed_check
+            CHECK (kind <> 'frame_removed' OR (react_key IS NULL AND react_id IS NULL));
+    END IF;
+END $$;
+
+-- The frame op_id joins the same dedupe namespace as reaction ops: a retried op_id can never
+-- become a second event, whichever kind it was. Rebuilt only when its definition differs, so a
+-- rerun does not rewrite the index; the DO block makes drop and create one step.
+DO $$
+BEGIN
+    IF to_regclass('observation_events_dedupe') IS NULL
+       OR pg_get_indexdef(to_regclass('observation_events_dedupe')) NOT LIKE '%frame_removed%' THEN
+        DROP INDEX IF EXISTS observation_events_dedupe;
+        CREATE UNIQUE INDEX observation_events_dedupe
+            ON observation_events (actor_user, actor_device, client_event_id)
+            WHERE kind IN ('reaction_added', 'reaction_removed', 'frame_selected', 'frame_removed');
+    END IF;
+END $$;
+
+-- "Which frames does this user pick most", for the picker order: real selects only.
+CREATE INDEX IF NOT EXISTS observation_events_frame_usage
+    ON observation_events (actor_user, react_key) WHERE kind = 'frame_selected' AND NOT is_noop;

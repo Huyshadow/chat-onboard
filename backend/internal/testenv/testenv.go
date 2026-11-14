@@ -70,7 +70,7 @@ func PGURL(t *testing.T) string {
 		// observation_events and conv_event_counter are wiped with the messages they describe; the
 		// next Append's register recreates a conversation's counter row at 1.
 		"ALTER TABLE audit_log DISABLE TRIGGER USER",
-		"TRUNCATE observation_events, conv_event_counter, message_reactions, messages, outbox, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
+		"TRUNCATE observation_events, conv_event_counter, message_frames, message_reactions, messages, outbox, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
 		"ALTER TABLE audit_log ENABLE TRIGGER USER",
 		"UPDATE partition_epoch SET epoch = 0",
 	} {

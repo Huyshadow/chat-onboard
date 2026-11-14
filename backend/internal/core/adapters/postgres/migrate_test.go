@@ -120,13 +120,13 @@ func requireConstraints(t *testing.T, conn *pgx.Conn, want map[string]string) {
 	}
 }
 
-// requireEventsTable fails unless observation_events has the shape of spec 5.4: its primary key,
-// three foreign keys, the kind CHECK plus five table CHECKs, and the four indexes. Its
+// requireEventsTable fails unless observation_events has the shape of spec 5.4 plus RF-1: its primary key,
+// three foreign keys, the kind CHECK plus seven table CHECKs (two for frames), and five indexes. Its
 // constraints are unnamed (Postgres names them), so they are counted by type on this table.
 func requireEventsTable(t *testing.T, conn *pgx.Conn) {
 	t.Helper()
 	ctx := context.Background()
-	for typ, want := range map[string]int{"p": 1, "f": 3, "c": 6} {
+	for typ, want := range map[string]int{"p": 1, "f": 3, "c": 8} {
 		var n int
 		if err := conn.QueryRow(ctx,
 			`SELECT count(*) FROM pg_constraint WHERE conrelid = 'observation_events'::regclass AND contype = $1`,
@@ -135,7 +135,7 @@ func requireEventsTable(t *testing.T, conn *pgx.Conn) {
 		}
 	}
 	for _, idx := range []string{"observation_events_dedupe", "observation_events_one_created",
-		"observation_events_revision", "observation_events_usage"} {
+		"observation_events_revision", "observation_events_usage", "observation_events_frame_usage"} {
 		var n int
 		if err := conn.QueryRow(ctx,
 			`SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1`,
