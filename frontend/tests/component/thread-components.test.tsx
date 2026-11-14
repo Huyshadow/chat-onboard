@@ -66,8 +66,11 @@ describe('MessageList: days, runs and the bubble', () => {
 
   it('puts one separator per day, labelled, inside the log', () => {
     render(<MessageList messages={group} actions={{ retry: vi.fn() }} showSenders />);
-    const seps = within(screen.getByRole('log', { name: 'Messages' })).getAllByRole('separator');
-    expect(seps.map((s) => s.textContent)).toEqual(['Yesterday', 'Today']);
+    const log = within(screen.getByRole('log', { name: 'Messages' }));
+    expect(log.getAllByRole('separator')).toHaveLength(2);
+    // Named, so a screen reader says which day starts here.
+    expect(log.getByRole('separator', { name: 'Yesterday' })).toBeTruthy();
+    expect(log.getByRole('separator', { name: 'Today' })).toBeTruthy();
   });
 
   it('names the sender on the first bubble of a run only, and never in a direct chat', () => {
@@ -129,17 +132,24 @@ describe('ThreadHeader', () => {
     expect(onBack).toHaveBeenCalledOnce();
   });
 
-  it('badges Back with the unread count elsewhere, capped at 99+, and with nothing for 0 or none', () => {
-    const { rerender } = render(<ThreadHeader {...props} onBack={() => {}} backUnread={3} />);
-    const badge = screen.getByLabelText('3 unread');
-    expect(badge.textContent).toBe('3');
-    expect(badge.closest('button')!.getAttribute('aria-label')).toBe('Back to conversations');
+  it('describes Back with the unread count elsewhere, capped at 99+, and with nothing for 0 or none', () => {
+    const back = () => screen.getByRole('button', { name: 'Back to conversations' });
+    const described = () => {
+      const id = back().getAttribute('aria-describedby');
+      return id ? document.getElementById(id)?.textContent : null;
+    };
+    const { rerender, container } = render(<ThreadHeader {...props} onBack={() => {}} backUnread={3} />);
+    expect(described()).toBe('3 unread');
+    expect(container.querySelector('.chat-back-badge')!.textContent).toBe('3');
     rerender(<ThreadHeader {...props} onBack={() => {}} backUnread={120} />);
-    expect(screen.getByLabelText('120 unread').textContent).toBe('99+');
+    expect(described()).toBe('99+ unread');
+    expect(container.querySelector('.chat-back-badge')!.textContent).toBe('99+');
     rerender(<ThreadHeader {...props} onBack={() => {}} backUnread={0} />);
-    expect(screen.queryByLabelText(/unread/)).toBeNull();
+    expect(back().hasAttribute('aria-describedby')).toBe(false);
+    expect(container.querySelector('.chat-back-badge')).toBeNull();
     rerender(<ThreadHeader {...props} onBack={() => {}} />);
-    expect(screen.queryByLabelText(/unread/)).toBeNull();
+    expect(back().hasAttribute('aria-describedby')).toBe(false);
+    expect(container.querySelector('.chat-back-badge')).toBeNull();
   });
 });
 

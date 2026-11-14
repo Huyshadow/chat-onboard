@@ -33,7 +33,7 @@ export function MessageList({ messages, actions, showSenders, busy = false, onli
       )}
       {items.map((item, i) =>
         item.kind === 'day' ? (
-          <li key={`day-${i}-${item.key}`} className="chat-day" role="separator">
+          <li key={`day-${i}-${item.key}`} className="chat-day" role="separator" aria-label={item.label}>
             {item.label}
           </li>
         ) : (

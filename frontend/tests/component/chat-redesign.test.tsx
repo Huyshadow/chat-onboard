@@ -43,7 +43,7 @@ describe('ChatPanel layout panes', () => {
     render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     const log = screen.getByRole('log', { name: 'Messages' });
-    expect(within(log).getAllByRole('separator').map((s) => s.textContent)).toEqual(['Yesterday', 'Today']);
+    expect(within(log).getAllByRole('separator').map((s) => s.getAttribute('aria-label'))).toEqual(['Yesterday', 'Today']);
     expect(screen.getAllByTestId('chat-message').map((r) => r.dataset.last)).toEqual(['false', 'true', 'true']);
   });
 
