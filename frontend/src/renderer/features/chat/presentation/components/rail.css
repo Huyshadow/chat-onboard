@@ -49,6 +49,10 @@
   line-height: 18px;
   outline: 0;
 }
+/* The field sits on --background, where gray-60 is 4.3:1 in light: the placeholder uses --text-muted (pair pinned in theme-contrast). */
+.chat-layout .chat-search input[type='search']::placeholder {
+  color: var(--text-muted);
+}
 /* The ghost New chat button: no box until it is hovered. With no search box it sits at the right. */
 .chat-new {
   flex: none;
