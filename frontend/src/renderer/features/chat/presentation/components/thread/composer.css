@@ -4,23 +4,16 @@
 
 .chat-dock {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   flex-shrink: 0;
-  padding: 12px 20px 16px;
-  background: var(--background);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--divider);
+  background: var(--surface);
 }
 .chat-composer {
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
-  padding: 8px 8px 8px 12px;
-  border: 1px solid var(--raised-line);
-  border-radius: 22px;
-  background: var(--input);
-  transition: border-color var(--fast) var(--ease);
-}
-.chat-composer:focus-within {
-  border-color: var(--border-selected);
 }
 .chat-composer textarea {
   /* Grows with its text up to a point, like the composers people already know. */
@@ -28,15 +21,22 @@
   width: 100%;
   min-width: 0;
   field-sizing: content;
-  min-height: 36px;
+  min-height: 40px;
   max-height: 200px;
-  padding: 7px 0;
-  border: none;
-  background: transparent;
+  padding: 9px 16px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background: var(--composer-bg);
   color: var(--text-primary);
   font-size: 15px;
   resize: none;
-  line-height: 22px;
+  line-height: 20px;
+}
+.chat-composer textarea::placeholder {
+  color: var(--text-muted);
+}
+.chat-composer textarea:focus {
+  border-color: var(--border-selected);
 }
 .chat-composer textarea:focus-visible {
   outline: none;
@@ -48,16 +48,16 @@
 .chat-attach,
 .chat-send {
   flex: none;
-  width: 36px;
-  min-height: 36px;
-  height: 36px;
+  width: 40px;
+  min-height: 40px;
+  height: 40px;
   padding: 0;
   border-radius: 50%;
 }
 .chat-attach {
   order: -1;
   border: 0;
-  color: var(--text-secondary);
+  color: var(--icon-tertiary);
 }
 .chat-attach:hover:not(:disabled) {
   background: var(--surface-pressed);
@@ -65,13 +65,16 @@
 .chat-send {
   order: 2;
   border: 0;
+  color: var(--icon-on-color);
 }
-.chat-send svg {
-  width: 16px;
-  height: 16px;
+/* A disabled Send is a flat grey disc, not the brand at half strength. */
+.chat-send:disabled {
+  background: var(--surface-disabled);
+  color: var(--text-disabled);
+  opacity: 1;
 }
 .chat-hint {
-  margin: 0 0 0 14px;
+  margin: 0 0 0 var(--space-4);
   text-align: left;
   font-size: var(--text-sm);
   line-height: 16px;
@@ -80,7 +83,17 @@
 
 @media (max-width: 760px) {
   .chat-dock {
-    padding: var(--space-2) var(--space-3) var(--space-3);
+    padding: var(--space-2) var(--space-2) max(var(--space-2), env(safe-area-inset-bottom));
+  }
+  .chat-composer {
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .chat-attach,
+  .chat-send {
+    width: 44px;
+    min-height: 44px;
+    height: 44px;
   }
   .chat-hint {
     display: none;

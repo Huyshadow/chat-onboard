@@ -35,6 +35,18 @@ describe('ChatPanel layout panes', () => {
     expect(hues[0]).toBe(hues[2]);
   });
 
+  it('separates the days of a thread and shows the avatar only on the last bubble of a run', async () => {
+    signedIn();
+    const day = 86_400_000;
+    const now = Date.now();
+    api.chat.messages.mockResolvedValue(page([msg(1, { ts: now - day }), msg(2, { ts: now - day + 1_000 }), msg(3, { ts: now })]));
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    const log = screen.getByRole('log', { name: 'Messages' });
+    expect(within(log).getAllByRole('separator').map((s) => s.textContent)).toEqual(['Yesterday', 'Today']);
+    expect(screen.getAllByTestId('chat-message').map((r) => r.dataset.last)).toEqual(['false', 'true', 'true']);
+  });
+
   it('puts the unread count and the time on the conversation row', async () => {
     signedIn([conv(1, { unread: 3, preview: 'on my way', lastTs: Date.now() })]);
     render(<ChatPanel access={desktopAccess()} />);

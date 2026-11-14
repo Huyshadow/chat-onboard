@@ -12,7 +12,7 @@
 /* Reserves room until the image or video knows its size, so the list does not jump under the reader. */
 .chat-media {
   display: block;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--surface-pressed);
 }
@@ -43,26 +43,28 @@
 .chat-messages li:focus-within .chat-save {
   opacity: 1;
 }
+/* A file is the bubble's content, not a card inside it: a brand tile with its extension, the name and the size. */
+.chat-bubble > .chat-attachment {
+  margin: var(--space-1) 0;
+}
 .chat-file {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  max-width: 320px;
+  width: 280px;
+  max-width: 100%;
 }
 .chat-badge {
-  min-width: 38px;
-  padding: var(--space-2) var(--space-1);
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
   border-radius: var(--radius-sm);
-  background: var(--accent-subtle);
-  color: var(--accent-subtle-fg);
+  background: var(--brand);
+  color: var(--text-on-color);
   font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.04em;
-  text-align: center;
 }
 .chat-file-text {
   display: grid;
@@ -73,10 +75,34 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--text-md);
   font-weight: 500;
+  line-height: 18px;
 }
+.chat-file-text .chat-meta {
+  color: var(--text-tertiary);
+  line-height: 16px;
+}
+/* The upload's progress: a 4px track in --border with a --brand fill, drawn the same in each engine. */
 .chat-file progress {
+  appearance: none;
   width: 100%;
   height: 4px;
-  accent-color: var(--brand);
+  margin-top: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  color: var(--brand);
+  overflow: hidden;
+}
+.chat-file progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.chat-file progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--brand);
+}
+.chat-file progress::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--brand);
 }

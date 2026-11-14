@@ -102,6 +102,16 @@
   /* The unread count. */
   --badge: var(--red-60);
   --badge-fg: var(--white-a100);
+  /* Muted text drawn straight on --background or on the composer pill (the placeholder, Discard): gray-60 is 4.3:1 on the
+     light --background, so light steps to gray-70. */
+  --text-muted: var(--gray-70);
+  /* The day separator: a translucent pill on light, a --surface chip on dark. */
+  --day-pill-bg: var(--black-a10);
+  --day-pill-fg: var(--text-primary);
+  /* The composer's field: the page ground in light (gray-15 on the white dock), a step up from the dock in dark. */
+  --composer-bg: var(--background);
+  /* The line round a message of yours: blue on light, none on dark. */
+  --mine-line: var(--blue-25);
 
   --shadow-card: 0 1px 2px rgba(20, 20, 21, 0.06), 0 1px 1px rgba(20, 20, 21, 0.09);
   --shadow-popover: 0 6px 16px rgba(20, 20, 21, 0.12), 0 2px 6px rgba(20, 20, 21, 0.08);
@@ -224,6 +234,11 @@
     --border-danger: var(--red-40);
     --badge: var(--red-40);
     --badge-fg: var(--black-a100);
+    --text-muted: var(--gray-40);
+    --day-pill-bg: var(--surface);
+    --day-pill-fg: var(--text-tertiary);
+    --composer-bg: var(--surface-pressed);
+    --mine-line: transparent;
 
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-popover: 0 6px 16px rgba(0, 0, 0, 0.5);
@@ -304,6 +319,11 @@
   --border-danger: var(--red-40);
   --badge: var(--red-40);
   --badge-fg: var(--black-a100);
+  --text-muted: var(--gray-40);
+  --day-pill-bg: var(--surface);
+  --day-pill-fg: var(--text-tertiary);
+  --composer-bg: var(--surface-pressed);
+  --mine-line: transparent;
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-popover: 0 6px 16px rgba(0, 0, 0, 0.5);

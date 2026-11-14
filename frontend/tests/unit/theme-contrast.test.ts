@@ -54,11 +54,18 @@ function contrast(fg: Rgba, bg: Rgba): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
+/** A translucent ground (the light day pill is black-a10) as the screen shows it: composited onto the page ground. */
+function flatten(colour: Rgba, ground: Rgba): Rgba {
+  const a = colour[3];
+  return [0, 1, 2].map((i) => colour[i]! * a + ground[i]! * (1 - a)).concat(1) as unknown as Rgba;
+}
+
 const HUES = [0, 1, 2, 3, 4, 5];
 
 // Pairs the chat draws. --text-secondary (gray-50) is the canvas's exact value at 3.1:1 in light, so it is kept for
 // optional text only and is not listed; muted text that must be read uses --text-tertiary. Muted text never sits on the
-// light --background directly (the canvas forbids body copy there; the day separator sits on a --surface chip).
+// light --background directly (gray-60 is 4.3:1 there): --text-muted (gray-70 in light) is for text drawn straight on
+// --background or on the composer pill, and the day separator has its own pair, whose ground may be translucent.
 const PAIRS: [fg: string, bg: string][] = [
   ['--text-primary', '--surface'],
   ['--text-primary', '--background'],
@@ -69,6 +76,12 @@ const PAIRS: [fg: string, bg: string][] = [
   ['--badge-fg', '--badge'],
   ['--link', '--surface'],
   ['--danger-text', '--surface'],
+  ['--danger-text', '--background'],
+  ['--link-pressed', '--background'],
+  ['--text-muted', '--background'],
+  ['--text-muted', '--composer-bg'],
+  ['--text-primary', '--composer-bg'],
+  ['--day-pill-fg', '--day-pill-bg'],
   ...HUES.map((n): [string, string] => [`--hue-${n}-fg`, `--hue-${n}-bg`]),
   ...HUES.flatMap((n): [string, string][] => [
     [`--hue-${n}-name`, '--surface'],
@@ -87,7 +100,8 @@ describe('text contrast is at least 4.5:1', () => {
     describe(theme, () => {
       it.each(PAIRS)('%s on %s', (fg, bg) => {
         const body = block(selector);
-        expect(contrast(parse(resolve(body, fg)), parse(resolve(body, bg)))).toBeGreaterThanOrEqual(4.5);
+        const ground = parse(resolve(body, '--background'));
+        expect(contrast(parse(resolve(body, fg)), flatten(parse(resolve(body, bg)), ground))).toBeGreaterThanOrEqual(4.5);
       });
     });
   }

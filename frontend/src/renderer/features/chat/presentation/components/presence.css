@@ -24,7 +24,7 @@
 .chat-convs button[aria-current='true'] .chat-presence-dot {
   border-color: var(--surface-selected);
 }
-/* "● Active now" / "○ Offline" after "Direct message" in the thread header. The words are the cue; colour backs them up. */
+/* A dot and "Active now" / "Offline" after "Direct message" in the thread header. The words are the cue; colour backs them up. */
 .chat-presence {
   margin-left: var(--space-2);
   white-space: nowrap;
@@ -33,7 +33,20 @@
   content: '·';
   margin-right: var(--space-2);
 }
-.chat-presence[data-online='true'] {
-  color: var(--online);
-  font-weight: 600;
+.chat-presence-mark {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 2px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.chat-presence[data-online='true'] .chat-presence-mark {
+  background: var(--success);
+}
+@media (max-width: 760px) {
+  /* On the brand header the offline dot is a white one. */
+  .chat-presence-mark {
+    background: var(--white-a50);
+  }
 }

@@ -16,7 +16,7 @@
   background: var(--surface-pressed);
   color: var(--text-secondary);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 /* A sender's colour: their avatar, and their name above the first bubble of a run. */
 [data-hue='0'] { --hue-bg: var(--hue-0-bg); --hue-fg: var(--hue-0-fg); --hue-name: var(--hue-0-name); }

@@ -303,6 +303,24 @@ describe('browser chat screen', () => {
       await waitFor(() => expect(container.querySelector<HTMLElement>('.chat-layout')!.dataset.pane).toBe('list'));
     });
 
+    it('names senders in a group thread but not in a direct one', async () => {
+      const both: WebChatSnapshot = {
+        ...online, conversations: [1, 5],
+        messages: [
+          { key: '1:1', convId: 1, seq: 1, sender: 'bob', body: 'hi alice', ts: Date.now(), state: 'sent', attachment: null },
+          { key: '5:1', convId: 5, seq: 1, sender: 'carol', body: 'hike on sunday', ts: Date.now(), state: 'sent', attachment: null },
+        ],
+      };
+      render(<WebChat createDirectory={() => stub({ conversations: async () => ok({ items: titled }) })} access={access(staticApi(both))} auth={restored()} pollMs={60_000} />);
+      const names = () => Array.from(document.querySelectorAll('.chat-messages .chat-sender:not(.sr-only)')).map((n) => n.textContent);
+      fireEvent.click(await screen.findByRole('button', { name: /Bob Tran/ }));
+      await within(await screen.findByRole('log', { name: 'Messages' })).findByText('hi alice');
+      expect(names()).toEqual([]);
+      fireEvent.click(list().getByRole('button', { name: /Weekend hike/ }));
+      await within(screen.getByRole('log', { name: 'Messages' })).findByText('hike on sunday');
+      expect(names()).toEqual(['carol']);
+    });
+
     it('New chat opens the dialog, creates a chat and selects it, and a send goes into it', async () => {
       const sent: { action: WebAction; convId: number | undefined }[] = [];
       const api: Api = { snapshot: async () => online, action: async (action, convId) => { sent.push({ action, convId }); return online; } };
