@@ -16,7 +16,9 @@
   flex-direction: column;
   width: min(440px, 100%);
   max-height: 100%;
-  overflow: hidden;
+  /* In a very short window (a phone keyboard) the card scrolls, and the header and the footer stay pinned to its edges. */
+  overflow-x: hidden;
+  overflow-y: auto;
   border-radius: 16px;
   background: var(--surface);
   box-shadow: var(--shadow-popover);
@@ -27,13 +29,17 @@
 }
 .chat-dialog > .chat-dialog-results {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 96px;
 }
 .chat-dialog-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   padding: 16px 16px 12px 20px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
 }
 .chat-dialog-head h2 {
   flex-grow: 1;
@@ -174,6 +180,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+  /* Three rows, then the chips scroll: up to 100 people can be picked and must not push the footer out. */
+  max-height: 112px;
+  overflow-y: auto;
 }
 .chat-chips li {
   display: inline-flex;
@@ -329,6 +338,10 @@
   gap: var(--space-2);
   padding-block: 12px 16px;
   border-top: 1px solid var(--divider);
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface);
 }
 .chat-dialog-foot .chat-meta {
   margin-right: auto;

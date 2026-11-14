@@ -21,8 +21,8 @@ describe('New chat dialog styles', () => {
   });
 
   it('draws the controls at the canvas size: Close 36px, chip remove 24px', () => {
-    expect(rule('.chat-dialog-close')).toMatch(/height:\s*36px/);
-    expect(rule('.chat-chip-remove')).toMatch(/height:\s*24px/);
+    expect(rule('.chat-dialog-close')).toMatch(/(?<![-\w])height:\s*36px/);
+    expect(rule('.chat-chip-remove')).toMatch(/(?<![-\w])height:\s*24px/);
   });
 
   it('puts the search placeholder on --text-muted, the field being on --background', () => {
@@ -33,7 +33,7 @@ describe('New chat dialog styles', () => {
   it('fills the window as a sheet below 560px', () => {
     const sheet = rule('.chat-dialog', css.indexOf('@media (max-width: 559px)'));
     expect(sheet).toMatch(/width:\s*100%/);
-    expect(sheet).toMatch(/height:\s*100%/);
+    expect(sheet).toMatch(/(?<![-\w])height:\s*100%/);
     expect(sheet).toMatch(/border-radius:\s*0/);
   });
 
@@ -41,6 +41,19 @@ describe('New chat dialog styles', () => {
     expect(rule('.chat-dialog')).toMatch(/border-radius:\s*16px/);
     expect(rule('.chat-dialog')).toMatch(/box-shadow:\s*var\(--shadow-popover\)/);
     expect(rule('.chat-dialog-scrim')).toMatch(/background:\s*var\(--black-a50\)/);
+  });
+
+  it('keeps the footer reachable: chips are capped, the card scrolls, header and footer stay pinned', () => {
+    expect(rule('.chat-chips')).toMatch(/max-height:\s*\d+px/);
+    expect(rule('.chat-chips')).toMatch(/overflow-y:\s*auto/);
+    expect(rule('.chat-dialog')).toMatch(/overflow-y:\s*auto/);
+    expect(rule('.chat-dialog > .chat-dialog-results')).toMatch(/min-height:\s*[1-9]\d*px/);
+    for (const part of ['.chat-dialog-head', '.chat-dialog-foot']) {
+      expect(rule(part)).toMatch(/position:\s*sticky/);
+      expect(rule(part)).toMatch(/background:\s*var\(--surface\)/);
+    }
+    expect(rule('.chat-dialog-foot')).toMatch(/bottom:\s*0/);
+    expect(rule('.chat-dialog-head')).toMatch(/top:\s*0/);
   });
 
   it('uses tokens for every colour', () => {
