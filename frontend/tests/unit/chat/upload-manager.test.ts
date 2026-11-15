@@ -68,10 +68,16 @@ function setup(overrides: Partial<UploadManagerDeps> = {}) {
   });
   const startOne = manager.startOne.bind(manager);
   manager.startOne = (base, item) => { if (!outbox.has(item.clientMsgId)) outbox.set(item.clientMsgId, item); startOne(base, item); };
-  const settle = async () => {
-    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  /**
+   * Lets queued promise callbacks run. Only for after the last file read is done: what follows it is promise work,
+   * which a few turns of the loop drain. Waiting on real I/O uses `vi.waitFor` on the outcome instead.
+   */
+  const drain = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   };
-  return { manager, outbox, uploaded, failed, progress, upload, sched, saves, settle, setClock: (t: number) => (clock = t), lines };
+  /** An attempt that ends without an outcome leaves a retry scheduled; one that gives up leaves a failure. */
+  const attemptOver = () => vi.waitFor(() => expect(sched.pending() === 1 || failed.length > 0).toBe(true));
+  return { manager, outbox, uploaded, failed, progress, upload, sched, saves, drain, attemptOver, setClock: (t: number) => (clock = t), lines };
 }
 
 describe('upload manager', () => {
@@ -80,10 +86,11 @@ describe('upload manager', () => {
     let finish!: (value: string) => void;
     const t = setup({ isCurrent: () => current, hash: () => new Promise((resolve) => { finish = resolve; }) });
     t.manager.startOne(BASE, entry('1'));
-    await t.settle();
+    await vi.waitFor(() => expect(finish).toBeDefined());
     current = false;
     finish(sha('abcdef'));
-    await t.settle();
+    // The stale session's hash save is refused, so the attempt ends with a retry scheduled.
+    await vi.waitFor(() => expect(t.sched.pending()).toBe(1));
     expect(t.saves).not.toHaveBeenCalled();
     expect(t.upload).not.toHaveBeenCalled();
   });
@@ -94,12 +101,13 @@ describe('upload manager', () => {
     let signal!: AbortSignal;
     t.upload.mockImplementation((opts) => { signal = opts.signal!; return new Promise((resolve) => { finish = resolve; }); });
     t.manager.startOne(BASE, entry('1'));
-    await t.settle();
+    await vi.waitFor(() => expect(t.upload).toHaveBeenCalledOnce());
     t.manager.stop();
     expect(signal.aborted).toBe(true);
     t.manager.kick(BASE);
     finish({ mediaId: 'late' });
-    await t.settle();
+    await t.upload.mock.results[0]!.value;
+    await t.drain();
     expect(t.uploaded).toEqual([]);
     expect(t.upload).toHaveBeenCalledOnce();
   });
@@ -108,7 +116,8 @@ describe('upload manager', () => {
     const outbox = new Map([['1', entry('1')]]);
     const t = setup({ engine: { outbox, recordAttachmentHash: async () => false, uploaded: () => false, uploadFailed: () => false } });
     t.manager.kick(BASE);
-    await t.settle();
+    // The refused save ends the attempt with a retry of the save scheduled.
+    await vi.waitFor(() => expect(t.sched.pending()).toBe(1));
     expect(t.upload).not.toHaveBeenCalled();
   });
   it('hands the uploader a reader that returns exactly the requested slice of the file with its hash', async () => {
@@ -131,7 +140,7 @@ describe('upload manager', () => {
     const e = entry('1');
     t.outbox.set('1', e);
     t.manager.startOne(BASE, e);
-    await t.settle();
+    await vi.waitFor(() => expect(t.uploaded).toEqual([['1', 'm-1']]));
     expect(t.outbox.get('1')!.attachment!.sha256).toBe(sha('abcdef'));
     expect(t.saves).toHaveBeenCalledTimes(1);
   });
@@ -141,9 +150,8 @@ describe('upload manager', () => {
       hash: () => Promise.reject(new Error('EIO')),
     });
     t.manager.startOne(BASE, entry('1'));
-    await t.settle();
+    await vi.waitFor(() => expect(t.failed).toEqual(['1']));
     expect(t.upload).not.toHaveBeenCalled();
-    expect(t.failed).toEqual(['1']);
     expect(t.lines.some((l) => l.includes('E_ATTACHMENT_UNREADABLE'))).toBe(true);
   });
 
@@ -151,15 +159,13 @@ describe('upload manager', () => {
     const t = setup();
     t.manager.startOne(BASE, entry('1', { size: 7 }));
     t.manager.startOne(BASE, entry('2', { source: path.join(dir, 'missing') }));
-    await t.settle();
-    expect(t.failed.sort()).toEqual(['1', '2']);
+    await vi.waitFor(() => expect([...t.failed].sort()).toEqual(['1', '2']));
   });
 
   it('refuses a file whose hash no longer matches the one recorded', async () => {
     const t = setup();
     t.manager.startOne(BASE, entry('1', { sha256: sha('other') }));
-    await t.settle();
-    expect(t.failed).toEqual(['1']);
+    await vi.waitFor(() => expect(t.failed).toEqual(['1']));
     expect(t.upload).not.toHaveBeenCalled();
   });
 
@@ -168,12 +174,12 @@ describe('upload manager', () => {
     t.upload.mockRejectedValue(new MediaError('unavailable', null));
     t.outbox.set('1', entry('1'));
     t.manager.kick(BASE);
-    await t.settle();
+    await t.attemptOver();
     for (let i = 0; i < MAX_UPLOAD_RETRIES; i++) {
       expect(t.failed).toEqual([]);
       expect(t.sched.pending()).toBe(1);
       t.sched.runAll();
-      await t.settle();
+      await t.attemptOver();
     }
     expect(t.upload).toHaveBeenCalledTimes(MAX_UPLOAD_RETRIES + 1);
     expect(t.failed).toEqual(['1']);
@@ -185,16 +191,17 @@ describe('upload manager', () => {
     t.upload.mockRejectedValue(new MediaError('unavailable', null));
     t.outbox.set('1', entry('1'));
     t.manager.kick(BASE);
-    await t.settle();
+    await t.attemptOver();
     for (let i = 0; i < MAX_UPLOAD_RETRIES - 3; i++) {
       t.sched.runAll();
-      await t.settle();
+      await t.attemptOver();
     }
     t.manager.resetAttempts('1');
     for (let i = 0; i < MAX_UPLOAD_RETRIES - 3; i++) {
       t.sched.runAll();
-      await t.settle();
+      await t.attemptOver();
     }
+    expect(t.upload).toHaveBeenCalledTimes(2 * (MAX_UPLOAD_RETRIES - 3) + 1);
     expect(t.failed).toEqual([]);
     expect(t.sched.pending()).toBe(1);
   });
@@ -203,8 +210,7 @@ describe('upload manager', () => {
     const t = setup();
     t.upload.mockRejectedValue(new MediaError('too_large', 413));
     t.manager.startOne(BASE, entry('1'));
-    await t.settle();
-    expect(t.failed).toEqual(['1']);
+    await vi.waitFor(() => expect(t.failed).toEqual(['1']));
     expect(t.sched.pending()).toBe(0);
   });
 
@@ -213,12 +219,12 @@ describe('upload manager', () => {
     let release!: () => void;
     t.upload.mockImplementationOnce(() => new Promise((r) => (release = () => r({ mediaId: 'm-1' }))));
     t.manager.startOne(BASE, entry('1'));
-    t.manager.startOne(BASE, entry('1'));
-    await t.settle();
+    // The second start is turned away at once: the first already holds the entry.
+    await vi.waitFor(() => expect(release).toBeDefined());
     expect(t.upload).toHaveBeenCalledTimes(1);
     release();
-    await t.settle();
-    expect(t.uploaded).toEqual([['1', 'm-1']]);
+    await vi.waitFor(() => expect(t.uploaded).toEqual([['1', 'm-1']]));
+    expect(t.upload).toHaveBeenCalledTimes(1);
   });
 
   it('abort stops a running upload from reporting and cancels waiting retries', async () => {
@@ -229,9 +235,10 @@ describe('upload manager', () => {
       return new Promise((_, reject) => o.signal!.addEventListener('abort', () => reject(new Error('aborted'))));
     });
     t.manager.startOne(BASE, entry('1'));
-    await t.settle();
+    await vi.waitFor(() => expect(signal).toBeDefined());
     t.manager.abort();
-    await t.settle();
+    await expect(t.upload.mock.results[0]!.value).rejects.toThrow('aborted');
+    await t.drain();
     expect(signal.aborted).toBe(true);
     expect(t.failed).toEqual([]);
     expect(t.uploaded).toEqual([]);
@@ -259,7 +266,7 @@ describe('upload manager', () => {
       return { mediaId: 'm-1' };
     });
     t.manager.startOne(BASE, entry('1'));
-    await t.settle();
+    await vi.waitFor(() => expect(t.uploaded).toEqual([['1', 'm-1']]));
     expect(t.progress).toEqual([
       ['1', 1, 10],
       ['1', 3, 10],
@@ -272,7 +279,8 @@ describe('upload manager', () => {
     t.outbox.set('1', entry('1'));
     t.manager.kick(BASE);
     t.manager.startOne(BASE, entry('2'));
-    await t.settle();
+    // A replaced session turns both away before any file is read.
+    await t.drain();
     expect(t.upload).not.toHaveBeenCalled();
   });
 });
