@@ -7,6 +7,8 @@ export interface OutboxOp {
   attempts: number;
   // Op id of the in-flight op this one waits for; null once its base_revision is final.
   dependsOn: string | null;
+  // Set on the one resend a CONFLICT allows (new op_id, server revision). A second CONFLICT fails it.
+  retried?: true;
 }
 
 export interface MessageState {
@@ -38,8 +40,9 @@ export interface ReferenceStore {
   // Stores o and, in the same write, deletes the op `replaces` (the coalescing swap).
   putOp(o: OutboxOp, replaces?: string): boolean;
   updateOp(opId: string, patch: Partial<OutboxOp>): boolean;
-  // Merges the message state (never lowering its revision) and deletes the op: an ACK, or a CONFLICT's current state.
-  settleOp(opId: string, convId: string, messageSeq: number, frame: MessageState): boolean;
+  // Merges the message state (never lowering its revision) and deletes the op: an ACK, or a REJECT's current state.
+  // `keep` is written in the same step in the op's place: the CONFLICT retry, or the op itself marked FAILED.
+  settleOp(opId: string, convId: string, messageSeq: number, frame: MessageState, keep?: OutboxOp): boolean;
   // Merges fetched message rows and the events' message states, sets the cursor and removes the reconciled ops,
   // all in one write. `fetched` carries a message the client had to fetch first (an uncached old message).
   applyEvents(
@@ -86,10 +89,12 @@ export function createReferenceStore(initial: Partial<StoreSnapshot> = {}): Refe
       ops.set(opId, { ...current, ...structuredClone(patch) });
       return true;
     },
-    settleOp(opId, convId, messageSeq, frame) {
+    settleOp(opId, convId, messageSeq, frame, keep) {
       if (refuse('settleOp')) return false;
       mergeMessage(messageKey(convId, messageSeq), frame);
-      ops.delete(opId);
+      // Same id: overwrite in place, so the op keeps its position in the store order.
+      if (keep?.op.op_id !== opId) ops.delete(opId);
+      if (keep) ops.set(keep.op.op_id, structuredClone(keep));
       return true;
     },
     applyEvents(convId, events, nextCursor, reconcileOpIds, fetched = []) {

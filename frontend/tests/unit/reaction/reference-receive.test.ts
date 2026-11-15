@@ -310,9 +310,10 @@ describe('reference client receive path', () => {
     toB.hold = () => false;
     for (const f of toB.held.splice(0)) toB.deliver(f);
     await settle(a, b);
-    expect(server.core.inspect().received.map((r) => r.outcome)).toEqual(['APPLIED', 'CONFLICT']);
-    expect(b.frameOf('c1', 1)).toEqual({ frameId: 'love@1', revision: 1, status: 'confirmed' });
-    expect(b.stats().outboxSize).toBe(0);
+    // A owns the frame now, so B's tap is refused (owner rule) and B shows A's frame as failed.
+    expect(server.core.inspect().received.map((r) => r.outcome)).toEqual(['APPLIED', 'FORBIDDEN']);
+    expect(b.frameOf('c1', 1)).toEqual({ frameId: 'love@1', revision: 1, status: 'failed' });
+    expect(b.stats().outboxSize).toBe(1);
   });
 
   it('fetches an uncached message before applying its event and never downgrades it', async () => {
@@ -413,7 +414,7 @@ describe('reference client receive path', () => {
     expect(seen).toEqual([{ frameId: 'love@1', revision: 1, status: 'confirmed' }]);
   });
 
-  it('two devices of one user select different frames at the same instant: one APPLIED, one CONFLICT, both converge', async () => {
+  it('two devices of one user select at the same instant: the CONFLICT loser retries on its own frame, both converge', async () => {
     for (const seed of [1, 2, 3, 4, 5]) {
       const clock = createFakeScheduler();
       const server = createServer(seed, clock);
@@ -429,18 +430,23 @@ describe('reference client receive path', () => {
       two.select('c1', 1, 'fire@1');
       await settle(one, two);
 
-      const outcomes = server.core.inspect().received.map((r) => r.outcome);
-      expect(outcomes.sort()).toEqual(['APPLIED', 'CONFLICT']);
+      // Same user, so the frame is the loser's own: its one retry on revision 1 applies and its choice wins.
+      const received = server.core.inspect().received;
+      expect(received.map((r) => r.outcome)).toEqual(['APPLIED', 'CONFLICT', 'APPLIED']);
+      const loser = received[1]?.actor.deviceId === devA.deviceId ? 'love@1' : 'fire@1';
       const top = server.core.inspect().frames.get('c1:1') as MessageState;
-      expect(top.revision).toBe(1);
+      expect(top).toEqual({ frameId: loser, revision: 2 });
       for (const c of [one, two]) {
         expect(c.frameOf('c1', 1)).toEqual(confirmedView(top));
-        expect(c.stats()).toMatchObject({ outboxSize: 0, eventCursor: SEEDED + 1, playCalls: 0 });
+        expect(c.stats()).toMatchObject({ outboxSize: 0, eventCursor: SEEDED + 2, playCalls: 0 });
       }
-      // Each device shows its own pending choice, then the server's frame: never the other device's
-      // event over its own pending tap.
-      expect(seenOne).toEqual([{ frameId: 'love@1', revision: 0, status: 'pending' }, confirmedView(top)]);
-      expect(seenTwo).toEqual([{ frameId: 'fire@1', revision: 0, status: 'pending' }, confirmedView(top)]);
+      // Each device shows its own pending choice first and ends on the server's frame; the loser stays
+      // pending through its retry and never shows the other device's frame over its own tap.
+      for (const [seen, mine] of [[seenOne, 'love@1'], [seenTwo, 'fire@1']] as const) {
+        expect(seen[0]).toEqual({ frameId: mine, revision: 0, status: 'pending' });
+        expect(seen.at(-1)).toEqual(confirmedView(top));
+        if (mine === loser) expect(seen.slice(0, -1).every((v) => v.frameId === mine && v.status === 'pending')).toBe(true);
+      }
     }
   });
 

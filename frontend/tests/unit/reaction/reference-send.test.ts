@@ -39,6 +39,17 @@ function arrivals(server: SpecServer, deviceId = me.deviceId) {
   return server.core.inspect().received.filter((r) => r.actor.deviceId === deviceId);
 }
 
+function peerRemove(opId: string, base: number, seq = 1): WireOp {
+  return {
+    schema_version: 1,
+    type: 'FRAME_REMOVE',
+    op_id: opId,
+    conversation_id: 'c1',
+    message_seq: String(seq),
+    base_revision: String(base),
+  };
+}
+
 function peerSelect(opId: string, frameId: string, base: number, seq = 1): FrameSelectOp {
   return {
     schema_version: 1,
@@ -140,52 +151,111 @@ describe('reference client send path', () => {
     expect(gaps[3]).toBeGreaterThanOrEqual(2400 * 0.8 - 2 * JITTER_MS);
   });
 
-  it('rolls back to the server frame and revision on CONFLICT', async () => {
+  /** Peer sets and removes the frame on message 1: empty again, at revision base + 2, owned by nobody. */
+  function peerChurn(server: SpecServer, tag: string, base: number) {
+    server.core.apply(peer, peerSelect(`${tag}-s`, 'fire@1', base), 0);
+    server.core.apply(peer, peerRemove(`${tag}-r`, base + 1), 0);
+  }
+
+  /** Steps virtual time until `n` ops from this device have reached the server. */
+  function untilArrivals(clock: ReturnType<typeof createFakeScheduler>, server: SpecServer, n: number) {
+    for (let t = 0; t < 10_000 && arrivals(server).length < n; t += 1) clock.advance(1);
+    expect(arrivals(server)).toHaveLength(n);
+  }
+
+  it('retries a CONFLICT once, with a new op id on the server revision, and wins on an empty frame', async () => {
     const { client, server } = await setup();
-    server.core.apply(peer, peerSelect('peer-1', 'fire@1', 0), 0);
+    peerChurn(server, 'p1', 0);
     client.select('c1', 1, 'love@1');
     await client.quiesce();
-    expect(arrivals(server).map((r) => r.outcome)).toEqual(['CONFLICT']);
-    expect(client.frameOf('c1', 1)).toEqual({ frameId: 'fire@1', revision: 1, status: 'confirmed' });
+    const got = arrivals(server);
+    expect(got.map((r) => r.outcome)).toEqual(['CONFLICT', 'APPLIED']);
+    expect(got[1]?.op.op_id).not.toBe(got[0]?.op.op_id);
+    expect(got[1]?.op).toMatchObject({ type: 'FRAME_SELECT', frame_asset_id: 'love@1', base_revision: '2' });
+    expect(client.frameOf('c1', 1)).toEqual({ frameId: 'love@1', revision: 3, status: 'confirmed' });
     expect(client.stats().outboxSize).toBe(0);
   });
 
-  it('fails (never rebases) the dependent op of a conflicted op and shows the server frame as failed', async () => {
+  it("shows the owner's frame as failed on FORBIDDEN, without a retry", async () => {
     const { client, server, store } = await setup();
     server.core.apply(peer, peerSelect('peer-1', 'fire@1', 0), 0);
     client.select('c1', 1, 'love@1');
-    client.select('c1', 1, 'clap@1');
     await client.quiesce();
-    expect(arrivals(server)).toHaveLength(1);
+    expect(arrivals(server).map((r) => r.outcome)).toEqual(['FORBIDDEN']);
     expect(client.frameOf('c1', 1)).toEqual({ frameId: 'fire@1', revision: 1, status: 'failed' });
-    const ops = store.snapshot().ops;
-    expect(ops.map((o) => o.status)).toEqual(['FAILED']);
-    expect(ops[0]?.op).toMatchObject({ frame_asset_id: 'clap@1' });
-
-    // A later tap supersedes the failure and succeeds.
-    client.select('c1', 1, 'love@1');
-    await client.quiesce();
-    expect(client.frameOf('c1', 1)).toEqual({ frameId: 'love@1', revision: 2, status: 'confirmed' });
-    expect(client.stats().outboxSize).toBe(0);
+    expect(store.snapshot().ops.map((o) => o.status)).toEqual(['FAILED']);
+    expect(store.snapshot().messages.get('c1:1')).toEqual({ frameId: 'fire@1', revision: 1 });
   });
 
-  it('keeps the conflict-orphan failure when settleOp was refused and the client crashed', async () => {
-    const { clock, client, server, store } = await setup();
-    server.core.apply(peer, peerSelect('peer-1', 'fire@1', 0), 0);
+  it('gives up after a second CONFLICT and shows the server frame as failed', async () => {
+    const { clock, client, server } = await setup();
+    peerChurn(server, 'p1', 0);
+    client.select('c1', 1, 'love@1');
+    untilArrivals(clock, server, 1);
+    peerChurn(server, 'p2', 2); // moves the revision again before the retry lands
+    await client.quiesce();
+    expect(arrivals(server).map((r) => r.outcome)).toEqual(['CONFLICT', 'CONFLICT']);
+    expect(client.frameOf('c1', 1)).toEqual({ frameId: null, revision: 4, status: 'failed' });
+  });
+
+  it('fails the retry with FORBIDDEN when another member took the frame meanwhile', async () => {
+    const { clock, client, server } = await setup();
+    peerChurn(server, 'p1', 0);
+    client.select('c1', 1, 'love@1');
+    untilArrivals(clock, server, 1);
+    server.core.apply(peer, peerSelect('p2', 'fire@1', 2), 0);
+    await client.quiesce();
+    expect(arrivals(server).map((r) => r.outcome)).toEqual(['CONFLICT', 'FORBIDDEN']);
+    expect(client.frameOf('c1', 1)).toEqual({ frameId: 'fire@1', revision: 3, status: 'failed' });
+
+    // A later tap still goes out; it is refused again while the peer owns the frame.
+    client.select('c1', 1, 'clap@1');
+    await client.quiesce();
+    expect(arrivals(server).map((r) => r.outcome)).toEqual(['CONFLICT', 'FORBIDDEN', 'FORBIDDEN']);
+    expect(client.stats().outboxSize).toBe(1);
+  });
+
+  it('rebases (never fails) a tap queued behind a conflicted op: it is the retry', async () => {
+    const { client, server, store } = await setup();
+    peerChurn(server, 'p1', 0);
     client.select('c1', 1, 'love@1');
     client.select('c1', 1, 'clap@1');
-    store.failWrites((k) => k === 'settleOp');
-    clock.advance(200); // CONFLICT arrives: the orphan is marked FAILED, settling the head is refused
-    expect(store.snapshot().ops.map((o) => o.status)).toEqual(['SENDING', 'FAILED']);
+    await client.quiesce();
+    const got = arrivals(server);
+    expect(got.map((r) => r.outcome)).toEqual(['CONFLICT', 'APPLIED']);
+    expect(got[1]?.op).toMatchObject({ frame_asset_id: 'clap@1', base_revision: '2' });
+    expect(client.frameOf('c1', 1)).toEqual({ frameId: 'clap@1', revision: 3, status: 'confirmed' });
+    expect(store.snapshot().ops).toEqual([]);
+  });
+
+  it('keeps the conflict retry across a crash and sends it, not a third op', async () => {
+    const { clock, client, server, store } = await setup();
+    peerChurn(server, 'p1', 0);
+    client.select('c1', 1, 'love@1');
+    untilArrivals(clock, server, 1);
+    for (let t = 0; t < 1000 && store.snapshot().ops[0]?.op.base_revision !== '2'; t += 1) clock.advance(1);
+    const [retry] = store.snapshot().ops;
+    expect(retry).toMatchObject({ status: 'PENDING', retried: true, op: { base_revision: '2' } });
     client.crashAndRestart();
+    await client.quiesce();
+    const got = arrivals(server);
+    expect(got.map((r) => r.outcome)).toEqual(['CONFLICT', 'APPLIED']);
+    expect(got[1]?.op.op_id).toBe(retry?.op.op_id);
+    expect(client.frameOf('c1', 1)).toEqual({ frameId: 'love@1', revision: 3, status: 'confirmed' });
+  });
+
+  it('when writing the retry is refused, resends the original op and retries from its new CONFLICT', async () => {
+    const { clock, client, server, store } = await setup();
+    peerChurn(server, 'p1', 0);
+    client.select('c1', 1, 'love@1');
+    store.failWrites((k) => k === 'settleOp');
+    untilArrivals(clock, server, 1);
+    clock.advance(200); // the CONFLICT arrives; swapping in the retry is refused, the head stays
+    expect(store.snapshot().ops.map((o) => [o.status, o.op.base_revision])).toEqual([['SENDING', '0']]);
     store.failWrites(() => false);
     await client.quiesce();
-    const expected = { frameId: 'fire@1', revision: 1, status: 'failed' };
-    expect(client.frameOf('c1', 1)).toEqual(expected);
-    expect(store.snapshot().ops.map((o) => o.status)).toEqual(['FAILED']);
-    await client.reload();
-    await client.quiesce();
-    expect(client.frameOf('c1', 1)).toEqual(expected);
+    expect(arrivals(server).map((r) => r.outcome)).toEqual(['CONFLICT', 'CONFLICT', 'APPLIED']);
+    expect(client.frameOf('c1', 1)).toEqual({ frameId: 'love@1', revision: 3, status: 'confirmed' });
   });
 
   it('after a crash, a later tap queued beside a FAILED op drops it before sending', async () => {

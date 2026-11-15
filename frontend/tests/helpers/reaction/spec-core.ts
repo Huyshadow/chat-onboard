@@ -23,10 +23,16 @@ interface Conversation {
   members: Set<string>;
   messageCount: number;
   eventCount: number;
+  // Recalled message seqs: their frame is cleared and frame ops on them are UNKNOWN_MESSAGE.
+  recalled: Set<number>;
 }
 
 export interface SpecCore {
   addMember(convId: string, userId: string): void;
+  // The member leaves: they lose access, and a frame they own opens to any member.
+  removeMember(convId: string, userId: string): void;
+  // Recall clears the message's frame and owner; its revision stays (as messages.reaction_revision does).
+  recall(convId: string, seq: number): void;
   seedMessages(convId: string, count: number): void;
   isMember(actor: Actor, convId: string): boolean;
   apply(actor: Actor, op: WireOp, at: number): { reply: AckFrame | RejectFrame; event?: ServerEvent };
@@ -35,6 +41,8 @@ export interface SpecCore {
   message(actor: Actor, convId: string, seq: number): { frame_asset_id: string | null; frame_revision: number } | null;
   inspect(): {
     frames: Map<string, FrameState>;
+    // conv:seq -> the user who set the frame. Only they may replace or remove it while they are a member.
+    owners: Map<string, string>;
     events: ServerEvent[];
     ops: Map<string, number>;
     usage: Map<string, Map<string, number>>;
@@ -61,6 +69,7 @@ export function createSpecCore(catalog: string[]): SpecCore {
   const known = new Set(catalog);
   const conversations = new Map<string, Conversation>();
   const frames = new Map<string, FrameState>();
+  const owners = new Map<string, string>();
   const events: ServerEvent[] = [];
   const ops = new Map<string, number>();
   const usage = new Map<string, Map<string, number>>();
@@ -70,7 +79,7 @@ export function createSpecCore(catalog: string[]): SpecCore {
   function conversation(convId: string): Conversation {
     let conv = conversations.get(convId);
     if (!conv) {
-      conv = { members: new Set(), messageCount: 0, eventCount: 0 };
+      conv = { members: new Set(), messageCount: 0, eventCount: 0, recalled: new Set() };
       conversations.set(convId, conv);
     }
     return conv;
@@ -116,16 +125,28 @@ export function createSpecCore(catalog: string[]): SpecCore {
       return { reply: { ...prior.ack } };
     }
 
+    // Owner rule, checked before the message and the revision (server Decide order): only the member who set
+    // the frame may replace or remove it. An empty frame, or one whose owner left, is open to any member.
     const messageSeq = Number(op.message_seq);
-    if (!Number.isInteger(messageSeq) || messageSeq < 1 || messageSeq > conv.messageCount) {
+    const frameKey = `${op.conversation_id}:${messageSeq}`;
+    const state = frames.get(frameKey) ?? { frameId: null, revision: 0 };
+    const owner = owners.get(frameKey);
+    if (owner !== undefined && owner !== actor.userId && conv.members.has(owner)) {
+      return { reply: reject(op, 'FORBIDDEN', state) };
+    }
+
+    if (
+      !Number.isInteger(messageSeq) ||
+      messageSeq < 1 ||
+      messageSeq > conv.messageCount ||
+      conv.recalled.has(messageSeq)
+    ) {
       return { reply: reject(op, 'UNKNOWN_MESSAGE') };
     }
     if (op.type === 'FRAME_SELECT' && !known.has(op.frame_asset_id)) {
       return { reply: reject(op, 'UNKNOWN_FRAME') };
     }
 
-    const frameKey = `${op.conversation_id}:${messageSeq}`;
-    const state = frames.get(frameKey) ?? { frameId: null, revision: 0 };
     if (op.base_revision !== String(state.revision)) return { reply: reject(op, 'CONFLICT', state) };
 
     const target = op.type === 'FRAME_SELECT' ? op.frame_asset_id : null;
@@ -134,6 +155,8 @@ export function createSpecCore(catalog: string[]): SpecCore {
       state.frameId = target;
       state.revision += 1;
       frames.set(frameKey, state);
+      if (target === null) owners.delete(frameKey);
+      else owners.set(frameKey, actor.userId);
       if (target !== null) {
         const perUser = usage.get(actor.userId) ?? new Map<string, number>();
         const key = frameKeyOf(target);
@@ -172,6 +195,18 @@ export function createSpecCore(catalog: string[]): SpecCore {
   return {
     addMember(convId, userId) {
       conversation(convId).members.add(userId);
+    },
+    removeMember(convId, userId) {
+      conversations.get(convId)?.members.delete(userId);
+    },
+    recall(convId, seq) {
+      const conv = conversations.get(convId);
+      if (!conv || seq < 1 || seq > conv.messageCount) return;
+      conv.recalled.add(seq);
+      const key = `${convId}:${seq}`;
+      const state = frames.get(key);
+      if (state) state.frameId = null;
+      owners.delete(key);
     },
     seedMessages(convId, count) {
       const conv = conversation(convId);
@@ -216,7 +251,7 @@ export function createSpecCore(catalog: string[]): SpecCore {
       return { frame_asset_id: state?.frameId ?? null, frame_revision: state?.revision ?? 0 };
     },
     inspect() {
-      return { frames, events, ops, usage, received };
+      return { frames, owners, events, ops, usage, received };
     },
   };
 }

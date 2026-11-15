@@ -302,48 +302,76 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     if (!lane) return; // a duplicate or stale reply
     if (f.type === 'ACK') {
       if (flags.cursorOnAck) jumpCursor(lane.convId, Number(f.event_seq));
-      settle(lane, { frameId: f.frame_asset_id, revision: Number(f.frame_revision) }, false);
+      settle(lane, { frameId: f.frame_asset_id, revision: Number(f.frame_revision) });
     } else if (f.code === 'CONFLICT' && f.current) {
-      settle(lane, { frameId: f.current.frame_asset_id, revision: Number(f.current.frame_revision) }, true);
+      conflict(lane, { frameId: f.current.frame_asset_id, revision: Number(f.current.frame_revision) });
     } else {
-      fail(lane);
+      // FORBIDDEN carries the owner's frame; other codes carry nothing.
+      fail(lane, f.current && { frameId: f.current.frame_asset_id, revision: Number(f.current.frame_revision) });
     }
   }
 
-  // ACK, or CONFLICT with the server's current state. A refused write consumes nothing: the head stays
-  // in flight, its retry resends the same op and the server replays the same answer. Never touches a cursor.
-  function settle(lane: Lane, state: MessageState, conflict: boolean) {
+  // ACK with the server's state. A refused write consumes nothing: the head stays in flight, its retry
+  // resends the same op and the server replays the same answer. Never touches a cursor.
+  function settle(lane: Lane, state: MessageState) {
     const head = lane.head as OutboxOp;
-    // Spec: a conflict never silently rebases the queued intent; its dependent fails instead.
-    const orphan = conflict && lane.next?.dependsOn === head.op.op_id ? lane.next : null;
-    if (orphan && !store.updateOp(orphan.op.op_id, { status: 'FAILED' })) return;
     if (!store.settleOp(head.op.op_id, lane.convId, lane.messageSeq, state)) return;
     lane.head = null;
     mergeConfirmed(lane.key, state);
-    afterSettle(lane, orphan);
+    afterSettle(lane);
   }
 
-  // The lane's head is settled (ACK, CONFLICT or its own event) and its state merged: move the lane on.
-  function afterSettle(lane: Lane, orphan: OutboxOp | null) {
-    cancelTimer(lane);
-    if (orphan) {
-      lane.next = null;
-      lane.failed = orphan.op.op_id;
+  // Spec (owner rule, 13 Nov): a CONFLICT is retried once on the server's revision, never rolled back silently.
+  // A tap queued behind the head is the newer intent, so it becomes the retry (rebased by finalize). Otherwise
+  // the head is resent once with a new op_id; the swap and the merged state are one write. A second CONFLICT
+  // fails like a FORBIDDEN. The server then answers FORBIDDEN if someone else set the frame meanwhile.
+  function conflict(lane: Lane, state: MessageState) {
+    const head = lane.head as OutboxOp;
+    if (lane.next) {
+      settle(lane, state);
+      return;
     }
+    if (head.retried) {
+      fail(lane, state);
+      return;
+    }
+    const retry: OutboxOp = {
+      op: { ...head.op, op_id: newOpId(), base_revision: String(state.revision) },
+      status: 'PENDING',
+      attempts: 0,
+      dependsOn: null,
+      retried: true,
+    };
+    if (!store.settleOp(head.op.op_id, lane.convId, lane.messageSeq, state, retry)) return;
+    lane.head = retry;
+    mergeConfirmed(lane.key, state);
+    cancelTimer(lane);
+    show(lane, pendingView(lane, retry.op));
+    pump(lane);
+  }
+
+  // The lane's head is settled (ACK or its own event) and its state merged: move the lane on.
+  function afterSettle(lane: Lane) {
+    cancelTimer(lane);
     if (lane.next) {
       finalize(lane);
       show(lane, pendingView(lane, lane.next.op));
     } else {
-      // A FAILED op beside a head can only be that head's conflict orphan rebuilt after a crash (see restart).
-      show(lane, settledView(lane, orphan || lane.failed !== null ? 'failed' : 'confirmed'));
+      show(lane, settledView(lane, lane.failed !== null ? 'failed' : 'confirmed'));
     }
     pump(lane);
   }
 
-  // Any other REJECT: the op is FAILED; a queued later tap supersedes it and carries on.
-  function fail(lane: Lane) {
+  // A REJECT that ends the op (FORBIDDEN, a second CONFLICT, UNKNOWN_*): it is FAILED, with the server's frame
+  // merged in the same write when the reply carries one; a queued later tap supersedes it and carries on.
+  function fail(lane: Lane, state?: MessageState) {
     const head = lane.head as OutboxOp;
-    if (!store.updateOp(head.op.op_id, { status: 'FAILED' })) return;
+    const failed: OutboxOp = { ...head, status: 'FAILED' };
+    const ok = state
+      ? store.settleOp(head.op.op_id, lane.convId, lane.messageSeq, state, failed)
+      : store.updateOp(head.op.op_id, { status: 'FAILED' });
+    if (!ok) return;
+    if (state) mergeConfirmed(lane.key, state);
     lane.head = null;
     cancelTimer(lane);
     lane.failed = head.op.op_id;
@@ -502,7 +530,7 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
     if (flags.autoplayOnCatchup && e.kind === 'frame_selected') playCalls += 1;
     if (lane) {
       lane.head = null;
-      afterSettle(lane, null);
+      afterSettle(lane);
     } else {
       refresh({ convId: sync.convId, messageSeq, key });
     }
@@ -630,22 +658,19 @@ export function createReferenceClient(d: ReferenceDeps): ReactionHarnessClient &
       confirmed.set(key, s);
       views.set(key, { ...s, status: 'confirmed' });
     }
-    // Ops whose dependent was failed by a CONFLICT that the crash interrupted before settleOp.
-    const orphanParents = new Set<string>();
     for (const o of snap.ops) {
       if (o.status !== 'FAILED') continue;
       const lane = laneOfOp(o);
       lane.failed = o.op.op_id;
-      if (o.dependsOn !== null) orphanParents.add(o.dependsOn);
       views.set(lane.key, settledView(lane, 'failed'));
     }
-    // Store order puts a message's in-flight op before its dependent. Beside a FAILED op, only the orphan's
-    // conflicted parent is resent as head; any other live op is a later tap and goes through finalize(),
-    // which drops the FAILED op in the same write before anything is sent.
+    // Store order puts a message's in-flight op (or its CONFLICT retry) before its dependent. Beside a FAILED
+    // op, a live op is a later tap and goes through finalize(), which drops the FAILED op in the same write
+    // before anything is sent.
     for (const o of snap.ops) {
       if (o.status === 'FAILED') continue;
       const lane = laneOfOp(o);
-      const canLead = o.dependsOn === null && (lane.failed === null || orphanParents.has(o.op.op_id));
+      const canLead = o.dependsOn === null && lane.failed === null;
       if (!lane.head && !lane.next && canLead) lane.head = o;
       else if (lane.next && flags.noCoalesce) lane.backlog.push(o);
       else lane.next = o;

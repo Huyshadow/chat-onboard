@@ -109,15 +109,15 @@ describe('createSpecCore', () => {
 
   it('scopes dedup to user, device and kind', () => {
     core.apply(u1, select('o1', 'love@1', '0'), 1);
-    const other = core.apply(u2, select('o1', 'fire@1', '1'), 2);
+    const other = core.apply(u2, select('o1', 'fire@1', '0', '2'), 2);
     expect(other.reply).toMatchObject({ type: 'ACK', outcome: 'APPLIED', frame_asset_id: 'fire@1' });
-    const kind = core.apply(u1, remove('o1', '2'), 3);
+    const kind = core.apply(u1, remove('o1', '1'), 3);
     expect(kind.reply).toMatchObject({ type: 'ACK', outcome: 'APPLIED', frame_asset_id: null });
   });
 
   it('rejects a stale base_revision with CONFLICT and the current frame', () => {
     core.apply(u1, select('o1', 'love@1', '0'), 1);
-    const { reply, event } = core.apply(u2, select('o2', 'fire@1', '0'), 2);
+    const { reply, event } = core.apply(u1, select('o2', 'fire@1', '0'), 2);
     expect(reply).toEqual({
       schema_version: 1,
       type: 'REJECT',
@@ -204,13 +204,84 @@ describe('createSpecCore', () => {
     core.apply(u1, select('o1', 'love@1', '0'), 10);
     core.apply(u1, select('o1', 'love@1', '0'), 11);
     core.apply(u1, select('o1', 'fire@1', '0'), 12);
-    core.apply(u2, select('o2', 'fire@1', '0'), 13);
+    core.apply(u1, select('o2', 'fire@1', '0'), 13);
     core.apply(u1, select('o3', 'love@1', '1'), 14);
     core.apply(outsider, select('o4', 'love@1', '0'), 15);
     const received = core.inspect().received;
     expect(received.map((r) => r.outcome)).toEqual(['APPLIED', 'APPLIED', 'ID_REUSE', 'CONFLICT', 'NOOP', 'FORBIDDEN']);
     expect(received.map((r) => r.at)).toEqual([10, 11, 12, 13, 14, 15]);
     expect(received[0]).toMatchObject({ actor: u1, op: { op_id: 'o1' } });
+  });
+
+  describe('owner rule', () => {
+    it('lets the owner replace and remove their own frame', () => {
+      core.apply(u1, select('o1', 'love@1', '0'), 1);
+      expect(core.apply(u1, select('o2', 'fire@1', '1'), 2).reply).toMatchObject({ outcome: 'APPLIED', frame_revision: '2' });
+      expect(core.apply(u1, remove('o3', '2'), 3).reply).toMatchObject({ outcome: 'APPLIED', frame_asset_id: null });
+      expect(core.inspect().owners.get('c1:1')).toBeUndefined();
+    });
+
+    it("refuses another member's select or remove with FORBIDDEN and the owner's frame", () => {
+      core.apply(u1, select('o1', 'love@1', '0'), 1);
+      const current = { frame_asset_id: 'love@1', frame_revision: '1' };
+      expect(core.apply(u2, select('o2', 'fire@1', '1'), 2).reply).toEqual({
+        schema_version: 1,
+        type: 'REJECT',
+        op_id: 'o2',
+        code: 'FORBIDDEN',
+        current,
+      });
+      expect(core.apply(u2, remove('o3', '1'), 3).reply).toMatchObject({ code: 'FORBIDDEN', current });
+      expect(core.inspect().events).toHaveLength(6);
+      expect(core.inspect().owners.get('c1:1')).toBe('u1');
+    });
+
+    it('checks the owner before the revision: a stale non-owner op is FORBIDDEN, not CONFLICT', () => {
+      core.apply(u1, select('o1', 'love@1', '0'), 1);
+      expect(core.apply(u2, select('o2', 'fire@1', '0'), 2).reply).toMatchObject({ code: 'FORBIDDEN' });
+    });
+
+    it('reopens the frame to any member once the owner removes it', () => {
+      core.apply(u1, select('o1', 'love@1', '0'), 1);
+      core.apply(u1, remove('o2', '1'), 2);
+      expect(core.apply(u2, select('o3', 'fire@1', '2'), 3).reply).toMatchObject({ outcome: 'APPLIED', frame_revision: '3' });
+      expect(core.inspect().owners.get('c1:1')).toBe('u2');
+    });
+
+    it('answers CONFLICT on an empty frame with a stale revision, and the retry on the new revision applies', () => {
+      core.apply(u1, select('o1', 'love@1', '0'), 1);
+      core.apply(u1, remove('o2', '1'), 2);
+      expect(core.apply(u2, select('o3', 'fire@1', '1'), 3).reply).toMatchObject({
+        code: 'CONFLICT',
+        current: { frame_asset_id: null, frame_revision: '2' },
+      });
+      expect(core.apply(u2, select('o4', 'fire@1', '2'), 4).reply).toMatchObject({ outcome: 'APPLIED' });
+    });
+
+    it('still replays the ACK of a duplicate op after its sender lost the frame', () => {
+      const first = core.apply(u1, select('o1', 'love@1', '0'), 1);
+      core.apply(u1, remove('o2', '1'), 2);
+      core.apply(u2, select('o3', 'fire@1', '2'), 3);
+      expect(core.apply(u1, select('o1', 'love@1', '0'), 4).reply).toEqual(first.reply);
+    });
+
+    it('opens the frame to any member when the owner has left', () => {
+      core.addMember('c1', 'u3');
+      core.apply(u1, select('o1', 'love@1', '0'), 1);
+      core.removeMember('c1', 'u1');
+      expect(core.apply(u1, remove('o2', '1'), 2).reply).toMatchObject({ code: 'FORBIDDEN' });
+      const u3: Actor = { userId: 'u3', deviceId: 'd3' };
+      expect(core.apply(u3, select('o3', 'fire@1', '1'), 3).reply).toMatchObject({ outcome: 'APPLIED' });
+      expect(core.inspect().owners.get('c1:1')).toBe('u3');
+    });
+
+    it('clears the frame and its owner on recall and refuses frame ops on the recalled message', () => {
+      core.apply(u1, select('o1', 'love@1', '0'), 1);
+      core.recall('c1', 1);
+      expect(core.message(u1, 'c1', 1)).toEqual({ frame_asset_id: null, frame_revision: 1 });
+      expect(core.inspect().owners.get('c1:1')).toBeUndefined();
+      expect(core.apply(u2, select('o2', 'fire@1', '1'), 2).reply).toMatchObject({ code: 'UNKNOWN_MESSAGE' });
+    });
   });
 
   it('exposes frames keyed conv:seq', () => {
