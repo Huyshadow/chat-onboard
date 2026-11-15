@@ -356,15 +356,19 @@
 }
 
 /* Reaction Framing: one shared frame per message, and the picker that sets it. */
-.chat-frame { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 1.1em; }
+.chat-frame { display: inline-flex; align-items: center; gap: 4px; margin: 4px 0 0 6px; font-size: 1.1em; }
 .chat-frame[data-status='pending'] { opacity: 0.6; }
-.chat-frame-picker { position: relative; display: inline-flex; }
+/* The menu hangs off the bubble, not the button: from its left edge for theirs, its right edge for mine, so it stays on screen. */
+.chat-frame-picker { display: inline-flex; margin-left: 6px; }
+.chat-frame-picker > .chat-link { text-decoration: none; }
 .chat-frame-menu {
-  position: absolute; bottom: 100%; left: 0; z-index: 5; display: flex; gap: 2px; padding: 4px;
-  background: var(--surface, #fff); border: 1px solid var(--border, #ccc); border-radius: 999px;
+  position: absolute; bottom: 100%; left: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 2px; padding: 4px;
+  width: max-content; max-width: calc(100vw - 32px);
+  background: var(--popover-bg); border: 1px solid var(--border); border-radius: 20px;
 }
+.chat-message[data-mine='true'] .chat-frame-menu { left: auto; right: 0; }
 .chat-frame-menu button { border: 0; background: transparent; font-size: 1.2em; cursor: pointer; border-radius: 50%; }
-.chat-frame-menu button[aria-checked='true'] { background: var(--accent-soft, #e6f0ff); }
+.chat-frame-menu button[aria-checked='true'] { background: var(--surface-selected); }
 /* Hover preview: the choice under the pointer plays here only; a frame on a message never plays by itself. */
 @keyframes chat-frame-play {
   0%, 100% { transform: scale(1); }
