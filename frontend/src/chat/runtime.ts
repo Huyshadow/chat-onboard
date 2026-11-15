@@ -2,6 +2,7 @@ import * as fsp from 'node:fs/promises';
 import type { Logger } from '../platform/logger';
 import type { ChatClient, ClientOptions } from './adapters/server/client';
 import { nodeConnect } from './adapters/server/node-socket';
+import { mediaBaseUrl } from './adapters/media/base-url';
 import { createMediaClient, type MediaClient, type MediaClientOptions } from './adapters/media/media-api';
 import { hashFile } from './adapters/media/read-chunks';
 import { uploadFile, type UploadOptions } from './adapters/media/uploader';
@@ -45,6 +46,9 @@ export interface ChatRuntime {
 
 export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
   const statFile = deps.statFile ?? ((file: string) => fsp.stat(file));
+  const makeMedia = deps.createMediaClient ?? createMediaClient;
+  const upload = deps.upload ?? uploadFile;
+  const hash = deps.hashFile ?? hashFile;
   const now = deps.now ?? Date.now;
   const schedule =
     deps.schedule ??
@@ -81,11 +85,9 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         if (!stat?.isFile() || stat.size !== file.size || !isCurrent()) return null;
         return { ...file, source: sources.register(path) };
       },
-      createMediaClient: deps.createMediaClient ?? createMediaClient,
-      createUploads: createUploadManager,
-      upload: deps.upload ?? uploadFile,
-      hash: deps.hashFile ?? hashFile,
-      statFile,
+      createUploads: ({ sources, ...session }) =>
+        createUploadManager({ ...session, resolveSource: (source) => sources.resolve(source), makeMedia, upload, hash, statFile }),
+      mediaBase: mediaBaseUrl,
     },
     log: deps.log,
     post: deps.post,

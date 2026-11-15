@@ -24,6 +24,8 @@ export interface UploadCoordinationDeps {
   upload(opts: UploadOptions): Promise<{ mediaId: string }>;
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
+  /** An upload was refused because the account session ended (media answered 401). */
+  sessionEnded?(): void;
 }
 
 /** What differs: where the bytes of an attachment source come from. `S` is the resolved source (a path, a Blob). */
@@ -76,7 +78,10 @@ export function coordinateUploads<S>(deps: UploadCoordinationDeps, io: UploadSou
     now: deps.now,
     onRetry: (id, attempt) => deps.log.child({ clientMsgId: id }).warn('chat.upload_retry', { attempt: attempt - 1 }),
     onUploaded: (id) => deps.log.child({ clientMsgId: id }).info('chat.upload_done'),
-    onFailed: (id, reason) => deps.log.child({ clientMsgId: id }).warn('chat.upload_failed', { reason }),
+    onFailed: (id, reason) => {
+      deps.log.child({ clientMsgId: id }).warn('chat.upload_failed', { reason });
+      if (reason === 'session_ended') deps.sessionEnded?.();
+    },
   });
   return {
     kick(next) { base = next; coordinator.kick(Boolean(next && deps.isCurrent())); },
