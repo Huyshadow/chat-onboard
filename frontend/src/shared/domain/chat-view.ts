@@ -19,6 +19,8 @@ export interface ChatViewMessage {
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   /** `mediaId` is null while the file is still uploading. */
   attachment: ChatViewAttachment | null;
+  /** Sending, but its outbox save failed: it lives only in memory and is lost if the app closes first (proposal case 3). */
+  notSaved?: true;
   /**
    * The message's shared frame (Reaction Framing): the react id (null = none) and this device's view of it. pending:
    * the user's click is on its way; failed: the server kept another frame (someone else's, or a newer one).

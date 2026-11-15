@@ -39,7 +39,12 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   const window = Math.max(1, deps.sendWindow ?? WINDOW);
   // A transmitted head owns one rejection; backoff does not create another attempt.
   const awaitingSend = new Set<string>();
+  // Saves still running. A text message is sent beside its save; an attachment waits for it (its upload resumes
+  // from the saved file path, and takes far longer than the save anyway).
   const unsaved = new Set<string>();
+  // Text messages whose outbox save failed (proposal cases 1 and 3): kept in memory and still sent, until a later
+  // save that succeeds writes them (every save writes the whole outbox) or the ACK takes them out.
+  const notSaved = new Set<string>();
   const hashSaves = new Map<string, { sha256: string; promise: Promise<boolean> }>();
   const retryAttempts = new Map<string, number>();
   const retryTimers = new Set<() => void>();
@@ -96,9 +101,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   }
 
   /**
-   * Fills the conversation's window from the outbox, in order, without waiting for earlier ACKs. A message still
-   * waits for its own outbox save (a crash must never have sent an id the device then forgets), and a message not
-   * yet saved or still uploading holds everything behind it, so order holds.
+   * Fills the conversation's window from the outbox, in order, without waiting for earlier ACKs or for the disk
+   * (proposal, send flow: draw, save and SEND at once). An attachment not yet saved or still uploading holds
+   * everything behind it, so order holds. A crash after a SEND whose save had not finished loses only the local
+   * copy: the server has the message, and the next start's SYNC brings it back.
    */
   function pump(convId: number): void {
     if (!isCurrent() || !online || resendTimers.has(convId)) return;
@@ -106,7 +112,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     inFlight.set(convId, pending);
     for (const entry of outbox.values()) {
       if (entry.convId !== convId || entry.state === 'failed' || pending.includes(entry.clientMsgId)) continue;
-      if (unsaved.has(entry.clientMsgId) || entry.state === 'uploading' || pending.length >= window) return;
+      if ((entry.attachment && unsaved.has(entry.clientMsgId)) || entry.state === 'uploading' || pending.length >= window) return;
       if (!devSeqs.has(entry.clientMsgId)) {
         if (!incs.has(convId)) newInc(convId);
         const n = nextDevSeq.get(convId) ?? 1;
@@ -331,6 +337,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           const entry = outbox.get(a.clientMsgId);
           if (!entry) return;
           outbox.delete(a.clientMsgId);
+          notSaved.delete(a.clientMsgId);
           deps.stage?.(entry, 'acked', { convId: entry.convId, seq: a.seq });
           const c = conv(convs, a.convId);
           if (a.seq > c.lastSeq) c.lastSeq = a.seq;
@@ -405,15 +412,19 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         outbox.set(e.clientMsgId, { ...e, ...(e.attachment && { attachment: { ...e.attachment } }), state: e.attachment && !e.attachment.mediaId ? 'uploading' : 'pending' });
         unsaved.add(e.clientMsgId);
       }
+      // This save writes the whole outbox, so it also covers rows an earlier save lost.
+      const covers = [...notSaved];
       const saved = deps.persistState();
       deps.changed(e.convId);
+      if (!e.attachment) pump(e.convId);
       let outcome: unknown = saved;
       if (saved instanceof Promise) {
-        try { outcome = await saved; } catch { return false; }
+        try { outcome = await saved; } catch { outcome = false; }
       }
-      if (outcome !== null && typeof outcome === 'object' && 'quota' in outcome && outcome.quota === true && unsaved.has(e.clientMsgId)) {
-        // No room for it (a browser refusing the file): never saved, so never sent. Take it back out, or every
-        // later save would carry it and be refused too.
+      if (e.attachment && outcome !== null && typeof outcome === 'object' && 'quota' in outcome && outcome.quota === true && unsaved.has(e.clientMsgId)) {
+        // No room for the file (a browser refusing it): an attachment waits for its save, so it was never sent. Take
+        // it back out, or every later save would carry it and be refused too. A text message is already out and
+        // takes the not-saved path below.
         outbox.delete(e.clientMsgId);
         unsaved.delete(e.clientMsgId);
         refused?.();
@@ -421,14 +432,27 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         deps.changed(e.convId);
         throw new StorageFull();
       }
-      if (outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false)) return false;
+      const failed = outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false);
       if (!isCurrent()) return false;
       unsaved.delete(e.clientMsgId);
       const entry = outbox.get(e.clientMsgId);
+      if (failed) {
+        if (e.attachment) return false;
+        // Cases 1 and 3: the SEND is out (or goes out after catch-up); the row lives in memory until then.
+        if (entry) {
+          notSaved.add(e.clientMsgId);
+          deps.changed(e.convId);
+        }
+        return true;
+      }
+      for (const id of covers) notSaved.delete(id);
+      if (notSaved.delete(e.clientMsgId)) deps.changed(e.convId);
       if (entry) deps.stage?.(entry, 'saved', { convId: e.convId });
       pump(e.convId);
       return true;
     },
+
+    notSaved: (clientMsgId) => notSaved.has(clientMsgId),
 
     uploaded(clientMsgId, mediaId) {
       const entry = outbox.get(clientMsgId);
@@ -451,6 +475,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       const entry = outbox.get(clientMsgId);
       if (entry?.state !== 'failed' || unsaved.has(clientMsgId)) return false;
       outbox.delete(clientMsgId);
+      notSaved.delete(clientMsgId);
       deps.persistState();
       deps.changed(entry.convId);
       return true;

@@ -23,7 +23,7 @@ export type SessionReply = { clientMsgId: string } | { readSeq: number } | { dis
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
-  engine: Pick<ChatEngine, 'outbox' | 'markRead' | 'discard' | 'retry'>;
+  engine: Pick<ChatEngine, 'outbox' | 'notSaved' | 'markRead' | 'discard' | 'retry'>;
   /** Reaction Framing (RF-1): pick or remove a message's frame, read what each message shows. */
   frames?: Pick<FrameEngine, 'select' | 'remove' | 'frameOf'>;
   submission: MessageSubmission;

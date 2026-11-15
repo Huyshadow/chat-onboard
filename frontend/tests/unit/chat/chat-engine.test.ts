@@ -299,26 +299,6 @@ describe('chat engine: parallel send (dev_seq within one incarnation)', () => {
     expect(sends(t)).toEqual(['a#1', 'b#2']);
   });
 
-  it('each message still waits for its own outbox save, but not for the ACKs before it', async () => {
-    const finishers: ((ok: boolean) => void)[] = [];
-    const sent: { type: number; payload: Record<string, unknown> }[] = [];
-    const engine = createEngine({
-      user: 'bob', random: () => 0.5, schedule: () => () => undefined,
-      send: (type, payload) => sent.push({ type, payload: payload as Record<string, unknown> }),
-      persistMessage: () => undefined, changed: () => undefined, phase: () => undefined,
-      persistState: () => new Promise<boolean>((resolve) => finishers.push(resolve)),
-    });
-    engine.onConnected();
-    engine.handle(FrameType.InboxResult, { items: [] });
-    const qa = engine.queueSend(a);
-    const qb = engine.queueSend(b);
-    const sendIds = () => sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload.client_msg_id);
-    expect(sendIds()).toEqual([]);
-    for (const finish of finishers) finish(true);
-    await Promise.all([qa, qb]);
-    expect(sendIds()).toEqual(['a', 'b']); // both in flight, neither waited for the other's ACK
-  });
-
   it('keeps at most 8 in flight per conversation; the rest go as ACKs come back', () => {
     const t = setup();
     online(t);
@@ -326,6 +306,119 @@ describe('chat engine: parallel send (dev_seq within one incarnation)', () => {
     expect(sends(t)).toHaveLength(8);
     ack(t, 'm1', 1, 1);
     expect(sends(t).at(-1)).toBe('m9#9');
+  });
+});
+
+describe('chat engine: send before the outbox save (proposal, send flow and cases 1-3)', () => {
+  const a = { clientMsgId: 'a', convId: 1, body: 'A', ts: 1 };
+  const b = { clientMsgId: 'b', convId: 1, body: 'B', ts: 2 };
+
+  /** An engine whose saves finish only when the test says so. */
+  function slowDisk() {
+    const saves: ((ok: boolean) => void)[] = [];
+    const sent: { type: number; payload: Record<string, unknown> }[] = [];
+    const log: string[] = [];
+    const engine = createEngine({
+      user: 'bob', random: () => 0.5, schedule: () => () => undefined,
+      send: (type, payload) => {
+        sent.push({ type, payload: payload as Record<string, unknown> });
+        if (type === FrameType.Send) log.push(`send ${String((payload as { client_msg_id: string }).client_msg_id)}`);
+      },
+      persistMessage: () => undefined, phase: () => undefined,
+      changed: (c) => log.push(`draw ${c}`),
+      persistState: () => { log.push('save'); return new Promise<boolean>((resolve) => saves.push(resolve)); },
+    });
+    const sendIds = () => sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload.client_msg_id);
+    // Going online saves too; those saves are not the ones a test finishes.
+    const goOnline = () => {
+      engine.onConnected();
+      engine.handle(FrameType.InboxResult, { items: [] });
+      for (const save of saves.splice(0)) save(true);
+      log.length = 0;
+    };
+    return { engine, saves, sent, log, sendIds, goOnline };
+  }
+
+  it('normal send: the bubble is drawn, the save starts and SEND goes out, without waiting for the disk or earlier ACKs', async () => {
+    const t = slowDisk();
+    t.goOnline();
+    const qa = t.engine.queueSend(a);
+    const qb = t.engine.queueSend(b);
+    expect(t.sendIds()).toEqual(['a', 'b']);
+    expect(t.log).toEqual(['save', 'draw 1', 'send a', 'save', 'draw 1', 'send b']);
+    for (const save of t.saves) save(true);
+    expect(await Promise.all([qa, qb])).toEqual([true, true]);
+    expect(t.engine.notSaved('a')).toBe(false);
+  });
+
+  it('case 1, local database dies: the send is already out, the row stays in memory as sending and is stored on ACK', async () => {
+    const t = slowDisk();
+    t.goOnline();
+    const qa = t.engine.queueSend(a);
+    t.saves[0]!(false);
+    expect(await qa).toBe(true);
+    expect(t.sendIds()).toEqual(['a']);
+    expect(t.engine.outbox.get('a')?.state).toBe('pending');
+    expect(t.engine.notSaved('a')).toBe(true);
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'a', server_msg_id: 's1', conv_id: 1, seq: 1, ts: 1 });
+    expect(t.engine.outbox.has('a')).toBe(false);
+    expect(t.engine.notSaved('a')).toBe(false);
+    expect(t.engine.convs.get(1)?.cursor).toBe(1);
+  });
+
+  it('case 3, both die: the row is kept in memory, marked not saved, and sent with the same id after reconnect and catch-up', async () => {
+    const t = slowDisk();
+    const qa = t.engine.queueSend(a);
+    t.saves[0]!(false);
+    expect(await qa).toBe(true);
+    expect(t.sendIds()).toEqual([]);
+    expect(t.engine.notSaved('a')).toBe(true);
+    t.goOnline();
+    expect(t.sendIds()).toEqual(['a']);
+  });
+
+  it('a later save that succeeds covers a row an earlier save lost', async () => {
+    const t = slowDisk();
+    t.goOnline();
+    const qa = t.engine.queueSend(a);
+    t.saves[0]!(false);
+    await qa;
+    const qb = t.engine.queueSend(b);
+    t.saves[1]!(true);
+    await qb;
+    expect(t.engine.notSaved('a')).toBe(false);
+  });
+
+  it('a resend of the same id while its save runs sends nothing twice', async () => {
+    const t = slowDisk();
+    t.goOnline();
+    const first = t.engine.queueSend(a);
+    const again = t.engine.queueSend(a);
+    for (const save of t.saves) save(true);
+    expect(await Promise.all([first, again])).toEqual([true, true]);
+    expect(t.sendIds()).toEqual(['a']);
+  });
+
+  it('an attachment still waits for its own save: its upload resumes from the saved file path', async () => {
+    const t = slowDisk();
+    t.goOnline();
+    const photo = { clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: 's1', name: 'p.png', size: 3, mime: 'image/png', mediaId: '00000000-0000-4000-8000-000000000001' } };
+    const qp = t.engine.queueSend(photo as never);
+    const qb = t.engine.queueSend(b);
+    expect(t.sendIds()).toEqual([]); // b waits behind the photo, so order holds
+    for (const save of t.saves) save(true);
+    await Promise.all([qp, qb]);
+    expect(t.sendIds()).toEqual(['p', 'b']);
+  });
+
+  it('an attachment whose save fails is not admitted, as before', async () => {
+    const t = slowDisk();
+    t.goOnline();
+    const photo = { clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: 's1', name: 'p.png', size: 3, mime: 'image/png', mediaId: '00000000-0000-4000-8000-000000000001' } };
+    const qp = t.engine.queueSend(photo as never);
+    t.saves[0]!(false);
+    expect(await qp).toBe(false);
+    expect(t.sendIds()).toEqual([]);
   });
 });
 
@@ -468,8 +561,8 @@ describe('send stages', () => {
     await t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'hi', ts: 1 });
     t.engine.handle(FrameType.Ack, { client_msg_id: 'a', server_msg_id: 's', conv_id: 1, seq: 7, ts: 2 });
     expect(t.stages).toEqual([
-      ['a', 'saved', { convId: 1 }],
       ['a', 'transmit', { convId: 1, attempt: 0 }],
+      ['a', 'saved', { convId: 1 }],
       ['a', 'acked', { convId: 1, seq: 7 }],
     ]);
   });

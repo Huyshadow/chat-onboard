@@ -53,7 +53,8 @@ interface ConvView {
   /** Highest `seq` posted to the page. */
   lastSeq: number;
   /** Outbox entries the page shows as pending or failed, by key, with the state it was told. */
-  pending: Map<string, ChatViewMessage['state']>;
+  /** What the page shows for each pending key: its state, plus " unsaved" while only in memory. */
+  pending: Map<string, string>;
   /** Keys of own sends the page already shows as sent: a stale outbox entry must not turn them back into pending. */
   sentKeys: Set<string>;
 }
@@ -96,10 +97,11 @@ function mapSent(m: StoredMessage): ChatViewMessage {
   };
 }
 
-function mapPending(e: OutboxEntry, user: string): ChatViewMessage {
+function mapPending(e: OutboxEntry, user: string, notSaved: boolean): ChatViewMessage {
   const a = e.attachment;
   return {
     key: e.clientMsgId, convId: e.convId, seq: null, sender: user, body: e.body, ts: e.ts, state: e.state === 'failed' || e.state === 'uploading' ? e.state : 'pending',
+    ...(notSaved && { notSaved: true as const }),
     attachment: a ? { mediaId: a.mediaId ?? null, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
   };
 }
@@ -139,7 +141,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   // ---- views of the store -------------------------------------------------------------------------------
 
   const pendingOf = (h: Holding, convId: number): ChatViewMessage[] =>
-    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).map((e) => mapPending(e, h.user));
+    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).map((e) => mapPending(e, h.user, h.resources?.engine.notSaved(e.clientMsgId) ?? false));
 
   function conversationList(h: Holding): number[] {
     return [...h.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations);
@@ -153,7 +155,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     view.pending.clear();
     const sent = page.messages.map(mapSent);
     view.sentKeys = new Set(sent.filter((m) => !m.key.includes(':')).map((m) => m.key));
-    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).map((e) => mapPending(e, h.user));
+    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).map((e) => mapPending(e, h.user, h.resources?.engine.notSaved(e.clientMsgId) ?? false));
     for (const m of pending) view.pending.set(m.key, m.state);
     return [...sent, ...pending];
   }
@@ -202,8 +204,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const outbox = pendingOf(h, convId).filter((m) => !view.sentKeys.has(m.key));
     const remove: string[] = [];
     for (const m of outbox) {
-      if (view.pending.get(m.key) === m.state) continue;
-      view.pending.set(m.key, m.state);
+      const shown = m.notSaved ? `${m.state} unsaved` : m.state;
+      if (view.pending.get(m.key) === shown) continue;
+      view.pending.set(m.key, shown);
       upsert.push(m);
     }
     const present = new Set(outbox.map((m) => m.key));

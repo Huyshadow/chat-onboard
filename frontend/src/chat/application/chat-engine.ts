@@ -36,8 +36,8 @@ export interface ChatEngineDeps {
   send(command: ChatCommand): void;
   /** Durable append of one message, queued in order; SYNC from the rebuilt cursor repairs a lost append. */
   persistMessage(message: StoredMessage): void;
-  /** Persist outbox + per-conv read/last seqs (coalesced by the caller). A returned promise is awaited
-   * before a newly queued message is transmitted, so it is on disk before it can reach the server. */
+  /** Persist outbox + per-conv read/last seqs (coalesced by the caller). A new text message is transmitted beside
+   * this save, not after it; an attachment waits for it. A returned promise reports the outcome. */
   persistState(hash?: { clientMsgId: string; sha256: string }): unknown;
   changed(convId: number): void;
   phase(phase: 'syncing' | 'online'): void;
@@ -60,10 +60,13 @@ export interface ChatEngine {
   onDisconnected(): void;
   handle(event: ChatEvent): void;
   /**
-   * Rejects with `StorageFull` when the store had no room for the new entry, which is then dropped. `refused` runs
+   * True once the message is admitted: a text message even when its save fails (it stays in memory, see notSaved).
+   * Rejects with `StorageFull` when the store had no room for a new attachment, which is then dropped. `refused` runs
    * before the save that records the drop, so whatever the caller tied to the entry is released in that same save.
    */
   queueSend(entry: Omit<OutboxEntry, 'state'>, refused?: () => void): Promise<boolean>;
+  /** The message's outbox save failed and no later save has written it: it is only in memory (proposal cases 1, 3). */
+  notSaved(clientMsgId: string): boolean;
   /** Uploading entries hold their conversation's queue, so a caption-less text sent after a photo lands after it. */
   uploaded(clientMsgId: string, mediaId: string): boolean | Promise<boolean>;
   uploadFailed(clientMsgId: string): boolean | Promise<boolean>;

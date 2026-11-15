@@ -57,6 +57,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
             <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
             {/* Where a delivery mark goes (step 4); only a message still going out says anything for now. */}
             <span className="chat-status">{m.state === 'pending' ? 'Sending…' : ''}</span>
+            {m.notSaved && <span className="chat-failed"> · not saved on this device</span>}
           </span>
           {m.frame && <FrameChip frame={m.frame} />}
           {m.frameTarget && actions.frame && (

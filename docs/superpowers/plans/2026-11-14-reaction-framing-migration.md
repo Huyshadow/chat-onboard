@@ -15,8 +15,9 @@ core + CS (concurrency, order, reliability, speed, parallel send): 6/6 pass. Dif
   (an ACK never moves the event cursor; found by the e2e).
 - 7: the harness reference client *is* the engine (`src/chat/application/frames.ts`); no message fetch, events carry
   the whole frame state; message creations (DELIVER, own ACK, history) feed the cursor.
-- 3: `inc` drawn per conversation per session, not kept in `ids`; a message still waits for its own outbox save
-  (architecture guarantee); only the wait for earlier ACKs is gone. Needs the user's call.
+- 3: `inc` drawn per conversation per session, not kept in `ids`. Send before save: Huy chose the proposal on
+  15 Nov, so a text message is sent beside its outbox save (`feat/send-before-save`); an attachment still waits for
+  its save (its upload resumes from the saved path). A failed save keeps the row in memory, marked not saved.
 - 4: web app only; desktop needs the `conversations` table over the DAL channels. Client `reacts` is not filled
   (no server catalogue call).
 

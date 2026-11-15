@@ -93,7 +93,7 @@ describe('chat application without protocol or storage adapters', () => {
     expect(isolated.outbox.get('x')?.body).toBe('hello');
     expect(engine.convs.size).toBe(0);
   });
-  it('holds a new SEND until its outbox has been persisted', async () => {
+  it('sends a new message beside its outbox save, not after it (proposal, send flow)', async () => {
     let finishSave!: () => void;
     const saved = new Promise<void>((resolve) => { finishSave = resolve; });
     const { engine, commands, messages } = setup({ persistState: () => saved });
@@ -102,24 +102,25 @@ describe('chat application without protocol or storage adapters', () => {
     commands.length = 0;
     const queued = engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
     expect(engine.outbox.get('10')?.state).toBe('pending');
-    expect(commands).toEqual([]);
-    finishSave();
-    await queued;
     expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'hello' }]);
+    finishSave();
+    expect(await queued).toBe(true);
     engine.handle({ type: 'accepted', convId: 1, clientMsgId: '10', serverMsgId: 's1', seq: 1, ts: 20 });
     expect(engine.outbox.size).toBe(0);
     expect(messages).toEqual([{ convId: 1, seq: 1, serverMsgId: 's1', sender: 'bob', body: 'hello', ts: 20, clientMsgId: '10' }]);
   });
 
-  it('keeps a failed outbox save ineligible after reconnect and another pump', async () => {
+  it('a failed outbox save keeps the message in memory: sent once, and sent again after a reconnect (proposal case 1)', async () => {
     const { engine, commands } = setup({ persistState: async () => ({ ok: false }) });
     engine.onConnected();
     engine.handle({ type: 'inbox', items: [] });
-    await engine.queueSend({ convId: 1, clientMsgId: 'same-id', body: 'hello', ts: 10 });
+    expect(await engine.queueSend({ convId: 1, clientMsgId: 'same-id', body: 'hello', ts: 10 })).toBe(true);
+    expect(engine.notSaved('same-id')).toBe(true);
     engine.onDisconnected();
     engine.onConnected();
     engine.handle({ type: 'inbox', items: [] });
-    expect(commands.some((command) => command.type === 'send')).toBe(false);
+    const sends = commands.filter((command) => command.type === 'send');
+    expect(sends.map((command) => (command as { clientMsgId: string }).clientMsgId)).toEqual(['same-id', 'same-id']);
   });
 
   it('uses the supplied history page size and catches up before releasing the outbox', async () => {

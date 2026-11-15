@@ -19,6 +19,8 @@ export interface ThreadMessage {
   attachment: ThreadAttachment | null;
   /** The message's shared frame (Reaction Framing) and this device's view of it; the browser only. */
   frame?: ChatViewMessage['frame'];
+  /** Sending, but only in memory: its outbox save failed (proposal case 3). */
+  notSaved?: true;
   /** Where a frame pick goes: a sent message with a server seq. Absent: no picker on this row. */
   frameTarget?: { convId: number; seq: number };
 }
@@ -57,6 +59,7 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     ts: m.ts,
     state: m.state,
     attachment: m.attachment !== null ? { kind: 'media', attachment: m.attachment } : null,
+    ...(m.notSaved && { notSaved: true as const }),
     ...(m.frame && { frame: m.frame }),
     ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
   };
