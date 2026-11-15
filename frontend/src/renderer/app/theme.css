@@ -118,8 +118,17 @@
   --day-pill-fg: var(--text-primary);
   /* The composer's field: the page ground in light (gray-15 on the white dock), a step up from the dock in dark. */
   --composer-bg: var(--background);
-  /* The line round a message of yours: blue on light, none on dark. */
-  --mine-line: var(--blue-25);
+  /* A message of yours: a blue bubble that stands off the gray ground without a line round it. */
+  --bubble-mine: var(--blue-15);
+  /* Its time: --text-tertiary is under 4.5:1 on that blue in light. */
+  --time-mine: var(--text-muted);
+  /* The account card: a raised sheet whose head is tinted with the brand. */
+  --popover-bg: var(--surface);
+  --popover-head: var(--surface-selected);
+  --popover-line: var(--border);
+  /* The sender-side corners where bubbles of one run meet. */
+  --bubble-radius: 18px;
+  --bubble-radius-joined: 6px;
   /* The app rail: a brand-blue strip with white icons in light (the current item on a white-a20 tile), the --surface rail
      with tertiary icons in dark. The phone app bar is brand blue in both themes (app-rail.css sets that locally). */
   --rail-bg: var(--brand);
@@ -256,7 +265,11 @@
     --day-pill-bg: var(--surface);
     --day-pill-fg: var(--text-tertiary);
     --composer-bg: var(--surface-pressed);
-    --mine-line: transparent;
+    --bubble-mine: var(--blue-90);
+    --time-mine: var(--text-tertiary);
+    --popover-bg: var(--gray-85);
+    --popover-head: var(--blue-95);
+    --popover-line: var(--gray-80);
     --rail-bg: var(--surface);
     --rail-icon: var(--icon-tertiary);
     --rail-current-bg: var(--surface-selected);
@@ -350,7 +363,11 @@
   --day-pill-bg: var(--surface);
   --day-pill-fg: var(--text-tertiary);
   --composer-bg: var(--surface-pressed);
-  --mine-line: transparent;
+  --bubble-mine: var(--blue-90);
+  --time-mine: var(--text-tertiary);
+  --popover-bg: var(--gray-85);
+  --popover-head: var(--blue-95);
+  --popover-line: var(--gray-80);
   --rail-bg: var(--surface);
   --rail-icon: var(--icon-tertiary);
   --rail-current-bg: var(--surface-selected);

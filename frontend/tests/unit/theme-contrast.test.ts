@@ -86,6 +86,13 @@ const PAIRS: [fg: string, bg: string][] = [
   ['--text-muted', '--composer-bg'],
   ['--text-primary', '--composer-bg'],
   ['--day-pill-fg', '--day-pill-bg'],
+  // A message of yours: its text and its time on the bubble's own blue.
+  ['--text-primary', '--bubble-mine'],
+  ['--time-mine', '--bubble-mine'],
+  // The account card: its name on the tinted head, its status and device on the raised body.
+  ['--text-primary', '--popover-head'],
+  ['--text-primary', '--popover-bg'],
+  ['--text-muted', '--popover-bg'],
   // The banner strip along the bottom of the window. The app rail's text is covered above: its badge (--badge-fg on
   // --badge), the account letter (hue 4), the phone app bar's "Messages" title (--text-on-color on --brand) and the
   // account card (--text-primary and --text-tertiary on --surface).

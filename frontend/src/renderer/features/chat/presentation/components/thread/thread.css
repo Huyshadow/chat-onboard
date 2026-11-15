@@ -158,7 +158,8 @@
 .chat-message {
   display: flex;
   align-items: flex-end;
-  gap: var(--space-2);
+  /* Room for the bubble's tail between it and the avatar. */
+  gap: var(--space-3);
   flex-shrink: 0;
   max-width: 100%;
 }
@@ -187,21 +188,59 @@
   justify-items: end;
 }
 .chat-bubble {
-  /* Contain absolute screen-reader labels inside the message scroller. */
+  /* Contain absolute screen-reader labels inside the message scroller, and place the tail. */
   position: relative;
   min-width: 0;
-  padding: 5px 11px;
+  padding: 6px 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--bubble-radius);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
   font-size: 15px;
   line-height: 20px;
 }
 .chat-message[data-mine='true'] .chat-bubble {
-  border-color: var(--mine-line);
-  background: var(--surface-selected);
-  box-shadow: none;
+  background: var(--bubble-mine);
+}
+.chat-message[data-mine='true'] .chat-stamp {
+  color: var(--time-mine);
+}
+/* A run reads as one block: where its bubbles meet, the sender-side corners pull in, and the last one ends in a tail. */
+.chat-message[data-mine='false'][data-first='false'] .chat-bubble {
+  border-top-left-radius: var(--bubble-radius-joined);
+}
+.chat-message[data-mine='false'][data-last='false'] .chat-bubble {
+  border-bottom-left-radius: var(--bubble-radius-joined);
+}
+.chat-message[data-mine='true'][data-first='false'] .chat-bubble {
+  border-top-right-radius: var(--bubble-radius-joined);
+}
+.chat-message[data-mine='true'][data-last='false'] .chat-bubble {
+  border-bottom-right-radius: var(--bubble-radius-joined);
+}
+.chat-message[data-last='true'] .chat-bubble {
+  border-bottom-left-radius: 4px;
+}
+.chat-message[data-mine='true'][data-last='true'] .chat-bubble {
+  border-bottom-left-radius: var(--bubble-radius);
+  border-bottom-right-radius: 4px;
+}
+/* The tail: a corner of the bubble's own colour, curved on its outer edge and pointed at the bottom. */
+.chat-message[data-last='true'] .chat-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: -9px;
+  width: 10px;
+  height: 16px;
+  background: inherit;
+  -webkit-mask: radial-gradient(ellipse 10px 16px at 0 0, transparent 98%, #000 100%);
+  mask: radial-gradient(ellipse 10px 16px at 0 0, transparent 98%, #000 100%);
+}
+.chat-message[data-mine='true'][data-last='true'] .chat-bubble::after {
+  left: auto;
+  right: -9px;
+  -webkit-mask: radial-gradient(ellipse 10px 16px at 100% 0, transparent 98%, #000 100%);
+  mask: radial-gradient(ellipse 10px 16px at 100% 0, transparent 98%, #000 100%);
 }
 .chat-message[data-state='failed'] .chat-bubble {
   border-color: var(--border-danger);
@@ -299,7 +338,7 @@
     padding: var(--space-3) var(--space-3) var(--space-2);
   }
   .chat-message {
-    gap: 6px;
+    gap: 10px;
   }
   .chat-message .chat-avatar {
     width: 28px;
