@@ -18,6 +18,9 @@ export const MAX_UNSENT_LISTED = 100;
 export const MAX_DAL_CONVS = 10_000;
 export const MAX_DAL_OUTBOX = 10_000;
 export const MAX_DAL_REACTS = 1_000;
+export const MAX_DAL_MEMBERS = 10_000;
+/** Reaction rows on one message (members × reacts) that one read or history set may carry. */
+export const MAX_REACT_ROWS = 5_000;
 
 export const CHAT_NAME_PATTERN = /^[a-z0-9._-]{1,64}$/;
 export const SHA256_PATTERN = /^[0-9a-f]{64}$/;

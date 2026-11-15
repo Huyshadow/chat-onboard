@@ -69,6 +69,43 @@ export interface MessageFrame {
   frameRev: number;
 }
 
+/** One member's count of one react on a message; `rev` is the message revision that last set it. */
+export interface ReactCount {
+  userId: string;
+  reactKey: string;
+  count: number;
+  rev: number;
+}
+
+/** A message's reactions as stored: counts without the clear markers, the newest revision seen, the last full set's revision. */
+export interface MessageReacts {
+  rows: ReactCount[];
+  reactionRev: number;
+  baseRev: number;
+}
+
+/**
+ * One reaction change from an ACK or an EVENT. `set` stores a member's absolute count for a react; `clear` removes all of
+ * that member's reacts. Applied only when `rev` is newer than the row it changes, that member's last clear on the message,
+ * and the last full set loaded from a history page.
+ */
+export type ReactChange =
+  | { kind: 'set'; seq: number; userId: string; reactKey: string; count: number; rev: number }
+  | { kind: 'clear'; seq: number; userId: string; rev: number };
+
+/** A message's whole reaction set at `rev`, as a history page carries it. */
+export interface ReactSnapshot {
+  seq: number;
+  rev: number;
+  rows: { userId: string; reactKey: string; count: number }[];
+}
+
+/** A member's display name, kept for the reactions dialog offline. */
+export interface MemberRecord {
+  userId: string;
+  name: string;
+}
+
 /** A cached conversation for the offline chat list. */
 export interface ConversationRecord {
   convId: number;

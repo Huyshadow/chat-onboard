@@ -2,7 +2,7 @@ import type { Logger } from '../platform/logger';
 import { createPortRouter, type PortRouter, type ServedPort } from '../platform/port-router';
 import { IpcError } from '../shared/ipc/errors';
 import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConversationRecord, type ConvMeta, type ReactRecord, type StoredMessage } from '../shared/ipc/dal';
-import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type MemberRecord, type ReactChange, type ReactSnapshot } from '../shared/domain/chat-domain';
 import { ToDb, type FromDb } from './adapters/control/control-protocol';
 import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase } from './adapters/sqlite/database';
 import { SchemaError } from './adapters/sqlite/schema';
@@ -94,6 +94,25 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           const { convId, frames, eventSeq } = req as { convId: number; frames: { seq: number; frameId: string | null; frameRev: number }[]; eventSeq: number };
           return { cursor: reactions.applyFrames(convId, frames, eventSeq) };
         }
+        case 'dal:messageReacts': {
+          const { convId, seq } = req as { convId: number; seq: number };
+          return reactions.messageReacts(convId, seq);
+        }
+        case 'dal:applyReactChanges': {
+          const { convId, changes, eventSeq } = req as { convId: number; changes: ReactChange[]; eventSeq: number };
+          return { cursor: reactions.applyReactChanges(convId, changes, eventSeq) };
+        }
+        case 'dal:applyReactSnapshots': {
+          const { convId, snapshots } = req as { convId: number; snapshots: ReactSnapshot[] };
+          reactions.applyReactSnapshots(convId, snapshots);
+          return { saved: true };
+        }
+        case 'dal:upsertMembers': {
+          const { convId, rows } = req as { convId: number; rows: MemberRecord[] };
+          reactions.upsertMembers(convId, rows);
+          return { saved: true };
+        }
+        case 'dal:members': return reactions.members((req as { convId: number }).convId);
         case 'dal:upsertConversations':
           reactions.upsertConversations(req as ConversationRecord[]);
           return { saved: true };

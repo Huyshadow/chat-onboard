@@ -1,4 +1,4 @@
-import type { ConversationRecord, MessageFrame, ReactRecord } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, MessageFrame, MessageReacts, ReactChange, ReactRecord, ReactSnapshot } from '@shared/domain/chat-domain';
 
 export interface FrameWrite {
   seq: number;
@@ -20,6 +20,19 @@ export interface ReactionStorage {
    * stored only when newer and its message is stored; the cursor only moves forward. Returns the cursor.
    */
   applyFrames(convId: number, frames: FrameWrite[], eventCursor: number): Promise<number>;
+  /** Null when the message is not stored. */
+  messageReacts(convId: number, seq: number): Promise<MessageReacts | null>;
+  /**
+   * Reaction changes and the cursor after them, in ONE transaction. A change to a message that is not stored is skipped,
+   * and so is one not newer than the row it changes, its member's last clear or the last full set. A cursor of 0 leaves
+   * the cursor where it is (an ACK that is not the next event). Returns the cursor.
+   */
+  applyReactChanges(convId: number, changes: ReactChange[], eventCursor: number): Promise<number>;
+  /** History-page sets, each replacing a stored message's reactions only when newer than its last full set. */
+  applyReactSnapshots(convId: number, snapshots: ReactSnapshot[]): Promise<void>;
+  upsertMembers(convId: number, rows: MemberRecord[]): Promise<void>;
+  /** Ordered by userId. */
+  members(convId: number): Promise<MemberRecord[]>;
   upsertConversations(rows: ConversationRecord[]): Promise<void>;
   /** Ordered by convId. */
   conversations(): Promise<ConversationRecord[]>;

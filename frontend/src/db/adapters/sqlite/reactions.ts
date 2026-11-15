@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Logger } from '@platform/logger';
-import type { ConversationRecord, MessageFrame, ReactRecord } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, MessageFrame, MessageReacts, ReactChange, ReactCount, ReactRecord, ReactSnapshot } from '@shared/domain/chat-domain';
 import { aad } from '../crypto/aad';
 import { open, seal } from '../crypto/crypto';
 
@@ -27,9 +27,35 @@ function requireRevision(n: number): void {
   if (!Number.isSafeInteger(n) || n < 0) throw new Error('invalid revision');
 }
 
+function requireChange(c: ReactChange): void {
+  requireRevision(c.rev);
+  if (c.kind === 'set' && (!Number.isSafeInteger(c.count) || c.count < 1 || c.reactKey === '')) throw new Error('invalid react count');
+}
+
+/** The react_key of a member's "cleared at rev" marker row. */
+const CLEARED = '';
+
 export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, transaction: <T>(work: () => T) => T) {
   const selectFrame = db.prepare('SELECT frame_id, frame_rev FROM messages WHERE conv_id = ? AND seq = ?');
   const updateFrame = db.prepare('UPDATE messages SET frame_id = ?, frame_rev = ? WHERE conv_id = ? AND seq = ? AND frame_rev < ?');
+  const selectReactState = db.prepare('SELECT reaction_rev, reacts_base_rev FROM messages WHERE conv_id = ? AND seq = ?');
+  const selectReactRows = db.prepare(
+    "SELECT user_id, react_key, count, rev FROM message_reacts WHERE conv_id = ? AND seq = ? AND react_key <> '' ORDER BY user_id, react_key",
+  );
+  const selectReactRev = db.prepare('SELECT rev FROM message_reacts WHERE conv_id = ? AND seq = ? AND user_id = ? AND react_key = ?');
+  const upsertReactRow = db.prepare(
+    `INSERT INTO message_reacts (conv_id, seq, user_id, react_key, count, rev) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (conv_id, seq, user_id, react_key) DO UPDATE SET count = excluded.count, rev = excluded.rev`,
+  );
+  const insertReactRowIfAbsent = db.prepare('INSERT OR IGNORE INTO message_reacts (conv_id, seq, user_id, react_key, count, rev) VALUES (?, ?, ?, ?, ?, ?)');
+  const deleteClearedRows = db.prepare("DELETE FROM message_reacts WHERE conv_id = ? AND seq = ? AND user_id = ? AND react_key <> '' AND rev < ?");
+  const deleteRowsUpTo = db.prepare('DELETE FROM message_reacts WHERE conv_id = ? AND seq = ? AND rev <= ?');
+  const bumpReactionRev = db.prepare('UPDATE messages SET reaction_rev = MAX(reaction_rev, ?) WHERE conv_id = ? AND seq = ?');
+  const setBaseRev = db.prepare('UPDATE messages SET reacts_base_rev = ?, reaction_rev = MAX(reaction_rev, ?) WHERE conv_id = ? AND seq = ?');
+  const upsertMember = db.prepare(
+    'INSERT INTO members (conv_id, user_id, name_enc) VALUES (?, ?, ?) ON CONFLICT (conv_id, user_id) DO UPDATE SET name_enc = excluded.name_enc',
+  );
+  const selectMembers = db.prepare('SELECT user_id, name_enc FROM members WHERE conv_id = ? ORDER BY user_id');
   const selectCursor = db.prepare('SELECT event_cursor FROM conv_state WHERE conv_id = ?');
   const advanceCursor = db.prepare('UPDATE conv_state SET event_cursor = MAX(event_cursor, ?) WHERE conv_id = ?');
   const upsertConversation = db.prepare(
@@ -50,7 +76,84 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   const sealNullable = (text: string | null, label: string): Uint8Array | null => (text === null ? null : seal(key, text, label));
   const openNullable = (enc: Uint8Array | null, label: string): string | null => (enc === null ? null : open(key, enc, label));
 
+  const revOf = (convId: number, seq: number, userId: string, reactKey: string): number =>
+    (selectReactRev.get(convId, seq, userId, reactKey) as { rev: number } | undefined)?.rev ?? 0;
+
+  /** True when stored. Runs inside the caller's transaction. */
+  function applyChange(convId: number, c: ReactChange): boolean {
+    const state = selectReactState.get(convId, c.seq) as { reaction_rev: number; reacts_base_rev: number } | undefined;
+    if (!state || c.rev <= state.reacts_base_rev || c.rev <= revOf(convId, c.seq, c.userId, CLEARED)) return false;
+    if (c.kind === 'set') {
+      if (c.rev <= revOf(convId, c.seq, c.userId, c.reactKey)) return false;
+      upsertReactRow.run(convId, c.seq, c.userId, c.reactKey, c.count, c.rev);
+    } else {
+      deleteClearedRows.run(convId, c.seq, c.userId, c.rev);
+      upsertReactRow.run(convId, c.seq, c.userId, CLEARED, 0, c.rev);
+    }
+    bumpReactionRev.run(c.rev, convId, c.seq);
+    return true;
+  }
+
   return {
+    messageReacts(convId: number, seq: number): MessageReacts | null {
+      const state = selectReactState.get(convId, seq) as { reaction_rev: number; reacts_base_rev: number } | undefined;
+      if (!state) return null;
+      const rows = (selectReactRows.all(convId, seq) as unknown as { user_id: string; react_key: string; count: number; rev: number }[])
+        .map((r): ReactCount => ({ userId: r.user_id, reactKey: r.react_key, count: r.count, rev: r.rev }));
+      return { rows, reactionRev: state.reaction_rev, baseRev: state.reacts_base_rev };
+    },
+
+    /** One batch of reaction changes and the cursor after it, in one transaction; a cursor of 0 leaves it alone. */
+    applyReactChanges(convId: number, changes: ReactChange[], eventSeq: number): number {
+      requireRevision(eventSeq);
+      for (const c of changes) requireChange(c);
+      return transaction(() => {
+        for (const c of changes) applyChange(convId, c);
+        if (eventSeq > 0) advanceCursor.run(eventSeq, convId);
+        return (selectCursor.get(convId) as { event_cursor: number } | undefined)?.event_cursor ?? 0;
+      });
+    },
+
+    applyReactSnapshots(convId: number, snapshots: ReactSnapshot[]): void {
+      for (const s of snapshots) {
+        requireRevision(s.rev);
+        for (const r of s.rows) if (!Number.isSafeInteger(r.count) || r.count < 1 || r.reactKey === '') throw new Error('invalid react count');
+      }
+      transaction(() => {
+        for (const s of snapshots) {
+          const state = selectReactState.get(convId, s.seq) as { reaction_rev: number; reacts_base_rev: number } | undefined;
+          if (!state || s.rev <= state.reacts_base_rev) continue;
+          // Rows and markers newer than the set stay: they are changes the set does not include yet.
+          deleteRowsUpTo.run(convId, s.seq, s.rev);
+          for (const r of s.rows) {
+            if (revOf(convId, s.seq, r.userId, CLEARED) > s.rev) continue;
+            insertReactRowIfAbsent.run(convId, s.seq, r.userId, r.reactKey, r.count, s.rev);
+          }
+          setBaseRev.run(s.rev, s.rev, convId, s.seq);
+        }
+      });
+    },
+
+    upsertMembers(convId: number, rows: MemberRecord[]): void {
+      transaction(() => {
+        for (const r of rows) upsertMember.run(convId, r.userId, seal(key, r.name, aad.memberName(convId, r.userId)));
+      });
+    },
+
+    members(convId: number): MemberRecord[] {
+      const items: MemberRecord[] = [];
+      let skipped = 0;
+      for (const r of selectMembers.all(convId) as unknown as { user_id: string; name_enc: Uint8Array }[]) {
+        try {
+          items.push({ userId: r.user_id, name: open(key, r.name_enc, aad.memberName(convId, r.user_id)) });
+        } catch {
+          skipped += 1;
+        }
+      }
+      if (skipped > 0) log.warn('db.row_unreadable', { table: 'members', convId, skipped });
+      return items;
+    },
+
     frame(convId: number, seq: number): MessageFrame | null {
       const row = selectFrame.get(convId, seq) as { frame_id: string | null; frame_rev: number } | undefined;
       return row ? { frameId: row.frame_id, frameRev: row.frame_rev } : null;

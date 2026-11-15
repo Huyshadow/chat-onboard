@@ -1,9 +1,9 @@
 // The browser chat store's IndexedDB layout. Versioned like the settings migrations:
 // one step per version, never edited once shipped.
 
-import type { ConversationRecord, ReactRecord, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, ReactRecord, StoredMessage } from '@shared/domain/chat-domain';
 
-export const CHAT_DB_VERSION = 2;
+export const CHAT_DB_VERSION = 3;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -21,6 +21,23 @@ export interface OutboxRow {
 export interface MessageRow extends StoredMessage {
   frameId?: string | null;
   frameRev?: number;
+  /** v3 reaction fields, absent read as 0: the newest revision seen and the last full set's revision. */
+  reactionRev?: number;
+  reactsBaseRev?: number;
+}
+
+/** v3. One member's count of one react; `reactKey` '' with `count` 0 marks "this member cleared at `rev`". */
+export interface MessageReactRow {
+  convId: number;
+  seq: number;
+  userId: string;
+  reactKey: string;
+  count: number;
+  rev: number;
+}
+
+export interface MemberRow extends MemberRecord {
+  convId: number;
 }
 
 export interface ConvRow {
@@ -51,6 +68,10 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   if (oldVersion < 2) {
     db.createObjectStore('conversations', { keyPath: 'convId' });
     db.createObjectStore('reacts', { keyPath: 'reactId' });
+  }
+  if (oldVersion < 3) {
+    db.createObjectStore('messageReacts', { keyPath: ['convId', 'seq', 'userId', 'reactKey'] });
+    db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
   }
 }
 

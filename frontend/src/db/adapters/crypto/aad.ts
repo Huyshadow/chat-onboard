@@ -12,4 +12,5 @@ export const aad = {
   outboxAttachment: (clientMsgId: string): string => JSON.stringify(['outbox-attachment', clientMsgId]),
   conversationTitle: (convId: number): string => JSON.stringify(['conversation-title', convId]),
   conversationPeerName: (convId: number): string => JSON.stringify(['conversation-peer-name', convId]),
+  memberName: (convId: number, userId: string): string => JSON.stringify(['member-name', convId, userId]),
 };

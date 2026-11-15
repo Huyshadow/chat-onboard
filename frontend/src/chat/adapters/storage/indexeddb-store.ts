@@ -2,7 +2,7 @@ import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
 import type { ReactionStorage } from '@chat/application/reaction-storage';
-import type { MessageFrame, StoredMessage } from '@shared/domain/chat-domain';
+import type { MessageFrame, MessageReacts, ReactChange, StoredMessage } from '@shared/domain/chat-domain';
 import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
 import type { BlobSourceRegistry } from './blob-source-registry';
 import {
@@ -12,6 +12,8 @@ import {
   upgradeChatDb,
   type ConversationRow,
   type ConvRow,
+  type MemberRow,
+  type MessageReactRow,
   type MessageRow,
   type MetaRow,
   type OutboxRow,
@@ -82,6 +84,38 @@ function putConvRow(convs: IDBObjectStore, row: ConvRow): void {
 
 function requireRevision(n: number): void {
   if (!Number.isSafeInteger(n) || n < 0) throw new Error('invalid revision');
+}
+
+function requireCount(count: number, reactKey: string): void {
+  if (!Number.isSafeInteger(count) || count < 1 || reactKey === '') throw new Error('invalid react count');
+}
+
+/** The reactKey of a member's "cleared at rev" marker row. */
+const CLEARED = '';
+
+/** A stored message and its reaction rows (markers included), keyed by [userId, reactKey]. */
+interface ReactState {
+  row: MessageRow | undefined;
+  reacts: Map<string, MessageReactRow>;
+}
+
+const reactKeyOf = (userId: string, reactKey: string): string => JSON.stringify([userId, reactKey]);
+
+/** Same rule as the SQLite store: newer than the row, the member's last clear and the last full set. */
+function applyChangeTo(state: ReactState, convId: number, c: ReactChange): void {
+  const row = state.row;
+  if (!row) return;
+  const marker = state.reacts.get(reactKeyOf(c.userId, CLEARED))?.rev ?? 0;
+  if (c.rev <= (row.reactsBaseRev ?? 0) || c.rev <= marker) return;
+  if (c.kind === 'set') {
+    const k = reactKeyOf(c.userId, c.reactKey);
+    if (c.rev <= (state.reacts.get(k)?.rev ?? 0)) return;
+    state.reacts.set(k, { convId, seq: c.seq, userId: c.userId, reactKey: c.reactKey, count: c.count, rev: c.rev });
+  } else {
+    for (const [k, r] of state.reacts) if (r.userId === c.userId && r.reactKey !== CLEARED && r.rev < c.rev) state.reacts.delete(k);
+    state.reacts.set(reactKeyOf(c.userId, CLEARED), { convId, seq: c.seq, userId: c.userId, reactKey: CLEARED, count: 0, rev: c.rev });
+  }
+  state.row = { ...row, reactionRev: Math.max(row.reactionRev ?? 0, c.rev) };
 }
 
 async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<PersistenceSnapshot> {
@@ -257,6 +291,44 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     });
   }
 
+  const reactRange = (convId: number, seq: number): IDBKeyRange => keyRange.bound([convId, seq], [convId, seq, []]);
+
+  /**
+   * Reads each message and its reaction rows inside `tx`, lets `change` edit them in memory once all have arrived,
+   * then writes back what changed. Every request stays inside the one transaction.
+   */
+  function withReactState(tx: IDBTransaction, convId: number, seqs: number[], change: (states: Map<number, ReactState>) => void): void {
+    const messages = tx.objectStore('messages');
+    const reacts = tx.objectStore('messageReacts');
+    const states = new Map<number, ReactState>();
+    const before = new Map<number, { row: MessageRow | undefined; reacts: Map<string, MessageReactRow> }>();
+    let pending = seqs.length * 2;
+    const arrived = () => {
+      pending -= 1;
+      if (pending > 0) return;
+      for (const [seq, s] of states) before.set(seq, { row: s.row, reacts: new Map(s.reacts) });
+      change(states);
+      for (const [seq, s] of states) {
+        const old = before.get(seq)!;
+        if (!s.row) continue;
+        if (s.row !== old.row) messages.put(s.row);
+        for (const [k, r] of old.reacts) if (!s.reacts.has(k)) reacts.delete([convId, seq, r.userId, r.reactKey]);
+        for (const [k, r] of s.reacts) if (old.reacts.get(k) !== r) reacts.put(r);
+      }
+    };
+    for (const seq of seqs) {
+      const state: ReactState = { row: undefined, reacts: new Map() };
+      states.set(seq, state);
+      const m = messages.get([convId, seq]) as IDBRequest<MessageRow | undefined>;
+      m.onsuccess = () => { state.row = m.result; arrived(); };
+      const r = reacts.getAll(reactRange(convId, seq)) as IDBRequest<MessageReactRow[]>;
+      r.onsuccess = () => {
+        for (const row of r.result) state.reacts.set(reactKeyOf(row.userId, row.reactKey), row);
+        arrived();
+      };
+    }
+  }
+
   function read<T>(store: string, request: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     return done(request(db.transaction(store, 'readonly').objectStore(store)));
   }
@@ -343,6 +415,78 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         };
         return () => applied;
       });
+    },
+    async messageReacts(convId, seq): Promise<MessageReacts | null> {
+      const [row, rows] = await new Promise<[MessageRow | undefined, MessageReactRow[]]>((resolve, reject) => {
+        const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
+        tx.onerror = () => reject(tx.error);
+        const m = tx.objectStore('messages').get([convId, seq]) as IDBRequest<MessageRow | undefined>;
+        const r = tx.objectStore('messageReacts').getAll(reactRange(convId, seq)) as IDBRequest<MessageReactRow[]>;
+        tx.oncomplete = () => resolve([m.result, r.result]);
+      });
+      if (!row) return null;
+      return {
+        rows: rows.filter((r) => r.reactKey !== CLEARED).map(({ userId, reactKey, count, rev }) => ({ userId, reactKey, count, rev })),
+        reactionRev: row.reactionRev ?? 0,
+        baseRev: row.reactsBaseRev ?? 0,
+      };
+    },
+    async applyReactChanges(convId, changes, eventSeq) {
+      requireRevision(eventSeq);
+      for (const c of changes) {
+        requireRevision(c.rev);
+        if (c.kind === 'set') requireCount(c.count, c.reactKey);
+      }
+      return writeTx(['messages', 'messageReacts', 'convs'], (tx) => {
+        withReactState(tx, convId, [...new Set(changes.map((c) => c.seq))], (states) => {
+          for (const c of changes) applyChangeTo(states.get(c.seq)!, convId, c);
+        });
+        let cursor = 0;
+        const convs = tx.objectStore('convs');
+        const request = convs.get(convId) as IDBRequest<ConvRow | undefined>;
+        request.onsuccess = () => {
+          const row = request.result;
+          if (!row) return;
+          cursor = Math.max(row.eventCursor ?? 0, eventSeq);
+          if (cursor !== row.eventCursor) convs.put({ ...row, eventCursor: cursor } satisfies ConvRow);
+        };
+        return () => cursor;
+      });
+    },
+    async applyReactSnapshots(convId, snapshots) {
+      for (const snap of snapshots) {
+        requireRevision(snap.rev);
+        for (const r of snap.rows) requireCount(r.count, r.reactKey);
+      }
+      await writeTx(['messages', 'messageReacts'], (tx) => {
+        withReactState(tx, convId, snapshots.map((snap) => snap.seq), (states) => {
+          for (const snap of snapshots) {
+            const state = states.get(snap.seq)!;
+            const row = state.row;
+            if (!row || snap.rev <= (row.reactsBaseRev ?? 0)) continue;
+            // Rows and markers newer than the set stay: they are changes the set does not include yet.
+            for (const [k, r] of state.reacts) if (r.rev <= snap.rev) state.reacts.delete(k);
+            for (const r of snap.rows) {
+              const k = reactKeyOf(r.userId, r.reactKey);
+              if ((state.reacts.get(reactKeyOf(r.userId, CLEARED))?.rev ?? 0) > snap.rev || state.reacts.has(k)) continue;
+              state.reacts.set(k, { convId, seq: snap.seq, userId: r.userId, reactKey: r.reactKey, count: r.count, rev: snap.rev });
+            }
+            state.row = { ...row, reactsBaseRev: snap.rev, reactionRev: Math.max(row.reactionRev ?? 0, snap.rev) };
+          }
+        });
+        return () => undefined;
+      });
+    },
+    async upsertMembers(convId, rows) {
+      await writeTx(['members'], (tx) => {
+        const store = tx.objectStore('members');
+        for (const r of rows) store.put({ convId, userId: r.userId, name: r.name } satisfies MemberRow);
+        return () => undefined;
+      });
+    },
+    async members(convId) {
+      const rows = await read('members', (s) => s.getAll(keyRange.bound([convId], [convId, []])) as IDBRequest<MemberRow[]>);
+      return rows.map(({ userId, name }) => ({ userId, name }));
     },
     async eventCursor(convId) {
       return (await read('convs', (s) => s.get(convId) as IDBRequest<ConvRow | undefined>))?.eventCursor ?? 0;
