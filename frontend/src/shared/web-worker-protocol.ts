@@ -8,6 +8,13 @@ import { WebChatSnapshot, WebMessage } from './web-chat';
 const Id = z.number().check(z.int(), z.minimum(1));
 const Text = (max: number) => z.string().check(z.minLength(1), z.maxLength(max));
 
+/** A chat list row as the account service names it; the page keeps the last answer in the chat runtime's store. */
+export interface ConversationTitleRow { convId: number; kind: 'direct' | 'group'; title: string | null; peer: string | null; memberCount: number }
+const TitleRow = z.object({
+  convId: Id, kind: z.enum(['direct', 'group']), title: z.nullable(z.string().check(z.maxLength(200))),
+  peer: z.nullable(z.string().check(z.maxLength(200))), memberCount: z.number().check(z.int(), z.minimum(0)),
+});
+
 const WorkerAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('configure'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
   z.object({ type: z.literal('send'), convId: Id, body: Text(MAX_CHAT_BODY), requestKey: Text(64) }),
@@ -26,13 +33,16 @@ export type ToWorker =
   | { type: 'attach'; user: string }
   | { type: 'action'; id: number; action: ChatViewAction; convId?: number }
   | { type: 'useHere' }
-  | { type: 'signOut'; clearLocal: boolean };
+  | { type: 'signOut'; clearLocal: boolean }
+  // The account service's latest chat list, kept for when it cannot be reached (offline chat list).
+  | { type: 'titles'; items: ConversationTitleRow[] };
 
 export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
   z.object({ type: z.literal('action'), id: z.number().check(z.int(), z.minimum(0)), action: WorkerAction, convId: z.optional(Id) }),
   z.object({ type: z.literal('useHere') }),
   z.object({ type: z.literal('signOut'), clearLocal: z.boolean() }),
+  z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
 ]);
 const toWorkerConforms: z.ZodMiniType<ToWorker> = ToWorker;
 void toWorkerConforms;
@@ -54,7 +64,9 @@ export type FromWorker =
   /** Chunks of an attachment's upload the media service has so far, out of `total`; one post per chunk. */
   | { type: 'progress'; clientMsgId: string; done: number; total: number }
   // A message's frame view changed (Reaction Framing): the page merges it into the message it shows.
-  | { type: 'frame'; convId: number; seq: number; frameId: string | null; status: 'pending' | 'confirmed' | 'failed' };
+  | { type: 'frame'; convId: number; seq: number; frameId: string | null; status: 'pending' | 'confirmed' | 'failed' }
+  // The chat list rows kept from the account service's last answer, sent once the store is open.
+  | { type: 'titles'; items: ConversationTitleRow[] };
 
 export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
@@ -71,6 +83,7 @@ export const FromWorker = z.discriminatedUnion('type', [
     type: z.literal('frame'), convId: Id, seq: Id, frameId: z.nullable(z.string().check(z.maxLength(64))),
     status: z.enum(['pending', 'confirmed', 'failed']),
   }),
+  z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
 void fromWorkerConforms;

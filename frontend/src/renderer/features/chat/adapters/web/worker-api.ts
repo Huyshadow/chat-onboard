@@ -2,7 +2,8 @@ import { MAX_SNAPSHOT_MESSAGES } from '@shared/limits';
 import { SESSION_ENDED } from '@shared/domain/auth-copy';
 import type { ChatViewMessage } from '@shared/domain/chat-view';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
-import { FromWorker, type ToWorker } from '@shared/web-worker-protocol';
+import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
+import type { TitleCache } from '@renderer/features/chat/application/offline-directory';
 import type { WebChatApi } from './api';
 
 type StatusMessage = Extract<FromWorker, { type: 'status' }>;
@@ -14,6 +15,8 @@ export interface WorkerChatApi extends WebChatApi {
   useHere(): void;
   /** Every upload progress post from the Worker, as it comes. */
   onProgress(cb: (p: ProgressMessage) => void): () => void;
+  /** The chat list kept in the Worker's store, for the offline chat list. */
+  titleCache(): TitleCache;
 }
 
 /** The page's copy of the Worker's view: it answers `snapshot` locally and mirrors the Worker's snapshots and deltas. */
@@ -22,6 +25,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   let messages = new Map<string, ChatViewMessage>();
   // The frame each message shows, by conv:seq; merged into the messages handed out (the Worker sends them apart).
   let frames = new Map<string, NonNullable<ChatViewMessage['frame']>>();
+  let titles: ConversationTitleRow[] = [];
   const withFrame = (m: ChatViewMessage): ChatViewMessage => {
     const f = m.seq === null ? undefined : frames.get(`${m.convId}:${m.seq}`);
     return f ? { ...m, frame: f } : m;
@@ -82,11 +86,15 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
           head = message.state === 'signedOut' ? { ...SIGNED_OUT, notice: SESSION_ENDED } : SIGNED_OUT;
           messages = new Map();
           frames = new Map();
+          titles = [];
           loadedList = null;
         } else {
           head = { ...head, state: message.state, ...(message.node !== undefined && { node: message.node }) };
         }
         announce(message);
+        return;
+      case 'titles':
+        titles = message.items;
         return;
       case 'frame':
         frames.set(`${message.convId}:${message.seq}`, { id: message.frameId, status: message.status });
@@ -131,6 +139,13 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       });
     },
     useHere: () => post({ type: 'useHere' }),
+    titleCache: () => ({
+      save(items) {
+        titles = items;
+        post({ type: 'titles', items });
+      },
+      load: () => titles,
+    }),
     onStatus(cb) {
       listeners.add(cb);
       if (latest) cb(latest);
