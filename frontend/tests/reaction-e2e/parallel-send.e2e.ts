@@ -1,6 +1,8 @@
 // Parallel send end to end (spec step 3): the shipped chat engine and protocol client against the real server.
 // The same burst is sent one at a time (sendWindow 1, the old behaviour) and with the default window, so the
 // report holds the before and after numbers. Order must hold either way: the server commits by dev_seq.
+// Each frame leaves after a fixed delay (a stand-in for the network): on loopback a round trip is a few ms, so
+// both modes finish in about the same time and the speed check would be a coin toss.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createChatClientCore, type ChatClient } from '../../src/chat/adapters/server/client-core';
@@ -11,6 +13,7 @@ import type { StoredMessage } from '../../src/shared/domain/chat-domain';
 const [HOST, PORT] = (process.env.REACTION_CS ?? '127.0.0.1:17301').split(':') as [string, string];
 const CONV = 1; // seeded direct chat: alice, bob
 const BURST = 30;
+const LATENCY_MS = Number(process.env.REACTION_SEND_LATENCY_MS ?? 20);
 
 function percentile(xs: number[], p: number) {
   const s = [...xs].sort((a, b) => a - b);
@@ -25,7 +28,8 @@ async function burst(device: string, sendWindow: number) {
   let online: () => void = () => undefined;
   const engine = createEngine({
     user: 'alice', sendWindow,
-    send: (type, payload) => void client?.send(type, payload),
+    // Same delay for every frame, so they still leave in the order the engine sent them.
+    send: (type, payload) => void setTimeout(() => void client?.send(type, payload), LATENCY_MS),
     persistMessage: (m) => stored.push(m),
     persistState: () => undefined,
     changed: () => undefined,
@@ -64,7 +68,7 @@ describe('parallel send against the real server', () => {
       expect(bySeq).toEqual(run.ids);
     }
     const summary = (r: typeof serial) => ({ totalMs: Math.round(r.total), p50: percentile(r.latencies, 50), p95: percentile(r.latencies, 95) });
-    const report = { burst: BURST, oneAtATime: summary(serial), window8: summary(parallel) };
+    const report = { burst: BURST, latencyMs: LATENCY_MS, oneAtATime: summary(serial), window8: summary(parallel) };
     if (process.env.REACTION_REPORT) {
       const path = process.env.REACTION_REPORT.replace(/report\.json$/, 'parallel-send.json');
       fs.writeFileSync(path, JSON.stringify(report, null, 2));
