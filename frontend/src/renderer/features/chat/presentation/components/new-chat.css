@@ -241,7 +241,7 @@
   font-size: 12px;
   line-height: 16px;
 }
-.chat-pick {
+.chat-person {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -258,14 +258,14 @@
   text-align: left;
   cursor: pointer;
 }
-.chat-pick:hover:not(:disabled) {
+.chat-person:hover:not(:disabled) {
   background: var(--surface-selected);
 }
-.chat-pick:has(input:focus-visible) {
+.chat-person:has(input:focus-visible) {
   outline: 2px solid var(--border-selected);
   outline-offset: -2px;
 }
-.chat-pick input {
+.chat-person input {
   flex: none;
   width: 20px;
   height: 20px;
@@ -274,18 +274,18 @@
   accent-color: var(--brand);
   cursor: pointer;
 }
-.chat-pick-who {
+.chat-person-who {
   position: relative;
   flex: none;
 }
-.chat-dialog [data-hue] .chat-pick .chat-avatar {
+.chat-dialog [data-hue] .chat-person .chat-avatar {
   width: 40px;
   height: 40px;
   background: var(--hue-bg);
   color: var(--hue-fg);
   font-size: 16px;
 }
-.chat-pick .chat-presence-dot {
+.chat-person .chat-presence-dot {
   position: absolute;
   right: 0;
   bottom: 0;
@@ -296,10 +296,10 @@
   border-radius: 50%;
   background: var(--border-strong);
 }
-.chat-pick .chat-presence-dot[data-online='true'] {
+.chat-person .chat-presence-dot[data-online='true'] {
   background: var(--success);
 }
-.chat-pick:hover:not(:disabled) .chat-presence-dot {
+.chat-person:hover:not(:disabled) .chat-presence-dot {
   border-color: var(--surface-selected);
 }
 .chat-result-text {

@@ -60,6 +60,10 @@ describe('New chat dialog styles', () => {
     expect(rule('.chat-dialog-head')).toMatch(/top:\s*0/);
   });
 
+  it('leaves .chat-pick to the empty thread: its hover tint and row padding there make the whole pane flash', () => {
+    expect(css).not.toMatch(/\.chat-pick(?![-\w])/);
+  });
+
   it('uses tokens for every colour', () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
   });

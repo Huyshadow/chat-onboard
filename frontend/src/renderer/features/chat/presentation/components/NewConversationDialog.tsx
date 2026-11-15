@@ -9,6 +9,19 @@ export const SEARCH_DELAY_MS = 250;
 export const MAX_GROUP_PICKS = 100;
 const MAX_TITLE = 64;
 
+/** The name a group gets when none is typed: its people's first names, "Anna, Chloe", with "+N" for those that do not fit
+ * in a title. */
+export function defaultGroupTitle(people: readonly Person[]): string {
+  const names = people.map((p) => p.displayName.trim().split(/\s+/)[0] || p.id);
+  for (let shown = names.length; shown > 1; shown--) {
+    const rest = names.length - shown;
+    const title = names.slice(0, shown).join(', ') + (rest > 0 ? ` +${rest}` : '');
+    if (title.length <= MAX_TITLE) return title;
+  }
+  const rest = names.length - 1;
+  return (names[0] ?? '').slice(0, MAX_TITLE - (rest > 0 ? ` +${rest}`.length : 0)) + (rest > 0 ? ` +${rest}` : '');
+}
+
 /** "New chat": find a person by name or account, then start a direct chat with one or a group with several.
  * It is search first. There is no list of everyone: a few ranked hits, and how many matched in all. */
 export function NewConversationDialog({ directory, directChats, presence, onOpen, onClose }: {
@@ -89,8 +102,9 @@ export function NewConversationDialog({ directory, directChats, presence, onOpen
     }
   }
 
-  const name = title.trim();
-  const canCreate = mode === 'group' && picked.length >= 2 && name !== '' && !busy;
+  const fallbackName = defaultGroupTitle(picked);
+  const name = title.trim() || fallbackName;
+  const canCreate = mode === 'group' && picked.length >= 2 && !busy;
 
   return (
     <div className="chat-dialog-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -116,8 +130,8 @@ export function NewConversationDialog({ directory, directChats, presence, onOpen
         {mode === 'group' && (
           <>
             <label className="chat-dialog-field">
-              Group name
-              <input type="text" value={title} maxLength={MAX_TITLE} onChange={(e) => setTitle(e.target.value)} placeholder="Weekend hike" />
+              Group name (optional)
+              <input type="text" value={title} maxLength={MAX_TITLE} onChange={(e) => setTitle(e.target.value)} placeholder={fallbackName || 'Weekend hike'} />
             </label>
             {picked.length > 0 && (
               <ul className="chat-chips" aria-label="People in the group">
@@ -157,7 +171,7 @@ export function NewConversationDialog({ directory, directChats, presence, onOpen
                   const chatting = mode === 'direct' && directChats.has(p.id);
                   const person = (
                     <>
-                      <span className="chat-pick-who">
+                      <span className="chat-person-who">
                         <span className="chat-avatar" aria-hidden="true">{avatarInitial(p.displayName)}</span>
                         {presence?.has(p.id) && <span className="chat-presence-dot" role="img" aria-label={presence.get(p.id) ? 'Online' : 'Offline'} data-online={presence.get(p.id)} />}
                       </span>
@@ -170,12 +184,12 @@ export function NewConversationDialog({ directory, directChats, presence, onOpen
                   return (
                     <li key={p.id} data-hue={hueOf(p.id)}>
                       {mode === 'direct' ? (
-                        <button type="button" className="chat-pick" disabled={busy} onClick={() => choose(p)}>
+                        <button type="button" className="chat-person" disabled={busy} onClick={() => choose(p)}>
                           {person}
                           {chatting && <span className="chat-result-tag">Already chatting</span>}
                         </button>
                       ) : (
-                        <label className="chat-pick">
+                        <label className="chat-person">
                           {person}
                           <input type="checkbox" checked={isPicked(p.id)} disabled={busy || (!isPicked(p.id) && picked.length >= MAX_GROUP_PICKS)} onChange={() => choose(p)} />
                         </label>
