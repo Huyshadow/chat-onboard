@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -32,6 +32,9 @@ export interface DesktopApi {
     messages(req: RequestIn<typeof chatMessages>): Promise<ResultOf<typeof chatMessages>>;
     loadDraft(req: RequestIn<typeof chatLoadDraft>): Promise<ResultOf<typeof chatLoadDraft>>;
     saveDraft(req: RequestIn<typeof chatSaveDraft>): Promise<ResultOf<typeof chatSaveDraft>>;
+    /** The offline chat list: the last titles the account service gave, from the local database. */
+    keptTitles(): Promise<ResultOf<typeof chatKeptTitles>>;
+    keepTitles(req: RequestIn<typeof chatKeepTitles>): Promise<ResultOf<typeof chatKeepTitles>>;
     search(req: RequestIn<typeof chatSearch>): Promise<ResultOf<typeof chatSearch>>;
     send(req: RequestIn<typeof chatSend>): Promise<ResultOf<typeof chatSend>>;
     markRead(convId: number): Promise<ResultOf<typeof chatMarkRead>>;

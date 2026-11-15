@@ -1,7 +1,8 @@
 import type { Logger } from '../platform/logger';
 import { createPortRouter, type PortRouter, type ServedPort } from '../platform/port-router';
 import { IpcError } from '../shared/ipc/errors';
-import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConvMeta, type StoredMessage } from '../shared/ipc/dal';
+import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConversationRecord, type ConvMeta, type ReactRecord, type StoredMessage } from '../shared/ipc/dal';
+import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow } from '../shared/domain/chat-domain';
 import { ToDb, type FromDb } from './adapters/control/control-protocol';
 import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase } from './adapters/sqlite/database';
 import { SchemaError } from './adapters/sqlite/schema';
@@ -50,6 +51,12 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           const { convId, text } = req as { convId: number; text: string };
           return database.saveDraft(convId, text);
         }
+        case 'chat:keptTitles': return { items: database.reactions.conversations().map(conversationTitleOf) };
+        case 'chat:keepTitles': {
+          const now = Date.now();
+          database.reactions.upsertConversations((req as { items: ConversationTitleRow[] }).items.map((t) => conversationRecordOf(t, now)));
+          return { saved: true };
+        }
         case 'chat:search': return database.search((req as { query: string }).query, AbortSignal.any([ctx.signal, lifetime.signal]));
         default: throw new Error('unhandled window channel');
       }
@@ -63,12 +70,36 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
     ...timeout,
     handle: async (channel, req) => {
       const database = current();
-      if (channel.name === 'dal:load') return database.load();
-      if (channel.name === 'dal:appendPage') {
-        return { stored: database.appendPage(req as { convId: number; messages: StoredMessage[]; meta: ConvMeta }) };
+      const reactions = database.reactions;
+      switch (channel.name) {
+        case 'dal:load': return database.load();
+        case 'dal:appendPage': return { stored: database.appendPage(req as { convId: number; messages: StoredMessage[]; meta: ConvMeta }) };
+        case 'dal:saveState':
+          database.saveState(req as ChatSnapshot);
+          return { saved: true };
+        case 'dal:frame': {
+          const { convId, seq } = req as { convId: number; seq: number };
+          return reactions.frame(convId, seq);
+        }
+        case 'dal:setFrame': {
+          const { convId, seq, frameId, frameRev } = req as { convId: number; seq: number; frameId: string | null; frameRev: number };
+          return { applied: reactions.setFrame(convId, seq, frameId, frameRev) };
+        }
+        case 'dal:eventCursor': return { cursor: reactions.eventCursor((req as { convId: number }).convId) };
+        case 'dal:advanceEventCursor': {
+          const { convId, eventSeq } = req as { convId: number; eventSeq: number };
+          return { cursor: reactions.advanceEventCursor(convId, eventSeq) };
+        }
+        case 'dal:upsertConversations':
+          reactions.upsertConversations(req as ConversationRecord[]);
+          return { saved: true };
+        case 'dal:conversations': return reactions.conversations();
+        case 'dal:upsertReacts':
+          reactions.upsertReacts(req as ReactRecord[]);
+          return { saved: true };
+        case 'dal:reacts': return reactions.reacts();
+        default: throw new Error('unhandled chat channel');
       }
-      database.saveState(req as ChatSnapshot);
-      return { saved: true };
     },
   });
 

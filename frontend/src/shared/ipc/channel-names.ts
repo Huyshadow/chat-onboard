@@ -15,6 +15,8 @@ export const CHANNELS = {
   chatLoadDraft: 'chat:loadDraft',
   chatSaveDraft: 'chat:saveDraft',
   chatSearch: 'chat:search',
+  chatKeptTitles: 'chat:keptTitles',
+  chatKeepTitles: 'chat:keepTitles',
   chatSend: 'chat:send',
   chatMarkRead: 'chat:markRead',
   chatAttach: 'chat:attach',

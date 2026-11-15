@@ -17,6 +17,7 @@ export const PREVIEW_CHARS = 80;
 export const MAX_UNSENT_LISTED = 100;
 export const MAX_DAL_CONVS = 10_000;
 export const MAX_DAL_OUTBOX = 10_000;
+export const MAX_DAL_REACTS = 1_000;
 
 export const CHAT_NAME_PATTERN = /^[a-z0-9._-]{1,64}$/;
 export const SHA256_PATTERN = /^[0-9a-f]{64}$/;

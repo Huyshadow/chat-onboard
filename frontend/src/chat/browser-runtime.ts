@@ -1,9 +1,9 @@
 import type { Logger } from '../platform/logger';
-import type { ConversationRecord, StoredMessage, OutboxEntry } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type StoredMessage, type OutboxEntry } from '../shared/domain/chat-domain';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
 import { attachmentKind, MAX_UPLOAD_BYTES, mimeForName } from '../shared/media';
-import type { ConversationTitleRow, FromWorker, ToWorker } from '../shared/web-worker-protocol';
+import type { FromWorker, ToWorker } from '../shared/web-worker-protocol';
 import { AuthError } from './adapters/auth/auth-client';
 import { mediaBaseUrl } from './adapters/media/base-url';
 import { createBrowserUploadManager } from './adapters/media/browser-upload-manager';
@@ -44,14 +44,6 @@ export interface BrowserRuntimeDeps {
 export const DELTA_COALESCE_MS = 20;
 
 /** A chat list row from the account service as the store keeps it (the peer is a display name). */
-function recordOf(t: ConversationTitleRow, updatedAt: number): ConversationRecord {
-  return { convId: t.convId, kind: t.kind, title: t.title, peerUser: null, peerName: t.peer, memberCount: t.memberCount, updatedAt };
-}
-
-function titleOf(r: ConversationRecord): ConversationTitleRow {
-  return { convId: r.convId, kind: r.kind, title: r.title, peer: r.peerName, memberCount: r.memberCount };
-}
-
 export interface BrowserRuntime {
   handle(msg: ToWorker): void;
 }
@@ -368,7 +360,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       // The chat list as last named by the account service, for when it cannot be reached (offline chat list).
       void store.conversations().then(
         (rows) => {
-          if (holding === h && rows.length > 0) post({ type: 'titles', items: rows.map(titleOf) });
+          if (holding === h && rows.length > 0) post({ type: 'titles', items: rows.map(conversationTitleOf) });
         },
         (err: unknown) => log.warn('chat.titles_read_failed', { err }),
       );
@@ -569,7 +561,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           const store = holding?.store;
           if (!store) return;
           const now = deps.now();
-          store.upsertConversations(msg.items.map((t) => recordOf(t, now))).catch((err: unknown) => log.warn('chat.titles_save_failed', { err }));
+          store.upsertConversations(msg.items.map((t) => conversationRecordOf(t, now))).catch((err: unknown) => log.warn('chat.titles_save_failed', { err }));
           return;
         }
       }

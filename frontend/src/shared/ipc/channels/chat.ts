@@ -298,6 +298,25 @@ export const chatSaveDraft = defineChannel({
   log: [],
 });
 
+/** The last chat list the account service gave, kept in the local database for when it cannot be reached. */
+export const chatKeptTitles = defineChannel({
+  name: CHANNELS.chatKeptTitles,
+  request: z.undefined(),
+  response: z.object({ items: z.array(ConversationTitle).max(500) }).strict(),
+  errors: storageErrors,
+  timeoutMs: 3_000,
+  log: [],
+});
+
+export const chatKeepTitles = defineChannel({
+  name: CHANNELS.chatKeepTitles,
+  request: z.object({ items: z.array(ConversationTitle).max(500) }).strict(),
+  response: z.object({ saved: z.literal(true) }).strict(),
+  errors: storageErrors,
+  timeoutMs: 3_000,
+  log: [],
+});
+
 export const chatSearch = defineChannel({
   name: CHANNELS.chatSearch,
   request: z.object({ query: z.string().max(MAX_QUERY_CHARS) }).strict(),

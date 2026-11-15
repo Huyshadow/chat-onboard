@@ -80,6 +80,17 @@ export interface ConversationRecord {
   updatedAt: number;
 }
 
+/** A chat list row as the account service names it (the offline chat list keeps the last answer). */
+export interface ConversationTitleRow { convId: number; kind: 'direct' | 'group'; title: string | null; peer: string | null; memberCount: number }
+
+export function conversationRecordOf(t: ConversationTitleRow, updatedAt: number): ConversationRecord {
+  return { convId: t.convId, kind: t.kind, title: t.title, peerUser: null, peerName: t.peer, memberCount: t.memberCount, updatedAt };
+}
+
+export function conversationTitleOf(r: ConversationRecord): ConversationTitleRow {
+  return { convId: r.convId, kind: r.kind, title: r.title, peer: r.peerName, memberCount: r.memberCount };
+}
+
 /** A cached reaction asset from the react catalog. */
 export interface ReactRecord {
   reactId: string;

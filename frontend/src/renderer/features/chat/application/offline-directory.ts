@@ -3,7 +3,8 @@ import type { ConversationTitle, DirectoryPort } from './directory-port';
 /** Where the chat list's names and titles are kept between sessions (the chat runtime's `conversations` table). */
 export interface TitleCache {
   save(items: ConversationTitle[]): void;
-  load(): ConversationTitle[];
+  /** The web keeps the rows in the page; the desktop asks its database. */
+  load(): ConversationTitle[] | Promise<ConversationTitle[]>;
 }
 
 /**
@@ -20,7 +21,7 @@ export function withOfflineTitles(directory: DirectoryPort, cache: TitleCache): 
         cache.save(res.data.items);
         return res;
       }
-      const kept = cache.load();
+      const kept = await cache.load();
       return kept.length > 0 ? { ok: true, data: { items: kept } } : res;
     },
   };

@@ -8,10 +8,12 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ReactionStorage } from '../../../src/chat/application/reaction-storage';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
+import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { openIndexedDbStore, type IndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 import type { ConversationRecord, ReactRecord, StoredMessage } from '../../../src/shared/domain/chat-domain';
+import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import { batch, msg } from './cases';
 
 interface Harness {
@@ -95,6 +97,52 @@ async function indexeddb(): Promise<Harness> {
   };
 }
 
+/** The desktop path: the chat process's DAL client over a port to the DB runtime and its SQLite file. */
+async function dal(): Promise<Harness> {
+  const dir = mkdtempSync(join(tmpdir(), 'chat-reactions-dal-'));
+  const key = randomBytes(32);
+  let link: DalLink = openDalLink(dir, key);
+  let current = await openChatPersistence(link.client, log);
+  const reaction = (): ReactionStorage => {
+    expect(isReactionStorage(current)).toBe(true);
+    return current as unknown as ReactionStorage;
+  };
+  const store: ReactionStorage = {
+    frame: (c, s) => reaction().frame(c, s),
+    setFrame: (c, s, id, rev) => reaction().setFrame(c, s, id, rev),
+    eventCursor: (c) => reaction().eventCursor(c),
+    advanceEventCursor: (c, n) => reaction().advanceEventCursor(c, n),
+    upsertConversations: (rows) => reaction().upsertConversations(rows),
+    conversations: () => reaction().conversations(),
+    upsertReacts: (rows) => reaction().upsertReacts(rows),
+    reacts: () => reaction().reacts(),
+  };
+  return {
+    store,
+    async append(convId, messages, cursor) {
+      expect((await current.append(batch(convId, messages, cursor))).ok).toBe(true);
+    },
+    async save(convId, cursor) {
+      const snapshot = await current.load();
+      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0, above: new Set() });
+      expect(await current.save(snapshot)).toEqual({ ok: true });
+    },
+    async reopen() {
+      await current.flush();
+      link.shutdown();
+      link = openDalLink(dir, key);
+      current = await openChatPersistence(link.client, log);
+    },
+    async dispose() {
+      link.close();
+    },
+  };
+}
+
+function isReactionStorage(x: object): boolean {
+  return 'frame' in x && 'setFrame' in x && 'eventCursor' in x && 'advanceEventCursor' in x && 'conversations' in x && 'reacts' in x;
+}
+
 const conv = (convId: number, over: Partial<ConversationRecord> = {}): ConversationRecord => ({
   convId,
   kind: 'group',
@@ -122,6 +170,7 @@ afterEach(async () => { await Promise.all(harnesses.splice(0).map((h) => h.dispo
 describe.each([
   ['sqlite', async () => sqlite()],
   ['indexeddb', indexeddb],
+  ['dal', dal],
 ] as const)('reaction storage: %s', (_name, make) => {
   const setup = async () => {
     const h = await make();

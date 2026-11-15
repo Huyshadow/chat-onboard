@@ -1,8 +1,16 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import type { ServerEvent } from '../../../src/chat/application/frame-contract';
 import { createFrameStore } from '../../../src/chat/application/frame-store';
 import type { ReactionStorage } from '../../../src/chat/application/reaction-storage';
 import { writeThrough } from '../../../src/chat/frames-wiring';
+import { createLogger } from '../../../src/platform/logger';
+import { openDalLink } from '../../helpers/dal-link';
+import { batch, msg } from '../../contract/chat-persistence/cases';
 
 function event(seq: number, messageSeq: number, frame: string | null, rev: number, kind: ServerEvent['kind'] = 'frame_selected'): ServerEvent {
   return {
@@ -50,5 +58,28 @@ describe('writeThrough', () => {
     await store.settled();
     // Conversation 7 is refetched from its stored cursor next session; conversation 8 is unaffected.
     expect(calls).toEqual(['frame 8:1=r-1@1', 'cursor 8=1']);
+  });
+
+  it('desktop: frames and the cursor reach the SQLite file over the DAL and are there next session', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'frames-dal-'));
+    const key = randomBytes(32);
+    const log = createLogger([]);
+    try {
+      let link = openDalLink(dir, key);
+      let dal = await openChatPersistence(link.client, log);
+      expect((await dal.append(batch(7, [msg(7, 1)], 1))).ok).toBe(true);
+      const store = writeThrough(createFrameStore(), dal, quiet);
+      store.applyEvents('7', [event(3, 1, 'r-1', 2)], 3, []);
+      await store.settled();
+      link.shutdown();
+
+      link = openDalLink(dir, key);
+      dal = await openChatPersistence(link.client, log);
+      expect(await dal.frame(7, 1)).toEqual({ frameId: 'r-1', frameRev: 2 });
+      expect(await dal.eventCursor(7)).toBe(3);
+      link.shutdown();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -67,6 +67,8 @@ function createFake() {
       messages: unavailable,
       loadDraft: unavailable,
       saveDraft: unavailable,
+      keptTitles: unavailable,
+      keepTitles: unavailable,
       search: unavailable,
 
       send: unavailable,
