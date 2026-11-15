@@ -219,8 +219,9 @@ describe('upload manager', () => {
     let release!: () => void;
     t.upload.mockImplementationOnce(() => new Promise((r) => (release = () => r({ mediaId: 'm-1' }))));
     t.manager.startOne(BASE, entry('1'));
-    // The second start is turned away at once: the first already holds the entry.
     await vi.waitFor(() => expect(release).toBeDefined());
+    // The second start is turned away at once: the first already holds the entry.
+    t.manager.startOne(BASE, entry('1'));
     expect(t.upload).toHaveBeenCalledTimes(1);
     release();
     await vi.waitFor(() => expect(t.uploaded).toEqual([['1', 'm-1']]));
