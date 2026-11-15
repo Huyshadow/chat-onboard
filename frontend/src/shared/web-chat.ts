@@ -1,6 +1,6 @@
 import { z } from 'zod/mini';
 import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from './domain/chat-view';
-import { MAX_CHAT_BODY, MAX_SNAPSHOT_MESSAGES } from './limits';
+import { MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_SNAPSHOT_MESSAGES } from './limits';
 
 const Id = z.number().check(z.int(), z.minimum(1));
 const WebAttachment = z.object({
@@ -14,6 +14,7 @@ export const WebMessage = z.object({
   frame: z.optional(z.object({ id: z.nullable(z.string().check(z.maxLength(64))), status: z.enum(['pending', 'confirmed', 'failed']) })),
 });
 export type WebMessage = ChatViewMessage;
+export const WebReacts = z.array(z.object({ id: z.string().check(z.maxLength(64)), key: z.string().check(z.maxLength(64)) })).check(z.maxLength(MAX_DAL_REACTS));
 const messageConforms: z.ZodMiniType<ChatViewMessage> = WebMessage;
 export const WebChatSnapshot = z.object({
   state: z.enum(['off', 'offline', 'connecting', 'syncing', 'online']),
@@ -22,6 +23,7 @@ export const WebChatSnapshot = z.object({
   notice: z.optional(z.nullable(z.string())),
   conversations: z.array(Id).check(z.maxLength(200)),
   messages: z.array(WebMessage).check(z.maxLength(MAX_SNAPSHOT_MESSAGES)),
+  reacts: z.optional(WebReacts),
 });
 export type WebChatSnapshot = ChatViewSnapshot;
 const snapshotConforms: z.ZodMiniType<ChatViewSnapshot> = WebChatSnapshot;

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import type { ServerEvent } from '../../../src/chat/application/frame-contract';
 import { createFrameStore } from '../../../src/chat/application/frame-store';
@@ -147,12 +147,13 @@ describe('receiver check 11: an event for a message this device has not stored',
 describe('the react catalogue', () => {
   const wire = { react_id: '00000000-0000-7000-8000-000000000001', react_key: 'like', renderer: 'svg', static_path: 'reacts/like/1.svg', sha256: '0'.repeat(64) };
 
-  async function session(persistence: object) {
+  async function session(persistence: object, onReacts?: (rows: ReactRecord[]) => void) {
     const sent: [number, unknown][] = [];
     const passed: number[] = [];
     const frames = await createSessionFrames({
       user: 'bob', device: 'pc', persistence, now: () => 0, schedule: () => () => undefined, log: quiet,
       send: (type, payload) => { sent.push([type, payload]); return true; },
+      ...(onReacts && { onReacts }),
     });
     const chat = frames.attach({ handle: (...f: InboundFrame) => void passed.push(f[0]), onConnected: () => undefined, onDisconnected: () => undefined } as unknown as Engine);
     return { chat, sent, passed };
@@ -160,7 +161,10 @@ describe('the react catalogue', () => {
 
   it('is asked for on every connect and kept in the durable store; the chat engine never sees it', async () => {
     const kept: ReactRecord[][] = [];
-    const durable = { eventCursor: async () => 0, setFrame: async () => true, advanceEventCursor: async (_c: number, n: number) => n, upsertReacts: async (rows: ReactRecord[]) => void kept.push(rows) };
+    const durable = {
+      eventCursor: async () => 0, setFrame: async () => true, advanceEventCursor: async (_c: number, n: number) => n,
+      upsertReacts: async (rows: ReactRecord[]) => void kept.push(rows), reacts: async () => kept.flat(),
+    };
     const { chat, sent, passed } = await session(durable);
     chat.onConnected();
     expect(sent.filter(([t]) => t === FrameType.Reacts)).toEqual([[FrameType.Reacts, {}]]);
@@ -173,6 +177,17 @@ describe('the react catalogue', () => {
       { reactId: '00000000-0000-7000-8000-000000000002', reactKey: 'heart', renderer: 'svg', staticPath: 'reacts/like/1.svg', animationPath: 'reacts/heart/1.lottie', sha256: '0'.repeat(64) },
     ]]);
     expect(passed).not.toContain(FrameType.ReactsResult);
+  });
+
+  it('hands the whole stored catalogue on once the answer is saved', async () => {
+    const older = { reactId: '00000000-0000-7000-8000-000000000009', reactKey: 'clap', renderer: 'svg', staticPath: 'reacts/clap/1.svg', animationPath: null, sha256: '0'.repeat(64) };
+    const stored: ReactRecord[] = [older];
+    const durable = { upsertReacts: async (rows: ReactRecord[]) => void stored.unshift(...rows), reacts: async () => [...stored] };
+    const seen: ReactRecord[][] = [];
+    const { chat } = await session(durable, (rows) => seen.push(rows));
+    chat.handle(...(parseInbound(FrameType.ReactsResult, { reacts: [wire] }) as InboundFrame));
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    expect(seen[0]!.map((r) => r.reactKey)).toEqual(['like', 'clap']);
   });
 
   it('is not asked for when the session keeps nothing', async () => {

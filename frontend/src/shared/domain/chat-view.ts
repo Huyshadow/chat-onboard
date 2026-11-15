@@ -28,6 +28,12 @@ export interface ChatViewMessage {
   frame?: { id: string | null; status: 'pending' | 'confirmed' | 'failed' };
 }
 
+/** One react of the stored catalogue (REACTS_RESULT), as the picker lists it. */
+export interface ChatViewReact {
+  id: string;
+  key: string;
+}
+
 export interface ChatViewSnapshot {
   state: ChatViewState;
   user: string | null;
@@ -41,6 +47,8 @@ export interface ChatViewSnapshot {
   notice?: string | null;
   conversations: number[];
   messages: ChatViewMessage[];
+  /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */
+  reacts?: ChatViewReact[];
 }
 
 export type ChatViewAction =

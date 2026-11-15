@@ -1,3 +1,4 @@
+import type { ReactRecord } from '../shared/domain/chat-domain';
 import type { Engine } from './adapters/server/engine';
 import { FrameType } from './adapters/server/frame';
 import { createFrameLink } from './adapters/server/frames-link';
@@ -82,8 +83,8 @@ export function writeThrough(mem: FrameStore, durable: Durable, log: { warn(even
   };
 }
 
-function keepsReacts(x: unknown): x is Pick<ReactionStorage, 'upsertReacts'> {
-  return typeof x === 'object' && x !== null && 'upsertReacts' in x;
+function keepsReacts(x: unknown): x is Pick<ReactionStorage, 'upsertReacts' | 'reacts'> {
+  return typeof x === 'object' && x !== null && 'upsertReacts' in x && 'reacts' in x;
 }
 
 function isReactionStorage(x: unknown): x is ReactionStorage {
@@ -102,6 +103,8 @@ export interface SessionFramesDeps {
   random?: () => number;
   log: { warn(event: string, fields?: object): void };
   onChange?(c: FrameChange): void;
+  /** The server's react catalogue was saved; gets the whole stored catalogue, ordered by id. */
+  onReacts?(rows: ReactRecord[]): void;
 }
 
 export interface SessionFrames {
@@ -188,7 +191,9 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
           const rows = (frame[1].reacts ?? []).map((r) => ({
             reactId: r.react_id, reactKey: r.react_key, renderer: r.renderer, staticPath: r.static_path, animationPath: r.animation_path ?? null, sha256: r.sha256,
           }));
-          catalogue?.upsertReacts(rows).catch((err: unknown) => deps.log.warn('chat.reacts_save_failed', { error: String(err) }));
+          catalogue?.upsertReacts(rows)
+            .then(async () => { if (deps.onReacts) deps.onReacts(await catalogue.reacts()); })
+            .catch((err: unknown) => deps.log.warn('chat.reacts_save_failed', { error: String(err) }));
           return;
         }
         if (link.handle(...frame)) return;

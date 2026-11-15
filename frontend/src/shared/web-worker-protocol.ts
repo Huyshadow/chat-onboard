@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
-import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
 import { CHAT_NAME_PATTERN, MAX_CHAT_BODY } from './limits';
-import { WebChatSnapshot, WebMessage } from './web-chat';
+import { WebChatSnapshot, WebMessage, WebReacts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
 
@@ -66,7 +66,9 @@ export type FromWorker =
   // A message's frame view changed (Reaction Framing): the page merges it into the message it shows.
   | { type: 'frame'; convId: number; seq: number; frameId: string | null; status: 'pending' | 'confirmed' | 'failed' }
   // The chat list rows kept from the account service's last answer, sent once the store is open.
-  | { type: 'titles'; items: ConversationTitleRow[] };
+  | { type: 'titles'; items: ConversationTitleRow[] }
+  // The stored react catalogue, sent once the store is open and again whenever the server's REACTS_RESULT is saved.
+  | { type: 'reacts'; items: ChatViewReact[] };
 
 export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
@@ -84,6 +86,7 @@ export const FromWorker = z.discriminatedUnion('type', [
     status: z.enum(['pending', 'confirmed', 'failed']),
   }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
+  z.object({ type: z.literal('reacts'), items: WebReacts }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
 void fromWorkerConforms;

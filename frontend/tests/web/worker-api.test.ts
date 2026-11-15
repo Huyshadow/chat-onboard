@@ -63,6 +63,16 @@ describe('worker chat api', () => {
     expect(await api.snapshot(1)).toEqual(expected);
   });
 
+  it('adds the stored react catalogue to the snapshot, keeps it across snapshots, and drops it on sign-out', async () => {
+    const { worker, api } = setup();
+    const reacts = [{ id: '00000000-0000-7000-8000-000000000001', key: 'like' }];
+    worker.emit({ type: 'reacts', items: reacts });
+    worker.emit(snapshotMessage([view(stored(1))]));
+    expect((await api.snapshot()).reacts).toEqual(reacts);
+    worker.emit({ type: 'status', state: 'off' });
+    expect((await api.snapshot()).reacts).toBeUndefined();
+  });
+
   it('loaded() returns messages of every conversation, unsliced, including pending', () => {
     const { worker, api } = setup();
     const many = Array.from({ length: 305 }, (_, i) => view(stored(i + 1)));

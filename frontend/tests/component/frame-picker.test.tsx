@@ -13,9 +13,9 @@ function message(over: Partial<ChatViewMessage> = {}): ChatViewMessage {
   return { key: 's-1', convId: 2, seq: 1, sender: 'bob', body: 'hi', ts: 1_700_000_000_000, state: 'sent', attachment: null, ...over };
 }
 
-function renderThread(messages: ChatViewMessage[]) {
+function renderThread(messages: ChatViewMessage[], reacts?: ChatViewSnapshot['reacts']) {
   const act = vi.fn(async () => true);
-  const snapshot: ChatViewSnapshot = { state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages };
+  const snapshot: ChatViewSnapshot = { state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages, ...(reacts && { reacts }) };
   render(
     <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
       busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act, send: async () => undefined, sendFile: async () => undefined }}
@@ -33,6 +33,17 @@ describe('frame picker on a message', () => {
     fireEvent.click(within(menu).getByRole('menuitemradio', { name: FRAME_REACTS[1]!.label }));
     expect(act).toHaveBeenCalledWith({ type: 'frame', convId: 2, seq: 1, frameId: HEART });
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('lists the stored catalogue once the device keeps one; a key without a glyph is a neutral frame', () => {
+    const CLAP = '00000000-0000-7000-8000-000000000009';
+    const { act } = renderThread([message({ frame: { id: CLAP, status: 'confirmed' } })], [{ id: HEART, key: 'heart' }, { id: CLAP, key: 'clap' }]);
+    expect(screen.getByTestId('message-frame').getAttribute('aria-label')).toBe('Clap frame');
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    const items = within(screen.getByRole('menu', { name: 'Pick a frame' })).getAllByRole('menuitemradio');
+    expect(items.map((i) => [i.getAttribute('aria-label'), i.textContent])).toEqual([['Heart', '❤️'], ['Clap', '◻️']]);
+    fireEvent.click(items[0]!);
+    expect(act).toHaveBeenCalledWith({ type: 'frame', convId: 2, seq: 1, frameId: HEART });
   });
 
   it('is not offered on a message that is not sent yet', () => {

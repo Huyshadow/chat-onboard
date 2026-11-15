@@ -1,5 +1,5 @@
 import type { Logger } from '../platform/logger';
-import { conversationRecordOf, conversationTitleOf, type StoredMessage, type OutboxEntry } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type ReactRecord, type StoredMessage, type OutboxEntry } from '../shared/domain/chat-domain';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
 import { attachmentKind, MAX_UPLOAD_BYTES, mimeForName } from '../shared/media';
@@ -88,6 +88,8 @@ interface Holding {
 }
 
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
+
+const reactViewOf = (r: ReactRecord) => ({ id: r.reactId, key: r.reactKey });
 
 function mapSent(m: StoredMessage): ChatViewMessage {
   const a = m.attachment;
@@ -367,6 +369,13 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         },
         (err: unknown) => log.warn('chat.titles_read_failed', { err }),
       );
+      // The react catalogue kept from the last connect, so the picker lists it before (or without) a new one.
+      void store.reacts().then(
+        (rows) => {
+          if (holding === h && rows.length > 0) post({ type: 'reacts', items: rows.map(reactViewOf) });
+        },
+        (err: unknown) => log.warn('chat.reacts_read_failed', { err }),
+      );
       status('connecting');
       const attachments: AttachmentWiring<BlobSourceRegistry> = {
         sources: () => h.sources,
@@ -398,6 +407,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // Reaction Framing: each change of what a message's frame shows goes to the page as it happens.
         frameChanged: (c) => {
           if (holding === h) post({ type: 'frame', convId: Number(c.convId), seq: c.messageSeq, frameId: c.view.frameId, status: c.view.status });
+        },
+        reactsChanged: (rows) => {
+          if (holding === h) post({ type: 'reacts', items: rows.map(reactViewOf) });
         },
         schedule,
         now,
