@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { PlatformTag, type Platform } from './PlatformTag';
 
 /** Account name and password. The caller owns the request: this form only gathers the two values and shows its outcome. */
@@ -12,6 +12,8 @@ export function LoginForm({ platform, device = null, busy, error, notice, onSubm
 }) {
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
+  const [revealed, setRevealed] = useState(false);
+  const passwordId = useId();
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -48,10 +50,20 @@ export function LoginForm({ platform, device = null, busy, error, notice, onSubm
             Account name
             <input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" placeholder="alice" maxLength={64} disabled={busy} required />
           </label>
-          <label>
-            Password
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={4096} disabled={busy} required />
-          </label>
+          {/* The eye sits outside the label, so "Password" names the field alone; the eye only flips what it shows. */}
+          <div className="chat-field">
+            <label htmlFor={passwordId}>Password</label>
+            <span className="chat-password">
+              <input id={passwordId} type={revealed ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={4096} disabled={busy} required />
+              <button type="button" className="chat-password-eye" aria-label={revealed ? 'Hide password' : 'Show password'} aria-pressed={revealed} title={revealed ? 'Hide password' : 'Show password'} disabled={busy} onClick={() => setRevealed((r) => !r)}>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+                  <circle cx="12" cy="12" r="3" />
+                  {revealed && <path d="M4 4l16 16" />}
+                </svg>
+              </button>
+            </span>
+          </div>
           <button className="btn-primary" disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'}</button>
           {error && <p role="alert">{error}</p>}
           <p className="chat-login-note">Accounts are created by an administrator.</p>

@@ -115,6 +115,41 @@
 .chat-login .chat-signin input:focus {
   outline: 0;
 }
+/* The password field with its show / hide eye inside the right edge; its label and field stack as the others do. */
+.chat-login .chat-signin .chat-field {
+  display: grid;
+  gap: 6px;
+}
+.chat-password {
+  position: relative;
+  display: grid;
+}
+.chat-login .chat-signin .chat-password input {
+  padding-right: 48px;
+}
+.chat-password-eye {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 40px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-tertiary);
+  transform: translateY(-50%);
+}
+.chat-password-eye:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.chat-password-eye:focus-visible {
+  outline: 2px solid var(--border-selected);
+  outline-offset: -2px;
+}
 .chat-login .chat-signin input:focus-visible {
   outline: 2px solid var(--border-selected);
   outline-offset: 2px;
