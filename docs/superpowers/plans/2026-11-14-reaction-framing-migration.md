@@ -3,6 +3,25 @@
 Spec: `docs/superpowers/specs/2026-11-14-reaction-framing-migration-design.md` (approved 14 Nov 2026).
 Steps 3-4 are lower priority ("we will not focus but can go for this"): build them after 5-8 if time is short.
 
+## Status (15 Nov 2026)
+
+All eight steps are built on stacked local branches (not pushed): client-schema-v4 → server-schema-frames →
+reaction-harness-owner-rule → reaction-wire-domain → reaction-postgres → reaction-engine → reaction-picker-ui →
+parallel-send → offline-chat-list. `frontend/scripts/reaction-e2e.sh` runs the shipped client code against a real
+core + CS (concurrency, order, reliability, speed, parallel send): 6/6 pass. Differences from this plan:
+
+- 6a: schema appended to `001_init.sql` (repo rule), not a `002` file.
+- 5: no dev flag for an in-memory store; Postgres followed directly. Frame events go to the actor's device too
+  (an ACK never moves the event cursor; found by the e2e).
+- 7: the harness reference client *is* the engine (`src/chat/application/frames.ts`); no message fetch, events carry
+  the whole frame state; message creations (DELIVER, own ACK, history) feed the cursor.
+- 3: `inc` drawn per conversation per session, not kept in `ids`; a message still waits for its own outbox save
+  (architecture guarantee); only the wait for earlier ACKs is gone. Needs the user's call.
+- 4: web app only; desktop needs the `conversations` table over the DAL channels. Client `reacts` is not filled
+  (no server catalogue call).
+
+Table design vs the proposal: `research_notes/2026-11-15-current-db-vs-reaction-framing-proposal.md` (main checkout).
+
 ## Ground rules
 
 - One branch and one stacked draft PR per step, each based on the previous branch. Before opening PRs, run
