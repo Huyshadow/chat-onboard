@@ -19,6 +19,7 @@
     "tests/unit",
     "tests/contract",
     "tests/stress",
+    "tests/reaction-e2e",
     "scripts",
     "*.config.ts",
     "forge.config.ts",

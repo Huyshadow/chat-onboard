@@ -13,6 +13,9 @@ export interface Engine extends Omit<ChatEngine, 'handle'> {
   handle(...frame: InboundFrame): void;
 }
 
+/** What a v1/v2 socket used to get from the server for a sealed message, now shown by the client itself. */
+export const SEALED_PLACEHOLDER = '(encrypted message: update your app to read it)';
+
 function messageFromWire(message: WireMessage, convId = message.conv_id): StoredMessage {
   const attachment = message.attachment;
   return {
@@ -20,7 +23,8 @@ function messageFromWire(message: WireMessage, convId = message.conv_id): Stored
     seq: message.seq,
     serverMsgId: message.server_msg_id,
     sender: message.sender,
-    body: message.body,
+    // v3+ sockets get end-to-end encrypted messages as ciphertext; this client cannot open them.
+    body: message.sealed && message.body === '' ? SEALED_PLACEHOLDER : message.body,
     ts: message.ts,
     ...(attachment && { attachment: { mediaId: attachment.media_id, name: attachment.name, size: attachment.size, mime: attachment.mime, sha256: attachment.sha256 } }),
   };
@@ -43,6 +47,11 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
         : { type: 'catchUpRejected', convId: payload.conv_id, retryable: payload.code === 'retry' };
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
+    case FrameType.FrameAck:
+    case FrameType.FrameReject:
+    case FrameType.Event:
+    case FrameType.EventSyncResult:
+      return null; // The frame path's (frames-link.ts); never the chat engine's.
   }
 }
 

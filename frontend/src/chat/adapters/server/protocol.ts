@@ -9,7 +9,9 @@ import { FrameType } from './frame';
 // v2 because the server answers a v1 socket with the codes of old clients: `session_revoked` and `token_expired` both
 // arrive as `forbidden`, so a v1 client could neither sign out when its session ended nor swap an expired token.
 // v2 adds recall messages, DELIVERED and RECEIPT frames; this client reads an unknown frame type as nothing.
-export const PROTOCOL_VERSION = 2;
+// v4 (RF-1) adds the Reaction Framing frames and event_seq / frame fields on messages. It brings v3's sealed
+// (end-to-end encrypted) messages too, which this client cannot open: messageFromWire shows a placeholder.
+export const PROTOCOL_VERSION = 4;
 export const SYNC_PAGE_SIZE = 200;
 
 const Seq = z.number().int().nonnegative();
@@ -20,7 +22,7 @@ const Ts = z.number().transform((ts) => (Number.isSafeInteger(ts) && ts >= 0 ? t
 const Body = z.string().transform((body) => (body.length > MAX_CHAT_BODY ? body.slice(0, MAX_CHAT_BODY) : body));
 
 export const HelloOK = z.object({ node: z.string().max(128), media: z.string().max(256).optional() });
-export const Ack = z.object({ client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, seq: Seq, ts: Ts });
+export const Ack = z.object({ client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, seq: Seq, ts: Ts, event_seq: Seq.optional() });
 // The server fills size/mime/sha256 from its own record (ZL-M3 decision 9). mime is still only a label:
 // what renders inline is decided by inlineKind, never by this string.
 export const WireAttachment = z.object({
@@ -40,6 +42,12 @@ export const WireMessage = z.object({
   body: Body,
   ts: Ts,
   attachment: WireAttachment.nullish(),
+  // v3: an end-to-end encrypted message carries its ciphertext here (base64) and an empty body.
+  sealed: z.string().max(1 << 16).optional(),
+  // v4 (RF-1): the message's message_created event and its shared frame.
+  event_seq: Seq.optional(),
+  frame_asset_id: z.string().max(64).optional(),
+  frame_revision: Seq.optional(),
 });
 export type WireMessage = z.infer<typeof WireMessage>;
 // from_seq echoes the request, so an answer to the current cursor can be told from a stale one: only the
@@ -51,6 +59,27 @@ export const InboxResult = z.object({
 // conv_id names the conversation of a failed SYNC; ref only ever names a failed SEND.
 export const ServerError = z.object({ code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional() });
 
+// Reaction Framing (v4). Ids, seqs and revisions are decimal strings, as the harness contract has them.
+const Decimal = z.string().regex(/^\d{1,19}$/);
+const OpId = z.string().max(64);
+const AssetId = z.string().max(64).nullable();
+export const FrameAck = z.object({
+  op_id: OpId, outcome: z.enum(['APPLIED', 'NOOP']), conversation_id: Decimal, message_seq: Decimal,
+  event_seq: Decimal, frame_asset_id: AssetId, frame_revision: Decimal,
+});
+export const FrameReject = z.object({
+  op_id: OpId, code: z.enum(['CONFLICT', 'ID_REUSE', 'FORBIDDEN', 'UNKNOWN_MESSAGE', 'UNKNOWN_FRAME']),
+  current: z.object({ frame_asset_id: AssetId, frame_revision: Decimal }).optional(),
+});
+export const WireEvent = z.object({
+  conversation_id: Decimal, event_seq: Decimal, kind: z.string().max(32), message_seq: Decimal,
+  actor_user_id: z.string().max(64), actor_device_id: z.string().max(64), op_id: z.string().max(64),
+  frame_asset_id: AssetId, frame_revision: Decimal, is_noop: z.boolean(),
+});
+export const EventSyncResult = z.object({
+  conversation_id: Decimal, events: z.array(WireEvent).max(1000).nullable(), high_water: Decimal, has_more: z.boolean().optional(),
+});
+
 // Each inbound frame type and the schema its payload must pass. The protocol adapter is typed from
 // this map, so a payload is only ever translated as the shape its schema checked.
 export const INBOUND = {
@@ -60,6 +89,10 @@ export const INBOUND = {
   [FrameType.SyncResult]: SyncResult,
   [FrameType.InboxResult]: InboxResult,
   [FrameType.Error]: ServerError,
+  [FrameType.FrameAck]: FrameAck,
+  [FrameType.FrameReject]: FrameReject,
+  [FrameType.Event]: WireEvent,
+  [FrameType.EventSyncResult]: EventSyncResult,
 } as const;
 type InboundMap = typeof INBOUND;
 export type InboundFrame = { [K in keyof InboundMap]: [type: K, payload: z.output<InboundMap[K]>] }[keyof InboundMap];
