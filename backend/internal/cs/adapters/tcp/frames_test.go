@@ -151,9 +151,9 @@ func TestEventSeqOnlyForV4(t *testing.T) {
 	}
 }
 
-// TestFrameEventFansOutLive: on the real (Postgres) store, a committed frame op reaches the other
-// members' v4 devices as an EVENT right after the ACK; a v3 device sees nothing, and the device
-// that made the change gets only its FRAME_ACK.
+// TestFrameEventFansOutLive: on the real (Postgres) store, a committed frame op reaches every
+// member's v4 device as an EVENT right after the ACK, the device that made the change included (its
+// event cursor passes the op by the event, never by the ACK); a v3 device sees nothing.
 func TestFrameEventFansOutLive(t *testing.T) {
 	st := startStack(t)
 	alice := dial(t, st, "alice", "phone")
@@ -180,8 +180,12 @@ func TestFrameEventFansOutLive(t *testing.T) {
 		ev.FrameAssetID == nil || *ev.FrameAssetID != appreaction.ReactLike || ev.ActorUser != "alice" {
 		t.Fatalf("EVENT = %+v", ev)
 	}
+	var own proto.EventMsg
+	alice.expect(proto.Event, &own)
+	if own.EventSeq != fack.EventSeq || own.OpID != "a1" {
+		t.Fatalf("own EVENT = %+v, want the op's event", own)
+	}
 	bobOld.none(300 * time.Millisecond)
-	alice.none(300 * time.Millisecond)
 
 	// History tells a device that missed the event which frame the message has.
 	bobOld.write(proto.Sync, proto.SyncMsg{ConvID: 1})

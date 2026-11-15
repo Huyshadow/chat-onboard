@@ -58,18 +58,18 @@ func (f *Fanout) Deliver(ctx context.Context, m chat.Message) error {
 	return errors.Join(lookupErr, f.publishMessage(ctx, m, byNode))
 }
 
-// DeliverEvent pushes a frame event (RF-1) to every online device of the conversation's members
-// except the one that made the change (it has its FRAME_ACK). It bumps no inbox pointer: a frame
-// is not a new message. One lookup round trip, one publish round trip.
+// DeliverEvent pushes a frame event (RF-1) to every online device of the conversation's members,
+// the one that made the change included. Unlike a message's sender, that device needs it: a FRAME_ACK
+// never moves a client's event cursor (the harness rule: events before it may not be applied yet),
+// so its own event is how it passes that event_seq. It bumps no inbox pointer: a frame is not a new
+// message. One lookup round trip, one publish round trip.
 func (f *Fanout) DeliverEvent(ctx context.Context, e reaction.Event) error {
 	members, err := f.members.Members(ctx, e.Conv)
 	if err != nil {
 		return err
 	}
 	sessions, lookupErr := f.rcpt.Locate(ctx, members)
-	byNode := groupByNode(sessions, func(user, device string) bool {
-		return user == e.ActorUser && device == e.ActorDevice
-	})
+	byNode := groupByNode(sessions, nil)
 	if len(byNode) == 0 {
 		return lookupErr
 	}
