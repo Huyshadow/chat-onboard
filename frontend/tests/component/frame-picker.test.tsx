@@ -73,3 +73,21 @@ describe('frame picker on a message', () => {
     expect(screen.getByTestId('message-frame').getAttribute('aria-label')).toBe('Frame');
   });
 });
+
+describe('hover preview (proposal: plays on this device only, nothing is sent)', () => {
+  it('plays the frame under the pointer or focus, stops when it leaves, and sends nothing', () => {
+    const { act } = renderThread([message()]);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    const heart = screen.getByRole('menuitemradio', { name: FRAME_REACTS[1]!.label });
+    fireEvent.pointerEnter(heart);
+    expect(heart.getAttribute('data-playing')).toBe('true');
+    expect(screen.getByRole('menuitemradio', { name: FRAME_REACTS[0]!.label }).getAttribute('data-playing')).toBeNull();
+    fireEvent.pointerLeave(heart);
+    expect(heart.getAttribute('data-playing')).toBeNull();
+    fireEvent.focus(heart);
+    expect(heart.getAttribute('data-playing')).toBe('true');
+    fireEvent.blur(heart);
+    expect(heart.getAttribute('data-playing')).toBeNull();
+    expect(act).not.toHaveBeenCalled();
+  });
+});

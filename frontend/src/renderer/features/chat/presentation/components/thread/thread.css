@@ -365,3 +365,13 @@
 }
 .chat-frame-menu button { border: 0; background: transparent; font-size: 1.2em; cursor: pointer; border-radius: 50%; }
 .chat-frame-menu button[aria-checked='true'] { background: var(--accent-soft, #e6f0ff); }
+/* Hover preview: the choice under the pointer plays here only; a frame on a message never plays by itself. */
+@keyframes chat-frame-play {
+  0%, 100% { transform: scale(1); }
+  40% { transform: scale(1.35) rotate(-8deg); }
+  70% { transform: scale(0.95) rotate(4deg); }
+}
+.chat-frame-menu [data-playing] > span { display: inline-block; animation: chat-frame-play 700ms ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-frame-menu [data-playing] > span { animation: none; transform: scale(1.2); }
+}

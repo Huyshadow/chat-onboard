@@ -40,9 +40,13 @@ interface FramePickerProps {
   onPick(frameId: string | null): void;
 }
 
-/** Opens on a sent message; picking the frame already there removes it. Choices show at once (the engine coalesces). */
+/**
+ * Opens on a sent message; picking the frame already there removes it. Choices show at once (the engine coalesces).
+ * Hovering or focusing a choice plays it on this device only; nothing is sent until it is picked.
+ */
 export function FramePicker({ current, disabled, onPick }: FramePickerProps) {
   const [open, setOpen] = useState(false);
+  const [playing, setPlaying] = useState<string | null>(null);
   return (
     <span className="chat-frame-picker">
       <button type="button" className="chat-link" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
@@ -51,7 +55,11 @@ export function FramePicker({ current, disabled, onPick }: FramePickerProps) {
         <span role="menu" aria-label="Pick a frame" className="chat-frame-menu">
           {FRAME_REACTS.map((r) => (
             <button key={r.id} type="button" role="menuitemradio" aria-checked={current === r.id} aria-label={r.label}
+              data-playing={playing === r.id || undefined}
+              onPointerEnter={() => setPlaying(r.id)} onPointerLeave={() => setPlaying(null)}
+              onFocus={() => setPlaying(r.id)} onBlur={() => setPlaying(null)}
               onClick={() => {
+                setPlaying(null);
                 setOpen(false);
                 onPick(current === r.id ? null : r.id);
               }}>

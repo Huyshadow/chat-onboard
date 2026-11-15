@@ -88,6 +88,37 @@ describe('writeThrough', () => {
   });
 });
 
+describe('receiver check 11: an event for a message this device has not stored', () => {
+  it('moves the cursor anyway; the frame comes with the history page that brings the message', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'frames-unstored-'));
+    const log = createLogger([]);
+    try {
+      const link = openDalLink(dir, randomBytes(32));
+      const dal = await openChatPersistence(link.client, log);
+      const store = writeThrough(createFrameStore(), dal, quiet);
+      store.applyEvents('7', [event(4, 5, 'r-1', 1)], 4, []);
+      await store.settled();
+      expect(await dal.eventCursor(7)).toBe(0); // no conv_state yet: nothing stored for 7
+      expect(await dal.frame(7, 5)).toBeNull();
+
+      expect((await dal.append(batch(7, [msg(7, 1)], 1))).ok).toBe(true);
+      store.applyEvents('7', [event(5, 6, 'r-1', 1)], 5, []);
+      await store.settled();
+      expect(await dal.eventCursor(7)).toBe(5); // message 6 is not stored, the cursor moved past its event
+      expect(await dal.frame(7, 6)).toBeNull();
+
+      // The history page carries message 6 and its frame.
+      expect((await dal.append(batch(7, [msg(7, 6)], 6, 2))).ok).toBe(true);
+      store.applyEvents('7', [], 5, [], [{ messageSeq: 6, state: { frameId: 'r-1', revision: 1 } }]);
+      await store.settled();
+      expect(await dal.frame(7, 6)).toEqual({ frameId: 'r-1', frameRev: 1 });
+      link.shutdown();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the react catalogue', () => {
   const wire = { react_id: '00000000-0000-7000-8000-000000000001', react_key: 'like', renderer: 'svg', static_path: 'reacts/like/1.svg', sha256: '0'.repeat(64) };
 
