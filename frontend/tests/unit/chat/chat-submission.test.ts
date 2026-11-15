@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createClientIdClock } from '../../../src/chat/application/client-id';
+import { createChatEngine } from '../../../src/chat/application/engine';
 import { createMessageSubmission } from '../../../src/chat/application/message-submission';
 import type { OutboxEntry } from '../../../src/shared/domain/chat-domain';
 import { RECENT_REQUESTS } from '../../../src/shared/limits';
@@ -95,5 +96,19 @@ describe('message submission', () => {
     expect(t.ids.recent.has('old')).toBe(false);
     expect(t.ids.recent.has('request-0')).toBe(false);
     expect(t.ids.recent.has(`request-${RECENT_REQUESTS}`)).toBe(true);
+  });
+
+  it('keeps the request key when a save throws after the entry was queued', async () => {
+    let failures = 1;
+    const engine = createChatEngine({
+      user: 'bob', historyPageSize: 100, send: () => undefined, persistMessage: () => undefined, phase: () => undefined, changed: () => undefined,
+      persistState: () => { if (failures-- > 0) throw new Error('store went away'); return true; },
+    });
+    const ids = { last: 0, recent: new Map<string, string>() };
+    const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids, recentLimit: RECENT_REQUESTS, queue: (entry) => engine.queueSend(entry) });
+    await expect(submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).rejects.toThrow('store went away');
+    expect([...engine.outbox.keys()]).toEqual(['5000']);
+    await expect(submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '5000' });
+    expect([...engine.outbox.keys()]).toEqual(['5000']);
   });
 });

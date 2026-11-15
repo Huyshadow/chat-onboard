@@ -1,5 +1,6 @@
 import type { OutboxAttachment, OutboxEntry } from '@shared/domain/chat-domain';
 import type { ClientIdClock } from './client-id';
+import { StorageFull } from './persistence';
 
 export interface MessageSubmissionInput {
   requestKey: string;
@@ -48,7 +49,8 @@ export function createMessageSubmission(deps: MessageSubmissionDeps): MessageSub
         });
       } catch (error) {
         // The engine refused the entry outright (it has no room for it): the key is free for a fresh attempt.
-        if (deps.ids.recent.get(requestKey) === clientMsgId) deps.ids.recent.delete(requestKey);
+        // Any other throw may leave the entry queued, so the key keeps its id and a retry reuses it.
+        if (error instanceof StorageFull && deps.ids.recent.get(requestKey) === clientMsgId) deps.ids.recent.delete(requestKey);
         throw error;
       }
       if (!saved) throw new MessageSubmissionUnavailable();
