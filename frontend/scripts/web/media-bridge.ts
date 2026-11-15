@@ -82,7 +82,7 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
     const set = [...new Set([...who.cookies, ...issued.cookies])];
     if (issued.status === 401) return fail(401, 'session_ended', set);
     const accessToken = (issued.body as { accessToken?: unknown } | null)?.accessToken;
-    if (issued.status !== 200 || typeof accessToken !== 'string' || typeof device !== 'string') return unavailable();
+    if (issued.status !== 200 || typeof accessToken !== 'string' || typeof device !== 'string') return unavailable(set);
     return { headers: { 'X-Chat-User': user.id, 'X-Chat-Device': device, Authorization: `Bearer ${accessToken}` }, cookies: set };
   }
 
