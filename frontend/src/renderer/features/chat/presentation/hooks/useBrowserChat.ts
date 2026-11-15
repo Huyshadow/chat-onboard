@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SIGNED_OUT } from '@shared/web-chat';
 import type { BrowserChatAccess } from '@renderer/features/chat/application/chat-access';
+import { chatMessageFor } from '../utils/ui-copy';
 import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '@renderer/features/chat/application/browser-chat';
 
-const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, loaded: [], selected: undefined, error: null, outage: null, busy: false };
+const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, loaded: [], selected: undefined, error: null, outage: null, busy: false, progress: new Map() };
 
 export interface BrowserChat {
   view: BrowserChatView;
@@ -23,7 +24,7 @@ export function useBrowserChat(access: BrowserChatAccess, pollMs: number): Brows
   const setDirectoryIds = useCallback((ids: ReadonlySet<number>) => { directoryIds.current = ids; }, []);
 
   useEffect(() => {
-    const next = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: setView, newRequestKey: () => crypto.randomUUID(), directoryIds: () => directoryIds.current });
+    const next = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: setView, newRequestKey: () => crypto.randomUUID(), directoryIds: () => directoryIds.current, errorText: chatMessageFor });
     setCoordinator(next);
     return () => {
       next.dispose();

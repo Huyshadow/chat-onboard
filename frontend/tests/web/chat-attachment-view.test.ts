@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composerHint, displayFor, fileBadge, formatSize, mediaUrl, percent, uploadLabel } from '../../src/renderer/features/chat/presentation/utils/attachment-display';
+import { composerHint, displayFor, fileBadge, formatSize, mediaUrl, percent, uploadLabel, webMediaUrl } from '../../src/renderer/features/chat/presentation/utils/attachment-display';
 
 const ID = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f';
 
@@ -8,6 +8,18 @@ describe('attachment view', () => {
     expect(mediaUrl(ID)).toBe(`media://m/${ID}`);
     expect(mediaUrl('../x')).toBeNull();
     expect(mediaUrl(`${ID}?a`)).toBeNull();
+  });
+
+  it('builds /api/media URLs only from well-formed ids, for the browser', () => {
+    expect(webMediaUrl(ID)).toBe(`/api/media/${ID}`);
+    expect(webMediaUrl('../x')).toBeNull();
+    expect(webMediaUrl(`${ID}?a`)).toBeNull();
+    expect(displayFor({ mediaId: ID, name: 'a.png', size: 5, kind: 'image' }, false, 'sent', webMediaUrl)).toEqual({ as: 'image', src: `/api/media/${ID}`, name: 'a.png' });
+    expect(displayFor({ mediaId: '../x', name: 'a.png', size: 5, kind: 'image' }, false, 'sent', webMediaUrl)).toMatchObject({ as: 'file', mediaId: null });
+  });
+
+  it('draws a file whose mime was not inline as a file row whatever its name says', () => {
+    expect(displayFor({ mediaId: ID, name: 'evil.png', size: 5, kind: 'file' }, false, 'sent', webMediaUrl)).toMatchObject({ as: 'file', name: 'evil.png', mediaId: ID });
   });
 
   it('draws images and video inline, anything else as a file row with Save as…', () => {

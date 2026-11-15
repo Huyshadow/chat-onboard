@@ -13,6 +13,11 @@ export function mediaUrl(mediaId: string): string | null {
   return MEDIA_ID.test(mediaId) ? `media://m/${mediaId}` : null;
 }
 
+/** The browser's media route (the page's own origin, authorised by its cookie); the same well-formed-id rule as `mediaUrl`. */
+export function webMediaUrl(mediaId: string): string | null {
+  return MEDIA_ID.test(mediaId) ? `/api/media/${mediaId}` : null;
+}
+
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
@@ -31,10 +36,10 @@ export type AttachmentDisplay =
   | { as: 'file'; name: string; size: string; mediaId: string | null };
 
 /** What to draw for an attachment. A file the page cannot load (bad id, a 404 already seen) falls back to a plain row. */
-export function displayFor(a: ChatAttachment, failed: boolean, state: ChatMessage['state']): AttachmentDisplay {
+export function displayFor(a: ChatAttachment, failed: boolean, state: ChatMessage['state'], urlFor: (mediaId: string) => string | null = mediaUrl): AttachmentDisplay {
   // A failed upload never got a media id; it is a dead row, not a progress bar that never moves.
   if (a.mediaId === null) return { as: state === 'failed' ? 'notSent' : 'uploading', name: a.name, size: formatSize(a.size) };
-  const src = mediaUrl(a.mediaId);
+  const src = urlFor(a.mediaId);
   if (!failed && src && (a.kind === 'image' || a.kind === 'video')) return { as: a.kind, src, name: a.name };
   return { as: 'file', name: a.name, size: formatSize(a.size), mediaId: src ? a.mediaId : null };
 }

@@ -26,10 +26,15 @@ describe('MessageList', () => {
     expect(retry).toHaveBeenCalledWith('k1');
   });
 
-  it('names an attachment it cannot draw instead of drawing it', () => {
-    const { container } = render(<MessageList messages={[theirs('a', { attachment: { kind: 'elsewhere', name: 'cat.png' } })]} actions={{ retry: vi.fn() }} showSenders />);
-    expect(screen.getByText('Attachment: cat.png (open in desktop)')).toBeTruthy();
-    expect(container.querySelector('[data-testid="chat-attachment"]')).toBeNull();
+  it('draws an attachment in the row and saves it with its name and the row\'s own labels', () => {
+    const save = vi.fn();
+    const attachment = { mediaId: '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f', name: 'a.pdf', size: 2048, kind: 'file' as const };
+    const { container } = render(
+      <MessageList messages={[theirs('a', { attachment: { kind: 'media', attachment } })]} actions={{ retry: vi.fn(), save, saveLabel: 'Download' }} showSenders />,
+    );
+    expect(container.querySelector('[data-testid="chat-attachment"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(save).toHaveBeenCalledWith(attachment.mediaId, 'a.pdf');
   });
 
   it('shows the empty text only when given one', () => {

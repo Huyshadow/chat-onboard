@@ -5,7 +5,7 @@ export interface ComposerViewProps {
   draft: string;
   onDraftChange(draft: string): void;
   onSend(): void;
-  /** No prop, no Attach button (the browser can't attach yet). */
+  /** No prop, no Attach button. */
   onAttach?(): void;
   /** A send or attach is in flight: the draft stays readable but not editable, and the buttons wait. */
   busy: boolean;

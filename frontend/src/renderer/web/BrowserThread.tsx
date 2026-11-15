@@ -1,16 +1,22 @@
-import type { FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
-import type { BrowserAction } from '../features/chat/application/browser-chat';
+import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
 import { ComposerView } from '../features/chat/presentation/components/thread/ComposerView';
 import { MessageList } from '../features/chat/presentation/components/thread/MessageList';
+import type { RowActions } from '../features/chat/presentation/components/thread/MessageRow';
 import { ThreadHeader } from '../features/chat/presentation/components/thread/ThreadHeader';
+import { webMediaUrl } from '../features/chat/presentation/utils/attachment-display';
 import { fromChatViewMessage } from '../features/chat/presentation/utils/thread-message';
+import { chatMessageFor } from '../features/chat/presentation/utils/ui-copy';
 
 export interface ThreadControls {
   draft: string;
   setDraft(draft: string): void;
   act(action: BrowserAction): Promise<boolean>;
   send(event?: FormEvent): Promise<void>;
+  /** Queues a picked file with the draft as its caption. */
+  sendFile(file: File): Promise<void>;
 }
 
 interface BrowserThreadProps {
@@ -18,28 +24,72 @@ interface BrowserThreadProps {
   selected: number;
   conversation: { title: string | null; kind: 'direct' | 'group' | null; memberCount: number | null; presence: boolean | undefined };
   busy: boolean;
+  /** Upload progress by clientMsgId, for the rows still uploading. */
+  progress: ReadonlyMap<string, BrowserUploadProgress>;
   controls: ThreadControls;
   onBack(): void;
   /** Unread messages in the other conversations, badged on Back. */
   backUnread?: number | undefined;
 }
 
-export function BrowserThread({ snapshot, selected, conversation, busy, controls, onBack, backUnread }: BrowserThreadProps) {
+/** The server decides what is served inline; `?download=1` asks for the bytes as a file under the name the sender gave. */
+function download(mediaId: string, name: string) {
+  const href = webMediaUrl(mediaId);
+  if (!href) return;
+  const link = document.createElement('a');
+  link.href = `${href}?download=1`;
+  link.download = name;
+  link.click();
+}
+
+export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread }: BrowserThreadProps) {
   const { title, kind, memberCount, presence } = conversation;
-  const { draft, setDraft, act, send } = controls;
+  const { draft, setDraft, act, sendFile } = controls;
+  const input = useRef<HTMLInputElement>(null);
+  // Why a pick was turned away before it reached the Worker; the Worker's own refusals show in the shell's alert.
+  const [pickError, setPickError] = useState<string | null>(null);
+  useEffect(() => setPickError(null), [selected]);
   const messages = snapshot.messages.filter((m) => m.convId === selected).map((m) => fromChatViewMessage(m, snapshot.user));
+
+  // Rows are memoized on their actions, so these must keep one identity; `act` itself is new on every render.
+  const latestAct = useRef(act);
+  latestAct.current = act;
+  const actions = useMemo<RowActions>(() => ({
+    retry: (clientMsgId) => void latestAct.current({ type: 'retry', clientMsgId }),
+    discard: (clientMsgId) => void latestAct.current({ type: 'discard', clientMsgId }),
+    save: download,
+    mediaUrl: webMediaUrl,
+    saveLabel: 'Download',
+  }), []);
+
+  function onPick(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    // So the same file can be picked again, after a refusal or a discard.
+    event.target.value = '';
+    if (!file) return;
+    if (file.size === 0) setPickError(chatMessageFor('E_ATTACHMENT_UNREADABLE'));
+    else if (file.size > MAX_UPLOAD_BYTES) setPickError(chatMessageFor('E_ATTACHMENT_TOO_LARGE'));
+    else {
+      setPickError(null);
+      void sendFile(file);
+    }
+  }
+
   return (
     <section className="chat-conv" aria-label="Conversation">
       <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
       <MessageList
         messages={messages}
-        actions={{ retry: (clientMsgId) => void act({ type: 'retry', clientMsgId }) }}
+        actions={actions}
+        progress={progress}
         busy={busy}
         showSenders={kind !== 'direct'}
         emptyText="No messages yet. Say hello!"
       />
       <div className="chat-dock">
-        <ComposerView draft={draft} onDraftChange={setDraft} onSend={() => void send()} busy={busy} />
+        {pickError && <p role="alert">{pickError}</p>}
+        <input ref={input} type="file" hidden onChange={onPick} />
+        <ComposerView draft={draft} onDraftChange={setDraft} onSend={() => void controls.send()} onAttach={() => input.current?.click()} busy={busy} />
       </div>
     </section>
   );

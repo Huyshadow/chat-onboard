@@ -10,7 +10,7 @@ import { BrowserThread, type ThreadControls } from './BrowserThread';
 
 interface ChatLayoutProps {
   user: string;
-  chat: Pick<BrowserChatView, 'snapshot' | 'loaded' | 'selected' | 'busy'>;
+  chat: Pick<BrowserChatView, 'snapshot' | 'loaded' | 'selected' | 'busy' | 'progress'>;
   select(convId: number | undefined): void;
   setDirectoryIds(ids: ReadonlySet<number>): void;
   directory: DirectoryPort;
@@ -18,7 +18,7 @@ interface ChatLayoutProps {
 }
 
 export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls }: ChatLayoutProps) {
-  const { snapshot, loaded, selected, busy } = chat;
+  const { snapshot, loaded, selected, busy, progress } = chat;
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
     directory, user, snapshot, loaded, setDirectoryIds,
   });
@@ -54,7 +54,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
           </div>
         </div>
       ) : (
-        <BrowserThread snapshot={snapshot} selected={selected} busy={busy} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
+        <BrowserThread snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
           conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}
       {creating && (
