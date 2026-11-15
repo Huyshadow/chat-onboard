@@ -36,7 +36,7 @@ export interface MediaCache {
 }
 
 /** [start, end) of the file from the server. */
-export type FetchRange = (start: number, end: number) => Promise<Buffer>;
+export type FetchRange = (start: number, end: number) => Promise<Uint8Array>;
 
 interface Entry {
   file: CachedFile;
