@@ -5,10 +5,11 @@ import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/des
 import type { UploadProgress } from '../utils/attachment-display';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import { Composer } from './Composer';
-import { PresenceLabel } from './PresenceLabel';
-import { MessageRow, type RowActions } from './MessageRow';
+import { ThreadHeader } from './thread/ThreadHeader';
+import { MessageList } from './thread/MessageList';
+import type { RowActions } from './thread/MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
-import { avatarInitial, continuesGroup, hueOf, rowKey } from '../utils/model';
+import { fromViewMessage } from '../utils/thread-message';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
 
@@ -37,6 +38,8 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
   const { messages, hasMore, loadOlder } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
+
+  const threadMessages = useMemo(() => messages.map(fromViewMessage), [messages]);
 
   // Runs after React wrote the DOM but before the browser paints, so neither correction is visible.
   useLayoutEffect(() => scroll.settle(), [messages, scroll]);
@@ -78,38 +81,17 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
 
   return (
     <section aria-label={title ?? `Conversation ${convId}`} className="chat-conv">
-      <header className="chat-thread-header" data-hue={hueOf(convId)} data-kind={kind ?? 'group'}>
-        {onBack && (
-          <button type="button" className="chat-back" aria-label="Back to conversations" onClick={onBack}>
-            <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 4.5 6.5 10l5.5 5.5" />
-            </svg>
-          </button>
-        )}
-        <span className="chat-avatar" aria-hidden="true">{title ? avatarInitial(title) : convId}</span>
-        <div>
-          <h3>{title ?? `Conversation ${convId}`}</h3>
-          <p className="chat-meta">
-            {kind === 'direct' ? 'Direct message' : memberCount ? `${memberCount} members` : 'Group conversation'}
-            {kind === 'direct' && <PresenceLabel online={presence} />}
-          </p>
-        </div>
-      </header>
-      <ol className="chat-messages" ref={list} onScroll={scroll.onScroll}>
-        {hasMore === true && <LoadOlder root={list} onLoad={loadOlder} />}
-        {messages.map((m, i) => (
-          <MessageRow
-            key={rowKey(m)}
-            message={m}
-            continued={continuesGroup(messages, i)}
-            // Only an attachment uses the epoch; a row without one must not re-render on every reconnect.
-            onlineEpoch={m.attachment ? onlineEpoch : 0}
-            progress={m.clientMsgId ? progress.get(m.clientMsgId) : undefined}
-            actions={actions}
-            showSender={kind !== 'direct'}
-          />
-        ))}
-      </ol>
+      <ThreadHeader convId={convId} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} />
+      <MessageList
+        messages={threadMessages}
+        actions={actions}
+        showSenders={kind !== 'direct'}
+        onlineEpoch={onlineEpoch}
+        progress={progress}
+        listRef={list}
+        onScroll={scroll.onScroll}
+        extra={hasMore === true && <LoadOlder root={list} onLoad={loadOlder} />}
+      />
       <div className="chat-dock">
         {error && <p role="alert">{error}</p>}
         <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} onError={setError} />

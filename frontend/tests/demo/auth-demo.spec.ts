@@ -84,7 +84,7 @@ test.describe('auth demo: Electron and browser side by side', () => {
     const b = `demo-${suffix}-b`;
     const c = `demo-${suffix}-c`;
     const pcMessage = (text: string) => pc.getByTestId('chat-message').filter({ hasText: text });
-    const webMessage = (text: string) => web.getByTestId('web-message').filter({ hasText: text });
+    const webMessage = (text: string) => web.getByTestId('chat-message').filter({ hasText: text });
     const pcSend = async (text: string) => { const box = pc.getByLabel('Message', { exact: true }); await box.fill(text); await box.press('Enter'); };
     const webSend = async (text: string) => { const box = web.getByLabel('Message', { exact: true }); await box.fill(text); await box.press('Enter'); };
     const pcOnline = () => expect(pc.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 20_000 });

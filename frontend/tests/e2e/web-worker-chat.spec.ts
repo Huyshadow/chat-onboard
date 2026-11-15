@@ -60,7 +60,7 @@ async function send(page: Page, body: string) {
   await input.press('Enter');
 }
 
-const messages = (page: Page) => page.getByTestId('web-message');
+const messages = (page: Page) => page.getByTestId('chat-message');
 /** The message whose body is exactly `body`; a substring match would also hit `queued 10` for `queued 1`. */
 const message = (page: Page, body: string) => messages(page).filter({ has: page.getByText(body, { exact: true }) });
 const online = (page: Page) => expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
@@ -154,7 +154,7 @@ test.describe('browser engine Worker', () => {
       for (const body of bodies) await expect(message(b, body)).toHaveAttribute('data-state', 'pending');
 
       await h.restart();
-      await expect(b.locator('[data-testid="web-message"][data-state="sent"]')).toHaveCount(20, { timeout: 60_000 });
+      await expect(b.locator('[data-testid="chat-message"][data-state="sent"]')).toHaveCount(20, { timeout: 60_000 });
       const delivered = conv1(h.history).map((m) => m.body);
       expect([...delivered].sort()).toEqual([...bodies].sort());
       const sends = h.fixture.received.filter((r) => r.payload.body !== undefined);
