@@ -1,0 +1,35 @@
+// Package reaction is the Reaction Framing use case (RF-1): apply a member's frame op to a
+// message's one shared frame, and serve the conversation's observation events for catch-up.
+// The rules live in domain/reaction (Decide); this package loads the state under a lock, saves
+// what Decide says, and starts fan-out after the commit.
+package reaction
+
+import (
+	"context"
+
+	"github.com/huydang/backend/internal/domain/reaction"
+)
+
+// FrameStore keeps frames and the observation log. Postgres satisfies it (core/adapters/postgres
+// frames.go); MemoryStore is the in-memory twin the tests and the store contract use.
+type FrameStore interface {
+	// Apply locks the message, reads the op's FrameState (prior answer for (user, device, op id),
+	// membership, owner, message, react, revision) and calls decide with it. When the decision
+	// writes, the frame, the revision, the event and its outbox row commit together, and the
+	// event comes back; a replay or a refusal writes nothing and returns no event. The returned
+	// decision carries the event_seq (the new one, or the prior answer's).
+	Apply(ctx context.Context, a reaction.Actor, op reaction.FrameOp,
+		decide func(reaction.FrameState) reaction.Decision) (reaction.Decision, *reaction.Event, error)
+	// EventsAfter returns up to limit events of conv with after < event_seq <= through (through 0
+	// = no bound), in order, and the conversation's highest event_seq.
+	EventsAfter(ctx context.Context, conv, after, through int64, limit int) ([]reaction.Event, int64, error)
+	// IsMember: is user an active member of conv?
+	IsMember(ctx context.Context, conv int64, user string) (bool, error)
+}
+
+// EventScheduler starts fan-out of a committed event to the conversation's member devices. Like
+// chat's DeliveryScheduler it must not tie delivery to the caller's context, and it is the fast
+// path only: the outbox row written with the event is what makes delivery certain.
+type EventScheduler interface {
+	ScheduleEvent(ctx context.Context, e reaction.Event)
+}

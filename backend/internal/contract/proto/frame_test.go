@@ -86,6 +86,10 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if Send.String() != "SEND" || Deliver.String() != "DELIVER" || Receipt.String() != "RECEIPT" {
 		t.Fatalf("names: %s %s %s", Send, Deliver, Receipt)
 	}
+	if FrameSelect != 16 || EventSyncResult != 22 || FrameAck.String() != "FRAME_ACK" || Event.String() != "EVENT" ||
+		EventSyncResult.String() != "EVENT_SYNC_RESULT" {
+		t.Fatalf("v4 frame types moved or misnamed: %d %d %s %s %s", FrameSelect, EventSyncResult, FrameAck, Event, EventSyncResult)
+	}
 	if got := Type(200).String(); got != "Type(200)" {
 		t.Fatalf("unknown type = %q", got)
 	}

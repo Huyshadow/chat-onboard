@@ -1,0 +1,152 @@
+package tcp
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/huydang/backend/cmd/chat/corewire"
+	"github.com/huydang/backend/internal/contract/proto"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
+)
+
+// startFrameStack runs a core whose frame store is in memory, with alice and bob members of
+// conversation 1 and messages 1 and 2 in it.
+func startFrameStack(t *testing.T) stack {
+	t.Helper()
+	m := appreaction.NewMemoryStore(map[string]string{appreaction.ReactLike: "like", appreaction.ReactHeart: "heart"})
+	m.AddMember(1, "alice")
+	m.AddMember(1, "bob")
+	m.AddMessage(1, 1)
+	m.AddMessage(1, 2)
+	return startStackCore(t, func(*Config) {}, func(c *corewire.Config) { c.Frames = m })
+}
+
+// raw reads the next frame and returns its type and payload.
+func (c *client) raw() (proto.Type, []byte) {
+	c.t.Helper()
+	c.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	typ, body, err := proto.ReadFrame(c.conn)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return typ, body
+}
+
+func TestFrameOpRoundTrip(t *testing.T) {
+	st := startFrameStack(t)
+	alice := dial(t, st.addr, "alice", "phone")
+	bob := dial(t, st.addr, "bob", "laptop")
+
+	alice.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, FrameAssetID: appreaction.ReactLike})
+	var ack proto.FrameAckMsg
+	alice.expect(proto.FrameAck, &ack)
+	if ack.OpID != "a1" || ack.Outcome != proto.FrameApplied || ack.EventSeq != 3 || ack.FrameRevision != 1 ||
+		ack.FrameAssetID == nil || *ack.FrameAssetID != appreaction.ReactLike {
+		t.Fatalf("FRAME_ACK = %+v", ack)
+	}
+
+	// bob may not touch alice's frame: refused with her frame, so he can show it.
+	bob.write(proto.FrameRemove, proto.FrameOpMsg{OpID: "b1", ConvID: 1, MessageSeq: 1, BaseRevision: 1})
+	var rej proto.FrameRejectMsg
+	bob.expect(proto.FrameReject, &rej)
+	if rej.OpID != "b1" || rej.Code != proto.FrameForbidden || rej.Current == nil || rej.Current.FrameRevision != 1 ||
+		rej.Current.FrameAssetID == nil || *rej.Current.FrameAssetID != appreaction.ReactLike {
+		t.Fatalf("FRAME_REJECT = %+v current %+v", rej, rej.Current)
+	}
+
+	// A resend gets the first answer.
+	alice.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, FrameAssetID: appreaction.ReactLike})
+	var again proto.FrameAckMsg
+	alice.expect(proto.FrameAck, &again)
+	if again.Outcome != ack.Outcome || again.EventSeq != ack.EventSeq || again.FrameRevision != ack.FrameRevision {
+		t.Fatalf("resend answered %+v, want %+v", again, ack)
+	}
+
+	bob.write(proto.EventSync, proto.EventSyncMsg{ConvID: 1, AfterEventSeq: 1})
+	var page proto.EventSyncResultMsg
+	bob.expect(proto.EventSyncResult, &page)
+	if page.ConvID != 1 || page.HighWater != 3 || page.HasMore || len(page.Events) != 2 ||
+		page.Events[0].Kind != proto.EventMessageCreated || page.Events[1].Kind != proto.EventFrameSelected ||
+		page.Events[1].ActorUser != "alice" || page.Events[1].OpID != "a1" {
+		t.Fatalf("EVENT_SYNC_RESULT = %+v", page)
+	}
+
+	// A malformed op is a bad request, answered on the op so the client can drop it.
+	alice.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a2", ConvID: 1, MessageSeq: 1})
+	var bad proto.ErrorMsg
+	alice.expect(proto.Error, &bad)
+	if bad.Code != proto.CodeBadRequest || bad.Ref != "a2" {
+		t.Fatalf("malformed op: %+v", bad)
+	}
+
+	// Not a member: event catch-up is refused for that conversation.
+	mallory := dial(t, st.addr, "mallory", "x")
+	mallory.write(proto.EventSync, proto.EventSyncMsg{ConvID: 1})
+	var no proto.ErrorMsg
+	mallory.expect(proto.Error, &no)
+	if no.Code != proto.CodeForbidden || no.ConvID != 1 {
+		t.Fatalf("non-member EVENT_SYNC: %+v", no)
+	}
+}
+
+// TestFramesNeedV4: a v3 socket's frame op is refused before any core call, and nothing about
+// frames reaches it.
+func TestFramesNeedV4(t *testing.T) {
+	st := startFrameStack(t)
+	old := dialV(t, st.addr, "alice", "phone", 3)
+	old.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, FrameAssetID: appreaction.ReactLike})
+	var e proto.ErrorMsg
+	old.expect(proto.Error, &e)
+	if e.Code != proto.CodeBadRequest || e.Ref != "a1" {
+		t.Fatalf("v3 FRAME_SELECT: %+v", e)
+	}
+	old.write(proto.EventSync, proto.EventSyncMsg{ConvID: 1})
+	old.expect(proto.Error, &e)
+	if e.Code != proto.CodeBadRequest {
+		t.Fatalf("v3 EVENT_SYNC: %+v", e)
+	}
+}
+
+// TestEventSeqOnlyForV4: v4 sockets get event_seq on ACK and DELIVER (their event cursor passes
+// messages by it); a v3 socket's frames are byte-for-byte what they were.
+func TestEventSeqOnlyForV4(t *testing.T) {
+	st := startStack(t)
+	alice := dial(t, st, "alice", "phone")
+	bobV4 := dial(t, st, "bob", "laptop")
+	bobV3 := dialV(t, st, "bob", "tablet", 3)
+
+	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi"})
+	typ, body := alice.raw()
+	var ack proto.AckMsg
+	if typ != proto.Ack || json.Unmarshal(body, &ack) != nil || ack.EventSeq != 1 {
+		t.Fatalf("v4 ACK = %v %s, want event_seq 1", typ, body)
+	}
+	_, body = bobV4.raw()
+	var m proto.Message
+	if json.Unmarshal(body, &m) != nil || m.EventSeq != 1 {
+		t.Fatalf("v4 DELIVER = %s, want event_seq 1", body)
+	}
+	_, body = bobV3.raw()
+	if bytes.Contains(body, []byte("event_seq")) || bytes.Contains(body, []byte("frame_")) {
+		t.Fatalf("v3 DELIVER = %s, want no v4 field", body)
+	}
+
+	old := dialV(t, st, "alice", "laptop", 3)
+	old.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-2", Body: "again"})
+	_, body = old.raw()
+	if bytes.Contains(body, []byte("event_seq")) {
+		t.Fatalf("v3 ACK = %s, want no event_seq", body)
+	}
+	old.write(proto.Sync, proto.SyncMsg{ConvID: 1})
+	for {
+		typ, body = old.raw()
+		if typ == proto.SyncResult {
+			break
+		}
+	}
+	if bytes.Contains(body, []byte("event_seq")) {
+		t.Fatalf("v3 SYNC_RESULT = %s, want no event_seq", body)
+	}
+}

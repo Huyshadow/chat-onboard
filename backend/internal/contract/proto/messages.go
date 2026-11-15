@@ -7,7 +7,8 @@ package proto
 // refuse cleanly instead of misreading frames (spec: bump `v` on any shape change).
 // v2 (ZL-M4): recall (kind/ref_seq/recalled), DELIVERED and RECEIPT frames.
 // v3 (ZL-M7): end-to-end encrypted messages (Message.Sealed / SendMsg.Sealed).
-const ProtocolVersion = 3
+// v4 (RF-1): Reaction Framing frames (frames.go), and event_seq / frame fields on messages and ACKs.
+const ProtocolVersion = 4
 
 // MinProtocolVersion is the oldest version the CS still accepts. v1 sockets get recalls
 // rewritten as text and no receipts (cs/compat.go).
@@ -103,6 +104,8 @@ type AckMsg struct {
 	ConvID      int64  `json:"conv_id"`
 	Seq         int64  `json:"seq"`
 	TS          int64  `json:"ts"`
+	// EventSeq (v4): the message's message_created event, so a client's event cursor can pass it.
+	EventSeq int64 `json:"event_seq,omitempty"`
 }
 
 // Message is one committed chat message, as pushed in DELIVER and returned by SYNC.
@@ -128,10 +131,16 @@ type Message struct {
 	Sealed []byte `json:"sealed,omitempty"`
 
 	// EventSeq (ZL-M9) is the number of this message's message_created row in the conversation's
-	// observation_events log. It is internal: store.Append sets it so fan-out can key the outbox
-	// row by event, and it never goes on the wire (json:"-"), so v1 to v3 frames are unchanged.
-	// Messages read back with Range leave it 0.
-	EventSeq int64 `json:"-"`
+	// observation_events log. store.Append sets it so fan-out can key the outbox row by event.
+	// Since v4 (RF-1) it is on the wire too: a client advances its event cursor past every
+	// event_seq it applies, message or frame, so a plain message never looks like a gap. The CS
+	// zeroes it for v1 to v3 sockets (omitempty), so their frames are unchanged.
+	EventSeq int64 `json:"event_seq,omitempty"`
+
+	// The message's shared frame (RF-1, v4): the react id on it and its revision. History pages
+	// carry them so a client that missed the events still shows the right frame. Zeroed for v1-v3.
+	FrameAssetID  string `json:"frame_asset_id,omitempty"`
+	FrameRevision int64  `json:"frame_revision,omitempty"`
 }
 
 // ReadMsg says "this user has read conv X up to seq N". It is a cursor, not a list of

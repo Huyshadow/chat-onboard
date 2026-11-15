@@ -50,6 +50,12 @@ func startStackFull(t *testing.T) stack {
 // startStackWith is startStackFull with the CS Config changed by tweak.
 func startStackWith(t *testing.T, tweak func(*Config)) stack {
 	t.Helper()
+	return startStackCore(t, tweak, func(*corewire.Config) {})
+}
+
+// startStackCore is startStackWith with the core's Config changed by coreTweak too.
+func startStackCore(t *testing.T, tweak func(*Config), coreTweak func(*corewire.Config)) stack {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	st, err := postgres.Open(ctx, testenv.PGURL(t))
@@ -64,8 +70,10 @@ func startStackWith(t *testing.T, tweak func(*Config)) stack {
 	leases.Tick(ctx)
 	cfg := Config{Node: "cs-1", Presence: reg, MediaURL: "http://media.test", Revocations: csredis.NewRevocations(rdb)}
 	tweak(&cfg)
-	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
-		Leases: leases, Redis: rdb, AuthSecret: cfg.AuthSecret})
+	coreCfg := corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
+		Leases: leases, Redis: rdb, AuthSecret: cfg.AuthSecret}
+	coreTweak(&coreCfg)
+	rt := corewire.New(coreCfg)
 	core := httptest.NewServer(rt.Handler())
 	t.Cleanup(core.Close)
 	cfg.Core = corehttp.New(corehttp.Config{Cores: []string{core.URL}, AuthSecret: cfg.AuthSecret})

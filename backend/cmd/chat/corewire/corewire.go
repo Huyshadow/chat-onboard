@@ -25,6 +25,7 @@ import (
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	appidentity "github.com/huydang/backend/internal/core/application/identity"
 	appmedia "github.com/huydang/backend/internal/core/application/media"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/platform/observability/trace"
 	goredis "github.com/redis/go-redis/v9"
@@ -37,6 +38,10 @@ type Config struct {
 	Store  *postgres.Pool
 	Seq    *appchat.Sequencer
 	Leases *appchat.OwnershipManager
+
+	// Frames (RF-1) is the Reaction Framing store. nil leaves frame ops and event catch-up
+	// unrouted (a v4 client gets a retry error for them).
+	Frames appreaction.FrameStore
 
 	// Messages is the Conversation Log over Store. nil means postgres.NewMessages(Store); main
 	// passes the one it built (with SkipNotify set) so the Sequencer and the core share it.
@@ -122,8 +127,12 @@ func New(cfg Config) *Core {
 		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
 		Persist: cfg.Cursors, Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
 	})
+	var frames *appreaction.Service
+	if cfg.Frames != nil {
+		frames = appreaction.NewService(appreaction.Deps{Store: cfg.Frames})
+	}
 	return &Core{
-		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts,
+		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts, Frames: frames,
 			Background: sched, AuthSecret: cfg.AuthSecret}),
 		sched: sched, fan: fan,
 	}
