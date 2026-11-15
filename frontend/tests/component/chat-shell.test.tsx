@@ -161,9 +161,9 @@ describe('ChatShell', () => {
     const account = openAccount();
     expect(container.querySelector('.app-account-name')!.textContent).toBe(long);
     expect(container.querySelector('.app-account-device')!.textContent).toBe(long);
-    // The ellipsis CSS keys on these classes (and the text column is the shrinkable parent).
-    expect(account.querySelector('.app-account-text > .app-account-line > strong.app-account-name')).not.toBeNull();
-    expect(account.querySelector('.app-account-text > span.app-account-device')).not.toBeNull();
+    // The ellipsis CSS keys on these classes (and the head's text column and the body are the shrinkable parents).
+    expect(account.querySelector('.app-account-head > .app-account-text > strong.app-account-name')).not.toBeNull();
+    expect(account.querySelector('.app-account-body > span.app-account-device')).not.toBeNull();
   });
 
   it('puts the banner at the bottom edge with a warning icon, after the body', () => {

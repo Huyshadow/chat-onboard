@@ -78,18 +78,29 @@ export function AppRail({
         </button>
         {open && (
           <div ref={popover} role="dialog" aria-labelledby={nameId} tabIndex={-1} className="app-account-card">
-            <span className="app-account-text">
-              <span className="app-account-line">
+            <div className="app-account-head">
+              {/* The letter is a chat avatar only once there is an account; signed out it is the plain person glyph. */}
+              <span className={initial !== null ? 'chat-avatar app-account-avatar' : 'app-account-avatar'} aria-hidden="true">
+                {initial ?? (
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                    <circle cx="12" cy="8.5" r="3.5" />
+                    <path d="M5 19.5a7 7 0 0 1 14 0" />
+                  </svg>
+                )}
+              </span>
+              <span className="app-account-text">
                 <strong id={nameId} className="app-account-name">{name}</strong>
                 <PlatformTag platform={platform} device={device} />
               </span>
-              {device !== null && <span className="app-account-device">{device}</span>}
-            </span>
-            <span className="app-account-state">
-              <span className="status-dot" data-tone={tone} aria-hidden="true" />
-              {statusText}
-              {pending > 0 && ` · ${pending} unsent`}
-            </span>
+            </div>
+            <div className="app-account-body">
+              <span className="app-account-state">
+                <span className="status-dot" data-tone={tone} aria-hidden="true" />
+                {statusText}
+                {pending > 0 && ` · ${pending} unsent`}
+              </span>
+              {device !== null && <span className="app-account-device" title={device}>{device}</span>}
+            </div>
           </div>
         )}
       </div>
