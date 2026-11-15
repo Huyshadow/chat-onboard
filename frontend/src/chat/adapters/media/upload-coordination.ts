@@ -70,6 +70,8 @@ export function coordinateUploads<S>(deps: UploadCoordinationDeps, io: UploadSou
         return { ok: true, mediaId: result.mediaId };
       } catch (err) {
         const reason = err instanceof MediaError ? err.kind : 'io';
+        // Sign out now, not once the failed outcome is saved: a store that can't save it must not keep the session open.
+        if (reason === 'session_ended') deps.sessionEnded?.();
         return { ok: false, retryable: reason === 'unavailable', reason };
       }
     },
@@ -80,7 +82,6 @@ export function coordinateUploads<S>(deps: UploadCoordinationDeps, io: UploadSou
     onUploaded: (id) => deps.log.child({ clientMsgId: id }).info('chat.upload_done'),
     onFailed: (id, reason) => {
       deps.log.child({ clientMsgId: id }).warn('chat.upload_failed', { reason });
-      if (reason === 'session_ended') deps.sessionEnded?.();
     },
   });
   return {

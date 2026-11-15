@@ -2,11 +2,11 @@ import { randomBytes } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashBlob, readBlobChunk } from '../../../src/chat/adapters/media/blob-chunks';
 import { createBrowserUploadManager } from '../../../src/chat/adapters/media/browser-upload-manager';
 import { planChunks } from '../../../src/chat/adapters/media/chunks';
-import { createBrowserMediaClient } from '../../../src/chat/adapters/media/media-api';
+import { createBrowserMediaClient, MediaError } from '../../../src/chat/adapters/media/media-api';
 import { hashFile, readChunk } from '../../../src/chat/adapters/media/read-chunks';
 import { uploadFile } from '../../../src/chat/adapters/media/uploader';
 import { createLogger } from '../../../src/platform/logger';
@@ -111,5 +111,38 @@ describe('browser upload manager', () => {
     expect(t.uploaded).toEqual([]);
     expect(t.failed).toEqual(['1']);
     expect(t.lines.join('\n')).toContain('E_ATTACHMENT_UNREADABLE');
+  });
+
+  it('an ended session signs out once even when the failed outcome cannot be saved', async () => {
+    const bytes = randomBytes(100);
+    const outbox = new Map([['1', entry('1', 'blob-1', bytes.length)]]);
+    const saves: string[] = [];
+    const sessionEnded = vi.fn();
+    const sched = createFakeScheduler();
+    const manager = createBrowserUploadManager({
+      engine: {
+        outbox,
+        uploaded: () => true,
+        uploadFailed: (id) => { saves.push(id); return false; },
+        recordAttachmentHash: async (id, sha256) => { outbox.get(id)!.attachment!.sha256 = sha256; return true; },
+      },
+      resolveBlob: (source) => (source === 'blob-1' ? new Blob([bytes]) : null),
+      log: createLogger([() => undefined]),
+      isCurrent: () => true,
+      progress: () => undefined,
+      makeMedia: () => ({ start: async () => { throw new MediaError('session_ended', 401); }, status: vi.fn(), putChunk: vi.fn(), complete: vi.fn() }),
+      upload: uploadFile,
+      schedule: sched.schedule,
+      now: () => 0,
+      sessionEnded,
+    });
+    manager.startOne(BASE, outbox.get('1')!);
+    // The failed save schedules a retry of the same outcome: that attempt is over.
+    await vi.waitFor(() => { expect(saves).toEqual(['1']); expect(sched.pending()).toBe(1); });
+    expect(sessionEnded).toHaveBeenCalledTimes(1);
+    // The retried save fails too, and does not sign out again.
+    sched.runAll();
+    await vi.waitFor(() => { expect(saves).toEqual(['1', '1']); expect(sched.pending()).toBe(1); });
+    expect(sessionEnded).toHaveBeenCalledTimes(1);
   });
 });
