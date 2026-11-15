@@ -337,7 +337,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       requestSync(convId);
     },
 
-    async queueSend(e) {
+    async queueSend(e, refused) {
       if (!isCurrent()) return false;
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
       const existing = outbox.get(e.clientMsgId);
@@ -357,6 +357,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         // later save would carry it and be refused too.
         outbox.delete(e.clientMsgId);
         unsaved.delete(e.clientMsgId);
+        refused?.();
         deps.persistState();
         deps.changed(e.convId);
         throw new StorageFull();

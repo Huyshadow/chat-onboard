@@ -13,7 +13,8 @@ export interface MessageSubmissionDeps {
   clock: ClientIdClock;
   ids: { last: number; recent: Map<string, string> };
   recentLimit: number;
-  queue(entry: Omit<OutboxEntry, 'state'>): Promise<boolean>;
+  /** `refused` is the engine's `queueSend` hook: it frees the request key before the store records the dropped entry. */
+  queue(entry: Omit<OutboxEntry, 'state'>, refused: () => void): Promise<boolean>;
 }
 
 export interface MessageSubmission {
@@ -37,6 +38,8 @@ export function createMessageSubmission(deps: MessageSubmissionDeps): MessageSub
     const current = pending.get(requestKey);
     if (current) return current;
 
+    // A key still naming a dropped entry would load as already sent and turn a retry into a silent no-op.
+    const release = () => { if (deps.ids.recent.get(requestKey) === clientMsgId) deps.ids.recent.delete(requestKey); };
     const work = (async () => {
       let saved: boolean;
       try {
@@ -46,11 +49,11 @@ export function createMessageSubmission(deps: MessageSubmissionDeps): MessageSub
           body: input.body,
           ts: Number(clientMsgId),
           ...(input.attachment && { attachment: { ...input.attachment } }),
-        });
+        }, release);
       } catch (error) {
         // The engine refused the entry outright (it has no room for it): the key is free for a fresh attempt.
         // Any other throw may leave the entry queued, so the key keeps its id and a retry reuses it.
-        if (error instanceof StorageFull && deps.ids.recent.get(requestKey) === clientMsgId) deps.ids.recent.delete(requestKey);
+        if (error instanceof StorageFull) release();
         throw error;
       }
       if (!saved) throw new MessageSubmissionUnavailable();
