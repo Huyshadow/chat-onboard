@@ -4,6 +4,12 @@ import { clonePersistenceSnapshot, type PersistenceSnapshot } from '../../../src
 import type { ChatCommand, ChatEngineDeps } from '../../../src/chat/application/chat-engine';
 import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
 
+function withoutNumbers(command: ChatCommand): ChatCommand {
+  if (command.type !== 'send') return command;
+  const { devSeq: _devSeq, inc: _inc, ...rest } = command;
+  return rest as ChatCommand;
+}
+
 function setup(overrides: Partial<ChatEngineDeps> = {}) {
   const commands: ChatCommand[] = [];
   const messages: StoredMessage[] = [];
@@ -11,7 +17,8 @@ function setup(overrides: Partial<ChatEngineDeps> = {}) {
   const engine = createChatEngine({
     user: 'bob',
     historyPageSize: 2,
-    send: (command) => { commands.push(command); },
+    // Queueing and catch-up are this file's subject; dev_seq/inc numbering is pinned in chat-engine.test.ts.
+    send: (command) => { commands.push(withoutNumbers(command)); },
     persistMessage: (message) => { messages.push(message); },
     persistState: () => undefined,
     changed: () => undefined,
@@ -153,7 +160,11 @@ describe('chat application without protocol or storage adapters', () => {
     await engine.queueSend({ convId: 1, clientMsgId: '11', body: 'next', ts: 11 });
     expect(commands).toEqual([]);
     void engine.uploaded('10', 'media-1');
-    expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'photo', attachment: { mediaId: 'media-1', name: 'photo.png' } }]);
+    // The photo first, then the text held behind it: both in flight at once, in order.
+    expect(commands).toEqual([
+      { type: 'send', convId: 1, clientMsgId: '10', body: 'photo', attachment: { mediaId: 'media-1', name: 'photo.png' } },
+      { type: 'send', convId: 1, clientMsgId: '11', body: 'next' },
+    ]);
     engine.handle({ type: 'accepted', convId: 1, clientMsgId: '10', serverMsgId: 's1', seq: 1, ts: 20 });
     expect(messages[0]?.attachment).toEqual({ mediaId: 'media-1', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) });
     expect(commands.at(-1)).toEqual({ type: 'send', convId: 1, clientMsgId: '11', body: 'next' });
@@ -184,7 +195,7 @@ describe('normalized application rejections', () => {
     attachment.source = 'changed-source';
     expect(engine.outbox.get('p')?.attachment?.source).toBe('photo-source');
   });
-  it('retries the same head identity before releasing the next send', async () => {
+  it('a retry resends the window in order; a final refusal of the head resends what followed it', async () => {
     const { engine, commands, timers } = setup();
     engine.onConnected();
     engine.handle({ type: 'inbox', items: [] });
@@ -195,7 +206,7 @@ describe('normalized application rejections', () => {
     expect(timers).toHaveLength(1);
     expect(commands).toEqual([]);
     timers[0]!.run();
-    expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'first' }]);
+    expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'first' }, { type: 'send', convId: 1, clientMsgId: '11', body: 'second' }]);
     engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: false });
     expect(engine.outbox.get('10')?.state).toBe('failed');
     expect(commands.at(-1)).toEqual({ type: 'send', convId: 1, clientMsgId: '11', body: 'second' });
@@ -242,13 +253,13 @@ describe('rejection ownership', () => {
     const { engine, commands, timers } = setup();
     engine.onConnected();
     engine.handle({ type: 'inbox', items: [] });
-    await engine.queueSend(entry('10'));
-    await engine.queueSend(entry('11'));
-    engine.handle({ type: 'sendRejected', clientMsgId: '11', retryable: false });
-    engine.handle({ type: 'sendRejected', clientMsgId: '11', retryable: true });
-    expect(engine.outbox.get('11')?.state).toBe('pending');
+    // Nine queued: eight fill the window, the ninth waits and has not been sent.
+    for (let i = 10; i <= 18; i += 1) await engine.queueSend(entry(String(i)));
+    engine.handle({ type: 'sendRejected', clientMsgId: '18', retryable: false });
+    engine.handle({ type: 'sendRejected', clientMsgId: '18', retryable: true });
+    expect(engine.outbox.get('18')?.state).toBe('pending');
     expect(timers).toHaveLength(0);
-    expect(commands.filter((command) => command.type === 'send')).toHaveLength(1);
+    expect(commands.filter((command) => command.type === 'send')).toHaveLength(8);
   });
   it('ignores a late terminal error after a retryable error consumed that attempt', async () => {
     const { engine } = setup();

@@ -4,7 +4,7 @@ import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-
 export type ChatCommand =
   | { type: 'inbox' }
   | { type: 'sync'; convId: number; fromSeq: number }
-  | { type: 'send'; convId: number; clientMsgId: string; body: string; attachment?: { mediaId: string; name: string } }
+  | { type: 'send'; convId: number; clientMsgId: string; body: string; attachment?: { mediaId: string; name: string }; devSeq: number; inc: string }
   | { type: 'read'; convId: number; upToSeq: number };
 
 /** Input port: values already validated and normalized by an outer adapter. */
@@ -13,7 +13,7 @@ export type ChatEvent =
   | { type: 'history'; convId: number; fromSeq?: number; messages: StoredMessage[] }
   | { type: 'message'; message: StoredMessage }
   | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number }
-  | { type: 'sendRejected'; clientMsgId: string; retryable: boolean }
+  | { type: 'sendRejected'; clientMsgId: string; retryable: boolean; retryAfterMs?: number }
   | { type: 'catchUpRejected'; convId?: number; retryable: boolean };
 
 export interface ChatEngineState {
@@ -30,6 +30,8 @@ export interface SendStageFields {
 
 export interface ChatEngineDeps {
   historyPageSize: number;
+  /** Messages of one conversation in flight at once (parallel send, ordered by dev_seq). Default 8; 1 is one at a time. */
+  sendWindow?: number;
   user: string;
   send(command: ChatCommand): void;
   /** Durable append of one message, queued in order; SYNC from the rebuilt cursor repairs a lost append. */

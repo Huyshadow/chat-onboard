@@ -138,7 +138,7 @@ describe('chat engine: sending', () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(entry);
-    expect(t.sent).toEqual([{ type: FrameType.Send, payload: { conv_id: 1, client_msg_id: 'c-1', body: 'hi' } }]);
+    expect(t.sent).toEqual([{ type: FrameType.Send, payload: { conv_id: 1, client_msg_id: 'c-1', body: 'hi', dev_seq: 1, inc: expect.any(String) } }]);
     t.engine.handle(FrameType.Ack, { client_msg_id: 'c-1', server_msg_id: 's', conv_id: 1, seq: 1, ts: 5 });
     expect(t.engine.outbox.size).toBe(0);
     expect(t.persisted).toMatchObject([{ seq: 1, sender: 'bob', body: 'hi', clientMsgId: 'c-1' }]);
@@ -197,57 +197,94 @@ describe('chat engine: read', () => {
   });
 });
 
-describe('chat engine: one in flight per conversation (per-key serial queue)', () => {
+describe('chat engine: parallel send (dev_seq within one incarnation)', () => {
   const a = { clientMsgId: 'a', convId: 1, body: 'A', ts: 1 };
   const b = { clientMsgId: 'b', convId: 1, body: 'B', ts: 2 };
-  const other = { clientMsgId: 'o', convId: 2, body: 'O', ts: 3 };
-  const sends = (t: ReturnType<typeof setup>) => t.sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload.client_msg_id);
+  const c = { clientMsgId: 'c', convId: 1, body: 'C', ts: 3 };
+  const other = { clientMsgId: 'o', convId: 2, body: 'O', ts: 4 };
+  const sendFrames = (t: ReturnType<typeof setup>) => t.sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload);
+  const sends = (t: ReturnType<typeof setup>) => sendFrames(t).map((p) => `${String(p.client_msg_id)}#${String(p.dev_seq)}`);
   const ack = (t: ReturnType<typeof setup>, id: string, conv: number, seq: number) =>
     t.engine.handle(FrameType.Ack, { client_msg_id: id, server_msg_id: `s${seq}`, conv_id: conv, seq, ts: seq });
 
-  it('sends the next message of a conversation only after the previous one is ACKed', () => {
+  it('sends every queued message of a conversation at once, numbered 1, 2, 3 within one incarnation', () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(a);
     void t.engine.queueSend(b);
-    expect(sends(t)).toEqual(['a']);
+    void t.engine.queueSend(c);
+    expect(sends(t)).toEqual(['a#1', 'b#2', 'c#3']);
+    const incs = new Set(sendFrames(t).map((p) => p.inc));
+    expect(incs.size).toBe(1);
+    expect([...incs][0]).toMatch(/^.{1,64}$/);
     ack(t, 'a', 1, 1);
-    expect(sends(t)).toEqual(['a', 'b']);
+    ack(t, 'b', 1, 2);
+    ack(t, 'c', 1, 3);
+    expect(t.persisted.map((m) => m.body)).toEqual(['A', 'B', 'C']);
   });
 
-  it('keeps conversations independent', () => {
+  it('numbers each conversation on its own', () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(a);
     void t.engine.queueSend(b);
     void t.engine.queueSend(other);
-    expect(sends(t)).toEqual(['a', 'o']);
+    expect(sends(t)).toEqual(['a#1', 'b#2', 'o#1']);
   });
 
-  it('on ERROR retry resends the same head after a jittered delay, and B still waits', () => {
+  it('on ERROR retry resends the whole window in order after one jittered delay, same ids and numbers (go-back-N)', () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(a);
     void t.engine.queueSend(b);
     t.engine.handle(FrameType.Error, { code: 'retry', ref: 'a' });
+    t.engine.handle(FrameType.Error, { code: 'out_of_order', ref: 'b', expect: 1 });
     expect(t.engine.outbox.get('a')!.state).toBe('pending');
-    expect(t.timers.map((x) => x.ms)).toEqual([500]);
+    expect(t.timers.filter((x) => !x.cancelled).map((x) => x.ms)).toEqual([500]);
     t.fire();
-    expect(sends(t)).toEqual(['a', 'a']);
+    expect(sends(t)).toEqual(['a#1', 'b#2', 'a#1', 'b#2']);
     ack(t, 'a', 1, 1);
-    expect(sends(t)).toEqual(['a', 'a', 'b']);
+    ack(t, 'b', 1, 2);
+    expect(t.engine.outbox.size).toBe(0);
   });
 
-  it('a failed head unblocks the next message', () => {
+  it('out_of_order (expect n) resends from n: what was ACKed is not sent again', () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(a);
     void t.engine.queueSend(b);
-    t.engine.handle(FrameType.Error, { code: 'forbidden', ref: 'a' });
-    expect(sends(t)).toEqual(['a', 'b']);
+    void t.engine.queueSend(c);
+    ack(t, 'a', 1, 1);
+    t.engine.handle(FrameType.Error, { code: 'out_of_order', ref: 'c', expect: 2 });
+    t.fire();
+    expect(sends(t)).toEqual(['a#1', 'b#2', 'c#3', 'b#2', 'c#3']);
   });
 
-  it('a disconnect cancels the retry timer and the head goes first after catching up', () => {
+  it('rate_limited is a wait, not a failure', () => {
+    const t = setup();
+    online(t);
+    void t.engine.queueSend(a);
+    t.engine.handle(FrameType.Error, { code: 'rate_limited', ref: 'a', retry_after_ms: 50 });
+    expect(t.engine.outbox.get('a')!.state).toBe('pending');
+    t.fire();
+    expect(sends(t)).toEqual(['a#1', 'a#1']);
+  });
+
+  it('a final failure renumbers what is still in flight under a new incarnation, so it never waits on a gap', () => {
+    const t = setup();
+    online(t);
+    void t.engine.queueSend(a);
+    void t.engine.queueSend(b);
+    void t.engine.queueSend(c);
+    const firstInc = sendFrames(t)[0]!.inc;
+    t.engine.handle(FrameType.Error, { code: 'forbidden', ref: 'a' });
+    expect(t.engine.outbox.get('a')!.state).toBe('failed');
+    const resent = sendFrames(t).slice(3);
+    expect(resent.map((p) => `${String(p.client_msg_id)}#${String(p.dev_seq)}`)).toEqual(['b#1', 'c#2']);
+    expect(resent.every((p) => p.inc !== firstInc && p.inc === resent[0]!.inc)).toBe(true);
+  });
+
+  it('after a reconnect the window goes out again in order with the same numbers', () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(a);
@@ -255,11 +292,40 @@ describe('chat engine: one in flight per conversation (per-key serial queue)', (
     t.engine.handle(FrameType.Error, { code: 'retry', ref: 'a' });
     t.engine.onDisconnected();
     t.fire();
-    expect(sends(t)).toEqual(['a']);
+    expect(sends(t)).toEqual(['a#1', 'b#2']);
     t.sent.length = 0;
     t.engine.onConnected();
     t.engine.handle(FrameType.InboxResult, { items: [] });
-    expect(sends(t)).toEqual(['a']);
+    expect(sends(t)).toEqual(['a#1', 'b#2']);
+  });
+
+  it('each message still waits for its own outbox save, but not for the ACKs before it', async () => {
+    const finishers: ((ok: boolean) => void)[] = [];
+    const sent: { type: number; payload: Record<string, unknown> }[] = [];
+    const engine = createEngine({
+      user: 'bob', random: () => 0.5, schedule: () => () => undefined,
+      send: (type, payload) => sent.push({ type, payload: payload as Record<string, unknown> }),
+      persistMessage: () => undefined, changed: () => undefined, phase: () => undefined,
+      persistState: () => new Promise<boolean>((resolve) => finishers.push(resolve)),
+    });
+    engine.onConnected();
+    engine.handle(FrameType.InboxResult, { items: [] });
+    const qa = engine.queueSend(a);
+    const qb = engine.queueSend(b);
+    const sendIds = () => sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload.client_msg_id);
+    expect(sendIds()).toEqual([]);
+    for (const finish of finishers) finish(true);
+    await Promise.all([qa, qb]);
+    expect(sendIds()).toEqual(['a', 'b']); // both in flight, neither waited for the other's ACK
+  });
+
+  it('keeps at most 8 in flight per conversation; the rest go as ACKs come back', () => {
+    const t = setup();
+    online(t);
+    for (let i = 1; i <= 10; i += 1) void t.engine.queueSend({ clientMsgId: `m${i}`, convId: 1, body: `M${i}`, ts: i });
+    expect(sends(t)).toHaveLength(8);
+    ack(t, 'm1', 1, 1);
+    expect(sends(t).at(-1)).toBe('m9#9');
   });
 });
 
@@ -415,7 +481,7 @@ describe('send stages', () => {
     t.engine.handle(FrameType.Error, { code: 'retry', ref: 'a' });
     t.fire();
     t.engine.handle(FrameType.Error, { code: 'forbidden', ref: 'a' });
-    expect(t.stages.slice(1)).toEqual([
+    expect(t.stages.filter(([, stage]) => stage !== 'saved')).toEqual([
       ['a', 'transmit', { convId: 1, attempt: 0 }],
       ['a', 'retry', { convId: 1, attempt: 1, code: 'retry' }],
       ['a', 'transmit', { convId: 1, attempt: 1 }],

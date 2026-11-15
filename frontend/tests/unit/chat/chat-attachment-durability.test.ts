@@ -19,7 +19,8 @@ function rig() {
   const sent: ChatCommand[] = [];
   const changed = vi.fn();
   const engine = createChatEngine({ user: 'bob', historyPageSize: 100,
-    send: (command) => sent.push(command), persistMessage() {}, persistState: () => saving,
+    // dev_seq/inc numbering is pinned in chat-engine.test.ts; this file is about when sends are released.
+    send: (command) => sent.push(command.type === 'send' ? ((({ devSeq: _d, inc: _i, ...rest }) => rest)(command) as ChatCommand) : command), persistMessage() {}, persistState: () => saving,
     changed, phase() {}, isCurrent: () => current });
   engine.onConnected();
   engine.handle({ type: 'inbox', items: [] });
@@ -44,6 +45,7 @@ describe('attachment outcome durability', () => {
     await settle();
     expect(t.sent.filter((command) => command.type === 'send')).toEqual([
       { type: 'send', convId: 1, clientMsgId: '1', body: '', attachment: { mediaId: 'media', name: 'a.png' } },
+      { type: 'send', convId: 1, clientMsgId: '2', body: 'after' },
     ]);
   });
 
@@ -59,7 +61,7 @@ describe('attachment outcome durability', () => {
     t.save(true);
     void t.engine.uploaded('1', 'media');
     await settle();
-    expect(t.sent.at(-1)).toMatchObject({ type: 'send', clientMsgId: '1' });
+    expect(t.sent.filter((command) => command.type === 'send').map((command) => command.type === 'send' && command.clientMsgId)).toEqual(['1', '2']);
   });
 
   it('does not release following text until the failed upload outcome is durable', async () => {
@@ -182,6 +184,7 @@ describe('autonomous attachment durability recovery', () => {
     expect(t.engine.outbox.get('1')).toMatchObject({ state: 'pending', attachment: { sha256: 'a'.repeat(64), mediaId: 'media' } });
     expect(t.sent.filter((command) => command.type === 'send')).toEqual([
       { type: 'send', convId: 1, clientMsgId: '1', body: '', attachment: { mediaId: 'media', name: 'a.png' } },
+      { type: 'send', convId: 1, clientMsgId: '2', body: 'after' },
     ]);
   });
 

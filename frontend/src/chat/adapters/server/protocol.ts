@@ -57,7 +57,10 @@ export const InboxResult = z.object({
   items: z.array(z.object({ conv_id: ConvId, last_seq: Seq, read_seq: Seq, unread: z.number().int() })).nullable(),
 });
 // conv_id names the conversation of a failed SYNC; ref only ever names a failed SEND.
-export const ServerError = z.object({ code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional() });
+export const ServerError = z.object({
+  code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional(),
+  expect: Seq.optional(), retry_after_ms: z.number().int().nonnegative().max(60_000).optional(),
+});
 
 // Reaction Framing (v4). Ids, seqs and revisions are decimal strings, as the harness contract has them.
 const Decimal = z.string().regex(/^\d{1,19}$/);

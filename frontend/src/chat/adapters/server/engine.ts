@@ -43,7 +43,12 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
     case FrameType.Error:
       // Only SEND failures have a reference. The application decides catch-up relevance.
       return payload.ref
-        ? { type: 'sendRejected', clientMsgId: payload.ref, retryable: payload.code === 'retry' }
+        ? {
+            type: 'sendRejected', clientMsgId: payload.ref,
+            // A wait, not a verdict: resend the window in order (out_of_order: an earlier one has not committed yet).
+            retryable: payload.code === 'retry' || payload.code === 'rate_limited' || payload.code === 'out_of_order',
+            ...(payload.retry_after_ms !== undefined && { retryAfterMs: payload.retry_after_ms }),
+          }
         : { type: 'catchUpRejected', convId: payload.conv_id, retryable: payload.code === 'retry' };
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
@@ -72,7 +77,7 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
         case 'send': {
           const attachment = command.attachment;
           deps.send(FrameType.Send, {
-            conv_id: command.convId, client_msg_id: command.clientMsgId, body: command.body,
+            conv_id: command.convId, client_msg_id: command.clientMsgId, body: command.body, dev_seq: command.devSeq, inc: command.inc,
             ...(attachment && { attachment: { media_id: attachment.mediaId, name: attachment.name } }),
           });
           return;

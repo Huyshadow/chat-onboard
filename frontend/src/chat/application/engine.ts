@@ -18,13 +18,25 @@ function advance(c: ConvState): void {
   if (c.cursor > c.lastSeq) c.lastSeq = c.cursor;
 }
 
+/** Messages of one conversation in flight at once, unless the deps say otherwise. */
+const WINDOW = 8;
+
 export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState): ChatEngine {
   const convs = new Map<number, ConvState>([...(initial?.convs ?? [])].map(([id, state]) => [id, { ...state, above: new Set(state.above) }]));
   const outbox = new Map<string, OutboxEntry>([...(initial?.outbox ?? [])].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }]));
   const syncing = new Set<number>();
-  // Per-key serial queue: the server orders by arrival, so if two of one conversation's messages
-  // were in flight and the first got 'retry', the second would land first. One at a time per conv.
-  const inFlight = new Map<number, string>();
+  // Parallel send (spec step 3): a window of up to WINDOW messages per conversation is in flight at once, sent in
+  // outbox order. Order is the server's: it commits a device's message only if its dev_seq is the previous one + 1
+  // within its incarnation (inc), so B can never land before A. A refusal resends the window in order (go-back-N);
+  // the server answers a duplicate with its first ACK.
+  const inFlight = new Map<number, string[]>();
+  const devSeqs = new Map<string, number>();
+  const nextDevSeq = new Map<number, number>();
+  // Per conversation: the server counts dev_seq per (user, device, inc, conv), so a renumbering touches only one.
+  const incs = new Map<number, string>();
+  let incDraws = 0;
+  const resendTimers = new Map<number, () => void>();
+  const window = Math.max(1, deps.sendWindow ?? WINDOW);
   // A transmitted head owns one rejection; backoff does not create another attempt.
   const awaitingSend = new Set<string>();
   const unsaved = new Set<string>();
@@ -64,25 +76,71 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     deps.send({ type: 'sync', convId, fromSeq: conv(convs, convId).cursor });
   }
 
+  /** A new incarnation for a conversation: a random id, unique within this engine even when random repeats. */
+  function newInc(convId: number): string {
+    const draw = Math.floor((deps.random ?? Math.random)() * 2 ** 32).toString(36);
+    const inc = `i${(++incDraws).toString(36)}${draw}`;
+    incs.set(convId, inc);
+    nextDevSeq.set(convId, 1);
+    return inc;
+  }
+
   function transmit(entry: OutboxEntry): void {
     // The transport needs only the completed attachment identity and display name.
     const attachment = entry.attachment?.mediaId ? { mediaId: entry.attachment.mediaId, name: entry.attachment.name } : undefined;
     awaitingSend.add(entry.clientMsgId);
     deps.stage?.(entry, 'transmit', { convId: entry.convId, attempt: retryAttempts.get(entry.clientMsgId) ?? 0 });
-    deps.send({ type: 'send', convId: entry.convId, clientMsgId: entry.clientMsgId, body: entry.body, ...(attachment && { attachment }) });
+    const inc = incs.get(entry.convId) ?? newInc(entry.convId);
+    deps.send({ type: 'send', convId: entry.convId, clientMsgId: entry.clientMsgId, body: entry.body, ...(attachment && { attachment }),
+      devSeq: devSeqs.get(entry.clientMsgId)!, inc });
   }
 
+  /**
+   * Fills the conversation's window from the outbox, in order, without waiting for earlier ACKs. A message still
+   * waits for its own outbox save (a crash must never have sent an id the device then forgets), and a message not
+   * yet saved or still uploading holds everything behind it, so order holds.
+   */
   function pump(convId: number): void {
-    if (!isCurrent() || !online || inFlight.has(convId)) return;
+    if (!isCurrent() || !online || resendTimers.has(convId)) return;
+    const pending = inFlight.get(convId) ?? [];
+    inFlight.set(convId, pending);
     for (const entry of outbox.values()) {
-      if (entry.convId !== convId) continue;
-      if (unsaved.has(entry.clientMsgId)) return;
-      if (entry.state === 'failed') continue;
-      if (entry.state === 'uploading') return;
-      inFlight.set(convId, entry.clientMsgId);
+      if (entry.convId !== convId || entry.state === 'failed' || pending.includes(entry.clientMsgId)) continue;
+      if (unsaved.has(entry.clientMsgId) || entry.state === 'uploading' || pending.length >= window) return;
+      if (!devSeqs.has(entry.clientMsgId)) {
+        if (!incs.has(convId)) newInc(convId);
+        const n = nextDevSeq.get(convId) ?? 1;
+        devSeqs.set(entry.clientMsgId, n);
+        nextDevSeq.set(convId, n + 1);
+      }
+      pending.push(entry.clientMsgId);
       transmit(entry);
-      return;
     }
+  }
+
+  /** Go-back-N: after one backoff, the whole window goes out again in order, with the same ids and numbers. */
+  function resendWindow(convId: number, head: OutboxEntry, waitMs = 0): void {
+    if (resendTimers.has(convId)) return;
+    const attempt = retryAttempts.get(head.clientMsgId) ?? 0;
+    retryAttempts.set(head.clientMsgId, attempt + 1);
+    deps.stage?.(head, 'retry', { convId, attempt: attempt + 1 });
+    const cancel = schedule(() => {
+      resendTimers.delete(convId);
+      if (!retryTimers.delete(cancel)) return;
+      const window = inFlight.get(convId) ?? [];
+      // Mid-resync: give the window back to the queue, so the pump after catching up resends it in order.
+      if (!online) {
+        inFlight.delete(convId);
+        return;
+      }
+      for (const id of window) {
+        const entry = outbox.get(id);
+        if (entry) transmit(entry);
+      }
+      pump(convId);
+    }, Math.max(backoffDelay(attempt, deps.random), waitMs));
+    resendTimers.set(convId, cancel);
+    retryTimers.add(cancel);
   }
 
   function pumpAll(): void {
@@ -90,7 +148,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   }
 
   function release(convId: number, clientMsgId: string): void {
-    if (inFlight.get(convId) === clientMsgId) inFlight.delete(convId);
+    const window = inFlight.get(convId);
+    const at = window?.indexOf(clientMsgId) ?? -1;
+    if (window && at >= 0) window.splice(at, 1);
+    devSeqs.delete(clientMsgId);
     awaitingSend.delete(clientMsgId);
     retryAttempts.delete(clientMsgId);
     pump(convId);
@@ -99,6 +160,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function cancelRetries(): void {
     for (const cancel of retryTimers) cancel();
     retryTimers.clear();
+    resendTimers.clear();
     awaitingSend.clear();
     catchUpRetry = null;
   }
@@ -300,27 +362,24 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         case 'sendRejected': {
           const e = event;
           const entry = outbox.get(e.clientMsgId);
-          if (!entry || !connected || inFlight.get(entry.convId) !== e.clientMsgId || !awaitingSend.delete(e.clientMsgId)) return;
+          if (!entry || !connected || !inFlight.get(entry.convId)?.includes(e.clientMsgId) || !awaitingSend.delete(e.clientMsgId)) return;
           if (e.retryable) {
-            // Same head, same clientMsgId, after a jittered pause: dedupe makes the resend safe, and
-            // the queue behind it keeps waiting so order holds.
-            const attempt = retryAttempts.get(entry.clientMsgId) ?? 0;
-            retryAttempts.set(entry.clientMsgId, attempt + 1);
-            deps.stage?.(entry, 'retry', { convId: entry.convId, attempt: attempt + 1 });
-            const cancel = schedule(() => {
-              if (!retryTimers.delete(cancel)) return;
-              if (inFlight.get(entry.convId) !== entry.clientMsgId || !outbox.has(entry.clientMsgId)) return;
-              // Mid-resync: give the head back to the queue, so the pump after catching up resends it.
-              if (online) transmit(entry);
-              else inFlight.delete(entry.convId);
-            }, backoffDelay(attempt, deps.random));
-            retryTimers.add(cancel);
+            // The same window, same ids and numbers, after a jittered pause: dedupe makes the resend safe, and
+            // dev_seq keeps the order (a later one that arrives first is refused with out_of_order, not committed).
+            resendWindow(entry.convId, entry, e.retryAfterMs);
             return;
           }
           entry.state = 'failed';
           deps.stage?.(entry, 'failed', { convId: entry.convId });
           deps.persistState();
           deps.changed(entry.convId);
+          // Its number can never commit, so whatever followed it would wait on a gap for ever: renumber the rest of
+          // the window under a new incarnation and send it again, in order.
+          const rest = (inFlight.get(entry.convId) ?? []).filter((id) => id !== entry.clientMsgId);
+          inFlight.delete(entry.convId);
+          for (const id of rest) devSeqs.delete(id);
+          devSeqs.delete(entry.clientMsgId);
+          newInc(entry.convId);
           release(entry.convId, entry.clientMsgId);
           return;
         }
