@@ -179,7 +179,7 @@ describe('web session application', () => {
     const id2 = await f.app.send(f.request({ convId: 2, body: 'two' }));
     f.fail(id2);
     expect(f.app.snapshot(1).messages).toEqual([
-      { key: 'mine', convId: 1, seq: 1, sender: 'alice', body: 'message 1', ts: 1, state: 'sent', attachment: 'cat.png' },
+      { key: 'mine', convId: 1, seq: 1, sender: 'alice', body: 'message 1', ts: 1, state: 'sent', attachment: { mediaId: 'm', name: 'cat.png', size: 1, kind: 'file' } },
       { key: sent, convId: 1, seq: null, sender: 'alice', body: 'ping', ts: Number(sent), state: 'pending', attachment: null },
     ]);
     expect(f.app.snapshot(2).messages.map((m) => [m.key, m.state])).toEqual([['2:2', 'sent'], [id2, 'failed']]);

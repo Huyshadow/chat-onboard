@@ -37,13 +37,20 @@ export function createMessageSubmission(deps: MessageSubmissionDeps): MessageSub
     if (current) return current;
 
     const work = (async () => {
-      const saved = await deps.queue({
-        clientMsgId,
-        convId: input.convId,
-        body: input.body,
-        ts: Number(clientMsgId),
-        ...(input.attachment && { attachment: { ...input.attachment } }),
-      });
+      let saved: boolean;
+      try {
+        saved = await deps.queue({
+          clientMsgId,
+          convId: input.convId,
+          body: input.body,
+          ts: Number(clientMsgId),
+          ...(input.attachment && { attachment: { ...input.attachment } }),
+        });
+      } catch (error) {
+        // The engine refused the entry outright (it has no room for it): the key is free for a fresh attempt.
+        if (deps.ids.recent.get(requestKey) === clientMsgId) deps.ids.recent.delete(requestKey);
+        throw error;
+      }
       if (!saved) throw new MessageSubmissionUnavailable();
       confirmed.add(requestKey);
       return { clientMsgId };

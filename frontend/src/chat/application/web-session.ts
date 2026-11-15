@@ -31,6 +31,7 @@ export interface WebSessionApplication {
 
 export function createWebSessionApplication(deps: WebSessionDeps): WebSessionApplication {
   const { engine, memory } = deps;
+  const kindOf = deps.attachmentKind ?? (() => 'file' as const);
   let stopped = false;
 
   return {
@@ -41,7 +42,10 @@ export function createWebSessionApplication(deps: WebSessionDeps): WebSessionApp
     snapshot(convId) {
       const sent: ChatViewMessage[] = [...memory.messages.values()]
         .filter((m) => convId === undefined || m.convId === convId)
-        .map((m) => ({ key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent', attachment: m.attachment?.name ?? null }));
+        .map((m) => ({
+          key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
+          attachment: m.attachment ? { mediaId: m.attachment.mediaId, name: m.attachment.name, size: m.attachment.size, kind: kindOf(m.attachment.mime) } : null,
+        }));
       const pending: ChatViewMessage[] = [...engine.outbox.values()]
         .filter((m) => convId === undefined || m.convId === convId)
         .map((m) => ({ key: m.clientMsgId, convId: m.convId, seq: null, sender: deps.user, body: m.body, ts: m.ts, state: m.state === 'failed' ? 'failed' : 'pending', attachment: null }));

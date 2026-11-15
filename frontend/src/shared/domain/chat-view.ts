@@ -1,6 +1,14 @@
 /** Plain view values shared by the browser bridge and its renderer; schemas conform to them, never the reverse. */
 export type ChatViewState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online';
 
+/** An attachment as the page draws it; the same shape as the desktop's `ChatAttachment`. `kind` comes from the mime. */
+export interface ChatViewAttachment {
+  mediaId: string | null;
+  name: string;
+  size: number;
+  kind: 'image' | 'video' | 'file';
+}
+
 export interface ChatViewMessage {
   key: string;
   convId: number;
@@ -8,8 +16,9 @@ export interface ChatViewMessage {
   sender: string;
   body: string;
   ts: number;
-  state: 'sent' | 'pending' | 'failed';
-  attachment: string | null;
+  state: 'sent' | 'uploading' | 'pending' | 'failed';
+  /** `mediaId` is null while the file is still uploading. */
+  attachment: ChatViewAttachment | null;
 }
 
 export interface ChatViewSnapshot {
@@ -30,5 +39,8 @@ export interface ChatViewSnapshot {
 export type ChatViewAction =
   | { type: 'configure'; user: string }
   | { type: 'send'; convId: number; body: string; requestKey: string }
+  /** `body` is the caption and may be empty. The `File` crosses to the Worker by structured clone. */
+  | { type: 'sendFile'; convId: number; body: string; requestKey: string; file: File }
   | { type: 'retry'; clientMsgId: string }
+  | { type: 'discard'; clientMsgId: string }
   | { type: 'signOut' };

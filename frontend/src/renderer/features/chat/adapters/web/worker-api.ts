@@ -6,11 +6,14 @@ import { FromWorker, type ToWorker } from '@shared/web-worker-protocol';
 import type { WebChatApi } from './api';
 
 type StatusMessage = Extract<FromWorker, { type: 'status' }>;
+type ProgressMessage = Extract<FromWorker, { type: 'progress' }>;
 
 export interface WorkerChatApi extends WebChatApi {
   /** Calls `cb` at once with the latest status, if there is one, and again on every change. */
   onStatus(cb: (s: StatusMessage) => void): () => void;
   useHere(): void;
+  /** Every upload progress post from the Worker, as it comes. */
+  onProgress(cb: (p: ProgressMessage) => void): () => void;
 }
 
 /** The page's copy of the Worker's view: it answers `snapshot` locally and mirrors the Worker's snapshots and deltas. */
@@ -21,6 +24,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   let loadedList: readonly ChatViewMessage[] | null = null;
   let latest: StatusMessage | null = null;
   const listeners = new Set<(s: StatusMessage) => void>();
+  const progressListeners = new Set<(p: ProgressMessage) => void>();
   const waiting = new Map<number, { resolve: (s: WebChatSnapshot) => void; reject: (e: Error) => void; convId: number | undefined }>();
   let nextId = 0;
 
@@ -83,7 +87,10 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         waiting.delete(message.id);
         if (message.ok) entry.resolve(view(entry.convId));
         else entry.reject(new Error(message.error ?? 'Chat request failed.'));
+        return;
       }
+      case 'progress':
+        for (const cb of progressListeners) cb(message);
     }
   }
 
@@ -117,6 +124,10 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       listeners.add(cb);
       if (latest) cb(latest);
       return () => { listeners.delete(cb); };
+    },
+    onProgress(cb) {
+      progressListeners.add(cb);
+      return () => { progressListeners.delete(cb); };
     },
   };
 }

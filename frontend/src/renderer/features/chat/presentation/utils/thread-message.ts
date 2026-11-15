@@ -52,6 +52,6 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     body: m.body,
     ts: m.ts,
     state: m.state,
-    attachment: m.attachment !== null ? { kind: 'elsewhere', name: m.attachment } : null,
+    attachment: m.attachment !== null ? { kind: 'elsewhere', name: m.attachment.name } : null,
   };
 }

@@ -37,7 +37,7 @@ describe('fromViewMessage', () => {
 
 describe('fromChatViewMessage', () => {
   it('marks your own failed row as mine, retryable by key, with its attachment drawn elsewhere', () => {
-    expect(fromChatViewMessage(chat({ state: 'failed', attachment: 'cat.png' }), 'bob')).toEqual({
+    expect(fromChatViewMessage(chat({ state: 'failed', attachment: { mediaId: null, name: 'cat.png', size: 3, kind: 'image' } }), 'bob')).toEqual({
       key: 'k1', clientMsgId: 'k1', mine: true, sender: 'bob', body: 'hi', ts: 0, state: 'failed',
       attachment: { kind: 'elsewhere', name: 'cat.png' },
     });

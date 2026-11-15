@@ -16,7 +16,10 @@ export interface IndexedDbStoreDeps {
   fenced?: boolean;
 }
 
-type WriteOutcome = 'ok' | 'fenced' | 'failed';
+type WriteOutcome = 'ok' | 'fenced' | 'failed' | 'quota';
+
+/** The browser refuses a write it has no room for either at once (the put throws) or when the transaction aborts. */
+const isQuota = (err: unknown) => err instanceof DOMException && err.name === 'QuotaExceededError';
 
 export type IndexedDbStore = ChatPersistence & ChatHistory & {
   close(): void;
@@ -205,10 +208,10 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       meta.put({ k: 'recentRequests', v: rows.recent } satisfies MetaRow);
       await finished;
       return 'ok';
-    } catch {
+    } catch (err) {
       try { tx?.abort(); } catch { /* already finished */ }
       finished?.catch(() => undefined);
-      return wasFenced() ? 'fenced' : 'failed';
+      return wasFenced() ? 'fenced' : isQuota(err) || isQuota(tx?.error) ? 'quota' : 'failed';
     }
   }
 
@@ -262,8 +265,8 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         const outcome = await savePage(rows, captured.ids.last);
         if (outcome !== 'ok') {
           if (outcome === 'fenced') log.warn('chat.writer_fenced', { epoch });
-          else log.error('chat.state_save_failed', { code: 'E_IDB' });
-          return { ok: false };
+          else log.error('chat.state_save_failed', { code: outcome === 'quota' ? 'E_QUOTA' : 'E_IDB' });
+          return outcome === 'quota' ? { ok: false, quota: true } : { ok: false };
         }
         // Only a committed save changes what load() returns.
         current = {

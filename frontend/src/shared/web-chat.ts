@@ -3,10 +3,14 @@ import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from './domain
 import { MAX_CHAT_BODY, MAX_SNAPSHOT_MESSAGES } from './limits';
 
 const Id = z.number().check(z.int(), z.minimum(1));
+const WebAttachment = z.object({
+  mediaId: z.nullable(z.uuid()), name: z.string().check(z.maxLength(255)),
+  size: z.number().check(z.int(), z.positive()), kind: z.enum(['image', 'video', 'file']),
+});
 export const WebMessage = z.object({
   key: z.string(), convId: Id, seq: z.nullable(Id), sender: z.string(),
   body: z.string().check(z.maxLength(MAX_CHAT_BODY)), ts: z.number(),
-  state: z.enum(['sent', 'pending', 'failed']), attachment: z.nullable(z.string()),
+  state: z.enum(['sent', 'uploading', 'pending', 'failed']), attachment: z.nullable(WebAttachment),
 });
 export type WebMessage = ChatViewMessage;
 const messageConforms: z.ZodMiniType<ChatViewMessage> = WebMessage;

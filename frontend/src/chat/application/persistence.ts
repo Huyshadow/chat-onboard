@@ -23,7 +23,19 @@ export interface AppendResult {
   committed?: { cursor: number; lastSeq: number; readSeq: number };
 }
 
-export type SaveResult = { ok: true } | { ok: false };
+/** `quota`: the store had no room for the snapshot (a browser refusing an outbox Blob); nothing of it was written. */
+export type SaveResult = { ok: true } | { ok: false; quota?: true };
+
+/** What `saveState` resolves to instead of `false` when the store refused for quota. */
+export const STORAGE_FULL = { ok: false, quota: true } as const;
+
+/** A new outbox entry the store had no room for: it was taken back out, so it was never queued. */
+export class StorageFull extends Error {
+  constructor() {
+    super('The message could not be saved: storage is full');
+    this.name = 'StorageFull';
+  }
+}
 
 export interface ChatPersistence {
   load(): Promise<PersistenceSnapshot>;
@@ -121,7 +133,7 @@ export function createPersistenceCoordinator(deps: PersistenceCoordinatorDeps) {
       }
       if (queued.size === 1 && !entries) queueMicrotask(() => { if (queued.size) drainQueued(); });
     },
-    saveState(hash?: { clientMsgId: string; sha256: string }): Promise<boolean> {
+    saveState(hash?: { clientMsgId: string; sha256: string }): Promise<boolean | typeof STORAGE_FULL> {
       if (hash) pendingHashes.set(hash.clientMsgId, hash.sha256);
       if (queued.size) drainQueued();
       const captured = clonePersistenceSnapshot(deps.capture());
@@ -132,8 +144,8 @@ export function createPersistenceCoordinator(deps: PersistenceCoordinatorDeps) {
       }
       const capturedGeneration = generation;
       const unsafe = new Set([...pending].filter(([, count]) => count > 0).map(([id]) => id));
-      let resolve!: (ok: boolean) => void;
-      const outcome = new Promise<boolean>((done) => { resolve = done; });
+      let resolve!: (ok: boolean | typeof STORAGE_FULL) => void;
+      const outcome = new Promise<boolean | typeof STORAGE_FULL>((done) => { resolve = done; });
       enqueue(async () => {
         if (capturedGeneration !== generation) { resolve(false); return; }
         for (const [id, state] of captured.convs) {
@@ -143,15 +155,20 @@ export function createPersistenceCoordinator(deps: PersistenceCoordinatorDeps) {
           state.readSeq = Math.max(state.readSeq, committed.readSeq);
         }
         let ok = false;
-        try { ok = (await deps.persistence.save(captured)).ok; } catch { /* An uncertain write must be confirmed with the same identity. */ }
+        let full = false;
+        try {
+          const result = await deps.persistence.save(captured);
+          ok = result.ok;
+          full = !result.ok && result.quota === true;
+        } catch { /* An uncertain write must be confirmed with the same identity. */ }
         if (capturedGeneration !== generation) { resolve(false); return; }
         if (ok) for (const [id, state] of captured.convs) durable.set(id, { cursor: state.cursor, lastSeq: state.lastSeq, readSeq: state.readSeq });
         else saveFailed = true;
         if (ok) saveFailed = false;
-        resolve(ok);
+        resolve(ok || (full ? STORAGE_FULL : false));
       });
       return outcome.then((ok) => {
-        if (!ok && hash && pendingHashes.get(hash.clientMsgId) === hash.sha256) pendingHashes.delete(hash.clientMsgId);
+        if (ok !== true && hash && pendingHashes.get(hash.clientMsgId) === hash.sha256) pendingHashes.delete(hash.clientMsgId);
         return ok;
       });
     },
