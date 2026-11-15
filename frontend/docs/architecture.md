@@ -95,7 +95,7 @@ src/renderer/                  window and browser UI
   features/chat/
     application/               history, draft and browser-polling policies and ports
     adapters/                  cache/ (IndexedDB), search/ (worker), desktop/ and web/ (ChatAccess)
-    presentation/              components/, hooks/, utils/, chat.css
+    presentation/              components/ (with one .css per area), hooks/, utils/
   main.tsx, web/main.tsx       composition roots
   app/, lib/                   app shell and renderer utilities
 

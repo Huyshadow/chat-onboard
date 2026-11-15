@@ -1,0 +1,161 @@
+/* Login: a split screen on a wide window, the form alone on a narrow one. Drawn by LoginForm. */
+
+.chat-login {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--background);
+}
+.chat-login-hero {
+  display: flex;
+  flex: 0 0 460px;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 48px;
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--divider);
+}
+.chat-login-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+.chat-login-brand span {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: var(--brand);
+  color: #ffffff;
+}
+.chat-login-bubbles {
+  display: grid;
+  gap: var(--space-2);
+}
+.chat-login-bubbles p {
+  max-width: 300px;
+  padding: 10px 14px;
+  border: 1px solid var(--bubble-in-line);
+  border-radius: 16px 16px 16px 4px;
+  background: var(--bubble-in);
+  font-size: 15px;
+  line-height: 22px;
+  justify-self: start;
+}
+.chat-login-bubbles p[data-mine] {
+  justify-self: end;
+  border-color: var(--bubble-out-line);
+  border-radius: 16px 16px 4px 16px;
+  background: var(--bubble-out);
+  color: var(--bubble-out-fg);
+}
+.chat-login-tagline {
+  font-size: var(--text-lg);
+  line-height: 24px;
+  color: var(--label);
+}
+.chat-login-form {
+  display: grid;
+  flex: 1 1 0;
+  min-width: 0;
+  place-items: center;
+  padding: var(--space-6);
+}
+.chat-login .chat-signin {
+  display: grid;
+  width: min(380px, 100%);
+  margin: 0;
+  padding: 0;
+  gap: var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.chat-login .chat-signin .platform-tag {
+  justify-self: start;
+  height: 24px;
+  padding: 0 10px 0 8px;
+}
+.chat-login-intro {
+  display: grid;
+  gap: 6px;
+}
+.chat-login .chat-signin h2 {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+}
+.chat-login-intro p {
+  font-size: var(--text-md);
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+.chat-login .chat-signin label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label);
+}
+.chat-login .chat-signin input {
+  min-height: 46px;
+  padding: 0 14px;
+  border-color: var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--input);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 400;
+}
+.chat-login .chat-signin input:focus {
+  outline: 0;
+}
+.chat-login .chat-signin input:focus-visible {
+  outline: 2px solid var(--border-selected);
+  outline-offset: 2px;
+}
+.chat-login .chat-signin [role='status'],
+.chat-login .chat-signin [role='alert'] {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-md);
+  line-height: 20px;
+}
+.chat-login .chat-signin [role='status'] {
+  border: 1px solid var(--info-line);
+  background: var(--accent-subtle);
+  color: var(--accent-subtle-fg);
+}
+.chat-login .chat-signin .btn-primary {
+  min-height: 48px;
+  border: 0;
+  border-radius: var(--radius-md);
+  font-size: 15px;
+  font-weight: 600;
+}
+.chat-login .chat-signin .btn-primary:disabled {
+  opacity: 1;
+  background: var(--accent-busy);
+}
+.chat-login-note {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 900px) {
+  .chat-login-hero {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .chat-login-form {
+    padding: var(--space-6) var(--space-4);
+  }
+}

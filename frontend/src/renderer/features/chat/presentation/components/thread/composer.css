@@ -1,0 +1,88 @@
+/* The dock under the thread: the field, Attach, Send, the hint. Drawn by thread/ComposerView. */
+
+/* --- Composer ------------------------------------------------------------------------------------ */
+
+.chat-dock {
+  display: grid;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 12px 20px 16px;
+  background: var(--background);
+}
+.chat-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--raised-line);
+  border-radius: 22px;
+  background: var(--input);
+  transition: border-color var(--fast) var(--ease);
+}
+.chat-composer:focus-within {
+  border-color: var(--border-selected);
+}
+.chat-composer textarea {
+  /* Grows with its text up to a point, like the composers people already know. */
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  field-sizing: content;
+  min-height: 36px;
+  max-height: 200px;
+  padding: 7px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 15px;
+  resize: none;
+  line-height: 22px;
+}
+.chat-composer textarea:focus-visible {
+  outline: none;
+}
+/* Attach sits before the field and Send after it, whatever order the buttons come in. */
+.chat-composer-bar {
+  display: contents;
+}
+.chat-attach,
+.chat-send {
+  flex: none;
+  width: 36px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+}
+.chat-attach {
+  order: -1;
+  border: 0;
+  color: var(--text-secondary);
+}
+.chat-attach:hover:not(:disabled) {
+  background: var(--surface-pressed);
+}
+.chat-send {
+  order: 2;
+  border: 0;
+}
+.chat-send svg {
+  width: 16px;
+  height: 16px;
+}
+.chat-hint {
+  margin: 0 0 0 14px;
+  text-align: left;
+  font-size: var(--text-sm);
+  line-height: 16px;
+  color: var(--text-tertiary);
+}
+
+@media (max-width: 760px) {
+  .chat-dock {
+    padding: var(--space-2) var(--space-3) var(--space-3);
+  }
+  .chat-hint {
+    display: none;
+  }
+}

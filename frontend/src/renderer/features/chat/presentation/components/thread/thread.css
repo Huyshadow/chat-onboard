@@ -1,0 +1,274 @@
+/* The open conversation: header, back button, message list and bubbles. Drawn by thread/ThreadHeader, MessageList, MessageRow. */
+
+.chat-pick {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--background);
+}
+/* Nothing open: the empty thread invites a pick. */
+.chat-pick .empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  border: 0;
+  color: var(--text-secondary);
+}
+.chat-pick .empty h2 {
+  color: var(--text-primary);
+  font-size: 22px;
+  font-weight: 700;
+}
+.chat-pick-mark {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 24px;
+  background: var(--accent-subtle);
+  color: var(--accent-subtle-fg);
+}
+
+/* --- Thread -------------------------------------------------------------------------------------- */
+
+.chat-conv {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--background);
+}
+.chat-thread-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 72px;
+  flex-shrink: 0;
+  padding: 0 20px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--divider);
+}
+.chat-thread-header > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.chat-thread-header h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 22px;
+}
+.chat-thread-header .chat-meta {
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-thread-header .chat-avatar {
+  width: 44px;
+  height: 44px;
+  font-size: 17px;
+}
+/* Back sits flat on the header, not in the global boxed button; shown only when one pane fits (see the narrow rules). */
+.chat-back {
+  display: none;
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.chat-back svg {
+  transition: transform var(--fast) var(--ease);
+}
+.chat-back:hover:not(:disabled) {
+  background: var(--surface-pressed);
+  color: var(--text-primary);
+}
+.chat-back:hover:not(:disabled) svg {
+  transform: translateX(-2px);
+}
+.chat-back:active:not(:disabled) {
+  background: var(--raised-line);
+}
+.chat-back:focus-visible {
+  outline-offset: 0;
+}
+
+/* Messages run edge to edge, no centred column: yours on the right edge, theirs on the left. */
+.chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 24px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-messages li.chat-sentinel {
+  height: 1px;
+  padding: 0;
+}
+.chat-older {
+  align-self: center;
+}
+
+.chat-message {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.chat-messages li[data-mine='true'] {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: end;
+}
+/* A run from one sender sits tighter than a change of sender. */
+.chat-messages li.chat-message:not([data-continued='true']) {
+  margin-top: 6px;
+}
+.chat-messages li[data-continued='true'] .chat-avatar {
+  visibility: hidden;
+}
+.chat-messages li[data-continued='true'] .chat-bubble > .chat-meta {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.chat-bubble {
+  /* Contain absolute screen-reader labels inside the message scroller. */
+  position: relative;
+  display: grid;
+  gap: 0;
+  justify-items: start;
+  justify-self: start;
+  width: fit-content;
+  min-width: 0;
+  max-width: min(80%, 560px);
+  padding: 10px 14px;
+  border: 1px solid var(--bubble-in-line);
+  border-radius: 16px 16px 16px 4px;
+  background: var(--bubble-in);
+  font-size: 15px;
+}
+.chat-messages li[data-continued='true']:not([data-mine='true']) .chat-bubble {
+  border-top-left-radius: 4px;
+}
+.chat-messages li[data-mine='true'] .chat-bubble {
+  justify-self: end;
+  border-color: var(--bubble-out-line);
+  border-radius: 16px 16px 4px 16px;
+  background: var(--bubble-out);
+  color: var(--bubble-out-fg);
+}
+.chat-bubble > .chat-meta:not(.sr-only) {
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+.chat-messages li[data-mine='true'] .chat-meta,
+.chat-messages li[data-mine='true'] .chat-time {
+  color: var(--bubble-out-meta);
+}
+.chat-messages li[data-state='pending'] .chat-bubble,
+.chat-messages li[data-state='uploading'] .chat-bubble {
+  border-style: dashed;
+  border-color: var(--bubble-out-pending);
+}
+.chat-messages li[data-state='failed'] .chat-bubble {
+  border-color: var(--danger);
+  background: var(--danger-subtle);
+  color: var(--text-primary);
+}
+.chat-time {
+  justify-self: start;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--bubble-in-meta);
+}
+.chat-failed {
+  color: var(--danger);
+}
+
+.chat-message[data-hue] .chat-bubble > .chat-sender {
+  color: var(--hue-name);
+  font-weight: 600;
+}
+
+.chat-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 22px;
+}
+
+.chat-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+@media (max-width: 760px) {
+  .chat-back {
+    display: inline-flex;
+  }
+  .chat-thread-header {
+    height: 64px;
+    gap: 4px;
+    padding: 0 8px 0 4px;
+  }
+  .chat-thread-header .chat-avatar {
+    width: 40px;
+    height: 40px;
+    margin: 0 8px 0 2px;
+    font-size: var(--text-lg);
+  }
+  .chat-thread-header h3 {
+    font-size: var(--text-lg);
+    line-height: 20px;
+  }
+  .chat-thread-header .chat-meta {
+    font-size: var(--text-sm);
+    line-height: 16px;
+  }
+  .chat-messages {
+    padding: 14px 12px;
+  }
+  .chat-message {
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .chat-message .chat-avatar {
+    width: 28px;
+    height: 28px;
+    font-size: var(--text-sm);
+  }
+  .chat-bubble {
+    max-width: 88%;
+    padding: 9px 12px;
+  }
+  .chat-messages li[data-mine='true'] .chat-bubble {
+    max-width: 85%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-back svg { transition: none; }
+  .chat-back:hover:not(:disabled) svg { transform: none; }
+}
