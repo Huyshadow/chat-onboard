@@ -20,6 +20,12 @@ export interface WorkerChatApi extends WebChatApi {
 export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>): WorkerChatApi {
   let head: Omit<WebChatSnapshot, 'messages'> = SIGNED_OUT;
   let messages = new Map<string, ChatViewMessage>();
+  // The frame each message shows, by conv:seq; merged into the messages handed out (the Worker sends them apart).
+  let frames = new Map<string, NonNullable<ChatViewMessage['frame']>>();
+  const withFrame = (m: ChatViewMessage): ChatViewMessage => {
+    const f = m.seq === null ? undefined : frames.get(`${m.convId}:${m.seq}`);
+    return f ? { ...m, frame: f } : m;
+  };
   // `loaded()` hands out one array until a message changes, so what is derived from it can be memoized.
   let loadedList: readonly ChatViewMessage[] | null = null;
   let latest: StatusMessage | null = null;
@@ -34,7 +40,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     const own = [...messages.values()].filter((m) => convId === undefined || m.convId === convId);
     const pending = own.filter((m) => m.state !== 'sent');
     const sent = own.filter((m) => m.state === 'sent').sort((a, b) => a.convId - b.convId || a.seq! - b.seq!);
-    return { ...head, messages: [...sent.slice(-(MAX_SNAPSHOT_MESSAGES - pending.length)), ...pending] };
+    return { ...head, messages: [...sent.slice(-(MAX_SNAPSHOT_MESSAGES - pending.length)), ...pending].map(withFrame) };
   }
 
   function announce(status: StatusMessage) {
@@ -75,11 +81,16 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
           // Sign-out sends no snapshot, so `off` is the page's cue to forget the session; `signedOut` adds why.
           head = message.state === 'signedOut' ? { ...SIGNED_OUT, notice: SESSION_ENDED } : SIGNED_OUT;
           messages = new Map();
+          frames = new Map();
           loadedList = null;
         } else {
           head = { ...head, state: message.state, ...(message.node !== undefined && { node: message.node }) };
         }
         announce(message);
+        return;
+      case 'frame':
+        frames.set(`${message.convId}:${message.seq}`, { id: message.frameId, status: message.status });
+        loadedList = null;
         return;
       case 'reply': {
         const entry = waiting.get(message.id);
@@ -103,7 +114,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
 
   return {
     snapshot: (convId) => Promise.resolve(view(convId)),
-    loaded: () => (loadedList ??= [...messages.values()]),
+    loaded: () => (loadedList ??= [...messages.values()].map(withFrame)),
     action(action: WebAction, convId) {
       if (action.type === 'configure') {
         post({ type: 'attach', user: action.user });

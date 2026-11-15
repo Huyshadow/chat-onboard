@@ -11,6 +11,7 @@ export const WebMessage = z.object({
   key: z.string(), convId: Id, seq: z.nullable(Id), sender: z.string(),
   body: z.string().check(z.maxLength(MAX_CHAT_BODY)), ts: z.number(),
   state: z.enum(['sent', 'uploading', 'pending', 'failed']), attachment: z.nullable(WebAttachment),
+  frame: z.optional(z.object({ id: z.nullable(z.string().check(z.maxLength(64))), status: z.enum(['pending', 'confirmed', 'failed']) })),
 });
 export type WebMessage = ChatViewMessage;
 const messageConforms: z.ZodMiniType<ChatViewMessage> = WebMessage;

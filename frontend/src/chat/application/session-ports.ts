@@ -16,9 +16,10 @@ export type SessionCommand =
   | { op: 'attach'; convId: number; body: string; requestKey: string; file: SelectedAttachment }
   | { op: 'markRead'; convId: number }
   | { op: 'discard'; clientMsgId: string }
-  | { op: 'retry'; clientMsgId: string };
+  | { op: 'retry'; clientMsgId: string }
+  | { op: 'frame'; convId: number; seq: number; frameId: string | null };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { discarded: boolean } | { retried: boolean };
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { discarded: boolean } | { retried: boolean } | { framed: boolean };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {

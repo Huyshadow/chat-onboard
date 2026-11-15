@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { AttachmentView } from '../AttachmentView';
+import { FrameChip, FramePicker } from '../FramePicker';
 import type { UploadProgress } from '../../utils/attachment-display';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, hueOf } from '../../utils/model';
@@ -15,6 +16,8 @@ export interface RowActions {
   /** The save button's text; "Save as…" when absent. */
   saveLabel?: string;
   onMediaLoad?(): void;
+  /** Puts a frame on a sent message (null takes it off); without it the row offers no picker. */
+  frame?(convId: number, seq: number, frameId: string | null): void;
 }
 
 export interface MessageRowProps {
@@ -55,6 +58,11 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
             {/* Where a delivery mark goes (step 4); only a message still going out says anything for now. */}
             <span className="chat-status">{m.state === 'pending' ? 'Sending…' : ''}</span>
           </span>
+          {m.frame && <FrameChip frame={m.frame} />}
+          {m.frameTarget && actions.frame && (
+            <FramePicker current={m.frame?.id ?? null} disabled={busy}
+              onPick={(frameId) => actions.frame!(m.frameTarget!.convId, m.frameTarget!.seq, frameId)} />
+          )}
         </div>
         {m.state === 'failed' && m.clientMsgId && (
           <span className="chat-actions">

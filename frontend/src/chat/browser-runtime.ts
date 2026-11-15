@@ -384,6 +384,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         attachments,
         log,
         post: (message) => onChat(h, message),
+        // Reaction Framing: each change of what a message's frame shows goes to the page as it happens.
+        frameChanged: (c) => {
+          if (holding === h) post({ type: 'frame', convId: Number(c.convId), seq: c.messageSeq, frameId: c.view.frameId, status: c.view.status });
+        },
         schedule,
         now,
       });
@@ -488,6 +492,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           file: { source, name: file.name, size: file.size, mime: mimeForName(file.name) },
         });
         reply(true);
+      } else if (action.type === 'frame') {
+        const result = await application.execute({ op: 'frame', convId: action.convId, seq: action.seq, frameId: action.frameId });
+        if ('framed' in result && result.framed) reply(true);
+        else reply(false, 'Frames are not available.');
       } else if (action.type === 'retry') {
         const result = await application.execute({ op: 'retry', clientMsgId: action.clientMsgId });
         if ('retried' in result && result.retried) reply(true);

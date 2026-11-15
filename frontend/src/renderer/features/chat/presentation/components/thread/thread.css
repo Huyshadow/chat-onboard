@@ -354,3 +354,14 @@
   .chat-back svg { transition: none; }
   .chat-back:hover:not(:disabled) svg { transform: none; }
 }
+
+/* Reaction Framing: one shared frame per message, and the picker that sets it. */
+.chat-frame { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 1.1em; }
+.chat-frame[data-status='pending'] { opacity: 0.6; }
+.chat-frame-picker { position: relative; display: inline-flex; }
+.chat-frame-menu {
+  position: absolute; bottom: 100%; left: 0; z-index: 5; display: flex; gap: 2px; padding: 4px;
+  background: var(--surface, #fff); border: 1px solid var(--border, #ccc); border-radius: 999px;
+}
+.chat-frame-menu button { border: 0; background: transparent; font-size: 1.2em; cursor: pointer; border-radius: 50%; }
+.chat-frame-menu button[aria-checked='true'] { background: var(--accent-soft, #e6f0ff); }

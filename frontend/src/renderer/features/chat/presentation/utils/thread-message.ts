@@ -17,6 +17,10 @@ export interface ThreadMessage {
   ts: number;
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   attachment: ThreadAttachment | null;
+  /** The message's shared frame (Reaction Framing) and this device's view of it; the browser only. */
+  frame?: ChatViewMessage['frame'];
+  /** Where a frame pick goes: a sent message with a server seq. Absent: no picker on this row. */
+  frameTarget?: { convId: number; seq: number };
 }
 
 // A memoized MessageRow compares its message by identity, so the same ViewMessage must give back the same object, or
@@ -53,5 +57,7 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     ts: m.ts,
     state: m.state,
     attachment: m.attachment !== null ? { kind: 'media', attachment: m.attachment } : null,
+    ...(m.frame && { frame: m.frame }),
+    ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
   };
 }

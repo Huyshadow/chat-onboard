@@ -264,3 +264,28 @@ describe('worker chat api', () => {
     expect(seen).toEqual([{ type: 'progress', clientMsgId: 'p1', done: 2, total: 5 }]);
   });
 });
+
+describe('worker chat api: frames', () => {
+  it('merges each frame change into the message it belongs to, and forgets them on sign-out', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1)), view(stored(2))]));
+    worker.emit({ type: 'frame', convId: 1, seq: 2, frameId: 'r-1', status: 'pending' } satisfies FromWorker);
+    let snap = await api.snapshot(1);
+    expect(snap.messages.map((m) => m.frame)).toEqual([undefined, { id: 'r-1', status: 'pending' }]);
+    expect(api.loaded().find((m) => m.seq === 2)?.frame).toEqual({ id: 'r-1', status: 'pending' });
+
+    worker.emit({ type: 'frame', convId: 1, seq: 2, frameId: 'r-1', status: 'confirmed' } satisfies FromWorker);
+    snap = await api.snapshot(1);
+    expect(snap.messages[1]!.frame).toEqual({ id: 'r-1', status: 'confirmed' });
+
+    worker.emit({ type: 'status', state: 'off' } satisfies FromWorker);
+    worker.emit(snapshotMessage([view(stored(2))]));
+    expect((await api.snapshot(1)).messages[0]!.frame).toBeUndefined();
+  });
+
+  it('sends a frame action to the worker', () => {
+    const { worker, api } = setup();
+    void api.action({ type: 'frame', convId: 1, seq: 2, frameId: null }, 1);
+    expect(worker.posted.at(-1)).toMatchObject({ type: 'action', action: { type: 'frame', convId: 1, seq: 2, frameId: null } });
+  });
+});

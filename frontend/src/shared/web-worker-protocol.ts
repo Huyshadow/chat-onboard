@@ -18,6 +18,7 @@ const WorkerAction = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('discard'), clientMsgId: Text(64) }),
+  z.object({ type: z.literal('frame'), convId: Id, seq: Id, frameId: z.nullable(Text(64)) }),
   z.object({ type: z.literal('signOut') }),
 ]);
 
@@ -51,7 +52,9 @@ export type FromWorker =
   | { type: 'status'; state: WorkerStatus; node?: string | null; message?: string }
   | { type: 'reply'; id: number; ok: boolean; error?: string }
   /** Chunks of an attachment's upload the media service has so far, out of `total`; one post per chunk. */
-  | { type: 'progress'; clientMsgId: string; done: number; total: number };
+  | { type: 'progress'; clientMsgId: string; done: number; total: number }
+  // A message's frame view changed (Reaction Framing): the page merges it into the message it shows.
+  | { type: 'frame'; convId: number; seq: number; frameId: string | null; status: 'pending' | 'confirmed' | 'failed' };
 
 export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
@@ -64,6 +67,10 @@ export const FromWorker = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('reply'), id: z.number().check(z.int(), z.minimum(0)), ok: z.boolean(), error: z.optional(z.string()) }),
   z.object({ type: z.literal('progress'), clientMsgId: Text(64), done: z.number().check(z.int(), z.minimum(0)), total: z.number().check(z.int(), z.minimum(0)) }),
+  z.object({
+    type: z.literal('frame'), convId: Id, seq: Id, frameId: z.nullable(z.string().check(z.maxLength(64))),
+    status: z.enum(['pending', 'confirmed', 'failed']),
+  }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
 void fromWorkerConforms;
