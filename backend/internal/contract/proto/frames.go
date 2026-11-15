@@ -96,6 +96,22 @@ type EventSyncResultMsg struct {
 // EventSyncPageSize is the default and the largest page of an EVENT_SYNC.
 const EventSyncPageSize = 200
 
+// ReactMsg is one published react as a client caches it. Paths are relative to the client's asset
+// root; AnimationPath is left out for a react with no animation.
+type ReactMsg struct {
+	ReactID       string `json:"react_id"`
+	ReactKey      string `json:"react_key"`
+	Renderer      string `json:"renderer"`
+	StaticPath    string `json:"static_path"`
+	AnimationPath string `json:"animation_path,omitempty"`
+	SHA256        string `json:"sha256"`
+}
+
+// ReactsResultMsg is the published catalogue, ordered by react id.
+type ReactsResultMsg struct {
+	Reacts []ReactMsg `json:"reacts"`
+}
+
 // FrameOpRequest is a frame op as the CS hands it to a core (POST /frames). Remove tells a
 // FRAME_REMOVE from a FRAME_SELECT, which the socket told apart by frame type.
 type FrameOpRequest struct {

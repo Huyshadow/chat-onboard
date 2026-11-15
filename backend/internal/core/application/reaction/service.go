@@ -83,3 +83,15 @@ func (s *Service) EventsAfter(ctx context.Context, a reaction.Actor, conv, after
 	}
 	return page, nil
 }
+
+// Reacts returns the published react catalogue. Any signed-in device may read it.
+func (s *Service) Reacts(ctx context.Context, a reaction.Actor) ([]React, error) {
+	if a.User == "" || a.Device == "" {
+		return nil, ErrBadRequest
+	}
+	list, err := s.d.Store.Reacts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reacts: %w", err)
+	}
+	return list, nil
+}

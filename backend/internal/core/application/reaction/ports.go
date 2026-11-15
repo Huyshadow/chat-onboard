@@ -25,6 +25,19 @@ type FrameStore interface {
 	EventsAfter(ctx context.Context, conv, after, through int64, limit int) ([]reaction.Event, int64, error)
 	// IsMember: is user an active member of conv?
 	IsMember(ctx context.Context, conv int64, user string) (bool, error)
+	// Reacts returns the published catalogue, ordered by react id: what a client may put on a message.
+	Reacts(ctx context.Context) ([]React, error)
+}
+
+// React is one published version of a react, as a client caches it to draw frames. Paths are
+// relative to the client's asset root; AnimationPath is "" for a react with no animation.
+type React struct {
+	ID            string
+	Key           string
+	Renderer      string
+	StaticPath    string
+	AnimationPath string
+	SHA256        string
 }
 
 // EventScheduler starts fan-out of a committed event to the conversation's member devices. Like

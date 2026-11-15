@@ -49,6 +49,8 @@ const (
 	Event           // S→C EventMsg: a frame change by anyone in the conversation, pushed live
 	EventSync       // C→S EventSyncMsg: the events after a cursor
 	EventSyncResult // S→C EventSyncResultMsg
+	Reacts          // C→S {}: the published react catalogue
+	ReactsResult    // S→C ReactsResultMsg
 )
 
 // MaxFrame caps a frame at 1 MiB. Without a cap, a client that sends the header
@@ -62,7 +64,8 @@ var ErrBadFrame = errors.New("proto: bad frame length")
 
 var typeNames = [...]string{"?", "HELLO", "HELLO_OK", "PING", "PONG", "SEND", "ACK", "DELIVER",
 	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT",
-	"FRAME_SELECT", "FRAME_REMOVE", "FRAME_ACK", "FRAME_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT"}
+	"FRAME_SELECT", "FRAME_REMOVE", "FRAME_ACK", "FRAME_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT",
+	"REACTS", "REACTS_RESULT"}
 
 // String prints the frame type the way the spec names it, so logs read "SEND" not "5".
 func (t Type) String() string {

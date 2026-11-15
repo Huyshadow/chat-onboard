@@ -56,7 +56,8 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
     case FrameType.FrameReject:
     case FrameType.Event:
     case FrameType.EventSyncResult:
-      return null; // The frame path's (frames-link.ts); never the chat engine's.
+    case FrameType.ReactsResult:
+      return null; // The frame path's (frames-link.ts, frames-wiring.ts); never the chat engine's.
   }
 }
 

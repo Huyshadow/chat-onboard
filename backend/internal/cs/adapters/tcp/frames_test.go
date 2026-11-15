@@ -109,6 +109,26 @@ func TestFramesNeedV4(t *testing.T) {
 	}
 }
 
+// TestReactsCatalogue: a v4 socket gets the published catalogue; a v3 socket is refused.
+func TestReactsCatalogue(t *testing.T) {
+	st := startFrameStack(t)
+	alice := dial(t, st.addr, "alice", "phone")
+	alice.write(proto.Reacts, struct{}{})
+	var res proto.ReactsResultMsg
+	alice.expect(proto.ReactsResult, &res)
+	if len(res.Reacts) != 2 || res.Reacts[0].ReactID != appreaction.ReactLike || res.Reacts[0].ReactKey != "like" ||
+		res.Reacts[1].ReactKey != "heart" || res.Reacts[0].StaticPath == "" || len(res.Reacts[0].SHA256) != 64 {
+		t.Fatalf("REACTS_RESULT = %+v", res)
+	}
+	old := dialV(t, st.addr, "alice", "tablet", 3)
+	old.write(proto.Reacts, struct{}{})
+	var e proto.ErrorMsg
+	old.expect(proto.Error, &e)
+	if e.Code != proto.CodeBadRequest {
+		t.Fatalf("v3 REACTS: %+v", e)
+	}
+}
+
 // TestEventSeqOnlyForV4: v4 sockets get event_seq on ACK and DELIVER (their event cursor passes
 // messages by it); a v3 socket's frames are byte-for-byte what they were.
 func TestEventSeqOnlyForV4(t *testing.T) {

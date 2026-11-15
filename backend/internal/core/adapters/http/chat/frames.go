@@ -65,6 +65,29 @@ func (rt *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (rt *Handler) handleReacts(w http.ResponseWriter, r *http.Request) {
+	user, device, ok := identity(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	}
+	list, err := rt.cfg.Frames.Reacts(r.Context(), reaction.Actor{User: user, Device: device})
+	switch {
+	case errors.Is(err, appreaction.ErrBadRequest):
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	case err != nil:
+		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
+		return
+	}
+	res := proto.ReactsResultMsg{Reacts: make([]proto.ReactMsg, len(list))}
+	for i, x := range list {
+		res.Reacts[i] = proto.ReactMsg{ReactID: x.ID, ReactKey: x.Key, Renderer: x.Renderer, StaticPath: x.StaticPath,
+			AnimationPath: x.AnimationPath, SHA256: x.SHA256}
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // FrameOpToDomain maps a frame op request to the domain op.
 func FrameOpToDomain(in proto.FrameOpRequest) reaction.FrameOp {
 	op := reaction.FrameOp{Kind: reaction.OpSelect, OpID: in.Op.OpID, Conv: in.Op.ConvID, Seq: in.Op.MessageSeq,

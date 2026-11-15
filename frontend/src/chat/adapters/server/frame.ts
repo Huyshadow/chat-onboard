@@ -25,6 +25,8 @@ export const FrameType = {
   Event: 20,
   EventSync: 21,
   EventSyncResult: 22,
+  Reacts: 23,
+  ReactsResult: 24,
 } as const;
 export type FrameType = (typeof FrameType)[keyof typeof FrameType];
 

@@ -83,6 +83,16 @@ export const EventSyncResult = z.object({
   conversation_id: Decimal, events: z.array(WireEvent).max(1000).nullable(), high_water: Decimal, has_more: z.boolean().optional(),
 });
 
+// Catalogue paths are relative to the asset root; one that names a scheme ("https:", "data:") would make the
+// client fetch from elsewhere, so it is refused here as the server's CHECK refuses it there.
+const AssetPath = z.string().max(1024).regex(/^(?![a-z]+:)/);
+export const ReactsResult = z.object({
+  reacts: z.array(z.object({
+    react_id: z.string().min(1).max(64), react_key: z.string().max(64), renderer: z.string().max(32),
+    static_path: AssetPath, animation_path: AssetPath.optional(), sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })).max(1000).nullable(),
+});
+
 // Each inbound frame type and the schema its payload must pass. The protocol adapter is typed from
 // this map, so a payload is only ever translated as the shape its schema checked.
 export const INBOUND = {
@@ -96,6 +106,7 @@ export const INBOUND = {
   [FrameType.FrameReject]: FrameReject,
   [FrameType.Event]: WireEvent,
   [FrameType.EventSyncResult]: EventSyncResult,
+  [FrameType.ReactsResult]: ReactsResult,
 } as const;
 type InboundMap = typeof INBOUND;
 export type InboundFrame = { [K in keyof InboundMap]: [type: K, payload: z.output<InboundMap[K]>] }[keyof InboundMap];

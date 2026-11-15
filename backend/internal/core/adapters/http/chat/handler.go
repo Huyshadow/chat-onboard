@@ -78,7 +78,8 @@ type Config struct {
 	Sync     *appchat.SyncService
 	Inbox    *appchat.InboxService
 	Receipts *appchat.ReceiptService
-	// Frames (RF-1) serves frame ops and event catch-up. nil: /frames and /events are not routed.
+	// Frames (RF-1) serves frame ops, event catch-up and the react catalogue. nil: /frames, /events
+	// and /reacts are not routed.
 	Frames *appreaction.Service
 
 	// Background is the scheduler the use cases run their delivery in; the Handler only waits for
@@ -109,6 +110,7 @@ func (rt *Handler) Handler() http.Handler {
 	if rt.cfg.Frames != nil {
 		mux.HandleFunc("POST /frames", rt.handleFrameOp)
 		mux.HandleFunc("POST /events", rt.handleEvents)
+		mux.HandleFunc("POST /reacts", rt.handleReacts)
 	}
 	if rt.cfg.AuthSecret == nil {
 		return withTrace(mux)

@@ -222,6 +222,22 @@ func (f *Frames) EventsAfter(ctx context.Context, conv, after, through int64, li
 	return evs, high, err
 }
 
+// Reacts implements appreaction.FrameStore. Retired versions are left out: a client can no longer
+// select them, and frames already on messages name their react by id.
+func (f *Frames) Reacts(ctx context.Context) ([]appreaction.React, error) {
+	rows, err := f.p.pgx.Query(ctx,
+		`SELECT react_id::text, react_key, renderer, static_path, COALESCE(animation_path, ''), content_sha256
+		   FROM reacts WHERE status = 'published' ORDER BY react_id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (appreaction.React, error) {
+		var x appreaction.React
+		err := r.Scan(&x.ID, &x.Key, &x.Renderer, &x.StaticPath, &x.AnimationPath, &x.SHA256)
+		return x, err
+	})
+}
+
 // IsMember implements appreaction.FrameStore.
 func (f *Frames) IsMember(ctx context.Context, conv int64, user string) (bool, error) {
 	return f.p.IsMember(ctx, conv, user)

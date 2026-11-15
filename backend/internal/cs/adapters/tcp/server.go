@@ -388,6 +388,12 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 			return
 		}
 		s.relay(ctx, sess, "/events", &proto.EventSyncMsg{}, body, proto.EventSyncResult, &proto.EventSyncResultMsg{})
+	case proto.Reacts:
+		if sess.v < 4 {
+			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "reacts need protocol v4"})
+			return
+		}
+		s.relay(ctx, sess, "/reacts", &struct{}{}, body, proto.ReactsResult, &proto.ReactsResultMsg{})
 	default:
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "unknown frame " + typ.String()})
 	}

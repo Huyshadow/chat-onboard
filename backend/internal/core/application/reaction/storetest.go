@@ -259,4 +259,28 @@ func RunStoreContract(t *testing.T, newStore func(t *testing.T) (FrameStore, Sto
 			t.Fatalf("empty conversation = %+v high %d", page, high)
 		}
 	})
+
+	t.Run("Reacts lists the published catalogue, ordered by id", func(t *testing.T) {
+		_, store, _ := setup(t)
+		list, err := store.Reacts(ctx)
+		if err != nil {
+			t.Fatalf("Reacts: %v", err)
+		}
+		keys := map[string]string{}
+		for i, r := range list {
+			if i > 0 && list[i-1].ID >= r.ID {
+				t.Fatalf("not ordered by id: %+v", list)
+			}
+			if r.Renderer == "" || r.StaticPath == "" || len(r.SHA256) != 64 {
+				t.Fatalf("incomplete react %+v", r)
+			}
+			keys[r.ID] = r.Key
+		}
+		if keys[ReactLike] != "like" || keys[ReactHeart] != "heart" {
+			t.Fatalf("catalogue %+v lacks like and heart", list)
+		}
+		if _, ok := keys[ReactUnknown]; ok {
+			t.Fatalf("catalogue lists %s", ReactUnknown)
+		}
+	})
 }

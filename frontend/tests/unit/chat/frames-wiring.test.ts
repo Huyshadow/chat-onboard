@@ -7,7 +7,11 @@ import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-stor
 import type { ServerEvent } from '../../../src/chat/application/frame-contract';
 import { createFrameStore } from '../../../src/chat/application/frame-store';
 import type { ReactionStorage } from '../../../src/chat/application/reaction-storage';
-import { writeThrough } from '../../../src/chat/frames-wiring';
+import { createSessionFrames, writeThrough } from '../../../src/chat/frames-wiring';
+import type { Engine } from '../../../src/chat/adapters/server/engine';
+import { FrameType } from '../../../src/chat/adapters/server/frame';
+import { parseInbound, type InboundFrame } from '../../../src/chat/adapters/server/protocol';
+import type { ReactRecord } from '../../../src/shared/domain/chat-domain';
 import { createLogger } from '../../../src/platform/logger';
 import { openDalLink } from '../../helpers/dal-link';
 import { batch, msg } from '../../contract/chat-persistence/cases';
@@ -81,5 +85,47 @@ describe('writeThrough', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the react catalogue', () => {
+  const wire = { react_id: '00000000-0000-7000-8000-000000000001', react_key: 'like', renderer: 'svg', static_path: 'reacts/like/1.svg', sha256: '0'.repeat(64) };
+
+  async function session(persistence: object) {
+    const sent: [number, unknown][] = [];
+    const passed: number[] = [];
+    const frames = await createSessionFrames({
+      user: 'bob', device: 'pc', persistence, now: () => 0, schedule: () => () => undefined, log: quiet,
+      send: (type, payload) => { sent.push([type, payload]); return true; },
+    });
+    const chat = frames.attach({ handle: (...f: InboundFrame) => void passed.push(f[0]), onConnected: () => undefined, onDisconnected: () => undefined } as unknown as Engine);
+    return { chat, sent, passed };
+  }
+
+  it('is asked for on every connect and kept in the durable store; the chat engine never sees it', async () => {
+    const kept: ReactRecord[][] = [];
+    const durable = { eventCursor: async () => 0, setFrame: async () => true, advanceEventCursor: async (_c: number, n: number) => n, upsertReacts: async (rows: ReactRecord[]) => void kept.push(rows) };
+    const { chat, sent, passed } = await session(durable);
+    chat.onConnected();
+    expect(sent.filter(([t]) => t === FrameType.Reacts)).toEqual([[FrameType.Reacts, {}]]);
+    const frame = parseInbound(FrameType.ReactsResult, { reacts: [wire, { ...wire, react_id: '00000000-0000-7000-8000-000000000002', react_key: 'heart', animation_path: 'reacts/heart/1.lottie' }] });
+    expect(frame).not.toBe('invalid');
+    chat.handle(...(frame as InboundFrame));
+    await Promise.resolve();
+    expect(kept).toEqual([[
+      { reactId: wire.react_id, reactKey: 'like', renderer: 'svg', staticPath: 'reacts/like/1.svg', animationPath: null, sha256: '0'.repeat(64) },
+      { reactId: '00000000-0000-7000-8000-000000000002', reactKey: 'heart', renderer: 'svg', staticPath: 'reacts/like/1.svg', animationPath: 'reacts/heart/1.lottie', sha256: '0'.repeat(64) },
+    ]]);
+    expect(passed).not.toContain(FrameType.ReactsResult);
+  });
+
+  it('is not asked for when the session keeps nothing', async () => {
+    const { chat, sent } = await session({});
+    chat.onConnected();
+    expect(sent.some(([t]) => t === FrameType.Reacts)).toBe(false);
+  });
+
+  it('refuses a catalogue row whose path names a scheme', () => {
+    expect(parseInbound(FrameType.ReactsResult, { reacts: [{ ...wire, static_path: 'https://evil.example/x.svg' }] })).toBe('invalid');
   });
 });

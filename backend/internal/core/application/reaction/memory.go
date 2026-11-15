@@ -2,6 +2,8 @@ package reaction
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/huydang/backend/internal/domain/reaction"
@@ -30,6 +32,19 @@ type memMessage struct {
 func NewMemoryStore(reacts map[string]string) *MemoryStore {
 	return &MemoryStore{reacts: reacts, members: map[int64]map[string]bool{},
 		messages: map[[2]int64]*memMessage{}, events: map[int64][]reaction.Event{}, priors: map[[3]string]reaction.Prior{}}
+}
+
+// Reacts implements FrameStore. The memory catalogue holds only id -> key, so each row is drawn the
+// way the migration seeds the defaults: an svg at reacts/<key>/1.svg with a placeholder hash.
+func (m *MemoryStore) Reacts(context.Context) ([]React, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]React, 0, len(m.reacts))
+	for id, key := range m.reacts {
+		out = append(out, React{ID: id, Key: key, Renderer: "svg", StaticPath: "reacts/" + key + "/1.svg", SHA256: strings.Repeat("0", 64)})
+	}
+	slices.SortFunc(out, func(a, b React) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
 }
 
 // AddMember makes user an active member of conv.
