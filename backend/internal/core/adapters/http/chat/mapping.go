@@ -10,14 +10,14 @@ func MessageToDomain(m proto.Message) chat.Message {
 	if m.Attachment != nil {
 		a = &chat.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}
 	}
-	return chat.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice, Body: m.Body, TS: m.TS, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed, EventSeq: m.EventSeq}
+	return chat.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice, Body: m.Body, TS: m.TS, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed, EventSeq: m.EventSeq, FrameReactID: m.FrameAssetID, FrameRevision: m.FrameRevision}
 }
 func MessageToContract(m chat.Message) proto.Message {
 	var a *proto.Attachment
 	if m.Attachment != nil {
 		a = &proto.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}
 	}
-	return proto.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice, Body: m.Body, TS: m.TS, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed, EventSeq: m.EventSeq}
+	return proto.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice, Body: m.Body, TS: m.TS, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed, EventSeq: m.EventSeq, FrameAssetID: m.FrameReactID, FrameRevision: m.FrameRevision}
 }
 func SendToDomain(m proto.SendMsg) chat.NewMessage {
 	var a *chat.Attachment

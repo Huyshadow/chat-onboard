@@ -150,3 +150,46 @@ func TestEventSeqOnlyForV4(t *testing.T) {
 		t.Fatalf("v3 SYNC_RESULT = %s, want no event_seq", body)
 	}
 }
+
+// TestFrameEventFansOutLive: on the real (Postgres) store, a committed frame op reaches the other
+// members' v4 devices as an EVENT right after the ACK; a v3 device sees nothing, and the device
+// that made the change gets only its FRAME_ACK.
+func TestFrameEventFansOutLive(t *testing.T) {
+	st := startStack(t)
+	alice := dial(t, st, "alice", "phone")
+	bob := dial(t, st, "bob", "laptop")
+	bobOld := dialV(t, st, "bob", "tablet", 3)
+
+	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi"})
+	var ack proto.AckMsg
+	alice.expect(proto.Ack, &ack)
+	var m proto.Message
+	bob.expect(proto.Deliver, &m)
+	bobOld.expect(proto.Deliver, &m)
+
+	alice.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a1", ConvID: 1, MessageSeq: ack.Seq,
+		FrameAssetID: appreaction.ReactLike, BaseRevision: 0})
+	var fack proto.FrameAckMsg
+	alice.expect(proto.FrameAck, &fack)
+	if fack.Outcome != proto.FrameApplied || fack.EventSeq != ack.EventSeq+1 {
+		t.Fatalf("FRAME_ACK = %+v, want APPLIED at event %d", fack, ack.EventSeq+1)
+	}
+	var ev proto.EventMsg
+	bob.expect(proto.Event, &ev)
+	if ev.EventSeq != fack.EventSeq || ev.Kind != proto.EventFrameSelected || ev.FrameRevision != 1 ||
+		ev.FrameAssetID == nil || *ev.FrameAssetID != appreaction.ReactLike || ev.ActorUser != "alice" {
+		t.Fatalf("EVENT = %+v", ev)
+	}
+	bobOld.none(300 * time.Millisecond)
+	alice.none(300 * time.Millisecond)
+
+	// History tells a device that missed the event which frame the message has.
+	bobOld.write(proto.Sync, proto.SyncMsg{ConvID: 1})
+	bob.write(proto.Sync, proto.SyncMsg{ConvID: 1})
+	var page proto.SyncResultMsg
+	bob.expect(proto.SyncResult, &page)
+	if len(page.Messages) != 1 || page.Messages[0].FrameAssetID != appreaction.ReactLike ||
+		page.Messages[0].FrameRevision != 1 || page.Messages[0].EventSeq != ack.EventSeq {
+		t.Fatalf("v4 SYNC message = %+v", page.Messages)
+	}
+}

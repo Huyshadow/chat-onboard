@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
 )
 
 // Session is one connected device of a user and the CS node holding its socket.
@@ -48,6 +49,7 @@ type Recipients interface {
 type Publisher interface {
 	PublishMessage(ctx context.Context, m chat.Message, byNode map[string][]Target) error
 	PublishReceipt(ctx context.Context, rc chat.ReceiptState, byNode map[string][]Target) error
+	PublishEvent(ctx context.Context, e reaction.Event, byNode map[string][]Target) error // RF-1, v4 sockets
 }
 
 // OutboxCompletion deletes the outbox row of a message whose fast-path delivery succeeded. The
@@ -58,8 +60,18 @@ type OutboxCompletion interface {
 
 // StaleOutbox is the sweeper's unit of work: lock up to limit outbox rows older than olderThan,
 // call fn for each, delete the ones that succeeded and back off the ones that failed.
+//
+// An outbox row is keyed by an event (ZL-M9): a message's message_created, or (RF-1) a frame
+// change, which is delivered as that event and never as the message it is about.
 type StaleOutbox interface {
-	ClaimStale(ctx context.Context, olderThan time.Duration, limit int, fn func(chat.Message) error) (int, error)
+	ClaimOutbox(ctx context.Context, olderThan time.Duration, limit int, fn func(Outboxed) error) (int, error)
+}
+
+// Outboxed is one claimed outbox row: Event is set for a frame event, otherwise Msg is the
+// message whose creation the row stands for.
+type Outboxed struct {
+	Msg   chat.Message
+	Event *reaction.Event
 }
 
 // Tracing carries a request's traceparent across the detach from the request's context.

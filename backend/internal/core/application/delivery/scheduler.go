@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
 )
 
 // DefaultMaxFanouts is the bulkhead size: enough for bursts, small enough that a slow Redis
@@ -94,6 +95,27 @@ func (s *Scheduler) Schedule(ctx context.Context, msg chat.Message) {
 		// bulkhead only trades a little latency for bounded memory.
 		s.m.Spilled()
 		slog.Warn("fan-out bulkhead full; leaving this message to the outbox sweeper", "conv", msg.ConvID, "seq", msg.Seq)
+	}
+}
+
+// ScheduleEvent runs a frame event's fan-out (RF-1) in the same bulkhead as messages and clears
+// its outbox row when it succeeds. Spilled or failed, the row stays for the sweeper.
+func (s *Scheduler) ScheduleEvent(ctx context.Context, e reaction.Event) {
+	if s.skip {
+		return
+	}
+	tp := s.tr.From(ctx)
+	if !s.Background(func(ctx context.Context) {
+		ctx = s.tr.With(ctx, tp)
+		if err := s.fan.DeliverEvent(ctx, e); err != nil {
+			slog.Warn("event fan-out incomplete; the outbox sweeper will retry", "conv", e.Conv, "event", e.EventSeq, "err", err)
+			return
+		}
+		if err := s.done.DoneOutbox(ctx, e.Conv, e.EventSeq); err != nil {
+			slog.Warn("could not clear outbox row; the sweeper will deliver it again (harmless)", "err", err)
+		}
+	}) {
+		s.m.Spilled()
 	}
 }
 

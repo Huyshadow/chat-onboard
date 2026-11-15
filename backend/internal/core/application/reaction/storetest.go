@@ -34,7 +34,9 @@ func RunStoreContract(t *testing.T, newStore func(t *testing.T) (FrameStore, Sto
 	alice := reaction.Actor{User: "alice", Device: "phone"}
 	bob := reaction.Actor{User: "bob", Device: "laptop"}
 	alice2 := reaction.Actor{User: "alice", Device: "tablet"}
-	const conv = 1
+	// Its own conversation: a shared test database keeps members between tests, and the seeded
+	// conversations belong to other suites.
+	const conv = 91
 
 	setup := func(t *testing.T) (*Service, FrameStore, StoreFixture) {
 		store, fx := newStore(t)

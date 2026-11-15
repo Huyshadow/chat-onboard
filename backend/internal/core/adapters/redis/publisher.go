@@ -10,6 +10,7 @@ import (
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/observability/trace"
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -33,6 +34,12 @@ func (p *Publisher) PublishMessage(ctx context.Context, m chat.Message, byNode m
 func (p *Publisher) PublishReceipt(ctx context.Context, rc chat.ReceiptState, byNode map[string][]appdelivery.Target) error {
 	r := httpchat.ReceiptToContract(rc)
 	return p.publish(ctx, byNode, proto.Envelope{Receipt: &r})
+}
+
+// PublishEvent sends a frame event (RF-1); the CS writes it only to v4 sockets.
+func (p *Publisher) PublishEvent(ctx context.Context, e reaction.Event, byNode map[string][]appdelivery.Target) error {
+	ev := httpchat.EventToContract(e)
+	return p.publish(ctx, byNode, proto.Envelope{Event: &ev, Trace: trace.From(ctx)})
 }
 
 func (p *Publisher) publish(ctx context.Context, byNode map[string][]appdelivery.Target, env proto.Envelope) error {

@@ -39,8 +39,8 @@ type Config struct {
 	Seq    *appchat.Sequencer
 	Leases *appchat.OwnershipManager
 
-	// Frames (RF-1) is the Reaction Framing store. nil leaves frame ops and event catch-up
-	// unrouted (a v4 client gets a retry error for them).
+	// Frames (RF-1) is the Reaction Framing store. nil means Postgres over Store; tests may put
+	// appreaction.MemoryStore here.
 	Frames appreaction.FrameStore
 
 	// Messages is the Conversation Log over Store. nil means postgres.NewMessages(Store); main
@@ -127,10 +127,10 @@ func New(cfg Config) *Core {
 		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
 		Persist: cfg.Cursors, Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
 	})
-	var frames *appreaction.Service
-	if cfg.Frames != nil {
-		frames = appreaction.NewService(appreaction.Deps{Store: cfg.Frames})
+	if cfg.Frames == nil {
+		cfg.Frames = postgres.NewFrames(cfg.Store)
 	}
+	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames, Events: sched})
 	return &Core{
 		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts, Frames: frames,
 			Background: sched, AuthSecret: cfg.AuthSecret}),

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
 )
 
 // Fanout delivers a committed message to every device of every member.
@@ -55,6 +56,24 @@ func (f *Fanout) Deliver(ctx context.Context, m chat.Message) error {
 		return user == m.Sender && device == m.SenderDevice
 	})
 	return errors.Join(lookupErr, f.publishMessage(ctx, m, byNode))
+}
+
+// DeliverEvent pushes a frame event (RF-1) to every online device of the conversation's members
+// except the one that made the change (it has its FRAME_ACK). It bumps no inbox pointer: a frame
+// is not a new message. One lookup round trip, one publish round trip.
+func (f *Fanout) DeliverEvent(ctx context.Context, e reaction.Event) error {
+	members, err := f.members.Members(ctx, e.Conv)
+	if err != nil {
+		return err
+	}
+	sessions, lookupErr := f.rcpt.Locate(ctx, members)
+	byNode := groupByNode(sessions, func(user, device string) bool {
+		return user == e.ActorUser && device == e.ActorDevice
+	})
+	if len(byNode) == 0 {
+		return lookupErr
+	}
+	return errors.Join(lookupErr, f.pub.PublishEvent(ctx, e, byNode))
 }
 
 func (f *Fanout) publishMessage(ctx context.Context, m chat.Message, byNode map[string][]Target) error {
