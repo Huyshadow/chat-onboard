@@ -24,7 +24,7 @@ export class MediaError extends Error {
 }
 
 // 404 for "not yours" and "no such id" alike (ZL-M3 decision 6): we cannot tell which, so neither do we.
-const KIND_BY_STATUS: Record<number, MediaErrorKind> = { 400: 'bad_request', 404: 'not_found', 409: 'conflict', 413: 'too_large', 416: 'range', 422: 'rejected', 401: 'session_ended' };
+const KIND_BY_STATUS: Record<number, MediaErrorKind> = { 400: 'bad_request', 401: 'session_ended', 404: 'not_found', 409: 'conflict', 413: 'too_large', 416: 'range', 422: 'rejected' };
 
 const MediaId = z.uuid();
 const Created = z.object({ media_id: MediaId, chunk_size: z.number().int().min(1).max(16 * 1024 * 1024) });

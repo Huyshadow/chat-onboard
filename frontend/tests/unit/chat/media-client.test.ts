@@ -190,6 +190,7 @@ describe('browser media client', () => {
     const client = createBrowserMediaClient({ base: t.base, fetch: t.clientFetch });
     // The fake wants identity and answers 400 without it; what matters is what was sent.
     await client.start(file(10).meta).catch(() => undefined);
+    expect(t.seen).toHaveLength(1);
     expect(t.seen[0]!.headers['x-chat-user']).toBeUndefined();
     expect(t.seen[0]!.headers['x-chat-device']).toBeUndefined();
   });
