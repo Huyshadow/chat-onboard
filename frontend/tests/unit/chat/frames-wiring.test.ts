@@ -23,45 +23,70 @@ function event(seq: number, messageSeq: number, frame: string | null, rev: numbe
   };
 }
 
-function storage(failAt?: [conv: number, seq: number]) {
+/** A durable store that records each applyFrames call; `hold` keeps every write open until released. */
+function storage(opts: { failConv?: number; hold?: boolean } = {}) {
   const calls: string[] = [];
-  const s: Pick<ReactionStorage, 'setFrame' | 'advanceEventCursor'> = {
-    async setFrame(conv, seq, frameId, rev) {
-      if (failAt && conv === failAt[0] && seq === failAt[1]) throw new Error('disk full');
-      calls.push(`frame ${conv}:${seq}=${frameId}@${rev}`);
-      return true;
-    },
-    async advanceEventCursor(conv, n) {
-      calls.push(`cursor ${conv}=${n}`);
-      return n;
+  const held: (() => void)[] = [];
+  const s: Pick<ReactionStorage, 'applyFrames'> = {
+    async applyFrames(conv, frames, cursor) {
+      if (opts.hold) await new Promise<void>((resolve) => held.push(resolve));
+      if (conv === opts.failConv) throw new Error('disk full');
+      calls.push(`write ${conv} [${frames.map((f) => `${f.seq}=${f.frameId}@${f.frameRev}`).join(' ')}] cursor ${cursor}`);
+      return cursor;
     },
   };
-  return { s, calls };
+  const release = () => { for (const r of held.splice(0)) r(); };
+  return { s, calls, release, held };
 }
 
 const quiet = { warn: () => undefined };
 
-describe('writeThrough', () => {
-  it('writes each frame, then the cursor, in commit order; message events only move the cursor', async () => {
+describe('writeThrough (KR3/KR4: one write per batch, latest frame per message)', () => {
+  it('a catch-up page of 50 changes is ONE write holding only the latest frame of each message', async () => {
     const { s, calls } = storage();
     const store = writeThrough(createFrameStore(), s, quiet);
-    expect(store.applyEvents('7', [event(1, 1, null, 0, 'message_created')], 1, [])).toBe(true);
-    expect(store.applyEvents('7', [event(2, 1, 'r-1', 1)], 2, [])).toBe(true);
-    expect(store.applyEvents('7', [], 2, [], [{ messageSeq: 4, state: { frameId: 'r-2', revision: 3 } }])).toBe(true);
+    // The engine applies a page one event at a time, in the same tick: 10 messages, 5 changes each.
+    for (let i = 1; i <= 50; i += 1) {
+      expect(store.applyEvents('7', [event(i, ((i - 1) % 10) + 1, `r-${i}`, Math.ceil(i / 10))], i, [])).toBe(true);
+    }
     await store.settled();
-    expect(calls).toEqual(['cursor 7=1', 'frame 7:1=r-1@1', 'cursor 7=2', 'frame 7:4=r-2@3', 'cursor 7=2']);
-    expect(store.snapshot().cursors.get('7')).toBe(2);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBe(`write 7 [${Array.from({ length: 10 }, (_, k) => `${k + 1}=r-${41 + k}@5`).join(' ')}] cursor 50`);
+    expect(store.snapshot().cursors.get('7')).toBe(50);
+  });
+
+  it('message events only move the cursor; a fetched message brings its frame', async () => {
+    const { s, calls } = storage();
+    const store = writeThrough(createFrameStore(), s, quiet);
+    store.applyEvents('7', [event(1, 1, null, 0, 'message_created')], 1, []);
+    store.applyEvents('7', [], 1, [], [{ messageSeq: 4, state: { frameId: 'r-2', revision: 3 } }]);
+    await store.settled();
+    expect(calls).toEqual(['write 7 [4=r-2@3] cursor 1']);
+  });
+
+  it('live events that arrive while a write runs go out together in the next write (short batches)', async () => {
+    const { s, calls, release, held } = storage({ hold: true });
+    const store = writeThrough(createFrameStore(), s, quiet);
+    store.applyEvents('7', [event(1, 1, 'r-1', 1)], 1, []);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(held).toHaveLength(1); // first write in flight
+    for (let i = 2; i <= 6; i += 1) store.applyEvents('7', [event(i, i, 'r-1', 1)], i, []);
+    for (let n = 0; n < 5 && held.length > 0; n += 1) { release(); await new Promise((r) => setTimeout(r, 0)); }
+    await store.settled();
+    expect(calls).toEqual(['write 7 [1=r-1@1] cursor 1', 'write 7 [2=r-1@1 3=r-1@1 4=r-1@1 5=r-1@1 6=r-1@1] cursor 6']);
   });
 
   it('never moves the stored cursor past a frame it failed to save: that conversation stops writing', async () => {
-    const { s, calls } = storage([7, 1]);
+    const { s, calls } = storage({ failConv: 7 });
     const store = writeThrough(createFrameStore(), s, quiet);
     store.applyEvents('7', [event(5, 1, 'r-1', 1)], 5, []);
-    store.applyEvents('7', [event(6, 2, 'r-1', 1)], 6, []);
     store.applyEvents('8', [{ ...event(1, 1, 'r-1', 1), conversation_id: '8' }], 1, []);
     await store.settled();
+    store.applyEvents('7', [event(6, 2, 'r-1', 1)], 6, []);
+    await store.settled();
     // Conversation 7 is refetched from its stored cursor next session; conversation 8 is unaffected.
-    expect(calls).toEqual(['frame 8:1=r-1@1', 'cursor 8=1']);
+    expect(calls).toEqual(['write 8 [1=r-1@1] cursor 1']);
   });
 
   it('desktop: frames and the cursor reach the SQLite file over the DAL and are there next session', async () => {

@@ -7,46 +7,75 @@ import { createFrameStore, type FrameStore } from './application/frame-store';
 import { createFrameEngine, type FrameEngine } from './application/frames';
 import type { ReactionStorage } from './application/reaction-storage';
 
-type Durable = Pick<ReactionStorage, 'setFrame' | 'advanceEventCursor'>;
+type Durable = Pick<ReactionStorage, 'applyFrames'>;
 
 /** A FrameStore that also reports when its durable writes have run (tests, shutdown). */
 export interface WriteThroughStore extends FrameStore {
   settled(): Promise<void>;
 }
 
+/** The most frames one durable write carries (the DAL channel's cap); a larger batch is split, cursor on the last. */
+const MAX_BATCH = 1000;
+
 /**
  * The frame engine's store is its state in memory (synchronous, as the engine needs); this writes every
- * committed change through to the durable ReactionStorage, in commit order: each frame (only kept when its
- * message is stored and the revision is newer), then the event cursor.
+ * committed change through to the durable ReactionStorage.
+ *
+ * KR3/KR4 rule: changes are written in batches, not one by one. Everything the engine commits before the next
+ * write starts (a whole catch-up page, which it applies in one tick, or a burst of live events that arrived while
+ * the previous write ran) goes out as ONE applyFrames call: only the latest frame of each message, and the cursor
+ * after the last change, in one transaction. So 50 changes on 10 messages are one write of 10 frames.
  *
  * The durability rule of spec step 7, "failed save → cursor stays": once a write for a conversation fails, none
- * of its later writes run this session. Its stored cursor stays before the frame it could not save, so the next
+ * of its later writes run this session. Its stored cursor stays before the frames it could not save, so the next
  * session refetches from there. Other conversations carry on.
  */
 export function writeThrough(mem: FrameStore, durable: Durable, log: { warn(event: string, fields?: object): void }): WriteThroughStore {
   let chain: Promise<void> = Promise.resolve();
   const broken = new Set<string>();
+  // Per conversation, what the next write carries: latest frame per message seq, and the cursor after it.
+  const pending = new Map<string, { frames: Map<number, { frameId: string | null; frameRev: number }>; cursor: number }>();
+
+  async function flush(convId: string) {
+    const batch = pending.get(convId);
+    pending.delete(convId);
+    if (!batch || broken.has(convId)) return;
+    const conv = Number(convId);
+    const frames = [...batch.frames].map(([seq, f]) => ({ seq, ...f }));
+    try {
+      for (let i = 0; i < frames.length || i === 0; i += MAX_BATCH) {
+        const last = i + MAX_BATCH >= frames.length;
+        // Only the last part moves the cursor: a crash between parts refetches the rest.
+        await durable.applyFrames(conv, frames.slice(i, i + MAX_BATCH), last ? batch.cursor : 0);
+        if (last) break;
+      }
+    } catch (err) {
+      broken.add(convId);
+      log.warn('chat.frame_save_failed', { convId: conv, cursor: batch.cursor, error: String(err) });
+    }
+  }
+
   return {
     ...mem,
     applyEvents(convId, events, nextCursor, reconcileOpIds, fetched = []) {
       if (!mem.applyEvents(convId, events, nextCursor, reconcileOpIds, fetched)) return false;
-      const rows = [
-        ...fetched.map((m) => ({ seq: m.messageSeq, frameId: m.state.frameId, revision: m.state.revision })),
-        ...events
-          .filter((e) => e.conversation_id === convId && e.kind !== 'message_created')
-          .map((e) => ({ seq: Number(e.message_seq), frameId: e.frame_asset_id, revision: Number(e.frame_revision) })),
-      ];
-      const conv = Number(convId);
-      chain = chain.then(async () => {
-        if (broken.has(convId)) return;
-        try {
-          for (const r of rows) await durable.setFrame(conv, r.seq, r.frameId, r.revision);
-          await durable.advanceEventCursor(conv, nextCursor);
-        } catch (err) {
-          broken.add(convId);
-          log.warn('chat.frame_save_failed', { convId: conv, cursor: nextCursor, error: String(err) });
-        }
-      });
+      if (broken.has(convId)) return true;
+      let batch = pending.get(convId);
+      if (!batch) {
+        batch = { frames: new Map(), cursor: 0 };
+        pending.set(convId, batch);
+        // The write starts after everything already queued; changes committed until then join this batch.
+        chain = chain.then(() => flush(convId));
+      }
+      const keep = (seq: number, frameId: string | null, frameRev: number) => {
+        const had = batch!.frames.get(seq);
+        if (!had || frameRev > had.frameRev) batch!.frames.set(seq, { frameId, frameRev });
+      };
+      for (const m of fetched) keep(m.messageSeq, m.state.frameId, m.state.revision);
+      for (const e of events) {
+        if (e.conversation_id === convId && e.kind !== 'message_created') keep(Number(e.message_seq), e.frame_asset_id, Number(e.frame_revision));
+      }
+      batch.cursor = Math.max(batch.cursor, nextCursor);
       return true;
     },
     settled: () => chain,
@@ -58,7 +87,7 @@ function keepsReacts(x: unknown): x is Pick<ReactionStorage, 'upsertReacts'> {
 }
 
 function isReactionStorage(x: unknown): x is ReactionStorage {
-  return typeof x === 'object' && x !== null && 'eventCursor' in x && 'setFrame' in x && 'advanceEventCursor' in x;
+  return typeof x === 'object' && x !== null && 'eventCursor' in x && 'applyFrames' in x;
 }
 
 export interface SessionFramesDeps {

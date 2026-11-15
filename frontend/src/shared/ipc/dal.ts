@@ -130,6 +130,9 @@ export const dalFrame = dalChannel('dal:frame', MessageAt, MessageFrame.nullable
 export const dalSetFrame = dalChannel('dal:setFrame', MessageAt.extend({ frameId: FrameId.nullable(), frameRev: Revision }).strict(), z.object({ applied: z.boolean() }).strict());
 export const dalEventCursor = dalChannel('dal:eventCursor', z.object({ convId: ConvId }).strict(), z.object({ cursor: Revision }).strict());
 export const dalAdvanceEventCursor = dalChannel('dal:advanceEventCursor', z.object({ convId: ConvId, eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
+const FrameWrite = z.object({ seq: z.number().int().positive(), frameId: FrameId.nullable(), frameRev: Revision }).strict();
+export const dalApplyFrames = dalChannel('dal:applyFrames',
+  z.object({ convId: ConvId, frames: z.array(FrameWrite).max(1000), eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
 export const dalUpsertConversations = dalChannel('dal:upsertConversations', z.array(ConversationRecord).max(MAX_DAL_CONVS), z.object({ saved: z.literal(true) }).strict());
 export const dalConversations = dalChannel('dal:conversations', z.undefined(), z.array(ConversationRecord).max(MAX_DAL_CONVS));
 export const dalUpsertReacts = dalChannel('dal:upsertReacts', z.array(ReactRecord).max(MAX_DAL_REACTS), z.object({ saved: z.literal(true) }).strict());
@@ -137,7 +140,7 @@ export const dalReacts = dalChannel('dal:reacts', z.undefined(), z.array(ReactRe
 
 export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
-  dalFrame, dalSetFrame, dalEventCursor, dalAdvanceEventCursor, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
+  dalFrame, dalSetFrame, dalEventCursor, dalAdvanceEventCursor, dalApplyFrames, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
 ] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];
 export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatKeptTitles, chatKeepTitles, chatSearch] as const;

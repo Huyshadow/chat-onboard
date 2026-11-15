@@ -73,6 +73,17 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
       });
     },
 
+    /** One page of frames and the cursor after it, in one transaction (KR3/KR4). */
+    applyFrames(convId: number, frames: { seq: number; frameId: string | null; frameRev: number }[], eventSeq: number): number {
+      requireRevision(eventSeq);
+      for (const f of frames) requireRevision(f.frameRev);
+      return transaction(() => {
+        for (const f of frames) updateFrame.run(f.frameId, f.frameRev, convId, f.seq, f.frameRev);
+        advanceCursor.run(eventSeq, convId);
+        return (selectCursor.get(convId) as { event_cursor: number } | undefined)?.event_cursor ?? 0;
+      });
+    },
+
     upsertConversations(rows: ConversationRecord[]): void {
       transaction(() => {
         for (const r of rows) {

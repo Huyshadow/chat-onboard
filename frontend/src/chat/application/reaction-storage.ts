@@ -1,5 +1,11 @@
 import type { ConversationRecord, MessageFrame, ReactRecord } from '@shared/domain/chat-domain';
 
+export interface FrameWrite {
+  seq: number;
+  frameId: string | null;
+  frameRev: number;
+}
+
 /** Reaction frames, the per-conversation event cursor and the offline caches; both storage adapters implement it. */
 export interface ReactionStorage {
   /** Null when the message is not stored. */
@@ -9,6 +15,11 @@ export interface ReactionStorage {
   eventCursor(convId: number): Promise<number>;
   /** Moves the cursor forward only and returns it; a conversation with no stored state stays at 0. */
   advanceEventCursor(convId: number, eventSeq: number): Promise<number>;
+  /**
+   * One page of frame changes and the cursor after it, in ONE transaction (KR3/KR4 catch-up rule): each frame is
+   * stored only when newer and its message is stored; the cursor only moves forward. Returns the cursor.
+   */
+  applyFrames(convId: number, frames: FrameWrite[], eventCursor: number): Promise<number>;
   upsertConversations(rows: ConversationRecord[]): Promise<void>;
   /** Ordered by convId. */
   conversations(): Promise<ConversationRecord[]>;

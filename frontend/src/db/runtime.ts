@@ -90,6 +90,10 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           const { convId, eventSeq } = req as { convId: number; eventSeq: number };
           return { cursor: reactions.advanceEventCursor(convId, eventSeq) };
         }
+        case 'dal:applyFrames': {
+          const { convId, frames, eventSeq } = req as { convId: number; frames: { seq: number; frameId: string | null; frameRev: number }[]; eventSeq: number };
+          return { cursor: reactions.applyFrames(convId, frames, eventSeq) };
+        }
         case 'dal:upsertConversations':
           reactions.upsertConversations(req as ConversationRecord[]);
           return { saved: true };

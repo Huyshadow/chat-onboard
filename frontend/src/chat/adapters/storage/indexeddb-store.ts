@@ -362,6 +362,30 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         return () => cursor;
       });
     },
+    async applyFrames(convId, frames, eventSeq) {
+      requireRevision(eventSeq);
+      for (const f of frames) requireRevision(f.frameRev);
+      return writeTx(['messages', 'convs'], (tx) => {
+        const messages = tx.objectStore('messages');
+        for (const f of frames) {
+          const request = messages.get([convId, f.seq]) as IDBRequest<MessageRow | undefined>;
+          request.onsuccess = () => {
+            const row = request.result;
+            if (row && f.frameRev > (row.frameRev ?? 0)) messages.put({ ...row, frameId: f.frameId, frameRev: f.frameRev } satisfies MessageRow);
+          };
+        }
+        let cursor = 0;
+        const convs = tx.objectStore('convs');
+        const request = convs.get(convId) as IDBRequest<ConvRow | undefined>;
+        request.onsuccess = () => {
+          const row = request.result;
+          if (!row) return;
+          cursor = Math.max(row.eventCursor ?? 0, eventSeq);
+          if (cursor !== row.eventCursor) convs.put({ ...row, eventCursor: cursor } satisfies ConvRow);
+        };
+        return () => cursor;
+      });
+    },
     async upsertConversations(rows) {
       await writeTx(['conversations'], (tx) => {
         const store = tx.objectStore('conversations');

@@ -38,6 +38,7 @@ function sqlite(): Harness & { file: string } {
     setFrame: async (c, s, id, rev) => db.reactions.setFrame(c, s, id, rev),
     eventCursor: async (c) => db.reactions.eventCursor(c),
     advanceEventCursor: async (c, n) => db.reactions.advanceEventCursor(c, n),
+    applyFrames: async (c, frames, cursor) => db.reactions.applyFrames(c, frames, cursor),
     upsertConversations: async (rows) => db.reactions.upsertConversations(rows),
     conversations: async () => db.reactions.conversations(),
     upsertReacts: async (rows) => db.reactions.upsertReacts(rows),
@@ -72,6 +73,7 @@ async function indexeddb(): Promise<Harness> {
     setFrame: (c, s, id, rev) => current.setFrame(c, s, id, rev),
     eventCursor: (c) => current.eventCursor(c),
     advanceEventCursor: (c, n) => current.advanceEventCursor(c, n),
+    applyFrames: (c, frames, cursor) => current.applyFrames(c, frames, cursor),
     upsertConversations: (rows) => current.upsertConversations(rows),
     conversations: () => current.conversations(),
     upsertReacts: (rows) => current.upsertReacts(rows),
@@ -112,6 +114,7 @@ async function dal(): Promise<Harness> {
     setFrame: (c, s, id, rev) => reaction().setFrame(c, s, id, rev),
     eventCursor: (c) => reaction().eventCursor(c),
     advanceEventCursor: (c, n) => reaction().advanceEventCursor(c, n),
+    applyFrames: (c, frames, cursor) => reaction().applyFrames(c, frames, cursor),
     upsertConversations: (rows) => reaction().upsertConversations(rows),
     conversations: () => reaction().conversations(),
     upsertReacts: (rows) => reaction().upsertReacts(rows),
@@ -231,6 +234,23 @@ describe.each([
     await h.save(1, 2);
     await h.reopen();
     expect(await h.store.eventCursor(1)).toBe(6);
+  });
+
+  it('applyFrames writes a page of frames and the cursor together: newer revisions only, unstored messages skipped', async () => {
+    const h = await setup();
+    await h.append(1, [msg(1, 1), msg(1, 2)], 2);
+    await h.store.setFrame(1, 2, 'heart', 5);
+    expect(await h.store.applyFrames(1, [
+      { seq: 1, frameId: 'laugh', frameRev: 2 },
+      { seq: 2, frameId: 'wow', frameRev: 4 }, // older than the stored 5: ignored
+      { seq: 9, frameId: 'sad', frameRev: 1 }, // not stored: skipped
+    ], 50)).toBe(50);
+    await h.reopen();
+    expect(await h.store.frame(1, 1)).toEqual({ frameId: 'laugh', frameRev: 2 });
+    expect(await h.store.frame(1, 2)).toEqual({ frameId: 'heart', frameRev: 5 });
+    expect(await h.store.frame(1, 9)).toBeNull();
+    expect(await h.store.eventCursor(1)).toBe(50);
+    expect(await h.store.applyFrames(1, [], 40)).toBe(50); // the cursor never moves back
   });
 
   it('conversations upsert by convId and round-trip after reopen', async () => {
