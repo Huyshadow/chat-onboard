@@ -43,11 +43,11 @@
 .chat-thread-header {
   display: flex;
   align-items: center;
-  gap: 14px;
-  height: 72px;
+  gap: var(--space-3);
+  height: 64px;
   flex-shrink: 0;
-  padding: 0 20px;
-  background: var(--bg-subtle);
+  padding: 0 var(--space-4);
+  background: var(--surface);
   border-bottom: 1px solid var(--divider);
 }
 .chat-thread-header > div {
@@ -59,51 +59,68 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 17px;
-  font-weight: 700;
+  font-size: var(--text-lg);
+  font-weight: 500;
   line-height: 22px;
 }
 .chat-thread-header .chat-meta {
+  color: var(--text-tertiary);
   font-size: 13px;
   line-height: 18px;
 }
 .chat-thread-header .chat-avatar {
-  width: 44px;
-  height: 44px;
-  font-size: 17px;
+  width: 40px;
+  height: 40px;
+  font-size: var(--text-lg);
+  font-weight: 500;
 }
 /* Back sits flat on the header, not in the global boxed button; shown only when one pane fits (see the narrow rules). */
 .chat-back {
+  position: relative;
   display: none;
   flex: none;
-  width: 40px;
-  min-height: 40px;
-  height: 40px;
+  width: 44px;
+  min-height: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-full);
   background: transparent;
   box-shadow: none;
-  color: var(--text-secondary);
-  transition:
-    background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+  color: var(--icon-on-color);
+  transition: background var(--fast) var(--ease);
 }
 .chat-back svg {
+  width: 24px;
+  height: 24px;
   transition: transform var(--fast) var(--ease);
 }
 .chat-back:hover:not(:disabled) {
-  background: var(--surface-pressed);
-  color: var(--text-primary);
+  background: var(--white-a20);
 }
 .chat-back:hover:not(:disabled) svg {
   transform: translateX(-2px);
 }
-.chat-back:active:not(:disabled) {
-  background: var(--raised-line);
-}
 .chat-back:focus-visible {
+  outline-color: var(--icon-on-color);
   outline-offset: 0;
+}
+/* Unread messages elsewhere, on the corner of Back; its ring is the header's ground so it reads as cut out. */
+.chat-back-badge {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 2px solid var(--brand);
+  border-radius: var(--radius-full);
+  background: var(--badge);
+  color: var(--badge-fg);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  text-align: center;
 }
 
 /* Messages run edge to edge, no centred column: yours on the right edge, theirs on the left. */
@@ -113,10 +130,10 @@
   overflow-y: auto;
   list-style: none;
   margin: 0;
-  padding: 24px 20px;
+  padding: var(--space-4) var(--space-5) var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 .chat-messages li.chat-sentinel {
   height: 1px;
@@ -125,146 +142,211 @@
 .chat-older {
   align-self: center;
 }
+.chat-day {
+  flex-shrink: 0;
+  align-self: center;
+  margin: var(--space-1) 0 var(--space-3);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--day-pill-bg);
+  color: var(--day-pill-fg);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 16px;
+}
 
 .chat-message {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: 10px;
-  align-items: end;
+  display: flex;
+  align-items: flex-end;
+  /* Room for the bubble's tail between it and the avatar. */
+  gap: var(--space-3);
   flex-shrink: 0;
   max-width: 100%;
 }
-.chat-messages li[data-mine='true'] {
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: end;
+.chat-message[data-mine='true'] {
+  justify-content: flex-end;
 }
-/* A run from one sender sits tighter than a change of sender. */
-.chat-messages li.chat-message:not([data-continued='true']) {
-  margin-top: 6px;
+/* A run from one sender sits tighter than a change of sender; the day pill carries its own space. */
+.chat-message[data-first='true'] {
+  margin-top: var(--space-3);
 }
-.chat-messages li[data-continued='true'] .chat-avatar {
+.chat-day + .chat-message {
+  margin-top: 0;
+}
+/* The avatar's slot stays, so a run lines up; only the last bubble of a run shows it. */
+.chat-message[data-last='false'] .chat-avatar {
   visibility: hidden;
 }
-.chat-messages li[data-continued='true'] .chat-bubble > .chat-meta {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+.chat-stack {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  min-width: 0;
+  max-width: min(560px, 72%);
+}
+.chat-message[data-mine='true'] .chat-stack {
+  justify-items: end;
 }
 .chat-bubble {
-  /* Contain absolute screen-reader labels inside the message scroller. */
+  /* Contain absolute screen-reader labels inside the message scroller, and place the tail. */
   position: relative;
-  display: grid;
-  gap: 0;
-  justify-items: start;
-  justify-self: start;
-  width: fit-content;
   min-width: 0;
-  max-width: min(80%, 560px);
-  padding: 10px 14px;
-  border: 1px solid var(--bubble-in-line);
-  border-radius: 16px 16px 16px 4px;
-  background: var(--bubble-in);
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--bubble-radius);
+  background: var(--surface);
   font-size: 15px;
+  line-height: 20px;
 }
-.chat-messages li[data-continued='true']:not([data-mine='true']) .chat-bubble {
-  border-top-left-radius: 4px;
+.chat-message[data-mine='true'] .chat-bubble {
+  background: var(--bubble-mine);
 }
-.chat-messages li[data-mine='true'] .chat-bubble {
-  justify-self: end;
-  border-color: var(--bubble-out-line);
-  border-radius: 16px 16px 4px 16px;
-  background: var(--bubble-out);
-  color: var(--bubble-out-fg);
+.chat-message[data-mine='true'] .chat-stamp {
+  color: var(--time-mine);
+}
+/* A run reads as one block: where its bubbles meet, the sender-side corners pull in, and the last one ends in a tail. */
+.chat-message[data-mine='false'][data-first='false'] .chat-bubble {
+  border-top-left-radius: var(--bubble-radius-joined);
+}
+.chat-message[data-mine='false'][data-last='false'] .chat-bubble {
+  border-bottom-left-radius: var(--bubble-radius-joined);
+}
+.chat-message[data-mine='true'][data-first='false'] .chat-bubble {
+  border-top-right-radius: var(--bubble-radius-joined);
+}
+.chat-message[data-mine='true'][data-last='false'] .chat-bubble {
+  border-bottom-right-radius: var(--bubble-radius-joined);
+}
+.chat-message[data-last='true'] .chat-bubble {
+  border-bottom-left-radius: 4px;
+}
+.chat-message[data-mine='true'][data-last='true'] .chat-bubble {
+  border-bottom-left-radius: var(--bubble-radius);
+  border-bottom-right-radius: 4px;
+}
+/* The tail: a corner of the bubble's own colour, curved on its outer edge and pointed at the bottom. */
+.chat-message[data-last='true'] .chat-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: -9px;
+  width: 10px;
+  height: 16px;
+  background: inherit;
+  -webkit-mask: radial-gradient(ellipse 10px 16px at 0 0, transparent 98%, #000 100%);
+  mask: radial-gradient(ellipse 10px 16px at 0 0, transparent 98%, #000 100%);
+}
+.chat-message[data-mine='true'][data-last='true'] .chat-bubble::after {
+  left: auto;
+  right: -9px;
+  -webkit-mask: radial-gradient(ellipse 10px 16px at 100% 0, transparent 98%, #000 100%);
+  mask: radial-gradient(ellipse 10px 16px at 100% 0, transparent 98%, #000 100%);
+}
+.chat-message[data-state='failed'] .chat-bubble {
+  border-color: var(--border-danger);
 }
 .chat-bubble > .chat-meta:not(.sr-only) {
+  display: block;
+  color: var(--text-tertiary);
   font-size: var(--text-sm);
-  line-height: 18px;
-}
-.chat-messages li[data-mine='true'] .chat-meta,
-.chat-messages li[data-mine='true'] .chat-time {
-  color: var(--bubble-out-meta);
-}
-.chat-messages li[data-state='pending'] .chat-bubble,
-.chat-messages li[data-state='uploading'] .chat-bubble {
-  border-style: dashed;
-  border-color: var(--bubble-out-pending);
-}
-.chat-messages li[data-state='failed'] .chat-bubble {
-  border-color: var(--danger);
-  background: var(--danger-subtle);
-  color: var(--text-primary);
-}
-.chat-time {
-  justify-self: start;
-  margin-top: 2px;
-  font-size: var(--text-xs);
   line-height: 16px;
-  color: var(--bubble-in-meta);
 }
-.chat-failed {
-  color: var(--danger);
-}
-
-.chat-message[data-hue] .chat-bubble > .chat-sender {
+/* A group's sender name on the first bubble of a run, in their colour. */
+.chat-message[data-hue] .chat-bubble > .chat-sender:not(.sr-only) {
   color: var(--hue-name);
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
 }
 
 .chat-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 22px;
+}
+/* The time floats into the bubble's last line (or wraps under the text when it does not fit). */
+.chat-stamp {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 6px 0 -2px var(--space-3);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 14px;
+}
+/* Empty for a sent message: the slot step 4 draws its delivery mark in. */
+.chat-status:empty {
+  display: none;
 }
 
+/* Not sent · Retry · Discard, under the bubble, on the thread's own ground. */
 .chat-actions {
   display: flex;
-  gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-failed {
+  color: var(--danger-text);
+}
+.chat-actions .chat-link {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--link-pressed);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.chat-actions .chat-link:hover:not(:disabled) {
+  background: none;
+  color: var(--link-pressed);
+  text-decoration: underline;
+}
+.chat-actions .chat-discard,
+.chat-actions .chat-discard:hover:not(:disabled) {
+  color: var(--text-muted);
 }
 
 @media (max-width: 760px) {
   .chat-back {
     display: inline-flex;
   }
+  /* One pane at a time: the thread's header takes the brand, as on the phone artboard. */
   .chat-thread-header {
-    height: 64px;
-    gap: 4px;
-    padding: 0 8px 0 4px;
+    height: 56px;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+    background: var(--brand);
+    border-bottom: 0;
+    color: var(--text-on-color);
   }
   .chat-thread-header .chat-avatar {
-    width: 40px;
-    height: 40px;
-    margin: 0 8px 0 2px;
-    font-size: var(--text-lg);
-  }
-  .chat-thread-header h3 {
-    font-size: var(--text-lg);
-    line-height: 20px;
+    width: 36px;
+    height: 36px;
+    border: 2px solid var(--white-a80);
+    font-size: 15px;
   }
   .chat-thread-header .chat-meta {
+    /* white-a80 is 3.6:1 on the brand; the status is text people read. */
+    color: var(--text-on-color);
     font-size: var(--text-sm);
     line-height: 16px;
   }
   .chat-messages {
-    padding: 14px 12px;
+    padding: var(--space-3) var(--space-3) var(--space-2);
   }
   .chat-message {
-    grid-template-columns: 28px minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: 10px;
   }
   .chat-message .chat-avatar {
     width: 28px;
     height: 28px;
     font-size: var(--text-sm);
   }
-  .chat-bubble {
-    max-width: 88%;
-    padding: 9px 12px;
-  }
-  .chat-messages li[data-mine='true'] .chat-bubble {
-    max-width: 85%;
+  .chat-stack {
+    max-width: 78%;
   }
 }
 

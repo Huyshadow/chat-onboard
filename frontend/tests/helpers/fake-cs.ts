@@ -6,7 +6,8 @@ import { listen } from './listen';
 /** Behaves like backend's CS where it matters: dedupe by client_msg_id, null for empty lists, a
  * ref only on SEND errors, and `failNext` to answer one request with ERROR{retry}. */
 type WireAttachment = { media_id: string; name: string; size: number; mime: string; sha256: string };
-type FakeMessage = { seq: number; body: string; id?: string; sender?: string; attachment?: WireAttachment };
+/** ts: the message's server time (epoch ms) on SYNC; without it ts = seq. */
+type FakeMessage = { seq: number; body: string; id?: string; sender?: string; ts?: number; attachment?: WireAttachment };
 
 /** media: the HELLO_OK media URL. record: the media service's own record, which a SEND's attachment is filled from (ZL-M3 decision 9).
  * clock: the server's time for live ACK/DELIVER ts, as backend stamps them (epoch ms); without it ts = seq. */
@@ -61,7 +62,7 @@ export function fakeServer(
             messages:
               ms.length === 0
                 ? null
-                : ms.map((m) => ({ conv_id: conv, seq: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts: m.seq, ...(m.attachment && { attachment: m.attachment }) })),
+                : ms.map((m) => ({ conv_id: conv, seq: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts: m.ts ?? m.seq, ...(m.attachment && { attachment: m.attachment }) })),
           });
         }
         if (f.type === FrameType.Send && !fail('send', p.client_msg_id as string)) {

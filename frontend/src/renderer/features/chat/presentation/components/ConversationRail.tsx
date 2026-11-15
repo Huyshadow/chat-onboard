@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
-import type { RailHit, RailRow } from '../utils/rail-rows';
+import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from '../utils/rail-rows';
 import { LoadingState } from './LoadingState';
 
 export type { RailHit };
@@ -25,12 +26,33 @@ export interface ConversationRailProps {
   presence?: ReadonlyMap<string, boolean>;
 }
 
-/** The conversation list both apps draw: header with New chat, an optional search box, then the rows or the search hits. */
+const TABS: { id: RailTab; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'unread', label: 'Unread' },
+  { id: 'groups', label: 'Groups' },
+];
+
+const EMPTY_TAB: Record<Exclude<RailTab, 'all'>, string> = {
+  unread: 'No unread conversations',
+  groups: 'No groups yet',
+};
+
+/** The conversation list both apps draw: a search box with New chat, the All / Unread / Groups tabs, then the rows or the search hits. */
 export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, presence }: ConversationRailProps) {
+  const [tab, setTab] = useState<RailTab>('all');
+  const shown = rows === null ? null : filterRows(rows, tab);
   return (
     <nav aria-label="Conversations">
       <div className="chat-nav-head">
-        <h2 className="chat-nav-title">Messages</h2>
+        {search && (
+          <label className="chat-search">
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+              <circle cx="9" cy="9" r="5.5" />
+              <path d="m13.5 13.5 3 3" />
+            </svg>
+            <input type="search" aria-label="Search messages" placeholder="Search messages" value={search.query} onChange={(e) => search.onQuery(e.target.value)} />
+          </label>
+        )}
         <button type="button" className="chat-new" aria-label="New chat" title="New chat" aria-haspopup="dialog" aria-expanded={creating} onClick={onNew}>
           <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <path d="M10.5 4H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9.5" />
@@ -38,18 +60,16 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
           </svg>
         </button>
       </div>
-      {search && (
-        <label className="chat-search">
-          <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
-            <circle cx="9" cy="9" r="5.5" />
-            <path d="m13.5 13.5 3 3" />
-          </svg>
-          <input type="search" aria-label="Search messages" placeholder="Search messages" value={search.query} onChange={(e) => search.onQuery(e.target.value)} />
-        </label>
-      )}
+      <div className="chat-tabs" role="tablist" aria-label="Filter conversations">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" role="tab" className="chat-tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
       {search?.hits ? (
         <ul className="chat-hits">
-          {search.hits.length === 0 && <li>{search.emptyText}</li>}
+          {search.hits.length === 0 && <li className="chat-empty">{search.emptyText}</li>}
           {search.hits.map((h) => (
             <li key={`${h.convId}:${h.seq}`}>
               <button type="button" onClick={() => onSelect(h.convId)}>
@@ -64,15 +84,26 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
       ) : (
         <ul className="chat-convs">
           {rows === null && <li><LoadingState label="Loading conversations…" rows={3} /></li>}
-          {rows?.length === 0 && <li>No conversations yet.</li>}
-          {rows?.map((c) => (
+          {rows?.length === 0 && (
+            <li className="chat-empty">
+              <p>No conversations yet.</p>
+              <button type="button" className="chat-empty-action" onClick={onNew}>Start a chat</button>
+            </li>
+          )}
+          {rows !== null && rows.length > 0 && shown?.length === 0 && tab !== 'all' && <li className="chat-empty"><p>{EMPTY_TAB[tab]}</p></li>}
+          {shown?.map((c) => (
             <li key={c.convId} data-hue={hueOf(c.convId)} data-unread={c.unread > 0} data-kind={c.kind}>
               <button type="button" aria-current={selected === c.convId ? 'true' : undefined} onClick={() => onSelect(c.convId)}>
                 <span className="chat-avatar" aria-hidden="true">{c.title ? avatarInitial(c.title) : c.convId}</span>
                 <span className="chat-conv-title">{c.title ?? `Conversation ${c.convId}`}</span>
                 <span className="chat-conv-time" aria-hidden="true">{listTime(c.lastTs)}</span>
-                {c.preview && <span className="chat-meta chat-conv-preview">{c.preview}</span>}
-                {c.unread > 0 && <span className="chat-unread">{c.unread}</span>}
+                {c.preview && <span className="chat-conv-preview">{c.preview}</span>}
+                {c.unread > 0 && (
+                  <>
+                    <span className="chat-unread" aria-hidden="true">{unreadText(c.unread)}</span>
+                    <span className="sr-only">{c.unread} unread</span>
+                  </>
+                )}
                 {c.kind === 'direct' && c.peer !== null && presence?.has(c.peer) && (
                   <span className="chat-presence-dot" role="img" aria-label={presence.get(c.peer) ? 'Online' : 'Offline'} data-online={presence.get(c.peer)} />
                 )}

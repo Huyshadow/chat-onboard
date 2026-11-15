@@ -1,22 +1,22 @@
 /* Presence: the dot on a direct chat's avatar and the words in the thread header. Drawn by ConversationRail and PresenceLabel. */
 
 /* The dot sits on the bottom-right of a direct chat's avatar. It is placed by the row's grid, so it can come last in the
-   markup and the row's accessible name still starts with the title. */
+   markup and the row's accessible name still starts with the title. The ring is the row's own ground so the dot reads as cut out of the avatar. */
 .chat-convs .chat-presence-dot {
   grid-row: 1 / 3;
   grid-column: 1;
   align-self: end;
   justify-self: end;
-  width: 13px;
-  height: 13px;
-  margin: 0 -2px -2px 0;
+  width: 14px;
+  height: 14px;
+  margin: 0;
   box-sizing: border-box;
-  border: 2px solid var(--background);
+  border: 2px solid var(--surface);
   border-radius: 50%;
   background: var(--border-strong);
 }
 .chat-convs .chat-presence-dot[data-online='true'] {
-  background: var(--online);
+  background: var(--success);
 }
 .chat-convs button:hover .chat-presence-dot {
   border-color: var(--surface-pressed);
@@ -24,7 +24,7 @@
 .chat-convs button[aria-current='true'] .chat-presence-dot {
   border-color: var(--surface-selected);
 }
-/* "● Active now" / "○ Offline" after "Direct message" in the thread header. The words are the cue; colour backs them up. */
+/* A dot and "Active now" / "Offline" after "Direct message" in the thread header. The words are the cue; colour backs them up. */
 .chat-presence {
   margin-left: var(--space-2);
   white-space: nowrap;
@@ -33,7 +33,20 @@
   content: '·';
   margin-right: var(--space-2);
 }
-.chat-presence[data-online='true'] {
-  color: var(--online);
-  font-weight: 600;
+.chat-presence-mark {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 2px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.chat-presence[data-online='true'] .chat-presence-mark {
+  background: var(--success);
+}
+@media (max-width: 760px) {
+  /* On the brand header the offline dot is a white one. */
+  .chat-presence-mark {
+    background: var(--white-a50);
+  }
 }

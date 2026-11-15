@@ -1,8 +1,14 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatShell, type ChatShellProps } from '../../src/renderer/features/chat/presentation/components/ChatShell';
 
 afterEach(cleanup);
+
+/** The account popover holds the name, the platform tag and the device: open it from the rail's account button. */
+function openAccount(): HTMLElement {
+  fireEvent.click(screen.getByRole('button', { name: /^Account: / }));
+  return screen.getByRole('dialog');
+}
 
 function props(over: Partial<ChatShellProps> = {}): ChatShellProps {
   return {
@@ -30,25 +36,37 @@ function props(over: Partial<ChatShellProps> = {}): ChatShellProps {
 
 describe('ChatShell', () => {
   it('shows the tag, name and device', () => {
-    const { container } = render(<ChatShell {...props()} />);
-    const header = container.querySelector('header.chat-header')!;
-    expect(header.querySelector('.platform-tag')!.textContent).toBe('Desktop');
-    expect(header.querySelector('.chat-header-name')!.textContent).toBe('Alice Liddell');
-    expect(header.querySelector('.chat-header-device')!.textContent).toBe('device-1');
+    render(<ChatShell {...props()} />);
+    const rail = screen.getByRole('navigation', { name: 'App' });
+    expect(within(rail).getByRole('button', { name: 'Account: Alice Liddell (Desktop)' })).toBeTruthy();
+    const account = openAccount();
+    expect(rail.contains(account)).toBe(true);
+    expect(account.querySelector('.platform-tag')!.textContent).toBe('Desktop');
+    expect(account.querySelector('.app-account-name')!.textContent).toBe('Alice Liddell');
+    expect(account.querySelector('.app-account-device')!.textContent).toBe('device-1');
     expect(screen.getByText('body')).toBeTruthy();
   });
 
   it('leaves the device line out when the device is null', () => {
     const { container } = render(<ChatShell {...props({ device: null })} />);
-    expect(container.querySelector('.chat-header-device')).toBeNull();
+    openAccount();
+    expect(container.querySelector('.app-account-device')).toBeNull();
     expect(container.querySelector('.platform-tag')).not.toBeNull();
+  });
+
+  it('shows the unread count on the rail, none by default', () => {
+    const { rerender } = render(<ChatShell {...props()} />);
+    expect(screen.getByRole('img', { name: 'Messages' })).toBeTruthy();
+    rerender(<ChatShell {...props({ unread: 4 })} />);
+    expect(screen.getByRole('img', { name: 'Messages, 4 unread' }).textContent).toContain('4');
   });
 
   it('renders the login form when signed out, with the notice', () => {
     const onSignIn = vi.fn();
     const { container } = render(<ChatShell {...props({ signedIn: false, user: null, displayName: null, notice: 'Signed out', onSignIn })} />);
     expect(screen.queryByText('body')).toBeNull();
-    expect(container.querySelector('header')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'App' })).toBeNull();
+    expect(container.querySelector('.app-rail')).toBeNull();
     expect(screen.getByRole('status').textContent).toBe('Signed out');
     fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'bob' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
@@ -61,10 +79,13 @@ describe('ChatShell', () => {
       <ChatShell {...props({ signedIn: false, user: null, displayName: null, alwaysHeader: true, statusTestId: 'web-status', platform: 'browser', device: null })} />,
     );
     expect(screen.getByTestId('web-status').getAttribute('data-state')).toBe('online');
-    expect(container.querySelector('.chat-header-name')!.textContent).toBe('Chat Learning');
+    expect(screen.getByRole('button', { name: 'Account: Chat Learning (Browser)' })).toBeTruthy();
+    openAccount();
+    expect(container.querySelector('.app-account-name')!.textContent).toBe('Chat Learning');
     expect(container.querySelector('.platform-tag')!.textContent).toBe('Browser');
     expect(container.querySelector('.chat-avatar')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+    expect(screen.queryByRole('img', { name: /^Messages/ })).toBeNull();
     expect(screen.getByLabelText('Account name')).toBeTruthy();
   });
 
@@ -134,14 +155,22 @@ describe('ChatShell', () => {
     expect(status.querySelector('.sr-only strong')!.textContent).toBe('Alice Liddell');
   });
 
-  it('a long display name and device sit in single-line truncating elements', () => {
+  it('a long display name and device sit in single-line truncating elements inside the account popover', () => {
     const long = 'x'.repeat(200);
     const { container } = render(<ChatShell {...props({ displayName: long, device: long })} />);
-    expect(container.querySelector('.chat-header-name')!.textContent).toBe(long);
-    expect(container.querySelector('.chat-header-device')!.textContent).toBe(long);
-    // The ellipsis CSS keys on these classes (and the text column is the shrinkable parent).
-    expect(container.querySelector('.chat-header-text > .chat-header-line > strong.chat-header-name')).not.toBeNull();
-    expect(container.querySelector('.chat-header-text > span.chat-header-device')).not.toBeNull();
+    const account = openAccount();
+    expect(container.querySelector('.app-account-name')!.textContent).toBe(long);
+    expect(container.querySelector('.app-account-device')!.textContent).toBe(long);
+    // The ellipsis CSS keys on these classes (and the head's text column and the body are the shrinkable parents).
+    expect(account.querySelector('.app-account-head > .app-account-text > strong.app-account-name')).not.toBeNull();
+    expect(account.querySelector('.app-account-body > span.app-account-device')).not.toBeNull();
+  });
+
+  it('puts the banner at the bottom edge with a warning icon, after the body', () => {
+    const { container } = render(<ChatShell {...props({ banner: { text: 'Reconnecting…', tone: 'warn' } })} />);
+    const banner = container.querySelector('.chat-banner')!;
+    expect(banner.querySelector('svg.chat-banner-icon')!.getAttribute('aria-hidden')).toBe('true');
+    expect(banner.previousElementSibling!.textContent).toBe('body');
   });
 
   it('adds the rail class only when asked', () => {

@@ -96,14 +96,19 @@ id, done as a mechanical rename in the same PR.
 
 ### Step 2 — Split styles and ZaUI tokens (`refactor/chat-css-split`)
 
-- `chat.css` splits into one file per area next to its component (`thread/thread.css`, `rail.css`, `composer.css`,
-  `new-chat.css`, `login.css`, `loading.css`, `presence.css`, `shell.css`), imported by the component. Narrow/medium
-  media rules move with the area they change. `styles.css` keeps the import order theme → shell → features.
+As built (PR #155), after the owner's calls on 2026-11-13:
+
+- `chat.css` splits into eleven files, one per area, next to its component (`components/{shared,shell,rail,attachment,
+  new-chat,loading,login,presence}.css`, `components/thread/{thread,composer}.css`, `web/tab-notice.css`). `styles.css`
+  imports `theme.css` and then every one of them in one explicit order; components do not import CSS. Narrow/medium
+  media rules move with the area they change.
 - `theme.css` renames tokens to the ZaUI names the canvas uses (`--background`, `--surface`, `--surface-selected`,
   `--surface-pressed`, `--divider`, `--text-primary`, `--text-tertiary`, `--brand`, `--danger`, `--success`,
-  `--link`, …) with values copied by hand from the canvas's ZaUI `tokens.css` (no new npm dependency; builder's call). Old names stay as aliases for one step and are removed
-  at the end of step 3.
-- No visual change intended: a Playwright screenshot pass of the main screens before/after, compared by eye.
+  `--link`, …) and **keeps today's values**: "no visual change" and "copy the canvas values" conflict, so step 3 flips
+  the values to the canvas's ZaUI `tokens.css` (copied by hand, no new npm dependency). There is no alias block: every
+  consumer was rewritten in this step.
+- No visual change: 30 Playwright pixel snapshots (light, dark by OS, dark by attribute) taken before and after were
+  identical.
 
 ### Step 3 — Restyle to the canvas (`feat/chat-ui-v2-restyle`)
 

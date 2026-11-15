@@ -65,6 +65,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         tone={tone}
         statusText={statusText}
         pending={0}
+        unread={0}
         notice={snapshot.notice ?? session.notice}
         error={error ?? outage ?? session.loginError}
         busy={busy || session.signingIn}

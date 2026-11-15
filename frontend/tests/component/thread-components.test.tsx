@@ -53,6 +53,70 @@ describe('MessageList', () => {
   });
 });
 
+describe('MessageList: days, runs and the bubble', () => {
+  const now = Date.now();
+  const yesterday = now - 86_400_000;
+  const mk = (key: string, sender: string, ts: number, over: Partial<ThreadMessage> = {}): ThreadMessage => ({
+    key, clientMsgId: null, mine: false, sender, body: key, ts, state: 'sent', attachment: null, ...over,
+  });
+  // Two days, two senders: alice runs of two then bob (yesterday), alice again (today).
+  const group = [mk('a1', 'alice', yesterday), mk('a2', 'alice', yesterday + 1000), mk('b1', 'bob', yesterday + 2000), mk('a3', 'alice', now)];
+  const rows = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>('[data-testid="chat-message"]'));
+  const shownName = (row: HTMLElement) => row.querySelector('.chat-sender:not(.sr-only)')?.textContent ?? null;
+
+  it('puts one separator per day, labelled, inside the log', () => {
+    render(<MessageList messages={group} actions={{ retry: vi.fn() }} showSenders />);
+    const log = within(screen.getByRole('log', { name: 'Messages' }));
+    expect(log.getAllByRole('separator')).toHaveLength(2);
+    // Named, so a screen reader says which day starts here.
+    expect(log.getByRole('separator', { name: 'Yesterday' })).toBeTruthy();
+    expect(log.getByRole('separator', { name: 'Today' })).toBeTruthy();
+  });
+
+  it('names the sender on the first bubble of a run only, and never in a direct chat', () => {
+    const { container } = render(<MessageList messages={group} actions={{ retry: vi.fn() }} showSenders />);
+    expect(rows(container).map(shownName)).toEqual(['alice', null, 'bob', 'alice']);
+    cleanup();
+    const direct = render(<MessageList messages={group} actions={{ retry: vi.fn() }} showSenders={false} />);
+    expect(rows(direct.container).map(shownName)).toEqual([null, null, null, null]);
+  });
+
+  it('marks where a run starts and ends so only its last bubble shows the avatar', () => {
+    const { container } = render(<MessageList messages={group} actions={{ retry: vi.fn() }} showSenders />);
+    expect(rows(container).map((r) => [r.dataset.first, r.dataset.last])).toEqual([
+      ['true', 'false'],
+      ['false', 'true'],
+      ['true', 'true'],
+      ['true', 'true'],
+    ]);
+  });
+
+  it('keeps the time inside the bubble, with an empty status slot for a sent message', () => {
+    const { container } = render(<MessageList messages={[mk('a1', 'alice', now)]} actions={{ retry: vi.fn() }} showSenders />);
+    const bubble = container.querySelector('.chat-bubble')!;
+    expect(bubble.querySelector('time')).not.toBeNull();
+    expect(bubble.querySelector('.chat-status')!.textContent).toBe('');
+  });
+
+  it('says Sending inside the bubble of a pending message', () => {
+    const { container } = render(<MessageList messages={[mk('p', 'bob', now, { mine: true, state: 'pending', clientMsgId: 'p' })]} actions={{ retry: vi.fn() }} showSenders />);
+    expect(within(container.querySelector('.chat-bubble') as HTMLElement).getByText(/Sending/)).toBeTruthy();
+  });
+
+  it('keeps Not sent · Retry · Discard on a failed message, and Retry alone without a discard action', () => {
+    const failed = mk('f', 'bob', now, { mine: true, state: 'failed', clientMsgId: 'f' });
+    const { container } = render(<MessageList messages={[failed]} actions={{ retry: vi.fn(), discard: vi.fn() }} showSenders />);
+    expect(container.textContent).toContain('Not sent');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeTruthy();
+    cleanup();
+    const browser = render(<MessageList messages={[failed]} actions={{ retry: vi.fn() }} showSenders />);
+    expect(browser.container.textContent).toContain('Not sent');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+  });
+});
+
 describe('ThreadHeader', () => {
   const props = { convId: 4, title: 'alice', kind: 'direct' as const, memberCount: null, presence: true };
 
@@ -67,6 +131,26 @@ describe('ThreadHeader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to conversations' }));
     expect(onBack).toHaveBeenCalledOnce();
   });
+
+  it('describes Back with the unread count elsewhere, capped at 99+, and with nothing for 0 or none', () => {
+    const back = () => screen.getByRole('button', { name: 'Back to conversations' });
+    const described = () => {
+      const id = back().getAttribute('aria-describedby');
+      return id ? document.getElementById(id)?.textContent : null;
+    };
+    const { rerender, container } = render(<ThreadHeader {...props} onBack={() => {}} backUnread={3} />);
+    expect(described()).toBe('3 unread');
+    expect(container.querySelector('.chat-back-badge')!.textContent).toBe('3');
+    rerender(<ThreadHeader {...props} onBack={() => {}} backUnread={120} />);
+    expect(described()).toBe('99+ unread');
+    expect(container.querySelector('.chat-back-badge')!.textContent).toBe('99+');
+    rerender(<ThreadHeader {...props} onBack={() => {}} backUnread={0} />);
+    expect(back().hasAttribute('aria-describedby')).toBe(false);
+    expect(container.querySelector('.chat-back-badge')).toBeNull();
+    rerender(<ThreadHeader {...props} onBack={() => {}} />);
+    expect(back().hasAttribute('aria-describedby')).toBe(false);
+    expect(container.querySelector('.chat-back-badge')).toBeNull();
+  });
 });
 
 describe('ComposerView', () => {
@@ -75,6 +159,9 @@ describe('ComposerView', () => {
   const box = () => screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
 
   it('enables Send only for a draft with text', () => {
+    render(<ComposerView {...base} draft="" />);
+    expect(send().disabled).toBe(true);
+    cleanup();
     render(<ComposerView {...base} draft="  " />);
     expect(send().disabled).toBe(true);
     cleanup();

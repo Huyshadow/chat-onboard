@@ -19,6 +19,21 @@ describe('login form', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Alice', ' pass word ');
   });
 
+  it('shows and hides the password with the eye button, and submits it either way', () => {
+    const onSubmit = vi.fn();
+    render(<LoginForm platform="browser" busy={false} error={null} notice={null} onSubmit={onSubmit} />);
+    const password = screen.getByLabelText('Password') as HTMLInputElement;
+    fireEvent.change(password, { target: { value: 'secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(password.type).toBe('text');
+    expect(screen.getByRole('button', { name: 'Hide password' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(password.type).toBe('password');
+    fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'alice' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('alice', 'secret');
+  });
+
   it('is disabled and says so while busy', () => {
     render(<LoginForm platform="desktop" busy error={null} notice={null} onSubmit={() => undefined} />);
     expect((screen.getByRole('button', { name: 'Signing in…' }) as HTMLButtonElement).disabled).toBe(true);

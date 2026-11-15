@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
+import { useId } from 'react';
+import { usePopover } from '../hooks/usePopover';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
 
@@ -8,48 +9,16 @@ const CHOICES: readonly { value: ThemeChoice; label: string }[] = [
   { value: 'dark', label: 'Dark' },
 ];
 
+/** Focus goes to the checked radio on open. */
+const checkedRadio = (popover: HTMLElement) => popover.querySelector<HTMLInputElement>('input:checked');
+
 /** A gear button that opens a small "Theme" popover. A radio group, so more settings can join it later. */
 export function ThemeMenu({ value, onChange, error = null }: { value: ThemeChoice; onChange(theme: ThemeChoice): void; error?: string | null }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const popover = useRef<HTMLDivElement>(null);
+  const { open, toggle, button, popover, rootProps } = usePopover(checkedRadio);
   const titleId = useId();
 
-  // Focus goes to the checked radio on open.
-  useEffect(() => {
-    if (open) popover.current?.querySelector<HTMLInputElement>('input:checked')?.focus();
-  }, [open]);
-
-  // An outside click closes it.
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
-
-  function closeAndReturn() {
-    setOpen(false);
-    button.current?.focus();
-  }
-
-  function onKeyDown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && open) {
-      event.stopPropagation();
-      closeAndReturn();
-    }
-  }
-
-  // Focus leaving the whole control (not moving between its button and radios) closes it.
-  function onBlur(event: FocusEvent) {
-    if (open && !root.current?.contains(event.relatedTarget as Node | null) && event.relatedTarget !== null) setOpen(false);
-  }
-
   return (
-    <div className="theme-menu" ref={root} onKeyDown={onKeyDown} onBlur={onBlur}>
+    <div className="theme-menu" {...rootProps}>
       <button
         ref={button}
         type="button"
@@ -58,7 +27,7 @@ export function ThemeMenu({ value, onChange, error = null }: { value: ThemeChoic
         title="Settings"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
       >
         <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="10" cy="10" r="2.6" />

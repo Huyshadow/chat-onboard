@@ -62,7 +62,7 @@ describe('TabNotice', () => {
 
   it('sits in the shell frame: the Browser tag is in the header', () => {
     const { container } = render(<TabNotice variant="elsewhere" onUseHere={noop} onReload={noop} />);
-    expect(container.querySelector('.chat-header .platform-tag')!.textContent).toBe('Browser');
+    expect(container.querySelector('.tab-notice-bar .platform-tag')!.textContent).toBe('Browser');
   });
 
   it('the theme menu is present and a pick is applied and remembered', () => {

@@ -1,9 +1,27 @@
 /* Other-tab screens: the shell's frame with a card in the middle. Drawn by web/TabNotice. */
 
-/* The shell's frame with a card in the middle: the same header (tag, theme menu), the same tokens. */
+/* The shell's frame with a card in the middle: a top bar (name, tag, theme menu) and the same tokens. */
 .chat.tab-notice {
   display: flex;
   flex-direction: column;
+}
+.tab-notice-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 56px;
+  flex-shrink: 0;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+}
+.tab-notice-title {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+}
+.tab-notice-bar .theme-menu {
+  margin-left: auto;
 }
 .tab-notice-body {
   flex: 1;
@@ -20,8 +38,8 @@
   width: min(100%, 420px);
   padding: var(--space-6) var(--space-5);
   text-align: center;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  background: var(--surface);
+  border: 1px solid var(--divider);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
 }
@@ -31,11 +49,10 @@
   width: 72px;
   height: 72px;
   border-radius: 24px;
-  background: var(--accent-subtle);
-  color: var(--accent-subtle-fg);
+  background: var(--surface-highlight);
+  color: var(--brand);
 }
 .tab-notice-card[data-variant='error'] .tab-notice-mark {
-  background: var(--danger-subtle);
   color: var(--danger);
 }
 .tab-notice-card [role='status'] {
@@ -49,16 +66,16 @@
   line-height: 28px;
 }
 .tab-notice-card p {
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font-size: var(--text-md);
   line-height: 20px;
 }
 .tab-notice-card p[role='alert'] {
   padding: 10px 14px;
-  border: 1px solid var(--danger-line);
+  border: 1px solid var(--border-danger);
   border-radius: var(--radius-md);
-  background: var(--danger-subtle);
-  color: var(--danger);
+  background: var(--surface);
+  color: var(--danger-text);
 }
 .tab-notice-card .btn-primary {
   min-height: 44px;

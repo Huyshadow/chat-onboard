@@ -4,6 +4,7 @@ import type { DirectoryPort } from '../features/chat/application/directory-port'
 import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
 import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';
+import { totalUnread } from '../features/chat/presentation/utils/rail-rows';
 import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
 import { BrowserThread, type ThreadControls } from './BrowserThread';
 
@@ -53,13 +54,14 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
           </div>
         </div>
       ) : (
-        <BrowserThread snapshot={snapshot} selected={selected} busy={busy} controls={controls} onBack={() => select(undefined)}
+        <BrowserThread snapshot={snapshot} selected={selected} busy={busy} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
           conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}
       {creating && (
         <NewConversationDialog
           directory={directory}
           directChats={directChats}
+          presence={presence}
           onClose={() => setCreating(false)}
           onOpen={(convId) => {
             noteCreated(convId);

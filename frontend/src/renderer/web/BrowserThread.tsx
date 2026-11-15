@@ -20,21 +20,22 @@ interface BrowserThreadProps {
   busy: boolean;
   controls: ThreadControls;
   onBack(): void;
+  /** Unread messages in the other conversations, badged on Back. */
+  backUnread?: number | undefined;
 }
 
-export function BrowserThread({ snapshot, selected, conversation, busy, controls, onBack }: BrowserThreadProps) {
+export function BrowserThread({ snapshot, selected, conversation, busy, controls, onBack, backUnread }: BrowserThreadProps) {
   const { title, kind, memberCount, presence } = conversation;
   const { draft, setDraft, act, send } = controls;
   const messages = snapshot.messages.filter((m) => m.convId === selected).map((m) => fromChatViewMessage(m, snapshot.user));
   return (
     <section className="chat-conv" aria-label="Conversation">
-      <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} />
+      <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
       <MessageList
         messages={messages}
         actions={{ retry: (clientMsgId) => void act({ type: 'retry', clientMsgId }) }}
         busy={busy}
-        // Kept as today until step 3 hides them in direct chats, like the desktop.
-        showSenders
+        showSenders={kind !== 'direct'}
         emptyText="No messages yet. Say hello!"
       />
       <div className="chat-dock">

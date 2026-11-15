@@ -28,9 +28,11 @@ export interface ConversationViewProps {
   memberCount?: number | null;
   /** Whether the other person of a direct chat is online; undefined until the account service has answered. */
   presence?: boolean | undefined;
+  /** Unread messages in the other conversations, badged on Back. */
+  backUnread?: number | undefined;
 }
 
-export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence, backUnread }: ConversationViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
   // Bumped each time chat comes back online: an image that failed while offline gets another try.
@@ -81,7 +83,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
 
   return (
     <section aria-label={title ?? `Conversation ${convId}`} className="chat-conv">
-      <ThreadHeader convId={convId} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} />
+      <ThreadHeader convId={convId} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
       <MessageList
         messages={threadMessages}
         actions={actions}

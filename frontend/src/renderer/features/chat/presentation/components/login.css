@@ -13,7 +13,7 @@
   flex-direction: column;
   justify-content: space-between;
   padding: 48px;
-  background: var(--bg-subtle);
+  background: var(--surface);
   border-right: 1px solid var(--divider);
 }
 .chat-login-brand {
@@ -30,7 +30,7 @@
   height: 40px;
   border-radius: var(--radius-md);
   background: var(--brand);
-  color: #ffffff;
+  color: var(--text-on-color);
 }
 .chat-login-bubbles {
   display: grid;
@@ -93,7 +93,7 @@
 .chat-login-intro p {
   font-size: var(--text-md);
   line-height: 20px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 .chat-login .chat-signin label {
   display: grid;
@@ -115,6 +115,41 @@
 .chat-login .chat-signin input:focus {
   outline: 0;
 }
+/* The password field with its show / hide eye inside the right edge; its label and field stack as the others do. */
+.chat-login .chat-signin .chat-field {
+  display: grid;
+  gap: 6px;
+}
+.chat-password {
+  position: relative;
+  display: grid;
+}
+.chat-login .chat-signin .chat-password input {
+  padding-right: 48px;
+}
+.chat-password-eye {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 40px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-tertiary);
+  transform: translateY(-50%);
+}
+.chat-password-eye:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.chat-password-eye:focus-visible {
+  outline: 2px solid var(--border-selected);
+  outline-offset: -2px;
+}
 .chat-login .chat-signin input:focus-visible {
   outline: 2px solid var(--border-selected);
   outline-offset: 2px;
@@ -127,9 +162,9 @@
   line-height: 20px;
 }
 .chat-login .chat-signin [role='status'] {
-  border: 1px solid var(--info-line);
-  background: var(--accent-subtle);
-  color: var(--accent-subtle-fg);
+  border: 1px solid var(--border);
+  background: var(--surface-highlight);
+  color: var(--text-primary);
 }
 .chat-login .chat-signin .btn-primary {
   min-height: 48px;
@@ -145,7 +180,7 @@
 .chat-login-note {
   font-size: 13px;
   line-height: 18px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 @media (max-width: 900px) {

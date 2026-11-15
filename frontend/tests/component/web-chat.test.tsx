@@ -88,8 +88,11 @@ describe('browser chat screen', () => {
     answer({ user: ALICE, notice: null });
     await screen.findByRole('button', { name: /Conversation 1\b/ });
     expect(configured).toEqual([{ type: 'configure', user: 'alice' }]);
-    // The shell shows the name in the header and again in the status reading for screen readers.
-    expect(document.querySelector('.chat-header-name')!.textContent).toBe('Alice');
+    // The rail names the account on its button and in its popover, and again in the status reading for screen readers.
+    fireEvent.click(screen.getByRole('button', { name: 'Account: Alice (Browser)' }));
+    expect(document.querySelector('.app-account-name')!.textContent).toBe('Alice');
+    // The browser keeps no read state: the rail shows Messages with no count.
+    expect(screen.getByRole('img', { name: 'Messages' }).querySelector('.app-rail-badge')).toBeNull();
   });
 
   it('never flashes the login form at a restored session while the chat opens', async () => {
@@ -203,25 +206,29 @@ describe('browser chat screen', () => {
   });
 
   const withDevice = (device: string | null): WebChatSnapshot => ({ ...online, device });
+  // The tag and the device are in the account popover on the rail.
+  const openAccount = () => fireEvent.click(screen.getByRole('button', { name: /^Account: / }));
   const restoredAlice = () => anonymous({ session: async () => ({ user: ALICE, notice: null }) });
 
   it('shows the Browser tag and the device from the snapshot', async () => {
     const api: Api = { snapshot: async () => withDevice('web-device-1'), action: async () => withDevice('web-device-1') };
     const { container } = render(<WebChat createDirectory={noDirectory} access={access(api)} auth={restoredAlice()} pollMs={60_000} />);
     await screen.findByRole('button', { name: /Conversation 1\b/ });
+    openAccount();
     const tag = container.querySelector('.platform-tag')!;
     expect(tag.textContent).toBe('Browser');
     expect(tag.getAttribute('title')).toBe('web-device-1');
-    expect(container.querySelector('.chat-header-device')!.textContent).toBe('web-device-1');
+    expect(container.querySelector('.app-account-device')!.textContent).toBe('web-device-1');
   });
 
   it('shows the tag only before the snapshot has a device', async () => {
     const api: Api = { snapshot: async () => withDevice(null), action: async () => withDevice(null) };
     const { container } = render(<WebChat createDirectory={noDirectory} access={access(api)} auth={restoredAlice()} pollMs={60_000} />);
     await screen.findByRole('button', { name: /Conversation 1\b/ });
+    openAccount();
     expect(container.querySelector('.platform-tag')!.textContent).toBe('Browser');
     expect(container.querySelector('.platform-tag')!.hasAttribute('title')).toBe(false);
-    expect(container.querySelector('.chat-header-device')).toBeNull();
+    expect(container.querySelector('.app-account-device')).toBeNull();
   });
 
   it('updates the tag title when a later snapshot supplies the device', async () => {
@@ -229,6 +236,7 @@ describe('browser chat screen', () => {
     const api: Api = { snapshot: async () => current, action: async () => current };
     const { container } = render(<WebChat createDirectory={noDirectory} access={access(api)} auth={restoredAlice()} pollMs={20} />);
     await screen.findByRole('button', { name: /Conversation 1\b/ });
+    openAccount();
     expect(container.querySelector('.platform-tag')!.hasAttribute('title')).toBe(false);
     current = withDevice('web-device-2');
     await waitFor(() => expect(container.querySelector('.platform-tag')!.getAttribute('title')).toBe('web-device-2'));
@@ -301,6 +309,24 @@ describe('browser chat screen', () => {
       expect(thread.getByText('Direct message')).toBeTruthy();
       fireEvent.click(thread.getByRole('button', { name: 'Back to conversations' }));
       await waitFor(() => expect(container.querySelector<HTMLElement>('.chat-layout')!.dataset.pane).toBe('list'));
+    });
+
+    it('names senders in a group thread but not in a direct one', async () => {
+      const both: WebChatSnapshot = {
+        ...online, conversations: [1, 5],
+        messages: [
+          { key: '1:1', convId: 1, seq: 1, sender: 'bob', body: 'hi alice', ts: Date.now(), state: 'sent', attachment: null },
+          { key: '5:1', convId: 5, seq: 1, sender: 'carol', body: 'hike on sunday', ts: Date.now(), state: 'sent', attachment: null },
+        ],
+      };
+      render(<WebChat createDirectory={() => stub({ conversations: async () => ok({ items: titled }) })} access={access(staticApi(both))} auth={restored()} pollMs={60_000} />);
+      const names = () => Array.from(document.querySelectorAll('.chat-messages .chat-sender:not(.sr-only)')).map((n) => n.textContent);
+      fireEvent.click(await screen.findByRole('button', { name: /Bob Tran/ }));
+      await within(await screen.findByRole('log', { name: 'Messages' })).findByText('hi alice');
+      expect(names()).toEqual([]);
+      fireEvent.click(list().getByRole('button', { name: /Weekend hike/ }));
+      await within(screen.getByRole('log', { name: 'Messages' })).findByText('hike on sunday');
+      expect(names()).toEqual(['carol']);
     });
 
     it('New chat opens the dialog, creates a chat and selects it, and a send goes into it', async () => {

@@ -1,0 +1,278 @@
+/* The app rail, as the canvas draws it: a 64px strip on the left (brand blue in light, --surface with a --divider edge
+   in dark) with the account, Messages, and the theme menu and Sign out at the bottom. Below 760px it is the list pane's
+   brand-blue top app bar (avatar, "Messages", theme, sign out). Drawn by AppRail; the rail tokens live in theme.css. */
+
+.app-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: var(--space-4) 0;
+  background: var(--rail-bg);
+  border-right: 1px solid var(--rail-edge);
+  color: var(--rail-icon);
+}
+.app-rail-gap {
+  flex-grow: 1;
+}
+
+/* --- Account: the avatar button and its card --------------------------------------------------------- */
+
+.app-account {
+  position: relative;
+  margin-bottom: var(--space-4);
+}
+.app-account-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+.app-account-btn:hover {
+  background: var(--rail-hover);
+}
+.app-account-btn:focus-visible {
+  outline: 2px solid var(--rail-avatar-ring);
+  outline-offset: 2px;
+}
+.app-account-status {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.app-account-status .chat-avatar {
+  width: 44px;
+  height: 44px;
+  border: 2px solid var(--rail-avatar-ring);
+  background: var(--hue-4-bg);
+  color: var(--hue-4-fg);
+  font-size: 17px;
+}
+/* The connection state on the avatar: the dot's colour is the sighted reading, its words are the button's description. */
+.app-account-status > .status-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--rail-bg);
+}
+
+/* The card opens beside the rail, at the top of the window. */
+.app-account-card {
+  position: absolute;
+  top: 0;
+  left: calc(100% + var(--space-3));
+  z-index: 20;
+  display: grid;
+  width: min(300px, calc(100vw - 88px));
+  overflow: hidden;
+  border: 1px solid var(--popover-line);
+  border-radius: var(--radius-lg);
+  background: var(--popover-bg);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+  text-align: left;
+}
+.app-account-card:focus-visible {
+  outline: 2px solid var(--border-selected);
+  outline-offset: 2px;
+}
+/* The head: a brand-tinted band with the avatar, the name and which app this is. */
+.app-account-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--popover-head);
+}
+.app-account-head .app-account-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-pill);
+  background: var(--hue-4-bg);
+  color: var(--hue-4-fg);
+  font-size: 19px;
+}
+/* The name and the device can be long: they keep one line each and truncate. */
+.app-account-text {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.app-account-name {
+  max-width: 100%;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.app-account-name,
+.app-account-device {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The body: how the connection is, then the device this session runs on. */
+.app-account-body {
+  display: grid;
+  gap: 6px;
+  padding: var(--space-3) var(--space-4) 14px;
+  border-top: 1px solid var(--popover-line);
+}
+.app-account-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 14px;
+  line-height: 20px;
+}
+.app-account-device {
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* --- Messages: where you are, and how much is unread ----------------------------------------------- */
+
+.app-rail-messages {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-md);
+  background: var(--rail-current-bg);
+  color: var(--rail-current-icon);
+}
+/* The title is the phone app bar's; the rail shows the icon alone. */
+.app-rail-title {
+  display: none;
+}
+.app-rail-badge {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 2px solid var(--rail-bg);
+  border-radius: var(--radius-full);
+  background: var(--badge);
+  color: var(--badge-fg);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  text-align: center;
+}
+
+/* --- The theme gear and Sign out ------------------------------------------------------------------- */
+
+.app-rail .chat-rail-btn {
+  width: 48px;
+  min-height: 48px;
+  height: 48px;
+  border-radius: var(--radius-md);
+  color: var(--rail-icon);
+}
+.app-rail .chat-rail-btn:hover:not(:disabled) {
+  background: var(--rail-hover);
+}
+.app-rail .chat-rail-btn:focus-visible {
+  outline-color: var(--rail-avatar-ring);
+}
+.app-rail .chat-rail-btn svg {
+  width: 24px;
+  height: 24px;
+}
+/* The theme popover opens beside the rail, up from the gear. */
+.app-rail .theme-popover {
+  top: auto;
+  right: auto;
+  bottom: 0;
+  left: calc(100% + var(--space-3));
+  color: var(--text-primary);
+}
+
+/* --- Phone width: the list pane's top app bar ------------------------------------------------------ */
+
+@media (max-width: 760px) {
+  .app-rail {
+    /* Brand blue in both themes, as the Mobile artboard draws the bars. */
+    --rail-bg: var(--brand);
+    --rail-icon: var(--icon-on-color);
+    --rail-current-bg: transparent;
+    --rail-current-icon: var(--text-on-color);
+    --rail-hover: var(--white-a20);
+    --rail-avatar-ring: var(--white-a80);
+    flex-direction: row;
+    gap: var(--space-1);
+    height: 56px;
+    padding: 0 var(--space-2) 0 var(--space-3);
+    border-right: 0;
+  }
+  .app-account {
+    margin-bottom: 0;
+  }
+  .app-account-btn,
+  .app-account-status,
+  .app-account-status .chat-avatar {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+  /* The card opens under the avatar. */
+  .app-account-card {
+    top: calc(100% + var(--space-2));
+    left: 0;
+    width: min(280px, calc(100vw - 24px));
+  }
+  .app-rail-messages {
+    display: flex;
+    gap: var(--space-2);
+    width: auto;
+    min-width: 0;
+    height: auto;
+    padding-left: var(--space-2);
+  }
+  .app-rail-messages > svg {
+    display: none;
+  }
+  .app-rail-title {
+    display: block;
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 24px;
+  }
+  .app-rail-badge {
+    position: static;
+    border: 0;
+    line-height: 18px;
+  }
+  .app-rail .chat-rail-btn {
+    width: 44px;
+    min-height: 44px;
+    height: 44px;
+  }
+  .app-rail .theme-popover {
+    top: calc(100% + var(--space-2));
+    right: 0;
+    bottom: auto;
+    left: auto;
+  }
+}
