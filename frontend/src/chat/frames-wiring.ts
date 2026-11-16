@@ -136,7 +136,8 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
   const learn = (rows: ReactRecord[]) => {
     for (const r of rows) keys.set(r.reactId, r.reactKey);
   };
-  if (catalogue) await catalogue.reacts().then(learn, () => undefined);
+  // Loaded in the background: a slow or restarting DB must not hold the session's start (the seeded six cover it).
+  void catalogue?.reacts().then(learn, () => undefined);
   const engine = createFrameEngine({
     actor: { userId: deps.user, deviceId: deps.device },
     server: link.server,

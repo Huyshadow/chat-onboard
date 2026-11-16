@@ -2,6 +2,7 @@
 import { CASES, type Check } from '../../contract/chat-persistence/cases';
 import { createIndexedDbBackend } from '../../contract/chat-persistence/indexeddb-backend';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
+import { CHAT_DB_VERSION } from '../../../src/chat/adapters/storage/indexeddb-schema';
 import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { createLogger } from '../../../src/platform/logger';
 
@@ -36,7 +37,8 @@ const BROWSER_ONLY: { name: string; run(): Promise<void> }[] = [
       let closed = false;
       store.onClosed(() => { closed = true; });
       const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open(dbName, 2);
+        // One past the store's own version: a real upgrade, whatever version the store is at.
+        const request = indexedDB.open(dbName, CHAT_DB_VERSION + 1);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
         request.onblocked = () => reject(new Error('upgrade blocked: the store did not close on versionchange'));

@@ -6,6 +6,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { FrameType } from '../../src/chat/adapters/server/frame';
 import { fakeServer } from '../helpers/fake-cs';
 import { chatPid, collectLogs, dbPid, launchApp, signInDesktop, type DesktopWindow } from './helpers';
+import { SCHEMA_VERSION } from '../../src/db/adapters/sqlite/schema';
 
 type Pids = (app: ElectronApplication) => Promise<number | null>;
 
@@ -79,10 +80,19 @@ test.describe('DB process', () => {
       }))).toEqual(['current SQLite draft']);
       const dir = await identityDir(one.userDataDir);
       await one.app.close();
-      // Recreate the two import-only tables in a real encrypted profile to exercise the v2 upgrade.
+      // Turn the real encrypted profile back into a v2 one: drop what v4 (reactions, offline list) and v5
+      // (multi-react) added, and recreate the two import-only tables, so the relaunch runs every upgrade step.
       const raw = new DatabaseSync(path.join(dir, 'chat.db'));
       try {
-        raw.exec('CREATE TABLE draft_tombstones (conv_id INTEGER PRIMARY KEY); CREATE TABLE draft_migration (id INTEGER PRIMARY KEY CHECK (id=1), complete INTEGER NOT NULL CHECK (complete IN (0,1))); PRAGMA user_version=2');
+        raw.exec(`BEGIN;
+          DROP TABLE message_reacts; DROP TABLE members; DROP TABLE conversations; DROP TABLE reacts;
+          ALTER TABLE messages DROP COLUMN reacts_base_rev; ALTER TABLE messages DROP COLUMN reaction_rev;
+          ALTER TABLE messages DROP COLUMN frame_rev; ALTER TABLE messages DROP COLUMN frame_id;
+          ALTER TABLE conv_state DROP COLUMN event_cursor;
+          CREATE TABLE draft_tombstones (conv_id INTEGER PRIMARY KEY);
+          CREATE TABLE draft_migration (id INTEGER PRIMARY KEY CHECK (id=1), complete INTEGER NOT NULL CHECK (complete IN (0,1)));
+          PRAGMA user_version=2;
+          COMMIT;`);
       } finally { raw.close(); }
       const oldState = '{"version":3,"convs":{},"outbox":[],"lastClientId":0,"recentRequests":[]}';
       const oldHistory = '{"convId":1,"seq":1,"body":"old source stays alone"}\n';
@@ -105,7 +115,7 @@ test.describe('DB process', () => {
       const settings = JSON.parse(await readFile(path.join(one.userDataDir, 'settings.json'), 'utf8'));
       expect(settings.version).toBe(7);
       const upgraded = new DatabaseSync(path.join(dir, 'chat.db'));
-      try { expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 }); }
+      try { expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION }); }
       finally { upgraded.close(); }
     } finally {
       await active.close().catch(() => {});

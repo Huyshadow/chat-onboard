@@ -447,7 +447,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
       for (const id of covers) notSaved.delete(id);
       if (notSaved.delete(e.clientMsgId)) deps.changed(e.convId);
-      if (entry) deps.stage?.(entry, 'saved', { convId: e.convId });
+      // Sent beside its save (proposal cases 1-3): its ACK may have come first and taken it out of the outbox.
+      deps.stage?.(entry ?? { ...e, state: 'pending' }, 'saved', { convId: e.convId });
       pump(e.convId);
       return true;
     },
