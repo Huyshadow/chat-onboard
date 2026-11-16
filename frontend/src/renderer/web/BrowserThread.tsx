@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
@@ -7,6 +7,7 @@ import { ComposerView } from '../features/chat/presentation/components/thread/Co
 import { MessageList } from '../features/chat/presentation/components/thread/MessageList';
 import type { RowActions } from '../features/chat/presentation/components/thread/MessageRow';
 import { ThreadHeader } from '../features/chat/presentation/components/thread/ThreadHeader';
+import { useScrollAnchor } from '../features/chat/presentation/hooks/useScrollAnchor';
 import { webMediaUrl } from '../features/chat/presentation/utils/attachment-display';
 import { fromChatViewMessage } from '../features/chat/presentation/utils/thread-message';
 import { chatMessageFor } from '../features/chat/presentation/utils/ui-copy';
@@ -50,7 +51,15 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   // Why a pick was turned away before it reached the Worker; the Worker's own refusals show in the shell's alert.
   const [pickError, setPickError] = useState<string | null>(null);
   useEffect(() => setPickError(null), [selected]);
-  const messages = snapshot.messages.filter((m) => m.convId === selected).map((m) => fromChatViewMessage(m, snapshot.user));
+  const messages = useMemo(
+    () => snapshot.messages.filter((m) => m.convId === selected).map((m) => fromChatViewMessage(m, snapshot.user)),
+    [snapshot.messages, snapshot.user, selected],
+  );
+  // Like the desktop: a reader at the bottom follows new messages; one scrolled up to read stays put.
+  const list = useRef<HTMLOListElement>(null);
+  const scroll = useScrollAnchor(list);
+  // The receipt line under my last message adds height too, without the messages changing.
+  useLayoutEffect(() => scroll.settle(), [messages, snapshot.receipts, scroll]);
 
   // Rows are memoized on their actions, so these must keep one identity; `act` itself is new on every render.
   const latestAct = useRef(act);
@@ -63,7 +72,8 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
     save: download,
     mediaUrl: webMediaUrl,
     saveLabel: 'Download',
-  }), []);
+    onMediaLoad: scroll.onMediaLoad,
+  }), [scroll]);
 
   function onPick(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -91,6 +101,8 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
           busy={busy}
           showSenders={kind !== 'direct'}
           emptyText="No messages yet. Say hello!"
+          listRef={list}
+          onScroll={scroll.onScroll}
         />
       </FrameCatalogue.Provider>
       <div className="chat-dock">

@@ -90,6 +90,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           {m.reacts && <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} />}
           {m.frameTarget && actions.react && (
             <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}
+              myKey={m.reacts?.rows.filter((r) => r.userId === m.viewer).sort((a, b) => b.count - a.count)[0]?.reactKey}
               onTap={(reactId) => actions.react!(m.frameTarget!.convId, m.frameTarget!.seq, reactId)}
               onClear={() => actions.clearReacts?.(m.frameTarget!.convId, m.frameTarget!.seq)} />
           )}

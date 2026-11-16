@@ -244,6 +244,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       frames: frames.engine,
       submission: messageSubmission,
       knownRequest: (key) => ids.recent.get(key),
+      // At most RECENT_REQUESTS entries; an older send loses its key and is keyed by its clientMsgId again.
+      requestOf: (clientMsgId) => [...ids.recent].find(([, id]) => id === clientMsgId)?.[0],
       connected: () => connected(conn),
       mediaAvailable: () => media !== undefined && conn.mediaBase !== null,
       inspectAttachment: media ? media.wiring.inspect(media.sources, isCurrent) : async () => null,

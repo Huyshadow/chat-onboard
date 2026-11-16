@@ -112,6 +112,13 @@ describe('worker chat api', () => {
     expect((await api.snapshot(1)).messages.map((m) => [m.key, m.state])).toEqual([['1:1', 'sent'], ['p1', 'sent'], ['1:3', 'sent']]);
   });
 
+  it('keeps the request key of a send of mine, so the page can match the bubble it drew on Send', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([{ ...pendingView('p1'), requestKey: 'rk-1' }]));
+    worker.emit({ type: 'delta', upsert: [{ ...view(stored(2)), key: 'p1', sender: 'alice', requestKey: 'rk-1' }], remove: [] });
+    expect((await api.snapshot(1)).messages.map((m) => [m.key, m.state, m.requestKey])).toEqual([['p1', 'sent', 'rk-1']]);
+  });
+
   it('drops removed keys', async () => {
     const { worker, api } = setup();
     worker.emit(snapshotMessage([view(stored(1)), pendingView('p1')]));

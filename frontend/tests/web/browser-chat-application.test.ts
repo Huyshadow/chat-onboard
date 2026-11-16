@@ -109,11 +109,32 @@ describe('browser chat coordinator', () => {
     const sending = f.coordinator.act({ type: 'send', body: 'hi' });
     const drawn = f.last().snapshot.messages;
     expect(drawn.map((m) => m.body)).toEqual(['m1', 'hi']);
-    expect(drawn.at(-1)).toMatchObject({ key: 'l:key-1', convId: 1, seq: null, sender: 'alice', state: 'pending' });
-    const saved: ChatViewMessage = { key: 'c1', convId: 1, seq: null, sender: 'alice', body: 'hi', ts: 2, state: 'pending', attachment: null };
+    expect(drawn.at(-1)).toMatchObject({ key: 'l:key-1', requestKey: 'key-1', convId: 1, seq: null, sender: 'alice', state: 'pending' });
+    const saved: ChatViewMessage = { key: 'c1', requestKey: 'key-1', convId: 1, seq: null, sender: 'alice', body: 'hi', ts: 2, state: 'pending', attachment: null };
     f.actions[0]!.reply.resolve({ ...online([1], 'm1'), messages: [...online([1], 'm1').messages, saved] });
     expect(await sending).toBe(true);
     expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['k', 'c1']);
+  });
+
+  it('keeps the bubble when the send is answered before its row arrives, so the row never leaves the thread', async () => {
+    const f = fixture();
+    f.coordinator.selectConversation(1);
+    const first = f.coordinator.act({ type: 'send', body: 'one' });
+    // The answer comes before the Worker's row: the bubble stays (dropping it here was the flicker on every send).
+    f.actions[0]!.reply.resolve(online([1]));
+    expect(await first).toBe(true);
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['l:key-1']);
+    // A second send while the first row is still on its way: both bubbles stay.
+    const second = f.coordinator.act({ type: 'send', body: 'two' });
+    f.actions[1]!.reply.resolve(online([1]));
+    await second;
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['l:key-1', 'l:key-2']);
+    // The first row arrives (sent, under its request key): it takes that bubble's place, and only that one's.
+    const polling = f.coordinator.poll();
+    const row: ChatViewMessage = { key: 's1', requestKey: 'key-1', convId: 1, seq: 1, sender: 'alice', body: 'one', ts: 2, state: 'sent', attachment: null };
+    f.snapshots[0]!.reply.resolve({ ...online([1]), messages: [row] });
+    await polling;
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['s1', 'l:key-2']);
   });
 
   it('a refused send takes its bubble away', async () => {

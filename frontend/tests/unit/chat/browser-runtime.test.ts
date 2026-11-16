@@ -477,6 +477,19 @@ describe('browser runtime', () => {
     expect(mine[0]).toMatchObject({ convId: 1, seq: 1, sender: USER, state: 'sent' });
   });
 
+  it('a send carries its request key on every row the page gets for it, so the page keeps one row', async () => {
+    const t = await setup();
+    const p = t.peer();
+    t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'status online');
+    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', requestKey: 'req-1' } });
+    await waitFor(() => viewOf(p.posted).some((m) => m.body === 'hello' && m.state === 'sent'), 'the message to be sent');
+    const rows = p.posted.flatMap((m) => (m.type === 'delta' ? m.upsert : m.type === 'snapshot' ? Object.values(m.byConv).flat() : []))
+      .filter((m) => m.body === 'hello');
+    expect(rows).not.toHaveLength(0);
+    for (const m of rows) expect(m.requestKey).toBe('req-1');
+  });
+
   it('a reload keeps history', async () => {
     const t = await setup();
     const a = t.peer();
