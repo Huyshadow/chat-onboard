@@ -8,7 +8,8 @@ export type BrowserAction =
   | { type: 'sendFile'; file: File; body: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'retry'; clientMsgId: string }
-  | { type: 'frame'; convId: number; seq: number; frameId: string | null }
+  | { type: 'react'; convId: number; seq: number; reactId: string }
+  | { type: 'clearReacts'; convId: number; seq: number }
   | { type: 'signOut' };
 
 /** How much of an upload the Worker has sent; the same shape the thread draws a bar from. */

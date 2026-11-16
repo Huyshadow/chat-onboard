@@ -1,5 +1,6 @@
 import { chromium, expect, test, type Browser } from '@playwright/test';
-import { KR1, type E2EBootstrap, type FrameSelectOp } from '../../helpers/reaction/contract';
+import { KR1, type E2EBootstrap } from '../../helpers/reaction/contract';
+import { addOp, clearOp } from '../../helpers/reaction/ops';
 import { recordCheck } from '../../helpers/reaction/report';
 import type { Actor } from '../../helpers/reaction/spec-core';
 import { startSpecWsServer, type SpecWsServer } from '../../helpers/reaction/ws-bridge';
@@ -16,21 +17,13 @@ let target: Target;
 let browser: Browser;
 let opCounter = 0;
 
-function injectSelect(actor: Actor, conv: string, seq: number, frameId: string): void {
-  const current = bridge.core.message(actor, conv, seq);
-  if (!current) throw new Error(`peer cannot see message ${conv}:${seq}`);
+/** One peer change: an add of a react, or every 5th time a clear, so the 1,000 changes mix both kinds. */
+function injectChange(actor: Actor, conv: string, seq: number, k: number): void {
   opCounter += 1;
-  const op: FrameSelectOp = {
-    schema_version: 1,
-    type: 'FRAME_SELECT',
-    op_id: `peer-op-${opCounter}`,
-    conversation_id: conv,
-    message_seq: String(seq),
-    frame_asset_id: frameId,
-    base_revision: String(current.frame_revision),
-  };
+  const id = `peer-op-${opCounter}`;
+  const op = k % 5 === 4 ? clearOp(id, seq, conv) : addOp(id, CATALOG[(seq + k) % CATALOG.length] as string, 1, seq, conv);
   const reply = bridge.inject(actor, op);
-  if (reply.type !== 'ACK' || reply.outcome !== 'APPLIED') throw new Error(`peer op ${op.op_id} not applied: ${JSON.stringify(reply)}`);
+  if (reply.type !== 'ACK' || reply.outcome !== 'APPLIED') throw new Error(`peer op ${id} not applied: ${JSON.stringify(reply)}`);
 }
 
 test.describe('KR1 DAL writes vs UI thread', () => {
@@ -65,10 +58,10 @@ test.describe('KR1 DAL writes vs UI thread', () => {
         await page.waitForTimeout(50);
       }
 
-      // 5 sequential changes per message; consecutive frames always differ, so every op is applied.
+      // 5 sequential changes per message (4 adds, then a clear), each one applied.
       const perMessage = KR1.dalWrites / MESSAGES;
       for (let seq = 1; seq <= MESSAGES; seq += 1) {
-        for (let k = 0; k < perMessage; k += 1) injectSelect(PEER, CONV, seq, CATALOG[(seq + k) % CATALOG.length] as string);
+        for (let k = 0; k < perMessage; k += 1) injectChange(PEER, CONV, seq, k);
       }
 
       const start = await page.evaluate(() => performance.now());

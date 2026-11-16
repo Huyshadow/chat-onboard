@@ -52,12 +52,12 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
         : { type: 'catchUpRejected', convId: payload.conv_id, retryable: payload.code === 'retry' };
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
-    case FrameType.FrameAck:
-    case FrameType.FrameReject:
+    case FrameType.ReactAck:
+    case FrameType.ReactReject:
     case FrameType.Event:
     case FrameType.EventSyncResult:
     case FrameType.ReactsResult:
-      return null; // The frame path's (frames-link.ts, frames-wiring.ts); never the chat engine's.
+      return null; // The react path's (frames-link.ts, frames-wiring.ts); never the chat engine's.
   }
 }
 

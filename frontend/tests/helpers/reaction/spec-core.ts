@@ -1,4 +1,4 @@
-import type { AckFrame, RejectCode, RejectFrame, ServerEvent, WireOp } from './contract';
+import { KR1, type AckFrame, type RejectCode, type RejectFrame, type ServerEvent, type WireOp } from './contract';
 
 export interface Actor {
   userId: string;
@@ -6,11 +6,6 @@ export interface Actor {
 }
 
 type Outcome = 'APPLIED' | 'NOOP' | RejectCode;
-
-interface FrameState {
-  frameId: string | null;
-  revision: number;
-}
 
 interface Received {
   actor: Actor;
@@ -23,53 +18,54 @@ interface Conversation {
   members: Set<string>;
   messageCount: number;
   eventCount: number;
-  // Recalled message seqs: their frame is cleared and frame ops on them are UNKNOWN_MESSAGE.
+  // Recalled message seqs: their reacts are dropped and react ops on them are UNKNOWN_MESSAGE.
   recalled: Set<number>;
+}
+
+/** A message's reacts on the server: user -> react key -> count, and the revision (+1 per accepted add or clear). */
+export interface ServerReacts {
+  counts: Map<string, Map<string, number>>;
+  revision: number;
 }
 
 export interface SpecCore {
   addMember(convId: string, userId: string): void;
-  // The member leaves: they lose access, and a frame they own opens to any member.
   removeMember(convId: string, userId: string): void;
-  // Recall clears the message's frame and owner; its revision stays (as messages.reaction_revision does).
+  // Recall drops the message's reacts; its revision stays (as messages.reaction_revision does).
   recall(convId: string, seq: number): void;
   seedMessages(convId: string, count: number): void;
   isMember(actor: Actor, convId: string): boolean;
   apply(actor: Actor, op: WireOp, at: number): { reply: AckFrame | RejectFrame; event?: ServerEvent };
   eventsAfter(actor: Actor, convId: string, after: number, through: number, limit: number): ServerEvent[];
   highWater(convId: string): number;
-  message(actor: Actor, convId: string, seq: number): { frame_asset_id: string | null; frame_revision: number } | null;
+  /** A message as a history page carries it: every member's counts and the revision. Null for a non-member. */
+  message(actor: Actor, convId: string, seq: number): { rows: { userId: string; reactKey: string; count: number }[]; revision: number } | null;
   inspect(): {
-    frames: Map<string, FrameState>;
-    // conv:seq -> the user who set the frame. Only they may replace or remove it while they are a member.
-    owners: Map<string, string>;
+    reacts: Map<string, ServerReacts>;
     events: ServerEvent[];
+    // op id -> times committed
     ops: Map<string, number>;
+    // user -> react key -> taps accepted (the usage report counts taps)
     usage: Map<string, Map<string, number>>;
     received: Received[];
   };
 }
 
 // "love@1" -> "love"
-function frameKeyOf(assetId: string): string {
-  const at = assetId.indexOf('@');
-  return at < 0 ? assetId : assetId.slice(0, at);
+export function reactKeyOfId(reactId: string): string {
+  const at = reactId.indexOf('@');
+  return at < 0 ? reactId : reactId.slice(0, at);
 }
 
 function fingerprint(op: WireOp): string {
-  return JSON.stringify([
-    op.conversation_id,
-    op.message_seq,
-    op.type === 'FRAME_SELECT' ? op.frame_asset_id : null,
-    op.base_revision,
-  ]);
+  return JSON.stringify([op.type, op.conversation_id, op.message_seq, op.type === 'REACT_ADD' ? [op.react_id, op.delta] : null]);
 }
 
+/** The server rules of domain/reaction Decide (MR-1), in the same order: dedupe, member, message, react, cap. */
 export function createSpecCore(catalog: string[]): SpecCore {
   const known = new Set(catalog);
   const conversations = new Map<string, Conversation>();
-  const frames = new Map<string, FrameState>();
-  const owners = new Map<string, string>();
+  const reacts = new Map<string, ServerReacts>();
   const events: ServerEvent[] = [];
   const ops = new Map<string, number>();
   const usage = new Map<string, Map<string, number>>();
@@ -85,107 +81,95 @@ export function createSpecCore(catalog: string[]): SpecCore {
     return conv;
   }
 
+  function reactsOf(key: string): ServerReacts {
+    let r = reacts.get(key);
+    if (!r) {
+      r = { counts: new Map(), revision: 0 };
+      reacts.set(key, r);
+    }
+    return r;
+  }
+
   function appendEvent(conv: Conversation, event: Omit<ServerEvent, 'schema_version' | 'type' | 'event_seq'>): ServerEvent {
     conv.eventCount += 1;
-    const full: ServerEvent = {
-      schema_version: 1,
-      type: 'EVENT',
-      event_seq: String(conv.eventCount),
-      ...event,
-    };
+    const full: ServerEvent = { schema_version: 1, type: 'EVENT', event_seq: String(conv.eventCount), ...event };
     events.push(full);
     return full;
   }
 
-  function reject(op: WireOp, code: RejectCode, current?: FrameState): RejectFrame {
-    const reply: RejectFrame = { schema_version: 1, type: 'REJECT', op_id: op.op_id, code };
-    if (current) reply.current = { frame_asset_id: current.frameId, frame_revision: String(current.revision) };
-    return reply;
-  }
+  const reject = (op: WireOp, code: RejectCode): RejectFrame => ({ schema_version: 1, type: 'REJECT', op_id: op.op_id, code });
 
   function apply(actor: Actor, op: WireOp, at: number): { reply: AckFrame | RejectFrame; event?: ServerEvent } {
     const result = decide(actor, op);
-    received.push({
-      actor: { ...actor },
-      op,
-      outcome: result.reply.type === 'ACK' ? result.reply.outcome : result.reply.code,
-      at,
-    });
+    received.push({ actor: { ...actor }, op, outcome: result.reply.type === 'ACK' ? result.reply.outcome : result.reply.code, at });
     return result;
   }
 
   function decide(actor: Actor, op: WireOp): { reply: AckFrame | RejectFrame; event?: ServerEvent } {
-    const conv = conversations.get(op.conversation_id);
-    if (!conv || !conv.members.has(actor.userId)) return { reply: reject(op, 'FORBIDDEN') };
-
-    const dedupKey = [actor.userId, actor.deviceId, op.type, op.op_id].join('\u0000');
+    // Dedupe first, so a retry always gets its first answer, even after the sender lost access.
+    const dedupKey = [actor.userId, actor.deviceId, op.op_id].join('\u0000');
     const prior = dedup.get(dedupKey);
     if (prior) {
       if (prior.fingerprint !== fingerprint(op)) return { reply: reject(op, 'ID_REUSE') };
       return { reply: { ...prior.ack } };
     }
-
-    // Owner rule, checked before the message and the revision (server Decide order): only the member who set
-    // the frame may replace or remove it. An empty frame, or one whose owner left, is open to any member.
+    const conv = conversations.get(op.conversation_id);
+    if (!conv || !conv.members.has(actor.userId)) return { reply: reject(op, 'FORBIDDEN') };
     const messageSeq = Number(op.message_seq);
-    const frameKey = `${op.conversation_id}:${messageSeq}`;
-    const state = frames.get(frameKey) ?? { frameId: null, revision: 0 };
-    const owner = owners.get(frameKey);
-    if (owner !== undefined && owner !== actor.userId && conv.members.has(owner)) {
-      return { reply: reject(op, 'FORBIDDEN', state) };
-    }
-
-    if (
-      !Number.isInteger(messageSeq) ||
-      messageSeq < 1 ||
-      messageSeq > conv.messageCount ||
-      conv.recalled.has(messageSeq)
-    ) {
+    if (!Number.isInteger(messageSeq) || messageSeq < 1 || messageSeq > conv.messageCount || conv.recalled.has(messageSeq)) {
       return { reply: reject(op, 'UNKNOWN_MESSAGE') };
     }
-    if (op.type === 'FRAME_SELECT' && !known.has(op.frame_asset_id)) {
-      return { reply: reject(op, 'UNKNOWN_FRAME') };
-    }
+    const msgKey = `${op.conversation_id}:${messageSeq}`;
+    const state = reactsOf(msgKey);
+    const mine = state.counts.get(actor.userId) ?? new Map<string, number>();
 
-    if (op.base_revision !== String(state.revision)) return { reply: reject(op, 'CONFLICT', state) };
-
-    const target = op.type === 'FRAME_SELECT' ? op.frame_asset_id : null;
-    const isNoop = state.frameId === target;
-    if (!isNoop) {
-      state.frameId = target;
-      state.revision += 1;
-      frames.set(frameKey, state);
-      if (target === null) owners.delete(frameKey);
-      else owners.set(frameKey, actor.userId);
-      if (target !== null) {
+    let reactKey: string | null = null;
+    let count = 0;
+    let noop: boolean;
+    if (op.type === 'REACT_ADD') {
+      if (!known.has(op.react_id)) return { reply: reject(op, 'UNKNOWN_FRAME') };
+      reactKey = reactKeyOfId(op.react_id);
+      const before = mine.get(reactKey) ?? 0;
+      const accepted = Math.min(Number(op.delta), Math.max(KR1.tapCap - before, 0));
+      count = before + accepted;
+      noop = accepted === 0;
+      if (!noop) {
+        mine.set(reactKey, count);
+        state.counts.set(actor.userId, mine);
         const perUser = usage.get(actor.userId) ?? new Map<string, number>();
-        const key = frameKeyOf(target);
-        perUser.set(key, (perUser.get(key) ?? 0) + 1);
+        perUser.set(reactKey, (perUser.get(reactKey) ?? 0) + accepted);
         usage.set(actor.userId, perUser);
       }
+    } else {
+      noop = mine.size === 0;
+      state.counts.delete(actor.userId);
     }
+    if (!noop) state.revision += 1;
 
     const event = appendEvent(conv, {
       conversation_id: op.conversation_id,
-      kind: op.type === 'FRAME_SELECT' ? 'frame_selected' : 'frame_removed',
+      kind: op.type === 'REACT_ADD' ? 'reaction_added' : 'reactions_cleared',
       message_seq: String(messageSeq),
       actor_user_id: actor.userId,
       actor_device_id: actor.deviceId,
       op_id: op.op_id,
-      frame_asset_id: state.frameId,
-      frame_revision: String(state.revision),
-      is_noop: isNoop,
+      react_key: reactKey,
+      count: String(count),
+      revision: String(state.revision),
+      is_noop: noop,
     });
     const ack: AckFrame = {
       schema_version: 1,
       type: 'ACK',
       op_id: op.op_id,
-      outcome: isNoop ? 'NOOP' : 'APPLIED',
+      outcome: noop ? 'NOOP' : 'APPLIED',
       conversation_id: op.conversation_id,
       message_seq: String(messageSeq),
       event_seq: event.event_seq,
-      frame_asset_id: state.frameId,
-      frame_revision: String(state.revision),
+      react_key: reactKey,
+      count: String(count),
+      revision: String(state.revision),
+      ...(reactKey !== null && count >= KR1.tapCap && { capped: true }),
     };
     dedup.set(dedupKey, { fingerprint: fingerprint(op), ack });
     ops.set(op.op_id, (ops.get(op.op_id) ?? 0) + 1);
@@ -203,10 +187,7 @@ export function createSpecCore(catalog: string[]): SpecCore {
       const conv = conversations.get(convId);
       if (!conv || seq < 1 || seq > conv.messageCount) return;
       conv.recalled.add(seq);
-      const key = `${convId}:${seq}`;
-      const state = frames.get(key);
-      if (state) state.frameId = null;
-      owners.delete(key);
+      reacts.get(`${convId}:${seq}`)?.counts.clear();
     },
     seedMessages(convId, count) {
       const conv = conversation(convId);
@@ -220,8 +201,9 @@ export function createSpecCore(catalog: string[]): SpecCore {
           actor_user_id: author,
           actor_device_id: '',
           op_id: `seed-${convId}-${conv.messageCount}`,
-          frame_asset_id: null,
-          frame_revision: '0',
+          react_key: null,
+          count: '0',
+          revision: '0',
           is_noop: false,
         });
       }
@@ -244,14 +226,14 @@ export function createSpecCore(catalog: string[]): SpecCore {
     },
     message(actor, convId, seq) {
       const conv = conversations.get(convId);
-      if (!conv || !conv.members.has(actor.userId) || !Number.isInteger(seq) || seq < 1 || seq > conv.messageCount) {
-        return null;
-      }
-      const state = frames.get(`${convId}:${seq}`);
-      return { frame_asset_id: state?.frameId ?? null, frame_revision: state?.revision ?? 0 };
+      if (!conv || !conv.members.has(actor.userId) || !Number.isInteger(seq) || seq < 1 || seq > conv.messageCount) return null;
+      const state = reacts.get(`${convId}:${seq}`);
+      const rows: { userId: string; reactKey: string; count: number }[] = [];
+      for (const [userId, perKey] of state?.counts ?? []) for (const [reactKey, count] of perKey) rows.push({ userId, reactKey, count });
+      return { rows, revision: state?.revision ?? 0 };
     },
     inspect() {
-      return { frames, owners, events, ops, usage, received };
+      return { reacts, events, ops, usage, received };
     },
   };
 }

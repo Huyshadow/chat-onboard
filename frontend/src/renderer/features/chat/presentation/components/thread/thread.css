@@ -379,3 +379,16 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-frame-menu [data-playing] > span { animation: none; transform: scale(1.2); }
 }
+
+/* Multi-react: the chip on the bubble (top icons + total taps) and the reactions dialog. */
+.chat-react-chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border, rgba(127, 127, 127, 0.3)); border-radius: 999px; padding: 0 6px; background: var(--surface-popover, transparent); color: inherit; font: inherit; cursor: pointer; }
+.chat-react-total { font-size: 0.75em; margin-left: 2px; }
+.chat-react-clear { font-size: 0.8em; white-space: nowrap; }
+.chat-reactions-dialog { position: absolute; z-index: 20; display: flex; flex-direction: column; gap: 6px; min-width: 200px; max-width: min(320px, calc(100vw - 32px)); padding: 8px; border-radius: 8px; background: var(--surface-popover, #fff); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); font-size: 0.9rem; }
+.chat-message[data-mine='true'] .chat-reactions-dialog { right: 0; }
+.chat-reactions-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.chat-reactions-tabs button { border: 0; border-radius: 999px; padding: 2px 8px; background: transparent; color: inherit; cursor: pointer; }
+.chat-reactions-tabs button[aria-selected='true'] { background: var(--surface-selected); }
+.chat-reactions-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.chat-reactions-rows li { display: flex; gap: 6px; align-items: center; }
+.chat-reactions-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

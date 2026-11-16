@@ -1,5 +1,5 @@
 import { z } from 'zod/mini';
-import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReacts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
 import { CHAT_NAME_PATTERN, MAX_CHAT_BODY } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts } from './web-chat';
 
@@ -25,7 +25,8 @@ const WorkerAction = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('discard'), clientMsgId: Text(64) }),
-  z.object({ type: z.literal('frame'), convId: Id, seq: Id, frameId: z.nullable(Text(64)) }),
+  z.object({ type: z.literal('react'), convId: Id, seq: Id, reactId: Text(64) }),
+  z.object({ type: z.literal('clearReacts'), convId: Id, seq: Id }),
   z.object({ type: z.literal('signOut') }),
 ]);
 
@@ -63,8 +64,8 @@ export type FromWorker =
   | { type: 'reply'; id: number; ok: boolean; error?: string }
   /** Chunks of an attachment's upload the media service has so far, out of `total`; one post per chunk. */
   | { type: 'progress'; clientMsgId: string; done: number; total: number }
-  // A message's frame view changed (Reaction Framing): the page merges it into the message it shows.
-  | { type: 'frame'; convId: number; seq: number; frameId: string | null; status: 'pending' | 'confirmed' | 'failed' }
+  // What a message's reacts show changed (multi-react): the page merges it into the message it shows.
+  | { type: 'messageReacts'; convId: number; seq: number; reacts: ChatViewReacts }
   // The chat list rows kept from the account service's last answer, sent once the store is open.
   | { type: 'titles'; items: ConversationTitleRow[] }
   // The stored react catalogue, sent once the store is open and again whenever the server's REACTS_RESULT is saved.
@@ -82,8 +83,13 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reply'), id: z.number().check(z.int(), z.minimum(0)), ok: z.boolean(), error: z.optional(z.string()) }),
   z.object({ type: z.literal('progress'), clientMsgId: Text(64), done: z.number().check(z.int(), z.minimum(0)), total: z.number().check(z.int(), z.minimum(0)) }),
   z.object({
-    type: z.literal('frame'), convId: Id, seq: Id, frameId: z.nullable(z.string().check(z.maxLength(64))),
-    status: z.enum(['pending', 'confirmed', 'failed']),
+    type: z.literal('messageReacts'), convId: Id, seq: Id,
+    reacts: z.object({
+      rows: z.array(z.object({
+        userId: z.string().check(z.maxLength(64)), reactKey: z.string().check(z.maxLength(64)), count: z.number().check(z.int(), z.minimum(1)),
+      })).check(z.maxLength(5000)),
+      pending: z.boolean(), failed: z.boolean(), capped: z.boolean(),
+    }),
   }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('reacts'), items: WebReacts }),

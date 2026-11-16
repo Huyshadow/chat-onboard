@@ -21,11 +21,20 @@ export interface ChatViewMessage {
   attachment: ChatViewAttachment | null;
   /** Sending, but its outbox save failed: it lives only in memory and is lost if the app closes first (proposal case 3). */
   notSaved?: true;
-  /**
-   * The message's shared frame (Reaction Framing): the react id (null = none) and this device's view of it. pending:
-   * the user's click is on its way; failed: the server kept another frame (someone else's, or a newer one).
-   */
-  frame?: { id: string | null; status: 'pending' | 'confirmed' | 'failed' };
+  /** The message's reacts (multi-react): every member's taps per react, as this device shows them. */
+  reacts?: ChatViewReacts;
+}
+
+/**
+ * What a message's reacts show: each member's count per react key, with my unanswered taps already added.
+ * pending: some of my taps are on their way; failed: my last op here was refused; capped: one of my reacts is at
+ * the tap cap.
+ */
+export interface ChatViewReacts {
+  rows: { userId: string; reactKey: string; count: number }[];
+  pending: boolean;
+  failed: boolean;
+  capped: boolean;
 }
 
 /** One react of the stored catalogue (REACTS_RESULT), as the picker lists it. */
@@ -58,5 +67,6 @@ export type ChatViewAction =
   | { type: 'sendFile'; convId: number; body: string; requestKey: string; file: File }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
-  | { type: 'frame'; convId: number; seq: number; frameId: string | null }
+  | { type: 'react'; convId: number; seq: number; reactId: string }
+  | { type: 'clearReacts'; convId: number; seq: number }
   | { type: 'signOut' };

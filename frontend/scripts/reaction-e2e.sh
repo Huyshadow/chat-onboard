@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Reaction Framing e2e against the real server (RF-1): a core and a CS on Postgres and Redis, driven by the
-# shipped client code (protocol client, frame link, frame engine) from Node. Covers concurrency, time/order,
+# Multi-react e2e against the real server (MR-1): a core and a CS on Postgres and Redis, driven by the
+# shipped client code (protocol client, react link, react engine) from Node. Covers concurrency, time/order,
 # speed and reliability; writes .run/reaction-e2e/report.json.
 #
 # Needs the backend's Postgres and Redis (`cd backend && docker compose up -d --wait`) and CHAT_PG / CHAT_REDIS
@@ -27,8 +27,8 @@ if ! docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -tAc "SELEC
   docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" '"$DB"
 fi
 "$RUN/chat" migrate > "$RUN/migrate.log" 2>&1
-# A clean slate for this database only: messages, events, frames, outbox; members and reacts are seeded by migrate.
-docker compose exec -T postgres sh -c 'psql -q -U "$POSTGRES_USER" -d '"$DB"' -c "TRUNCATE observation_events, conv_event_counter, message_frames, message_reactions, messages, outbox"' >/dev/null
+# A clean slate for this database only: messages, events, reactions, outbox; members and reacts are seeded by migrate.
+docker compose exec -T postgres sh -c 'psql -q -U "$POSTGRES_USER" -d '"$DB"' -c "TRUNCATE observation_events, conv_event_counter, message_reactions, messages, outbox"' >/dev/null
 docker compose exec -T redis redis-cli -n "$CHAT_REDIS_DB" FLUSHDB >/dev/null
 
 core_pid= cs_pid=

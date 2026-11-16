@@ -9,7 +9,7 @@ import { FrameType } from './frame';
 // v2 because the server answers a v1 socket with the codes of old clients: `session_revoked` and `token_expired` both
 // arrive as `forbidden`, so a v1 client could neither sign out when its session ended nor swap an expired token.
 // v2 adds recall messages, DELIVERED and RECEIPT frames; this client reads an unknown frame type as nothing.
-// v4 (RF-1) adds the Reaction Framing frames and event_seq / frame fields on messages. It brings v3's sealed
+// v4 (MR-1) adds the multi-react frames and event_seq / reaction fields on messages. It brings v3's sealed
 // (end-to-end encrypted) messages too, which this client cannot open: messageFromWire shows a placeholder.
 export const PROTOCOL_VERSION = 4;
 export const SYNC_PAGE_SIZE = 200;
@@ -44,10 +44,12 @@ export const WireMessage = z.object({
   attachment: WireAttachment.nullish(),
   // v3: an end-to-end encrypted message carries its ciphertext here (base64) and an empty body.
   sealed: z.string().max(1 << 16).optional(),
-  // v4 (RF-1): the message's message_created event and its shared frame.
+  // v4 (MR-1): the message's message_created event, and every member's counts per react with their revision.
   event_seq: Seq.optional(),
-  frame_asset_id: z.string().max(64).optional(),
-  frame_revision: Seq.optional(),
+  reactions: z.array(z.object({
+    user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,8}$/),
+  })).max(5000).optional(),
+  reaction_revision: z.string().regex(/^\d{1,19}$/).optional(),
 });
 export type WireMessage = z.infer<typeof WireMessage>;
 // from_seq echoes the request, so an answer to the current cursor can be told from a stale one: only the
@@ -62,22 +64,21 @@ export const ServerError = z.object({
   expect: Seq.optional(), retry_after_ms: z.number().int().nonnegative().max(60_000).optional(),
 });
 
-// Reaction Framing (v4). Ids, seqs and revisions are decimal strings, as the harness contract has them.
+// Multi-react (v4). Ids, seqs, counts and revisions are decimal strings, as the harness contract has them.
 const Decimal = z.string().regex(/^\d{1,19}$/);
 const OpId = z.string().max(64);
-const AssetId = z.string().max(64).nullable();
-export const FrameAck = z.object({
+const ReactKey = z.string().min(1).max(64).nullable();
+export const ReactAck = z.object({
   op_id: OpId, outcome: z.enum(['APPLIED', 'NOOP']), conversation_id: Decimal, message_seq: Decimal,
-  event_seq: Decimal, frame_asset_id: AssetId, frame_revision: Decimal,
+  event_seq: Decimal, react_key: ReactKey, count: Decimal, revision: Decimal, capped: z.boolean().optional(),
 });
-export const FrameReject = z.object({
-  op_id: OpId, code: z.enum(['CONFLICT', 'ID_REUSE', 'FORBIDDEN', 'UNKNOWN_MESSAGE', 'UNKNOWN_FRAME']),
-  current: z.object({ frame_asset_id: AssetId, frame_revision: Decimal }).optional(),
+export const ReactReject = z.object({
+  op_id: OpId, code: z.enum(['ID_REUSE', 'FORBIDDEN', 'UNKNOWN_MESSAGE', 'UNKNOWN_FRAME']),
 });
 export const WireEvent = z.object({
   conversation_id: Decimal, event_seq: Decimal, kind: z.string().max(32), message_seq: Decimal,
   actor_user_id: z.string().max(64), actor_device_id: z.string().max(64), op_id: z.string().max(64),
-  frame_asset_id: AssetId, frame_revision: Decimal, is_noop: z.boolean(),
+  react_key: ReactKey, count: Decimal, revision: Decimal, is_noop: z.boolean(),
 });
 export const EventSyncResult = z.object({
   conversation_id: Decimal, events: z.array(WireEvent).max(1000).nullable(), high_water: Decimal, has_more: z.boolean().optional(),
@@ -102,8 +103,8 @@ export const INBOUND = {
   [FrameType.SyncResult]: SyncResult,
   [FrameType.InboxResult]: InboxResult,
   [FrameType.Error]: ServerError,
-  [FrameType.FrameAck]: FrameAck,
-  [FrameType.FrameReject]: FrameReject,
+  [FrameType.ReactAck]: ReactAck,
+  [FrameType.ReactReject]: ReactReject,
   [FrameType.Event]: WireEvent,
   [FrameType.EventSyncResult]: EventSyncResult,
   [FrameType.ReactsResult]: ReactsResult,

@@ -58,7 +58,8 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   const actions = useMemo<RowActions>(() => ({
     retry: (clientMsgId) => void latestAct.current({ type: 'retry', clientMsgId }),
     discard: (clientMsgId) => void latestAct.current({ type: 'discard', clientMsgId }),
-    frame: (convId, seq, frameId) => void latestAct.current({ type: 'frame', convId, seq, frameId }),
+    react: (convId, seq, reactId) => void latestAct.current({ type: 'react', convId, seq, reactId }),
+    clearReacts: (convId, seq) => void latestAct.current({ type: 'clearReacts', convId, seq }),
     save: download,
     mediaUrl: webMediaUrl,
     saveLabel: 'Download',

@@ -21,7 +21,6 @@ export interface SpecServerOptions {
 }
 
 type EventsReply = { ok: true; events: ServerEvent[]; highWater: number } | { ok: false };
-type MessageReply = { ok: true; frameId: string | null; revision: number } | { ok: false };
 
 export interface SpecServer {
   core: SpecCore;
@@ -36,7 +35,6 @@ export interface SpecServer {
     req: { convId: string; after: number; through: number; limit: number },
     cb: (r: EventsReply) => void,
   ): void;
-  fetchMessage(actor: Actor, req: { convId: string; seq: number }, cb: (r: MessageReply) => void): void;
   failFetch(nth: number): void;
   // Applies an op now, fans its event out like a normal accepted op; the reply goes to no link.
   inject(actor: Actor, op: WireOp): AckFrame | RejectFrame;
@@ -170,12 +168,6 @@ export function createSpecServer(o: SpecServerOptions): SpecServer {
         }),
         cb,
       );
-    },
-    fetchMessage(actor, req, cb) {
-      fetchLater<MessageReply>(() => {
-        const m = core.message(actor, req.convId, req.seq);
-        return { ok: true, frameId: m?.frame_asset_id ?? null, revision: m?.frame_revision ?? 0 };
-      }, cb);
     },
     failFetch(nth) {
       failing.add(fetchCount + nth);

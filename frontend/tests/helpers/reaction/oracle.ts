@@ -1,11 +1,11 @@
-import type { ReactionHarnessClient, WireOp } from './contract';
+import type { ReactionHarnessClient, ReactRow } from './contract';
 import { messageKey, type ReferenceStore } from './reference-store';
 import type { SpecServer } from './spec-server';
 
-// The convergence oracle (spec 5), run after every device has settled. Each violation is one readable line
-// naming the device (or user) and the message it concerns; an empty list means every invariant holds.
+// The convergence oracle, run after every device has settled. Each violation is one readable line naming the
+// device (or user) and the message it concerns; an empty list means every invariant holds.
 
-/** Revision drops one device showed through onFrameChange, kept from the moment the watch was created. */
+/** Revision drops one device showed through onReactsChange, kept from the moment the watch was created. */
 export interface RevisionWatch {
   drops: string[];
 }
@@ -14,11 +14,11 @@ export interface RevisionWatch {
 export function watchRevisions(client: ReactionHarnessClient): RevisionWatch {
   const highest = new Map<string, number>();
   const drops: string[] = [];
-  client.onFrameChange(({ convId, messageSeq, view }) => {
+  client.onReactsChange(({ convId, messageSeq, view }) => {
     const key = messageKey(convId, messageSeq);
     const seen = highest.get(key);
     if (seen !== undefined && view.revision < seen) {
-      drops.push(`${key}: revision dropped from ${seen} to ${view.revision} (${view.status} ${view.frameId ?? 'none'})`);
+      drops.push(`${key}: revision dropped from ${seen} to ${view.revision}`);
       return;
     }
     highest.set(key, view.revision);
@@ -33,69 +33,50 @@ export interface OracleDevice {
   store: ReferenceStore;
   convIds: string[];
   watch: RevisionWatch;
+  // Taps the device made over the run (when the caller counts them): it never gets more committed.
+  taps?: number;
 }
 
-// "love@1" -> "love", as the server keys usage.
-function frameKeyOf(assetId: string): string {
-  const at = assetId.indexOf('@');
-  return at < 0 ? assetId : assetId.slice(0, at);
-}
-
-const describeFrame = (frameId: string | null, revision: number) => `${frameId ?? 'none'} rev ${revision}`;
-
-function describeOp(op: WireOp): string {
-  const frame = op.type === 'FRAME_SELECT' ? ` ${op.frame_asset_id}` : '';
-  return `${op.type}${frame} base ${op.base_revision}`;
-}
-
-// What one logical action is: everything but its op id.
-function actionOf(op: WireOp): string {
-  return JSON.stringify([
-    op.type,
-    op.conversation_id,
-    op.message_seq,
-    op.type === 'FRAME_SELECT' ? op.frame_asset_id : null,
-    op.base_revision,
-  ]);
-}
+const describe = (rows: ReactRow[]): string => (rows.length === 0 ? 'none' : rows.map((r) => `${r.userId} ${r.reactKey}=${r.count}`).join(', '));
 
 export function checkInvariants(server: SpecServer, devices: OracleDevice[]): string[] {
-  const { frames, events, ops, usage, received } = server.core.inspect();
+  const { reacts, events, ops, usage, received } = server.core.inspect();
   const out: string[] = [];
 
   const messagesOf = new Map<string, number[]>();
-  const eventOfOp = new Map<string, (typeof events)[number]>();
   for (const e of events) {
-    if (e.kind === 'message_created') {
-      const seqs = messagesOf.get(e.conversation_id) ?? [];
-      seqs.push(Number(e.message_seq));
-      messagesOf.set(e.conversation_id, seqs);
-    } else if (!eventOfOp.has(e.op_id)) {
-      eventOfOp.set(e.op_id, e);
-    }
+    if (e.kind !== 'message_created') continue;
+    const seqs = messagesOf.get(e.conversation_id) ?? [];
+    seqs.push(Number(e.message_seq));
+    messagesOf.set(e.conversation_id, seqs);
   }
+  const truthOf = (convId: string, seq: number): { rows: ReactRow[]; revision: number } => {
+    const state = reacts.get(messageKey(convId, seq));
+    const rows: ReactRow[] = [];
+    for (const [userId, perKey] of state?.counts ?? []) for (const [reactKey, count] of perKey) rows.push({ userId, reactKey, count });
+    rows.sort((a, b) => (a.userId === b.userId ? (a.reactKey < b.reactKey ? -1 : 1) : a.userId < b.userId ? -1 : 1));
+    return { rows, revision: state?.revision ?? 0 };
+  };
 
   for (const d of devices) {
     const { device, client, store, convIds, watch } = d;
     const snap = store.snapshot();
     const stats = client.stats();
 
-    // (a) Every view equals the server's frame and revision, and none is left pending.
+    // (a) Every view equals the server's counts and revision, and none is left pending.
     for (const convId of convIds) {
       for (const seq of messagesOf.get(convId) ?? []) {
         const key = messageKey(convId, seq);
-        const truth = frames.get(key) ?? { frameId: null, revision: 0 };
-        const view = client.frameOf(convId, seq);
+        const truth = truthOf(convId, seq);
+        const view = client.reactsOf(convId, seq);
         if (!view) {
-          out.push(`${device} ${key}: no view, server has ${describeFrame(truth.frameId, truth.revision)}`);
+          if (truth.rows.length > 0) out.push(`${device} ${key}: no view, server has ${describe(truth.rows)}`);
           continue;
         }
-        if (view.frameId !== truth.frameId || view.revision !== truth.revision) {
-          out.push(
-            `${device} ${key}: shows ${describeFrame(view.frameId, view.revision)} (${view.status}), server has ${describeFrame(truth.frameId, truth.revision)}`,
-          );
+        if (describe(view.rows) !== describe(truth.rows) || view.revision !== truth.revision) {
+          out.push(`${device} ${key}: shows ${describe(view.rows)} rev ${view.revision}, server has ${describe(truth.rows)} rev ${truth.revision}`);
         }
-        if (view.status === 'pending') out.push(`${device} ${key}: view left pending`);
+        if (view.pending) out.push(`${device} ${key}: view left pending`);
       }
     }
 
@@ -106,69 +87,61 @@ export function checkInvariants(server: SpecServer, devices: OracleDevice[]): st
       if (stored !== highWaters[i]) out.push(`${device} ${convId}: stored cursor ${stored}, server high-water ${highWaters[i]}`);
     });
     const expectedCursor = highWaters.length === 0 ? 0 : Math.min(...highWaters);
-    if (stats.eventCursor !== expectedCursor) {
-      out.push(`${device}: stats().eventCursor ${stats.eventCursor}, server high-water ${expectedCursor}`);
-    }
+    if (stats.eventCursor !== expectedCursor) out.push(`${device}: stats().eventCursor ${stats.eventCursor}, server high-water ${expectedCursor}`);
 
     // (e) No view ever showed a lower revision than one it had shown before.
     for (const drop of watch.drops) out.push(`${device} ${drop}`);
 
-    // (f) Nothing is left in the outbox except FAILED ops.
-    for (const o of snap.ops) {
-      if (o.status === 'FAILED') continue;
-      const key = messageKey(o.op.conversation_id, Number(o.op.message_seq));
-      out.push(`${device} ${key}: outbox op ${o.op.op_id} left ${o.status} (${describeOp(o.op)})`);
-    }
+    // (f) Nothing is left to send.
+    if (stats.outboxSize !== 0) out.push(`${device}: ${stats.outboxSize} ops left unanswered`);
 
-    // (g) Nothing this device did not just select itself ever played.
+    // (g) Nothing this device did not just tap itself ever played.
     if (stats.playCalls !== 0) out.push(`${device}: playCalls ${stats.playCalls}`);
+
+    // (h) A tap is counted at most once: the taps this device asked for, over its committed ops, never exceed the
+    // taps it made. A lost ACK resent under a new op id would count its taps twice.
+    if (d.taps !== undefined) {
+      const seen = new Set<string>();
+      let asked = 0;
+      for (const r of received) {
+        if (r.actor.deviceId !== device || r.op.type !== 'REACT_ADD' || seen.has(r.op.op_id)) continue;
+        if (r.outcome !== 'APPLIED' && r.outcome !== 'NOOP') continue;
+        seen.add(r.op.op_id);
+        asked += Number(r.op.delta);
+      }
+      if (asked > d.taps) out.push(`${device}: ${asked} taps committed, ${d.taps} made`);
+    }
   }
 
   // (b) Every committed op id was committed exactly once.
-  for (const [opId, count] of ops) {
-    if (count === 1) continue;
-    const e = eventOfOp.get(opId);
-    const where = e ? `${e.actor_device_id} ${messageKey(e.conversation_id, Number(e.message_seq))}` : 'unknown device';
-    out.push(`${where}: op ${opId} committed ${count} times`);
-  }
+  for (const [opId, count] of ops) if (count !== 1) out.push(`op ${opId} committed ${count} times`);
 
-  // (c) Usage per user and frame key equals that user's distinct committed non-noop selects.
-  const expected = new Map<string, Map<string, Set<string>>>();
+  // (c) Usage per user and react key equals that user's accepted taps, from the events' absolute counts.
+  const expected = new Map<string, Map<string, number>>();
+  const last = new Map<string, number>();
   for (const e of events) {
-    if (e.kind !== 'frame_selected' || e.is_noop || e.frame_asset_id === null) continue;
-    const perUser = expected.get(e.actor_user_id) ?? new Map<string, Set<string>>();
-    const key = frameKeyOf(e.frame_asset_id);
-    const ids = perUser.get(key) ?? new Set<string>();
-    ids.add(e.op_id);
-    perUser.set(key, ids);
+    if (e.is_noop) continue;
+    const msg = messageKey(e.conversation_id, Number(e.message_seq));
+    if (e.kind === 'reactions_cleared') {
+      for (const k of [...last.keys()]) if (k.startsWith(`${msg}\u0000${e.actor_user_id}\u0000`)) last.delete(k);
+      continue;
+    }
+    if (e.kind !== 'reaction_added' || e.react_key === null) continue;
+    const k = `${msg}\u0000${e.actor_user_id}\u0000${e.react_key}`;
+    const accepted = Number(e.count) - (last.get(k) ?? 0);
+    last.set(k, Number(e.count));
+    const perUser = expected.get(e.actor_user_id) ?? new Map<string, number>();
+    perUser.set(e.react_key, (perUser.get(e.react_key) ?? 0) + accepted);
     expected.set(e.actor_user_id, perUser);
   }
   for (const user of new Set([...usage.keys(), ...expected.keys()])) {
     const counted = usage.get(user) ?? new Map<string, number>();
-    const selects = expected.get(user) ?? new Map<string, Set<string>>();
-    for (const key of new Set([...counted.keys(), ...selects.keys()])) {
+    const taps = expected.get(user) ?? new Map<string, number>();
+    for (const key of new Set([...counted.keys(), ...taps.keys()])) {
       const have = counted.get(key) ?? 0;
-      const want = selects.get(key)?.size ?? 0;
-      if (have !== want) out.push(`user ${user} frame ${key}: usage ${have}, committed non-noop selects ${want}`);
+      const want = taps.get(key) ?? 0;
+      if (have !== want) out.push(`user ${user} react ${key}: usage ${have}, accepted taps ${want}`);
     }
-  }
-
-  // (h) One action, one id: a device never sends an action the server already APPLIED for it under another op id.
-  // (A repeat answered NOOP is a legitimate new tap; a retry of the same op id is the same action.)
-  const applied = new Map<string, Map<string, string>>();
-  const flagged = new Set<string>();
-  for (const r of received) {
-    const sender = `${r.actor.userId}\u0000${r.actor.deviceId}`;
-    const byAction = applied.get(sender) ?? new Map<string, string>();
-    applied.set(sender, byAction);
-    const action = actionOf(r.op);
-    const first = byAction.get(action);
-    if (first !== undefined && first !== r.op.op_id && !flagged.has(r.op.op_id)) {
-      flagged.add(r.op.op_id);
-      const key = messageKey(r.op.conversation_id, Number(r.op.message_seq));
-      out.push(`${r.actor.deviceId} ${key}: op ${r.op.op_id} repeats op ${first} already APPLIED (${describeOp(r.op)})`);
-    }
-    if (r.outcome === 'APPLIED' && first === undefined) byAction.set(action, r.op.op_id);
   }
 
   return out;

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { rng } from '../../helpers/chat-model-server';
-import type { FrameSelectOp, ServerEvent, ServerFrame } from '../../helpers/reaction/contract';
+import type { ReactAddOp, ServerEvent, ServerFrame } from '../../helpers/reaction/contract';
+import { addOp } from '../../helpers/reaction/ops';
 import { createSpecServer, type Faults, type SpecServer } from '../../helpers/reaction/spec-server';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 import type { Actor } from '../../helpers/reaction/spec-core';
@@ -10,16 +11,8 @@ const u1d2: Actor = { userId: 'u1', deviceId: 'd2' };
 const u2: Actor = { userId: 'u2', deviceId: 'd3' };
 const outsider: Actor = { userId: 'u9', deviceId: 'd9' };
 
-function select(opId: string, seq: string, base = '0'): FrameSelectOp {
-  return {
-    schema_version: 1,
-    type: 'FRAME_SELECT',
-    op_id: opId,
-    conversation_id: 'c1',
-    message_seq: seq,
-    frame_asset_id: 'love@1',
-    base_revision: base,
-  };
+function select(opId: string, seq: string): ReactAddOp {
+  return addOp(opId, 'love@1', 1, Number(seq));
 }
 
 interface Probe {
@@ -68,7 +61,7 @@ describe('createSpecServer', () => {
     const a = connect(u1d1);
     for (let i = 0; i < 20; i += 1) {
       const sentAt = clock.now();
-      a.link.send(select(`o${i}`, '1', '0'));
+      a.link.send(select(`o${i}`, '1'));
       clock.advance(1000);
       const at = server.core.inspect().received[i]?.at ?? -1;
       expect(at - sentAt).toBeGreaterThanOrEqual(25);
@@ -107,8 +100,8 @@ describe('createSpecServer', () => {
     const a = connect(u1d1);
     a.link.send(select('o1', '1'));
     clock.advance(1000);
-    (events(a)[0] as { frame_revision: string }).frame_revision = 'tampered';
-    expect(server.core.inspect().events.at(-1)?.frame_revision).toBe('1');
+    (events(a)[0] as { revision: string }).revision = 'tampered';
+    expect(server.core.inspect().events.at(-1)?.revision).toBe('1');
   });
 
   it('dropAckRate = 1 commits and fans out the event but never ACKs', () => {
@@ -202,29 +195,12 @@ describe('createSpecServer', () => {
     expect(r.highWater).toBe(7);
   });
 
-  it('fetchMessage replies after one round trip with the frame state', () => {
-    const a = connect(u1d1);
-    a.link.send(select('o1', '1'));
-    clock.advance(1000);
-    let result: unknown;
-    const start = clock.now();
-    let at = -1;
-    server.fetchMessage(u2, { convId: 'c1', seq: 1 }, (r) => {
-      result = r;
-      at = clock.now() - start;
-    });
-    clock.advance(1000);
-    expect(result).toEqual({ ok: true, frameId: 'love@1', revision: 1 });
-    expect(at).toBeGreaterThanOrEqual(50);
-    expect(at).toBeLessThanOrEqual(150);
-  });
-
-  it('failFetch(2) fails only the second fetch of either kind', () => {
+  it('failFetch(2) fails only the second fetch', () => {
     server.failFetch(2);
     const results: { ok: boolean }[] = [];
     const req = { convId: 'c1', after: 0, through: 5, limit: 10 };
     server.fetchEvents(u1d1, req, (r) => results.push(r));
-    server.fetchMessage(u1d1, { convId: 'c1', seq: 1 }, (r) => results.push(r));
+    server.fetchEvents(u1d1, req, (r) => results.push(r));
     server.fetchEvents(u1d1, req, (r) => results.push(r));
     clock.advance(1000);
     expect(results.map((r) => r.ok).sort()).toEqual([false, true, true]);

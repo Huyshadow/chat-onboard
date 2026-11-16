@@ -33,7 +33,7 @@ test.describe('KR1 sync convergence', () => {
     await bridge?.close();
   });
 
-  test('p95 of A-select to B-confirmed over 200 reactions is <= 1000 ms', async () => {
+  test('p95 of A-tap to B-shown over 200 reactions is <= 1000 ms', async () => {
     const bootA: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u1', deviceId: 'device-a', conversations: [CONV] };
     const bootB: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b', conversations: [CONV] };
     const a = await openDevice(browser, target, bootA);
@@ -42,22 +42,22 @@ test.describe('KR1 sync convergence', () => {
       await requireHarness(a.page);
       await requireHarness(b.page);
 
-      // B records the first time it shows A's frame as confirmed, before A starts.
+      // B records the first time it shows A's react on each message, before A starts.
       await b.page.evaluate(
-        ({ conv, frames }) => {
+        ({ conv, keys }) => {
           const store = window as unknown as { __kr1Confirmed?: Record<number, number> };
           const confirmed: Record<number, number> = {};
           store.__kr1Confirmed = confirmed;
-          window.__reactionHarness!.onFrameChange((c) => {
-            if (c.convId !== conv || c.view.status !== 'confirmed') return;
-            if (c.view.frameId !== frames[c.messageSeq % frames.length]) return;
+          window.__reactionHarness!.onReactsChange((c) => {
+            if (c.convId !== conv) return;
+            if (!c.view.rows.some((r) => r.userId === 'u1' && r.reactKey === keys[c.messageSeq % keys.length] && r.count === 1)) return;
             if (!(c.messageSeq in confirmed)) confirmed[c.messageSeq] = Date.now();
           });
         },
-        { conv: CONV, frames: CATALOG },
+        { conv: CONV, keys: CATALOG.map((id) => id.slice(0, id.indexOf('@'))) },
       );
 
-      // A selects message i every 100 ms and stamps the time right after select returns (index i - 1).
+      // A taps message i every 100 ms and stamps the time right after tap returns (index i - 1).
       const selectedAt = await a.page.evaluate(
         ({ conv, frames, count, every }) =>
           new Promise<number[]>((resolve) => {
@@ -65,7 +65,7 @@ test.describe('KR1 sync convergence', () => {
             const times: number[] = [];
             let i = 1;
             const timer = setInterval(() => {
-              harness.select(conv, i, frames[i % frames.length] as string);
+              harness.tap(conv, i, frames[i % frames.length] as string);
               times.push(Date.now());
               i += 1;
               if (i > count) {

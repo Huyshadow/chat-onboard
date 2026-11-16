@@ -1,82 +1,87 @@
-import type { ReactRecord } from '../shared/domain/chat-domain';
+import { SEEDED_REACTS, type ReactChange, type ReactRecord, type ReactSnapshot } from '../shared/domain/chat-domain';
 import type { Engine } from './adapters/server/engine';
 import { FrameType } from './adapters/server/frame';
 import { createFrameLink } from './adapters/server/frames-link';
 import type { InboundFrame, WireMessage } from './adapters/server/protocol';
-import type { FrameChange } from './application/frame-contract';
+import type { ReactsChange } from './application/frame-contract';
 import { createFrameStore, type FrameStore } from './application/frame-store';
 import { createFrameEngine, type FrameEngine } from './application/frames';
 import type { ReactionStorage } from './application/reaction-storage';
 
-type Durable = Pick<ReactionStorage, 'applyFrames'>;
+type Durable = Pick<ReactionStorage, 'applyReactChanges' | 'applyReactSnapshots'>;
 
 /** A FrameStore that also reports when its durable writes have run (tests, shutdown). */
 export interface WriteThroughStore extends FrameStore {
   settled(): Promise<void>;
 }
 
-/** The most frames one durable write carries (the DAL channel's cap); a larger batch is split, cursor on the last. */
+/** The most changes one durable write carries (the DAL channel's cap); a larger batch is split, cursor on the last. */
 const MAX_BATCH = 1000;
 
 /**
- * The frame engine's store is its state in memory (synchronous, as the engine needs); this writes every
+ * The react engine's store is its state in memory (synchronous, as the engine needs); this writes every
  * committed change through to the durable ReactionStorage.
  *
  * KR3/KR4 rule: changes are written in batches, not one by one. Everything the engine commits before the next
  * write starts (a whole catch-up page, which it applies in one tick, or a burst of live events that arrived while
- * the previous write ran) goes out as ONE applyFrames call: only the latest frame of each message, and the cursor
- * after the last change, in one transaction. So 50 changes on 10 messages are one write of 10 frames.
+ * the previous write ran) goes out as ONE applyReactChanges call with the cursor after the last change, in one
+ * transaction. The durable store keeps the same per-row revision rule as the engine, so the order of changes
+ * inside a batch cannot lose a newer count.
  *
- * The durability rule of spec step 7, "failed save → cursor stays": once a write for a conversation fails, none
- * of its later writes run this session. Its stored cursor stays before the frames it could not save, so the next
- * session refetches from there. Other conversations carry on.
+ * "Failed save → cursor stays": once a write for a conversation fails, none of its later writes run this session.
+ * Its stored cursor stays before the changes it could not save, so the next session refetches from there. Other
+ * conversations carry on.
  */
 export function writeThrough(mem: FrameStore, durable: Durable, log: { warn(event: string, fields?: object): void }): WriteThroughStore {
   let chain: Promise<void> = Promise.resolve();
   const broken = new Set<string>();
-  // Per conversation, what the next write carries: latest frame per message seq, and the cursor after it.
-  const pending = new Map<string, { frames: Map<number, { frameId: string | null; frameRev: number }>; cursor: number }>();
+  // Per conversation, what the next write carries: the changes and history sets in order, and the cursor after them.
+  const pending = new Map<string, { changes: ReactChange[]; snapshots: ReactSnapshot[]; cursor: number }>();
 
   async function flush(convId: string) {
     const batch = pending.get(convId);
     pending.delete(convId);
     if (!batch || broken.has(convId)) return;
     const conv = Number(convId);
-    const frames = [...batch.frames].map(([seq, f]) => ({ seq, ...f }));
     try {
-      for (let i = 0; i < frames.length || i === 0; i += MAX_BATCH) {
-        const last = i + MAX_BATCH >= frames.length;
+      if (batch.snapshots.length > 0) await durable.applyReactSnapshots(conv, batch.snapshots);
+      const { changes } = batch;
+      for (let i = 0; i < changes.length || i === 0; i += MAX_BATCH) {
+        const last = i + MAX_BATCH >= changes.length;
         // Only the last part moves the cursor: a crash between parts refetches the rest.
-        await durable.applyFrames(conv, frames.slice(i, i + MAX_BATCH), last ? batch.cursor : 0);
+        await durable.applyReactChanges(conv, changes.slice(i, i + MAX_BATCH), last ? batch.cursor : 0);
         if (last) break;
       }
     } catch (err) {
       broken.add(convId);
-      log.warn('chat.frame_save_failed', { convId: conv, cursor: batch.cursor, error: String(err) });
+      log.warn('chat.react_save_failed', { convId: conv, cursor: batch.cursor, error: String(err) });
     }
+  }
+
+  function batchOf(convId: string) {
+    let batch = pending.get(convId);
+    if (!batch) {
+      batch = { changes: [], snapshots: [], cursor: 0 };
+      pending.set(convId, batch);
+      // The write starts after everything already queued; changes committed until then join this batch.
+      chain = chain.then(() => flush(convId));
+    }
+    return batch;
   }
 
   return {
     ...mem,
-    applyEvents(convId, events, nextCursor, reconcileOpIds, fetched = []) {
-      if (!mem.applyEvents(convId, events, nextCursor, reconcileOpIds, fetched)) return false;
+    applyChanges(convId, changes, nextCursor, force) {
+      if (!mem.applyChanges(convId, changes, nextCursor, force)) return false;
       if (broken.has(convId)) return true;
-      let batch = pending.get(convId);
-      if (!batch) {
-        batch = { frames: new Map(), cursor: 0 };
-        pending.set(convId, batch);
-        // The write starts after everything already queued; changes committed until then join this batch.
-        chain = chain.then(() => flush(convId));
-      }
-      const keep = (seq: number, frameId: string | null, frameRev: number) => {
-        const had = batch!.frames.get(seq);
-        if (!had || frameRev > had.frameRev) batch!.frames.set(seq, { frameId, frameRev });
-      };
-      for (const m of fetched) keep(m.messageSeq, m.state.frameId, m.state.revision);
-      for (const e of events) {
-        if (e.conversation_id === convId && e.kind !== 'message_created') keep(Number(e.message_seq), e.frame_asset_id, Number(e.frame_revision));
-      }
+      const batch = batchOf(convId);
+      batch.changes.push(...changes);
       batch.cursor = Math.max(batch.cursor, nextCursor);
+      return true;
+    },
+    applySnapshots(convId, snapshots) {
+      if (!mem.applySnapshots(convId, snapshots)) return false;
+      if (!broken.has(convId)) batchOf(convId).snapshots.push(...snapshots);
       return true;
     },
     settled: () => chain,
@@ -88,7 +93,7 @@ function keepsReacts(x: unknown): x is Pick<ReactionStorage, 'upsertReacts' | 'r
 }
 
 function isReactionStorage(x: unknown): x is ReactionStorage {
-  return typeof x === 'object' && x !== null && 'eventCursor' in x && 'applyFrames' in x;
+  return typeof x === 'object' && x !== null && 'eventCursor' in x && 'applyReactChanges' in x;
 }
 
 export interface SessionFramesDeps {
@@ -96,36 +101,42 @@ export interface SessionFramesDeps {
   device: string;
   /** The chat client's send; false while there is no socket. */
   send(type: FrameType, payload: unknown): boolean;
-  /** The session's persistence; frames and cursors are durable when it also implements ReactionStorage. */
+  /** The session's persistence; counts and cursors are durable when it also implements ReactionStorage. */
   persistence: unknown;
   now(): number;
   schedule(fn: () => void, ms: number): () => void;
   random?: () => number;
   log: { warn(event: string, fields?: object): void };
-  onChange?(c: FrameChange): void;
+  onChange?(c: ReactsChange): void;
   /** The server's react catalogue was saved; gets the whole stored catalogue, ordered by id. */
   onReacts?(rows: ReactRecord[]): void;
 }
 
 export interface SessionFrames {
   engine: FrameEngine;
-  /** Puts the frame path in front of the chat engine on the socket: frame frames to it, the rest to the chat engine. */
+  /** Puts the react path in front of the chat engine on the socket: react frames to it, the rest to the chat engine. */
   attach(engine: Engine): Engine;
-  /** A conversation the session knows of; its frames sync from its stored event cursor. */
+  /** A conversation the session knows of; its reacts sync from its stored event cursor. */
   addConversation(convId: number): void;
 }
 
 /**
- * Reaction Framing in a chat session (RF-1, spec step 7). The frame engine goes online with the socket and
- * offline with it, so a reconnect always runs its catch-up (per conversation, from the stored cursor, after
- * or beside the chat engine's message SYNC; both are independent). Conversations are learned from the restored
- * state, INBOX and DELIVER; history and live messages carry their frame, which the engine merges by revision.
+ * Multi-react in a chat session (MR-1). The react engine goes online with the socket and offline with it, so a
+ * reconnect always runs its catch-up (per conversation, from the stored cursor, beside the chat engine's message
+ * SYNC; both are independent). Conversations are learned from the restored state, INBOX and DELIVER; history
+ * messages carry every member's counts, which the engine stores as a history set when it is newer.
  */
 export async function createSessionFrames(deps: SessionFramesDeps): Promise<SessionFrames> {
   const durable = isReactionStorage(deps.persistence) ? deps.persistence : null;
   const catalogue = keepsReacts(deps.persistence) ? deps.persistence : null;
   const link = createFrameLink(deps.send);
   const mem = createFrameStore();
+  // React id -> key: the seeded six until the stored catalogue (and every REACTS_RESULT after it) fills it in.
+  const keys = new Map<string, string>(SEEDED_REACTS.map((r) => [r.id, r.key]));
+  const learn = (rows: ReactRecord[]) => {
+    for (const r of rows) keys.set(r.reactId, r.reactKey);
+  };
+  if (catalogue) await catalogue.reacts().then(learn, () => undefined);
   const engine = createFrameEngine({
     actor: { userId: deps.user, deviceId: deps.device },
     server: link.server,
@@ -133,8 +144,9 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     clock: { now: deps.now, schedule: deps.schedule },
     random: deps.random ?? Math.random,
     convIds: [],
+    reactKeyOf: (id) => keys.get(id) ?? null,
   });
-  if (deps.onChange) engine.onFrameChange(deps.onChange);
+  if (deps.onChange) engine.onReactsChange(deps.onChange);
   // Started but offline: nothing is sent until the socket says HELLO_OK.
   await engine.setOnline(false);
   await engine.ready();
@@ -155,7 +167,10 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
 
   function observe(m: WireMessage, convId = m.conv_id) {
     addConversation(convId);
-    if (m.frame_revision !== undefined) engine.observeMessage(String(convId), m.seq, m.frame_asset_id ?? null, m.frame_revision);
+    if (m.reaction_revision !== undefined) {
+      const rows = (m.reactions ?? []).map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: Number(r.count) }));
+      engine.observeMessage(String(convId), m.seq, rows, Number(m.reaction_revision));
+    }
     if (m.event_seq !== undefined) {
       link.messageCreated({ convId, seq: m.seq, eventSeq: m.event_seq, sender: m.sender, senderDevice: m.sender_device ?? '', opId: m.server_msg_id });
     }
@@ -191,8 +206,13 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
           const rows = (frame[1].reacts ?? []).map((r) => ({
             reactId: r.react_id, reactKey: r.react_key, renderer: r.renderer, staticPath: r.static_path, animationPath: r.animation_path ?? null, sha256: r.sha256,
           }));
+          learn(rows);
           catalogue?.upsertReacts(rows)
-            .then(async () => { if (deps.onReacts) deps.onReacts(await catalogue.reacts()); })
+            .then(async () => {
+              const stored = await catalogue.reacts();
+              learn(stored);
+              deps.onReacts?.(stored);
+            })
             .catch((err: unknown) => deps.log.warn('chat.reacts_save_failed', { error: String(err) }));
           return;
         }
@@ -203,7 +223,7 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
       chat.onConnected = () => {
         onConnected();
         void engine.setOnline(true);
-        // The react catalogue (RF-1): asked for on every connect, kept for the picker and for drawing frames.
+        // The react catalogue: asked for on every connect, kept for the picker and for drawing reacts.
         if (catalogue) deps.send(FrameType.Reacts, {});
       };
       chat.onDisconnected = () => {

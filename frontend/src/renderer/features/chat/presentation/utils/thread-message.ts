@@ -17,11 +17,12 @@ export interface ThreadMessage {
   ts: number;
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   attachment: ThreadAttachment | null;
-  /** The message's shared frame (Reaction Framing) and this device's view of it; the browser only. */
-  frame?: ChatViewMessage['frame'];
+  /** The message's reacts (multi-react) as this device shows them, and who is looking; the browser only. */
+  reacts?: ChatViewMessage['reacts'];
+  viewer?: string | null;
   /** Sending, but only in memory: its outbox save failed (proposal case 3). */
   notSaved?: true;
-  /** Where a frame pick goes: a sent message with a server seq. Absent: no picker on this row. */
+  /** Where a react tap goes: a sent message with a server seq. Absent: no picker on this row. */
   frameTarget?: { convId: number; seq: number };
 }
 
@@ -60,7 +61,7 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     state: m.state,
     attachment: m.attachment !== null ? { kind: 'media', attachment: m.attachment } : null,
     ...(m.notSaved && { notSaved: true as const }),
-    ...(m.frame && { frame: m.frame }),
+    ...(m.reacts && { reacts: m.reacts, viewer: user }),
     ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
   };
 }

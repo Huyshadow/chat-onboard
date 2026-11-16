@@ -4,25 +4,38 @@ export interface Actor {
   deviceId: string;
 }
 
-export type FrameStatus = 'pending' | 'confirmed' | 'failed';
-
-export interface FrameView {
-  frameId: string | null;
-  revision: number;
-  status: FrameStatus;
+/** One member's count of one react on a message, as shown. */
+export interface ReactRow {
+  userId: string;
+  reactKey: string;
+  count: number;
 }
 
-export interface FrameChange {
+/**
+ * A message's reacts as this device shows them: every member's confirmed counts, with this user's own taps that
+ * are not answered yet already added (pending). `capped`: the server said one of my reacts is at the tap cap.
+ * `failed`: my last op on the message was refused.
+ */
+export interface ReactsView {
+  rows: ReactRow[];
+  revision: number;
+  pending: boolean;
+  failed: boolean;
+  capped: boolean;
+}
+
+export interface ReactsChange {
   convId: string;
   messageSeq: number;
-  view: FrameView;
+  view: ReactsView;
 }
 
 export interface HarnessStats {
   wireFrames: number;
-  // Animation plays started for frames this device did not just select locally (received live, caught up,
-  // or loaded from history). Must stay 0; plays for the user's own click are not counted.
+  // Animation plays started for reacts this device did not just tap locally (received live, caught up, or loaded
+  // from history). Must stay 0; plays for the user's own tap are not counted.
   playCalls: number;
+  // Ops not answered yet: the one in flight and the queued ones.
   outboxSize: number;
   // The minimum event cursor over the conversations the app syncs (E2EBootstrap.conversations). With one
   // conversation that is its cursor; after catch-up it equals that conversation's server high-water mark.
@@ -33,10 +46,12 @@ export interface ReactionHarnessClient {
   // Resolves once the socket is connected and the app has caught up on every conversation in
   // E2EBootstrap.conversations (cursor at the server high-water mark at that time).
   ready(): Promise<void>;
-  select(convId: string, messageSeq: number, frameId: string): void;
-  remove(convId: string, messageSeq: number): void;
-  frameOf(convId: string, messageSeq: number): FrameView | null;
-  onFrameChange(l: (c: FrameChange) => void): () => void;
+  /** One tap: +1 of the react (a catalogue react id) for me on the message. */
+  tap(convId: string, messageSeq: number, reactId: string): void;
+  /** Removes all of my reacts on the message. */
+  clear(convId: string, messageSeq: number): void;
+  reactsOf(convId: string, messageSeq: number): ReactsView | null;
+  onReactsChange(l: (c: ReactsChange) => void): () => void;
   setOnline(online: boolean): Promise<void>;
   reload(): Promise<void>;
   quiesce(): Promise<void>;
@@ -69,30 +84,33 @@ export const KR1 = {
   offlineLocalOps: 5,
   dalWrites: 1000,
   frameOpThrottleMs: 600,
+  // Taps one member can count per react per message (server domain/reaction TapCap; a placeholder until the PO
+  // decides). The client clamps what it shows while taps are pending; the server's count is what stays.
+  tapCap: 10,
 } as const;
 
-// Wire types: ids and bigints are decimal strings.
-export interface FrameSelectOp {
+// Wire types: ids, bigints and counts are decimal strings.
+export interface ReactAddOp {
   schema_version: 1;
-  type: 'FRAME_SELECT';
+  type: 'REACT_ADD';
   op_id: string;
   conversation_id: string;
   message_seq: string;
-  frame_asset_id: string;
-  base_revision: string;
+  react_id: string;
+  delta: string;
 }
 
-export interface FrameRemoveOp {
+export interface ReactClearOp {
   schema_version: 1;
-  type: 'FRAME_REMOVE';
+  type: 'REACT_CLEAR';
   op_id: string;
   conversation_id: string;
   message_seq: string;
-  base_revision: string;
 }
 
-export type WireOp = FrameSelectOp | FrameRemoveOp;
+export type WireOp = ReactAddOp | ReactClearOp;
 
+/** The sender's ABSOLUTE count of the react after the op (0 and no react for a clear), and the message's revision. */
 export interface AckFrame {
   schema_version: 1;
   type: 'ACK';
@@ -101,18 +119,22 @@ export interface AckFrame {
   conversation_id: string;
   message_seq: string;
   event_seq: string;
-  frame_asset_id: string | null;
-  frame_revision: string;
+  react_key: string | null;
+  count: string;
+  revision: string;
+  capped?: boolean;
 }
 
-export type RejectCode = 'CONFLICT' | 'ID_REUSE' | 'FORBIDDEN' | 'UNKNOWN_MESSAGE' | 'UNKNOWN_FRAME';
+export type RejectCode = 'ID_REUSE' | 'FORBIDDEN' | 'UNKNOWN_MESSAGE' | 'UNKNOWN_FRAME' | 'RATE_LIMITED';
 
+/** Nothing was written. It never carries reaction data: the sender may not be a member. */
 export interface RejectFrame {
   schema_version: 1;
   type: 'REJECT';
   op_id: string;
   code: RejectCode;
-  current?: { frame_asset_id: string | null; frame_revision: string };
+  // RATE_LIMITED only: how long to wait before sending again.
+  retry_after_ms?: number;
 }
 
 export interface ServerEvent {
@@ -120,13 +142,14 @@ export interface ServerEvent {
   type: 'EVENT';
   conversation_id: string;
   event_seq: string;
-  kind: 'message_created' | 'frame_selected' | 'frame_removed';
+  kind: 'message_created' | 'reaction_added' | 'reactions_cleared';
   message_seq: string;
   actor_user_id: string;
   actor_device_id: string;
   op_id: string;
-  frame_asset_id: string | null;
-  frame_revision: string;
+  react_key: string | null;
+  count: string;
+  revision: string;
   is_noop: boolean;
 }
 

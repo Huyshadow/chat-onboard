@@ -23,12 +23,12 @@ export interface WorkerChatApi extends WebChatApi {
 export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>): WorkerChatApi {
   let head: Omit<WebChatSnapshot, 'messages'> = SIGNED_OUT;
   let messages = new Map<string, ChatViewMessage>();
-  // The frame each message shows, by conv:seq; merged into the messages handed out (the Worker sends them apart).
-  let frames = new Map<string, NonNullable<ChatViewMessage['frame']>>();
+  // The reacts each message shows, by conv:seq; merged into the messages handed out (the Worker sends them apart).
+  let frames = new Map<string, NonNullable<ChatViewMessage['reacts']>>();
   let titles: ConversationTitleRow[] = [];
   const withFrame = (m: ChatViewMessage): ChatViewMessage => {
     const f = m.seq === null ? undefined : frames.get(`${m.convId}:${m.seq}`);
-    return f ? { ...m, frame: f } : m;
+    return f ? { ...m, reacts: f } : m;
   };
   // `loaded()` hands out one array until a message changes, so what is derived from it can be memoized.
   let loadedList: readonly ChatViewMessage[] | null = null;
@@ -100,8 +100,8 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       case 'reacts':
         head = { ...head, reacts: message.items };
         return;
-      case 'frame':
-        frames.set(`${message.convId}:${message.seq}`, { id: message.frameId, status: message.status });
+      case 'messageReacts':
+        frames.set(`${message.convId}:${message.seq}`, message.reacts);
         loadedList = null;
         return;
       case 'reply': {

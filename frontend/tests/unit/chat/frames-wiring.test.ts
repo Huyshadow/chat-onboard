@@ -4,35 +4,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
-import type { ServerEvent } from '../../../src/chat/application/frame-contract';
 import { createFrameStore } from '../../../src/chat/application/frame-store';
 import type { ReactionStorage } from '../../../src/chat/application/reaction-storage';
 import { createSessionFrames, writeThrough } from '../../../src/chat/frames-wiring';
 import type { Engine } from '../../../src/chat/adapters/server/engine';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { parseInbound, type InboundFrame } from '../../../src/chat/adapters/server/protocol';
-import type { ReactRecord } from '../../../src/shared/domain/chat-domain';
+import type { ReactChange, ReactRecord } from '../../../src/shared/domain/chat-domain';
 import { createLogger } from '../../../src/platform/logger';
 import { openDalLink } from '../../helpers/dal-link';
 import { batch, msg } from '../../contract/chat-persistence/cases';
 
-function event(seq: number, messageSeq: number, frame: string | null, rev: number, kind: ServerEvent['kind'] = 'frame_selected'): ServerEvent {
-  return {
-    schema_version: 1, type: 'EVENT', conversation_id: '7', event_seq: String(seq), kind, message_seq: String(messageSeq),
-    actor_user_id: 'bob', actor_device_id: 'pc', op_id: `op-${seq}`, frame_asset_id: frame, frame_revision: String(rev), is_noop: false,
-  };
-}
+const set = (seq: number, userId: string, reactKey: string, count: number, rev: number): ReactChange => ({ kind: 'set', seq, userId, reactKey, count, rev });
 
-/** A durable store that records each applyFrames call; `hold` keeps every write open until released. */
+/** A durable store that records each write; `hold` keeps every write open until released. */
 function storage(opts: { failConv?: number; hold?: boolean } = {}) {
   const calls: string[] = [];
   const held: (() => void)[] = [];
-  const s: Pick<ReactionStorage, 'applyFrames'> = {
-    async applyFrames(conv, frames, cursor) {
+  const s: Pick<ReactionStorage, 'applyReactChanges' | 'applyReactSnapshots'> = {
+    async applyReactChanges(conv, changes, cursor) {
       if (opts.hold) await new Promise<void>((resolve) => held.push(resolve));
       if (conv === opts.failConv) throw new Error('disk full');
-      calls.push(`write ${conv} [${frames.map((f) => `${f.seq}=${f.frameId}@${f.frameRev}`).join(' ')}] cursor ${cursor}`);
+      calls.push(`write ${conv} [${changes.map((c) => (c.kind === 'set' ? `${c.seq}:${c.userId}:${c.reactKey}=${c.count}@${c.rev}` : `${c.seq}:${c.userId}:clear@${c.rev}`)).join(' ')}] cursor ${cursor}`);
       return cursor;
+    },
+    async applyReactSnapshots(conv, snapshots) {
+      if (conv === opts.failConv) throw new Error('disk full');
+      calls.push(`history ${conv} [${snapshots.map((x) => `${x.seq}@${x.rev}`).join(' ')}]`);
     },
   };
   const release = () => { for (const r of held.splice(0)) r(); };
@@ -41,56 +39,63 @@ function storage(opts: { failConv?: number; hold?: boolean } = {}) {
 
 const quiet = { warn: () => undefined };
 
-describe('writeThrough (KR3/KR4: one write per batch, latest frame per message)', () => {
-  it('a catch-up page of 50 changes is ONE write holding only the latest frame of each message', async () => {
+describe('writeThrough (KR3/KR4: one write per batch)', () => {
+  it('a catch-up page of 50 changes is ONE write, with the cursor after the last', async () => {
     const { s, calls } = storage();
     const store = writeThrough(createFrameStore(), s, quiet);
-    // The engine applies a page one event at a time, in the same tick: 10 messages, 5 changes each.
-    for (let i = 1; i <= 50; i += 1) {
-      expect(store.applyEvents('7', [event(i, ((i - 1) % 10) + 1, `r-${i}`, Math.ceil(i / 10))], i, [])).toBe(true);
-    }
+    // The engine applies a page one event at a time, in the same tick.
+    for (let i = 1; i <= 50; i += 1) expect(store.applyChanges('7', [set(((i - 1) % 10) + 1, 'bob', 'heart', i, i)], i)).toBe(true);
     await store.settled();
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toBe(`write 7 [${Array.from({ length: 10 }, (_, k) => `${k + 1}=r-${41 + k}@5`).join(' ')}] cursor 50`);
+    expect(calls[0]).toMatch(/^write 7 \[1:bob:heart=1@1 .* 10:bob:heart=50@50\] cursor 50$/);
     expect(store.snapshot().cursors.get('7')).toBe(50);
   });
 
-  it('message events only move the cursor; a fetched message brings its frame', async () => {
+  it('message events only move the cursor; an ACK that is not the next event writes its count with no cursor', async () => {
     const { s, calls } = storage();
     const store = writeThrough(createFrameStore(), s, quiet);
-    store.applyEvents('7', [event(1, 1, null, 0, 'message_created')], 1, []);
-    store.applyEvents('7', [], 1, [], [{ messageSeq: 4, state: { frameId: 'r-2', revision: 3 } }]);
+    store.applyChanges('7', [], 1);
     await store.settled();
-    expect(calls).toEqual(['write 7 [4=r-2@3] cursor 1']);
+    store.applyChanges('7', [set(1, 'bob', 'heart', 2, 3)], 0);
+    await store.settled();
+    expect(calls).toEqual(['write 7 [] cursor 1', 'write 7 [1:bob:heart=2@3] cursor 0']);
   });
 
   it('live events that arrive while a write runs go out together in the next write (short batches)', async () => {
     const { s, calls, release, held } = storage({ hold: true });
     const store = writeThrough(createFrameStore(), s, quiet);
-    store.applyEvents('7', [event(1, 1, 'r-1', 1)], 1, []);
+    store.applyChanges('7', [set(1, 'bob', 'heart', 1, 1)], 1);
     await Promise.resolve();
     await Promise.resolve();
     expect(held).toHaveLength(1); // first write in flight
-    for (let i = 2; i <= 6; i += 1) store.applyEvents('7', [event(i, i, 'r-1', 1)], i, []);
+    for (let i = 2; i <= 4; i += 1) store.applyChanges('7', [set(i, 'bob', 'heart', 1, 1)], i);
     for (let n = 0; n < 5 && held.length > 0; n += 1) { release(); await new Promise((r) => setTimeout(r, 0)); }
     await store.settled();
-    expect(calls).toEqual(['write 7 [1=r-1@1] cursor 1', 'write 7 [2=r-1@1 3=r-1@1 4=r-1@1 5=r-1@1 6=r-1@1] cursor 6']);
+    expect(calls).toEqual(['write 7 [1:bob:heart=1@1] cursor 1', 'write 7 [2:bob:heart=1@1 3:bob:heart=1@1 4:bob:heart=1@1] cursor 4']);
   });
 
-  it('never moves the stored cursor past a frame it failed to save: that conversation stops writing', async () => {
+  it('history sets go out before the changes of the same batch', async () => {
+    const { s, calls } = storage();
+    const store = writeThrough(createFrameStore(), s, quiet);
+    store.applySnapshots('7', [{ seq: 3, rev: 4, rows: [{ userId: 'bob', reactKey: 'heart', count: 2 }] }]);
+    store.applyChanges('7', [set(3, 'ann', 'wow', 1, 5)], 9);
+    await store.settled();
+    expect(calls).toEqual(['history 7 [3@4]', 'write 7 [3:ann:wow=1@5] cursor 9']);
+  });
+
+  it('never moves the stored cursor past a change it failed to save: that conversation stops writing', async () => {
     const { s, calls } = storage({ failConv: 7 });
     const store = writeThrough(createFrameStore(), s, quiet);
-    store.applyEvents('7', [event(5, 1, 'r-1', 1)], 5, []);
-    store.applyEvents('8', [{ ...event(1, 1, 'r-1', 1), conversation_id: '8' }], 1, []);
+    store.applyChanges('7', [set(1, 'bob', 'heart', 1, 1)], 5);
+    store.applyChanges('8', [set(1, 'bob', 'heart', 1, 1)], 1);
     await store.settled();
-    store.applyEvents('7', [event(6, 2, 'r-1', 1)], 6, []);
+    store.applyChanges('7', [set(2, 'bob', 'heart', 1, 1)], 6);
     await store.settled();
-    // Conversation 7 is refetched from its stored cursor next session; conversation 8 is unaffected.
-    expect(calls).toEqual(['write 8 [1=r-1@1] cursor 1']);
+    expect(calls).toEqual(['write 8 [1:bob:heart=1@1] cursor 1']);
   });
 
-  it('desktop: frames and the cursor reach the SQLite file over the DAL and are there next session', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'frames-dal-'));
+  it('desktop: counts and the cursor reach the SQLite file over the DAL and are there next session', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reacts-dal-'));
     const key = randomBytes(32);
     const log = createLogger([]);
     try {
@@ -98,13 +103,13 @@ describe('writeThrough (KR3/KR4: one write per batch, latest frame per message)'
       let dal = await openChatPersistence(link.client, log);
       expect((await dal.append(batch(7, [msg(7, 1)], 1))).ok).toBe(true);
       const store = writeThrough(createFrameStore(), dal, quiet);
-      store.applyEvents('7', [event(3, 1, 'r-1', 2)], 3, []);
+      store.applyChanges('7', [set(1, 'bob', 'heart', 3, 2)], 3);
       await store.settled();
       link.shutdown();
 
       link = openDalLink(dir, key);
       dal = await openChatPersistence(link.client, log);
-      expect(await dal.frame(7, 1)).toEqual({ frameId: 'r-1', frameRev: 2 });
+      expect(await dal.messageReacts(7, 1)).toEqual({ rows: [{ userId: 'bob', reactKey: 'heart', count: 3, rev: 2 }], reactionRev: 2, baseRev: 0 });
       expect(await dal.eventCursor(7)).toBe(3);
       link.shutdown();
     } finally {
@@ -113,30 +118,25 @@ describe('writeThrough (KR3/KR4: one write per batch, latest frame per message)'
   });
 });
 
-describe('receiver check 11: an event for a message this device has not stored', () => {
-  it('moves the cursor anyway; the frame comes with the history page that brings the message', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'frames-unstored-'));
+describe('receiver check 10: an event for a message this device has not stored', () => {
+  it('moves the cursor anyway; the counts come with the history page that brings the message', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reacts-unstored-'));
     const log = createLogger([]);
     try {
       const link = openDalLink(dir, randomBytes(32));
       const dal = await openChatPersistence(link.client, log);
       const store = writeThrough(createFrameStore(), dal, quiet);
-      store.applyEvents('7', [event(4, 5, 'r-1', 1)], 4, []);
-      await store.settled();
-      expect(await dal.eventCursor(7)).toBe(0); // no conv_state yet: nothing stored for 7
-      expect(await dal.frame(7, 5)).toBeNull();
-
       expect((await dal.append(batch(7, [msg(7, 1)], 1))).ok).toBe(true);
-      store.applyEvents('7', [event(5, 6, 'r-1', 1)], 5, []);
+      store.applyChanges('7', [set(6, 'bob', 'heart', 1, 1)], 5);
       await store.settled();
       expect(await dal.eventCursor(7)).toBe(5); // message 6 is not stored, the cursor moved past its event
-      expect(await dal.frame(7, 6)).toBeNull();
+      expect(await dal.messageReacts(7, 6)).toBeNull();
 
-      // The history page carries message 6 and its frame.
+      // The history page carries message 6 and its counts.
       expect((await dal.append(batch(7, [msg(7, 6)], 6, 2))).ok).toBe(true);
-      store.applyEvents('7', [], 5, [], [{ messageSeq: 6, state: { frameId: 'r-1', revision: 1 } }]);
+      store.applySnapshots('7', [{ seq: 6, rev: 1, rows: [{ userId: 'bob', reactKey: 'heart', count: 1 }] }]);
       await store.settled();
-      expect(await dal.frame(7, 6)).toEqual({ frameId: 'r-1', frameRev: 1 });
+      expect((await dal.messageReacts(7, 6))?.rows).toEqual([{ userId: 'bob', reactKey: 'heart', count: 1, rev: 1 }]);
       link.shutdown();
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -194,6 +194,23 @@ describe('the react catalogue', () => {
     const { chat, sent } = await session({});
     chat.onConnected();
     expect(sent.some(([t]) => t === FrameType.Reacts)).toBe(false);
+  });
+
+  it('a react learned from REACTS_RESULT can be tapped: the engine knows its key', async () => {
+    const sent: [number, unknown][] = [];
+    const frames = await createSessionFrames({
+      user: 'bob', device: 'pc', persistence: {}, now: () => 0, schedule: () => () => undefined, log: quiet,
+      send: (type, payload) => { sent.push([type, payload]); return true; },
+    });
+    const chat = frames.attach({ handle: () => undefined, onConnected: () => undefined, onDisconnected: () => undefined } as unknown as Engine);
+    chat.onConnected();
+    frames.engine.tap('7', 1, 'new-react');
+    expect(frames.engine.reactsOf('7', 1)).toBeNull(); // unknown: ignored
+    chat.handle(...(parseInbound(FrameType.ReactsResult, { reacts: [{ ...wire, react_id: 'new-react', react_key: 'clap' }] }) as InboundFrame));
+    frames.engine.tap('7', 1, 'new-react');
+    frames.engine.tap('7', 1, '00000000-0000-7000-8000-000000000002'); // a seeded one works before any catalogue
+    expect(frames.engine.reactsOf('7', 1)?.rows).toEqual([{ userId: 'bob', reactKey: 'clap', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 }]);
+    expect(sent.filter(([t]) => t === FrameType.ReactAdd)).toHaveLength(1);
   });
 
   it('refuses a catalogue row whose path names a scheme', () => {

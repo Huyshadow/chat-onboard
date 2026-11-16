@@ -1,7 +1,7 @@
 {
   "animation": ["fps-noise", "longtasks-noise"],
-  "spam": ["req-per-sec", "last-tap-wins", "fps-during-spam"],
+  "spam": ["req-per-sec", "taps-counted", "fps-during-spam"],
   "sync": ["sim-convergence", "p95-convergence"],
-  "o2o": ["sim-catchup", "e2e-catchup", "no-replay-animation", "offline-ops-survive-reload"],
+  "o2o": ["sim-catchup", "e2e-catchup", "no-replay-animation", "offline-taps-committed-once", "offline-taps-survive-reload"],
   "dal": ["conformance", "no-longtask-during-writes"]
 }

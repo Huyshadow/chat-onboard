@@ -1,5 +1,6 @@
 import { chromium, expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { KR1, type E2EBootstrap, type FrameSelectOp } from '../../helpers/reaction/contract';
+import { KR1, type E2EBootstrap, type ReactRow } from '../../helpers/reaction/contract';
+import { addOp } from '../../helpers/reaction/ops';
 import { recordCheck } from '../../helpers/reaction/report';
 import type { Actor } from '../../helpers/reaction/spec-core';
 import { startSpecWsServer, type SpecWsServer } from '../../helpers/reaction/ws-bridge';
@@ -16,22 +17,16 @@ let target: Target;
 let browser: Browser;
 let opCounter = 0;
 
-// Builds and injects a FRAME_SELECT whose base is the revision the server currently holds.
-function injectSelect(actor: Actor, conv: string, seq: number, frameId: string): void {
-  const current = bridge.core.message(actor, conv, seq);
-  if (!current) throw new Error(`peer cannot see message ${conv}:${seq}`);
+function injectAdd(actor: Actor, conv: string, seq: number, reactId: string): void {
   opCounter += 1;
-  const op: FrameSelectOp = {
-    schema_version: 1,
-    type: 'FRAME_SELECT',
-    op_id: `peer-op-${opCounter}`,
-    conversation_id: conv,
-    message_seq: String(seq),
-    frame_asset_id: frameId,
-    base_revision: String(current.frame_revision),
-  };
-  const reply = bridge.inject(actor, op);
-  if (reply.type !== 'ACK' || reply.outcome !== 'APPLIED') throw new Error(`peer op ${op.op_id} not applied: ${JSON.stringify(reply)}`);
+  const reply = bridge.inject(actor, addOp(`peer-op-${opCounter}`, reactId, 1, seq, conv));
+  if (reply.type !== 'ACK' || reply.outcome !== 'APPLIED') throw new Error(`peer op ${opCounter} not applied: ${JSON.stringify(reply)}`);
+}
+
+/** The server's counts on a message, in the order a view lists them. */
+function serverRows(actor: Actor, conv: string, seq: number): ReactRow[] {
+  return (bridge.core.message(actor, conv, seq)?.rows ?? [])
+    .sort((a, b) => (a.userId === b.userId ? (a.reactKey < b.reactKey ? -1 : 1) : a.userId < b.userId ? -1 : 1));
 }
 
 // Playwright's offline mode does not reliably close open sockets, so prove the bridge saw the disconnect.
@@ -67,23 +62,23 @@ test.describe('KR1 offline catch-up', () => {
     await bridge?.close();
   });
 
-  test('50 peer changes while offline plus 5 local ops: converge, no replay, ops survive reload', async () => {
+  test('50 peer changes while offline plus 5 local taps: converge, no replay, every tap committed once', async () => {
     const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u2', deviceId: 'device-b', conversations: [CONV] };
+    const me = { userId: 'u2', deviceId: 'device-b' };
     const { context, page } = await openDevice(browser, target, boot);
     try {
       await requireHarness(page);
       await goOffline(page, context, 'device-b');
 
-      for (let seq = 1; seq <= KR1.offlinePeerChanges; seq += 1) injectSelect(PEER, CONV, seq, CATALOG[seq % CATALOG.length] as string);
+      for (let seq = 1; seq <= KR1.offlinePeerChanges; seq += 1) injectAdd(PEER, CONV, seq, CATALOG[seq % CATALOG.length] as string);
 
       const localSeqs = Array.from({ length: KR1.offlineLocalOps }, (_, i) => KR1.offlinePeerChanges + 1 + i);
       await page.evaluate(
         ({ conv, seqs, frames }) => {
-          for (const seq of seqs) window.__reactionHarness!.select(conv, seq, frames[seq % frames.length] as string);
+          for (const seq of seqs) window.__reactionHarness!.tap(conv, seq, frames[seq % frames.length] as string);
         },
         { conv: CONV, seqs: localSeqs, frames: CATALOG },
       );
-      await page.evaluate(() => window.__reactionHarness!.reload());
 
       await context.setOffline(false);
       await page.evaluate(async () => {
@@ -94,13 +89,10 @@ test.describe('KR1 offline catch-up', () => {
       const touched = [...Array.from({ length: KR1.offlinePeerChanges }, (_, i) => i + 1), ...localSeqs];
       const inspected = bridge.core.inspect();
       const views = await page.evaluate(
-        ({ conv, seqs }) => seqs.map((seq) => ({ seq, view: window.__reactionHarness!.frameOf(conv, seq) })),
+        ({ conv, seqs }) => seqs.map((seq) => ({ seq, view: window.__reactionHarness!.reactsOf(conv, seq) })),
         { conv: CONV, seqs: touched },
       );
-      const mismatches = views.filter(({ seq, view }) => {
-        const server = inspected.frames.get(`${CONV}:${seq}`);
-        return !view || view.frameId !== (server?.frameId ?? null) || view.revision !== (server?.revision ?? 0) || view.status !== 'confirmed';
-      });
+      const mismatches = views.filter(({ seq, view }) => !view || view.pending || JSON.stringify(view.rows) !== JSON.stringify(serverRows(me, CONV, seq)));
       const stats = await page.evaluate(() => window.__reactionHarness!.stats());
       const highWater = bridge.core.highWater(CONV);
 
@@ -116,7 +108,7 @@ test.describe('KR1 offline catch-up', () => {
         row: 'o2o',
         name: 'e2e-catchup',
         measured: `${mismatches.length}/${touched.length} messages differ from server, eventCursor ${stats.eventCursor} vs high water ${highWater}`,
-        threshold: 'all touched messages equal server state, eventCursor == high water',
+        threshold: 'all touched messages equal server counts, eventCursor == high water',
         status: catchupOk ? 'pass' : 'fail',
         tier: 'playwright',
       });
@@ -130,10 +122,18 @@ test.describe('KR1 offline catch-up', () => {
       });
       recordCheck({
         row: 'o2o',
-        name: 'offline-ops-survive-reload',
+        name: 'offline-taps-committed-once',
         measured: `${uniqueOpIds.length} local op ids, commit counts [${commitCounts.join(',')}], outboxSize=${stats.outboxSize}`,
         threshold: `${KR1.offlineLocalOps} ops each committed exactly once, outboxSize == 0`,
         status: opsOk && stats.outboxSize === 0 ? 'pass' : 'fail',
+        tier: 'playwright',
+      });
+      recordCheck({
+        row: 'o2o',
+        name: 'offline-taps-survive-reload',
+        measured: 'not built: unanswered taps live in memory for 19 Nov (Notion multi-react, section 4)',
+        threshold: 'taps made offline still sent after a reload',
+        status: 'deferred',
         tier: 'playwright',
       });
 
@@ -148,7 +148,7 @@ test.describe('KR1 offline catch-up', () => {
     }
   });
 
-  test('with frame assets blocked, a local select and a received change still confirm', async () => {
+  test('with react assets blocked, a local tap and a received change still confirm', async () => {
     const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: 'u3', deviceId: 'device-b-blocked', conversations: [CONV_BLOCKED] };
     const { context, page } = await openDevice(browser, target, boot);
     try {
@@ -156,22 +156,22 @@ test.describe('KR1 offline catch-up', () => {
       await requireHarness(page);
 
       await page.evaluate(async ({ conv, frame }) => {
-        window.__reactionHarness!.select(conv, 1, frame);
+        window.__reactionHarness!.tap(conv, 1, frame);
         await window.__reactionHarness!.quiesce();
       }, { conv: CONV_BLOCKED, frame: CATALOG[0] as string });
-      const local = await page.evaluate((conv) => window.__reactionHarness!.frameOf(conv, 1), CONV_BLOCKED);
+      const local = await page.evaluate((conv) => window.__reactionHarness!.reactsOf(conv, 1), CONV_BLOCKED);
 
-      injectSelect(PEER, CONV_BLOCKED, 2, CATALOG[1] as string);
+      injectAdd(PEER, CONV_BLOCKED, 2, CATALOG[1] as string);
       await page.waitForFunction(
-        (conv) => window.__reactionHarness!.frameOf(conv, 2)?.status === 'confirmed',
+        (conv) => (window.__reactionHarness!.reactsOf(conv, 2)?.rows.length ?? 0) > 0,
         CONV_BLOCKED,
         { timeout: 10_000, polling: 100 },
       );
       await page.evaluate(() => window.__reactionHarness!.quiesce());
-      const received = await page.evaluate((conv) => window.__reactionHarness!.frameOf(conv, 2), CONV_BLOCKED);
+      const received = await page.evaluate((conv) => window.__reactionHarness!.reactsOf(conv, 2), CONV_BLOCKED);
 
-      expect(local).toEqual(expect.objectContaining({ frameId: CATALOG[0], status: 'confirmed' }));
-      expect(received).toEqual(expect.objectContaining({ frameId: CATALOG[1], status: 'confirmed' }));
+      expect(local).toEqual(expect.objectContaining({ rows: [{ userId: 'u3', reactKey: 'love', count: 1 }], pending: false }));
+      expect(received).toEqual(expect.objectContaining({ rows: [{ userId: 'u1', reactKey: 'laugh', count: 1 }], pending: false }));
     } finally {
       await context.close();
     }

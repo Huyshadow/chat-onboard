@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import type { RunnerTestSuite } from 'vitest';
+import { recordCheck } from '../../helpers/reaction/report';
 import type { ReactionStorage } from '../../../src/chat/application/reaction-storage';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
@@ -432,5 +434,30 @@ describe('reaction storage: sqlite only', () => {
       raw.close();
     }
     expect(await h.store.members(1)).toEqual([{ userId: 'tom', name: 'Secret name' }]);
+  });
+});
+
+// KR1 report, dal row: this suite is the DAL conformance check (the same cases on SQLite, IndexedDB and the desktop
+// DAL). Recorded from the finished suite, so a filtered run (-t) that ran nothing leaves earlier evidence alone.
+// Vitest passes the suite second; its first argument must be a destructured fixtures object, here unused.
+// eslint-disable-next-line no-empty-pattern
+afterAll(({}, suite) => {
+  const states: string[] = [];
+  const walk = (s: RunnerTestSuite) => {
+    for (const t of s.tasks) {
+      if (t.type === 'suite') walk(t);
+      else if (t.mode === 'run') states.push(t.result?.state ?? 'none');
+    }
+  };
+  walk(suite as RunnerTestSuite);
+  if (states.length === 0) return;
+  const passed = states.filter((x) => x === 'pass').length;
+  recordCheck({
+    row: 'dal',
+    name: 'conformance',
+    measured: `${passed}/${states.length} storage cases on SQLite, IndexedDB and the desktop DAL`,
+    threshold: 'every case passes on every adapter',
+    status: passed === states.length ? 'pass' : 'fail',
+    tier: 'vitest',
   });
 });

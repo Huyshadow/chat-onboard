@@ -1,23 +1,18 @@
 import { createContext, useContext, useMemo, useState } from 'react';
-import type { ChatViewMessage, ChatViewReact } from '@shared/domain/chat-view';
+import { SEEDED_REACTS } from '@shared/domain/chat-domain';
+import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 
 /**
- * The six seeded reacts (backend migrations, ids ...0001-0006), drawn as static glyphs: what the picker lists until
- * the device keeps a catalogue from the server. Receivers never see an animation (no autoplay, spec step 8).
+ * The six seeded reacts, drawn as static glyphs: what the picker lists until the device keeps a catalogue from the
+ * server. Receivers never see an animation (no autoplay, spec step 8).
  */
-export const FRAME_REACTS = [
-  { id: '00000000-0000-7000-8000-000000000001', key: 'like', label: 'Like', glyph: '👍' },
-  { id: '00000000-0000-7000-8000-000000000002', key: 'heart', label: 'Heart', glyph: '❤️' },
-  { id: '00000000-0000-7000-8000-000000000003', key: 'haha', label: 'Haha', glyph: '😆' },
-  { id: '00000000-0000-7000-8000-000000000004', key: 'wow', label: 'Wow', glyph: '😮' },
-  { id: '00000000-0000-7000-8000-000000000005', key: 'sad', label: 'Sad', glyph: '😢' },
-  { id: '00000000-0000-7000-8000-000000000006', key: 'angry', label: 'Angry', glyph: '😠' },
-] as const;
+export const FRAME_REACTS = SEEDED_REACTS;
 
 interface FrameReact { id: string; label: string; glyph: string }
 
 const glyphByKey = new Map<string, string>(FRAME_REACTS.map((r) => [r.key, r.glyph]));
 const labelOf = (key: string) => key.charAt(0).toUpperCase() + key.slice(1);
+const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
 
 /**
  * The stored react catalogue (REACTS_RESULT), ordered by id. Until there are files to draw, a react shows the glyph
@@ -33,35 +28,99 @@ function useFrameReacts(): { list: readonly FrameReact[]; byId: ReadonlyMap<stri
   }, [stored]);
 }
 
-const STATUS_WORDS = { pending: ', sending', confirmed: '', failed: ', not changed' } as const;
+/** Per react key, the taps of everyone, most tapped first (ties by key): the order the chip and the dialog use. */
+function totalsOf(reacts: ChatViewReacts): { key: string; count: number }[] {
+  const totals = new Map<string, number>();
+  for (const r of reacts.rows) totals.set(r.reactKey, (totals.get(r.reactKey) ?? 0) + r.count);
+  return [...totals].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1));
+}
 
-type Frame = NonNullable<ChatViewMessage['frame']>;
+const CHIP_ICONS = 3;
 
-/** The frame on a message: its static image and this device's state of it. */
-export function FrameChip({ frame }: { frame: Frame }) {
-  const { byId } = useFrameReacts();
-  if (frame.id === null && frame.status !== 'failed') return null;
-  const react = frame.id === null ? undefined : byId.get(frame.id);
-  const label = react ? `${react.label} frame${STATUS_WORDS[frame.status]}` : 'Frame';
+/**
+ * A message's reacts on its bubble: the most tapped icons and the sum of everyone's taps (every number on screen is
+ * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way.
+ */
+export function ReactChip({ reacts, viewer }: { reacts: ChatViewReacts; viewer: string | null }) {
+  const [open, setOpen] = useState(false);
+  const totals = totalsOf(reacts);
+  const total = totals.reduce((n, t) => n + t.count, 0);
+  if (total === 0 && !reacts.failed) return null;
+  const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
-    <span className="chat-frame" data-testid="message-frame" data-status={frame.status} role="img" aria-label={label}>
-      {frame.id !== null && <span aria-hidden="true">{react?.glyph ?? '◻️'}</span>}
-      {frame.status === 'failed' && <small className="chat-meta chat-failed"> Only the person who set it can change it.</small>}
+    <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.failed ? 'failed' : 'confirmed'}>
+      {total > 0 && (
+        <button type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
+          aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
+          {totals.slice(0, CHIP_ICONS).map((t) => <span key={t.key} aria-hidden="true">{glyphOf(t.key)}</span>)}
+          <span className="chat-react-total" data-testid="react-total">{total}</span>
+        </button>
+      )}
+      {reacts.capped && <small className="chat-meta"> Limit reached</small>}
+      {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
+      {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClose={() => setOpen(false)} />}
     </span>
   );
 }
 
-interface FramePickerProps {
-  current: string | null;
+/**
+ * Who reacted (Zalo's "Biểu cảm"): an "All" tab and one tab per react, each row a member's name and their taps.
+ * Names only, no avatars. Reads what the device keeps, so it works offline.
+ */
+export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewReacts; viewer: string | null; onClose(): void }) {
+  const [tab, setTab] = useState<string | null>(null);
+  const totals = totalsOf(reacts);
+  const all = totals.reduce((n, t) => n + t.count, 0);
+  const users = new Map<string, { key: string; count: number }[]>();
+  for (const r of reacts.rows) {
+    if (tab !== null && r.reactKey !== tab) continue;
+    const list = users.get(r.userId) ?? [];
+    list.push({ key: r.reactKey, count: r.count });
+    users.set(r.userId, list);
+  }
+  const sum = (list: { count: number }[]) => list.reduce((n, x) => n + x.count, 0);
+  const rows = [...users].sort((a, b) => sum(b[1]) - sum(a[1]) || (a[0] < b[0] ? -1 : 1));
+  return (
+    <span role="dialog" aria-label="Reactions" className="chat-reactions-dialog" data-testid="reactions-dialog">
+      <span role="tablist" className="chat-reactions-tabs">
+        <button type="button" role="tab" aria-selected={tab === null} onClick={() => setTab(null)}>All {all}</button>
+        {totals.map((t) => (
+          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} aria-label={`${labelOf(t.key)} ${t.count}`} onClick={() => setTab(t.key)}>
+            <span aria-hidden="true">{glyphOf(t.key)}</span> {t.count}
+          </button>
+        ))}
+      </span>
+      <ul className="chat-reactions-rows">
+        {rows.map(([userId, list]) => (
+          <li key={userId} data-testid="reaction-row">
+            <span className="chat-reactions-name">{userId === viewer ? 'You' : userId}</span>
+            {list.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
+              <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}>
+                <span aria-hidden="true">{glyphOf(x.key)}</span>{x.count}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="chat-link" onClick={onClose}>Close</button>
+    </span>
+  );
+}
+
+interface ReactPickerProps {
   disabled: boolean;
-  onPick(frameId: string | null): void;
+  /** Whether I have reacts on the message (shown or pending): offers "Remove my reactions". */
+  mine: boolean;
+  onTap(reactId: string): void;
+  onClear(): void;
 }
 
 /**
- * Opens on a sent message; picking the frame already there removes it. Choices show at once (the engine coalesces).
- * Hovering or focusing a choice plays it on this device only; nothing is sent until it is picked.
+ * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
+ * so taps can follow each other (the engine sums them). Hovering or focusing a choice plays it on this device only;
+ * nothing is sent until it is picked.
  */
-export function FramePicker({ current, disabled, onPick }: FramePickerProps) {
+export function FramePicker({ disabled, mine, onTap, onClear }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
   const { list } = useFrameReacts();
@@ -70,20 +129,22 @@ export function FramePicker({ current, disabled, onPick }: FramePickerProps) {
       <button type="button" className="chat-link" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
         disabled={disabled} onClick={() => setOpen((o) => !o)}>☺</button>
       {open && (
-        <span role="menu" aria-label="Pick a frame" className="chat-frame-menu">
+        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu">
           {list.map((r) => (
-            <button key={r.id} type="button" role="menuitemradio" aria-checked={current === r.id} aria-label={r.label}
+            <button key={r.id} type="button" role="menuitem" aria-label={r.label}
               data-playing={playing === r.id || undefined}
               onPointerEnter={() => setPlaying(r.id)} onPointerLeave={() => setPlaying(null)}
               onFocus={() => setPlaying(r.id)} onBlur={() => setPlaying(null)}
-              onClick={() => {
-                setPlaying(null);
-                setOpen(false);
-                onPick(current === r.id ? null : r.id);
-              }}>
+              onClick={() => onTap(r.id)}>
               <span aria-hidden="true">{r.glyph}</span>
             </button>
           ))}
+          {mine && (
+            <button type="button" role="menuitem" className="chat-link chat-react-clear" onClick={() => {
+              setOpen(false);
+              onClear();
+            }}>Remove my reactions</button>
+          )}
         </span>
       )}
     </span>

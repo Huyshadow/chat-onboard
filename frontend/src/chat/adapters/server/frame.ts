@@ -17,11 +17,11 @@ export const FrameType = {
   Inbox: 11,
   InboxResult: 12,
   Error: 13,
-  // Reaction Framing (RF-1), protocol v4 (SRC/backend internal/contract/proto/frames.go).
-  FrameSelect: 16,
-  FrameRemove: 17,
-  FrameAck: 18,
-  FrameReject: 19,
+  // Multi-react (MR-1), protocol v4 (SRC/backend internal/contract/proto/frames.go).
+  ReactAdd: 16,
+  ReactClear: 17,
+  ReactAck: 18,
+  ReactReject: 19,
   Event: 20,
   EventSync: 21,
   EventSyncResult: 22,

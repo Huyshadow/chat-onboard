@@ -25,31 +25,31 @@ function setup() {
   return { link, sent, frames, conn, closed: () => closed };
 }
 
-const select: WireOp = { schema_version: 1, type: 'FRAME_SELECT', op_id: 'phone:1', conversation_id: '7', message_seq: '3', frame_asset_id: 'r-1', base_revision: '0' };
-const remove: WireOp = { schema_version: 1, type: 'FRAME_REMOVE', op_id: 'phone:2', conversation_id: '7', message_seq: '3', base_revision: '1' };
+const add: WireOp = { schema_version: 1, type: 'REACT_ADD', op_id: 'phone:1', conversation_id: '7', message_seq: '3', react_id: 'r-1', delta: '5' };
+const clear: WireOp = { schema_version: 1, type: 'REACT_CLEAR', op_id: 'phone:2', conversation_id: '7', message_seq: '3' };
 
-describe('frame link over the chat protocol', () => {
+describe('react link over the chat protocol', () => {
   it('speaks protocol v4', () => {
     expect(PROTOCOL_VERSION).toBe(4);
   });
 
-  it('sends ops as FRAME_SELECT / FRAME_REMOVE with the wire fields only', () => {
+  it('sends ops as REACT_ADD / REACT_CLEAR with the wire fields only', () => {
     const { sent, conn } = setup();
-    conn.send(select);
-    conn.send(remove);
+    conn.send(add);
+    conn.send(clear);
     expect(sent).toEqual([
-      [FrameType.FrameSelect, { op_id: 'phone:1', conversation_id: '7', message_seq: '3', frame_asset_id: 'r-1', base_revision: '0' }],
-      [FrameType.FrameRemove, { op_id: 'phone:2', conversation_id: '7', message_seq: '3', base_revision: '1' }],
+      [FrameType.ReactAdd, { op_id: 'phone:1', conversation_id: '7', message_seq: '3', react_id: 'r-1', delta: '5' }],
+      [FrameType.ReactClear, { op_id: 'phone:2', conversation_id: '7', message_seq: '3' }],
     ]);
   });
 
-  it('hands FRAME_ACK, FRAME_REJECT and EVENT to the engine in the harness shapes', () => {
+  it('hands REACT_ACK, REACT_REJECT and EVENT to the engine in the harness shapes', () => {
     const { link, frames } = setup();
-    const ack = { op_id: 'phone:1', outcome: 'APPLIED', conversation_id: '7', message_seq: '3', event_seq: '12', frame_asset_id: 'r-1', frame_revision: '1' };
-    const reject = { op_id: 'phone:2', code: 'FORBIDDEN', current: { frame_asset_id: 'r-1', frame_revision: '1' } };
-    const event = { conversation_id: '7', event_seq: '13', kind: 'frame_removed', message_seq: '3', actor_user_id: 'bob', actor_device_id: 'pc', op_id: 'pc:9', frame_asset_id: null, frame_revision: '2', is_noop: false };
-    expect(link.handle(...inbound(FrameType.FrameAck, ack))).toBe(true);
-    expect(link.handle(...inbound(FrameType.FrameReject, reject))).toBe(true);
+    const ack = { op_id: 'phone:1', outcome: 'APPLIED', conversation_id: '7', message_seq: '3', event_seq: '12', react_key: 'heart', count: '7', revision: '9', capped: false };
+    const reject = { op_id: 'phone:2', code: 'UNKNOWN_MESSAGE' };
+    const event = { conversation_id: '7', event_seq: '13', kind: 'reactions_cleared', message_seq: '3', actor_user_id: 'bob', actor_device_id: 'pc', op_id: 'pc:9', react_key: null, count: '0', revision: '10', is_noop: false };
+    expect(link.handle(...inbound(FrameType.ReactAck, ack))).toBe(true);
+    expect(link.handle(...inbound(FrameType.ReactReject, reject))).toBe(true);
     expect(link.handle(...inbound(FrameType.Event, event))).toBe(true);
     expect(frames).toEqual([
       { schema_version: 1, type: 'ACK', ...ack },
@@ -74,7 +74,7 @@ describe('frame link over the chat protocol', () => {
       [FrameType.EventSync, { conversation_id: '7', after_event_seq: '4', limit: 50 }],
       [FrameType.EventSync, { conversation_id: '8', after_event_seq: '0', through_event_seq: '40', limit: 50 }],
     ]);
-    const ev = { conversation_id: '8', event_seq: '1', kind: 'message_created', message_seq: '1', actor_user_id: 'bob', actor_device_id: 'pc', op_id: 'c-1', frame_asset_id: null, frame_revision: '0', is_noop: false };
+    const ev = { conversation_id: '8', event_seq: '1', kind: 'message_created', message_seq: '1', actor_user_id: 'bob', actor_device_id: 'pc', op_id: 'c-1', react_key: null, count: '0', revision: '0', is_noop: false };
     expect(link.handle(...inbound(FrameType.EventSyncResult, { conversation_id: '8', events: [ev], high_water: '40', has_more: true }))).toBe(true);
     expect(got['8']).toEqual({ ok: true, events: [{ schema_version: 1, type: 'EVENT', ...ev }], highWater: 40 });
     expect(got['7']).toBeUndefined();
@@ -84,11 +84,17 @@ describe('frame link over the chat protocol', () => {
     expect(got['7']).toEqual({ ok: false });
   });
 
-  it("swallows an ERROR about one of its ops: the engine resends it with the same op_id", () => {
+  it('turns an ERROR about one of its ops into what the engine acts on', () => {
     const { link, conn, frames } = setup();
-    conn.send(select);
+    conn.send(add);
     expect(link.handle(...inbound(FrameType.Error, { code: 'rate_limited', ref: 'phone:1', retry_after_ms: 50 }))).toBe(true);
-    expect(frames).toEqual([]);
+    expect(link.handle(...inbound(FrameType.Error, { code: 'bad_request', ref: 'phone:1' }))).toBe(true);
+    // retry: nothing to hand on, the engine resends the same op_id when its answer does not come.
+    expect(link.handle(...inbound(FrameType.Error, { code: 'retry', ref: 'phone:1' }))).toBe(true);
+    expect(frames).toEqual([
+      { schema_version: 1, type: 'REJECT', op_id: 'phone:1', code: 'RATE_LIMITED', retry_after_ms: 50 },
+      { schema_version: 1, type: 'REJECT', op_id: 'phone:1', code: 'FORBIDDEN' },
+    ]);
   });
 
   it('on a lost socket fails the open fetches and closes the engine link', () => {
@@ -101,10 +107,11 @@ describe('frame link over the chat protocol', () => {
   });
 
   it('reads v4 message fields and keeps v2 messages valid', () => {
-    const m = { conv_id: 7, seq: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1, event_seq: 12, frame_asset_id: 'r-1', frame_revision: 1 };
+    const m = { conv_id: 7, seq: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1, event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' };
     const [, parsed] = inbound(FrameType.Deliver, m) as [number, Record<string, unknown>];
-    expect(parsed).toMatchObject({ event_seq: 12, frame_asset_id: 'r-1', frame_revision: 1 });
+    expect(parsed).toMatchObject({ event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' });
     expect(parseInbound(FrameType.Deliver, { conv_id: 7, seq: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1 })).not.toBe('invalid');
+    expect(parseInbound(FrameType.Deliver, { ...m, reactions: [{ user_id: 'bob', react_key: 'heart', count: '0' }] })).toBe('invalid');
   });
 });
 
@@ -115,7 +122,7 @@ describe('message events', () => {
     link.messageCreated({ convId: 7, seq: 4, eventSeq: 0, sender: 'bob', senderDevice: 'pc', opId: 's-4' }); // a v3 server: nothing
     expect(frames).toEqual([{
       schema_version: 1, type: 'EVENT', conversation_id: '7', event_seq: '12', kind: 'message_created', message_seq: '3',
-      actor_user_id: 'bob', actor_device_id: 'pc', op_id: 's-3', frame_asset_id: null, frame_revision: '0', is_noop: false,
+      actor_user_id: 'bob', actor_device_id: 'pc', op_id: 's-3', react_key: null, count: '0', revision: '0', is_noop: false,
     }]);
   });
 });

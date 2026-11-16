@@ -128,6 +128,19 @@ export function conversationTitleOf(r: ConversationRecord): ConversationTitleRow
   return { convId: r.convId, kind: r.kind, title: r.title, peer: r.peerName, memberCount: r.memberCount };
 }
 
+/**
+ * The six seeded reacts (backend migrations, ids ...0001-0006): what the picker lists and the engine knows until the
+ * device keeps a catalogue from the server.
+ */
+export const SEEDED_REACTS = [
+  { id: '00000000-0000-7000-8000-000000000001', key: 'like', label: 'Like', glyph: '👍' },
+  { id: '00000000-0000-7000-8000-000000000002', key: 'heart', label: 'Heart', glyph: '❤️' },
+  { id: '00000000-0000-7000-8000-000000000003', key: 'haha', label: 'Haha', glyph: '😆' },
+  { id: '00000000-0000-7000-8000-000000000004', key: 'wow', label: 'Wow', glyph: '😮' },
+  { id: '00000000-0000-7000-8000-000000000005', key: 'sad', label: 'Sad', glyph: '😢' },
+  { id: '00000000-0000-7000-8000-000000000006', key: 'angry', label: 'Angry', glyph: '😠' },
+] as const;
+
 /** A cached reaction asset from the react catalog. */
 export interface ReactRecord {
   reactId: string;

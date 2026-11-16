@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { AttachmentView } from '../AttachmentView';
-import { FrameChip, FramePicker } from '../FramePicker';
+import { FramePicker, ReactChip } from '../FramePicker';
 import type { UploadProgress } from '../../utils/attachment-display';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, hueOf } from '../../utils/model';
@@ -16,8 +16,10 @@ export interface RowActions {
   /** The save button's text; "Save as…" when absent. */
   saveLabel?: string;
   onMediaLoad?(): void;
-  /** Puts a frame on a sent message (null takes it off); without it the row offers no picker. */
-  frame?(convId: number, seq: number, frameId: string | null): void;
+  /** One tap of a react on a sent message; without it the row offers no picker. */
+  react?(convId: number, seq: number, reactId: string): void;
+  /** Removes all of my reacts on a sent message. */
+  clearReacts?(convId: number, seq: number): void;
 }
 
 export interface MessageRowProps {
@@ -59,10 +61,11 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
             <span className="chat-status">{m.state === 'pending' ? 'Sending…' : ''}</span>
             {m.notSaved && <span className="chat-failed"> · not saved on this device</span>}
           </span>
-          {m.frame && <FrameChip frame={m.frame} />}
-          {m.frameTarget && actions.frame && (
-            <FramePicker current={m.frame?.id ?? null} disabled={busy}
-              onPick={(frameId) => actions.frame!(m.frameTarget!.convId, m.frameTarget!.seq, frameId)} />
+          {m.reacts && <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} />}
+          {m.frameTarget && actions.react && (
+            <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}
+              onTap={(reactId) => actions.react!(m.frameTarget!.convId, m.frameTarget!.seq, reactId)}
+              onClear={() => actions.clearReacts?.(m.frameTarget!.convId, m.frameTarget!.seq)} />
           )}
         </div>
         {m.state === 'failed' && m.clientMsgId && (

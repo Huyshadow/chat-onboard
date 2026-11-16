@@ -1,4 +1,4 @@
-// Reaction Framing end to end (RF-1): the shipped client code (protocol client over TCP, frame link, frame engine,
+// Multi-react end to end (MR-1): the shipped client code (protocol client over TCP, react link, react engine,
 // session composition) against a real CS + core on Postgres and Redis. Run with scripts/reaction-e2e.sh.
 //
 // One test per axis the design is judged on: concurrency, time/order, speed, reliability. The server's own event
@@ -10,7 +10,7 @@ import type { Engine } from '../../src/chat/adapters/server/engine';
 import { FrameType } from '../../src/chat/adapters/server/frame';
 import { nodeConnect } from '../../src/chat/adapters/server/node-socket';
 import type { InboundFrame } from '../../src/chat/adapters/server/protocol';
-import { KR1, type FrameView, type ServerEvent } from '../../src/chat/application/frame-contract';
+import { KR1, type ReactRow, type ServerEvent } from '../../src/chat/application/frame-contract';
 import type { FrameEngine } from '../../src/chat/application/frames';
 import { createSessionFrames } from '../../src/chat/frames-wiring';
 import { realScheduler } from '../../src/platform/scheduler';
@@ -144,15 +144,32 @@ async function openProbe() {
   };
 }
 
-/** The last frame event the server logged for each message: what every device must show. */
+/** Every member's count per react on each message, rebuilt from the server's log: what every device must show. */
 function truth(events: ServerEvent[]) {
-  const last = new Map<number, { frameId: string | null; revision: number }>();
+  const counts = new Map<number, Map<string, ReactRow>>();
+  const revision = new Map<number, number>();
   for (const e of events) {
-    if (e.kind === 'message_created') continue;
-    last.set(Number(e.message_seq), { frameId: e.frame_asset_id, revision: Number(e.frame_revision) });
+    if (e.kind === 'message_created' || e.is_noop) continue;
+    const seq = Number(e.message_seq);
+    const rows = counts.get(seq) ?? new Map<string, ReactRow>();
+    counts.set(seq, rows);
+    revision.set(seq, Number(e.revision));
+    if (e.kind === 'reactions_cleared') {
+      for (const k of [...rows.keys()]) if (rows.get(k)!.userId === e.actor_user_id) rows.delete(k);
+    } else if (e.react_key !== null) {
+      rows.set(`${e.actor_user_id}/${e.react_key}`, { userId: e.actor_user_id, reactKey: e.react_key, count: Number(e.count) });
+    }
   }
-  return last;
+  const out = new Map<number, { rows: ReactRow[]; revision: number }>();
+  for (const [seq, rows] of counts) {
+    const sorted = [...rows.values()].sort((a, b) => (a.userId === b.userId ? (a.reactKey < b.reactKey ? -1 : 1) : a.userId < b.userId ? -1 : 1));
+    out.set(seq, { rows: sorted, revision: revision.get(seq) ?? 0 });
+  }
+  return out;
 }
+
+const countOf = (d: Device, seq: number, userId: string, reactKey: string) =>
+  d.frames.reactsOf(String(CONV), seq)?.rows.find((r) => r.userId === userId && r.reactKey === reactKey)?.count ?? 0;
 
 async function until(what: string, cond: () => boolean, ms = 30_000) {
   const end = Date.now() + ms;
@@ -166,7 +183,7 @@ async function until(what: string, cond: () => boolean, ms = 30_000) {
 async function within(p: Promise<void>, what: string, d: Device, seq: number, ms = 10_000) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what}: still ${JSON.stringify(d.frames.frameOf(String(CONV), seq))}, stats ${JSON.stringify(d.frames.stats())}`)), ms);
+    timer = setTimeout(() => reject(new Error(`${what}: still ${JSON.stringify(d.frames.reactsOf(String(CONV), seq))}, stats ${JSON.stringify(d.frames.stats())}`)), ms);
   });
   try {
     await Promise.race([p, late]);
@@ -174,8 +191,6 @@ async function within(p: Promise<void>, what: string, d: Device, seq: number, ms
     clearTimeout(timer);
   }
 }
-
-const settled = (v: FrameView | null) => v === null || v.status !== 'pending';
 
 function percentile(xs: number[], p: number) {
   const s = [...xs].sort((a, b) => a - b);
@@ -190,7 +205,7 @@ async function quiesce() {
   await Promise.all(devices.filter((d) => d.online()).map((d) => d.frames.quiesce()));
 }
 
-/** Every online device shows the server's frame on every message the server has a frame event for. */
+/** Every online device shows the server's counts on every message the server has a react event for. */
 async function expectConverged(label: string) {
   await quiesce();
   const log = await serverLog(probe);
@@ -198,8 +213,9 @@ async function expectConverged(label: string) {
   for (const d of devices.filter((x) => x.online())) {
     await until(`${d.name} to reach event ${log.high} (${label})`, () => d.frames.stats().eventCursor >= log.high);
     for (const [seq, w] of want) {
-      const v = d.frames.frameOf(String(CONV), seq);
-      expect({ device: d.name, seq, frameId: v?.frameId ?? null, revision: v?.revision ?? 0 }).toEqual({ device: d.name, seq, ...w });
+      const v = d.frames.reactsOf(String(CONV), seq);
+      expect({ device: d.name, seq, rows: v?.rows ?? [], revision: v?.revision ?? 0, pending: v?.pending ?? false })
+        .toEqual({ device: d.name, seq, ...w, pending: false });
     }
   }
   return log;
@@ -218,59 +234,46 @@ afterAll(() => {
   if (path) fs.writeFileSync(path, JSON.stringify(report, null, 2));
 });
 
-describe('Reaction Framing against the real server', () => {
-  it('concurrency: six devices click one message at the same instant, 20 times; all end on the server frame', async () => {
+describe('multi-react against the real server', () => {
+  it('concurrency: six devices tap one message at the same instant, 20 times; every tap counts once, all converge', async () => {
     const alice = byName('alice/phone');
-    const rounds: { applied: number; refused: number }[] = [];
     for (let round = 0; round < 20; round += 1) {
       const { seq } = await alice.send(`race ${round}`);
-      await until('the message to reach every device', () => devices.every((d) => d.frames.stats().eventCursor >= 0));
-      devices.forEach((d, i) => d.frames.select(String(CONV), seq, REACTS[(i + round) % REACTS.length]!));
+      // Two devices per user tap the same react: that user ends on 2 taps of it.
+      devices.forEach((d) => d.frames.tap(String(CONV), seq, REACTS[round % REACTS.length]!));
       await quiesce();
-      const views = devices.map((d) => d.frames.frameOf(String(CONV), seq));
-      expect(views.every(settled)).toBe(true);
-      rounds.push({ applied: views.filter((v) => v?.status === 'confirmed').length, refused: views.filter((v) => v?.status === 'failed').length });
     }
-    const log = await expectConverged('concurrent clicks');
-    // One owner per message: every real change on a message after its first is by that first winner's user.
-    const owners = new Map<number, Set<string>>();
-    for (const e of log.events) {
-      if (e.kind !== 'frame_selected' || e.is_noop) continue;
-      const s = owners.get(Number(e.message_seq)) ?? new Set();
-      s.add(e.actor_user_id);
-      owners.set(Number(e.message_seq), s);
-    }
-    for (const users of owners.values()) expect(users.size).toBe(1);
-    report.concurrency = { rounds: rounds.length, devices: devices.length, perRound: rounds };
+    const log = await expectConverged('concurrent taps');
+    const want = truth(log.events);
+    for (const { rows } of want.values()) for (const r of rows) expect(r.count).toBe(2);
+    expect(want.size).toBe(20);
+    report.concurrency = { rounds: 20, devices: devices.length, tapsPerMessage: devices.length };
   });
 
-  it('owner rule end to end: refused with the owner frame, open again once the owner removes it', async () => {
+  it('nobody blocks anybody; a clear removes only my reacts, everywhere', async () => {
     const alice = byName('alice/phone');
     const bob = byName('bob/laptop');
-    const { seq } = await alice.send('owner rule');
+    const { seq } = await alice.send('clear');
     const m = String(CONV);
-    alice.frames.select(m, seq, REACTS[0]!);
+    alice.frames.tap(m, seq, REACTS[0]!);
+    bob.frames.tap(m, seq, REACTS[1]!);
+    bob.frames.tap(m, seq, REACTS[0]!);
     await quiesce();
-    bob.frames.select(m, seq, REACTS[1]!);
+    bob.frames.clear(m, seq);
     await quiesce();
-    expect(bob.frames.frameOf(m, seq)).toMatchObject({ frameId: REACTS[0], status: 'failed' });
-    alice.frames.remove(m, seq);
-    await quiesce();
-    bob.frames.select(m, seq, REACTS[1]!);
-    await quiesce();
-    expect(bob.frames.frameOf(m, seq)).toMatchObject({ frameId: REACTS[1], status: 'confirmed' });
-    await expectConverged('owner rule');
+    await expectConverged('clear');
+    for (const d of devices) expect(d.frames.reactsOf(m, seq)?.rows).toEqual([{ userId: 'alice', reactKey: 'like', count: 1 }]);
   });
 
-  it('time and order: messages and frame changes interleaved; the log has no hole and every cursor reaches it', async () => {
+  it('time and order: messages and react changes interleaved; the log has no hole and every cursor reaches it', async () => {
     const bob = byName('bob/phone');
     const carol = byName('carol/phone');
     const first = await bob.send('order 0');
     const sends: Promise<{ seq: number }>[] = [];
     for (let i = 1; i <= 30; i += 1) {
       sends.push(bob.send(`order ${i}`));
-      // carol frames the message bob sent just before, while bob keeps sending.
-      carol.frames.select(String(CONV), first.seq + i - 1, REACTS[i % REACTS.length]!);
+      // carol taps the message bob sent just before, while bob keeps sending.
+      carol.frames.tap(String(CONV), first.seq + i - 1, REACTS[i % REACTS.length]!);
       await new Promise((r) => setTimeout(r, 15));
     }
     await Promise.all(sends);
@@ -281,7 +284,7 @@ describe('Reaction Framing against the real server', () => {
     report.order = { events: log.high, holes: 0, cursors: devices.map((d) => [d.name, d.frames.stats().eventCursor]) };
   });
 
-  it('reliability: an offline device catches up on 50 changes; an op cut off mid-flight commits exactly once', async () => {
+  it('reliability: an offline device catches up on 50 changes; an op cut off mid-flight counts exactly once', async () => {
     const away = byName('carol/laptop');
     const alice = byName('alice/phone');
     const bob = byName('bob/phone');
@@ -292,7 +295,8 @@ describe('Reaction Framing against the real server', () => {
     for (let i = 0; i < 50; i += 1) {
       const seq = sent[i % sent.length]!;
       const who = i % 2 === 0 ? alice : bob;
-      who.frames.select(String(CONV), seq, REACTS[i % REACTS.length]!);
+      if (i % 9 === 8) who.frames.clear(String(CONV), seq);
+      else who.frames.tap(String(CONV), seq, REACTS[i % REACTS.length]!);
       if (i % 5 === 4) await quiesce();
     }
     await quiesce();
@@ -300,19 +304,19 @@ describe('Reaction Framing against the real server', () => {
     // An op whose socket dies before its reply: the engine keeps it and resends the same op_id on reconnect.
     const cut = byName('alice/laptop');
     const target = (await alice.send('cut off')).seq;
-    cut.frames.select(String(CONV), target, REACTS[2]!);
+    cut.frames.tap(String(CONV), target, REACTS[2]!);
     cut.stop();
     await cut.start();
     await away.start();
     const log = await expectConverged('offline catch-up and resend');
     const ops = log.events.filter((e) => Number(e.message_seq) === target && e.actor_device_id === 'laptop' && e.actor_user_id === 'alice');
     expect(ops.length).toBe(1);
-    expect(cut.frames.frameOf(String(CONV), target)).toMatchObject({ frameId: REACTS[2], status: 'confirmed' });
+    expect(countOf(cut, target, 'alice', 'haha')).toBe(1);
     expect(away.frames.stats().eventCursor).toBe(log.high);
     report.reliability = { offlineChanges: 50, caughtUpTo: log.high, cutOffOpEvents: ops.length };
   });
 
-  it('speed: click to ACK and click to seen-by-peer under 1 s at p95; spam is coalesced to 2 ops/s', async () => {
+  it('speed: tap to own answer and tap to seen-by-peer under 1 s at p95', async () => {
     const alice = byName('alice/phone');
     const bob = byName('bob/phone');
     const m = String(CONV);
@@ -320,52 +324,54 @@ describe('Reaction Framing against the real server', () => {
     const seen: number[] = [];
     for (let i = 0; i < 60; i += 1) {
       const { seq } = await alice.send(`speed ${i}`);
-      await until('bob to have the message', () => bob.frames.stats().eventCursor >= 0);
-      const frameId = REACTS[i % REACTS.length]!;
+      const reactId = REACTS[i % REACTS.length]!;
+      const key = ['like', 'heart', 'haha', 'wow', 'sad', 'angry'][i % REACTS.length]!;
+      // Each sample is an isolated tap: past the previous one's 600 ms throttle, so it measures the network path.
+      await new Promise((r) => setTimeout(r, KR1.frameOpThrottleMs));
       const t0 = performance.now();
       const peer = new Promise<void>((resolve) => {
-        const off = bob.frames.onFrameChange((c) => {
-          if (c.messageSeq === seq && c.view.frameId === frameId && c.view.status === 'confirmed') {
+        const off = bob.frames.onReactsChange((c) => {
+          if (c.messageSeq === seq && c.view.rows.some((r) => r.userId === 'alice' && r.reactKey === key)) {
             off();
             resolve();
           }
         });
       });
       const own = new Promise<void>((resolve) => {
-        const off = alice.frames.onFrameChange((c) => {
-          if (c.messageSeq === seq && c.view.status !== 'pending') {
+        const off = alice.frames.onReactsChange((c) => {
+          if (c.messageSeq === seq && !c.view.pending) {
             off();
             resolve();
           }
         });
       });
-      alice.frames.select(m, seq, frameId);
+      alice.frames.tap(m, seq, reactId);
       await within(own, `alice's own view of op ${i} (msg ${seq}) to settle`, alice, seq);
       ack.push(performance.now() - t0);
       await within(peer, `bob to see op ${i} (msg ${seq})`, bob, seq);
       seen.push(performance.now() - t0);
     }
     const p = (xs: number[]) => ({ p50: Math.round(percentile(xs, 50)), p95: Math.round(percentile(xs, 95)), p99: Math.round(percentile(xs, 99)) });
-    report.speed = { clickToAckMs: p(ack), clickToPeerMs: p(seen), samples: ack.length };
+    report.speed = { tapToAckMs: p(ack), tapToPeerMs: p(seen), samples: ack.length };
     expect(percentile(ack, 95)).toBeLessThan(KR1.convergenceP95Ms);
     expect(percentile(seen, 95)).toBeLessThan(KR1.convergenceP95Ms);
+  });
 
-    // Spam: 20 taps/s for 3 s on one message. The engine sends at most one op per 600 ms; the last tap wins.
+  it('spam: 20 taps/s for 3 s on one message reach the server as at most 2 ops/s; the count ends at the cap', async () => {
+    const alice = byName('alice/phone');
+    const m = String(CONV);
     const { seq } = await alice.send('spam');
-    const before = (await serverLog(probe)).events.filter((e) => Number(e.message_seq) === seq).length;
     const start = Date.now();
-    let last = '';
     for (let i = 0; i < 60; i += 1) {
-      last = REACTS[i % REACTS.length]!;
-      alice.frames.select(m, seq, last);
+      alice.frames.tap(m, seq, REACTS[1]!);
       await new Promise((r) => setTimeout(r, 50));
     }
     await quiesce();
     const elapsed = (Date.now() - start) / 1000;
     const log = await expectConverged('spam');
-    const ops = log.events.filter((e) => Number(e.message_seq) === seq).length - before;
-    expect(ops).toBeLessThanOrEqual(Math.ceil(elapsed * KR1.spamMaxReqPerSec) + 1);
-    expect(alice.frames.frameOf(m, seq)).toMatchObject({ frameId: last, status: 'confirmed' });
-    report.spam = { taps: 60, seconds: Number(elapsed.toFixed(2)), opsCommitted: ops };
+    const ops = log.events.filter((e) => Number(e.message_seq) === seq && e.kind === 'reaction_added');
+    expect(ops.length).toBeLessThanOrEqual(Math.ceil(elapsed * KR1.spamMaxReqPerSec) + 1);
+    expect(alice.frames.reactsOf(m, seq)).toMatchObject({ rows: [{ userId: 'alice', reactKey: 'heart', count: KR1.tapCap }], pending: false, capped: true });
+    report.spam = { taps: 60, seconds: Number(elapsed.toFixed(2)), opsCommitted: ops.length, finalCount: KR1.tapCap };
   });
 });

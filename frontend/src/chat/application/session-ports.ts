@@ -17,15 +17,16 @@ export type SessionCommand =
   | { op: 'markRead'; convId: number }
   | { op: 'discard'; clientMsgId: string }
   | { op: 'retry'; clientMsgId: string }
-  | { op: 'frame'; convId: number; seq: number; frameId: string | null };
+  | { op: 'react'; convId: number; seq: number; reactId: string }
+  | { op: 'clearReacts'; convId: number; seq: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { discarded: boolean } | { retried: boolean } | { framed: boolean };
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { discarded: boolean } | { retried: boolean } | { reacted: boolean };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
   engine: Pick<ChatEngine, 'outbox' | 'notSaved' | 'markRead' | 'discard' | 'retry'>;
-  /** Reaction Framing (RF-1): pick or remove a message's frame, read what each message shows. */
-  frames?: Pick<FrameEngine, 'select' | 'remove' | 'frameOf'>;
+  /** Multi-react (MR-1): tap a react on a message, clear my reacts on it, read what each message shows. */
+  frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf'>;
   submission: MessageSubmission;
   knownRequest(requestKey: string): string | undefined;
   connected(): boolean;

@@ -133,13 +133,15 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         return { readSeq: s.engine.markRead(command.convId) };
       case 'discard':
         return { discarded: s.engine.discard(command.clientMsgId) };
-      case 'frame': {
-        // The engine shows the click at once and coalesces fast taps; a session without frames refuses it.
-        if (!s.frames) return { framed: false };
-        if (command.frameId === null) s.frames.remove(String(command.convId), command.seq);
-        else s.frames.select(String(command.convId), command.seq, command.frameId);
-        return { framed: true };
-      }
+      case 'react':
+        // The engine shows the tap at once and sums fast taps; a session without reacts refuses it.
+        if (!s.frames) return { reacted: false };
+        s.frames.tap(String(command.convId), command.seq, command.reactId);
+        return { reacted: true };
+      case 'clearReacts':
+        if (!s.frames) return { reacted: false };
+        s.frames.clear(String(command.convId), command.seq);
+        return { reacted: true };
       case 'retry': {
         const attachment = s.engine.outbox.get(command.clientMsgId)?.attachment;
         if (attachment && !attachment.mediaId && s.connected() && !s.mediaAvailable()) return { retried: false };
