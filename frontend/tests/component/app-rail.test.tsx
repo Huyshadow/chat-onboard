@@ -146,4 +146,18 @@ describe('AppRail', () => {
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy();
   });
+
+  it('signed out: a placeholder avatar, and no dot while there is nothing to report', () => {
+    render(<AppRail {...props({ signedIn: false, initial: null, tone: 'idle', statusState: 'off', statusText: 'Ready to connect' })} />);
+    const status = screen.getByTestId('chat-status');
+    expect(status.querySelector('.app-account-placeholder svg')).not.toBeNull();
+    expect(status.querySelector('.status-dot')).toBeNull();
+    // The words still describe the button.
+    expect(status.textContent).toContain('Ready to connect');
+  });
+
+  it('signed out: the dot still shows a state worth seeing, such as the bridge being down', () => {
+    render(<AppRail {...props({ signedIn: false, initial: null, tone: 'bad', statusState: 'bridge_unavailable', statusText: 'Bridge unavailable' })} />);
+    expect(screen.getByTestId('chat-status').querySelector('.status-dot')!.getAttribute('data-tone')).toBe('bad');
+  });
 });

@@ -58,6 +58,23 @@
   color: var(--hue-4-fg);
   font-size: 17px;
 }
+/* Signed out: an empty avatar of the same size and ring, so the dot sits on its edge as it does on a letter. */
+.app-account-placeholder {
+  display: grid;
+  place-items: end center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 2px solid var(--rail-avatar-ring);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  color: var(--rail-icon);
+}
+.app-account-placeholder svg {
+  width: 100%;
+  height: 100%;
+  opacity: 0.9;
+}
 /* The connection state on the avatar: the dot's colour is the sighted reading, its words are the button's description. */
 .app-account-status > .status-dot {
   position: absolute;

@@ -63,12 +63,16 @@ export function AppRail({
                 {initial}
               </span>
             ) : (
-              <svg className="app-account-glyph" aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <circle cx="12" cy="8.5" r="3.5" />
-                <path d="M5 19.5a7 7 0 0 1 14 0" />
-              </svg>
+              // Like Zalo PC's default avatar: the same circle a signed-in letter sits in, with a silhouette the circle cuts off.
+              <span className="app-account-placeholder" aria-hidden="true">
+                <svg viewBox="0 0 40 40" fill="currentColor">
+                  <circle cx="20" cy="15.5" r="7" />
+                  <path d="M5 40c0-8.3 6.7-14 15-14s15 5.7 15 14z" />
+                </svg>
+              </span>
             )}
-            <span className="status-dot" data-tone={tone} aria-hidden="true" />
+            {/* Signed out and off says nothing a dot could add; a state worth seeing (connecting, bridge down) still shows. */}
+            {(signedIn || tone !== 'idle') && <span className="status-dot" data-tone={tone} aria-hidden="true" />}
             {/* The dot is the sighted reading; the words are the button's description and the banner below. */}
             <span id={readingId} className="sr-only">
               <strong>{name}</strong> {statusText}
