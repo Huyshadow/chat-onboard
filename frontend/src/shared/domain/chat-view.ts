@@ -21,6 +21,11 @@ export interface ChatViewMessage {
   attachment: ChatViewAttachment | null;
   /** The message's reacts (multi-react): every member's taps per react, as this device shows them. */
   reacts?: ChatViewReacts;
+  /**
+   * The composer's key for a send of mine, while the Worker still remembers it: the bubble drawn on Send, its saved
+   * row and its sent row all carry it, so the page keeps one row for them instead of swapping it under the reader.
+   */
+  requestKey?: string;
 }
 
 /**

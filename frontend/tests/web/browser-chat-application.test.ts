@@ -109,7 +109,7 @@ describe('browser chat coordinator', () => {
     const sending = f.coordinator.act({ type: 'send', body: 'hi' });
     const drawn = f.last().snapshot.messages;
     expect(drawn.map((m) => m.body)).toEqual(['m1', 'hi']);
-    expect(drawn.at(-1)).toMatchObject({ key: 'l:key-1', convId: 1, seq: null, sender: 'alice', state: 'pending' });
+    expect(drawn.at(-1)).toMatchObject({ key: 'l:key-1', requestKey: 'key-1', convId: 1, seq: null, sender: 'alice', state: 'pending' });
     const saved: ChatViewMessage = { key: 'c1', convId: 1, seq: null, sender: 'alice', body: 'hi', ts: 2, state: 'pending', attachment: null };
     f.actions[0]!.reply.resolve({ ...online([1], 'm1'), messages: [...online([1], 'm1').messages, saved] });
     expect(await sending).toBe(true);

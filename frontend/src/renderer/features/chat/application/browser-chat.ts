@@ -118,7 +118,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         if (selected === undefined) return false;
         if (!sendKey || sendKey.convId !== selected || sendKey.body !== action.body) sendKey = { convId: selected, body: action.body, requestKey: deps.newRequestKey() };
         wire = { type: 'send', ...sendKey };
-        sending = { key: `l:${sendKey.requestKey}`, convId: selected, seq: null, sender: snapshot.user ?? '', body: action.body, ts: Date.now(), state: 'pending', attachment: null };
+        sending = { key: `l:${sendKey.requestKey}`, requestKey: sendKey.requestKey, convId: selected, seq: null, sender: snapshot.user ?? '', body: action.body, ts: Date.now(), state: 'pending', attachment: null };
       } else if (action.type === 'sendFile') {
         if (selected === undefined) return false;
         if (!fileKey || fileKey.convId !== selected || fileKey.body !== action.body || fileKey.file !== action.file) {
