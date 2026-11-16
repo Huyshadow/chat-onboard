@@ -78,7 +78,7 @@ describe('supported SQLite profile upgrades', () => {
     const raw = new DatabaseSync(f.file);
     try {
       expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
-      // v5 drops v4's shared-frame columns.
+      // The shared-frame columns are never created.
       expect((raw.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name)).not.toContain('frame_id');
       expect(raw.prepare('SELECT event_cursor FROM conv_state').all()).toEqual([{ event_cursor: 0 }]);
       expect(() => raw.exec("INSERT INTO conversations VALUES (9, 'channel', NULL, NULL, NULL, 1, 0)")).toThrow(/CHECK/);

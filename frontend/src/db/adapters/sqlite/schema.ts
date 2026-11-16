@@ -27,8 +27,6 @@ CREATE INDEX messages_search_order ON messages (ts DESC, conv_id DESC, seq DESC)
 `;
 
 const V4_DDL = `
-ALTER TABLE messages ADD COLUMN frame_id TEXT;
-ALTER TABLE messages ADD COLUMN frame_rev INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE conv_state ADD COLUMN event_cursor INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE conversations (conv_id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('direct', 'group')),
   title_enc BLOB, peer_user TEXT, peer_name_enc BLOB, member_count INTEGER NOT NULL, updated_at REAL NOT NULL);
@@ -36,11 +34,10 @@ CREATE TABLE reacts (react_id TEXT PRIMARY KEY, react_key TEXT NOT NULL, rendere
   static_path TEXT NOT NULL, animation_path TEXT, sha256 TEXT NOT NULL);
 `;
 
-// Multi-react: one row per member per react, counted by taps. It replaces v4's shared frame, whose columns go. A row with an empty react_key and count 0 marks
-// "this member cleared at rev", so an older add that arrives late does not come back.
+// Multi-react: one row per member per react, counted by taps. A row with an empty react_key and count 0 marks
+// "this member cleared at rev", so an older add that arrives late does not come back. v4 and v5 never shipped
+// apart, so v4 no longer adds the shared-frame columns that v5 used to drop again.
 const V5_DDL = `
-ALTER TABLE messages DROP COLUMN frame_id;
-ALTER TABLE messages DROP COLUMN frame_rev;
 ALTER TABLE messages ADD COLUMN reaction_rev INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN reacts_base_rev INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, seq INTEGER NOT NULL, user_id TEXT NOT NULL, react_key TEXT NOT NULL,
