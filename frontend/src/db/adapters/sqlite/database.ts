@@ -200,6 +200,11 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
   log.info('db.opened');
 
   const reactions = createReactionStore(db, key, log, transaction);
+  // One range read per page, not two queries per message; the primary key (conv_id, seq, ...) covers it. A cleared
+  // member keeps a marker row (react_key '', count 0) that is not shown.
+  const selectPageReacts = db.prepare(
+    "SELECT seq, user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND seq BETWEEN ? AND ? AND react_key <> '' ORDER BY seq, user_id, react_key",
+  );
 
   return {
     ...createDraftStore(db, key, transaction),
@@ -276,10 +281,18 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
     messages(user, req) {
       const page = listMessages({ db, key, log }, user, req);
       // Multi-react: each stored message carries everyone's taps, so a window draws them from the page it reads.
-      for (const m of page.messages) {
-        if (m.seq === null) continue;
-        const rows = reactions.messageReacts(m.convId, m.seq)?.rows ?? [];
-        if (rows.length > 0) m.reacts = rows.map(({ userId, reactKey, count }) => ({ userId, reactKey, count }));
+      const sent = page.messages.filter((m) => m.seq !== null);
+      if (sent.length === 0) return page;
+      const rows = selectPageReacts.all(req.convId, sent[0]!.seq, sent.at(-1)!.seq) as unknown as { seq: number; user_id: string; react_key: string; count: number }[];
+      const bySeq = new Map<number, NonNullable<ChatMessage['reacts']>>();
+      for (const r of rows) {
+        const list = bySeq.get(r.seq) ?? [];
+        list.push({ userId: r.user_id, reactKey: r.react_key, count: r.count });
+        bySeq.set(r.seq, list);
+      }
+      for (const m of sent) {
+        const list = bySeq.get(m.seq!);
+        if (list) m.reacts = list;
       }
       return page;
     },
