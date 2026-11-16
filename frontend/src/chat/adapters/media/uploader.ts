@@ -7,14 +7,14 @@ export interface MediaApi {
   start(meta: { size: number; sha256: string; mime: string; name: string }): Promise<{ mediaId: string; chunkSize: number }>;
   status(mediaId: string): Promise<{ stored: string }>;
   /** Idempotent per index: sending chunk 3 twice stores it once. */
-  putChunk(mediaId: string, index: number, bytes: Buffer, sha256: string): Promise<void>;
+  putChunk(mediaId: string, index: number, bytes: Uint8Array, sha256: string): Promise<void>;
   complete(mediaId: string): Promise<{ mediaId: string }>;
 }
 
 export interface UploadOptions {
   file: { size: number; sha256: string; mime: string; name: string };
   api: MediaApi;
-  read(range: ChunkRange): Promise<{ bytes: Buffer; sha256: string }>;
+  read(range: ChunkRange): Promise<{ bytes: Uint8Array; sha256: string }>;
   onProgress?(done: number, total: number): void;
   concurrency?: number;
   maxAttempts?: number;

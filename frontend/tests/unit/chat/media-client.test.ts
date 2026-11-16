@@ -4,7 +4,7 @@ import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { planChunks } from '../../../src/chat/adapters/media/chunks';
-import { createMediaClient, MediaError } from '../../../src/chat/adapters/media/media-api';
+import { createBrowserMediaClient, createMediaClient, MediaError } from '../../../src/chat/adapters/media/media-api';
 import { uploadFile } from '../../../src/chat/adapters/media/uploader';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 
@@ -52,7 +52,7 @@ describe('media client against a fake ZL-M3', () => {
     const { mediaId } = await uploadFile({ file: f.meta, api: t.client, read: f.read, delay: noDelay });
     expect(t.uploads.get(mediaId)!.data).toEqual(f.bytes);
     expect(t.seen.every((r) => r.headers['x-chat-user'] === 'bob' && r.headers['x-chat-device'] === 'pc')).toBe(true);
-    expect(await t.client.getRange(mediaId, CHUNK - 5, CHUNK + 5)).toEqual(f.bytes.subarray(CHUNK - 5, CHUNK + 5));
+    expect(await t.client.getRange(mediaId, CHUNK - 5, CHUNK + 5)).toEqual(new Uint8Array(f.bytes.subarray(CHUNK - 5, CHUNK + 5)));
   });
 
   it('resumes an interrupted upload from the server bitmap', async () => {
@@ -178,5 +178,55 @@ describe('media client against a fake ZL-M3', () => {
     await expect(t.client.status('../../etc')).rejects.toMatchObject({ kind: 'bad_request', status: null });
     await expect(t.client.getRange('x/../y', 0, 1)).rejects.toMatchObject({ kind: 'bad_request' });
     expect(t.seen).toHaveLength(0);
+  });
+});
+
+describe('browser media client', () => {
+  const ID = randomUUID();
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+  it('sends no identity headers', async () => {
+    const t = await setup();
+    const client = createBrowserMediaClient({ base: t.base, fetch: t.clientFetch });
+    // The fake wants identity and answers 400 without it; what matters is what was sent.
+    await client.start(file(10).meta).catch(() => undefined);
+    expect(t.seen).toHaveLength(1);
+    expect(t.seen[0]!.headers['x-chat-user']).toBeUndefined();
+    expect(t.seen[0]!.headers['x-chat-device']).toBeUndefined();
+  });
+
+  it('puts every path under its base', async () => {
+    const urls: string[] = [];
+    const stub = (async (url: string) => {
+      urls.push(url);
+      return json({ stored: '', size: 1, complete: false });
+    }) as unknown as typeof fetch;
+    await createBrowserMediaClient({ base: '/api', fetch: stub }).status(ID);
+    expect(urls).toEqual([`/api/media/${ID}/status`]);
+  });
+
+  it('reads JSON and ranges without Buffer', async () => {
+    // Built before Buffer goes away: undici's own Response constructor uses it.
+    const created = json({ media_id: ID, chunk_size: 1024 });
+    const ranged = new Response(new Uint8Array([1, 2, 3, 4]), { status: 206, headers: { 'Content-Range': 'bytes 2-5/10' } });
+    const stub = (async (_url: string, init: RequestInit) => (init.method === 'POST' ? created : ranged)) as unknown as typeof fetch;
+    const client = createMediaClient({ base: 'http://x', user: 'bob', device: 'pc', fetch: stub });
+    const real = globalThis.Buffer;
+    globalThis.Buffer = undefined as unknown as typeof Buffer;
+    try {
+      expect(await client.start(file(10).meta)).toEqual({ mediaId: ID, chunkSize: 1024 });
+      const bytes = await client.getRange(ID, 2, 6);
+      expect(bytes).toBeInstanceOf(Uint8Array);
+      expect(bytes).toHaveLength(4);
+    } finally {
+      globalThis.Buffer = real;
+    }
+  });
+
+  it('treats 401 as session_ended and not retryable', async () => {
+    const stub = (async () => new Response(null, { status: 401 })) as unknown as typeof fetch;
+    const err = (await createBrowserMediaClient({ base: '/api', fetch: stub }).status(ID).catch((e: unknown) => e)) as MediaError;
+    expect(err).toBeInstanceOf(MediaError);
+    expect({ kind: err.kind, status: err.status, retryable: err.retryable }).toEqual({ kind: 'session_ended', status: 401, retryable: false });
   });
 });

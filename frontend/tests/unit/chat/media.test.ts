@@ -27,6 +27,23 @@ describe('chunk plan', () => {
     expect(decodeBitmap(bitmap, 12)).toEqual(have);
     expect(missingChunks(bitmap, 12)).toEqual([1, 3, 4, 5, 6, 7, 8, 10, 11]);
   });
+
+  it('reads bitmaps without Buffer, leniently like Buffer did', () => {
+    const real = globalThis.Buffer;
+    globalThis.Buffer = undefined as unknown as typeof Buffer;
+    try {
+      const bitmap = encodeBitmap(new Set([0, 2, 9]), 12);
+      expect(bitmap).toBe('BQI=');
+      expect(missingChunks(bitmap, 12)).toEqual([1, 3, 4, 5, 6, 7, 8, 10, 11]);
+      expect([...decodeBitmap('BQI', 12)]).toEqual([0, 2, 9]); // no padding
+      expect([...decodeBitmap('_w', 8)]).toEqual([0, 1, 2, 3, 4, 5, 6, 7]); // url-safe alphabet
+      expect([...decodeBitmap('B Q!I=', 12)]).toEqual([0, 2, 9]); // stray characters are skipped
+      expect([...decodeBitmap('', 4)]).toEqual([]); // short: the rest is missing
+      expect(missingChunks('!!', 3)).toEqual([0, 1, 2]);
+    } finally {
+      globalThis.Buffer = real;
+    }
+  });
 });
 
 describe('reading and hashing', () => {
