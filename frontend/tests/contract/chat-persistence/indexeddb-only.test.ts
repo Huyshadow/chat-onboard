@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { openChatSessionStore } from '../../../src/chat/adapters/storage/chat-session-store';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
 import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
+import { CHAT_DB_VERSION } from '../../../src/chat/adapters/storage/indexeddb-schema';
 import { createLogger } from '../../../src/platform/logger';
 import { batch, entry, msg, snapshot } from './cases';
 
@@ -17,7 +18,7 @@ function openRaw(idb: IDBFactory, name: string, version: number): Promise<IDBDat
   });
 }
 
-// CHAT_DB_VERSION is 1, so no real upgrade can be blocked. This factory reproduces the browser's event order
+// No real connection is held open to block the upgrade. This factory reproduces the browser's event order
 // for a blocked open that later succeeds: `blocked` first, then `success` once the other connection closes.
 function blockedThenOpenedFactory(): { idb: IDBFactory; closed: () => number } {
   let closes = 0;
@@ -42,10 +43,10 @@ describe('indexeddb only', () => {
     const idb = new IDBFactory();
     const store = await openIndexedDbStore(deps(idb, 'chat-vc'));
     const upgraded = await Promise.race([
-      openRaw(idb, 'chat-vc', 2),
+      openRaw(idb, 'chat-vc', CHAT_DB_VERSION + 1),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('upgrade did not complete within 1s')), 1000)),
     ]);
-    expect(upgraded.version).toBe(2);
+    expect(upgraded.version).toBe(CHAT_DB_VERSION + 1);
     upgraded.close();
     store.close();
   });
@@ -57,7 +58,7 @@ describe('indexeddb only', () => {
     const store = await openIndexedDbStore({ ...deps(idb, 'chat-vc-signal'), log });
     const closed = vi.fn();
     store.onClosed(closed);
-    (await openRaw(idb, 'chat-vc-signal', 2)).close();
+    (await openRaw(idb, 'chat-vc-signal', CHAT_DB_VERSION + 1)).close();
     expect(closed).toHaveBeenCalledTimes(1);
     expect(events).toContainEqual({ event: 'chat.store_closed' });
     expect((await store.append(batch(1, [msg(1, 1)], 1))).ok).toBe(false);

@@ -4,18 +4,18 @@ import { KR1 } from './contract';
 import { checkInvariants, watchRevisions, type OracleDevice } from './oracle';
 import { createReferenceClient, type ReferenceFlags } from './reference-client';
 import { createReferenceStore, type WriteKind } from './reference-store';
-import type { Actor } from './spec-core';
+import { reactKeyOfId, type Actor } from './spec-core';
 import { createSpecServer, type Faults } from './spec-server';
 
-// A seeded multi-device run: three devices (two users) on one conversation tap, go offline, reload, crash and
-// lose store writes while the server drops ACKs, duplicates, reorders and disconnects. Then everything settles
+// A seeded multi-device run: three devices (two users) on one conversation tap reacts, clear theirs, go offline,
+// reload, crash and lose store writes while the server drops ACKs, duplicates, reorders and disconnects. Then everything settles
 // and the oracle checks convergence. A helper, not a test file: sync.stress.ts and mutants.stress.ts share it.
 
 export type SimProfile = 'mixed' | 'offline';
 
 export interface SimResult {
   violations: string[];
-  // Server arrival times (virtual ms) of d1's frame ops, in order.
+  // Server arrival times (virtual ms) of d1's react ops, in order.
   wireTimes: number[];
 }
 
@@ -31,15 +31,15 @@ const DEVICES: Actor[] = [
 const OFFLINE_DEVICE = 'd3';
 const RUN_FAULTS: Faults = { dropAckRate: 0.1, duplicateEventRate: 0.1, reorderEventRate: 0.1, disconnectRate: 0.02 };
 const NO_FAULTS: Faults = { dropAckRate: 0, duplicateEventRate: 0, reorderEventRate: 0, disconnectRate: 0 };
-const WRITE_KINDS: WriteKind[] = ['putOp', 'updateOp', 'applyEvents', 'settleOp'];
+const WRITE_KINDS: WriteKind[] = ['applyChanges', 'applySnapshots'];
 const MAX_ADVANCE_MS = 200;
 const MAX_FAIL_WINDOW_STEPS = 10;
 const SETTLE_ROUNDS = 5;
 
 // Cumulative action thresholds over one draw; the rest of [0, 1) advances the clock.
-const P_SELECT = 0.25;
-const P_REMOVE = P_SELECT + 0.08;
-const P_TOGGLE = P_REMOVE + 0.04;
+const P_TAP = 0.25;
+const P_CLEAR = P_TAP + 0.05;
+const P_TOGGLE = P_CLEAR + 0.04;
 const P_RESTART = P_TOGGLE + 0.03;
 const P_FAIL_WRITES = P_RESTART + 0.02;
 
@@ -75,8 +75,11 @@ export async function simulate(seed: number, steps: number, opts: SimOptions = {
 
   const devices: Device[] = DEVICES.map((actor) => {
     const store = createReferenceStore();
-    const client = createReferenceClient({ actor, server, store, clock, random: derive(), convIds: [CONV], flags: opts.flags });
-    return { device: actor.deviceId, client, store, convIds: [CONV], watch: watchRevisions(client), online: true, failUntil: -1 };
+    const client = createReferenceClient({
+      actor, server, store, clock, random: derive(), convIds: [CONV], flags: opts.flags,
+      reactKeyOf: (id) => (CATALOG.includes(id) ? reactKeyOfId(id) : null),
+    });
+    return { device: actor.deviceId, client, store, convIds: [CONV], watch: watchRevisions(client), online: true, failUntil: -1, taps: 0 };
   });
   const violations: string[] = [];
 
@@ -111,10 +114,12 @@ export async function simulate(seed: number, steps: number, opts: SimOptions = {
       d.failUntil = -1;
     }
     const r = random();
-    if (r < P_SELECT) {
-      pick(devices).client.select(CONV, 1 + Math.floor(random() * MESSAGES), pick(CATALOG));
-    } else if (r < P_REMOVE) {
-      pick(devices).client.remove(CONV, 1 + Math.floor(random() * MESSAGES));
+    if (r < P_TAP) {
+      const d = pick(devices);
+      d.taps = (d.taps ?? 0) + 1;
+      d.client.tap(CONV, 1 + Math.floor(random() * MESSAGES), pick(CATALOG));
+    } else if (r < P_CLEAR) {
+      pick(devices).client.clear(CONV, 1 + Math.floor(random() * MESSAGES));
     } else if (r < P_TOGGLE) {
       const d = pick(togglable);
       d.online = !d.online;

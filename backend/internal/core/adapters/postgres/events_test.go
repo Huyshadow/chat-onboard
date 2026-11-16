@@ -141,8 +141,8 @@ func TestEventChecks(t *testing.T) {
 	}
 	const ins = `INSERT INTO observation_events
 		(conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id,
-		 react_key, react_id, reaction_revision, is_noop)
-		VALUES (1, $1, $2, 1, 'alice', 'phone', $3, $4, $5, $6, false)`
+		 react_key, react_id, reaction_revision, is_noop, count, delta)
+		VALUES (1, $1, $2, 1, 'alice', 'phone', $3, $4, $5, $6, false, 1, 1)`
 	// positive control: a well-formed reaction_added is accepted, so the refusals below are the CHECKs.
 	if _, err := st.pgx.Exec(ctx, ins, 2, "reaction_added", "ok", "like", likeID, 1); err != nil {
 		t.Fatalf("well-formed reaction_added refused: %v", err)
@@ -156,7 +156,7 @@ func TestEventChecks(t *testing.T) {
 	}{
 		{"reaction_added without react_id", "reaction_added", "like", nil, 1},
 		{"reactions_cleared with react_key", "reactions_cleared", "like", nil, 1},
-		{"non-noop reaction_removed at revision 0", "reaction_removed", "like", likeID, 0},
+		{"reaction_removed is no longer a kind (MR-1)", "reaction_removed", "like", likeID, 1},
 	} {
 		_, err := st.pgx.Exec(ctx, ins, 3, c.kind, "x-"+c.name, c.key, c.id, c.revis)
 		var pgErr *pgconn.PgError
@@ -166,7 +166,7 @@ func TestEventChecks(t *testing.T) {
 	}
 }
 
-// TestReactionDedupeSharedNamespace: add and remove share one dedupe index, so a retried
+// TestReactionDedupeSharedNamespace: add and clear (MR-1) share one dedupe index, so a retried
 // client_op_id can't become a second event even if the retry is a different kind.
 func TestReactionDedupeSharedNamespace(t *testing.T) {
 	ctx := context.Background()
@@ -176,15 +176,17 @@ func TestReactionDedupeSharedNamespace(t *testing.T) {
 	}
 	const ins = `INSERT INTO observation_events
 		(conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id,
-		 react_key, react_id, reaction_revision)
-		VALUES (1, $1, $2, 1, 'alice', 'phone', 'x', 'like', $3, $4)`
+		 react_key, react_id, reaction_revision, count, delta)
+		VALUES (1, $1, $2, 1, 'alice', 'phone', 'x', 'like', $3, $4, 1, 1)`
 	if _, err := st.pgx.Exec(ctx, ins, 2, "reaction_added", likeID, 1); err != nil {
 		t.Fatalf("reaction_added: %v", err)
 	}
-	_, err := st.pgx.Exec(ctx, ins, 3, "reaction_removed", likeID, 2)
+	_, err := st.pgx.Exec(ctx, `INSERT INTO observation_events
+		(conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id, reaction_revision)
+		VALUES (1, 3, 'reactions_cleared', 1, 'alice', 'phone', 'x', 2)`)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != "observation_events_dedupe" {
-		t.Fatalf("remove with the same op id: err = %v, want unique violation observation_events_dedupe", err)
+		t.Fatalf("clear with the same op id: err = %v, want unique violation observation_events_dedupe", err)
 	}
 }
 
@@ -245,8 +247,8 @@ func TestBackfillAfterExistingEvents(t *testing.T) {
 	mustExec(t, conn, migrations.SQL) // message 1 gets event 1
 	mustExec(t, conn, `INSERT INTO observation_events
 		(conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id,
-		 react_key, react_id, reaction_revision)
-		VALUES (1, 5, 'reaction_added', 1, 'alice', 'phone', 'op-1', 'like', $1, 1)`, likeID)
+		 react_key, react_id, reaction_revision, count, delta)
+		VALUES (1, 5, 'reaction_added', 1, 'alice', 'phone', 'op-1', 'like', $1, 1, 1, 1)`, likeID)
 
 	rawMessage(2, "b-2") // no event: written by a binary that predates events
 	mustExec(t, conn, migrations.SQL)

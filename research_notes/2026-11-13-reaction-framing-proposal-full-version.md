@@ -329,18 +329,18 @@ sequenceDiagram
   participant PG as Postgres
   participant B as Other members
   U->>UI: Press send (A, then B at once)
-  UI->>EN: submit(text)
-  EN->>EN: Build the row: client_msg_id, dev_seq, inc (in press order, nothing awaited)
-  EN->>EN: Put the row in the memory outbox, mark it unsaved
-  EN->>EN: Schedule SEND to start right after the draw (microtask), not after the save
   par At the same time, like Zalo
-    EN-->>UI: Draw bubble as sending
+    UI-->>UI: Draw bubble as sending (text only, no wait for the engine)
   and
-    EN->>DB: INSERT outbox (client_msg_id, dev_seq)
-  and
+    UI->>EN: submit(text)
+    EN->>EN: Build the row: client_msg_id (in press order, nothing awaited)
+    EN->>EN: Add the row to the end of the memory outbox (a queue per chat), mark it unsaved
+    EN->>DB: INSERT outbox (client_msg_id), not awaited
+    EN->>EN: pump: give the row dev_seq and inc as it goes out, up to 8 in flight per chat
     EN->>S: SEND A (client_msg_id, dev_seq 1, inc)
     EN->>S: SEND B (client_msg_id, dev_seq 2, inc), no wait for A
   end
+  Note over UI,S: An attachment waits for its INSERT before its SEND (its upload resumes from the saved file), and its bubble comes from the saved row
   S->>PG: One transaction per send: check member, dedupe on client id, dev_seq is last + 1, next seq, INSERT messages, INSERT outbox, INSERT message_created event
   PG-->>S: seq, event_seq
   S-->>EN: ACK (client_msg_id, seq)
@@ -401,9 +401,9 @@ sequenceDiagram
 
 | Zalo step | Ours | Status |
 | --- | --- | --- |
-| Build the row with a client id and a local message id | <code>client_msg_id</code>, <code>dev_seq</code> and <code>inc</code>, given in press order before anything is awaited. No local message id: the pending send is keyed by client id in the outbox | <code>client_msg_id</code> exists (<code>message-submission.ts</code>, <code>deps.clock.next()</code>). <code>dev_seq</code> and <code>inc</code> are the parallel-send work |
-| Schedule the send as a microtask | SEND starts right after the draw, in the same tick. It does not wait for the outbox save | Not built. Today <code>queueSend</code> awaits the save, then calls <code>pump()</code> |
-| Show the temporary row, keep it in <code>cacheMessageLocalSend</code> | The bubble is drawn from the memory outbox (the <code>outbox</code> map and the <code>unsaved</code> set in <code>engine.ts</code>), not from the database | Exists |
+| Build the row with a client id and a local message id | <code>client_msg_id</code>, given in press order before anything is awaited. <code>dev_seq</code> and <code>inc</code> are given later, by <code>pump()</code>, as the row goes out. No local message id: the pending send is keyed by client id in the outbox | Built (<code>message-submission.ts</code>, <code>deps.clock.next()</code>; <code>engine.ts</code> <code>pump()</code>) |
+| Schedule the send as a microtask | No microtask: <code>queueSend</code> starts the save, then calls <code>pump()</code> in the same call, so the SEND goes out before the save ends | Built (<code>engine.ts</code> <code>queueSend</code>) |
+| Show the temporary row, keep it in <code>cacheMessageLocalSend</code> | The UI draws the bubble itself the moment Send is pressed (desktop: <code>LocalSends</code> in the conversation coordinator; browser: the browser chat coordinator), and the saved row replaces it. An attachment's bubble still comes from the saved row | Built (16 Nov). Before, the desktop drew only after the save, the <code>changed</code> event (40 ms in Main, 50 ms in the renderer) and a page read |
 
 The microtask detail comes from the Zalo sequence-flows page. The send verification only confirms that the save and the send do not wait for each other; the microtask itself was not re-checked.
 

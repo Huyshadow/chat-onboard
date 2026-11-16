@@ -310,7 +310,7 @@ describe('chat runtime client ids', () => {
     expect(sends(t)).toHaveLength(1);
   });
 
-  it('requires durable confirmation after a failed save and retries with the original id', async () => {
+  it('a failed outbox save still sends and answers ok: the row stays in memory (proposal case 1); a retry reuses the id', async () => {
     const store = memoryStore();
     let failNextSave = false;
     store.save.mockImplementation(async () => {
@@ -324,9 +324,10 @@ describe('chat runtime client ids', () => {
     failNextSave = true;
     send(t, 'first');
     await t.settle();
-    expect(t.replies()[0]).toMatchObject({ ok: false, code: 'E_CHAT_UNAVAILABLE' });
-    expect(sends(t)).toEqual([]);
+    expect(t.replies()[0]).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
+    expect(sends(t).map((p) => p.client_msg_id)).toEqual(['5000']);
     expect(t.client().engine.outbox.has('5000')).toBe(true);
+    expect(t.client().engine.notSaved('5000')).toBe(true);
 
     send(t, 'retry');
     await t.settle();
@@ -406,7 +407,9 @@ describe('chat runtime client ids', () => {
     expect(sends(t)).toHaveLength(1);
   });
 
-  it('saves the minted id before the message can reach the server', async () => {
+  // Send-before-save (proposal): the minted id's save starts with the SEND, not before it. A crash inside that save,
+  // followed by the clock going back past the id before the next start, could mint it again (accepted, see notes).
+  it('saves the minted id beside the SEND, without holding the SEND for it', async () => {
     const store = memoryStore();
     const saves: { last: number; sendsSoFar: number }[] = [];
     const t = setup({ now: () => 5_000, store });
@@ -415,7 +418,7 @@ describe('chat runtime client ids', () => {
     send(t, 'a');
     await t.settle();
     expect(sends(t)).toHaveLength(1);
-    expect(saves.find((x) => x.last === 5_000)).toEqual({ last: 5_000, sendsSoFar: 0 });
+    expect(saves.some((x) => x.last === 5_000)).toBe(true);
   });
 
   it('continues above the persisted high-water mark after a restart', async () => {
@@ -446,8 +449,8 @@ describe('chat runtime send stages', () => {
     t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, seq: 3, ts: 5_010 });
     const stages = t.logs().filter((l) => l.event === 'chat.send_stage');
     expect(stages.map((l) => [l.clientMsgId, l.stage])).toEqual([
-      ['5000', 'saved'],
       ['5000', 'transmit'],
+      ['5000', 'saved'],
       ['5000', 'acked'],
     ]);
     expect(JSON.stringify(t.logs())).not.toContain('secret words');

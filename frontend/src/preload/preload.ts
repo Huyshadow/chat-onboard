@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared/desktop-api';
 import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
-import { chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
+import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
 import type { PortChannel } from '../shared/ipc/chat-port';
 import type { ResultOf } from '../shared/ipc/contract';
 import type { RequestEnvelopeShape } from '../shared/ipc/errors';
@@ -156,9 +156,12 @@ const desktop: DesktopApi = {
     messages: ({ convId, beforeSeq, limit }) => dalCall(chatMessages, { convId, beforeSeq, limit }),
     loadDraft: ({ convId }) => dalCall(chatLoadDraft, { convId }),
     saveDraft: ({ convId, text }) => dalCall(chatSaveDraft, { convId, text }),
+    keptTitles: () => dalCall(chatKeptTitles, undefined),
+    keepTitles: ({ items }) => dalCall(chatKeepTitles, { items }),
     search: ({ query }) => dalCall(chatSearch, { query }),
     send: ({ convId, body, requestKey }) => chatCall(chatSend, { convId, body, requestKey }),
     markRead: (convId) => chatCall(chatMarkRead, { convId }),
+    receipts: (convId) => chatCall(chatReceipts, { convId }),
     attach: ({ convId, requestKey, caption }) => invoke(CHANNELS.chatAttach, { convId, requestKey, caption }),
     saveAttachment: (mediaId) => invoke(CHANNELS.chatSaveAttachment, { mediaId }),
     discard: (clientMsgId) => chatCall(chatDiscard, { clientMsgId }),

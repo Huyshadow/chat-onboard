@@ -6,8 +6,15 @@ import { createBrowserChatAccess } from '../features/chat/adapters/web/chat-acce
 import { createWebAuthApi } from '../features/chat/adapters/web/auth-api';
 import { createWebDirectory } from '../features/chat/adapters/web/directory-api';
 import { createWorkerChatApi } from '../features/chat/adapters/web/worker-api';
+import { withOfflineTitles } from '../features/chat/application/offline-directory';
+
+// The KR1 browser seam: only a page the reaction e2e opened carries the bootstrap.
+if ((window as { __REACTION_E2E__?: unknown }).__REACTION_E2E__) {
+  void import('../../chat/web/reaction-harness').then(({ startReactionHarness }) =>
+    startReactionHarness((window as unknown as { __REACTION_E2E__: Parameters<typeof startReactionHarness>[0] }).__REACTION_E2E__));
+}
 
 const root = createRoot(document.getElementById('root')!);
 const worker = new Worker(new URL('../../chat/web/chat.worker.ts', import.meta.url), { type: 'module' });
 const api = createWorkerChatApi(worker);
-root.render(<WorkerGate api={api}><WebChat access={createBrowserChatAccess(api)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => createWebDirectory({ onSessionEnded })} /></WorkerGate>);
+root.render(<WorkerGate api={api}><WebChat access={createBrowserChatAccess(api)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate>);

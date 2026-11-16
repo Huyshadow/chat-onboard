@@ -130,7 +130,8 @@
   overflow-y: auto;
   list-style: none;
   margin: 0;
-  padding: var(--space-4) var(--space-5) var(--space-3);
+  /* The bottom leaves room for the like button that hangs below the last bubble. */
+  padding: var(--space-4) var(--space-5) var(--space-5);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -274,9 +275,63 @@
   font-size: var(--text-xs);
   line-height: 14px;
 }
-/* Empty for a sent message: the slot step 4 draws its delivery mark in. */
-.chat-status:empty {
-  display: none;
+/* Messenger's status column beside my bubbles: sending spins, sent ✓ in a ring, delivered ✓ filled, seen their avatar. */
+.chat-message[data-mine='true'] {
+  gap: var(--space-1);
+}
+.chat-tick {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-bottom: 2px;
+  color: var(--text-tertiary);
+}
+.chat-tick svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* A quarter-gap arc turning once a second. */
+.chat-tick-spinner {
+  stroke-dasharray: 26 9;
+  animation: chat-tick-spin 1s linear infinite;
+}
+@keyframes chat-tick-spin {
+  to { transform: rotate(360deg); }
+}
+.chat-tick[data-tick='Delivered'] circle,
+.chat-tick[data-tick='Seen'] circle:not(.chat-tick-person) {
+  fill: currentColor;
+}
+.chat-tick[data-tick='Delivered'] path {
+  stroke: var(--text-on-color);
+}
+.chat-tick[data-tick='Seen'] {
+  color: var(--text-tertiary);
+}
+.chat-tick[data-tick='Seen'] svg {
+  stroke: none;
+}
+.chat-tick .chat-tick-person {
+  fill: var(--text-on-color);
+}
+.chat-tick-avatar {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--hue-bg);
+  color: var(--hue-fg);
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 /* Not sent · Retry · Discard, under the bubble, on the thread's own ground. */
@@ -351,6 +406,84 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .chat-tick-spinner { animation: none; }
   .chat-back svg { transition: none; }
   .chat-back:hover:not(:disabled) svg { transform: none; }
 }
+
+/* Reaction Framing: one shared frame per message, and the picker that sets it. */
+.chat-frame { display: inline-flex; align-items: center; gap: 4px; margin: 4px 0 0 6px; font-size: 1.1em; }
+.chat-frame[data-status='pending'] { opacity: 0.6; }
+/* The menu hangs off the bubble, not the button: from its left edge for theirs, its right edge for mine, so it stays on screen. */
+/* Zalo PC: the like button sits half outside the bubble's bottom corner (the far side from the status column on mine),
+   seen while the message is hovered or focused, or its menu is open; a touch screen has no hover, so it always shows. */
+.chat-frame-picker {
+  position: absolute;
+  right: -10px;
+  bottom: -12px;
+  z-index: 2;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-frame-picker { transition: opacity 120ms ease; }
+}
+.chat-message[data-mine='true'] .chat-frame-picker { right: auto; left: -10px; }
+.chat-message:hover .chat-frame-picker,
+.chat-frame-picker:focus-within,
+.chat-frame-picker[data-open] { opacity: 1; }
+@media (hover: none) {
+  .chat-frame-picker { opacity: 1; }
+}
+.chat-frame-trigger {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--popover-bg);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.chat-frame-trigger:hover:not(:disabled) { color: var(--brand); }
+.chat-frame-trigger svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.chat-frame-menu {
+  position: absolute; bottom: 100%; left: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 2px; padding: 4px;
+  width: max-content; max-width: calc(100vw - 32px);
+  background: var(--popover-bg); border: 1px solid var(--border); border-radius: 20px;
+}
+.chat-message[data-mine='true'] .chat-frame-menu { left: auto; right: 0; }
+.chat-frame-menu button { border: 0; background: transparent; font-size: 1.2em; cursor: pointer; border-radius: 50%; }
+.chat-frame-menu button[aria-checked='true'] { background: var(--surface-selected); }
+/* Hover preview: the choice under the pointer plays here only; a frame on a message never plays by itself. */
+@keyframes chat-frame-play {
+  0%, 100% { transform: scale(1); }
+  40% { transform: scale(1.35) rotate(-8deg); }
+  70% { transform: scale(0.95) rotate(4deg); }
+}
+.chat-frame-menu [data-playing] > span { display: inline-block; animation: chat-frame-play 700ms ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-frame-menu [data-playing] > span { animation: none; transform: scale(1.2); }
+}
+
+/* Multi-react: the chip on the bubble (top icons + total taps) and the reactions dialog. */
+.chat-react-chip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border, rgba(127, 127, 127, 0.3)); border-radius: 999px; padding: 0 6px; background: var(--surface-popover, transparent); color: inherit; font: inherit; cursor: pointer; }
+.chat-react-total { font-size: 0.75em; margin-left: 2px; }
+.chat-react-clear { font-size: 0.8em; white-space: nowrap; }
+.chat-reactions-dialog { position: absolute; z-index: 20; display: flex; flex-direction: column; gap: 6px; min-width: 200px; max-width: min(320px, calc(100vw - 32px)); padding: 8px; border-radius: 8px; background: var(--surface-popover, #fff); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); font-size: 0.9rem; }
+.chat-message[data-mine='true'] .chat-reactions-dialog { right: 0; }
+.chat-reactions-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.chat-reactions-tabs button { border: 0; border-radius: 999px; padding: 2px 8px; background: transparent; color: inherit; cursor: pointer; }
+.chat-reactions-tabs button[aria-selected='true'] { background: var(--surface-selected); }
+.chat-reactions-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.chat-reactions-rows li { display: flex; gap: 6px; align-items: center; }
+.chat-reactions-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

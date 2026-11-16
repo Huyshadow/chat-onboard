@@ -12,11 +12,18 @@ export interface ThreadMessage {
   /** What Retry and Discard act on; null for others' rows. */
   clientMsgId: string | null;
   mine: boolean;
+  /** The server's seq once sent; what the receipts are compared with. */
+  seq?: number | null;
   sender: string;
   body: string;
   ts: number;
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   attachment: ThreadAttachment | null;
+  /** The message's reacts (multi-react) as this device shows them, and who is looking; the browser only. */
+  reacts?: ChatViewMessage['reacts'];
+  viewer?: string | null;
+  /** Where a react tap goes: a sent message with a server seq. Absent: no picker on this row. */
+  frameTarget?: { convId: number; seq: number };
 }
 
 // A memoized MessageRow compares its message by identity, so the same ViewMessage must give back the same object, or
@@ -30,6 +37,7 @@ export function fromViewMessage(m: ViewMessage): ThreadMessage {
       key: rowKey(m),
       clientMsgId: m.clientMsgId,
       mine: m.mine,
+      ...(m.seq !== null && { seq: m.seq }),
       sender: m.sender,
       body: m.body,
       ts: m.ts,
@@ -48,10 +56,13 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     key: m.key,
     clientMsgId: mine || m.state === 'failed' ? m.key : null,
     mine,
+    ...(m.seq !== null && { seq: m.seq }),
     sender: m.sender,
     body: m.body,
     ts: m.ts,
     state: m.state,
     attachment: m.attachment !== null ? { kind: 'media', attachment: m.attachment } : null,
+    ...(m.reacts && { reacts: m.reacts, viewer: user }),
+    ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
   };
 }

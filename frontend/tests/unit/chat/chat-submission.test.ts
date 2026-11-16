@@ -113,7 +113,8 @@ describe('message submission', () => {
     expect([...engine.outbox.keys()]).toEqual(['5000']);
   });
 
-  it('a quota refusal saves the request key as free, so a retry after a reload queues the message', async () => {
+  it('a quota refusal of a file saves the request key as free, so a retry after a reload queues the message', async () => {
+    const photo = { source: 'photo-source', name: 'photo.png', size: 12, mime: 'image/png' };
     let disk = { recent: new Map<string, string>(), outbox: [] as string[] };
     const open = (full: boolean) => {
       const ids = { last: 0, recent: new Map(disk.recent) };
@@ -130,13 +131,24 @@ describe('message submission', () => {
       return { engine, submission };
     };
     const first = open(true);
-    await expect(first.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).rejects.toBeInstanceOf(StorageFull);
+    await expect(first.submission.submit({ requestKey: KEY, convId: 1, body: 'hello', attachment: photo })).rejects.toBeInstanceOf(StorageFull);
     expect(disk.outbox).toEqual([]);
     expect(disk.recent.has(KEY)).toBe(false);
 
     const reloaded = open(false);
-    const { clientMsgId } = await reloaded.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
+    const { clientMsgId } = await reloaded.submission.submit({ requestKey: KEY, convId: 1, body: 'hello', attachment: photo });
     expect([...reloaded.engine.outbox.keys()]).toEqual([clientMsgId]);
     expect(disk.outbox).toEqual([clientMsgId]);
+  });
+
+  it('a quota refusal of a text message keeps it, sending and not saved (it went out beside its save)', async () => {
+    const engine = createChatEngine({
+      user: 'bob', historyPageSize: 100, send: () => undefined, persistMessage: () => undefined, phase: () => undefined, changed: () => undefined,
+      persistState: async () => STORAGE_FULL,
+    });
+    const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids: { last: 0, recent: new Map() }, recentLimit: RECENT_REQUESTS, queue: (entry, refused) => engine.queueSend(entry, refused) });
+    const { clientMsgId } = await submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
+    expect([...engine.outbox.keys()]).toEqual([clientMsgId]);
+    expect(engine.notSaved(clientMsgId)).toBe(true);
   });
 });

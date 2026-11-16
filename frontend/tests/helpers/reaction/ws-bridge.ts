@@ -105,14 +105,6 @@ export async function startSpecWsServer(o: SpecWsServerOptions): Promise<SpecWsS
                 : { type: 'FETCH_FAILED', req_id: reqId },
             ),
         );
-      } else if (type === 'FETCH_MESSAGE') {
-        server.fetchMessage(actor, { convId: String(msg.conversation_id), seq: Number(msg.message_seq) }, (r) =>
-          reply(
-            r.ok
-              ? { type: 'FETCH_MESSAGE_OK', req_id: reqId, frame_asset_id: r.frameId, frame_revision: String(r.revision) }
-              : { type: 'FETCH_FAILED', req_id: reqId },
-          ),
-        );
       } else {
         link.send(msg as unknown as WireOp);
       }

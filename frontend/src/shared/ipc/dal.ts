@@ -1,9 +1,9 @@
-import type { ConvMeta as DomainConvMeta, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../domain/chat-domain';
+import type { ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactRecord as DomainReactRecord, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../domain/chat-domain';
 import { z } from 'zod';
-import { chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
+import { chatConversations, chatMessages, chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
 import { defineChannel } from './contract';
 import { ClientMsgId, ConvId, Sha256Hex } from './primitives';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_OUTBOX, RECENT_REQUESTS } from '../limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_OUTBOX, MAX_DAL_MEMBERS, MAX_DAL_REACTS, MAX_REACT_ROWS, RECENT_REQUESTS } from '../limits';
 import { MAX_UPLOAD_BYTES } from '../media';
 
 const Count = z.number().int().nonnegative();
@@ -91,7 +91,80 @@ export const dalSaveState = defineChannel({
   log: [],
 });
 
-export const DAL_CHAT_CHANNELS = [dalLoad, dalAppendPage, dalSaveState] as const;
+const Revision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const FrameId = z.string().min(1).max(64);
+const MessageAt = z.object({ convId: ConvId, seq: z.number().int().positive() }).strict();
+
+
+export const ConversationRecord = z
+  .object({
+    convId: ConvId,
+    kind: z.enum(['direct', 'group']),
+    title: z.string().max(255).nullable(),
+    peerUser: z.string().max(64).nullable(),
+    peerName: z.string().max(255).nullable(),
+    memberCount: Count,
+    updatedAt: z.number(),
+  })
+  .strict() satisfies z.ZodType<ConversationRecord>;
+export type ConversationRecord = DomainConversationRecord;
+
+export const ReactRecord = z
+  .object({
+    reactId: FrameId,
+    reactKey: z.string().max(64),
+    renderer: z.string().max(32),
+    staticPath: z.string().max(1024),
+    animationPath: z.string().max(1024).nullable(),
+    sha256: Sha256Hex,
+  })
+  .strict() satisfies z.ZodType<ReactRecord>;
+export type ReactRecord = DomainReactRecord;
+
+const UserId = z.string().min(1).max(64);
+const ReactKey = z.string().min(1).max(64);
+const TapCount = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+
+export const MessageReacts = z
+  .object({
+    rows: z.array(z.object({ userId: UserId, reactKey: ReactKey, count: TapCount, rev: Revision }).strict()).max(MAX_REACT_ROWS),
+    reactionRev: Revision,
+    baseRev: Revision,
+  })
+  .strict() satisfies z.ZodType<DomainMessageReacts>;
+
+const ReactChangeWire = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('set'), seq: z.number().int().positive(), userId: UserId, reactKey: ReactKey, count: TapCount, rev: Revision }).strict(),
+  z.object({ kind: z.literal('clear'), seq: z.number().int().positive(), userId: UserId, rev: Revision }).strict(),
+]);
+const ReactSnapshotWire = z
+  .object({ seq: z.number().int().positive(), rev: Revision, rows: z.array(z.object({ userId: UserId, reactKey: ReactKey, count: TapCount }).strict()).max(MAX_REACT_ROWS) })
+  .strict();
+export const MemberRecord = z.object({ userId: UserId, name: z.string().max(255) }).strict() satisfies z.ZodType<DomainMemberRecord>;
+
+const dalChannel = <const Name extends `dal:${string}`, Req extends z.ZodType, Res extends z.ZodType>(name: Name, request: Req, response: Res) =>
+  defineChannel({ name, request, response, errors: ['E_DB_UNAVAILABLE'], timeoutMs: 5_000, log: [] });
+
+export const dalEventCursor = dalChannel('dal:eventCursor', z.object({ convId: ConvId }).strict(), z.object({ cursor: Revision }).strict());
+export const dalAdvanceEventCursor = dalChannel('dal:advanceEventCursor', z.object({ convId: ConvId, eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
+export const dalMessageReacts = dalChannel('dal:messageReacts', MessageAt, MessageReacts.nullable());
+export const dalApplyReactChanges = dalChannel('dal:applyReactChanges',
+  z.object({ convId: ConvId, changes: z.array(ReactChangeWire).max(1000), eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
+export const dalApplyReactSnapshots = dalChannel('dal:applyReactSnapshots',
+  z.object({ convId: ConvId, snapshots: z.array(ReactSnapshotWire).max(CHAT_PAGE) }).strict(), z.object({ saved: z.literal(true) }).strict());
+export const dalUpsertMembers = dalChannel('dal:upsertMembers',
+  z.object({ convId: ConvId, rows: z.array(MemberRecord).max(MAX_DAL_MEMBERS) }).strict(), z.object({ saved: z.literal(true) }).strict());
+export const dalMembers = dalChannel('dal:members', z.object({ convId: ConvId }).strict(), z.array(MemberRecord).max(MAX_DAL_MEMBERS));
+export const dalUpsertConversations = dalChannel('dal:upsertConversations', z.array(ConversationRecord).max(MAX_DAL_CONVS), z.object({ saved: z.literal(true) }).strict());
+export const dalConversations = dalChannel('dal:conversations', z.undefined(), z.array(ConversationRecord).max(MAX_DAL_CONVS));
+export const dalUpsertReacts = dalChannel('dal:upsertReacts', z.array(ReactRecord).max(MAX_DAL_REACTS), z.object({ saved: z.literal(true) }).strict());
+export const dalReacts = dalChannel('dal:reacts', z.undefined(), z.array(ReactRecord).max(MAX_DAL_REACTS));
+
+export const DAL_CHAT_CHANNELS = [
+  dalLoad, dalAppendPage, dalSaveState,
+  dalEventCursor, dalAdvanceEventCursor,
+  dalMessageReacts, dalApplyReactChanges, dalApplyReactSnapshots, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
+] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];
-export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatSearch] as const;
+export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatKeptTitles, chatKeepTitles, chatSearch] as const;
 export type DalWindowChannel = (typeof DAL_WINDOW_CHANNELS)[number];

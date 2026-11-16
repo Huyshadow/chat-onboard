@@ -23,6 +23,7 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/chat"
 	identitydom "github.com/huydang/backend/internal/domain/identity"
 	"github.com/huydang/backend/internal/platform/auth"
@@ -77,6 +78,9 @@ type Config struct {
 	Sync     *appchat.SyncService
 	Inbox    *appchat.InboxService
 	Receipts *appchat.ReceiptService
+	// Frames (RF-1) serves frame ops, event catch-up and the react catalogue. nil: /frames, /events
+	// and /reacts are not routed.
+	Frames *appreaction.Service
 
 	// Background is the scheduler the use cases run their delivery in; the Handler only waits for
 	// it at shutdown (Handler.Wait).
@@ -103,6 +107,11 @@ func (rt *Handler) Handler() http.Handler {
 	mux.HandleFunc("POST /delivered", rt.handleDelivered)
 	mux.HandleFunc("POST /sync", rt.handleSync)
 	mux.HandleFunc("POST /inbox", rt.handleInbox)
+	if rt.cfg.Frames != nil {
+		mux.HandleFunc("POST /frames", rt.handleFrameOp)
+		mux.HandleFunc("POST /events", rt.handleEvents)
+		mux.HandleFunc("POST /reacts", rt.handleReacts)
+	}
 	if rt.cfg.AuthSecret == nil {
 		return withTrace(mux)
 	}
@@ -190,7 +199,7 @@ func (rt *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ack := proto.AckMsg{ClientMsgID: res.ClientMsgID, ServerMsgID: res.ServerMsgID,
-		ConvID: res.ConvID, Seq: res.Seq, TS: res.TS}
+		ConvID: res.ConvID, Seq: res.Seq, TS: res.TS, EventSeq: res.EventSeq}
 	writeJSON(w, http.StatusOK, ack)
 }
 

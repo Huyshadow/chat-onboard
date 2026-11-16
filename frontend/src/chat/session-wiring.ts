@@ -4,6 +4,9 @@ import type { Connect } from './adapters/server/socket';
 import { createClientIdClock } from './application/client-id';
 import { createMessageSubmission, type MessageSubmission } from './application/message-submission';
 import { createEngine, type Engine } from './adapters/server/engine';
+import type { ReactsChange } from './application/frame-contract';
+import type { ReactRecord } from '../shared/domain/chat-domain';
+import { createSessionFrames } from './frames-wiring';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionOpenUnavailable } from './application/session';
 import type { SessionIdentity, SessionResources } from './application/session-ports';
@@ -44,6 +47,10 @@ export interface AttachmentWiring<S extends SourceRegistry = SourceRegistry> {
 
 export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
   openStore(sources: SourceRegistry): Promise<ChatPersistence>;
+  /** A message's frame view changed (RF-1): a click's pending/confirmed/failed state, or someone else's frame. */
+  frameChanged?(change: ReactsChange): void;
+  /** The react catalogue was saved from the server's answer: the whole stored catalogue, for the picker. */
+  reactsChanged?(rows: ReactRecord[]): void;
   connect: Connect;
   /** A valid access token for the chat server's HELLO; rejects with a `code` (`session_ended` ends the session). */
   getToken(): Promise<string>;
@@ -177,6 +184,15 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       { convs: restored.convs, outbox: restored.outbox },
     );
     applicationEngine = engine;
+    // Reaction Framing (RF-1): the frame path sits in front of the chat engine on the socket.
+    const frames = await createSessionFrames({
+      user, device, persistence, now, schedule, log: deps.log,
+      send: (type, payload) => client?.send(type, payload) ?? false,
+      ...(deps.frameChanged && { onChange: deps.frameChanged }),
+      ...(deps.reactsChanged && { onReacts: deps.reactsChanged }),
+    });
+    for (const convId of restored.convs.keys()) frames.addConversation(convId);
+    frames.attach(engine);
     const messageSubmission = createMessageSubmission({
       clock,
       ids,
@@ -225,6 +241,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const s = current;
     return {
       engine,
+      frames: frames.engine,
       submission: messageSubmission,
       knownRequest: (key) => ids.recent.get(key),
       connected: () => connected(conn),

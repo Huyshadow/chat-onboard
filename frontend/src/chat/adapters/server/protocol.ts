@@ -9,7 +9,9 @@ import { FrameType } from './frame';
 // v2 because the server answers a v1 socket with the codes of old clients: `session_revoked` and `token_expired` both
 // arrive as `forbidden`, so a v1 client could neither sign out when its session ended nor swap an expired token.
 // v2 adds recall messages, DELIVERED and RECEIPT frames; this client reads an unknown frame type as nothing.
-export const PROTOCOL_VERSION = 2;
+// v4 (MR-1) adds the multi-react frames and event_seq / reaction fields on messages. It brings v3's sealed
+// (end-to-end encrypted) messages too, which this client cannot open: messageFromWire shows a placeholder.
+export const PROTOCOL_VERSION = 4;
 export const SYNC_PAGE_SIZE = 200;
 
 const Seq = z.number().int().nonnegative();
@@ -20,7 +22,7 @@ const Ts = z.number().transform((ts) => (Number.isSafeInteger(ts) && ts >= 0 ? t
 const Body = z.string().transform((body) => (body.length > MAX_CHAT_BODY ? body.slice(0, MAX_CHAT_BODY) : body));
 
 export const HelloOK = z.object({ node: z.string().max(128), media: z.string().max(256).optional() });
-export const Ack = z.object({ client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, seq: Seq, ts: Ts });
+export const Ack = z.object({ client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, seq: Seq, ts: Ts, event_seq: Seq.optional() });
 // The server fills size/mime/sha256 from its own record (ZL-M3 decision 9). mime is still only a label:
 // what renders inline is decided by inlineKind, never by this string.
 export const WireAttachment = z.object({
@@ -40,16 +42,63 @@ export const WireMessage = z.object({
   body: Body,
   ts: Ts,
   attachment: WireAttachment.nullish(),
+  // v3: an end-to-end encrypted message carries its ciphertext here (base64) and an empty body.
+  sealed: z.string().max(1 << 16).optional(),
+  // v4 (MR-1): the message's message_created event, and every member's counts per react with their revision.
+  event_seq: Seq.optional(),
+  reactions: z.array(z.object({
+    user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,9}$/),
+  })).max(5000).optional(),
+  reaction_revision: z.string().regex(/^\d{1,19}$/).optional(),
 });
 export type WireMessage = z.infer<typeof WireMessage>;
 // from_seq echoes the request, so an answer to the current cursor can be told from a stale one: only the
 // former proves a missing seq is a hole in the server's Log. Optional because an older server omits it.
-export const SyncResult = z.object({ conv_id: ConvId, from_seq: Seq.optional(), messages: z.array(WireMessage).max(SYNC_PAGE_SIZE).nullable() });
+// One member's cursors (ZL-M4): pushed live as RECEIPT, and as a snapshot on the last page of a SYNC.
+export const Receipt = z.object({ conv_id: ConvId, user: z.string().max(128), delivered_seq: Seq, read_seq: Seq });
+export const SyncResult = z.object({
+  conv_id: ConvId, from_seq: Seq.optional(), messages: z.array(WireMessage).max(SYNC_PAGE_SIZE).nullable(),
+  receipts: z.array(Receipt).max(1000).nullish(),
+});
 export const InboxResult = z.object({
   items: z.array(z.object({ conv_id: ConvId, last_seq: Seq, read_seq: Seq, unread: z.number().int() })).nullable(),
 });
 // conv_id names the conversation of a failed SYNC; ref only ever names a failed SEND.
-export const ServerError = z.object({ code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional() });
+export const ServerError = z.object({
+  code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional(),
+  expect: Seq.optional(), retry_after_ms: z.number().int().nonnegative().max(60_000).optional(),
+});
+
+// Multi-react (v4). Ids, seqs, counts and revisions are decimal strings, as the harness contract has them.
+const Decimal = z.string().regex(/^\d{1,19}$/);
+const OpId = z.string().max(64);
+const ReactKey = z.string().min(1).max(64).nullable();
+export const ReactAck = z.object({
+  op_id: OpId, outcome: z.enum(['APPLIED', 'NOOP']), conversation_id: Decimal, message_seq: Decimal,
+  event_seq: Decimal, react_key: ReactKey, count: Decimal, revision: Decimal,
+});
+export const ReactReject = z.object({
+  op_id: OpId, code: z.enum(['ID_REUSE', 'FORBIDDEN', 'UNKNOWN_MESSAGE', 'UNKNOWN_FRAME']),
+});
+export const WireEvent = z.object({
+  conversation_id: Decimal, event_seq: Decimal, kind: z.string().max(32), message_seq: Decimal,
+  actor_user_id: z.string().max(64), actor_device_id: z.string().max(64), op_id: z.string().max(64),
+  react_key: ReactKey, count: Decimal, revision: Decimal, is_noop: z.boolean(),
+});
+export const EventSyncResult = z.object({
+  conversation_id: Decimal, events: z.array(WireEvent).max(1000).nullable(), high_water: Decimal, has_more: z.boolean().optional(),
+  pruned_through: Decimal.optional(),
+});
+
+// Catalogue paths are relative to the asset root; one that names a scheme ("https:", "data:") would make the
+// client fetch from elsewhere, so it is refused here as the server's CHECK refuses it there.
+const AssetPath = z.string().max(1024).regex(/^(?![a-z]+:)/);
+export const ReactsResult = z.object({
+  reacts: z.array(z.object({
+    react_id: z.string().min(1).max(64), react_key: z.string().max(64), renderer: z.string().max(32),
+    static_path: AssetPath, animation_path: AssetPath.optional(), sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })).max(1000).nullable(),
+});
 
 // Each inbound frame type and the schema its payload must pass. The protocol adapter is typed from
 // this map, so a payload is only ever translated as the shape its schema checked.
@@ -60,6 +109,12 @@ export const INBOUND = {
   [FrameType.SyncResult]: SyncResult,
   [FrameType.InboxResult]: InboxResult,
   [FrameType.Error]: ServerError,
+  [FrameType.Receipt]: Receipt,
+  [FrameType.ReactAck]: ReactAck,
+  [FrameType.ReactReject]: ReactReject,
+  [FrameType.Event]: WireEvent,
+  [FrameType.EventSyncResult]: EventSyncResult,
+  [FrameType.ReactsResult]: ReactsResult,
 } as const;
 type InboundMap = typeof INBOUND;
 export type InboundFrame = { [K in keyof InboundMap]: [type: K, payload: z.output<InboundMap[K]>] }[keyof InboundMap];

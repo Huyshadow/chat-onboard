@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent 
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
+import { FrameCatalogue } from '../features/chat/presentation/components/FramePicker';
 import { ComposerView } from '../features/chat/presentation/components/thread/ComposerView';
 import { MessageList } from '../features/chat/presentation/components/thread/MessageList';
 import type { RowActions } from '../features/chat/presentation/components/thread/MessageRow';
@@ -57,6 +58,8 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   const actions = useMemo<RowActions>(() => ({
     retry: (clientMsgId) => void latestAct.current({ type: 'retry', clientMsgId }),
     discard: (clientMsgId) => void latestAct.current({ type: 'discard', clientMsgId }),
+    react: (convId, seq, reactId) => void latestAct.current({ type: 'react', convId, seq, reactId }),
+    clearReacts: (convId, seq) => void latestAct.current({ type: 'clearReacts', convId, seq }),
     save: download,
     mediaUrl: webMediaUrl,
     saveLabel: 'Download',
@@ -78,14 +81,18 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   return (
     <section className="chat-conv" aria-label="Conversation">
       <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
-      <MessageList
-        messages={messages}
-        actions={actions}
-        progress={progress}
-        busy={busy}
-        showSenders={kind !== 'direct'}
-        emptyText="No messages yet. Say hello!"
-      />
+      <FrameCatalogue.Provider value={snapshot.reacts}>
+        <MessageList
+          messages={messages}
+          receipts={snapshot.receipts ?? null}
+          seenBy={kind === 'direct' ? title : null}
+          actions={actions}
+          progress={progress}
+          busy={busy}
+          showSenders={kind !== 'direct'}
+          emptyText="No messages yet. Say hello!"
+        />
+      </FrameCatalogue.Provider>
       <div className="chat-dock">
         {pickError && <p role="alert">{pickError}</p>}
         <input ref={input} type="file" hidden onChange={onPick} />

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { WireOp } from '../../helpers/reaction/contract';
+import { addOp } from '../../helpers/reaction/ops';
 import { startSpecWsServer, type SpecWsServer } from '../../helpers/reaction/ws-bridge';
 
 interface Client {
@@ -10,15 +11,7 @@ interface Client {
 }
 
 function select(opId: string, seq = '1'): WireOp {
-  return {
-    schema_version: 1,
-    type: 'FRAME_SELECT',
-    op_id: opId,
-    conversation_id: 'c1',
-    message_seq: seq,
-    frame_asset_id: 'love@1',
-    base_revision: '0',
-  };
+  return addOp(opId, 'love@1', 1, Number(seq));
 }
 
 describe('startSpecWsServer', () => {
@@ -67,7 +60,7 @@ describe('startSpecWsServer', () => {
     const b = await connect('u1', 'd2');
     a.ws.send(JSON.stringify(select('o1')));
     expect(await a.next('ACK')).toMatchObject({ outcome: 'APPLIED', op_id: 'o1' });
-    expect(await b.next('EVENT')).toMatchObject({ kind: 'frame_selected', op_id: 'o1' });
+    expect(await b.next('EVENT')).toMatchObject({ kind: 'reaction_added', op_id: 'o1', react_key: 'love', count: '1' });
   });
 
   it('rejects a non-member with FORBIDDEN', async () => {
@@ -76,23 +69,13 @@ describe('startSpecWsServer', () => {
     expect(await x.next('REJECT')).toMatchObject({ code: 'FORBIDDEN' });
   });
 
-  it('answers FETCH_EVENTS, FETCH_MESSAGE and a failed fetch', async () => {
+  it('answers FETCH_EVENTS', async () => {
     const a = await connect('u1', 'd1');
     a.ws.send(JSON.stringify({ type: 'FETCH_EVENTS', req_id: 'r1', conversation_id: 'c1', after: '0', through: '5', limit: 3 }));
     const page = await a.next('FETCH_EVENTS_OK');
     expect(page.req_id).toBe('r1');
     expect((page.events as unknown[]).length).toBe(3);
     expect(page.high_water).toBe('5');
-
-    a.ws.send(JSON.stringify(select('o1')));
-    await a.next('ACK');
-    a.ws.send(JSON.stringify({ type: 'FETCH_MESSAGE', req_id: 'r2', conversation_id: 'c1', message_seq: '1' }));
-    expect(await a.next('FETCH_MESSAGE_OK')).toEqual({
-      type: 'FETCH_MESSAGE_OK',
-      req_id: 'r2',
-      frame_asset_id: 'love@1',
-      frame_revision: '1',
-    });
   });
 
   it('answers FETCH_FAILED when the next fetch is failed', async () => {
@@ -110,7 +93,7 @@ describe('startSpecWsServer', () => {
     a.ws.send(JSON.stringify({ type: 'FETCH_EVENTS', req_id: 'r1', conversation_id: 'c1', after: '0', through: '5', limit: 3 }));
     await a.next('FETCH_EVENTS_OK');
     const arrivals = server.arrivals('d1');
-    expect(arrivals.map((x) => x.type)).toEqual(['FRAME_SELECT', 'FETCH_EVENTS']);
+    expect(arrivals.map((x) => x.type)).toEqual(['REACT_ADD', 'FETCH_EVENTS']);
     expect(arrivals[0]?.at).toBeGreaterThanOrEqual(before);
     expect(server.arrivals('d2')).toEqual([]);
     expect(a.ws.readyState).toBe(WebSocket.OPEN);

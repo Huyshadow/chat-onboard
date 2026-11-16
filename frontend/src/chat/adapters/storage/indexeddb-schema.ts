@@ -1,7 +1,9 @@
 // The browser chat store's IndexedDB layout. Versioned like the settings migrations:
 // one step per version, never edited once shipped.
 
-export const CHAT_DB_VERSION = 1;
+import type { ConversationRecord, MemberRecord, ReactRecord, StoredMessage } from '@shared/domain/chat-domain';
+
+export const CHAT_DB_VERSION = 3;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -15,12 +17,38 @@ export interface OutboxRow {
   attachment?: { blob: Blob; name: string; size: number; mime: string; sha256?: string; mediaId?: string };
 }
 
+export interface MessageRow extends StoredMessage {
+  /** v3 reaction fields, absent read as 0: the newest revision seen and the last full set's revision. */
+  reactionRev?: number;
+  reactsBaseRev?: number;
+}
+
+/** v3. One member's count of one react; `reactKey` '' with `count` 0 marks "this member cleared at `rev`". */
+export interface MessageReactRow {
+  convId: number;
+  seq: number;
+  userId: string;
+  reactKey: string;
+  count: number;
+  rev: number;
+}
+
+export interface MemberRow extends MemberRecord {
+  convId: number;
+}
+
 export interface ConvRow {
   convId: number;
   cursor: number;
   lastSeq: number;
   readSeq: number;
+  /** v2; absent reads as 0. */
+  eventCursor?: number;
 }
+
+export type ConversationRow = ConversationRecord;
+
+export type ReactRow = ReactRecord;
 
 export type MetaRow =
   | { k: 'lastClientId'; v: number }
@@ -33,6 +61,14 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
     db.createObjectStore('convs', { keyPath: 'convId' });
     db.createObjectStore('outbox', { keyPath: 'clientMsgId' });
     db.createObjectStore('meta', { keyPath: 'k' });
+  }
+  if (oldVersion < 2) {
+    db.createObjectStore('conversations', { keyPath: 'convId' });
+    db.createObjectStore('reacts', { keyPath: 'reactId' });
+  }
+  if (oldVersion < 3) {
+    db.createObjectStore('messageReacts', { keyPath: ['convId', 'seq', 'userId', 'reactKey'] });
+    db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
   }
 }
 

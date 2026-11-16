@@ -8,6 +8,7 @@ import (
 
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
 )
 
 type ctxKey struct{}
@@ -42,6 +43,9 @@ func (fakePublisher) PublishMessage(context.Context, chat.Message, map[string][]
 	return nil
 }
 func (fakePublisher) PublishReceipt(context.Context, chat.ReceiptState, map[string][]appdelivery.Target) error {
+	return nil
+}
+func (fakePublisher) PublishEvent(context.Context, reaction.Event, map[string][]appdelivery.Target) error {
 	return nil
 }
 

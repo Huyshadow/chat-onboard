@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -32,6 +34,7 @@ const maxLastError = 500
 // that proves the lease at delete time.
 type claimed struct {
 	msg      chat.Message
+	event    *reaction.Event // set when the row is a react event (MR-1)
 	eventSeq int64
 	token    uuid.UUID
 }
@@ -57,6 +60,22 @@ type claimed struct {
 //
 // Returns how many rows were delivered and deleted by this call.
 func (p *Pool) ClaimStale(ctx context.Context, olderThan time.Duration, limit int, fn func(chat.Message) error) (int, error) {
+	return p.ClaimOutbox(ctx, olderThan, limit, func(o appdelivery.Outboxed) error {
+		if o.Event != nil {
+			return errNotAMessage
+		}
+		return fn(o.Msg)
+	})
+}
+
+// errNotAMessage backs off a frame event's row when a message-only caller claimed it: never
+// delivered as the message it is about, never dropped.
+var errNotAMessage = errors.New("outbox row is a frame event; ClaimOutbox delivers it")
+
+// ClaimOutbox is ClaimStale for every kind of row (RF-1): each claimed row comes back as the
+// message it created or, for a frame change, as its observation event, looked up by the row's
+// own (conv_id, event_seq). The lease, token and back-off rules are ClaimStale's.
+func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit int, fn func(appdelivery.Outboxed) error) (int, error) {
 	rows, err := p.pgx.Query(ctx,
 		`WITH claimed AS (
 		     UPDATE outbox
@@ -71,9 +90,20 @@ func (p *Pool) ClaimStale(ctx context.Context, olderThan time.Duration, limit in
 		             LIMIT $2
 		               FOR UPDATE SKIP LOCKED)
 		  RETURNING conv_id, seq, event_seq, lock_token, next_try)
-		 SELECT `+msgColumns+`, c.event_seq, c.lock_token
+		 SELECT `+msgColumns+`, c.event_seq, c.lock_token,
+		        COALESCE(e.ev_kind, ''), COALESCE(e.ev_user, ''), COALESCE(e.ev_device, ''),
+		        COALESCE(e.ev_op, ''), COALESCE(e.ev_react, ''), COALESCE(e.ev_key, ''), COALESCE(e.ev_count, 0),
+		        COALESCE(e.ev_delta, 0), COALESCE(e.ev_rev, 0), COALESCE(e.ev_noop, false)
 		   FROM claimed c
 		   JOIN messages USING (conv_id, seq)
+		   -- The row's own event (RF-1): a frame change is delivered as it, not as the message. Its
+		   -- columns are renamed so they can't collide with the unqualified msgColumns.
+		   LEFT JOIN LATERAL (SELECT o.kind AS ev_kind, o.actor_user AS ev_user, o.actor_device AS ev_device,
+		                             o.client_event_id AS ev_op, o.react_id::text AS ev_react,
+		                             o.react_key AS ev_key, o.count AS ev_count, o.delta AS ev_delta,
+		                             o.reaction_revision AS ev_rev, o.is_noop AS ev_noop
+		                        FROM observation_events o
+		                       WHERE o.conv_id = c.conv_id AND o.event_seq = c.event_seq) e ON true
 		  ORDER BY c.next_try, conv_id, c.event_seq`,
 		olderThan.Seconds(), limit, OutboxLease.Seconds())
 	if err != nil {
@@ -82,10 +112,16 @@ func (p *Pool) ClaimStale(ctx context.Context, olderThan time.Duration, limit in
 	batch, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (claimed, error) {
 		var c claimed
 		var err error
-		c.msg, err = scanMessageWith(r, &c.eventSeq, &c.token)
+		var e reaction.Event
+		c.msg, err = scanMessageWith(r, &c.eventSeq, &c.token,
+			&e.Kind, &e.ActorUser, &e.ActorDevice, &e.OpID, &e.ReactID, &e.ReactKey, &e.Count, &e.Delta, &e.Revision, &e.Noop)
 		// fan-out clears the row by (conv, event_seq), so the message must carry the row's own
 		// event_seq, not one derived from its seq.
 		c.msg.EventSeq = c.eventSeq
+		if reaction.IsReaction(e.Kind) {
+			e.Conv, e.EventSeq, e.MessageSeq = c.msg.ConvID, c.eventSeq, c.msg.Seq
+			c.event = &e
+		}
 		return c, err
 	})
 	if err != nil {
@@ -95,10 +131,10 @@ func (p *Pool) ClaimStale(ctx context.Context, olderThan time.Duration, limit in
 }
 
 // deliverClaimed runs fn over claimed rows and settles each one under its token.
-func (p *Pool) deliverClaimed(ctx context.Context, batch []claimed, fn func(chat.Message) error) (int, error) {
+func (p *Pool) deliverClaimed(ctx context.Context, batch []claimed, fn func(appdelivery.Outboxed) error) (int, error) {
 	done := 0
 	for _, c := range batch {
-		if ferr := fn(c.msg); ferr != nil {
+		if ferr := fn(appdelivery.Outboxed{Msg: c.msg, Event: c.event}); ferr != nil {
 			// Back off this row (1s, 2s, … capped at 30s, plus up to 1s of jitter so rows that
 			// failed together don't all come due together) so it can't hog the head of every
 			// sweep while newer rows wait (review 2, finding #7). The lease is dropped so the

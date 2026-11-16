@@ -175,9 +175,20 @@ func (s *Server) deliver(env proto.Envelope) {
 		}
 		return
 	}
+	if env.Event != nil {
+		for _, t := range env.Targets {
+			if sess := s.lookup(t.User, t.Device); sess != nil && sess.v >= 4 {
+				sess.enqueue(proto.Event, env.Event)
+			}
+		}
+		return
+	}
 	for _, t := range env.Targets {
 		if sess := s.lookup(t.User, t.Device); sess != nil {
 			m := env.Msg
+			if sess.v < 4 {
+				m = forPreV4(m)
+			}
 			if sess.v < 3 {
 				m = forPreV3(m)
 			}
@@ -264,6 +275,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 	if s.cfg.SendRate > 0 {
 		sess.sends = appsession.NewBucket(s.cfg.SendRate, s.cfg.SendBurst, time.Now)
+		sess.frames = appsession.NewBucket(s.cfg.SendRate, s.cfg.SendBurst, time.Now)
 	}
 	sess.enqueue(proto.HelloOK, proto.HelloOKMsg{Node: s.cfg.Node, Media: s.cfg.MediaURL})
 	go sess.writeLoop()
@@ -368,6 +380,20 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 		s.relay(ctx, sess, "/sync", &proto.SyncMsg{}, body, proto.SyncResult, &proto.SyncResultMsg{})
 	case proto.Inbox:
 		s.relay(ctx, sess, "/inbox", &struct{}{}, body, proto.InboxResult, &proto.InboxResultMsg{})
+	case proto.ReactAdd, proto.ReactClear:
+		s.frameOp(ctx, sess, typ == proto.ReactClear, body)
+	case proto.EventSync:
+		if sess.v < 4 {
+			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "events need protocol v4"})
+			return
+		}
+		s.relay(ctx, sess, "/events", &proto.EventSyncMsg{}, body, proto.EventSyncResult, &proto.EventSyncResultMsg{})
+	case proto.Reacts:
+		if sess.v < 4 {
+			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "reacts need protocol v4"})
+			return
+		}
+		s.relay(ctx, sess, "/reacts", &struct{}{}, body, proto.ReactsResult, &proto.ReactsResultMsg{})
 	default:
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "unknown frame " + typ.String()})
 	}
@@ -468,6 +494,9 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 		if m, ok := req.(*proto.SyncMsg); ok {
 			e.ConvID = m.ConvID
 		}
+		if m, ok := req.(*proto.EventSyncMsg); ok {
+			e.ConvID = m.ConvID
+		}
 		var ce *corehttp.CallError
 		if errors.As(err, &ce) {
 			e.Code, e.Expect = ce.Code, ce.Expect
@@ -477,6 +506,12 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 		}
 		sess.enqueue(proto.Error, e)
 		return
+	}
+	if r, ok := reply.(*proto.SyncResultMsg); ok && sess.v < 4 {
+		syncForPreV4(r)
+	}
+	if r, ok := reply.(*proto.AckMsg); ok && sess.v < 4 {
+		r.EventSeq = 0
 	}
 	if r, ok := reply.(*proto.SyncResultMsg); ok && sess.v < 3 {
 		syncForPreV3(r)
@@ -489,6 +524,48 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 	}
 	if replyType == proto.Ack {
 		metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `chat slo` reads
+	}
+}
+
+// frameOp relays a REACT_ADD or REACT_CLEAR (MR-1, v4 only) to a core and answers with the
+// core's REACT_ACK or REACT_REJECT. Like a SEND it runs on the reader goroutine, so one device's ops
+// reach the core in the order it sent them. A failure that decided nothing is an ERROR with the
+// op_id as ref: the client resends the same op, and the core's dedupe makes that safe.
+func (s *Server) frameOp(ctx context.Context, sess *session, clearAll bool, body []byte) {
+	ctx = trace.With(ctx, trace.New())
+	var in proto.ReactOpMsg
+	if err := json.Unmarshal(body, &in); err != nil {
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
+		return
+	}
+	if sess.v < 4 {
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: in.OpID, Message: "reacts need protocol v4"})
+		return
+	}
+	if sess.frames != nil {
+		if ok, wait := sess.frames.Take(); !ok {
+			metrics.RateLimited.Add(1)
+			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeRateLimited, Ref: in.OpID, RetryAfterMs: max(1, wait.Milliseconds())})
+			return
+		}
+	}
+	var reply proto.ReactOpReply
+	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/frames", &proto.ReactOpRequest{Clear: clearAll, Op: in}, &reply); err != nil {
+		e := proto.ErrorMsg{Code: proto.CodeRetry, Ref: in.OpID}
+		var ce *corehttp.CallError
+		if errors.As(err, &ce) {
+			e.Code = ce.Code
+		}
+		sess.enqueue(proto.Error, e)
+		return
+	}
+	switch {
+	case reply.Ack != nil:
+		sess.enqueue(proto.ReactAck, reply.Ack)
+	case reply.Reject != nil:
+		sess.enqueue(proto.ReactReject, reply.Reject)
+	default:
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeRetry, Ref: in.OpID})
 	}
 }
 

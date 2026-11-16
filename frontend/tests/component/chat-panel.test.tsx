@@ -293,6 +293,39 @@ describe('ChatPanel composer', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('draws the bubble as sending before the chat process has saved it, then takes the saved row', async () => {
+    signedIn();
+    api.chat.messages.mockResolvedValue(page([msg(1)]));
+    const answer = deferred<ReturnType<typeof ok<{ clientMsgId: string }>>>();
+    api.chat.send.mockReturnValue(answer.promise);
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    fireEvent.change(composer(), { target: { value: 'hi' } });
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    // No answer and no page read yet: the bubble is already there, and the box is empty.
+    expect(bodies()).toEqual(['m1', 'hi']);
+    expect(rows()[1]!.dataset.state).toBe('pending');
+    expect(composer().value).toBe('');
+    expect(api.chat.messages).toHaveBeenCalledTimes(1);
+    api.chat.messages.mockResolvedValue(page([msg(1), msg(0, { seq: null, clientMsgId: 'c1', sender: 'bob', mine: true, state: 'pending', body: 'hi' })]));
+    await act(async () => answer.resolve(ok({ clientMsgId: 'c1' })));
+    expect(bodies()).toEqual(['m1', 'hi']);
+  });
+
+  it('a refused send takes the bubble away and gives the text back', async () => {
+    signedIn();
+    api.chat.messages.mockResolvedValue(page([msg(1)]));
+    api.chat.send.mockResolvedValueOnce(fail('E_CHAT_UNAVAILABLE'));
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    fireEvent.change(composer(), { target: { value: 'hi' } });
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    expect(bodies()).toEqual(['m1', 'hi']);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/not responding/);
+    expect(bodies()).toEqual(['m1']);
+    expect(composer().value).toBe('hi');
+  });
+
   it('Shift+Enter does not send', async () => {
     signedIn();
     render(<ChatPanel access={desktopAccess()} />);

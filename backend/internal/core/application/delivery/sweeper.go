@@ -5,8 +5,6 @@ import (
 	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/huydang/backend/internal/domain/chat"
 )
 
 // The outbox sweeper is the safety net under the fast-path fan-out (ZL-M2).
@@ -119,8 +117,11 @@ func (s *Sweeper) SweepOnce(ctx context.Context) (int, error) {
 // sweep is SweepOnce with an explicit age threshold: the poll uses staleAfter, a
 // notification-triggered sweep uses Grace.
 func (s *Sweeper) sweep(ctx context.Context, olderThan time.Duration) (int, error) {
-	n, err := s.outbox.ClaimStale(ctx, olderThan, BatchSize, func(m chat.Message) error {
-		return s.fan.Deliver(ctx, m)
+	n, err := s.outbox.ClaimOutbox(ctx, olderThan, BatchSize, func(o Outboxed) error {
+		if o.Event != nil {
+			return s.fan.DeliverEvent(ctx, *o.Event)
+		}
+		return s.fan.Deliver(ctx, o.Msg)
 	})
 	if n > 0 {
 		slog.Info("outbox sweeper delivered messages whose fast path never ran", "count", n)

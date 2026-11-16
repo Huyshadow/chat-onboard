@@ -37,7 +37,8 @@ function engineSetup() {
   engine.onConnected();
   engine.handle(FrameType.InboxResult, { items: [] });
   sent.length = 0;
-  const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => s.payload);
+  // dev_seq/inc are pinned in chat-engine.test.ts; this file is about what is sent and when.
+  const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => (({ dev_seq: _d, inc: _i, ...rest }) => rest)(s.payload as Record<string, unknown>));
   return { engine, sends, persisted };
 }
 
@@ -51,9 +52,12 @@ describe('engine: attachments in the outbox', () => {
     expect(t.sends().map((s) => s.client_msg_id)).toEqual(['o']);
 
     void t.engine.uploaded('p', MEDIA);
-    expect(t.sends().at(-1)).toEqual({ conv_id: 1, client_msg_id: 'p', body: '', attachment: { media_id: MEDIA, name: 'cat.png' } });
+    // The photo, then the text held behind it, in that order and both in flight.
+    expect(t.sends().slice(-2)).toEqual([
+      { conv_id: 1, client_msg_id: 'p', body: '', attachment: { media_id: MEDIA, name: 'cat.png' } },
+      { conv_id: 1, client_msg_id: 't', body: 'look' },
+    ]);
     t.engine.handle(FrameType.Ack, { client_msg_id: 'p', server_msg_id: 'sp', conv_id: 1, seq: 1, ts: 10 });
-    expect(t.sends().at(-1)).toMatchObject({ client_msg_id: 't', body: 'look' });
     expect(t.sends().at(-1)).not.toHaveProperty('attachment');
     expect(t.persisted[0]).toEqual({
       convId: 1,
@@ -220,7 +224,8 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
     await settle();
     return posts.find((p) => p.type === 'reply' && p.requestId === requestId);
   };
-  const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => s.payload);
+  // dev_seq/inc are pinned in chat-engine.test.ts; this file is about what is sent and when.
+  const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => (({ dev_seq: _d, inc: _i, ...rest }) => rest)(s.payload as Record<string, unknown>));
   const events = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).map((l) => l.event);
   const tick = (ms: number) => (clock += ms);
   const fire = async () => {

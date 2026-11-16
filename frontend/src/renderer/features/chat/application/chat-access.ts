@@ -1,4 +1,4 @@
-import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from '@shared/domain/chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewReceipts, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { CachedRow, ViewMessage } from './history-model';
 
 export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };
@@ -31,7 +31,11 @@ export interface DesktopChatAccess {
     messages(query: HistoryQuery): Promise<AccessResult<HistoryPage>>;
     onChanged(listener: (event: { convId: number }) => void): () => void;
   };
-  read: { markRead(convId: number): Promise<unknown> };
+  read: {
+    markRead(convId: number): Promise<unknown>;
+    /** The others' receipts; the chat process fetches them on the first ask per connection. */
+    receipts?(convId: number): Promise<AccessResult<{ receipts: ChatViewReceipts | null }>>;
+  };
   cache: { open(): Promise<ChatCachePort> };
 }
 

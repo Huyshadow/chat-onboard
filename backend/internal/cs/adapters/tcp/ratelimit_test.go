@@ -2,14 +2,21 @@ package tcp
 
 import (
 	"context"
-	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
+	"encoding/json"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
+
 	"github.com/huydang/backend/cmd/chat/clientwire"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/cs/adapters/corehttp"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
@@ -93,5 +100,80 @@ func TestV1RateLimitedIsRetry(t *testing.T) {
 		if e != want {
 			t.Fatalf("v%d: ERROR %+v, want %+v", v, e, want)
 		}
+	}
+}
+
+// fakePresence and fakeSubscriber stand in for Redis in tests that only need the CS itself.
+type fakePresence struct{}
+
+func (fakePresence) Register(context.Context, string, string, string) error   { return nil }
+func (fakePresence) Refresh(context.Context, string, string, string) error    { return nil }
+func (fakePresence) Unregister(context.Context, string, string, string) error { return nil }
+
+type fakeSubscriber struct{}
+
+func (fakeSubscriber) Subscribe(ctx context.Context, _ func(proto.Envelope), _ func(string), _ func()) (io.Closer, <-chan struct{}, error) {
+	done := make(chan struct{})
+	go func() { <-ctx.Done(); close(done) }()
+	return io.NopCloser(nil), done, nil
+}
+
+// TestReactOpsRateLimited (MR-1): taps are unlimited, so the per-device bucket is what keeps a
+// spamming client off the core. Ops past the burst get rate_limited with the wait and never reach
+// the core, and a react flood does not spend the device's SEND budget. No Postgres or Redis: the
+// core is a stub that ACKs every op.
+func TestReactOpsRateLimited(t *testing.T) {
+	var frames, sends atomic.Int64
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/frames":
+			frames.Add(1)
+			var in proto.ReactOpRequest
+			json.NewDecoder(r.Body).Decode(&in)
+			json.NewEncoder(w).Encode(proto.ReactOpReply{Ack: &proto.ReactAckMsg{OpID: in.Op.OpID, Outcome: proto.ReactApplied}})
+		case "/send":
+			sends.Add(1)
+			json.NewEncoder(w).Encode(proto.AckMsg{})
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(core.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go New(Config{Node: "cs-1", MediaURL: "http://media.test", Presence: fakePresence{}, Subscriber: fakeSubscriber{},
+		Core: corehttp.New(corehttp.Config{Cores: []string{core.URL}}), SendRate: 0.1, SendBurst: 2}).Serve(ctx, ln)
+
+	c := dial(t, ln.Addr().String(), "alice", "phone")
+	limited := metrics.RateLimited.Value()
+	for _, id := range []string{"r1", "r2"} {
+		c.write(proto.ReactAdd, proto.ReactOpMsg{OpID: id, ConvID: 1, MessageSeq: 1, ReactID: "heart", Delta: 5})
+		var ack proto.ReactAckMsg
+		c.expect(proto.ReactAck, &ack)
+		if ack.OpID != id {
+			t.Fatalf("REACT_ACK %+v, want op %s", ack, id)
+		}
+	}
+	c.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "r3", ConvID: 1, MessageSeq: 1, ReactID: "heart", Delta: 1})
+	var e proto.ErrorMsg
+	c.expect(proto.Error, &e)
+	if e.Code != proto.CodeRateLimited || e.Ref != "r3" || e.RetryAfterMs <= 0 {
+		t.Fatalf("third op: ERROR %+v, want rate_limited for r3 with retry_after_ms", e)
+	}
+	if n := frames.Load(); n != 2 {
+		t.Fatalf("core saw %d react ops, want 2: a limited op must not reach the core", n)
+	}
+	if metrics.RateLimited.Value() != limited+1 {
+		t.Fatal("rate_limited metric did not count the refused op")
+	}
+
+	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "m1", Body: "x"})
+	c.expect(proto.Ack, &proto.AckMsg{})
+	if sends.Load() != 1 {
+		t.Fatal("a SEND after a react flood did not reach the core: reacts and SENDs must have separate budgets")
 	}
 }

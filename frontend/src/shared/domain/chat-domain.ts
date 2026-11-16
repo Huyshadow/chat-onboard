@@ -62,3 +62,85 @@ export interface OutboxEntry {
 export interface PersistedOutboxEntry extends Omit<OutboxEntry, 'attachment'> {
   attachment?: PersistedOutboxAttachment;
 }
+
+/** One member's count of one react on a message; `rev` is the message revision that last set it. */
+export interface ReactCount {
+  userId: string;
+  reactKey: string;
+  count: number;
+  rev: number;
+}
+
+/** A message's reactions as stored: counts without the clear markers, the newest revision seen, the last full set's revision. */
+export interface MessageReacts {
+  rows: ReactCount[];
+  reactionRev: number;
+  baseRev: number;
+}
+
+/**
+ * One reaction change from an ACK or an EVENT. `set` stores a member's absolute count for a react; `clear` removes all of
+ * that member's reacts. Applied only when `rev` is newer than the row it changes, that member's last clear on the message,
+ * and the last full set loaded from a history page.
+ */
+export type ReactChange =
+  | { kind: 'set'; seq: number; userId: string; reactKey: string; count: number; rev: number }
+  | { kind: 'clear'; seq: number; userId: string; rev: number };
+
+/** A message's whole reaction set at `rev`, as a history page carries it. */
+export interface ReactSnapshot {
+  seq: number;
+  rev: number;
+  rows: { userId: string; reactKey: string; count: number }[];
+}
+
+/** A member's display name, kept for the reactions dialog offline. */
+export interface MemberRecord {
+  userId: string;
+  name: string;
+}
+
+/** A cached conversation for the offline chat list. */
+export interface ConversationRecord {
+  convId: number;
+  kind: 'direct' | 'group';
+  title: string | null;
+  peerUser: string | null;
+  peerName: string | null;
+  memberCount: number;
+  updatedAt: number;
+}
+
+/** A chat list row as the account service names it (the offline chat list keeps the last answer). */
+export interface ConversationTitleRow { convId: number; kind: 'direct' | 'group'; title: string | null; peer: string | null; memberCount: number }
+
+export function conversationRecordOf(t: ConversationTitleRow, updatedAt: number): ConversationRecord {
+  return { convId: t.convId, kind: t.kind, title: t.title, peerUser: null, peerName: t.peer, memberCount: t.memberCount, updatedAt };
+}
+
+export function conversationTitleOf(r: ConversationRecord): ConversationTitleRow {
+  return { convId: r.convId, kind: r.kind, title: r.title, peer: r.peerName, memberCount: r.memberCount };
+}
+
+/**
+ * The six seeded reacts (backend migrations, ids ...0001-0006): what the picker lists and the engine knows until the
+ * device keeps a catalogue from the server.
+ */
+export const SEEDED_REACTS = [
+  { id: '00000000-0000-7000-8000-000000000001', key: 'like', label: 'Like', glyph: '👍' },
+  { id: '00000000-0000-7000-8000-000000000002', key: 'heart', label: 'Heart', glyph: '❤️' },
+  { id: '00000000-0000-7000-8000-000000000003', key: 'haha', label: 'Haha', glyph: '😆' },
+  { id: '00000000-0000-7000-8000-000000000004', key: 'wow', label: 'Wow', glyph: '😮' },
+  { id: '00000000-0000-7000-8000-000000000005', key: 'sad', label: 'Sad', glyph: '😢' },
+  { id: '00000000-0000-7000-8000-000000000006', key: 'angry', label: 'Angry', glyph: '😠' },
+] as const;
+
+/** A cached reaction asset from the react catalog. */
+export interface ReactRecord {
+  reactId: string;
+  reactKey: string;
+  renderer: string;
+  staticPath: string;
+  animationPath: string | null;
+  sha256: string;
+}

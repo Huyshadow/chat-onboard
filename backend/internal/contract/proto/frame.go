@@ -40,6 +40,18 @@ const (
 	Error
 	Delivered // ZL-M4, v2 only
 	Receipt   // ZL-M4, v2 only
+
+	// Multi-react (MR-1), v4 only. Payloads in frames.go. Numbers 16-19 are the ones the RF-1
+	// draft used for its frame ops; that draft never shipped.
+	ReactAdd        // C→S ReactOpMsg: add taps of a react to a message
+	ReactClear      // C→S ReactOpMsg: remove all of my reacts on a message
+	ReactAck        // S→C ReactAckMsg: the op committed (APPLIED or NOOP)
+	ReactReject     // S→C ReactRejectMsg: the op was refused, nothing written
+	Event           // S→C EventMsg: a react change by anyone in the conversation, pushed live
+	EventSync       // C→S EventSyncMsg: the events after a cursor
+	EventSyncResult // S→C EventSyncResultMsg
+	Reacts          // C→S {}: the published react catalogue
+	ReactsResult    // S→C ReactsResultMsg
 )
 
 // MaxFrame caps a frame at 1 MiB. Without a cap, a client that sends the header
@@ -52,7 +64,9 @@ const MaxFrame = 1 << 20
 var ErrBadFrame = errors.New("proto: bad frame length")
 
 var typeNames = [...]string{"?", "HELLO", "HELLO_OK", "PING", "PONG", "SEND", "ACK", "DELIVER",
-	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT"}
+	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT",
+	"REACT_ADD", "REACT_CLEAR", "REACT_ACK", "REACT_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT",
+	"REACTS", "REACTS_RESULT"}
 
 // String prints the frame type the way the spec names it, so logs read "SEND" not "5".
 func (t Type) String() string {

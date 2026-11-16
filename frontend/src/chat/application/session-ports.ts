@@ -1,5 +1,6 @@
+import type { FrameEngine } from './frames';
 import type { OutboxAttachment } from '@shared/domain/chat-domain';
-import type { ChatEngine } from './chat-engine';
+import type { ChatEngine, PeerReceipts } from './chat-engine';
 import type { MessageSubmission } from './message-submission';
 
 export interface SessionIdentity {
@@ -14,14 +15,19 @@ export type SessionCommand =
   | { op: 'send'; convId: number; body: string; requestKey: string }
   | { op: 'attach'; convId: number; body: string; requestKey: string; file: SelectedAttachment }
   | { op: 'markRead'; convId: number }
+  | { op: 'receipts'; convId: number }
   | { op: 'discard'; clientMsgId: string }
-  | { op: 'retry'; clientMsgId: string };
+  | { op: 'retry'; clientMsgId: string }
+  | { op: 'react'; convId: number; seq: number; reactId: string }
+  | { op: 'clearReacts'; convId: number; seq: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { discarded: boolean } | { retried: boolean };
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { reacted: boolean };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
-  engine: Pick<ChatEngine, 'outbox' | 'markRead' | 'discard' | 'retry'>;
+  engine: Pick<ChatEngine, 'outbox' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry'>;
+  /** Multi-react (MR-1): tap a react on a message, clear my reacts on it, read what each message shows. */
+  frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf'>;
   submission: MessageSubmission;
   knownRequest(requestKey: string): string | undefined;
   connected(): boolean;

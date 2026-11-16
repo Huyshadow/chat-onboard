@@ -52,7 +52,8 @@ Pieces 1 and 2 are independent of where the engine runs. Today the web engine li
 | Seq 2: animation starts immediately; DB/network do not block it | Heavy IDB writes and stalled WS during click: 0 long tasks > 50 ms | Animation / DAL | Playwright |
 | Seq 1/2: outbox saved before WS send; local write fails → nothing sent | Inject write failure: 0 frames on the wire, visible FAILED state | DAL | Vitest |
 | Lost ACK → retry same `opId` unchanged | Drop ACK N times: server holds one committed event, one usage count | Sync | Vitest |
-| Server rejects (CONFLICT) → roll back to server frame | Stale `base_revision`: UI ends on server frame and revision | Sync | Vitest |
+| Server rejects (CONFLICT) → retry once | Stale `base_revision` on an empty or own frame: one resend with a new `op_id` on `current.frame_revision`; a queued later tap is that retry (rebased, never failed). Second CONFLICT → server frame shown as failed | Sync | Vitest |
+| Server refuses (FORBIDDEN) → owner's frame, failed | Another member owns the frame: no retry, UI ends on `current` (the owner's frame) marked failed | Sync | Vitest |
 | Seq 3: fetch events after cursor, not only newer `message_seq` | Peer changes frame on #42 while offline; client converges | O2O | Vitest + Playwright |
 | Receiver saves frame + contiguous cursor atomically; ACK only after save | Kill DB mid-event: cursor and ACK unchanged | O2O / DAL | Vitest |
 | Received, replayed, historical frames are static | `playCalls == 0` during live receive and catch-up | O2O | Playwright |
@@ -76,7 +77,7 @@ All 7 rows of the failure table in "Simple Sequence Diagrams" map to the rows ab
 
 **`ReactionHarnessClient`** (tests touch only this): `select / remove(convId, messageSeq, frameId)` returns immediately; `frameOf(convId, messageSeq)` → `{frameId, revision, state: 'pending' | 'confirmed' | 'failed'}`; `setOnline(bool)`; `reload()`; `quiesce()`; `stats()` → `{ wireFrames, playCalls, outboxSize, eventCursor }`. In the browser it is `window.__reactionHarness`.
 
-**Spec-faithful fake server** (`tests/helpers/reaction/spec-server.ts`): dedup by actor + device + kind + id (changed content → `ID_REUSE`), `base_revision` compare-and-set → `CONFLICT` with current state, no-op events consume an `event_seq`, ordered pages through a fixed high-water mark, at-least-once fanout. Faults (seeded): drop ACK, duplicate/reorder live events, disconnect, delay.
+**Spec-faithful fake server** (`tests/helpers/reaction/spec-server.ts`): dedup by actor + device + kind + id (changed content → `ID_REUSE`), owner rule (only the member who set a frame may replace or remove it; an empty frame, or one whose owner left, is open to any member; recall clears the frame and owner) → `FORBIDDEN` with current state, checked before the revision as in the server's `Decide`; `base_revision` compare-and-set → `CONFLICT` with current state, no-op events consume an `event_seq`, ordered pages through a fixed high-water mark, at-least-once fanout. Faults (seeded): drop ACK, duplicate/reorder live events, disconnect, delay.
 
 `playCalls` counts animation plays for frames this device did not just select locally (received, caught up, from history); it must stay 0. The sender's own click still plays.
 
@@ -110,7 +111,7 @@ All 7 rows of the failure table in "Simple Sequence Diagrams" map to the rows ab
 
 ## 7. Spec additions that need confirmation
 
-1. **Coalescing of unsent taps.** The spec's queue rule ("one in-flight frame op per message; later ops depend on it") would send 20 ops for 20 taps, which breaks "<= 2 req/s". Proposed rule: **coalesce + throttle per message**. At most one op in flight and at most one send every 600 ms per message; taps in between replace the single unsent dependent op (latest tap wins) and it is sent on the trailing edge. Coalescing alone is not enough: with a ~100 ms round trip it would still send about 10 ops/s. 600 ms (not 500) leaves margin for timer and network jitter in a rolling-window check. This does not silently rebase a rejected op; it only supersedes the user's own earlier intent. Open choice: a per-device cap across all messages would be stricter but would also slow down reacting to several messages quickly.
+1. **Coalescing of unsent taps.** The spec's queue rule ("one in-flight frame op per message; later ops depend on it") would send 20 ops for 20 taps, which breaks "<= 2 req/s". Proposed rule: **coalesce + throttle per message**. At most one op in flight and at most one send every 600 ms per message; taps in between replace the single unsent dependent op (latest tap wins) and it is sent on the trailing edge. Coalescing alone is not enough: with a ~100 ms round trip it would still send about 10 ops/s. 600 ms (not 500) leaves margin for timer and network jitter in a rolling-window check. Coalescing only supersedes the user's own earlier intent. (Updated 15 Nov 2026, owner rule decided 13 Nov: a CONFLICT is retried once on the server's revision instead of rolled back; the queued tap, when there is one, is that retry.) Open choice: a per-device cap across all messages would be stricter but would also slow down reacting to several messages quickly.
 2. **Backend gap.** The real backend has no frame/event protocol; client sync can only be proven against the fake until it does.
 
 ## 8. Report and commands

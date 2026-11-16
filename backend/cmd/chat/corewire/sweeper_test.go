@@ -15,8 +15,10 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/domain/conversation"
+	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -267,4 +269,40 @@ func TestPollingRecoversWithoutCommitNotifications(t *testing.T) {
 		t.Fatal("poll-only recovery exceeded 1.5 seconds")
 	}
 	testenv.Eventually(t, time.Second, "orphan removed", func() bool { return outboxCount(t, pg) == 0 })
+}
+
+// TestSweeperDeliversReactEventAsEvent (MR-1): when a react op's fast path never ran, the sweeper
+// finds its outbox row and publishes it as an EVENT, not as the message it is about.
+func TestSweeperDeliversReactEventAsEvent(t *testing.T) {
+	st, sw, pg, ch := relayFixture(t, 1, 0)
+	ctx := context.Background()
+	// Message 1's own row goes first, so only the frame row is left.
+	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("first sweep = %d, %v", n, err)
+	}
+	<-ch
+	svc := appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(st)}) // no fast path
+	if d, err := svc.Apply(ctx, reaction.Actor{User: "alice", Device: "phone"}, reaction.ReactOp{Kind: reaction.OpAdd,
+		OpID: "f1", Conv: 2, Seq: 1, ReactID: appreaction.ReactLike, Delta: 1}); err != nil || d.Code != reaction.Applied {
+		t.Fatalf("react op = %+v, %v", d, err)
+	}
+	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("frame sweep = %d, %v", n, err)
+	}
+	var env proto.Envelope
+	select {
+	case m := <-ch:
+		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the sweeper published nothing for the frame row")
+	}
+	if env.Event == nil || env.Event.OpID != "f1" || env.Event.EventSeq != 2 || env.Event.Kind != proto.EventReactionAdded || env.Event.Count != 1 ||
+		env.Msg.Seq != 0 || len(env.Targets) != 1 || env.Targets[0].User != "bob" {
+		t.Fatalf("envelope = %+v (event %+v), want the frame event for bob only", env, env.Event)
+	}
+	if outboxCount(t, pg) != 0 {
+		t.Fatal("frame row left in the outbox")
+	}
 }

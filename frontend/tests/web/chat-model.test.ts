@@ -41,6 +41,11 @@ describe('chat view model', () => {
     expect(rowKey(sent(17))).toBe('s:17');
   });
 
+  it('keys a bubble drawn at Send by its request key, then by the client id it is given', () => {
+    expect(rowKey({ seq: null, clientMsgId: null, localKey: 'k1' })).toBe('l:k1');
+    expect(rowKey({ seq: null, clientMsgId: '17', localKey: 'k1' })).toBe(rowKey(pending('17')));
+  });
+
   it('prepends an older page without duplicates', () => {
     const merged = prependOlder([sent(3), sent(4)], [sent(1), sent(2), sent(3)]);
     expect(merged.map((m) => m.seq)).toEqual([1, 2, 3, 4]);

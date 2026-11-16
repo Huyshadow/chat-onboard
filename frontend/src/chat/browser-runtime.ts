@@ -1,5 +1,5 @@
 import type { Logger } from '../platform/logger';
-import type { StoredMessage, OutboxEntry } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type ReactRecord, type StoredMessage, type OutboxEntry } from '../shared/domain/chat-domain';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
 import { attachmentKind, MAX_UPLOAD_BYTES, mimeForName } from '../shared/media';
@@ -43,6 +43,7 @@ export interface BrowserRuntimeDeps {
 /** Bursts of `changed` collapse into one read of the store: one delta per interval, not one per message. */
 export const DELTA_COALESCE_MS = 20;
 
+/** A chat list row from the account service as the store keeps it (the peer is a display name). */
 export interface BrowserRuntime {
   handle(msg: ToWorker): void;
 }
@@ -52,7 +53,8 @@ interface ConvView {
   /** Highest `seq` posted to the page. */
   lastSeq: number;
   /** Outbox entries the page shows as pending or failed, by key, with the state it was told. */
-  pending: Map<string, ChatViewMessage['state']>;
+  /** What the page shows for each pending key: its state, plus " unsaved" while only in memory. */
+  pending: Map<string, string>;
   /** Keys of own sends the page already shows as sent: a stale outbox entry must not turn them back into pending. */
   sentKeys: Set<string>;
 }
@@ -83,9 +85,13 @@ interface Holding {
   deltaRunning: boolean;
   /** What the last status told the page, so a conversation snapshot carries the same state. */
   conn: { state: ChatViewSnapshot['state']; node: string | null };
+  /** The conversation the page shows, whose receipts it is posted, and what it was last posted. */
+  receipts: { convId: number; posted: string | null } | null;
 }
 
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
+
+const reactViewOf = (r: ReactRecord) => ({ id: r.reactId, key: r.reactKey });
 
 function mapSent(m: StoredMessage): ChatViewMessage {
   const a = m.attachment;
@@ -120,6 +126,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   const serverLabel = deps.servers.map((a) => `${a.host}:${a.port}`).join(',');
   let identity: { user: string; server: string } | null = null;
   let holding: Holding | null = null;
+  // The conversation the page shows, kept across tenures: a session that starts later still posts its receipts.
+  let shownConv: number | null = null;
   /** True from the moment a lock request is in flight until it settles into holding or elsewhere. */
   let acquiring = false;
 
@@ -201,8 +209,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const outbox = pendingOf(h, convId).filter((m) => !view.sentKeys.has(m.key));
     const remove: string[] = [];
     for (const m of outbox) {
-      if (view.pending.get(m.key) === m.state) continue;
-      view.pending.set(m.key, m.state);
+      const shown = m.state;
+      if (view.pending.get(m.key) === shown) continue;
+      view.pending.set(m.key, shown);
       upsert.push(m);
     }
     const present = new Set(outbox.map((m) => m.key));
@@ -261,6 +270,19 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   function changed(h: Holding, convId: number) {
     h.dirty.add(convId);
     planDelta(h);
+    if (h.receipts?.convId === convId) postReceipts(h);
+  }
+
+  /** Asks the engine (its first ask per connection fetches them) and posts only what changed. */
+  function postReceipts(h: Holding) {
+    const shown = h.receipts;
+    const engine = h.resources?.engine;
+    if (!shown || !engine || h.closing) return;
+    const receipts = engine.receipts(shown.convId);
+    const key = JSON.stringify(receipts);
+    if (key === shown.posted) return;
+    shown.posted = key;
+    post({ type: 'receipts', convId: shown.convId, receipts });
   }
 
   // ---- the writer's tenure ------------------------------------------------------------------------------
@@ -312,6 +334,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       else {
         h.conn = { state: message.state, node: message.node };
         status(message.state, { node: message.node });
+        // Shown before the session was online: nothing has asked for its receipts yet.
+        if (message.state === 'online') postReceipts(h);
       }
     }
   }
@@ -356,6 +380,20 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       const byConv = await attachPages(h, restored.outbox.values());
       if (h.closing) return;
       post({ type: 'snapshot', snapshot: snapshotOf(h, byConv), byConv });
+      // The chat list as last named by the account service, for when it cannot be reached (offline chat list).
+      void store.conversations().then(
+        (rows) => {
+          if (holding === h && rows.length > 0) post({ type: 'titles', items: rows.map(conversationTitleOf) });
+        },
+        (err: unknown) => log.warn('chat.titles_read_failed', { err }),
+      );
+      // The react catalogue kept from the last connect, so the picker lists it before (or without) a new one.
+      void store.reacts().then(
+        (rows) => {
+          if (holding === h && rows.length > 0) post({ type: 'reacts', items: rows.map(reactViewOf) });
+        },
+        (err: unknown) => log.warn('chat.reacts_read_failed', { err }),
+      );
       status('connecting');
       const attachments: AttachmentWiring<BlobSourceRegistry> = {
         sources: () => h.sources,
@@ -384,6 +422,15 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         attachments,
         log,
         post: (message) => onChat(h, message),
+        // Multi-react: each change of what a message's reacts show goes to the page as it happens.
+        frameChanged: (c) => {
+          if (holding !== h) return;
+          const { rows, pending, failed } = c.view;
+          post({ type: 'messageReacts', convId: Number(c.convId), seq: c.messageSeq, reacts: { rows, pending, failed } });
+        },
+        reactsChanged: (rows) => {
+          if (holding === h) post({ type: 'reacts', items: rows.map(reactViewOf) });
+        },
         schedule,
         now,
       });
@@ -442,6 +489,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
       resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, conn: { state: 'connecting', node: null },
+      receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
       acquiring = false;
@@ -488,6 +536,14 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           file: { source, name: file.name, size: file.size, mime: mimeForName(file.name) },
         });
         reply(true);
+      } else if (action.type === 'react' || action.type === 'clearReacts') {
+        const result = await application.execute(
+          action.type === 'react'
+            ? { op: 'react', convId: action.convId, seq: action.seq, reactId: action.reactId }
+            : { op: 'clearReacts', convId: action.convId, seq: action.seq },
+        );
+        if ('reacted' in result && result.reacted) reply(true);
+        else reply(false, 'Reactions are not available.');
       } else if (action.type === 'retry') {
         const result = await application.execute({ op: 'retry', clientMsgId: action.clientMsgId });
         if ('retried' in result && result.retried) reply(true);
@@ -541,6 +597,19 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         case 'signOut':
           void signOut(msg.clearLocal);
           return;
+        case 'receipts':
+          shownConv = msg.convId;
+          if (!holding) return;
+          holding.receipts = { convId: msg.convId, posted: null };
+          postReceipts(holding);
+          return;
+        case 'titles': {
+          const store = holding?.store;
+          if (!store) return;
+          const now = deps.now();
+          store.upsertConversations(msg.items.map((t) => conversationRecordOf(t, now))).catch((err: unknown) => log.warn('chat.titles_save_failed', { err }));
+          return;
+        }
       }
     },
   };

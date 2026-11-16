@@ -29,6 +29,7 @@ type session struct {
 	sid    string             // account session id from the token; "" for a token without one or auth off
 	expiry *time.Timer        // fires token_expired at exp+leeway; nil when auth is off
 	sends  *appsession.Bucket // SEND rate limit (ZL-M6); nil = unlimited
+	frames *appsession.Bucket // frame op rate limit (RF-1), its own budget so clicks never slow SENDs
 	out    chan outFrame
 	done   chan struct{}
 	once   sync.Once

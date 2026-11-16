@@ -9,9 +9,11 @@ export function identityOf(status: ChatStatus): string | null {
 
 // A pending row has only its clientMsgId and keeps it after the ACK, so keying by it first keeps the row (and its
 // <img>/<video>) mounted from pending to sent. Others' rows have only a seq. The prefixes keep a numeric
-// clientMsgId from ever meeting a seq of the same digits.
-export function rowKey(m: Pick<ViewMessage, 'seq' | 'clientMsgId'>): string {
-  return m.clientMsgId !== null ? `c:${m.clientMsgId}` : `s:${m.seq}`;
+// clientMsgId from ever meeting a seq of the same digits. A bubble drawn at Send has neither until the chat process
+// answers; it takes the clientMsgId then, so it is the same row when the database copy replaces it.
+export function rowKey(m: Pick<ViewMessage, 'seq' | 'clientMsgId' | 'localKey'>): string {
+  if (m.clientMsgId !== null) return `c:${m.clientMsgId}`;
+  return m.localKey !== undefined ? `l:${m.localKey}` : `s:${m.seq}`;
 }
 
 // Within this gap, consecutive messages from one sender read as one block: no repeated avatar or name.
@@ -34,15 +36,33 @@ export function hueOf(key: string | number): number {
   return h % 6;
 }
 
+/**
+ * A date formatter per option set, built once: `toLocaleTimeString(locales, options)` builds a new Intl formatter on
+ * every call, which made drawing a page of 200 messages one long main-thread task.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+export function formatDate(ts: number, options: Intl.DateTimeFormatOptions): string {
+  const key = JSON.stringify(options);
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat([], options);
+    formatters.set(key, f);
+  }
+  return f.format(ts);
+}
+
+/** A message's clock time, as the bubble shows it. */
+export const clockTime = (ts: number): string => formatDate(ts, { hour: '2-digit', minute: '2-digit' });
+
 /** The time a conversation row shows: the clock for today, "Yesterday", the weekday for this week, else the date. */
 export function listTime(ts: number | null, now: number = Date.now()): string {
   if (ts === null) return '';
   const day = (t: number) => new Date(new Date(t).setHours(0, 0, 0, 0)).getTime();
   const days = Math.round((day(now) - day(ts)) / 86_400_000);
-  if (days <= 0) return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (days <= 0) return clockTime(ts);
   if (days === 1) return 'Yesterday';
-  if (days < 7) return new Date(ts).toLocaleDateString([], { weekday: 'short' });
-  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  if (days < 7) return formatDate(ts, { weekday: 'short' });
+  return formatDate(ts, { month: 'short', day: 'numeric' });
 }
 
 /** One letter for an avatar: the first letter of the name, upper-cased; "?" when there is none. */

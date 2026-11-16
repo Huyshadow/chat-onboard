@@ -67,10 +67,13 @@ function createFake() {
       messages: unavailable,
       loadDraft: unavailable,
       saveDraft: unavailable,
+      keptTitles: unavailable,
+      keepTitles: unavailable,
       search: unavailable,
 
       send: unavailable,
       markRead: unavailable,
+      receipts: unavailable,
       attach: unavailable,
       saveAttachment: unavailable,
       discard: unavailable,

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { rng } from '../../helpers/chat-model-server';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
-import { KR1, type FrameSelectOp } from '../../helpers/reaction/contract';
+import { KR1 } from '../../helpers/reaction/contract';
+import { addOp } from '../../helpers/reaction/ops';
 import { checkInvariants, watchRevisions } from '../../helpers/reaction/oracle';
 import { createReferenceClient, NO_FLAGS, type ReferenceFlags } from '../../helpers/reaction/reference-client';
 import { createReferenceStore } from '../../helpers/reaction/reference-store';
 import { simulate, type SimProfile } from '../../helpers/reaction/sim';
-import type { Actor } from '../../helpers/reaction/spec-core';
+import { reactKeyOfId, type Actor } from '../../helpers/reaction/spec-core';
 import { createSpecServer } from '../../helpers/reaction/spec-server';
 import { maxInRollingWindow } from '../../helpers/reaction/stats';
 
@@ -38,27 +39,29 @@ async function oneDevice(flags: Partial<ReferenceFlags>) {
   server.core.addMember('c1', peer.userId);
   server.core.seedMessages('c1', 3);
   const store = createReferenceStore();
-  const client = createReferenceClient({ actor: me, server, store, clock, random: rng(2), convIds: ['c1'], flags });
+  const client = createReferenceClient({ actor: me, server, store, clock, random: rng(2), convIds: ['c1'], flags, reactKeyOf: reactKeyOfId });
   const watch = watchRevisions(client);
   await client.ready();
   await client.quiesce();
   return { clock, server, store, client, watch };
 }
 
-// The outbox row must be committed before the op is sent: with the write refused, nothing may reach the server.
-async function sendsUnsavedOp(flags: Partial<ReferenceFlags>): Promise<boolean> {
-  const { server, store, client } = await oneDevice(flags);
-  store.failWrites((kind) => kind === 'putOp');
-  client.select('c1', 1, 'love@1');
+// A lost ACK is resent with the same op id: the server counts those taps once.
+async function countsTwice(flags: Partial<ReferenceFlags>): Promise<boolean> {
+  const { clock, server, store, client, watch } = await oneDevice(flags);
+  server.faults.dropAckRate = 1;
+  client.tap('c1', 1, 'love@1');
+  clock.advance(3000);
+  server.faults.dropAckRate = 0;
   await client.quiesce();
-  return server.core.inspect().received.some((r) => r.actor.deviceId === me.deviceId);
+  return checkInvariants(server, [{ device: me.deviceId, client, store, convIds: ['c1'], watch, taps: 1 }]).length > 0;
 }
 
-// KR1 spam: 20 taps in 1 s on one message reach the server as <= 2 frame ops in any rolling second.
+// KR1 spam: 20 taps in 1 s on one message reach the server as <= 2 react ops in any rolling second.
 async function spamsTheServer(flags: Partial<ReferenceFlags>): Promise<boolean> {
   const { clock, server, client } = await oneDevice(flags);
   for (let i = 0; i < KR1.spamTapsPerSec; i += 1) {
-    client.select('c1', 1, CATALOG[i % CATALOG.length] as string);
+    client.tap('c1', 1, CATALOG[i % CATALOG.length] as string);
     clock.advance(1000 / KR1.spamTapsPerSec);
   }
   await client.quiesce();
@@ -70,29 +73,21 @@ async function spamsTheServer(flags: Partial<ReferenceFlags>): Promise<boolean> 
   return maxInRollingWindow([...firstAt.values()], 1000) > KR1.spamMaxReqPerSec;
 }
 
-// The cursor moves only over applied events: a peer event committed just before this device's own op, and not
-// yet delivered to it, must still be applied. The ACK's event_seq is past it; the oracle judges the end state.
+// The cursor moves only over applied events, and counts are compared per row: a peer add on the same message,
+// committed just before this device's own op and not delivered to it live, must still show. My ACK's event_seq
+// and revision are both past it; the oracle judges the end state.
 async function skipsUnseenEvent(flags: Partial<ReferenceFlags>): Promise<boolean> {
   const { clock, server, store, client, watch } = await oneDevice(flags);
   // Applied on the server core directly: committed, but no live event is pushed to this device.
-  const unseen: FrameSelectOp = {
-    schema_version: 1,
-    type: 'FRAME_SELECT',
-    op_id: `${peer.deviceId}:unseen`,
-    conversation_id: 'c1',
-    message_seq: '2',
-    frame_asset_id: 'fire@1',
-    base_revision: '0',
-  };
-  server.core.apply(peer, unseen, clock.now());
-  client.select('c1', 1, 'love@1');
+  server.core.apply(peer, addOp(`${peer.deviceId}:unseen`, 'fire@1'), clock.now());
+  client.tap('c1', 1, 'love@1');
   await client.quiesce();
   return checkInvariants(server, [{ device: me.deviceId, client, store, convIds: ['c1'], watch }]).length > 0;
 }
 
 /** True when any targeted check fails or any seed of the sim (either profile) reports a violation. */
 async function detectViolations(flags: Partial<ReferenceFlags>, seeds: number[]): Promise<boolean> {
-  if (await sendsUnsavedOp(flags)) return true;
+  if (await countsTwice(flags)) return true;
   if (await spamsTheServer(flags)) return true;
   if (await skipsUnseenEvent(flags)) return true;
   for (const seed of seeds) {

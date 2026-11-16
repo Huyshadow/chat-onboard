@@ -48,5 +48,10 @@ func blankRecalled(ctx context.Context, tx pgx.Tx, m chat.NewMessage) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE messages SET body = '', sealed = NULL, attachment = NULL, media_id = NULL, recalled_at = now()
 		  WHERE conv_id = $1 AND seq = $2`, m.ConvID, m.RefSeq)
+	if err != nil {
+		return err
+	}
+	// MR-1: a recalled message loses its reacts (the revision stays, so no client's copy goes back).
+	_, err = tx.Exec(ctx, `DELETE FROM message_reactions WHERE conv_id = $1 AND message_seq = $2`, m.ConvID, m.RefSeq)
 	return err
 }

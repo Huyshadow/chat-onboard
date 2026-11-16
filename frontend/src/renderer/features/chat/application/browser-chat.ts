@@ -8,6 +8,8 @@ export type BrowserAction =
   | { type: 'sendFile'; file: File; body: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'retry'; clientMsgId: string }
+  | { type: 'react'; convId: number; seq: number; reactId: string }
+  | { type: 'clearReacts'; convId: number; seq: number }
   | { type: 'signOut' };
 
 /** How much of an upload the Worker has sent; the same shape the thread draws a bar from. */
@@ -66,8 +68,12 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   // The same for a file: retrying the same pick (the same File object) reuses its key, so a retry after a timeout cannot queue it twice.
   let fileKey: { convId: number; body: string; file: File; requestKey: string } | null = null;
   let progress: ReadonlyMap<string, BrowserUploadProgress> = new Map();
+  // A text send drawn the moment Send is pressed, while the Worker saves and sends it (proposal, send flow: draw, save
+  // and SEND at once). The snapshot the send answers with carries the real row, so this goes when the answer comes.
+  let sending: ChatViewMessage | null = null;
 
-  const publish = () => deps.publish({ snapshot, loaded: deps.access.loaded(), selected, error, outage, busy, progress });
+  const shown = () => (sending ? { ...snapshot, messages: [...snapshot.messages, sending] } : snapshot);
+  const publish = () => deps.publish({ snapshot: shown(), loaded: deps.access.loaded(), selected, error, outage, busy, progress });
   const apply = (next: ChatViewSnapshot) => {
     snapshot = next;
     // Progress belongs to a message that is still uploading; once it is queued, sent or dropped the bar is gone.
@@ -112,6 +118,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         if (selected === undefined) return false;
         if (!sendKey || sendKey.convId !== selected || sendKey.body !== action.body) sendKey = { convId: selected, body: action.body, requestKey: deps.newRequestKey() };
         wire = { type: 'send', ...sendKey };
+        sending = { key: `l:${sendKey.requestKey}`, convId: selected, seq: null, sender: snapshot.user ?? '', body: action.body, ts: Date.now(), state: 'pending', attachment: null };
       } else if (action.type === 'sendFile') {
         if (selected === undefined) return false;
         if (!fileKey || fileKey.convId !== selected || fileKey.body !== action.body || fileKey.file !== action.file) {
@@ -138,6 +145,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
       } finally {
         working = false;
         busy = false;
+        sending = null;
         if (!disposed) publish();
       }
     },

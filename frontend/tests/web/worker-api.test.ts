@@ -63,6 +63,16 @@ describe('worker chat api', () => {
     expect(await api.snapshot(1)).toEqual(expected);
   });
 
+  it('adds the stored react catalogue to the snapshot, keeps it across snapshots, and drops it on sign-out', async () => {
+    const { worker, api } = setup();
+    const reacts = [{ id: '00000000-0000-7000-8000-000000000001', key: 'like' }];
+    worker.emit({ type: 'reacts', items: reacts });
+    worker.emit(snapshotMessage([view(stored(1))]));
+    expect((await api.snapshot()).reacts).toEqual(reacts);
+    worker.emit({ type: 'status', state: 'off' });
+    expect((await api.snapshot()).reacts).toBeUndefined();
+  });
+
   it('loaded() returns messages of every conversation, unsliced, including pending', () => {
     const { worker, api } = setup();
     const many = Array.from({ length: 305 }, (_, i) => view(stored(i + 1)));
@@ -262,5 +272,34 @@ describe('worker chat api', () => {
     worker.emit({ type: 'progress', clientMsgId: 'p1', done: 2, total: 5 });
     expect((await api.snapshot(1)).messages.at(-1)).toEqual(uploading);
     expect(seen).toEqual([{ type: 'progress', clientMsgId: 'p1', done: 2, total: 5 }]);
+  });
+});
+
+describe('worker chat api: reacts', () => {
+  const reacts = (count: number, pending = false) => ({ rows: [{ userId: 'bob', reactKey: 'heart', count }], pending, failed: false });
+
+  it('merges each reacts change into the message it belongs to, and forgets them on sign-out', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1)), view(stored(2))]));
+    worker.emit({ type: 'messageReacts', convId: 1, seq: 2, reacts: reacts(1, true) } satisfies FromWorker);
+    let snap = await api.snapshot(1);
+    expect(snap.messages.map((m) => m.reacts)).toEqual([undefined, reacts(1, true)]);
+    expect(api.loaded().find((m) => m.seq === 2)?.reacts).toEqual(reacts(1, true));
+
+    worker.emit({ type: 'messageReacts', convId: 1, seq: 2, reacts: reacts(3) } satisfies FromWorker);
+    snap = await api.snapshot(1);
+    expect(snap.messages[1]!.reacts).toEqual(reacts(3));
+
+    worker.emit({ type: 'status', state: 'off' } satisfies FromWorker);
+    worker.emit(snapshotMessage([view(stored(2))]));
+    expect((await api.snapshot(1)).messages[0]!.reacts).toBeUndefined();
+  });
+
+  it('sends react and clear actions to the worker', () => {
+    const { worker, api } = setup();
+    void api.action({ type: 'react', convId: 1, seq: 2, reactId: 'r-1' }, 1);
+    expect(worker.posted.at(-1)).toMatchObject({ type: 'action', action: { type: 'react', convId: 1, seq: 2, reactId: 'r-1' } });
+    void api.action({ type: 'clearReacts', convId: 1, seq: 2 }, 1);
+    expect(worker.posted.at(-1)).toMatchObject({ type: 'action', action: { type: 'clearReacts', convId: 1, seq: 2 } });
   });
 });

@@ -100,6 +100,32 @@ describe('browser chat coordinator', () => {
     expect((f.actions[3]!.action as { requestKey: string }).requestKey).toBe('key-3');
   });
 
+  it('draws a text send as sending before the Worker answers; the row it answers with replaces it', async () => {
+    const f = fixture();
+    const polling = f.coordinator.poll();
+    f.snapshots[0]!.reply.resolve(online([1], 'm1'));
+    await polling;
+    f.coordinator.selectConversation(1);
+    const sending = f.coordinator.act({ type: 'send', body: 'hi' });
+    const drawn = f.last().snapshot.messages;
+    expect(drawn.map((m) => m.body)).toEqual(['m1', 'hi']);
+    expect(drawn.at(-1)).toMatchObject({ key: 'l:key-1', convId: 1, seq: null, sender: 'alice', state: 'pending' });
+    const saved: ChatViewMessage = { key: 'c1', convId: 1, seq: null, sender: 'alice', body: 'hi', ts: 2, state: 'pending', attachment: null };
+    f.actions[0]!.reply.resolve({ ...online([1], 'm1'), messages: [...online([1], 'm1').messages, saved] });
+    expect(await sending).toBe(true);
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['k', 'c1']);
+  });
+
+  it('a refused send takes its bubble away', async () => {
+    const f = fixture();
+    f.coordinator.selectConversation(1);
+    const sending = f.coordinator.act({ type: 'send', body: 'hi' });
+    expect(f.last().snapshot.messages.map((m) => m.body)).toEqual(['hi']);
+    f.actions[0]!.reply.reject(new Error('E_CHAT_UNAVAILABLE'));
+    expect(await sending).toBe(false);
+    expect(f.last().snapshot.messages).toEqual([]);
+  });
+
   it('a different conversation or text starts a new key', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);

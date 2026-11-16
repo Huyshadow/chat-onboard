@@ -1,9 +1,13 @@
 import type { Logger } from '@platform/logger';
-import { dalAppendPage, dalLoad, dalSaveState, type ChatSnapshot } from '@shared/ipc/dal';
+import {
+  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyReactSnapshots, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
+  type ChatSnapshot,
+} from '@shared/ipc/dal';
 import type { AnyChannel, ResultOf } from '@shared/ipc/contract';
 import type { PortClient } from '@shared/ipc/port-client';
 import { MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
+import type { ReactionStorage } from '@chat/application/reaction-storage';
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from '../media/attachment-source-registry';
 
 export class DalError extends Error {
@@ -16,8 +20,11 @@ export class DalError extends Error {
   }
 }
 
-/** Detached DAL adapter. Accepted writes share one queue so a later save cannot rewind an append. */
-export async function openChatPersistence(dal: PortClient, log: Logger, sources: AttachmentSourceRegistry = createAttachmentSourceRegistry()): Promise<ChatPersistence> {
+/**
+ * Detached DAL adapter. Accepted writes share one queue so a later save cannot rewind an append; frame writes join
+ * it too, so a frame lands after the append that stored its message. It is also the desktop's ReactionStorage.
+ */
+export async function openChatPersistence(dal: PortClient, log: Logger, sources: AttachmentSourceRegistry = createAttachmentSourceRegistry()): Promise<ChatPersistence & ReactionStorage> {
   const loaded = await dal.call(dalLoad, undefined, crypto.randomUUID());
   if (!loaded.ok) throw new DalError(loaded.error.code, loaded.error.message);
   const current: PersistenceSnapshot = {
@@ -46,6 +53,12 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
   const call = async <C extends AnyChannel>(channel: C, payload: unknown): Promise<ResultOf<C>> => {
     try { return await dal.call(channel, payload, crypto.randomUUID()); }
     catch { return { ok: false, error: { code: 'E_DB_UNAVAILABLE', message: 'Database is not responding', retryable: true }, correlationId: '' } as ResultOf<C>; }
+  };
+  /** ReactionStorage rejects on failure (writeThrough stops that conversation's writes for the session). */
+  const ask = async <C extends AnyChannel>(channel: C, payload: unknown): Promise<Extract<ResultOf<C>, { ok: true }>['data']> => {
+    const reply = await call(channel, payload);
+    if (!reply.ok) throw new DalError(reply.error.code, reply.error.message);
+    return reply.data;
   };
   return {
     async load() { return copy(current); },
@@ -85,5 +98,16 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
       });
     },
     async flush() { await writes; },
+    eventCursor: (convId) => serialize(async () => (await ask(dalEventCursor, { convId })).cursor),
+    advanceEventCursor: (convId, eventSeq) => serialize(async () => (await ask(dalAdvanceEventCursor, { convId, eventSeq })).cursor),
+    messageReacts: (convId, seq) => serialize(() => ask(dalMessageReacts, { convId, seq })),
+    applyReactChanges: (convId, changes, eventSeq) => serialize(async () => (await ask(dalApplyReactChanges, { convId, changes, eventSeq })).cursor),
+    applyReactSnapshots: (convId, snapshots) => serialize(async () => void (await ask(dalApplyReactSnapshots, { convId, snapshots }))),
+    upsertMembers: (convId, rows) => serialize(async () => void (await ask(dalUpsertMembers, { convId, rows }))),
+    members: (convId) => serialize(() => ask(dalMembers, { convId })),
+    upsertConversations: (rows) => serialize(async () => void (await ask(dalUpsertConversations, rows))),
+    conversations: () => serialize(() => ask(dalConversations, undefined)),
+    upsertReacts: (rows) => serialize(async () => void (await ask(dalUpsertReacts, rows))),
+    reacts: () => serialize(() => ask(dalReacts, undefined)),
   };
 }

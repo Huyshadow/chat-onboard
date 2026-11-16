@@ -17,6 +17,7 @@ import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
 import { listConversations, listMessages } from './queries';
+import { createReactionStore, type SqliteReactionStore } from './reactions';
 import { applySchema } from './schema';
 
 export interface ChatDatabase {
@@ -30,6 +31,8 @@ export interface ChatDatabase {
   loadDraft(convId: number): { text: string };
   saveDraft(convId: number, text: string): { saved: true };
   clearDrafts(): void;
+  /** Frames, event cursors and the offline caches (schema v4). */
+  reactions: SqliteReactionStore;
   checkpoint(): void;
   close(): void;
 }
@@ -198,6 +201,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
   return {
     ...createDraftStore(db, key, transaction),
+    reactions: createReactionStore(db, key, log, transaction),
     load() {
       const convs: ConvMeta[] = [];
       let badConvs = 0;

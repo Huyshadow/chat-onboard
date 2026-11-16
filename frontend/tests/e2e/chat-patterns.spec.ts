@@ -72,7 +72,11 @@ test.describe('Chat PC patterns in DeskFlow', () => {
 
     const id = await send(page, 'secret words 42', KEY_1);
     await expect(page.getByTestId('chat-message').last()).toHaveAttribute('data-state', 'sent');
-    await expect.poll(() => logs.filter((l) => l.event === 'chat.send_stage' && l.clientMsgId === id).map((l) => l.stage)).toEqual(['saved', 'transmit', 'acked']);
+    // Text is sent beside its outbox save (proposal cases 1-3), so "saved" may come before or after "transmit";
+    // "acked" always follows "transmit".
+    const stages = () => logs.filter((l) => l.event === 'chat.send_stage' && l.clientMsgId === id).map((l) => l.stage as string);
+    await expect.poll(() => [...stages()].sort()).toEqual(['acked', 'saved', 'transmit']);
+    expect(stages().indexOf('transmit')).toBeLessThan(stages().indexOf('acked'));
     expect(JSON.stringify(logs)).not.toContain('secret words 42');
 
     await app.close();
@@ -181,7 +185,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     expect([...links].sort()).toEqual(['chatDal', 'chatPort', 'dalPort']);
     expect(page$.values.every((t) => t === 'function')).toBe(true);
     expect(page$.chatKeys).toEqual(
-      ['attach', 'conversationTitles', 'conversations', 'createConversation', 'discard', 'loadDraft', 'login', 'logout', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'presence', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'searchUsers', 'send', 'status', 'tryAgain'].sort(),
+      ['attach', 'conversationTitles', 'conversations', 'createConversation', 'discard', 'keepTitles', 'keptTitles', 'loadDraft', 'login', 'logout', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'presence', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'searchUsers', 'send', 'status', 'tryAgain'].sort(),
     );
 
     await app.close();

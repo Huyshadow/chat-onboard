@@ -19,6 +19,30 @@ export interface ChatViewMessage {
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   /** `mediaId` is null while the file is still uploading. */
   attachment: ChatViewAttachment | null;
+  /** The message's reacts (multi-react): every member's taps per react, as this device shows them. */
+  reacts?: ChatViewReacts;
+}
+
+/**
+ * What a message's reacts show: each member's count per react key, with my unanswered taps already added.
+ * pending: some of my taps are on their way; failed: my last op here was refused.
+ */
+export interface ChatViewReacts {
+  rows: { userId: string; reactKey: string; count: number }[];
+  pending: boolean;
+  failed: boolean;
+}
+
+/** How far the other members of a conversation got, the furthest of them: what the status under my last message says. */
+export interface ChatViewReceipts {
+  deliveredSeq: number;
+  readSeq: number;
+}
+
+/** One react of the stored catalogue (REACTS_RESULT), as the picker lists it. */
+export interface ChatViewReact {
+  id: string;
+  key: string;
 }
 
 export interface ChatViewSnapshot {
@@ -34,6 +58,10 @@ export interface ChatViewSnapshot {
   notice?: string | null;
   conversations: number[];
   messages: ChatViewMessage[];
+  /** The shown conversation's receipts (a snapshot for one conversation only); null or absent until the server has said. */
+  receipts?: ChatViewReceipts | null;
+  /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */
+  reacts?: ChatViewReact[];
 }
 
 export type ChatViewAction =
@@ -43,4 +71,6 @@ export type ChatViewAction =
   | { type: 'sendFile'; convId: number; body: string; requestKey: string; file: File }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
+  | { type: 'react'; convId: number; seq: number; reactId: string }
+  | { type: 'clearReacts'; convId: number; seq: number }
   | { type: 'signOut' };

@@ -96,16 +96,37 @@ describe('MessageList: days, runs and the bubble', () => {
     ]);
   });
 
-  it('keeps the time inside the bubble, with an empty status slot for a sent message', () => {
+  it('keeps the time inside the bubble, and no status column on someone else\'s message', () => {
     const { container } = render(<MessageList messages={[mk('a1', 'alice', now)]} actions={{ retry: vi.fn() }} showSenders />);
-    const bubble = container.querySelector('.chat-bubble')!;
-    expect(bubble.querySelector('time')).not.toBeNull();
-    expect(bubble.querySelector('.chat-status')!.textContent).toBe('');
+    expect(container.querySelector('.chat-bubble time')).not.toBeNull();
+    expect(container.querySelector('.chat-tick')).toBeNull();
   });
 
-  it('says Sending inside the bubble of a pending message', () => {
+  it('Messenger: Sent, Delivered and Seen beside my last message, outside the bubble; Seen is their avatar', () => {
+    const mine = [mk('b1', 'bob', now, { mine: true, seq: 1 }), mk('b2', 'bob', now, { mine: true, seq: 2 })];
+    const tick = (receipts: { deliveredSeq: number; readSeq: number }, seenBy: string | null = 'alice') => {
+      cleanup();
+      const { container } = render(<MessageList messages={mine} receipts={receipts} seenBy={seenBy} actions={{ retry: vi.fn() }} showSenders={false} />);
+      const ticks = [...container.querySelectorAll<HTMLElement>('.chat-tick')];
+      expect(ticks).toHaveLength(2); // every row of mine keeps the column, so the bubbles line up
+      expect(ticks[0]!.dataset.tick).toBeUndefined();
+      expect(ticks[1]!.closest('.chat-bubble')).toBeNull();
+      return ticks[1]!;
+    };
+    expect(tick({ deliveredSeq: 1, readSeq: 1 }).dataset.receipt).toBe('Sent');
+    expect(tick({ deliveredSeq: 2, readSeq: 1 }).dataset.receipt).toBe('Delivered');
+    const seen = tick({ deliveredSeq: 2, readSeq: 2 });
+    expect(seen.dataset.receipt).toBe('Seen');
+    expect(seen.querySelector('.chat-tick-avatar')!.textContent).toBe('A');
+    expect(tick({ deliveredSeq: 2, readSeq: 2 }, null).querySelector('svg')).not.toBeNull(); // a group: a person icon
+  });
+
+  it('shows Sending beside each pending message of mine, outside the bubble', () => {
     const { container } = render(<MessageList messages={[mk('p', 'bob', now, { mine: true, state: 'pending', clientMsgId: 'p' })]} actions={{ retry: vi.fn() }} showSenders />);
-    expect(within(container.querySelector('.chat-bubble') as HTMLElement).getByText(/Sending/)).toBeTruthy();
+    const tick = container.querySelector<HTMLElement>('.chat-tick')!;
+    expect(tick.dataset.tick).toBe('Sending');
+    expect(tick.textContent).toBe('Sending…');
+    expect(container.querySelector('.chat-bubble')!.textContent).not.toContain('Sending');
   });
 
   it('keeps Not sent · Retry · Discard on a failed message, and Retry alone without a discard action', () => {

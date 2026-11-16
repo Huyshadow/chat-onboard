@@ -1,12 +1,19 @@
 import { z } from 'zod/mini';
-import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReacts, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
 import { CHAT_NAME_PATTERN, MAX_CHAT_BODY } from './limits';
-import { WebChatSnapshot, WebMessage } from './web-chat';
+import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
 
 const Id = z.number().check(z.int(), z.minimum(1));
 const Text = (max: number) => z.string().check(z.minLength(1), z.maxLength(max));
+
+/** A chat list row as the account service names it; the page keeps the last answer in the chat runtime's store. */
+export interface ConversationTitleRow { convId: number; kind: 'direct' | 'group'; title: string | null; peer: string | null; memberCount: number }
+const TitleRow = z.object({
+  convId: Id, kind: z.enum(['direct', 'group']), title: z.nullable(z.string().check(z.maxLength(200))),
+  peer: z.nullable(z.string().check(z.maxLength(200))), memberCount: z.number().check(z.int(), z.minimum(0)),
+});
 
 const WorkerAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('configure'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
@@ -18,6 +25,8 @@ const WorkerAction = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('discard'), clientMsgId: Text(64) }),
+  z.object({ type: z.literal('react'), convId: Id, seq: Id, reactId: Text(64) }),
+  z.object({ type: z.literal('clearReacts'), convId: Id, seq: Id }),
   z.object({ type: z.literal('signOut') }),
 ]);
 
@@ -25,13 +34,19 @@ export type ToWorker =
   | { type: 'attach'; user: string }
   | { type: 'action'; id: number; action: ChatViewAction; convId?: number }
   | { type: 'useHere' }
-  | { type: 'signOut'; clearLocal: boolean };
+  | { type: 'signOut'; clearLocal: boolean }
+  // The account service's latest chat list, kept for when it cannot be reached (offline chat list).
+  | { type: 'titles'; items: ConversationTitleRow[] }
+  // The page shows this conversation: the Worker keeps posting its receipts.
+  | { type: 'receipts'; convId: number };
 
 export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
   z.object({ type: z.literal('action'), id: z.number().check(z.int(), z.minimum(0)), action: WorkerAction, convId: z.optional(Id) }),
   z.object({ type: z.literal('useHere') }),
   z.object({ type: z.literal('signOut'), clearLocal: z.boolean() }),
+  z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
+  z.object({ type: z.literal('receipts'), convId: Id }),
 ]);
 const toWorkerConforms: z.ZodMiniType<ToWorker> = ToWorker;
 void toWorkerConforms;
@@ -51,7 +66,15 @@ export type FromWorker =
   | { type: 'status'; state: WorkerStatus; node?: string | null; message?: string }
   | { type: 'reply'; id: number; ok: boolean; error?: string }
   /** Chunks of an attachment's upload the media service has so far, out of `total`; one post per chunk. */
-  | { type: 'progress'; clientMsgId: string; done: number; total: number };
+  | { type: 'progress'; clientMsgId: string; done: number; total: number }
+  // What a message's reacts show changed (multi-react): the page merges it into the message it shows.
+  | { type: 'messageReacts'; convId: number; seq: number; reacts: ChatViewReacts }
+  // The chat list rows kept from the account service's last answer, sent once the store is open.
+  | { type: 'titles'; items: ConversationTitleRow[] }
+  // The stored react catalogue, sent once the store is open and again whenever the server's REACTS_RESULT is saved.
+  | { type: 'reacts'; items: ChatViewReact[] }
+  // The shown conversation's receipts changed (or were first known).
+  | { type: 'receipts'; convId: number; receipts: ChatViewReceipts | null };
 
 export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
@@ -64,6 +87,18 @@ export const FromWorker = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('reply'), id: z.number().check(z.int(), z.minimum(0)), ok: z.boolean(), error: z.optional(z.string()) }),
   z.object({ type: z.literal('progress'), clientMsgId: Text(64), done: z.number().check(z.int(), z.minimum(0)), total: z.number().check(z.int(), z.minimum(0)) }),
+  z.object({
+    type: z.literal('messageReacts'), convId: Id, seq: Id,
+    reacts: z.object({
+      rows: z.array(z.object({
+        userId: z.string().check(z.maxLength(64)), reactKey: z.string().check(z.maxLength(64)), count: z.number().check(z.int(), z.minimum(1)),
+      })).check(z.maxLength(5000)),
+      pending: z.boolean(), failed: z.boolean(),
+    }),
+  }),
+  z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
+  z.object({ type: z.literal('reacts'), items: WebReacts }),
+  z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
 void fromWorkerConforms;

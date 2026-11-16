@@ -258,6 +258,16 @@ export const chatMarkRead = defineChannel({
   log: ['convId'],
 });
 
+/** How far the other members got (the furthest of them), null until the server has said: the status under my last message. */
+export const chatReceipts = defineChannel({
+  name: CHANNELS.chatReceipts,
+  request: z.object({ convId: ConvId }).strict(),
+  response: z.object({ receipts: z.object({ deliveredSeq: z.number().int().nonnegative(), readSeq: z.number().int().nonnegative() }).strict().nullable() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: ['convId'],
+});
+
 // false means that process is not running yet; main remembers the window and hands it a port when one starts.
 export const chatOpenPort = defineChannel({
   name: CHANNELS.chatOpenPort,
@@ -292,6 +302,25 @@ export const chatLoadDraft = defineChannel({
 export const chatSaveDraft = defineChannel({
   name: CHANNELS.chatSaveDraft,
   request: DraftRow,
+  response: z.object({ saved: z.literal(true) }).strict(),
+  errors: storageErrors,
+  timeoutMs: 3_000,
+  log: [],
+});
+
+/** The last chat list the account service gave, kept in the local database for when it cannot be reached. */
+export const chatKeptTitles = defineChannel({
+  name: CHANNELS.chatKeptTitles,
+  request: z.undefined(),
+  response: z.object({ items: z.array(ConversationTitle).max(500) }).strict(),
+  errors: storageErrors,
+  timeoutMs: 3_000,
+  log: [],
+});
+
+export const chatKeepTitles = defineChannel({
+  name: CHANNELS.chatKeepTitles,
+  request: z.object({ items: z.array(ConversationTitle).max(500) }).strict(),
   response: z.object({ saved: z.literal(true) }).strict(),
   errors: storageErrors,
   timeoutMs: 3_000,

@@ -22,6 +22,7 @@ type SendCommand struct {
 type SendResult struct {
 	ClientMsgID, ServerMsgID string
 	ConvID, Seq, TS          int64
+	EventSeq                 int64 // the message_created event (RF-1: a v4 client's cursor passes it)
 }
 
 // SendDeps are the collaborators of the SEND use case; every field is a port or the Sequencer.
@@ -131,5 +132,5 @@ func (s *SendService) Execute(ctx context.Context, cmd SendCommand) (SendResult,
 	// receivers' inbox pointers (repeats are harmless: Bump is a max-merge, clients drop known seqs).
 	s.d.Deliver.Schedule(ctx, msg)
 	return SendResult{ClientMsgID: m.ClientMsgID, ServerMsgID: msg.ServerMsgID,
-		ConvID: msg.ConvID, Seq: msg.Seq, TS: msg.TS}, nil
+		ConvID: msg.ConvID, Seq: msg.Seq, TS: msg.TS, EventSeq: msg.EventSeq}, nil
 }

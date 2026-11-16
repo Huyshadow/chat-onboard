@@ -25,6 +25,7 @@ import (
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	appidentity "github.com/huydang/backend/internal/core/application/identity"
 	appmedia "github.com/huydang/backend/internal/core/application/media"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/platform/observability/trace"
 	goredis "github.com/redis/go-redis/v9"
@@ -37,6 +38,10 @@ type Config struct {
 	Store  *postgres.Pool
 	Seq    *appchat.Sequencer
 	Leases *appchat.OwnershipManager
+
+	// Frames (RF-1) is the Reaction Framing store. nil means Postgres over Store; tests may put
+	// appreaction.MemoryStore here.
+	Frames appreaction.FrameStore
 
 	// Messages is the Conversation Log over Store. nil means postgres.NewMessages(Store); main
 	// passes the one it built (with SkipNotify set) so the Sequencer and the core share it.
@@ -122,8 +127,12 @@ func New(cfg Config) *Core {
 		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
 		Persist: cfg.Cursors, Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
 	})
+	if cfg.Frames == nil {
+		cfg.Frames = postgres.NewFrames(cfg.Store)
+	}
+	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames, Events: sched})
 	return &Core{
-		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts,
+		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts, Frames: frames,
 			Background: sched, AuthSecret: cfg.AuthSecret}),
 		sched: sched, fan: fan,
 	}
@@ -235,6 +244,16 @@ func (schedulerMetrics) Spilled() { metrics.FanoutSpilled.Add(1) }
 // NewSweeper builds the outbox sweeper over the store and the core's fan-out.
 func NewSweeper(st *postgres.Pool, fan *appdelivery.Fanout, staleAfter time.Duration) *appdelivery.Sweeper {
 	return appdelivery.NewSweeper(st, fan, staleAfter)
+}
+
+// NewEventPruner builds the observation-event retention job (RC-30) over the Postgres store, with
+// the 7-day window.
+func NewEventPruner(st *postgres.Pool) *appreaction.Pruner {
+	p, err := appreaction.NewPruner(postgres.NewFrames(st), appreaction.DefaultRetention, time.Now)
+	if err != nil {
+		panic(err) // DefaultRetention is the floor itself
+	}
+	return p
 }
 
 // ListenOutbox keeps a LISTEN connection on the outbox channel open until ctx ends, waking sw on

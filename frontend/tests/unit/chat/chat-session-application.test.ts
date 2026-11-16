@@ -252,13 +252,22 @@ describe('worker session application', () => {
     expect(await t.app.execute({ op: 'markRead', convId: 1 })).toEqual({ readSeq: 0 });
   });
 
-  it('refuses unreadable files and failed durable admission without creating a successful reply', async () => {
+  it('refuses unreadable files and an attachment whose admission was not saved', async () => {
     const t = rig();
     await t.begin();
     t.readable(false);
     await expect(t.app.execute(attach)).rejects.toMatchObject({ reason: 'attachmentUnreadable' });
     expect(t.resources[0]!.engine.outbox.size).toBe(0);
+    t.readable(true);
     t.saving(Promise.resolve(false));
-    await expect(t.app.execute(send)).rejects.toMatchObject({ reason: 'unavailable' });
+    await expect(t.app.execute(attach)).rejects.toMatchObject({ reason: 'unavailable' });
+  });
+
+  it('a text message whose outbox save fails is still admitted and kept in memory (proposal case 1)', async () => {
+    const t = rig();
+    await t.begin();
+    t.saving(Promise.resolve(false));
+    await expect(t.app.execute(send)).resolves.toBeDefined();
+    expect(t.resources[0]!.engine.outbox.size).toBe(1);
   });
 });

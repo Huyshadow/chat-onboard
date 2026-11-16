@@ -52,7 +52,7 @@ test.describe('animation baseline (noise scenario placeholder)', () => {
               while (performance.now() < until) { /* simulated work */ }
             }, 50);
             const timer = setInterval(() => {
-              harness.select(conv, (tapped % messages) + 1, frames[tapped % frames.length] as string);
+              harness.tap(conv, (tapped % messages) + 1, frames[tapped % frames.length] as string);
               tapped += 1;
               if (tapped >= total) {
                 clearInterval(timer);

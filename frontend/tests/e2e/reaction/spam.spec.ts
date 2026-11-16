@@ -32,7 +32,7 @@ test.describe('KR1 spam', () => {
     await bridge?.close();
   });
 
-  test('20 taps/s for 10 s: throttled ops, last tap wins, 50 fps', async () => {
+  test('20 taps/s for 10 s: throttled ops, every tap counted up to the cap, 50 fps', async () => {
     const boot: E2EBootstrap = { serverUrl: bridge.url, assetBaseUrl: bridge.assetBaseUrl, userId: USER, deviceId: DEVICE, conversations: [CONV] };
     const { context, page } = await openDevice(browser, target, boot);
     try {
@@ -40,20 +40,18 @@ test.describe('KR1 spam', () => {
 
       const run = await page.evaluate(
         ({ conv, frames, perSec, seconds }) =>
-          new Promise<{ start: number; end: number; lastFrame: string }>((resolve) => {
+          new Promise<{ start: number; end: number; tapped: number }>((resolve) => {
             const harness = window.__reactionHarness!;
             const total = perSec * seconds;
             const start = performance.now();
             let tapped = 0;
-            let lastFrame = frames[0] as string;
             const timer = setInterval(() => {
-              lastFrame = frames[tapped % frames.length] as string;
-              harness.select(conv, 1, lastFrame);
+              harness.tap(conv, 1, frames[0] as string);
               tapped += 1;
               if (tapped >= total) {
                 clearInterval(timer);
                 const end = performance.now();
-                void harness.quiesce().then(() => resolve({ start, end, lastFrame }));
+                void harness.quiesce().then(() => resolve({ start, end, tapped }));
               }
             }, 1000 / perSec);
           }),
@@ -61,12 +59,15 @@ test.describe('KR1 spam', () => {
       );
 
       const probes = await readProbes(page);
-      const final = await page.evaluate((conv) => window.__reactionHarness!.frameOf(conv, 1), CONV);
-      const ops = bridge.arrivals(DEVICE).filter((a) => a.type === 'FRAME_SELECT' || a.type === 'FRAME_REMOVE');
+      const final = await page.evaluate((conv) => window.__reactionHarness!.reactsOf(conv, 1), CONV);
+      const ops = bridge.arrivals(DEVICE).filter((a) => a.type === 'REACT_ADD' || a.type === 'REACT_CLEAR');
       const times = ops.map((a) => a.at);
       const maxPerSec = maxInRollingWindow(times, 1000);
       const share = shareAtLeast(fpsWindows(probes.frames, run.start, run.end), KR1.fpsMin);
-      const lastOk = final?.frameId === run.lastFrame && final.status === 'confirmed';
+      const want = run.tapped;
+      const mine = final?.rows.find((r) => r.userId === USER && r.reactKey === 'love')?.count ?? 0;
+      const server = bridge.core.message({ userId: USER, deviceId: DEVICE }, CONV, 1)?.rows.find((r) => r.userId === USER)?.count ?? 0;
+      const countOk = mine === want && server === want && final?.pending === false;
 
       recordCheck({
         row: 'spam',
@@ -78,10 +79,10 @@ test.describe('KR1 spam', () => {
       });
       recordCheck({
         row: 'spam',
-        name: 'last-tap-wins',
-        measured: `final ${final ? `${final.frameId} (${final.status})` : 'null'}, last tapped ${run.lastFrame}`,
-        threshold: 'last tap confirmed',
-        status: lastOk ? 'pass' : 'fail',
+        name: 'taps-counted',
+        measured: `${run.tapped} taps: shows ${mine}, server ${server}`,
+        threshold: 'every tap on the device and the server, nothing pending',
+        status: countOk ? 'pass' : 'fail',
         tier: 'playwright',
       });
       recordCheck({
@@ -95,7 +96,7 @@ test.describe('KR1 spam', () => {
 
       expect(ops.length).toBeGreaterThan(0);
       expect(maxPerSec).toBeLessThanOrEqual(KR1.spamMaxReqPerSec);
-      expect(final).toEqual(expect.objectContaining({ frameId: run.lastFrame, status: 'confirmed' }));
+      expect({ mine, server, pending: final?.pending }).toEqual({ mine: want, server: want, pending: false });
       expect(probes.frames.length).toBeGreaterThan(0);
       expect(share).toBeGreaterThanOrEqual(KR1.fpsWindowShare);
     } finally {

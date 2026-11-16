@@ -33,6 +33,19 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"send error ref", 13, &proto.ErrorMsg{}, `{"code":"out_of_order","ref":"c-4","message":"retry","expect":3,"conv_id":7,"retry_after_ms":50}`},
 		{"sync error no ref", 13, &proto.ErrorMsg{}, `{"code":"retry","conv_id":7}`},
 		{"receipt", 15, &proto.ReceiptMsg{}, `{"conv_id":7,"user":"bob","delivered_seq":3,"read_seq":2}`},
+		// v4 (MR-1): react ops and observation events, with the harness field names (contract.ts) and
+		// ids, seqs, counts and revisions as decimal strings. No react is null, not an absent field.
+		{"react add", 16, &proto.ReactOpMsg{}, `{"op_id":"d1:a","conversation_id":"7","message_seq":"3","react_id":"r-1","delta":"5"}`},
+		{"react clear", 17, &proto.ReactOpMsg{}, `{"op_id":"d1:b","conversation_id":"7","message_seq":"3"}`},
+		{"react ack", 18, &proto.ReactAckMsg{}, `{"op_id":"d1:a","outcome":"APPLIED","conversation_id":"7","message_seq":"3","event_seq":"12","react_key":"heart","count":"7","revision":"9"}`},
+		{"react ack cleared", 18, &proto.ReactAckMsg{}, `{"op_id":"d1:b","outcome":"APPLIED","conversation_id":"7","message_seq":"3","event_seq":"13","react_key":null,"count":"0","revision":"11"}`},
+		{"react reject", 19, &proto.ReactRejectMsg{}, `{"op_id":"d1:d","code":"UNKNOWN_MESSAGE"}`},
+		{"event", 20, &proto.EventMsg{}, `{"conversation_id":"7","event_seq":"12","kind":"reaction_added","message_seq":"3","actor_user_id":"alice","actor_device_id":"phone","op_id":"d1:a","react_key":"heart","count":"7","revision":"9","is_noop":false}`},
+		{"event sync", 21, &proto.EventSyncMsg{}, `{"conversation_id":"7","after_event_seq":"4","through_event_seq":"40","limit":50}`},
+		{"event sync result", 22, &proto.EventSyncResultMsg{}, `{"conversation_id":"7","events":[{"conversation_id":"7","event_seq":"5","kind":"message_created","message_seq":"5","actor_user_id":"bob","actor_device_id":"laptop","op_id":"c-5","react_key":null,"count":"0","revision":"0","is_noop":false}],"high_water":"40","has_more":true}`},
+		{"event sync result pruned", 22, &proto.EventSyncResultMsg{}, `{"conversation_id":"7","events":[],"high_water":"40","pruned_through":"39"}`},
+		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"seq":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123,"event_seq":12,"reactions":[{"user_id":"alice","react_key":"heart","count":"2"}],"reaction_revision":"9"}`},
+		{"v4 ack", 6, &proto.AckMsg{}, `{"client_msg_id":"c-1","server_msg_id":"s-1","conv_id":7,"seq":1,"ts":1762230000123,"event_seq":9}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

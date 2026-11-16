@@ -13,6 +13,9 @@ export interface Engine extends Omit<ChatEngine, 'handle'> {
   handle(...frame: InboundFrame): void;
 }
 
+/** What a v1/v2 socket used to get from the server for a sealed message, now shown by the client itself. */
+export const SEALED_PLACEHOLDER = '(encrypted message: update your app to read it)';
+
 function messageFromWire(message: WireMessage, convId = message.conv_id): StoredMessage {
   const attachment = message.attachment;
   return {
@@ -20,7 +23,8 @@ function messageFromWire(message: WireMessage, convId = message.conv_id): Stored
     seq: message.seq,
     serverMsgId: message.server_msg_id,
     sender: message.sender,
-    body: message.body,
+    // v3+ sockets get end-to-end encrypted messages as ciphertext; this client cannot open them.
+    body: message.sealed && message.body === '' ? SEALED_PLACEHOLDER : message.body,
     ts: message.ts,
     ...(attachment && { attachment: { mediaId: attachment.media_id, name: attachment.name, size: attachment.size, mime: attachment.mime, sha256: attachment.sha256 } }),
   };
@@ -31,7 +35,12 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
     case FrameType.InboxResult:
       return { type: 'inbox', items: (payload.items ?? []).map((item) => ({ convId: item.conv_id, lastSeq: item.last_seq, readSeq: item.read_seq })) };
     case FrameType.SyncResult:
-      return { type: 'history', convId: payload.conv_id, fromSeq: payload.from_seq, messages: (payload.messages ?? []).map((message) => messageFromWire(message, payload.conv_id)) };
+      return {
+        type: 'history', convId: payload.conv_id, fromSeq: payload.from_seq, messages: (payload.messages ?? []).map((message) => messageFromWire(message, payload.conv_id)),
+        ...(payload.receipts && { receipts: payload.receipts.map((r) => ({ user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })) }),
+      };
+    case FrameType.Receipt:
+      return { type: 'receipt', convId: payload.conv_id, user: payload.user, deliveredSeq: payload.delivered_seq, readSeq: payload.read_seq };
     case FrameType.Deliver:
       return { type: 'message', message: messageFromWire(payload) };
     case FrameType.Ack:
@@ -39,10 +48,21 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
     case FrameType.Error:
       // Only SEND failures have a reference. The application decides catch-up relevance.
       return payload.ref
-        ? { type: 'sendRejected', clientMsgId: payload.ref, retryable: payload.code === 'retry' }
+        ? {
+            type: 'sendRejected', clientMsgId: payload.ref,
+            // A wait, not a verdict: resend the window in order (out_of_order: an earlier one has not committed yet).
+            retryable: payload.code === 'retry' || payload.code === 'rate_limited' || payload.code === 'out_of_order',
+            ...(payload.retry_after_ms !== undefined && { retryAfterMs: payload.retry_after_ms }),
+          }
         : { type: 'catchUpRejected', convId: payload.conv_id, retryable: payload.code === 'retry' };
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
+    case FrameType.ReactAck:
+    case FrameType.ReactReject:
+    case FrameType.Event:
+    case FrameType.EventSyncResult:
+    case FrameType.ReactsResult:
+      return null; // The react path's (frames-link.ts, frames-wiring.ts); never the chat engine's.
   }
 }
 
@@ -63,13 +83,16 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
         case 'send': {
           const attachment = command.attachment;
           deps.send(FrameType.Send, {
-            conv_id: command.convId, client_msg_id: command.clientMsgId, body: command.body,
+            conv_id: command.convId, client_msg_id: command.clientMsgId, body: command.body, dev_seq: command.devSeq, inc: command.inc,
             ...(attachment && { attachment: { media_id: attachment.mediaId, name: attachment.name } }),
           });
           return;
         }
         case 'read':
           deps.send(FrameType.Read, { conv_id: command.convId, up_to_seq: command.upToSeq });
+          return;
+        case 'delivered':
+          deps.send(FrameType.Delivered, { conv_id: command.convId, up_to_seq: command.upToSeq });
           return;
       }
     },

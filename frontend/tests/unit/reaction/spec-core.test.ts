@@ -1,35 +1,19 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { FrameRemoveOp, FrameSelectOp } from '../../helpers/reaction/contract';
+import { KR1, type AckFrame } from '../../helpers/reaction/contract';
+import { addOp, clearOp } from '../../helpers/reaction/ops';
 import { createSpecCore, type Actor, type SpecCore } from '../../helpers/reaction/spec-core';
 
 const u1: Actor = { userId: 'u1', deviceId: 'd1' };
+const u1b: Actor = { userId: 'u1', deviceId: 'd1b' };
 const u2: Actor = { userId: 'u2', deviceId: 'd2' };
 const outsider: Actor = { userId: 'u9', deviceId: 'd9' };
 
-function select(opId: string, frame: string, base: string, seq = '1'): FrameSelectOp {
-  return {
-    schema_version: 1,
-    type: 'FRAME_SELECT',
-    op_id: opId,
-    conversation_id: 'c1',
-    message_seq: seq,
-    frame_asset_id: frame,
-    base_revision: base,
-  };
-}
+const ack = (r: ReturnType<SpecCore['apply']>): AckFrame => {
+  if (r.reply.type !== 'ACK') throw new Error(`expected ACK, got ${JSON.stringify(r.reply)}`);
+  return r.reply;
+};
 
-function remove(opId: string, base: string, seq = '1'): FrameRemoveOp {
-  return {
-    schema_version: 1,
-    type: 'FRAME_REMOVE',
-    op_id: opId,
-    conversation_id: 'c1',
-    message_seq: seq,
-    base_revision: base,
-  };
-}
-
-describe('createSpecCore', () => {
+describe('createSpecCore (MR-1 rules)', () => {
   let core: SpecCore;
 
   beforeEach(() => {
@@ -39,182 +23,89 @@ describe('createSpecCore', () => {
     core.seedMessages('c1', 5);
   });
 
-  it('reports membership per conversation', () => {
-    expect(core.isMember(u1, 'c1')).toBe(true);
-    expect(core.isMember(outsider, 'c1')).toBe(false);
-    expect(core.isMember(u1, 'nope')).toBe(false);
-  });
-
-  it('applies a first select', () => {
-    const { reply, event } = core.apply(u1, select('o1', 'love@1', '0'), 100);
-    expect(reply).toEqual({
-      schema_version: 1,
-      type: 'ACK',
-      op_id: 'o1',
-      outcome: 'APPLIED',
-      conversation_id: 'c1',
-      message_seq: '1',
-      event_seq: '6',
-      frame_asset_id: 'love@1',
-      frame_revision: '1',
-    });
-    expect(event).toMatchObject({
-      schema_version: 1,
-      type: 'EVENT',
-      kind: 'frame_selected',
-      event_seq: '6',
-      actor_user_id: 'u1',
-      actor_device_id: 'd1',
-      op_id: 'o1',
-      frame_asset_id: 'love@1',
-      frame_revision: '1',
-      is_noop: false,
-    });
-    expect(core.highWater('c1')).toBe(6);
-    expect(core.message(u1, 'c1', 1)).toEqual({ frame_asset_id: 'love@1', frame_revision: 1 });
-  });
-
   it('seeds message_created events by the first member', () => {
-    const seeded = core.inspect().events;
-    expect(seeded).toHaveLength(5);
-    expect(seeded[0]).toMatchObject({
-      kind: 'message_created',
-      event_seq: '1',
-      message_seq: '1',
-      actor_user_id: 'u1',
-      op_id: 'seed-c1-1',
-      frame_asset_id: null,
-      frame_revision: '0',
-      is_noop: false,
-    });
-    expect(seeded[4]).toMatchObject({ event_seq: '5', message_seq: '5', op_id: 'seed-c1-5' });
+    expect(core.highWater('c1')).toBe(5);
+    expect(core.eventsAfter(u1, 'c1', 0, 5, 10).map((e) => [e.kind, e.message_seq, e.actor_user_id])).toEqual(
+      [1, 2, 3, 4, 5].map((s) => ['message_created', String(s), 'u1']),
+    );
   });
 
-  it('replays the identical ACK for a duplicate op without a new event or usage', () => {
-    const first = core.apply(u1, select('o1', 'love@1', '0'), 1);
-    const again = core.apply(u1, select('o1', 'love@1', '0'), 2);
-    expect(again.reply).toEqual(first.reply);
+  it('adds taps per member and per react; ACK and event carry the absolute count and the message revision', () => {
+    const first = core.apply(u1, addOp('a', 'love@1', 2), 0);
+    expect(ack(first)).toMatchObject({ outcome: 'APPLIED', event_seq: '6', react_key: 'love', count: '2', revision: '1' });
+    expect(first.event).toMatchObject({ kind: 'reaction_added', actor_user_id: 'u1', react_key: 'love', count: '2', revision: '1', is_noop: false });
+    expect(ack(core.apply(u1, addOp('b', 'fire@1', 1), 0))).toMatchObject({ react_key: 'fire', count: '1', revision: '2' });
+    expect(ack(core.apply(u2, addOp('c', 'love@1', 1), 0))).toMatchObject({ count: '1', revision: '3' });
+    expect(ack(core.apply(u1, addOp('d', 'love@1', 5), 0))).toMatchObject({ count: '7', revision: '4' });
+    expect(core.message(u2, 'c1', 1)).toEqual({
+      rows: [
+        { userId: 'u1', reactKey: 'love', count: 7 },
+        { userId: 'u1', reactKey: 'fire', count: 1 },
+        { userId: 'u2', reactKey: 'love', count: 1 },
+      ],
+      revision: 4,
+    });
+  });
+
+  it('counts every tap: there is no cap', () => {
+    core.apply(u1, addOp('a', 'love@1', 7), 0);
+    expect(ack(core.apply(u1, addOp('b', 'love@1', KR1.maxDelta), 0))).toMatchObject({ outcome: 'APPLIED', count: String(7 + KR1.maxDelta), revision: '2' });
+    expect(core.inspect().usage.get('u1')?.get('love')).toBe(7 + KR1.maxDelta);
+  });
+
+  it('a clear removes all of the sender reacts and nobody else; nothing to clear is a NOOP', () => {
+    core.apply(u1, addOp('a', 'love@1', 2), 0);
+    core.apply(u1, addOp('b', 'fire@1', 1), 0);
+    core.apply(u2, addOp('c', 'love@1', 1), 0);
+    const cleared = core.apply(u1, clearOp('d'), 0);
+    expect(ack(cleared)).toMatchObject({ outcome: 'APPLIED', react_key: null, count: '0', revision: '4' });
+    expect(cleared.event).toMatchObject({ kind: 'reactions_cleared', actor_user_id: 'u1', revision: '4' });
+    expect(core.message(u1, 'c1', 1)?.rows).toEqual([{ userId: 'u2', reactKey: 'love', count: 1 }]);
+    expect(ack(core.apply(u1, clearOp('e'), 0))).toMatchObject({ outcome: 'NOOP', revision: '4' });
+  });
+
+  it('replays the first ACK for a resent op id, even after the counts moved on and after the sender left', () => {
+    const first = ack(core.apply(u1, addOp('a', 'love@1', 2), 0));
+    core.apply(u1, addOp('b', 'love@1', 3), 0);
+    core.removeMember('c1', 'u1');
+    const again = core.apply(u1, addOp('a', 'love@1', 2), 0);
+    expect(again.reply).toEqual(first);
     expect(again.event).toBeUndefined();
-    expect(core.inspect().events).toHaveLength(6);
-    expect(core.inspect().usage.get('u1')?.get('love')).toBe(1);
-    expect(core.inspect().ops.get('o1')).toBe(1);
+    expect(core.inspect().ops.get('a')).toBe(1);
   });
 
-  it('rejects ID_REUSE when the same op id carries different content', () => {
-    core.apply(u1, select('o1', 'love@1', '0'), 1);
-    const { reply } = core.apply(u1, select('o1', 'fire@1', '0'), 2);
-    expect(reply).toMatchObject({ type: 'REJECT', code: 'ID_REUSE', op_id: 'o1', schema_version: 1 });
-    expect(core.inspect().events).toHaveLength(6);
+  it('rejects ID_REUSE when the same op id carries another delta, react or kind; dedupe is per device', () => {
+    core.apply(u1, addOp('a', 'love@1', 2), 0);
+    expect(core.apply(u1, addOp('a', 'love@1', 3), 0).reply).toMatchObject({ type: 'REJECT', code: 'ID_REUSE' });
+    expect(core.apply(u1, addOp('a', 'fire@1', 2), 0).reply).toMatchObject({ code: 'ID_REUSE' });
+    expect(core.apply(u1, clearOp('a'), 0).reply).toMatchObject({ code: 'ID_REUSE' });
+    expect(ack(core.apply(u1b, addOp('a', 'love@1', 2), 0))).toMatchObject({ count: '4' });
   });
 
-  it('scopes dedup to user, device and kind', () => {
-    core.apply(u1, select('o1', 'love@1', '0'), 1);
-    const other = core.apply(u2, select('o1', 'fire@1', '1'), 2);
-    expect(other.reply).toMatchObject({ type: 'ACK', outcome: 'APPLIED', frame_asset_id: 'fire@1' });
-    const kind = core.apply(u1, remove('o1', '2'), 3);
-    expect(kind.reply).toMatchObject({ type: 'ACK', outcome: 'APPLIED', frame_asset_id: null });
+  it('rejects non-members, unknown and recalled messages and unknown reacts, with no reaction data', () => {
+    expect(core.apply(outsider, addOp('x', 'love@1'), 0).reply).toEqual({ schema_version: 1, type: 'REJECT', op_id: 'x', code: 'FORBIDDEN' });
+    expect(core.apply(u1, addOp('y', 'love@1', 1, 9), 0).reply).toMatchObject({ code: 'UNKNOWN_MESSAGE' });
+    expect(core.apply(u1, addOp('z', 'gone@1'), 0).reply).toMatchObject({ code: 'UNKNOWN_FRAME' });
+    core.apply(u1, addOp('w', 'love@1', 1, 2), 0);
+    core.recall('c1', 2);
+    expect(core.message(u1, 'c1', 2)).toEqual({ rows: [], revision: 1 });
+    expect(core.apply(u1, addOp('v', 'love@1', 1, 2), 0).reply).toMatchObject({ code: 'UNKNOWN_MESSAGE' });
+    expect(core.apply(u1, clearOp('u', 2), 0).reply).toMatchObject({ code: 'UNKNOWN_MESSAGE' });
   });
 
-  it('rejects a stale base_revision with CONFLICT and the current frame', () => {
-    core.apply(u1, select('o1', 'love@1', '0'), 1);
-    const { reply, event } = core.apply(u2, select('o2', 'fire@1', '0'), 2);
-    expect(reply).toEqual({
-      schema_version: 1,
-      type: 'REJECT',
-      op_id: 'o2',
-      code: 'CONFLICT',
-      current: { frame_asset_id: 'love@1', frame_revision: '1' },
-    });
-    expect(event).toBeUndefined();
-    expect(core.inspect().events).toHaveLength(6);
-  });
-
-  it('turns selecting the already-selected frame into a NOOP event', () => {
-    core.apply(u1, select('o1', 'love@1', '0'), 1);
-    const { reply, event } = core.apply(u1, select('o2', 'love@1', '1'), 2);
-    expect(reply).toMatchObject({ type: 'ACK', outcome: 'NOOP', event_seq: '7', frame_revision: '1' });
-    expect(event).toMatchObject({ event_seq: '7', is_noop: true, frame_revision: '1', kind: 'frame_selected' });
-    expect(core.inspect().usage.get('u1')?.get('love')).toBe(1);
-    expect(core.inspect().ops.get('o2')).toBe(1);
-  });
-
-  it('handles remove: NOOP when empty, applied with a frame, NOOP again', () => {
-    const empty = core.apply(u1, remove('r0', '0'), 1);
-    expect(empty.reply).toMatchObject({ type: 'ACK', outcome: 'NOOP', frame_revision: '0', frame_asset_id: null });
-    expect(empty.event).toMatchObject({ kind: 'frame_removed', is_noop: true });
-
-    core.apply(u1, select('o1', 'love@1', '0'), 2);
-    const removed = core.apply(u1, remove('r1', '1'), 3);
-    expect(removed.reply).toMatchObject({ outcome: 'APPLIED', frame_revision: '2', frame_asset_id: null });
-    expect(removed.event).toMatchObject({ kind: 'frame_removed', is_noop: false, frame_asset_id: null });
-
-    const second = core.apply(u1, remove('r2', '2'), 4);
-    expect(second.reply).toMatchObject({ outcome: 'NOOP', frame_revision: '2' });
-    expect(core.message(u1, 'c1', 1)).toEqual({ frame_asset_id: null, frame_revision: 2 });
-  });
-
-  it('replays the original ACK for an applied op that is now stale', () => {
-    const first = core.apply(u1, select('o1', 'love@1', '0'), 1);
-    core.apply(u1, select('o2', 'fire@1', '1'), 2);
-    const replay = core.apply(u1, select('o1', 'love@1', '0'), 3);
-    expect(replay.reply).toEqual(first.reply);
-  });
-
-  it('replays the original ACK for an op that was a NOOP', () => {
-    core.apply(u1, select('o1', 'love@1', '0'), 1);
-    const noop = core.apply(u1, select('o2', 'love@1', '1'), 2);
-    const replay = core.apply(u1, select('o2', 'love@1', '1'), 3);
-    expect(replay.reply).toEqual(noop.reply);
-    expect(core.inspect().events).toHaveLength(7);
-  });
-
-  it('serves eventsAfter in ascending order bounded by through and limit', () => {
-    core.apply(u1, select('o1', 'love@1', '0'), 1);
-    expect(core.eventsAfter(u1, 'c1', 2, 6, 3).map((e) => Number(e.event_seq))).toEqual([3, 4, 5]);
-    expect(core.eventsAfter(u1, 'c1', 2, 4, 3).map((e) => Number(e.event_seq))).toEqual([3, 4]);
-    expect(core.eventsAfter(u1, 'c1', 4, 6, 10).map((e) => Number(e.event_seq))).toEqual([5, 6]);
+  it('serves eventsAfter in order, bounded by through and limit, to members only', () => {
+    core.apply(u1, addOp('a', 'love@1'), 0);
+    expect(core.eventsAfter(u1, 'c1', 3, 6, 10).map((e) => e.event_seq)).toEqual(['4', '5', '6']);
+    expect(core.eventsAfter(u1, 'c1', 0, 6, 2).map((e) => e.event_seq)).toEqual(['1', '2']);
     expect(core.eventsAfter(outsider, 'c1', 0, 6, 10)).toEqual([]);
   });
 
-  it('rejects non-members, unknown messages and unknown frames', () => {
-    expect(core.apply(outsider, select('x1', 'love@1', '0'), 1).reply).toMatchObject({ code: 'FORBIDDEN' });
-    expect(core.apply(u1, select('x2', 'love@1', '0', '99'), 2).reply).toMatchObject({ code: 'UNKNOWN_MESSAGE' });
-    expect(core.apply(u1, remove('x3', '0', '0'), 3).reply).toMatchObject({ code: 'UNKNOWN_MESSAGE' });
-    expect(core.apply(u1, select('x4', 'nope@1', '0'), 4).reply).toMatchObject({ code: 'UNKNOWN_FRAME' });
-    expect(core.inspect().events).toHaveLength(5);
-    expect(core.message(outsider, 'c1', 1)).toBeNull();
-    expect(core.message(u1, 'c1', 99)).toBeNull();
-  });
-
-  it('counts usage only for committed non-noop selects by frame key', () => {
-    core.apply(u1, select('o1', 'love@1', '0'), 1);
-    core.apply(u1, select('o2', 'love@1', '1'), 2);
-    core.apply(u1, remove('o3', '1'), 3);
-    core.apply(u1, select('o4', 'love@1', '2'), 4);
-    core.apply(u1, select('o5', 'fire@1', '3', '2'), 5); // stale base: CONFLICT, not counted
-    core.apply(u1, select('o6', 'fire@1', '0', '2'), 6);
-    core.apply(u2, select('o7', 'love@1', '0', '3'), 7);
-    const usage = core.inspect().usage;
-    expect(usage.get('u1')?.get('love')).toBe(2);
-    expect(usage.get('u1')?.get('fire')).toBe(1);
-    expect(usage.get('u2')?.get('love')).toBe(1);
-  });
-
   it('logs every apply call in received with its outcome', () => {
-    core.apply(u1, select('o1', 'love@1', '0'), 10);
-    core.apply(u1, select('o1', 'love@1', '0'), 11);
-    core.apply(u1, select('o1', 'fire@1', '0'), 12);
-    core.apply(u2, select('o2', 'fire@1', '0'), 13);
-    core.apply(u1, select('o3', 'love@1', '1'), 14);
-    core.apply(outsider, select('o4', 'love@1', '0'), 15);
-    const received = core.inspect().received;
-    expect(received.map((r) => r.outcome)).toEqual(['APPLIED', 'APPLIED', 'ID_REUSE', 'CONFLICT', 'NOOP', 'FORBIDDEN']);
-    expect(received.map((r) => r.at)).toEqual([10, 11, 12, 13, 14, 15]);
-    expect(received[0]).toMatchObject({ actor: u1, op: { op_id: 'o1' } });
-  });
-
-  it('exposes frames keyed conv:seq', () => {
-    core.apply(u1, select('o1', 'love@1', '0', '2'), 1);
-    expect(core.inspect().frames.get('c1:2')).toEqual({ frameId: 'love@1', revision: 1 });
+    core.apply(u1, addOp('a', 'love@1'), 5);
+    core.apply(outsider, addOp('b', 'love@1'), 6);
+    expect(core.inspect().received.map((r) => [r.actor.deviceId, r.op.op_id, r.outcome, r.at])).toEqual([
+      ['d1', 'a', 'APPLIED', 5],
+      ['d9', 'b', 'FORBIDDEN', 6],
+    ]);
   });
 });
