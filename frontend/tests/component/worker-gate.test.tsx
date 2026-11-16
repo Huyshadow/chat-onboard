@@ -17,6 +17,7 @@ function fakeApi() {
     loaded: () => [],
     useHere: () => undefined,
     onStatus: (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+    onProgress: () => () => undefined,
   };
   const emit = (state: Status['state'], extra: Partial<Status> = {}) => act(() => { for (const cb of listeners) cb({ type: 'status', state, ...extra }); });
   return { api, emit };

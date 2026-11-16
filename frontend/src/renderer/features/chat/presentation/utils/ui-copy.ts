@@ -9,6 +9,7 @@ const MESSAGES = {
   E_ATTACHMENT_TOO_LARGE: 'Files up to 200 MB can be sent.',
   E_ATTACHMENT_UNREADABLE: 'That file could not be read. Pick it again.',
   E_MEDIA_UNAVAILABLE: 'This chat server does not share files right now.',
+  E_ATTACHMENT_NOT_SAVED: 'The file could not be saved for sending. Free some browser storage and try again.',
   E_NOT_FOUND: 'That file is not available.',
   E_BUSY: 'A file dialog is already open.',
 } satisfies ErrorMessages;

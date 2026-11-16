@@ -1,6 +1,8 @@
-import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthError } from '../../../src/chat/adapters/auth/auth-client';
+import { createBrowserMediaClient } from '../../../src/chat/adapters/media/media-api';
+import type { OutboxRow } from '../../../src/chat/adapters/storage/indexeddb-schema';
 import { nodeConnect } from '../../../src/chat/adapters/server/node-socket';
 import type { ByteSocket } from '../../../src/chat/adapters/server/socket';
 import { createBrowserRuntime, DELTA_COALESCE_MS } from '../../../src/chat/browser-runtime';
@@ -8,7 +10,9 @@ import type { Logger } from '../../../src/platform/logger';
 import type { ChatViewMessage } from '../../../src/shared/domain/chat-view';
 import { CHAT_PAGE } from '../../../src/shared/limits';
 import type { FromWorker, ToWorker } from '../../../src/shared/web-worker-protocol';
+import { MAX_UPLOAD_BYTES } from '../../../src/shared/media';
 import { fakeServer } from '../../helpers/fake-cs';
+import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 
 const USER = 'alice';
 
@@ -87,7 +91,10 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<string>; deviceId?: () => Promise<string> } = {}) {
+/** One request the page's media routes would forward; `before` may hold it (or never settle, honouring the abort). */
+type MediaRequest = { method: string; path: string; signal: AbortSignal };
+
+async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<string>; deviceId?: () => Promise<string>; history?: Parameters<typeof fakeServer>[1] } = {}) {
   const base = new IDBFactory();
   const opened: string[] = [];
   // Counts opens by name; everything else is the real fake-indexeddb.
@@ -97,8 +104,19 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
     databases: () => base.databases(),
     cmp: (a: unknown, b: unknown) => base.cmp(a, b),
   } as unknown as IDBFactory;
-  const history = new Map<number, { seq: number; body: string }[]>([[1, []]]);
-  const server = fakeServer('n1', history);
+  const history: Parameters<typeof fakeServer>[1] = opts.history ?? new Map([[1, []]]);
+  // The media service behind the bridge's /api/media routes; small chunks so a test file spans several.
+  const zl = fakeZlM3(1024);
+  const media = { requests: [] as MediaRequest[], before: null as ((req: MediaRequest) => Promise<void> | void) | null };
+  const mediaFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const req = { method: init?.method ?? 'GET', path: url.replace(/^\/api/, ''), signal: init!.signal! };
+    media.requests.push(req);
+    await media.before?.(req);
+    // The bridge adds the identity from the cookie; the fake service wants it as headers.
+    return zl.fetch(`http://media.test${req.path}`, { ...init, headers: { ...(init?.headers as Record<string, string>), 'X-Chat-User': USER, 'X-Chat-Device': 'web' } });
+  };
+  const server = fakeServer('n1', history, { media: 'http://127.0.0.1:18801', record: zl.record });
   const port = await server.listen();
   cleanups.push(() => server.close());
   const relayServer = `127.0.0.1:${port}`;
@@ -145,6 +163,7 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
       },
       now: Date.now,
       newId: () => `t${++ids}`,
+      createMediaClient: (mediaOpts) => createBrowserMediaClient({ ...mediaOpts, fetch: mediaFetch }),
     });
     cleanups.push(() => { runtime.handle({ type: 'signOut', clearLocal: false }); });
     return {
@@ -185,10 +204,20 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
     return () => { released = true; setTimeout(() => db.close(), 0); };
   }
 
+  /** The outbox rows as stored, blobs included. */
+  async function outboxRows(dbName: string): Promise<OutboxRow[]> {
+    const request = base.open(dbName);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+    try {
+      const all = db.transaction('outbox', 'readonly').objectStore('outbox').getAll();
+      return await new Promise<OutboxRow[]>((resolve, reject) => { all.onsuccess = () => resolve(all.result as OutboxRow[]); all.onerror = () => reject(all.error); });
+    } finally { db.close(); }
+  }
+
   const lockName = `chat:${USER}@${relayServer}`;
   const attach = (p: Peer) => p.send({ type: 'attach', user: USER });
   const dbNames = () => opened.filter((n) => n !== 'chat-session');
-  return { base, opened, history, server, relayServer, lock, lockName, logs, peer, attach, storedMessages, deletable, blockWrites, dbNames, openGate, sockets };
+  return { base, opened, history, server, relayServer, lock, lockName, logs, peer, attach, storedMessages, deletable, blockWrites, dbNames, openGate, sockets, zl, media, outboxRows };
 }
 
 describe('browser runtime', () => {
@@ -461,5 +490,154 @@ describe('browser runtime', () => {
     t.attach(b);
     await waitFor(() => b.posted.some((m) => m.type === 'snapshot'), 'a snapshot');
     expect(viewOf(b.posted).map((m) => m.body)).toEqual(['kept']);
+  });
+  describe('attachments', () => {
+    const MEDIA_ID = '0b9e6a4e-6f1f-4d8e-9a3c-2f1d5b7c8e90';
+    /** 5 KiB and a bit: six 1 KiB chunks at the fake service's chunk size. */
+    const bytes = () => Uint8Array.from({ length: 5 * 1024 + 10 }, (_, i) => (i * 31) % 251);
+    const sendFile = (p: Peer, id: number, file: File, requestKey = `file-${id}`) =>
+      p.send({ type: 'action', id, action: { type: 'sendFile', convId: 1, body: '', requestKey, file } });
+    const replyTo = async (p: Peer, id: number) => {
+      await waitFor(() => p.posted.some((m) => m.type === 'reply' && m.id === id), `reply ${id}`);
+      return p.posted.find((m) => m.type === 'reply' && m.id === id);
+    };
+    const sentWithMedia = (p: Peer) => viewOf(p.posted).find((m) => m.state === 'sent' && m.attachment?.mediaId);
+    const puts = (t: Awaited<ReturnType<typeof setup>>, from = 0) =>
+      t.media.requests.slice(from).filter((r) => r.method === 'PUT').map((r) => Number(r.path.split('/').at(-1)));
+
+    async function outboxEmpties(t: Awaited<ReturnType<typeof setup>>, name: string) {
+      let left = -1;
+      await waitFor(() => { void t.outboxRows(name).then((rows) => { left = rows.length; }); return left === 0; }, 'an empty outbox');
+    }
+
+    async function online() {
+      const t = await setup();
+      const p = t.peer();
+      t.attach(p);
+      await waitFor(() => p.statuses().includes('online'), 'status online');
+      return { t, p, name: t.dbNames()[0]! };
+    }
+
+    it('a sendFile persists the blob before the upload starts', async () => {
+      const { t, p, name } = await online();
+      let atStart: OutboxRow[] | null = null;
+      t.media.before = async (req) => {
+        if (req.method === 'POST' && req.path === '/media' && !atStart) atStart = await t.outboxRows(name);
+      };
+      const data = bytes();
+      sendFile(p, 1, new File([data], 'photo.png'));
+      expect(await replyTo(p, 1)).toEqual({ type: 'reply', id: 1, ok: true });
+      await waitFor(() => atStart !== null, 'the first start');
+      expect(atStart!).toHaveLength(1);
+      const blob = atStart![0]!.attachment!.blob;
+      expect(new Uint8Array(await blob.arrayBuffer())).toEqual(data);
+      expect(atStart![0]!.attachment).toMatchObject({ name: 'photo.png', size: data.length, mime: 'image/png' });
+    });
+
+    it('an uploading message shows, then is sent with its attachment', async () => {
+      const { t, p } = await online();
+      // The upload waits until the page has seen the row uploading.
+      let go!: () => void;
+      const held = new Promise<void>((resolve) => { go = resolve; });
+      t.media.before = () => held;
+      sendFile(p, 1, new File([bytes()], 'photo.png'));
+      await waitFor(() => viewOf(p.posted).some((m) => m.state === 'uploading'), 'an uploading row');
+      go();
+      expect(viewOf(p.posted).find((m) => m.state === 'uploading')?.attachment).toEqual({ mediaId: null, name: 'photo.png', size: bytes().length, kind: 'image' });
+      await waitFor(() => sentWithMedia(p) !== undefined, 'the sent message');
+      expect(sentWithMedia(p)?.attachment).toMatchObject({ name: 'photo.png', size: bytes().length, kind: 'image' });
+    });
+
+    it('a sent message deletes the blob', async () => {
+      const { t, p, name } = await online();
+      sendFile(p, 1, new File([bytes()], 'photo.png'));
+      await waitFor(() => sentWithMedia(p) !== undefined, 'the sent message');
+      await outboxEmpties(t, name);
+    });
+
+    it('discard deletes the blob', async () => {
+      const { t, p, name } = await online();
+      t.zl.faults.status.set('POST /media', 413);
+      sendFile(p, 1, new File([bytes()], 'big.bin'));
+      await waitFor(() => viewOf(p.posted).some((m) => m.state === 'failed'), 'a failed row');
+      const key = viewOf(p.posted).find((m) => m.state === 'failed')!.key;
+      expect((await t.outboxRows(name)).map((r) => r.attachment?.name)).toEqual(['big.bin']);
+      p.send({ type: 'action', id: 2, action: { type: 'discard', clientMsgId: key } });
+      expect(await replyTo(p, 2)).toEqual({ type: 'reply', id: 2, ok: true });
+      await waitFor(() => !viewOf(p.posted).some((m) => m.key === key), 'the row to go');
+      await outboxEmpties(t, name);
+    });
+
+    it('a restored outbox resumes and sends only the missing chunks', async () => {
+      const { t, p: a } = await online();
+      // Two chunks reach the service, then every request hangs until the tab lets go.
+      let passed = 0;
+      t.media.before = (req) => {
+        if (req.method !== 'PUT' || passed++ < 2) return;
+        return new Promise<void>((_resolve, reject) => req.signal.addEventListener('abort', () => reject(req.signal.reason as Error), { once: true }));
+      };
+      sendFile(a, 1, new File([bytes()], 'photo.png'));
+      await waitFor(() => passed >= 3, 'the upload to stall');
+      const stored = new Set([...t.zl.uploads.values()][0]!.chunks.keys());
+      expect(stored.size).toBe(2);
+      a.send({ type: 'signOut', clearLocal: false });
+      await waitFor(() => a.statuses().at(-1) === 'off', 'status off');
+      t.media.before = null;
+      const mark = t.media.requests.length;
+      const b = t.peer();
+      t.attach(b);
+      await waitFor(() => sentWithMedia(b) !== undefined, 'the resumed upload to be sent');
+      const resent = puts(t, mark);
+      expect(resent.filter((i) => stored.has(i))).toEqual([]);
+      expect(new Set([...stored, ...resent]).size).toBe(6);
+    });
+
+    it('a quota error refuses the send and keeps nothing', async () => {
+      const { t, p, name } = await online();
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+        if (this.name === 'outbox' && (value as OutboxRow).attachment) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        return put.call(this, value, key);
+      };
+      cleanups.push(() => { IDBObjectStore.prototype.put = put; });
+      sendFile(p, 1, new File([bytes()], 'photo.png'));
+      expect(await replyTo(p, 1)).toEqual({ type: 'reply', id: 1, ok: false, error: 'E_ATTACHMENT_NOT_SAVED' });
+      expect(await t.outboxRows(name)).toEqual([]);
+      // The refused file must not ride along with the next save, nor show on the page.
+      p.send({ type: 'action', id: 2, action: { type: 'send', convId: 1, body: 'after', requestKey: 'text-2' } });
+      expect(await replyTo(p, 2)).toEqual({ type: 'reply', id: 2, ok: true });
+      await waitFor(() => viewOf(p.posted).some((m) => m.body === 'after' && m.state === 'sent'), 'the text to be sent');
+      const rows = p.posted.flatMap((m) => (m.type === 'delta' ? m.upsert : m.type === 'snapshot' ? Object.values(m.byConv).flat() : []));
+      expect(rows.filter((m) => m.attachment !== null)).toEqual([]);
+      expect(t.media.requests).toEqual([]);
+    });
+
+    it('progress reaches the page', async () => {
+      const { p } = await online();
+      sendFile(p, 1, new File([bytes()], 'photo.png'));
+      await waitFor(() => sentWithMedia(p) !== undefined, 'the sent message');
+      const progress = p.posted.filter((m) => m.type === 'progress');
+      expect(progress.length).toBeGreaterThan(0);
+      expect(progress.at(-1)).toEqual({ type: 'progress', clientMsgId: sentWithMedia(p)!.key, done: 6, total: 6 });
+    });
+
+    it('refuses an empty or oversize file without queueing it', async () => {
+      const { t, p, name } = await online();
+      sendFile(p, 1, new File([], 'empty.txt'));
+      const huge = new File([new Uint8Array(1)], 'huge.bin');
+      Object.defineProperty(huge, 'size', { value: MAX_UPLOAD_BYTES + 1 });
+      sendFile(p, 2, huge);
+      expect(await replyTo(p, 1)).toEqual({ type: 'reply', id: 1, ok: false, error: 'E_ATTACHMENT_UNREADABLE' });
+      expect(await replyTo(p, 2)).toEqual({ type: 'reply', id: 2, ok: false, error: 'E_ATTACHMENT_TOO_LARGE' });
+      expect(await t.outboxRows(name)).toEqual([]);
+    });
+
+    it('received messages carry the attachment', async () => {
+      const t = await setup({ history: new Map([[1, [{ seq: 1, body: '', attachment: { media_id: MEDIA_ID, name: 'cat.png', size: 2048, mime: 'image/png', sha256: 'a'.repeat(64) } }]]]) });
+      const p = t.peer();
+      t.attach(p);
+      await waitFor(() => viewOf(p.posted).length === 1, 'the message');
+      expect(viewOf(p.posted)[0]?.attachment).toEqual({ mediaId: MEDIA_ID, name: 'cat.png', size: 2048, kind: 'image' });
+    });
   });
 });

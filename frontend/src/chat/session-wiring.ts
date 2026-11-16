@@ -4,36 +4,45 @@ import type { Connect } from './adapters/server/socket';
 import { createClientIdClock } from './application/client-id';
 import { createMessageSubmission, type MessageSubmission } from './application/message-submission';
 import { createEngine, type Engine } from './adapters/server/engine';
-import { mediaBaseUrl } from './adapters/media/base-url';
-import type { MediaClient, MediaClientOptions } from './adapters/media/media-api';
-import type { UploadOptions } from './adapters/media/uploader';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionOpenUnavailable } from './application/session';
 import type { SessionIdentity, SessionResources } from './application/session-ports';
 import { RECENT_REQUESTS } from '../shared/limits';
 import { createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
-import type { AttachmentSourceRegistry } from './adapters/media/attachment-source-registry';
-import type { UploadManager, UploadManagerDeps } from './adapters/media/upload-manager';
+import type { UploadCoordinationDeps, UploadManager } from './adapters/media/upload-coordination';
 
 /** The only thing the wiring does to a session's source registry; each composition root owns the rest. */
 export interface SourceRegistry {
   clear(): void;
 }
 
-/** Everything the desktop composition root needs for uploads; the browser passes none (text only). */
-export interface AttachmentWiring {
-  sources(): AttachmentSourceRegistry;
-  /** Per session: the registry and `isCurrent` belong to the session being opened. */
-  inspect(sources: AttachmentSourceRegistry, isCurrent: () => boolean): SessionResources['inspectAttachment'];
-  createMediaClient(opts: MediaClientOptions): MediaClient;
-  /** Injected, not imported: the upload manager reads files, and the browser Worker bundle must stay free of Node modules. */
-  createUploads(deps: UploadManagerDeps): UploadManager;
-  upload(opts: UploadOptions): Promise<{ mediaId: string }>;
-  hash(file: string): Promise<string>;
-  statFile(file: string): Promise<{ isFile(): boolean; size: number }>;
+/** What a session hands the platform's upload manager; the platform adds how it reads sources and talks to media. */
+export interface SessionUploadDeps<S extends SourceRegistry> {
+  user: string;
+  device: string;
+  sources: S;
+  engine: UploadCoordinationDeps['engine'];
+  log: Logger;
+  isCurrent(): boolean;
+  progress(id: string, done: number, total: number): void;
+  schedule: UploadCoordinationDeps['schedule'];
+  now(): number;
+  /** Media refused an upload because the account session ended: the session signs out. */
+  sessionEnded(): void;
 }
 
-export interface SessionWiringDeps {
+/** A platform's uploads: `S` is its source registry (paths on the desktop, Blobs in the browser). Without one, chat is text only. */
+export interface AttachmentWiring<S extends SourceRegistry = SourceRegistry> {
+  sources(): S;
+  /** Per session: the registry and `isCurrent` belong to the session being opened. */
+  inspect(sources: S, isCurrent: () => boolean): SessionResources['inspectAttachment'];
+  /** Injected, not imported: each platform's upload manager reads its own sources, and the browser Worker bundle must stay free of Node modules. */
+  createUploads(deps: SessionUploadDeps<S>): UploadManager;
+  /** HELLO_OK.media → the base this platform's media client is given, or null (media off, chat unaffected). */
+  mediaBase(raw: string | undefined): string | null;
+}
+
+export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
   openStore(sources: SourceRegistry): Promise<ChatPersistence>;
   connect: Connect;
   /** A valid access token for the chat server's HELLO; rejects with a `code` (`session_ended` ends the session). */
@@ -42,7 +51,7 @@ export interface SessionWiringDeps {
   onSignedOut?(): void;
   /** Replaces the TCP client wholesale; the desktop runtime's tests inject theirs here. */
   createClient?(opts: ClientOptions): ChatClient;
-  attachments?: AttachmentWiring;
+  attachments?: AttachmentWiring<S>;
   log: Logger;
   post(message: FromChat): void;
   schedule(fn: () => void, ms: number): () => void;
@@ -74,7 +83,7 @@ type Uploads = Pick<UploadManager, 'kick' | 'abort' | 'stop' | 'failAll' | 'rese
 
 const NO_UPLOADS: Uploads = { kick: () => undefined, abort: () => undefined, stop: () => undefined, failAll: () => undefined, resetAttempts: () => undefined };
 
-export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
+export function createSessionResources<S extends SourceRegistry>(deps: SessionWiringDeps<S>): SessionOpener {
   const makeClient = deps.createClient ?? createChatClientCore;
   const { now, schedule, attachments } = deps;
 
@@ -128,6 +137,13 @@ export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
     let client: ChatClient | null = null;
     let applicationEngine: Engine | null = null;
     let submission: MessageSubmission | null = null;
+    let signedOut = false;
+    // The client and an upload refused with 401 can both report the end of the session; the host hears it once.
+    const signOut = () => {
+      if (signedOut || !isCurrent()) return;
+      signedOut = true;
+      deps.onSignedOut?.();
+    };
     const store = createPersistenceCoordinator({ persistence, initial: restored,
       capture: () => ({ convs: applicationEngine?.convs ?? restored.convs, outbox: applicationEngine?.outbox ?? restored.outbox, ids }),
       recover: (convId, cursor) => applicationEngine?.recoverCursor(convId, cursor),
@@ -165,24 +181,21 @@ export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
       clock,
       ids,
       recentLimit: RECENT_REQUESTS,
-      queue: (entry) => engine.queueSend(entry),
+      queue: (entry, refused) => engine.queueSend(entry, refused),
     });
     submission = messageSubmission;
     const uploads: Uploads = media
       ? media.wiring.createUploads({
           user,
           device,
+          sources: media.sources,
           engine,
-          resolveSource: (source) => media.sources.resolve(source),
           log: deps.log,
           isCurrent: () => current !== null && isCurrent(),
           progress: (clientMsgId, done, total) => deps.post({ type: 'uploadProgress', clientMsgId, done, total }),
-          makeMedia: media.wiring.createMediaClient,
-          upload: media.wiring.upload,
-          hash: media.wiring.hash,
-          statFile: media.wiring.statFile,
           schedule,
           now,
+          sessionEnded: signOut,
         })
       : NO_UPLOADS;
     client = makeClient({
@@ -194,13 +207,13 @@ export function createSessionResources(deps: SessionWiringDeps): SessionOpener {
       connect: deps.connect,
       onState: (state, node, mediaUrl) => {
         if (!isCurrent()) return;
-        if (state === 'signedOut') { deps.onSignedOut?.(); return; }
+        if (state === 'signedOut') { signOut(); return; }
         // 'syncing' and 'online' come from the engine's phase; the client only knows the socket.
         if (state !== 'offline' && state !== 'connecting' && state !== 'syncing') return;
         conn.state = state;
         conn.node = state === 'syncing' ? node : null;
-        conn.mediaBase = state === 'syncing' ? mediaBaseUrl(mediaUrl) : null;
-        if (mediaUrl !== undefined && conn.mediaBase === null) deps.log.warn('chat.media_base_refused', { media: mediaUrl.slice(0, 256) });
+        conn.mediaBase = state === 'syncing' && media ? media.wiring.mediaBase(mediaUrl) : null;
+        if (media && mediaUrl !== undefined && conn.mediaBase === null) deps.log.warn('chat.media_base_refused', { media: mediaUrl.slice(0, 256) });
         if (state === 'syncing' && conn.mediaBase) uploads.kick(conn.mediaBase);
         else if (state === 'syncing') uploads.failAll();
         else uploads.abort();

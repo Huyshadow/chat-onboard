@@ -25,18 +25,21 @@ export interface AttachmentViewProps {
   progress: UploadProgress | undefined;
   onSave(mediaId: string): void;
   onLoad(): void;
+  /** Where media is loaded from: `media://` on the desktop (the default), `/api/media/…` in the browser. */
+  urlFor?: ((mediaId: string) => string | null) | undefined;
+  saveLabel?: string | undefined;
 }
 
-export function AttachmentView({ attachment, state, onlineEpoch, progress, onSave, onLoad }: AttachmentViewProps) {
+export function AttachmentView({ attachment, state, onlineEpoch, progress, onSave, onLoad, urlFor, saveLabel = 'Save as…' }: AttachmentViewProps) {
   // A media:// error (offline, or not ours any more) shows as a plain row instead of a broken image. <img>
   // cannot tell a 404 from a 502, so every reconnect clears it and the element is mounted afresh.
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => setFailed(false), [onlineEpoch]);
-  const view = displayFor(attachment, failed, state);
+  const view = displayFor(attachment, failed, state, urlFor);
   const save = attachment.mediaId ? (
     <button type="button" className="chat-link chat-save" onClick={() => onSave(attachment.mediaId!)}>
-      Save as…
+      {saveLabel}
     </button>
   ) : null;
   // After the commit, not in the load handler: the placeholder only takes the media's real size once
@@ -90,7 +93,7 @@ export function AttachmentView({ attachment, state, onlineEpoch, progress, onSav
             {view.mediaId && ' · '}
             {view.mediaId && (
               <button type="button" className="chat-link" onClick={() => onSave(view.mediaId!)}>
-                Save as…
+                {saveLabel}
               </button>
             )}
           </span>

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createMediaBridge } from '../../../scripts/web/media-bridge';
 import { parseServerList } from '../../../scripts/web/relay';
 import { startWebServer } from '../../../scripts/web/server';
 import { AuthError, type AuthClient, type TokenSet } from '../../../src/chat/adapters/auth/auth-client';
@@ -213,5 +214,31 @@ describe('browser media bridge', () => {
       expect((await fetch(`${web.url}/api/config`)).status).toBe(200);
     }
     expect(upstream.seen).toHaveLength(0);
+  });
+});
+
+describe('media bridge identity', () => {
+  it("keeps the auth bridge's cookies when the token call fails", async () => {
+    const rotated = 'deskflow_rt=refresh-2; Path=/api; HttpOnly';
+    const cleared = 'deskflow_rt=; Path=/api; Max-Age=0';
+    const media = createMediaBridge({
+      base: 'http://127.0.0.1:1',
+      bridge: {
+        async session() { return { status: 200, body: { user: { id: 'alice' }, device: 'web-1' }, cookies: [rotated] }; },
+        async token() { return { status: 403, body: { error: 'device_revoked' }, cookies: [cleared] }; },
+      },
+      fetch: () => { throw new Error('no upstream call is expected'); },
+    });
+    const server = createServer((req, res) => { void media.handle(req, res, new URL(req.url!, 'http://web'), { refresh: 'refresh-1', device: 'web-1' }); });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/media/${ID}/status`);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: 'unavailable' });
+      expect(res.headers.getSetCookie()).toEqual([rotated, cleared]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

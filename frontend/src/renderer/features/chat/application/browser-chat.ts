@@ -4,8 +4,17 @@ import type { BrowserChatAccess } from './chat-access';
 export type BrowserAction =
   | { type: 'configure'; user: string }
   | { type: 'send'; body: string }
+  /** `body` is the caption (the draft); the file is the pick, queued by the Worker. */
+  | { type: 'sendFile'; file: File; body: string }
+  | { type: 'discard'; clientMsgId: string }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'signOut' };
+
+/** How much of an upload the Worker has sent; the same shape the thread draws a bar from. */
+export interface BrowserUploadProgress {
+  done: number;
+  total: number;
+}
 
 export interface BrowserChatView {
   snapshot: ChatViewSnapshot;
@@ -16,6 +25,8 @@ export interface BrowserChatView {
   error: string | null;
   outage: string | null;
   busy: boolean;
+  /** By clientMsgId, for the rows still uploading. A new map on every change. */
+  progress: ReadonlyMap<string, BrowserUploadProgress>;
 }
 
 export interface BrowserChatDeps {
@@ -26,6 +37,8 @@ export interface BrowserChatDeps {
   /** The conversations the account directory lists: one the worker has not heard of yet (a new chat) is still real. */
   directoryIds(): ReadonlySet<number>;
   initialSelected?: number;
+  /** The words for an error code the Worker answered with (`E_ATTACHMENT_TOO_LARGE`); a message that is not a code is shown as it is. */
+  errorText?(code: string): string;
 }
 
 export interface BrowserChatCoordinator {
@@ -50,14 +63,32 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   let disposed = false;
   // An uncertain send (a timeout) may still have gone through; retrying the same text reuses its key.
   let sendKey: { convId: number; body: string; requestKey: string } | null = null;
+  // The same for a file: retrying the same pick (the same File object) reuses its key, so a retry after a timeout cannot queue it twice.
+  let fileKey: { convId: number; body: string; file: File; requestKey: string } | null = null;
+  let progress: ReadonlyMap<string, BrowserUploadProgress> = new Map();
 
-  const publish = () => deps.publish({ snapshot, loaded: deps.access.loaded(), selected, error, outage, busy });
+  const publish = () => deps.publish({ snapshot, loaded: deps.access.loaded(), selected, error, outage, busy, progress });
   const apply = (next: ChatViewSnapshot) => {
     snapshot = next;
+    // Progress belongs to a message that is still uploading; once it is queued, sent or dropped the bar is gone.
+    // Every conversation counts, not only the selected one: a file keeps uploading while another chat is open.
+    const uploading = new Set(deps.access.loaded().filter((m) => m.state === 'uploading').map((m) => m.key));
+    if ([...progress.keys()].some((key) => !uploading.has(key))) progress = new Map([...progress].filter(([key]) => uploading.has(key)));
     // A selection stays while either source knows it, and is cleared (never moved to another chat) when neither does.
     if (selected !== undefined && !next.conversations.includes(selected) && !deps.directoryIds().has(selected)) selected = undefined;
   };
-  const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+  const message = (err: unknown, fallback: string) => {
+    const text = err instanceof Error ? err.message : fallback;
+    return deps.errorText && /^E_[A-Z_]+$/.test(text) ? deps.errorText(text) : text;
+  };
+  const stopProgress = deps.access.onProgress?.(({ clientMsgId, done, total }) => {
+    if (disposed) return;
+    const next = new Map(progress);
+    if (done >= total) next.delete(clientMsgId);
+    else next.set(clientMsgId, { done, total });
+    progress = next;
+    publish();
+  });
 
   return {
     async poll() {
@@ -81,6 +112,12 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         if (selected === undefined) return false;
         if (!sendKey || sendKey.convId !== selected || sendKey.body !== action.body) sendKey = { convId: selected, body: action.body, requestKey: deps.newRequestKey() };
         wire = { type: 'send', ...sendKey };
+      } else if (action.type === 'sendFile') {
+        if (selected === undefined) return false;
+        if (!fileKey || fileKey.convId !== selected || fileKey.body !== action.body || fileKey.file !== action.file) {
+          fileKey = { convId: selected, body: action.body, file: action.file, requestKey: deps.newRequestKey() };
+        }
+        wire = { type: 'sendFile', convId: fileKey.convId, body: fileKey.body, requestKey: fileKey.requestKey, file: fileKey.file };
       } else wire = action;
       working = true;
       epoch++;
@@ -93,6 +130,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         apply(next);
         outage = null;
         if (action.type === 'signOut' || action.type === 'configure' || action.type === 'send') sendKey = null;
+        if (action.type === 'signOut' || action.type === 'configure' || action.type === 'sendFile') fileKey = null;
         return true;
       } catch (err) {
         if (!disposed) error = message(err, 'Chat request failed.');
@@ -106,12 +144,14 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     selectConversation(convId) {
       selected = convId;
       sendKey = null;
+      fileKey = null;
       // A poll already in flight asked for the previous conversation; its answer must not replace this one.
       epoch++;
       publish();
     },
     dispose() {
       disposed = true;
+      stopProgress?.();
     },
   };
 }

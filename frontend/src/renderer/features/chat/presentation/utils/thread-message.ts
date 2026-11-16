@@ -2,8 +2,8 @@ import type { ChatViewMessage } from '@shared/domain/chat-view';
 import type { ViewAttachment, ViewMessage } from '@renderer/features/chat/application/history-model';
 import { rowKey } from './model';
 
-/** A desktop attachment is drawn in the row; the browser only names it, since it can't open media yet. */
-export type ThreadAttachment = { kind: 'media'; attachment: ViewAttachment } | { kind: 'elsewhere'; name: string };
+/** An attachment drawn in the row, on the desktop and in the browser alike. */
+export type ThreadAttachment = { kind: 'media'; attachment: ViewAttachment };
 
 /** One message row as the shared thread components draw it, whichever app it came from. */
 export interface ThreadMessage {
@@ -52,6 +52,6 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     body: m.body,
     ts: m.ts,
     state: m.state,
-    attachment: m.attachment !== null ? { kind: 'elsewhere', name: m.attachment } : null,
+    attachment: m.attachment !== null ? { kind: 'media', attachment: m.attachment } : null,
   };
 }

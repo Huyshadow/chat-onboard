@@ -1,5 +1,5 @@
 import type { OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
-import type { ChatViewState } from '@shared/domain/chat-view';
+import type { ChatViewAttachment, ChatViewState } from '@shared/domain/chat-view';
 import type { ChatEngine } from './chat-engine';
 
 export type WebSessionEngine = Pick<ChatEngine, 'convs' | 'outbox' | 'queueSend' | 'retry'>;
@@ -26,6 +26,8 @@ export interface WebSessionDeps {
   connection(): { state: ChatViewState; node: string | null };
   /** Releases the transport; the application calls it at most once. */
   stop(): void;
+  /** How the page draws an attachment of this mime (`attachmentKind` from `@shared/media`). Without it every file is offered as a download, never drawn inline. */
+  attachmentKind?(mime: string): ChatViewAttachment['kind'];
 }
 
 export type WebQueuedSend = Omit<OutboxEntry, 'state'>;

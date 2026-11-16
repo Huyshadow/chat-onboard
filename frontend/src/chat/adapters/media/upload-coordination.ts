@@ -24,6 +24,8 @@ export interface UploadCoordinationDeps {
   upload(opts: UploadOptions): Promise<{ mediaId: string }>;
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
+  /** An upload was refused because the account session ended (media answered 401). */
+  sessionEnded?(): void;
 }
 
 /** What differs: where the bytes of an attachment source come from. `S` is the resolved source (a path, a Blob). */
@@ -68,6 +70,8 @@ export function coordinateUploads<S>(deps: UploadCoordinationDeps, io: UploadSou
         return { ok: true, mediaId: result.mediaId };
       } catch (err) {
         const reason = err instanceof MediaError ? err.kind : 'io';
+        // Sign out now, not once the failed outcome is saved: a store that can't save it must not keep the session open.
+        if (reason === 'session_ended') deps.sessionEnded?.();
         return { ok: false, retryable: reason === 'unavailable', reason };
       }
     },
@@ -76,7 +80,9 @@ export function coordinateUploads<S>(deps: UploadCoordinationDeps, io: UploadSou
     now: deps.now,
     onRetry: (id, attempt) => deps.log.child({ clientMsgId: id }).warn('chat.upload_retry', { attempt: attempt - 1 }),
     onUploaded: (id) => deps.log.child({ clientMsgId: id }).info('chat.upload_done'),
-    onFailed: (id, reason) => deps.log.child({ clientMsgId: id }).warn('chat.upload_failed', { reason }),
+    onFailed: (id, reason) => {
+      deps.log.child({ clientMsgId: id }).warn('chat.upload_failed', { reason });
+    },
   });
   return {
     kick(next) { base = next; coordinator.kick(Boolean(next && deps.isCurrent())); },

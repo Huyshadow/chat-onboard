@@ -24,6 +24,8 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
   const uploads = new Map<string, Upload>();
   const shared = new Set<string>();
   const seen: { method: string; url: string; headers: http.IncomingHttpHeaders }[] = [];
+  /** Every chunk PUT the service accepted, in order, so a spec can tell a resumed upload from a restarted one. */
+  const stored: { mediaId: string; index: number }[] = [];
   const faults = {
     loseChunkAtComplete: null as number | null,
     corruptAtComplete: false,
@@ -32,6 +34,8 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
     redirect: false,
     hugeJson: false,
     ignoreRange: false,
+    /** Holds each chunk PUT (served over HTTP only) until the promise settles, so a spec can act mid-upload. A PUT whose caller left meanwhile is dropped unstored. */
+    beforeChunk: null as ((index: number) => Promise<void>) | null,
   };
   const send = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), {
     status, headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
@@ -67,6 +71,7 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
       const index = Number(n);
       if (sha(body) !== req.headers['x-chunk-sha256']) return send(422, { code: 'bad_request' });
       u.chunks.set(index, body);
+      stored.push({ mediaId: id!, index });
       return send(204);
     }
     if (action === 'complete') {
@@ -117,6 +122,11 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
     } catch {
       return; // the caller gave up mid-body
     }
+    const chunk = req.method === 'PUT' ? /\/chunks\/(\d+)$/.exec(req.url!) : null;
+    if (chunk && faults.beforeChunk) {
+      await faults.beforeChunk(Number(chunk[1]));
+      if (res.destroyed || req.socket.destroyed) return;
+    }
     const response = handle({ method: req.method!, url: req.url!, headers: req.headers }, Buffer.concat(parts));
     if (!response) return;
     res.writeHead(response.status, headerRecord(response.headers));
@@ -127,6 +137,6 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
     const u = uploads.get(mediaId);
     return u?.data ? { size: u.size, sha256: u.sha256, mime: u.mime, name: u.name } : null;
   };
-  return { server, fetch, uploads, seen, faults, record, shared };
+  return { server, fetch, uploads, seen, stored, faults, record, shared };
 }
 

@@ -6,9 +6,14 @@ import { avatarInitial, hueOf } from '../../utils/model';
 
 export interface RowActions {
   retry(clientMsgId: string): void;
-  /** Only the desktop can drop a failed message; without it the row offers Retry alone. */
+  /** Drops a failed message; without it the row offers Retry alone. */
   discard?(clientMsgId: string): void;
-  save?(mediaId: string): void;
+  /** The desktop saves through a dialog; the browser downloads, so it also needs the name. */
+  save?(mediaId: string, name: string): void;
+  /** Where media loads from; the desktop's `media://` when absent. */
+  mediaUrl?(mediaId: string): string | null;
+  /** The save button's text; "Save as…" when absent. */
+  saveLabel?: string;
   onMediaLoad?(): void;
 }
 
@@ -42,9 +47,8 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
         <div className="chat-bubble">
           <span className={named ? 'chat-meta chat-sender' : 'chat-meta chat-sender sr-only'}>{m.mine ? 'You' : m.sender}</span>
           {m.attachment?.kind === 'media' && (
-            <AttachmentView attachment={m.attachment.attachment} state={m.state} onlineEpoch={onlineEpoch} progress={progress} onSave={actions.save ?? noop} onLoad={actions.onMediaLoad ?? noop} />
+            <AttachmentView attachment={m.attachment.attachment} state={m.state} onlineEpoch={onlineEpoch} progress={progress} onSave={(mediaId) => actions.save?.(mediaId, m.attachment!.attachment.name)} onLoad={actions.onMediaLoad ?? noop} urlFor={actions.mediaUrl} saveLabel={actions.saveLabel} />
           )}
-          {m.attachment?.kind === 'elsewhere' && <small className="chat-meta">Attachment: {m.attachment.name} (open in desktop)</small>}
           {m.body !== '' && <span className="chat-body">{m.body}</span>}
           <span className="chat-stamp">
             <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>

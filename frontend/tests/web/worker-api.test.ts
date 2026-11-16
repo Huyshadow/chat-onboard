@@ -7,7 +7,7 @@ import type { OutboxEntry, StoredMessage } from '../../src/shared/domain/chat-do
 import { MAX_SNAPSHOT_MESSAGES } from '../../src/shared/limits';
 import { SESSION_ENDED } from '../../src/shared/domain/auth-copy';
 import { SIGNED_OUT } from '../../src/shared/web-chat';
-import type { FromWorker, ToWorker } from '../../src/shared/web-worker-protocol';
+import { FromWorker, ToWorker } from '../../src/shared/web-worker-protocol';
 
 class FakeWorker extends EventTarget {
   posted: ToWorker[] = [];
@@ -236,5 +236,31 @@ describe('worker chat api', () => {
     worker.emit(null);
     expect((await api.snapshot(1)).messages.map((m) => m.key)).toEqual(['1:1']);
     expect(seen).toEqual([]);
+  });
+  it('sendFile posts the File untouched, and the Worker schema accepts it', () => {
+    const { worker, api } = setup();
+    const file = new File([new Uint8Array([1, 2, 3])], 'photo.png');
+    void api.action({ type: 'sendFile', convId: 1, body: '', requestKey: 'k1', file }, 1);
+    const posted = worker.posted[0] as Extract<ToWorker, { type: 'action' }>;
+    expect(posted.action).toMatchObject({ type: 'sendFile', convId: 1, body: '', requestKey: 'k1' });
+    expect((posted.action as Extract<typeof posted.action, { type: 'sendFile' }>).file).toBe(file);
+    const parsed = ToWorker.safeParse(posted);
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.type === 'action' && parsed.data.action.type === 'sendFile' && parsed.data.action.file).toBe(file);
+    expect(ToWorker.safeParse({ ...posted, action: { ...posted.action, file: 'not a file' } }).success).toBe(false);
+    expect(ToWorker.safeParse({ ...posted, action: { ...posted.action, file: new Blob([]) } }).success).toBe(false);
+  });
+
+  it('accepts progress and an uploading message with its attachment', async () => {
+    const { worker, api } = setup();
+    const seen: Extract<FromWorker, { type: 'progress' }>[] = [];
+    api.onProgress((p) => seen.push(p));
+    const uploading: ChatViewMessage = { ...pendingView('p1'), state: 'uploading', attachment: { mediaId: null, name: 'photo.png', size: 3, kind: 'image' } };
+    expect(FromWorker.safeParse({ type: 'delta', upsert: [uploading], remove: [] }).success).toBe(true);
+    worker.emit(snapshotMessage([view(stored(1))]));
+    worker.emit({ type: 'delta', upsert: [uploading], remove: [] });
+    worker.emit({ type: 'progress', clientMsgId: 'p1', done: 2, total: 5 });
+    expect((await api.snapshot(1)).messages.at(-1)).toEqual(uploading);
+    expect(seen).toEqual([{ type: 'progress', clientMsgId: 'p1', done: 2, total: 5 }]);
   });
 });

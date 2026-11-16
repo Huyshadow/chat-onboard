@@ -2,18 +2,23 @@ import type { Logger } from '../platform/logger';
 import type { StoredMessage, OutboxEntry } from '../shared/domain/chat-domain';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
+import { attachmentKind, MAX_UPLOAD_BYTES, mimeForName } from '../shared/media';
 import type { FromWorker, ToWorker } from '../shared/web-worker-protocol';
 import { AuthError } from './adapters/auth/auth-client';
+import { mediaBaseUrl } from './adapters/media/base-url';
+import { createBrowserUploadManager } from './adapters/media/browser-upload-manager';
+import { createBrowserMediaClient, type BrowserMediaClientOptions } from './adapters/media/media-api';
+import { uploadFile, type MediaApi } from './adapters/media/uploader';
 import type { ChatAddress } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
-import { createBlobSourceRegistry } from './adapters/storage/blob-source-registry';
+import { createBlobSourceRegistry, type BlobSourceRegistry } from './adapters/storage/blob-source-registry';
 import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
 import { openIndexedDbStore, type IndexedDbStore } from './adapters/storage/indexeddb-store';
 import type { FromChat } from './adapters/port/port-protocol';
 import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
-import { createSessionResources } from './session-wiring';
+import { createSessionResources, type AttachmentWiring } from './session-wiring';
 
 export interface BrowserRuntimeDeps {
   post(m: FromWorker): void;
@@ -31,6 +36,8 @@ export interface BrowserRuntimeDeps {
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
   newId(): string;
+  /** The media client uploads go through; tests hand theirs a fake fetch. */
+  createMediaClient?(opts: BrowserMediaClientOptions): MediaApi;
 }
 
 /** Bursts of `changed` collapse into one read of the store: one delta per interval, not one per message. */
@@ -61,6 +68,8 @@ interface Holding {
   device: string | null;
   /** Set once teardown starts; nothing is posted to the page after that except by teardown itself. */
   closing: boolean;
+  /** The Blobs of this tenure's attachments: files the page picked, and every blob a store load restores. */
+  readonly sources: BlobSourceRegistry;
   store: IndexedDbStore | null;
   /** The store opened before the session starts, handed to the session's first `openStore`. */
   preopened: IndexedDbStore | null;
@@ -79,15 +88,34 @@ interface Holding {
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
 
 function mapSent(m: StoredMessage): ChatViewMessage {
-  return { key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent', attachment: m.attachment?.name ?? null };
+  const a = m.attachment;
+  return {
+    key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
+    attachment: a ? { mediaId: a.mediaId, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
+  };
 }
 
 function mapPending(e: OutboxEntry, user: string): ChatViewMessage {
-  return { key: e.clientMsgId, convId: e.convId, seq: null, sender: user, body: e.body, ts: e.ts, state: e.state === 'failed' ? 'failed' : 'pending', attachment: null };
+  const a = e.attachment;
+  return {
+    key: e.clientMsgId, convId: e.convId, seq: null, sender: user, body: e.body, ts: e.ts, state: e.state === 'failed' || e.state === 'uploading' ? e.state : 'pending',
+    attachment: a ? { mediaId: a.mediaId ?? null, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
+  };
+}
+
+/** Why a session refused a command, as the page's error code (or the line it shows as is). */
+function refusal(err: SessionFailure): string {
+  switch (err.reason) {
+    case 'mediaUnavailable': return 'E_MEDIA_UNAVAILABLE';
+    case 'attachmentUnreadable': return 'E_ATTACHMENT_UNREADABLE';
+    case 'notSaved': return 'E_ATTACHMENT_NOT_SAVED';
+    default: return 'Chat is not connected.';
+  }
 }
 
 export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   const { post, locks, idb, log, schedule, now } = deps;
+  const makeMedia = deps.createMediaClient ?? createBrowserMediaClient;
   // Names this bridge's chat servers in the lock and the local session store: the same account on another bridge is another session.
   const serverLabel = deps.servers.map((a) => `${a.host}:${a.port}`).join(',');
   let identity: { user: string; server: string } | null = null;
@@ -238,7 +266,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   // ---- the writer's tenure ------------------------------------------------------------------------------
 
   function openStore(h: Holding, dbName: string): Promise<IndexedDbStore> {
-    return openIndexedDbStore({ idb, keyRange: deps.keyRange, dbName, sources: createBlobSourceRegistry(), log, fenced: true }).then((store) => {
+    return openIndexedDbStore({ idb, keyRange: deps.keyRange, dbName, sources: h.sources, log, fenced: true }).then((store) => {
       h.unwatchStore?.();
       h.store = store;
       h.unwatchStore = store.onClosed(() => storeClosed(h, store));
@@ -277,6 +305,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     if (h.closing) return;
     if (message.type === 'changed') {
       changed(h, message.convId);
+    } else if (message.type === 'uploadProgress') {
+      post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
     } else if (message.type === 'status') {
       if (message.state === 'unavailable') status('error', { message: 'Chat storage is unavailable.' });
       else {
@@ -327,6 +357,18 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       if (h.closing) return;
       post({ type: 'snapshot', snapshot: snapshotOf(h, byConv), byConv });
       status('connecting');
+      const attachments: AttachmentWiring<BlobSourceRegistry> = {
+        sources: () => h.sources,
+        inspect: (sources, isCurrent) => async (file) => {
+          const blob = sources.resolve(file.source);
+          return blob?.size === file.size && isCurrent() ? { ...file } : null;
+        },
+        createUploads: ({ sources, user: _user, device: _device, ...session }) =>
+          createBrowserUploadManager({ ...session, resolveBlob: (source) => sources.resolve(source), makeMedia, upload: uploadFile }),
+        // The page's own origin forwards /api/media to the media service the chat server named; relative, so it
+        // resolves against the Worker's origin.
+        mediaBase: (raw) => (mediaBaseUrl(raw) !== null ? '/api' : null),
+      };
       const wiring = createSessionResources({
         openStore: async () => {
           if (h.preopened) {
@@ -339,6 +381,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         connect: deps.connect,
         getToken: deps.getToken,
         onSignedOut: () => { void signOut(false, 'signedOut'); },
+        attachments,
         log,
         post: (message) => onChat(h, message),
         schedule,
@@ -397,7 +440,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const h: Holding = {
-      user, server, release: () => release(), device: null, closing: false, store: null, preopened: null, unwatchStore: null,
+      user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
       resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, conn: { state: 'connecting', node: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
@@ -421,8 +464,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
 
   async function runAction(msg: Extract<ToWorker, { type: 'action' }>) {
     const reply = (ok: boolean, error?: string) => post({ type: 'reply', id: msg.id, ok, ...(error !== undefined && { error }) });
-    const application = holding?.application;
-    if (!application) {
+    const h = holding;
+    const application = h?.application;
+    if (!h || !application) {
       reply(false, identity ? 'Chat is open in another tab.' : 'Not signed in.');
       return;
     }
@@ -433,15 +477,30 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         if (!body) { reply(false, 'Message is empty.'); return; }
         await application.execute({ op: 'send', convId: action.convId, body, requestKey: action.requestKey });
         reply(true);
+      } else if (action.type === 'sendFile') {
+        // The page refuses these first; this is the second line.
+        const { file } = action;
+        if (file.size === 0) { reply(false, 'E_ATTACHMENT_UNREADABLE'); return; }
+        if (file.size > MAX_UPLOAD_BYTES) { reply(false, 'E_ATTACHMENT_TOO_LARGE'); return; }
+        const source = h.sources.register(file);
+        await application.execute({
+          op: 'attach', convId: action.convId, body: action.body.trim(), requestKey: action.requestKey,
+          file: { source, name: file.name, size: file.size, mime: mimeForName(file.name) },
+        });
+        reply(true);
       } else if (action.type === 'retry') {
         const result = await application.execute({ op: 'retry', clientMsgId: action.clientMsgId });
         if ('retried' in result && result.retried) reply(true);
         else reply(false, 'Nothing to retry.');
+      } else if (action.type === 'discard') {
+        const result = await application.execute({ op: 'discard', clientMsgId: action.clientMsgId });
+        if ('discarded' in result && result.discarded) reply(true);
+        else reply(false, 'Nothing to discard.');
       } else {
         reply(false, 'Use attach and signOut instead.');
       }
     } catch (err) {
-      if (err instanceof SessionFailure) reply(false, 'Chat is not connected.');
+      if (err instanceof SessionFailure) reply(false, refusal(err));
       else { log.error('chat.request_failed', { err }); reply(false, 'Chat request failed.'); }
     }
   }

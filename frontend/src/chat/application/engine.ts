@@ -1,6 +1,7 @@
 import { backoffDelay } from './backoff';
 import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatEngine, ChatEngineDeps, ChatEngineState } from './chat-engine';
+import { StorageFull } from './persistence';
 
 function conv(convs: Map<number, ConvState>, id: number): ConvState {
   let c = convs.get(id);
@@ -336,7 +337,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       requestSync(convId);
     },
 
-    async queueSend(e) {
+    async queueSend(e, refused) {
       if (!isCurrent()) return false;
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
       const existing = outbox.get(e.clientMsgId);
@@ -350,6 +351,16 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       let outcome: unknown = saved;
       if (saved instanceof Promise) {
         try { outcome = await saved; } catch { return false; }
+      }
+      if (outcome !== null && typeof outcome === 'object' && 'quota' in outcome && outcome.quota === true && unsaved.has(e.clientMsgId)) {
+        // No room for it (a browser refusing the file): never saved, so never sent. Take it back out, or every
+        // later save would carry it and be refused too.
+        outbox.delete(e.clientMsgId);
+        unsaved.delete(e.clientMsgId);
+        refused?.();
+        deps.persistState();
+        deps.changed(e.convId);
+        throw new StorageFull();
       }
       if (outcome === false || (outcome !== null && typeof outcome === 'object' && 'ok' in outcome && outcome.ok === false)) return false;
       if (!isCurrent()) return false;

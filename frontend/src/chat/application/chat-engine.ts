@@ -57,7 +57,11 @@ export interface ChatEngine {
   onConnected(): void;
   onDisconnected(): void;
   handle(event: ChatEvent): void;
-  queueSend(entry: Omit<OutboxEntry, 'state'>): Promise<boolean>;
+  /**
+   * Rejects with `StorageFull` when the store had no room for the new entry, which is then dropped. `refused` runs
+   * before the save that records the drop, so whatever the caller tied to the entry is released in that same save.
+   */
+  queueSend(entry: Omit<OutboxEntry, 'state'>, refused?: () => void): Promise<boolean>;
   /** Uploading entries hold their conversation's queue, so a caption-less text sent after a photo lands after it. */
   uploaded(clientMsgId: string, mediaId: string): boolean | Promise<boolean>;
   uploadFailed(clientMsgId: string): boolean | Promise<boolean>;

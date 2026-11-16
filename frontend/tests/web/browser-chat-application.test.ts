@@ -15,6 +15,7 @@ function deferred<T>() {
 
 function fixture(directoryIds: number[] = []) {
   const known = new Set(directoryIds);
+  const progressListeners = new Set<(p: { clientMsgId: string; done: number; total: number }) => void>();
   const held: ChatViewMessage[] = [];
   const snapshots: { convId: number | undefined; reply: ReturnType<typeof deferred<ChatViewSnapshot>> }[] = [];
   const actions: { action: ChatViewAction; convId: number | undefined; reply: ReturnType<typeof deferred<ChatViewSnapshot>> }[] = [];
@@ -23,12 +24,14 @@ function fixture(directoryIds: number[] = []) {
     snapshot: (convId) => { const reply = deferred<ChatViewSnapshot>(); snapshots.push({ convId, reply }); return reply.promise; },
     action: (action, convId) => { const reply = deferred<ChatViewSnapshot>(); actions.push({ action, convId, reply }); return reply.promise; },
     loaded: () => held,
+    onProgress: (cb) => { progressListeners.add(cb); return () => { progressListeners.delete(cb); }; },
   };
+  const emitProgress = (clientMsgId: string, done: number, total: number) => { for (const cb of progressListeners) cb({ clientMsgId, done, total }); };
   const views: BrowserChatView[] = [];
   let key = 0;
-  const coordinator = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: (v) => views.push(v), newRequestKey: () => `key-${++key}`, directoryIds: () => known });
+  const coordinator = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: (v) => views.push(v), newRequestKey: () => `key-${++key}`, directoryIds: () => known, errorText: (code) => `copy:${code}` });
   const last = () => views.at(-1)!;
-  return { coordinator, snapshots, actions, views, last, known, held };
+  return { coordinator, snapshots, actions, views, last, known, held, emitProgress, progressListeners };
 }
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -267,5 +270,102 @@ describe('browser chat coordinator', () => {
     f.snapshots[0]!.reply.resolve(online([1]));
     await p;
     expect(Object.keys(f.coordinator).sort()).toEqual(['act', 'dispose', 'poll', 'selectConversation']);
+  });
+
+  describe('attachments', () => {
+    const file = new File([new Uint8Array([1])], 'a.png');
+    const uploadingMsg = (key: string): ChatViewMessage => ({ key, convId: 1, seq: null, sender: 'alice', body: '', ts: 1, state: 'uploading', attachment: { mediaId: null, name: 'a.png', size: 1, kind: 'image' } });
+
+    async function open(f: ReturnType<typeof fixture>) {
+      f.coordinator.selectConversation(1);
+    }
+
+    it('sends a file with the caption, the open conversation and its own key', async () => {
+      const f = fixture();
+      await open(f);
+      const acting = f.coordinator.act({ type: 'sendFile', file, body: 'look' });
+      expect(f.actions[0]!.action).toEqual({ type: 'sendFile', convId: 1, body: 'look', requestKey: 'key-1', file });
+      f.actions[0]!.reply.resolve(online([1]));
+      expect(await acting).toBe(true);
+    });
+
+    it('reuses the key when the same pick is retried after a failure, and takes a new one after success', async () => {
+      const f = fixture();
+      await open(f);
+      const first = f.coordinator.act({ type: 'sendFile', file, body: '' });
+      f.actions[0]!.reply.reject(new Error('Chat request failed.'));
+      expect(await first).toBe(false);
+      const retry = f.coordinator.act({ type: 'sendFile', file, body: '' });
+      expect((f.actions[1]!.action as { requestKey: string }).requestKey).toBe('key-1');
+      f.actions[1]!.reply.resolve(online([1]));
+      await retry;
+      const next = f.coordinator.act({ type: 'sendFile', file, body: '' });
+      expect((f.actions[2]!.action as { requestKey: string }).requestKey).toBe('key-2');
+      f.actions[2]!.reply.resolve(online([1]));
+      await next;
+      // A different File is a different pick, even with the same name.
+      const other = f.coordinator.act({ type: 'sendFile', file: new File([new Uint8Array([1])], 'a.png'), body: '' });
+      expect((f.actions[3]!.action as { requestKey: string }).requestKey).toBe('key-3');
+      f.actions[3]!.reply.resolve(online([1]));
+      await other;
+    });
+
+    it('does nothing without an open conversation', async () => {
+      const f = fixture();
+      expect(await f.coordinator.act({ type: 'sendFile', file, body: '' })).toBe(false);
+      expect(f.actions).toHaveLength(0);
+    });
+
+    it('passes discard through', async () => {
+      const f = fixture();
+      const acting = f.coordinator.act({ type: 'discard', clientMsgId: 'k1' });
+      expect(f.actions[0]!.action).toEqual({ type: 'discard', clientMsgId: 'k1' });
+      f.actions[0]!.reply.resolve(online([1]));
+      await acting;
+    });
+
+    it('shows the copy for a Worker error code, and any other message as it is', async () => {
+      const f = fixture();
+      await open(f);
+      const first = f.coordinator.act({ type: 'sendFile', file, body: '' });
+      f.actions[0]!.reply.reject(new Error('E_ATTACHMENT_NOT_SAVED'));
+      await first;
+      expect(f.last().error).toBe('copy:E_ATTACHMENT_NOT_SAVED');
+      const second = f.coordinator.act({ type: 'send', body: 'x' });
+      f.actions[1]!.reply.reject(new Error('Chat is not connected.'));
+      await second;
+      expect(f.last().error).toBe('Chat is not connected.');
+    });
+
+    it('keeps upload progress by message, drops it when the upload finishes or the message leaves uploading', async () => {
+      const f = fixture();
+      f.emitProgress('p1', 2, 5);
+      f.emitProgress('p2', 1, 5);
+      expect(f.last().progress.get('p1')).toEqual({ done: 2, total: 5 });
+      f.emitProgress('p1', 5, 5);
+      expect(f.last().progress.has('p1')).toBe(false);
+      f.held.push({ ...uploadingMsg('p2'), state: 'pending' });
+      const polling = f.coordinator.poll();
+      f.snapshots[0]!.reply.resolve(online([1]));
+      await polling;
+      expect(f.last().progress.size).toBe(0);
+    });
+
+    it('keeps progress for a message that is still uploading across a poll', async () => {
+      const f = fixture();
+      f.emitProgress('p1', 2, 5);
+      f.held.push(uploadingMsg('p1'));
+      const polling = f.coordinator.poll();
+      f.snapshots[0]!.reply.resolve(online([1]));
+      await polling;
+      expect(f.last().progress.get('p1')).toEqual({ done: 2, total: 5 });
+    });
+
+    it('stops listening to progress when disposed', () => {
+      const f = fixture();
+      expect(f.progressListeners.size).toBe(1);
+      f.coordinator.dispose();
+      expect(f.progressListeners.size).toBe(0);
+    });
   });
 });

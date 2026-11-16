@@ -42,6 +42,8 @@ export interface BrowserChatAccess {
   action(action: ChatViewAction, convId?: number): Promise<ChatViewSnapshot>;
   /** Every message the page holds, all conversations, unsliced: what the list previews and the search read. */
   loaded(): readonly ChatViewMessage[];
+  /** Upload progress by clientMsgId, as the Worker posts it. */
+  onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
 }
 
 export type ChatAccess = DesktopChatAccess | BrowserChatAccess;

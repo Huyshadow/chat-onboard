@@ -1,10 +1,12 @@
 import { MessageSubmissionUnavailable } from './message-submission';
+import { StorageFull } from './persistence';
 import type { SessionCommand, SessionDeps, SessionIdentity, SessionReply, SessionResources } from './session-ports';
 
 export const STORE_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
 
 export class SessionFailure extends Error {
-  constructor(readonly reason: 'notConfigured' | 'unavailable' | 'mediaUnavailable' | 'attachmentUnreadable', readonly admission = false) {
+  /** `notSaved`: the store had no room for the message (a browser's storage quota); nothing was queued. */
+  constructor(readonly reason: 'notConfigured' | 'unavailable' | 'mediaUnavailable' | 'attachmentUnreadable' | 'notSaved', readonly admission = false) {
     super(reason);
   }
 }
@@ -176,6 +178,7 @@ export function createChatSession(deps: SessionDeps): ChatSession {
           return await dispatch(command, active);
         } catch (error) {
           if (error instanceof MessageSubmissionUnavailable) throw new SessionFailure('unavailable');
+          if (error instanceof StorageFull) throw new SessionFailure('notSaved');
           throw error;
         }
       });

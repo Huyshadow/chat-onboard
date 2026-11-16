@@ -45,6 +45,11 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
     if (busy || selected === undefined || !draft.trim()) return;
     if (await act({ type: 'send', body: draft.trim() })) setDraft('');
   }
+  // The draft rides along as the caption and is cleared only once the Worker has queued the file.
+  async function sendFile(file: File) {
+    if (busy || selected === undefined) return;
+    if (await act({ type: 'sendFile', file, body: draft.trim() })) setDraft('');
+  }
 
   const signedIn = snapshot.user !== null;
   const connection = outage ? 'bridge_unavailable' : snapshot.state;
@@ -76,7 +81,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         onThemeChange={changeTheme}
       >
         <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory}
-          controls={{ draft, setDraft, act, send }} />
+          controls={{ draft, setDraft, act, send, sendFile }} />
       </ChatShell>
     </main>
   );

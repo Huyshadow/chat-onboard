@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createClientIdClock } from '../../../src/chat/application/client-id';
+import { createChatEngine } from '../../../src/chat/application/engine';
 import { createMessageSubmission } from '../../../src/chat/application/message-submission';
+import { STORAGE_FULL, StorageFull } from '../../../src/chat/application/persistence';
 import type { OutboxEntry } from '../../../src/shared/domain/chat-domain';
 import { RECENT_REQUESTS } from '../../../src/shared/limits';
 
@@ -95,5 +97,46 @@ describe('message submission', () => {
     expect(t.ids.recent.has('old')).toBe(false);
     expect(t.ids.recent.has('request-0')).toBe(false);
     expect(t.ids.recent.has(`request-${RECENT_REQUESTS}`)).toBe(true);
+  });
+
+  it('keeps the request key when a save throws after the entry was queued', async () => {
+    let failures = 1;
+    const engine = createChatEngine({
+      user: 'bob', historyPageSize: 100, send: () => undefined, persistMessage: () => undefined, phase: () => undefined, changed: () => undefined,
+      persistState: () => { if (failures-- > 0) throw new Error('store went away'); return true; },
+    });
+    const ids = { last: 0, recent: new Map<string, string>() };
+    const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids, recentLimit: RECENT_REQUESTS, queue: (entry) => engine.queueSend(entry) });
+    await expect(submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).rejects.toThrow('store went away');
+    expect([...engine.outbox.keys()]).toEqual(['5000']);
+    await expect(submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '5000' });
+    expect([...engine.outbox.keys()]).toEqual(['5000']);
+  });
+
+  it('a quota refusal saves the request key as free, so a retry after a reload queues the message', async () => {
+    let disk = { recent: new Map<string, string>(), outbox: [] as string[] };
+    const open = (full: boolean) => {
+      const ids = { last: 0, recent: new Map(disk.recent) };
+      let refuse = full;
+      const engine = createChatEngine({
+        user: 'bob', historyPageSize: 100, send: () => undefined, persistMessage: () => undefined, phase: () => undefined, changed: () => undefined,
+        persistState: async () => {
+          if (refuse) { refuse = false; return STORAGE_FULL; }
+          disk = { recent: new Map(ids.recent), outbox: [...engine.outbox.keys()] };
+          return { ok: true };
+        },
+      });
+      const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids, recentLimit: RECENT_REQUESTS, queue: (entry, refused) => engine.queueSend(entry, refused) });
+      return { engine, submission };
+    };
+    const first = open(true);
+    await expect(first.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).rejects.toBeInstanceOf(StorageFull);
+    expect(disk.outbox).toEqual([]);
+    expect(disk.recent.has(KEY)).toBe(false);
+
+    const reloaded = open(false);
+    const { clientMsgId } = await reloaded.submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
+    expect([...reloaded.engine.outbox.keys()]).toEqual([clientMsgId]);
+    expect(disk.outbox).toEqual([clientMsgId]);
   });
 });

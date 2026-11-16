@@ -36,11 +36,28 @@ describe('fromViewMessage', () => {
 });
 
 describe('fromChatViewMessage', () => {
-  it('marks your own failed row as mine, retryable by key, with its attachment drawn elsewhere', () => {
-    expect(fromChatViewMessage(chat({ state: 'failed', attachment: 'cat.png' }), 'bob')).toEqual({
+  it('marks your own failed row as mine, retryable by key, with its attachment drawn as media', () => {
+    const attachment = { mediaId: null, name: 'cat.png', size: 3, kind: 'image' as const };
+    expect(fromChatViewMessage(chat({ state: 'failed', attachment }), 'bob')).toEqual({
       key: 'k1', clientMsgId: 'k1', mine: true, sender: 'bob', body: 'hi', ts: 0, state: 'failed',
-      attachment: { kind: 'elsewhere', name: 'cat.png' },
+      attachment: { kind: 'media', attachment },
     });
+  });
+
+  it('draws an attachment as media, keeping mediaId null while it uploads', () => {
+    const uploading = { mediaId: null, name: 'a.pdf', size: 9, kind: 'file' as const };
+    expect(fromChatViewMessage(chat({ state: 'uploading', sender: 'bob', attachment: uploading }), 'bob').attachment).toEqual({ kind: 'media', attachment: uploading });
+    const sent = { mediaId: 'm1', name: 'a.pdf', size: 9, kind: 'file' as const };
+    expect(fromChatViewMessage(chat({ seq: 2, attachment: sent }), 'bob').attachment).toEqual({ kind: 'media', attachment: sent });
+  });
+
+  it('takes the kind from the mime the Worker saw, never from the name', async () => {
+    const { attachmentKind } = await import('../../src/shared/media');
+    // The Worker builds the view attachment from the mime; an .png name with an svg mime is not drawn inline.
+    const kind = attachmentKind('image/svg+xml');
+    const view = fromChatViewMessage(chat({ seq: 2, attachment: { mediaId: 'm1', name: 'evil.png', size: 9, kind } }), 'bob');
+    expect(kind).toBe('file');
+    expect(view.attachment).toEqual({ kind: 'media', attachment: { mediaId: 'm1', name: 'evil.png', size: 9, kind: 'file' } });
   });
 
   it('marks nothing as mine before sign-in completes (user null)', () => {
