@@ -145,10 +145,14 @@ export function FramePicker({ disabled, mine, onTap, onClear }: ReactPickerProps
             </button>
           ))}
           {mine && (
-            <button type="button" role="menuitem" className="chat-link chat-react-clear" onClick={() => {
-              setOpen(false);
-              onClear();
-            }}>Remove my reactions</button>
+            // Zalo PC: a small round ✕ at the end of the bar, named by its tooltip.
+            <button type="button" role="menuitem" className="chat-react-clear" aria-label="Remove my reactions" title="Remove my reactions"
+              onClick={() => {
+                setOpen(false);
+                onClear();
+              }}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+            </button>
           )}
         </span>
       )}
