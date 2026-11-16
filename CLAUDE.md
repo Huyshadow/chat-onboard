@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 ## Secrets & DLP
-- Never write literal connection strings, credentials or DSNs (e.g. `postgres://user:pass@localhost:5432/db`) into plan files, docs or chat output.
+- Never write literal connection strings, credentials or DSNs (a `scheme://user:password@host/db` URL of any kind) into plan files, docs or chat output.
 - Refer to them by env var name only (e.g. `$DATABASE_URL`, defined in a gitignored `.env`).
 - If a plan file already contains one, replace it with the env var placeholder before doing anything else.
 - If a session gets DLP-blocked, start a fresh session. Retrying in the same context won't help.
