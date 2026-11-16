@@ -6,6 +6,7 @@ package reaction
 
 import (
 	"context"
+	"time"
 
 	"github.com/huydang/backend/internal/domain/reaction"
 )
@@ -22,8 +23,15 @@ type FrameStore interface {
 	Apply(ctx context.Context, a reaction.Actor, op reaction.ReactOp,
 		decide func(reaction.ReactState) reaction.Decision) (reaction.Decision, *reaction.Event, error)
 	// EventsAfter returns up to limit events of conv with after < event_seq <= through (through 0
-	// = no bound), in order, and the conversation's highest event_seq.
-	EventsAfter(ctx context.Context, conv, after, through int64, limit int) ([]reaction.Event, int64, error)
+	// = no bound), in order, the conversation's highest event_seq, and the highest event_seq the
+	// prune job has deleted (RC-30). Events start past that mark when after is below it. All three
+	// come from one snapshot, so a prune running meanwhile cannot open a gap in the page.
+	EventsAfter(ctx context.Context, conv, after, through int64, limit int) (events []reaction.Event, high, pruned int64, err error)
+	// PruneEvents deletes, per conversation, the oldest events up to the first one that must stay:
+	// one written at or after before, one whose outbox row is still there, or the newest (which
+	// keeps the high-water mark). At most batch events go per call; it returns how many did. The
+	// kept log has no holes, so its oldest event_seq - 1 is the pruned mark.
+	PruneEvents(ctx context.Context, before time.Time, batch int) (int64, error)
 	// IsMember: is user an active member of conv?
 	IsMember(ctx context.Context, conv int64, user string) (bool, error)
 	// Reacts returns the published catalogue, ordered by react id: what a client may put on a message.

@@ -66,6 +66,11 @@ func (f pgFixture) Recall(conv, seq int64) {
 		ClientMsgID: fmt.Sprintf("r-%d-%d", conv, seq), Kind: "recall", RefSeq: seq})
 }
 
+// Delivered drops conv's outbox rows, as a finished fan-out does.
+func (f pgFixture) Delivered(conv int64) {
+	f.exec(`DELETE FROM outbox WHERE conv_id = $1`, conv)
+}
+
 func (f pgFixture) Counts(ctx context.Context, conv, seq int64) ([]string, int64, error) {
 	var rev int64
 	if err := f.p.pgx.QueryRow(ctx, `SELECT COALESCE((SELECT reaction_revision FROM messages WHERE conv_id = $1 AND seq = $2), 0)`,

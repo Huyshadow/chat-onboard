@@ -138,6 +138,9 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
   };
   // Loaded in the background: a slow or restarting DB must not hold the session's start (the seeded six cover it).
   void catalogue?.reacts().then(learn, () => undefined);
+  // RC-30 reload state, used by reloadReacts below (declared before the engine that calls it).
+  const reloading = new Map<number, number>();
+  const owed = new Map<number, number>();
   const engine = createFrameEngine({
     actor: { userId: deps.user, deviceId: deps.device },
     server: link.server,
@@ -146,6 +149,7 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     random: deps.random ?? Math.random,
     convIds: [],
     reactKeyOf: (id) => keys.get(id) ?? null,
+    onEventsPruned: (convId) => reloadReacts(Number(convId), 0),
   });
   if (deps.onChange) engine.onReactsChange(deps.onChange);
   // Started but offline: nothing is sent until the socket says HELLO_OK.
@@ -166,6 +170,26 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     );
   }
 
+  // RC-30 reload: the events after a conversation's cursor were pruned, so its counts are read again from message
+  // SYNC, page after page from seq 0 (every message carries its counts). The chat engine acts only on the answer to
+  // its own cursor, so these pages only refresh counts. `reloading` holds the from_seq asked for; `owed` the pages a
+  // closed socket could not send or lost the answer to, asked for again on the next connect.
+  function reloadReacts(convId: number, fromSeq: number) {
+    if (deps.send(FrameType.Sync, { conv_id: convId, from_seq: fromSeq })) {
+      reloading.set(convId, fromSeq);
+      owed.delete(convId);
+    } else {
+      owed.set(convId, fromSeq);
+    }
+  }
+  function reloadPage(convId: number, fromSeq: number | undefined, messages: WireMessage[]) {
+    if (reloading.get(convId) !== fromSeq) return;
+    reloading.delete(convId);
+    // A page may be cut by size before it is full, so only an empty page ends the reload.
+    const last = messages.at(-1)?.seq;
+    if (last !== undefined) reloadReacts(convId, last);
+  }
+
   function observe(m: WireMessage, convId = m.conv_id) {
     addConversation(convId);
     if (m.reaction_revision !== undefined) {
@@ -184,6 +208,7 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
         return;
       case FrameType.SyncResult:
         for (const m of payload.messages ?? []) observe(m, payload.conv_id);
+        reloadPage(payload.conv_id, payload.from_seq, payload.messages ?? []);
         return;
       case FrameType.Ack:
         // This device's own message: the server delivers it to the user's other devices, not back here.
@@ -226,9 +251,12 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
         void engine.setOnline(true);
         // The react catalogue: asked for on every connect, kept for the picker and for drawing reacts.
         if (catalogue) deps.send(FrameType.Reacts, {});
+        for (const [convId, fromSeq] of [...owed]) reloadReacts(convId, fromSeq);
       };
       chat.onDisconnected = () => {
         void engine.setOnline(false);
+        for (const [convId, fromSeq] of reloading) owed.set(convId, fromSeq);
+        reloading.clear();
         link.disconnected();
         onDisconnected();
       };

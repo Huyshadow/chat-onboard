@@ -55,6 +55,9 @@ type EventPage struct {
 	Events    []reaction.Event
 	HighWater int64
 	HasMore   bool
+	// PrunedThrough (RC-30) is set when the events right after `after` were pruned: the page starts
+	// past it, and the caller has to reload reactions from message SYNC instead.
+	PrunedThrough int64
 }
 
 // EventsAfter returns the events of conv after `after`, up to `through` (0 = the current high
@@ -73,11 +76,14 @@ func (s *Service) EventsAfter(ctx context.Context, a reaction.Actor, conv, after
 	if limit <= 0 || limit > PageSize {
 		limit = PageSize
 	}
-	evs, high, err := s.d.Store.EventsAfter(ctx, conv, after, through, limit+1)
+	evs, high, pruned, err := s.d.Store.EventsAfter(ctx, conv, after, through, limit+1)
 	if err != nil {
 		return EventPage{}, fmt.Errorf("events after %d: %w", after, err)
 	}
 	page := EventPage{Events: evs, HighWater: high}
+	if after < pruned {
+		page.PrunedThrough = pruned
+	}
 	if len(evs) > limit {
 		page.Events, page.HasMore = evs[:limit], true
 	}

@@ -183,25 +183,34 @@ func writeReact(ctx context.Context, tx pgx.Tx, a reaction.Actor, op reaction.Re
 	return nil
 }
 
-// EventsAfter implements appreaction.FrameStore. The high-water mark is read first and bounds the
-// page when the caller gave none, so a page never holds an event past the mark it reports.
-func (f *Frames) EventsAfter(ctx context.Context, conv, after, through int64, limit int) ([]reaction.Event, int64, error) {
-	var high int64
-	if err := f.p.pgx.QueryRow(ctx,
-		`SELECT COALESCE(max(event_seq), 0) FROM observation_events WHERE conv_id = $1`, conv).Scan(&high); err != nil {
-		return nil, 0, err
+// EventsAfter implements appreaction.FrameStore. One read-only REPEATABLE READ transaction is one
+// snapshot: the high-water mark, the pruned mark and the page agree even while the prune job or a
+// writer commits. The high-water mark bounds the page when the caller gave none, so a page never
+// holds an event past the mark it reports. The prune job always keeps the newest event and deletes
+// only a prefix (RC-30), so max is the high water and min - 1 is the pruned mark.
+func (f *Frames) EventsAfter(ctx context.Context, conv, after, through int64, limit int) ([]reaction.Event, int64, int64, error) {
+	tx, err := f.p.pgx.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer tx.Rollback(ctx)
+	var high, pruned int64
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(max(event_seq), 0), COALESCE(min(event_seq), 1) - 1
+		   FROM observation_events WHERE conv_id = $1`, conv).Scan(&high, &pruned); err != nil {
+		return nil, 0, 0, err
 	}
 	if through == 0 || through > high {
 		through = high
 	}
-	rows, err := f.p.pgx.Query(ctx,
+	rows, err := tx.Query(ctx,
 		`SELECT conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id,
 		        COALESCE(react_id::text, ''), COALESCE(react_key, ''), count, delta, reaction_revision, is_noop
 		   FROM observation_events
 		  WHERE conv_id = $1 AND event_seq > $2 AND event_seq <= $3
-		  ORDER BY event_seq LIMIT $4`, conv, after, through, limit)
+		  ORDER BY event_seq LIMIT $4`, conv, max(after, pruned), through, limit)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	evs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (reaction.Event, error) {
 		var e reaction.Event
@@ -209,7 +218,52 @@ func (f *Frames) EventsAfter(ctx context.Context, conv, after, through int64, li
 			&e.ReactID, &e.ReactKey, &e.Count, &e.Delta, &e.Revision, &e.Noop)
 		return e, err
 	})
-	return evs, high, err
+	return evs, high, pruned, err
+}
+
+// PruneEvents implements appreaction.FrameStore (RC-30). It finds conversations with an event
+// older than before, then deletes each one's prefix through the primary key: the events below the
+// first that must stay (young, still in the outbox, or the newest) and at most what is left of
+// batch. Deleting only a prefix is what keeps the kept log hole-free, so EVENT_SYNC can tell
+// "pruned" from "not committed yet". A pruned add or clear takes its op_id with it: a retry older
+// than the window (the client stops after 24 h) would count again, which RC-30 accepts.
+// Finding the conversations scans observation_events unless the created_at index is there
+// (proposed in the multi-react page, section 10; not in 001_init.sql yet).
+func (f *Frames) PruneEvents(ctx context.Context, before time.Time, batch int) (int64, error) {
+	rows, err := f.p.pgx.Query(ctx,
+		`SELECT DISTINCT conv_id FROM observation_events WHERE created_at < $1 LIMIT $2`, before, batch)
+	if err != nil {
+		return 0, err
+	}
+	convs, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, conv := range convs {
+		if n >= int64(batch) {
+			break
+		}
+		tag, err := f.p.pgx.Exec(ctx,
+			`WITH bounds AS (
+			     SELECT min(event_seq) AS lo,
+			            LEAST(max(event_seq),
+			                  COALESCE(min(event_seq) FILTER (WHERE created_at >= $2 OR EXISTS (
+			                      SELECT 1 FROM outbox o
+			                       WHERE o.conv_id = observation_events.conv_id
+			                         AND o.event_seq = observation_events.event_seq)),
+			                           max(event_seq))) AS keep
+			       FROM observation_events WHERE conv_id = $1
+			 )
+			 DELETE FROM observation_events e USING bounds b
+			  WHERE e.conv_id = $1 AND e.event_seq < b.keep AND e.event_seq < b.lo + $3`,
+			conv, before, int64(batch)-n)
+		if err != nil {
+			return n, fmt.Errorf("prune conv %d: %w", conv, err)
+		}
+		n += tag.RowsAffected()
+	}
+	return n, nil
 }
 
 // Reacts implements appreaction.FrameStore. Retired versions are left out: a client can no longer

@@ -95,7 +95,10 @@ export function createFrameLink(send: (type: FrameType, payload: unknown) => boo
           open?.onFrame(eventFromWire(payload));
           return true;
         case FrameType.EventSyncResult:
-          settle(payload.conversation_id, { ok: true, events: (payload.events ?? []).map(eventFromWire), highWater: Number(payload.high_water) });
+          settle(payload.conversation_id, {
+            ok: true, events: (payload.events ?? []).map(eventFromWire), highWater: Number(payload.high_water),
+            ...(payload.pruned_through !== undefined && { prunedThrough: Number(payload.pruned_through) }),
+          });
           return true;
         case FrameType.Error:
           if (payload.ref !== undefined) {

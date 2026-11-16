@@ -30,17 +30,20 @@ async function withSpecServer(seed = 1) {
  * A server the test drives by hand: it records what the client sends, and the test pushes frames and answers
  * fetches when it chooses. Exactly the orderings a real network can produce, without randomness.
  */
-function stubServer(history: ServerEvent[]) {
+function stubServer(history: ServerEvent[], pruned = 0) {
   let push: ((f: ServerFrame) => void) | null = null;
   const sent: WireOp[] = [];
-  const fetches: { after: number; through: number; reply: (events: ServerEvent[], highWater: number) => void }[] = [];
+  const fetches: { after: number; through: number; reply: (events: ServerEvent[], highWater: number, prunedThrough?: number) => void }[] = [];
   const server: FrameServer = {
     connect(_actor, onFrame) {
       push = onFrame;
       return { send: (op) => void sent.push(op), close: () => void (push = null) };
     },
     fetchEvents(_actor, req, cb) {
-      fetches.push({ after: req.after, through: req.through, reply: (events, highWater) => cb({ ok: true, events, highWater }) });
+      fetches.push({
+        after: req.after, through: req.through,
+        reply: (events, highWater, prunedThrough) => cb({ ok: true, events, highWater, ...(prunedThrough !== undefined && { prunedThrough }) }),
+      });
     },
   };
   return {
@@ -49,12 +52,13 @@ function stubServer(history: ServerEvent[]) {
     fetches,
     history,
     push: (f: ServerFrame) => push?.(f),
-    /** Answers the oldest open fetch from `history`. */
+    /** Answers the oldest open fetch from `history`, the events up to `pruned` gone as the RC-30 prune job leaves them. */
     answer() {
       const f = fetches.shift();
       if (!f) throw new Error('no fetch open');
       const high = history.length;
-      f.reply(history.filter((e) => Number(e.event_seq) > f.after && Number(e.event_seq) <= Math.min(f.through, high)), high);
+      const from = Math.max(f.after, pruned);
+      f.reply(history.filter((e) => Number(e.event_seq) > from && Number(e.event_seq) <= Math.min(f.through, high)), high, f.after < pruned ? pruned : undefined);
     },
   };
 }
@@ -75,11 +79,14 @@ const ackOf = (op: WireOp, eventSeq: number, key: string | null, count: number, 
   event_seq: String(eventSeq), react_key: key, count: String(count), revision: String(rev),
 });
 
-async function stubbed(history: ServerEvent[]) {
+async function stubbed(history: ServerEvent[], opts: { pruned?: number; onEventsPruned?: (convId: string) => void } = {}) {
   const clock = createFakeScheduler();
-  const s = stubServer(history);
+  const s = stubServer(history, opts.pruned);
   const store = createReferenceStore();
-  const client = createFrameEngine({ actor: me, server: s.server, store, clock, random: rng(3), convIds: ['c1'], reactKeyOf });
+  const client = createFrameEngine({
+    actor: me, server: s.server, store, clock, random: rng(3), convIds: ['c1'], reactKeyOf,
+    ...(opts.onEventsPruned && { onEventsPruned: opts.onEventsPruned }),
+  });
   const ready = client.ready();
   s.answer();
   await ready;
@@ -87,6 +94,24 @@ async function stubbed(history: ServerEvent[]) {
 }
 
 describe('react engine receive path', () => {
+  it('RC-30: events past the cursor were pruned: the cursor jumps past them, the rest apply, and the app is told to reload', async () => {
+    const pruned: string[] = [];
+    const history = [created(1), created(2), added(3, huy, 'love', 2, 1), added(4, huy, 'love', 3, 2), added(5, huy, 'love', 4, 3)];
+    const { client } = await stubbed(history, { pruned: 4, onEventsPruned: (c) => pruned.push(c) });
+    expect(pruned).toEqual(['c1']);
+    expect(client.stats().eventCursor).toBe(5);
+    expect(client.reactsOf('c1', 1)?.rows).toEqual([{ userId: 'huy', reactKey: 'love', count: 4 }]);
+  });
+
+  it('RC-30: a cursor at or past the pruned mark is not behind it, and nothing is reloaded', async () => {
+    const pruned: string[] = [];
+    const { s, client } = await stubbed([created(1), created(2)], { onEventsPruned: (c) => pruned.push(c) });
+    s.history.push(added(3, huy, 'love', 1, 1));
+    s.push(added(3, huy, 'love', 1, 1));
+    expect(client.stats().eventCursor).toBe(3);
+    expect(pruned).toEqual([]);
+  });
+
   it('catches up on ready: the cursor reaches the high-water mark', async () => {
     const { client } = await withSpecServer();
     expect(client.stats().eventCursor).toBe(5);

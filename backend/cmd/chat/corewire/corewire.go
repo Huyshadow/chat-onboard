@@ -246,6 +246,16 @@ func NewSweeper(st *postgres.Pool, fan *appdelivery.Fanout, staleAfter time.Dura
 	return appdelivery.NewSweeper(st, fan, staleAfter)
 }
 
+// NewEventPruner builds the observation-event retention job (RC-30) over the Postgres store, with
+// the 7-day window.
+func NewEventPruner(st *postgres.Pool) *appreaction.Pruner {
+	p, err := appreaction.NewPruner(postgres.NewFrames(st), appreaction.DefaultRetention, time.Now)
+	if err != nil {
+		panic(err) // DefaultRetention is the floor itself
+	}
+	return p
+}
+
 // ListenOutbox keeps a LISTEN connection on the outbox channel open until ctx ends, waking sw on
 // every commit notification and reconnecting after 1s if the connection drops. onReady (may be
 // nil) is called the first time LISTEN is active. The poll (Sweeper.Run) is the guarantee; this

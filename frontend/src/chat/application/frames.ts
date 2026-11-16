@@ -29,7 +29,8 @@ export interface FrameClock {
   pending?(): number;
 }
 
-export type EventsReply = { ok: true; events: ServerEvent[]; highWater: number } | { ok: false };
+// prunedThrough (RC-30): the server no longer keeps the events up to it, so the page starts past it.
+export type EventsReply = { ok: true; events: ServerEvent[]; highWater: number; prunedThrough?: number } | { ok: false };
 
 /**
  * The server as the react engine sees it: a link carrying ops out and replies and live events in, and the
@@ -51,6 +52,9 @@ export interface FrameEngineDeps {
   convIds: string[];
   // The catalogue key of a react id (what counts are kept under), or null for an id it does not know.
   reactKeyOf: (reactId: string) => string | null;
+  // RC-30: the events after this conversation's cursor were pruned (the device was away longer than the server
+  // keeps them). The engine has moved the cursor past them; the app reloads the counts from message SYNC.
+  onEventsPruned?: (convId: string) => void;
   // Mutants for mutants.stress.ts: each switches on one deliberate bug. Unset, the client is correct.
   flags?: Partial<FrameFlags>;
 }
@@ -473,6 +477,17 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
         return;
       }
       reconnects = 0;
+      if (r.prunedThrough !== undefined && r.prunedThrough > contiguousEnd(sync)) {
+        // What happened in the pruned events is gone from the log, but not from the messages: their counts come
+        // back with message SYNC (history sets replace a message's rows when the revision is newer).
+        if (!store.applyChanges(sync.convId, [], r.prunedThrough)) {
+          pause(sync);
+          return;
+        }
+        sync.cursor = r.prunedThrough;
+        for (const held of [...sync.buffer.keys()]) if (held <= sync.cursor) sync.buffer.delete(held);
+        d.onEventsPruned?.(sync.convId);
+      }
       sync.through ??= r.highWater;
       sync.target = Math.max(sync.target, r.highWater);
       for (const e of r.events) {

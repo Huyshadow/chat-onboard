@@ -178,7 +178,7 @@ func advertiseFor(listen string) string {
 }
 
 // startBackground starts the loops that run beside the HTTP server: idle-counter eviction,
-// membership cache invalidation and the outbox sweeper. The lease loop is NOT here: it must
+// membership cache invalidation, the outbox sweeper and the observation-event prune (RC-30). The lease loop is NOT here: it must
 // outlive the HTTP drain (see runCore). Wait on the returned group during shutdown, before
 // releasing leases.
 func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, mem *appconv.MembershipCache, fan *appdelivery.Fanout,
@@ -191,5 +191,6 @@ func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, me
 		wg.Go(func() { corewire.ListenOutbox(ctx, st, sweeper, nil) })
 	}
 	wg.Go(func() { sweeper.Run(ctx) })
+	wg.Go(func() { corewire.NewEventPruner(st).Run(ctx) })
 	return &wg
 }

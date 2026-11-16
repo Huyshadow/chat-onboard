@@ -217,3 +217,49 @@ describe('the react catalogue', () => {
     expect(parseInbound(FrameType.ReactsResult, { reacts: [{ ...wire, static_path: 'https://evil.example/x.svg' }] })).toBe('invalid');
   });
 });
+
+describe('RC-30: the events after the cursor were pruned', () => {
+  const wireMsg = (seq: number, count: number, rev: number) => ({
+    conv_id: 7, seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'hi', ts: 1,
+    reactions: [{ user_id: 'alice', react_key: 'heart', count: String(count) }], reaction_revision: String(rev),
+  });
+  const inbound = (type: FrameType, payload: unknown) => {
+    const f = parseInbound(type, payload);
+    expect(f).not.toBe('invalid');
+    return f as InboundFrame;
+  };
+
+  it('jumps the cursor and reloads counts from message SYNC, page after page, again after a reconnect', async () => {
+    const sent: [number, unknown][] = [];
+    let open = true;
+    const frames = await createSessionFrames({
+      user: 'bob', device: 'pc', persistence: {}, now: () => 0, schedule: () => () => undefined, log: quiet,
+      send: (type, payload) => { if (open) sent.push([type, payload]); return open; },
+    });
+    const passed: number[] = [];
+    const chat = frames.attach({ handle: (...f: InboundFrame) => void passed.push(f[0]), onConnected: () => undefined, onDisconnected: () => undefined } as unknown as Engine);
+    const syncs = () => sent.filter(([t]) => t === FrameType.Sync).map(([, p]) => p);
+    chat.onConnected();
+    frames.addConversation(7);
+    await vi.waitFor(() => expect(sent.some(([t]) => t === FrameType.EventSync)).toBe(true));
+
+    chat.handle(...inbound(FrameType.EventSyncResult, { conversation_id: '7', events: [], high_water: '9', pruned_through: '9' }));
+    expect(syncs()).toEqual([{ conv_id: 7, from_seq: 0 }]);
+    expect(frames.engine.stats().eventCursor).toBe(9);
+
+    // The socket drops before the answer: the page is asked for again on the next connect.
+    open = false;
+    chat.onDisconnected();
+    open = true;
+    chat.onConnected();
+    expect(syncs()).toEqual([{ conv_id: 7, from_seq: 0 }, { conv_id: 7, from_seq: 0 }]);
+
+    chat.handle(...inbound(FrameType.SyncResult, { conv_id: 7, from_seq: 0, messages: [wireMsg(1, 3, 2), wireMsg(2, 1, 1)] }));
+    expect(frames.engine.reactsOf('7', 1)?.rows).toEqual([{ userId: 'alice', reactKey: 'heart', count: 3 }]);
+    expect(syncs().at(-1)).toEqual({ conv_id: 7, from_seq: 2 });
+    expect(passed).toContain(FrameType.SyncResult); // the chat engine sees it too, and ignores a page it did not ask for
+
+    chat.handle(...inbound(FrameType.SyncResult, { conv_id: 7, from_seq: 2, messages: [] }));
+    expect(syncs()).toHaveLength(3); // an empty page ends the reload
+  });
+});

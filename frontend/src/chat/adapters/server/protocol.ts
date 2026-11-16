@@ -82,6 +82,7 @@ export const WireEvent = z.object({
 });
 export const EventSyncResult = z.object({
   conversation_id: Decimal, events: z.array(WireEvent).max(1000).nullable(), high_water: Decimal, has_more: z.boolean().optional(),
+  pruned_through: Decimal.optional(),
 });
 
 // Catalogue paths are relative to the asset root; one that names a scheme ("https:", "data:") would make the

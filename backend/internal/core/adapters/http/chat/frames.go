@@ -58,7 +58,7 @@ func (rt *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := proto.EventSyncResultMsg{ConvID: in.ConvID, Events: make([]proto.EventMsg, len(page.Events)),
-		HighWater: page.HighWater, HasMore: page.HasMore}
+		HighWater: page.HighWater, HasMore: page.HasMore, PrunedThrough: page.PrunedThrough}
 	for i, e := range page.Events {
 		res.Events[i] = EventToContract(e)
 	}

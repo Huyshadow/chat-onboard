@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/huydang/backend/internal/domain/reaction"
 )
@@ -27,6 +28,8 @@ type StoreFixture interface {
 	Recall(conv, seq int64)
 	// Counts reads a message's stored counts as countLine strings, sorted, and its revision.
 	Counts(ctx context.Context, conv, seq int64) ([]string, int64, error)
+	// Delivered finishes fan-out of every event of conv: their outbox rows go.
+	Delivered(conv int64)
 }
 
 // countLine is how the contract compares stored counts: "user key=count".
@@ -87,7 +90,7 @@ func RunStoreContract(t *testing.T, newStore func(t *testing.T) (FrameStore, Sto
 	}
 	events := func(t *testing.T, store FrameStore, after int64) []reaction.Event {
 		t.Helper()
-		evs, _, err := store.EventsAfter(ctx, conv, after, 0, 100)
+		evs, _, _, err := store.EventsAfter(ctx, conv, after, 0, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -214,17 +217,70 @@ func RunStoreContract(t *testing.T, newStore func(t *testing.T) (FrameStore, Sto
 		s, store, _ := setup(t)
 		apply(t, s, alice, add("o1", 1, ReactLike, 1))
 		apply(t, s, alice, add("o2", 2, ReactHeart, 1))
-		page, high, err := store.EventsAfter(ctx, conv, 1, 3, 10)
-		if err != nil || high != 4 || len(page) != 2 || page[0].EventSeq != 2 || page[1].EventSeq != 3 {
-			t.Fatalf("EventsAfter(1, through 3) = %+v high %d err %v", page, high, err)
+		page, high, pruned, err := store.EventsAfter(ctx, conv, 1, 3, 10)
+		if err != nil || high != 4 || pruned != 0 || len(page) != 2 || page[0].EventSeq != 2 || page[1].EventSeq != 3 {
+			t.Fatalf("EventsAfter(1, through 3) = %+v high %d pruned %d err %v", page, high, pruned, err)
 		}
-		page, _, _ = store.EventsAfter(ctx, conv, 0, 0, 2)
+		page, _, _, _ = store.EventsAfter(ctx, conv, 0, 0, 2)
 		if len(page) != 2 || page[1].EventSeq != 2 {
 			t.Fatalf("limit 2 = %+v", page)
 		}
-		page, high, _ = store.EventsAfter(ctx, 99, 0, 0, 10)
-		if len(page) != 0 || high != 0 {
-			t.Fatalf("empty conversation = %+v high %d", page, high)
+		page, high, pruned, _ = store.EventsAfter(ctx, 99, 0, 0, 10)
+		if len(page) != 0 || high != 0 || pruned != 0 {
+			t.Fatalf("empty conversation = %+v high %d pruned %d", page, high, pruned)
+		}
+	})
+
+	// RC-30. Every event here is younger than an hour, so "before now + 1 h" makes all of them old.
+	later := func() time.Time { return time.Now().Add(time.Hour) }
+
+	t.Run("prune keeps young events and events still in the outbox", func(t *testing.T) {
+		s, store, _ := setup(t)
+		apply(t, s, alice, add("o1", 1, ReactLike, 1))
+		if n, err := store.PruneEvents(ctx, time.Now().Add(-time.Hour), 100); err != nil || n != 0 {
+			t.Fatalf("young events: pruned %d, err %v, want none", n, err)
+		}
+		if n, err := store.PruneEvents(ctx, later(), 100); err != nil || n != 0 {
+			t.Fatalf("events still in the outbox: pruned %d, err %v, want none", n, err)
+		}
+	})
+
+	t.Run("prune deletes the old prefix, keeps the newest, and EVENT_SYNC starts past the pruned mark", func(t *testing.T) {
+		s, store, fx := setup(t)
+		apply(t, s, alice, add("o1", 1, ReactLike, 1))
+		apply(t, s, bob, add("b1", 2, ReactHeart, 2))
+		fx.Delivered(conv)
+		// Events 1 and 2 are the message_created ones, 3 and 4 the adds: everything but 4 goes.
+		if n, err := store.PruneEvents(ctx, later(), 100); err != nil || n != 3 {
+			t.Fatalf("pruned %d, err %v, want 3", n, err)
+		}
+		page, high, pruned, err := store.EventsAfter(ctx, conv, 0, 0, 10)
+		if err != nil || high != 4 || pruned != 3 || len(page) != 1 || page[0].EventSeq != 4 {
+			t.Fatalf("after prune: %+v high %d pruned %d err %v, want event 4 alone, pruned through 3", page, high, pruned, err)
+		}
+		p, err := s.EventsAfter(ctx, alice, conv, 1, 0, 10)
+		if err != nil || p.PrunedThrough != 3 || len(p.Events) != 1 {
+			t.Fatalf("service page from 1 = %+v, err %v, want PrunedThrough 3", p, err)
+		}
+		if p, _ := s.EventsAfter(ctx, alice, conv, 3, 0, 10); p.PrunedThrough != 0 {
+			t.Fatalf("a cursor at the pruned mark is not behind it: %+v", p)
+		}
+		// Counts never live in the log: pruning changes none, and the next event follows on.
+		counts(t, fx, 1, "alice like=1")
+		if d := apply(t, s, alice, add("o2", 1, ReactLike, 1)); d.EventSeq != 5 || d.Count != 2 {
+			t.Fatalf("next add after prune = %+v, want event 5 and count 2", d)
+		}
+	})
+
+	t.Run("prune stops at batch", func(t *testing.T) {
+		s, store, fx := setup(t)
+		apply(t, s, alice, add("o1", 1, ReactLike, 1))
+		fx.Delivered(conv)
+		if n, _ := store.PruneEvents(ctx, later(), 2); n != 2 {
+			t.Fatalf("batch 2 pruned %d", n)
+		}
+		if _, _, pruned, _ := store.EventsAfter(ctx, conv, 0, 0, 10); pruned != 2 {
+			t.Fatalf("pruned mark %d after one batch of 2, want 2", pruned)
 		}
 	})
 

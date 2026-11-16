@@ -82,12 +82,15 @@ type EventSyncMsg struct {
 }
 
 // EventSyncResultMsg is one page of events in event_seq order. HighWater is the conversation's
-// highest event_seq when the page was read.
+// highest event_seq when the page was read. PrunedThrough (RC-30) is set when the events asked for
+// are older than the server keeps (7 days or more): the page starts past it, and the client moves
+// its cursor there and reloads reactions from message SYNC, which carries every message's counts.
 type EventSyncResultMsg struct {
-	ConvID    int64      `json:"conversation_id,string"`
-	Events    []EventMsg `json:"events"`
-	HighWater int64      `json:"high_water,string"`
-	HasMore   bool       `json:"has_more,omitempty"`
+	ConvID        int64      `json:"conversation_id,string"`
+	Events        []EventMsg `json:"events"`
+	HighWater     int64      `json:"high_water,string"`
+	HasMore       bool       `json:"has_more,omitempty"`
+	PrunedThrough int64      `json:"pruned_through,string,omitempty"`
 }
 
 // EventSyncPageSize is the default and the largest page of an EVENT_SYNC.
