@@ -2,9 +2,11 @@ import http from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createAuthClient, type AuthClient } from '@chat/adapters/auth/auth-client';
+import { mediaBaseUrl } from '@chat/adapters/media/base-url';
 import type { ChatAddress } from '@chat/adapters/server/client-core';
 import { createAuthBridge, DEVICE_COOKIE, REFRESH_COOKIE, type AuthBridge, type BridgeRequest } from './auth-bridge';
 import { createDirectoryBridge } from './directory-bridge';
+import { createMediaBridge } from './media-bridge';
 import { addressKey, attachRelay } from './relay';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -41,12 +43,17 @@ export async function startWebServer(options: {
   createAuth?: (baseUrl: string) => AuthClient;
   /** Test seam: the `fetch` the directory routes use to reach the account service. */
   directoryFetch?: typeof fetch;
+  /** The loopback media service; unset or anything but a loopback address turns the media routes off (503). */
+  mediaUrl?: string;
+  /** Test seam: the `fetch` the media routes use to reach the media service. */
+  mediaFetch?: typeof fetch;
   log?: (event: string, fields: object) => void;
 }) {
   if (options.chatServers.length === 0) throw new Error('At least one chat server is required.');
   const chatServers = options.chatServers.map(addressKey);
   const bridge: AuthBridge = createAuthBridge({ auth: (options.createAuth ?? ((baseUrl) => createAuthClient({ baseUrl })))(options.authUrl) });
   const directory = createDirectoryBridge({ bridge, baseUrl: options.authUrl, fetch: options.directoryFetch });
+  const media = createMediaBridge({ bridge, base: mediaBaseUrl(options.mediaUrl), fetch: options.mediaFetch });
   const root = await realpath(options.assetsDir);
   let url = '';
   let closed = false;
@@ -85,6 +92,12 @@ export async function startWebServer(options: {
     if (reply.cookies.length > 0) res.setHeader('Set-Cookie', reply.cookies);
     json(res, reply.status, reply.body);
   }
+  /** The page's media calls (see `createMediaBridge`); a write must come from this origin, as for the other API routes. */
+  async function mediaRoute(req: http.IncomingMessage, res: http.ServerResponse, target: URL) {
+    if (req.method !== 'GET' && req.headers.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
+    const jar = cookiesOf(req.headers.cookie);
+    await media.handle(req, res, target, { refresh: jar.get(REFRESH_COOKIE) || null, device: jar.get(DEVICE_COOKIE) || null });
+  }
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
@@ -96,6 +109,7 @@ export async function startWebServer(options: {
       if (target.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
       if (target.pathname.startsWith('/api/auth/')) { await authRoute(req, res, target.pathname); return; }
       if (target.pathname.startsWith('/api/directory/')) { await directoryRoute(req, res, target); return; }
+      if (target.pathname === '/api/media' || target.pathname.startsWith('/api/media/')) { await mediaRoute(req, res, target); return; }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Use GET.');
       if (target.pathname === '/api/config') { json(res, 200, { chatServers }); return; }
       let name: string;

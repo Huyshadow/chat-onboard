@@ -86,11 +86,12 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
     if (!action && req.method === 'GET') {
       if (!u.data) return send(409);
       const r = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range));
-      if (!r || faults.ignoreRange) return new Response(new Uint8Array(u.data));
+      // The real service answers with the stored mime and ranges through http.ServeContent.
+      if (!r || faults.ignoreRange) return new Response(new Uint8Array(u.data), { headers: { 'Content-Type': u.mime } });
       const [start, end] = [Number(r[1]), Math.min(Number(r[2]), u.data.length - 1)];
       if (start >= u.data.length) return send(416);
       return new Response(new Uint8Array(u.data.subarray(start, end + 1)), {
-        status: 206, headers: { 'Content-Range': `bytes ${start}-${end}/${u.data.length}` },
+        status: 206, headers: { 'Content-Type': u.mime, 'Content-Range': `bytes ${start}-${end}/${u.data.length}` },
       });
     }
     return send(404);
@@ -111,7 +112,11 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
   // eslint-disable-next-line @typescript-eslint/no-misused-promises -- node:http ignores the handler's return value
   const server = http.createServer(async (req, res) => {
     const parts: Buffer[] = [];
-    for await (const p of req) parts.push(p as Buffer);
+    try {
+      for await (const p of req) parts.push(p as Buffer);
+    } catch {
+      return; // the caller gave up mid-body
+    }
     const response = handle({ method: req.method!, url: req.url!, headers: req.headers }, Buffer.concat(parts));
     if (!response) return;
     res.writeHead(response.status, headerRecord(response.headers));
