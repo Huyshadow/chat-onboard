@@ -1,4 +1,4 @@
-import { continuesGroup } from './model';
+import { continuesGroup, formatDate } from './model';
 import type { ThreadMessage } from './thread-message';
 
 const DAY_MS = 86_400_000;
@@ -17,9 +17,9 @@ export function dayLabel(ts: number, now: number = Date.now()): string {
   const days = Math.round((startOfDay(now) - startOfDay(ts)) / DAY_MS);
   if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
-  if (days < 7) return new Date(ts).toLocaleDateString([], { weekday: 'long' });
+  if (days < 7) return formatDate(ts, { weekday: 'long' });
   const sameYear = new Date(ts).getFullYear() === new Date(now).getFullYear();
-  return new Date(ts).toLocaleDateString([], sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatDate(ts, sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 export type ThreadItem =

@@ -34,15 +34,33 @@ export function hueOf(key: string | number): number {
   return h % 6;
 }
 
+/**
+ * A date formatter per option set, built once: `toLocaleTimeString(locales, options)` builds a new Intl formatter on
+ * every call, which made drawing a page of 200 messages one long main-thread task.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+export function formatDate(ts: number, options: Intl.DateTimeFormatOptions): string {
+  const key = JSON.stringify(options);
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat([], options);
+    formatters.set(key, f);
+  }
+  return f.format(ts);
+}
+
+/** A message's clock time, as the bubble shows it. */
+export const clockTime = (ts: number): string => formatDate(ts, { hour: '2-digit', minute: '2-digit' });
+
 /** The time a conversation row shows: the clock for today, "Yesterday", the weekday for this week, else the date. */
 export function listTime(ts: number | null, now: number = Date.now()): string {
   if (ts === null) return '';
   const day = (t: number) => new Date(new Date(t).setHours(0, 0, 0, 0)).getTime();
   const days = Math.round((day(now) - day(ts)) / 86_400_000);
-  if (days <= 0) return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (days <= 0) return clockTime(ts);
   if (days === 1) return 'Yesterday';
-  if (days < 7) return new Date(ts).toLocaleDateString([], { weekday: 'short' });
-  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  if (days < 7) return formatDate(ts, { weekday: 'short' });
+  return formatDate(ts, { month: 'short', day: 'numeric' });
 }
 
 /** One letter for an avatar: the first letter of the name, upper-cased; "?" when there is none. */

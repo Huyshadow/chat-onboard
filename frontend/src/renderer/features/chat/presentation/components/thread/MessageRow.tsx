@@ -3,7 +3,7 @@ import { AttachmentView } from '../AttachmentView';
 import { FramePicker, ReactChip } from '../FramePicker';
 import type { UploadProgress } from '../../utils/attachment-display';
 import type { ThreadMessage } from '../../utils/thread-message';
-import { avatarInitial, hueOf } from '../../utils/model';
+import { avatarInitial, clockTime, hueOf } from '../../utils/model';
 
 export interface RowActions {
   retry(clientMsgId: string): void;
@@ -56,7 +56,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           )}
           {m.body !== '' && <span className="chat-body">{m.body}</span>}
           <span className="chat-stamp">
-            <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+            <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{clockTime(m.ts)}</time>
             {/* Where a delivery mark goes (step 4); only a message still going out says anything for now. */}
             <span className="chat-status">{m.state === 'pending' ? 'Sending…' : ''}</span>
             {m.notSaved && <span className="chat-failed"> · not saved on this device</span>}
