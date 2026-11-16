@@ -94,7 +94,6 @@ describe('chat IndexedDB schema', () => {
         expect([...loaded.outbox.values()]).toEqual([{ clientMsgId: 'c2', convId: 1, body: 'queued', ts: 101, state: 'pending' }]);
         expect(loaded.ids).toEqual({ last: 42, recent: new Map([['r1', 'c2']]) });
         expect((await store.readHistory(1, { limit: 10 })).messages.map((m) => [m.seq, m.body])).toEqual([[1, 'history']]);
-        expect(await store.frame(1, 1)).toEqual({ frameId: null, frameRev: 0 });
         expect(await store.eventCursor(1)).toBe(0);
         expect(await store.conversations()).toEqual([]);
         expect(await store.reacts()).toEqual([]);

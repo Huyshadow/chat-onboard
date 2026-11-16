@@ -1,4 +1,4 @@
-import type { ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MessageFrame as DomainMessageFrame, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactRecord as DomainReactRecord, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../domain/chat-domain';
+import type { ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactRecord as DomainReactRecord, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../domain/chat-domain';
 import { z } from 'zod';
 import { chatConversations, chatMessages, chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
 import { defineChannel } from './contract';
@@ -95,8 +95,6 @@ const Revision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const FrameId = z.string().min(1).max(64);
 const MessageAt = z.object({ convId: ConvId, seq: z.number().int().positive() }).strict();
 
-export const MessageFrame = z.object({ frameId: FrameId.nullable(), frameRev: Revision }).strict() satisfies z.ZodType<MessageFrame>;
-export type MessageFrame = DomainMessageFrame;
 
 export const ConversationRecord = z
   .object({
@@ -147,13 +145,8 @@ export const MemberRecord = z.object({ userId: UserId, name: z.string().max(255)
 const dalChannel = <const Name extends `dal:${string}`, Req extends z.ZodType, Res extends z.ZodType>(name: Name, request: Req, response: Res) =>
   defineChannel({ name, request, response, errors: ['E_DB_UNAVAILABLE'], timeoutMs: 5_000, log: [] });
 
-export const dalFrame = dalChannel('dal:frame', MessageAt, MessageFrame.nullable());
-export const dalSetFrame = dalChannel('dal:setFrame', MessageAt.extend({ frameId: FrameId.nullable(), frameRev: Revision }).strict(), z.object({ applied: z.boolean() }).strict());
 export const dalEventCursor = dalChannel('dal:eventCursor', z.object({ convId: ConvId }).strict(), z.object({ cursor: Revision }).strict());
 export const dalAdvanceEventCursor = dalChannel('dal:advanceEventCursor', z.object({ convId: ConvId, eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
-const FrameWrite = z.object({ seq: z.number().int().positive(), frameId: FrameId.nullable(), frameRev: Revision }).strict();
-export const dalApplyFrames = dalChannel('dal:applyFrames',
-  z.object({ convId: ConvId, frames: z.array(FrameWrite).max(1000), eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
 export const dalMessageReacts = dalChannel('dal:messageReacts', MessageAt, MessageReacts.nullable());
 export const dalApplyReactChanges = dalChannel('dal:applyReactChanges',
   z.object({ convId: ConvId, changes: z.array(ReactChangeWire).max(1000), eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
@@ -169,7 +162,7 @@ export const dalReacts = dalChannel('dal:reacts', z.undefined(), z.array(ReactRe
 
 export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
-  dalFrame, dalSetFrame, dalEventCursor, dalAdvanceEventCursor, dalApplyFrames,
+  dalEventCursor, dalAdvanceEventCursor,
   dalMessageReacts, dalApplyReactChanges, dalApplyReactSnapshots, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
 ] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];

@@ -77,22 +77,10 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         case 'dal:saveState':
           database.saveState(req as ChatSnapshot);
           return { saved: true };
-        case 'dal:frame': {
-          const { convId, seq } = req as { convId: number; seq: number };
-          return reactions.frame(convId, seq);
-        }
-        case 'dal:setFrame': {
-          const { convId, seq, frameId, frameRev } = req as { convId: number; seq: number; frameId: string | null; frameRev: number };
-          return { applied: reactions.setFrame(convId, seq, frameId, frameRev) };
-        }
         case 'dal:eventCursor': return { cursor: reactions.eventCursor((req as { convId: number }).convId) };
         case 'dal:advanceEventCursor': {
           const { convId, eventSeq } = req as { convId: number; eventSeq: number };
           return { cursor: reactions.advanceEventCursor(convId, eventSeq) };
-        }
-        case 'dal:applyFrames': {
-          const { convId, frames, eventSeq } = req as { convId: number; frames: { seq: number; frameId: string | null; frameRev: number }[]; eventSeq: number };
-          return { cursor: reactions.applyFrames(convId, frames, eventSeq) };
         }
         case 'dal:messageReacts': {
           const { convId, seq } = req as { convId: number; seq: number };

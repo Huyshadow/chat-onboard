@@ -87,7 +87,6 @@ test.describe('DB process', () => {
         raw.exec(`BEGIN;
           DROP TABLE message_reacts; DROP TABLE members; DROP TABLE conversations; DROP TABLE reacts;
           ALTER TABLE messages DROP COLUMN reacts_base_rev; ALTER TABLE messages DROP COLUMN reaction_rev;
-          ALTER TABLE messages DROP COLUMN frame_rev; ALTER TABLE messages DROP COLUMN frame_id;
           ALTER TABLE conv_state DROP COLUMN event_cursor;
           CREATE TABLE draft_tombstones (conv_id INTEGER PRIMARY KEY);
           CREATE TABLE draft_migration (id INTEGER PRIMARY KEY CHECK (id=1), complete INTEGER NOT NULL CHECK (complete IN (0,1)));

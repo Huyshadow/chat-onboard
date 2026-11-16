@@ -162,7 +162,7 @@ describe('the react catalogue', () => {
   it('is asked for on every connect and kept in the durable store; the chat engine never sees it', async () => {
     const kept: ReactRecord[][] = [];
     const durable = {
-      eventCursor: async () => 0, setFrame: async () => true, advanceEventCursor: async (_c: number, n: number) => n,
+      eventCursor: async () => 0, advanceEventCursor: async (_c: number, n: number) => n,
       upsertReacts: async (rows: ReactRecord[]) => void kept.push(rows), reacts: async () => kept.flat(),
     };
     const { chat, sent, passed } = await session(durable);

@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Logger } from '@platform/logger';
-import type { ConversationRecord, MemberRecord, MessageFrame, MessageReacts, ReactChange, ReactCount, ReactRecord, ReactSnapshot } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, MessageReacts, ReactChange, ReactCount, ReactRecord, ReactSnapshot } from '@shared/domain/chat-domain';
 import { aad } from '../crypto/aad';
 import { open, seal } from '../crypto/crypto';
 
@@ -36,8 +36,6 @@ function requireChange(c: ReactChange): void {
 const CLEARED = '';
 
 export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, transaction: <T>(work: () => T) => T) {
-  const selectFrame = db.prepare('SELECT frame_id, frame_rev FROM messages WHERE conv_id = ? AND seq = ?');
-  const updateFrame = db.prepare('UPDATE messages SET frame_id = ?, frame_rev = ? WHERE conv_id = ? AND seq = ? AND frame_rev < ?');
   const selectReactState = db.prepare('SELECT reaction_rev, reacts_base_rev FROM messages WHERE conv_id = ? AND seq = ?');
   const selectReactRows = db.prepare(
     "SELECT user_id, react_key, count, rev FROM message_reacts WHERE conv_id = ? AND seq = ? AND react_key <> '' ORDER BY user_id, react_key",
@@ -154,16 +152,6 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
       return items;
     },
 
-    frame(convId: number, seq: number): MessageFrame | null {
-      const row = selectFrame.get(convId, seq) as { frame_id: string | null; frame_rev: number } | undefined;
-      return row ? { frameId: row.frame_id, frameRev: row.frame_rev } : null;
-    },
-
-    setFrame(convId: number, seq: number, frameId: string | null, frameRev: number): boolean {
-      requireRevision(frameRev);
-      return Number(updateFrame.run(frameId, frameRev, convId, seq, frameRev).changes) > 0;
-    },
-
     eventCursor(convId: number): number {
       return (selectCursor.get(convId) as { event_cursor: number } | undefined)?.event_cursor ?? 0;
     },
@@ -171,17 +159,6 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
     advanceEventCursor(convId: number, eventSeq: number): number {
       requireRevision(eventSeq);
       return transaction(() => {
-        advanceCursor.run(eventSeq, convId);
-        return (selectCursor.get(convId) as { event_cursor: number } | undefined)?.event_cursor ?? 0;
-      });
-    },
-
-    /** One page of frames and the cursor after it, in one transaction (KR3/KR4). */
-    applyFrames(convId: number, frames: { seq: number; frameId: string | null; frameRev: number }[], eventSeq: number): number {
-      requireRevision(eventSeq);
-      for (const f of frames) requireRevision(f.frameRev);
-      return transaction(() => {
-        for (const f of frames) updateFrame.run(f.frameId, f.frameRev, convId, f.seq, f.frameRev);
         advanceCursor.run(eventSeq, convId);
         return (selectCursor.get(convId) as { event_cursor: number } | undefined)?.event_cursor ?? 0;
       });

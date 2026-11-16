@@ -17,10 +17,7 @@ export interface OutboxRow {
   attachment?: { blob: Blob; name: string; size: number; mime: string; sha256?: string; mediaId?: string };
 }
 
-/** v2 frame fields are absent on rows written before them or never framed: read as `null` / `0`. */
 export interface MessageRow extends StoredMessage {
-  frameId?: string | null;
-  frameRev?: number;
   /** v3 reaction fields, absent read as 0: the newest revision seen and the last full set's revision. */
   reactionRev?: number;
   reactsBaseRev?: number;

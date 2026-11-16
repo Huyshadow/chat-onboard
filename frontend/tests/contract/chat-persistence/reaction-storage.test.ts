@@ -1,4 +1,4 @@
-// The reaction storage port (schema v4 / v2): the same cases run against SQLite and IndexedDB.
+// The reaction storage port (schema v5 / v3): the same cases run against SQLite and IndexedDB.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,11 +36,8 @@ function sqlite(): Harness & { file: string } {
   const key = randomBytes(32);
   let db: ChatDatabase = openChatDatabase({ file, key, log });
   const store: ReactionStorage = {
-    frame: async (c, s) => db.reactions.frame(c, s),
-    setFrame: async (c, s, id, rev) => db.reactions.setFrame(c, s, id, rev),
     eventCursor: async (c) => db.reactions.eventCursor(c),
     advanceEventCursor: async (c, n) => db.reactions.advanceEventCursor(c, n),
-    applyFrames: async (c, frames, cursor) => db.reactions.applyFrames(c, frames, cursor),
     messageReacts: async (c, s) => db.reactions.messageReacts(c, s),
     applyReactChanges: async (c, changes, cursor) => db.reactions.applyReactChanges(c, changes, cursor),
     applyReactSnapshots: async (c, snaps) => db.reactions.applyReactSnapshots(c, snaps),
@@ -76,11 +73,8 @@ async function indexeddb(): Promise<Harness> {
   const open = () => openIndexedDbStore({ idb, keyRange: IDBKeyRange, dbName: 'chat-reactions', sources: createBlobSourceRegistry(), log });
   let current: IndexedDbStore = await open();
   const store: ReactionStorage = {
-    frame: (c, s) => current.frame(c, s),
-    setFrame: (c, s, id, rev) => current.setFrame(c, s, id, rev),
     eventCursor: (c) => current.eventCursor(c),
     advanceEventCursor: (c, n) => current.advanceEventCursor(c, n),
-    applyFrames: (c, frames, cursor) => current.applyFrames(c, frames, cursor),
     messageReacts: (c, s) => current.messageReacts(c, s),
     applyReactChanges: (c, changes, cursor) => current.applyReactChanges(c, changes, cursor),
     applyReactSnapshots: (c, snaps) => current.applyReactSnapshots(c, snaps),
@@ -122,11 +116,8 @@ async function dal(): Promise<Harness> {
     return current as unknown as ReactionStorage;
   };
   const store: ReactionStorage = {
-    frame: (c, s) => reaction().frame(c, s),
-    setFrame: (c, s, id, rev) => reaction().setFrame(c, s, id, rev),
     eventCursor: (c) => reaction().eventCursor(c),
     advanceEventCursor: (c, n) => reaction().advanceEventCursor(c, n),
-    applyFrames: (c, frames, cursor) => reaction().applyFrames(c, frames, cursor),
     messageReacts: (c, s) => reaction().messageReacts(c, s),
     applyReactChanges: (c, changes, cursor) => reaction().applyReactChanges(c, changes, cursor),
     applyReactSnapshots: (c, snaps) => reaction().applyReactSnapshots(c, snaps),
@@ -160,7 +151,7 @@ async function dal(): Promise<Harness> {
 }
 
 function isReactionStorage(x: object): boolean {
-  return 'frame' in x && 'setFrame' in x && 'eventCursor' in x && 'advanceEventCursor' in x && 'conversations' in x && 'reacts' in x;
+  return 'messageReacts' in x && 'applyReactChanges' in x && 'eventCursor' in x && 'advanceEventCursor' in x && 'conversations' in x && 'reacts' in x;
 }
 
 const conv = (convId: number, over: Partial<ConversationRecord> = {}): ConversationRecord => ({
@@ -198,35 +189,6 @@ describe.each([
     return h;
   };
 
-  it('setFrame applies only a newer revision, clears with null, and survives reopen', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 1), msg(1, 2)], 2);
-    expect(await h.store.setFrame(1, 1, 'heart', 1)).toBe(true);
-    expect(await h.store.setFrame(1, 1, 'laugh', 1)).toBe(false);
-    expect(await h.store.frame(1, 1)).toEqual({ frameId: 'heart', frameRev: 1 });
-    expect(await h.store.setFrame(1, 1, 'laugh', 3)).toBe(true);
-    expect(await h.store.setFrame(1, 1, 'wow', 2)).toBe(false);
-    await h.reopen();
-    expect(await h.store.frame(1, 1)).toEqual({ frameId: 'laugh', frameRev: 3 });
-    expect(await h.store.frame(1, 2)).toEqual({ frameId: null, frameRev: 0 });
-    expect(await h.store.setFrame(1, 1, null, 4)).toBe(true);
-    expect(await h.store.frame(1, 1)).toEqual({ frameId: null, frameRev: 4 });
-  });
-
-  it('setFrame on a message that is not stored changes nothing', async () => {
-    const h = await setup();
-    expect(await h.store.setFrame(1, 9, 'heart', 1)).toBe(false);
-    expect(await h.store.frame(1, 9)).toBeNull();
-  });
-
-  it('a frame survives the same message arriving again', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 1)], 1);
-    await h.store.setFrame(1, 1, 'heart', 2);
-    await h.append(1, [msg(1, 1)], 1);
-    expect(await h.store.frame(1, 1)).toEqual({ frameId: 'heart', frameRev: 2 });
-  });
-
   it('the event cursor only moves forward and survives reopen', async () => {
     const h = await setup();
     await h.append(1, [msg(1, 1)], 1);
@@ -251,23 +213,6 @@ describe.each([
     await h.save(1, 2);
     await h.reopen();
     expect(await h.store.eventCursor(1)).toBe(6);
-  });
-
-  it('applyFrames writes a page of frames and the cursor together: newer revisions only, unstored messages skipped', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 1), msg(1, 2)], 2);
-    await h.store.setFrame(1, 2, 'heart', 5);
-    expect(await h.store.applyFrames(1, [
-      { seq: 1, frameId: 'laugh', frameRev: 2 },
-      { seq: 2, frameId: 'wow', frameRev: 4 }, // older than the stored 5: ignored
-      { seq: 9, frameId: 'sad', frameRev: 1 }, // not stored: skipped
-    ], 50)).toBe(50);
-    await h.reopen();
-    expect(await h.store.frame(1, 1)).toEqual({ frameId: 'laugh', frameRev: 2 });
-    expect(await h.store.frame(1, 2)).toEqual({ frameId: 'heart', frameRev: 5 });
-    expect(await h.store.frame(1, 9)).toBeNull();
-    expect(await h.store.eventCursor(1)).toBe(50);
-    expect(await h.store.applyFrames(1, [], 40)).toBe(50); // the cursor never moves back
   });
 
   const add = (seq: number, userId: string, reactKey: string, count: number, rev: number): ReactChange => ({ kind: 'set', seq, userId, reactKey, count, rev });
@@ -334,7 +279,9 @@ describe.each([
     expect(await h.store.applyReactChanges(1, [add(9, 'tom', 'heart', 1, 1)], 120)).toBe(120);
     expect(await h.store.messageReacts(1, 9)).toBeNull();
     expect(await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 1, 2)], 0)).toBe(120);
-    expect(await h.store.applyReactChanges(1, [], 100)).toBe(120);
+    expect(await h.store.applyReactChanges(1, [], 100)).toBe(120); // the cursor never moves back
+    await h.reopen();
+    expect(await h.store.eventCursor(1)).toBe(120);
   });
 
   it('a history set replaces older rows, keeps newer ones, and later changes at or below it are ignored', async () => {

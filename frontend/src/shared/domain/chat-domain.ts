@@ -63,12 +63,6 @@ export interface PersistedOutboxEntry extends Omit<OutboxEntry, 'attachment'> {
   attachment?: PersistedOutboxAttachment;
 }
 
-/** The reaction frame on a stored message; a message never framed reads `{ frameId: null, frameRev: 0 }`. */
-export interface MessageFrame {
-  frameId: string | null;
-  frameRev: number;
-}
-
 /** One member's count of one react on a message; `rev` is the message revision that last set it. */
 export interface ReactCount {
   userId: string;

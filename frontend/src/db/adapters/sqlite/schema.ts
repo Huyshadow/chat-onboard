@@ -36,9 +36,11 @@ CREATE TABLE reacts (react_id TEXT PRIMARY KEY, react_key TEXT NOT NULL, rendere
   static_path TEXT NOT NULL, animation_path TEXT, sha256 TEXT NOT NULL);
 `;
 
-// Multi-react: one row per member per react, counted by taps. A row with an empty react_key and count 0 marks
+// Multi-react: one row per member per react, counted by taps. It replaces v4's shared frame, whose columns go. A row with an empty react_key and count 0 marks
 // "this member cleared at rev", so an older add that arrives late does not come back.
 const V5_DDL = `
+ALTER TABLE messages DROP COLUMN frame_id;
+ALTER TABLE messages DROP COLUMN frame_rev;
 ALTER TABLE messages ADD COLUMN reaction_rev INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN reacts_base_rev INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, seq INTEGER NOT NULL, user_id TEXT NOT NULL, react_key TEXT NOT NULL,

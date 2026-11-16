@@ -68,7 +68,6 @@ describe('supported SQLite profile upgrades', () => {
         expect(db.messages('alice', { convId: 1, limit: 10 }).messages.map((m) => [m.seq, m.body, m.state])).toEqual([[1, 'history secret', 'sent'], [null, 'queued secret', 'pending']]);
         expect(db.load()).toEqual({ convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }], outbox: [{ clientMsgId: 'c2', convId: 1, body: 'queued secret', ts: 101, state: 'pending' }], lastClientId: 42, recentRequests: [['99999999-0000-4000-8000-000000000001', 'c2']] });
         expect(db.loadDraft(1)).toEqual({ text: 'draft secret' });
-        expect(db.reactions.frame(1, 1)).toEqual({ frameId: null, frameRev: 0 });
         expect(db.reactions.eventCursor(1)).toBe(0);
         expect(db.reactions.conversations()).toEqual([]);
         expect(db.reactions.reacts()).toEqual([]);
@@ -79,7 +78,8 @@ describe('supported SQLite profile upgrades', () => {
     const raw = new DatabaseSync(f.file);
     try {
       expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
-      expect(raw.prepare('SELECT frame_id, frame_rev FROM messages').all()).toEqual([{ frame_id: null, frame_rev: 0 }]);
+      // v5 drops v4's shared-frame columns.
+      expect((raw.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name)).not.toContain('frame_id');
       expect(raw.prepare('SELECT event_cursor FROM conv_state').all()).toEqual([{ event_cursor: 0 }]);
       expect(() => raw.exec("INSERT INTO conversations VALUES (9, 'channel', NULL, NULL, NULL, 1, 0)")).toThrow(/CHECK/);
       expect(raw.prepare('SELECT reaction_rev, reacts_base_rev FROM messages').all()).toEqual([{ reaction_rev: 0, reacts_base_rev: 0 }]);

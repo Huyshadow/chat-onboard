@@ -2,7 +2,7 @@ import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
 import type { ReactionStorage } from '@chat/application/reaction-storage';
-import type { MessageFrame, MessageReacts, ReactChange, StoredMessage } from '@shared/domain/chat-domain';
+import type { MessageReacts, ReactChange, StoredMessage } from '@shared/domain/chat-domain';
 import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
 import type { BlobSourceRegistry } from './blob-source-registry';
 import {
@@ -397,25 +397,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     },
     async flush() { await writes; },
     readHistory: readPage,
-    async frame(convId, seq): Promise<MessageFrame | null> {
-      const row = await read('messages', (s) => s.get([convId, seq]) as IDBRequest<MessageRow | undefined>);
-      return row ? { frameId: row.frameId ?? null, frameRev: row.frameRev ?? 0 } : null;
-    },
-    async setFrame(convId, seq, frameId, frameRev) {
-      requireRevision(frameRev);
-      return writeTx(['messages'], (tx) => {
-        let applied = false;
-        const messages = tx.objectStore('messages');
-        const request = messages.get([convId, seq]) as IDBRequest<MessageRow | undefined>;
-        request.onsuccess = () => {
-          const row = request.result;
-          if (!row || frameRev <= (row.frameRev ?? 0)) return;
-          messages.put({ ...row, frameId, frameRev } satisfies MessageRow);
-          applied = true;
-        };
-        return () => applied;
-      });
-    },
     async messageReacts(convId, seq): Promise<MessageReacts | null> {
       const [row, rows] = await new Promise<[MessageRow | undefined, MessageReactRow[]]>((resolve, reject) => {
         const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
@@ -494,30 +475,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     async advanceEventCursor(convId, eventSeq) {
       requireRevision(eventSeq);
       return writeTx(['convs'], (tx) => {
-        let cursor = 0;
-        const convs = tx.objectStore('convs');
-        const request = convs.get(convId) as IDBRequest<ConvRow | undefined>;
-        request.onsuccess = () => {
-          const row = request.result;
-          if (!row) return;
-          cursor = Math.max(row.eventCursor ?? 0, eventSeq);
-          if (cursor !== row.eventCursor) convs.put({ ...row, eventCursor: cursor } satisfies ConvRow);
-        };
-        return () => cursor;
-      });
-    },
-    async applyFrames(convId, frames, eventSeq) {
-      requireRevision(eventSeq);
-      for (const f of frames) requireRevision(f.frameRev);
-      return writeTx(['messages', 'convs'], (tx) => {
-        const messages = tx.objectStore('messages');
-        for (const f of frames) {
-          const request = messages.get([convId, f.seq]) as IDBRequest<MessageRow | undefined>;
-          request.onsuccess = () => {
-            const row = request.result;
-            if (row && f.frameRev > (row.frameRev ?? 0)) messages.put({ ...row, frameId: f.frameId, frameRev: f.frameRev } satisfies MessageRow);
-          };
-        }
         let cursor = 0;
         const convs = tx.objectStore('convs');
         const request = convs.get(convId) as IDBRequest<ConvRow | undefined>;
