@@ -56,7 +56,6 @@ export function ReactChip({ reacts, viewer }: { reacts: ChatViewReacts; viewer: 
           <span className="chat-react-total" data-testid="react-total">{total}</span>
         </button>
       )}
-      {reacts.capped && <small className="chat-meta"> Limit reached</small>}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
       {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClose={() => setOpen(false)} />}
     </span>

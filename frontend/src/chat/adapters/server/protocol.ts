@@ -47,7 +47,7 @@ export const WireMessage = z.object({
   // v4 (MR-1): the message's message_created event, and every member's counts per react with their revision.
   event_seq: Seq.optional(),
   reactions: z.array(z.object({
-    user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,8}$/),
+    user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,9}$/),
   })).max(5000).optional(),
   reaction_revision: z.string().regex(/^\d{1,19}$/).optional(),
 });
@@ -70,7 +70,7 @@ const OpId = z.string().max(64);
 const ReactKey = z.string().min(1).max(64).nullable();
 export const ReactAck = z.object({
   op_id: OpId, outcome: z.enum(['APPLIED', 'NOOP']), conversation_id: Decimal, message_seq: Decimal,
-  event_seq: Decimal, react_key: ReactKey, count: Decimal, revision: Decimal, capped: z.boolean().optional(),
+  event_seq: Decimal, react_key: ReactKey, count: Decimal, revision: Decimal,
 });
 export const ReactReject = z.object({
   op_id: OpId, code: z.enum(['ID_REUSE', 'FORBIDDEN', 'UNKNOWN_MESSAGE', 'UNKNOWN_FRAME']),

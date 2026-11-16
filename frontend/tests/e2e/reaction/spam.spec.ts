@@ -64,7 +64,7 @@ test.describe('KR1 spam', () => {
       const times = ops.map((a) => a.at);
       const maxPerSec = maxInRollingWindow(times, 1000);
       const share = shareAtLeast(fpsWindows(probes.frames, run.start, run.end), KR1.fpsMin);
-      const want = Math.min(run.tapped, KR1.tapCap);
+      const want = run.tapped;
       const mine = final?.rows.find((r) => r.userId === USER && r.reactKey === 'love')?.count ?? 0;
       const server = bridge.core.message({ userId: USER, deviceId: DEVICE }, CONV, 1)?.rows.find((r) => r.userId === USER)?.count ?? 0;
       const countOk = mine === want && server === want && final?.pending === false;
@@ -80,8 +80,8 @@ test.describe('KR1 spam', () => {
       recordCheck({
         row: 'spam',
         name: 'taps-counted',
-        measured: `${run.tapped} taps: shows ${mine}, server ${server}${final?.capped ? ' (capped)' : ''}`,
-        threshold: `min(taps, cap ${KR1.tapCap}) on the device and the server, nothing pending`,
+        measured: `${run.tapped} taps: shows ${mine}, server ${server}`,
+        threshold: 'every tap on the device and the server, nothing pending',
         status: countOk ? 'pass' : 'fail',
         tier: 'playwright',
       });

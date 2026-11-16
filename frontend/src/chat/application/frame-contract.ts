@@ -13,15 +13,13 @@ export interface ReactRow {
 
 /**
  * A message's reacts as this device shows them: every member's confirmed counts, with this user's own taps that
- * are not answered yet already added (pending). `capped`: the server said one of my reacts is at the tap cap.
- * `failed`: my last op on the message was refused.
+ * are not answered yet already added (pending). `failed`: my last op on the message was refused.
  */
 export interface ReactsView {
   rows: ReactRow[];
   revision: number;
   pending: boolean;
   failed: boolean;
-  capped: boolean;
 }
 
 export interface ReactsChange {
@@ -84,9 +82,9 @@ export const KR1 = {
   offlineLocalOps: 5,
   dalWrites: 1000,
   frameOpThrottleMs: 600,
-  // Taps one member can count per react per message (server domain/reaction TapCap; a placeholder until the PO
-  // decides). The client clamps what it shows while taps are pending; the server's count is what stays.
-  tapCap: 10,
+  // Most taps one op may carry (server domain/reaction MaxDelta). Taps are unlimited (PO, 16 Nov 2026): more taps
+  // than this while a request is in flight go into the next op.
+  maxDelta: 1000,
 } as const;
 
 // Wire types: ids, bigints and counts are decimal strings.
@@ -122,7 +120,6 @@ export interface AckFrame {
   react_key: string | null;
   count: string;
   revision: string;
-  capped?: boolean;
 }
 
 export type RejectCode = 'ID_REUSE' | 'FORBIDDEN' | 'UNKNOWN_MESSAGE' | 'UNKNOWN_FRAME' | 'RATE_LIMITED';

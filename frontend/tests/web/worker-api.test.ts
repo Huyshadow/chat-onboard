@@ -276,7 +276,7 @@ describe('worker chat api', () => {
 });
 
 describe('worker chat api: reacts', () => {
-  const reacts = (count: number, pending = false) => ({ rows: [{ userId: 'bob', reactKey: 'heart', count }], pending, failed: false, capped: false });
+  const reacts = (count: number, pending = false) => ({ rows: [{ userId: 'bob', reactKey: 'heart', count }], pending, failed: false });
 
   it('merges each reacts change into the message it belongs to, and forgets them on sign-out', async () => {
     const { worker, api } = setup();

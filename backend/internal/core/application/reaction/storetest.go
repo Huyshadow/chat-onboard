@@ -119,20 +119,12 @@ func RunStoreContract(t *testing.T, newStore func(t *testing.T) (FrameStore, Sto
 		}
 	})
 
-	t.Run("taps past the cap are not counted; at the cap a no-op keeps the revision and takes an event_seq", func(t *testing.T) {
-		s, store, fx := setup(t)
+	t.Run("every tap counts: there is no cap", func(t *testing.T) {
+		s, _, fx := setup(t)
 		apply(t, s, alice, add("o1", 1, ReactHeart, 7))
-		d := apply(t, s, alice, add("o2", 1, ReactHeart, 5))
-		expect(t, d, reaction.Applied, reaction.TapCap, 2)
-		if !d.Capped() {
-			t.Fatalf("%+v is not capped", d)
-		}
-		expect(t, apply(t, s, alice, add("o3", 1, ReactHeart, 1)), reaction.Noop, reaction.TapCap, 2)
-		got := events(t, store, 4)
-		if len(got) != 1 || !got[0].Noop || got[0].EventSeq != 5 || got[0].Revision != 2 || got[0].Count != reaction.TapCap {
-			t.Fatalf("no-op event = %+v", got)
-		}
-		counts(t, fx, 1, fmt.Sprintf("alice heart=%d", reaction.TapCap))
+		expect(t, apply(t, s, alice, add("o2", 1, ReactHeart, reaction.MaxDelta)), reaction.Applied, 7+reaction.MaxDelta, 2)
+		expect(t, apply(t, s, alice, add("o3", 1, ReactHeart, reaction.MaxDelta)), reaction.Applied, 7+2*reaction.MaxDelta, 3)
+		counts(t, fx, 1, fmt.Sprintf("alice heart=%d", 7+2*reaction.MaxDelta))
 	})
 
 	t.Run("a clear removes all of the actor's reacts and nobody else's; nothing to clear is a no-op", func(t *testing.T) {

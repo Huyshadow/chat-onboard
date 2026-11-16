@@ -12,7 +12,7 @@ function message(over: Partial<ChatViewMessage> = {}): ChatViewMessage {
   return { key: 's-1', convId: 2, seq: 1, sender: 'bob', body: 'hi', ts: 1_700_000_000_000, state: 'sent', attachment: null, ...over };
 }
 
-const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}): ChatViewReacts => ({ rows, pending: false, failed: false, capped: false, ...over });
+const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}): ChatViewReacts => ({ rows, pending: false, failed: false, ...over });
 
 function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts']) {
   const act = vi.fn(async () => true);
@@ -80,17 +80,16 @@ describe('reacts on the bubble', () => {
     expect(screen.getByTestId('react-total').textContent).toBe('4');
   });
 
-  it('marks pending, failed and capped states', () => {
+  it('marks pending and failed states', () => {
     renderThread([
       message({ key: 'a', seq: 1, reacts: reacts([{ userId: 'alice', reactKey: 'heart', count: 1 }], { pending: true }) }),
       message({ key: 'b', seq: 2, reacts: reacts([], { failed: true }) }),
-      message({ key: 'c', seq: 3, reacts: reacts([{ userId: 'alice', reactKey: 'heart', count: 10 }], { capped: true }) }),
+      message({ key: 'c', seq: 3, reacts: reacts([{ userId: 'alice', reactKey: 'heart', count: 1000 }]) }),
     ]);
     const chips = screen.getAllByTestId('message-reacts');
     expect(chips.map((c) => c.getAttribute('data-status'))).toEqual(['pending', 'failed', 'confirmed']);
     expect(screen.getByRole('button', { name: 'Reactions: Heart 1, sending' })).toBeTruthy();
     expect(screen.getByText(/not saved/i)).toBeTruthy();
-    expect(screen.getByText(/limit reached/i)).toBeTruthy();
   });
 
   it('draws nothing when nobody reacted', () => {

@@ -88,7 +88,7 @@ export const FromWorker = z.discriminatedUnion('type', [
       rows: z.array(z.object({
         userId: z.string().check(z.maxLength(64)), reactKey: z.string().check(z.maxLength(64)), count: z.number().check(z.int(), z.minimum(1)),
       })).check(z.maxLength(5000)),
-      pending: z.boolean(), failed: z.boolean(), capped: z.boolean(),
+      pending: z.boolean(), failed: z.boolean(),
     }),
   }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),

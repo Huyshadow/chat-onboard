@@ -186,9 +186,8 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
   // In-memory state: dropped by reload()/crashAndRestart() and rebuilt from the store.
   let confirmed = new Map<string, MessageReacts>();
   let lanes = new Map<string, Lane>();
-  // Refused or capped, per message (failed) and per message + react (capped): cleared by the next tap there.
+  // Refused, per message: cleared by the next tap there.
   let failed = new Set<string>();
-  let capped = new Set<string>();
   let views = new Map<string, ReactsView>();
   let syncs = new Map<string, ConvSync>();
   let link: Link | null = null;
@@ -237,12 +236,11 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     const rows: ReactRow[] = rowsOf(m).filter((r) => !(p.clearing && r.userId === actor.userId));
     for (const [reactKey, taps] of p.taps) {
       const mine = rows.find((r) => r.userId === actor.userId && r.reactKey === reactKey);
-      if (mine) mine.count = Math.min(mine.count + taps, KR1.tapCap);
-      else rows.push({ userId: actor.userId, reactKey, count: Math.min(taps, KR1.tapCap) });
+      if (mine) mine.count += taps;
+      else rows.push({ userId: actor.userId, reactKey, count: taps });
     }
     rows.sort((a, b) => (a.userId === b.userId ? (a.reactKey < b.reactKey ? -1 : 1) : a.userId < b.userId ? -1 : 1));
-    const isCapped = [...capped].some((c) => c.startsWith(`${key}:`));
-    return { rows, revision: m.reactionRev, pending: p.any, failed: failed.has(key), capped: isCapped };
+    return { rows, revision: m.reactionRev, pending: p.any, failed: failed.has(key) };
   }
 
   function refresh(convId: string, messageSeq: number) {
@@ -274,9 +272,10 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     if (reactKey === null) return;
     const lane = laneOf(convId, messageSeq);
     failed.delete(messageKey(convId, messageSeq));
-    // Taps sum into the last queued op when it adds the same react; a clear queued after an add stays after it.
+    // Taps sum into the last queued op when it adds the same react, up to the server's per-op limit; a clear queued
+    // after an add stays after it.
     const last = lane.queue.at(-1);
-    if (!flags.noCoalesce && last?.kind === 'add' && last.reactId === reactId) last.delta += 1;
+    if (!flags.noCoalesce && last?.kind === 'add' && last.reactId === reactId && last.delta < KR1.maxDelta) last.delta += 1;
     else lane.queue.push({ kind: 'add', convId, messageSeq, reactId, reactKey, delta: 1 });
     refresh(convId, messageSeq);
     pump(lane);
@@ -286,7 +285,6 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     const key = messageKey(convId, messageSeq);
     const lane = laneOf(convId, messageSeq);
     failed.delete(key);
-    for (const c of [...capped]) if (c.startsWith(`${key}:`)) capped.delete(c);
     lane.queue = [{ kind: 'clear', convId, messageSeq }];
     refresh(convId, messageSeq);
     pump(lane);
@@ -388,8 +386,6 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     if (!store.applyChanges(f.conversation_id, change ? [change] : [], jump, flags.downgradeRevision)) return false;
     lane.inFlight = null;
     if (change) applyConfirmed(f.conversation_id, change);
-    const key = messageKey(entry.convId, entry.messageSeq);
-    if (entry.kind === 'add' && f.capped) capped.add(`${key}:${entry.reactKey}`);
     if (sync) {
       if (flags.cursorOnAck && seq > sync.cursor) {
         sync.cursor = seq;
@@ -594,7 +590,6 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
   function load() {
     lanes = new Map();
     failed = new Set();
-    capped = new Set();
     views = new Map();
     const snap = store.snapshot();
     confirmed = snap.messages;

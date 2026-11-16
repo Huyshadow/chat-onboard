@@ -407,8 +407,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // Multi-react: each change of what a message's reacts show goes to the page as it happens.
         frameChanged: (c) => {
           if (holding !== h) return;
-          const { rows, pending, failed, capped } = c.view;
-          post({ type: 'messageReacts', convId: Number(c.convId), seq: c.messageSeq, reacts: { rows, pending, failed, capped } });
+          const { rows, pending, failed } = c.view;
+          post({ type: 'messageReacts', convId: Number(c.convId), seq: c.messageSeq, reacts: { rows, pending, failed } });
         },
         reactsChanged: (rows) => {
           if (holding === h) post({ type: 'reacts', items: rows.map(reactViewOf) });

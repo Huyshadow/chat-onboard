@@ -27,14 +27,12 @@ export interface ChatViewMessage {
 
 /**
  * What a message's reacts show: each member's count per react key, with my unanswered taps already added.
- * pending: some of my taps are on their way; failed: my last op here was refused; capped: one of my reacts is at
- * the tap cap.
+ * pending: some of my taps are on their way; failed: my last op here was refused.
  */
 export interface ChatViewReacts {
   rows: { userId: string; reactKey: string; count: number }[];
   pending: boolean;
   failed: boolean;
-  capped: boolean;
 }
 
 /** One react of the stored catalogue (REACTS_RESULT), as the picker lists it. */

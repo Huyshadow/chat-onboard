@@ -18,7 +18,7 @@ describe('KR1', () => {
       offlineLocalOps: 5,
       dalWrites: 1000,
       frameOpThrottleMs: 600,
-      tapCap: 10,
+      maxDelta: 1000,
     });
   });
 });

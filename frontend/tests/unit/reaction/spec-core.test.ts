@@ -47,13 +47,10 @@ describe('createSpecCore (MR-1 rules)', () => {
     });
   });
 
-  it('counts taps up to the cap; at the cap an add is a NOOP that keeps the revision but takes an event_seq', () => {
-    core.apply(u1, addOp('a', 'love@1', KR1.tapCap - 3), 0);
-    expect(ack(core.apply(u1, addOp('b', 'love@1', 5), 0))).toMatchObject({ outcome: 'APPLIED', count: String(KR1.tapCap), revision: '2', capped: true });
-    const full = core.apply(u1, addOp('c', 'love@1', 1), 0);
-    expect(ack(full)).toMatchObject({ outcome: 'NOOP', count: String(KR1.tapCap), revision: '2', capped: true });
-    expect(full.event).toMatchObject({ event_seq: '8', is_noop: true });
-    expect(core.inspect().usage.get('u1')?.get('love')).toBe(KR1.tapCap);
+  it('counts every tap: there is no cap', () => {
+    core.apply(u1, addOp('a', 'love@1', 7), 0);
+    expect(ack(core.apply(u1, addOp('b', 'love@1', KR1.maxDelta), 0))).toMatchObject({ outcome: 'APPLIED', count: String(7 + KR1.maxDelta), revision: '2' });
+    expect(core.inspect().usage.get('u1')?.get('love')).toBe(7 + KR1.maxDelta);
   });
 
   it('a clear removes all of the sender reacts and nobody else; nothing to clear is a NOOP', () => {

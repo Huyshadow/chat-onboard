@@ -38,7 +38,6 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"react add", 16, &proto.ReactOpMsg{}, `{"op_id":"d1:a","conversation_id":"7","message_seq":"3","react_id":"r-1","delta":"5"}`},
 		{"react clear", 17, &proto.ReactOpMsg{}, `{"op_id":"d1:b","conversation_id":"7","message_seq":"3"}`},
 		{"react ack", 18, &proto.ReactAckMsg{}, `{"op_id":"d1:a","outcome":"APPLIED","conversation_id":"7","message_seq":"3","event_seq":"12","react_key":"heart","count":"7","revision":"9"}`},
-		{"react ack capped", 18, &proto.ReactAckMsg{}, `{"op_id":"d1:c","outcome":"APPLIED","conversation_id":"7","message_seq":"3","event_seq":"14","react_key":"heart","count":"10","revision":"10","capped":true}`},
 		{"react ack cleared", 18, &proto.ReactAckMsg{}, `{"op_id":"d1:b","outcome":"APPLIED","conversation_id":"7","message_seq":"3","event_seq":"13","react_key":null,"count":"0","revision":"11"}`},
 		{"react reject", 19, &proto.ReactRejectMsg{}, `{"op_id":"d1:d","code":"UNKNOWN_MESSAGE"}`},
 		{"event", 20, &proto.EventMsg{}, `{"conversation_id":"7","event_seq":"12","kind":"reaction_added","message_seq":"3","actor_user_id":"alice","actor_device_id":"phone","op_id":"d1:a","react_key":"heart","count":"7","revision":"9","is_noop":false}`},

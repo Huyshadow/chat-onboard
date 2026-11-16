@@ -60,7 +60,7 @@ func TestReactOpRoundTrip(t *testing.T) {
 	var ack proto.ReactAckMsg
 	alice.expectPast(proto.ReactAck, &ack)
 	if ack.OpID != "a1" || ack.Outcome != proto.ReactApplied || ack.EventSeq != 3 || ack.Revision != 1 || ack.Count != 2 ||
-		ack.ReactKey == nil || *ack.ReactKey != "like" || ack.Capped {
+		ack.ReactKey == nil || *ack.ReactKey != "like" {
 		t.Fatalf("REACT_ACK = %+v", ack)
 	}
 

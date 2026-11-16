@@ -104,8 +104,7 @@ func ReactReplyToContract(op reaction.ReactOp, d reaction.Decision) proto.ReactO
 	switch d.Code {
 	case reaction.Applied, reaction.Noop:
 		return proto.ReactOpReply{Ack: &proto.ReactAckMsg{OpID: op.OpID, Outcome: string(d.Code), ConvID: op.Conv,
-			MessageSeq: op.Seq, EventSeq: d.EventSeq, ReactKey: keyOf(d.ReactKey), Count: d.Count, Revision: d.Revision,
-			Capped: d.Capped()}}
+			MessageSeq: op.Seq, EventSeq: d.EventSeq, ReactKey: keyOf(d.ReactKey), Count: d.Count, Revision: d.Revision}}
 	}
 	return proto.ReactOpReply{Reject: &proto.ReactRejectMsg{OpID: op.OpID, Code: string(d.Code)}}
 }

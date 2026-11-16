@@ -35,18 +35,25 @@ func TestValid(t *testing.T) {
 	}
 }
 
-func TestDecideAddsTapsUpToTheCap(t *testing.T) {
+func TestDecideAddsTapsWithNoLimit(t *testing.T) {
 	d := Decide(state(2, 8), add("a", 5))
-	if d.Code != Applied || !d.Write || d.Count != 7 || d.Revision != 9 || d.ReactKey != "heart" || d.Capped() {
+	if d.Code != Applied || !d.Write || d.Count != 7 || d.Revision != 9 || d.ReactKey != "heart" {
 		t.Fatalf("2 + 5 = %+v", d)
 	}
-	d = Decide(state(7, 9), add("b", 5))
-	if d.Code != Applied || d.Count != TapCap || d.Revision != 10 || !d.Capped() {
-		t.Fatalf("7 + 5 capped = %+v", d)
+	d = Decide(state(995, 9), add("b", MaxDelta))
+	if d.Code != Applied || d.Count != 1995 || d.Revision != 10 {
+		t.Fatalf("995 + 1000 = %+v, want every tap counted", d)
 	}
-	d = Decide(state(TapCap, 10), add("c", 1))
-	if d.Code != Noop || !d.Write || d.Count != TapCap || d.Revision != 10 {
-		t.Fatalf("at the cap = %+v, want a no-op that keeps the revision", d)
+}
+
+func TestDecideStopsAtTheColumnCeiling(t *testing.T) {
+	d := Decide(state(MaxCount-3, 9), add("a", 5))
+	if d.Code != Applied || d.Count != MaxCount || d.Revision != 10 {
+		t.Fatalf("near the ceiling = %+v, want the count to stop at MaxCount", d)
+	}
+	d = Decide(state(MaxCount, 10), add("b", 1))
+	if d.Code != Noop || !d.Write || d.Count != MaxCount || d.Revision != 10 {
+		t.Fatalf("at the ceiling = %+v, want a no-op that keeps the revision", d)
 	}
 }
 

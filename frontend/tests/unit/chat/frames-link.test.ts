@@ -45,7 +45,7 @@ describe('react link over the chat protocol', () => {
 
   it('hands REACT_ACK, REACT_REJECT and EVENT to the engine in the harness shapes', () => {
     const { link, frames } = setup();
-    const ack = { op_id: 'phone:1', outcome: 'APPLIED', conversation_id: '7', message_seq: '3', event_seq: '12', react_key: 'heart', count: '7', revision: '9', capped: false };
+    const ack = { op_id: 'phone:1', outcome: 'APPLIED', conversation_id: '7', message_seq: '3', event_seq: '12', react_key: 'heart', count: '7', revision: '9' };
     const reject = { op_id: 'phone:2', code: 'UNKNOWN_MESSAGE' };
     const event = { conversation_id: '7', event_seq: '13', kind: 'reactions_cleared', message_seq: '3', actor_user_id: 'bob', actor_device_id: 'pc', op_id: 'pc:9', react_key: null, count: '0', revision: '10', is_noop: false };
     expect(link.handle(...inbound(FrameType.ReactAck, ack))).toBe(true);

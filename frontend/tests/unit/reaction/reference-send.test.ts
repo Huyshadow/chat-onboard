@@ -36,7 +36,7 @@ describe('react engine send path', () => {
     client.tap('c1', 1, 'love@1');
     expect(client.reactsOf('c1', 1)).toMatchObject({ rows: [{ userId: 'u1', reactKey: 'love', count: 1 }], pending: true });
     await client.quiesce();
-    expect(client.reactsOf('c1', 1)).toEqual({ rows: [{ userId: 'u1', reactKey: 'love', count: 1 }], revision: 1, pending: false, failed: false, capped: false });
+    expect(client.reactsOf('c1', 1)).toEqual({ rows: [{ userId: 'u1', reactKey: 'love', count: 1 }], revision: 1, pending: false, failed: false });
     expect(client.stats().outboxSize).toBe(0);
   });
 
@@ -49,7 +49,7 @@ describe('react engine send path', () => {
     expect(rows(client)).toEqual([{ userId: 'u1', reactKey: 'love', count: 5 }]);
   });
 
-  it('20 taps/s for 10 s: at most 2 requests in any second, the count ends at min(taps, cap) and shows capped', async () => {
+  it('20 taps/s for 10 s: at most 2 requests in any second, every tap is counted', async () => {
     const { client, server, clock } = await setup();
     for (let i = 0; i < KR1.spamTapsPerSec * KR1.spamSeconds; i += 1) {
       client.tap('c1', 1, 'love@1');
@@ -57,8 +57,20 @@ describe('react engine send path', () => {
     }
     await client.quiesce();
     expect(maxInRollingWindow(arrivals(server).map((r) => r.at), 1000)).toBeLessThanOrEqual(KR1.spamMaxReqPerSec);
-    expect(client.reactsOf('c1', 1)).toMatchObject({ rows: [{ userId: 'u1', reactKey: 'love', count: KR1.tapCap }], pending: false, capped: true });
-    expect(server.core.inspect().usage.get('u1')?.get('love')).toBe(KR1.tapCap);
+    const taps = KR1.spamTapsPerSec * KR1.spamSeconds;
+    expect(client.reactsOf('c1', 1)).toMatchObject({ rows: [{ userId: 'u1', reactKey: 'love', count: taps }], pending: false });
+    expect(server.core.inspect().usage.get('u1')?.get('love')).toBe(taps);
+  });
+
+  it('no cap, but one op carries at most maxDelta taps: a longer run of taps goes out in several ops', async () => {
+    const { client, server } = await setup();
+    const taps = 2 * KR1.maxDelta + 1;
+    for (let i = 0; i < taps; i += 1) client.tap('c1', 1, 'love@1');
+    await client.quiesce();
+    const deltas = arrivals(server).map((r) => Number((r.op as ReactAddOp).delta));
+    expect(Math.max(...deltas)).toBeLessThanOrEqual(KR1.maxDelta);
+    expect(deltas.reduce((a, b) => a + b, 0)).toBe(taps);
+    expect(rows(client)).toEqual([{ userId: 'u1', reactKey: 'love', count: taps }]);
   });
 
   it('throttles per message: taps on 5 messages all reach the server within one round trip; ops on one message stay 600 ms apart', async () => {

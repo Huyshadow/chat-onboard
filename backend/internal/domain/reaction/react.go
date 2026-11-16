@@ -1,9 +1,13 @@
 package reaction
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 // Multi-react (MR-1, Notion "Multi-react redesign", 15 Nov 2026). Every member can react to a
-// message, many times: each tap adds 1 to that member's count for that react, up to TapCap.
+// message, many times: each tap adds 1 to that member's count for that react, with no limit
+// (PO, 16 Nov 2026).
 // Nobody can block anyone else, so there is no owner and no compare-and-set. Two rules keep the
 // counts from drifting:
 //
@@ -23,9 +27,10 @@ const (
 	OpClear                   // remove all of the actor's reacts on the message
 )
 
-// TapCap is how many taps one member can count per react per message. A placeholder until the PO
-// decides (Notion section 9); taps past it are not counted.
-const TapCap = 10
+// MaxCount is the most one member's count of one react can hold: the ceiling of the int column,
+// not a product limit (taps are unlimited). Taps past it are not counted, so a client spamming
+// one message for weeks cannot overflow the write.
+const MaxCount = math.MaxInt32
 
 // MaxDelta bounds one op. A client sums taps made while a request is in flight; more than this in
 // one request is a broken or hostile client.
@@ -117,11 +122,8 @@ type Decision struct {
 	Revision int64
 }
 
-// Capped reports whether the answer is at the tap cap: the client shows "limit reached".
-func (d Decision) Capped() bool { return d.ReactKey != "" && d.Count >= TapCap }
-
 // Decide runs the server checks in order: dedupe (ID_REUSE), membership (FORBIDDEN), message
-// (UNKNOWN_MESSAGE), react (UNKNOWN_FRAME), then cap and no-op, then apply. Dedupe comes first so
+// (UNKNOWN_MESSAGE), react (UNKNOWN_FRAME), then no-op (nothing to clear, or the count at MaxCount), then apply. Dedupe comes first so
 // a retry always gets its first answer, even after the sender lost access.
 func Decide(s ReactState, op ReactOp) Decision {
 	if p := s.Prior; p != nil {
@@ -146,7 +148,7 @@ func Decide(s ReactState, op ReactOp) Decision {
 	if !ok {
 		return Decision{Code: UnknownFrame}
 	}
-	accepted := min(op.Delta, max(TapCap-s.Count, 0))
+	accepted := min(op.Delta, max(MaxCount-s.Count, 0))
 	if accepted == 0 {
 		return Decision{Code: Noop, Write: true, ReactKey: key, Count: s.Count, Revision: s.Revision}
 	}

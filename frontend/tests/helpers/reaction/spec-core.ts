@@ -1,4 +1,4 @@
-import { KR1, type AckFrame, type RejectCode, type RejectFrame, type ServerEvent, type WireOp } from './contract';
+import { type AckFrame, type RejectCode, type RejectFrame, type ServerEvent, type WireOp } from './contract';
 
 export interface Actor {
   userId: string;
@@ -130,9 +130,9 @@ export function createSpecCore(catalog: string[]): SpecCore {
       if (!known.has(op.react_id)) return { reply: reject(op, 'UNKNOWN_FRAME') };
       reactKey = reactKeyOfId(op.react_id);
       const before = mine.get(reactKey) ?? 0;
-      const accepted = Math.min(Number(op.delta), Math.max(KR1.tapCap - before, 0));
+      const accepted = Number(op.delta);
       count = before + accepted;
-      noop = accepted === 0;
+      noop = false;
       if (!noop) {
         mine.set(reactKey, count);
         state.counts.set(actor.userId, mine);
@@ -169,7 +169,6 @@ export function createSpecCore(catalog: string[]): SpecCore {
       react_key: reactKey,
       count: String(count),
       revision: String(state.revision),
-      ...(reactKey !== null && count >= KR1.tapCap && { capped: true }),
     };
     dedup.set(dedupKey, { fingerprint: fingerprint(op), ack });
     ops.set(op.op_id, (ops.get(op.op_id) ?? 0) + 1);

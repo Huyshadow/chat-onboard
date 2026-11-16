@@ -43,22 +43,22 @@ var alice = reaction.Actor{User: "alice", Device: "phone"}
 func TestApplySchedulesFanOutOncePerWrite(t *testing.T) {
 	s, _, rec := newService()
 	ctx := context.Background()
-	op := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o1", Conv: 1, Seq: 1, ReactID: ReactLike, Delta: reaction.TapCap}
+	op := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o1", Conv: 1, Seq: 1, ReactID: ReactLike, Delta: 3}
 	for range 2 {
 		if _, err := s.Apply(ctx, alice, op); err != nil {
 			t.Fatal(err)
 		}
 	}
-	capped := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o2", Conv: 1, Seq: 1, ReactID: ReactLike, Delta: 1}
-	if d, _ := s.Apply(ctx, alice, capped); d.Code != reaction.Noop {
-		t.Fatalf("add at the cap = %s, want NOOP", d.Code)
+	empty := reaction.ReactOp{Kind: reaction.OpClear, OpID: "o2", Conv: 1, Seq: 1}
+	if d, _ := s.Apply(ctx, reaction.Actor{User: "bob", Device: "laptop"}, empty); d.Code != reaction.Noop {
+		t.Fatalf("clear with nothing to clear = %s, want NOOP", d.Code)
 	}
 	unknown := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o3", Conv: 1, Seq: 9, ReactID: ReactLike, Delta: 1}
 	if d, _ := s.Apply(ctx, alice, unknown); d.Code != reaction.UnknownMessage {
 		t.Fatalf("add on a missing message = %s, want UNKNOWN_MESSAGE", d.Code)
 	}
 	if len(rec.events) != 2 || rec.events[0].OpID != "o1" || !rec.events[1].Noop {
-		t.Fatalf("scheduled = %+v, want o1 then the no-op o2", rec.events)
+		t.Fatalf("scheduled = %+v, want o1 then bob's no-op clear o2", rec.events)
 	}
 }
 

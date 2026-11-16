@@ -357,7 +357,7 @@ describe('multi-react against the real server', () => {
     expect(percentile(seen, 95)).toBeLessThan(KR1.convergenceP95Ms);
   });
 
-  it('spam: 20 taps/s for 3 s on one message reach the server as at most 2 ops/s; the count ends at the cap', async () => {
+  it('spam: 20 taps/s for 3 s on one message reach the server as at most 2 ops/s; every tap is counted', async () => {
     const alice = byName('alice/phone');
     const m = String(CONV);
     const { seq } = await alice.send('spam');
@@ -371,7 +371,7 @@ describe('multi-react against the real server', () => {
     const log = await expectConverged('spam');
     const ops = log.events.filter((e) => Number(e.message_seq) === seq && e.kind === 'reaction_added');
     expect(ops.length).toBeLessThanOrEqual(Math.ceil(elapsed * KR1.spamMaxReqPerSec) + 1);
-    expect(alice.frames.reactsOf(m, seq)).toMatchObject({ rows: [{ userId: 'alice', reactKey: 'heart', count: KR1.tapCap }], pending: false, capped: true });
-    report.spam = { taps: 60, seconds: Number(elapsed.toFixed(2)), opsCommitted: ops.length, finalCount: KR1.tapCap };
+    expect(alice.frames.reactsOf(m, seq)).toMatchObject({ rows: [{ userId: 'alice', reactKey: 'heart', count: 60 }], pending: false });
+    report.spam = { taps: 60, seconds: Number(elapsed.toFixed(2)), opsCommitted: ops.length, finalCount: 60 };
   });
 });

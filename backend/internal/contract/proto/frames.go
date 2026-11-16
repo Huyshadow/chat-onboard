@@ -35,7 +35,7 @@ type ReactOpMsg struct {
 }
 
 // ReactAckMsg answers a committed op with the sender's ABSOLUTE count of the react after it (0 and
-// no react for a clear) and the message's revision. Capped: the count is at the tap cap.
+// no react for a clear) and the message's revision.
 type ReactAckMsg struct {
 	OpID       string  `json:"op_id"`
 	Outcome    string  `json:"outcome"`
@@ -45,7 +45,6 @@ type ReactAckMsg struct {
 	ReactKey   *string `json:"react_key"`
 	Count      int64   `json:"count,string"`
 	Revision   int64   `json:"revision,string"`
-	Capped     bool    `json:"capped,omitempty"`
 }
 
 // ReactRejectMsg answers a refused op; nothing was written. It never carries reaction data: a
