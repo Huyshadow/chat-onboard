@@ -26,7 +26,20 @@ export interface ConversationDeps {
   onError(code: string): void;
 }
 
-export interface ConversationCoordinator {
+/**
+ * The bubble of a text send, drawn the moment Send is pressed instead of after the chat process has saved it and the
+ * page has been read again (proposal, send flow: draw, save and SEND at once).
+ */
+export interface LocalSends {
+  /** Draws the bubble as sending, keyed by the send's request key. */
+  sending(requestKey: string, body: string): void;
+  /** The chat process saved it: the bubble takes the id, and leaves once a page shows that row. */
+  saved(requestKey: string, clientMsgId: string): void;
+  /** The send was refused; the Composer keeps the text, so the bubble goes. */
+  refused(requestKey: string): void;
+}
+
+export interface ConversationCoordinator extends LocalSends {
   load(): Promise<void>;
   loadOlder(): Promise<void>;
   setVisible(visible: boolean): void;
@@ -47,8 +60,16 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
   // A page landed that nobody could see (another tab, or a hidden window): it is read once someone can.
   let unread = false;
   const subscriptions: (() => void)[] = [];
+  // Bubbles drawn at Send, kept apart from the pages so a merge never mistakes them for history. They sort after
+  // everything, as the newest unsent rows do.
+  let locals: ViewMessage[] = [];
 
-  const publish = () => deps.publish({ messages, hasMore });
+  // A bubble leaves once the page carries its row (pending in the outbox, or already sent).
+  const dropShown = () => {
+    const shown = new Set(messages.flatMap((m) => (m.clientMsgId !== null ? [m.clientMsgId] : [])));
+    locals = locals.filter((l) => l.clientMsgId === null || !shown.has(l.clientMsgId));
+  };
+  const publish = () => deps.publish({ messages: locals.length > 0 ? [...messages, ...locals] : messages, hasMore });
   const seen = () => visible && deps.page.visible();
   const markReadIfSeen = () => {
     if (seen()) {
@@ -74,6 +95,7 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
     const pageOnly = oldestSeq(merged) === oldestSeq(res.data.messages);
     if (trimmed || gap) hasMore = true;
     else if (hasMore === null || pageOnly) hasMore = hasMore === true || res.data.hasMore;
+    dropShown();
     publish();
     void deps.cache?.putMessages(identity, res.data.messages);
     if (!visible) stale = true;
@@ -133,6 +155,24 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
     setVisible(next) {
       visible = next;
       if (visible && !disposed) catchUp();
+    },
+    sending(requestKey, body) {
+      // A retry of a send that timed out reuses its request key: still one bubble.
+      if (disposed || locals.some((l) => l.localKey === requestKey)) return;
+      locals = [...locals, { convId, seq: null, clientMsgId: null, sender: identity, body, ts: Date.now(), mine: true, state: 'pending', attachment: null, localKey: requestKey }];
+      publish();
+    },
+    saved(requestKey, clientMsgId) {
+      if (disposed) return;
+      locals = locals.map((l) => (l.localKey === requestKey ? { ...l, clientMsgId } : l));
+      // The page that followed the save may have come back first.
+      dropShown();
+      publish();
+    },
+    refused(requestKey) {
+      if (disposed || !locals.some((l) => l.localKey === requestKey)) return;
+      locals = locals.filter((l) => l.localKey !== requestKey);
+      publish();
     },
     dispose() {
       disposed = true;

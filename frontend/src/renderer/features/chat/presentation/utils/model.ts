@@ -9,9 +9,11 @@ export function identityOf(status: ChatStatus): string | null {
 
 // A pending row has only its clientMsgId and keeps it after the ACK, so keying by it first keeps the row (and its
 // <img>/<video>) mounted from pending to sent. Others' rows have only a seq. The prefixes keep a numeric
-// clientMsgId from ever meeting a seq of the same digits.
-export function rowKey(m: Pick<ViewMessage, 'seq' | 'clientMsgId'>): string {
-  return m.clientMsgId !== null ? `c:${m.clientMsgId}` : `s:${m.seq}`;
+// clientMsgId from ever meeting a seq of the same digits. A bubble drawn at Send has neither until the chat process
+// answers; it takes the clientMsgId then, so it is the same row when the database copy replaces it.
+export function rowKey(m: Pick<ViewMessage, 'seq' | 'clientMsgId' | 'localKey'>): string {
+  if (m.clientMsgId !== null) return `c:${m.clientMsgId}`;
+  return m.localKey !== undefined ? `l:${m.localKey}` : `s:${m.seq}`;
 }
 
 // Within this gap, consecutive messages from one sender read as one block: no repeated avatar or name.

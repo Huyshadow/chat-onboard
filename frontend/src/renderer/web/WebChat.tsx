@@ -43,7 +43,10 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
   async function send(event?: FormEvent) {
     event?.preventDefault();
     if (busy || selected === undefined || !draft.trim()) return;
-    if (await act({ type: 'send', body: draft.trim() })) setDraft('');
+    // The box empties as the bubble is drawn; a refused send gives the text back unless something new was typed.
+    const typed = draft;
+    setDraft('');
+    if (!(await act({ type: 'send', body: typed.trim() }))) setDraft((current) => (current === '' ? typed : current));
   }
   // The draft rides along as the caption and is cleared only once the Worker has queued the file.
   async function sendFile(file: File) {

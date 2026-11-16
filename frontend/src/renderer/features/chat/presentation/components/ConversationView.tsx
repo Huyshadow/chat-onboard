@@ -39,7 +39,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   const [onlineEpoch, setOnlineEpoch] = useState(0);
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
-  const { messages, hasMore, loadOlder } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
+  const { messages, hasMore, loadOlder, local } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
 
   const threadMessages = useMemo(() => messages.map(fromViewMessage), [messages]);
 
@@ -96,7 +96,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
       />
       <div className="chat-dock">
         {error && <p role="alert">{error}</p>}
-        <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} onError={setError} />
+        <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} local={local} onError={setError} />
       </div>
     </section>
   );
