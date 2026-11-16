@@ -87,7 +87,7 @@ For integration tests, start Postgres and Redis and use test-only databases:
 
 ```bash
 docker compose up -d --wait
-export CHAT_PG=postgres://chat:chat@localhost:55432/chat CHAT_REDIS=localhost:56379
+set -a; . ./.env; set +a   # CHAT_PG, CHAT_REDIS come from backend/.env (see .env.example)
 go vet ./... && go test -p 1 -race -v ./...
 ```
 
