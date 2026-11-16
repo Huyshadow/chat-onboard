@@ -20,8 +20,6 @@ export interface ThreadMessage {
   /** The message's reacts (multi-react) as this device shows them, and who is looking; the browser only. */
   reacts?: ChatViewMessage['reacts'];
   viewer?: string | null;
-  /** Sending, but only in memory: its outbox save failed (proposal case 3). */
-  notSaved?: true;
   /** Where a react tap goes: a sent message with a server seq. Absent: no picker on this row. */
   frameTarget?: { convId: number; seq: number };
 }
@@ -60,7 +58,6 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     ts: m.ts,
     state: m.state,
     attachment: m.attachment !== null ? { kind: 'media', attachment: m.attachment } : null,
-    ...(m.notSaved && { notSaved: true as const }),
     ...(m.reacts && { reacts: m.reacts, viewer: user }),
     ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
   };
