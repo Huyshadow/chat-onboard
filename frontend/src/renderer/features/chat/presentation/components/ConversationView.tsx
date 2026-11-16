@@ -39,7 +39,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   const [onlineEpoch, setOnlineEpoch] = useState(0);
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
-  const { messages, hasMore, loadOlder, local } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
+  const { messages, hasMore, receipts, loadOlder, local } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
 
   const threadMessages = useMemo(() => messages.map(fromViewMessage), [messages]);
 
@@ -86,6 +86,8 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
       <ThreadHeader convId={convId} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
       <MessageList
         messages={threadMessages}
+        receipts={receipts}
+        seenBy={kind === 'direct' ? title : null}
         actions={actions}
         showSenders={kind !== 'direct'}
         onlineEpoch={onlineEpoch}

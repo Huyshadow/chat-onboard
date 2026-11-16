@@ -85,6 +85,8 @@ interface Holding {
   deltaRunning: boolean;
   /** What the last status told the page, so a conversation snapshot carries the same state. */
   conn: { state: ChatViewSnapshot['state']; node: string | null };
+  /** The conversation the page shows, whose receipts it is posted, and what it was last posted. */
+  receipts: { convId: number; posted: string | null } | null;
 }
 
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
@@ -124,6 +126,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   const serverLabel = deps.servers.map((a) => `${a.host}:${a.port}`).join(',');
   let identity: { user: string; server: string } | null = null;
   let holding: Holding | null = null;
+  // The conversation the page shows, kept across tenures: a session that starts later still posts its receipts.
+  let shownConv: number | null = null;
   /** True from the moment a lock request is in flight until it settles into holding or elsewhere. */
   let acquiring = false;
 
@@ -266,6 +270,19 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   function changed(h: Holding, convId: number) {
     h.dirty.add(convId);
     planDelta(h);
+    if (h.receipts?.convId === convId) postReceipts(h);
+  }
+
+  /** Asks the engine (its first ask per connection fetches them) and posts only what changed. */
+  function postReceipts(h: Holding) {
+    const shown = h.receipts;
+    const engine = h.resources?.engine;
+    if (!shown || !engine || h.closing) return;
+    const receipts = engine.receipts(shown.convId);
+    const key = JSON.stringify(receipts);
+    if (key === shown.posted) return;
+    shown.posted = key;
+    post({ type: 'receipts', convId: shown.convId, receipts });
   }
 
   // ---- the writer's tenure ------------------------------------------------------------------------------
@@ -317,6 +334,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       else {
         h.conn = { state: message.state, node: message.node };
         status(message.state, { node: message.node });
+        // Shown before the session was online: nothing has asked for its receipts yet.
+        if (message.state === 'online') postReceipts(h);
       }
     }
   }
@@ -470,6 +489,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
       resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, conn: { state: 'connecting', node: null },
+      receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
       acquiring = false;
@@ -576,6 +596,12 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           return;
         case 'signOut':
           void signOut(msg.clearLocal);
+          return;
+        case 'receipts':
+          shownConv = msg.convId;
+          if (!holding) return;
+          holding.receipts = { convId: msg.convId, posted: null };
+          postReceipts(holding);
           return;
         case 'titles': {
           const store = holding?.store;

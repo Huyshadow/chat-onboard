@@ -1,3 +1,4 @@
+import type { ChatViewReceipts } from '@shared/domain/chat-view';
 import type { ChatCachePort, DesktopChatAccess } from './chat-access';
 import { fromCache, mergeLatest, oldestSeq, PAGE, prependOlder, trimOldest, type ViewMessage } from './history-model';
 
@@ -8,6 +9,8 @@ export interface ConversationState {
   messages: ViewMessage[];
   /** null until the first page says; later only "Load older" can say for history below what is shown. */
   hasMore: boolean | null;
+  /** The others' receipts: the status under my last message. Absent until the chat process has said. */
+  receipts?: ChatViewReceipts | null;
 }
 
 export interface ConversationDeps {
@@ -50,6 +53,7 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
   const { convId, identity } = deps;
   let messages = deps.initial.messages;
   let hasMore = deps.initial.hasMore;
+  let receipts = deps.initial.receipts ?? null;
   let visible = deps.visible;
   let disposed = false;
   let started = false;
@@ -69,7 +73,7 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
     const shown = new Set(messages.flatMap((m) => (m.clientMsgId !== null ? [m.clientMsgId] : [])));
     locals = locals.filter((l) => l.clientMsgId === null || !shown.has(l.clientMsgId));
   };
-  const publish = () => deps.publish({ messages: locals.length > 0 ? [...messages, ...locals] : messages, hasMore });
+  const publish = () => deps.publish({ messages: locals.length > 0 ? [...messages, ...locals] : messages, hasMore, ...(receipts && { receipts }) });
   const seen = () => visible && deps.page.visible();
   const markReadIfSeen = () => {
     if (seen()) {
@@ -80,8 +84,12 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
 
   const fetchLatest = async () => {
     const gen = ++generation;
+    // A RECEIPT reaches the page as a change, like a message: each reload reads both.
+    const asked = deps.read.receipts?.(convId);
     const res = await deps.history.messages({ convId, limit: PAGE });
+    const got = await asked;
     if (disposed || gen !== generation) return;
+    if (got?.ok) receipts = got.data.receipts;
     if (!res.ok) {
       deps.onError(res.error.code);
       return;

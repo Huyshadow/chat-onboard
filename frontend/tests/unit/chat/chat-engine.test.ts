@@ -4,6 +4,7 @@ import type { SendStageFields } from '../../../src/chat/application/chat-engine'
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { parseInbound } from '../../../src/chat/adapters/server/protocol';
+import { DELIVERED_BATCH_MS } from '../../../src/chat/application/engine';
 
 const msg = (conv_id: number, seq: number, sender = 'alice') => ({
   conv_id,
@@ -454,7 +455,8 @@ describe('chat engine: review fixes', () => {
     const frame = parseInbound(FrameType.Error, { code: 'forbidden', message: '', conv_id: 1 });
     if (frame === null || frame === 'invalid') throw new Error('the real ERROR frame must parse');
     t.engine.handle(...frame);
-    expect(t.timers).toEqual([]);
+    // No catch-up retry: the one timer is the DELIVERED batch for conversation 2's message.
+    expect(t.timers.map((x) => x.ms)).toEqual([DELIVERED_BATCH_MS]);
     expect(t.sent).toEqual([]);
     expect(t.phases.at(-1)).toBe('online');
   });

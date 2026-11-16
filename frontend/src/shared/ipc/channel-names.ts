@@ -19,6 +19,7 @@ export const CHANNELS = {
   chatKeepTitles: 'chat:keepTitles',
   chatSend: 'chat:send',
   chatMarkRead: 'chat:markRead',
+  chatReceipts: 'chat:receipts',
   chatAttach: 'chat:attach',
   chatSaveAttachment: 'chat:saveAttachment',
   chatDiscard: 'chat:discard',

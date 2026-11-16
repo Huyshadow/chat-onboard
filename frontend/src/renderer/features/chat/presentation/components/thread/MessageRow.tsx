@@ -4,6 +4,7 @@ import { FramePicker, ReactChip } from '../FramePicker';
 import type { UploadProgress } from '../../utils/attachment-display';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, clockTime, hueOf } from '../../utils/model';
+import type { ReceiptLabel } from './MessageList';
 
 export interface RowActions {
   retry(clientMsgId: string): void;
@@ -34,11 +35,39 @@ export interface MessageRowProps {
   busy?: boolean;
   /** Their name above the bubble: only a group needs it, a direct chat has one other person. */
   showSender?: boolean;
+  /** How far my last message got: only that row gets one. */
+  receipt?: ReceiptLabel | undefined;
+  /** Whose avatar says Seen: the other person of a direct chat; a group has no one name, so it gets a person icon. */
+  seenBy?: string | null;
 }
 
 const noop = () => {};
 
-export const MessageRow = memo(function MessageRow({ message: m, first, last, onlineEpoch, progress, actions, busy = false, showSender = true }: MessageRowProps) {
+type TickState = 'Sending' | ReceiptLabel;
+const TICK_TEXT: Record<TickState, string> = { Sending: 'Sending…', Sent: 'Sent', Delivered: 'Delivered', Seen: 'Seen' };
+
+/**
+ * Messenger's column beside my bubbles: a spinner while sending, a ringed check once sent, a filled one once
+ * delivered, and the reader's tiny avatar once seen. Every row of mine keeps the column so the bubbles line up.
+ */
+function MessageTick({ state, seenBy }: { state: TickState | undefined; seenBy: string | null | undefined }) {
+  return (
+    <span className="chat-tick" data-tick={state} data-receipt={state === 'Sending' ? undefined : state} title={state && TICK_TEXT[state]}>
+      {state === 'Seen' && seenBy ? (
+        <span className="chat-tick-avatar" data-hue={hueOf(seenBy)} aria-hidden="true">{avatarInitial(seenBy)}</span>
+      ) : state === 'Seen' ? (
+        <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="7" /><circle className="chat-tick-person" cx="7" cy="5.2" r="2.2" /><path className="chat-tick-person" d="M2.8 11.6a4.6 4.6 0 0 1 8.4 0Z" /></svg>
+      ) : state === 'Sending' ? (
+        <svg className="chat-tick-spinner" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.5" /></svg>
+      ) : state ? (
+        <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6.25" /><path d="M4.3 7.2l1.9 1.9 3.6-3.8" /></svg>
+      ) : null}
+      {state && <span className="sr-only">{TICK_TEXT[state]}</span>}
+    </span>
+  );
+}
+
+export const MessageRow = memo(function MessageRow({ message: m, first, last, onlineEpoch, progress, actions, busy = false, showSender = true, receipt, seenBy }: MessageRowProps) {
   // Screen readers still get the name when it is not drawn: yours, a direct chat's, and the later bubbles of a run.
   const named = !m.mine && showSender && first;
   return (
@@ -57,8 +86,6 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           {m.body !== '' && <span className="chat-body">{m.body}</span>}
           <span className="chat-stamp">
             <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{clockTime(m.ts)}</time>
-            {/* Where a delivery mark goes (step 4); only a message still going out says anything for now. */}
-            <span className="chat-status">{m.state === 'pending' ? 'Sending…' : ''}</span>
           </span>
           {m.reacts && <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} />}
           {m.frameTarget && actions.react && (
@@ -82,6 +109,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
         )}
       </div>
+      {m.mine && <MessageTick state={m.state === 'pending' ? 'Sending' : receipt} seenBy={seenBy} />}
     </li>
   );
 });

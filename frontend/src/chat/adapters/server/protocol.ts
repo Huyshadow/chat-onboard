@@ -54,7 +54,12 @@ export const WireMessage = z.object({
 export type WireMessage = z.infer<typeof WireMessage>;
 // from_seq echoes the request, so an answer to the current cursor can be told from a stale one: only the
 // former proves a missing seq is a hole in the server's Log. Optional because an older server omits it.
-export const SyncResult = z.object({ conv_id: ConvId, from_seq: Seq.optional(), messages: z.array(WireMessage).max(SYNC_PAGE_SIZE).nullable() });
+// One member's cursors (ZL-M4): pushed live as RECEIPT, and as a snapshot on the last page of a SYNC.
+export const Receipt = z.object({ conv_id: ConvId, user: z.string().max(128), delivered_seq: Seq, read_seq: Seq });
+export const SyncResult = z.object({
+  conv_id: ConvId, from_seq: Seq.optional(), messages: z.array(WireMessage).max(SYNC_PAGE_SIZE).nullable(),
+  receipts: z.array(Receipt).max(1000).nullish(),
+});
 export const InboxResult = z.object({
   items: z.array(z.object({ conv_id: ConvId, last_seq: Seq, read_seq: Seq, unread: z.number().int() })).nullable(),
 });
@@ -104,6 +109,7 @@ export const INBOUND = {
   [FrameType.SyncResult]: SyncResult,
   [FrameType.InboxResult]: InboxResult,
   [FrameType.Error]: ServerError,
+  [FrameType.Receipt]: Receipt,
   [FrameType.ReactAck]: ReactAck,
   [FrameType.ReactReject]: ReactReject,
   [FrameType.Event]: WireEvent,

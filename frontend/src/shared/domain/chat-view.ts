@@ -33,6 +33,12 @@ export interface ChatViewReacts {
   failed: boolean;
 }
 
+/** How far the other members of a conversation got, the furthest of them: what the status under my last message says. */
+export interface ChatViewReceipts {
+  deliveredSeq: number;
+  readSeq: number;
+}
+
 /** One react of the stored catalogue (REACTS_RESULT), as the picker lists it. */
 export interface ChatViewReact {
   id: string;
@@ -52,6 +58,8 @@ export interface ChatViewSnapshot {
   notice?: string | null;
   conversations: number[];
   messages: ChatViewMessage[];
+  /** The shown conversation's receipts (a snapshot for one conversation only); null or absent until the server has said. */
+  receipts?: ChatViewReceipts | null;
   /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */
   reacts?: ChatViewReact[];
 }

@@ -84,6 +84,8 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
       <FrameCatalogue.Provider value={snapshot.reacts}>
         <MessageList
           messages={messages}
+          receipts={snapshot.receipts ?? null}
+          seenBy={kind === 'direct' ? title : null}
           actions={actions}
           progress={progress}
           busy={busy}

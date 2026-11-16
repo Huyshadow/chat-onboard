@@ -35,7 +35,12 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
     case FrameType.InboxResult:
       return { type: 'inbox', items: (payload.items ?? []).map((item) => ({ convId: item.conv_id, lastSeq: item.last_seq, readSeq: item.read_seq })) };
     case FrameType.SyncResult:
-      return { type: 'history', convId: payload.conv_id, fromSeq: payload.from_seq, messages: (payload.messages ?? []).map((message) => messageFromWire(message, payload.conv_id)) };
+      return {
+        type: 'history', convId: payload.conv_id, fromSeq: payload.from_seq, messages: (payload.messages ?? []).map((message) => messageFromWire(message, payload.conv_id)),
+        ...(payload.receipts && { receipts: payload.receipts.map((r) => ({ user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })) }),
+      };
+    case FrameType.Receipt:
+      return { type: 'receipt', convId: payload.conv_id, user: payload.user, deliveredSeq: payload.delivered_seq, readSeq: payload.read_seq };
     case FrameType.Deliver:
       return { type: 'message', message: messageFromWire(payload) };
     case FrameType.Ack:
@@ -85,6 +90,9 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
         }
         case 'read':
           deps.send(FrameType.Read, { conv_id: command.convId, up_to_seq: command.upToSeq });
+          return;
+        case 'delivered':
+          deps.send(FrameType.Delivered, { conv_id: command.convId, up_to_seq: command.upToSeq });
           return;
       }
     },

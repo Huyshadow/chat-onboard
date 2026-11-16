@@ -3,12 +3,14 @@ import { trailing } from '@renderer/lib/trailing';
 import type { ChatCachePort, DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
 import { createConversationCoordinator, type ConversationCoordinator, type LocalSends } from '@renderer/features/chat/application/conversation';
 import type { ViewMessage } from '@renderer/features/chat/application/history-model';
+import type { ChatViewReceipts } from '@shared/domain/chat-view';
 import { chatMessageFor } from '../utils/ui-copy';
 import type { ScrollAnchor } from './useScrollAnchor';
 
 export interface ConversationMessages {
   messages: ViewMessage[];
   hasMore: boolean | null;
+  receipts: ChatViewReceipts | null;
   loadOlder(): Promise<void>;
   /** For the Composer: draws a text send at once, before its save. */
   local: LocalSends;
@@ -34,8 +36,9 @@ export function useConversationMessages({
 }): ConversationMessages {
   const [messages, setMessages] = useState<ViewMessage[]>([]);
   const [hasMore, setHasMore] = useState<boolean | null>(null);
-  const shown = useRef({ messages, hasMore });
-  shown.current = { messages, hasMore };
+  const [receipts, setReceipts] = useState<ChatViewReceipts | null>(null);
+  const shown = useRef({ messages, hasMore, receipts });
+  shown.current = { messages, hasMore, receipts };
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const coordinator = useRef<ConversationCoordinator | null>(null);
@@ -61,6 +64,7 @@ export function useConversationMessages({
       publish: (state) => {
         setMessages(state.messages);
         setHasMore(state.hasMore);
+        setReceipts(state.receipts ?? null);
       },
       onError: (code) => onError(chatMessageFor(code)),
     });
@@ -86,5 +90,5 @@ export function useConversationMessages({
     [],
   );
 
-  return { messages, hasMore, loadOlder, local };
+  return { messages, hasMore, receipts, loadOlder, local };
 }

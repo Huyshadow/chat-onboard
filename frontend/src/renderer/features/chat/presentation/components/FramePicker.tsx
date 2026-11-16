@@ -124,9 +124,15 @@ export function FramePicker({ disabled, mine, onTap, onClear }: ReactPickerProps
   const [playing, setPlaying] = useState<string | null>(null);
   const { list } = useFrameReacts();
   return (
-    <span className="chat-frame-picker">
-      <button type="button" className="chat-link" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
-        disabled={disabled} onClick={() => setOpen((o) => !o)}>☺</button>
+    // Zalo PC: a round like button on the bubble's bottom corner, shown while the message is hovered or focused.
+    <span className="chat-frame-picker" data-open={open || undefined}>
+      <button type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
+        disabled={disabled} onClick={() => setOpen((o) => !o)}>
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M5 7.2 7.6 2.3c.9 0 1.6.8 1.4 1.7L8.6 6.2h3.6c.9 0 1.6.9 1.4 1.8l-1 4.6c-.2.7-.8 1.2-1.5 1.2H5Z" />
+          <path d="M2.4 7.2H5v6.6H2.4Z" />
+        </svg>
+      </button>
       {open && (
         <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu">
           {list.map((r) => (

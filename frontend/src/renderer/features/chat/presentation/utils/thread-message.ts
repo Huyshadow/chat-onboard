@@ -12,6 +12,8 @@ export interface ThreadMessage {
   /** What Retry and Discard act on; null for others' rows. */
   clientMsgId: string | null;
   mine: boolean;
+  /** The server's seq once sent; what the receipts are compared with. */
+  seq?: number | null;
   sender: string;
   body: string;
   ts: number;
@@ -35,6 +37,7 @@ export function fromViewMessage(m: ViewMessage): ThreadMessage {
       key: rowKey(m),
       clientMsgId: m.clientMsgId,
       mine: m.mine,
+      ...(m.seq !== null && { seq: m.seq }),
       sender: m.sender,
       body: m.body,
       ts: m.ts,
@@ -53,6 +56,7 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     key: m.key,
     clientMsgId: mine || m.state === 'failed' ? m.key : null,
     mine,
+    ...(m.seq !== null && { seq: m.seq }),
     sender: m.sender,
     body: m.body,
     ts: m.ts,

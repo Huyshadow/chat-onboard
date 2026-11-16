@@ -258,6 +258,16 @@ export const chatMarkRead = defineChannel({
   log: ['convId'],
 });
 
+/** How far the other members got (the furthest of them), null until the server has said: the status under my last message. */
+export const chatReceipts = defineChannel({
+  name: CHANNELS.chatReceipts,
+  request: z.object({ convId: ConvId }).strict(),
+  response: z.object({ receipts: z.object({ deliveredSeq: z.number().int().nonnegative(), readSeq: z.number().int().nonnegative() }).strict().nullable() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: ['convId'],
+});
+
 // false means that process is not running yet; main remembers the window and hands it a port when one starts.
 export const chatOpenPort = defineChannel({
   name: CHANNELS.chatOpenPort,

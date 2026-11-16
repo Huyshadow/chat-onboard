@@ -131,6 +131,8 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         return s.submission.submit(command);
       case 'markRead':
         return { readSeq: s.engine.markRead(command.convId) };
+      case 'receipts':
+        return { receipts: s.engine.receipts(command.convId) };
       case 'discard':
         return { discarded: s.engine.discard(command.clientMsgId) };
       case 'react':

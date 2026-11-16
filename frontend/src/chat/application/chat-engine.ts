@@ -5,12 +5,27 @@ export type ChatCommand =
   | { type: 'inbox' }
   | { type: 'sync'; convId: number; fromSeq: number }
   | { type: 'send'; convId: number; clientMsgId: string; body: string; attachment?: { mediaId: string; name: string }; devSeq: number; inc: string }
-  | { type: 'read'; convId: number; upToSeq: number };
+  | { type: 'read'; convId: number; upToSeq: number }
+  | { type: 'delivered'; convId: number; upToSeq: number };
+
+/** One member's progress in a conversation (ZL-M4): every message up to deliveredSeq is on a device of theirs. */
+export interface Receipt {
+  user: string;
+  deliveredSeq: number;
+  readSeq: number;
+}
+
+/** How far the other members of a conversation got, the furthest of them: what the status under my last message says. */
+export interface PeerReceipts {
+  deliveredSeq: number;
+  readSeq: number;
+}
 
 /** Input port: values already validated and normalized by an outer adapter. */
 export type ChatEvent =
   | { type: 'inbox'; items: { convId: number; lastSeq: number; readSeq: number }[] }
-  | { type: 'history'; convId: number; fromSeq?: number; messages: StoredMessage[] }
+  | { type: 'history'; convId: number; fromSeq?: number; messages: StoredMessage[]; receipts?: Receipt[] }
+  | ({ type: 'receipt'; convId: number } & Receipt)
   | { type: 'message'; message: StoredMessage }
   | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number }
   | { type: 'sendRejected'; clientMsgId: string; retryable: boolean; retryAfterMs?: number }
@@ -76,6 +91,11 @@ export interface ChatEngine {
   retry(clientMsgId: string): boolean;
   recordAttachmentHash(clientMsgId: string, sha256: string): Promise<boolean>;
   markRead(convId: number): number;
+  /**
+   * The others' receipts in this conversation, null until the server has said. Receipts live in memory only: the
+   * first call asks for them, and each reconnect asks again for every conversation asked about before.
+   */
+  receipts(convId: number): PeerReceipts | null;
   snapshot(): ChatEngineState;
   recoverCursor(convId: number, cursor: number): void;
 }

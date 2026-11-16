@@ -73,6 +73,7 @@ function createFake() {
 
       send: unavailable,
       markRead: unavailable,
+      receipts: unavailable,
       attach: unavailable,
       saveAttachment: unavailable,
       discard: unavailable,

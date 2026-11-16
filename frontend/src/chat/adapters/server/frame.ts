@@ -17,6 +17,9 @@ export const FrameType = {
   Inbox: 11,
   InboxResult: 12,
   Error: 13,
+  // Receipts (ZL-M4), protocol v2+.
+  Delivered: 14,
+  Receipt: 15,
   // Multi-react (MR-1), protocol v4 (SRC/backend internal/contract/proto/frames.go).
   ReactAdd: 16,
   ReactClear: 17,

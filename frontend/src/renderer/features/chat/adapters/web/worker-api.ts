@@ -1,6 +1,6 @@
 import { MAX_SNAPSHOT_MESSAGES } from '@shared/limits';
 import { SESSION_ENDED } from '@shared/domain/auth-copy';
-import type { ChatViewMessage } from '@shared/domain/chat-view';
+import type { ChatViewMessage, ChatViewReceipts } from '@shared/domain/chat-view';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
 import type { TitleCache } from '@renderer/features/chat/application/offline-directory';
@@ -39,12 +39,22 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   let nextId = 0;
 
   const post = (message: ToWorker) => worker.postMessage(message);
+  // The receipts of the conversation the page last asked a snapshot of: the one it shows.
+  const receipts = new Map<number, ChatViewReceipts | null>();
+  let watched: number | undefined;
 
   function view(convId?: number): WebChatSnapshot {
+    if (convId !== undefined && convId !== watched && head.user !== null) {
+      watched = convId;
+      post({ type: 'receipts', convId });
+    }
     const own = [...messages.values()].filter((m) => convId === undefined || m.convId === convId);
     const pending = own.filter((m) => m.state !== 'sent');
     const sent = own.filter((m) => m.state === 'sent').sort((a, b) => a.convId - b.convId || a.seq! - b.seq!);
-    return { ...head, messages: [...sent.slice(-(MAX_SNAPSHOT_MESSAGES - pending.length)), ...pending].map(withFrame) };
+    return {
+      ...head, messages: [...sent.slice(-(MAX_SNAPSHOT_MESSAGES - pending.length)), ...pending].map(withFrame),
+      ...(convId !== undefined && receipts.get(convId) && { receipts: receipts.get(convId) }),
+    };
   }
 
   function announce(status: StatusMessage) {
@@ -87,6 +97,8 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
           head = message.state === 'signedOut' ? { ...SIGNED_OUT, notice: SESSION_ENDED } : SIGNED_OUT;
           messages = new Map();
           frames = new Map();
+          receipts.clear();
+          watched = undefined;
           titles = [];
           loadedList = null;
         } else {
@@ -99,6 +111,9 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         return;
       case 'reacts':
         head = { ...head, reacts: message.items };
+        return;
+      case 'receipts':
+        receipts.set(message.convId, message.receipts);
         return;
       case 'messageReacts':
         frames.set(`${message.convId}:${message.seq}`, message.reacts);
