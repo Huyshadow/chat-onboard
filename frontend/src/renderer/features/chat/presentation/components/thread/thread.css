@@ -415,11 +415,12 @@
 }
 
 /* Reaction Framing: one shared frame per message, and the picker that sets it. */
-/* Zalo PC: the reacts pill hangs half outside the bubble's bottom-right corner, left of the like button on theirs.
-   The bubble makes room below its text and the row below it, so the pill covers neither. */
-.chat-frame { position: absolute; right: 20px; bottom: -10px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.chat-message[data-mine='true'] .chat-frame { right: 8px; }
-.chat-bubble:has(> .chat-frame) { padding-bottom: 12px; margin-bottom: 10px; }
+/* Zalo PC: once a message has reacts, the pill and the like button (showing my react) sit side by side, half outside
+   the bubble's bottom-right edge, on theirs and mine alike, and the button stays visible. The bubble makes room below
+   its text and the row below it, so they cover neither. */
+.chat-frame { position: absolute; right: 38px; bottom: -10px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.chat-bubble:has(> .chat-frame) { padding-bottom: 12px; margin-bottom: 12px; }
+.chat-message .chat-bubble:has(> .chat-frame) > .chat-frame-picker { left: auto; right: 8px; opacity: 1; }
 .chat-frame[data-status='pending'] { opacity: 0.6; }
 /* The menu hangs off the bubble, not the button: from its left edge for theirs, its right edge for mine, so it stays on screen. */
 /* Zalo PC: the like button sits half outside the bubble's bottom corner (the far side from the status column on mine),
@@ -454,7 +455,8 @@
   color: var(--text-secondary);
   cursor: pointer;
 }
-.chat-frame-trigger:hover:not(:disabled) { color: var(--brand); }
+.chat-frame-trigger:hover:not(:disabled) { color: var(--brand); background: var(--popover-bg); }
+.chat-frame-trigger > span { font-size: 14px; line-height: 1; }
 .chat-frame-trigger svg {
   width: 14px;
   height: 14px;

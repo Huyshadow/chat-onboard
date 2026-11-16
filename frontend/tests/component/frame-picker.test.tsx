@@ -61,6 +61,20 @@ describe('react picker on a message', () => {
     expect(act).toHaveBeenCalledWith({ type: 'react', convId: 2, seq: 1, reactId: CLAP });
   });
 
+  it('the like button shows my most tapped react once I have one (Zalo PC)', () => {
+    renderThread([message({ reacts: reacts([
+      { userId: 'alice', reactKey: 'heart', count: 1 },
+      { userId: 'alice', reactKey: 'haha', count: 3 },
+      { userId: 'bob', reactKey: 'heart', count: 5 },
+    ]) })]);
+    expect(screen.getByRole('button', { name: 'React to message' }).textContent).toBe('😆');
+    cleanup();
+    renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: 'heart', count: 1 }]) })]);
+    const trigger = screen.getByRole('button', { name: 'React to message' });
+    expect(trigger.textContent).toBe('');
+    expect(trigger.querySelector('svg')).toBeTruthy();
+  });
+
   it('is not offered on a message that is not sent yet', () => {
     renderThread([message({ key: 'c-1', seq: null, state: 'pending', sender: 'alice' })]);
     expect(screen.queryByRole('button', { name: 'React to message' })).toBeNull();

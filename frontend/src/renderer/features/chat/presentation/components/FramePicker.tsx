@@ -110,6 +110,8 @@ interface ReactPickerProps {
   disabled: boolean;
   /** Whether I have reacts on the message (shown or pending): offers "Remove my reactions". */
   mine: boolean;
+  /** My most tapped react on the message: the like button shows it, as Zalo PC does. */
+  myKey?: string;
   onTap(reactId: string): void;
   onClear(): void;
 }
@@ -119,7 +121,7 @@ interface ReactPickerProps {
  * so taps can follow each other (the engine sums them). Hovering or focusing a choice plays it on this device only;
  * nothing is sent until it is picked.
  */
-export function FramePicker({ disabled, mine, onTap, onClear }: ReactPickerProps) {
+export function FramePicker({ disabled, mine, myKey, onTap, onClear }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
   const { list } = useFrameReacts();
@@ -128,10 +130,10 @@ export function FramePicker({ disabled, mine, onTap, onClear }: ReactPickerProps
     <span className="chat-frame-picker" data-open={open || undefined}>
       <button type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
         disabled={disabled} onClick={() => setOpen((o) => !o)}>
-        <svg viewBox="0 0 16 16" aria-hidden="true">
+        {myKey ? <span aria-hidden="true">{glyphOf(myKey)}</span> : <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M5 7.2 7.6 2.3c.9 0 1.6.8 1.4 1.7L8.6 6.2h3.6c.9 0 1.6.9 1.4 1.8l-1 4.6c-.2.7-.8 1.2-1.5 1.2H5Z" />
           <path d="M2.4 7.2H5v6.6H2.4Z" />
-        </svg>
+        </svg>}
       </button>
       {open && (
         <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu">
