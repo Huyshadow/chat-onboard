@@ -68,14 +68,25 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   // The same for a file: retrying the same pick (the same File object) reuses its key, so a retry after a timeout cannot queue it twice.
   let fileKey: { convId: number; body: string; file: File; requestKey: string } | null = null;
   let progress: ReadonlyMap<string, BrowserUploadProgress> = new Map();
-  // A text send drawn the moment Send is pressed, while the Worker saves and sends it (proposal, send flow: draw, save
-  // and SEND at once). The snapshot the send answers with carries the real row, so this goes when the answer comes.
-  let sending: ChatViewMessage | null = null;
+  // Text sends drawn the moment Send is pressed, while the Worker saves and sends them (proposal, send flow: draw, save
+  // and SEND at once). Each stays until the page holds the Worker's row with its request key, which then takes its
+  // place under the same React key. The send's answer can come before that row: dropping the bubble then left a gap,
+  // and the row came back as a new node (the flicker on every send).
+  let drawn: ChatViewMessage[] = [];
 
-  const shown = () => (sending ? { ...snapshot, messages: [...snapshot.messages, sending] } : snapshot);
+  const arrived = () => new Set(snapshot.messages.map((m) => m.requestKey).filter((k) => k !== undefined));
+  const shown = () => {
+    const keys = arrived();
+    const waiting = drawn.filter((d) => !keys.has(d.requestKey!));
+    return waiting.length > 0 ? { ...snapshot, messages: [...snapshot.messages, ...waiting] } : snapshot;
+  };
   const publish = () => deps.publish({ snapshot: shown(), loaded: deps.access.loaded(), selected, error, outage, busy, progress });
   const apply = (next: ChatViewSnapshot) => {
     snapshot = next;
+    if (drawn.length > 0) {
+      const keys = arrived();
+      drawn = drawn.filter((d) => !keys.has(d.requestKey!));
+    }
     // Progress belongs to a message that is still uploading; once it is queued, sent or dropped the bar is gone.
     // Every conversation counts, not only the selected one: a file keeps uploading while another chat is open.
     const uploading = new Set(deps.access.loaded().filter((m) => m.state === 'uploading').map((m) => m.key));
@@ -118,7 +129,8 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         if (selected === undefined) return false;
         if (!sendKey || sendKey.convId !== selected || sendKey.body !== action.body) sendKey = { convId: selected, body: action.body, requestKey: deps.newRequestKey() };
         wire = { type: 'send', ...sendKey };
-        sending = { key: `l:${sendKey.requestKey}`, requestKey: sendKey.requestKey, convId: selected, seq: null, sender: snapshot.user ?? '', body: action.body, ts: Date.now(), state: 'pending', attachment: null };
+        const { requestKey } = sendKey;
+        drawn = [...drawn.filter((d) => d.requestKey !== requestKey), { key: `l:${requestKey}`, requestKey, convId: selected, seq: null, sender: snapshot.user ?? '', body: action.body, ts: Date.now(), state: 'pending', attachment: null }];
       } else if (action.type === 'sendFile') {
         if (selected === undefined) return false;
         if (!fileKey || fileKey.convId !== selected || fileKey.body !== action.body || fileKey.file !== action.file) {
@@ -137,15 +149,20 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         apply(next);
         outage = null;
         if (action.type === 'signOut' || action.type === 'configure' || action.type === 'send') sendKey = null;
+        if (action.type === 'signOut' || action.type === 'configure') drawn = [];
         if (action.type === 'signOut' || action.type === 'configure' || action.type === 'sendFile') fileKey = null;
         return true;
       } catch (err) {
         if (!disposed) error = message(err, 'Chat request failed.');
+        // A refused send was not saved: its bubble goes.
+        if (wire.type === 'send') {
+          const { requestKey } = wire;
+          drawn = drawn.filter((d) => d.requestKey !== requestKey);
+        }
         return false;
       } finally {
         working = false;
         busy = false;
-        sending = null;
         if (!disposed) publish();
       }
     },
