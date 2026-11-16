@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared/desktop-api';
 import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
-import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
+import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatReact, chatClearReacts, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
 import type { PortChannel } from '../shared/ipc/chat-port';
 import type { ResultOf } from '../shared/ipc/contract';
 import type { RequestEnvelopeShape } from '../shared/ipc/errors';
@@ -162,6 +162,8 @@ const desktop: DesktopApi = {
     send: ({ convId, body, requestKey }) => chatCall(chatSend, { convId, body, requestKey }),
     markRead: (convId) => chatCall(chatMarkRead, { convId }),
     receipts: (convId) => chatCall(chatReceipts, { convId }),
+    react: ({ convId, seq, reactId }) => chatCall(chatReact, { convId, seq, reactId }),
+    clearReacts: ({ convId, seq }) => chatCall(chatClearReacts, { convId, seq }),
     attach: ({ convId, requestKey, caption }) => invoke(CHANNELS.chatAttach, { convId, requestKey, caption }),
     saveAttachment: (mediaId) => invoke(CHANNELS.chatSaveAttachment, { mediaId }),
     discard: (clientMsgId) => chatCall(chatDiscard, { clientMsgId }),
@@ -170,6 +172,7 @@ const desktop: DesktopApi = {
     onUploadProgress: (listener) => subscribe(EVENTS.chatUploadProgress, listener),
     onStatus: (listener) => subscribe(EVENTS.chatStatusChanged, listener),
     onChanged: (listener) => subscribe(EVENTS.chatChanged, listener),
+    onMessageReacts: (listener) => subscribe(EVENTS.chatMessageReacts, listener),
   },
 };
 

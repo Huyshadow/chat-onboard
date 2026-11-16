@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
+import type { ChatViewReacts } from '@shared/domain/chat-view';
+import type { ViewMessage } from '@renderer/features/chat/application/history-model';
 import type { IpcResult } from '@shared/ipc/errors';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import type { UploadProgress } from '../utils/attachment-display';
@@ -41,7 +43,33 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   const scroll = useScrollAnchor(list);
   const { messages, hasMore, receipts, loadOlder, local } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
 
-  const threadMessages = useMemo(() => messages.map(fromViewMessage), [messages]);
+  // Multi-react: what the chat process shows now (my pending taps included) beats the counts the page read from the
+  // database, which only has what the server confirmed.
+  const [live, setLive] = useState<ReadonlyMap<number, ChatViewReacts>>(new Map());
+  useEffect(
+    () =>
+      access.chat.onMessageReacts((change) => {
+        if (change.convId !== convId) return;
+        setLive((current) => new Map(current).set(change.seq, change.reacts));
+      }),
+    [access, convId],
+  );
+  // The same message and view give back the same object, so a memoized row re-renders only when its reacts change.
+  const merged = useRef(new WeakMap<ChatViewReacts, { base: ViewMessage; message: ViewMessage }>());
+  const threadMessages = useMemo(
+    () =>
+      messages.map((m) => {
+        const reacts = m.seq !== null ? live.get(m.seq) : undefined;
+        if (!reacts) return fromViewMessage(m, identity);
+        let hit = merged.current.get(reacts);
+        if (hit?.base !== m) {
+          hit = { base: m, message: { ...m, reacts } };
+          merged.current.set(reacts, hit);
+        }
+        return fromViewMessage(hit.message, identity);
+      }),
+    [messages, live, identity],
+  );
 
   // Runs after React wrote the DOM but before the browser paints, so neither correction is visible.
   useLayoutEffect(() => scroll.settle(), [messages, scroll]);
@@ -75,6 +103,8 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
     };
     return {
       retry: (clientMsgId) => void report(access.chat.retry(clientMsgId)),
+      react: (conv, seq, reactId) => void report(access.chat.react({ convId: conv, seq, reactId })),
+      clearReacts: (conv, seq) => void report(access.chat.clearReacts({ convId: conv, seq })),
       discard: (clientMsgId) => void report(access.chat.discard(clientMsgId)),
       save: (mediaId) => void report(access.chat.saveAttachment(mediaId)),
       onMediaLoad: scroll.onMediaLoad,

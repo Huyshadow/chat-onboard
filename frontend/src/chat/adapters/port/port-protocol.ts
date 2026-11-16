@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import { MAX_CHAT_BODY } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '@shared/ipc/primitives';
+import { ChatMessageReacts } from '@shared/ipc/channels/chat';
 
 // main ↔ "DeskFlow Chat" utilityProcess. Both sides parse: the worker is a separate crash domain and
 // main treats its output like any other untrusted input.
@@ -40,6 +41,8 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('send'), convId: ConvId, body: z.string().min(1).max(MAX_CHAT_BODY), requestKey: z.uuid() }).strict(),
   z.object({ op: z.literal('markRead'), convId: ConvId }).strict(),
   z.object({ op: z.literal('receipts'), convId: ConvId }).strict(),
+  z.object({ op: z.literal('react'), convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64) }).strict(),
+  z.object({ op: z.literal('clearReacts'), convId: ConvId, seq: z.number().int().positive() }).strict(),
   z.object({ op: z.literal('discard'), clientMsgId: ClientMsgId }).strict(),
   z.object({ op: z.literal('retry'), clientMsgId: ClientMsgId }).strict(),
   AttachOp,
@@ -73,6 +76,8 @@ export const FromChat = z.discriminatedUnion('type', [
   z.object({ type: z.literal('needDal') }).strict(),
   // The worker holds no credentials: it asks main for an access token whenever the client needs one.
   z.object({ type: z.literal('tokenRequest'), id: z.number().int().positive() }).strict(),
+  // Multi-react: what a message's reacts show changed; main passes it on to the windows.
+  z.object({ type: z.literal('messageReacts'), convId: ConvId, seq: z.number().int().positive(), reacts: ChatMessageReacts }).strict(),
   z.object({ type: z.literal('uploadProgress'), clientMsgId: ClientMsgId, done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict(),
   z
     .object({
