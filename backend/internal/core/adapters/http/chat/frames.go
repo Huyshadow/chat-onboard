@@ -11,29 +11,29 @@ import (
 	"github.com/huydang/backend/internal/platform/httpx"
 )
 
-// handleFrameOp serves a FRAME_SELECT or FRAME_REMOVE (RF-1). Any core may take it: the op is
+// handleFrameOp serves a REACT_ADD or REACT_CLEAR (MR-1). Any core may take it: the op is
 // decided under the message row's lock and numbered by the conversation's event counter, so it
 // needs no partition owner. A decided op is 200 with an ack or a reject; only a malformed op
 // (400) or a failure to decide (503, the client resends the same op_id) is an HTTP error.
 func (rt *Handler) handleFrameOp(w http.ResponseWriter, r *http.Request) {
 	user, device, ok := identity(r)
-	var in proto.FrameOpRequest
+	var in proto.ReactOpRequest
 	if !ok || httpx.DecodeBody(r, &in) != nil {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, in.Op.OpID)
 		return
 	}
-	op := FrameOpToDomain(in)
+	op := ReactOpToDomain(in)
 	d, err := rt.cfg.Frames.Apply(r.Context(), reaction.Actor{User: user, Device: device}, op)
 	switch {
 	case errors.Is(err, appreaction.ErrBadRequest):
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, op.OpID)
 		return
 	case err != nil:
-		slog.Error("frame op failed", "conv", op.Conv, "seq", op.Seq, "err", err)
+		slog.Error("react op failed", "conv", op.Conv, "seq", op.Seq, "err", err)
 		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, op.OpID)
 		return
 	}
-	writeJSON(w, http.StatusOK, FrameReplyToContract(op, d))
+	writeJSON(w, http.StatusOK, ReactReplyToContract(op, d))
 }
 
 // handleEvents serves an EVENT_SYNC page.
@@ -88,46 +88,38 @@ func (rt *Handler) handleReacts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// FrameOpToDomain maps a frame op request to the domain op.
-func FrameOpToDomain(in proto.FrameOpRequest) reaction.FrameOp {
-	op := reaction.FrameOp{Kind: reaction.OpSelect, OpID: in.Op.OpID, Conv: in.Op.ConvID, Seq: in.Op.MessageSeq,
-		ReactID: in.Op.FrameAssetID, BaseRevision: in.Op.BaseRevision}
-	if in.Remove {
-		op.Kind = reaction.OpRemove
+// ReactOpToDomain maps a react op request to the domain op.
+func ReactOpToDomain(in proto.ReactOpRequest) reaction.ReactOp {
+	op := reaction.ReactOp{Kind: reaction.OpAdd, OpID: in.Op.OpID, Conv: in.Op.ConvID, Seq: in.Op.MessageSeq,
+		ReactID: in.Op.ReactID, Delta: in.Op.Delta}
+	if in.Clear {
+		op.Kind = reaction.OpClear
 	}
 	return op
 }
 
-// FrameReplyToContract maps a decision to FRAME_ACK (APPLIED, NOOP) or FRAME_REJECT. CONFLICT and an
-// owner's FORBIDDEN carry the frame now; the other refusals carry nothing.
-func FrameReplyToContract(op reaction.FrameOp, d reaction.Decision) proto.FrameOpReply {
+// ReactReplyToContract maps a decision to REACT_ACK (APPLIED, NOOP) or REACT_REJECT. A refusal
+// carries no reaction data.
+func ReactReplyToContract(op reaction.ReactOp, d reaction.Decision) proto.ReactOpReply {
 	switch d.Code {
 	case reaction.Applied, reaction.Noop:
-		return proto.FrameOpReply{Ack: &proto.FrameAckMsg{OpID: op.OpID, Outcome: string(d.Code), ConvID: op.Conv,
-			MessageSeq: op.Seq, EventSeq: d.EventSeq, FrameAssetID: reactOf(d.Frame), FrameRevision: d.Revision}}
+		return proto.ReactOpReply{Ack: &proto.ReactAckMsg{OpID: op.OpID, Outcome: string(d.Code), ConvID: op.Conv,
+			MessageSeq: op.Seq, EventSeq: d.EventSeq, ReactKey: keyOf(d.ReactKey), Count: d.Count, Revision: d.Revision,
+			Capped: d.Capped()}}
 	}
-	rej := &proto.FrameRejectMsg{OpID: op.OpID, Code: string(d.Code)}
-	if d.Code == reaction.Conflict || (d.Code == reaction.Forbidden && (d.Frame != nil || d.Revision > 0)) {
-		rej.Current = &proto.FrameCurrent{FrameAssetID: reactOf(d.Frame), FrameRevision: d.Revision}
-	}
-	return proto.FrameOpReply{Reject: rej}
+	return proto.ReactOpReply{Reject: &proto.ReactRejectMsg{OpID: op.OpID, Code: string(d.Code)}}
 }
 
 // EventToContract maps an observation event to its wire form.
 func EventToContract(e reaction.Event) proto.EventMsg {
-	var react *string
-	if e.ReactID != "" {
-		react = &e.ReactID
-	}
 	return proto.EventMsg{ConvID: e.Conv, EventSeq: e.EventSeq, Kind: e.Kind, MessageSeq: e.MessageSeq,
-		ActorUser: e.ActorUser, ActorDevice: e.ActorDevice, OpID: e.OpID, FrameAssetID: react,
-		FrameRevision: e.Revision, IsNoop: e.Noop}
+		ActorUser: e.ActorUser, ActorDevice: e.ActorDevice, OpID: e.OpID, ReactKey: keyOf(e.ReactKey),
+		Count: e.Count, Revision: e.Revision, IsNoop: e.Noop}
 }
 
-func reactOf(f *reaction.Frame) *string {
-	if f == nil {
+func keyOf(k string) *string {
+	if k == "" {
 		return nil
 	}
-	id := f.ReactID
-	return &id
+	return &k
 }

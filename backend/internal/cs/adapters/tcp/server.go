@@ -380,8 +380,8 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 		s.relay(ctx, sess, "/sync", &proto.SyncMsg{}, body, proto.SyncResult, &proto.SyncResultMsg{})
 	case proto.Inbox:
 		s.relay(ctx, sess, "/inbox", &struct{}{}, body, proto.InboxResult, &proto.InboxResultMsg{})
-	case proto.FrameSelect, proto.FrameRemove:
-		s.frameOp(ctx, sess, typ == proto.FrameRemove, body)
+	case proto.ReactAdd, proto.ReactClear:
+		s.frameOp(ctx, sess, typ == proto.ReactClear, body)
 	case proto.EventSync:
 		if sess.v < 4 {
 			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "events need protocol v4"})
@@ -527,19 +527,19 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 	}
 }
 
-// frameOp relays a FRAME_SELECT or FRAME_REMOVE (RF-1, v4 only) to a core and answers with the
-// core's FRAME_ACK or FRAME_REJECT. Like a SEND it runs on the reader goroutine, so one device's ops
+// frameOp relays a REACT_ADD or REACT_CLEAR (MR-1, v4 only) to a core and answers with the
+// core's REACT_ACK or REACT_REJECT. Like a SEND it runs on the reader goroutine, so one device's ops
 // reach the core in the order it sent them. A failure that decided nothing is an ERROR with the
 // op_id as ref: the client resends the same op, and the core's dedupe makes that safe.
-func (s *Server) frameOp(ctx context.Context, sess *session, remove bool, body []byte) {
+func (s *Server) frameOp(ctx context.Context, sess *session, clearAll bool, body []byte) {
 	ctx = trace.With(ctx, trace.New())
-	var in proto.FrameOpMsg
+	var in proto.ReactOpMsg
 	if err := json.Unmarshal(body, &in); err != nil {
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
 		return
 	}
 	if sess.v < 4 {
-		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: in.OpID, Message: "frames need protocol v4"})
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: in.OpID, Message: "reacts need protocol v4"})
 		return
 	}
 	if sess.frames != nil {
@@ -549,8 +549,8 @@ func (s *Server) frameOp(ctx context.Context, sess *session, remove bool, body [
 			return
 		}
 	}
-	var reply proto.FrameOpReply
-	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/frames", &proto.FrameOpRequest{Remove: remove, Op: in}, &reply); err != nil {
+	var reply proto.ReactOpReply
+	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/frames", &proto.ReactOpRequest{Clear: clearAll, Op: in}, &reply); err != nil {
 		e := proto.ErrorMsg{Code: proto.CodeRetry, Ref: in.OpID}
 		var ce *corehttp.CallError
 		if errors.As(err, &ce) {
@@ -561,9 +561,9 @@ func (s *Server) frameOp(ctx context.Context, sess *session, remove bool, body [
 	}
 	switch {
 	case reply.Ack != nil:
-		sess.enqueue(proto.FrameAck, reply.Ack)
+		sess.enqueue(proto.ReactAck, reply.Ack)
 	case reply.Reject != nil:
-		sess.enqueue(proto.FrameReject, reply.Reject)
+		sess.enqueue(proto.ReactReject, reply.Reject)
 	default:
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeRetry, Ref: in.OpID})
 	}

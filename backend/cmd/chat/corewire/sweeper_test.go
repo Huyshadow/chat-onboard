@@ -271,9 +271,9 @@ func TestPollingRecoversWithoutCommitNotifications(t *testing.T) {
 	testenv.Eventually(t, time.Second, "orphan removed", func() bool { return outboxCount(t, pg) == 0 })
 }
 
-// TestSweeperDeliversFrameEventAsEvent (RF-1): when a frame op's fast path never ran, the sweeper
+// TestSweeperDeliversReactEventAsEvent (MR-1): when a react op's fast path never ran, the sweeper
 // finds its outbox row and publishes it as an EVENT, not as the message it is about.
-func TestSweeperDeliversFrameEventAsEvent(t *testing.T) {
+func TestSweeperDeliversReactEventAsEvent(t *testing.T) {
 	st, sw, pg, ch := relayFixture(t, 1, 0)
 	ctx := context.Background()
 	// Message 1's own row goes first, so only the frame row is left.
@@ -282,9 +282,9 @@ func TestSweeperDeliversFrameEventAsEvent(t *testing.T) {
 	}
 	<-ch
 	svc := appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(st)}) // no fast path
-	if d, err := svc.Apply(ctx, reaction.Actor{User: "alice", Device: "phone"}, reaction.FrameOp{Kind: reaction.OpSelect,
-		OpID: "f1", Conv: 2, Seq: 1, ReactID: appreaction.ReactLike}); err != nil || d.Code != reaction.Applied {
-		t.Fatalf("frame op = %+v, %v", d, err)
+	if d, err := svc.Apply(ctx, reaction.Actor{User: "alice", Device: "phone"}, reaction.ReactOp{Kind: reaction.OpAdd,
+		OpID: "f1", Conv: 2, Seq: 1, ReactID: appreaction.ReactLike, Delta: 1}); err != nil || d.Code != reaction.Applied {
+		t.Fatalf("react op = %+v, %v", d, err)
 	}
 	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
 		t.Fatalf("frame sweep = %d, %v", n, err)
@@ -298,7 +298,7 @@ func TestSweeperDeliversFrameEventAsEvent(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the sweeper published nothing for the frame row")
 	}
-	if env.Event == nil || env.Event.OpID != "f1" || env.Event.EventSeq != 2 || env.Event.Kind != proto.EventFrameSelected ||
+	if env.Event == nil || env.Event.OpID != "f1" || env.Event.EventSeq != 2 || env.Event.Kind != proto.EventReactionAdded || env.Event.Count != 1 ||
 		env.Msg.Seq != 0 || len(env.Targets) != 1 || env.Targets[0].User != "bob" {
 		t.Fatalf("envelope = %+v (event %+v), want the frame event for bob only", env, env.Event)
 	}

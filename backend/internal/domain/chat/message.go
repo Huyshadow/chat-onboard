@@ -30,8 +30,15 @@ type Message struct {
 	// EventSeq (ZL-M9) is the number of this message's message_created row in the conversation's
 	// observation_events log. The outbox is keyed by it, so delivery completion names it.
 	EventSeq int64
-	// The message's shared frame (RF-1), read with history so a client that missed the events
-	// still shows it: the react id ("" = none) and the frame revision.
-	FrameReactID  string
-	FrameRevision int64
+	// The message's reacts (MR-1), read with history so a client that missed the events still
+	// shows them: every member's count per react, and the revision they are at.
+	Reactions        []Reaction
+	ReactionRevision int64
+}
+
+// Reaction is one member's count of one react on a message.
+type Reaction struct {
+	User     string
+	ReactKey string
+	Count    int64
 }

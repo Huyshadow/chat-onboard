@@ -11,8 +11,8 @@ import (
 // ErrBadRequest: the op or the request is malformed and will never succeed as sent.
 var ErrBadRequest = errors.New("bad request")
 
-// ErrForbidden: the caller is not a member of the conversation (EventsAfter). A refused frame op
-// is not an error: it is a Decision with code FORBIDDEN, answered as FRAME_REJECT.
+// ErrForbidden: the caller is not a member of the conversation (EventsAfter). A refused react op
+// is not an error: it is a Decision with code FORBIDDEN, answered as REACT_REJECT.
 var ErrForbidden = errors.New("forbidden")
 
 // PageSize is the default and the largest EventsAfter page (proto.EventSyncPageSize).
@@ -24,25 +24,25 @@ type Deps struct {
 	Events EventScheduler
 }
 
-// Service is the frame op and event catch-up use case.
+// Service is the react op and event catch-up use case.
 type Service struct{ d Deps }
 
 // NewService builds a Service.
 func NewService(d Deps) *Service { return &Service{d: d} }
 
 // Apply decides op under the message's lock and commits what Decide says. The answer is the
-// Decision either way: APPLIED/NOOP become FRAME_ACK, the rest FRAME_REJECT. A committed event
-// is handed to fan-out after the commit, never before, so no one sees a frame that could still
-// roll back.
-func (s *Service) Apply(ctx context.Context, a reaction.Actor, op reaction.FrameOp) (reaction.Decision, error) {
+// Decision either way: APPLIED/NOOP become REACT_ACK, the rest REACT_REJECT. A committed event is
+// handed to fan-out after the commit, never before, so no one sees a count that could still roll
+// back. A no-op is logged but never fanned out: nothing changed for anyone else.
+func (s *Service) Apply(ctx context.Context, a reaction.Actor, op reaction.ReactOp) (reaction.Decision, error) {
 	if !op.Valid() || a.User == "" || a.Device == "" {
 		return reaction.Decision{}, ErrBadRequest
 	}
-	d, ev, err := s.d.Store.Apply(ctx, a, op, func(st reaction.FrameState) reaction.Decision {
-		return reaction.Decide(st, op, a)
+	d, ev, err := s.d.Store.Apply(ctx, a, op, func(st reaction.ReactState) reaction.Decision {
+		return reaction.Decide(st, op)
 	})
 	if err != nil {
-		return reaction.Decision{}, fmt.Errorf("apply frame op: %w", err)
+		return reaction.Decision{}, fmt.Errorf("apply react op: %w", err)
 	}
 	if ev != nil && s.d.Events != nil {
 		s.d.Events.ScheduleEvent(ctx, *ev)

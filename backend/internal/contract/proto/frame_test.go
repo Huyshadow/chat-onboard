@@ -86,9 +86,9 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if Send.String() != "SEND" || Deliver.String() != "DELIVER" || Receipt.String() != "RECEIPT" {
 		t.Fatalf("names: %s %s %s", Send, Deliver, Receipt)
 	}
-	if FrameSelect != 16 || EventSyncResult != 22 || FrameAck.String() != "FRAME_ACK" || Event.String() != "EVENT" ||
-		EventSyncResult.String() != "EVENT_SYNC_RESULT" {
-		t.Fatalf("v4 frame types moved or misnamed: %d %d %s %s %s", FrameSelect, EventSyncResult, FrameAck, Event, EventSyncResult)
+	if ReactAdd != 16 || ReactClear != 17 || EventSyncResult != 22 || ReactAck.String() != "REACT_ACK" ||
+		ReactReject.String() != "REACT_REJECT" || Event.String() != "EVENT" || EventSyncResult.String() != "EVENT_SYNC_RESULT" {
+		t.Fatalf("v4 react types moved or misnamed: %d %d %d %s %s %s", ReactAdd, ReactClear, EventSyncResult, ReactAck, Event, EventSyncResult)
 	}
 	if Reacts != 23 || ReactsResult != 24 || Reacts.String() != "REACTS" || ReactsResult.String() != "REACTS_RESULT" {
 		t.Fatalf("catalogue frame types moved or misnamed: %d %d %s %s", Reacts, ReactsResult, Reacts, ReactsResult)

@@ -12,6 +12,7 @@ import (
 	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/testenv"
+	"github.com/jackc/pgx/v5"
 )
 
 // pgFixture sets up members and messages with the same SQL and Append the app uses.
@@ -59,10 +60,28 @@ func (f pgFixture) AddMessage(conv, seq int64) {
 		ClientMsgID: fmt.Sprintf("m-%d-%d", conv, seq), Body: "hi"})
 }
 
-// Recall sends a real recall, so blankRecalled is what clears the frame.
+// Recall sends a real recall, so blankRecalled is what clears the reacts.
 func (f pgFixture) Recall(conv, seq int64) {
 	f.append(chat.NewMessage{ConvID: conv, Seq: f.maxSeq(conv) + 1, SenderUser: "alice", SenderDevice: "phone",
 		ClientMsgID: fmt.Sprintf("r-%d-%d", conv, seq), Kind: "recall", RefSeq: seq})
+}
+
+func (f pgFixture) Counts(ctx context.Context, conv, seq int64) ([]string, int64, error) {
+	var rev int64
+	if err := f.p.pgx.QueryRow(ctx, `SELECT COALESCE((SELECT reaction_revision FROM messages WHERE conv_id = $1 AND seq = $2), 0)`,
+		conv, seq).Scan(&rev); err != nil {
+		return nil, 0, err
+	}
+	rows, err := f.p.pgx.Query(ctx, `SELECT user_id || ' ' || react_key || '=' || count FROM message_reactions
+		WHERE conv_id = $1 AND message_seq = $2 ORDER BY 1`, conv, seq)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if out == nil {
+		out = []string{}
+	}
+	return out, rev, err
 }
 
 func openFrames(t *testing.T) (*Frames, pgFixture) {
@@ -76,14 +95,14 @@ func openFrames(t *testing.T) (*Frames, pgFixture) {
 }
 
 // TestFramesStoreContract: Postgres passes the same suite as the in-memory store, including the
-// two-clicks-at-once rounds (the row lock, not a mutex, decides them here).
+// taps-at-once rounds (the row lock, not a mutex, decides them here).
 func TestFramesStoreContract(t *testing.T) {
 	appreaction.RunStoreContract(t, func(t *testing.T) (appreaction.FrameStore, appreaction.StoreFixture) {
 		return openFrames(t)
 	})
 }
 
-func setupFramed(t *testing.T) (*appreaction.Service, *Frames, pgFixture) {
+func setupReacted(t *testing.T) (*appreaction.Service, *Frames, pgFixture) {
 	t.Helper()
 	store, fx := openFrames(t)
 	for _, u := range []string{"alice", "bob"} {
@@ -92,41 +111,34 @@ func setupFramed(t *testing.T) (*appreaction.Service, *Frames, pgFixture) {
 	fx.AddMessage(1, 1)
 	s := appreaction.NewService(appreaction.Deps{Store: store})
 	if d, err := s.Apply(context.Background(), reaction.Actor{User: "alice", Device: "phone"},
-		reaction.FrameOp{Kind: reaction.OpSelect, OpID: "o1", Conv: 1, Seq: 1, ReactID: appreaction.ReactLike}); err != nil || d.Code != reaction.Applied {
-		t.Fatalf("select = %+v, %v", d, err)
+		reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o1", Conv: 1, Seq: 1, ReactID: appreaction.ReactLike, Delta: 2}); err != nil || d.Code != reaction.Applied {
+		t.Fatalf("add = %+v, %v", d, err)
 	}
 	return s, store, fx
 }
 
-// TestFrameRowAndRecall: the frame lives in message_frames with its owner, the revision on the
-// message; a recall deletes the frame row and keeps the revision.
-func TestFrameRowAndRecall(t *testing.T) {
-	_, store, fx := setupFramed(t)
+// TestReactRowAndRecall: the count lives in message_reactions, the revision on the message; a
+// recall deletes the rows and keeps the revision.
+func TestReactRowAndRecall(t *testing.T) {
+	_, _, fx := setupReacted(t)
 	ctx := context.Background()
-	var owner, key string
-	var rev int64
-	if err := store.p.pgx.QueryRow(ctx, `SELECT f.updated_by, f.react_key, m.reaction_revision
-		FROM message_frames f JOIN messages m ON m.conv_id = f.conv_id AND m.seq = f.message_seq
-		WHERE f.conv_id = 1 AND f.message_seq = 1`).Scan(&owner, &key, &rev); err != nil {
-		t.Fatal(err)
-	}
-	if owner != "alice" || key != "like" || rev != 1 {
-		t.Fatalf("frame row = %s %s rev %d", owner, key, rev)
+	got, rev, err := fx.Counts(ctx, 1, 1)
+	if err != nil || len(got) != 1 || got[0] != "alice like=2" || rev != 1 {
+		t.Fatalf("counts = %v rev %d err %v", got, rev, err)
 	}
 	fx.Recall(1, 1)
-	var frames int
-	if err := store.p.pgx.QueryRow(ctx, `SELECT count(*), (SELECT reaction_revision FROM messages WHERE conv_id = 1 AND seq = 1)
-		FROM message_frames`).Scan(&frames, &rev); err != nil || frames != 0 || rev != 1 {
-		t.Fatalf("after recall: %d frame rows, revision %d (err %v), want 0 and 1", frames, rev, err)
+	got, rev, err = fx.Counts(ctx, 1, 1)
+	if err != nil || len(got) != 0 || rev != 1 {
+		t.Fatalf("after recall: %v revision %d (err %v), want none and 1", got, rev, err)
 	}
 }
 
-// TestFrameEventGoesThroughTheOutbox: the event commits with an outbox row; the sweeper hands it to
-// fan-out as an event (not as the message it is about) and deletes the row.
-func TestFrameEventGoesThroughTheOutbox(t *testing.T) {
-	_, store, _ := setupFramed(t)
+// TestReactEventGoesThroughTheOutbox: the event commits with an outbox row; the sweeper hands it to
+// fan-out as an event (not as the message it is about) with the absolute count, and deletes the row.
+func TestReactEventGoesThroughTheOutbox(t *testing.T) {
+	_, store, _ := setupReacted(t)
 	ctx := context.Background()
-	// Message 1's own row and the frame event's row.
+	// Message 1's own row and the react event's row.
 	var got []appdelivery.Outboxed
 	time.Sleep(10 * time.Millisecond)
 	n, err := store.p.ClaimOutbox(ctx, 0, 10, func(o appdelivery.Outboxed) error {
@@ -140,9 +152,10 @@ func TestFrameEventGoesThroughTheOutbox(t *testing.T) {
 		t.Fatalf("first row = %+v, want message 1 (event 1)", got[0])
 	}
 	ev := got[1].Event
-	if ev == nil || ev.Kind != reaction.EventFrameSelected || ev.EventSeq != 2 || ev.MessageSeq != 1 || ev.OpID != "o1" ||
-		ev.ReactID != appreaction.ReactLike || ev.Revision != 1 || ev.ActorUser != "alice" || ev.ActorDevice != "phone" {
-		t.Fatalf("second row = %+v, want the frame event", got[1])
+	if ev == nil || ev.Kind != reaction.EventReactionAdded || ev.EventSeq != 2 || ev.MessageSeq != 1 || ev.OpID != "o1" ||
+		ev.ReactID != appreaction.ReactLike || ev.ReactKey != "like" || ev.Count != 2 || ev.Delta != 2 || ev.Revision != 1 ||
+		ev.ActorUser != "alice" || ev.ActorDevice != "phone" {
+		t.Fatalf("second row = %+v, want the react event", got[1])
 	}
 	var left int
 	store.p.pgx.QueryRow(ctx, `SELECT count(*) FROM outbox`).Scan(&left)
@@ -151,19 +164,24 @@ func TestFrameEventGoesThroughTheOutbox(t *testing.T) {
 	}
 }
 
-// TestHistoryCarriesFrameAndEventSeq: a SYNC page tells a client that missed the events which
-// frame each message has and which event created it.
-func TestHistoryCarriesFrameAndEventSeq(t *testing.T) {
-	_, store, fx := setupFramed(t)
+// TestHistoryCarriesReactsAndEventSeq: a SYNC page tells a client that missed the events every
+// member's count on each message, the revision, and which event created it.
+func TestHistoryCarriesReactsAndEventSeq(t *testing.T) {
+	s, store, fx := setupReacted(t)
+	if d, err := s.Apply(context.Background(), reaction.Actor{User: "bob", Device: "laptop"},
+		reaction.ReactOp{Kind: reaction.OpAdd, OpID: "b1", Conv: 1, Seq: 1, ReactID: appreaction.ReactHeart, Delta: 1}); err != nil || d.Code != reaction.Applied {
+		t.Fatalf("bob add = %+v, %v", d, err)
+	}
 	fx.AddMessage(1, 2)
 	page, err := NewMessages(store.p).Range(context.Background(), 1, 0, 10)
 	if err != nil || len(page) != 2 {
 		t.Fatalf("Range = %+v, %v", page, err)
 	}
-	if page[0].EventSeq != 1 || page[0].FrameReactID != appreaction.ReactLike || page[0].FrameRevision != 1 {
+	want := []chat.Reaction{{User: "alice", ReactKey: "like", Count: 2}, {User: "bob", ReactKey: "heart", Count: 1}}
+	if page[0].EventSeq != 1 || page[0].ReactionRevision != 2 || fmt.Sprint(page[0].Reactions) != fmt.Sprint(want) {
 		t.Fatalf("message 1 = %+v", page[0])
 	}
-	if page[1].EventSeq != 3 || page[1].FrameReactID != "" || page[1].FrameRevision != 0 {
+	if page[1].EventSeq != 4 || len(page[1].Reactions) != 0 || page[1].ReactionRevision != 0 {
 		t.Fatalf("message 2 = %+v", page[1])
 	}
 }

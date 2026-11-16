@@ -34,7 +34,7 @@ const maxLastError = 500
 // that proves the lease at delete time.
 type claimed struct {
 	msg      chat.Message
-	event    *reaction.Event // set when the row is a frame event (RF-1)
+	event    *reaction.Event // set when the row is a react event (MR-1)
 	eventSeq int64
 	token    uuid.UUID
 }
@@ -92,13 +92,15 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 		  RETURNING conv_id, seq, event_seq, lock_token, next_try)
 		 SELECT `+msgColumns+`, c.event_seq, c.lock_token,
 		        COALESCE(e.ev_kind, ''), COALESCE(e.ev_user, ''), COALESCE(e.ev_device, ''),
-		        COALESCE(e.ev_op, ''), COALESCE(e.ev_react, ''), COALESCE(e.ev_rev, 0), COALESCE(e.ev_noop, false)
+		        COALESCE(e.ev_op, ''), COALESCE(e.ev_react, ''), COALESCE(e.ev_key, ''), COALESCE(e.ev_count, 0),
+		        COALESCE(e.ev_delta, 0), COALESCE(e.ev_rev, 0), COALESCE(e.ev_noop, false)
 		   FROM claimed c
 		   JOIN messages USING (conv_id, seq)
 		   -- The row's own event (RF-1): a frame change is delivered as it, not as the message. Its
 		   -- columns are renamed so they can't collide with the unqualified msgColumns.
 		   LEFT JOIN LATERAL (SELECT o.kind AS ev_kind, o.actor_user AS ev_user, o.actor_device AS ev_device,
 		                             o.client_event_id AS ev_op, o.react_id::text AS ev_react,
+		                             o.react_key AS ev_key, o.count AS ev_count, o.delta AS ev_delta,
 		                             o.reaction_revision AS ev_rev, o.is_noop AS ev_noop
 		                        FROM observation_events o
 		                       WHERE o.conv_id = c.conv_id AND o.event_seq = c.event_seq) e ON true
@@ -112,11 +114,11 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 		var err error
 		var e reaction.Event
 		c.msg, err = scanMessageWith(r, &c.eventSeq, &c.token,
-			&e.Kind, &e.ActorUser, &e.ActorDevice, &e.OpID, &e.ReactID, &e.Revision, &e.Noop)
+			&e.Kind, &e.ActorUser, &e.ActorDevice, &e.OpID, &e.ReactID, &e.ReactKey, &e.Count, &e.Delta, &e.Revision, &e.Noop)
 		// fan-out clears the row by (conv, event_seq), so the message must carry the row's own
 		// event_seq, not one derived from its seq.
 		c.msg.EventSeq = c.eventSeq
-		if e.Kind == reaction.EventFrameSelected || e.Kind == reaction.EventFrameRemoved {
+		if reaction.IsReaction(e.Kind) {
 			e.Conv, e.EventSeq, e.MessageSeq = c.msg.ConvID, c.eventSeq, c.msg.Seq
 			c.event = &e
 		}

@@ -14,17 +14,19 @@ var _ interface {
 // Range returns up to limit messages of conv with seq > fromSeq, oldest first: the read
 // behind SYNC (edge ⑭). It touches exactly one conversation's index range, never a scan.
 //
-// Each message also carries (RF-1) its message_created event_seq and its frame, so a v4 client
-// that catches up by history moves its event cursor past the message and shows the right frame.
-// Both are one index probe per row (observation_events_one_created, message_frames' key).
+// Each message also carries (MR-1) its message_created event_seq and its reacts, so a v4 client
+// that catches up by history moves its event cursor past the message and shows the right counts.
+// Both are one index probe per row (observation_events_one_created, message_reactions' key).
 func (s *Messages) Range(ctx context.Context, convID, fromSeq int64, limit int) ([]chat.Message, error) {
 	rows, err := s.p.pgx.Query(ctx,
 		`SELECT `+msgColumns+`,
 		        COALESCE((SELECT e.event_seq FROM observation_events e
 		                   WHERE e.conv_id = messages.conv_id AND e.message_seq = messages.seq
 		                     AND e.kind = 'message_created'), 0),
-		        COALESCE((SELECT f.react_id::text FROM message_frames f
-		                   WHERE f.conv_id = messages.conv_id AND f.message_seq = messages.seq), ''),
+		        COALESCE((SELECT json_agg(json_build_object('u', r.user_id, 'k', r.react_key, 'n', r.count)
+		                                  ORDER BY r.user_id, r.react_key)
+		                   FROM message_reactions r
+		                  WHERE r.conv_id = messages.conv_id AND r.message_seq = messages.seq), '[]'::json),
 		        reaction_revision
 		   FROM messages WHERE conv_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`,
 		convID, fromSeq, limit)
@@ -33,9 +35,16 @@ func (s *Messages) Range(ctx context.Context, convID, fromSeq int64, limit int) 
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (chat.Message, error) {
 		var eventSeq, rev int64
-		var react string
-		m, err := scanMessageWith(r, &eventSeq, &react, &rev)
-		m.EventSeq, m.FrameReactID, m.FrameRevision = eventSeq, react, rev
+		var reacts []struct {
+			U string `json:"u"`
+			K string `json:"k"`
+			N int64  `json:"n"`
+		}
+		m, err := scanMessageWith(r, &eventSeq, &reacts, &rev)
+		m.EventSeq, m.ReactionRevision = eventSeq, rev
+		for _, x := range reacts {
+			m.Reactions = append(m.Reactions, chat.Reaction{User: x.U, ReactKey: x.K, Count: x.N})
+		}
 		return m, err
 	})
 }

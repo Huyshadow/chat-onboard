@@ -11,7 +11,7 @@ import (
 	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 )
 
-// startFrameStack runs a core whose frame store is in memory, with alice and bob members of
+// startFrameStack runs a core whose react store is in memory, with alice and bob members of
 // conversation 1 and messages 1 and 2 in it.
 func startFrameStack(t *testing.T) stack {
 	t.Helper()
@@ -34,49 +34,80 @@ func (c *client) raw() (proto.Type, []byte) {
 	return typ, body
 }
 
-func TestFrameOpRoundTrip(t *testing.T) {
+// expectPast reads frames up to the next one of type want, skipping live EVENTs: a member's
+// socket gets one for every react change in the conversation, its own included.
+func (c *client) expectPast(want proto.Type, out any) {
+	c.t.Helper()
+	for {
+		typ, body := c.raw()
+		if typ == proto.Event && want != proto.Event {
+			continue
+		}
+		if typ != want {
+			c.t.Fatalf("got %v %s, want %v", typ, body, want)
+		}
+		json.Unmarshal(body, out)
+		return
+	}
+}
+
+func TestReactOpRoundTrip(t *testing.T) {
 	st := startFrameStack(t)
 	alice := dial(t, st.addr, "alice", "phone")
 	bob := dial(t, st.addr, "bob", "laptop")
 
-	alice.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, FrameAssetID: appreaction.ReactLike})
-	var ack proto.FrameAckMsg
-	alice.expect(proto.FrameAck, &ack)
-	if ack.OpID != "a1" || ack.Outcome != proto.FrameApplied || ack.EventSeq != 3 || ack.FrameRevision != 1 ||
-		ack.FrameAssetID == nil || *ack.FrameAssetID != appreaction.ReactLike {
-		t.Fatalf("FRAME_ACK = %+v", ack)
+	alice.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, ReactID: appreaction.ReactLike, Delta: 2})
+	var ack proto.ReactAckMsg
+	alice.expectPast(proto.ReactAck, &ack)
+	if ack.OpID != "a1" || ack.Outcome != proto.ReactApplied || ack.EventSeq != 3 || ack.Revision != 1 || ack.Count != 2 ||
+		ack.ReactKey == nil || *ack.ReactKey != "like" || ack.Capped {
+		t.Fatalf("REACT_ACK = %+v", ack)
 	}
 
-	// bob may not touch alice's frame: refused with her frame, so he can show it.
-	bob.write(proto.FrameRemove, proto.FrameOpMsg{OpID: "b1", ConvID: 1, MessageSeq: 1, BaseRevision: 1})
-	var rej proto.FrameRejectMsg
-	bob.expect(proto.FrameReject, &rej)
-	if rej.OpID != "b1" || rej.Code != proto.FrameForbidden || rej.Current == nil || rej.Current.FrameRevision != 1 ||
-		rej.Current.FrameAssetID == nil || *rej.Current.FrameAssetID != appreaction.ReactLike {
-		t.Fatalf("FRAME_REJECT = %+v current %+v", rej, rej.Current)
+	// Nobody blocks anybody: bob adds to the same message, and clearing his own touches only his.
+	bob.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "b1", ConvID: 1, MessageSeq: 1, ReactID: appreaction.ReactLike, Delta: 1})
+	var bobAck proto.ReactAckMsg
+	bob.expectPast(proto.ReactAck, &bobAck)
+	if bobAck.Count != 1 || bobAck.Revision != 2 {
+		t.Fatalf("bob's REACT_ACK = %+v", bobAck)
+	}
+	bob.write(proto.ReactClear, proto.ReactOpMsg{OpID: "b2", ConvID: 1, MessageSeq: 1})
+	var cleared proto.ReactAckMsg
+	bob.expectPast(proto.ReactAck, &cleared)
+	if cleared.Outcome != proto.ReactApplied || cleared.ReactKey != nil || cleared.Count != 0 || cleared.Revision != 3 {
+		t.Fatalf("clear REACT_ACK = %+v", cleared)
 	}
 
 	// A resend gets the first answer.
-	alice.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, FrameAssetID: appreaction.ReactLike})
-	var again proto.FrameAckMsg
-	alice.expect(proto.FrameAck, &again)
-	if again.Outcome != ack.Outcome || again.EventSeq != ack.EventSeq || again.FrameRevision != ack.FrameRevision {
+	alice.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, ReactID: appreaction.ReactLike, Delta: 2})
+	var again proto.ReactAckMsg
+	alice.expectPast(proto.ReactAck, &again)
+	if again.Outcome != ack.Outcome || again.EventSeq != ack.EventSeq || again.Revision != ack.Revision || again.Count != ack.Count {
 		t.Fatalf("resend answered %+v, want %+v", again, ack)
+	}
+
+	// A refusal carries no reaction data.
+	alice.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a3", ConvID: 1, MessageSeq: 9, ReactID: appreaction.ReactLike, Delta: 1})
+	var rej proto.ReactRejectMsg
+	alice.expectPast(proto.ReactReject, &rej)
+	if rej.OpID != "a3" || rej.Code != proto.ReactUnknownMessage {
+		t.Fatalf("REACT_REJECT = %+v", rej)
 	}
 
 	bob.write(proto.EventSync, proto.EventSyncMsg{ConvID: 1, AfterEventSeq: 1})
 	var page proto.EventSyncResultMsg
-	bob.expect(proto.EventSyncResult, &page)
-	if page.ConvID != 1 || page.HighWater != 3 || page.HasMore || len(page.Events) != 2 ||
-		page.Events[0].Kind != proto.EventMessageCreated || page.Events[1].Kind != proto.EventFrameSelected ||
-		page.Events[1].ActorUser != "alice" || page.Events[1].OpID != "a1" {
+	bob.expectPast(proto.EventSyncResult, &page)
+	if page.ConvID != 1 || page.HighWater != 5 || page.HasMore || len(page.Events) != 4 ||
+		page.Events[0].Kind != proto.EventMessageCreated || page.Events[1].Kind != proto.EventReactionAdded ||
+		page.Events[1].ActorUser != "alice" || page.Events[1].OpID != "a1" || page.Events[1].Count != 2 ||
+		page.Events[3].Kind != proto.EventReactionsCleared || page.Events[3].ActorUser != "bob" {
 		t.Fatalf("EVENT_SYNC_RESULT = %+v", page)
 	}
 
 	// A malformed op is a bad request, answered on the op so the client can drop it.
-	alice.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a2", ConvID: 1, MessageSeq: 1})
+	alice.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a2", ConvID: 1, MessageSeq: 1, ReactID: appreaction.ReactLike})
 	var bad proto.ErrorMsg
-	alice.expect(proto.Error, &bad)
+	alice.expectPast(proto.Error, &bad)
 	if bad.Code != proto.CodeBadRequest || bad.Ref != "a2" {
 		t.Fatalf("malformed op: %+v", bad)
 	}
@@ -85,22 +116,22 @@ func TestFrameOpRoundTrip(t *testing.T) {
 	mallory := dial(t, st.addr, "mallory", "x")
 	mallory.write(proto.EventSync, proto.EventSyncMsg{ConvID: 1})
 	var no proto.ErrorMsg
-	mallory.expect(proto.Error, &no)
+	mallory.expectPast(proto.Error, &no)
 	if no.Code != proto.CodeForbidden || no.ConvID != 1 {
 		t.Fatalf("non-member EVENT_SYNC: %+v", no)
 	}
 }
 
-// TestFramesNeedV4: a v3 socket's frame op is refused before any core call, and nothing about
-// frames reaches it.
-func TestFramesNeedV4(t *testing.T) {
+// TestReactsNeedV4: a v3 socket's react op is refused before any core call, and nothing about
+// reacts reaches it.
+func TestReactsNeedV4(t *testing.T) {
 	st := startFrameStack(t)
 	old := dialV(t, st.addr, "alice", "phone", 3)
-	old.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, FrameAssetID: appreaction.ReactLike})
+	old.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, ReactID: appreaction.ReactLike, Delta: 1})
 	var e proto.ErrorMsg
 	old.expect(proto.Error, &e)
 	if e.Code != proto.CodeBadRequest || e.Ref != "a1" {
-		t.Fatalf("v3 FRAME_SELECT: %+v", e)
+		t.Fatalf("v3 REACT_ADD: %+v", e)
 	}
 	old.write(proto.EventSync, proto.EventSyncMsg{ConvID: 1})
 	old.expect(proto.Error, &e)
@@ -171,10 +202,10 @@ func TestEventSeqOnlyForV4(t *testing.T) {
 	}
 }
 
-// TestFrameEventFansOutLive: on the real (Postgres) store, a committed frame op reaches every
+// TestReactEventFansOutLive: on the real (Postgres) store, a committed react op reaches every
 // member's v4 device as an EVENT right after the ACK, the device that made the change included (its
 // event cursor passes the op by the event, never by the ACK); a v3 device sees nothing.
-func TestFrameEventFansOutLive(t *testing.T) {
+func TestReactEventFansOutLive(t *testing.T) {
 	st := startStack(t)
 	alice := dial(t, st, "alice", "phone")
 	bob := dial(t, st, "bob", "laptop")
@@ -187,17 +218,17 @@ func TestFrameEventFansOutLive(t *testing.T) {
 	bob.expect(proto.Deliver, &m)
 	bobOld.expect(proto.Deliver, &m)
 
-	alice.write(proto.FrameSelect, proto.FrameOpMsg{OpID: "a1", ConvID: 1, MessageSeq: ack.Seq,
-		FrameAssetID: appreaction.ReactLike, BaseRevision: 0})
-	var fack proto.FrameAckMsg
-	alice.expect(proto.FrameAck, &fack)
-	if fack.Outcome != proto.FrameApplied || fack.EventSeq != ack.EventSeq+1 {
-		t.Fatalf("FRAME_ACK = %+v, want APPLIED at event %d", fack, ack.EventSeq+1)
+	alice.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a1", ConvID: 1, MessageSeq: ack.Seq,
+		ReactID: appreaction.ReactLike, Delta: 3})
+	var fack proto.ReactAckMsg
+	alice.expect(proto.ReactAck, &fack)
+	if fack.Outcome != proto.ReactApplied || fack.EventSeq != ack.EventSeq+1 || fack.Count != 3 {
+		t.Fatalf("REACT_ACK = %+v, want APPLIED count 3 at event %d", fack, ack.EventSeq+1)
 	}
 	var ev proto.EventMsg
 	bob.expect(proto.Event, &ev)
-	if ev.EventSeq != fack.EventSeq || ev.Kind != proto.EventFrameSelected || ev.FrameRevision != 1 ||
-		ev.FrameAssetID == nil || *ev.FrameAssetID != appreaction.ReactLike || ev.ActorUser != "alice" {
+	if ev.EventSeq != fack.EventSeq || ev.Kind != proto.EventReactionAdded || ev.Revision != 1 || ev.Count != 3 ||
+		ev.ReactKey == nil || *ev.ReactKey != "like" || ev.ActorUser != "alice" {
 		t.Fatalf("EVENT = %+v", ev)
 	}
 	var own proto.EventMsg
@@ -207,13 +238,13 @@ func TestFrameEventFansOutLive(t *testing.T) {
 	}
 	bobOld.none(300 * time.Millisecond)
 
-	// History tells a device that missed the event which frame the message has.
+	// History tells a device that missed the event every member's counts on the message.
 	bobOld.write(proto.Sync, proto.SyncMsg{ConvID: 1})
 	bob.write(proto.Sync, proto.SyncMsg{ConvID: 1})
 	var page proto.SyncResultMsg
 	bob.expect(proto.SyncResult, &page)
-	if len(page.Messages) != 1 || page.Messages[0].FrameAssetID != appreaction.ReactLike ||
-		page.Messages[0].FrameRevision != 1 || page.Messages[0].EventSeq != ack.EventSeq {
+	if len(page.Messages) != 1 || len(page.Messages[0].Reactions) != 1 || page.Messages[0].Reactions[0] != (proto.MessageReactMsg{User: "alice", ReactKey: "like", Count: 3}) ||
+		page.Messages[0].ReactionRevision != 1 || page.Messages[0].EventSeq != ack.EventSeq {
 		t.Fatalf("v4 SYNC message = %+v", page.Messages)
 	}
 }

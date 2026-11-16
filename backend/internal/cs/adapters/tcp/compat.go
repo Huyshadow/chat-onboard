@@ -71,7 +71,7 @@ func syncForPreV3(r *proto.SyncResultMsg) {
 // forPreV4 drops the Reaction Framing fields (RF-1) for a v1 to v3 socket, so its frames stay
 // byte-for-byte what they were: the fields are omitempty, zero means absent.
 func forPreV4(m proto.Message) proto.Message {
-	m.EventSeq, m.FrameAssetID, m.FrameRevision = 0, "", 0
+	m.EventSeq, m.Reactions, m.ReactionRevision = 0, nil, 0
 	return m
 }
 

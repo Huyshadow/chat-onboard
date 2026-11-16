@@ -51,7 +51,7 @@ func blankRecalled(ctx context.Context, tx pgx.Tx, m chat.NewMessage) error {
 	if err != nil {
 		return err
 	}
-	// RF-1: a recalled message loses its frame (the revision stays, so no client's copy goes back).
-	_, err = tx.Exec(ctx, `DELETE FROM message_frames WHERE conv_id = $1 AND message_seq = $2`, m.ConvID, m.RefSeq)
+	// MR-1: a recalled message loses its reacts (the revision stays, so no client's copy goes back).
+	_, err = tx.Exec(ctx, `DELETE FROM message_reactions WHERE conv_id = $1 AND message_seq = $2`, m.ConvID, m.RefSeq)
 	return err
 }

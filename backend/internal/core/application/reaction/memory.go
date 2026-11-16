@@ -24,7 +24,7 @@ type MemoryStore struct {
 
 type memMessage struct {
 	recalled bool
-	frame    *reaction.Frame
+	counts   map[[2]string]int64 // (user, react key) -> taps
 	revision int64
 }
 
@@ -68,40 +68,41 @@ func (m *MemoryStore) RemoveMember(conv int64, user string) {
 func (m *MemoryStore) AddMessage(conv, seq int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.messages[[2]int64{conv, seq}] = &memMessage{}
+	m.messages[[2]int64{conv, seq}] = &memMessage{counts: map[[2]string]int64{}}
 	m.events[conv] = append(m.events[conv], reaction.Event{Conv: conv, EventSeq: int64(len(m.events[conv]) + 1),
 		Kind: reaction.EventMessageCreated, MessageSeq: seq})
 }
 
-// Recall marks a message recalled and clears its frame (blankRecalled does the same in Postgres).
+// Recall marks a message recalled and drops its reacts (blankRecalled does the same in Postgres).
 func (m *MemoryStore) Recall(conv, seq int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if msg := m.messages[[2]int64{conv, seq}]; msg != nil {
-		msg.recalled, msg.frame = true, nil
+		msg.recalled, msg.counts = true, map[[2]string]int64{}
 	}
 }
 
 // Apply implements FrameStore.
-func (m *MemoryStore) Apply(_ context.Context, a reaction.Actor, op reaction.FrameOp,
-	decide func(reaction.FrameState) reaction.Decision) (reaction.Decision, *reaction.Event, error) {
+func (m *MemoryStore) Apply(_ context.Context, a reaction.Actor, op reaction.ReactOp,
+	decide func(reaction.ReactState) reaction.Decision) (reaction.Decision, *reaction.Event, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := [3]string{a.User, a.Device, op.OpID}
-	st := reaction.FrameState{Member: m.members[op.Conv][a.User], Reacts: map[string]string{}}
+	st := reaction.ReactState{Member: m.members[op.Conv][a.User], Reacts: map[string]string{}}
 	if p, ok := m.priors[key]; ok {
 		st.Prior = &p
+	}
+	reactKey, published := m.reacts[op.ReactID]
+	if published {
+		st.Reacts[op.ReactID] = reactKey
 	}
 	msg := m.messages[[2]int64{op.Conv, op.Seq}]
 	if msg != nil {
 		st.Exists, st.Recalled, st.Revision = true, msg.recalled, msg.revision
-		if msg.frame != nil {
-			f := *msg.frame
-			st.Frame, st.OwnerMember = &f, m.members[op.Conv][f.Owner]
+		st.Count = msg.counts[[2]string{a.User, reactKey}]
+		for k := range msg.counts {
+			st.HasReacts = st.HasReacts || k[0] == a.User
 		}
-	}
-	if k, ok := m.reacts[op.ReactID]; ok {
-		st.Reacts[op.ReactID] = k
 	}
 	d := decide(st)
 	if !d.Write {
@@ -110,9 +111,37 @@ func (m *MemoryStore) Apply(_ context.Context, a reaction.Actor, op reaction.Fra
 	d.EventSeq = int64(len(m.events[op.Conv]) + 1)
 	ev := reaction.EventFor(op, a, d, d.EventSeq)
 	m.events[op.Conv] = append(m.events[op.Conv], ev)
-	msg.frame, msg.revision = d.Frame, d.Revision
-	m.priors[key] = reaction.Prior{Op: op, Code: d.Code, EventSeq: d.EventSeq, Frame: d.Frame, Revision: d.Revision}
+	if d.Code == reaction.Applied {
+		if op.Kind == reaction.OpClear {
+			for k := range msg.counts {
+				if k[0] == a.User {
+					delete(msg.counts, k)
+				}
+			}
+		} else {
+			msg.counts[[2]string{a.User, d.ReactKey}] = d.Count
+		}
+		msg.revision = d.Revision
+	}
+	m.priors[key] = reaction.PriorOf(ev)
 	return d, &ev, nil
+}
+
+// Counts returns the message's counts as "user key=count", sorted: the store contract compares
+// them with what Postgres keeps.
+func (m *MemoryStore) Counts(_ context.Context, conv, seq int64) ([]string, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	msg := m.messages[[2]int64{conv, seq}]
+	if msg == nil {
+		return nil, 0, nil
+	}
+	out := []string{}
+	for k, n := range msg.counts {
+		out = append(out, countLine(k[0], k[1], n))
+	}
+	slices.Sort(out)
+	return out, msg.revision, nil
 }
 
 // EventsAfter implements FrameStore.

@@ -43,19 +43,19 @@ var alice = reaction.Actor{User: "alice", Device: "phone"}
 func TestApplySchedulesFanOutOncePerWrite(t *testing.T) {
 	s, _, rec := newService()
 	ctx := context.Background()
-	op := reaction.FrameOp{Kind: reaction.OpSelect, OpID: "o1", Conv: 1, Seq: 1, ReactID: ReactLike}
+	op := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o1", Conv: 1, Seq: 1, ReactID: ReactLike, Delta: reaction.TapCap}
 	for range 2 {
 		if _, err := s.Apply(ctx, alice, op); err != nil {
 			t.Fatal(err)
 		}
 	}
-	noop := reaction.FrameOp{Kind: reaction.OpSelect, OpID: "o2", Conv: 1, Seq: 1, ReactID: ReactLike, BaseRevision: 1}
-	if _, err := s.Apply(ctx, alice, noop); err != nil {
-		t.Fatal(err)
+	capped := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o2", Conv: 1, Seq: 1, ReactID: ReactLike, Delta: 1}
+	if d, _ := s.Apply(ctx, alice, capped); d.Code != reaction.Noop {
+		t.Fatalf("add at the cap = %s, want NOOP", d.Code)
 	}
-	stale := reaction.FrameOp{Kind: reaction.OpRemove, OpID: "o3", Conv: 1, Seq: 1}
-	if d, _ := s.Apply(ctx, alice, stale); d.Code != reaction.Conflict {
-		t.Fatalf("stale remove = %s, want CONFLICT", d.Code)
+	unknown := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o3", Conv: 1, Seq: 9, ReactID: ReactLike, Delta: 1}
+	if d, _ := s.Apply(ctx, alice, unknown); d.Code != reaction.UnknownMessage {
+		t.Fatalf("add on a missing message = %s, want UNKNOWN_MESSAGE", d.Code)
 	}
 	if len(rec.events) != 2 || rec.events[0].OpID != "o1" || !rec.events[1].Noop {
 		t.Fatalf("scheduled = %+v, want o1 then the no-op o2", rec.events)
@@ -64,9 +64,13 @@ func TestApplySchedulesFanOutOncePerWrite(t *testing.T) {
 
 func TestApplyRefusesMalformedOps(t *testing.T) {
 	s, _, rec := newService()
-	_, err := s.Apply(context.Background(), alice, reaction.FrameOp{Kind: reaction.OpSelect, OpID: "o1", Conv: 1, Seq: 1})
+	_, err := s.Apply(context.Background(), alice, reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o1", Conv: 1, Seq: 1, Delta: 1})
 	if !errors.Is(err, ErrBadRequest) || len(rec.events) != 0 {
-		t.Fatalf("select without react: err %v, events %d", err, len(rec.events))
+		t.Fatalf("add without react: err %v, events %d", err, len(rec.events))
+	}
+	_, err = s.Apply(context.Background(), alice, reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o2", Conv: 1, Seq: 1, ReactID: ReactLike})
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("add with no taps: err %v", err)
 	}
 }
 

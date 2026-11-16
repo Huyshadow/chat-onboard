@@ -30,7 +30,7 @@ type Envelope struct {
 	Targets []Target    `json:"targets"`
 	Msg     Message     `json:"msg"`
 	Receipt *ReceiptMsg `json:"receipt,omitempty"` // ZL-M4: set instead of Msg for a RECEIPT
-	Event   *EventMsg   `json:"event,omitempty"`   // RF-1: set instead of Msg for a frame EVENT (v4 sockets)
+	Event   *EventMsg   `json:"event,omitempty"`   // MR-1: set instead of Msg for a react EVENT (v4 sockets)
 	Trace   string      `json:"trace,omitempty"`   // ZL-M7 A19: the SEND's traceparent, so the delivering CS can log it
 }
 

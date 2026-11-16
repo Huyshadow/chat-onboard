@@ -1,78 +1,76 @@
 package proto
 
-// Reaction Framing payloads (RF-1, protocol v4). Field names follow the reaction harness contract
+// Multi-react payloads (MR-1, protocol v4). Field names follow the reaction harness contract
 // (frontend/tests/helpers/reaction/contract.ts), so the same client code talks to the harness
-// server and to this one. Ids, seqs and revisions travel as decimal strings (`,string`): the
-// client keeps them as strings and never loses precision past 2^53.
+// server and to this one. Ids, seqs, counts and revisions travel as decimal strings (`,string`):
+// the client keeps them as strings and never loses precision past 2^53.
 
-// Outcomes of a FRAME_ACK and codes of a FRAME_REJECT.
+// Outcomes of a REACT_ACK and codes of a REACT_REJECT.
 const (
-	FrameApplied = "APPLIED"
-	FrameNoop    = "NOOP"
+	ReactApplied = "APPLIED"
+	ReactNoop    = "NOOP" // nothing changed: at the cap, or nothing to clear
 
-	FrameConflict       = "CONFLICT"        // base_revision is stale; current is the frame now
-	FrameIDReuse        = "ID_REUSE"        // this op_id already committed with other content
-	FrameForbidden      = "FORBIDDEN"       // not a member, or another member owns the frame (current)
-	FrameUnknownMessage = "UNKNOWN_MESSAGE" // no such message, or it was recalled
-	FrameUnknownFrame   = "UNKNOWN_FRAME"   // the react is not in the published catalogue
+	ReactIDReuse        = "ID_REUSE"        // this op_id already committed with other content
+	ReactForbidden      = "FORBIDDEN"       // not an active member
+	ReactUnknownMessage = "UNKNOWN_MESSAGE" // no such message, or it was recalled
+	ReactUnknownFrame   = "UNKNOWN_FRAME"   // the react is not in the published catalogue
 )
 
 // Event kinds.
 const (
-	EventMessageCreated = "message_created"
-	EventFrameSelected  = "frame_selected"
-	EventFrameRemoved   = "frame_removed"
+	EventMessageCreated   = "message_created"
+	EventReactionAdded    = "reaction_added"
+	EventReactionsCleared = "reactions_cleared"
 )
 
-// FrameOpMsg is a FRAME_SELECT (FrameAssetID set) or a FRAME_REMOVE (empty). OpID is drawn by the
-// client and reused on every resend: the server answers a resend with the first answer.
-type FrameOpMsg struct {
-	OpID         string `json:"op_id"`
-	ConvID       int64  `json:"conversation_id,string"`
-	MessageSeq   int64  `json:"message_seq,string"`
-	FrameAssetID string `json:"frame_asset_id,omitempty"`
-	BaseRevision int64  `json:"base_revision,string"`
+// ReactOpMsg is a REACT_ADD (ReactID and Delta set) or a REACT_CLEAR (neither). OpID is drawn by
+// the client and reused on every resend: the server answers a resend with the first answer and
+// never adds twice. Taps made while an op is in flight go in the NEXT op, with a new op_id.
+type ReactOpMsg struct {
+	OpID       string `json:"op_id"`
+	ConvID     int64  `json:"conversation_id,string"`
+	MessageSeq int64  `json:"message_seq,string"`
+	ReactID    string `json:"react_id,omitempty"`
+	Delta      int64  `json:"delta,string,omitempty"`
 }
 
-// FrameAckMsg answers a committed op. FrameAssetID is nil when the message has no frame.
-type FrameAckMsg struct {
-	OpID          string  `json:"op_id"`
-	Outcome       string  `json:"outcome"`
-	ConvID        int64   `json:"conversation_id,string"`
-	MessageSeq    int64   `json:"message_seq,string"`
-	EventSeq      int64   `json:"event_seq,string"`
-	FrameAssetID  *string `json:"frame_asset_id"`
-	FrameRevision int64   `json:"frame_revision,string"`
+// ReactAckMsg answers a committed op with the sender's ABSOLUTE count of the react after it (0 and
+// no react for a clear) and the message's revision. Capped: the count is at the tap cap.
+type ReactAckMsg struct {
+	OpID       string  `json:"op_id"`
+	Outcome    string  `json:"outcome"`
+	ConvID     int64   `json:"conversation_id,string"`
+	MessageSeq int64   `json:"message_seq,string"`
+	EventSeq   int64   `json:"event_seq,string"`
+	ReactKey   *string `json:"react_key"`
+	Count      int64   `json:"count,string"`
+	Revision   int64   `json:"revision,string"`
+	Capped     bool    `json:"capped,omitempty"`
 }
 
-// FrameCurrent is a message's frame at the time of a refusal.
-type FrameCurrent struct {
-	FrameAssetID  *string `json:"frame_asset_id"`
-	FrameRevision int64   `json:"frame_revision,string"`
+// ReactRejectMsg answers a refused op; nothing was written. It never carries reaction data: a
+// refused sender may not be a member.
+type ReactRejectMsg struct {
+	OpID string `json:"op_id"`
+	Code string `json:"code"`
 }
 
-// FrameRejectMsg answers a refused op; nothing was written. CONFLICT and an owner FORBIDDEN carry
-// Current, so the client can retry on it (CONFLICT, once) or show the owner's frame (FORBIDDEN).
-type FrameRejectMsg struct {
-	OpID    string        `json:"op_id"`
-	Code    string        `json:"code"`
-	Current *FrameCurrent `json:"current,omitempty"`
-}
-
-// EventMsg is one row of a conversation's observation log: a message was created, or its frame
-// was selected or removed. EventSeq orders them per conversation, with no holes: a no-op op is an
-// event too (IsNoop), so a client applies events strictly one after the other.
+// EventMsg is one row of a conversation's observation log: a message was created, a member's
+// count of a react was set (reaction_added, with the ABSOLUTE count), or a member's reacts were
+// cleared. EventSeq orders them per conversation, with no holes: a no-op op is an event too
+// (IsNoop), so a client applies events strictly one after the other.
 type EventMsg struct {
-	ConvID        int64   `json:"conversation_id,string"`
-	EventSeq      int64   `json:"event_seq,string"`
-	Kind          string  `json:"kind"`
-	MessageSeq    int64   `json:"message_seq,string"`
-	ActorUser     string  `json:"actor_user_id"`
-	ActorDevice   string  `json:"actor_device_id"`
-	OpID          string  `json:"op_id"`
-	FrameAssetID  *string `json:"frame_asset_id"`
-	FrameRevision int64   `json:"frame_revision,string"`
-	IsNoop        bool    `json:"is_noop"`
+	ConvID      int64   `json:"conversation_id,string"`
+	EventSeq    int64   `json:"event_seq,string"`
+	Kind        string  `json:"kind"`
+	MessageSeq  int64   `json:"message_seq,string"`
+	ActorUser   string  `json:"actor_user_id"`
+	ActorDevice string  `json:"actor_device_id"`
+	OpID        string  `json:"op_id"`
+	ReactKey    *string `json:"react_key"`
+	Count       int64   `json:"count,string"`
+	Revision    int64   `json:"revision,string"`
+	IsNoop      bool    `json:"is_noop"`
 }
 
 // EventSyncMsg asks for the events after AfterEventSeq. ThroughEventSeq (0 = no bound) is the
@@ -112,15 +110,15 @@ type ReactsResultMsg struct {
 	Reacts []ReactMsg `json:"reacts"`
 }
 
-// FrameOpRequest is a frame op as the CS hands it to a core (POST /frames). Remove tells a
-// FRAME_REMOVE from a FRAME_SELECT, which the socket told apart by frame type.
-type FrameOpRequest struct {
-	Remove bool       `json:"remove,omitempty"`
-	Op     FrameOpMsg `json:"op"`
+// ReactOpRequest is a react op as the CS hands it to a core (POST /frames). Clear tells a
+// REACT_CLEAR from a REACT_ADD, which the socket told apart by frame type.
+type ReactOpRequest struct {
+	Clear bool       `json:"clear,omitempty"`
+	Op    ReactOpMsg `json:"op"`
 }
 
-// FrameOpReply is the core's answer to POST /frames: exactly one of Ack and Reject.
-type FrameOpReply struct {
-	Ack    *FrameAckMsg    `json:"ack,omitempty"`
-	Reject *FrameRejectMsg `json:"reject,omitempty"`
+// ReactOpReply is the core's answer to POST /frames: exactly one of Ack and Reject.
+type ReactOpReply struct {
+	Ack    *ReactAckMsg    `json:"ack,omitempty"`
+	Reject *ReactRejectMsg `json:"reject,omitempty"`
 }

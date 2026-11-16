@@ -137,10 +137,18 @@ type Message struct {
 	// zeroes it for v1 to v3 sockets (omitempty), so their frames are unchanged.
 	EventSeq int64 `json:"event_seq,omitempty"`
 
-	// The message's shared frame (RF-1, v4): the react id on it and its revision. History pages
-	// carry them so a client that missed the events still shows the right frame. Zeroed for v1-v3.
-	FrameAssetID  string `json:"frame_asset_id,omitempty"`
-	FrameRevision int64  `json:"frame_revision,omitempty"`
+	// The message's reacts (MR-1, v4): every member's count per react and the revision they are
+	// at. History pages carry them so a client that missed the events still shows the right
+	// counts; a client replaces its copy only when ReactionRevision is newer. Zeroed for v1-v3.
+	Reactions        []MessageReactMsg `json:"reactions,omitempty"`
+	ReactionRevision int64             `json:"reaction_revision,string,omitempty"`
+}
+
+// MessageReactMsg is one member's count of one react on a message.
+type MessageReactMsg struct {
+	User     string `json:"user_id"`
+	ReactKey string `json:"react_key"`
+	Count    int64  `json:"count,string"`
 }
 
 // ReadMsg says "this user has read conv X up to seq N". It is a cursor, not a list of

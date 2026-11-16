@@ -1,5 +1,5 @@
-// Package reaction is the Reaction Framing use case (RF-1): apply a member's frame op to a
-// message's one shared frame, and serve the conversation's observation events for catch-up.
+// Package reaction is the multi-react use case (MR-1): apply a member's react op (add taps, or
+// clear all of theirs) to a message, and serve the conversation's observation events for catch-up.
 // The rules live in domain/reaction (Decide); this package loads the state under a lock, saves
 // what Decide says, and starts fan-out after the commit.
 package reaction
@@ -10,16 +10,17 @@ import (
 	"github.com/huydang/backend/internal/domain/reaction"
 )
 
-// FrameStore keeps frames and the observation log. Postgres satisfies it (core/adapters/postgres
-// frames.go); MemoryStore is the in-memory twin the tests and the store contract use.
+// FrameStore keeps each member's react counts and the observation log. Postgres satisfies it
+// (core/adapters/postgres frames.go); MemoryStore is the in-memory twin the tests and the store
+// contract use. (The name is from the shared-frame design it replaced.)
 type FrameStore interface {
-	// Apply locks the message, reads the op's FrameState (prior answer for (user, device, op id),
-	// membership, owner, message, react, revision) and calls decide with it. When the decision
-	// writes, the frame, the revision, the event and its outbox row commit together, and the
-	// event comes back; a replay or a refusal writes nothing and returns no event. The returned
-	// decision carries the event_seq (the new one, or the prior answer's).
-	Apply(ctx context.Context, a reaction.Actor, op reaction.FrameOp,
-		decide func(reaction.FrameState) reaction.Decision) (reaction.Decision, *reaction.Event, error)
+	// Apply locks the message, reads the op's ReactState (prior answer for (user, device, op id),
+	// membership, message, react, the actor's count) and calls decide with it. When the decision
+	// writes, the count (or the clear), the revision, the event and its outbox row commit together,
+	// and the event comes back; a replay or a refusal writes nothing and returns no event. The
+	// returned decision carries the event_seq (the new one, or the prior answer's).
+	Apply(ctx context.Context, a reaction.Actor, op reaction.ReactOp,
+		decide func(reaction.ReactState) reaction.Decision) (reaction.Decision, *reaction.Event, error)
 	// EventsAfter returns up to limit events of conv with after < event_seq <= through (through 0
 	// = no bound), in order, and the conversation's highest event_seq.
 	EventsAfter(ctx context.Context, conv, after, through int64, limit int) ([]reaction.Event, int64, error)
@@ -29,7 +30,7 @@ type FrameStore interface {
 	Reacts(ctx context.Context) ([]React, error)
 }
 
-// React is one published version of a react, as a client caches it to draw frames. Paths are
+// React is one published version of a react, as a client caches it to draw reacts. Paths are
 // relative to the client's asset root; AnimationPath is "" for a react with no animation.
 type React struct {
 	ID            string
