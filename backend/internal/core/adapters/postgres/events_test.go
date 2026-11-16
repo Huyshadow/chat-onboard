@@ -156,7 +156,7 @@ func TestEventChecks(t *testing.T) {
 	}{
 		{"reaction_added without react_id", "reaction_added", "like", nil, 1},
 		{"reactions_cleared with react_key", "reactions_cleared", "like", nil, 1},
-		{"non-noop reaction_removed at revision 0", "reaction_removed", "like", likeID, 0},
+		{"reaction_removed is no longer a kind (MR-1)", "reaction_removed", "like", likeID, 1},
 	} {
 		_, err := st.pgx.Exec(ctx, ins, 3, c.kind, "x-"+c.name, c.key, c.id, c.revis)
 		var pgErr *pgconn.PgError

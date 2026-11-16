@@ -761,3 +761,27 @@ BEGIN
             WHERE kind IN ('reaction_added', 'reactions_cleared');
     END IF;
 END $$;
+
+-- Multi-react has no "remove one react" (that was RC-6's reaction_removed): a member only adds or
+-- clears all of theirs. Take reaction_removed off the kind list, so nothing can write one by
+-- mistake (the dedupe index above no longer covers it). The guard reads the current definitions,
+-- so a rerun does nothing.
+DO $$
+DECLARE c text;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint
+               WHERE conrelid = 'observation_events'::regclass AND contype = 'c'
+                 AND pg_get_constraintdef(oid) LIKE '%reaction_removed%') THEN
+        DELETE FROM outbox o USING observation_events e
+         WHERE o.conv_id = e.conv_id AND o.event_seq = e.event_seq AND e.kind = 'reaction_removed';
+        DELETE FROM observation_events WHERE kind = 'reaction_removed';
+        FOR c IN SELECT conname FROM pg_constraint
+                  WHERE conrelid = 'observation_events'::regclass AND contype = 'c'
+                    AND pg_get_constraintdef(oid) LIKE '%reaction_removed%' LOOP
+            EXECUTE format('ALTER TABLE observation_events DROP CONSTRAINT %I', c);
+        END LOOP;
+        ALTER TABLE observation_events DROP CONSTRAINT IF EXISTS observation_events_kind_check;
+        ALTER TABLE observation_events ADD CONSTRAINT observation_events_kind_check
+            CHECK (kind IN ('message_created', 'reaction_added', 'reactions_cleared'));
+    END IF;
+END $$;
