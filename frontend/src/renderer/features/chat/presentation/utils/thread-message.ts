@@ -19,7 +19,7 @@ export interface ThreadMessage {
   ts: number;
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   attachment: ThreadAttachment | null;
-  /** The message's reacts (multi-react) as this device shows them, and who is looking; the browser only. */
+  /** The message's reacts (multi-react) as this device shows them, and who is looking. */
   reacts?: ChatViewMessage['reacts'];
   viewer?: string | null;
   /** Where a react tap goes: a sent message with a server seq. Absent: no picker on this row. */
@@ -30,7 +30,8 @@ export interface ThreadMessage {
 // every upload-progress tick would re-render every row.
 const converted = new WeakMap<ViewMessage, ThreadMessage>();
 
-export function fromViewMessage(m: ViewMessage): ThreadMessage {
+/** `viewer` is the signed-in user: their reacts say "You", and the picker knows which taps are theirs. */
+export function fromViewMessage(m: ViewMessage, viewer: string | null = null): ThreadMessage {
   let t = converted.get(m);
   if (!t) {
     t = {
@@ -43,6 +44,8 @@ export function fromViewMessage(m: ViewMessage): ThreadMessage {
       ts: m.ts,
       state: m.state,
       attachment: m.attachment ? { kind: 'media', attachment: m.attachment } : null,
+      ...(m.reacts && { reacts: m.reacts, viewer }),
+      ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
     };
     converted.set(m, t);
   }

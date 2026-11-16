@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_ROWS } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
 export { CHAT_PAGE, MAX_CHAT_BODY };
@@ -59,6 +59,16 @@ export const ChatAttachment = z
   .strict();
 export type ChatAttachment = z.infer<typeof ChatAttachment>;
 
+/** What a message's reacts show (multi-react): each member's taps per react; pending/failed are about my own taps. */
+export const ChatMessageReacts = z
+  .object({
+    rows: z.array(z.object({ userId: z.string().min(1).max(64), reactKey: z.string().min(1).max(64), count: z.number().int().positive() }).strict()).max(MAX_REACT_ROWS),
+    pending: z.boolean(),
+    failed: z.boolean(),
+  })
+  .strict();
+export type ChatMessageReacts = z.infer<typeof ChatMessageReacts>;
+
 export const ChatMessage = z
   .object({
     convId: ConvId,
@@ -71,6 +81,8 @@ export const ChatMessage = z
     state: z.enum(['sent', 'uploading', 'pending', 'failed']),
     // Absent while uploading: there is no mediaId to point at yet.
     attachment: ChatAttachment.nullable(),
+    // Sent messages only, and only when someone reacted: the counts the database has from the server.
+    reacts: ChatMessageReacts.optional(),
   })
   .strict();
 export type ChatMessage = z.infer<typeof ChatMessage>;
@@ -263,6 +275,26 @@ export const chatReceipts = defineChannel({
   name: CHANNELS.chatReceipts,
   request: z.object({ convId: ConvId }).strict(),
   response: z.object({ receipts: z.object({ deliveredSeq: z.number().int().nonnegative(), readSeq: z.number().int().nonnegative() }).strict().nullable() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: ['convId'],
+});
+
+/** A tap on a react (Zalo PC: every tap counts); the chat process shows it at once and sums fast taps. */
+export const chatReact = defineChannel({
+  name: CHANNELS.chatReact,
+  request: z.object({ convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64) }).strict(),
+  response: z.object({ reacted: z.boolean() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: ['convId'],
+});
+
+/** Removes all of my reacts on a message. */
+export const chatClearReacts = defineChannel({
+  name: CHANNELS.chatClearReacts,
+  request: z.object({ convId: ConvId, seq: z.number().int().positive() }).strict(),
+  response: z.object({ reacted: z.boolean() }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
   log: ['convId'],

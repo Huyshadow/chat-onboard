@@ -1,5 +1,7 @@
 // Plain history values and pure merge rules. Nothing here knows React, the DOM, IPC schemas or IndexedDB.
 
+import type { ChatViewReacts } from '@shared/domain/chat-view';
+
 export const PAGE = 50;
 /** Messages kept in the DOM while reading the latest; older ones are re-fetched in pages on scroll-up. */
 export const MAX_RENDERED = 150;
@@ -27,6 +29,8 @@ export interface ViewMessage {
    * flow: draw, save and SEND at once). It is the send's request key; the row from the database replaces the bubble.
    */
   localKey?: string;
+  /** Multi-react: what the message's reacts show; absent when nobody reacted. */
+  reacts?: ChatViewReacts;
 }
 
 export interface CachedRow {

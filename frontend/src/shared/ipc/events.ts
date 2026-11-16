@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { EVENTS } from './channel-names';
-import { ChatStatus } from './channels/chat';
+import { ChatMessageReacts, ChatStatus } from './channels/chat';
 import { SettingsView } from './channels/settings';
 import { ClientMsgId } from './primitives';
 
@@ -40,6 +40,12 @@ export const chatUploadProgress = defineEvent({
   payload: z.object({ clientMsgId: ClientMsgId, done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict(),
 });
 
+/** What a message's reacts show changed (a tap of mine, its answer, or someone else's): the open conversation draws it. */
+export const chatMessageReacts = defineEvent({
+  name: EVENTS.chatMessageReacts,
+  payload: z.object({ convId: z.number().int().positive(), seq: z.number().int().positive(), reacts: ChatMessageReacts }).strict(),
+});
+
 /** Sent with webContents.postMessage so it can carry the port; null tells the preload to drop the one it has. */
 export const chatPort = defineEvent({
   name: EVENTS.chatPort,
@@ -52,4 +58,4 @@ export const dalPort = defineEvent({
   payload: z.object({ portId: z.uuid(), session: z.string().min(1).max(194) }).strict().nullable(),
 });
 
-export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatPort, dalPort] as const;
+export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatMessageReacts, chatPort, dalPort] as const;

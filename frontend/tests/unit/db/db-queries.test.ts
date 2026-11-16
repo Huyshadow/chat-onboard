@@ -158,4 +158,23 @@ describe('chat database queries', () => {
     seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) => msg(1, s, { sender: s === 1 ? 'me' : 'bob' }));
     expect(db.messages('me', { convId: 1, limit: 10 }).messages.map((m) => m.mine)).toEqual([true, false]);
   });
+
+  it('a page carries the counts the server confirmed per message, without cleared markers or other conversations', () => {
+    seed(1, [1, 2, 3], { cursor: 3, lastSeq: 3, readSeq: 0 });
+    seed(2, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
+    db.reactions.applyReactChanges(1, [
+      { kind: 'set', seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 1 },
+      { kind: 'set', seq: 1, userId: 'me', reactKey: 'like', count: 1, rev: 2 },
+      { kind: 'set', seq: 3, userId: 'carol', reactKey: 'haha', count: 2, rev: 3 },
+      { kind: 'clear', seq: 3, userId: 'carol', rev: 4 },
+    ], 4);
+    db.reactions.applyReactChanges(2, [{ kind: 'set', seq: 1, userId: 'bob', reactKey: 'wow', count: 1, rev: 1 }], 1);
+    const page = db.messages('me', { convId: 1, limit: 10 });
+    expect(page.messages.map((m) => m.reacts)).toEqual([
+      { rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }, { userId: 'me', reactKey: 'like', count: 1 }], pending: false, failed: false },
+      undefined,
+      undefined,
+    ]);
+    expect(chatMessages.response.safeParse(page).success).toBe(true);
+  });
 });

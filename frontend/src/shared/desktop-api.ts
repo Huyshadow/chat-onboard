@@ -1,9 +1,9 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatReact, chatClearReacts, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
-import type { chatChanged, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
+import type { chatChanged, chatMessageReacts, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
 
 export type Unsubscribe = () => void;
 
@@ -39,6 +39,8 @@ export interface DesktopApi {
     send(req: RequestIn<typeof chatSend>): Promise<ResultOf<typeof chatSend>>;
     markRead(convId: number): Promise<ResultOf<typeof chatMarkRead>>;
     receipts(convId: number): Promise<ResultOf<typeof chatReceipts>>;
+    react(req: RequestIn<typeof chatReact>): Promise<ResultOf<typeof chatReact>>;
+    clearReacts(req: RequestIn<typeof chatClearReacts>): Promise<ResultOf<typeof chatClearReacts>>;
     attach(req: RequestIn<typeof chatAttach>): Promise<ResultOf<typeof chatAttach>>;
     saveAttachment(mediaId: string): Promise<ResultOf<typeof chatSaveAttachment>>;
     discard(clientMsgId: string): Promise<ResultOf<typeof chatDiscard>>;
@@ -47,5 +49,6 @@ export interface DesktopApi {
     onUploadProgress(listener: (event: PayloadOf<typeof chatUploadProgress>) => void): Unsubscribe;
     onStatus(listener: (status: PayloadOf<typeof chatStatusChanged>) => void): Unsubscribe;
     onChanged(listener: (event: PayloadOf<typeof chatChanged>) => void): Unsubscribe;
+    onMessageReacts(listener: (event: PayloadOf<typeof chatMessageReacts>) => void): Unsubscribe;
   };
 }
