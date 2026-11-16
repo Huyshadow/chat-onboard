@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared/desktop-api';
 import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
-import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
+import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatMessages, chatRetry, chatReact, chatClearReacts, chatSend } from '../shared/ipc/channels/chat';
 import type { PortChannel } from '../shared/ipc/chat-port';
 import type { ResultOf } from '../shared/ipc/contract';
 import type { RequestEnvelopeShape } from '../shared/ipc/errors';
@@ -166,10 +166,13 @@ const desktop: DesktopApi = {
     saveAttachment: (mediaId) => invoke(CHANNELS.chatSaveAttachment, { mediaId }),
     discard: (clientMsgId) => chatCall(chatDiscard, { clientMsgId }),
     retry: (clientMsgId) => chatCall(chatRetry, { clientMsgId }),
+    react: ({ convId, seq, reactId }) => chatCall(chatReact, { convId, seq, reactId }),
+    clearReacts: ({ convId, seq }) => chatCall(chatClearReacts, { convId, seq }),
     resetData: () => transition(() => invoke(CHANNELS.chatResetData, undefined)),
     onUploadProgress: (listener) => subscribe(EVENTS.chatUploadProgress, listener),
     onStatus: (listener) => subscribe(EVENTS.chatStatusChanged, listener),
     onChanged: (listener) => subscribe(EVENTS.chatChanged, listener),
+    onReactsChanged: (listener) => subscribe(EVENTS.chatReactsChanged, listener),
   },
 };
 

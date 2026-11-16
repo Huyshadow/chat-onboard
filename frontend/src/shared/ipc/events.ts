@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { EVENTS } from './channel-names';
-import { ChatStatus } from './channels/chat';
+import { ChatReactCount, ChatStatus } from './channels/chat';
+import { MAX_REACT_ROWS } from '../limits';
 import { SettingsView } from './channels/settings';
 import { ClientMsgId } from './primitives';
 
@@ -40,6 +41,24 @@ export const chatUploadProgress = defineEvent({
   payload: z.object({ clientMsgId: ClientMsgId, done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict(),
 });
 
+/**
+ * What a message's reacts show now (multi-react): every member's taps with mine on their way already added. Sent on
+ * each change, so a tap shows at once and another member's react arrives without a re-read.
+ */
+export const ChatMessageReacts = z
+  .object({
+    convId: z.number().int().positive(),
+    seq: z.number().int().positive(),
+    reacts: z.object({ rows: z.array(ChatReactCount).max(MAX_REACT_ROWS), pending: z.boolean(), failed: z.boolean() }).strict(),
+  })
+  .strict();
+export type ChatMessageReacts = z.infer<typeof ChatMessageReacts>;
+
+export const chatReactsChanged = defineEvent({
+  name: EVENTS.chatReactsChanged,
+  payload: ChatMessageReacts,
+});
+
 /** Sent with webContents.postMessage so it can carry the port; null tells the preload to drop the one it has. */
 export const chatPort = defineEvent({
   name: EVENTS.chatPort,
@@ -52,4 +71,4 @@ export const dalPort = defineEvent({
   payload: z.object({ portId: z.uuid(), session: z.string().min(1).max(194) }).strict().nullable(),
 });
 
-export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatPort, dalPort] as const;
+export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatReactsChanged, chatPort, dalPort] as const;

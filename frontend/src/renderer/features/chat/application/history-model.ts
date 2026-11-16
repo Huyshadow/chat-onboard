@@ -22,6 +22,8 @@ export interface ViewMessage {
   mine: boolean;
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   attachment: ViewAttachment | null;
+  /** Multi-react: every member's stored taps per react, as the page was read; absent when nobody reacted. */
+  reacts?: { userId: string; reactKey: string; count: number }[];
   /**
    * Set only on a bubble drawn the moment Send is pressed, before the chat process has saved the row (proposal, send
    * flow: draw, save and SEND at once). It is the send's request key; the row from the database replaces the bubble.

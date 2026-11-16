@@ -378,6 +378,40 @@ describe('ChatPanel under StrictMode', () => {
   });
 });
 
+describe('ChatPanel reactions (desktop multi-react)', () => {
+  it('draws the stored reacts, sends a tap and a clear, and shows each live change at once', async () => {
+    signedIn();
+    api.chat.messages.mockResolvedValue(page([msg(1, { reacts: [{ userId: 'alice', reactKey: 'heart', count: 2 }] }), msg(2)]));
+    api.chat.react.mockResolvedValue(ok({ reacted: true }));
+    api.chat.clearReacts.mockResolvedValue(ok({ reacted: true }));
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    expect(screen.getByRole('button', { name: 'Reactions: Heart 2' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'React to message' })).toHaveLength(2);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'React to message' })[1]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Haha' }));
+    await waitFor(() => expect(api.chat.react).toHaveBeenCalledWith({ convId: 1, seq: 2, reactId: expect.any(String) }));
+
+    // The chat process says what message 2 shows now: my tap, still on its way. Another conversation's change is ignored.
+    act(() => fakeDesktop.emit('chatReactsChanged', { convId: 1, seq: 2, reacts: { rows: [{ userId: IDENTITY, reactKey: 'haha', count: 1 }], pending: true, failed: false } }));
+    act(() => fakeDesktop.emit('chatReactsChanged', { convId: 7, seq: 1, reacts: { rows: [], pending: false, failed: false } }));
+    expect(screen.getByRole('button', { name: 'Reactions: Haha 1, sending' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reactions: Heart 2' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove my reactions' }));
+    await waitFor(() => expect(api.chat.clearReacts).toHaveBeenCalledWith({ convId: 1, seq: 2 }));
+  });
+
+  it('a message that is not sent yet has no picker', async () => {
+    signedIn();
+    api.chat.messages.mockResolvedValue(page([msg(0, { seq: null, clientMsgId: 'c9', sender: IDENTITY, mine: true, state: 'pending' })]));
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    expect(screen.queryByRole('button', { name: 'React to message' })).toBeNull();
+  });
+});
+
 describe('ChatPanel message states', () => {
   it('a failed message offers Retry and Discard by client id', async () => {
     signedIn();

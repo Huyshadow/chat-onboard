@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_ROWS } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
 export { CHAT_PAGE, MAX_CHAT_BODY };
@@ -59,6 +59,10 @@ export const ChatAttachment = z
   .strict();
 export type ChatAttachment = z.infer<typeof ChatAttachment>;
 
+export const ChatReactCount = z
+  .object({ userId: z.string().min(1).max(64), reactKey: z.string().min(1).max(64), count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) })
+  .strict();
+
 export const ChatMessage = z
   .object({
     convId: ConvId,
@@ -71,6 +75,8 @@ export const ChatMessage = z
     state: z.enum(['sent', 'uploading', 'pending', 'failed']),
     // Absent while uploading: there is no mediaId to point at yet.
     attachment: ChatAttachment.nullable(),
+    // Multi-react: every member's stored taps per react; absent when nobody reacted. My unanswered taps come live.
+    reacts: z.array(ChatReactCount).max(MAX_REACT_ROWS).optional(),
   })
   .strict();
 export type ChatMessage = z.infer<typeof ChatMessage>;
@@ -247,6 +253,26 @@ export const chatRetry = defineChannel({
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
   log: [],
+});
+
+/** One tap of a react on a sent message (+1 of it for me); the chat process shows it at once and sums fast taps. */
+export const chatReact = defineChannel({
+  name: CHANNELS.chatReact,
+  request: z.object({ convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64) }).strict(),
+  response: z.object({ reacted: z.boolean() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: ['convId'],
+});
+
+/** Removes all my reacts on a sent message. */
+export const chatClearReacts = defineChannel({
+  name: CHANNELS.chatClearReacts,
+  request: z.object({ convId: ConvId, seq: z.number().int().positive() }).strict(),
+  response: z.object({ reacted: z.boolean() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: ['convId'],
 });
 
 export const chatMarkRead = defineChannel({

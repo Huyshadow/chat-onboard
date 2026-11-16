@@ -54,3 +54,16 @@ describe('chat host token channel', () => {
     expect(t.tokens()).toEqual([]);
   });
 });
+
+describe('chat host react relay (desktop multi-react)', () => {
+  it('passes each message reacts change on to its listeners, and drops one that fails the schema', async () => {
+    const t = setup(async () => 'access-1');
+    const seen: unknown[] = [];
+    t.host.onMessageReacts((m) => seen.push(m));
+    await t.host.configure({ identity: IDENTITY });
+    const message = { convId: 3, seq: 9, reacts: { rows: [{ userId: 'bob', reactKey: 'heart', count: 2 }], pending: true, failed: false } };
+    t.deliver({ type: 'messageReacts', message });
+    t.deliver({ type: 'messageReacts', message: { ...message, seq: 0 } });
+    expect(seen).toEqual([message]);
+  });
+});

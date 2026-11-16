@@ -66,6 +66,23 @@ describe('chat database queries', () => {
     expect(messages[1]?.attachment).toEqual({ mediaId, name: 'clip.mp4', size: 9, kind: 'video' });
   });
 
+  it('a page carries each message\'s stored reacts (desktop multi-react), none where nobody reacted, a cleared member gone', () => {
+    seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 });
+    db.reactions.applyReactChanges(1, [
+      { kind: 'set', seq: 2, userId: 'tom', reactKey: 'heart', count: 2, rev: 1 },
+      { kind: 'set', seq: 2, userId: 'me', reactKey: 'haha', count: 1, rev: 2 },
+      { kind: 'set', seq: 2, userId: 'ann', reactKey: 'like', count: 1, rev: 3 },
+      { kind: 'clear', seq: 2, userId: 'ann', rev: 4 },
+    ], 4);
+    const page = db.messages('me', { convId: 1, limit: 10 });
+    expect(page.messages[0]?.reacts).toBeUndefined();
+    expect(page.messages[1]?.reacts).toEqual([
+      { userId: 'me', reactKey: 'haha', count: 1 },
+      { userId: 'tom', reactKey: 'heart', count: 2 },
+    ]);
+    expect(chatMessages.response.safeParse(page).success).toBe(true);
+  });
+
   it('pages below the cursor, oldest first, hasMore while rows remain, and never above the cursor', () => {
     seed(1, [1, 2, 3, 4, 5], { cursor: 3, lastSeq: 5, readSeq: 0 });
     const first = db.messages('me', { convId: 1, limit: 10 });

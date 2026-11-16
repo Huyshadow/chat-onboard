@@ -24,6 +24,8 @@ export const CHANNELS = {
   chatSaveAttachment: 'chat:saveAttachment',
   chatDiscard: 'chat:discard',
   chatRetry: 'chat:retry',
+  chatReact: 'chat:react',
+  chatClearReacts: 'chat:clearReacts',
   chatOpenPort: 'chat:openPort',
   chatResetData: 'chat:resetData',
   perfRendererReady: 'perf:rendererReady',
@@ -36,6 +38,7 @@ export const EVENTS = {
   chatStatusChanged: 'chat:statusChanged',
   chatChanged: 'chat:changed',
   chatUploadProgress: 'chat:uploadProgress',
+  chatReactsChanged: 'chat:reactsChanged',
   chatPort: 'chat:port',
   dalPort: 'dal:port',
 } as const;

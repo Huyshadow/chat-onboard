@@ -199,9 +199,11 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
   log.info('db.opened');
 
+  const reactions = createReactionStore(db, key, log, transaction);
+
   return {
     ...createDraftStore(db, key, transaction),
-    reactions: createReactionStore(db, key, log, transaction),
+    reactions,
     load() {
       const convs: ConvMeta[] = [];
       let badConvs = 0;
@@ -272,7 +274,14 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
     },
 
     messages(user, req) {
-      return listMessages({ db, key, log }, user, req);
+      const page = listMessages({ db, key, log }, user, req);
+      // Multi-react: each stored message carries everyone's taps, so a window draws them from the page it reads.
+      for (const m of page.messages) {
+        if (m.seq === null) continue;
+        const rows = reactions.messageReacts(m.convId, m.seq)?.rows ?? [];
+        if (rows.length > 0) m.reacts = rows.map(({ userId, reactKey, count }) => ({ userId, reactKey, count }));
+      }
+      return page;
     },
 
     search(query, signal) {

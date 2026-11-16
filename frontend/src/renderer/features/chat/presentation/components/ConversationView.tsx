@@ -9,7 +9,7 @@ import { ThreadHeader } from './thread/ThreadHeader';
 import { MessageList } from './thread/MessageList';
 import type { RowActions } from './thread/MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
-import { fromViewMessage } from '../utils/thread-message';
+import { fromViewMessage, withReacts, type ThreadMessage } from '../utils/thread-message';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
 
@@ -41,7 +41,22 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   const scroll = useScrollAnchor(list);
   const { messages, hasMore, receipts, loadOlder, local } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
 
-  const threadMessages = useMemo(() => messages.map(fromViewMessage), [messages]);
+  // Multi-react: per seq, what the chat process last said this conversation's reacts show (my taps on their way
+  // included). It wins over the counts read with the page, which only catch up once the change is saved.
+  const [live, setLive] = useState<ReadonlyMap<number, NonNullable<ThreadMessage['reacts']>>>(new Map());
+  useEffect(
+    () =>
+      access.chat.onReactsChanged((change) => {
+        if (change.convId !== convId) return;
+        setLive((current) => new Map(current).set(change.seq, change.reacts));
+      }),
+    [access, convId],
+  );
+
+  const threadMessages = useMemo(
+    () => messages.map((m) => withReacts(fromViewMessage(m), m.seq !== null ? live.get(m.seq) : undefined, m.reacts, identity)),
+    [messages, live, identity],
+  );
 
   // Runs after React wrote the DOM but before the browser paints, so neither correction is visible.
   useLayoutEffect(() => scroll.settle(), [messages, scroll]);
@@ -76,6 +91,8 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
     return {
       retry: (clientMsgId) => void report(access.chat.retry(clientMsgId)),
       discard: (clientMsgId) => void report(access.chat.discard(clientMsgId)),
+      react: (convId, seq, reactId) => void report(access.chat.react({ convId, seq, reactId })),
+      clearReacts: (convId, seq) => void report(access.chat.clearReacts({ convId, seq })),
       save: (mediaId) => void report(access.chat.saveAttachment(mediaId)),
       onMediaLoad: scroll.onMediaLoad,
     };

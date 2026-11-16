@@ -1,4 +1,5 @@
 import { FromChat, type AttachOp, type ChatIdentity, type ToChat } from '@chat/adapters/port/port-protocol';
+import type { ChatMessageReacts } from '@shared/ipc/events';
 import { createCrashBreaker } from '@platform/crash-breaker';
 import { createEmitter } from '@platform/emitter';
 import { relayWorkerLog, type Logger } from '@platform/logger';
@@ -48,6 +49,8 @@ export interface ChatHost {
   onStatus(listener: (status: HostStatus) => void): () => void;
   onChanged(listener: (convId: number) => void): () => void;
   onUploadProgress(listener: (progress: UploadProgress) => void): () => void;
+  /** Multi-react: what a message's reacts show now, on each change. */
+  onMessageReacts(listener: (message: ChatMessageReacts) => void): () => void;
   /** The worker has no port into the DB process and wants one brokered. */
   onNeedDal(listener: () => void): () => void;
   reconnectNow(): void;
@@ -90,6 +93,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
   const statusEvents = createEmitter<HostStatus>(listenerFailed);
   const changedEvents = createEmitter<number>(listenerFailed);
   const progressEvents = createEmitter<UploadProgress>(listenerFailed);
+  const reactsEvents = createEmitter<ChatMessageReacts>(listenerFailed);
   const linkEvents = createEmitter<boolean>(listenerFailed);
   const needDalEvents = createEmitter<void>(listenerFailed);
   const announceLink = (up: boolean) => linkEvents.emit(up);
@@ -166,6 +170,9 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
         return;
       case 'uploadProgress':
         progressEvents.emit({ clientMsgId: m.clientMsgId, done: m.done, total: m.total });
+        return;
+      case 'messageReacts':
+        reactsEvents.emit(m.message);
         return;
       case 'reply':
         if (m.ok) settle(m.requestId, { ok: true, data: m.data });
@@ -282,6 +289,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
     onStatus: statusEvents.on,
     onChanged: changedEvents.on,
     onUploadProgress: progressEvents.on,
+    onMessageReacts: reactsEvents.on,
     onNeedDal: needDalEvents.on,
 
     reconnectNow() {

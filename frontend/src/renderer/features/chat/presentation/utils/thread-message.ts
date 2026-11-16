@@ -19,7 +19,7 @@ export interface ThreadMessage {
   ts: number;
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   attachment: ThreadAttachment | null;
-  /** The message's reacts (multi-react) as this device shows them, and who is looking; the browser only. */
+  /** The message's reacts (multi-react) as this device shows them, and who is looking. */
   reacts?: ChatViewMessage['reacts'];
   viewer?: string | null;
   /** Where a react tap goes: a sent message with a server seq. Absent: no picker on this row. */
@@ -43,10 +43,39 @@ export function fromViewMessage(m: ViewMessage): ThreadMessage {
       ts: m.ts,
       state: m.state,
       attachment: m.attachment ? { kind: 'media', attachment: m.attachment } : null,
+      ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
     };
     converted.set(m, t);
   }
   return t;
+}
+
+type Reacts = NonNullable<ThreadMessage['reacts']>;
+const reacted = new WeakMap<ThreadMessage, { reacts: Reacts; viewer: string; out: ThreadMessage }>();
+
+/**
+ * The desktop row with its reacts: the live view the chat process last sent for it (my taps on their way included),
+ * else the counts stored with the page. Same inputs give back the same object, so only a row whose reacts changed
+ * re-renders.
+ */
+export function withReacts(t: ThreadMessage, live: Reacts | undefined, stored: ViewMessage['reacts'], viewer: string): ThreadMessage {
+  const reacts = live ?? (stored && stored.length > 0 ? storedView(stored) : undefined);
+  if (!reacts) return t;
+  const hit = reacted.get(t);
+  if (hit && hit.viewer === viewer && hit.reacts === reacts) return hit.out;
+  const out = { ...t, reacts, viewer };
+  reacted.set(t, { reacts, viewer, out });
+  return out;
+}
+
+const storedViews = new WeakMap<object, Reacts>();
+function storedView(rows: NonNullable<ViewMessage['reacts']>): Reacts {
+  let v = storedViews.get(rows);
+  if (!v) {
+    v = { rows, pending: false, failed: false };
+    storedViews.set(rows, v);
+  }
+  return v;
 }
 
 /** The browser retries by key. Only your own rows can fail, so a failed row keeps it even before the user is known. */

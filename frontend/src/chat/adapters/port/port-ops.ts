@@ -11,6 +11,8 @@ export const PORT_OPS: OpTable = {
   'chat:receipts': (req) => ({ op: 'receipts', convId: req.convId }),
   'chat:discard': (req) => ({ op: 'discard', clientMsgId: req.clientMsgId }),
   'chat:retry': (req) => ({ op: 'retry', clientMsgId: req.clientMsgId }),
+  'chat:react': (req) => ({ op: 'react', convId: req.convId, seq: req.seq, reactId: req.reactId }),
+  'chat:clearReacts': (req) => ({ op: 'clearReacts', convId: req.convId, seq: req.seq }),
 };
 
 export function opFor<C extends PortChannel>(channel: C, req: RequestOut<C>): ChatOp {

@@ -1,9 +1,9 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatReact, chatClearReacts, chatConversations, chatMarkRead, chatReceipts, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
-import type { chatChanged, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
+import type { chatChanged, chatReactsChanged, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
 
 export type Unsubscribe = () => void;
 
@@ -43,9 +43,12 @@ export interface DesktopApi {
     saveAttachment(mediaId: string): Promise<ResultOf<typeof chatSaveAttachment>>;
     discard(clientMsgId: string): Promise<ResultOf<typeof chatDiscard>>;
     retry(clientMsgId: string): Promise<ResultOf<typeof chatRetry>>;
+    react(req: RequestIn<typeof chatReact>): Promise<ResultOf<typeof chatReact>>;
+    clearReacts(req: RequestIn<typeof chatClearReacts>): Promise<ResultOf<typeof chatClearReacts>>;
     resetData(): Promise<ResultOf<typeof chatResetData>>;
     onUploadProgress(listener: (event: PayloadOf<typeof chatUploadProgress>) => void): Unsubscribe;
     onStatus(listener: (status: PayloadOf<typeof chatStatusChanged>) => void): Unsubscribe;
     onChanged(listener: (event: PayloadOf<typeof chatChanged>) => void): Unsubscribe;
+    onReactsChanged(listener: (event: PayloadOf<typeof chatReactsChanged>) => void): Unsubscribe;
   };
 }
