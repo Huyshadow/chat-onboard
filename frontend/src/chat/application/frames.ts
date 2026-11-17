@@ -13,7 +13,7 @@ import {
   type WireOp,
 } from './frame-contract';
 import { messageKey, type FrameStore } from './frame-store';
-import { applyChange as applyChangeTo, applySnapshot as applySnapshotTo, emptyReacts, rowsOf, type MessageReacts } from './react-rows';
+import { applyChange as applyChangeTo, applySnapshot as applySnapshotTo, emptyReacts, mergeStored, rowsOf, type MessageReacts } from './react-rows';
 
 /** Runs fn once after ms; the returned function cancels it. */
 export type FrameScheduler = (fn: () => void, ms: number) => () => void;
@@ -150,6 +150,11 @@ export type FrameEngine = ReactionHarnessClient & {
   crashAndRestart(): void;
   /** A message seen in history, with every member's counts at `rev`: stored like a history set. */
   observeMessage(convId: string, messageSeq: number, rows: ReactSnapshot['rows'], rev: number): void;
+  /**
+   * What the device stored for a message, read with its history page: merged under what the engine holds (nothing is
+   * written back), so the view and later taps carry every member's counts after a reload.
+   */
+  restore(convId: string, messageSeq: number, stored: MessageReacts): void;
   /**
    * Starts syncing a conversation the app just learned of, from `cursor` (its stored event cursor) unless the
    * store already holds one. With a link up, its catch-up starts at once.
@@ -669,6 +674,13 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
         confirmed.set(key, m);
       }
       applySnapshotTo(m, snap);
+      refresh(convId, messageSeq);
+    },
+    restore(convId, messageSeq, stored) {
+      const key = messageKey(convId, messageSeq);
+      const m = confirmed.get(key) ?? emptyReacts();
+      if (!mergeStored(m, stored)) return;
+      confirmed.set(key, m);
       refresh(convId, messageSeq);
     },
     async ready() {

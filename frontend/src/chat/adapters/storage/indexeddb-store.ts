@@ -2,6 +2,7 @@ import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
 import type { ReactionStorage } from '@chat/application/reaction-storage';
+import { rowKey, type MessageReacts as EngineReacts } from '@chat/application/react-rows';
 import type { MessageReacts, ReactChange, StoredMessage } from '@shared/domain/chat-domain';
 import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
 import type { BlobSourceRegistry } from './blob-source-registry';
@@ -333,11 +334,32 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     return done(request(db.transaction(store, 'readonly').objectStore(store)));
   }
 
+  /** The page's messages without the v3 reaction fields, as `readHistory` has always returned them. */
+  const plainMessage = ({ reactionRev: _rev, reactsBaseRev: _base, ...m }: MessageRow): StoredMessage => m;
+
+  function pageReacts(messages: MessageRow[], rows: MessageReactRow[]): Map<number, EngineReacts> {
+    const out = new Map<number, EngineReacts>();
+    const of = (seq: number) => {
+      let m = out.get(seq);
+      if (!m) {
+        const row = messages.find((x) => x.seq === seq);
+        m = { rows: new Map(), cleared: new Map(), baseRev: row?.reactsBaseRev ?? 0, reactionRev: row?.reactionRev ?? 0 };
+        out.set(seq, m);
+      }
+      return m;
+    };
+    for (const r of rows) {
+      if (r.reactKey === CLEARED) of(r.seq).cleared.set(r.userId, r.rev);
+      else of(r.seq).rows.set(rowKey(r.userId, r.reactKey), { userId: r.userId, reactKey: r.reactKey, count: r.count, rev: r.rev });
+    }
+    return out;
+  }
+
   function readPage(convId: number, req: { beforeSeq?: number; limit: number }): Promise<HistoryPage> {
     const empty: HistoryPage = { messages: [], hasMore: false };
     const limit = Math.min(req.limit, CHAT_PAGE);
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['convs', 'messages'], 'readonly');
+      const tx = db.transaction(['convs', 'messages', 'messageReacts'], 'readonly');
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'));
       const convRequest = tx.objectStore('convs').get(convId) as IDBRequest<ConvRow | undefined>;
@@ -355,7 +377,13 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
             cursor.continue();
             return;
           }
-          resolve({ messages: rows.slice(0, limit).reverse(), hasMore: rows.length > limit });
+          const messages = (rows.slice(0, limit) as MessageRow[]).reverse();
+          const hasMore = rows.length > limit;
+          if (messages.length === 0) { resolve({ messages, hasMore }); return; }
+          // The page's stored reactions in one range, like the desktop's history query (multi-react).
+          const range = keyRange.bound([convId, messages[0]!.seq], [convId, messages.at(-1)!.seq, []]);
+          const reactRequest = tx.objectStore('messageReacts').getAll(range) as IDBRequest<MessageReactRow[]>;
+          reactRequest.onsuccess = () => resolve({ messages: messages.map(plainMessage), hasMore, reacts: pageReacts(messages, reactRequest.result) });
         };
       };
     });

@@ -504,6 +504,38 @@ describe('browser runtime', () => {
     await waitFor(() => b.posted.some((m) => m.type === 'snapshot'), 'a snapshot');
     expect(viewOf(b.posted).map((m) => m.body)).toEqual(['kept']);
   });
+  it('a reload shows the reactions the device stored, with every member\'s counts', async () => {
+    const t = await setup();
+    const a = t.peer();
+    t.attach(a);
+    await waitFor(() => a.statuses().includes('syncing'), 'status syncing');
+    t.server.push(1, 1, 'kept');
+    await waitFor(() => viewOf(a.posted).length === 1, 'the message');
+    a.send({ type: 'signOut', clearLocal: false });
+    await waitFor(() => a.statuses().at(-1) === 'off', 'status off');
+    // What earlier sessions saved: bob's 3 hearts, and carol's like that a later clear of hers removed.
+    const [dbName] = t.dbNames();
+    const request = t.base.open(dbName!);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(['messages', 'messageReacts'], 'readwrite');
+      const messages = tx.objectStore('messages');
+      const got = messages.get([1, 1]);
+      got.onsuccess = () => messages.put({ ...got.result, reactionRev: 7 });
+      const reacts = tx.objectStore('messageReacts');
+      reacts.put({ convId: 1, seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 5 });
+      reacts.put({ convId: 1, seq: 1, userId: 'carol', reactKey: '', count: 0, rev: 7 });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+
+    const b = t.peer();
+    t.attach(b);
+    await waitFor(() => b.posted.some((m) => m.type === 'snapshot' && Object.keys(m.byConv).length > 0), 'a snapshot');
+    expect(viewOf(b.posted).find((m) => m.body === 'kept')?.reacts).toEqual({ rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }], pending: false, failed: false });
+  });
+
   describe('attachments', () => {
     const MEDIA_ID = '0b9e6a4e-6f1f-4d8e-9a3c-2f1d5b7c8e90';
     /** 5 KiB and a bit: six 1 KiB chunks at the fake service's chunk size. */

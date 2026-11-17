@@ -15,6 +15,7 @@ import { createBlobSourceRegistry, type BlobSourceRegistry } from './adapters/st
 import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
 import { openIndexedDbStore, type IndexedDbStore } from './adapters/storage/indexeddb-store';
 import type { FromChat } from './adapters/port/port-protocol';
+import { rowsOf, type MessageReacts } from './application/react-rows';
 import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
@@ -87,6 +88,8 @@ interface Holding {
   conn: { state: ChatViewSnapshot['state']; node: string | null };
   /** The conversation the page shows, whose receipts it is posted, and what it was last posted. */
   receipts: { convId: number; posted: string | null } | null;
+  /** Stored reactions read with history pages before the session's react engine exists, handed to it once it does. */
+  heldReacts: Map<number, Map<number, MessageReacts>>;
   /** The unread counts last posted, as JSON, so only a change is posted again. */
   unreadPosted: string | null;
 }
@@ -103,11 +106,14 @@ function withRequestKey(m: ChatViewMessage, clientMsgId: string | undefined, req
   return requestKey === undefined ? m : { ...m, requestKey };
 }
 
-function mapSent(m: StoredMessage, requestOf?: RequestOf): ChatViewMessage {
+function mapSent(m: StoredMessage, requestOf?: RequestOf, stored?: MessageReacts): ChatViewMessage {
   const a = m.attachment;
+  const rows = stored ? rowsOf(stored) : [];
   return withRequestKey({
     key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
     attachment: a ? { mediaId: a.mediaId, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
+    // The stored counts, as the desktop's history page shows them; live changes come as `messageReacts` on top.
+    ...(rows.length > 0 && { reacts: { rows, pending: false, failed: false } }),
   }, m.clientMsgId, requestOf);
 }
 
@@ -163,13 +169,27 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     return [...h.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations);
   }
 
+  /** Hands a page's stored reactions to the react engine, or holds them until the session has one. */
+  function restoreReacts(h: Holding, convId: number, reacts: ReadonlyMap<number, MessageReacts> | undefined) {
+    if (!reacts || reacts.size === 0) return;
+    const frames = h.resources?.frames;
+    if (frames) {
+      for (const [seq, r] of reacts) frames.restore(String(convId), seq, r);
+      return;
+    }
+    const held = h.heldReacts.get(convId) ?? new Map<number, MessageReacts>();
+    for (const [seq, r] of reacts) held.set(seq, r);
+    h.heldReacts.set(convId, held);
+  }
+
   /** One page of history for a conversation (newest `CHAT_PAGE`) plus its outbox, as the attach snapshot shows it. */
   async function conversationPage(h: Holding, convId: number, outbox: Iterable<OutboxEntry>): Promise<ChatViewMessage[]> {
     const page = await h.store!.readHistory(convId, { limit: CHAT_PAGE });
+    restoreReacts(h, convId, page.reacts);
     const view = h.convs.get(convId)!;
     view.lastSeq = page.messages.at(-1)?.seq ?? 0;
     view.pending.clear();
-    const sent = page.messages.map((m) => mapSent(m, requestOf(h)));
+    const sent = page.messages.map((m) => mapSent(m, requestOf(h), page.reacts?.get(m.seq)));
     view.sentKeys = new Set(sent.filter((m) => !m.key.includes(':')).map((m) => m.key));
     const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).map((e) => mapPending(e, h.user, requestOf(h)));
     for (const m of pending) view.pending.set(m.key, m.state);
@@ -226,16 +246,19 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   async function conversationDelta(h: Holding, convId: number): Promise<{ upsert: ChatViewMessage[]; remove: string[] } | null> {
     const view = h.convs.get(convId)!;
     const fresh: StoredMessage[] = [];
+    const stored = new Map<number, MessageReacts>();
     let beforeSeq: number | undefined;
     for (;;) {
       const page = await h.store!.readHistory(convId, { limit: CHAT_PAGE, ...(beforeSeq !== undefined && { beforeSeq }) });
+      for (const [seq, r] of page.reacts ?? []) if (seq > view.lastSeq) stored.set(seq, r);
       fresh.unshift(...page.messages.filter((m) => m.seq > view.lastSeq));
       if (fresh.length > WEB_SESSION_LIMITS.snapshotMessages) return null;
       const oldest = page.messages[0];
       if (!oldest || oldest.seq <= view.lastSeq || !page.hasMore) break;
       beforeSeq = oldest.seq;
     }
-    const upsert = fresh.map((m) => mapSent(m, requestOf(h)));
+    restoreReacts(h, convId, stored);
+    const upsert = fresh.map((m) => mapSent(m, requestOf(h), stored.get(m.seq)));
     for (const m of upsert) if (m.seq !== null && !m.key.includes(':')) view.sentKeys.add(m.key);
     if (view.sentKeys.size > SENT_KEYS_KEPT) for (const key of [...view.sentKeys].slice(0, view.sentKeys.size - SENT_KEYS_KEPT)) view.sentKeys.delete(key);
     const outbox = pendingOf(h, convId).filter((m) => !view.sentKeys.has(m.key));
@@ -473,6 +496,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         open: Object.assign(async (id: Parameters<typeof wiring>[0], isCurrent: () => boolean) => {
           const resources = await wiring(id, isCurrent);
           h.resources = resources;
+          const held = h.heldReacts;
+          h.heldReacts = new Map();
+          for (const [convId, reacts] of held) restoreReacts(h, convId, reacts);
           return resources;
         }, { postOffline: wiring.postOffline, postUnavailable: wiring.postUnavailable }),
         schedule,
@@ -523,7 +549,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
-      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, unreadPosted: null, conn: { state: 'connecting', node: null },
+      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, heldReacts: new Map(), unreadPosted: null, conn: { state: 'connecting', node: null },
       receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {

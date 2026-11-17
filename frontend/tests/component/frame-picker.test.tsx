@@ -146,11 +146,27 @@ describe('reactions dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Reactions:/ }));
     const dialog = screen.getByRole('dialog', { name: 'Reactions' });
     expect(within(dialog).getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 4', '❤️ 3', '😆 1']);
+    // Each row: the avatar's initial, the name, then the taps.
     const rows = () => within(dialog).getAllByTestId('reaction-row').map((r) => r.textContent);
-    expect(rows()).toEqual(['tom❤️2😆1', 'You❤️1']);
+    expect(rows()).toEqual(['Ttom❤️2😆1', 'AYou❤️1']);
     fireEvent.click(within(dialog).getByRole('tab', { name: 'Haha 1' }));
-    expect(rows()).toEqual(['tom😆1']);
+    expect(rows()).toEqual(['Ttom😆1']);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('is a modal like Zalo PC: Escape or a press on the backdrop closes it and focus goes back to the chip', () => {
+    renderThread([message({ reacts: reacts([{ userId: 'tom', reactKey: 'heart', count: 2 }]) })]);
+    const chip = screen.getByRole('button', { name: /^Reactions:/ });
+    fireEvent.click(chip);
+    const dialog = screen.getByRole('dialog', { name: 'Reactions' });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(document.activeElement).toBe(dialog);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(chip);
+    fireEvent.click(chip);
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement!);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

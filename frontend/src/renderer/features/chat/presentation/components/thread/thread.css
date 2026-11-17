@@ -507,12 +507,20 @@
 }
 .chat-frame-menu .chat-react-clear:hover:not(:disabled) { color: var(--text-primary, inherit); background: var(--surface-selected); }
 .chat-react-clear svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-.chat-reactions-dialog { position: absolute; z-index: 20; display: flex; flex-direction: column; gap: 6px; min-width: 200px; max-width: min(320px, calc(100vw - 32px)); padding: 8px; border-radius: 8px; background: var(--popover-bg); box-shadow: var(--shadow-popover); font-size: 0.9rem; }
-/* Opens under the pill, growing toward the bubble so it stays on screen on either side. */
-.chat-frame .chat-reactions-dialog { top: calc(100% + 4px); right: 0; }
-.chat-reactions-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
-.chat-reactions-tabs button { border: 0; border-radius: 999px; padding: 2px 8px; background: transparent; color: inherit; cursor: pointer; }
-.chat-reactions-tabs button[aria-selected='true'] { background: var(--surface-selected); }
-.chat-reactions-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.chat-reactions-rows li { display: flex; gap: 6px; align-items: center; }
+/* Zalo PC's "Biểu cảm": a modal (the New conversation dialog's frame) with the tabs down the left, people on the right. */
+.chat-dialog.chat-reactions-dialog { width: min(560px, 100%); height: min(440px, 100%); }
+.chat-reactions-dialog:focus { outline: none; }
+.chat-dialog > .chat-reactions-body { flex: 1 1 auto; display: grid; grid-template-columns: 168px minmax(0, 1fr); min-height: 0; padding: 0; border-top: 1px solid var(--divider); }
+.chat-reactions-tabs { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--divider); }
+.chat-reactions-tabs button { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.chat-reactions-tabs button:hover { background: var(--surface-pressed); }
+.chat-reactions-tabs button[aria-selected='true'] { background: var(--surface-selected); font-weight: 500; }
+.chat-reactions-glyph { font-size: 1.25rem; line-height: 1; }
+.chat-reactions-count { font-variant-numeric: tabular-nums; }
+.chat-reactions-rows { list-style: none; margin: 0; padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.chat-reactions-rows li { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 0 8px; border-radius: 6px; }
+.chat-reactions-rows .chat-avatar { width: 40px; height: 40px; font-size: 15px; background: var(--hue-bg); color: var(--hue-fg); }
+.chat-reactions-taps { display: flex; gap: 10px; font-variant-numeric: tabular-nums; }
+.chat-reactions-taps > span { display: inline-flex; align-items: center; gap: 4px; }
+@media (max-width: 480px) { .chat-dialog > .chat-reactions-body { grid-template-columns: 96px minmax(0, 1fr); } }
 .chat-reactions-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
