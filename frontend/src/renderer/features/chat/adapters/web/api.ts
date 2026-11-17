@@ -6,6 +6,8 @@ export interface WebChatApi {
   action(action: WebAction, convId?: number): Promise<WebChatSnapshot>;
   /** Every message the page holds, all conversations, unsliced. The same array until a message changes. */
   loaded(): readonly ChatViewMessage[];
+  /** Marks a conversation read up to what this device has; absent where nothing keeps read state. */
+  markRead?(convId: number): void;
   /** Upload progress as the Worker posts it; absent where nothing uploads. */
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
 }

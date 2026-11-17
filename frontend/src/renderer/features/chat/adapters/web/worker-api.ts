@@ -115,6 +115,9 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       case 'receipts':
         receipts.set(message.convId, message.receipts);
         return;
+      case 'unread':
+        head = { ...head, unread: message.counts };
+        return;
       case 'messageReacts':
         frames.set(`${message.convId}:${message.seq}`, message.reacts);
         loadedList = null;
@@ -158,6 +161,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       });
     },
     useHere: () => post({ type: 'useHere' }),
+    markRead: (convId) => post({ type: 'read', convId }),
     titleCache: () => ({
       save(items) {
         titles = items;

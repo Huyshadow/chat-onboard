@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 
@@ -119,16 +119,35 @@ interface ReactPickerProps {
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
  * so taps can follow each other (the engine sums them). Hovering or focusing a choice plays it on this device only;
- * nothing is sent until it is picked.
+ * nothing is sent until it is picked. A press anywhere outside it, or Escape, closes it.
  */
 export function FramePicker({ disabled, mine, myKey, onTap, onClear }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
   const { list } = useFrameReacts();
+  const root = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
   return (
     // Zalo PC: a round like button on the bubble's bottom corner, shown while the message is hovered or focused.
-    <span className="chat-frame-picker" data-open={open || undefined}>
-      <button type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
+    <span ref={root} className="chat-frame-picker" data-open={open || undefined}>
+      <button ref={trigger} type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
         disabled={disabled} onClick={() => setOpen((o) => !o)}>
         {myKey ? <span aria-hidden="true">{glyphOf(myKey)}</span> : <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M5 7.2 7.6 2.3c.9 0 1.6.8 1.4 1.7L8.6 6.2h3.6c.9 0 1.6.9 1.4 1.8l-1 4.6c-.2.7-.8 1.2-1.5 1.2H5Z" />

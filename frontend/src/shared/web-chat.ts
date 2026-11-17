@@ -28,6 +28,7 @@ export const WebChatSnapshot = z.object({
   messages: z.array(WebMessage).check(z.maxLength(MAX_SNAPSHOT_MESSAGES)),
   reacts: z.optional(WebReacts),
   receipts: z.optional(z.nullable(WebReceipts)),
+  unread: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(1)))),
 });
 export type WebChatSnapshot = ChatViewSnapshot;
 const snapshotConforms: z.ZodMiniType<ChatViewSnapshot> = WebChatSnapshot;

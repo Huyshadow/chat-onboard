@@ -46,9 +46,9 @@ export function mergeRows(known: KnownConversation[] | null, titles: Conversatio
 }
 
 /** What the browser knows of each conversation, from the messages the page holds: the newest sent or pending message is
- * the preview and sets the time. The newest conversation comes first and one with no message yet goes last. The browser
- * keeps no read state, so nothing is unread. */
-export function knownFromLoaded(conversations: number[], loaded: readonly ChatViewMessage[]): KnownConversation[] {
+ * the preview and sets the time. The newest conversation comes first and one with no message yet goes last. Unread
+ * comes from the chat Worker's counts, keyed by conversation id; a conversation it does not list has none. */
+export function knownFromLoaded(conversations: number[], loaded: readonly ChatViewMessage[], unread: Readonly<Record<string, number>> = {}): KnownConversation[] {
   const newest = new Map<number, ChatViewMessage>();
   for (const m of loaded) {
     if (m.state === 'failed') continue;
@@ -58,7 +58,7 @@ export function knownFromLoaded(conversations: number[], loaded: readonly ChatVi
   return conversations
     .map((convId): KnownConversation => {
       const m = newest.get(convId);
-      return { convId, preview: m?.body ?? null, lastTs: m?.ts ?? null, unread: 0 };
+      return { convId, preview: m?.body ?? null, lastTs: m?.ts ?? null, unread: unread[convId] ?? 0 };
     })
     .sort((a, b) => (b.lastTs ?? -1) - (a.lastTs ?? -1));
 }

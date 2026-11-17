@@ -38,7 +38,9 @@ export type ToWorker =
   // The account service's latest chat list, kept for when it cannot be reached (offline chat list).
   | { type: 'titles'; items: ConversationTitleRow[] }
   // The page shows this conversation: the Worker keeps posting its receipts.
-  | { type: 'receipts'; convId: number };
+  | { type: 'receipts'; convId: number }
+  // The person sees this conversation (shown, tab visible): the Worker marks it read up to what it has.
+  | { type: 'read'; convId: number };
 
 export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
@@ -47,6 +49,7 @@ export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('signOut'), clearLocal: z.boolean() }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('receipts'), convId: Id }),
+  z.object({ type: z.literal('read'), convId: Id }),
 ]);
 const toWorkerConforms: z.ZodMiniType<ToWorker> = ToWorker;
 void toWorkerConforms;
@@ -74,7 +77,9 @@ export type FromWorker =
   // The stored react catalogue, sent once the store is open and again whenever the server's REACTS_RESULT is saved.
   | { type: 'reacts'; items: ChatViewReact[] }
   // The shown conversation's receipts changed (or were first known).
-  | { type: 'receipts'; convId: number; receipts: ChatViewReceipts | null };
+  | { type: 'receipts'; convId: number; receipts: ChatViewReceipts | null }
+  // Unread counts changed (a message came, or a device read up to it); the whole map, only conversations above zero.
+  | { type: 'unread'; counts: Record<string, number> };
 
 export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
@@ -99,6 +104,7 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('reacts'), items: WebReacts }),
   z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
+  z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))) }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
 void fromWorkerConforms;

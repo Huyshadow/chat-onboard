@@ -25,7 +25,7 @@ export type SessionReply = { clientMsgId: string } | { readSeq: number } | { rec
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
-  engine: Pick<ChatEngine, 'outbox' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry'>;
+  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry'>;
   /** Multi-react (MR-1): tap a react on a message, clear my reacts on it, read what each message shows. */
   frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf'>;
   submission: MessageSubmission;

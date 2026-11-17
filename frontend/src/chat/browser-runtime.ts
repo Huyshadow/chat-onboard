@@ -87,6 +87,8 @@ interface Holding {
   conn: { state: ChatViewSnapshot['state']; node: string | null };
   /** The conversation the page shows, whose receipts it is posted, and what it was last posted. */
   receipts: { convId: number; posted: string | null } | null;
+  /** The unread counts last posted, as JSON, so only a change is posted again. */
+  unreadPosted: string | null;
 }
 
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
@@ -194,7 +196,28 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       device: h.device,
       conversations: conversationList(h),
       messages: [...sent.slice(-(WEB_SESSION_LIMITS.snapshotMessages - pending.length)), ...pending],
+      unread: unreadOf(h),
     };
+  }
+
+  /** Unread by conversation the way the desktop counts it (`last_seq - read_seq` of conv_state), only those above zero. */
+  function unreadOf(h: Holding): Record<string, number> {
+    const counts: Record<string, number> = {};
+    const convs = h.resources?.engine.convs;
+    if (!convs) return counts;
+    for (const convId of conversationList(h)) {
+      const c = convs.get(convId);
+      if (c && c.lastSeq > c.readSeq) counts[convId] = c.lastSeq - c.readSeq;
+    }
+    h.unreadPosted = JSON.stringify(counts);
+    return counts;
+  }
+
+  function postUnread(h: Holding) {
+    if (h.closing) return;
+    const before = h.unreadPosted;
+    const counts = unreadOf(h);
+    if (h.unreadPosted !== before) post({ type: 'unread', counts });
   }
 
   // TODO(reactions): see plan "Pending: reactions". A reaction changes an older message without a new `seq`, so the
@@ -263,6 +286,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       if (upsert.length > 0 || remove.length > 0 || listChanged) {
         post({ type: 'delta', upsert, remove, ...(listChanged && { conversations: conversationList(h) }) });
       }
+      // A conversation new to the list only joins it here, after `changed` has counted without it.
+      if (listChanged) postUnread(h);
     } catch (err) {
       log.error('chat.delta_failed', { err });
     } finally {
@@ -280,6 +305,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     h.dirty.add(convId);
     planDelta(h);
     if (h.receipts?.convId === convId) postReceipts(h);
+    postUnread(h);
   }
 
   /** Asks the engine (its first ask per connection fetches them) and posts only what changed. */
@@ -497,7 +523,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
-      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, conn: { state: 'connecting', node: null },
+      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, unreadPosted: null, conn: { state: 'connecting', node: null },
       receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
@@ -611,6 +637,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           if (!holding) return;
           holding.receipts = { convId: msg.convId, posted: null };
           postReceipts(holding);
+          return;
+        case 'read':
+          holding?.resources?.engine.markRead(msg.convId);
           return;
         case 'titles': {
           const store = holding?.store;
