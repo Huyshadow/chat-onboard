@@ -43,6 +43,18 @@ Branch: `feat/zalo-react-picker` (main up to #195). Code reading only: nothing w
 - **Why it matters:** if the device clock is behind the server, the next id after restart can equal one already sent. The server returns the old message's ACK, so the new message disappears with no error. If it lands in another conversation, it fails with `ErrIDReused`. The chance is low, but the loss is silent.
 - **Fix ideas:** also restore from the largest `clientMsgId` of my own stored messages, or persist the server offset next to `ids.last`.
 
+**Update 17 Nov 2026 (main at 31a32ba, after #196/#198): still open.** Code reading only, nothing run.
+
+- **No race while running.** `clock.next()` is synchronous, and `max(now + offset, last + 1)` never repeats inside one process. Desktop has one chat process; on web, `navigator.locks` lets one tab own the session. Other devices cannot collide (the key includes the device). Order never depends on the id: `dev_seq` and the server `seq` do that.
+- **The hole is only across a restart**, as described above. Nothing on main changed it.
+- **What Zalo does differently (from our notes):** Zalo stamps a sent message with a corrected clock (`getTimeNow()` = `Date.now() + offsetClient`). It gets that offset **at login**, from the login server-info `server_time`, before any send. It re-checks every 5 s and re-syncs on a clock jump. Ours starts at `offset = 0` and learns the offset only from the first ACK or incoming message. `HELLO_OK` carries no server time.
+- **Not known:** where Zalo's `cliMsgId` comes from. The evidence line (`const e=getTimeNow(); … sendDttm:e, … cliMsgId:t.clientId`) shows the time and the client id as **separate values**, so it does not prove `cliMsgId` is a clock value. Also unknown: whether Zalo persists a high-water mark for it. The extracted Zalo JS from 13 Nov is no longer on disk, so neither could be traced.
+- **Fix options, smallest first:**
+  1. **Zalo-style:** have the server put its time in `HELLO_OK`, and call `clock.observe()` on it. This closes the "device clock behind server" case when the next message is sent after reconnecting. An id minted while still offline, right after the restart, stays uncovered.
+  2. **Persist `offset` next to `ids.last`.** This also covers the offline case, but only if that save landed before the crash.
+  3. **Reserve ahead (hi/lo, my suggestion, not seen in Zalo):** before minting past a persisted ceiling, save `last + N` and wait for that save. A restart starts from the ceiling, so an id can never repeat. Costs: an occasional awaited write, and the bubble time `ts = Number(clientMsgId)` can run up to N ms ahead.
+  4. Restore `last` from my own stored messages. This needs R2's fix first, because history rows do not carry `client_msg_id` today.
+
 <details><summary>Evidence</summary>
 
 - `frontend/src/chat/application/client-id.ts:20-31`: mint and `offset = 0` on start
@@ -50,6 +62,10 @@ Branch: `feat/zalo-react-picker` (main up to #195). Code reading only: nothing w
 - `frontend/src/chat/application/engine.ts:513-518`: failed text save → `notSaved`, still sent
 - `frontend/src/chat/session-wiring.ts:137-138`: restore = max(last, outbox keys, recent values)
 - `backend/internal/core/adapters/postgres/messages.go:230-243`: dedupe returns original / `ErrIDReused`
+- `frontend/src/chat/application/engine.ts:394, 408`: `observeServerTs` only on incoming messages and ACKs
+- `frontend/src/chat/adapters/server/protocol.ts:24`, `backend/internal/contract/proto/messages.go:52-55`: `HELLO_OK` = `{node, media}`, no time
+- `frontend/src/chat/browser-runtime.ts:503`: web lock, one owning tab
+- Zalo: `research_notes/zalo-timestamps-and-regions.md:120-127` (`bUXd`, `ZwwW` login offset, 5 s check), `zalo-timestamps-evidence.md:18` (`Em8I`: `getTimeNow()`, `cliMsgId: t.clientId`)
 </details>
 
 ### R2. Duplicate bubble on reconnect 🟡
