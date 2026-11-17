@@ -20,7 +20,7 @@ export interface MessageReacts {
 
 export const emptyReacts = (): MessageReacts => ({ rows: new Map(), cleared: new Map(), baseRev: 0, reactionRev: 0 });
 
-const rowKey = (userId: string, reactKey: string): string => `${userId}\u0000${reactKey}`;
+export const rowKey = (userId: string, reactKey: string): string => `${userId}\u0000${reactKey}`;
 
 /**
  * Applies one change; false when it is stale and changed nothing. `force` (the downgradeRevision mutant only)
@@ -65,4 +65,23 @@ export function rowsOf(m: MessageReacts): ReactRow[] {
 
 export function cloneReacts(m: MessageReacts): MessageReacts {
   return { rows: new Map([...m.rows].map(([k, r]) => [k, { ...r }])), cleared: new Map(m.cleared), baseRev: m.baseRev, reactionRev: m.reactionRev };
+}
+
+/**
+ * Lays what the device stored for a message under what the engine holds, by the same revision rules: the stored
+ * last full set first, then each stored clear and row as a change. The engine starts empty each session, so without
+ * this a tap after a reload is shown and summed against my rows only.
+ */
+export function mergeStored(m: MessageReacts, stored: MessageReacts): boolean {
+  let changed = false;
+  if (stored.baseRev > 0) {
+    const rows = [...stored.rows.values()].filter((r) => r.rev <= stored.baseRev);
+    changed = applySnapshot(m, { seq: 0, rev: stored.baseRev, rows }) || changed;
+  }
+  for (const [userId, rev] of stored.cleared) changed = applyChange(m, { kind: 'clear', seq: 0, userId, rev }) || changed;
+  for (const r of stored.rows.values()) {
+    if (r.rev <= stored.baseRev) continue;
+    changed = applyChange(m, { kind: 'set', seq: 0, userId: r.userId, reactKey: r.reactKey, count: r.count, rev: r.rev }) || changed;
+  }
+  return changed;
 }

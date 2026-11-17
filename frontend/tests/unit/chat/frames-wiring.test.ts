@@ -213,6 +213,23 @@ describe('the react catalogue', () => {
     expect(sent.filter(([t]) => t === FrameType.ReactAdd)).toHaveLength(1);
   });
 
+  it('after a restart, the first tap on a message is summed against the counts the device stored', async () => {
+    const durable = {
+      eventCursor: async () => 0, applyReactChanges: async (_c: number, _x: ReactChange[], cursor: number) => cursor, applyReactSnapshots: async () => undefined,
+      messageReacts: vi.fn(async () => ({ rows: [{ userId: 'alice', reactKey: 'haha', count: 69, rev: 5 }], reactionRev: 5, baseRev: 0 })),
+    };
+    const frames = await createSessionFrames({
+      user: 'bob', device: 'pc', persistence: durable, now: () => 0, schedule: () => () => undefined, log: quiet, send: () => true,
+    });
+    frames.attach({ handle: () => undefined, onConnected: () => undefined, onDisconnected: () => undefined } as unknown as Engine).onConnected();
+    frames.engine.tap('7', 1, '00000000-0000-7000-8000-000000000002');
+    await vi.waitFor(() => expect(frames.engine.reactsOf('7', 1)?.rows).toEqual([
+      { userId: 'alice', reactKey: 'haha', count: 69 }, { userId: 'bob', reactKey: 'heart', count: 1 },
+    ]));
+    frames.engine.tap('7', 1, '00000000-0000-7000-8000-000000000002');
+    expect(durable.messageReacts).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a catalogue row whose path names a scheme', () => {
     expect(parseInbound(FrameType.ReactsResult, { reacts: [{ ...wire, static_path: 'https://evil.example/x.svg' }] })).toBe('invalid');
   });

@@ -6,6 +6,7 @@ import type { InboundFrame, WireMessage } from './adapters/server/protocol';
 import type { ReactsChange } from './application/frame-contract';
 import { createFrameStore, type FrameStore } from './application/frame-store';
 import { createFrameEngine, type FrameEngine } from './application/frames';
+import { rowKey } from './application/react-rows';
 import type { ReactionStorage } from './application/reaction-storage';
 
 type Durable = Pick<ReactionStorage, 'applyReactChanges' | 'applyReactSnapshots'>;
@@ -222,8 +223,39 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     }
   }
 
+  // The engine starts each session empty: before a message's first tap or clear, what the device stored for it is
+  // merged in, so the tap is shown and summed against every member's counts (desktop and browser alike). The tap
+  // goes at once; the merge follows and keeps the newer of each row by revision.
+  const hydrated = new Set<string>();
+  function hydrate(convId: string, seq: number) {
+    const key = `${convId}:${seq}`;
+    if (!durable || hydrated.has(key)) return;
+    hydrated.add(key);
+    durable.messageReacts(Number(convId), seq).then(
+      (stored) => {
+        if (!stored) return;
+        const rows = new Map(stored.rows.map((r) => [rowKey(r.userId, r.reactKey), { ...r }]));
+        engine.restore(convId, seq, { rows, cleared: new Map(), baseRev: stored.baseRev, reactionRev: stored.reactionRev });
+      },
+      (err: unknown) => {
+        hydrated.delete(key);
+        deps.log.warn('chat.react_restore_failed', { convId: Number(convId), seq, error: String(err) });
+      },
+    );
+  }
+
   return {
-    engine,
+    engine: {
+      ...engine,
+      tap(convId, seq, reactId) {
+        hydrate(convId, seq);
+        return engine.tap(convId, seq, reactId);
+      },
+      clear(convId, seq) {
+        hydrate(convId, seq);
+        return engine.clear(convId, seq);
+      },
+    },
     addConversation,
     attach(chat) {
       const { handle, onConnected, onDisconnected } = chat;

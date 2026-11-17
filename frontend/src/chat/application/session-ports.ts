@@ -27,7 +27,7 @@ export type SessionReply = { clientMsgId: string } | { readSeq: number } | { rec
 export interface SessionResources {
   engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry'>;
   /** Multi-react (MR-1): tap a react on a message, clear my reacts on it, read what each message shows. */
-  frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf'>;
+  frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf' | 'restore'>;
   submission: MessageSubmission;
   knownRequest(requestKey: string): string | undefined;
   /** The request key a recent send of mine was minted for: the reverse of `knownRequest`. */
