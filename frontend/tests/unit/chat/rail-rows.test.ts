@@ -51,6 +51,11 @@ describe('knownFromLoaded', () => {
     expect(rows).toEqual([{ convId: 1, preview: 'sending', lastTs: 50, unread: 0 }]);
   });
 
+  it('takes unread from the worker counts; a conversation it does not list has none', () => {
+    const rows = knownFromLoaded([1, 2], [msg(1, 10), msg(2, 20)], { 1: 4 });
+    expect(rows.map((r) => [r.convId, r.unread])).toEqual([[2, 0], [1, 4]]);
+  });
+
   it('keeps the given order for conversations that tie', () => {
     expect(knownFromLoaded([5, 3, 4], []).map((r) => r.convId)).toEqual([5, 3, 4]);
     expect(knownFromLoaded([5, 3], [msg(5, 7), msg(3, 7)]).map((r) => r.convId)).toEqual([5, 3]);

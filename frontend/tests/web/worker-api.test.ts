@@ -230,6 +230,18 @@ describe('worker chat api', () => {
     expect(worker.posted).toEqual([{ type: 'useHere' }]);
   });
 
+  it('keeps the unread counts the worker posts, posts read, and forgets the counts on sign-out', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([]));
+    worker.emit({ type: 'unread', counts: { 1: 3, 2: 1 } });
+    expect((await api.snapshot()).unread).toEqual({ 1: 3, 2: 1 });
+    api.markRead!(1);
+    expect(worker.posted.at(-1)).toEqual({ type: 'read', convId: 1 });
+    expect(ToWorker.safeParse({ type: 'read', convId: 1 }).success).toBe(true);
+    worker.emit({ type: 'status', state: 'off' });
+    expect((await api.snapshot()).unread).toBeUndefined();
+  });
+
   it.each(['error', 'messageerror'] as const)('turns a worker %s into an error status and fails waiting actions', async (type) => {
     const { worker, api } = setup();
     const seen: Extract<FromWorker, { type: 'status' }>[] = [];

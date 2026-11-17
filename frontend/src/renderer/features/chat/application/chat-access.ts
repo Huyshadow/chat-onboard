@@ -46,6 +46,8 @@ export interface BrowserChatAccess {
   action(action: ChatViewAction, convId?: number): Promise<ChatViewSnapshot>;
   /** Every message the page holds, all conversations, unsliced: what the list previews and the search read. */
   loaded(): readonly ChatViewMessage[];
+  /** Marks a conversation read up to what this device has, as the desktop does for the conversation on screen. */
+  markRead?(convId: number): void;
   /** Upload progress by clientMsgId, as the Worker posts it. */
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
 }

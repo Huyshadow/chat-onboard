@@ -39,6 +39,25 @@ describe('react picker on a message', () => {
     expect(screen.getByRole('menu')).toBeTruthy();
   });
 
+  it('closes on a press outside it, but not on a press inside', () => {
+    renderThread([message()]);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.pointerDown(within(screen.getByRole('menu')).getAllByRole('menuitem')[0]!);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.getByRole('button', { name: 'React to message' }).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes on Escape and gives focus back to the like button', () => {
+    renderThread([message()]);
+    const trigger = screen.getByRole('button', { name: 'React to message' });
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('offers "Remove my reactions" only when I have some, and sends a clear', () => {
     renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: 'heart', count: 2 }]) })]);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));

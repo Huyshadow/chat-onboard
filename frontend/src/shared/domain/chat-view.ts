@@ -65,6 +65,9 @@ export interface ChatViewSnapshot {
   messages: ChatViewMessage[];
   /** The shown conversation's receipts (a snapshot for one conversation only); null or absent until the server has said. */
   receipts?: ChatViewReceipts | null;
+  /** Unread messages by conversation id (JSON object keys), only the ones above zero: last seq minus read seq, as the
+   * desktop counts them. Absent where the runtime keeps no read state. */
+  unread?: Record<string, number>;
   /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */
   reacts?: ChatViewReact[];
 }

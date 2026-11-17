@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { BrowserChatView } from '../features/chat/application/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory-port';
 import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
@@ -15,9 +15,11 @@ interface ChatLayoutProps {
   setDirectoryIds(ids: ReadonlySet<number>): void;
   directory: DirectoryPort;
   controls: ThreadControls;
+  /** Marks the open conversation read; absent where nothing keeps read state. */
+  markRead?(convId: number): void;
 }
 
-export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls }: ChatLayoutProps) {
+export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead }: ChatLayoutProps) {
   const { snapshot, loaded, selected, busy, progress } = chat;
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
     directory, user, snapshot, loaded, setDirectoryIds,
@@ -29,6 +31,17 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
   const hits = useMemo(() => (query.trim() === '' ? null : searchLoaded(loaded, query)), [loaded, query]);
   const open = selected === undefined ? undefined : titles.find((t) => t.convId === selected);
   const title = open?.title ?? null;
+
+  // Like the desktop: the open conversation is read while the person can see it. A count that grows while it is open
+  // (a new message) is read again; one that grew while the tab was hidden is read once the tab shows.
+  const openUnread = rows?.find((r) => r.convId === selected)?.unread ?? 0;
+  useEffect(() => {
+    if (selected === undefined || openUnread === 0 || !markRead) return;
+    const read = () => { if (document.visibilityState === 'visible') markRead(selected); };
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, [selected, openUnread, markRead]);
 
   return (
     <div className="chat-layout" data-pane={selected === undefined ? 'list' : 'thread'}>

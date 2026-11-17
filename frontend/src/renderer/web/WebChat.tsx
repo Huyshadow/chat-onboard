@@ -73,7 +73,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         tone={tone}
         statusText={statusText}
         pending={0}
-        unread={0}
+        unread={Object.values(snapshot.unread ?? {}).reduce((sum, n) => sum + n, 0)}
         notice={snapshot.notice ?? session.notice}
         error={error ?? outage ?? session.loginError}
         busy={busy || session.signingIn}
@@ -83,7 +83,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         theme={theme}
         onThemeChange={changeTheme}
       >
-        <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory}
+        <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory} markRead={access.markRead}
           controls={{ draft, setDraft, act, send, sendFile }} />
       </ChatShell>
     </main>
