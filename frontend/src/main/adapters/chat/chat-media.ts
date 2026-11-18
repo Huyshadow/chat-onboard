@@ -19,6 +19,8 @@ export interface ChatMediaDeps {
   log: Logger;
   /** The signed-in identity as main's own settings say, or null when chat is off. */
   identity(): ChatIdentityView | null;
+  /** The device's access token: the media service checks it, as the chat connection's. */
+  getToken(): Promise<string>;
   createClient?(opts: MediaClientOptions): Pick<MediaClient, 'getRange'>;
   createCache?(dir: string): MediaCache;
 }
@@ -60,7 +62,7 @@ export function createChatMedia(deps: ChatMediaDeps) {
     const base = advertised === null ? null : mediaBaseUrl(advertised);
     if (advertised !== null && base === null) deps.log.warn('media.base_refused');
     // Offline (or refused): whatever is already cached still plays; a missing chunk fails that one request.
-    const client = base ? makeClient({ base, user: who.user, device: who.device }) : null;
+    const client = base ? makeClient({ base, user: who.user, device: who.device, token: deps.getToken }) : null;
     return {
       name: m.name,
       size: m.size,

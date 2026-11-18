@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientOptions } from '../../../src/chat/adapters/server/client';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
 import type { FromChat } from '../../../src/chat/adapters/port/port-protocol';
-import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
+import { createChatRuntime, STORE_RETRY_MS, type ChatRuntimeDeps } from '../../../src/chat/runtime';
 import type { ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
 import type { AppendBatch, AppendResult } from '../../../src/chat/application/persistence';
 import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
@@ -38,7 +38,7 @@ function clonePersistence(snapshot: PersistenceSnapshot): PersistenceSnapshot {
   };
 }
 
-function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; gate?: Promise<void>; statFile?: (file: string) => Promise<{ isFile(): boolean; size: number }>; timeoutSignal?: (ms: number) => AbortSignal } = {}) {
+function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore>; gate?: Promise<void>; statFile?: (file: string) => Promise<{ isFile(): boolean; size: number }>; timeoutSignal?: (ms: number) => AbortSignal; media?: Pick<ChatRuntimeDeps, 'createMediaClient' | 'upload' | 'hashFile'> } = {}) {
   const posts: FromChat[] = [];
   const lines: string[] = [];
   let client!: ClientOptions;
@@ -58,6 +58,7 @@ function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore
     ...(opts.now && { now: opts.now }),
     ...(opts.statFile && { statFile: opts.statFile }),
     ...(opts.timeoutSignal && { timeoutSignal: opts.timeoutSignal }),
+    ...opts.media,
     createClient: (opts) => {
       client = opts;
       const made = { start: vi.fn(), stop: vi.fn() };
@@ -887,6 +888,23 @@ describe('chat runtime: failures it must survive and log', () => {
     await t.start();
     t.client().onProtocolError?.('second HELLO_OK');
     expect(t.logs().find((l) => l.event === 'chat.protocol_error')).toMatchObject({ reason: 'second HELLO_OK' });
+  });
+
+  it('uploads with a media client that asks main for the device token, as the chat connection does', async () => {
+    const createMediaClient = vi.fn<NonNullable<ChatRuntimeDeps['createMediaClient']>>(() => ({}) as never);
+    const upload = vi.fn<NonNullable<ChatRuntimeDeps['upload']>>(() => new Promise(() => undefined));
+    const t = setup({ statFile: async () => ({ isFile: () => true, size: 10 }), media: { createMediaClient, upload, hashFile: async () => 'a'.repeat(64) } });
+    await t.start();
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    const file = { path: '/f/a.png', name: 'a.png', size: 10, mime: 'image/png' };
+    t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file } });
+    await vi.waitFor(() => expect(createMediaClient).toHaveBeenCalled());
+    const opts = createMediaClient.mock.calls[0]![0];
+    expect(opts).toMatchObject({ base: 'http://127.0.0.1:9000', user: 'bob', device: 'pc' });
+    const token = opts.token!();
+    const asked = t.posts.filter((p) => p.type === 'tokenRequest').at(-1) as Extract<FromChat, { type: 'tokenRequest' }>;
+    t.runtime.handle({ type: 'token', id: asked.id, token: 'access-9' });
+    await expect(token).resolves.toBe('access-9');
   });
 
   it('refuses an attach whose file cannot be stat-ed, once the server offers a media URL', async () => {
