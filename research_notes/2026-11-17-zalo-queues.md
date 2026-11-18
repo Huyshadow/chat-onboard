@@ -55,11 +55,11 @@ flowchart TB
 
 ### 1.1 Per-domain HTTP send queue (`3AlX`)
 
-**Off by default.** Only used when the server turns on `retryConfig.setting_feature` (shipped `0`). With it off, `fBUP` sends one direct request and does not retry.
+**Off by default.** Only used when the server turns on `retryConfig.setting_feature` (shipped `0`). With it off, `fBUP` sends one direct request and does not retry, and **none of the bullets below apply**. They describe what happens only if the server switches the queue on; whether it does is not visible in the code.
 
 - **Holds:** `{config (axios, id = clientId), retryConfig {count, timeout 1|2, timestamp, lowPriority}, resolve, reject}`. In memory only.
 - **Lists:** `_queue` (normal), `_lowPriorityQueue` (retries and resends), `_running`, `_waitingToRun` (backoff), `_pendingNetworkCheck`.
-- **One queue per server domain**, made on first use with limit 12. The loop checks `running <= 12`, so **13** run at once.
+- **One queue per server domain** (the hostname of the request URL, so the 1-1 and group send APIs get separate queues), made the first time something is sent there. It is created with a limit of 12, but the start loop checks `running <= 12` instead of `< 12`, so up to **13** requests run at once per domain (an off-by-one).
 - **Order:** FIFO in each list; normal always before low priority. A retry re-joins as low priority, **behind newer messages**: this is where order breaks.
 - **Timers:** low-priority starts are spaced `300 ms × (running − 1)` plus `requestIdleCallback`. Retry window 30 min (`time_retry_default`) or 24 h for old messages (`time_retry_long`), timed from first enqueue. Timeout retry waits 30 s × attempt + 100-1000 ms random.
 - **No network:** while the state is CHECKING, items park in `_pendingNetworkCheck` (popped LIFO when the state settles; rejected after 50 s). On DISCONNECT they re-join as low priority.
