@@ -36,6 +36,8 @@ export interface MediaClientOptions {
   base: string;
   user: string;
   device: string;
+  /** The device's access token, asked for before every request: a media service holding CHAT_AUTH_SECRET trusts only this. */
+  token?: () => Promise<string>;
   fetch?: typeof fetch;
   timeoutMs?: number;
   completeTimeoutMs?: number;
@@ -57,24 +59,36 @@ export interface MediaClient extends MediaApi {
 }
 
 export function createMediaClient(opts: MediaClientOptions): MediaClient {
-  return buildClient(opts, { 'X-Chat-User': opts.user, 'X-Chat-Device': opts.device });
+  const identity = { 'X-Chat-User': opts.user, 'X-Chat-Device': opts.device };
+  const token = opts.token;
+  if (!token) return buildClient(opts, async () => identity);
+  return buildClient(opts, async () => {
+    let bearer: string;
+    try {
+      bearer = await token();
+    } catch {
+      throw new MediaError('session_ended', null);
+    }
+    return { ...identity, Authorization: `Bearer ${bearer}` };
+  });
 }
 
 export function createBrowserMediaClient(opts: BrowserMediaClientOptions): MediaApi {
-  return buildClient(opts, {});
+  return buildClient(opts, async () => ({}));
 }
 
-function buildClient(opts: BrowserMediaClientOptions, identity: Record<string, string>): MediaClient {
+function buildClient(opts: BrowserMediaClientOptions, identity: () => Promise<Record<string, string>>): MediaClient {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? MEDIA_TIMEOUT_MS;
 
   async function request(path: string, init: RequestInit & { headers?: Record<string, string> }, ms = timeoutMs): Promise<Response> {
+    const headers = { ...init.headers, ...await identity() };
     const timeout = AbortSignal.timeout(ms);
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
     let res: Response;
     try {
       // redirect: 'error' — a 3xx would carry the identity headers to wherever it pointed.
-      res = await doFetch(`${opts.base}${path}`, { ...init, headers: { ...init.headers, ...identity }, signal, redirect: 'error' });
+      res = await doFetch(`${opts.base}${path}`, { ...init, headers, signal, redirect: 'error' });
     } catch (err) {
       if (opts.signal?.aborted) throw err;
       throw new MediaError('unavailable', null);

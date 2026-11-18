@@ -88,6 +88,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
     log,
     db,
     chat: host,
+    getToken,
     identity: () => {
       const saved = settings.view().settings.chat;
       return saved ? { chatDir: chatDirFor(userDataDir, saved), user: saved.user, device: saved.device } : null;

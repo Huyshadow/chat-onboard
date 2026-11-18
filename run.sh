@@ -119,6 +119,8 @@ case "${1:-up}" in
     echo 'Sign in as alice, bob or carol; the password is CHAT_DEMO_PASSWORD in backend/.env'
     # A stale browser server from an earlier run still holds the frontend port.
     free_port 4173
+    # The browser's /api/media routes forward to core-1's media service; the web server's own default (18801) is the Docker layout.
+    export DESKFLOW_MEDIA_SERVER=${DESKFLOW_MEDIA_SERVER:-http://127.0.0.1:8001}
     cd frontend
     if [[ ! -d node_modules ]]; then pnpm install --frozen-lockfile; fi
     echo 'Frontend: http://127.0.0.1:4173 · chat servers: 127.0.0.1:7001,127.0.0.1:7002 · accounts: 127.0.0.1:8100'

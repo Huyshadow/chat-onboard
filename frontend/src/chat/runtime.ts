@@ -86,7 +86,8 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
         return { ...file, source: sources.register(path) };
       },
       createUploads: ({ sources, ...session }) =>
-        createUploadManager({ ...session, resolveSource: (source) => sources.resolve(source), makeMedia, upload, hash, statFile }),
+        // The media service checks the same device token the chat connection carries.
+        createUploadManager({ ...session, resolveSource: (source) => sources.resolve(source), makeMedia: (opts) => makeMedia({ ...opts, token: getToken }), upload, hash, statFile }),
       mediaBase: mediaBaseUrl,
     },
     log: deps.log,

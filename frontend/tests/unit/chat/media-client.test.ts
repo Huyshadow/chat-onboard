@@ -55,6 +55,26 @@ describe('media client against a fake ZL-M3', () => {
     expect(await t.client.getRange(mediaId, CHUNK - 5, CHUNK + 5)).toEqual(new Uint8Array(f.bytes.subarray(CHUNK - 5, CHUNK + 5)));
   });
 
+  it('sends the device token as a Bearer on every request when it has one (a media service holding CHAT_AUTH_SECRET ignores X-Chat-User)', async () => {
+    const fake = fakeZlM3(CHUNK);
+    let asked = 0;
+    const client = createMediaClient({ base: 'http://127.0.0.1', user: 'bob', device: 'pc', fetch: fake.fetch, token: async () => `tok-${++asked}` });
+    const f = file(CHUNK * 2 + 3);
+    const { mediaId } = await uploadFile({ file: f.meta, api: client, read: f.read, delay: noDelay });
+    await client.getRange(mediaId, 0, 4);
+    expect(fake.seen.length).toBeGreaterThan(0);
+    // Asked per request, so a token the keeper rotated mid-upload is the one sent next.
+    expect(fake.seen.map((r) => r.headers.authorization)).toEqual(fake.seen.map((_, i) => `Bearer tok-${i + 1}`));
+    expect(fake.seen.every((r) => r.headers['x-chat-user'] === 'bob')).toBe(true);
+  });
+
+  it('fails as session_ended without calling the service when no token can be had', async () => {
+    const fake = fakeZlM3(CHUNK);
+    const client = createMediaClient({ base: 'http://127.0.0.1', user: 'bob', device: 'pc', fetch: fake.fetch, token: async () => { throw new Error('auth session_ended'); } });
+    await expect(client.start(file(10).meta)).rejects.toMatchObject({ kind: 'session_ended' });
+    expect(fake.seen).toHaveLength(0);
+  });
+
   it('resumes an interrupted upload from the server bitmap', async () => {
     const t = await setup();
     const f = file(CHUNK * 4);
