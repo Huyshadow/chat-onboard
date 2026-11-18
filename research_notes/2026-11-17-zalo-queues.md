@@ -21,7 +21,7 @@ flowchart TB
   subgraph SEND["Send (renderer)"]
     S1["Em8I: build msg, draw bubble"] --> S2["FQUQ sm_tl in-flight list (localStorage)"]
     S1 --> S3["ne chain: wait link preview"]
-    S3 --> S4{"1-1 E2EE?"}
+    S3 --> S4{"1-1 E2EE and no session yet?"}
     S4 -- yes --> S5["GpwQ _messagePendingQueue (5 s) / _sendingMsgQueue (network)"]
     S4 -- no --> S6
     S5 --> S6["dThN.sendMsgObject"]
@@ -57,6 +57,8 @@ flowchart TB
 
 **Off by default.** Only used when the server turns on `retryConfig.setting_feature` (shipped `0`). With it off, `fBUP` sends one direct request and does not retry, and **none of the bullets below apply**. They describe what happens only if the server switches the queue on; whether it does is not visible in the code.
 
+**When the server can switch it on** (added 18 Nov 2026): every time the app fetches its settings from `<authDomain>/getserverinfo` (`MjbT`). That happens at app start (`init()`), then **every hour** after a success (`_setTimerRequest(ONE_HOUR)`), with backoff after a failure, and early on `forceRequest()`. If the reply has `setttings.features.retry_config`, each field is checked (`setting_feature` must be 0 or 1, times ≥ 1 s, retries 0-100) and replaces the shipped value in memory. `fBUP` reads `setting_feature` on every send, so the next message after a refresh uses the queue, or stops using it, with no restart. Whether the last value is cached for the next start is not checked.
+
 - **Holds:** `{config (axios, id = clientId), retryConfig {count, timeout 1|2, timestamp, lowPriority}, resolve, reject}`. In memory only.
 - **Lists:** `_queue` (normal), `_lowPriorityQueue` (retries and resends), `_running`, `_waitingToRun` (backoff), `_pendingNetworkCheck`.
 - **One queue per server domain** (the hostname of the request URL, so the 1-1 and group send APIs get separate queues), made the first time something is sent there. It is created with a limit of 12, but the start loop checks `running <= 12` instead of `< 12`, so up to **13** requests run at once per domain (an off-by-one).
@@ -89,11 +91,18 @@ flowchart TB
 
 **The only send queue that survives a crash.** [observed]
 
-- **Holds:** `{toUid, cliMsgId, sendDttm}` keyed by client id. Written to localStorage `sm_tl` per user, debounced 400 ms.
+- **Holds:** `{toUid, cliMsgId, sendDttm}` keyed by client id, **no message body**. The body lives only in the SQLite temp row; this list only says which client ids to look for there.
+- **Where:** plain browser `window.localStorage`, key `<userPrefix>_sm_tl`, one JSON array. The class is called "SecureLocalStorage" but this call writes plain `globalThis.localStorage`; the only change is the per-user prefix.
+- **When written:** every add or remove restarts a 400 ms timer; when it fires, and only if the set of ids changed, the whole list is written in one `setItem`. A crash in the first 400 ms after pressing send loses the marker.
 - **Add:** right after the local bubble is drawn. **Remove:** on success (when the server row replaces the local one) and on failure.
 - **Limit:** `limit_sending_msg` 1000; above that the oldest are dropped silently.
 - **At startup** (2 s after the chat view mounts, `_retryOldMessages`): keep entries younger than 24 h (`limit_sending_time`); look each up by client id in the DB; if a finished row exists, delete the leftover local row and skip; otherwise **resend with the same client id**, low priority.
-- **Gap:** a message whose temp save failed is not covered. What DB status `10` means in the check is [unresolved].
+- **The startup check** (`doubleCheckDBMsg`) reads at most 2 rows from `Message/<toUid>.db` by `cliMsgIdIndex`:
+  - **No row at all** → dropped from the list, **not resent** (there is no body to resend from).
+  - **Only the local row** (status `10`, which we read as "local/sending" [inferred]) → resent with the same client id.
+  - **A sent row from me already exists** → the leftover local row and its media are deleted, not resent.
+- **Gap:** a message whose temp save failed, or whose chat file was lost (see 3.1b), is not covered.
+- A first-run flag `sm_v` chooses between reading this list and rebuilding it from the DB (one-time migration).
 
 <details>
 <summary>Evidence</summary>
@@ -119,7 +128,7 @@ flowchart TB
 
 ### 1.5 E2EE send gates (`GpwQ` send-message manager)
 
-1-1 E2EE only; group E2EE sends at once. All in memory.
+**Not on the normal path.** For each 1-1 E2EE message, `GpwQ` first runs `checkSessionThenInit(uid)`, then looks for the session in memory (`_sessionUserMap`) or storage (`_getSession`). **If a session is found (the usual case) the message is sent at once, with no queue.** The two queues below only fill for the first message to a new contact or device, or when the network fails during session setup. If no session is found and no setup is running, the send fails at once. Group E2EE skips all of this. All in memory.
 
 - **`_messagePendingQueue`:** userId → `[{msgId, callback}]`. Messages wait while the Signal session for that peer is being set up; released FIFO when it is done. **Each waits at most 5 s**, then fails "Wait for bundle key too long".
 - **`_sendingMsgQueue`:** `{msgId, callback, userId, resolve, reject}`. Filled when session setup times out or the network is down. Drained on any network change that is not DISCONNECT, **all at once** (not awaited one by one). No timeout, no limit.
@@ -349,6 +358,71 @@ There are three paths; only one writes a missing range.
 - `getPool` keyed by `${fullname}${poolType}`; `maxReaderConnection: 0` for default pools
 </details>
 
+### 3.1a Who runs that queue: the library or Zalo's code (added 18 Nov 2026)
+
+Both. The waiting list itself comes from the open-source npm library `generic-pool`, bundled into Zalo. Zalo does not manage the list: it sets the pool to one connection and wraps every statement in `pool.use()`; the library makes each request wait until that connection is free. Zalo adds gates before the pool and retries inside it.
+
+| Part | Owner | What it does |
+| --- | --- | --- |
+| Waiting list `_waitingClientsQueue`, handing the connection to the next request | **`generic-pool` library** | `acquire()`: if the connection is busy, wait in the list; `release()`: the next one in line gets it |
+| `max: 1`, `priorityRange: 1` (one FIFO list), no size limit, no timeout | **Zalo config** | `createWritePool … max: this.writeQueueSize`, `writeQueueSize = 1` |
+| `queueWrap` → `use()` around every `run`, `all`, `get`, `serialize` | **Zalo code** | Every statement takes the connection, runs, gives it back |
+| Backup pause, migration / corruption lock, encryption swap | **Zalo code** | Waits before joining the pool's list |
+| `SQLITE_BUSY` retry after 5 s; corruption repair + 2 retries | **Zalo code** | Runs while still holding the connection |
+| Running the SQL | **SQLite (node-sqlite3)** | Executes on the one connection |
+
+```js
+// Zalo: every statement goes through this
+this.run = this.queueWrap(s.wrap(this.rawRun.bind(this)));
+// Zalo: use() → after its own gates, hands the job to the pool
+return this.locker.getLockPromise().then(() => writerQueue.use(job));
+// generic-pool (library): use = acquire → run job → release
+// acquire() parks the request in _waitingClientsQueue while the 1 connection is busy
+```
+
+- **Not "1 writer + many readers".** Reads use the same single connection (`readQueueSize = 0`), so every statement for a file, read or write, waits in one line. The files run in WAL mode (the corruption handler deletes `-wal` / `-shm` side files), which would allow readers on other connections, but the default pool never opens one. Only the **backup pool** opens its own connection to the same file; a collision there gives `SQLITE_BUSY`, retried once after 5 s.
+- **Many producers, one line:** the renderer, shared worker, sync workers and search worker each post on their own port; for one file they all end in the same single-connection list and interleave by arrival.
+- **Trade-off:** no lock fights and no write/write conflicts, but a slow read blocks the writes behind it, and one hung statement stalls that whole chat file.
+
+<details>
+<summary>Evidence</summary>
+
+- `main-dist/utility-process-sqlite.js`: `queueWrap(e,t=ge){return async(...n)=>{… return this.use(null==i?void 0:i.mode,(t=>e(t,...n)),t(...n))}}`; `createWritePool(){… Object(ue.createPool)({create…, destroy…},{min:0,max:this.writeQueueSize,autostart:!0})}`
+- Bundled `generic-pool`: `this._waitingClientsQueue=new n(this._config.priorityRange)`; exports `{Pool, Deque, PriorityQueue, DefaultEvictor, createPool}`
+- `use()`: `this.locker.getLockPromise().then((()=>r.use(i(o))))`; BUSY: `setTimeout((()=>{s.execute({isRetry:!0})}),5e3)`
+</details>
+
+### 3.1b The send's own SQLite writes, and what happens if the chat file is lost (added 18 Nov 2026)
+
+**No app-level queue in front of SQLite.** A normal send writes straight to the chat's file; the only ordering is the per-file line above.
+
+- **Temp row** (`XS0u.addLocalMessage`, started at send time, not awaited): `await getConvById`, give a local id, check `abortSignal` (skip if the server already answered), then `runTransactionV2([Core.Message], delete(oldId) on resend + insert(msg))`, status local, partition `toUid`.
+- **On the server's success answer** (`bdot.updateMessageSendSuccess`):
+  1. Take the message from the in-memory cache `ee[msgId]` (`cacheMessageLocalSend`).
+  2. `onSendMessageSettled`: remove the id from `sm_tl`.
+  3. `deleteMessageByMsgId(localId)`: delete the temp row; nothing breaks if it is gone. (`_sentMessage` also deletes it in parallel; a second delete is harmless.)
+  4. If the cached copy exists, the server returned a `msgId`, the message was not deleted by the user and is not a local duplicate: `addMessage(copy)` with the server `msgId` and `MSG_SENT` (photo/file/GIF/video merge the server URLs first; E2EE also updates the preview and media).
+- **The sent row is built from memory, not read from SQLite**, and the DELETE and INSERT are separate calls (not one transaction). They touch different rows (local id vs server id), so their order does not matter. The insert is not awaited by the send and has no retry.
+
+| Situation | Result |
+| --- | --- |
+| Normal | Temp row deleted, sent row inserted |
+| Chat file wiped while the message was in flight, app still running | Delete finds nothing; **sent row inserted into the new file from memory** |
+| App crashed before the answer, server accepted it | No answer is handled; the message comes back from the **phone** (`db_corruption` or other gap-sync range) |
+| App crashed, server never got it | **Lost**: the `sm_tl` check finds no row and drops the id |
+| Your own message arrives on the socket first | HTTP request cancelled; the echo is stored through the receive path (duplicates matched by `cliMsgId_fromUid`) |
+
+**If a SQLite file breaks:** only `SQLITE_CORRUPT` / `SQLITE_NOTADB` count, found on first use. A chat's file is deleted and recreated empty with no dialog, and a `missing_message_range` row (reason `db_corruption`) is written; a core file deletes every important DB and restarts the app. localStorage and SQLite are **not reconciled**: `sm_tl` ids with no row are dropped, and the receive cursors are not rolled back, so messages from the deleted file come back only from the phone. Whether a full corruption also clears `sm_tl` and the cursors is not traced.
+
+<details>
+<summary>Evidence</summary>
+
+- `bdot` (pretty) L539-551: `let i = ee[n]; … delete ee[n]`; `P.a.onSendMessageSettled(e), this.messageDBHandler.deleteMessageByMsgId(n, a)`; `if (i && null != t && t.msgId && !o.default.isDeleteMessage(a, i) && !l.default.checkDuplicateLocal(i)) { … s.status = c.MSG_SENT; … return this.messageDBHandler.addMessage(s) }`; L740 `const ee = {};`
+- `FQUQ.doubleCheckDBMsg`: `getAll({from: cliMsgId, to: cliMsgId}, {index: "cliMsgIdIndex", limit: 2, partition: e.toUid})`; no rows → `return null`
+- Corruption handling: `research_notes/zalo-db-broken-at-startup.md`
+</details>
+
+
 ### 3.2 From the renderer to that pool: where order can break
 
 1. `Core.X.op()` → **`hRcX`/`DwEK` scheduler.** Takes queries out FIFO, but its "inactive" flag is never cleared, so every call starts its own loop: **dispatch order, not one-at-a-time**.
@@ -475,7 +549,8 @@ There are three paths; only one writes a missing range.
 - Server capacity or age limit behind `evict`; whether the server deletes items on cursor advance or by age; what `bk_cmds` and LP queues 2, 3, 7, 8, 14 hold.
 - Whether `HAVE_MISSING_MESSAGE_EVENTS` (online evict) also writes a missing range.
 - Whether the over-queue re-checks on every socket done-offline are intended.
-- What DB status `10` means in the `sm_tl` startup check.
+- What DB status `10` means in the `sm_tl` startup check (read as "local/sending", not confirmed).
+- Whether the last `retry_config` from the server is cached and used at the next start before the first settings fetch returns.
 - Whether `drXQ.toDB` really yields per row in practice (drives the reordering claim), and whether `insertMulti` ever rejects (drives the `8apa` / `i406` stalls).
 - Whether `migrateFullyDone` is always true now (whether the old `preload-sqlite` host is still used).
 
