@@ -9,6 +9,6 @@ export function App({ access }: { access: DesktopRendererAccess }) {
     void readyReporter.interactive().catch(() => undefined);
   }, []);
   return (
-    <main className="app-main" style={{display: "inline-block", overflow: "hidden"}}><ChatPanel access={access} /></main>
+    <main className="app-main"><ChatPanel access={access} /></main>
   );
 }

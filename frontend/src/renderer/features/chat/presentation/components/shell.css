@@ -5,8 +5,10 @@
 .chat {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  width: 100vw;
+  /* The box it sits in (.app-main, sized to the window by theme.css): 100vh/100vw would ignore the dynamic viewport
+     the root uses and count a classic scrollbar into the width. */
+  height: 100%;
+  width: 100%;
   background: var(--background);
   color: var(--text-primary);
 }

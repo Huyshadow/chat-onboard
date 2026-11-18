@@ -73,6 +73,8 @@ for (const platform of ['web', 'desktop'] as const) {
       await page.getByLabel('Message', { exact: true }).press('Enter');
       await expect(page.locator('.chat-message')).toHaveCount(4);
       await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport();
+      // The shell fills the window exactly: no line-box gap under it that would let the whole app scroll up.
+      expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(await page.evaluate(() => innerHeight));
       await page.screenshot({ path: info.outputPath(`${platform}-wide.png`) });
       if (platform === 'web') await page.setViewportSize({ width: 390, height: 844 });
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
