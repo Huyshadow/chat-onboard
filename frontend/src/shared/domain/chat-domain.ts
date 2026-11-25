@@ -76,6 +76,8 @@ export interface MessageReacts {
   rows: ReactCount[];
   reactionRev: number;
   baseRev: number;
+  // The newest revision the receiver played on this device (reaction_played_rev); absent reads as 0.
+  playedRev?: number;
 }
 
 /**

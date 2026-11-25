@@ -122,7 +122,7 @@ describe('react engine receive path', () => {
     server.inject(huy, addOp('h1', 'love@1', 3));
     server.inject(huy, addOp('h2', 'love@1', 2));
     await client.quiesce();
-    expect(client.reactsOf('c1', 1)).toEqual({ rows: [{ userId: 'huy', reactKey: 'love', count: 5 }], revision: 2, pending: false, failed: false });
+    expect(client.reactsOf('c1', 1)).toEqual({ rows: [{ userId: 'huy', reactKey: 'love', count: 5 }], revision: 2, pending: false, failed: false, unplayed: null });
     expect(client.stats()).toMatchObject({ playCalls: 0, eventCursor: 7 });
   });
 

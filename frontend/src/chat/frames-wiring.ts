@@ -235,7 +235,7 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
       (stored) => {
         if (!stored) return;
         const rows = new Map(stored.rows.map((r) => [rowKey(r.userId, r.reactKey), { ...r }]));
-        engine.restore(convId, seq, { rows, cleared: new Map(), baseRev: stored.baseRev, reactionRev: stored.reactionRev });
+        engine.restore(convId, seq, { rows, cleared: new Map(), baseRev: stored.baseRev, reactionRev: stored.reactionRev, playedRev: stored.playedRev ?? 0 });
       },
       (err: unknown) => {
         hydrated.delete(key);

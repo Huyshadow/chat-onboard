@@ -343,7 +343,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       let m = out.get(seq);
       if (!m) {
         const row = messages.find((x) => x.seq === seq);
-        m = { rows: new Map(), cleared: new Map(), baseRev: row?.reactsBaseRev ?? 0, reactionRev: row?.reactionRev ?? 0 };
+        m = { rows: new Map(), cleared: new Map(), baseRev: row?.reactsBaseRev ?? 0, reactionRev: row?.reactionRev ?? 0, playedRev: 0 };
         out.set(seq, m);
       }
       return m;

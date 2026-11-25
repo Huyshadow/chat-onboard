@@ -36,7 +36,7 @@ describe('react engine send path', () => {
     client.tap('c1', 1, 'love@1');
     expect(client.reactsOf('c1', 1)).toMatchObject({ rows: [{ userId: 'u1', reactKey: 'love', count: 1 }], pending: true });
     await client.quiesce();
-    expect(client.reactsOf('c1', 1)).toEqual({ rows: [{ userId: 'u1', reactKey: 'love', count: 1 }], revision: 1, pending: false, failed: false });
+    expect(client.reactsOf('c1', 1)).toEqual({ rows: [{ userId: 'u1', reactKey: 'love', count: 1 }], revision: 1, pending: false, failed: false, unplayed: null });
     expect(client.stats().outboxSize).toBe(0);
   });
 

@@ -16,9 +16,11 @@ export interface MessageReacts {
   cleared: Map<string, number>;
   baseRev: number;
   reactionRev: number;
+  // The newest revision the receiver has played (spec 5.6): rows by other members past it are unplayed. Only grows.
+  playedRev: number;
 }
 
-export const emptyReacts = (): MessageReacts => ({ rows: new Map(), cleared: new Map(), baseRev: 0, reactionRev: 0 });
+export const emptyReacts = (): MessageReacts => ({ rows: new Map(), cleared: new Map(), baseRev: 0, reactionRev: 0, playedRev: 0 });
 
 export const rowKey = (userId: string, reactKey: string): string => `${userId}\u0000${reactKey}`;
 
@@ -64,16 +66,41 @@ export function rowsOf(m: MessageReacts): ReactRow[] {
 }
 
 export function cloneReacts(m: MessageReacts): MessageReacts {
-  return { rows: new Map([...m.rows].map(([k, r]) => [k, { ...r }])), cleared: new Map(m.cleared), baseRev: m.baseRev, reactionRev: m.reactionRev };
+  return {
+    rows: new Map([...m.rows].map(([k, r]) => [k, { ...r }])),
+    cleared: new Map(m.cleared),
+    baseRev: m.baseRev,
+    reactionRev: m.reactionRev,
+    playedRev: m.playedRev,
+  };
+}
+
+/**
+ * The tap to play for the receiver (spec 5.6): among rows by members other than `me` with a count, past the played
+ * revision, the one with the newest revision (ties: larger count, then smaller key); null when there is none.
+ * Whether the message is mine (only its author plays) is the page's call, not this one's.
+ */
+export function unplayedOf(m: MessageReacts, me: string): { reactKey: string; rev: number } | null {
+  let best: { reactKey: string; count: number; rev: number } | null = null;
+  for (const r of m.rows.values()) {
+    if (r.userId === me || r.count <= 0 || r.rev <= m.playedRev) continue;
+    const better = !best || r.rev > best.rev || (r.rev === best.rev && (r.count > best.count || (r.count === best.count && r.reactKey < best.reactKey)));
+    if (better) best = r;
+  }
+  return best && { reactKey: best.reactKey, rev: best.rev };
 }
 
 /**
  * Lays what the device stored for a message under what the engine holds, by the same revision rules: the stored
  * last full set first, then each stored clear and row as a change. The engine starts empty each session, so without
- * this a tap after a reload is shown and summed against my rows only.
+ * this a tap after a reload is shown and summed against my rows only. The played revision keeps the larger of the two.
  */
 export function mergeStored(m: MessageReacts, stored: MessageReacts): boolean {
   let changed = false;
+  if (stored.playedRev > m.playedRev) {
+    m.playedRev = stored.playedRev;
+    changed = true;
+  }
   if (stored.baseRev > 0) {
     const rows = [...stored.rows.values()].filter((r) => r.rev <= stored.baseRev);
     changed = applySnapshot(m, { seq: 0, rev: stored.baseRev, rows }) || changed;
