@@ -182,13 +182,16 @@ interface ReactPickerProps {
 }
 
 /** Holding a choice this long sends one tap with the big play (spec §5.5). */
-const LONG_PRESS_MS = 400;
+const LONG_PRESS_MS = 500;
+/** How long the bar plays out after a long press before it closes; matches `chat-frame-out` in thread.css. */
+const CLOSE_MS = 220;
 
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
  * so taps can follow each other (the engine sums them). Each time it opens, every choice plays its hover clip once. Hovering or focusing a choice loops its hover play on this
  * device only; nothing is sent until it is picked. A click sends a tap with a small play on the pill; a held
- * choice grows, and at 400 ms it sends one tap, the bar closes and the big play shows over the pill.
+ * choice grows, and at 500 ms it sends one tap and the big play shows over the pill while the choice keeps growing
+ * and the bar fades out.
  * Leaving the choice (or a cancelled press) before then sends nothing. A press anywhere outside it, or Escape, closes it.
  */
 export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }: ReactPickerProps) {
@@ -196,6 +199,8 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
   const [playing, setPlaying] = useState<string | null>(null);
   // The choice being held: it grows until the long press fires.
   const [holding, setHolding] = useState<string | null>(null);
+  // The long-pressed choice while the bar plays out: it keeps growing and fades, the rest of the bar fades, then closes.
+  const [launch, setLaunch] = useState<string | null>(null);
   // Each time the bar opens, every choice plays its hover clip once; a choice leaves this set when its play ends or
   // the pointer takes it over.
   const [intro, setIntro] = useState<ReadonlySet<string>>(() => new Set());
@@ -209,12 +214,18 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPress = () => {
     if (press.current !== null) clearTimeout(press.current);
     press.current = null;
     setHolding(null);
   };
-  useEffect(() => () => cancelPress(), []);
+  const cancelClosing = () => {
+    if (closing.current !== null) clearTimeout(closing.current);
+    closing.current = null;
+    setLaunch(null);
+  };
+  useEffect(() => () => { cancelPress(); cancelClosing(); }, []);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
@@ -238,6 +249,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
       <button ref={trigger} type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
         disabled={disabled} onClick={() => {
           // Set with the opening itself (not in an effect after it): one render opens the bar and starts the plays.
+          cancelClosing();
           if (!open) setIntro(new Set(list.map((r) => r.id)));
           setOpen(!open);
         }}>
@@ -247,11 +259,12 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
         </svg>}
       </button>
       {open && (
-        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu">
+        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-closing={launch !== null || undefined}>
           {list.map((r) => (
             <button key={r.id} type="button" role="menuitem" aria-label={r.label}
               data-playing={playing === r.id || undefined}
               data-holding={holding === r.id || undefined}
+              data-launch={launch === r.id || undefined}
               onPointerEnter={() => { endIntro(r.id); setPlaying(r.id); }}
               onPointerLeave={() => { cancelPress(); setPlaying(null); }}
               onFocus={() => { endIntro(r.id); setPlaying(r.id); }} onBlur={() => setPlaying(null)}
@@ -262,11 +275,17 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
                   press.current = null;
                   setHolding(null);
                   setPlaying(null);
-                  // The bar gives way to the big play; with it gone, the release's click lands on no choice.
-                  setOpen(false);
-                  trigger.current?.focus({ preventScroll: true });
                   onTap(r.id);
                   onPlayed?.(r.key, 'big');
+                  // The bar gives way to the big play: the choice keeps growing as the bar fades (it takes no pointer
+                  // meanwhile, so the release's click lands on no choice), then it closes.
+                  setLaunch(r.id);
+                  closing.current = setTimeout(() => {
+                    closing.current = null;
+                    setLaunch(null);
+                    setOpen(false);
+                    trigger.current?.focus({ preventScroll: true });
+                  }, CLOSE_MS);
                 }, LONG_PRESS_MS);
               }}
               onPointerUp={cancelPress} onPointerCancel={cancelPress}

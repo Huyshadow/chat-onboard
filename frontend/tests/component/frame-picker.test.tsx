@@ -336,15 +336,21 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(smallOnPill()[0]!.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('hold 400 ms → the choice grows, then 1 tap at 400 ms, the bar closes and the big flash plays', () => {
+  it('hold 500 ms → the choice grows, then 1 tap at 500 ms and the big flash; the bar plays out, then closes', () => {
     vi.useFakeTimers();
     const { act, heart } = openPicker();
     vi.spyOn(pill(), 'getBoundingClientRect').mockReturnValue({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON: () => ({}) });
     fireEvent.pointerDown(heart);
     expect(heart.hasAttribute('data-holding')).toBe(true);
-    advance(399);
+    advance(499);
     expect(act).not.toHaveBeenCalled();
     expect(bigPlays()).toHaveLength(0);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    advance(1);
+    // The pressed choice keeps growing while the rest of the bar fades; it closes after the play-out.
+    expect(screen.getByRole('menu').hasAttribute('data-closing')).toBe(true);
+    expect(heart.hasAttribute('data-launch')).toBe(true);
+    advance(219);
     expect(screen.getByRole('menu')).toBeTruthy();
     advance(1);
     expect(screen.queryByRole('menu')).toBeNull();
@@ -374,21 +380,35 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(smallOnPill()).toHaveLength(1);
   });
 
+  it('opened again during the play-out: a fresh bar, nothing left closing', () => {
+    vi.useFakeTimers();
+    const { heart } = openPicker();
+    fireEvent.pointerDown(heart);
+    advance(500);
+    const like = screen.getByRole('button', { name: 'React to message' });
+    fireEvent.click(like);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(like);
+    advance(500);
+    expect(screen.getByRole('menu').hasAttribute('data-closing')).toBe(false);
+    expect(screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label }).hasAttribute('data-launch')).toBe(false);
+  });
+
   it('the big flash leaves the page when it ends', async () => {
     vi.useFakeTimers();
     const { heart } = openPicker();
     fireEvent.pointerDown(heart);
-    advance(400);
+    advance(500);
     expect(screen.getByTestId('reaction-burst')).toBeTruthy();
     await actReact(async () => { for (const p of bigPlays()) p.finish('ended'); });
     expect(screen.queryByTestId('reaction-burst')).toBeNull();
   });
 
-  it('hold 399 ms then release → 1 tap small', () => {
+  it('hold 499 ms then release → 1 tap small', () => {
     vi.useFakeTimers();
     const { act, heart } = openPicker();
     fireEvent.pointerDown(heart);
-    advance(399);
+    advance(499);
     fireEvent.pointerUp(heart);
     fireEvent.click(heart);
     advance(2000);
@@ -397,7 +417,7 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(bigPlays()).toHaveLength(0);
   });
 
-  it('leave before 400 ms → 0 taps', () => {
+  it('leave before 500 ms → 0 taps', () => {
     vi.useFakeTimers();
     const { act, heart } = openPicker();
     fireEvent.pointerDown(heart);
