@@ -17,8 +17,8 @@ export interface ReactionLottieProps {
   onDone?(outcome: 'ended' | 'stopped' | 'failed'): void;
 }
 
-/** CSS px of a long-press play (spec §5.3: ~240 px square centred on the pill). */
-const BIG_PX = 240;
+/** CSS px of a long-press play: a square centred on the pill (spec §5.3 said ~240 px; 160 per review, 25 Nov). */
+const BIG_PX = 160;
 
 const logged = new Set<string>();
 /** A failure is logged once per reason, so a row scrolled in and out does not flood the console. */
