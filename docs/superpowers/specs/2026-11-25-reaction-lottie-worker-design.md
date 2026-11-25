@@ -18,7 +18,7 @@ look at that message.
   - **Click** an emoji → +1 tap (as today) and a **small** animation on the bubble's pill: Telegram Web's tap
     (`around` under `center`, centred on the pill icon and spilling over the pill; 25 Nov).
   - **Long press** (hold 500 ms; was 400, changed 25 Nov) on an emoji → +1 tap, sent at the 500 ms mark, and a
-    **big canvas** animation (160 px) centred on the pill, played once. Releasing does nothing more. Holding past the end does not loop or send again.
+    **big canvas** animation (112 px) centred on the pill, played once. Releasing does nothing more. Holding past the end does not loop or send again.
 - Receiver (author of the message):
   - A reaction by someone else plays a **small** animation on the pill **once per unread period**, at the moment
     the message is seen (C4 → C5). Taps that arrive while the reaction is still unread (C2–C5) only change the
@@ -99,7 +99,7 @@ The user picked A on 25 Nov.
 | Picker hover (A1) | `hover` (`select_animation`) | picker icon size | while hovered |
 | Click (A3 small), copied from Telegram Web's `ReactionAnimatedEmoji` | `around` (`around_animation`) under `center` (`center_icon`), two stacked canvases centred on the pill icon | `around` 104 px (6.5rem, fixed); `center` 1.9× the pill icon (26 px for 14 px) | once |
 | Receiver (C5) | `center` (`center_icon`) | pill icon size | once |
-| Long press (A3 big) | `effect` (`effect_animation`) under `activate` (`activate_animation`), two stacked canvases | 160 px square centred on the pill (~240 px before the 25 Nov review) | once |
+| Long press (A3 big) | `effect` (`effect_animation`) under `activate` (`activate_animation`), two stacked canvases | 112 px square centred on the pill (~240 px, then 160 px, before the 25 Nov reviews) | once |
 
 ### 5.4 Assets
 - Source: `~/Desktop/Onboarding_Project/telegram-lottie-v7.4.4/reactions/` (25 reactions, 7 files each; `json/`
