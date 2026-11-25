@@ -83,7 +83,9 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     const id = ++this.lastId;
     try {
       const offscreen = canvas.transferControlToOffscreen();
-      const msg: WorkerRequest = { type: 'play', id, canvas: offscreen, src: r.src, width, height, dpr, loop: r.loop };
+      // The worker resolves URLs against its own script URL (under /assets/), so it gets the page-resolved one.
+      const src = new URL(r.src, location.href).href;
+      const msg: WorkerRequest = { type: 'play', id, canvas: offscreen, src, width, height, dpr, loop: r.loop };
       worker.postMessage(msg, [offscreen]);
     } catch {
       // A canvas that was already transferred, or a worker that cannot take it: no animation, the static image stays.

@@ -61,7 +61,7 @@ describe('ThorvgWorkerRenderer', () => {
     expect(canvases[0]!.style.width).toBe('24px');
     expect(canvases[0]!.style.height).toBe('24px');
     const [sent] = workers[0]!.posted;
-    expect(sent!.msg).toMatchObject({ type: 'play', width: 48, height: 48, dpr: 2, src: '/r/like/center.json', loop: false });
+    expect(sent!.msg).toMatchObject({ type: 'play', width: 48, height: 48, dpr: 2, src: new URL('/r/like/center.json', location.href).href, loop: false });
     const offscreen = (sent!.msg as Extract<WorkerRequest, { type: 'play' }>).canvas;
     expect(offscreen).toEqual({ offscreenOf: canvases[0] });
     expect(sent!.transfer).toEqual([offscreen]);
@@ -283,4 +283,10 @@ describe('ThorvgWorkerRenderer', () => {
     expect(workers.every((w) => w.terminated)).toBe(true);
     expect(renderer.play(req())).toBeNull();
   });
+});
+
+it('posts src resolved against the page URL, not the worker URL', () => {
+  const { renderer, workers } = setup();
+  renderer.play(req({ src: './assets/reactions/like/center.json' }));
+  expect(workers[0]!.plays()[0]!.src).toBe(new URL('./assets/reactions/like/center.json', location.href).href);
 });
