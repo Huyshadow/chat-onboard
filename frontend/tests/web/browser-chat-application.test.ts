@@ -79,6 +79,42 @@ describe('browser chat coordinator', () => {
     expect(f.actions).toHaveLength(1);
   });
 
+  it('markReactionPlayed while a tap is in flight is still delivered', async () => {
+    const f = fixture();
+    const tapping = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
+    expect(await f.coordinator.act({ type: 'markReactionPlayed', convId: 1, seq: 2, rev: 4 })).toBe(true);
+    expect(f.actions.map((a) => a.action)).toEqual([
+      { type: 'react', convId: 1, seq: 1, reactId: 'r-1' },
+      { type: 'markReactionPlayed', convId: 1, seq: 2, rev: 4 },
+    ]);
+    // Fire and forget: the tap finishes on its own, whenever the mark is answered or refused.
+    f.actions[1]!.reply.reject(new Error('Reactions are not available.'));
+    f.actions[0]!.reply.resolve(online([1]));
+    expect(await tapping).toBe(true);
+    // A tap right after the mark is not refused either: the mark never holds the queue.
+    const marking = f.coordinator.act({ type: 'markReactionPlayed', convId: 1, seq: 3, rev: 5 });
+    const second = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
+    f.actions[3]!.reply.resolve(online([1]));
+    expect(await second).toBe(true);
+    expect(await marking).toBe(true);
+  });
+
+  it('markReactionPlayed never shows the picker busy', async () => {
+    const f = fixture();
+    const before = f.views.length;
+    await f.coordinator.act({ type: 'markReactionPlayed', convId: 1, seq: 2, rev: 4 });
+    f.actions[0]!.reply.resolve(online([1], 'late'));
+    await tick();
+    // Nothing is published for it: not busy, no error, and its late answer does not replace the page's snapshot.
+    expect(f.views.slice(before).some((v) => v.busy)).toBe(false);
+    expect(f.views).toHaveLength(before);
+    // A refused mark shows no error either.
+    await f.coordinator.act({ type: 'markReactionPlayed', convId: 1, seq: 2, rev: 5 });
+    f.actions[1]!.reply.reject(new Error('Reactions are not available.'));
+    await tick();
+    expect(f.views).toHaveLength(before);
+  });
+
   it('keeps one request key across an uncertain send of the same text, then mints a new one', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);

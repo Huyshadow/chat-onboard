@@ -77,6 +77,12 @@ describe('multi-react on the desktop', () => {
       act(() => fakeDesktop.emit('chatMessageReacts', { convId: 1, seq: 1, reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }], pending: false, failed: false, unplayed: { reactKey: 'heart', rev: 4 } } }));
       await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 4 }));
       expect(api.chat.markReactionPlayed).toHaveBeenCalledTimes(1);
+      // A refused mark is silent: an animation never puts up the error line.
+      api.chat.markReactionPlayed.mockResolvedValue({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true } } as never);
+      act(() => fakeDesktop.emit('chatMessageReacts', { convId: 1, seq: 1, reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 3 }], pending: false, failed: false, unplayed: { reactKey: 'heart', rev: 5 } } }));
+      await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 5 }));
+      await act(async () => undefined);
+      expect(screen.queryByRole('alert')).toBeNull();
     } finally {
       vi.unstubAllGlobals();
       vi.restoreAllMocks();

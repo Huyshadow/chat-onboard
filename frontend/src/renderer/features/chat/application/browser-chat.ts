@@ -124,7 +124,15 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
       publish();
     },
     async act(action) {
-      if (working || disposed) return false;
+      if (disposed) return false;
+      // A receiver play's mark (spec 5.6) has its own path: fire and forget, never refused for a running action,
+      // and never shown (no busy, no error). Its answer is not applied: the Worker's `messageReacts` post carries
+      // the change, and a late snapshot must not replace a newer one. A refused mark may play once more later.
+      if (action.type === 'markReactionPlayed') {
+        void deps.access.action(action, selected).catch(() => undefined);
+        return true;
+      }
+      if (working) return false;
       let wire: ChatViewAction;
       if (action.type === 'send') {
         if (selected === undefined) return false;
