@@ -15,9 +15,10 @@ look at that message.
 **Goals**
 - Sender (any member reacting):
   - Hover an emoji in the picker → that emoji plays a **small** animation in place. Nothing is sent.
-  - **Click** an emoji → +1 tap (as today) and a **small** animation on the bubble's pill.
-  - **Long press** (hold 400 ms) on an emoji → +1 tap, sent at the 400 ms mark, and a **big canvas** animation
-    over the bubble, played once. Releasing does nothing more. Holding past the end does not loop or send again.
+  - **Click** an emoji → +1 tap (as today) and a **small** animation on the bubble's pill: Telegram Web's tap
+    (`around` under `center`, centred on the pill icon and spilling over the pill; 25 Nov).
+  - **Long press** (hold 500 ms; was 400, changed 25 Nov) on an emoji → +1 tap, sent at the 500 ms mark, and a
+    **big canvas** animation (160 px) centred on the pill, played once. Releasing does nothing more. Holding past the end does not loop or send again.
 - Receiver (author of the message):
   - A reaction by someone else plays a **small** animation on the pill **once per unread period**, at the moment
     the message is seen (C4 → C5). Taps that arrive while the reaction is still unread (C2–C5) only change the
@@ -96,14 +97,15 @@ The user picked A on 25 Nov.
 |---|---|---|---|
 | Pill / picker static | `idle.webp` | pill / picker icon size | — |
 | Picker hover (A1) | `hover` (`select_animation`) | picker icon size | while hovered |
-| Click (A3 small) and receiver (C5) | `center` (`center_icon`) | pill icon size | once |
-| Long press (A3 big) | `effect` (`effect_animation`) under `activate` (`activate_animation`), two stacked canvases | ~240 px square centred on the pill | once |
+| Click (A3 small), copied from Telegram Web's `ReactionAnimatedEmoji` | `around` (`around_animation`) under `center` (`center_icon`), two stacked canvases centred on the pill icon | `around` 104 px (6.5rem, fixed); `center` 1.9× the pill icon (26 px for 14 px) | once |
+| Receiver (C5) | `center` (`center_icon`) | pill icon size | once |
+| Long press (A3 big) | `effect` (`effect_animation`) under `activate` (`activate_animation`), two stacked canvases | 160 px square centred on the pill (~240 px before the 25 Nov review) | once |
 
 ### 5.4 Assets
 - Source: `~/Desktop/Onboarding_Project/telegram-lottie-v7.4.4/reactions/` (25 reactions, 7 files each; `json/`
   has the un-gzipped Lottie). Copy only what the six seeded reacts need into
-  `frontend/src/renderer/assets/reactions/<key>/` as `idle.webp`, `hover.json`, `center.json`, `effect.json`,
-  `activate.json`.
+  `frontend/src/renderer/assets/reactions/<key>/` as `idle.webp`, `hover.json`, `center.json`, `around.json`,
+  `effect.json`, `activate.json`.
 - Mapping of seeded keys to Telegram files: like → 02 Thumbs Up 👍, heart → 01 Red Heart ❤, haha → 07 Beaming
   Face 😁, wow → 14 Star-Struck 🤩, sad → 12 Crying Face 😢, angry → 11 Face with Symbols 🤬. (Telegram has no
   😆 or 😮; these are the closest.) Glyph text stays as fallback when an image fails.
@@ -113,16 +115,18 @@ The user picked A on 25 Nov.
 - **Telegram files are stand-ins.** The team has its own custom animations that will replace them. So:
   - the Telegram files are **not committed**: `frontend/scripts/import-reaction-assets` copies them from the local
     folder into a gitignored `frontend/src/renderer/assets/reactions/`; a build without them shows the glyphs;
-  - the folder layout (`<key>/idle.webp|hover.json|center.json|effect.json|activate.json`) is the **drop-in
+  - the folder layout (`<key>/idle.webp|hover.json|center.json|around.json|effect.json|activate.json`) is the **drop-in
     contract**: the custom files replace them by name, with no code change. Any of the animation files may be
-    missing; that use then falls back to the static image (the big play falls back to `center` at big size);
+    missing; that use then falls back to the static image (the big play falls back to `center` at big size; a click without `around` plays `center` alone);
   - the perf check (5.7) skips with a clear message when the folder is empty.
 
 ### 5.5 Sender wiring (`FramePicker.tsx`, `ReactChip`)
 - Hover/focus: the existing `playing` state starts/stops a looping `hover` play on that emoji.
-- Pointer down on an emoji starts a 400 ms timer. Pointer up before it → normal click: `onTap` + small play on
-  the pill. Timer fires → `onTap` once + big play; the following pointer up / click is swallowed.
-- Pointer leave or cancel before 400 ms → nothing. Keyboard Enter/Space = normal click (no long press).
+- Pointer down on an emoji starts a 500 ms timer; the emoji keeps growing while held. Pointer up before it →
+  normal click: `onTap` + small play on the pill. Timer fires → `onTap` once + big play, and the bar plays out:
+  the pressed emoji keeps growing (~2.6×) and fades while the rest of the bar fades over 220 ms, then the bar
+  closes. The bar ignores the pointer meanwhile, so the following pointer up / click sends nothing.
+- Pointer leave or cancel before 500 ms → nothing. Keyboard Enter/Space = normal click (no long press).
 - The small play on a click targets the pill of that message (the bubble's `ReactChip`), so the chip needs a
   per-key anchor the picker can address (`data-react-key` on each icon).
 - A6′ rejected: nothing extra; the play already ran, the pill falls back to the stored state as today.
