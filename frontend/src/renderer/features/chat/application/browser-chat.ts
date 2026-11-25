@@ -132,6 +132,29 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         void deps.access.action(action, selected).catch(() => undefined);
         return true;
       }
+      // A tap is best effort, like the desktop's: never refused for a running action and never busy, so a quick run
+      // of taps does not flip every row's picker and the composer on each one. Its answer is applied, as that is
+      // when the page sees the Worker's `messageReacts`, unless the reader has moved to another conversation.
+      if (action.type === 'react' || action.type === 'clearReacts') {
+        const started = selected;
+        if (error !== null) {
+          error = null;
+          publish();
+        }
+        try {
+          const next = await deps.access.action(action, selected);
+          if (disposed || selected !== started) return true;
+          apply(next);
+          outage = null;
+          publish();
+          return true;
+        } catch (err) {
+          if (disposed) return false;
+          error = message(err, 'Chat request failed.');
+          publish();
+          return false;
+        }
+      }
       if (working) return false;
       let wire: ChatViewAction;
       if (action.type === 'send') {
