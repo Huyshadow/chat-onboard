@@ -59,3 +59,35 @@ func (p *Pool) RevokeDevice(ctx context.Context, user, device string) error {
 		user, device)
 	return err
 }
+
+// RegisterDevice is HELLO's registration (v2): it makes sure the user and the device exist (the
+// devices trigger gives a new device its queue head in the same statement) and returns the
+// device's last_action_id. A disabled user or a revoked device is refused, like a send from it.
+// Without this a receive-only device (the CLI) would never be a fan-out target.
+func (p *Pool) RegisterDevice(ctx context.Context, user, device string) (lastActionID int64, err error) {
+	var disabledAt, revokedAt *time.Time
+	err = p.pgx.QueryRow(ctx, `
+		WITH u AS (
+		    INSERT INTO users (user_id, display_name) VALUES ($1, $1) ON CONFLICT DO NOTHING
+		), d AS (
+		    INSERT INTO devices (user_id, device_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+		)
+		SELECT us.disabled_at, dv.revoked_at
+		FROM (SELECT 1) AS one
+		LEFT JOIN users us   ON us.user_id = $1
+		LEFT JOIN devices dv ON dv.user_id = $1 AND dv.device_id = $2`,
+		user, device).Scan(&disabledAt, &revokedAt)
+	switch {
+	case err != nil:
+		return 0, err
+	case disabledAt != nil:
+		return 0, chat.ErrUserDisabled
+	case revokedAt != nil:
+		return 0, chat.ErrDeviceRevoked
+	}
+	// A separate statement: the head the trigger just inserted is invisible to the one above.
+	err = p.pgx.QueryRow(ctx,
+		`SELECT last_action_id FROM device_queue_head WHERE user_id = $1 AND device_id = $2`,
+		user, device).Scan(&lastActionID)
+	return lastActionID, err
+}

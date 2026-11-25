@@ -177,3 +177,54 @@ func TestUsersLoginFieldsTogether(t *testing.T) {
 		t.Fatalf("setting both together: %v", err)
 	}
 }
+
+// TestRegisterDeviceIdempotent (v2): HELLO registers the device and its queue head, so even a
+// receive-only device (the CLI, never logged in, never sent) is a fan-out target with a queue.
+// A second HELLO changes nothing and reads the head back.
+func TestRegisterDeviceIdempotent(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	user := uniq("hello")
+	for range 2 {
+		head, err := st.RegisterDevice(ctx, user, "cli")
+		if err != nil || head != 0 {
+			t.Fatalf("RegisterDevice = %d, %v; want 0, nil", head, err)
+		}
+	}
+	if n := count(t, st, `SELECT count(*) FROM device_queue_head WHERE user_id = $1 AND device_id = 'cli'`, user); n != 1 {
+		t.Fatalf("%d queue heads, want 1", n)
+	}
+	exec(t, `UPDATE device_queue_head SET last_action_id = 7 WHERE user_id = '`+user+`'`)
+	if head, err := st.RegisterDevice(ctx, user, "cli"); err != nil || head != 7 {
+		t.Fatalf("RegisterDevice after 7 entries = %d, %v; want 7", head, err)
+	}
+}
+
+// TestEveryNewDeviceHasAQueue: a device row made by any path (here a send, which auto-registers
+// the sender) gets its queue head in the same statement, so the fan-out worker never meets a
+// target device without one.
+func TestEveryNewDeviceHasAQueue(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	user := uniq("sender")
+	if _, _, err := st.Save(ctx, sendAs(user, "watch", "c-1"), 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, st, `SELECT count(*) FROM device_queue_head WHERE user_id = $1 AND device_id = 'watch'`, user); n != 1 {
+		t.Fatalf("%d queue heads for a device made by a send, want 1", n)
+	}
+}
+
+// TestRegisterRevokedDevice: a revoked device or a disabled user is refused at HELLO.
+func TestRegisterRevokedDevice(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	user := uniq("gone")
+	if _, err := st.RegisterDevice(ctx, user, "pc"); err != nil {
+		t.Fatal(err)
+	}
+	must(t, st.RevokeDevice(ctx, user, "pc"))
+	if _, err := st.RegisterDevice(ctx, user, "pc"); !errors.Is(err, chat.ErrDeviceRevoked) {
+		t.Fatalf("revoked device: err = %v, want ErrDeviceRevoked", err)
+	}
+}

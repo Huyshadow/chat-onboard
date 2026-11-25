@@ -525,8 +525,14 @@ CREATE INDEX IF NOT EXISTS fanout_tasks_part ON fanout_tasks (part, task_id);
 -- member list. A device that is added or revoked NOTIFYs "members" with '*', which drops every
 -- cached entry: a new device must become a target at once, or the messages sent meanwhile never
 -- enter its queue. Device changes are rare (login, first HELLO, revoke), so this costs little.
+-- The same trigger gives every new device its queue head, whichever path made the row (login, a
+-- send, HELLO, raw SQL in load/sim), so the fan-out worker never meets a target without one.
 CREATE OR REPLACE FUNCTION devices_notify() RETURNS trigger AS $$
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO device_queue_head (user_id, device_id) VALUES (NEW.user_id, NEW.device_id)
+        ON CONFLICT DO NOTHING;
+    END IF;
     PERFORM pg_notify('members', '*');
     RETURN NULL;
 END $$ LANGUAGE plpgsql;
