@@ -1,0 +1,130 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import type { PlayHandle, PlayResult, ReactionClipFile } from '../../adapters/reaction-anim/renderer';
+import { reactionAsset } from '../reactions/reaction-assets';
+import { useReactionRenderer } from '../reactions/renderer-context';
+import { ReactIcon } from './ReactIcon';
+
+export type ReactionClip = 'hover' | 'center' | 'big';
+
+export interface ReactionLottieProps {
+  reactKey: string;
+  /** CSS px of the static icon; small plays draw at this size. */
+  size: number;
+  /** null = static only. A new value stops the running play and starts the new one. */
+  clip: ReactionClip | null;
+  loop?: boolean;
+  /** Once per play that ran to its end, was stopped by the renderer, or could not run (then the icon stays still). */
+  onDone?(outcome: 'ended' | 'stopped' | 'failed'): void;
+}
+
+/** CSS px of a long-press play (spec §5.3: ~240 px square centred on the pill). */
+const BIG_PX = 240;
+
+const logged = new Set<string>();
+/** A failure is logged once per reason, so a row scrolled in and out does not flood the console. */
+function logOnce(reason: string) {
+  if (logged.has(reason)) return;
+  logged.add(reason);
+  console.warn('reaction-lottie-failed', { reason });
+}
+
+/**
+ * The files a clip plays, bottom first, and at which size; null when this build lacks them. A long press stacks
+ * `effect` under `activate` in one group; without `effect` it plays `center` big.
+ */
+function filesOf(reactKey: string, clip: ReactionClip): { size: 'small' | 'big'; files: { file: ReactionClipFile; src: string }[] } | null {
+  const file = (name: ReactionClipFile) => {
+    const src = reactionAsset(reactKey, name);
+    return src ? { file: name, src } : null;
+  };
+  if (clip !== 'big') {
+    const one = file(clip === 'hover' ? 'hover.json' : 'center.json');
+    return one && { size: 'small', files: [one] };
+  }
+  const effect = file('effect.json');
+  if (effect) return { size: 'big', files: [effect, file('activate.json')].filter((f) => f !== null) };
+  const center = file('center.json');
+  return center && { size: 'big', files: [center] };
+}
+
+/** One outcome for a group: any failure fails it, else any stop stops it. */
+const outcomeOf = (results: PlayResult[]): PlayResult['outcome'] =>
+  results.some((r) => r.outcome === 'failed') ? 'failed' : results.some((r) => r.outcome === 'stopped') ? 'stopped' : 'ended';
+
+/**
+ * A react, drawn still (`ReactIcon`) and animated on top while `clip` plays. Works with any renderer: it only hands
+ * the renderer a host `<span>`, and the renderer mounts its own surface there (ThorVG a canvas, CSS its elements).
+ * Anything that stops a play (missing file, renderer refused, an exception) leaves the static icon; never throws.
+ */
+export function ReactionLottie({ reactKey, size, clip, loop = false, onDone }: ReactionLottieProps) {
+  const renderer = useReactionRenderer();
+  const host = useRef<HTMLSpanElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const done = useRef(onDone);
+  done.current = onDone;
+  const groupBase = useId();
+  const plays = useRef(0);
+
+  useEffect(() => {
+    const el = host.current;
+    if (!clip || !el) return;
+    const handles: PlayHandle[] = [];
+    let live = true;
+    const stopAll = () => {
+      for (const h of handles) {
+        try { h.stop(); } catch { logOnce('stop threw'); }
+      }
+    };
+    const fail = (reason: string | null) => {
+      if (reason) logOnce(reason);
+      stopAll();
+      done.current?.('failed');
+    };
+    try {
+      const plan = filesOf(reactKey, clip);
+      if (!plan) {
+        fail(`${reactKey}: no file for ${clip}`);
+        return;
+      }
+      const px = plan.size === 'big' ? BIG_PX : size;
+      const group = plan.size === 'big' ? `${groupBase}-${++plays.current}` : undefined;
+      for (const { file, src } of plan.files) {
+        const handle = renderer.play({ host: el, reactKey, file, src, width: px, height: px, loop, size: plan.size, ...(group && { group }) });
+        // Not played (reduced motion, cap, no renderer): not an error, the icon simply stays still.
+        if (!handle) {
+          fail(null);
+          return;
+        }
+        handles.push(handle);
+      }
+    } catch {
+      fail('play threw');
+      return;
+    }
+    setPlaying(true);
+    void Promise.all(handles.map((h) => h.done))
+      .then(outcomeOf, () => { logOnce('done rejected'); return 'failed' as const; })
+      .then((outcome) => {
+        // A play stopped by this component (clip change, unmount) is not reported: the caller asked for it.
+        if (!live) return;
+        setPlaying(false);
+        done.current?.(outcome);
+      });
+    return () => {
+      live = false;
+      stopAll();
+      setPlaying(false);
+    };
+  }, [renderer, reactKey, size, clip, loop, groupBase]);
+
+  const big = clip === 'big';
+  return (
+    <span className="chat-react-lottie">
+      <span style={playing ? { visibility: 'hidden' } : undefined}><ReactIcon reactKey={reactKey} size={size} /></span>
+      {clip && (
+        <span ref={host} className="chat-react-lottie-host" data-testid="reaction-lottie-host" aria-hidden="true" hidden={!playing}
+          style={{ width: big ? BIG_PX : size, height: big ? BIG_PX : size }} />
+      )}
+    </span>
+  );
+}
