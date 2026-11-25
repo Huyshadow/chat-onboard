@@ -79,7 +79,7 @@ The user picked A on 25 Nov.
 - Protocol (page → worker): `play { id, canvas: OffscreenCanvas, src, width, height, dpr, loop }`,
   `stop { id }`. Worker → page: `ended { id }`, `failed { id, reason }`. The canvas is transferred in `play`.
 - Animation data is fetched once per file in the worker and cached in memory (small: ~25 files × ≤ 200 KB).
-- Plays at **30 fps** (the files are 60 fps; Telegram Desktop also halves). Canvas pixel size = CSS size × dpr.
+- Plays at **60 fps**, every frame of the 60 fps files (product floor is 50 fps, so halving to 30 is not allowed). Canvas pixel size = CSS size × dpr.
 - Caps: at most **40 small** plays and **1 big** play (a new long press replaces the running big one) at
   once; beyond that a play is refused (`failed`) and the caller shows the static image. Realistic load is a few
   small plays plus at most one big: one person long-presses one emoji at a time. `prefers-reduced-motion: reduce` → no plays at all, static only.
@@ -154,7 +154,7 @@ The user picked A on 25 Nov.
 ### 5.7 Performance check
 - An e2e/bench page with 40 small `center` plays + 1 big long-press play at once, asserting over 5 s:
   no main-thread long task > 50 ms (PerformanceObserver `longtask`), page rAF ≥ 55 fps, and the workers
-  report ≥ 25 frames/s drawn per animation (counted in the worker, so dropped animation frames also fail).
+  report ≥ 50 frames/s drawn per animation (counted in the worker, so dropped animation frames also fail).
   Note: the 23 Nov bench used 4 workers and 64 px cells and counted frame events, so it is a best case.
   Runs in the desktop build.
 

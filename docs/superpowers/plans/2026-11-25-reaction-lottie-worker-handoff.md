@@ -86,11 +86,11 @@ master file is `~/Downloads/Sequence-Chat Diagram for Onboard v2_final.drawio.xm
 | 1 | T4 assets: `frontend/scripts/import-reaction-assets.mjs` (mapping like→02, heart→01, haha→07, wow→14, sad→12, angry→11 from `~/Desktop/Onboarding_Project/telegram-lottie-v7.4.4/reactions/json` + `idle.webp`), gitignore `frontend/src/renderer/assets/reactions/`, `reactionAsset(key, file)` via `import.meta.glob`, static images in pill/picker/dialog | — |
 | 1 | T6 engine: playedRev, unplayed, markPlayed, hydrate request, contract comment; reference tests | — |
 | 1 | T7 durable: SQLite v6 + IDB v4 + `markReactionPlayed` + insert baseline; contract tests | — |
-| 2 | T2 worker (`DotLottie` + bundled wasm, 30 fps, frame counts) + CSP change | T1 |
+| 2 | T2 worker (`DotLottie` + bundled wasm, 60 fps, frame counts) + CSP change | T1 |
 | 2 | T3 `<ReactionLottie>` component (static image + transient canvas, fallback on any failure) | T1, T4 |
 | 3 | T5 sender UI: hover loop, click small, long press 400 ms big (swallow the following click; keyboard = click) | T3 |
 | 3 | T8 receiver UI + plumbing: `ChatViewReacts.unplayed`, `RowActions.markReactionPlayed` through desktop (utilityProcess port) and browser (chat.worker), play on pill visible ∧ `seen()` | T3, T6, T7 |
-| 3 | T9 perf e2e: 40 small + 1 big for 5 s; no long task > 50 ms, rAF ≥ 55, worker ≥ 25 fps each; skip when assets missing | T2, T3 |
+| 3 | T9 perf e2e: 40 small + 1 big for 5 s; no long task > 50 ms, rAF ≥ 55, worker ≥ 50 fps each; skip when assets missing | T2, T3 |
 
 Parallel agents: give each its own worktree branch off `feat/reaction-lottie-worker` and merge back per wave.
 Per CLAUDE.md: stacked draft PRs per task/branch by default; run `gh pr list --head <branch>` first; never predict

@@ -23,7 +23,7 @@ All paths below are relative to `frontend/` unless they start with `docs/` or `r
 
 - CSP: only change is `'wasm-unsafe-eval'` added to `script-src`. No `blob:` worker, no CDN wasm.
 - Workers load like `search-client.ts`: `?worker&url` + `trustedWorkerUrl`, `{ type: 'module' }`.
-- Pool of **2** workers, lazily started, round-robin per play. Caps: **40 small**, **1 big** group. Animation at **30 fps**.
+- Pool of **2** workers, lazily started, round-robin per play. Caps: **40 small**, **1 big** group. Animation at **60 fps**.
 - Canvas pixel size = CSS size × `devicePixelRatio`.
 - `prefers-reduced-motion: reduce` → no plays, static image only.
 - Long press = **400 ms**; the tap is sent at the 400 ms mark; the following pointer up / click is swallowed.
@@ -74,7 +74,7 @@ All paths below are relative to `frontend/` unless they start with `docs/` or `r
 | `src/renderer/features/chat/adapters/reaction-anim/protocol.ts` (new) | T1 | Page↔worker message types (zod `WorkerReply`) |
 | `src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer.ts` (new) | T1 | `ThorvgWorkerRenderer` (default): pool, caps, reduced motion |
 | `src/renderer/features/chat/presentation/reactions/renderer-context.tsx` (new) | T1 | `ReactionRendererContext`, `useReactionRenderer()` |
-| `src/renderer/features/chat/adapters/reaction-anim/reaction-lottie.worker.ts` (new) | T2 | `DotLottie` + bundled wasm, 30 fps loop, frame counts |
+| `src/renderer/features/chat/adapters/reaction-anim/reaction-lottie.worker.ts` (new) | T2 | `DotLottie` + bundled wasm, 60 fps loop, frame counts |
 | `src/renderer/lib/trusted-worker.ts` | T2 | Policy allows every URL passed through the factory |
 | `src/main/adapters/security/csp.ts` | T2 | `'wasm-unsafe-eval'` in `script-src` |
 | `scripts/import-reaction-assets.mjs` (new), `.gitignore` | T4 | Copy Telegram stand-ins into the gitignored folder |
@@ -307,7 +307,7 @@ interface, created by one factory, so a renderer can be swapped without touching
 - Worker: `import wasmUrl from '@lottiefiles/dotlottie-web/dist/dotlottie-player.wasm?url'` (check the package's
   exports map for the right specifier); `DotLottie.setWasmUrl(wasmUrl)` once. Per `play`: fetch `src` (cache text per
   src in a `Map`), `new DotLottie({ canvas, data, autoplay: false, loop: false })`, size the canvas to
-  `width × height` (already × dpr), then drive frames itself at 30 fps (`setTimeout` 33 ms loop calling `setFrame`
+  `width × height` (already × dpr), then drive frames itself at 60 fps (`setTimeout` ~16.7 ms loop calling `setFrame`
   from elapsed time × the file's frame rate; read the d.ts for exact method names), counting drawn frames. On the last
   frame: loop → restart, else post `ended`. `stop` → destroy + post `ended`. Any throw → `failed { reason }` + destroy.
 - `createWorkerUrlFactory`: keep one policy, but its `createScriptURL` accepts an input if it matches **any** URL that
@@ -413,7 +413,7 @@ signal; CSS next to the existing `.chat-frame-*` rules. Test: `tests/component/f
   the same spec benchmarks the later CSS renderer; parametrize the spec over the registered kinds (today only
   `thorvg-worker`; `css` is skipped until registered) and print one result line per kind.
 - Assert over 5 s: no `longtask` entry > 50 ms (PerformanceObserver), page rAF ≥ 55 fps, and each play's
-  `PlayResult` (stop all at 5 s) has `frames / (ms/1000) ≥ 25`. `test.skip` with message
+  `PlayResult` (stop all at 5 s) has `frames / (ms/1000) ≥ 50`. `test.skip` with message
   `"no reaction assets: run pnpm assets:reactions"` when `reactionAsset('like','center.json')` is null.
 - [ ] **Step 1:** write the spec. **Step 2:** `rm -rf .vite out .run && pnpm e2e:reaction -- animation-load` (clean build first);
   record numbers. **Step 3:** confirm `animation-baseline.spec.ts`, `dal-ui-thread.spec.ts`, `offline-catchup.spec.ts`
