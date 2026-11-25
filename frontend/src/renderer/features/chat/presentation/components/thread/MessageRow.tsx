@@ -85,7 +85,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
       )}
       <div className="chat-stack">
         <div className="chat-bubble" data-spotlight={spotlit || undefined}
-          onAnimationEnd={(e) => { if (e.target === e.currentTarget && e.animationName === 'chat-spot-ring') setSpotlit(false); }}>
+          onAnimationEnd={(e) => { if (e.target === e.currentTarget && e.animationName === 'chat-spot-halo') setSpotlit(false); }}>
           <span className={named ? 'chat-meta chat-sender' : 'chat-meta chat-sender sr-only'}>{m.mine ? 'You' : m.sender}</span>
           {m.attachment?.kind === 'media' && (
             <AttachmentView attachment={m.attachment.attachment} state={m.state} onlineEpoch={onlineEpoch} progress={progress} onSave={(mediaId) => actions.save?.(mediaId, m.attachment!.attachment.name)} onLoad={actions.onMediaLoad ?? noop} urlFor={actions.mediaUrl} saveLabel={actions.saveLabel} />

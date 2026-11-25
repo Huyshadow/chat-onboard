@@ -252,10 +252,11 @@ describe('a received long press puts the message in the spotlight', () => {
     expect(bubble.hasAttribute('data-spotlight')).toBe(false);
     showPill(1);
     expect(bubble.hasAttribute('data-spotlight')).toBe(true);
-    // The pop ends first: still lit until the ring is done.
-    fireEvent.animationEnd(bubble, { animationName: 'chat-spot-pop' });
+    // The spring and the sheen end first: still lit until the halo is done.
+    fireEvent.animationEnd(bubble, { animationName: 'chat-spot-spring' });
+    fireEvent.animationEnd(bubble, { animationName: 'chat-spot-sheen' });
     expect(bubble.hasAttribute('data-spotlight')).toBe(true);
-    fireEvent.animationEnd(bubble, { animationName: 'chat-spot-ring' });
+    fireEvent.animationEnd(bubble, { animationName: 'chat-spot-halo' });
     expect(bubble.hasAttribute('data-spotlight')).toBe(false);
   });
 });
