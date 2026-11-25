@@ -59,7 +59,8 @@ export const ChatSnapshot = z
     convs: z.array(ConvMeta).max(MAX_DAL_CONVS),
     outbox: z.array(OutboxEntry).max(MAX_DAL_OUTBOX),
     lastClientId: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-    recentRequests: z.array(z.tuple([z.uuid(), ClientMsgId])).max(RECENT_REQUESTS),
+    // Keyed by an attach's request key (a uuid) or by the clientMsgId a text send was drawn with (newId).
+    recentRequests: z.array(z.tuple([z.union([z.uuid(), ClientMsgId]), ClientMsgId])).max(RECENT_REQUESTS),
   })
   .strict();
 export type ChatSnapshot = z.infer<typeof ChatSnapshot>;

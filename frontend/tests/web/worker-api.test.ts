@@ -112,13 +112,6 @@ describe('worker chat api', () => {
     expect((await api.snapshot(1)).messages.map((m) => [m.key, m.state])).toEqual([['1:1', 'sent'], ['p1', 'sent'], ['1:3', 'sent']]);
   });
 
-  it('keeps the request key of a send of mine, so the page can match the bubble it drew on Send', async () => {
-    const { worker, api } = setup();
-    worker.emit(snapshotMessage([{ ...pendingView('p1'), requestKey: 'rk-1' }]));
-    worker.emit({ type: 'delta', upsert: [{ ...view(stored(2)), key: 'p1', sender: 'alice', requestKey: 'rk-1' }], remove: [] });
-    expect((await api.snapshot(1)).messages.map((m) => [m.key, m.state, m.requestKey])).toEqual([['p1', 'sent', 'rk-1']]);
-  });
-
   it('drops removed keys', async () => {
     const { worker, api } = setup();
     worker.emit(snapshotMessage([view(stored(1)), pendingView('p1')]));
@@ -184,7 +177,7 @@ describe('worker chat api', () => {
   it('posts an action with an id and resolves the local view once the worker replies ok', async () => {
     const { worker, api } = setup();
     worker.emit(snapshotMessage([view(stored(1))]));
-    const action = { type: 'send', convId: 1, body: 'hi', requestKey: 'k1' } as const;
+    const action = { type: 'send', convId: 1, body: 'hi', clientMsgId: 'p1' } as const;
     const result = api.action(action, 1);
     expect(worker.posted).toHaveLength(1);
     const posted = worker.posted[0] as Extract<ToWorker, { type: 'action' }>;
@@ -192,6 +185,19 @@ describe('worker chat api', () => {
     worker.emit({ type: 'delta', upsert: [pendingView('p1')], remove: [] });
     worker.emit({ type: 'reply', id: posted.id, ok: true });
     expect((await result).messages.map((m) => m.key)).toEqual(['1:1', 'p1']);
+  });
+
+  it('asks the worker for a text send\'s id, then sends under it and answers with the id the text went under', async () => {
+    const { worker, api } = setup();
+    const minted = api.newId();
+    const asked = worker.posted[0] as Extract<ToWorker, { type: 'action' }>;
+    expect(asked.action).toEqual({ type: 'newId' });
+    worker.emit({ type: 'reply', id: asked.id, ok: true, clientMsgId: '5000' });
+    expect(await minted).toBe('5000');
+    const sent = api.send({ type: 'send', convId: 1, body: 'hi', clientMsgId: '5000' }, 1);
+    const { id } = worker.posted[1] as Extract<ToWorker, { type: 'action' }>;
+    worker.emit({ type: 'reply', id, ok: true, clientMsgId: '5001' });
+    expect((await sent).clientMsgId).toBe('5001');
   });
 
   it('rejects with the worker error when a reply is not ok', async () => {

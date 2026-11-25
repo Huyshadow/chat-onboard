@@ -41,9 +41,8 @@ describe('chat view model', () => {
     expect(rowKey(sent(17))).toBe('s:17');
   });
 
-  it('keys a bubble drawn at Send by its request key, then by the client id it is given', () => {
-    expect(rowKey({ seq: null, clientMsgId: null, localKey: 'k1' })).toBe('l:k1');
-    expect(rowKey({ seq: null, clientMsgId: '17', localKey: 'k1' })).toBe(rowKey(pending('17')));
+  it('keys a bubble drawn at Send by its client id, as the saved row is keyed', () => {
+    expect(rowKey({ seq: null, clientMsgId: '17' })).toBe(rowKey(pending('17')));
   });
 
   it('prepends an older page without duplicates', () => {

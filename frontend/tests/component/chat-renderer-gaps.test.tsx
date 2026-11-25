@@ -58,7 +58,7 @@ describe('ChatPanel controls', () => {
 
   it('the Send button sends the trimmed draft', async () => {
     signedIn();
-    api.chat.send.mockResolvedValue(ok({ seq: 1 } as never));
+    api.chat.send.mockResolvedValue(ok({ clientMsgId: '9001' }));
     render(<ChatPanel access={desktopAccess()} />);
     await openConversation();
     fireEvent.change(composer(), { target: { value: '  hello  ' } });

@@ -18,6 +18,8 @@ function fakeApi() {
   const api: WorkerChatApi = {
     snapshot: async () => SIGNED_OUT,
     action: async () => SIGNED_OUT,
+    newId: async () => '1',
+    send: async () => ({ snapshot: SIGNED_OUT, clientMsgId: '1' }),
     loaded: () => [],
     useHere,
     titleCache: () => ({ save: () => undefined, load: () => [] }),

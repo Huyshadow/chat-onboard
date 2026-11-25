@@ -6,7 +6,8 @@ type OpTable = { [C in PortChannel as C['name']]: (req: RequestOut<C>) => ChatOp
 
 /** The commands reach the chat process over the brokered port: the request → op mapping, kept apart from the runtime. */
 export const PORT_OPS: OpTable = {
-  'chat:send': (req) => ({ op: 'send', convId: req.convId, body: req.body, requestKey: req.requestKey }),
+  'chat:newId': () => ({ op: 'newId' }),
+  'chat:send': (req) => ({ op: 'send', convId: req.convId, body: req.body, clientMsgId: req.clientMsgId }),
   'chat:markRead': (req) => ({ op: 'markRead', convId: req.convId }),
   'chat:receipts': (req) => ({ op: 'receipts', convId: req.convId }),
   'chat:react': (req) => ({ op: 'react', convId: req.convId, seq: req.seq, reactId: req.reactId }),

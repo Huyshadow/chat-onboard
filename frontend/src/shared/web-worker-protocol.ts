@@ -17,7 +17,8 @@ const TitleRow = z.object({
 
 const WorkerAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('configure'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
-  z.object({ type: z.literal('send'), convId: Id, body: Text(MAX_CHAT_BODY), requestKey: Text(64) }),
+  z.object({ type: z.literal('newId') }),
+  z.object({ type: z.literal('send'), convId: Id, body: Text(MAX_CHAT_BODY), clientMsgId: Text(64) }),
   z.object({
     type: z.literal('sendFile'), convId: Id, body: z.string().check(z.maxLength(MAX_CHAT_BODY)), requestKey: Text(64),
     // Size limits are the Worker's to refuse with a code; a file that fails here would get no reply at all.
@@ -67,7 +68,8 @@ export type FromWorker =
   | { type: 'snapshot'; snapshot: ChatViewSnapshot; byConv: Record<string, ChatViewMessage[]> }
   | { type: 'delta'; upsert: ChatViewMessage[]; remove: string[]; conversations?: number[] }
   | { type: 'status'; state: WorkerStatus; node?: string | null; message?: string }
-  | { type: 'reply'; id: number; ok: boolean; error?: string }
+  /** `clientMsgId` answers `newId`, and a send: the id the text went under. */
+  | { type: 'reply'; id: number; ok: boolean; error?: string; clientMsgId?: string }
   /** Chunks of an attachment's upload the media service has so far, out of `total`; one post per chunk. */
   | { type: 'progress'; clientMsgId: string; done: number; total: number }
   // What a message's reacts show changed (multi-react): the page merges it into the message it shows.
@@ -90,7 +92,7 @@ export const FromWorker = z.discriminatedUnion('type', [
     node: z.optional(z.nullable(z.string())),
     message: z.optional(z.string()),
   }),
-  z.object({ type: z.literal('reply'), id: z.number().check(z.int(), z.minimum(0)), ok: z.boolean(), error: z.optional(z.string()) }),
+  z.object({ type: z.literal('reply'), id: z.number().check(z.int(), z.minimum(0)), ok: z.boolean(), error: z.optional(z.string()), clientMsgId: z.optional(Text(64)) }),
   z.object({ type: z.literal('progress'), clientMsgId: Text(64), done: z.number().check(z.int(), z.minimum(0)), total: z.number().check(z.int(), z.minimum(0)) }),
   z.object({
     type: z.literal('messageReacts'), convId: Id, seq: Id,

@@ -122,7 +122,7 @@ describe('browser WebBody', () => {
     presence,
   });
   const mount = (presence: DirectoryPort['presence']) => {
-    const access = createBrowserChatAccess({ snapshot: async () => snapshot, action: async () => snapshot, loaded: () => [] });
+    const access = createBrowserChatAccess({ snapshot: async () => snapshot, action: async () => snapshot, newId: async () => '1', send: async () => ({ snapshot, clientMsgId: '1' }), loaded: () => [] });
     render(<WebChat createDirectory={() => directory(presence)} access={access} auth={auth} pollMs={60_000} />);
   };
   const failing: DirectoryPort['presence'] = async () => ({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE' } });

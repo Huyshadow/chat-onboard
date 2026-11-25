@@ -83,9 +83,8 @@ export function useConversationMessages({
   const loadOlder = useCallback(() => coordinator.current?.loadOlder() ?? Promise.resolve(), []);
   const local = useMemo<LocalSends>(
     () => ({
-      sending: (requestKey, body) => coordinator.current?.sending(requestKey, body),
-      saved: (requestKey, clientMsgId) => coordinator.current?.saved(requestKey, clientMsgId),
-      refused: (requestKey) => coordinator.current?.refused(requestKey),
+      sending: (clientMsgId, body) => coordinator.current?.sending(clientMsgId, body),
+      refused: (clientMsgId) => coordinator.current?.refused(clientMsgId),
     }),
     [],
   );

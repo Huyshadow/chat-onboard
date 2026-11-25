@@ -207,12 +207,22 @@ export const chatMessages = defineChannel({
   log: ['convId'],
 });
 
+// client_msg_id for a text send, minted by the chat process from the server clock (Chat PC's scheme) before the page
+// draws the bubble: Zalo PC builds the row with its client id first, then draws it, then saves and sends it.
+export const chatNewId = defineChannel({
+  name: CHANNELS.chatNewId,
+  request: z.undefined(),
+  response: z.object({ clientMsgId: ClientMsgId }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: [],
+});
+
 export const chatSend = defineChannel({
   name: CHANNELS.chatSend,
-  // The page picks a request key once per draft: a send it saw time out may still have gone through, and
-  // pressing Enter again must reuse the key so the chat process answers with the id it already minted.
-  // client_msg_id itself is minted there, from the server clock (Chat PC's scheme).
-  request: z.object({ convId: ConvId, body: z.string().trim().min(1).max(MAX_CHAT_BODY), requestKey: z.uuid() }).strict(),
+  // The page keeps the id once per draft: a send it saw time out may still have gone through, and pressing Enter
+  // again must repeat the id so the chat process answers with it instead of queueing a second message.
+  request: z.object({ convId: ConvId, body: z.string().trim().min(1).max(MAX_CHAT_BODY), clientMsgId: ClientMsgId }).strict(),
   response: z.object({ clientMsgId: ClientMsgId }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,

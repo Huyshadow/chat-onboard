@@ -81,6 +81,15 @@ function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore
   return { runtime, ask, posts, sent, openStore, stores, clients, settle, replies, start, logs, client: () => client };
 }
 
+/** The page's newId: the id a text send is drawn and sent with. Its answer leaves the replies, so a test reads only its sends'. */
+async function newId(t: Pick<ReturnType<typeof setup>, 'ask' | 'posts' | 'settle'>): Promise<string> {
+  t.ask('newId', { op: 'newId' });
+  await t.settle();
+  const at = t.posts.findIndex((p) => p.type === 'reply' && p.requestId === 'newId');
+  const [reply] = t.posts.splice(at, 1) as Extract<FromChat, { type: 'reply' }>[];
+  return (reply!.data as { clientMsgId: string }).clientMsgId;
+}
+
 describe('chat runtime', () => {
   it('reports offline and logs when the store cannot be opened, and keeps answering', async () => {
     const posts: FromChat[] = [];
@@ -273,7 +282,9 @@ describe('chat runtime', () => {
       await t.settle();
       return t.replies().find((r) => r.requestId === requestId);
     };
-    expect(await ask('s', { op: 'send', convId: 1, body: 'hi', requestKey: KEY })).toMatchObject({ ok: true, data: { clientMsgId: '7000' } });
+    expect(await ask('n', { op: 'newId' })).toMatchObject({ ok: true, data: { clientMsgId: '7000' } });
+    expect(t.client().engine.outbox.size).toBe(0);
+    expect(await ask('s', { op: 'send', convId: 1, body: 'hi', clientMsgId: '7000' })).toMatchObject({ ok: true, data: { clientMsgId: '7000' } });
     expect([...t.client().engine.outbox.keys()]).toEqual(['7000']);
     expect(await ask('m', { op: 'markRead', convId: 1 })).toMatchObject({ ok: true, data: { readSeq: 0 } });
     expect(await ask('r', { op: 'retry', clientMsgId: '7000' })).toMatchObject({ ok: true, data: { retried: false } });
@@ -285,8 +296,8 @@ describe('chat runtime', () => {
 });
 
 describe('chat runtime client ids', () => {
-  const send = (t: ReturnType<typeof setup>, requestId: string, requestKey = KEY) =>
-    t.ask(requestId, { op: 'send', convId: 1, body: 'hi', requestKey });
+  const send = (t: ReturnType<typeof setup>, requestId: string, clientMsgId: string) =>
+    t.ask(requestId, { op: 'send', convId: 1, body: 'hi', clientMsgId });
   const sends = (t: ReturnType<typeof setup>) => t.sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload as { client_msg_id: string });
 
   it('mints the client id from the server clock it learned from a delivered message', async () => {
@@ -295,17 +306,18 @@ describe('chat runtime client ids', () => {
     await t.start();
     t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 61_000 });
     now = 1_500;
-    send(t, 'r');
+    send(t, 'r', await newId(t));
     await t.settle();
     expect(t.replies()[0]).toMatchObject({ ok: true, data: { clientMsgId: '61500' } });
     expect(sends(t).map((p) => p.client_msg_id)).toEqual(['61500']);
   });
 
-  it('answers a repeated request key with the same id and sends once', async () => {
+  it('answers a repeated id with the same id and sends once', async () => {
     const t = setup({ now: () => 5_000 });
     await t.start();
-    send(t, 'a');
-    send(t, 'b');
+    const id = await newId(t);
+    send(t, 'a', id);
+    send(t, 'b', id);
     await t.settle();
     expect(t.replies().map((r) => (r.data as { clientMsgId: string }).clientMsgId)).toEqual(['5000', '5000']);
     expect(sends(t)).toHaveLength(1);
@@ -323,14 +335,15 @@ describe('chat runtime client ids', () => {
     await t.start();
 
     failNextSave = true;
-    send(t, 'first');
+    const id = await newId(t);
+    send(t, 'first', id);
     await t.settle();
     expect(t.replies()[0]).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
     expect(sends(t).map((p) => p.client_msg_id)).toEqual(['5000']);
     expect(t.client().engine.outbox.has('5000')).toBe(true);
     expect(t.client().engine.notSaved('5000')).toBe(true);
 
-    send(t, 'retry');
+    send(t, 'retry', id);
     await t.settle();
     expect(t.replies()[1]).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
     expect(sends(t).map((p) => p.client_msg_id)).toEqual(['5000']);
@@ -366,7 +379,7 @@ describe('chat runtime client ids', () => {
     const t = setup({ now: () => 5_000, store });
     await t.start();
 
-    send(t, 'first');
+    send(t, 'first', await newId(t));
     await t.settle();
     failAppend = true;
     failSave = true;
@@ -374,7 +387,7 @@ describe('chat runtime client ids', () => {
     await t.settle();
     expect(t.sent.filter((frame) => frame.type === FrameType.Sync)).toContainEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } });
     expect(disk.outbox.has('5000')).toBe(true);
-    expect(disk.ids.recent.get(KEY)).toBe('5000');
+    expect(disk.ids.recent.get('5000')).toBe('5000');
 
     t.runtime.handle({ type: 'stop' });
     await t.settle();
@@ -389,20 +402,20 @@ describe('chat runtime client ids', () => {
     await t.settle();
     expect(diskMessages).toEqual([expect.objectContaining({ convId: 1, seq: 1, serverMsgId: 'srv-1' })]);
     expect(disk.convs.get(1)?.cursor).toBe(1);
-    send(t, 'same-request');
+    send(t, 'same-request', '5000');
     await t.settle();
     expect(t.replies().at(-1)).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
     expect(sends(t).map((item) => item.client_msg_id)).toEqual(['5000', '5000']);
     expect(disk.ids.last).toBe(5_000);
   });
 
-  it('still recognises a request key after its message was ACKed and left the outbox', async () => {
+  it('still recognises an id after its message was ACKed and left the outbox', async () => {
     const t = setup({ now: () => 5_000 });
     await t.start();
-    send(t, 'a');
+    send(t, 'a', await newId(t));
     await t.settle();
     t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, seq: 1, ts: 5_010 });
-    send(t, 'b');
+    send(t, 'b', '5000');
     await t.settle();
     expect((t.replies()[1]!.data as { clientMsgId: string }).clientMsgId).toBe('5000');
     expect(sends(t)).toHaveLength(1);
@@ -416,7 +429,7 @@ describe('chat runtime client ids', () => {
     const t = setup({ now: () => 5_000, store });
     store.save.mockImplementation(async (snapshot) => (saves.push({ last: snapshot.ids.last, sendsSoFar: sends(t).length }), { ok: true }));
     await t.start();
-    send(t, 'a');
+    send(t, 'a', await newId(t));
     await t.settle();
     expect(sends(t)).toHaveLength(1);
     expect(saves.some((x) => x.last === 5_000)).toBe(true);
@@ -427,7 +440,7 @@ describe('chat runtime client ids', () => {
     store.ids.last = 9_000;
     const t = setup({ now: () => 1_000, store });
     await t.start();
-    send(t, 'a');
+    send(t, 'a', await newId(t));
     await t.settle();
     expect(sends(t).map((p) => p.client_msg_id)).toEqual(['9001']);
   });
@@ -435,7 +448,7 @@ describe('chat runtime client ids', () => {
   it('dates a pending message by its server-clock id', async () => {
     const t = setup({ now: () => 5_000 });
     await t.start();
-    send(t, 'a');
+    send(t, 'a', await newId(t));
     await t.settle();
     expect(t.client().engine.outbox.get('5000')).toMatchObject({ clientMsgId: '5000', ts: 5_000 });
   });
@@ -445,7 +458,7 @@ describe('chat runtime send stages', () => {
   it('logs every stage of a send under its client id, and never the body', async () => {
     const t = setup({ now: () => 5_000 });
     await t.start();
-    t.ask('r', { op: 'send', convId: 1, body: 'secret words', requestKey: KEY });
+    t.ask('r', { op: 'send', convId: 1, body: 'secret words', clientMsgId: await newId(t) });
     await t.settle();
     t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, seq: 3, ts: 5_010 });
     const stages = t.logs().filter((l) => l.event === 'chat.send_stage');
@@ -496,7 +509,7 @@ describe('chat runtime renderer port', () => {
     await t.start();
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    p.request('q1', 'chat:send', { convId: 1, body: '   ', requestKey: KEY });
+    p.request('q1', 'chat:send', { convId: 1, body: '   ', clientMsgId: '5000' });
     await t.settle();
     expect(p.replies[0]!.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
     expect(t.sent.filter((s) => s.type === FrameType.Send)).toEqual([]);
@@ -524,17 +537,20 @@ describe('chat runtime renderer port', () => {
     expect(p.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_NOT_CONFIGURED', message: 'Chat is not set up', retryable: false }, correlationId: CID });
   });
 
-  it('a send retried on the other path gets the same client id: the request key lives below both', async () => {
+  it('a send retried on the other path gets the same client id: the id lives below both', async () => {
     const t = setup({ now: () => 1_792_487_376_881 });
     await t.start();
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    p.request('q1', 'chat:send', { convId: 1, body: 'once', requestKey: KEY });
+    p.request('q0', 'chat:newId', undefined);
     await t.settle();
-    t.ask('r', { op: 'send', convId: 1, body: 'once', requestKey: KEY });
+    const minted = (p.replies[0]!.result as { data: { clientMsgId: string } }).data.clientMsgId;
+    p.request('q1', 'chat:send', { convId: 1, body: 'once', clientMsgId: minted });
     await t.settle();
-    const viaPort = (p.replies[0]!.result as { data: { clientMsgId: string } }).data.clientMsgId;
-    expect(t.replies()[0]!.data).toEqual({ clientMsgId: viaPort });
+    t.ask('r', { op: 'send', convId: 1, body: 'once', clientMsgId: minted });
+    await t.settle();
+    expect(p.replies[1]!.result).toMatchObject({ ok: true, data: { clientMsgId: minted } });
+    expect(t.replies()[0]!.data).toEqual({ clientMsgId: minted });
     expect(t.sent.filter((s) => s.type === FrameType.Send)).toHaveLength(1);
   });
 
@@ -543,7 +559,7 @@ describe('chat runtime renderer port', () => {
     await t.start();
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    p.request('q1', 'chat:send', { convId: 4, body: 'queued first', requestKey: KEY });
+    p.request('q1', 'chat:send', { convId: 4, body: 'queued first', clientMsgId: await newId(t) });
     t.ask('r', { op: 'markRead', convId: 4 });
     await t.settle();
     expect(t.replies()[0]).toMatchObject({ requestId: 'r', ok: true });
@@ -598,7 +614,7 @@ describe('chat runtime: status posts (P3)', () => {
     const e = t.client().engine;
     for (let seq = 1; seq <= 10; seq++) e.handle(FrameType.Deliver, { conv_id: 1, seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: seq });
     expect(statuses()).toBe(before);
-    t.ask('s', { op: 'send', convId: 1, body: 'hi', requestKey: KEY });
+    t.ask('s', { op: 'send', convId: 1, body: 'hi', clientMsgId: await newId(t) });
     await t.settle();
     expect(t.posts.filter((p) => p.type === 'status').at(-1)).toMatchObject({ pending: 1 });
     expect(statuses()).toBe(before + 1);
@@ -685,7 +701,7 @@ describe('chat runtime over a real DAL link', () => {
     const port = await t.begin();
     const page = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [page.port]);
-    page.request('q1', 'chat:send', { convId: 1, body: 'hi', requestKey: KEY });
+    page.request('q1', 'chat:send', { convId: 1, body: 'hi', clientMsgId: '5000' });
     port.kill();
     await t.ticks();
     expect(page.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true }, correlationId: CID });
@@ -856,7 +872,7 @@ describe('chat runtime: failures it must survive and log', () => {
     store.save.mockImplementation(async () => ({ ok: false }));
     const t = setup({ store });
     await t.start();
-    t.ask('send', { op: 'send', convId: 1, body: 'pending', requestKey: KEY });
+    t.ask('send', { op: 'send', convId: 1, body: 'pending', clientMsgId: await newId(t) });
     await t.settle();
     t.runtime.handle({ type: 'stop' });
     await t.settle();

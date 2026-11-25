@@ -21,11 +21,6 @@ export interface ChatViewMessage {
   attachment: ChatViewAttachment | null;
   /** The message's reacts (multi-react): every member's taps per react, as this device shows them. */
   reacts?: ChatViewReacts;
-  /**
-   * The composer's key for a send of mine, while the Worker still remembers it: the bubble drawn on Send, its saved
-   * row and its sent row all carry it, so the page keeps one row for them instead of swapping it under the reader.
-   */
-  requestKey?: string;
 }
 
 /**
@@ -74,7 +69,9 @@ export interface ChatViewSnapshot {
 
 export type ChatViewAction =
   | { type: 'configure'; user: string }
-  | { type: 'send'; convId: number; body: string; requestKey: string }
+  /** Mints the clientMsgId a text send is drawn and sent with (Zalo PC builds the row with its id before it draws it). */
+  | { type: 'newId' }
+  | { type: 'send'; convId: number; body: string; clientMsgId: string }
   /** `body` is the caption and may be empty. The `File` crosses to the Worker by structured clone. */
   | { type: 'sendFile'; convId: number; body: string; requestKey: string; file: File }
   | { type: 'retry'; clientMsgId: string }

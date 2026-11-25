@@ -7,6 +7,8 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
     kind: 'browser',
     snapshot: (convId) => api.snapshot(convId),
     action: (action, convId) => api.action(action, convId),
+    newId: () => api.newId(),
+    send: (action, convId) => api.send(action, convId),
     loaded: () => api.loaded(),
     ...(api.markRead && { markRead: (convId) => api.markRead!(convId) }),
     ...(api.onProgress && { onProgress: (cb) => api.onProgress!(cb) }),

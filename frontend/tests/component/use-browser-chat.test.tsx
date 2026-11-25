@@ -14,7 +14,7 @@ function deferred<T>() {
 
 function access(answer: (convId: number | undefined) => Promise<ChatViewSnapshot> = async () => snapshotOf('alice')) {
   const snapshot = vi.fn(answer);
-  const port: BrowserChatAccess = { kind: 'browser', snapshot, action: vi.fn(async () => snapshotOf('alice')), loaded: () => [] };
+  const port: BrowserChatAccess = { kind: 'browser', snapshot, action: vi.fn(async () => snapshotOf('alice')), newId: async () => '1', send: async () => ({ snapshot: snapshotOf('alice'), clientMsgId: '1' }), loaded: () => [] };
   return { port, snapshot };
 }
 

@@ -581,7 +581,7 @@ describe('runtime: retry on a server that shares no files (C5)', () => {
     await t.settle();
     expect(t.posts.find((p) => p.type === 'reply' && p.requestId === 'r')).toMatchObject({ ok: true, data: { retried: false } });
     expect(t.client().engine.outbox.get('p')!.state).toBe('failed');
-    t.ask('s', { op: 'send', convId: 1, body: 'after', requestKey: '99999999-0000-4000-8000-0000000000bb' });
+    t.ask('s', { op: 'send', convId: 1, body: 'after', clientMsgId: '2' });
     await t.settle();
     expect(t.sends()).toContainEqual(expect.objectContaining({ body: 'after' }));
   });

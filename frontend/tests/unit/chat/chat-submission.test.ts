@@ -152,3 +152,65 @@ describe('message submission', () => {
     expect(engine.notSaved(clientMsgId)).toBe(true);
   });
 });
+
+describe('text send: the id comes before the bubble (Zalo PC)', () => {
+  it('mints the id without queueing anything, then sends under it', async () => {
+    const t = setup();
+    const clientMsgId = t.submission.newId();
+    expect(clientMsgId).toBe('5000');
+    expect(t.ids.last).toBe(5_000);
+    expect(t.queued).toHaveLength(0);
+    await expect(t.submission.send({ clientMsgId, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '5000' });
+    expect(t.queued.map((entry) => [entry.clientMsgId, entry.ts])).toEqual([['5000', 5_000]]);
+    expect(t.ids.recent.get('5000')).toBe('5000');
+  });
+
+  it('answers a repeated id with the same id and queues once, during the save and after it', async () => {
+    let release!: (saved: boolean) => void;
+    const gate = new Promise<boolean>((resolve) => { release = resolve; });
+    const t = setup({ queue: () => gate });
+    const clientMsgId = t.submission.newId();
+    const first = t.submission.send({ clientMsgId, convId: 1, body: 'hello' });
+    const again = t.submission.send({ clientMsgId, convId: 1, body: 'hello' });
+    release(true);
+    await expect(first).resolves.toEqual({ clientMsgId });
+    await expect(again).resolves.toEqual({ clientMsgId });
+    await expect(t.submission.send({ clientMsgId, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId });
+    expect(t.queued).toHaveLength(1);
+  });
+
+  it('a restored id answers as already sent', async () => {
+    const t = setup({ last: 7_000, recent: new Map([['7000', '7000']]) });
+    await expect(t.submission.send({ clientMsgId: '7000', convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '7000' });
+    expect(t.queued).toHaveLength(0);
+  });
+
+  it('never puts an id it did not mint on the wire: the text goes under a new one, and a retry answers with it', async () => {
+    const t = setup({ last: 9_000, now: () => 1_000 });
+    await expect(t.submission.send({ clientMsgId: '6000', convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '9001' });
+    await expect(t.submission.send({ clientMsgId: '6000', convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '9001' });
+    expect(t.queued.map((entry) => entry.clientMsgId)).toEqual(['9001']);
+    expect(t.ids.recent.get('6000')).toBe('9001');
+  });
+
+  it('an id the engine refused outright can be sent again under the same id', async () => {
+    let refuse = true;
+    const ids = { last: 0, recent: new Map<string, string>() };
+    const queued: string[] = [];
+    const submission = createMessageSubmission({
+      clock: createClientIdClock({ now: () => 5_000, last: 0 }),
+      ids,
+      recentLimit: RECENT_REQUESTS,
+      queue: async (entry, refused) => {
+        if (refuse) { refuse = false; refused(); throw new StorageFull(); }
+        queued.push(entry.clientMsgId);
+        return true;
+      },
+    });
+    const clientMsgId = submission.newId();
+    await expect(submission.send({ clientMsgId, convId: 1, body: 'hello' })).rejects.toBeInstanceOf(StorageFull);
+    expect(ids.recent.has(clientMsgId)).toBe(false);
+    await expect(submission.send({ clientMsgId, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId });
+    expect(queued).toEqual([clientMsgId]);
+  });
+});

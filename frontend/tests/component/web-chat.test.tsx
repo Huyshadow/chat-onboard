@@ -11,13 +11,20 @@ import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '../../src/shar
 
 afterEach(cleanup);
 
-type Api = Omit<WebChatApi, 'loaded'>;
-/** The page's `loaded()` is what its last answer held; a stub api only has to say what it answers. */
+type Api = Omit<WebChatApi, 'loaded' | 'newId' | 'send'>;
+/**
+ * The page's `loaded()` is what its last answer held; a stub api only has to say what it answers. The Worker's ids
+ * are 5001, 5002, …, and a send goes through `action` and answers with the id it was given.
+ */
 function withLoaded(api: Api): WebChatApi {
   let held: readonly ChatViewMessage[] = [];
+  let minted = 5_000;
+  const action: WebChatApi['action'] = async (a, convId) => { const s = await api.action(a, convId); held = s.messages; return s; };
   return {
     snapshot: async (convId) => { const s = await api.snapshot(convId); held = s.messages; return s; },
-    action: async (action, convId) => { const s = await api.action(action, convId); held = s.messages; return s; },
+    action,
+    newId: async () => String(++minted),
+    send: async (a, convId) => ({ snapshot: await action(a, convId), clientMsgId: a.clientMsgId }),
     loaded: () => held,
   };
 }
@@ -183,7 +190,8 @@ describe('browser chat screen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(''));
     expect(sends).toHaveLength(2);
-    expect(sends[0]?.requestKey).toBe(sends[1]?.requestKey);
+    expect(sends[0]?.clientMsgId).toBe('5001');
+    expect(sends[1]?.clientMsgId).toBe('5001');
   });
 
   it('shows a bridge outage instead of a stale Online status', async () => {

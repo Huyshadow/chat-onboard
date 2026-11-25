@@ -12,8 +12,6 @@ export const WebMessage = z.object({
   body: z.string().check(z.maxLength(MAX_CHAT_BODY)), ts: z.number(),
   state: z.enum(['sent', 'uploading', 'pending', 'failed']), attachment: z.nullable(WebAttachment),
   frame: z.optional(z.object({ id: z.nullable(z.string().check(z.maxLength(64))), status: z.enum(['pending', 'confirmed', 'failed']) })),
-  // Without it the page cannot match the bubble it drew on Send to the Worker's row for it (zod drops unknown keys).
-  requestKey: z.optional(z.string().check(z.maxLength(64))),
 });
 export type WebMessage = ChatViewMessage;
 export const WebReacts = z.array(z.object({ id: z.string().check(z.maxLength(64)), key: z.string().check(z.maxLength(64)) })).check(z.maxLength(MAX_DAL_REACTS));

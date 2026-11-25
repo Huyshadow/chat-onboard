@@ -2,7 +2,7 @@ import type { FromChat } from '../../src/chat/adapters/port/port-protocol';
 import type { ChatRuntime } from '../../src/chat/runtime';
 import type { ServedPort } from '../../src/platform/port-router';
 
-const CHANNEL_FOR_OP: Record<string, string> = { send: 'chat:send', markRead: 'chat:markRead', discard: 'chat:discard', retry: 'chat:retry' };
+const CHANNEL_FOR_OP: Record<string, string> = { newId: 'chat:newId', send: 'chat:send', markRead: 'chat:markRead', discard: 'chat:discard', retry: 'chat:retry' };
 
 /** Sends an op the way a page does, over a renderer port, and files the answer in `posts` as the old host reply shape. */
 export function createPortAsk(runtime: Pick<ChatRuntime, 'handle'>, posts: FromChat[], correlationId: string) {
@@ -27,6 +27,7 @@ export function createPortAsk(runtime: Pick<ChatRuntime, 'handle'>, posts: FromC
       runtime.handle({ type: 'rendererPort', portId: '99999999-0000-4000-8000-0000000000c9', windowId: 99 }, [port]);
     }
     const { op: name, ...payload } = op;
-    onMessage({ id: requestId, channel: CHANNEL_FOR_OP[name as string], envelope: { correlationId, payload } });
+    // chat:newId takes no request body.
+    onMessage({ id: requestId, channel: CHANNEL_FOR_OP[name as string], envelope: { correlationId, payload: name === 'newId' ? undefined : payload } });
   };
 }

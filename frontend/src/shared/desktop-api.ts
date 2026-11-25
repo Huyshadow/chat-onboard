@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatReact, chatClearReacts, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatReact, chatClearReacts, chatMessages, chatResetData, chatSaveAttachment, chatNewId, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -36,6 +36,8 @@ export interface DesktopApi {
     keptTitles(): Promise<ResultOf<typeof chatKeptTitles>>;
     keepTitles(req: RequestIn<typeof chatKeepTitles>): Promise<ResultOf<typeof chatKeepTitles>>;
     search(req: RequestIn<typeof chatSearch>): Promise<ResultOf<typeof chatSearch>>;
+    /** The id a text send is drawn and sent with, minted by the chat process before the bubble is drawn. */
+    newId(): Promise<ResultOf<typeof chatNewId>>;
     send(req: RequestIn<typeof chatSend>): Promise<ResultOf<typeof chatSend>>;
     markRead(convId: number): Promise<ResultOf<typeof chatMarkRead>>;
     receipts(convId: number): Promise<ResultOf<typeof chatReceipts>>;

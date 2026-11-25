@@ -86,6 +86,14 @@ interface Peer {
   statuses(): string[];
 }
 
+/** The page's newId: the Worker mints the id the bubble is drawn and the text sent with. */
+async function mintId(p: Peer, id: number): Promise<string> {
+  p.send({ type: 'action', id, action: { type: 'newId' } });
+  await waitFor(() => p.posted.some((m) => m.type === 'reply' && m.id === id), `newId reply ${id}`);
+  const reply = p.posted.find((m) => m.type === 'reply' && m.id === id) as Extract<FromWorker, { type: 'reply' }>;
+  return reply.clientMsgId!;
+}
+
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -367,7 +375,7 @@ describe('browser runtime', () => {
     // The send's save queues behind this transaction, so the session's command chain stays busy.
     const unblock = await t.blockWrites(name!, 'outbox');
     cleanups.push(unblock);
-    p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', requestKey: 'req-1' } });
+    p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', clientMsgId: await mintId(p, 0) } });
     await sleep(50);
     expect(p.posted.some((m) => m.type === 'reply' && m.id === 1)).toBe(false);
     t.lock.steal(t.lockName);
@@ -468,26 +476,28 @@ describe('browser runtime', () => {
     const p = t.peer();
     t.attach(p);
     await waitFor(() => p.statuses().includes('online'), 'status online');
-    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', requestKey: 'req-1' } });
+    const clientMsgId = await mintId(p, 6);
+    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', clientMsgId } });
     await waitFor(() => p.posted.some((m) => m.type === 'reply' && m.id === 7), 'the reply');
-    expect(p.posted).toContainEqual({ type: 'reply', id: 7, ok: true });
+    expect(p.posted).toContainEqual({ type: 'reply', id: 7, ok: true, clientMsgId });
     await waitFor(() => viewOf(p.posted).some((m) => m.body === 'hello' && m.state === 'sent'), 'the message to be sent');
     const mine = viewOf(p.posted).filter((m) => m.body === 'hello');
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ convId: 1, seq: 1, sender: USER, state: 'sent' });
   });
 
-  it('a send carries its request key on every row the page gets for it, so the page keeps one row', async () => {
+  it('every row the page gets for a send is keyed by the id it was drawn with, so the page keeps one row', async () => {
     const t = await setup();
     const p = t.peer();
     t.attach(p);
     await waitFor(() => p.statuses().includes('online'), 'status online');
-    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', requestKey: 'req-1' } });
+    const clientMsgId = await mintId(p, 6);
+    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', clientMsgId } });
     await waitFor(() => viewOf(p.posted).some((m) => m.body === 'hello' && m.state === 'sent'), 'the message to be sent');
     const rows = p.posted.flatMap((m) => (m.type === 'delta' ? m.upsert : m.type === 'snapshot' ? Object.values(m.byConv).flat() : []))
       .filter((m) => m.body === 'hello');
     expect(rows).not.toHaveLength(0);
-    for (const m of rows) expect(m.requestKey).toBe('req-1');
+    for (const m of rows) expect(m.key).toBe(clientMsgId);
   });
 
   it('a reload keeps history', async () => {
@@ -649,8 +659,9 @@ describe('browser runtime', () => {
       expect(await replyTo(p, 1)).toEqual({ type: 'reply', id: 1, ok: false, error: 'E_ATTACHMENT_NOT_SAVED' });
       expect(await t.outboxRows(name)).toEqual([]);
       // The refused file must not ride along with the next save, nor show on the page.
-      p.send({ type: 'action', id: 2, action: { type: 'send', convId: 1, body: 'after', requestKey: 'text-2' } });
-      expect(await replyTo(p, 2)).toEqual({ type: 'reply', id: 2, ok: true });
+      const clientMsgId = await mintId(p, 3);
+      p.send({ type: 'action', id: 2, action: { type: 'send', convId: 1, body: 'after', clientMsgId } });
+      expect(await replyTo(p, 2)).toEqual({ type: 'reply', id: 2, ok: true, clientMsgId });
       await waitFor(() => viewOf(p.posted).some((m) => m.body === 'after' && m.state === 'sent'), 'the text to be sent');
       const rows = p.posted.flatMap((m) => (m.type === 'delta' ? m.upsert : m.type === 'snapshot' ? Object.values(m.byConv).flat() : []));
       expect(rows.filter((m) => m.attachment !== null)).toEqual([]);

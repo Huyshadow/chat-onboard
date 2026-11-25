@@ -116,14 +116,21 @@ async function boot(user = 'bob', existing?: LiveProfile) {
   };
   const statuses = () => posts.filter((p) => p.type === 'status').map((p) => (p as { state: string }).state);
   let stopped = false;
+  const newId = async () => {
+    const reply = await request({ op: 'newId' });
+    expect(reply.ok).toBe(true);
+    return (reply.data as { clientMsgId: string }).clientMsgId;
+  };
   const b = {
     device,
     profile,
     lines,
     statuses,
     online: () => waitFor('online', () => statuses().includes('online'), 30_000),
-    send: async (convId: number, body: string, requestKey = randomUUID()) => {
-      const reply = await request({ op: 'send', convId, body, requestKey });
+    newId,
+    /** As the Composer does: the id first (newId), then the text under it. A retry passes the same id. */
+    send: async (convId: number, body: string, clientMsgId?: string) => {
+      const reply = await request({ op: 'send', convId, body, clientMsgId: clientMsgId ?? (await newId()) });
       expect(reply.ok).toBe(true);
       return (reply.data as { clientMsgId: string }).clientMsgId;
     },
@@ -166,12 +173,12 @@ it('v1 session: HELLO, send → ACK, and a DELIVER from another device', async (
   expect(sql(`select body from messages where client_msg_id = '${id}'`)).toEqual(['live: hi alice']);
 });
 
-// Catches a lost request-key mapping or removing the backend's durable retry dedupe.
-it('reuses a request key after ACK without inserting or delivering a second message', async () => {
+// Catches a lost id mapping or removing the backend's durable retry dedupe.
+it('reuses an id after ACK without inserting or delivering a second message', async () => {
   const conv = freshConv();
   const bob = await boot();
   await bob.online();
-  const key = randomUUID();
+  const key = await bob.newId();
   const id = await bob.send(conv, 'one accepted message', key);
   await waitFor('first ACK', () => bob.stage(id, 'acked'));
   expect(await bob.send(conv, 'one accepted message', key)).toBe(id);
@@ -182,13 +189,13 @@ it('reuses a request key after ACK without inserting or delivering a second mess
   });
 });
 
-// Losing the SQLite recent-request mapping would mint a new client id and insert a duplicate
+// Losing the SQLite recent-request mapping would send the retry under a new client id and insert a duplicate
 // after restart, even though the backend correctly dedupes resends of the original client id.
-it('reopens encrypted SQLite with the same device and request key, then catches up missed history once', async () => {
+it('reopens encrypted SQLite with the same device and id, then catches up missed history once', async () => {
   const conv = freshConv();
   const bob = await boot();
   await bob.online();
-  const key = randomUUID();
+  const key = await bob.newId();
   const id = await bob.send(conv, 'accepted before restart', key);
   await waitFor('ACK before restart', () => bob.stage(id, 'acked'));
   await bob.stop();

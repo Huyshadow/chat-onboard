@@ -12,7 +12,8 @@ export interface SessionIdentity {
 export type SelectedAttachment = Pick<OutboxAttachment, 'source' | 'name' | 'size' | 'mime'>;
 
 export type SessionCommand =
-  | { op: 'send'; convId: number; body: string; requestKey: string }
+  | { op: 'newId' }
+  | { op: 'send'; convId: number; body: string; clientMsgId: string }
   | { op: 'attach'; convId: number; body: string; requestKey: string; file: SelectedAttachment }
   | { op: 'markRead'; convId: number }
   | { op: 'receipts'; convId: number }
@@ -30,8 +31,6 @@ export interface SessionResources {
   frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf' | 'restore'>;
   submission: MessageSubmission;
   knownRequest(requestKey: string): string | undefined;
-  /** The request key a recent send of mine was minted for: the reverse of `knownRequest`. */
-  requestOf?(clientMsgId: string): string | undefined;
   connected(): boolean;
   mediaAvailable(): boolean;
   inspectAttachment(file: SelectedAttachment): Promise<OutboxAttachment | null>;

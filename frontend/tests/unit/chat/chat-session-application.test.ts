@@ -7,7 +7,8 @@ import { createClientIdClock } from '../../../src/chat/application/client-id';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const identity = { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }] };
-const send = { op: 'send', convId: 1, body: 'hello', requestKey: 'key' } as const;
+// An id this session did not mint is sent under a new one from the clock (100 here), as after a chat process restart.
+const send = { op: 'send', convId: 1, body: 'hello', clientMsgId: '1' } as const;
 const attach = { op: 'attach', convId: 1, body: '', requestKey: 'photo', file: { source: 'selected', name: 'a.png', size: 1, mime: 'image/png' } } as const;
 const settle = async () => { for (let n = 0; n < 30; n++) await Promise.resolve(); };
 function gate<T>() {
@@ -261,6 +262,19 @@ describe('worker session application', () => {
     t.readable(true);
     t.saving(Promise.resolve(false));
     await expect(t.app.execute(attach)).rejects.toMatchObject({ reason: 'unavailable' });
+  });
+
+  it('mints a text send\'s id at once, without waiting behind a command still saving', async () => {
+    const t = rig();
+    await t.begin();
+    const saved = gate<boolean>();
+    t.saving(saved.promise);
+    const first = t.app.execute(send);
+    await settle();
+    await expect(t.app.execute({ op: 'newId' })).resolves.toEqual({ clientMsgId: '101' });
+    saved.resolve(true);
+    await expect(first).resolves.toEqual({ clientMsgId: '100' });
+    await expect(t.app.execute({ op: 'send', convId: 1, body: 'next', clientMsgId: '101' })).resolves.toEqual({ clientMsgId: '101' });
   });
 
   it('a text message whose outbox save fails is still admitted and kept in memory (proposal case 1)', async () => {

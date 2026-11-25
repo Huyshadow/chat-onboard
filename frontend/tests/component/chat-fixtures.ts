@@ -68,6 +68,9 @@ export function signedIn(conversations: Conversation[] = [conv(1)]) {
   api.chat.conversations.mockResolvedValue(ok({ items: conversations }));
   api.chat.messages.mockResolvedValue(ok({ messages: [], hasMore: false }));
   api.chat.markRead.mockResolvedValue(ok({ readSeq: 0 }));
+  // The chat process mints a text send's id (a server-clock millisecond) before the bubble is drawn: 9001, 9002, …
+  let minted = 9_000;
+  api.chat.newId.mockImplementation(async () => ok({ clientMsgId: String(++minted) }));
 }
 
 export const page = (messages: ChatMessage[], hasMore = false) => ok({ messages, hasMore });

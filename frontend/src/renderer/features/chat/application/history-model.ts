@@ -24,11 +24,6 @@ export interface ViewMessage {
   mine: boolean;
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   attachment: ViewAttachment | null;
-  /**
-   * Set only on a bubble drawn the moment Send is pressed, before the chat process has saved the row (proposal, send
-   * flow: draw, save and SEND at once). It is the send's request key; the row from the database replaces the bubble.
-   */
-  localKey?: string;
   /** Multi-react: what the message's reacts show; absent when nobody reacted. */
   reacts?: ChatViewReacts;
 }

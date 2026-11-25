@@ -17,6 +17,7 @@ export const CHANNELS = {
   chatSearch: 'chat:search',
   chatKeptTitles: 'chat:keptTitles',
   chatKeepTitles: 'chat:keepTitles',
+  chatNewId: 'chat:newId',
   chatSend: 'chat:send',
   chatMarkRead: 'chat:markRead',
   chatReceipts: 'chat:receipts',

@@ -73,6 +73,7 @@ function createFake() {
       keepTitles: unavailable,
       search: unavailable,
 
+      newId: unavailable,
       send: unavailable,
       markRead: unavailable,
       receipts: unavailable,

@@ -127,8 +127,10 @@ export function createChatSession(deps: SessionDeps): ChatSession {
 
   async function dispatch(command: SessionCommand, s: SessionResources): Promise<SessionReply> {
     switch (command.op) {
+      case 'newId':
+        return { clientMsgId: s.submission.newId() };
       case 'send':
-        return s.submission.submit(command);
+        return s.submission.send(command);
       case 'markRead':
         return { readSeq: s.engine.markRead(command.convId) };
       case 'receipts':
@@ -182,6 +184,8 @@ export function createChatSession(deps: SessionDeps): ChatSession {
     },
     execute(command, signal) {
       const token = generation;
+      // The bubble waits on this id: minting it touches nothing that is saved, so it does not queue behind an attach.
+      if (command.op === 'newId' && active && available && activeGeneration === token) return Promise.resolve({ clientMsgId: active.submission.newId() });
       return enqueue(async () => {
         if (signal?.aborted) throw signal.reason;
         if (token !== generation || !active || !available || activeGeneration !== generation) throw new SessionFailure(wanted ? 'unavailable' : 'notConfigured', true);

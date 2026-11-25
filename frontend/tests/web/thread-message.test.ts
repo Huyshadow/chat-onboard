@@ -36,12 +36,11 @@ describe('fromViewMessage', () => {
 });
 
 describe('fromChatViewMessage', () => {
-  it('keys a send of mine by its request key, from the bubble drawn on Send to the row the Worker saved', () => {
-    const drawn = fromChatViewMessage(chat({ key: 'l:req-1', requestKey: 'req-1', sender: 'bob', state: 'pending' }), 'bob');
-    const saved = fromChatViewMessage(chat({ key: '1700000000001', requestKey: 'req-1', sender: 'bob', state: 'pending' }), 'bob');
-    expect(saved.key).toBe(drawn.key);
-    // Retry and progress still go by the Worker's id.
-    expect(saved.clientMsgId).toBe('1700000000001');
+  it('keys a send of mine by its client id, from the bubble drawn on Send to the row the Worker saved', () => {
+    const drawn = fromChatViewMessage(chat({ key: '1700000000001', sender: 'bob', state: 'pending' }), 'bob');
+    const sent = fromChatViewMessage(chat({ key: '1700000000001', seq: 4, sender: 'bob', state: 'sent' }), 'bob');
+    expect(sent.key).toBe(drawn.key);
+    expect(drawn.clientMsgId).toBe('1700000000001');
   });
 
   it('marks your own failed row as mine, retryable by key, with its attachment drawn as media', () => {

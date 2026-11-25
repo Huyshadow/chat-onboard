@@ -31,6 +31,8 @@ async function open(messages: ChatViewMessage[] = []) {
   const api: WebChatApi = {
     snapshot: async () => snapshotOf(messages),
     action: async (action) => { actions.push(action); return snapshotOf(messages); },
+    newId: async () => { throw new Error('no text sends here'); },
+    send: async () => { throw new Error('no text sends here'); },
     loaded: () => messages,
     onProgress: (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   };
@@ -84,6 +86,8 @@ describe('browser attachments', () => {
     const api: WebChatApi = {
       snapshot: async () => snapshotOf([]),
       action: async (action) => { actions.push(action); if (action.type === 'sendFile') throw new Error('E_ATTACHMENT_NOT_SAVED'); return snapshotOf([]); },
+      newId: async () => { throw new Error('no text sends here'); },
+      send: async () => { throw new Error('no text sends here'); },
       loaded: () => [],
     };
     render(<WebChat createDirectory={() => directory} access={createBrowserChatAccess(api)} auth={auth} pollMs={20} />);

@@ -35,10 +35,15 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   let latest: StatusMessage | null = null;
   const listeners = new Set<(s: StatusMessage) => void>();
   const progressListeners = new Set<(p: ProgressMessage) => void>();
-  const waiting = new Map<number, { resolve: (s: WebChatSnapshot) => void; reject: (e: Error) => void; convId: number | undefined }>();
+  const waiting = new Map<number, { resolve: (reply: { snapshot: WebChatSnapshot; clientMsgId?: string }) => void; reject: (e: Error) => void; convId: number | undefined }>();
   let nextId = 0;
 
   const post = (message: ToWorker) => worker.postMessage(message);
+  const request = (action: WebAction, convId?: number) => new Promise<{ snapshot: WebChatSnapshot; clientMsgId?: string }>((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject, convId });
+    post({ type: 'action', id, action, ...(convId !== undefined && { convId }) });
+  });
   // The receipts of the conversation the page last asked a snapshot of: the one it shows.
   const receipts = new Map<number, ChatViewReceipts | null>();
   let watched: number | undefined;
@@ -126,7 +131,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         const entry = waiting.get(message.id);
         if (!entry) return;
         waiting.delete(message.id);
-        if (message.ok) entry.resolve(view(entry.convId));
+        if (message.ok) entry.resolve({ snapshot: view(entry.convId), ...(message.clientMsgId !== undefined && { clientMsgId: message.clientMsgId }) });
         else entry.reject(new Error(message.error ?? 'Chat request failed.'));
         return;
       }
@@ -154,11 +159,16 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         post({ type: 'signOut', clearLocal: false });
         return Promise.resolve(view(convId));
       }
-      return new Promise((resolve, reject) => {
-        const id = nextId++;
-        waiting.set(id, { resolve, reject, convId });
-        post({ type: 'action', id, action, ...(convId !== undefined && { convId }) });
-      });
+      return request(action, convId).then((reply) => reply.snapshot);
+    },
+    async newId() {
+      const { clientMsgId } = await request({ type: 'newId' });
+      if (clientMsgId === undefined) throw new Error('Chat request failed.');
+      return clientMsgId;
+    },
+    async send(action, convId) {
+      const { snapshot, clientMsgId } = await request(action, convId);
+      return { snapshot, clientMsgId: clientMsgId ?? action.clientMsgId };
     },
     useHere: () => post({ type: 'useHere' }),
     markRead: (convId) => post({ type: 'read', convId }),

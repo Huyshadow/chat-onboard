@@ -35,6 +35,7 @@ export interface BrowserChatDeps {
   access: BrowserChatAccess;
   signedOut: ChatViewSnapshot;
   publish(view: BrowserChatView): void;
+  /** A key for an attach, so a retry after a timeout cannot queue the same pick twice. */
   newRequestKey(): string;
   /** The conversations the account directory lists: one the worker has not heard of yet (a new chat) is still real. */
   directoryIds(): ReadonlySet<number>;
@@ -63,21 +64,21 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   // Bumped by every action and every selection: a poll that began earlier must not replace the newer state.
   let epoch = 0;
   let disposed = false;
-  // An uncertain send (a timeout) may still have gone through; retrying the same text reuses its key.
-  let sendKey: { convId: number; body: string; requestKey: string } | null = null;
+  // An uncertain send (a timeout) may still have gone through; retrying the same text repeats its clientMsgId.
+  let sendKey: { convId: number; body: string; clientMsgId: string } | null = null;
   // The same for a file: retrying the same pick (the same File object) reuses its key, so a retry after a timeout cannot queue it twice.
   let fileKey: { convId: number; body: string; file: File; requestKey: string } | null = null;
   let progress: ReadonlyMap<string, BrowserUploadProgress> = new Map();
-  // Text sends drawn the moment Send is pressed, while the Worker saves and sends them (proposal, send flow: draw, save
-  // and SEND at once). Each stays until the page holds the Worker's row with its request key, which then takes its
-  // place under the same React key. The send's answer can come before that row: dropping the bubble then left a gap,
-  // and the row came back as a new node (the flicker on every send).
+  // Text sends drawn the moment Send is pressed, while the Worker saves and sends them. As in Zalo PC the id comes
+  // first: the Worker mints the clientMsgId, the bubble is drawn under it, then saved and sent. Each stays until the
+  // page holds the Worker's row with that id, which then takes its place under the same React key. The send's answer
+  // can come before that row: dropping the bubble then left a gap, and the row came back as a new node (the flicker).
   let drawn: ChatViewMessage[] = [];
 
-  const arrived = () => new Set(snapshot.messages.map((m) => m.requestKey).filter((k) => k !== undefined));
+  const arrived = () => new Set(snapshot.messages.map((m) => m.key));
   const shown = () => {
     const keys = arrived();
-    const waiting = drawn.filter((d) => !keys.has(d.requestKey!));
+    const waiting = drawn.filter((d) => !keys.has(d.key));
     return waiting.length > 0 ? { ...snapshot, messages: [...snapshot.messages, ...waiting] } : snapshot;
   };
   const publish = () => deps.publish({ snapshot: shown(), loaded: deps.access.loaded(), selected, error, outage, busy, progress });
@@ -85,7 +86,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     snapshot = next;
     if (drawn.length > 0) {
       const keys = arrived();
-      drawn = drawn.filter((d) => !keys.has(d.requestKey!));
+      drawn = drawn.filter((d) => !keys.has(d.key));
     }
     // Progress belongs to a message that is still uploading; once it is queued, sent or dropped the bar is gone.
     // Every conversation counts, not only the selected one: a file keeps uploading while another chat is open.
@@ -107,6 +108,47 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     publish();
   });
 
+  const bubble = (clientMsgId: string, convId: number, body: string): ChatViewMessage =>
+    ({ key: clientMsgId, convId, seq: null, sender: snapshot.user ?? '', body, ts: Number(clientMsgId), state: 'pending', attachment: null });
+
+  async function send(body: string): Promise<boolean> {
+    const convId = selected;
+    if (convId === undefined || working || disposed) return false;
+    working = true;
+    epoch++;
+    busy = true;
+    error = null;
+    publish();
+    try {
+      if (!sendKey || sendKey.convId !== convId || sendKey.body !== body) sendKey = { convId, body, clientMsgId: await deps.access.newId() };
+      if (disposed) return false;
+      const { clientMsgId } = sendKey;
+      drawn = [...drawn.filter((d) => d.key !== clientMsgId), bubble(clientMsgId, convId, body)];
+      publish();
+      try {
+        const sent = await deps.access.send({ type: 'send', convId, body, clientMsgId }, convId);
+        if (disposed) return false;
+        // The Worker no longer knew the id (its session reopened): the text went under a new one.
+        if (sent.clientMsgId !== clientMsgId) drawn = [...drawn.filter((d) => d.key !== clientMsgId), bubble(sent.clientMsgId, convId, body)];
+        apply(sent.snapshot);
+        outage = null;
+        sendKey = null;
+        return true;
+      } catch (err) {
+        // A refused send was not saved: its bubble goes.
+        drawn = drawn.filter((d) => d.key !== clientMsgId);
+        throw err;
+      }
+    } catch (err) {
+      if (!disposed) error = message(err, 'Chat request failed.');
+      return false;
+    } finally {
+      working = false;
+      busy = false;
+      if (!disposed) publish();
+    }
+  }
+
   return {
     async poll() {
       if (working || disposed) return;
@@ -124,14 +166,9 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     },
     async act(action) {
       if (working || disposed) return false;
+      if (action.type === 'send') return send(action.body);
       let wire: ChatViewAction;
-      if (action.type === 'send') {
-        if (selected === undefined) return false;
-        if (!sendKey || sendKey.convId !== selected || sendKey.body !== action.body) sendKey = { convId: selected, body: action.body, requestKey: deps.newRequestKey() };
-        wire = { type: 'send', ...sendKey };
-        const { requestKey } = sendKey;
-        drawn = [...drawn.filter((d) => d.requestKey !== requestKey), { key: `l:${requestKey}`, requestKey, convId: selected, seq: null, sender: snapshot.user ?? '', body: action.body, ts: Date.now(), state: 'pending', attachment: null }];
-      } else if (action.type === 'sendFile') {
+      if (action.type === 'sendFile') {
         if (selected === undefined) return false;
         if (!fileKey || fileKey.convId !== selected || fileKey.body !== action.body || fileKey.file !== action.file) {
           fileKey = { convId: selected, body: action.body, file: action.file, requestKey: deps.newRequestKey() };
@@ -148,17 +185,11 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         if (disposed) return false;
         apply(next);
         outage = null;
-        if (action.type === 'signOut' || action.type === 'configure' || action.type === 'send') sendKey = null;
-        if (action.type === 'signOut' || action.type === 'configure') drawn = [];
+        if (action.type === 'signOut' || action.type === 'configure') { sendKey = null; drawn = []; }
         if (action.type === 'signOut' || action.type === 'configure' || action.type === 'sendFile') fileKey = null;
         return true;
       } catch (err) {
         if (!disposed) error = message(err, 'Chat request failed.');
-        // A refused send was not saved: its bubble goes.
-        if (wire.type === 'send') {
-          const { requestKey } = wire;
-          drawn = drawn.filter((d) => d.requestKey !== requestKey);
-        }
         return false;
       } finally {
         working = false;

@@ -6,7 +6,7 @@ import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapte
 import type { WebAuthApi } from '../../src/renderer/features/chat/adapters/web/auth-api';
 import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
 import type { ChatViewMessage } from '../../src/shared/domain/chat-view';
-import type { WebAction, WebChatSnapshot } from '../../src/shared/web-chat';
+import type { WebChatSnapshot } from '../../src/shared/web-chat';
 
 afterEach(cleanup);
 
@@ -27,12 +27,13 @@ describe('browser text send', () => {
     let answer: (() => void) | undefined;
     const api: WebChatApi = {
       snapshot: async () => snapshotOf(messages),
+      action: async () => snapshotOf(messages),
+      newId: async () => '1700000000001',
       // Only the send waits for the test; sign-in and the rest answer at once.
-      action: async (action: WebAction) => {
-        if (action.type !== 'send') return snapshotOf(messages);
+      send: async (action) => {
         await new Promise<void>((resolve) => { answer = resolve; });
-        messages = [{ key: '1700000000001', requestKey: action.requestKey, convId: 1, seq: null, sender: 'alice', body: action.body, ts: 2, state: 'pending', attachment: null }];
-        return snapshotOf(messages);
+        messages = [{ key: action.clientMsgId, convId: 1, seq: null, sender: 'alice', body: action.body, ts: 2, state: 'pending', attachment: null }];
+        return { snapshot: snapshotOf(messages), clientMsgId: action.clientMsgId };
       },
       loaded: () => messages,
       onProgress: () => () => {},

@@ -24,7 +24,7 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, place
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   const [sending, setSending] = useState(false);
-  // One idempotency key per draft: a retry of a send that timed out reuses it; editing makes a new one.
+  // One clientMsgId per draft: a retry of a send that timed out repeats it; editing gets a new one.
   const sendId = useRef<string | null>(null);
   // Same rule for Attach: an attach that timed out may still have been queued, so trying again reuses its id
   // and the chat process answers it as a duplicate instead of sending the file twice.
@@ -36,25 +36,42 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, place
     if (body === '' || sending || sendBlockedBy) return;
     onError(null);
     setSending(true);
-    const requestKey = (sendId.current ??= crypto.randomUUID());
-    // Draw first and empty the box, as the save and the SEND start (proposal, send flow: draw, save and SEND at
-    // once). Waiting for the save would add it, the changed event and a page read to every send.
-    local?.sending(requestKey, body);
-    setDraft('');
-    const res = await access.chat.send({ convId, body, requestKey });
+    // As Zalo PC builds the row with its client id before it draws it: the id first, then draw, save and SEND at once.
+    // Waiting for the save would add it, the changed event and a page read to every send.
+    if (sendId.current === null) {
+      const minted = await access.chat.newId();
+      if (!minted.ok) {
+        setSending(false);
+        onError(chatMessageFor(minted.error.code));
+        return;
+      }
+      sendId.current = minted.data.clientMsgId;
+    }
+    const clientMsgId = sendId.current;
+    local?.sending(clientMsgId, body);
+    // Past the await React renders the empty box later; the ref says it now, for the answer that may come first.
+    if (latestDraft.current === typed) {
+      setDraft('');
+      latestDraft.current = '';
+    }
+    const res = await access.chat.send({ convId, body, clientMsgId });
     setSending(false);
     if (!res.ok) {
-      local?.refused(requestKey);
+      local?.refused(clientMsgId);
       // The text comes back unless something new was typed meanwhile; then Send again is a new message.
       if (latestDraft.current === '') {
         setDraft(typed);
-        sendId.current = requestKey;
+        sendId.current = clientMsgId;
       }
       onError(chatMessageFor(res.error.code));
       return;
     }
-    local?.saved(requestKey, res.data.clientMsgId);
-    if (sendId.current === requestKey) sendId.current = null;
+    // The chat process restarted after it minted the id: the text went under the id it answers with.
+    if (res.data.clientMsgId !== clientMsgId) {
+      local?.refused(clientMsgId);
+      local?.sending(res.data.clientMsgId, body);
+    }
+    if (sendId.current === clientMsgId) sendId.current = null;
   }
 
   // The draft goes along as the caption, so "type a line, then Attach" sends one message, not two.

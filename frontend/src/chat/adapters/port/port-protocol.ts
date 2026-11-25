@@ -37,8 +37,9 @@ export const AttachOp = z
 export type AttachOp = z.infer<typeof AttachOp>;
 
 export const ChatOp = z.discriminatedUnion('op', [
-  // requestKey is the renderer's idempotency key for the IPC call; the chat process mints client_msg_id.
-  z.object({ op: z.literal('send'), convId: ConvId, body: z.string().min(1).max(MAX_CHAT_BODY), requestKey: z.uuid() }).strict(),
+  // The chat process mints client_msg_id (newId) before the page draws the bubble; send names it, and a retry repeats it.
+  z.object({ op: z.literal('newId') }).strict(),
+  z.object({ op: z.literal('send'), convId: ConvId, body: z.string().min(1).max(MAX_CHAT_BODY), clientMsgId: ClientMsgId }).strict(),
   z.object({ op: z.literal('markRead'), convId: ConvId }).strict(),
   z.object({ op: z.literal('receipts'), convId: ConvId }).strict(),
   z.object({ op: z.literal('react'), convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64) }).strict(),

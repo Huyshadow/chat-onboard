@@ -98,31 +98,23 @@ const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'na
 
 const reactViewOf = (r: ReactRecord) => ({ id: r.reactId, key: r.reactKey });
 
-/** The request key a recent send of mine was minted for, so the page keeps the bubble it drew on Send. */
-type RequestOf = (clientMsgId: string) => string | undefined;
-
-function withRequestKey(m: ChatViewMessage, clientMsgId: string | undefined, requestOf: RequestOf | undefined): ChatViewMessage {
-  const requestKey = clientMsgId === undefined ? undefined : requestOf?.(clientMsgId);
-  return requestKey === undefined ? m : { ...m, requestKey };
-}
-
-function mapSent(m: StoredMessage, requestOf?: RequestOf, stored?: MessageReacts): ChatViewMessage {
+function mapSent(m: StoredMessage, stored?: MessageReacts): ChatViewMessage {
   const a = m.attachment;
   const rows = stored ? rowsOf(stored) : [];
-  return withRequestKey({
+  return {
     key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
     attachment: a ? { mediaId: a.mediaId, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
     // The stored counts, as the desktop's history page shows them; live changes come as `messageReacts` on top.
     ...(rows.length > 0 && { reacts: { rows, pending: false, failed: false } }),
-  }, m.clientMsgId, requestOf);
+  };
 }
 
-function mapPending(e: OutboxEntry, user: string, requestOf?: RequestOf): ChatViewMessage {
+function mapPending(e: OutboxEntry, user: string): ChatViewMessage {
   const a = e.attachment;
-  return withRequestKey({
+  return {
     key: e.clientMsgId, convId: e.convId, seq: null, sender: user, body: e.body, ts: e.ts, state: e.state === 'failed' || e.state === 'uploading' ? e.state : 'pending',
     attachment: a ? { mediaId: a.mediaId ?? null, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
-  }, e.clientMsgId, requestOf);
+  };
 }
 
 /** Why a session refused a command, as the page's error code (or the line it shows as is). */
@@ -161,9 +153,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
 
   // ---- views of the store -------------------------------------------------------------------------------
 
-  const requestOf = (h: Holding): RequestOf | undefined => h.resources?.requestOf?.bind(h.resources);
   const pendingOf = (h: Holding, convId: number): ChatViewMessage[] =>
-    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).map((e) => mapPending(e, h.user, requestOf(h)));
+    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).map((e) => mapPending(e, h.user));
 
   function conversationList(h: Holding): number[] {
     return [...h.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations);
@@ -189,9 +180,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const view = h.convs.get(convId)!;
     view.lastSeq = page.messages.at(-1)?.seq ?? 0;
     view.pending.clear();
-    const sent = page.messages.map((m) => mapSent(m, requestOf(h), page.reacts?.get(m.seq)));
+    const sent = page.messages.map((m) => mapSent(m, page.reacts?.get(m.seq)));
     view.sentKeys = new Set(sent.filter((m) => !m.key.includes(':')).map((m) => m.key));
-    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).map((e) => mapPending(e, h.user, requestOf(h)));
+    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).map((e) => mapPending(e, h.user));
     for (const m of pending) view.pending.set(m.key, m.state);
     return [...sent, ...pending];
   }
@@ -258,7 +249,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       beforeSeq = oldest.seq;
     }
     restoreReacts(h, convId, stored);
-    const upsert = fresh.map((m) => mapSent(m, requestOf(h), stored.get(m.seq)));
+    const upsert = fresh.map((m) => mapSent(m, stored.get(m.seq)));
     for (const m of upsert) if (m.seq !== null && !m.key.includes(':')) view.sentKeys.add(m.key);
     if (view.sentKeys.size > SENT_KEYS_KEPT) for (const key of [...view.sentKeys].slice(0, view.sentKeys.size - SENT_KEYS_KEPT)) view.sentKeys.delete(key);
     const outbox = pendingOf(h, convId).filter((m) => !view.sentKeys.has(m.key));
@@ -572,7 +563,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   // ---- messages from the page ---------------------------------------------------------------------------
 
   async function runAction(msg: Extract<ToWorker, { type: 'action' }>) {
-    const reply = (ok: boolean, error?: string) => post({ type: 'reply', id: msg.id, ok, ...(error !== undefined && { error }) });
+    const reply = (ok: boolean, error?: string, clientMsgId?: string) =>
+      post({ type: 'reply', id: msg.id, ok, ...(error !== undefined && { error }), ...(clientMsgId !== undefined && { clientMsgId }) });
     const h = holding;
     const application = h?.application;
     if (!h || !application) {
@@ -581,11 +573,14 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     }
     const { action } = msg;
     try {
-      if (action.type === 'send') {
+      if (action.type === 'newId') {
+        const result = await application.execute({ op: 'newId' });
+        reply(true, undefined, 'clientMsgId' in result ? result.clientMsgId : undefined);
+      } else if (action.type === 'send') {
         const body = action.body.trim();
         if (!body) { reply(false, 'Message is empty.'); return; }
-        await application.execute({ op: 'send', convId: action.convId, body, requestKey: action.requestKey });
-        reply(true);
+        const result = await application.execute({ op: 'send', convId: action.convId, body, clientMsgId: action.clientMsgId });
+        reply(true, undefined, 'clientMsgId' in result ? result.clientMsgId : undefined);
       } else if (action.type === 'sendFile') {
         // The page refuses these first; this is the second line.
         const { file } = action;

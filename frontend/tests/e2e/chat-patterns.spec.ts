@@ -7,8 +7,6 @@ import { chatPid, collectLogs, launchApp, signInDesktop, type DesktopWindow } fr
 // run against the packaged app. Each test names the finding it checks.
 
 const HOUR = 3_600_000;
-const KEY_1 = '99999999-0000-4000-8000-0000000000a1';
-const KEY_2 = '99999999-0000-4000-8000-0000000000a2';
 
 async function signIn(page: Page) {
   await signInDesktop(page);
@@ -16,14 +14,22 @@ async function signIn(page: Page) {
   await page.getByRole('button', { name: /Conversation 1/ }).click();
 }
 
-function send(page: Page, body: string, requestKey: string) {
+/** As the Composer does: the chat process mints the id first (newId), then the text is sent under it. A retry repeats the id. */
+function send(page: Page, body: string, clientMsgId?: string) {
   return page.evaluate(
-    async ({ body, requestKey }) => {
-      const r = await (window as unknown as DesktopWindow).desktop.chat.send({ convId: 1, body, requestKey });
+    async ({ body, clientMsgId }) => {
+      const chat = (window as unknown as DesktopWindow).desktop.chat;
+      let id = clientMsgId;
+      if (id === undefined) {
+        const minted = await chat.newId();
+        if (!minted.ok) throw new Error(minted.error.code);
+        id = minted.data.clientMsgId;
+      }
+      const r = await chat.send({ convId: 1, body, clientMsgId: id });
       if (!r.ok) throw new Error(r.error.code);
       return r.data.clientMsgId;
     },
-    { body, requestKey },
+    { body, clientMsgId },
   );
 }
 
@@ -34,7 +40,7 @@ async function killChat(app: ElectronApplication) {
 }
 
 test.describe('Chat PC patterns in DeskFlow', () => {
-  test('#send cliMsgId: ids come from the server clock, never go backwards, and a resend with the same request key reuses its id', async () => {
+  test('#send cliMsgId: ids come from the server clock, never go backwards, and a resend with the same id answers with it', async () => {
     // The server runs an hour ahead of this machine: an id that follows the server clock is easy to tell apart.
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { clock: () => Date.now() + HOUR });
     const port = await server.listen();
@@ -43,18 +49,18 @@ test.describe('Chat PC patterns in DeskFlow', () => {
 
     // No live ACK or DELIVER yet, so no offset: the first id is local time.
     const before = Date.now();
-    const first = Number(await send(page, 'first', KEY_1));
+    const first = Number(await send(page, 'first'));
     expect(first).toBeGreaterThanOrEqual(before);
     expect(first).toBeLessThan(before + HOUR / 2);
     await expect(page.getByTestId('chat-message').last()).toHaveAttribute('data-state', 'sent');
 
     // That ACK carried the server's ts; from now on ids are server time.
-    const second = await send(page, 'second', KEY_2);
+    const second = await send(page, 'second');
     expect(Number(second)).toBeGreaterThan(first);
     expect(Math.abs(Number(second) - (Date.now() + HOUR))).toBeLessThan(10_000);
 
-    // The page retries a send it thinks timed out: same key, same id, and the server sees it once.
-    expect(await send(page, 'second', KEY_2)).toBe(second);
+    // The page retries a send it thinks timed out: same id, and the server sees it once.
+    expect(await send(page, 'second', second)).toBe(second);
     await expect(page.getByTestId('chat-message').last()).toHaveAttribute('data-state', 'sent');
     const sends = server.received.filter((f) => f.type === FrameType.Send && f.payload.client_msg_id === second);
     expect(sends).toHaveLength(1);
@@ -70,7 +76,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     const logs = collectLogs(app);
     await signIn(page);
 
-    const id = await send(page, 'secret words 42', KEY_1);
+    const id = await send(page, 'secret words 42');
     await expect(page.getByTestId('chat-message').last()).toHaveAttribute('data-state', 'sent');
     // Text is sent beside its outbox save (proposal cases 1-3), so "saved" may come before or after "transmit";
     // "acked" always follows "transmit".
@@ -124,7 +130,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
       await server.close();
       server = undefined;
       await expect(first.page.getByTestId('chat-status')).not.toHaveAttribute('data-state', 'online');
-      const id = await send(first.page, 'saved across app restart', KEY_1);
+      const id = await send(first.page, 'saved across app restart');
       await expect(first.page.getByTestId('chat-message').last()).toHaveAttribute('data-state', 'pending');
       await first.app.close();
       running = undefined;
@@ -140,7 +146,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
       await server.listen(port);
       await expect(second.page.getByTestId('chat-status')).toContainText('cs-2', { timeout: 20_000 });
       await expect(restored).toHaveAttribute('data-state', 'sent', { timeout: 20_000 });
-      expect(await send(second.page, 'saved across app restart', KEY_1)).toBe(id);
+      expect(await send(second.page, 'saved across app restart', id)).toBe(id);
       expect(history.get(1)!.filter((m) => m.body === 'saved across app restart')).toEqual([
         expect.objectContaining({ seq: 2, id }),
       ]);
@@ -185,7 +191,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     expect([...links].sort()).toEqual(['chatDal', 'chatPort', 'dalPort']);
     expect(page$.values.every((t) => t === 'function')).toBe(true);
     expect(page$.chatKeys).toEqual(
-      ['attach', 'conversationTitles', 'conversations', 'createConversation', 'discard', 'keepTitles', 'keptTitles', 'loadDraft', 'login', 'logout', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'presence', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'searchUsers', 'send', 'status', 'tryAgain'].sort(),
+      ['attach', 'conversationTitles', 'conversations', 'createConversation', 'discard', 'keepTitles', 'keptTitles', 'loadDraft', 'login', 'logout', 'markRead', 'messages', 'newId', 'onChanged', 'onStatus', 'onUploadProgress', 'presence', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'searchUsers', 'send', 'status', 'tryAgain'].sort(),
     );
 
     await app.close();

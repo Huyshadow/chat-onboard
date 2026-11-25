@@ -19,10 +19,20 @@ function fixture(directoryIds: number[] = []) {
   const held: ChatViewMessage[] = [];
   const snapshots: { convId: number | undefined; reply: ReturnType<typeof deferred<ChatViewSnapshot>> }[] = [];
   const actions: { action: ChatViewAction; convId: number | undefined; reply: ReturnType<typeof deferred<ChatViewSnapshot>> }[] = [];
+  let minted = 0;
+  // An id the Worker no longer knew, and the one it sent the text under instead.
+  const renamed = new Map<string, string>();
   const access: BrowserChatAccess = {
     kind: 'browser',
     snapshot: (convId) => { const reply = deferred<ChatViewSnapshot>(); snapshots.push({ convId, reply }); return reply.promise; },
     action: (action, convId) => { const reply = deferred<ChatViewSnapshot>(); actions.push({ action, convId, reply }); return reply.promise; },
+    // The Worker mints a text send's id at once: 5001, 5002, …
+    newId: async () => String(5_000 + ++minted),
+    send: (action, convId) => {
+      const reply = deferred<ChatViewSnapshot>();
+      actions.push({ action, convId, reply });
+      return reply.promise.then((snapshot) => ({ snapshot, clientMsgId: renamed.get(action.clientMsgId) ?? action.clientMsgId }));
+    },
     loaded: () => held,
     onProgress: (cb) => { progressListeners.add(cb); return () => { progressListeners.delete(cb); }; },
   };
@@ -31,9 +41,10 @@ function fixture(directoryIds: number[] = []) {
   let key = 0;
   const coordinator = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: (v) => views.push(v), newRequestKey: () => `key-${++key}`, directoryIds: () => known, errorText: (code) => `copy:${code}` });
   const last = () => views.at(-1)!;
-  return { coordinator, snapshots, actions, views, last, known, held, emitProgress, progressListeners };
+  return { coordinator, snapshots, actions, views, last, known, held, emitProgress, progressListeners, renamed };
 }
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const idOf = (a: { action: ChatViewAction }) => (a.action.type === 'send' ? a.action.clientMsgId : null);
 
 describe('browser chat coordinator', () => {
   it('publishes a polled snapshot and clears an outage', async () => {
@@ -79,97 +90,120 @@ describe('browser chat coordinator', () => {
     expect(f.actions).toHaveLength(1);
   });
 
-  it('keeps one request key across an uncertain send of the same text, then mints a new one', async () => {
+  it('keeps one id across an uncertain send of the same text, then mints a new one', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);
     const first = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     f.actions[0]!.reply.reject(new Error('timeout'));
     expect(await first).toBe(false);
     expect(f.last().error).toBe('timeout');
     const retry = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     f.actions[1]!.reply.resolve(online([1]));
     expect(await retry).toBe(true);
     const edited = f.coordinator.act({ type: 'send', body: 'hi!' });
+    await tick();
     f.actions[2]!.reply.resolve(online([1]));
     await edited;
-    const keys = f.actions.map((a) => (a.action.type === 'send' ? a.action.requestKey : null));
-    expect(keys).toEqual(['key-1', 'key-1', 'key-2']);
+    expect(f.actions.map(idOf)).toEqual(['5001', '5001', '5002']);
     const again = f.coordinator.act({ type: 'send', body: 'hi!' });
+    await tick();
     f.actions[3]!.reply.resolve(online([1]));
     await again;
-    expect((f.actions[3]!.action as { requestKey: string }).requestKey).toBe('key-3');
+    expect(idOf(f.actions[3]!)).toBe('5003');
   });
 
-  it('draws a text send as sending before the Worker answers; the row it answers with replaces it', async () => {
+  it('draws a text send under the id the Worker minted, before the Worker answers the send; the row replaces it', async () => {
     const f = fixture();
     const polling = f.coordinator.poll();
     f.snapshots[0]!.reply.resolve(online([1], 'm1'));
     await polling;
     f.coordinator.selectConversation(1);
     const sending = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     const drawn = f.last().snapshot.messages;
     expect(drawn.map((m) => m.body)).toEqual(['m1', 'hi']);
-    expect(drawn.at(-1)).toMatchObject({ key: 'l:key-1', requestKey: 'key-1', convId: 1, seq: null, sender: 'alice', state: 'pending' });
-    const saved: ChatViewMessage = { key: 'c1', requestKey: 'key-1', convId: 1, seq: null, sender: 'alice', body: 'hi', ts: 2, state: 'pending', attachment: null };
+    expect(drawn.at(-1)).toMatchObject({ key: '5001', convId: 1, seq: null, sender: 'alice', state: 'pending', ts: 5_001 });
+    expect(f.actions[0]!.action).toEqual({ type: 'send', convId: 1, body: 'hi', clientMsgId: '5001' });
+    const saved: ChatViewMessage = { key: '5001', convId: 1, seq: null, sender: 'alice', body: 'hi', ts: 5_001, state: 'pending', attachment: null };
     f.actions[0]!.reply.resolve({ ...online([1], 'm1'), messages: [...online([1], 'm1').messages, saved] });
     expect(await sending).toBe(true);
-    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['k', 'c1']);
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['k', '5001']);
   });
 
   it('keeps the bubble when the send is answered before its row arrives, so the row never leaves the thread', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);
     const first = f.coordinator.act({ type: 'send', body: 'one' });
+    await tick();
     // The answer comes before the Worker's row: the bubble stays (dropping it here was the flicker on every send).
     f.actions[0]!.reply.resolve(online([1]));
     expect(await first).toBe(true);
-    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['l:key-1']);
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['5001']);
     // A second send while the first row is still on its way: both bubbles stay.
     const second = f.coordinator.act({ type: 'send', body: 'two' });
+    await tick();
     f.actions[1]!.reply.resolve(online([1]));
     await second;
-    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['l:key-1', 'l:key-2']);
-    // The first row arrives (sent, under its request key): it takes that bubble's place, and only that one's.
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['5001', '5002']);
+    // The first row arrives (sent, under its id): it takes that bubble's place, and only that one's.
     const polling = f.coordinator.poll();
-    const row: ChatViewMessage = { key: 's1', requestKey: 'key-1', convId: 1, seq: 1, sender: 'alice', body: 'one', ts: 2, state: 'sent', attachment: null };
+    const row: ChatViewMessage = { key: '5001', convId: 1, seq: 1, sender: 'alice', body: 'one', ts: 2, state: 'sent', attachment: null };
     f.snapshots[0]!.reply.resolve({ ...online([1]), messages: [row] });
     await polling;
-    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['s1', 'l:key-2']);
+    expect(f.last().snapshot.messages.map((m) => [m.key, m.state])).toEqual([['5001', 'sent'], ['5002', 'pending']]);
+  });
+
+  it('moves the bubble when the Worker sent the text under a new id (its session reopened)', async () => {
+    const f = fixture();
+    f.coordinator.selectConversation(1);
+    f.renamed.set('5001', '7000');
+    const sending = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
+    f.actions[0]!.reply.resolve(online([1]));
+    expect(await sending).toBe(true);
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['7000']);
   });
 
   it('a refused send takes its bubble away', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);
     const sending = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     expect(f.last().snapshot.messages.map((m) => m.body)).toEqual(['hi']);
     f.actions[0]!.reply.reject(new Error('E_CHAT_UNAVAILABLE'));
     expect(await sending).toBe(false);
     expect(f.last().snapshot.messages).toEqual([]);
   });
 
-  it('a different conversation or text starts a new key', async () => {
+  it('a different conversation or text starts a new id', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);
     const a = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     f.actions[0]!.reply.reject(new Error('timeout'));
     await a;
     f.coordinator.selectConversation(2);
     const b = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     f.actions[1]!.reply.reject(new Error('timeout'));
     await b;
-    expect(f.actions.map((x) => (x.action as { requestKey: string }).requestKey)).toEqual(['key-1', 'key-2']);
+    expect(f.actions.map(idOf)).toEqual(['5001', '5002']);
   });
 
-  it('edited text after an uncertain send gets a new key', async () => {
+  it('edited text after an uncertain send gets a new id', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);
     const a = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     f.actions[0]!.reply.reject(new Error('timeout'));
     await a;
     const b = f.coordinator.act({ type: 'send', body: 'hi there' });
+    await tick();
     f.actions[1]!.reply.reject(new Error('timeout'));
     await b;
-    expect(f.actions.map((x) => (x.action as { requestKey: string }).requestKey)).toEqual(['key-1', 'key-2']);
+    expect(f.actions.map(idOf)).toEqual(['5001', '5002']);
   });
 
   it('will not send without a selected conversation', async () => {
@@ -273,10 +307,11 @@ describe('browser chat coordinator', () => {
     await a;
   });
 
-  it('sign-out invalidates a pending poll and forgets the retained send key', async () => {
+  it('sign-out invalidates a pending poll and forgets the retained send id', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);
     const first = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     f.actions[0]!.reply.reject(new Error('timeout'));
     await first;
     const polling = f.coordinator.poll();
@@ -292,9 +327,10 @@ describe('browser chat coordinator', () => {
     // Signing out cleared the selection; the person picks a conversation again.
     f.coordinator.selectConversation(1);
     const next = f.coordinator.act({ type: 'send', body: 'hi' });
+    await tick();
     f.actions[2]!.reply.resolve(online([1]));
     await next;
-    expect((f.actions[2]!.action as { requestKey: string }).requestKey).toBe('key-2');
+    expect(idOf(f.actions[2]!)).toBe('5002');
   });
 
   it('after dispose a late poll or action publishes nothing', async () => {
@@ -379,6 +415,7 @@ describe('browser chat coordinator', () => {
       await first;
       expect(f.last().error).toBe('copy:E_ATTACHMENT_NOT_SAVED');
       const second = f.coordinator.act({ type: 'send', body: 'x' });
+      await tick();
       f.actions[1]!.reply.reject(new Error('Chat is not connected.'));
       await second;
       expect(f.last().error).toBe('Chat is not connected.');

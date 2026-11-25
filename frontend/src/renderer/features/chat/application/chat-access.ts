@@ -44,6 +44,8 @@ export interface BrowserChatAccess {
   kind: 'browser';
   snapshot(convId?: number): Promise<ChatViewSnapshot>;
   action(action: ChatViewAction, convId?: number): Promise<ChatViewSnapshot>;
+  newId(): Promise<string>;
+  send(action: Extract<ChatViewAction, { type: 'send' }>, convId?: number): Promise<{ snapshot: ChatViewSnapshot; clientMsgId: string }>;
   /** Every message the page holds, all conversations, unsliced: what the list previews and the search read. */
   loaded(): readonly ChatViewMessage[];
   /** Marks a conversation read up to what this device has, as the desktop does for the conversation on screen. */

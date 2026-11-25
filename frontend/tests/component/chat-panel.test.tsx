@@ -276,9 +276,9 @@ describe('ChatPanel search', () => {
 });
 
 describe('ChatPanel composer', () => {
-  it('sends on Enter, clears the draft, and reuses the request key after a failure', async () => {
+  it('sends on Enter, clears the draft, and repeats the id after a failure', async () => {
     signedIn();
-    api.chat.send.mockResolvedValueOnce(fail('E_CHAT_UNAVAILABLE')).mockResolvedValueOnce(ok({ clientMsgId: 'c1' }));
+    api.chat.send.mockResolvedValueOnce(fail('E_CHAT_UNAVAILABLE')).mockResolvedValueOnce(ok({ clientMsgId: '9001' }));
     render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: ' hi ' } });
@@ -288,8 +288,9 @@ describe('ChatPanel composer', () => {
     fireEvent.keyDown(composer(), { key: 'Enter' });
     await waitFor(() => expect(composer().value).toBe(''));
     const [first, second] = api.chat.send.mock.calls.map(([req]) => req);
-    expect(first).toMatchObject({ convId: 1, body: 'hi' });
-    expect(second!.requestKey).toBe(first!.requestKey);
+    expect(first).toEqual({ convId: 1, body: 'hi', clientMsgId: '9001' });
+    expect(second).toEqual(first);
+    expect(api.chat.newId).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -302,25 +303,28 @@ describe('ChatPanel composer', () => {
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: 'hi' } });
     fireEvent.keyDown(composer(), { key: 'Enter' });
-    // No answer and no page read yet: the bubble is already there, and the box is empty.
-    expect(bodies()).toEqual(['m1', 'hi']);
+    // The id first, then the bubble: no answer to the send and no page read yet, and the box is empty.
+    await waitFor(() => expect(bodies()).toEqual(['m1', 'hi']));
+    expect(api.chat.send).toHaveBeenCalledWith({ convId: 1, body: 'hi', clientMsgId: '9001' });
     expect(rows()[1]!.dataset.state).toBe('pending');
     expect(composer().value).toBe('');
     expect(api.chat.messages).toHaveBeenCalledTimes(1);
-    api.chat.messages.mockResolvedValue(page([msg(1), msg(0, { seq: null, clientMsgId: 'c1', sender: 'bob', mine: true, state: 'pending', body: 'hi' })]));
-    await act(async () => answer.resolve(ok({ clientMsgId: 'c1' })));
+    api.chat.messages.mockResolvedValue(page([msg(1), msg(0, { seq: null, clientMsgId: '9001', sender: 'bob', mine: true, state: 'pending', body: 'hi' })]));
+    await act(async () => answer.resolve(ok({ clientMsgId: '9001' })));
     expect(bodies()).toEqual(['m1', 'hi']);
   });
 
   it('a refused send takes the bubble away and gives the text back', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1)]));
-    api.chat.send.mockResolvedValueOnce(fail('E_CHAT_UNAVAILABLE'));
+    const answer = deferred<Awaited<ReturnType<typeof api.chat.send>>>();
+    api.chat.send.mockReturnValueOnce(answer.promise);
     render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: 'hi' } });
     fireEvent.keyDown(composer(), { key: 'Enter' });
-    expect(bodies()).toEqual(['m1', 'hi']);
+    await waitFor(() => expect(bodies()).toEqual(['m1', 'hi']));
+    await act(async () => answer.resolve(fail('E_CHAT_UNAVAILABLE')));
     expect((await screen.findByRole('alert')).textContent).toMatch(/not responding/);
     expect(bodies()).toEqual(['m1']);
     expect(composer().value).toBe('hi');

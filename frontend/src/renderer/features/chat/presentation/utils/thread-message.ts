@@ -54,13 +54,12 @@ export function fromViewMessage(m: ViewMessage, viewer: string | null = null): T
 
 /**
  * The browser retries by key. Only your own rows can fail, so a failed row keeps it even before the user is known.
- * A send of mine is drawn under its request key: the bubble drawn on Send has no clientMsgId yet, and a new React key
- * when the saved row replaces it would rebuild the row and make it blink.
+ * The bubble drawn on Send is keyed by its clientMsgId like the saved row that replaces it, so the row does not blink.
  */
 export function fromChatViewMessage(m: ChatViewMessage, user: string | null): ThreadMessage {
   const mine = user !== null && m.sender === user;
   return {
-    key: m.requestKey ?? m.key,
+    key: m.key,
     clientMsgId: mine || m.state === 'failed' ? m.key : null,
     mine,
     ...(m.seq !== null && { seq: m.seq }),

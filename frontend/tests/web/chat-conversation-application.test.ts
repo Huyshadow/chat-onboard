@@ -224,71 +224,67 @@ describe('conversation coordinator', () => {
 describe('conversation coordinator: a text send is drawn at once', () => {
   const own = (clientMsgId: string, over: Partial<ViewMessage> = {}) =>
     msg(0, { seq: null, clientMsgId, sender: 'bob@localhost:7001', body: 'hi', mine: true, state: 'pending', ...over });
-  const bodies = (f: ReturnType<typeof fixture>) => f.published.at(-1)?.messages.map((m) => `${m.body}:${m.clientMsgId ?? m.localKey ?? null}`);
+  const bodies = (f: ReturnType<typeof fixture>) => f.published.at(-1)?.messages.map((m) => `${m.body}:${m.clientMsgId}`);
 
-  it('draws the bubble before any save or page read, after the history', async () => {
+  it('draws the bubble with its id before any save or page read, after the history', async () => {
     const f = fixture();
     f.replies.push(Promise.resolve(page(range(1, 2))));
     await f.coordinator.load();
     const reads = f.calls.length;
-    f.coordinator.sending('k1', 'hi');
+    f.coordinator.sending('5000', 'hi');
     expect(f.calls).toHaveLength(reads);
     const last = f.published.at(-1)!.messages;
     expect(last.map((m) => m.seq)).toEqual([1, 2, null]);
-    expect(last.at(-1)).toMatchObject({ body: 'hi', mine: true, state: 'pending', clientMsgId: null, localKey: 'k1' });
+    expect(last.at(-1)).toMatchObject({ body: 'hi', mine: true, state: 'pending', clientMsgId: '5000', ts: 5_000 });
   });
 
-  it('the saved row replaces the bubble: one row, whichever of the answer and the page comes first', async () => {
-    const answerFirst = fixture();
-    await answerFirst.coordinator.load();
-    answerFirst.coordinator.sending('k1', 'hi');
-    answerFirst.coordinator.saved('k1', 'c1');
-    expect(bodies(answerFirst)).toEqual(['hi:c1']);
-    answerFirst.replies.push(Promise.resolve(page([own('c1')])));
-    answerFirst.emit();
-    answerFirst.clock.advance(COALESCE_MS);
+  it('the saved row replaces the bubble: one row, under the same id', async () => {
+    const f = fixture();
+    await f.coordinator.load();
+    f.coordinator.sending('5000', 'hi');
+    expect(bodies(f)).toEqual(['hi:5000']);
+    f.replies.push(Promise.resolve(page([own('5000')])));
+    f.emit();
+    f.clock.advance(COALESCE_MS);
     await flush();
-    expect(answerFirst.published.at(-1)?.messages).toEqual([own('c1')]);
+    expect(f.published.at(-1)?.messages).toEqual([own('5000')]);
+  });
 
-    const pageFirst = fixture();
-    await pageFirst.coordinator.load();
-    pageFirst.coordinator.sending('k1', 'hi');
-    pageFirst.replies.push(Promise.resolve(page([own('c1')])));
-    pageFirst.emit();
-    pageFirst.clock.advance(COALESCE_MS);
-    await flush();
-    expect(bodies(pageFirst)).toEqual(['hi:c1', 'hi:k1']);
-    pageFirst.coordinator.saved('k1', 'c1');
-    expect(pageFirst.published.at(-1)?.messages).toEqual([own('c1')]);
+  it('a page that already shows the row draws no second bubble', async () => {
+    const f = fixture();
+    f.replies.push(Promise.resolve(page([own('5000')])));
+    await f.coordinator.load();
+    const before = f.published.length;
+    f.coordinator.sending('5000', 'hi');
+    expect(f.published).toHaveLength(before);
   });
 
   it('a page without the row keeps the bubble; the ACKed row replaces it too', async () => {
     const f = fixture();
     await f.coordinator.load();
-    f.coordinator.sending('k1', 'hi');
-    f.coordinator.saved('k1', 'c1');
+    f.coordinator.sending('5000', 'hi');
     f.replies.push(Promise.resolve(page(range(1, 1))));
     f.emit();
     f.clock.advance(COALESCE_MS);
     await flush();
-    expect(bodies(f)).toEqual(['m1:null', 'hi:c1']);
-    f.replies.push(Promise.resolve(page([msg(1), msg(2, { clientMsgId: 'c1', body: 'hi', mine: true })])));
+    expect(bodies(f)).toEqual(['m1:null', 'hi:5000']);
+    f.replies.push(Promise.resolve(page([msg(1), msg(2, { clientMsgId: '5000', body: 'hi', mine: true })])));
     f.emit();
     f.clock.advance(COALESCE_MS);
     await flush();
-    expect(bodies(f)).toEqual(['m1:null', 'hi:c1']);
+    expect(bodies(f)).toEqual(['m1:null', 'hi:5000']);
     expect(f.published.at(-1)?.messages.at(-1)?.seq).toBe(2);
   });
 
-  it('a retried request key draws one bubble, and a refused send takes it away', async () => {
+  it('a retried id draws one bubble, and a refused send takes it away', async () => {
     const f = fixture();
     await f.coordinator.load();
-    f.coordinator.sending('k1', 'hi');
-    f.coordinator.sending('k1', 'hi');
-    f.coordinator.sending('k2', 'again');
-    expect(bodies(f)).toEqual(['hi:k1', 'again:k2']);
-    f.coordinator.refused('k1');
-    expect(bodies(f)).toEqual(['again:k2']);
+    f.coordinator.sending('5000', 'hi');
+    f.coordinator.sending('5000', 'hi');
+    f.coordinator.sending('5001', 'again');
+    expect(bodies(f)).toEqual(['hi:5000', 'again:5001']);
+    f.coordinator.refused('5000');
+    expect(bodies(f)).toEqual(['again:5001']);
   });
 
   it('nothing is drawn after dispose', async () => {
@@ -296,7 +292,7 @@ describe('conversation coordinator: a text send is drawn at once', () => {
     await f.coordinator.load();
     const before = f.published.length;
     f.coordinator.dispose();
-    f.coordinator.sending('k1', 'hi');
+    f.coordinator.sending('5000', 'hi');
     expect(f.published).toHaveLength(before);
   });
 });
