@@ -105,6 +105,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
       retry: (clientMsgId) => void report(access.chat.retry(clientMsgId)),
       react: (conv, seq, reactId) => void report(access.chat.react({ convId: conv, seq, reactId })),
       clearReacts: (conv, seq) => void report(access.chat.clearReacts({ convId: conv, seq })),
+      markReactionPlayed: (conv, seq, rev) => void report(access.chat.markReactionPlayed({ convId: conv, seq, rev })),
       discard: (clientMsgId) => void report(access.chat.discard(clientMsgId)),
       save: (mediaId) => void report(access.chat.saveAttachment(mediaId)),
       onMediaLoad: scroll.onMediaLoad,

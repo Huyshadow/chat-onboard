@@ -1,14 +1,15 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, hueOf } from '../utils/model';
+import { usePillSeen } from '../hooks/use-pill-seen';
 import { ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 
 /**
  * The six seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
- * until the device keeps a catalogue from the server. Receivers never see an animation (no autoplay, spec step 8).
+ * until the device keeps a catalogue from the server. Nothing plays on arrival (spec step 8); the author sees one play when the pill is seen (spec 5.6).
  */
 export const FRAME_REACTS = SEEDED_REACTS;
 
@@ -48,15 +49,49 @@ const CHIP_ICON_PX = 14;
 export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: number }
 
 /**
+ * Receiver play (spec 5.6): once the pill is seen, the unplayed tap's key plays `center` on its icon, and it is
+ * marked played as the play starts (also when the renderer refuses it), so a crash mid-play never plays it again.
+ * A revision is played at most once per mount even before the view drops it.
+ */
+function useUnplayedPlay(pill: RefObject<Element | null>, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined) {
+  const unplayed = onSeen ? (reacts.unplayed ?? null) : null;
+  const seen = usePillSeen(pill, unplayed !== null);
+  const [key, setKey] = useState<string | null>(null);
+  const markedRev = useRef(0);
+  const report = useRef(onSeen);
+  report.current = onSeen;
+  const rev = unplayed?.rev ?? 0;
+  const reactKey = unplayed?.reactKey ?? null;
+  useEffect(() => {
+    if (!seen || reactKey === null || rev <= markedRev.current) return;
+    markedRev.current = rev;
+    setKey(reactKey);
+    report.current?.(rev);
+  }, [seen, reactKey, rev]);
+  const done = useCallback(() => setKey(null), []);
+  return { key, done };
+}
+
+/**
  * A message's reacts on its bubble: the most tapped icons and the sum of everyone's taps (every number on screen is
  * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way. `flash` plays once per nonce;
  * if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer, flash }: { reacts: ChatViewReacts; viewer: string | null; flash?: ReactFlash | null }) {
+export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen }: {
+  reacts: ChatViewReacts;
+  viewer: string | null;
+  /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
+  flash?: ReactFlash | null;
+  /** Who wrote the message: only its author's page plays an unplayed tap (spec 5.6). */
+  sender?: string;
+  /** The unplayed tap started playing (or could not): mark it played through `rev`. Without it nothing plays. */
+  onUnplayedSeen?(rev: number): void;
+}) {
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const [ended, setEnded] = useState<number | null>(null);
   const [burstAt, setBurstAt] = useState<{ nonce: number; x: number; y: number } | null>(null);
+  const playing = useUnplayedPlay(chip, reacts, viewer !== null && sender === viewer ? onUnplayedSeen : undefined);
   const totals = totalsOf(reacts);
   const total = totals.reduce((n, t) => n + t.count, 0);
   const live = flash && flash.nonce !== ended ? flash : null;
@@ -78,7 +113,9 @@ export function ReactChip({ reacts, viewer, flash }: { reacts: ChatViewReacts; v
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
           {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
             ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
-            : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
+            : playing.key === t.key
+              ? <ReactionLottie key={t.key} reactKey={t.key} size={CHIP_ICON_PX} clip="center" onDone={playing.done} />
+              : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
           <span className="chat-react-total" data-testid="react-total">{total}</span>
         </button>
       )}

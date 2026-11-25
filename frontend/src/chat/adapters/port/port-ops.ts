@@ -11,6 +11,7 @@ export const PORT_OPS: OpTable = {
   'chat:receipts': (req) => ({ op: 'receipts', convId: req.convId }),
   'chat:react': (req) => ({ op: 'react', convId: req.convId, seq: req.seq, reactId: req.reactId }),
   'chat:clearReacts': (req) => ({ op: 'clearReacts', convId: req.convId, seq: req.seq }),
+  'chat:markReactionPlayed': (req) => ({ op: 'markReactionPlayed', convId: req.convId, seq: req.seq, rev: req.rev }),
   'chat:discard': (req) => ({ op: 'discard', clientMsgId: req.clientMsgId }),
   'chat:retry': (req) => ({ op: 'retry', clientMsgId: req.clientMsgId }),
 };

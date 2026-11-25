@@ -321,4 +321,18 @@ describe('worker chat api: reacts', () => {
     void api.action({ type: 'clearReacts', convId: 1, seq: 2 }, 1);
     expect(worker.posted.at(-1)).toMatchObject({ type: 'action', action: { type: 'clearReacts', convId: 1, seq: 2 } });
   });
+
+  it('carries the unplayed tap to the page and markReactionPlayed back to the worker (spec 5.6)', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([view(stored(1))]));
+    const withUnplayed = { ...reacts(2), unplayed: { reactKey: 'heart', rev: 4 } };
+    worker.emit({ type: 'messageReacts', convId: 1, seq: 1, reacts: withUnplayed } satisfies FromWorker);
+    expect((await api.snapshot(1)).messages[0]!.reacts).toEqual(withUnplayed);
+
+    void api.action({ type: 'markReactionPlayed', convId: 1, seq: 1, rev: 4 }, 1);
+    const posted = worker.posted.at(-1);
+    expect(posted).toMatchObject({ type: 'action', action: { type: 'markReactionPlayed', convId: 1, seq: 1, rev: 4 } });
+    // The worker's own parse (chat.worker.ts) accepts it.
+    expect(ToWorker.safeParse(posted).success).toBe(true);
+  });
 });

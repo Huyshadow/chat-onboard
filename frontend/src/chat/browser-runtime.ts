@@ -483,8 +483,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // Multi-react: each change of what a message's reacts show goes to the page as it happens.
         frameChanged: (c) => {
           if (holding !== h) return;
-          const { rows, pending, failed } = c.view;
-          post({ type: 'messageReacts', convId: Number(c.convId), seq: c.messageSeq, reacts: { rows, pending, failed } });
+          const { rows, pending, failed, unplayed } = c.view;
+          post({ type: 'messageReacts', convId: Number(c.convId), seq: c.messageSeq, reacts: { rows, pending, failed, unplayed } });
         },
         reactsChanged: (rows) => {
           if (holding === h) post({ type: 'reacts', items: rows.map(reactViewOf) });
@@ -604,6 +604,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
             : { op: 'clearReacts', convId: action.convId, seq: action.seq },
         );
         if ('reacted' in result && result.reacted) reply(true);
+        else reply(false, 'Reactions are not available.');
+      } else if (action.type === 'markReactionPlayed') {
+        const result = await application.execute({ op: 'markReactionPlayed', convId: action.convId, seq: action.seq, rev: action.rev });
+        if ('played' in result && result.played) reply(true);
         else reply(false, 'Reactions are not available.');
       } else if (action.type === 'retry') {
         const result = await application.execute({ op: 'retry', clientMsgId: action.clientMsgId });

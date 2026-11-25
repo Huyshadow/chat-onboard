@@ -144,6 +144,11 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         if (!s.frames) return { reacted: false };
         s.frames.clear(String(command.convId), command.seq);
         return { reacted: true };
+      case 'markReactionPlayed':
+        // The engine forgets the unplayed tap at once; the device keeps the revision (spec 5.6).
+        if (!s.frames) return { played: false };
+        s.frames.markPlayed(String(command.convId), command.seq, command.rev);
+        return { played: true };
       case 'retry': {
         const attachment = s.engine.outbox.get(command.clientMsgId)?.attachment;
         if (attachment && !attachment.mediaId && s.connected() && !s.mediaAvailable()) return { retried: false };

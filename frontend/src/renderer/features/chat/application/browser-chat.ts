@@ -10,6 +10,7 @@ export type BrowserAction =
   | { type: 'retry'; clientMsgId: string }
   | { type: 'react'; convId: number; seq: number; reactId: string }
   | { type: 'clearReacts'; convId: number; seq: number }
+  | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
   | { type: 'signOut' };
 
 /** How much of an upload the Worker has sent; the same shape the thread draws a bar from. */

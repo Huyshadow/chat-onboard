@@ -19,15 +19,16 @@ export type SessionCommand =
   | { op: 'discard'; clientMsgId: string }
   | { op: 'retry'; clientMsgId: string }
   | { op: 'react'; convId: number; seq: number; reactId: string }
-  | { op: 'clearReacts'; convId: number; seq: number };
+  | { op: 'clearReacts'; convId: number; seq: number }
+  | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { reacted: boolean };
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { reacted: boolean } | { played: boolean };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
   engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry'>;
   /** Multi-react (MR-1): tap a react on a message, clear my reacts on it, read what each message shows. */
-  frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf' | 'restore'>;
+  frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf' | 'restore' | 'markPlayed'>;
   submission: MessageSubmission;
   knownRequest(requestKey: string): string | undefined;
   /** The request key a recent send of mine was minted for: the reverse of `knownRequest`. */

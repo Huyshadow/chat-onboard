@@ -21,6 +21,8 @@ export interface RowActions {
   react?(convId: number, seq: number, reactId: string): void;
   /** Removes all of my reacts on a sent message. */
   clearReacts?(convId: number, seq: number): void;
+  /** My message's pill was seen and its unplayed tap played through `rev` (spec 5.6). */
+  markReactionPlayed?(convId: number, seq: number, rev: number): void;
 }
 
 export interface MessageRowProps {
@@ -89,7 +91,10 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           <span className="chat-stamp">
             <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{clockTime(m.ts)}</time>
           </span>
-          {m.reacts && <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} flash={flash} />}
+          {m.reacts && (
+            <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash}
+              onUnplayedSeen={m.frameTarget && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq, rev) : undefined} />
+          )}
           {m.frameTarget && actions.react && (
             <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}
               myKey={m.reacts?.rows.filter((r) => r.userId === m.viewer).sort((a, b) => b.count - a.count)[0]?.reactKey}

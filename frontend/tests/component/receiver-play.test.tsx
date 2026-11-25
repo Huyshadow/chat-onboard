@@ -1,0 +1,215 @@
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatViewReacts } from '../../src/shared/domain/chat-view';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
+import { ReactChip } from '../../src/renderer/features/chat/presentation/components/FramePicker';
+import { BrowserThread } from '../../src/renderer/web/BrowserThread';
+import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
+
+// The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
+const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
+vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets', () => ({
+  reactionAsset: (key: string, file: string) => assets.urls.get(`${key}/${file}`) ?? null,
+}));
+
+interface FakePlay { req: PlayRequest; finish(outcome: PlayResult['outcome']): void }
+
+/** Records every play; `refuse` makes it answer null, as a renderer does under reduced motion or a full cap. */
+class FakeRenderer implements ReactionRenderer {
+  readonly kind = 'css';
+  readonly plays: FakePlay[] = [];
+  refused = 0;
+  refuse = false;
+  play(req: PlayRequest): PlayHandle | null {
+    if (this.refuse) {
+      this.refused += 1;
+      return null;
+    }
+    let resolve!: (r: PlayResult) => void;
+    const done = new Promise<PlayResult>((r) => { resolve = r; });
+    this.plays.push({ req, finish: (outcome) => resolve({ outcome, frames: 1, ms: 1 }) });
+    return { stop: () => resolve({ outcome: 'stopped', frames: 0, ms: 0 }), done };
+  }
+  stats() { return { small: 0, big: 0, refused: this.refused, failed: 0 }; }
+  dispose() {}
+}
+
+/**
+ * One IntersectionObserver per pill; the test says how much of the pill is on screen. Like the real one, a new
+ * observer reports the target's current state as soon as it observes it.
+ */
+const io = vi.hoisted(() => ({ ratio: 0, observers: [] as { cb: IntersectionObserverCallback; threshold: unknown; targets: Element[]; live: boolean }[] }));
+const entryOf = (target: Element, ratio: number) => ({ target, isIntersecting: ratio > 0, intersectionRatio: ratio }) as unknown as IntersectionObserverEntry;
+class FakeIntersectionObserver {
+  private readonly entry: (typeof io.observers)[number];
+  constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+    this.entry = { cb, threshold: options?.threshold, targets: [], live: true };
+    io.observers.push(this.entry);
+  }
+  observe(el: Element) {
+    this.entry.targets.push(el);
+    this.entry.cb([entryOf(el, io.ratio)], this as unknown as IntersectionObserver);
+  }
+  unobserve() {}
+  disconnect() { this.entry.live = false; }
+  takeRecords() { return []; }
+}
+function showPill(ratio: number) {
+  io.ratio = ratio;
+  for (const o of io.observers.filter((x) => x.live)) {
+    act(() => o.cb(o.targets.map((t) => entryOf(t, ratio)), {} as IntersectionObserver));
+  }
+}
+
+/** The window: visible and focused unless the test says otherwise. */
+const win = { visible: true, focused: true };
+function setWindow(next: Partial<typeof win>) {
+  Object.assign(win, next);
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event(win.focused ? 'focus' : 'blur'));
+  });
+}
+
+beforeEach(() => {
+  io.observers = [];
+  io.ratio = 0;
+  Object.assign(win, { visible: true, focused: true });
+  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => (win.visible ? 'visible' : 'hidden'));
+  vi.spyOn(document, 'hasFocus').mockImplementation(() => win.focused);
+  assets.urls.set('heart/center.json', '/assets/heart/center.json');
+});
+
+afterEach(() => {
+  cleanup();
+  assets.urls.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const reacts = (unplayed: ChatViewReacts['unplayed']): ChatViewReacts => ({
+  rows: [{ userId: 'alice', reactKey: 'heart', count: 3 }, { userId: 'bob', reactKey: 'like', count: 1 }],
+  pending: false, failed: false, unplayed,
+});
+
+function mount(r: ChatViewReacts, opts: { sender?: string; renderer?: FakeRenderer } = {}) {
+  const renderer = opts.renderer ?? new FakeRenderer();
+  const onUnplayedSeen = vi.fn();
+  const chip = (x: ChatViewReacts) => (
+    <ReactionRendererContext.Provider value={renderer}>
+      <ReactChip reacts={x} viewer="bob" sender={opts.sender ?? 'bob'} onUnplayedSeen={onUnplayedSeen} />
+    </ReactionRendererContext.Provider>
+  );
+  const view = render(chip(r));
+  return { ...view, renderer, onUnplayedSeen, update: (x: ChatViewReacts) => view.rerender(chip(x)) };
+}
+
+describe('receiver: an unplayed tap plays once when the pill is seen', () => {
+  it('plays once when pill visible and window active', () => {
+    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+    expect(io.observers.some((o) => o.threshold === 0.5)).toBe(true);
+    expect(renderer.plays).toHaveLength(0);
+    showPill(0.6);
+    expect(renderer.plays).toHaveLength(1);
+    expect(renderer.plays[0]!.req).toMatchObject({ reactKey: 'heart', file: 'center.json', size: 'small', loop: false });
+    // Marked when the play starts, not when it ends: a crash mid-play never plays it again.
+    expect(onUnplayedSeen).toHaveBeenCalledTimes(1);
+    expect(onUnplayedSeen).toHaveBeenCalledWith(7);
+    // Scrolling away and back while the view still says unplayed (the mark is on its way) plays nothing more.
+    showPill(0);
+    showPill(1);
+    expect(renderer.plays).toHaveLength(1);
+    expect(onUnplayedSeen).toHaveBeenCalledTimes(1);
+  });
+
+  it('not visible → no play', () => {
+    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+    showPill(0.4);
+    expect(renderer.plays).toHaveLength(0);
+    expect(onUnplayedSeen).not.toHaveBeenCalled();
+  });
+
+  it('window inactive → no play', () => {
+    win.focused = false;
+    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+    showPill(1);
+    expect(renderer.plays).toHaveLength(0);
+    setWindow({ focused: true, visible: false });
+    expect(renderer.plays).toHaveLength(0);
+    expect(onUnplayedSeen).not.toHaveBeenCalled();
+    // The person comes back to the window with the pill still on screen: now it plays.
+    setWindow({ visible: true });
+    expect(renderer.plays).toHaveLength(1);
+    expect(onUnplayedSeen).toHaveBeenCalledWith(7);
+  });
+
+  it('not my message → no play', () => {
+    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }), { sender: 'alice' });
+    showPill(1);
+    expect(renderer.plays).toHaveLength(0);
+    expect(onUnplayedSeen).not.toHaveBeenCalled();
+  });
+
+  it('second view after marking → no play', async () => {
+    const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+    showPill(1);
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    // The engine took the mark: the view no longer carries an unplayed tap.
+    update(reacts(null));
+    showPill(0);
+    showPill(1);
+    expect(renderer.plays).toHaveLength(1);
+    expect(onUnplayedSeen).toHaveBeenCalledTimes(1);
+    // A newer tap by another member starts a new unread period: one more play.
+    update(reacts({ reactKey: 'heart', rev: 8 }));
+    expect(renderer.plays).toHaveLength(2);
+    expect(onUnplayedSeen).toHaveBeenLastCalledWith(8);
+  });
+
+  it('marks played even when the play is refused', () => {
+    const renderer = new FakeRenderer();
+    renderer.refuse = true;
+    const { onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }), { renderer });
+    showPill(1);
+    expect(renderer.refused).toBe(1);
+    expect(onUnplayedSeen).toHaveBeenCalledTimes(1);
+    expect(onUnplayedSeen).toHaveBeenCalledWith(7);
+  });
+
+  it('marks played when this build has no animation file (static icon)', () => {
+    assets.urls.clear();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+    showPill(1);
+    expect(renderer.plays).toHaveLength(0);
+    expect(onUnplayedSeen).toHaveBeenCalledWith(7);
+  });
+
+  it('without onUnplayedSeen the pill observes nothing', () => {
+    render(<ReactChip reacts={reacts({ reactKey: 'heart', rev: 7 })} viewer="bob" />);
+    expect(io.observers).toHaveLength(0);
+  });
+});
+
+describe('receiver in the browser thread', () => {
+  it('my message\'s unplayed tap goes to the Worker as markReactionPlayed; another\'s message does not', () => {
+    const message = (seq: number, sender: string): ChatViewMessage => ({
+      key: `s-${seq}`, convId: 2, seq, sender, body: 'hi', ts: 1_700_000_000_000, state: 'sent', attachment: null,
+      reacts: reacts({ reactKey: 'heart', rev: 6 }),
+    });
+    const act = vi.fn(async () => true);
+    const snapshot: ChatViewSnapshot = { state: 'online', user: 'bob', server: 's', node: 'n', conversations: [2], messages: [message(1, 'bob'), message(2, 'alice')] };
+    render(
+      <ReactionRendererContext.Provider value={new FakeRenderer()}>
+        <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
+          busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act, send: async () => undefined, sendFile: async () => undefined }}
+          onBack={() => undefined} />
+      </ReactionRendererContext.Provider>,
+    );
+    showPill(1);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(act).toHaveBeenCalledWith({ type: 'markReactionPlayed', convId: 2, seq: 1, rev: 6 });
+  });
+});

@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatReact, chatClearReacts, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatReact, chatClearReacts, chatMarkReactionPlayed, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -41,6 +41,8 @@ export interface DesktopApi {
     receipts(convId: number): Promise<ResultOf<typeof chatReceipts>>;
     react(req: RequestIn<typeof chatReact>): Promise<ResultOf<typeof chatReact>>;
     clearReacts(req: RequestIn<typeof chatClearReacts>): Promise<ResultOf<typeof chatClearReacts>>;
+    /** My message's pill was seen and its unplayed tap played (spec 5.6). */
+    markReactionPlayed(req: RequestIn<typeof chatMarkReactionPlayed>): Promise<ResultOf<typeof chatMarkReactionPlayed>>;
     attach(req: RequestIn<typeof chatAttach>): Promise<ResultOf<typeof chatAttach>>;
     saveAttachment(mediaId: string): Promise<ResultOf<typeof chatSaveAttachment>>;
     discard(clientMsgId: string): Promise<ResultOf<typeof chatDiscard>>;

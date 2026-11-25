@@ -72,6 +72,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
     discard: (clientMsgId) => void latestAct.current({ type: 'discard', clientMsgId }),
     react: (convId, seq, reactId) => void latestAct.current({ type: 'react', convId, seq, reactId }),
     clearReacts: (convId, seq) => void latestAct.current({ type: 'clearReacts', convId, seq }),
+    markReactionPlayed: (convId, seq, rev) => void latestAct.current({ type: 'markReactionPlayed', convId, seq, rev }),
     save: download,
     mediaUrl: webMediaUrl,
     saveLabel: 'Download',

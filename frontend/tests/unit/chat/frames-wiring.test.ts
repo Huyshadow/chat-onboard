@@ -280,3 +280,79 @@ describe('RC-30: the events after the cursor were pruned', () => {
     expect(syncs()).toHaveLength(3); // an empty page ends the reload
   });
 });
+
+describe('receiver: the stored played revision (spec 5.6)', () => {
+  // A SYNC page carrying alice's taps on bob's message 1, at revision `rev`.
+  const page = (rev: number, count: number) => {
+    const f = parseInbound(FrameType.SyncResult, { conv_id: 7, from_seq: 0, messages: [{
+      conv_id: 7, seq: 1, server_msg_id: 's1', sender: 'bob', body: 'hi', ts: 1,
+      reactions: [{ user_id: 'alice', react_key: 'heart', count: String(count) }], reaction_revision: String(rev),
+    }] });
+    expect(f).not.toBe('invalid');
+    return f as InboundFrame;
+  };
+
+  async function session(messageReacts: ReactionStorage['messageReacts'], markReactionPlayed: ReactionStorage['markReactionPlayed'] = async () => undefined) {
+    const warns: [string, object | undefined][] = [];
+    const durable = {
+      eventCursor: async () => 0, applyReactChanges: async (_c: number, _x: ReactChange[], cursor: number) => cursor, applyReactSnapshots: async () => undefined,
+      messageReacts: vi.fn(messageReacts), markReactionPlayed: vi.fn(markReactionPlayed),
+    };
+    const frames = await createSessionFrames({
+      user: 'bob', device: 'pc', persistence: durable, now: () => 0, schedule: () => () => undefined, send: () => true,
+      log: { warn: (event, fields) => void warns.push([event, fields]) },
+    });
+    const chat = frames.attach({ handle: () => undefined, onConnected: () => undefined, onDisconnected: () => undefined } as unknown as Engine);
+    chat.onConnected();
+    return { frames, chat, durable, warns };
+  }
+
+  it('needStored triggers hydrate; null stored allows a retry', async () => {
+    let stored: Awaited<ReturnType<ReactionStorage['messageReacts']>> = null;
+    const { frames, chat, durable } = await session(async () => stored);
+    chat.handle(...page(3, 1));
+    await vi.waitFor(() => expect(durable.messageReacts).toHaveBeenCalledTimes(1));
+    expect(durable.messageReacts).toHaveBeenLastCalledWith(7, 1);
+    // Not stored yet (the chat engine saves the message beside this): nothing is known, so nothing is unplayed.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(frames.engine.reactsOf('7', 1)?.unplayed).toBeNull();
+
+    // The next change asks again, and this time the message is there with its played revision.
+    stored = { rows: [{ userId: 'alice', reactKey: 'heart', count: 1, rev: 3 }], reactionRev: 3, baseRev: 0, playedRev: 0 };
+    chat.handle(...page(4, 2));
+    await vi.waitFor(() => expect(durable.messageReacts).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(frames.engine.reactsOf('7', 1)?.unplayed).toEqual({ reactKey: 'heart', rev: 4 }));
+
+    // Once known, later changes do not read the store again.
+    chat.handle(...page(5, 3));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(durable.messageReacts).toHaveBeenCalledTimes(2);
+  });
+
+  it('a hydrate already in flight is not asked twice', async () => {
+    let answer!: (v: null) => void;
+    const { chat, durable } = await session(() => new Promise((r) => { answer = r; }));
+    chat.handle(...page(3, 1));
+    chat.handle(...page(4, 2));
+    expect(durable.messageReacts).toHaveBeenCalledTimes(1);
+    answer(null);
+  });
+
+  it('markPlayed reaches the engine and the durable store', async () => {
+    const stored = { rows: [{ userId: 'alice', reactKey: 'heart', count: 1, rev: 3 }], reactionRev: 3, baseRev: 0, playedRev: 0 };
+    const { frames, chat, durable } = await session(async () => stored);
+    chat.handle(...page(3, 1));
+    await vi.waitFor(() => expect(frames.engine.reactsOf('7', 1)?.unplayed).toEqual({ reactKey: 'heart', rev: 3 }));
+    frames.engine.markPlayed('7', 1, 3);
+    expect(frames.engine.reactsOf('7', 1)?.unplayed).toBeNull();
+    expect(durable.markReactionPlayed).toHaveBeenCalledWith(7, 1, 3);
+  });
+
+  it('a failed durable mark is logged, not thrown, and the engine still counts it played', async () => {
+    const { frames, durable, warns } = await session(async () => null, async () => { throw new Error('disk full'); });
+    expect(() => frames.engine.markPlayed('7', 1, 3)).not.toThrow();
+    await vi.waitFor(() => expect(warns.map(([e]) => e)).toContain('chat.react_played_save_failed'));
+    expect(durable.markReactionPlayed).toHaveBeenCalledWith(7, 1, 3);
+    expect(frames.engine.reactsOf('7', 1)?.unplayed ?? null).toBeNull();
+  });
+});
