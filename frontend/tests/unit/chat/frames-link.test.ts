@@ -58,6 +58,16 @@ describe('react link over the chat protocol', () => {
     ]);
   });
 
+  it('keeps a long press on an EVENT, live and in catch-up; an unknown effect reads as a click', () => {
+    const { link, frames } = setup();
+    const added = { conversation_id: '7', event_seq: '14', kind: 'reaction_added', message_seq: '3', actor_user_id: 'bob', actor_device_id: 'pc', op_id: 'pc:10', react_key: 'heart', count: '1', revision: '11', is_noop: false };
+    link.handle(...inbound(FrameType.Event, { ...added, effect: 'big' }));
+    link.handle(...inbound(FrameType.Event, { ...added, event_seq: '15', effect: 'huge' }));
+    expect(frames.map((f) => (f.type === 'EVENT' ? f.effect : null))).toEqual(['big', undefined]);
+    const page = inbound(FrameType.EventSyncResult, { conversation_id: '7', events: [{ ...added, effect: 'big' }], high_water: '14' });
+    expect((page[1] as { events: { effect?: string }[] }).events[0]!.effect).toBe('big');
+  });
+
   it('leaves chat frames to the chat engine', () => {
     const { link } = setup();
     expect(link.handle(...inbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 7, seq: 1, ts: 1 }))).toBe(false);

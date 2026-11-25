@@ -84,6 +84,8 @@ export const WireEvent = z.object({
   conversation_id: Decimal, event_seq: Decimal, kind: z.string().max(32), message_seq: Decimal,
   actor_user_id: z.string().max(64), actor_device_id: z.string().max(64), op_id: z.string().max(64),
   react_key: ReactKey, count: Decimal, revision: Decimal, is_noop: z.boolean(),
+  // A long press (the author's pill plays big). Anything else a newer server sends reads as a click.
+  effect: z.literal('big').optional().catch(undefined),
 });
 export const EventSyncResult = z.object({
   conversation_id: Decimal, events: z.array(WireEvent).max(1000).nullable(), high_water: Decimal, has_more: z.boolean().optional(),
