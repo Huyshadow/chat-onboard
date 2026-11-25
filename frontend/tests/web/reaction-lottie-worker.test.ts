@@ -62,7 +62,7 @@ afterEach(() => {
 });
 
 describe('reaction lottie worker', () => {
-  it('plays a 1 s file at 30 fps and reports the frames drawn', async () => {
+  it('plays a 1 s file at 60 fps and reports the frames drawn', async () => {
     const { replies, play } = setup();
     play(1, { width: 120, height: 90 });
     await vi.advanceTimersByTimeAsync(1100);
@@ -70,12 +70,12 @@ describe('reaction lottie worker', () => {
     const anim = FakeLottie.made[0]!;
     expect(anim.config).toMatchObject({ data: '{"v":"5.7"}', autoplay: false, loop: false });
     expect(anim.config.canvas).toMatchObject({ width: 120, height: 90 });
-    expect(anim.frames.length).toBeGreaterThanOrEqual(29);
-    expect(anim.frames.length).toBeLessThanOrEqual(32);
+    expect(anim.frames.length).toBeGreaterThanOrEqual(58);
+    expect(anim.frames.length).toBeLessThanOrEqual(62);
     expect(anim.frames[0]).toBe(0);
     expect(anim.frames.at(-1)).toBe(59);
-    // Frames advance with elapsed time at the file's own rate (60 fps): ~2 file frames per drawn frame.
-    expect(anim.frames[15]).toBeCloseTo(30, 0);
+    // Frames advance with elapsed time at the file's own rate (60 fps): one file frame per drawn frame.
+    expect(anim.frames[30]).toBeCloseTo(30, 0);
     expect(replies).toHaveLength(1);
     const ended = replies[0]!;
     expect(ended).toMatchObject({ type: 'ended', id: 1 });
@@ -146,8 +146,8 @@ describe('reaction lottie worker', () => {
     player.handle({ type: 'stop', id: 7 });
     expect(anim.destroyed).toBe(true);
     const drawn = anim.frames.length;
-    expect(drawn).toBeGreaterThanOrEqual(72);
-    expect(drawn).toBeLessThanOrEqual(78);
+    expect(drawn).toBeGreaterThanOrEqual(145);
+    expect(drawn).toBeLessThanOrEqual(155);
     expect(replies).toHaveLength(1);
     expect(replies[0]).toMatchObject({ type: 'ended', id: 7, frames: drawn });
     if (replies[0]!.type !== 'ended') throw new Error('unreachable');

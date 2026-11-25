@@ -31,8 +31,8 @@ export interface LottiePlayerDeps {
   now(): number;
 }
 
-/** The files are 60 fps; drawing every other frame halves the cost (Telegram Desktop does the same). */
-const FPS = 30;
+/** The files are 60 fps; draw every frame (the product floor is 50 fps, so halving is not an option). */
+const FPS = 60;
 const FRAME_MS = 1000 / FPS;
 
 interface Play {
@@ -87,7 +87,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     deps.post({ type: 'failed', id: p.id, reason: error instanceof Error ? error.message : String(error) });
   };
 
-  // Self-driven loop: the frame shown follows elapsed time at the file's own rate, drawn at most 30 times a second.
+  // Self-driven loop: the frame shown follows elapsed time at the file's own rate, drawn at most 60 times a second.
   const tick = (p: Play) => {
     if (plays.get(p.id) !== p || !p.anim) return;
     try {
