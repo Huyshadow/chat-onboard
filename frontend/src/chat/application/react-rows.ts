@@ -18,9 +18,11 @@ export interface MessageReacts {
   reactionRev: number;
   // The newest revision the receiver has played (spec 5.6): rows by other members past it are unplayed. Only grows.
   playedRev: number;
+  // The newest revision another member set with a long press (in memory only): past playedRev, the play is big.
+  bigRev: number;
 }
 
-export const emptyReacts = (): MessageReacts => ({ rows: new Map(), cleared: new Map(), baseRev: 0, reactionRev: 0, playedRev: 0 });
+export const emptyReacts = (): MessageReacts => ({ rows: new Map(), cleared: new Map(), baseRev: 0, reactionRev: 0, playedRev: 0, bigRev: 0 });
 
 export const rowKey = (userId: string, reactKey: string): string => `${userId}\u0000${reactKey}`;
 
@@ -72,6 +74,7 @@ export function cloneReacts(m: MessageReacts): MessageReacts {
     baseRev: m.baseRev,
     reactionRev: m.reactionRev,
     playedRev: m.playedRev,
+    bigRev: m.bigRev,
   };
 }
 
@@ -80,14 +83,15 @@ export function cloneReacts(m: MessageReacts): MessageReacts {
  * revision, the one with the newest revision (ties: larger count, then smaller key); null when there is none.
  * Whether the message is mine (only its author plays) is the page's call, not this one's.
  */
-export function unplayedOf(m: MessageReacts, me: string): { reactKey: string; rev: number } | null {
+export function unplayedOf(m: MessageReacts, me: string): { reactKey: string; rev: number; effect?: 'big' } | null {
   let best: { reactKey: string; count: number; rev: number } | null = null;
   for (const r of m.rows.values()) {
     if (r.userId === me || r.count <= 0 || r.rev <= m.playedRev) continue;
     const better = !best || r.rev > best.rev || (r.rev === best.rev && (r.count > best.count || (r.count === best.count && r.reactKey < best.reactKey)));
     if (better) best = r;
   }
-  return best && { reactKey: best.reactKey, rev: best.rev };
+  // Taps merged while unplayed play once: big when any of them was a long press.
+  return best && { reactKey: best.reactKey, rev: best.rev, ...(m.bigRev > m.playedRev && { effect: 'big' as const }) };
 }
 
 /**

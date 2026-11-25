@@ -243,7 +243,7 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
           return;
         }
         const rows = new Map(stored.rows.map((r) => [rowKey(r.userId, r.reactKey), { ...r }]));
-        engine.restore(convId, seq, { rows, cleared: new Map(), baseRev: stored.baseRev, reactionRev: stored.reactionRev, playedRev: stored.playedRev ?? 0 });
+        engine.restore(convId, seq, { rows, cleared: new Map(), baseRev: stored.baseRev, reactionRev: stored.reactionRev, playedRev: stored.playedRev ?? 0, bigRev: 0 });
       },
       (err: unknown) => {
         hydrated.delete(key);
@@ -255,9 +255,9 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
   return {
     engine: {
       ...engine,
-      tap(convId, seq, reactId) {
+      tap(convId, seq, reactId, effect) {
         hydrate(convId, seq);
-        return engine.tap(convId, seq, reactId);
+        return engine.tap(convId, seq, reactId, effect);
       },
       clear(convId, seq) {
         hydrate(convId, seq);

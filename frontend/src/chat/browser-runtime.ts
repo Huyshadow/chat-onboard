@@ -600,7 +600,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       } else if (action.type === 'react' || action.type === 'clearReacts') {
         const result = await application.execute(
           action.type === 'react'
-            ? { op: 'react', convId: action.convId, seq: action.seq, reactId: action.reactId }
+            ? { op: 'react', convId: action.convId, seq: action.seq, reactId: action.reactId, ...(action.effect && { effect: action.effect }) }
             : { op: 'clearReacts', convId: action.convId, seq: action.seq },
         );
         if ('reacted' in result && result.reacted) reply(true);

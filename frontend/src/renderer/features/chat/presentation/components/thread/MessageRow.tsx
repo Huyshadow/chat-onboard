@@ -18,7 +18,7 @@ export interface RowActions {
   saveLabel?: string;
   onMediaLoad?(): void;
   /** One tap of a react on a sent message; without it the row offers no picker. */
-  react?(convId: number, seq: number, reactId: string): void;
+  react?(convId: number, seq: number, reactId: string, effect?: 'big'): void;
   /** Removes all of my reacts on a sent message. */
   clearReacts?(convId: number, seq: number): void;
   /** My message's pill was seen and its unplayed tap played through `rev` (spec 5.6). */
@@ -98,7 +98,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           {m.frameTarget && actions.react && (
             <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}
               myKey={m.reacts?.rows.filter((r) => r.userId === m.viewer).sort((a, b) => b.count - a.count)[0]?.reactKey}
-              onTap={(reactId) => actions.react!(m.frameTarget!.convId, m.frameTarget!.seq, reactId)}
+              onTap={(reactId, effect) => actions.react!(m.frameTarget!.convId, m.frameTarget!.seq, reactId, effect)}
               onClear={() => actions.clearReacts?.(m.frameTarget!.convId, m.frameTarget!.seq)}
               onPlayed={(reactKey, size) => setFlash((f) => ({ reactKey, size, nonce: (f?.nonce ?? 0) + 1 }))} />
           )}

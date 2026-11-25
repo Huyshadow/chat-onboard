@@ -49,27 +49,30 @@ const CHIP_ICON_PX = 14;
 export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: number }
 
 /**
- * Receiver play (spec 5.6): once the pill is seen, the unplayed tap's key plays `center` on its icon, and it is
- * marked played as the play starts (also when the renderer refuses it), so a crash mid-play never plays it again.
- * A revision is played at most once per mount even before the view drops it.
+ * Receiver play (spec 5.6): once the pill is seen, the unplayed tap plays what its sender saw: Telegram Web's tap on
+ * the key's icon for a click, the big play over the pill for a long press (`effect: 'big'`). It is marked played as
+ * the play starts (also when the renderer refuses it), so a crash mid-play never plays it again. A revision is played
+ * at most once per mount even before the view drops it. Its nonce is the negative revision, so it never meets one of
+ * my own taps' nonces.
  */
 function useUnplayedPlay(pill: RefObject<Element | null>, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined) {
   const unplayed = onSeen ? (reacts.unplayed ?? null) : null;
   const seen = usePillSeen(pill, unplayed !== null);
-  const [key, setKey] = useState<string | null>(null);
+  const [play, setPlay] = useState<ReactFlash | null>(null);
   const markedRev = useRef(0);
   const report = useRef(onSeen);
   report.current = onSeen;
   const rev = unplayed?.rev ?? 0;
   const reactKey = unplayed?.reactKey ?? null;
+  const big = unplayed?.effect === 'big';
   useEffect(() => {
     if (!seen || reactKey === null || rev <= markedRev.current) return;
     markedRev.current = rev;
-    setKey(reactKey);
+    setPlay({ reactKey, size: big ? 'big' : 'small', nonce: -rev });
     report.current?.(rev);
-  }, [seen, reactKey, rev]);
-  const done = useCallback(() => setKey(null), []);
-  return { key, done };
+  }, [seen, reactKey, rev, big]);
+  const done = useCallback(() => setPlay(null), []);
+  return { play, done };
 }
 
 /**
@@ -94,7 +97,8 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen }: {
   const playing = useUnplayedPlay(chip, reacts, viewer !== null && sender === viewer ? onUnplayedSeen : undefined);
   const totals = totalsOf(reacts);
   const total = totals.reduce((n, t) => n + t.count, 0);
-  const live = flash && flash.nonce !== ended ? flash : null;
+  // My own tap's play first; otherwise the receiver's play of another member's tap.
+  const live = (flash && flash.nonce !== ended ? flash : null) ?? playing.play;
   const bigNonce = live?.size === 'big' ? live.nonce : null;
   const drawn = total > 0;
   // A big play sits on the page's body (the thread's scroll box would clip it), centred where the pill is now.
@@ -104,7 +108,7 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen }: {
     setBurstAt({ nonce: bigNonce, x: r.left + r.width / 2, y: r.top + r.height / 2 });
   }, [bigNonce, drawn]);
   if (total === 0 && !reacts.failed) return null;
-  const end = (nonce: number) => () => setEnded(nonce);
+  const end = (nonce: number) => () => (nonce < 0 ? playing.done() : setEnded(nonce));
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
     <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.failed ? 'failed' : 'confirmed'}>
@@ -113,9 +117,7 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen }: {
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
           {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
             ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
-            : playing.key === t.key
-              ? <ReactionLottie key={t.key} reactKey={t.key} size={CHIP_ICON_PX} clip="center" onDone={playing.done} />
-              : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
+            : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
           <span className="chat-react-total" data-testid="react-total">{total}</span>
         </button>
       )}
@@ -212,7 +214,8 @@ interface ReactPickerProps {
   mine: boolean;
   /** My most tapped react on the message: the like button shows it, as Zalo PC does. */
   myKey?: string;
-  onTap(reactId: string): void;
+  /** One tap; `big` for a long press, which the message author's pill plays big too. */
+  onTap(reactId: string, effect?: 'big'): void;
   onClear(): void;
   /** A tap was sent from the picker: `small` for a click, `big` for a long press. The row plays it on the pill. */
   onPlayed?(reactKey: string, size: 'small' | 'big'): void;
@@ -312,7 +315,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
                   press.current = null;
                   setHolding(null);
                   setPlaying(null);
-                  onTap(r.id);
+                  onTap(r.id, 'big');
                   onPlayed?.(r.key, 'big');
                   // The bar gives way to the big play: the choice keeps growing as the bar fades (it takes no pointer
                   // meanwhile, so the release's click lands on no choice), then it closes.

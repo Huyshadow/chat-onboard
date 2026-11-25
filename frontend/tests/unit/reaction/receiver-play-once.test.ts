@@ -135,7 +135,7 @@ describe('receiver: played revision and unplayed (spec 5.6)', () => {
     const { client } = await receiver([created(1)]);
     const stored: MessageReacts = {
       rows: new Map([[rowKey('u2', 'love'), { userId: 'u2', reactKey: 'love', count: 3, rev: 9 }]]),
-      cleared: new Map(), baseRev: 9, reactionRev: 9, playedRev: 9,
+      cleared: new Map(), baseRev: 9, reactionRev: 9, playedRev: 9, bigRev: 0,
     };
     client.restore('c1', 1, stored);
     expect(client.reactsOf('c1', 1)).toMatchObject({ rows: [{ userId: 'u2', reactKey: 'love', count: 3 }], revision: 9, unplayed: null });
@@ -235,5 +235,70 @@ describe('unplayedOf', () => {
   it('null when everything is played or mine', () => {
     expect(unplayedOf(m([{ userId: 'u2', reactKey: 'love', count: 1, rev: 4 }], 4), 'u1')).toBeNull();
     expect(unplayedOf(m([{ userId: 'u1', reactKey: 'love', count: 1, rev: 4 }]), 'u1')).toBeNull();
+  });
+});
+
+describe('long press (effect "big"): the author plays what the sender saw', () => {
+  const big = (e: ServerEvent): ServerEvent => ({ ...e, effect: 'big' });
+
+  it('a long press by another member is unplayed big; a click is not', async () => {
+    const { s, client } = await receiver([created(1)]);
+    s.live(added(2, other, 'love', 1, 5));
+    expect(client.reactsOf('c1', 1)?.unplayed).toEqual({ reactKey: 'love', rev: 5 });
+    s.live(big(added(3, other, 'love', 2, 6)));
+    expect(client.reactsOf('c1', 1)?.unplayed).toEqual({ reactKey: 'love', rev: 6, effect: 'big' });
+  });
+
+  it('taps merged while unplayed play once, big when any was a long press', async () => {
+    const { s, client } = await receiver([created(1)]);
+    s.live(big(added(2, other, 'love', 1, 5)));
+    s.live(added(3, other, 'love', 2, 6));
+    expect(client.reactsOf('c1', 1)?.unplayed).toEqual({ reactKey: 'love', rev: 6, effect: 'big' });
+  });
+
+  it('after the play, a new click is a click again', async () => {
+    const { s, client } = await receiver([created(1)]);
+    s.live(big(added(2, other, 'love', 1, 5)));
+    client.markPlayed('c1', 1, 5);
+    s.live(added(3, other, 'love', 2, 6));
+    expect(client.reactsOf('c1', 1)?.unplayed).toEqual({ reactKey: 'love', rev: 6 });
+  });
+
+  it('my own long press never marks big', async () => {
+    const { s, client } = await receiver([created(1)]);
+    s.live(big(added(2, { userId: me.userId, deviceId: 'phone' }, 'love', 1, 5)));
+    s.live(added(3, other, 'love', 1, 6));
+    expect(client.reactsOf('c1', 1)?.unplayed).toEqual({ reactKey: 'love', rev: 6 });
+  });
+
+  it('the sender sends effect "big" for a long press, also when it sums into queued clicks', async () => {
+    const sent: WireOp[] = [];
+    const s = stubServer([created(1)]);
+    let toEngine: ((f: ServerFrame) => void) | null = null;
+    const server: FrameServer = {
+      connect: (actor, onFrame, onClose) => {
+        toEngine = onFrame;
+        const link = s.server.connect(actor, onFrame, onClose);
+        return { send: (op: WireOp) => void sent.push(op), close: link.close };
+      },
+      fetchEvents: s.server.fetchEvents,
+    };
+    const clock = createFakeScheduler();
+    const client = createFrameEngine({ actor: me, server, store: createReferenceStore(), clock, random: rng(3), convIds: ['c1'], reactKeyOf });
+    const ready = client.ready();
+    s.answer();
+    await ready;
+    client.tap('c1', 1, 'love@1');
+    client.tap('c1', 1, 'love@1');
+    client.tap('c1', 1, 'love@1', 'big');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: 'REACT_ADD', delta: '1' });
+    expect(sent[0]).not.toHaveProperty('effect');
+    // The two taps queued behind the first op go out as one op, a long press because one of them was.
+    toEngine!({ schema_version: 1, type: 'ACK', op_id: sent[0]!.op_id, outcome: 'APPLIED', conversation_id: 'c1', message_seq: '1',
+      event_seq: '2', react_key: 'love', count: '1', revision: '1' });
+    clock.advance(1000);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ type: 'REACT_ADD', delta: '2', effect: 'big' });
   });
 });

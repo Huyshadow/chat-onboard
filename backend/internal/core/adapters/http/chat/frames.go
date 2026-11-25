@@ -91,7 +91,10 @@ func (rt *Handler) handleReacts(w http.ResponseWriter, r *http.Request) {
 // ReactOpToDomain maps a react op request to the domain op.
 func ReactOpToDomain(in proto.ReactOpRequest) reaction.ReactOp {
 	op := reaction.ReactOp{Kind: reaction.OpAdd, OpID: in.Op.OpID, Conv: in.Op.ConvID, Seq: in.Op.MessageSeq,
-		ReactID: in.Op.ReactID, Delta: in.Op.Delta}
+		ReactID: in.Op.ReactID, Delta: in.Op.Delta, Effect: in.Op.Effect}
+	if op.Effect == "tap" {
+		op.Effect = reaction.EffectTap
+	}
 	if in.Clear {
 		op.Kind = reaction.OpClear
 	}
@@ -113,7 +116,7 @@ func ReactReplyToContract(op reaction.ReactOp, d reaction.Decision) proto.ReactO
 func EventToContract(e reaction.Event) proto.EventMsg {
 	return proto.EventMsg{ConvID: e.Conv, EventSeq: e.EventSeq, Kind: e.Kind, MessageSeq: e.MessageSeq,
 		ActorUser: e.ActorUser, ActorDevice: e.ActorDevice, OpID: e.OpID, ReactKey: keyOf(e.ReactKey),
-		Count: e.Count, Revision: e.Revision, IsNoop: e.Noop}
+		Count: e.Count, Revision: e.Revision, IsNoop: e.Noop, Effect: e.Effect}
 }
 
 func keyOf(k string) *string {

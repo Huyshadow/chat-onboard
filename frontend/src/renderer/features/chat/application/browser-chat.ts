@@ -8,7 +8,7 @@ export type BrowserAction =
   | { type: 'sendFile'; file: File; body: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'retry'; clientMsgId: string }
-  | { type: 'react'; convId: number; seq: number; reactId: string }
+  | { type: 'react'; convId: number; seq: number; reactId: string; effect?: 'big' }
   | { type: 'clearReacts'; convId: number; seq: number }
   | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
   | { type: 'signOut' };

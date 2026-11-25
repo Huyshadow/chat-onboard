@@ -104,7 +104,7 @@ const THROUGH_UNKNOWN = Number.MAX_SAFE_INTEGER;
 
 /** A queued op, not sent yet: taps on one react of one message sum into one add. */
 type Entry =
-  | { kind: 'add'; convId: string; messageSeq: number; reactId: string; reactKey: string; delta: number }
+  | { kind: 'add'; convId: string; messageSeq: number; reactId: string; reactKey: string; delta: number; effect?: 'big' }
   | { kind: 'clear'; convId: string; messageSeq: number };
 
 /** The op on the wire, waiting for its answer; resent unchanged (same op_id) until it comes. */
@@ -281,10 +281,10 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     const common = { schema_version: 1 as const, op_id: newOpId(), conversation_id: e.convId, message_seq: String(e.messageSeq) };
     return e.kind === 'clear'
       ? { ...common, type: 'REACT_CLEAR' }
-      : { ...common, type: 'REACT_ADD', react_id: e.reactId, delta: String(e.delta) };
+      : { ...common, type: 'REACT_ADD', react_id: e.reactId, delta: String(e.delta), ...(e.effect && { effect: e.effect }) };
   }
 
-  function tap(convId: string, messageSeq: number, reactId: string) {
+  function tap(convId: string, messageSeq: number, reactId: string, effect?: 'big') {
     const reactKey = reactKeyOf(reactId);
     if (reactKey === null) return;
     const lane = laneOf(convId, messageSeq);
@@ -292,8 +292,11 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     // Taps sum into the last queued op when it adds the same react, up to the server's per-op limit; a clear queued
     // after an add stays after it.
     const last = lane.queue.at(-1);
-    if (!flags.noCoalesce && last?.kind === 'add' && last.reactId === reactId && last.delta < KR1.maxDelta) last.delta += 1;
-    else lane.queue.push({ kind: 'add', convId, messageSeq, reactId, reactKey, delta: 1 });
+    // A long press among summed taps makes the whole op a long press: the author plays the big play once.
+    if (!flags.noCoalesce && last?.kind === 'add' && last.reactId === reactId && last.delta < KR1.maxDelta) {
+      last.delta += 1;
+      if (effect) last.effect = effect;
+    } else lane.queue.push({ kind: 'add', convId, messageSeq, reactId, reactKey, delta: 1, ...(effect && { effect }) });
     refresh(convId, messageSeq);
     pump(lane);
   }
@@ -427,6 +430,11 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     return applyChangeTo(m, c, flags.downgradeRevision);
   }
 
+  function markBig(convId: string, messageSeq: number, rev: number) {
+    const m = confirmed.get(messageKey(convId, messageSeq));
+    if (m) m.bigRev = Math.max(m.bigRev, rev);
+  }
+
   /** Another member changed the message: ask for its stored played revision unless it is already merged in. */
   function askStored(convId: string, messageSeq: number) {
     if (!known.has(messageKey(convId, messageSeq))) d.needStored?.(convId, messageSeq);
@@ -534,8 +542,12 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
       const changed = applyConfirmed(sync.convId, change);
       const own = e.actor_user_id === actor.userId && e.actor_device_id === actor.deviceId;
       if (flags.autoplayOnCatchup && e.kind === 'reaction_added' && !own) playCalls += 1;
-      // Arrival never plays: a tap by another member only becomes unplayed in the view (spec 5.6).
-      if (changed && change.userId !== actor.userId) askStored(sync.convId, change.seq);
+      // Arrival never plays: a tap by another member only becomes unplayed in the view (spec 5.6). A long press is
+      // kept in memory only, for the play: after a restart it plays as a click.
+      if (changed && change.userId !== actor.userId) {
+        if (change.kind === 'set' && e.effect === 'big') markBig(sync.convId, change.seq, change.rev);
+        askStored(sync.convId, change.seq);
+      }
       refresh(sync.convId, change.seq);
     }
     return true;
@@ -724,8 +736,8 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
       }
       throw new Error('did not catch up');
     },
-    tap(convId, messageSeq, reactId) {
-      tap(convId, messageSeq, reactId);
+    tap(convId, messageSeq, reactId, effect) {
+      tap(convId, messageSeq, reactId, effect);
     },
     clear(convId, messageSeq) {
       clearMine(convId, messageSeq);

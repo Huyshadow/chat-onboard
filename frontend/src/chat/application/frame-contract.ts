@@ -22,7 +22,7 @@ export interface ReactsView {
   failed: boolean;
   // The newest tap by another member not played yet on this device (spec 5.6); null until the message's stored
   // played revision is known. The page plays it once when the pill is seen, then calls markPlayed.
-  unplayed: { reactKey: string; rev: number } | null;
+  unplayed: { reactKey: string; rev: number; effect?: 'big' } | null;
 }
 
 export interface ReactsChange {
@@ -47,8 +47,8 @@ export interface ReactionHarnessClient {
   // Resolves once the socket is connected and the app has caught up on every conversation in
   // E2EBootstrap.conversations (cursor at the server high-water mark at that time).
   ready(): Promise<void>;
-  /** One tap: +1 of the react (a catalogue react id) for me on the message. */
-  tap(convId: string, messageSeq: number, reactId: string): void;
+  /** One tap: +1 of the react (a catalogue react id) for me on the message. `big`: a long press. */
+  tap(convId: string, messageSeq: number, reactId: string, effect?: 'big'): void;
   /** Removes all of my reacts on the message. */
   clear(convId: string, messageSeq: number): void;
   reactsOf(convId: string, messageSeq: number): ReactsView | null;
@@ -101,6 +101,8 @@ export interface ReactAddOp {
   message_seq: string;
   react_id: string;
   delta: string;
+  // A long press among the op's taps: the message author's pill plays the big play. Left out for clicks.
+  effect?: 'big';
 }
 
 export interface ReactClearOp {
@@ -153,6 +155,8 @@ export interface ServerEvent {
   count: string;
   revision: string;
   is_noop: boolean;
+  // 'big': the op was (or held) a long press. Older servers leave it out.
+  effect?: 'big';
 }
 
 export type ServerFrame = AckFrame | RejectFrame | ServerEvent;

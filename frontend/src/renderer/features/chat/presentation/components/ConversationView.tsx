@@ -103,7 +103,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
     };
     return {
       retry: (clientMsgId) => void report(access.chat.retry(clientMsgId)),
-      react: (conv, seq, reactId) => void report(access.chat.react({ convId: conv, seq, reactId })),
+      react: (conv, seq, reactId, effect) => void report(access.chat.react({ convId: conv, seq, reactId, ...(effect && { effect }) })),
       clearReacts: (conv, seq) => void report(access.chat.clearReacts({ convId: conv, seq })),
       // A receiver play's mark (spec 5.6) is fire and forget on its own port channel: it neither clears nor shows an
       // error, so an animation never touches the alert. A refused mark may play once more later.

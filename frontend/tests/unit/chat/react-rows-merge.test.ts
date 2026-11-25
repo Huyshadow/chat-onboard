@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyChange, emptyReacts, mergeStored, rowKey, rowsOf, type MessageReacts } from '../../../src/chat/application/react-rows';
 
 const stored = (rows: { userId: string; reactKey: string; count: number; rev: number }[], over: Partial<MessageReacts> = {}): MessageReacts => ({
-  rows: new Map(rows.map((r) => [rowKey(r.userId, r.reactKey), r])), cleared: new Map(), baseRev: 0, reactionRev: Math.max(0, ...rows.map((r) => r.rev)), playedRev: 0, ...over,
+  rows: new Map(rows.map((r) => [rowKey(r.userId, r.reactKey), r])), cleared: new Map(), baseRev: 0, reactionRev: Math.max(0, ...rows.map((r) => r.rev)), playedRev: 0, bigRev: 0, ...over,
 });
 
 describe('mergeStored', () => {

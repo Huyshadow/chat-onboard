@@ -18,7 +18,7 @@ export type SessionCommand =
   | { op: 'receipts'; convId: number }
   | { op: 'discard'; clientMsgId: string }
   | { op: 'retry'; clientMsgId: string }
-  | { op: 'react'; convId: number; seq: number; reactId: string }
+  | { op: 'react'; convId: number; seq: number; reactId: string; effect?: 'big' }
   | { op: 'clearReacts'; convId: number; seq: number }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 

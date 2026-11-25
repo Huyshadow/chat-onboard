@@ -193,6 +193,28 @@ describe('receiver: an unplayed tap plays once when the pill is seen', () => {
   });
 });
 
+describe('receiver plays what the sender saw: a click or a long press', () => {
+  it('a click plays Telegram Web\'s tap on the icon (around + center)', () => {
+    assets.urls.set('heart/around.json', '/assets/heart/around.json');
+    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+    showPill(1);
+    expect(renderer.plays.map((p) => p.req.file)).toEqual(['around.json', 'center.json']);
+    expect(document.querySelector('[data-testid=reaction-burst]')).toBeNull();
+    expect(onUnplayedSeen).toHaveBeenCalledWith(7);
+  });
+
+  it('a long press plays the big play over the pill, and it leaves when it ends', async () => {
+    assets.urls.set('heart/effect.json', '/assets/heart/effect.json');
+    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 9, effect: 'big' }));
+    showPill(1);
+    expect(document.querySelector('[data-testid=reaction-burst]')).not.toBeNull();
+    expect(renderer.plays.map((p) => p.req)).toMatchObject([{ reactKey: 'heart', file: 'effect.json', size: 'big' }]);
+    expect(onUnplayedSeen).toHaveBeenCalledWith(9);
+    await act(async () => { for (const p of renderer.plays) p.finish('ended'); });
+    expect(document.querySelector('[data-testid=reaction-burst]')).toBeNull();
+  });
+});
+
 describe('receiver in the browser thread', () => {
   it('my message\'s unplayed tap goes to the Worker as markReactionPlayed; another\'s message does not', () => {
     const message = (seq: number, sender: string): ChatViewMessage => ({

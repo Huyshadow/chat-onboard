@@ -32,6 +32,9 @@ type ReactOpMsg struct {
 	MessageSeq int64  `json:"message_seq,string"`
 	ReactID    string `json:"react_id,omitempty"`
 	Delta      int64  `json:"delta,string,omitempty"`
+	// Effect is how the sender tapped: "" or "tap" for a click, "big" for a long press. Only the
+	// message author's pill reads it, to play the same animation the sender saw.
+	Effect string `json:"effect,omitempty"`
 }
 
 // ReactAckMsg answers a committed op with the sender's ABSOLUTE count of the react after it (0 and
@@ -70,6 +73,7 @@ type EventMsg struct {
 	Count       int64   `json:"count,string"`
 	Revision    int64   `json:"revision,string"`
 	IsNoop      bool    `json:"is_noop"`
+	Effect      string  `json:"effect,omitempty"` // "big" for a long press (see ReactOpMsg.Effect)
 }
 
 // EventSyncMsg asks for the events after AfterEventSeq. ThroughEventSeq (0 = no bound) is the

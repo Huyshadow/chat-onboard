@@ -357,7 +357,7 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'React to message' }));
     expect(act).toHaveBeenCalledTimes(1);
-    expect(act).toHaveBeenCalledWith({ type: 'react', convId: 2, seq: 1, reactId: HEART });
+    expect(act).toHaveBeenCalledWith({ type: 'react', convId: 2, seq: 1, reactId: HEART, effect: 'big' });
     expect(bigPlays().map((p) => p.req.file)).toEqual(['effect.json', 'activate.json']);
     expect(smallOnPill()).toHaveLength(0);
     // Centred on the pill, on the page's body (the thread's scroll box would clip it).
