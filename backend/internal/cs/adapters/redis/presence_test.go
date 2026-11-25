@@ -2,6 +2,7 @@ package redis_test
 
 import (
 	"context"
+	"github.com/huydang/backend/internal/domain/queue"
 	"testing"
 
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
@@ -55,14 +56,37 @@ func TestLatePingDoesNotSteal(t *testing.T) {
 		}
 	}
 	must(reg.Register(ctx, "bob", "pc", "cs-2"))
-	must(reg.Refresh(ctx, "bob", "pc", "cs-1"))
+	_, err := reg.Refresh(ctx, "bob", "pc", "cs-1")
+	must(err)
 	must(reg.Unregister(ctx, "bob", "pc", "cs-1"))
 	if got, _ := seen.Lookup(ctx, "bob"); len(got) != 1 || got[0].Node != "cs-2" {
 		t.Fatalf("after a late PING on cs-1: %+v, want bob/pc on cs-2", got)
 	}
 	must(reg.Unregister(ctx, "bob", "pc", "cs-2"))
-	must(reg.Refresh(ctx, "bob", "pc", "cs-2"))
+	if _, err := reg.Refresh(ctx, "bob", "pc", "cs-2"); err != nil {
+		t.Fatal(err)
+	}
 	if got, _ := seen.Lookup(ctx, "bob"); len(got) != 1 || got[0].Node != "cs-2" {
 		t.Fatalf("refresh of an expired entry: %+v, want bob/pc on cs-2", got)
+	}
+}
+
+// TestRefreshReturnsHead (v2): the PING heartbeat reads the device's queue head in the same round
+// trip, so PONG can carry last_action_id with no core call and no database read.
+func TestRefreshReturnsHead(t *testing.T) {
+	ctx := context.Background()
+	rdb := testenv.Redis(t)
+	reg := csredis.NewPresence(rdb)
+	if err := reg.Register(ctx, "bob", "pc", "cs-1"); err != nil {
+		t.Fatal(err)
+	}
+	if head, err := reg.Refresh(ctx, "bob", "pc", "cs-1"); err != nil || head != 0 {
+		t.Fatalf("refresh before any entry = %d, %v; want 0", head, err)
+	}
+	if err := redisadapter.NewHeads(rdb).SetHeads(ctx, map[queue.Device]int64{{User: "bob", Device: "pc"}: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if head, err := reg.Refresh(ctx, "bob", "pc", "cs-1"); err != nil || head != 9 {
+		t.Fatalf("refresh = %d, %v; want 9", head, err)
 	}
 }

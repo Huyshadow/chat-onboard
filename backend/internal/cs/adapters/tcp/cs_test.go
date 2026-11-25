@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
-	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
-	appchat "github.com/huydang/backend/internal/core/application/chat"
+	appfanout "github.com/huydang/backend/internal/core/application/fanout"
+	"github.com/huydang/backend/internal/platform/snowflake"
 	"net"
 	"net/http/httptest"
 	"testing"
@@ -65,15 +65,14 @@ func startStackCore(t *testing.T, tweak func(*Config), coreTweak func(*corewire.
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
 	reg := csredis.NewPresence(rdb)
-	seq := appchat.NewSequencer(postgres.NewMessages(st))
-	leases := corewire.RedisLeases(rdb, "core-1", "http://unused", seq.Forget)
-	leases.Tick(ctx)
 	cfg := Config{Node: "cs-1", Presence: reg, MediaURL: "http://media.test", Revocations: csredis.NewRevocations(rdb)}
 	tweak(&cfg)
-	coreCfg := corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
-		Leases: leases, Redis: rdb, AuthSecret: cfg.AuthSecret}
+	ids, _ := snowflake.New(1, time.Now)
+	coreCfg := corewire.Config{Node: "core-1", IDs: ids, Store: st, Redis: rdb, AuthSecret: cfg.AuthSecret,
+		Fanout: appfanout.Config{Poll: 20 * time.Millisecond}}
 	coreTweak(&coreCfg)
 	rt := corewire.New(coreCfg)
+	go rt.Run(ctx)
 	core := httptest.NewServer(rt.Handler())
 	t.Cleanup(core.Close)
 	cfg.Core = corehttp.New(corehttp.Config{Cores: []string{core.URL}, AuthSecret: cfg.AuthSecret})
@@ -156,30 +155,90 @@ func (c *client) expect(want proto.Type, out any) {
 	json.Unmarshal(body, out)
 }
 
-// TestSendAckDeliver is the whole artifact §4 sequence over real sockets: alice SENDs, gets
-// an ACK with seq 1, and bob (another socket on the same CS) gets a DELIVER for seq 1.
-func TestSendAckDeliver(t *testing.T) {
+// TestSendBatchAckPush is the v2 sequence over real sockets: alice sends a batch, gets one
+// ACK_BATCH with increasing server_ids, and bob (another socket on the same CS) gets each message
+// as a PUSH of his queue, action_ids 1 and 2.
+func TestSendBatchAckPush(t *testing.T) {
 	addr := startStack(t)
 	alice := dial(t, addr, "alice", "phone")
 	bob := dial(t, addr, "bob", "pc")
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi bob"})
-	var ack proto.AckMsg
-	alice.expect(proto.Ack, &ack)
-	if ack.Seq != 1 || ack.ClientMsgID != "c-1" {
+	alice.write(proto.SendBatch, proto.SendBatchMsg{ConvID: 1, Msgs: []proto.OutgoingMsg{
+		{ClientMsgID: "c-1", Body: "hi bob"}, {ClientMsgID: "c-2", Body: "again"}}})
+	var ack proto.AckBatchMsg
+	alice.expect(proto.AckBatch, &ack)
+	if len(ack.Results) != 2 || ack.Results[0].Status != proto.StatusOK || ack.Results[1].ServerID <= ack.Results[0].ServerID {
 		t.Fatalf("ack = %+v", ack)
 	}
-	var msg proto.Message
-	bob.expect(proto.Deliver, &msg)
-	if msg.Seq != 1 || msg.Body != "hi bob" || msg.Sender != "alice" {
-		t.Fatalf("deliver = %+v", msg)
+	for i, want := range []string{"hi bob", "again"} {
+		var e proto.QueueEntry
+		bob.expect(proto.Push, &e)
+		if e.ActionID != int64(i+1) || e.Msg == nil || e.Msg.Body != want || e.Msg.Sender != "alice" || e.ServerID != ack.Results[i].ServerID {
+			t.Fatalf("push %d = %+v", i, e)
+		}
 	}
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-2", Body: ""})
+	alice.write(proto.SendBatch, proto.SendBatchMsg{ConvID: 1, Msgs: []proto.OutgoingMsg{{ClientMsgID: "c-3"}}})
 	var e proto.ErrorMsg
 	alice.expect(proto.Error, &e)
-	if e.Code != proto.CodeBadRequest || e.Ref != "c-2" {
-		t.Fatalf("error = %+v, want bad_request for c-2", e)
+	if e.Code != proto.CodeBadRequest || e.ConvID != 1 {
+		t.Fatalf("error = %+v, want bad_request for conv 1", e)
+	}
+}
+
+// TestHelloOlderProtocolRefused: v5 is not compatible with v1-v4 (spec D1), so an older client is
+// told bad_request at HELLO instead of misreading frames.
+func TestHelloOlderProtocolRefused(t *testing.T) {
+	addr := startStack(t)
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	c := &client{t: t, conn: conn}
+	c.write(proto.Hello, proto.HelloMsg{V: 4, User: "alice", Device: "phone"})
+	var e proto.ErrorMsg
+	c.expect(proto.Error, &e)
+	if e.Code != proto.CodeBadRequest {
+		t.Fatalf("v4 HELLO = %+v, want bad_request", e)
+	}
+}
+
+// TestPongCarriesLastActionID: PONG says how far the device's queue goes, so a lost last PUSH is
+// seen at the next PING.
+func TestPongCarriesLastActionID(t *testing.T) {
+	addr := startStack(t)
+	alice := dial(t, addr, "alice", "phone")
+	bob := dial(t, addr, "bob", "pc")
+	alice.write(proto.SendBatch, proto.SendBatchMsg{ConvID: 1, Msgs: []proto.OutgoingMsg{{ClientMsgID: "p-1", Body: "x"}}})
+	var ack proto.AckBatchMsg
+	alice.expect(proto.AckBatch, &ack)
+	var e proto.QueueEntry
+	bob.expect(proto.Push, &e)
+	bob.write(proto.Ping, struct{}{})
+	var pong proto.PongMsg
+	bob.expect(proto.Pong, &pong)
+	if pong.LastActionID != e.ActionID {
+		t.Fatalf("pong = %+v, want last_action_id %d", pong, e.ActionID)
+	}
+}
+
+// TestVerifyRelays: VERIFY names a hole, PUSH_MISS brings exactly that entry.
+func TestVerifyRelays(t *testing.T) {
+	addr := startStack(t)
+	alice := dial(t, addr, "alice", "phone")
+	bob := dial(t, addr, "bob", "pc")
+	alice.write(proto.SendBatch, proto.SendBatchMsg{ConvID: 1, Msgs: []proto.OutgoingMsg{{ClientMsgID: "v-1", Body: "x"}, {ClientMsgID: "v-2", Body: "y"}}})
+	var ack proto.AckBatchMsg
+	alice.expect(proto.AckBatch, &ack)
+	var e proto.QueueEntry
+	bob.expect(proto.Push, &e)
+	bob.expect(proto.Push, &e)
+	bob.write(proto.Verify, proto.VerifyMsg{Ranges: [][2]int64{{1, 1}}})
+	var miss proto.PushMissMsg
+	bob.expect(proto.PushMiss, &miss)
+	if len(miss.Entries) != 1 || miss.Entries[0].ActionID != 1 || miss.Entries[0].Msg.ClientMsgID != "v-1" {
+		t.Fatalf("push_miss = %+v", miss)
 	}
 }
 

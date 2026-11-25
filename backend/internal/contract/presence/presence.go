@@ -27,6 +27,13 @@ func SessionsKey(user string) string {
 	return "sess:{" + user + "}"
 }
 
+// HeadKey builds qhead:{user}:{device}: the device's newest queue action_id, written by the core's
+// fan-out worker and read by the CS for PONG. The {user} hash tag keeps it on the shard of the
+// user's session hash, so one script can refresh presence and read the head together.
+func HeadKey(user, device string) string {
+	return "qhead:{" + user + "}:" + device
+}
+
 // DeliveryChannel names the pub/sub channel a CS node listens on when its Redis client uses DB
 // db (see proto.ChannelIn for why the DB number is part of the name). The core publishes
 // envelopes to it; the CS subscribes to it.

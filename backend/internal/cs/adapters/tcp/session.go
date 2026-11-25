@@ -60,12 +60,8 @@ func newSession(conn net.Conn, user, device string, v int) *session {
 func (s *session) enqueue(typ proto.Type, v any) bool { return s.put(outFrame{typ: typ, v: v}) }
 
 // finish queues a last ERROR and closes the socket once it has been written. A plain enqueue then
-// close would race the writer and drop the frame the client needs to know why it was cut. A v1
-// socket gets the code it understands.
+// close would race the writer and drop the frame the client needs to know why it was cut.
 func (s *session) finish(e proto.ErrorMsg) {
-	if s.v < 2 {
-		e = errorForV1(e)
-	}
 	s.put(outFrame{typ: proto.Error, v: e, last: true})
 }
 

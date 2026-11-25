@@ -64,11 +64,9 @@ func New(cfg Config) *Client {
 		order:    session.NewCoreOrder(cfg.Cores)}
 }
 
-// CallError carries the core's error code (forbidden, bad_request, retry, out_of_order, and the final not_allowed) and,
-// for out_of_order, the dev_seq the core expects, back to relay.
+// CallError carries the core's error code (forbidden, bad_request, retry, evicted) back to the CS.
 type CallError struct {
-	Code   string
-	Expect int64
+	Code string
 }
 
 // Error makes CallError an error.
@@ -146,7 +144,7 @@ func decodeResponse(resp *http.Response, out any) error {
 		if e.Code == "" {
 			e.Code = proto.CodeRetry
 		}
-		return &CallError{Code: e.Code, Expect: e.Expect}
+		return &CallError{Code: e.Code}
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil

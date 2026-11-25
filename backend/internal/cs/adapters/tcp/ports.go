@@ -14,7 +14,7 @@ type Presence interface {
 	// Register claims the device for node and (re)starts the TTL: HELLO claims.
 	Register(ctx context.Context, user, device, node string) error
 	// Refresh is the PING-time heartbeat: it never takes a device from another node.
-	Refresh(ctx context.Context, user, device, node string) error
+	Refresh(ctx context.Context, user, device, node string) (head int64, err error) // head: the device's newest action_id
 	// Unregister removes the entry, but only if node still owns it.
 	Unregister(ctx context.Context, user, device, node string) error
 }

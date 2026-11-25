@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"errors"
+	"github.com/huydang/backend/internal/contract/presence"
 
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/queue"
@@ -20,8 +21,8 @@ var _ appdelivery.Heads = (*Heads)(nil)
 // NewHeads returns the head store on rdb.
 func NewHeads(rdb *goredis.Client) *Heads { return &Heads{rdb: rdb} }
 
-// HeadKey is the key of a device's head; the user's braces keep a user's keys on one slot.
-func HeadKey(d queue.Device) string { return "qhead:{" + d.User + "}:" + d.Device }
+// HeadKey is the key of a device's head (presence.HeadKey, shared with the CS).
+func HeadKey(d queue.Device) string { return presence.HeadKey(d.User, d.Device) }
 
 // SetHeads raises each device's head to at least the given action_id, in one round trip.
 func (h *Heads) SetHeads(ctx context.Context, heads map[queue.Device]int64) error {
