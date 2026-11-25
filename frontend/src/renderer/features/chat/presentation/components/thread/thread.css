@@ -421,7 +421,7 @@
 .chat-frame { position: absolute; right: 38px; bottom: -10px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .chat-bubble:has(> .chat-frame) { padding-bottom: 12px; margin-bottom: 12px; }
 .chat-message .chat-bubble:has(> .chat-frame) > .chat-frame-picker { left: auto; right: 8px; opacity: 1; }
-.chat-frame[data-status='pending'] { opacity: 0.6; }
+/* A tap in flight is not dimmed (Zalo, Telegram): it is best effort, and dimming blinked the pill on every tap. */
 /* The menu hangs off the bubble, not the button: from its left edge for theirs, its right edge for mine, so it stays on screen. */
 /* Zalo PC: the like button sits half outside the bubble's bottom corner (the far side from the status column on mine),
    seen while the message is hovered or focused, or its menu is open; a touch screen has no hover, so it always shows. */
@@ -525,8 +525,10 @@
 .chat-react-total { margin-left: 3px; font-size: 12px; color: var(--text-secondary); }
 /* <ReactionLottie>: the renderer's surfaces stack in one host centred on the still icon (a big play spills over). */
 .chat-react-lottie { position: relative; display: inline-block; }
-.chat-react-lottie-host { position: absolute; top: 50%; left: 50%; display: grid; transform: translate(-50%, -50%); pointer-events: none; }
+.chat-react-lottie-host { position: absolute; top: 50%; left: 50%; z-index: 2; display: grid; place-items: center; transform: translate(-50%, -50%); pointer-events: none; }
 .chat-react-lottie-host[hidden] { display: none; }
+/* A tap's play on the page's body, placed on its icon by script (it adds no scroll height to the thread). */
+.chat-react-lottie-fixed { position: fixed; z-index: 30; }
 .chat-react-lottie-host > * { grid-area: 1 / 1; }
 /* A long press: the big play centred on the pill, on the page's body so the thread's scroll box does not clip it. */
 .chat-react-burst { position: fixed; z-index: 30; display: block; line-height: 0; transform: translate(-50%, -50%); pointer-events: none; }

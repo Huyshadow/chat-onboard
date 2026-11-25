@@ -42,7 +42,7 @@ const CHIP_ICONS = 3;
 const CHIP_ICON_PX = 14;
 
 /**
- * A play my own tap asked for on the pill (spec §5.5): `small` plays `center` on that key's icon, `big` a 160 px play
+ * A play my own tap asked for on the pill (spec §5.5): `small` plays Telegram Web's tap (`around` + `center`) on that key's icon, `big` a 112 px play
  * centred on the pill. A new `nonce` is a new play, even of the same key.
  */
 export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: number }
@@ -77,7 +77,7 @@ export function ReactChip({ reacts, viewer, flash }: { reacts: ChatViewReacts; v
         <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
           {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
-            ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="center" onDone={end(live.nonce)} />
+            ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
             : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
           <span className="chat-react-total" data-testid="react-total">{total}</span>
         </button>

@@ -3,7 +3,7 @@
  * `pnpm assets:reactions` and never committed (the Telegram files are stand-ins for the team's own). The folder may
  * be empty or missing (CI, a fresh clone): then every lookup is null and the icons fall back to glyphs.
  */
-export type ReactionFile = 'idle.webp' | 'hover.json' | 'center.json' | 'effect.json' | 'activate.json';
+export type ReactionFile = 'idle.webp' | 'hover.json' | 'center.json' | 'around.json' | 'effect.json' | 'activate.json';
 
 // The renderer has no vite/client types; this is the one `import.meta.glob` form used here.
 declare global {

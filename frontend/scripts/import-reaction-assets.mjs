@@ -22,7 +22,7 @@ const MAPPING = {
   sad: '12_Crying_Face',
   angry: '11_Face_with_Symbols_on_Mouth',
 };
-const JSONS = ['hover.json', 'center.json', 'effect.json', 'activate.json'];
+const JSONS = ['hover.json', 'center.json', 'around.json', 'effect.json', 'activate.json'];
 
 function option(name, fallback) {
   const i = process.argv.indexOf(name);

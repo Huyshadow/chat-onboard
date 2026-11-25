@@ -16,7 +16,7 @@ describe('import-reaction-assets script', () => {
   async function source(): Promise<string> {
     const src = path.join(root, 'src');
     const like = { dir: '02_Thumbs_Up', jsons: ['hover', 'center', 'activate'] };
-    const heart = { dir: '01_Red_Heart', jsons: ['hover', 'center', 'effect', 'activate'] };
+    const heart = { dir: '01_Red_Heart', jsons: ['hover', 'center', 'around', 'effect', 'activate'] };
     for (const r of [like, heart]) {
       await mkdir(path.join(src, r.dir), { recursive: true });
       await mkdir(path.join(src, 'json', r.dir), { recursive: true });
@@ -33,8 +33,9 @@ describe('import-reaction-assets script', () => {
     const result = run('--src', src, '--dest', dest);
     expect(result.status).toBe(0);
     expect((await readdir(path.join(dest, 'like'))).sort()).toEqual(['activate.json', 'center.json', 'hover.json', 'idle.webp']);
-    expect((await readdir(path.join(dest, 'heart'))).sort()).toEqual(['activate.json', 'center.json', 'effect.json', 'hover.json', 'idle.webp']);
+    expect((await readdir(path.join(dest, 'heart'))).sort()).toEqual(['activate.json', 'around.json', 'center.json', 'effect.json', 'hover.json', 'idle.webp']);
     expect(result.stderr).toContain('like/effect.json');
+    expect(result.stderr).toContain('like/around.json');
     expect(result.stderr).not.toContain('heart/');
     // One line per seeded key.
     const lines = result.stdout.trim().split('\n');

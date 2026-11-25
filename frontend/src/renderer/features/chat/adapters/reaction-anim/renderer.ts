@@ -4,7 +4,7 @@
 
 export type RendererKind = 'thorvg-worker' | 'css' | 'static';
 export type AnimSize = 'small' | 'big';
-export type ReactionClipFile = 'hover.json' | 'center.json' | 'effect.json' | 'activate.json';
+export type ReactionClipFile = 'hover.json' | 'center.json' | 'around.json' | 'effect.json' | 'activate.json';
 
 // The renderer owns its drawing surface: it mounts it inside `host` (ThorVG: a fresh <canvas>; CSS: its own
 // elements) and removes it when the play ends, stops or fails. Callers never create canvases.

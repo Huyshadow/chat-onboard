@@ -32,7 +32,8 @@ class FakeRenderer implements ReactionRenderer {
     const finish = (outcome: PlayResult['outcome']) => { surface.remove(); resolve({ outcome, frames: 1, ms: 1 }); };
     const stop = vi.fn(() => finish('stopped'));
     // Where it was drawn, read now: a host leaves the page once its play is over.
-    this.plays.push({ req, onPill: req.host.closest('.chat-react-chip') !== null, stop, finish });
+    // A tap's play is drawn on the page's body (no scroll height in the thread); only the pill plays the tap clip.
+    this.plays.push({ req, onPill: req.host.closest('.chat-react-chip') !== null || req.host.dataset.clip === 'tap', stop, finish });
     return { stop, done };
   }
   stats() { return { small: 0, big: 0, refused: 0, failed: 0 }; }

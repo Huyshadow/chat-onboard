@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { PlayHandle, PlayResult, ReactionClipFile } from '../../adapters/reaction-anim/renderer';
 import { reactionAsset } from '../reactions/reaction-assets';
 import { useReactionRenderer } from '../reactions/renderer-context';
 import { ReactIcon } from './ReactIcon';
 
-export type ReactionClip = 'hover' | 'center' | 'big';
+export type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
 
 export interface ReactionLottieProps {
   reactKey: string;
@@ -19,6 +20,13 @@ export interface ReactionLottieProps {
 
 /** CSS px of a long-press play: a square centred on the pill (spec §5.3 said ~240 px; 160, then 112 per review, 25 Nov). */
 const BIG_PX = 112;
+/**
+ * My own click, copied from Telegram Web (`ReactionAnimatedEmoji`): `around` at a fixed 6.5rem under `center` at
+ * 1.9× the icon, both centred on the icon and spilling over the pill.
+ */
+const TAP_AROUND_PX = 104;
+const TAP_CENTER_SCALE = 1.9;
+const tapCenterPx = (size: number) => 2 * Math.round((size * TAP_CENTER_SCALE) / 2);
 
 const logged = new Set<string>();
 /** A failure is logged once per reason, so a row scrolled in and out does not flood the console. */
@@ -37,6 +45,11 @@ function filesOf(reactKey: string, clip: ReactionClip): { size: 'small' | 'big';
     const src = reactionAsset(reactKey, name);
     return src ? { file: name, src } : null;
   };
+  if (clip === 'tap') {
+    // Without `around` the click still plays `center`, at the tap's size.
+    const center = file('center.json');
+    return center && { size: 'small', files: [file('around.json'), center].filter((f) => f !== null) };
+  }
   if (clip !== 'big') {
     const one = file(clip === 'hover' ? 'hover.json' : 'center.json');
     return one && { size: 'small', files: [one] };
@@ -59,6 +72,7 @@ const outcomeOf = (results: PlayResult[]): PlayResult['outcome'] =>
 export function ReactionLottie({ reactKey, size, clip, loop = false, onDone }: ReactionLottieProps) {
   const renderer = useReactionRenderer();
   const host = useRef<HTMLSpanElement>(null);
+  const wrap = useRef<HTMLSpanElement>(null);
   const [playing, setPlaying] = useState(false);
   const done = useRef(onDone);
   done.current = onDone;
@@ -86,9 +100,9 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone }: R
         fail(`${reactKey}: no file for ${clip}`);
         return;
       }
-      const px = plan.size === 'big' ? BIG_PX : size;
       const group = plan.size === 'big' ? `${groupBase}-${++plays.current}` : undefined;
       for (const { file, src } of plan.files) {
+        const px = plan.size === 'big' ? BIG_PX : clip === 'tap' ? (file === 'around.json' ? TAP_AROUND_PX : tapCenterPx(size)) : size;
         const handle = renderer.play({ host: el, reactKey, file, src, width: px, height: px, loop, size: plan.size, ...(group && { group }) });
         // Not played (reduced motion, cap, no renderer): not an error, the icon simply stays still.
         if (!handle) {
@@ -117,14 +131,36 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone }: R
     };
   }, [renderer, reactKey, size, clip, loop, groupBase]);
 
-  const big = clip === 'big';
+  // A tap's play hangs past the last row; in the thread it grew the scroll height, and the reader at the bottom was
+  // scrolled with it and back (a jump). On the page's body it adds none, and it follows the icon every frame.
+  const tap = clip === 'tap';
+  useLayoutEffect(() => {
+    if (!tap) return;
+    let frame = 0;
+    const follow = () => {
+      const el = host.current;
+      const at = wrap.current?.getBoundingClientRect();
+      if (el && at) {
+        el.style.left = `${at.left + at.width / 2}px`;
+        el.style.top = `${at.top + at.height / 2}px`;
+      }
+      frame = requestAnimationFrame(follow);
+    };
+    follow();
+    return () => cancelAnimationFrame(frame);
+  }, [tap]);
+
+  const box = clip === 'big' ? BIG_PX : tap ? TAP_AROUND_PX : size;
+  const surface = clip && (
+    <span ref={host} className={tap ? 'chat-react-lottie-host chat-react-lottie-fixed' : 'chat-react-lottie-host'} data-testid="reaction-lottie-host"
+      aria-hidden="true" hidden={!playing} data-clip={clip} style={{ width: box, height: box }} />
+  );
+  // `center` draws the emoji at icon size in its middle, so a tap keeps the still icon under it: no blank frame before
+  // the worker's first frame, nor between `center` ending and `around` ending.
   return (
-    <span className="chat-react-lottie">
-      <span style={playing ? { visibility: 'hidden' } : undefined}><ReactIcon reactKey={reactKey} size={size} /></span>
-      {clip && (
-        <span ref={host} className="chat-react-lottie-host" data-testid="reaction-lottie-host" aria-hidden="true" hidden={!playing}
-          style={{ width: big ? BIG_PX : size, height: big ? BIG_PX : size }} />
-      )}
+    <span ref={wrap} className="chat-react-lottie">
+      <span style={playing && !tap ? { visibility: 'hidden' } : undefined}><ReactIcon reactKey={reactKey} size={size} /></span>
+      {tap && surface ? createPortal(surface, document.body) : surface}
     </span>
   );
 }

@@ -130,6 +130,39 @@ describe('ReactionLottie', () => {
     expect(visible(host())).toBe(false);
   });
 
+  it('tap plays Telegram Web\'s around (104 px) under center (1.9× the icon), small, ending when both end', async () => {
+    has('around.json', 'center.json', 'effect.json');
+    const fake = new FakeRenderer();
+    const { onDone } = mount(fake, { clip: 'tap', size: 14 });
+    expect(fake.plays.map((p) => p.req)).toMatchObject([
+      { file: 'around.json', width: 104, height: 104, size: 'small' },
+      { file: 'center.json', width: 26, height: 26, size: 'small' },
+    ]);
+    expect(fake.plays[0]!.req.group).toBeUndefined();
+    expect(host()!.style.width).toBe('104px');
+    await act(async () => { fake.plays[1]!.finish('ended'); });
+    expect(onDone).not.toHaveBeenCalled();
+    await act(async () => { fake.plays[0]!.finish('ended'); });
+    expect(onDone).toHaveBeenCalledWith('ended');
+  });
+
+  it('tap draws on the page body, not in the row, and keeps the still icon under the play', () => {
+    has('idle.webp', 'around.json', 'center.json');
+    const fake = new FakeRenderer();
+    const { container } = mount(fake, { clip: 'tap', size: 14 });
+    expect(visible(host())).toBe(true);
+    expect(container.contains(host())).toBe(false);
+    expect(host()!.parentElement).toBe(document.body);
+    expect(icon(container).style.visibility).not.toBe('hidden');
+  });
+
+  it('tap without around still plays center at the tap size', () => {
+    has('center.json');
+    const fake = new FakeRenderer();
+    mount(fake, { clip: 'tap', size: 14 });
+    expect(fake.plays.map((p) => p.req)).toMatchObject([{ file: 'center.json', width: 26 }]);
+  });
+
   it('big plays effect+activate in one group', async () => {
     has('effect.json', 'activate.json', 'center.json');
     const fake = new FakeRenderer();
