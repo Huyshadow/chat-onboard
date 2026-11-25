@@ -207,3 +207,13 @@ func PriorOf(e Event) Prior {
 	}
 	return p
 }
+
+// Change is what one reaction rev did to a message (v2, reaction_changes): the member's react
+// count after an add or remove, or a clear of all of them (ReactKey "", Count 0). ClientReactID is
+// the tapping device's id for the op, so it can clear its overlay when its own change comes back.
+type Change struct {
+	ConvID, ServerID, Rev      int64
+	User, Device, ReactKey, Op string
+	ClientReactID              string
+	Count                      int64
+}

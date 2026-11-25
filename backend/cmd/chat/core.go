@@ -19,6 +19,7 @@ import (
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/conversation"
+	"github.com/huydang/backend/internal/domain/queue"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/platform/snowflake"
 	goredis "github.com/redis/go-redis/v9"
@@ -86,8 +87,8 @@ func runCore(ctx context.Context, args []string) error {
 		return err
 	}
 	defer releaseNode()
-	if n, err := st.PartitionCount(ctx); err != nil || n != conversation.Partitions {
-		return fmt.Errorf("partition_epoch has %d rows (err %v), the code expects %d: the schema and conversation.Partitions disagree", n, err, conversation.Partitions)
+	if n, err := st.PartitionCount(ctx); err != nil || n != queue.Partitions {
+		return fmt.Errorf("fanout_partition has %d rows (err %v), the code expects %d: the schema and queue.Partitions disagree", n, err, queue.Partitions)
 	}
 
 	seq := appchat.NewSequencer(msgs)

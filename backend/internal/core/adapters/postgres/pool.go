@@ -78,12 +78,12 @@ func (p *Pool) Migrate(ctx context.Context) error {
 	return err
 }
 
-// PartitionCount returns how many fencing rows partition_epoch has. It must equal
-// sequencer.Partitions; the core checks that at startup (ZL-M6, audit A6), because the number 16
+// PartitionCount returns how many fanout_partition rows there are. It must equal
+// queue.Partitions; the core checks that at startup (ZL-M6, audit A6), because the number 16
 // lives in both Go and the SQL seed.
 func (p *Pool) PartitionCount(ctx context.Context) (int, error) {
 	var n int
-	err := p.pgx.QueryRow(ctx, `SELECT count(*) FROM partition_epoch`).Scan(&n)
+	err := p.pgx.QueryRow(ctx, `SELECT count(*) FROM fanout_partition`).Scan(&n)
 	return n, err
 }
 

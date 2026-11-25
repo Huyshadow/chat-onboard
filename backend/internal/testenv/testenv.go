@@ -7,6 +7,8 @@ package testenv
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
 	"os"
 	"strconv"
@@ -67,12 +69,12 @@ func PGURL(t *testing.T) string {
 		migrations.SQL,
 		// audit_log refuses TRUNCATE (ZL-M7); the owner can switch that off, which is exactly the
 		// power its hash chain exists to expose. Tests need a clean log, so they use it.
-		// observation_events and conv_event_counter are wiped with the messages they describe; the
-		// next Append's register recreates a conversation's counter row at 1.
 		"ALTER TABLE audit_log DISABLE TRIGGER USER",
-		"TRUNCATE observation_events, conv_event_counter, message_reactions, messages, outbox, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
+		"TRUNCATE reaction_changes, message_reactions, fanout_tasks, device_queue, device_queue_head, messages, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
 		"ALTER TABLE audit_log ENABLE TRIGGER USER",
-		"UPDATE partition_epoch SET epoch = 0",
+		"CREATE TABLE IF NOT EXISTS testenv_schema (hash text NOT NULL)",
+		"DELETE FROM testenv_schema",
+		"INSERT INTO testenv_schema VALUES ('" + schemaHash + "')",
 	} {
 		if _, err := conn.Exec(ctx, q); err != nil {
 			t.Fatalf("reset postgres: %v", err)
@@ -108,17 +110,39 @@ func testURL(base string) (string, error) {
 	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, TestDB).Scan(&exists); err != nil {
 		return "", err
 	}
-	if !exists {
-		if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{TestDB}.Sanitize()); err != nil {
-			return "", err
-		}
-	}
 	u, err := url.Parse(base)
 	if err != nil {
 		return "", err
 	}
 	u.Path = "/" + TestDB
+	// 001_init.sql is edited in place since v2 (no upgrade steps), so a test database made from an
+	// older copy of it is dropped and made again instead of migrated.
+	if exists && !schemaCurrent(ctx, u.String()) {
+		if _, err := conn.Exec(ctx, "DROP DATABASE "+pgx.Identifier{TestDB}.Sanitize()+" WITH (FORCE)"); err != nil {
+			return "", err
+		}
+		exists = false
+	}
+	if !exists {
+		if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{TestDB}.Sanitize()); err != nil {
+			return "", err
+		}
+	}
 	return u.String(), nil
+}
+
+// schemaHash names the copy of 001_init.sql a test database was built from.
+var schemaHash = func() string { h := sha256.Sum256([]byte(migrations.SQL)); return hex.EncodeToString(h[:]) }()
+
+// schemaCurrent reports whether the test database at u was built from today's 001_init.sql.
+func schemaCurrent(ctx context.Context, u string) bool {
+	conn, err := pgx.Connect(ctx, u)
+	if err != nil {
+		return false
+	}
+	defer conn.Close(ctx)
+	var h string
+	return conn.QueryRow(ctx, `SELECT hash FROM testenv_schema`).Scan(&h) == nil && h == schemaHash
 }
 
 // Redis returns a client on an emptied Redis DB TestRedisDB (the demo uses DB 0). FLUSHDB wipes sessions, leases, inboxes, cursors

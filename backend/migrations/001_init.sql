@@ -1,26 +1,26 @@
 -- Conversation Log (artifact §2 node "Conversation Log", §2b.5).
 -- One row per message, stored ONCE no matter how many members the group has.
--- PRIMARY KEY (conv_id, seq) is the same shape as Scylla's ((conv_id, bucket), seq):
--- every read is "messages of one conversation in seq order", a single index range scan.
+-- PRIMARY KEY (conv_id, server_id) is the same shape as Scylla's ((conv_id, bucket), id):
+-- every read is "messages of one conversation in order", a single index range scan.
+-- server_id (v2) is a 53-bit Snowflake minted on whichever core took the SEND
+-- (internal/platform/snowflake): it orders messages and nothing else, so no core has to own a
+-- conversation to write to it. Bubbles sort by it on every device.
 CREATE TABLE IF NOT EXISTS messages (
     conv_id       bigint      NOT NULL,
-    seq           bigint      NOT NULL,
-    server_msg_id uuid        NOT NULL,
+    server_id     bigint      NOT NULL CHECK (server_id > 0),
     sender_user   text        NOT NULL,
     sender_device text        NOT NULL,
     client_msg_id text        NOT NULL,
     body          text        NOT NULL,
-    epoch         bigint      NOT NULL,  -- which Sequencer lease wrote this row (audit for fencing)
     created_at    timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (conv_id, seq)
+    PRIMARY KEY (conv_id, server_id)
 );
 
 -- The durable dedupe window (artifact node "Dedupe window"). A retry with the same
 -- (user, device, client_msg_id) can never become a second row, even if every core restarts.
 -- sender_user is part of the key because device names ("phone", "pc") are only unique per
 -- user; an earlier version keyed on (device, id) alone and let bob's message collide with
--- alice's. The DROP upgrades a database created by that version.
-ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_sender_device_client_msg_id_key;
+-- alice's. A retry that hits it gets the first row's server_id back (ACK_BATCH DUP).
 CREATE UNIQUE INDEX IF NOT EXISTS messages_dedupe
     ON messages (sender_user, sender_device, client_msg_id);
 
@@ -31,55 +31,11 @@ CREATE TABLE IF NOT EXISTS conv_members (
     PRIMARY KEY (conv_id, user_id)
 );
 
--- Fencing tokens, one row per Sequencer partition. A writer must present an epoch >= the
--- highest epoch ever seen for its partition, or its write is refused. This is what stops a
--- paused ex-owner from handing out seq numbers after a new owner took over.
-CREATE TABLE IF NOT EXISTS partition_epoch (
-    partition int    PRIMARY KEY,
-    epoch     bigint NOT NULL
-);
-
-INSERT INTO partition_epoch SELECT g, 0 FROM generate_series(0, 15) AS g
-ON CONFLICT DO NOTHING;
-
 -- Seed data: conv 1 is a 1-1 chat, conv 2 a small group.
 INSERT INTO conv_members VALUES
     (1, 'alice'), (1, 'bob'),
     (2, 'alice'), (2, 'bob'), (2, 'carol')
 ON CONFLICT DO NOTHING;
-
--- Transactional outbox (ZL-M2). One row per committed message that still needs fan-out,
--- written in the SAME transaction as the message. "Saved" and "must be delivered" become one
--- atomic fact: there is no moment where the message exists but nobody knows to deliver it.
--- The fast path deletes the row after fan-out; the sweeper (internal/relay) handles rows whose
--- core died first. This plays the role of the artifact's Kafka topic msg.committed.
-CREATE TABLE IF NOT EXISTS outbox (
-    conv_id    bigint      NOT NULL,
-    seq        bigint      NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (conv_id, seq)
-);
-
--- Per-device sequence (ZL-M2). Lets the server refuse a message whose predecessor from the same
--- device hasn't committed yet, so clients can pipeline sends without reordering. 0 = legacy.
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS dev_seq bigint NOT NULL DEFAULT 0;
-
--- Incarnation: a random id per client state file. dev_seq counts within one incarnation, so a
--- device that lost its state starts a fresh count at 1 instead of colliding with its old one.
--- (Without it, a reset client's in-flight message could match the server's counter by chance
--- and commit ahead of messages typed before it: review 2, finding #1.)
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS inc text NOT NULL DEFAULT '';
-
--- UNIQUE is the database-level backstop for ordering: even if two owners both pass the
--- dev_seq check during a handover, two messages can't share one number.
-DROP INDEX IF EXISTS messages_dev_seq;
-CREATE UNIQUE INDEX IF NOT EXISTS messages_dev_seq_u
-    ON messages (sender_user, sender_device, inc, conv_id, dev_seq) WHERE dev_seq > 0;
-
--- Outbox backoff (review 2, finding #7): a row whose fan-out keeps failing is pushed later each
--- time, so a few poison rows can't hog every sweep while newer rows wait.
-ALTER TABLE outbox ADD COLUMN IF NOT EXISTS attempts int NOT NULL DEFAULT 0;
-ALTER TABLE outbox ADD COLUMN IF NOT EXISTS next_try timestamptz NOT NULL DEFAULT now();
 
 -- Media (ZL-M3). Bytes live on disk (internal/media); Postgres holds what is known about them.
 -- UNIQUE (owner, sha256) is content addressing: posting the same file again returns the same id,
@@ -113,29 +69,18 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id uuid;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment jsonb;
 CREATE INDEX IF NOT EXISTS messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
 
--- Recall (ZL-M4). A recall is a row of its own (kind 'recall', ref_seq = the recalled seq), so
--- it is ordered, deduped and fanned out like any message. The original keeps its seq and
--- server_msg_id but loses body and attachment; recalled_at says it happened.
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS kind        text        NOT NULL DEFAULT 'msg';
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS ref_seq     bigint;
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS recalled_at timestamptz;
+-- Recall (ZL-M4). A recall is a row of its own (kind 'recall', ref_server_id = the recalled
+-- message), so it is ordered, deduped and fanned out like any message (Zalo: a recall is a new
+-- msgId pointing at its target). The original keeps its server_id but loses body and attachment;
+-- recalled_at says it happened.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS kind          text        NOT NULL DEFAULT 'msg';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS ref_server_id bigint;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS recalled_at   timestamptz;
 
--- Database backstop for "a message is recalled at most once", like messages_dev_seq_u for
--- ordering: the row lock in store.Append is the normal guard, this catches an owner handover.
+-- Database backstop for "a message is recalled at most once": the row lock in Messages.Save is
+-- the normal guard, this catches two cores recalling the same message at once.
 CREATE UNIQUE INDEX IF NOT EXISTS messages_recall_once
-    ON messages (conv_id, ref_seq) WHERE kind = 'recall';
-
--- Kafka bus (ZL-M5). part = the sequencer/Kafka partition of the row (16 = sequencer.Partitions),
--- so the pump that owns partition p reads its rows through an index instead of scanning the
--- whole outbox. GENERATED: nothing can write a part that disagrees with conv_id.
-ALTER TABLE outbox ADD COLUMN IF NOT EXISTS part smallint
-    GENERATED ALWAYS AS ((conv_id % 16)::smallint) STORED;
-CREATE INDEX IF NOT EXISTS outbox_part ON outbox (part, conv_id, seq);
-
--- Sweeper index (ZL-M6, audit P7). ClaimStale filters and orders by next_try every second on
--- every core; without an index that is a full scan of outbox, cheap while it is tiny but not
--- during the backlog a Redis outage builds up, which is exactly when the sweeper matters.
-CREATE INDEX IF NOT EXISTS outbox_next_try ON outbox (next_try);
+    ON messages (conv_id, ref_server_id) WHERE kind = 'recall';
 
 -- Membership change notifications (ZL-M6). Every core caches who is in which conversation
 -- (internal/members); this trigger tells them, on COMMIT, which conversation changed, so an added
@@ -220,7 +165,7 @@ CREATE TABLE IF NOT EXISTS e2e_mail (
 CREATE INDEX IF NOT EXISTS e2e_mail_to ON e2e_mail (to_user, to_device, id);
 CREATE TABLE IF NOT EXISTS e2e_convs (
     conv_id   bigint PRIMARY KEY,
-    since_seq bigint NOT NULL          -- messages after this seq must be sealed
+    since_server_id bigint NOT NULL    -- messages after this server_id must be sealed
 );
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS sealed bytea;
 
@@ -351,32 +296,23 @@ CREATE TABLE IF NOT EXISTS conversations (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Its own row so a reaction burst doesn't lock what message sends need (RC-4 edge case #1).
--- Task 5 raises next_event_seq past the events a backfilled conversation already has.
-CREATE TABLE IF NOT EXISTS conv_event_counter (
-    conv_id        bigint PRIMARY KEY REFERENCES conversations (conv_id),
-    next_event_seq bigint NOT NULL DEFAULT 1
-);
-
 -- Member fields. Active member = left_at IS NULL: leaving is an UPDATE, not a DELETE, so the
 -- leaver's row (and, later, their reactions) survives while their access does not.
--- delivered_seq / read_seq are the receipt cursors, one pair per (user, conversation).
+-- delivered_id / read_id are the receipt cursors, one pair per (user, conversation): the highest
+-- server_id delivered to / read on any device of the user. They only go up.
 ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS role          text        NOT NULL DEFAULT 'member';
 ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS joined_at     timestamptz NOT NULL DEFAULT now();
 ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS left_at       timestamptz;
-ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS delivered_seq bigint      NOT NULL DEFAULT 0;
-ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS read_seq      bigint      NOT NULL DEFAULT 0;
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS delivered_id  bigint      NOT NULL DEFAULT 0;
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS read_id       bigint      NOT NULL DEFAULT 0;
 
 -- Backfill BEFORE the FKs, like users above: 2 members is a direct chat, anything else (including
--- a conversation that only has messages) a group. Every conversation also gets its counter.
+-- a conversation that only has messages) a group.
 INSERT INTO conversations (conv_id, kind)
 SELECT c.conv_id, CASE WHEN count(m.user_id) = 2 THEN 'direct' ELSE 'group' END
 FROM (SELECT conv_id FROM conv_members UNION SELECT conv_id FROM messages) AS c
 LEFT JOIN conv_members m ON m.conv_id = c.conv_id
 GROUP BY c.conv_id
-ON CONFLICT DO NOTHING;
-
-INSERT INTO conv_event_counter (conv_id) SELECT conv_id FROM conversations
 ON CONFLICT DO NOTHING;
 
 -- Guarded constraints; every guard filters on conrelid for the reason given at the identity FKs.
@@ -416,13 +352,13 @@ DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint
                    WHERE conname = 'conv_members_receipt_check' AND conrelid = 'conv_members'::regclass) THEN
         ALTER TABLE conv_members ADD CONSTRAINT conv_members_receipt_check
-            CHECK (0 <= read_seq AND read_seq <= delivered_seq);
+            CHECK (0 <= read_id AND read_id <= delivered_id);
     END IF;
 END $$;
 
 -- The membership half of registration and the 1,000-member cap. Membership rows come from raw
 -- SQL (internal/load, internal/sim, tests), not from one Go path, so the rule lives where every
--- insert passes. A BEFORE row trigger registers the user, the conversation and its counter (which
+-- insert passes. A BEFORE row trigger registers the user and the conversation (which
 -- is what lets the FKs above hold), then enforces the cap:
 --   - the conversation row is locked FOR UPDATE, so two joins to one conversation run one after
 --     the other and the second counts the first. Lock order is users -> conversations everywhere
@@ -432,7 +368,7 @@ END $$;
 --   - at 1,000 the insert (or the un-leave UPDATE) fails with check_violation / 'group_full'.
 -- One function and one trigger, not two: Postgres fires same-event triggers in name order, and the
 -- cap needs the conversation row to exist, so registration and the cap must be in one body.
--- On UPDATE the three inserts are no-ops (the rows exist) and only a re-activation is counted.
+-- On UPDATE the two inserts are no-ops (the rows exist) and only a re-activation is counted.
 -- Deadlock note: the users insert takes the new user's key. Two transactions that each add the same
 -- NEW users to a conversation in opposite order could wait on each other; a multi-row add-member
 -- path must insert its users in sorted order (none exists yet; raw SQL callers insert one
@@ -442,7 +378,6 @@ BEGIN
     INSERT INTO users (user_id, display_name) VALUES (NEW.user_id, NEW.user_id)
     ON CONFLICT DO NOTHING;
     INSERT INTO conversations (conv_id) VALUES (NEW.conv_id) ON CONFLICT DO NOTHING;
-    INSERT INTO conv_event_counter (conv_id) VALUES (NEW.conv_id) ON CONFLICT DO NOTHING;
     IF NEW.left_at IS NULL THEN
         PERFORM 1 FROM conversations WHERE conv_id = NEW.conv_id FOR UPDATE;
         IF (SELECT count(*) FROM conv_members
@@ -503,19 +438,19 @@ ON CONFLICT DO NOTHING;
 -- keeps a reaction off a recalled message; no trigger is needed for that.
 CREATE TABLE IF NOT EXISTS message_reactions (
     conv_id     bigint      NOT NULL,
-    message_seq bigint      NOT NULL,
+    server_id   bigint      NOT NULL,
     user_id     text        NOT NULL REFERENCES users (user_id),
     react_key   text        NOT NULL,
     react_id    uuid        NOT NULL,
     created_at  timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (conv_id, message_seq, user_id, react_key),
-    FOREIGN KEY (conv_id, message_seq) REFERENCES messages (conv_id, seq),
+    PRIMARY KEY (conv_id, server_id, user_id, react_key),
+    FOREIGN KEY (conv_id, server_id)   REFERENCES messages (conv_id, server_id),
     FOREIGN KEY (react_id, react_key)  REFERENCES reacts (react_id, react_key)
 );
 -- Serves "count per react" for a message and "who reacted with this, oldest first" pages; the
 -- primary key is ordered by user, which neither of those wants.
 CREATE INDEX IF NOT EXISTS message_reactions_by_react
-    ON message_reactions (conv_id, message_seq, react_key, created_at, user_id);
+    ON message_reactions (conv_id, server_id, react_key, created_at, user_id);
 
 -- Bumped by every reaction change on the message, so a client can tell its copy of the counts is old.
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS reaction_revision bigint NOT NULL DEFAULT 0;
@@ -524,132 +459,6 @@ DO $$ BEGIN
                    WHERE conname = 'messages_reaction_revision_check' AND conrelid = 'messages'::regclass) THEN
         ALTER TABLE messages ADD CONSTRAINT messages_reaction_revision_check
             CHECK (reaction_revision >= 0);
-    END IF;
-END $$;
-
--- Observation events (RC-6). One append-only log per conversation of everything a client can
--- observe happening to a message: it was created, a reaction was added or removed, the reactions
--- were cleared. (conv_id, event_seq) is the order; event_seq comes from conv_event_counter, inside
--- the same transaction as the change, so a rollback leaves no gap.
---   - A NOOP event (re-adding a react the member already has, removing one they don't) is still a
---     row: it consumes an event_seq, so the counter never has holes, and SYNC skips is_noop rows.
---     It bumps no reaction_revision and changes no message_reactions row.
---   - message_created events are written by store.Append (events.go) and, for messages that
---     predate this table, by the backfill below.
---   - The FK to reacts is composite and has a nullable column, so it is skipped when react_id IS
---     NULL (message_created, reactions_cleared).
-CREATE TABLE IF NOT EXISTS observation_events (
-    conv_id           bigint      NOT NULL,
-    event_seq         bigint      NOT NULL,
-    kind              text        NOT NULL CHECK (kind IN
-                      ('message_created', 'reaction_added', 'reaction_removed', 'reactions_cleared')),
-    message_seq       bigint      NOT NULL,
-    actor_user        text        NOT NULL,
-    actor_device      text        NOT NULL,
-    client_event_id   text        NOT NULL,
-    react_key         text,
-    react_id          uuid,
-    reaction_revision bigint      NOT NULL DEFAULT 0,
-    is_noop           boolean     NOT NULL DEFAULT false,
-    created_at        timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (conv_id, event_seq),
-    FOREIGN KEY (conv_id, message_seq)     REFERENCES messages (conv_id, seq),
-    FOREIGN KEY (actor_user, actor_device) REFERENCES devices (user_id, device_id),
-    FOREIGN KEY (react_id, react_key)      REFERENCES reacts (react_id, react_key),
-    CHECK (kind <> 'message_created'
-           OR (NOT is_noop AND react_key IS NULL AND react_id IS NULL AND reaction_revision = 0)),
-    CHECK (kind <> 'reaction_added'    OR (react_key IS NOT NULL AND react_id IS NOT NULL)),
-    CHECK (kind <> 'reaction_removed'  OR react_key IS NOT NULL),
-    CHECK (kind <> 'reactions_cleared' OR (NOT is_noop AND react_key IS NULL AND react_id IS NULL)),
-    CHECK (kind = 'message_created' OR is_noop OR reaction_revision > 0)
-);
-
--- One namespace for add and remove: a retried client_op_id can never become a second event.
--- Messages and recalls keep their dedupe in messages_dedupe.
-CREATE UNIQUE INDEX IF NOT EXISTS observation_events_dedupe
-    ON observation_events (actor_user, actor_device, client_event_id)
-    WHERE kind IN ('reaction_added', 'reaction_removed');
--- A message has at most one creation event. This is also how a dedupe hit finds its event_seq.
-CREATE UNIQUE INDEX IF NOT EXISTS observation_events_one_created
-    ON observation_events (conv_id, message_seq) WHERE kind = 'message_created';
--- Each real (non-noop) reaction change moves the message's reaction_revision to a new value.
-CREATE UNIQUE INDEX IF NOT EXISTS observation_events_revision
-    ON observation_events (conv_id, message_seq, reaction_revision)
-    WHERE kind <> 'message_created' AND NOT is_noop;
--- "Which reacts does this user use most": the usage ranking reads added, non-noop events.
-CREATE INDEX IF NOT EXISTS observation_events_usage
-    ON observation_events (actor_user, react_key) WHERE kind = 'reaction_added' AND NOT is_noop;
-
--- Backfill: every message (recall rows included) without a message_created event gets one,
--- numbered AFTER the conversation's current highest event_seq (0 if it has none), in seq order.
--- Numbering from the current max, not from 1, is what makes a rerun safe: an old binary may have
--- written event-less messages into a conversation that already has events, and numbering from 1
--- would collide with them. The max subquery sees the statement's snapshot, so all rows of one
--- conversation share the same base. ON CONFLICT DO NOTHING covers a concurrent writer.
-INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id)
-SELECT m.conv_id,
-       COALESCE((SELECT max(e.event_seq) FROM observation_events e WHERE e.conv_id = m.conv_id), 0)
-           + row_number() OVER (PARTITION BY m.conv_id ORDER BY m.seq),
-       'message_created', m.seq, m.sender_user, m.sender_device, m.client_msg_id
-FROM messages m
-WHERE NOT EXISTS (SELECT 1 FROM observation_events e
-                  WHERE e.conv_id = m.conv_id AND e.message_seq = m.seq AND e.kind = 'message_created')
-ON CONFLICT DO NOTHING;
-
--- Then raise each counter to one past its conversation's highest event_seq. It only ever moves
--- forward (GREATEST, and the WHERE skips rows already ahead, so a rerun writes nothing); the
--- counter row exists for every conversation with a message (backfilled above).
-INSERT INTO conv_event_counter (conv_id, next_event_seq)
-SELECT conv_id, max(event_seq) + 1 FROM observation_events GROUP BY conv_id
-ON CONFLICT (conv_id) DO UPDATE
-    SET next_event_seq = GREATEST(conv_event_counter.next_event_seq, EXCLUDED.next_event_seq)
-    WHERE conv_event_counter.next_event_seq < EXCLUDED.next_event_seq;
-
--- Outbox re-key and lease (ZL-M9, RC-7). A reaction on message 5 must not collide with message 5's
--- own pending row, so the outbox is keyed by the EVENT, not the message. `seq` stays NOT NULL and
--- still names the message the event is about (ClaimStale joins messages on it).
-ALTER TABLE outbox ADD COLUMN IF NOT EXISTS event_seq    bigint;
--- A lease replaces the old long claim transaction: locked_until says "a sweeper owns this row until
--- then", lock_token says WHICH sweeper, so a late sweeper can't delete a row someone else reclaimed.
-ALTER TABLE outbox ADD COLUMN IF NOT EXISTS locked_until timestamptz;
-ALTER TABLE outbox ADD COLUMN IF NOT EXISTS lock_token   uuid;
-ALTER TABLE outbox ADD COLUMN IF NOT EXISTS last_error   text NOT NULL DEFAULT '';
-
--- Rows pending at upgrade time keep their place: their event_seq is the message_created event the
--- observation_events backfill above already wrote for them.
-UPDATE outbox o SET event_seq = e.event_seq
-  FROM observation_events e
- WHERE o.event_seq IS NULL
-   AND e.conv_id = o.conv_id AND e.message_seq = o.seq AND e.kind = 'message_created';
-
--- Switch the key once. The guard reads the CURRENT primary key columns, so a rerun (key already
--- (conv_id, event_seq)) does nothing. The constraint is dropped by looked-up name, not by a
--- hard-coded one, because the name belongs to whichever binary created the table.
-DO $$
-DECLARE pk text;
-BEGIN
-    IF (SELECT array_agg(a.attname ORDER BY a.attname) = ARRAY['conv_id', 'seq']::name[]
-          FROM pg_index i
-          JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
-         WHERE i.indrelid = 'outbox'::regclass AND i.indisprimary) THEN
-        -- None expected after the backfill; a row with no event cannot be keyed, and its message
-        -- is still in the log for SYNC to deliver.
-        DELETE FROM outbox WHERE event_seq IS NULL;
-        ALTER TABLE outbox ALTER COLUMN event_seq SET NOT NULL;
-        SELECT conname INTO pk FROM pg_constraint WHERE conrelid = 'outbox'::regclass AND contype = 'p';
-        EXECUTE format('ALTER TABLE outbox DROP CONSTRAINT %I', pk);
-        ALTER TABLE outbox ADD PRIMARY KEY (conv_id, event_seq);
-    END IF;
-END $$;
-
--- The pump's partition index follows the key. Rebuilt only when its definition differs, so a rerun
--- does not rewrite an index on a busy table.
-DO $$
-BEGIN
-    IF to_regclass('outbox_part') IS NULL
-       OR pg_get_indexdef(to_regclass('outbox_part')) NOT LIKE '%(part, conv_id, event_seq)' THEN
-        DROP INDEX IF EXISTS outbox_part;
-        CREATE INDEX outbox_part ON outbox (part, conv_id, event_seq);
     END IF;
 END $$;
 
@@ -670,13 +479,11 @@ END $$;
 -- adds 1 up to a cap (domain/reaction TapCap). Built on what the reaction tables above already had:
 --   - message_reactions is the store: one row per (message, member, react), now with the count.
 --     A clear deletes the member's rows; no row = no react.
---   - messages.reaction_revision is +1 per accepted add or clear (not per tap), under the message
+--   - messages.reaction_revision is the message's rev: +1 per applied op (v2: every add, remove
+--     and clear, so the sender's own entry always comes back through its queue), under the message
 --     row's FOR UPDATE lock (the same lock recall takes, which keeps a react off a recalled message;
 --     recall deletes the rows).
---   - observation_events logs every op with the member's ABSOLUTE count after it (count) and the
---     taps asked for (delta). Clients set counts from it, so a replayed event changes nothing,
---     and a resent op_id with another delta is caught as ID_REUSE.
--- Databases that ran the RF-1 draft (test and e2e databases only) lose its frame rows and events.
+--   - reaction_changes (v2, below) keeps what each rev changed, for PUSH/PULL of 'react' entries.
 ALTER TABLE message_reactions ADD COLUMN IF NOT EXISTS count int NOT NULL DEFAULT 1;
 ALTER TABLE message_reactions ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 DO $$ BEGIN
@@ -686,115 +493,33 @@ DO $$ BEGIN
     END IF;
 END $$;
 
-ALTER TABLE observation_events ADD COLUMN IF NOT EXISTS count int NOT NULL DEFAULT 0;
-ALTER TABLE observation_events ADD COLUMN IF NOT EXISTS delta int NOT NULL DEFAULT 0;
+-- v2 sync (Snowflake + per-device queue, diagram "Send/sync/receipts v2"). The save writes the
+-- message and one fanout_tasks row per device partition that has a target device, in ONE tx, like
+-- the old outbox: "saved" and "must be delivered" stay one atomic fact. A fan-out worker on any
+-- core then locks one fanout_partition row (FOR UPDATE SKIP LOCKED: the row lock is the fence, so
+-- each partition has one appender at a time and a dead core's lock goes with its connection),
+-- drains that partition's tasks in task_id order and appends one device_queue row per target
+-- device (members' devices and the sender's other devices) with action_id = that device's
+-- last_action_id + 1. One appender per device keeps action_id in commit order with no holes.
+-- Reactions ride the same queue (kind 'react', rev = the reaction rev the entry announces).
+-- Rows past the eviction window will be deleted and evicted_upto raised (step 5); a device that
+-- PULLs from below it refills those chats from history instead. Today nothing is evicted.
+CREATE TABLE IF NOT EXISTS fanout_partition (
+    part int PRIMARY KEY CHECK (part >= 0)
+);
+-- 16 = queue.Partitions; the core refuses to start when the row count disagrees.
+INSERT INTO fanout_partition SELECT g FROM generate_series(0, 15) AS g ON CONFLICT DO NOTHING;
 
--- RF-1 leftovers: frame events and their outbox rows go first (the kind CHECK below no longer
--- allows them), then the frame table, its constraints and indexes.
-DO $$ BEGIN
-    IF to_regclass('message_frames') IS NOT NULL THEN
-        DELETE FROM outbox o USING observation_events e
-         WHERE o.conv_id = e.conv_id AND o.event_seq = e.event_seq AND e.kind IN ('frame_selected', 'frame_removed');
-        DELETE FROM observation_events WHERE kind IN ('frame_selected', 'frame_removed');
-        DROP TABLE message_frames;
-    END IF;
-END $$;
-ALTER TABLE observation_events DROP CONSTRAINT IF EXISTS observation_events_frame_selected_check;
-ALTER TABLE observation_events DROP CONSTRAINT IF EXISTS observation_events_frame_removed_check;
-DROP INDEX IF EXISTS observation_events_frame_usage;
-
--- The kind CHECK goes back to the RC-6 kinds (an RF-1 database had frame kinds added). The guard
--- reads the CURRENT definition, so a rerun does nothing.
-DO $$
-DECLARE c text;
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_constraint
-               WHERE conrelid = 'observation_events'::regclass AND contype = 'c'
-                 AND pg_get_constraintdef(oid) LIKE '%frame_removed%') THEN
-        FOR c IN SELECT conname FROM pg_constraint
-                  WHERE conrelid = 'observation_events'::regclass AND contype = 'c'
-                    AND pg_get_constraintdef(oid) LIKE '%kind = ANY%' LOOP
-            EXECUTE format('ALTER TABLE observation_events DROP CONSTRAINT %I', c);
-        END LOOP;
-        ALTER TABLE observation_events ADD CONSTRAINT observation_events_kind_check CHECK (kind IN
-            ('message_created', 'reaction_added', 'reaction_removed', 'reactions_cleared'));
-    END IF;
-END $$;
-
--- A clear with nothing to clear is a no-op event like any other (it takes an event_seq and is
--- remembered for its op_id), so the RC-6 rule "a clear is never a no-op" is relaxed. An add
--- carries the count after it (at least 1) and the taps asked for.
-DO $$
-DECLARE c text;
-BEGIN
-    FOR c IN SELECT conname FROM pg_constraint
-              WHERE conrelid = 'observation_events'::regclass AND contype = 'c'
-                AND pg_get_constraintdef(oid) LIKE '%reactions_cleared%'
-                AND pg_get_constraintdef(oid) LIKE '%NOT is_noop%' LOOP
-        EXECUTE format('ALTER TABLE observation_events DROP CONSTRAINT %I', c);
-    END LOOP;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint
-                   WHERE conname = 'observation_events_cleared_check' AND conrelid = 'observation_events'::regclass) THEN
-        ALTER TABLE observation_events ADD CONSTRAINT observation_events_cleared_check
-            CHECK (kind <> 'reactions_cleared' OR (react_key IS NULL AND react_id IS NULL AND count = 0 AND delta = 0));
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint
-                   WHERE conname = 'observation_events_added_count_check' AND conrelid = 'observation_events'::regclass) THEN
-        -- An add logged before counts existed was one tap.
-        UPDATE observation_events SET count = 1, delta = 1 WHERE kind = 'reaction_added' AND count = 0;
-        ALTER TABLE observation_events ADD CONSTRAINT observation_events_added_count_check
-            CHECK (kind <> 'reaction_added' OR (count > 0 AND delta > 0));
-    END IF;
-END $$;
-
--- One dedupe namespace for the two ops a client sends: a retried op_id can never become a second
--- event, whichever kind it was. Rebuilt only when its definition differs, so a rerun does not
--- rewrite the index; the DO block makes drop and create one step.
-DO $$
-BEGIN
-    IF to_regclass('observation_events_dedupe') IS NULL
-       OR pg_get_indexdef(to_regclass('observation_events_dedupe')) NOT LIKE '%reactions_cleared%'
-       OR pg_get_indexdef(to_regclass('observation_events_dedupe')) LIKE '%frame%' THEN
-        DROP INDEX IF EXISTS observation_events_dedupe;
-        CREATE UNIQUE INDEX observation_events_dedupe
-            ON observation_events (actor_user, actor_device, client_event_id)
-            WHERE kind IN ('reaction_added', 'reactions_cleared');
-    END IF;
-END $$;
-
--- Multi-react has no "remove one react" (that was RC-6's reaction_removed): a member only adds or
--- clears all of theirs. Take reaction_removed off the kind list, so nothing can write one by
--- mistake (the dedupe index above no longer covers it). The guard reads the current definitions,
--- so a rerun does nothing.
-DO $$
-DECLARE c text;
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_constraint
-               WHERE conrelid = 'observation_events'::regclass AND contype = 'c'
-                 AND pg_get_constraintdef(oid) LIKE '%reaction_removed%') THEN
-        DELETE FROM outbox o USING observation_events e
-         WHERE o.conv_id = e.conv_id AND o.event_seq = e.event_seq AND e.kind = 'reaction_removed';
-        DELETE FROM observation_events WHERE kind = 'reaction_removed';
-        FOR c IN SELECT conname FROM pg_constraint
-                  WHERE conrelid = 'observation_events'::regclass AND contype = 'c'
-                    AND pg_get_constraintdef(oid) LIKE '%reaction_removed%' LOOP
-            EXECUTE format('ALTER TABLE observation_events DROP CONSTRAINT %I', c);
-        END LOOP;
-        ALTER TABLE observation_events DROP CONSTRAINT IF EXISTS observation_events_kind_check;
-        ALTER TABLE observation_events ADD CONSTRAINT observation_events_kind_check
-            CHECK (kind IN ('message_created', 'reaction_added', 'reactions_cleared'));
-    END IF;
-END $$;
-
--- v2 sync (Snowflake + per-device queue). messages.server_id is a Snowflake minted on any core
--- node; it orders messages only, and seq stays until the code stops using it. After the save, a
--- fan-out worker split by device_id appends one device_queue row per target device (members'
--- devices and the sender's other devices) with action_id = that device's last_action_id + 1, so
--- one appender per device keeps action_id in commit order. Reactions ride the same queue (kind
--- 'react'). Rows past the eviction window are deleted and evicted_upto goes up: a device that
--- PULLs from below it refills those chats from history instead.
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS server_id bigint;
-CREATE UNIQUE INDEX IF NOT EXISTS messages_server_id ON messages (conv_id, server_id) WHERE server_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS fanout_tasks (
+    task_id    bigserial   PRIMARY KEY,
+    part       int         NOT NULL REFERENCES fanout_partition (part),
+    conv_id    bigint      NOT NULL,
+    server_id  bigint      NOT NULL,
+    kind       text        NOT NULL CHECK (kind IN ('msg', 'react')),
+    rev        bigint      CHECK ((kind = 'react') = (rev IS NOT NULL)),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fanout_tasks_part ON fanout_tasks (part, task_id);
 
 CREATE TABLE IF NOT EXISTS device_queue_head (
     user_id        text   NOT NULL,
@@ -811,7 +536,33 @@ CREATE TABLE IF NOT EXISTS device_queue (
     kind       text        NOT NULL CHECK (kind IN ('msg', 'react')),
     conv_id    bigint      NOT NULL,
     server_id  bigint      NOT NULL,  -- the message, or the message a react is on
+    rev        bigint      CHECK ((kind = 'react') = (rev IS NOT NULL)),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, device_id, action_id)
 );
 CREATE INDEX IF NOT EXISTS device_queue_age ON device_queue (created_at);
+
+-- What one reaction rev changed (diagram "Reaction Sequence v2"): a PUSH/PULL of a 'react' entry
+-- carries it, with client_react_id so the reacting device can clear its overlay when its own entry
+-- comes back. op: add / remove one react of the member, or clear all of them (count = the
+-- member's count of react_key after the op; 0 for clear and react_key = ''). The unique key is the
+-- dedupe: a resent client_react_id is answered with its first rev and writes nothing. The usage
+-- ranking and the prune read this table too.
+CREATE TABLE IF NOT EXISTS reaction_changes (
+    conv_id         bigint      NOT NULL,
+    server_id       bigint      NOT NULL,
+    rev             bigint      NOT NULL CHECK (rev > 0),
+    user_id         text        NOT NULL,
+    device_id       text        NOT NULL,
+    react_key       text        NOT NULL,
+    op              text        NOT NULL CHECK (op IN ('add', 'remove', 'clear')),
+    count           int         NOT NULL CHECK (count >= 0),
+    client_react_id text        NOT NULL,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (conv_id, server_id, rev),
+    FOREIGN KEY (conv_id, server_id) REFERENCES messages (conv_id, server_id),
+    CHECK ((op = 'clear') = (react_key = '')),
+    CHECK (op <> 'clear' OR count = 0)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reaction_changes_dedupe ON reaction_changes (user_id, device_id, client_react_id);
+CREATE INDEX IF NOT EXISTS reaction_changes_usage ON reaction_changes (user_id, created_at) WHERE op = 'add';

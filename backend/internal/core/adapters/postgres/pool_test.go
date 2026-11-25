@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"github.com/huydang/backend/internal/domain/queue"
 	"strings"
 	"testing"
 	"time"
@@ -77,24 +78,12 @@ func TestStoreRunsAtReadCommitted(t *testing.T) {
 	}
 }
 
-// TestPartitionEpoch reads back the fencing value the Router uses to heal a drifted counter.
-func TestPartitionEpoch(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	if _, _, err := st.Append(ctx, msg(1, 7, "e")); err != nil {
-		t.Fatal(err)
-	}
-	if e, err := st.PartitionEpoch(ctx, 1); err != nil || e != 7 {
-		t.Fatalf("PartitionEpoch = %d, %v; want 7", e, err)
-	}
-}
-
-// TestPartitionCountMatches (ZL-M6, audit A6): the seed creates one fencing row per partition.
-// The core refuses to start if this disagrees with the code's partition count.
+// TestPartitionCountMatches (ZL-M6, audit A6; v2): the seed creates one fanout_partition row per
+// device partition. The core refuses to start if this disagrees with queue.Partitions.
 func TestPartitionCountMatches(t *testing.T) {
 	st := open(t)
-	if n, err := st.PartitionCount(context.Background()); err != nil || n != 16 {
-		t.Fatalf("PartitionCount = %d, %v; want 16", n, err)
+	if n, err := st.PartitionCount(context.Background()); err != nil || n != queue.Partitions {
+		t.Fatalf("PartitionCount = %d, %v; want %d", n, err, queue.Partitions)
 	}
 }
 
