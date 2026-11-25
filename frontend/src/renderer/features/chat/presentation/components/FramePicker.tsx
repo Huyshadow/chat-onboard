@@ -42,7 +42,7 @@ const CHIP_ICONS = 3;
 const CHIP_ICON_PX = 14;
 
 /**
- * A play my own tap asked for on the pill (spec §5.5): `small` plays `center` on that key's icon, `big` a ~240 px play
+ * A play my own tap asked for on the pill (spec §5.5): `small` plays `center` on that key's icon, `big` a 160 px play
  * centred on the pill. A new `nonce` is a new play, even of the same key.
  */
 export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: number }
