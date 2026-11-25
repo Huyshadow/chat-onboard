@@ -73,3 +73,25 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
   };
 }
+
+/** Plain data only (what crosses postMessage): equal when every field is, at every depth. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => Object.hasOwn(b, k) && sameData((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+/**
+ * Every browser snapshot is a structured clone from the chat Worker, so every message is a new object even when only
+ * one changed. A memoized MessageRow compares by identity: hand back the previous object where the data is the same,
+ * so a react on one message re-renders that row only.
+ */
+export function keepUnchanged(prev: ReadonlyMap<string, ThreadMessage>, next: readonly ThreadMessage[]): ThreadMessage[] {
+  return next.map((m) => {
+    const old = prev.get(m.key);
+    return old && sameData(old, m) ? old : m;
+  });
+}
