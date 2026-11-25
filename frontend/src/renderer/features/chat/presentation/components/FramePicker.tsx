@@ -3,29 +3,28 @@ import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, hueOf } from '../utils/model';
+import { ReactIcon } from './ReactIcon';
 
 /**
- * The six seeded reacts, drawn as static glyphs: what the picker lists until the device keeps a catalogue from the
- * server. Receivers never see an animation (no autoplay, spec step 8).
+ * The six seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
+ * until the device keeps a catalogue from the server. Receivers never see an animation (no autoplay, spec step 8).
  */
 export const FRAME_REACTS = SEEDED_REACTS;
 
-interface FrameReact { id: string; label: string; glyph: string }
+interface FrameReact { id: string; key: string; label: string }
 
-const glyphByKey = new Map<string, string>(FRAME_REACTS.map((r) => [r.key, r.glyph]));
 const labelOf = (key: string) => key.charAt(0).toUpperCase() + key.slice(1);
-const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
 
 /**
- * The stored react catalogue (REACTS_RESULT), ordered by id. Until there are files to draw, a react shows the glyph
- * of its key; a key without one is drawn as a neutral static frame.
+ * The stored react catalogue (REACTS_RESULT), ordered by id. A react shows its key's `idle.webp`, else the glyph of
+ * its key; a key without either is drawn as a neutral static frame.
  */
 export const FrameCatalogue = createContext<readonly ChatViewReact[] | undefined>(undefined);
 
 function useFrameReacts(): { list: readonly FrameReact[]; byId: ReadonlyMap<string, FrameReact> } {
   const stored = useContext(FrameCatalogue);
   return useMemo(() => {
-    const list = stored?.length ? stored.map((r) => ({ id: r.id, label: labelOf(r.key), glyph: glyphByKey.get(r.key) ?? '◻️' })) : FRAME_REACTS;
+    const list = stored?.length ? stored.map((r) => ({ id: r.id, key: r.key, label: labelOf(r.key) })) : FRAME_REACTS;
     return { list, byId: new Map(list.map((r) => [r.id, r])) };
   }, [stored]);
 }
@@ -55,7 +54,7 @@ export function ReactChip({ reacts, viewer }: { reacts: ChatViewReacts; viewer: 
       {total > 0 && (
         <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
-          {totals.slice(0, CHIP_ICONS).map((t) => <span key={t.key} aria-hidden="true">{glyphOf(t.key)}</span>)}
+          {totals.slice(0, CHIP_ICONS).map((t) => <ReactIcon key={t.key} reactKey={t.key} size={14} />)}
           <span className="chat-react-total" data-testid="react-total">{total}</span>
         </button>
       )}
@@ -111,7 +110,7 @@ export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewR
             </button>
             {totals.map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} aria-label={`${labelOf(t.key)} ${t.count}`} onClick={() => setTab(t.key)}>
-                <span aria-hidden="true" className="chat-reactions-glyph">{glyphOf(t.key)}</span> <span className="chat-reactions-count">{t.count}</span>
+                <ReactIcon reactKey={t.key} size={20} className="chat-reactions-glyph" /> <span className="chat-reactions-count">{t.count}</span>
               </button>
             ))}
           </div>
@@ -125,7 +124,7 @@ export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewR
                   <span className="chat-reactions-taps">
                     {list.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
                       <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}>
-                        <span aria-hidden="true">{glyphOf(x.key)}</span>{x.count}
+                        <ReactIcon reactKey={x.key} size={16} />{x.count}
                       </span>
                     ))}
                   </span>
@@ -183,7 +182,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear }: ReactPick
     <span ref={root} className="chat-frame-picker" data-open={open || undefined}>
       <button ref={trigger} type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
         disabled={disabled} onClick={() => setOpen((o) => !o)}>
-        {myKey ? <span aria-hidden="true">{glyphOf(myKey)}</span> : <svg viewBox="0 0 16 16" aria-hidden="true">
+        {myKey ? <ReactIcon reactKey={myKey} size={14} /> : <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M5 7.2 7.6 2.3c.9 0 1.6.8 1.4 1.7L8.6 6.2h3.6c.9 0 1.6.9 1.4 1.8l-1 4.6c-.2.7-.8 1.2-1.5 1.2H5Z" />
           <path d="M2.4 7.2H5v6.6H2.4Z" />
         </svg>}
@@ -196,7 +195,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear }: ReactPick
               onPointerEnter={() => setPlaying(r.id)} onPointerLeave={() => setPlaying(null)}
               onFocus={() => setPlaying(r.id)} onBlur={() => setPlaying(null)}
               onClick={() => onTap(r.id)}>
-              <span aria-hidden="true">{r.glyph}</span>
+              <ReactIcon reactKey={r.key} size={24} />
             </button>
           ))}
           {mine && (

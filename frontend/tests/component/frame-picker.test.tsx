@@ -4,7 +4,16 @@ import type { ChatViewMessage, ChatViewReacts, ChatViewSnapshot } from '../../sr
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/components/FramePicker';
 
-afterEach(cleanup);
+// The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
+const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
+vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets', () => ({
+  reactionAsset: (key: string, file: string) => assets.urls.get(`${key}/${file}`) ?? null,
+}));
+
+afterEach(() => {
+  cleanup();
+  assets.urls.clear();
+});
 
 const HEART = FRAME_REACTS[1]!.id;
 
@@ -186,5 +195,37 @@ describe('hover preview (plays on this device only, nothing is sent)', () => {
     fireEvent.blur(heart);
     expect(heart.getAttribute('data-playing')).toBeNull();
     expect(act).not.toHaveBeenCalled();
+  });
+});
+
+describe('react icons (static idle.webp, glyph fallback)', () => {
+  it('missing files return null: the chip and menu still show the glyphs, every icon names its react', async () => {
+    const real = await vi.importActual<typeof import('../../src/renderer/features/chat/presentation/reactions/reaction-assets')>(
+      '../../src/renderer/features/chat/presentation/reactions/reaction-assets');
+    expect(real.reactionAsset('no-such-react', 'idle.webp')).toBeNull();
+    renderThread([message({ reacts: reacts([{ userId: 'tom', reactKey: 'heart', count: 2 }, { userId: 'tom', reactKey: 'haha', count: 1 }]) })]);
+    const chip = screen.getByRole('button', { name: /^Reactions:/ });
+    expect(chip.textContent).toBe('❤️😆3');
+    expect([...chip.querySelectorAll('[data-react-key]')].map((i) => i.getAttribute('data-react-key'))).toEqual(['heart', 'haha']);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    const items = within(screen.getByRole('menu', { name: 'Pick a reaction' })).getAllByRole('menuitem');
+    expect(items.map((i) => i.textContent)).toEqual(FRAME_REACTS.map((r) => r.glyph));
+    expect(items.map((i) => i.querySelector('[data-react-key]')?.getAttribute('data-react-key'))).toEqual(FRAME_REACTS.map((r) => r.key));
+    expect(document.querySelector('img')).toBeNull();
+  });
+
+  it('draws idle.webp when the file is there, and the glyph again if the image fails', () => {
+    assets.urls.set('heart/idle.webp', '/assets/heart-idle.webp');
+    renderThread([message({ reacts: reacts([{ userId: 'tom', reactKey: 'heart', count: 2 }, { userId: 'tom', reactKey: 'haha', count: 1 }]) })]);
+    const chip = screen.getByRole('button', { name: /^Reactions:/ });
+    const heart = chip.querySelector('[data-react-key="heart"]')!;
+    const img = heart.querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('/assets/heart-idle.webp');
+    expect(img.getAttribute('alt')).toBe('');
+    expect(img.getAttribute('width')).toBe(img.getAttribute('height'));
+    expect(chip.textContent).toBe('😆3');
+    fireEvent.error(img);
+    expect(heart.querySelector('img')).toBeNull();
+    expect(chip.textContent).toBe('❤️😆3');
   });
 });

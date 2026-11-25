@@ -31,7 +31,8 @@
     "demo:auth": "bash scripts/demo-auth.sh",
     "build:mac": "electron-forge make --platform=darwin",
     "test:idb-browser": "vite build --config vite.idb-conformance.config.ts && playwright test tests/e2e/idb-conformance.spec.ts",
-    "test:live": "bash scripts/test-live.sh"
+    "test:live": "bash scripts/test-live.sh",
+    "assets:reactions": "node scripts/import-reaction-assets.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

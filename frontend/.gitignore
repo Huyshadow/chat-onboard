@@ -22,3 +22,6 @@ coverage/
 
 .run/
 .codegraph/
+
+# Reaction stand-in animations (Telegram files): copied by `pnpm assets:reactions`, never committed.
+src/renderer/assets/reactions/
