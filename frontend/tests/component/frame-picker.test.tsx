@@ -1,6 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act as actReact, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewMessage, ChatViewReacts, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/components/FramePicker';
 
@@ -13,7 +15,31 @@ vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets
 afterEach(() => {
   cleanup();
   assets.urls.clear();
+  vi.useRealTimers();
 });
+
+interface FakePlay { req: PlayRequest; onPill: boolean; stop: ReturnType<typeof vi.fn>; finish(outcome: PlayResult['outcome']): void }
+
+/** Records every play and mounts a marker in its host, like a real renderer; a play ends when the test says. */
+class FakeRenderer implements ReactionRenderer {
+  readonly kind = 'css';
+  readonly plays: FakePlay[] = [];
+  play(req: PlayRequest): PlayHandle | null {
+    const surface = document.createElement('i');
+    req.host.append(surface);
+    let resolve!: (r: PlayResult) => void;
+    const done = new Promise<PlayResult>((r) => { resolve = r; });
+    const finish = (outcome: PlayResult['outcome']) => { surface.remove(); resolve({ outcome, frames: 1, ms: 1 }); };
+    const stop = vi.fn(() => finish('stopped'));
+    // Where it was drawn, read now: a host leaves the page once its play is over.
+    this.plays.push({ req, onPill: req.host.closest('.chat-react-chip') !== null, stop, finish });
+    return { stop, done };
+  }
+  stats() { return { small: 0, big: 0, refused: 0, failed: 0 }; }
+  dispose() {}
+}
+
+let renderer: FakeRenderer = new FakeRenderer();
 
 const HEART = FRAME_REACTS[1]!.id;
 
@@ -26,10 +52,13 @@ const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}
 function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts']) {
   const act = vi.fn(async () => true);
   const snapshot: ChatViewSnapshot = { state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages, ...(catalogue && { reacts: catalogue }) };
+  renderer = new FakeRenderer();
   render(
-    <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
-      busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act, send: async () => undefined, sendFile: async () => undefined }}
-      onBack={() => undefined} />,
+    <ReactionRendererContext.Provider value={renderer}>
+      <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
+        busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act, send: async () => undefined, sendFile: async () => undefined }}
+        onBack={() => undefined} />
+    </ReactionRendererContext.Provider>,
   );
   return { act };
 }
@@ -227,5 +256,161 @@ describe('react icons (static idle.webp, glyph fallback)', () => {
     fireEvent.error(img);
     expect(heart.querySelector('img')).toBeNull();
     expect(chip.textContent).toBe('❤️😆3');
+  });
+});
+
+describe('sender plays: hover loop, click small, long press big', () => {
+  const HEART_KEY = FRAME_REACTS[1]!.key;
+  const withFiles = () => {
+    for (const f of ['idle.webp', 'hover.json', 'center.json', 'effect.json', 'activate.json']) assets.urls.set(`${HEART_KEY}/${f}`, `/assets/${HEART_KEY}/${f}`);
+  };
+  /** The picker open on a message whose pill already shows a heart (bob's), so a small play has its icon to land on. */
+  function openPicker() {
+    withFiles();
+    const view = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })]);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    return { ...view, heart: screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label }) };
+  }
+  const pill = () => screen.getByRole('button', { name: /^Reactions:/ });
+  const advance = (ms: number) => actReact(() => { vi.advanceTimersByTime(ms); });
+  /** A small play on the pill's heart icon (inside the pill), not in the picker. */
+  const smallOnPill = () => renderer.plays.filter((p) => p.req.file === 'center.json' && p.req.size === 'small' && p.onPill);
+  const bigPlays = () => renderer.plays.filter((p) => p.req.size === 'big');
+
+  it('hover plays hover clip in loop', () => {
+    const { act, heart } = openPicker();
+    fireEvent.pointerEnter(heart);
+    expect(renderer.plays.map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: true, size: 'small', width: 24 }]);
+    expect(heart.contains(renderer.plays[0]!.req.host)).toBe(true);
+    fireEvent.pointerLeave(heart);
+    expect(renderer.plays[0]!.stop).toHaveBeenCalledTimes(1);
+    fireEvent.focus(heart);
+    expect(renderer.plays.map((p) => p.req.file)).toEqual(['hover.json', 'hover.json']);
+    expect(renderer.plays[1]!.req.loop).toBe(true);
+    fireEvent.blur(heart);
+    expect(renderer.plays[1]!.stop).toHaveBeenCalledTimes(1);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('click → 1 tap + small flash', () => {
+    vi.useFakeTimers();
+    const { act, heart } = openPicker();
+    fireEvent.pointerDown(heart);
+    fireEvent.pointerUp(heart);
+    fireEvent.click(heart);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(act).toHaveBeenCalledWith({ type: 'react', convId: 2, seq: 1, reactId: HEART });
+    expect(smallOnPill()).toHaveLength(1);
+    expect(smallOnPill()[0]!.req).toMatchObject({ reactKey: HEART_KEY, loop: false });
+    expect(pill().querySelector(`[data-react-key="${HEART_KEY}"]`)).toBeTruthy();
+    expect(bigPlays()).toHaveLength(0);
+    // Nothing more later: the timer of the press was cleared.
+    advance(2000);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(bigPlays()).toHaveLength(0);
+  });
+
+  it('a second click while the small flash plays starts it again', () => {
+    const { act, heart } = openPicker();
+    fireEvent.click(heart);
+    fireEvent.click(heart);
+    expect(act).toHaveBeenCalledTimes(2);
+    expect(smallOnPill()).toHaveLength(2);
+    expect(smallOnPill()[0]!.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('hold 400 ms → 1 tap at 400 ms + big flash; release and click after → still 1 tap', () => {
+    vi.useFakeTimers();
+    const { act, heart } = openPicker();
+    vi.spyOn(pill(), 'getBoundingClientRect').mockReturnValue({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON: () => ({}) });
+    fireEvent.pointerDown(heart);
+    advance(399);
+    expect(act).not.toHaveBeenCalled();
+    expect(bigPlays()).toHaveLength(0);
+    advance(1);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(act).toHaveBeenCalledWith({ type: 'react', convId: 2, seq: 1, reactId: HEART });
+    expect(bigPlays().map((p) => p.req.file)).toEqual(['effect.json', 'activate.json']);
+    expect(smallOnPill()).toHaveLength(0);
+    // Centred on the pill, on the page's body (the thread's scroll box would clip it).
+    const burst = screen.getByTestId('reaction-burst');
+    expect(burst.parentElement).toBe(document.body);
+    expect(burst.contains(bigPlays()[0]!.req.host)).toBe(true);
+    expect(burst.style.left).toBe('120px');
+    expect(burst.style.top).toBe('210px');
+    fireEvent.pointerUp(heart);
+    fireEvent.click(heart);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(smallOnPill()).toHaveLength(0);
+    // The swallow is for that one click only: the next click is a tap.
+    fireEvent.pointerDown(heart);
+    fireEvent.pointerUp(heart);
+    fireEvent.click(heart);
+    expect(act).toHaveBeenCalledTimes(2);
+    expect(smallOnPill()).toHaveLength(1);
+  });
+
+  it('the big flash leaves the page when it ends', async () => {
+    vi.useFakeTimers();
+    const { heart } = openPicker();
+    fireEvent.pointerDown(heart);
+    advance(400);
+    expect(screen.getByTestId('reaction-burst')).toBeTruthy();
+    await actReact(async () => { for (const p of bigPlays()) p.finish('ended'); });
+    expect(screen.queryByTestId('reaction-burst')).toBeNull();
+  });
+
+  it('hold 399 ms then release → 1 tap small', () => {
+    vi.useFakeTimers();
+    const { act, heart } = openPicker();
+    fireEvent.pointerDown(heart);
+    advance(399);
+    fireEvent.pointerUp(heart);
+    fireEvent.click(heart);
+    advance(2000);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(smallOnPill()).toHaveLength(1);
+    expect(bigPlays()).toHaveLength(0);
+  });
+
+  it('leave before 400 ms → 0 taps', () => {
+    vi.useFakeTimers();
+    const { act, heart } = openPicker();
+    fireEvent.pointerDown(heart);
+    advance(200);
+    fireEvent.pointerLeave(heart);
+    advance(2000);
+    fireEvent.pointerDown(heart);
+    advance(100);
+    fireEvent.pointerCancel(heart);
+    advance(2000);
+    expect(act).not.toHaveBeenCalled();
+    expect(smallOnPill()).toHaveLength(0);
+    expect(bigPlays()).toHaveLength(0);
+  });
+
+  it('holding 2 s → still 1 tap', () => {
+    vi.useFakeTimers();
+    const { act, heart } = openPicker();
+    fireEvent.pointerDown(heart);
+    advance(2000);
+    fireEvent.pointerUp(heart);
+    fireEvent.click(heart);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(bigPlays().map((p) => p.req.file)).toEqual(['effect.json', 'activate.json']);
+  });
+
+  it('Enter → 1 tap small', () => {
+    vi.useFakeTimers();
+    const { act, heart } = openPicker();
+    heart.focus();
+    fireEvent.keyDown(heart, { key: 'Enter' });
+    // A browser turns Enter/Space on a button into a click with detail 0; there is no press, so no long press.
+    fireEvent.click(heart, { detail: 0 });
+    fireEvent.keyUp(heart, { key: 'Enter' });
+    advance(2000);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(smallOnPill()).toHaveLength(1);
+    expect(bigPlays()).toHaveLength(0);
   });
 });

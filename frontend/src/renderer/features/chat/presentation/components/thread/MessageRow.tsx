@@ -1,6 +1,6 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { AttachmentView } from '../AttachmentView';
-import { FramePicker, ReactChip } from '../FramePicker';
+import { FramePicker, ReactChip, type ReactFlash } from '../FramePicker';
 import type { UploadProgress } from '../../utils/attachment-display';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, clockTime, hueOf } from '../../utils/model';
@@ -70,6 +70,8 @@ function MessageTick({ state, seenBy }: { state: TickState | undefined; seenBy: 
 export const MessageRow = memo(function MessageRow({ message: m, first, last, onlineEpoch, progress, actions, busy = false, showSender = true, receipt, seenBy }: MessageRowProps) {
   // Screen readers still get the name when it is not drawn: yours, a direct chat's, and the later bubbles of a run.
   const named = !m.mine && showSender && first;
+  // My last tap from the picker, played on the pill; a new nonce is a new play.
+  const [flash, setFlash] = useState<ReactFlash | null>(null);
   return (
     <li className="chat-message" data-testid="chat-message" data-mine={m.mine} data-state={m.state} data-first={first} data-last={last} data-hue={m.mine ? undefined : hueOf(m.sender)}>
       {!m.mine && (
@@ -87,12 +89,13 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           <span className="chat-stamp">
             <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{clockTime(m.ts)}</time>
           </span>
-          {m.reacts && <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} />}
+          {m.reacts && <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} flash={flash} />}
           {m.frameTarget && actions.react && (
             <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}
               myKey={m.reacts?.rows.filter((r) => r.userId === m.viewer).sort((a, b) => b.count - a.count)[0]?.reactKey}
               onTap={(reactId) => actions.react!(m.frameTarget!.convId, m.frameTarget!.seq, reactId)}
-              onClear={() => actions.clearReacts?.(m.frameTarget!.convId, m.frameTarget!.seq)} />
+              onClear={() => actions.clearReacts?.(m.frameTarget!.convId, m.frameTarget!.seq)}
+              onPlayed={(reactKey, size) => setFlash((f) => ({ reactKey, size, nonce: (f?.nonce ?? 0) + 1 }))} />
           )}
         </div>
         {m.state === 'failed' && m.clientMsgId && (

@@ -507,6 +507,8 @@
 .chat-react-lottie-host { position: absolute; top: 50%; left: 50%; display: grid; transform: translate(-50%, -50%); pointer-events: none; }
 .chat-react-lottie-host[hidden] { display: none; }
 .chat-react-lottie-host > * { grid-area: 1 / 1; }
+/* A long press: the big play centred on the pill, on the page's body so the thread's scroll box does not clip it. */
+.chat-react-burst { position: fixed; z-index: 30; display: block; line-height: 0; transform: translate(-50%, -50%); pointer-events: none; }
 .chat-frame-menu .chat-react-clear {
   width: 24px; height: 24px; margin-left: 4px; color: var(--text-secondary); background: var(--surface-hover);
 }

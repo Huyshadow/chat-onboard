@@ -1,9 +1,10 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, hueOf } from '../utils/model';
 import { ReactIcon } from './ReactIcon';
+import { ReactionLottie } from './ReactionLottie';
 
 /**
  * The six seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
@@ -37,29 +38,58 @@ function totalsOf(reacts: ChatViewReacts): { key: string; count: number }[] {
 }
 
 const CHIP_ICONS = 3;
+/** CSS px of a react icon on the pill. */
+const CHIP_ICON_PX = 14;
+
+/**
+ * A play my own tap asked for on the pill (spec §5.5): `small` plays `center` on that key's icon, `big` a ~240 px play
+ * centred on the pill. A new `nonce` is a new play, even of the same key.
+ */
+export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: number }
 
 /**
  * A message's reacts on its bubble: the most tapped icons and the sum of everyone's taps (every number on screen is
- * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way.
+ * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way. `flash` plays once per nonce;
+ * if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer }: { reacts: ChatViewReacts; viewer: string | null }) {
+export function ReactChip({ reacts, viewer, flash }: { reacts: ChatViewReacts; viewer: string | null; flash?: ReactFlash | null }) {
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
+  const [ended, setEnded] = useState<number | null>(null);
+  const [burstAt, setBurstAt] = useState<{ nonce: number; x: number; y: number } | null>(null);
   const totals = totalsOf(reacts);
   const total = totals.reduce((n, t) => n + t.count, 0);
+  const live = flash && flash.nonce !== ended ? flash : null;
+  const bigNonce = live?.size === 'big' ? live.nonce : null;
+  const drawn = total > 0;
+  // A big play sits on the page's body (the thread's scroll box would clip it), centred where the pill is now.
+  useLayoutEffect(() => {
+    if (bigNonce === null || !chip.current) return;
+    const r = chip.current.getBoundingClientRect();
+    setBurstAt({ nonce: bigNonce, x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  }, [bigNonce, drawn]);
   if (total === 0 && !reacts.failed) return null;
+  const end = (nonce: number) => () => setEnded(nonce);
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
     <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.failed ? 'failed' : 'confirmed'}>
       {total > 0 && (
         <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
-          {totals.slice(0, CHIP_ICONS).map((t) => <ReactIcon key={t.key} reactKey={t.key} size={14} />)}
+          {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
+            ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="center" onDone={end(live.nonce)} />
+            : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
           <span className="chat-react-total" data-testid="react-total">{total}</span>
         </button>
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
       {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
+      {live?.size === 'big' && burstAt?.nonce === live.nonce && createPortal(
+        <span className="chat-react-burst" data-testid="reaction-burst" aria-hidden="true" style={{ left: `${burstAt.x}px`, top: `${burstAt.y}px` }}>
+          <ReactionLottie key={live.nonce} reactKey={live.reactKey} size={CHIP_ICON_PX} clip="big" onDone={end(live.nonce)} />
+        </span>,
+        document.body,
+      )}
     </span>
   );
 }
@@ -147,19 +177,34 @@ interface ReactPickerProps {
   myKey?: string;
   onTap(reactId: string): void;
   onClear(): void;
+  /** A tap was sent from the picker: `small` for a click, `big` for a long press. The row plays it on the pill. */
+  onPlayed?(reactKey: string, size: 'small' | 'big'): void;
 }
+
+/** Holding a choice this long sends one tap with the big play (spec §5.5). */
+const LONG_PRESS_MS = 400;
 
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
- * so taps can follow each other (the engine sums them). Hovering or focusing a choice plays it on this device only;
- * nothing is sent until it is picked. A press anywhere outside it, or Escape, closes it.
+ * so taps can follow each other (the engine sums them). Hovering or focusing a choice loops its hover play on this
+ * device only; nothing is sent until it is picked. A click sends a tap with a small play on the pill; holding a
+ * choice for 400 ms sends one tap at that mark with a big play, and the click that follows the release is swallowed.
+ * Leaving the choice (or a cancelled press) before then sends nothing. A press anywhere outside it, or Escape, closes it.
  */
-export function FramePicker({ disabled, mine, myKey, onTap, onClear }: ReactPickerProps) {
+export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
   const { list } = useFrameReacts();
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const press = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set when a long press sent its tap: the click its release makes is not another one.
+  const swallow = useRef(false);
+  const cancelPress = () => {
+    if (press.current !== null) clearTimeout(press.current);
+    press.current = null;
+  };
+  useEffect(() => () => cancelPress(), []);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
@@ -192,10 +237,32 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear }: ReactPick
           {list.map((r) => (
             <button key={r.id} type="button" role="menuitem" aria-label={r.label}
               data-playing={playing === r.id || undefined}
-              onPointerEnter={() => setPlaying(r.id)} onPointerLeave={() => setPlaying(null)}
+              onPointerEnter={() => setPlaying(r.id)}
+              onPointerLeave={() => { cancelPress(); setPlaying(null); }}
               onFocus={() => setPlaying(r.id)} onBlur={() => setPlaying(null)}
-              onClick={() => onTap(r.id)}>
-              <ReactIcon reactKey={r.key} size={24} />
+              onPointerDown={() => {
+                cancelPress();
+                swallow.current = false;
+                press.current = setTimeout(() => {
+                  press.current = null;
+                  swallow.current = true;
+                  onTap(r.id);
+                  onPlayed?.(r.key, 'big');
+                }, LONG_PRESS_MS);
+              }}
+              onPointerUp={cancelPress} onPointerCancel={cancelPress}
+              // Enter/Space make a click with no press: never the end of a long press.
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') swallow.current = false; }}
+              onClick={() => {
+                cancelPress();
+                if (swallow.current) {
+                  swallow.current = false;
+                  return;
+                }
+                onTap(r.id);
+                onPlayed?.(r.key, 'small');
+              }}>
+              <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id ? 'hover' : null} loop />
             </button>
           ))}
           {mine && (
