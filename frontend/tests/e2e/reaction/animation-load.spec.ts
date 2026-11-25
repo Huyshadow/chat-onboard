@@ -20,7 +20,7 @@ const SMALL_PX = 20;
 const BIG_PX = 240;
 const LONG_TASK_MS = 50;
 const PAGE_FPS_MIN = 55;
-const PLAY_FPS_MIN = 25;
+const PLAY_FPS_MIN = 50;
 const NO_ASSETS = 'no reaction assets: run pnpm assets:reactions';
 
 // The shape of window.__reactionLoad (load-bench.ts); the e2e tsconfig does not compile renderer sources.
@@ -103,7 +103,7 @@ async function measure(page: Page, target: string, kind: string, errors: string[
 
   if (!gate) return;
   expect(notStarted, `plays the renderer refused (logs: ${run.logs.join(' | ')})`).toBe(0);
-  expect(slow.map((p) => `${p.label}: ${p.result?.outcome} ${p.result?.frames} frames in ${Math.round(p.result?.ms ?? 0)} ms`), 'plays under 25 frames/s').toEqual([]);
+  expect(slow.map((p) => `${p.label}: ${p.result?.outcome} ${p.result?.frames} frames in ${Math.round(p.result?.ms ?? 0)} ms`), `plays under ${PLAY_FPS_MIN} frames/s`).toEqual([]);
   expect(longTasks, 'long tasks during the load').toEqual([]);
   expect(fps, `page rAF per 1 s window (>= ${PAGE_FPS_MIN})`).toHaveLength(SECONDS);
   expect(minFps, 'lowest 1 s page rAF window').toBeGreaterThanOrEqual(PAGE_FPS_MIN);
@@ -124,7 +124,7 @@ test.describe('reaction animation load: 40 small + 1 big (web build)', () => {
   });
 
   for (const kind of KINDS) {
-    test(`${kind}: no long task, page >= 55 fps, every play >= 25 fps`, async () => {
+    test(`${kind}: no long task, page >= 55 fps, every play >= 50 fps`, async () => {
       // No bypassCSP: the web server's real CSP (script-src 'self' 'wasm-unsafe-eval', worker-src 'self') applies.
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       await context.addInitScript(() => { window.__REACTION_LOAD_E2E__ = true; });
@@ -151,7 +151,7 @@ test.describe('reaction animation load: 40 small + 1 big (desktop build)', () =>
   const built = process.env.DESKFLOW_E2E_PACKAGED === '1' || fs.existsSync(path.resolve('.vite/build/main.cjs'));
 
   for (const kind of KINDS) {
-    test(`${kind}: no long task, page >= 55 fps, every play >= 25 fps`, async () => {
+    test(`${kind}: no long task, page >= 55 fps, every play >= 50 fps`, async () => {
       test.skip(!built, 'no desktop build: run electron-forge package first');
       let app: ElectronApplication | undefined;
       try {
