@@ -120,7 +120,8 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
   }
 
   const insertMessage = db.prepare(
-    'INSERT OR IGNORE INTO messages (conv_id, seq, server_msg_id, sender, body_enc, ts, attachment_enc, media_id, client_msg_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    // Only the first copy sets reaction_played_rev: a re-sent copy is ignored whole.
+    'INSERT OR IGNORE INTO messages (conv_id, seq, server_msg_id, sender, body_enc, ts, attachment_enc, media_id, client_msg_id, reaction_played_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const upsertConv = db.prepare(
     'INSERT INTO conv_state (conv_id, cursor, last_seq, read_seq) VALUES (?, ?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET cursor = excluded.cursor, last_seq = excluded.last_seq, read_seq = excluded.read_seq',
@@ -165,6 +166,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
       m.attachment ? seal(key, JSON.stringify(m.attachment), aad.messageAttachment(m.convId, m.seq)) : null,
       m.attachment?.mediaId ?? null,
       m.clientMsgId ?? null,
+      m.reactionRev ?? 0,
     ];
     return Number(insertMessage.run(...params).changes);
   }

@@ -109,7 +109,7 @@ describe('writeThrough (KR3/KR4: one write per batch)', () => {
 
       link = openDalLink(dir, key);
       dal = await openChatPersistence(link.client, log);
-      expect(await dal.messageReacts(7, 1)).toEqual({ rows: [{ userId: 'bob', reactKey: 'heart', count: 3, rev: 2 }], reactionRev: 2, baseRev: 0 });
+      expect(await dal.messageReacts(7, 1)).toEqual({ rows: [{ userId: 'bob', reactKey: 'heart', count: 3, rev: 2 }], reactionRev: 2, baseRev: 0, playedRev: 0 });
       expect(await dal.eventCursor(7)).toBe(3);
       link.shutdown();
     } finally {

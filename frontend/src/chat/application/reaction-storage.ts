@@ -5,7 +5,7 @@ export interface ReactionStorage {
   eventCursor(convId: number): Promise<number>;
   /** Moves the cursor forward only and returns it; a conversation with no stored state stays at 0. */
   advanceEventCursor(convId: number, eventSeq: number): Promise<number>;
-  /** Null when the message is not stored. */
+  /** Null when the message is not stored. `playedRev` is always set. */
   messageReacts(convId: number, seq: number): Promise<MessageReacts | null>;
   /**
    * Reaction changes and the cursor after them, in ONE transaction. A change to a message that is not stored is skipped,
@@ -15,6 +15,8 @@ export interface ReactionStorage {
   applyReactChanges(convId: number, changes: ReactChange[], eventCursor: number): Promise<number>;
   /** History-page sets, each replacing a stored message's reactions only when newer than its last full set. */
   applyReactSnapshots(convId: number, snapshots: ReactSnapshot[]): Promise<void>;
+  /** Raises the message's played revision to `rev` (never lowers it); a message that is not stored is a no-op. */
+  markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
   upsertMembers(convId: number, rows: MemberRecord[]): Promise<void>;
   /** Ordered by userId. */
   members(convId: number): Promise<MemberRecord[]>;

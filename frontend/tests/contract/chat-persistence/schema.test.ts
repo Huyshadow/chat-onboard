@@ -34,10 +34,33 @@ async function v1Profile(factory: IDBFactory, name: string): Promise<void> {
   db.close();
 }
 
+// Literal shipped v3 layout (v1 stores + v2 + v3 stores) and a message whose reactions are already stored.
+async function v3Profile(factory: IDBFactory, name: string): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = factory.open(name, 3);
+    req.onupgradeneeded = () => {
+      for (const [store, keyPath] of [
+        ['messages', ['convId', 'seq']], ['convs', 'convId'], ['outbox', 'clientMsgId'], ['meta', 'k'],
+        ['conversations', 'convId'], ['reacts', 'reactId'],
+        ['messageReacts', ['convId', 'seq', 'userId', 'reactKey']], ['members', ['convId', 'userId']],
+      ] as const) req.result.createObjectStore(store, { keyPath: keyPath as string | string[] });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const tx = db.transaction(['messages', 'convs', 'messageReacts'], 'readwrite');
+  tx.objectStore('messages').put({ convId: 1, seq: 1, serverMsgId: 's1', sender: 'alice', body: 'history', ts: 100, reactionRev: 4 });
+  tx.objectStore('messages').put({ convId: 1, seq: 2, serverMsgId: 's2', sender: 'alice', body: 'plain', ts: 101 });
+  tx.objectStore('convs').put({ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 });
+  tx.objectStore('messageReacts').put({ convId: 1, seq: 1, userId: 'tom', reactKey: 'heart', count: 2, rev: 4 });
+  await committed(tx);
+  db.close();
+}
+
 function openDb(factory: IDBFactory, name = 'x'): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = factory.open(name, CHAT_DB_VERSION);
-    req.onupgradeneeded = (e) => upgradeChatDb(req.result, e.oldVersion);
+    req.onupgradeneeded = (e) => upgradeChatDb(req.result, e.oldVersion, req.transaction!);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -50,7 +73,7 @@ describe('chat IndexedDB schema', () => {
 
   it('creates the eight stores with their key paths', async () => {
     const db = await openDb(new IDBFactory());
-    expect(CHAT_DB_VERSION).toBe(3);
+    expect(CHAT_DB_VERSION).toBe(4);
     expect([...db.objectStoreNames].sort()).toEqual(['conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'outbox', 'reacts']);
     const tx = db.transaction(['messages', 'convs', 'outbox', 'meta', 'conversations', 'reacts', 'messageReacts', 'members']);
     expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'seq', 'userId', 'reactKey']);
@@ -83,7 +106,7 @@ describe('chat IndexedDB schema', () => {
     db.close();
   });
 
-  it('opens a real v1 profile as v3 with data intact and the new fields at their defaults', async () => {
+  it('opens a real v1 profile as v4 with data intact and the new fields at their defaults', async () => {
     const factory = new IDBFactory();
     await v1Profile(factory, 'chat-v1');
     for (let i = 0; i < 2; i++) {
@@ -97,14 +120,37 @@ describe('chat IndexedDB schema', () => {
         expect(await store.eventCursor(1)).toBe(0);
         expect(await store.conversations()).toEqual([]);
         expect(await store.reacts()).toEqual([]);
-        expect(await store.messageReacts(1, 1)).toEqual({ rows: [], reactionRev: 0, baseRev: 0 });
+        expect(await store.messageReacts(1, 1)).toEqual({ rows: [], reactionRev: 0, baseRev: 0, playedRev: 0 });
         expect(await store.members(1)).toEqual([]);
       } finally {
         store.close();
       }
     }
     const db = await openDb(factory, 'chat-v1');
-    expect(db.version).toBe(3);
+    expect(db.version).toBe(4);
+    db.close();
+  });
+
+  it('opens a real v3 profile as v4: reactions already stored count as played', async () => {
+    const factory = new IDBFactory();
+    await v3Profile(factory, 'chat-v3');
+    for (let i = 0; i < 2; i++) {
+      const store = await openIndexedDbStore({ idb: factory, keyRange: IDBKeyRange, dbName: 'chat-v3', sources: createBlobSourceRegistry(), log: createLogger([]) });
+      try {
+        expect(await store.messageReacts(1, 1)).toEqual({ rows: [{ userId: 'tom', reactKey: 'heart', count: 2, rev: 4 }], reactionRev: 4, baseRev: 0, playedRev: 4 });
+        expect((await store.messageReacts(1, 2))?.playedRev).toBe(0);
+        expect((await store.readHistory(1, { limit: 10 })).messages).toEqual([
+          { convId: 1, seq: 1, serverMsgId: 's1', sender: 'alice', body: 'history', ts: 100 },
+          { convId: 1, seq: 2, serverMsgId: 's2', sender: 'alice', body: 'plain', ts: 101 },
+        ]);
+      } finally {
+        store.close();
+      }
+    }
+    const db = await openDb(factory, 'chat-v3');
+    expect(db.version).toBe(4);
+    const rows = await done(db.transaction('messages').objectStore('messages').getAll()) as { seq: number; reactionPlayedRev?: number }[];
+    expect(rows.map((r) => [r.seq, r.reactionPlayedRev])).toEqual([[1, 4], [2, 0]]);
     db.close();
   });
 });

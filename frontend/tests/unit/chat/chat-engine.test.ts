@@ -115,6 +115,25 @@ describe('chat engine: DELIVER', () => {
   });
 });
 
+describe('chat engine: reaction baseline', () => {
+  it('a delivered or synced message carries its reaction_revision as reactionRev; one without it has none', () => {
+    const t = setup();
+    online(t);
+    t.engine.handle(FrameType.Deliver, { ...msg(1, 1), reaction_revision: '4' });
+    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: [{ ...msg(1, 2), reaction_revision: '9' }, msg(1, 3)] });
+    expect(t.persisted.map((m) => [m.seq, m.reactionRev])).toEqual([[1, 4], [2, 9], [3, undefined]]);
+  });
+
+  it('my own sent message, stored at its ACK, has no reactionRev (its played revision starts at 0)', () => {
+    const t = setup();
+    online(t);
+    void t.engine.queueSend({ clientMsgId: 'c-1', convId: 1, body: 'hi', ts: 1 });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'c-1', server_msg_id: 's', conv_id: 1, seq: 1, ts: 5 });
+    expect(t.persisted).toHaveLength(1);
+    expect(t.persisted[0]).not.toHaveProperty('reactionRev');
+  });
+});
+
 describe('chat engine: memory above a hole', () => {
   it('holds at most the seqs above a hole in memory and drops them once the cursor passes', () => {
     const t = setup();

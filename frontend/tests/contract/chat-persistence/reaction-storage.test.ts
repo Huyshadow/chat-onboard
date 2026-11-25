@@ -1,4 +1,4 @@
-// The reaction storage port (schema v5 / v3): the same cases run against SQLite and IndexedDB.
+// The reaction storage port (schema v6 / v4): the same cases run against SQLite and IndexedDB.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,6 +47,7 @@ function sqlite(): Harness & { file: string } {
     conversations: async () => db.reactions.conversations(),
     upsertReacts: async (rows) => db.reactions.upsertReacts(rows),
     reacts: async () => db.reactions.reacts(),
+    markReactionPlayed: async (c, s, rev) => db.reactions.markReactionPlayed(c, s, rev),
   };
   return {
     file,
@@ -84,6 +85,7 @@ async function indexeddb(): Promise<Harness> {
     conversations: () => current.conversations(),
     upsertReacts: (rows) => current.upsertReacts(rows),
     reacts: () => current.reacts(),
+    markReactionPlayed: (c, s, rev) => current.markReactionPlayed(c, s, rev),
   };
   return {
     store,
@@ -127,6 +129,7 @@ async function dal(): Promise<Harness> {
     conversations: () => reaction().conversations(),
     upsertReacts: (rows) => reaction().upsertReacts(rows),
     reacts: () => reaction().reacts(),
+    markReactionPlayed: (c, s, rev) => reaction().markReactionPlayed(c, s, rev),
   };
   return {
     store,
@@ -151,7 +154,7 @@ async function dal(): Promise<Harness> {
 }
 
 function isReactionStorage(x: object): boolean {
-  return 'messageReacts' in x && 'applyReactChanges' in x && 'eventCursor' in x && 'advanceEventCursor' in x && 'conversations' in x && 'reacts' in x;
+  return 'messageReacts' in x && 'applyReactChanges' in x && 'eventCursor' in x && 'advanceEventCursor' in x && 'conversations' in x && 'reacts' in x && 'markReactionPlayed' in x;
 }
 
 const conv = (convId: number, over: Partial<ConversationRecord> = {}): ConversationRecord => ({
@@ -222,7 +225,7 @@ describe.each([
   it('stores each member\'s count per react, and the counts survive reopen and the message arriving again', async () => {
     const h = await setup();
     await h.append(1, [msg(1, 42)], 42);
-    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, baseRev: 0 });
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, baseRev: 0, playedRev: 0 });
     await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 2, 1), add(42, 'tom', 'laugh', 1, 2), add(42, 'huy', 'heart', 1, 3)], 0);
     await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 7, 4)], 0);
     await h.append(1, [msg(1, 42)], 42);
@@ -235,6 +238,7 @@ describe.each([
       ],
       reactionRev: 4,
       baseRev: 0,
+      playedRev: 0,
     });
   });
 
@@ -300,6 +304,7 @@ describe.each([
       ],
       reactionRev: 12,
       baseRev: 10,
+      playedRev: 0,
     });
     await h.store.applyReactChanges(1, [add(42, 'an', 'heart', 1, 9)], 0);
     await h.store.applyReactSnapshots(1, [{ seq: 42, rev: 8, rows: [] }]);
@@ -320,6 +325,70 @@ describe.each([
     await h.append(1, [msg(1, 42)], 42);
     await expect(h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 0, 1)], 0)).rejects.toThrow();
     await expect(h.store.applyReactChanges(1, [add(42, 'tom', '', 1, 1)], 0)).rejects.toThrow();
+  });
+
+  // reaction_played_rev: the revision the receiver has already played. A message's first copy sets it to the
+  // reaction revision it arrived with, so reactions that were already there never play.
+  const wire = (seq: number, reactionRev: number): StoredMessage => ({ ...msg(1, seq), reactionRev });
+
+  it('first insert sets playedRev to its reactionRev', async () => {
+    const h = await setup();
+    await h.append(1, [wire(42, 4), msg(1, 43)], 43);
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, baseRev: 0, playedRev: 4 });
+    expect((await h.store.messageReacts(1, 43))?.playedRev).toBe(0); // a message I sent starts at 0
+    await h.reopen();
+    expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(4);
+  });
+
+  it('re-insert does not move playedRev', async () => {
+    const h = await setup();
+    await h.append(1, [wire(42, 4)], 42);
+    await h.append(1, [wire(42, 9)], 42);
+    expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(4);
+    await h.store.markReactionPlayed(1, 42, 6);
+    await h.append(1, [wire(42, 2)], 42);
+    expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(6);
+  });
+
+  it('markReactionPlayed keeps the max', async () => {
+    const h = await setup();
+    await h.append(1, [msg(1, 42)], 42);
+    await h.store.markReactionPlayed(1, 42, 7);
+    await h.store.markReactionPlayed(1, 42, 5);
+    expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(7);
+    await h.reopen();
+    expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(7);
+  });
+
+  it('markReactionPlayed on an unknown message is a no-op', async () => {
+    const h = await setup();
+    await h.append(1, [msg(1, 42)], 42);
+    await h.store.markReactionPlayed(1, 99, 3);
+    await h.store.markReactionPlayed(2, 42, 3);
+    expect(await h.store.messageReacts(1, 99)).toBeNull();
+    expect(await h.store.messageReacts(2, 42)).toBeNull();
+    expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(0);
+  });
+
+  it('messageReacts returns playedRev alongside the counts, untouched by reaction changes', async () => {
+    const h = await setup();
+    await h.append(1, [wire(42, 3)], 42);
+    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 1, 5)], 0);
+    await h.store.applyReactSnapshots(1, [{ seq: 42, rev: 6, rows: [{ userId: 'tom', reactKey: 'heart', count: 2 }] }]);
+    await h.store.markReactionPlayed(1, 42, 5);
+    expect(await h.store.messageReacts(1, 42)).toEqual({
+      rows: [{ userId: 'tom', reactKey: 'heart', count: 2, rev: 6 }],
+      reactionRev: 6,
+      baseRev: 6,
+      playedRev: 5,
+    });
+  });
+
+  it('rejects an invalid played revision', async () => {
+    const h = await setup();
+    await h.append(1, [msg(1, 42)], 42);
+    await expect(h.store.markReactionPlayed(1, 42, -1)).rejects.toThrow();
+    await expect(h.store.markReactionPlayed(1, 42, 1.5)).rejects.toThrow();
   });
 
   it('members upsert per conversation and round-trip after reopen', async () => {

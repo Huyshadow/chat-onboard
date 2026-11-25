@@ -27,6 +27,8 @@ function messageFromWire(message: WireMessage, convId = message.conv_id): Stored
     body: message.sealed && message.body === '' ? SEALED_PLACEHOLDER : message.body,
     ts: message.ts,
     ...(attachment && { attachment: { mediaId: attachment.media_id, name: attachment.name, size: attachment.size, mime: attachment.mime, sha256: attachment.sha256 } }),
+    // The baseline of the stored played revision: reactions the message already had when it arrived never play.
+    ...(message.reaction_revision !== undefined && { reactionRev: Number(message.reaction_revision) }),
   };
 }
 

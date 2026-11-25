@@ -86,6 +86,11 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           const { convId, seq } = req as { convId: number; seq: number };
           return reactions.messageReacts(convId, seq);
         }
+        case 'dal:markReactionPlayed': {
+          const { convId, seq, rev } = req as { convId: number; seq: number; rev: number };
+          reactions.markReactionPlayed(convId, seq, rev);
+          return { saved: true };
+        }
         case 'dal:applyReactChanges': {
           const { convId, changes, eventSeq } = req as { convId: number; changes: ReactChange[]; eventSeq: number };
           return { cursor: reactions.applyReactChanges(convId, changes, eventSeq) };

@@ -28,6 +28,11 @@ export interface StoredMessage {
   ts: number;
   attachment?: StoredAttachment;
   clientMsgId?: string;
+  /**
+   * The wire message's `reaction_revision` when it arrived; absent (0) for a message this device sent. Only the first
+   * stored copy uses it, as the baseline of `MessageReacts.playedRev`: reactions already there never play.
+   */
+  reactionRev?: number;
 }
 
 export interface OutboxAttachment {
@@ -76,7 +81,7 @@ export interface MessageReacts {
   rows: ReactCount[];
   reactionRev: number;
   baseRev: number;
-  // The newest revision the receiver played on this device (reaction_played_rev); absent reads as 0.
+  /** The newest revision the receiver has played (or that was already there when the message arrived); absent reads as 0. */
   playedRev?: number;
 }
 
