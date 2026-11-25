@@ -494,6 +494,11 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-frame-menu [data-playing] > span { animation: none; transform: scale(1.2); }
 }
+/* Long press: the held choice grows over the 400 ms, then the bar closes and the big play takes over. */
+.chat-frame-menu [data-holding] > span { animation: none; transform: translateY(-6px) scale(1.7); }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-frame-menu [data-holding] > span { transition: transform 400ms var(--ease); }
+}
 
 /* Multi-react: the chip on the bubble (top icons + total taps) and the reactions dialog. */
 .chat-react-chip {

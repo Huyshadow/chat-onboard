@@ -187,22 +187,23 @@ const LONG_PRESS_MS = 400;
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
  * so taps can follow each other (the engine sums them). Hovering or focusing a choice loops its hover play on this
- * device only; nothing is sent until it is picked. A click sends a tap with a small play on the pill; holding a
- * choice for 400 ms sends one tap at that mark with a big play, and the click that follows the release is swallowed.
+ * device only; nothing is sent until it is picked. A click sends a tap with a small play on the pill; a held
+ * choice grows, and at 400 ms it sends one tap, the bar closes and the big play shows over the pill.
  * Leaving the choice (or a cancelled press) before then sends nothing. A press anywhere outside it, or Escape, closes it.
  */
 export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
+  // The choice being held: it grows until the long press fires.
+  const [holding, setHolding] = useState<string | null>(null);
   const { list } = useFrameReacts();
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Set when a long press sent its tap: the click its release makes is not another one.
-  const swallow = useRef(false);
   const cancelPress = () => {
     if (press.current !== null) clearTimeout(press.current);
     press.current = null;
+    setHolding(null);
   };
   useEffect(() => () => cancelPress(), []);
   useEffect(() => {
@@ -237,28 +238,27 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
           {list.map((r) => (
             <button key={r.id} type="button" role="menuitem" aria-label={r.label}
               data-playing={playing === r.id || undefined}
+              data-holding={holding === r.id || undefined}
               onPointerEnter={() => setPlaying(r.id)}
               onPointerLeave={() => { cancelPress(); setPlaying(null); }}
               onFocus={() => setPlaying(r.id)} onBlur={() => setPlaying(null)}
               onPointerDown={() => {
                 cancelPress();
-                swallow.current = false;
+                setHolding(r.id);
                 press.current = setTimeout(() => {
                   press.current = null;
-                  swallow.current = true;
+                  setHolding(null);
+                  setPlaying(null);
+                  // The bar gives way to the big play; with it gone, the release's click lands on no choice.
+                  setOpen(false);
+                  trigger.current?.focus({ preventScroll: true });
                   onTap(r.id);
                   onPlayed?.(r.key, 'big');
                 }, LONG_PRESS_MS);
               }}
               onPointerUp={cancelPress} onPointerCancel={cancelPress}
-              // Enter/Space make a click with no press: never the end of a long press.
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') swallow.current = false; }}
               onClick={() => {
                 cancelPress();
-                if (swallow.current) {
-                  swallow.current = false;
-                  return;
-                }
                 onTap(r.id);
                 onPlayed?.(r.key, 'small');
               }}>

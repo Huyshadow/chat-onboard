@@ -319,15 +319,19 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(smallOnPill()[0]!.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('hold 400 ms → 1 tap at 400 ms + big flash; release and click after → still 1 tap', () => {
+  it('hold 400 ms → the choice grows, then 1 tap at 400 ms, the bar closes and the big flash plays', () => {
     vi.useFakeTimers();
     const { act, heart } = openPicker();
     vi.spyOn(pill(), 'getBoundingClientRect').mockReturnValue({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON: () => ({}) });
     fireEvent.pointerDown(heart);
+    expect(heart.hasAttribute('data-holding')).toBe(true);
     advance(399);
     expect(act).not.toHaveBeenCalled();
     expect(bigPlays()).toHaveLength(0);
+    expect(screen.getByRole('menu')).toBeTruthy();
     advance(1);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'React to message' }));
     expect(act).toHaveBeenCalledTimes(1);
     expect(act).toHaveBeenCalledWith({ type: 'react', convId: 2, seq: 1, reactId: HEART });
     expect(bigPlays().map((p) => p.req.file)).toEqual(['effect.json', 'activate.json']);
@@ -338,14 +342,17 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(burst.contains(bigPlays()[0]!.req.host)).toBe(true);
     expect(burst.style.left).toBe('120px');
     expect(burst.style.top).toBe('210px');
+    // The release lands on no choice: still 1 tap. Opened again, a click is a tap.
     fireEvent.pointerUp(heart);
     fireEvent.click(heart);
     expect(act).toHaveBeenCalledTimes(1);
     expect(smallOnPill()).toHaveLength(0);
-    // The swallow is for that one click only: the next click is a tap.
-    fireEvent.pointerDown(heart);
-    fireEvent.pointerUp(heart);
-    fireEvent.click(heart);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    const again = screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label });
+    expect(again.hasAttribute('data-holding')).toBe(false);
+    fireEvent.pointerDown(again);
+    fireEvent.pointerUp(again);
+    fireEvent.click(again);
     expect(act).toHaveBeenCalledTimes(2);
     expect(smallOnPill()).toHaveLength(1);
   });
@@ -379,7 +386,9 @@ describe('sender plays: hover loop, click small, long press big', () => {
     fireEvent.pointerDown(heart);
     advance(200);
     fireEvent.pointerLeave(heart);
+    expect(heart.hasAttribute('data-holding')).toBe(false);
     advance(2000);
+    expect(screen.getByRole('menu')).toBeTruthy();
     fireEvent.pointerDown(heart);
     advance(100);
     fireEvent.pointerCancel(heart);
