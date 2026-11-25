@@ -10,17 +10,20 @@ export interface TrustedTypesLike {
 
 /**
  * Returns what `new Worker()` must be given for `allowed`. The policy is created once (the CSP names it
- * without 'allow-duplicates', so a second createPolicy would throw) and refuses every other URL.
+ * without 'allow-duplicates', so a second createPolicy would throw); it accepts exactly the URLs that were
+ * passed to this factory (the search worker, the reaction animation worker, ...) and refuses every other URL.
  */
 export function createWorkerUrlFactory(tt: TrustedTypesLike | undefined, base: string) {
   let policy: ScriptUrlPolicy | null = null;
+  const known = new Set<string>();
   return (allowed: string): string => {
     // No Trusted Types (dev under Vite, or a test runner): nothing enforces the sink, a string is fine.
     if (!tt) return allowed;
+    known.add(allowed);
     policy ??= tt.createPolicy(WORKER_POLICY_NAME, {
       createScriptURL: (input) => {
-        if (!isAllowedWorkerUrl(input, allowed, base)) throw new TypeError('worker URL not allowed');
-        return input;
+        for (const url of known) if (isAllowedWorkerUrl(input, url, base)) return input;
+        throw new TypeError('worker URL not allowed');
       },
     });
     // A TrustedScriptURL; the Worker constructor's DOM typing only knows string | URL.

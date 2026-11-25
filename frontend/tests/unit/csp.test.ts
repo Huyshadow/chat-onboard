@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { buildCsp } from '../../src/main/adapters/security/csp';
+
+const directives = (csp: string) => new Map(csp.split('; ').map((d) => [d.split(' ')[0]!, d.slice(d.indexOf(' ') + 1)]));
+
+describe('buildCsp', () => {
+  it("prod: script-src 'self' 'wasm-unsafe-eval', everything else unchanged", () => {
+    expect(buildCsp({})).toBe(
+      [
+        "default-src 'self'",
+        "script-src 'self' 'wasm-unsafe-eval'",
+        "style-src 'self'",
+        "img-src 'self' media:",
+        "font-src 'self'",
+        "connect-src 'self'",
+        "worker-src 'self'",
+        "frame-src 'none'",
+        'media-src media:',
+        "manifest-src 'none'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+        "require-trusted-types-for 'script'",
+        'trusted-types deskflow-worker',
+      ].join('; '),
+    );
+  });
+
+  it('dev: wasm allowed next to the inline preamble; no Trusted Types; no blob: or CDN anywhere', () => {
+    const csp = buildCsp({ devServerUrl: 'http://localhost:5173/' });
+    const d = directives(csp);
+    expect(d.get('script-src')).toBe("'self' 'wasm-unsafe-eval' 'unsafe-inline'");
+    expect(d.get('connect-src')).toBe("'self' ws://localhost:5173");
+    expect(d.get('worker-src')).toBe("'self'");
+    expect(d.has('trusted-types')).toBe(false);
+    expect(csp).not.toMatch(/blob:|jsdelivr|unpkg|'unsafe-eval'/);
+  });
+});

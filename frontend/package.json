@@ -44,6 +44,7 @@
     ]
   },
   "dependencies": {
+    "@lottiefiles/dotlottie-web": "0.82.1",
     "@noble/hashes": "2.4.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",

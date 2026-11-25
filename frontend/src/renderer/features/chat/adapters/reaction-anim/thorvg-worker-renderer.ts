@@ -1,10 +1,11 @@
+import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
 import { WorkerReply, type WorkerRequest } from './protocol';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererOptions, RendererStats } from './renderer';
+// `?worker&url`, as in search-client.ts: the only syntax Vite bundles a worker for that still lets the URL go
+// through the Trusted Types policy before `new Worker()`.
+import animationWorkerUrl from './reaction-lottie.worker.ts?worker&url';
 
-// The animation worker is not built yet: until it is, every play reports "not played" and the static image stays.
-const startAnimationWorker = (): Worker => {
-  throw new Error('reaction animation worker not available');
-};
+const startAnimationWorker = () => new Worker(trustedWorkerUrl(animationWorkerUrl), { type: 'module' });
 
 const SMALL_CAP = 40;
 // How long a stopped play waits for the worker's `ended` (its real frames/ms) before reporting zeros.

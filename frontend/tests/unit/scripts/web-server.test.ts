@@ -50,6 +50,15 @@ describe('loopback web server', () => {
     expect((await fetch(`${server.url}/assets/outside`)).status).toBe(404);
   });
 
+  it('lets the reaction animation worker compile its bundled wasm, and serves it as application/wasm', async () => {
+    await writeFile(path.join(root, 'assets', 'dotlottie-player-abc.wasm'), new Uint8Array([0, 97, 115, 109]));
+    const csp = (await fetch(server.url)).headers.get('content-security-policy') ?? '';
+    expect(csp.split('; ').find((d) => d.startsWith('script-src '))).toBe("script-src 'self' 'wasm-unsafe-eval'");
+    expect(csp).toContain("worker-src 'self'");
+    expect(csp).not.toMatch(/blob:|'unsafe-eval'/);
+    expect((await fetch(`${server.url}/assets/dotlottie-player-abc.wasm`)).headers.get('content-type')).toBe('application/wasm');
+  });
+
   it('exposes only the configured chat servers, in order', async () => {
     expect(await (await fetch(`${server.url}/api/config`)).json()).toEqual({ chatServers: ['127.0.0.1:7001', '127.0.0.1:7002'] });
   });
