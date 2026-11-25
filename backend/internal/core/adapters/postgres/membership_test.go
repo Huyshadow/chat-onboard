@@ -5,21 +5,22 @@ import (
 	"testing"
 )
 
-// TestRangeAndMembers checks the two read paths: SYNC pages in seq order, and membership.
-func TestRangeAndMembers(t *testing.T) {
+// TestHistoryAndMembers checks the two read paths: history pages below a server_id, newest first,
+// and membership.
+func TestHistoryAndMembers(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	for i, id := range []string{"a", "b", "c"} {
-		if _, _, err := st.Append(ctx, msg(int64(i+1), 1, id)); err != nil {
+		if _, _, err := st.Save(ctx, msg(id), int64(i+1), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, err := st.Range(ctx, 1, 1, 10)
+	got, _, err := st.History(ctx, 1, 3, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Seq != 2 || got[1].Seq != 3 {
-		t.Fatalf("range from 1 = %+v, want seq 2,3", got)
+	if len(got) != 2 || got[0].ServerID != 2 || got[1].ServerID != 1 {
+		t.Fatalf("history below 3 = %+v, want server_id 2,1", got)
 	}
 	ok, _ := st.IsMember(ctx, 1, "bob")
 	notOK, _ := st.IsMember(ctx, 1, "carol")

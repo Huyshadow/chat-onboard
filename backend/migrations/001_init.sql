@@ -521,6 +521,19 @@ CREATE TABLE IF NOT EXISTS fanout_tasks (
 );
 CREATE INDEX IF NOT EXISTS fanout_tasks_part ON fanout_tasks (part, task_id);
 
+-- The fan-out targets of a conversation are its members' devices, cached on every core next to the
+-- member list. A device that is added or revoked NOTIFYs "members" with '*', which drops every
+-- cached entry: a new device must become a target at once, or the messages sent meanwhile never
+-- enter its queue. Device changes are rare (login, first HELLO, revoke), so this costs little.
+CREATE OR REPLACE FUNCTION devices_notify() RETURNS trigger AS $$
+BEGIN
+    PERFORM pg_notify('members', '*');
+    RETURN NULL;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS devices_notify ON devices;
+CREATE TRIGGER devices_notify AFTER INSERT OR UPDATE OF revoked_at OR DELETE ON devices
+    FOR EACH ROW EXECUTE FUNCTION devices_notify();
+
 CREATE TABLE IF NOT EXISTS device_queue_head (
     user_id        text   NOT NULL,
     device_id      text   NOT NULL,

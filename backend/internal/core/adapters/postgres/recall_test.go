@@ -10,38 +10,36 @@ import (
 	"github.com/huydang/backend/internal/domain/chat"
 )
 
-// TestRecallRefused (decision 4): someone else's message, an unknown seq, a message older than
+// TestRecallRefused (decision 4): someone else's message, an unknown server_id, a message older than
 // 24h, a recall row, and an already-recalled message are all ErrNotAllowed, and none of them
 // writes a row.
 func TestRecallRefused(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	bobs := msg(1, 1, "b-1")
+	bobs := msg("b-1")
 	bobs.SenderUser, bobs.SenderDevice = "bob", "pc"
-	for _, m := range []chat.NewMessage{bobs, msg(2, 1, "a-2"), msg(3, 1, "a-3")} {
-		if _, _, err := st.Append(ctx, m); err != nil {
-			t.Fatal(err)
-		}
-	}
+	save(t, st, bobs, 1)
+	save(t, st, msg("a-2"), 2)
+	save(t, st, msg("a-3"), 3)
 	if _, err := st.pgx.Exec(ctx,
-		`UPDATE messages SET created_at = now() - interval '25 hours' WHERE conv_id = 1 AND seq = 2`); err != nil {
+		`UPDATE messages SET created_at = now() - interval '25 hours' WHERE conv_id = 1 AND server_id = 2`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.Append(ctx, recall(4, 3, "r-4")); err != nil {
+	if _, _, err := st.Save(ctx, recall(3, "r-4"), 4, nil); err != nil {
 		t.Fatalf("valid recall: %v", err)
 	}
 
 	for _, c := range []struct {
 		name string
 		ref  int64
-	}{{"bob's message", 1}, {"unknown seq", 99}, {"older than 24h", 2}, {"a recall row", 4}, {"already recalled", 3}} {
-		_, _, err := st.Append(ctx, recall(5, c.ref, "x-"+c.name))
+	}{{"bob's message", 1}, {"unknown server_id", 99}, {"older than 24h", 2}, {"a recall row", 4}, {"already recalled", 3}} {
+		_, _, err := st.Save(ctx, recall(c.ref, "x-"+c.name), 5, nil)
 		if !errors.Is(err, chat.ErrNotAllowed) {
 			t.Errorf("%s: err = %v, want ErrNotAllowed", c.name, err)
 		}
 	}
-	if max, _ := st.MaxSeq(ctx, 1); max != 4 {
-		t.Fatalf("max seq = %d, want 4 (no refused recall was written)", max)
+	if n := count(t, st, `SELECT count(*) FROM messages WHERE conv_id = 1`); n != 4 {
+		t.Fatalf("%d rows, want 4 (no refused recall was written)", n)
 	}
 }
 
@@ -50,15 +48,13 @@ func TestRecallRefused(t *testing.T) {
 func TestRecallConcurrent(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	if _, _, err := st.Append(ctx, msg(1, 1, "o-1")); err != nil {
-		t.Fatal(err)
-	}
-	phone, pc := recall(2, 1, "r-phone"), recall(2, 1, "r-pc")
+	save(t, st, msg("o-1"), 1)
+	phone, pc := recall(1, "r-phone"), recall(1, "r-pc")
 	pc.SenderDevice = "pc"
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	for i, m := range []chat.NewMessage{phone, pc} {
-		wg.Go(func() { _, _, errs[i] = st.Append(ctx, m) })
+		wg.Go(func() { _, _, errs[i] = st.Save(ctx, m, int64(2+i), nil) })
 	}
 	wg.Wait()
 	ok, refused := 0, 0
@@ -77,22 +73,20 @@ func TestRecallConcurrent(t *testing.T) {
 	}
 }
 
-// TestRecallRaceIsDuplicate (decision 6): two Appends of the same recall overlap, both pass the
+// TestRecallRaceIsDuplicate (decision 6): two Saves of the same recall overlap, both pass the
 // dedupe SELECT before either commits, and queue on the original's row lock. The loser must
 // then answer with the winner's row as a duplicate, not ErrNotAllowed, because not_allowed is
 // final and the client would show an error for a recall that really happened. A blocker
-// transaction holds the lock until both Appends are provably waiting, so the race is not left
+// transaction holds the lock until both Saves are provably waiting, so the race is not left
 // to timing.
 func TestRecallRaceIsDuplicate(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	if _, _, err := st.Append(ctx, msg(1, 1, "o-1")); err != nil {
-		t.Fatal(err)
-	}
+	save(t, st, msg("o-1"), 1)
 	blocker, err := st.pgx.Begin(ctx)
 	must(t, err)
 	defer blocker.Rollback(ctx)
-	if _, err := blocker.Exec(ctx, `SELECT 1 FROM messages WHERE conv_id = 1 AND seq = 1 FOR UPDATE`); err != nil {
+	if _, err := blocker.Exec(ctx, `SELECT 1 FROM messages WHERE conv_id = 1 AND server_id = 1 FOR UPDATE`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -103,9 +97,10 @@ func TestRecallRaceIsDuplicate(t *testing.T) {
 	}
 	results := make(chan result, 2)
 	var wg sync.WaitGroup
-	for range 2 {
+	for i := range 2 {
 		wg.Go(func() {
-			m, dup, err := st.Append(ctx, recall(2, 1, "r-1"))
+			// Each core minted its own id for the retry; the loser must answer with the winner's.
+			m, dup, err := st.Save(ctx, recall(1, "r-1"), int64(2+i), nil)
 			results <- result{m, dup, err}
 		})
 	}
@@ -129,12 +124,15 @@ func TestRecallRaceIsDuplicate(t *testing.T) {
 	close(results)
 
 	var fresh, dups int
+	var first int64
 	for r := range results {
 		if r.err != nil {
-			t.Fatalf("append: %v, want no error from either side", r.err)
+			t.Fatalf("save: %v, want no error from either side", r.err)
 		}
-		if r.m.Seq != 2 {
-			t.Fatalf("append returned seq %d, want 2", r.m.Seq)
+		if first == 0 {
+			first = r.m.ServerID
+		} else if r.m.ServerID != first {
+			t.Fatalf("answers name server_ids %d and %d, want one", first, r.m.ServerID)
 		}
 		if r.dup {
 			dups++

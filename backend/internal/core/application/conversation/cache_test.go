@@ -2,19 +2,14 @@ package conversation_test
 
 import (
 	"context"
-	"encoding/json"
-	"github.com/huydang/backend/internal/core/adapters/postgres"
-	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
-	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
-	"github.com/huydang/backend/internal/domain/chat"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/cmd/chat/corewire"
-	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
-	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
+	"github.com/huydang/backend/internal/domain/queue"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
@@ -35,9 +30,10 @@ func fixture(t *testing.T, ttl time.Duration, listen bool) (*appconv.MembershipC
 	}
 	t.Cleanup(func() {
 		pg.Exec(context.Background(), `DELETE FROM conv_members WHERE user_id = 'dave'`)
+		pg.Exec(context.Background(), `DELETE FROM devices WHERE user_id = 'dave'`)
 		pg.Close(context.Background())
 	})
-	c := corewire.Members(st, ttl)
+	c := appconv.NewMembershipCache(st, postgres.NewMembershipEvents(st), ttl)
 	if listen {
 		ready := make(chan struct{})
 		go c.Listen(ctx, func() { close(ready) })
@@ -83,44 +79,29 @@ func TestStaleWithinTTLWithoutListener(t *testing.T) {
 }
 
 // TestRemovedMemberStopsReceiving (ZL-M6 WP8): a member removed from a conversation must stop
-// getting its messages. With fan-out reading members through the cache, the trigger's
-// invalidation is what makes that happen at once.
+// getting its messages. The fan-out worker resolves target devices through the cache, so the
+// trigger's invalidation is what drops the removed member's devices at once.
 func TestRemovedMemberStopsReceiving(t *testing.T) {
 	ctx := context.Background()
 	c, _, pg := fixture(t, time.Hour, true)
 	if _, err := pg.Exec(ctx, `INSERT INTO conv_members VALUES (1, 'dave')`); err != nil {
 		t.Fatal(err)
 	}
-	rdb := testenv.Redis(t)
-	reg := csredis.NewPresence(rdb)
-	reg.Register(ctx, "dave", "pc", "cs-m")
-	sub := rdb.Subscribe(ctx, proto.ChannelIn(rdb.Options().DB, "cs-m"))
-	if _, err := sub.Receive(ctx); err != nil {
+	if _, err := pg.Exec(ctx, `INSERT INTO devices (user_id, device_id) VALUES ('dave', 'pc') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	defer sub.Close()
-	testenv.Eventually(t, 2*time.Second, "dave in the cached list", func() bool {
-		ok, _ := c.IsMember(ctx, 1, "dave")
-		return ok
+	dave := queue.Device{User: "dave", Device: "pc"}
+	testenv.Eventually(t, 2*time.Second, "dave's device in the cached targets", func() bool {
+		devs, _ := c.Devices(ctx, 1)
+		return slices.Contains(devs, dave)
 	})
 	if _, err := pg.Exec(ctx, `DELETE FROM conv_members WHERE conv_id = 1 AND user_id = 'dave'`); err != nil {
 		t.Fatal(err)
 	}
-	testenv.Eventually(t, 2*time.Second, "dave gone from the cached list", func() bool {
-		ok, _ := c.IsMember(ctx, 1, "dave")
-		return !ok
+	testenv.Eventually(t, 2*time.Second, "dave's device gone from the cached targets", func() bool {
+		devs, _ := c.Devices(ctx, 1)
+		return !slices.Contains(devs, dave)
 	})
-	fan := appdelivery.NewFanout(c, redisadapter.NewRecipients(rdb), redisadapter.NewPublisher(rdb))
-	if err := fan.Deliver(ctx, chat.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case m := <-sub.Channel():
-		var env proto.Envelope
-		json.Unmarshal([]byte(m.Payload), &env)
-		t.Fatalf("removed member still got %+v", env)
-	case <-time.After(300 * time.Millisecond):
-	}
 }
 
 // TestColdMissLoadsOnce (ZL-M7 A3, handbook ch12 "cache stampede"): 200 requests for a

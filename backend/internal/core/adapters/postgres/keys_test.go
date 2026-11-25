@@ -106,18 +106,18 @@ func TestMailUntilAck(t *testing.T) {
 	}
 }
 
-// TestEnableE2EEIsOneWayFromNow: switching a conversation on records the current last seq, so
+// TestEnableE2EEIsOneWayFromNow: switching a conversation on records the current newest server_id, so
 // clients know which history is plaintext; switching again changes nothing.
 func TestEnableE2EEIsOneWayFromNow(t *testing.T) {
 	st := open(t)
 	ctx := context.Background()
-	st.Append(ctx, msg(1, 1, "a"))
-	st.Append(ctx, msg(2, 1, "b"))
+	st.Save(ctx, msg("a"), 1, nil)
+	st.Save(ctx, msg("b"), 2, nil)
 	since, err := st.EnableE2EE(ctx, 1)
 	if err != nil || since != 2 {
 		t.Fatalf("since = %d, %v; want 2", since, err)
 	}
-	st.Append(ctx, msg(3, 1, "c"))
+	st.Save(ctx, msg("c"), 3, nil)
 	if again, _ := st.EnableE2EE(ctx, 1); again != 2 {
 		t.Fatalf("enabling twice moved since to %d", again)
 	}

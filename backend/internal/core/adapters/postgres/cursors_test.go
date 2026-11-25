@@ -16,7 +16,7 @@ func resetCursors(t *testing.T, st fixture, conv int64, d, r int64, users ...str
 	set := func(d, r int64) {
 		for _, u := range users {
 			if _, err := st.pgx.Exec(context.Background(),
-				`UPDATE conv_members SET delivered_seq = $3, read_seq = $4 WHERE conv_id = $1 AND user_id = $2`,
+				`UPDATE conv_members SET delivered_id = $3, read_id = $4 WHERE conv_id = $1 AND user_id = $2`,
 				conv, u, d, r); err != nil {
 				t.Errorf("reset cursors of %s in conv %d: %v", u, conv, err)
 			}
@@ -30,7 +30,7 @@ func resetCursors(t *testing.T, st fixture, conv int64, d, r int64, users ...str
 func cursorOf(t *testing.T, st fixture, conv int64, user string) (d, r int64) {
 	t.Helper()
 	if err := st.pgx.QueryRow(context.Background(),
-		`SELECT delivered_seq, read_seq FROM conv_members WHERE conv_id = $1 AND user_id = $2`,
+		`SELECT delivered_id, read_id FROM conv_members WHERE conv_id = $1 AND user_id = $2`,
 		conv, user).Scan(&d, &r); err != nil {
 		t.Fatalf("read cursors of %s in conv %d: %v", user, conv, err)
 	}
@@ -43,10 +43,10 @@ func TestSaveCursorsMaxMerges(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetCursors(t, st, 1, 0, 0, "bob")
-	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredSeq: 5, ReadSeq: 3}}); err != nil {
+	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredID: 5, ReadID: 3}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredSeq: 4, ReadSeq: 2}}); err != nil {
+	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredID: 4, ReadID: 2}}); err != nil {
 		t.Fatal(err)
 	}
 	if d, r := cursorOf(t, st, 1, "bob"); d != 5 || r != 3 {
@@ -55,12 +55,12 @@ func TestSaveCursorsMaxMerges(t *testing.T) {
 }
 
 // TestSaveCursorsReadRaisesDelivered: a READ flushed before its DELIVERED (or alone) would break
-// read_seq <= delivered_seq; reading implies having it, so delivered is raised to match.
+// read_id <= delivered_id; reading implies having it, so delivered is raised to match.
 func TestSaveCursorsReadRaisesDelivered(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetCursors(t, st, 1, 2, 0, "bob")
-	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredSeq: 0, ReadSeq: 7}}); err != nil {
+	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredID: 0, ReadID: 7}}); err != nil {
 		t.Fatalf("read past delivered: %v (the receipt CHECK must not fire)", err)
 	}
 	if d, r := cursorOf(t, st, 1, "bob"); d != 7 || r != 7 {
@@ -73,7 +73,7 @@ func TestSaveCursorsReadRaisesDelivered(t *testing.T) {
 func TestSaveCursorsSkipsUnknownMember(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "nobody", DeliveredSeq: 3, ReadSeq: 1}}); err != nil {
+	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "nobody", DeliveredID: 3, ReadID: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, st, `SELECT count(*) FROM conv_members WHERE conv_id = 1 AND user_id = 'nobody'`); n != 0 {
@@ -95,14 +95,14 @@ func TestReceiptsFromPostgres(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetCursors(t, st, 1, 0, 0, "alice", "bob")
-	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredSeq: 5, ReadSeq: 3}}); err != nil {
+	if err := st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredID: 5, ReadID: 3}}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.Receipts(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 5, ReadSeq: 3}
+	want := chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 5, ReadID: 3}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("Receipts(1) = %+v, want [%+v] (alice has no cursor)", got, want)
 	}

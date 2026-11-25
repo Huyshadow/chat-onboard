@@ -3,42 +3,57 @@ package chat
 import (
 	"context"
 	"errors"
-	"log/slog"
 
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/domain/identity"
+	"github.com/huydang/backend/internal/domain/queue"
 )
 
-// SendCommand is one authenticated SEND. Forwarded is true when another core already routed it
-// here, so this core must never route it a second time.
-type SendCommand struct {
-	Caller    identity.Caller
-	Message   chat.NewMessage
-	Forwarded bool
+// Batch limits (diagram "Send/sync/receipts v2": a SEND_BATCH holds at most 12 messages or 64 KB).
+const (
+	MaxBatchMessages = 12
+	MaxBatchBytes    = 64 << 10
+)
+
+// Outcome statuses of one message in an ACK_BATCH. RATE_LIMITED is decided by the CS before the
+// batch reaches a core.
+const (
+	StatusOK          = "OK"
+	StatusDup         = "DUP"
+	StatusRejected    = "REJECTED"
+	StatusRateLimited = "RATE_LIMITED"
+)
+
+// Codes of a REJECTED message. Rejected is final: the client marks that message failed.
+const (
+	CodeForbidden          = "forbidden"
+	CodeBadRequest         = "bad_request"
+	CodeNotAllowed         = "not_allowed"
+	CodeAttachmentUnusable = "attachment_unusable"
+)
+
+// SendOutcome is one message's line of the ACK_BATCH.
+type SendOutcome struct {
+	ClientMsgID string
+	Status      string
+	ServerID    int64
+	TS          int64
+	Code        string
 }
 
-// SendResult is what the caller needs for its ACK.
-type SendResult struct {
-	ClientMsgID, ServerMsgID string
-	ConvID, Seq, TS          int64
-	EventSeq                 int64 // the message_created event (RF-1: a v4 client's cursor passes it)
-}
-
-// SendDeps are the collaborators of the SEND use case; every field is a port or the Sequencer.
+// SendDeps are the collaborators of the SEND_BATCH use case; every field is a port.
 type SendDeps struct {
-	Node        string
 	Members     Membership
 	Modes       EncryptionModes
 	Attachments Attachments
-	Owners      Ownership
-	Epochs      PartitionEpochs
-	Seq         *Sequencer
-	Forward     Forwarder
-	Deliver     DeliveryScheduler
+	IDs         IDs
+	Targets     Targets
+	Store       MessageSaver
+	Wake        FanoutWaker
 }
 
-// SendService is the SEND use case: authorize, route, commit, schedule delivery.
+// SendService is the SEND_BATCH use case: authorize, mint, save with fan-out tasks, wake the
+// worker. Any core runs it for any conversation (no owner, no forwarding).
 type SendService struct {
 	d     SendDeps
 	modes *modes
@@ -49,88 +64,116 @@ func NewSendService(d SendDeps) *SendService {
 	return &SendService{d: d, modes: newModes(d.Modes)}
 }
 
-// Execute implements SEND → ACK. The caller has already validated the shape of the request. The
-// checks run in this order, and a later one never runs after an earlier one failed: membership,
-// encryption mode, attachment, ownership, append, delivery.
-func (s *SendService) Execute(ctx context.Context, cmd SendCommand) (SendResult, error) {
-	m := cmd.Message
-	m.SenderUser, m.SenderDevice = cmd.Caller.User, cmd.Caller.Device
-
-	ok, err := s.d.Members.IsMember(ctx, m.ConvID, cmd.Caller.User)
+// ExecuteBatch implements SEND_BATCH → ACK_BATCH for one conversation. Messages are saved one
+// after the other in batch order, so their server_ids follow the order the user typed them.
+//
+// A whole-batch error means nothing more can be said: ErrBadRequest (shape, final), ErrForbidden
+// (revoked device or disabled user, final) or ErrRetry (a transient failure: the client resends
+// the SAME batch, and the messages that did commit come back DUP with their first server_id).
+// Otherwise every message gets its own outcome: OK or DUP with a server_id, or REJECTED with a
+// code, which fails only that message.
+func (s *SendService) ExecuteBatch(ctx context.Context, caller identity.Caller, conv int64, msgs []chat.NewMessage) ([]SendOutcome, error) {
+	if !validBatch(conv, msgs) {
+		return nil, ErrBadRequest
+	}
+	out := make([]SendOutcome, len(msgs))
+	ok, err := s.d.Members.IsMember(ctx, conv, caller.User)
 	if err != nil {
-		return SendResult{}, ErrRetry
+		return nil, ErrRetry
 	}
 	if !ok {
-		return SendResult{}, ErrForbidden
+		for i, m := range msgs {
+			out[i] = rejected(m, CodeForbidden)
+		}
+		return out, nil
 	}
+	sender := queue.Device{User: caller.User, Device: caller.Device}
+	parts, err := s.d.Targets.TargetPartitions(ctx, conv, sender)
+	if err != nil {
+		return nil, ErrRetry
+	}
+	woke := false
+	defer func() {
+		// Wake once for the batch, after the last commit, and also when a later message failed:
+		// the ones before it are committed and must not wait for the next poll.
+		if woke && len(parts) > 0 {
+			s.d.Wake.Wake(parts)
+		}
+	}()
+	for i, m := range msgs {
+		m.SenderUser, m.SenderDevice = caller.User, caller.Device
+		o, err := s.one(ctx, m, parts)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = o
+		woke = woke || o.Status == StatusOK
+	}
+	return out, nil
+}
 
-	// An E2EE conversation takes only sealed messages (ZL-M7 A10). A plaintext message there is
-	// refused: final for the client (it marks that one message failed). Recalls carry no
-	// content and pass.
+// one runs the per-message checks and the save. The checks run in this order, and a later one
+// never runs after an earlier one failed: encryption mode, attachment, save.
+func (s *SendService) one(ctx context.Context, m chat.NewMessage, parts []int) (SendOutcome, error) {
+	// An E2EE conversation takes only sealed messages (ZL-M7 A10). Recalls carry no content and pass.
 	if m.Kind == "" && len(m.Sealed) == 0 {
 		on, err := s.modes.isE2EE(ctx, m.ConvID)
 		if err != nil {
-			return SendResult{}, ErrRetry
+			return SendOutcome{}, ErrRetry
 		}
 		if on {
-			return SendResult{}, ErrBadRequest
+			return rejected(m, CodeBadRequest), nil
 		}
 	}
-
-	// The attachment is checked and rewritten HERE, on whichever core received the SEND, and
-	// again on the owner if we forward. What gets stored is the server's version (ZL-M3).
+	// What gets stored is the server's version of the attachment (ZL-M3).
 	if m.Attachment != nil {
-		att, err := s.d.Attachments.AttachmentFor(ctx, cmd.Caller.User, *m.Attachment)
+		att, err := s.d.Attachments.AttachmentFor(ctx, m.SenderUser, *m.Attachment)
 		if errors.Is(err, ErrAttachmentUnusable) {
-			return SendResult{}, ErrAttachmentUnusable
+			return rejected(m, CodeAttachmentUnusable), nil
 		}
 		if err != nil {
-			return SendResult{}, ErrRetry
+			return SendOutcome{}, ErrRetry
 		}
 		m.Attachment = &att
 	}
-	cmd.Message = m
-
-	p := conversation.PartitionOf(m.ConvID)
-	epoch, mine := s.d.Owners.Epoch(p)
-	if !mine {
-		owner, found, err := s.d.Owners.Owner(ctx, p)
-		switch {
-		case err != nil:
-			return SendResult{}, err
-		case found && owner.Node != s.d.Node:
-			// A forwarded request that lands on a non-owner means ownership moved mid-flight.
-			// Forwarding again could ping-pong between cores; give up and let the client retry.
-			if cmd.Forwarded {
-				return SendResult{}, ErrRetry
-			}
-			return s.d.Forward.Send(ctx, owner, cmd)
-		case found:
-			// Redis says we own it but we don't think so: we just lost it. Don't guess.
-			return SendResult{}, ErrRetry
-		}
-		epoch, mine, err = s.d.Owners.TryAcquireWithinShare(ctx, p)
-		if err != nil || !mine {
-			return SendResult{}, ErrRetry
-		}
-	}
-
-	msg, _, err := s.d.Seq.Append(ctx, epoch, m)
-	if errors.Is(err, conversation.ErrFenced) {
-		seen, perr := s.d.Epochs.PartitionEpoch(ctx, p)
-		if perr == nil {
-			perr = s.d.Owners.Fenced(ctx, p, epoch, seen)
-		}
-		slog.Warn("fenced", "partition", p, "epoch", epoch, "pg_epoch", seen, "heal_err", perr)
-		return SendResult{}, ErrRetry
-	}
+	id, err := s.d.IDs.Next()
 	if err != nil {
-		return SendResult{}, err
+		return SendOutcome{}, ErrRetry
 	}
-	// Fan out now, even for a duplicate: if the first attempt committed but its fan-out never ran
-	// (core crashed right after COMMIT), this retry is the only thing that will bump the
-	// receivers' inbox pointers (repeats are harmless: Bump is a max-merge, clients drop known seqs).
-	s.d.Deliver.Schedule(ctx, msg)
-	return SendResult{ClientMsgID: m.ClientMsgID, ServerMsgID: msg.ServerMsgID,
-		ConvID: msg.ConvID, Seq: msg.Seq, TS: msg.TS, EventSeq: msg.EventSeq}, nil
+	saved, dup, err := s.d.Store.Save(ctx, m, id, parts)
+	switch {
+	case errors.Is(err, chat.ErrNotAllowed):
+		return rejected(m, CodeNotAllowed), nil
+	case errors.Is(err, chat.ErrIDReused):
+		return rejected(m, CodeBadRequest), nil
+	case errors.Is(err, chat.ErrUserDisabled), errors.Is(err, chat.ErrDeviceRevoked):
+		return SendOutcome{}, ErrForbidden
+	case err != nil:
+		return SendOutcome{}, ErrRetry
+	}
+	status := StatusOK
+	if dup {
+		status = StatusDup
+	}
+	return SendOutcome{ClientMsgID: m.ClientMsgID, Status: status, ServerID: saved.ServerID, TS: saved.TS}, nil
+}
+
+func rejected(m chat.NewMessage, code string) SendOutcome {
+	return SendOutcome{ClientMsgID: m.ClientMsgID, Status: StatusRejected, Code: code}
+}
+
+// validBatch checks the batch's shape: 1-12 messages of this conversation, at most 64 KB of
+// content in all, each one valid on its own.
+func validBatch(conv int64, msgs []chat.NewMessage) bool {
+	if len(msgs) == 0 || len(msgs) > MaxBatchMessages {
+		return false
+	}
+	size := 0
+	for _, m := range msgs {
+		if m.ConvID != conv || !chat.ValidSend(m) {
+			return false
+		}
+		size += len(m.Body) + len(m.Sealed)
+	}
+	return size <= MaxBatchBytes
 }

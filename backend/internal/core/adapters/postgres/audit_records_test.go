@@ -15,7 +15,7 @@ import (
 func TestRecordsPreserveAuditVerificationData(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	e := appaudit.Event{ActorUser: "alice", ActorDevice: "phone", Action: "message.recall", Object: "conv/1/seq/5", Outcome: "allow"}
+	e := appaudit.Event{ActorUser: "alice", ActorDevice: "phone", Action: "message.recall", Object: "conv/1/msg/5", Outcome: "allow"}
 	for range 3 {
 		if err := st.Audit(ctx, e); err != nil {
 			t.Fatal(err)

@@ -177,22 +177,22 @@ func (p *Pool) AckMail(ctx context.Context, user, device string, ids []int64) er
 	return err
 }
 
-// EnableE2EE switches conv to end-to-end encryption from the next message on: the current last
-// seq is recorded, and every later SEND must be sealed. It is one-way (there is no "disable",
+// EnableE2EE switches conv to end-to-end encryption from the next message on: the current newest
+// server_id is recorded, and every later SEND must be sealed. It is one-way (there is no "disable",
 // since a server that could silently switch a conversation back to plaintext would defeat the
 // point) and idempotent.
 func (p *Pool) EnableE2EE(ctx context.Context, conv int64) (since int64, err error) {
 	err = p.pgx.QueryRow(ctx,
-		`INSERT INTO e2e_convs (conv_id, since_seq)
-		 VALUES ($1, (SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conv_id = $1))
+		`INSERT INTO e2e_convs (conv_id, since_server_id)
+		 VALUES ($1, (SELECT COALESCE(MAX(server_id), 0) FROM messages WHERE conv_id = $1))
 		 ON CONFLICT (conv_id) DO UPDATE SET conv_id = EXCLUDED.conv_id
-		 RETURNING since_seq`, conv).Scan(&since)
+		 RETURNING since_server_id`, conv).Scan(&since)
 	return since, err
 }
 
-// E2EESince reports whether conv is end-to-end encrypted and since which seq.
+// E2EESince reports whether conv is end-to-end encrypted and since which server_id.
 func (p *Pool) E2EESince(ctx context.Context, conv int64) (since int64, on bool, err error) {
-	err = p.pgx.QueryRow(ctx, `SELECT since_seq FROM e2e_convs WHERE conv_id = $1`, conv).Scan(&since)
+	err = p.pgx.QueryRow(ctx, `SELECT since_server_id FROM e2e_convs WHERE conv_id = $1`, conv).Scan(&since)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}

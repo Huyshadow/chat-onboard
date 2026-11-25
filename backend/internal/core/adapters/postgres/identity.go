@@ -14,8 +14,8 @@ import (
 // the source of users and devices, the first message is the only place that sees a new one.
 //
 // One statement, three parts:
-//   - four data-modifying CTEs insert the user, the device, the conversation and its event
-//     counter, with ON CONFLICT DO NOTHING. A conflict never UPDATEs, so registration can never
+//   - three data-modifying CTEs insert the user, the device and the conversation, with
+//     ON CONFLICT DO NOTHING. A conflict never UPDATEs, so registration can never
 //     un-revoke a device or re-enable a user. Two cores registering the same new user (or
 //     conversation) at once race on its key; the loser waits for the winner's commit, then does
 //     nothing. The order, users before conversations, matches conv_members_admit().
@@ -23,7 +23,7 @@ import (
 //     statement are invisible to its snapshot and read as NULL, which is right: a row we just
 //     created is never disabled.
 //   - foreign keys are checked at the END of the statement, after all inserts, so the device may
-//     reference the user and the counter the conversation created by their sibling CTEs.
+//     reference the user created by its sibling CTE.
 func register(ctx context.Context, tx pgx.Tx, user, device string, conv int64) error {
 	var disabledAt, revokedAt *time.Time
 	err := tx.QueryRow(ctx, `
@@ -33,8 +33,6 @@ func register(ctx context.Context, tx pgx.Tx, user, device string, conv int64) e
 		    INSERT INTO devices (user_id, device_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
 		), c AS (
 		    INSERT INTO conversations (conv_id) VALUES ($3) ON CONFLICT DO NOTHING
-		), ev AS (
-		    INSERT INTO conv_event_counter (conv_id) VALUES ($3) ON CONFLICT DO NOTHING
 		)
 		SELECT us.disabled_at, dv.revoked_at
 		FROM (SELECT 1) AS one
@@ -53,7 +51,7 @@ func register(ctx context.Context, tx pgx.Tx, user, device string, conv int64) e
 	return nil
 }
 
-// RevokeDevice switches one device off: its next Append fails with ErrDeviceRevoked. The first
+// RevokeDevice switches one device off: its next Save fails with ErrDeviceRevoked. The first
 // revocation time is kept if it is called twice.
 func (p *Pool) RevokeDevice(ctx context.Context, user, device string) error {
 	_, err := p.pgx.Exec(ctx,

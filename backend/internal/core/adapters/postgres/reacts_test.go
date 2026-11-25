@@ -48,15 +48,15 @@ func wantPgCode(t *testing.T, err error, code string) {
 	}
 }
 
-// reactMsg appends a message in conv 1 (alice) or conv 2 (bob) and returns its seq.
+// reactMsg saves a message in conv 1 (alice) or conv 2 (bob) and returns its server_id.
 func reactMsg(t *testing.T, st fixture, conv int64) int64 {
 	t.Helper()
-	m := chat.NewMessage{ConvID: conv, Seq: 1, Epoch: 1, Partition: int(conv % 16), SenderUser: "alice",
-		SenderDevice: "phone", ClientMsgID: "r-1", Body: "hi"}
-	if _, _, err := st.Append(context.Background(), m); err != nil {
+	m := chat.NewMessage{ConvID: conv, SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "r-1", Body: "hi"}
+	out, _, err := st.Save(context.Background(), m, 1, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return m.Seq
+	return out.ServerID
 }
 
 // TestSeededReacts: the migration seeds the six default reacts, so a fresh database and the tests
@@ -182,7 +182,7 @@ func TestReactionPrimaryKey(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	seq := reactMsg(t, st, 1)
-	q := `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, $1, 'bob', 'like', $2)`
+	q := `INSERT INTO message_reactions (conv_id, server_id, user_id, react_key, react_id) VALUES (1, $1, 'bob', 'like', $2)`
 	if _, err := st.pgx.Exec(ctx, q, seq, likeID); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestReactionKeyMustMatchAsset(t *testing.T) {
 	st := open(t)
 	seq := reactMsg(t, st, 1)
 	_, err := st.pgx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, $1, 'bob', 'heart', $2)`,
+		`INSERT INTO message_reactions (conv_id, server_id, user_id, react_key, react_id) VALUES (1, $1, 'bob', 'heart', $2)`,
 		seq, likeID)
 	wantPgCode(t, err, "23503")
 }
@@ -207,11 +207,11 @@ func TestReactionMustTargetMessage(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	_, err := st.pgx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, 99, 'bob', 'like', $1)`, likeID)
+		`INSERT INTO message_reactions (conv_id, server_id, user_id, react_key, react_id) VALUES (1, 99, 'bob', 'like', $1)`, likeID)
 	wantPgCode(t, err, "23503")
 	seq := reactMsg(t, st, 1)
 	_, err = st.pgx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, $1, 'nobody-t4', 'like', $2)`, seq, likeID)
+		`INSERT INTO message_reactions (conv_id, server_id, user_id, react_key, react_id) VALUES (1, $1, 'nobody-t4', 'like', $2)`, seq, likeID)
 	wantPgCode(t, err, "23503")
 }
 
@@ -258,7 +258,7 @@ func TestReactionsSurviveMemberDelete(t *testing.T) {
 
 	seq := reactMsg(t, st, 2)
 	if _, err := st.pgx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (2, $1, 'bob', 'like', $2)`,
+		`INSERT INTO message_reactions (conv_id, server_id, user_id, react_key, react_id) VALUES (2, $1, 'bob', 'like', $2)`,
 		seq, likeID); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestReactionIndexUsed(t *testing.T) {
 	seq := reactMsg(t, st, 1)
 	for _, u := range []string{"alice", "bob", "carol"} {
 		if _, err := st.pgx.Exec(ctx,
-			`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, $1, $2, 'like', $3)`,
+			`INSERT INTO message_reactions (conv_id, server_id, user_id, react_key, react_id) VALUES (1, $1, $2, 'like', $3)`,
 			seq, u, likeID); err != nil {
 			t.Fatal(err)
 		}
@@ -294,9 +294,9 @@ func TestReactionIndexUsed(t *testing.T) {
 	}
 	for name, q := range map[string]string{
 		"count per react": fmt.Sprintf(`EXPLAIN SELECT react_key, count(*) FROM message_reactions
-			WHERE conv_id = 1 AND message_seq = %d GROUP BY react_key`, seq),
+			WHERE conv_id = 1 AND server_id = %d GROUP BY react_key`, seq),
 		"who reacted page": fmt.Sprintf(`EXPLAIN SELECT user_id FROM message_reactions
-			WHERE conv_id = 1 AND message_seq = %d AND react_key = 'like' ORDER BY created_at, user_id LIMIT 20`, seq),
+			WHERE conv_id = 1 AND server_id = %d AND react_key = 'like' ORDER BY created_at, user_id LIMIT 20`, seq),
 	} {
 		rows, err := conn.Query(ctx, q)
 		if err != nil {

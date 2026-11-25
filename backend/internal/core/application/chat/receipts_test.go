@@ -11,10 +11,10 @@ import (
 	"github.com/huydang/backend/internal/domain/identity"
 )
 
-// fixedSeq supplies the primary's committed sequence for receipt clamping.
-type fixedSeq int64
+// fixedLast supplies the newest server_id for receipt clamping.
+type fixedLast int64
 
-func (f fixedSeq) MaxSeq(context.Context, int64) (int64, error) { return int64(f), nil }
+func (f fixedLast) LastServerID(context.Context, int64) (int64, error) { return int64(f), nil }
 
 type fakeCursors struct {
 	markedTo   int64
@@ -73,11 +73,11 @@ func (m *receiptMetrics) SenderLoad() { m.loads++ }
 
 func receiptSvc(c *fakeCursors, s *fakeSenders, p *fakePublisher, r runner, m *receiptMetrics, last int64) *appchat.ReceiptService {
 	return appchat.NewReceiptService(appchat.ReceiptDeps{
-		Members: allMembers(true), Seqs: fixedSeq(last), Cursors: c, Senders: s, Publisher: p, Runner: r, Metrics: m,
+		Members: allMembers(true), LastIDs: fixedLast(last), Cursors: c, Senders: s, Publisher: p, Runner: r, Metrics: m,
 	})
 }
 
-// TestReadIsClampedAndOwnReceiptExcluded: a READ past the last real seq marks the last real seq
+// TestReadIsClampedAndOwnReceiptExcluded: a READ past the newest server_id marks the newest server_id
 // (a bogus huge value would pin the cursors forever), and the receipt goes to the senders of the
 // covered range but never to the reader herself.
 func TestReadIsClampedAndOwnReceiptExcluded(t *testing.T) {
@@ -96,7 +96,7 @@ func TestReadIsClampedAndOwnReceiptExcluded(t *testing.T) {
 	if len(p.rc) != 1 || !slices.Equal(p.users[0], []string{"bob"}) {
 		t.Fatalf("receipt went to %v, want only bob (alice read her own message)", p.users)
 	}
-	if p.rc[0] != (chat.ReceiptState{ConvID: 1, User: "alice", DeliveredSeq: 5, ReadSeq: 5}) {
+	if p.rc[0] != (chat.ReceiptState{ConvID: 1, User: "alice", DeliveredID: 5, ReadID: 5}) {
 		t.Fatalf("receipt = %+v", p.rc[0])
 	}
 	if m.loads != 1 {
@@ -135,7 +135,7 @@ func TestReceiptShedCounts(t *testing.T) {
 // store error is a retry.
 func TestReceiptErrors(t *testing.T) {
 	c := &fakeCursors{}
-	svc := appchat.NewReceiptService(appchat.ReceiptDeps{Members: allMembers(false), Seqs: fixedSeq(1), Cursors: c,
+	svc := appchat.NewReceiptService(appchat.ReceiptDeps{Members: allMembers(false), LastIDs: fixedLast(1), Cursors: c,
 		Senders: &fakeSenders{}, Publisher: &fakePublisher{}, Runner: runner{}, Metrics: &receiptMetrics{}})
 	if err := svc.Read(context.Background(), identity.Caller{User: "mallory"}, 1, 1); !errors.Is(err, appchat.ErrForbidden) || c.markCalled != 0 {
 		t.Fatalf("err = %v, marks = %d", err, c.markCalled)
@@ -145,3 +145,8 @@ func TestReceiptErrors(t *testing.T) {
 		t.Fatalf("err = %v, want ErrRetry", err)
 	}
 }
+
+// allMembers answers every membership question with the same value.
+type allMembers bool
+
+func (a allMembers) IsMember(context.Context, int64, string) (bool, error) { return bool(a), nil }

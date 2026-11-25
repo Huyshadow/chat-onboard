@@ -148,7 +148,3 @@ func TestMigrateTwiceIsNoop(t *testing.T) {
 		t.Fatalf("second migration run changed the schema:\n--- before\n%s\n--- after\n%s", before, after)
 	}
 }
-
-
-
-

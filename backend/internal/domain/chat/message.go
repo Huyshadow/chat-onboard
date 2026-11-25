@@ -7,31 +7,32 @@ type Attachment struct {
 	Mime    string
 	SHA256  string
 }
+
+// NewMessage is one message as a client sent it, before the server gave it a server_id.
+// RefServerID is set on a recall: the message it withdraws.
 type NewMessage struct {
-	ConvID, Seq, Epoch                          int64
-	Partition                                   int
+	ConvID                                      int64
 	SenderUser, SenderDevice, ClientMsgID, Body string
-	DevSeq                                      int64
-	Inc                                         string
 	Attachment                                  *Attachment
 	Kind                                        string
-	RefSeq                                      int64
+	RefServerID                                 int64
 	Sealed                                      []byte
 }
+
+// Message is one committed message. ServerID is its Snowflake (internal/platform/snowflake): it
+// orders the conversation and nothing else. TS is the commit time in unix ms (the Snowflake's ms).
+// ClientMsgID travels with it so every device, the sender's own included, keys the row by it.
 type Message struct {
-	ConvID, Seq                             int64
-	ServerMsgID, Sender, SenderDevice, Body string
+	ConvID, ServerID                        int64
+	ClientMsgID, Sender, SenderDevice, Body string
 	TS                                      int64
 	Attachment                              *Attachment
 	Kind                                    string
-	RefSeq                                  int64
+	RefServerID                             int64
 	Recalled                                bool
 	Sealed                                  []byte
-	// EventSeq (ZL-M9) is the number of this message's message_created row in the conversation's
-	// observation_events log. The outbox is keyed by it, so delivery completion names it.
-	EventSeq int64
-	// The message's reacts (MR-1), read with history so a client that missed the events still
-	// shows them: every member's count per react, and the revision they are at.
+	// The message's reacts (MR-1), read with history so a device that loads older messages shows
+	// them: every member's count per react, and the rev they are at.
 	Reactions        []Reaction
 	ReactionRevision int64
 }

@@ -47,7 +47,7 @@ func setupReactsDB(t *testing.T) *pgx.Conn {
 }
 
 // TestReactsSchemaRules: counts per member and react, and the reaction_changes rules of v2 (one
-// row per rev, add/remove/clear, clear = '' with 0, one client_react_id per device).
+// row per rev, add/remove/clear, clear = ” with 0, one client_react_id per device).
 func TestReactsSchemaRules(t *testing.T) {
 	conn := setupReactsDB(t)
 	requireConstraints(t, conn, map[string]string{"message_reactions_count_check": "message_reactions"})

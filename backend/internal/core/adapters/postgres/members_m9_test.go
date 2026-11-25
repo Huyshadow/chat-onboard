@@ -22,11 +22,11 @@ func resetConvs(t *testing.T, st fixture, convs ...int64) {
 		ctx := context.Background()
 		for _, c := range convs {
 			for _, q := range []string{
-				`DELETE FROM outbox WHERE conv_id = $1`,
-				`DELETE FROM observation_events WHERE conv_id = $1`, // references messages
+				`DELETE FROM fanout_tasks WHERE conv_id = $1`,
+				`DELETE FROM reaction_changes WHERE conv_id = $1`, // references messages
+				`DELETE FROM message_reactions WHERE conv_id = $1`,
 				`DELETE FROM messages WHERE conv_id = $1`,
 				`DELETE FROM conv_members WHERE conv_id = $1`,
-				`DELETE FROM conv_event_counter WHERE conv_id = $1`,
 				`DELETE FROM conversations WHERE conv_id = $1`,
 			} {
 				if _, err := st.pgx.Exec(ctx, q, c); err != nil {
@@ -60,29 +60,24 @@ func wantGroupFull(t *testing.T, err error) {
 	}
 }
 
-// TestAppendRegistersConversation: the first message of a conversation that nobody registered
-// creates its conversations row and its event counter, so the messages foreign key holds.
-func TestAppendRegistersConversation(t *testing.T) {
+// TestSaveRegistersConversation: the first message of a conversation that nobody registered
+// creates its conversations row, so the messages foreign key holds.
+func TestSaveRegistersConversation(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetConvs(t, st, 4242)
-	m := sendAs(uniq("conv"), "phone", "c-1", 1)
-	m.ConvID, m.Partition = 4242, int(4242%16)
-	if _, _, err := st.Append(ctx, m); err != nil {
+	m := sendAs(uniq("conv"), "phone", "c-1")
+	m.ConvID = 4242
+	if _, _, err := st.Save(ctx, m, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, st, `SELECT count(*) FROM conversations WHERE conv_id = 4242 AND kind = 'group'`); n != 1 {
 		t.Fatalf("conversations rows for 4242 = %d, want 1", n)
 	}
-	// The counter row exists (register made it at 1) and the send's message_created event took
-	// number 1, so it now reads 2.
-	if n := count(t, st, `SELECT count(*) FROM conv_event_counter WHERE conv_id = 4242 AND next_event_seq = 2`); n != 1 {
-		t.Fatalf("conv_event_counter rows for 4242 with next_event_seq 2 = %d, want 1", n)
-	}
 	// A second message must find both rows and not fail on them.
-	m2 := sendAs(m.SenderUser, "phone", "c-2", 2)
-	m2.ConvID, m2.Partition = 4242, int(4242%16)
-	if _, _, err := st.Append(ctx, m2); err != nil {
+	m2 := sendAs(m.SenderUser, "phone", "c-2")
+	m2.ConvID = 4242
+	if _, _, err := st.Save(ctx, m2, 2, nil); err != nil {
 		t.Fatalf("second message in a registered conversation: %v", err)
 	}
 	if n := count(t, st, `SELECT count(*) FROM conversations WHERE conv_id = 4242`); n != 1 {
@@ -91,7 +86,7 @@ func TestAppendRegistersConversation(t *testing.T) {
 }
 
 // TestMemberInsertRegisters: members come from raw SQL (load, sim, tests), so the insert itself
-// registers the user and the conversation (with its counter).
+// registers the user and the conversation.
 func TestMemberInsertRegisters(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
@@ -105,9 +100,6 @@ func TestMemberInsertRegisters(t *testing.T) {
 	}
 	if n := count(t, st, `SELECT count(*) FROM conversations WHERE conv_id = 4343`); n != 1 {
 		t.Fatalf("conversations rows for 4343 = %d, want 1", n)
-	}
-	if n := count(t, st, `SELECT count(*) FROM conv_event_counter WHERE conv_id = 4343 AND next_event_seq = 1`); n != 1 {
-		t.Fatalf("conv_event_counter rows for 4343 = %d, want 1", n)
 	}
 }
 
@@ -237,17 +229,17 @@ func TestReceiptCheck(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	restore := func() {
-		st.pgx.Exec(context.Background(), `UPDATE conv_members SET read_seq = 0, delivered_seq = 0 WHERE conv_id = 1 AND user_id = 'alice'`)
+		st.pgx.Exec(context.Background(), `UPDATE conv_members SET read_id = 0, delivered_id = 0 WHERE conv_id = 1 AND user_id = 'alice'`)
 	}
 	restore()
 	t.Cleanup(restore)
-	_, err := st.pgx.Exec(ctx, `UPDATE conv_members SET read_seq = 5, delivered_seq = 3 WHERE conv_id = 1 AND user_id = 'alice'`)
+	_, err := st.pgx.Exec(ctx, `UPDATE conv_members SET read_id = 5, delivered_id = 3 WHERE conv_id = 1 AND user_id = 'alice'`)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
-		t.Fatalf("read_seq 5 > delivered_seq 3: err = %v, want check_violation", err)
+		t.Fatalf("read_id 5 > delivered_id 3: err = %v, want check_violation", err)
 	}
-	if _, err := st.pgx.Exec(ctx, `UPDATE conv_members SET read_seq = 3, delivered_seq = 5 WHERE conv_id = 1 AND user_id = 'alice'`); err != nil {
-		t.Fatalf("read_seq 3 <= delivered_seq 5: %v", err)
+	if _, err := st.pgx.Exec(ctx, `UPDATE conv_members SET read_id = 3, delivered_id = 5 WHERE conv_id = 1 AND user_id = 'alice'`); err != nil {
+		t.Fatalf("read_id 3 <= delivered_id 5: %v", err)
 	}
 }
 
@@ -268,9 +260,9 @@ func TestLeaverLosesMediaAccess(t *testing.T) {
 	must(t, st.CompleteMedia(ctx, m.ID))
 	att, err := appmedia.NewAttachmentService(st.Pool).AttachmentFor(ctx, "alice", chat.Attachment{MediaID: m.ID})
 	must(t, err)
-	in := msg(1, 1, "leaver-file")
-	in.ConvID, in.Partition, in.Attachment = 2, 2, &att
-	if _, _, err := st.Append(ctx, in); err != nil {
+	in := msg("leaver-file")
+	in.ConvID, in.Attachment = 2, &att
+	if _, _, err := st.Save(ctx, in, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 

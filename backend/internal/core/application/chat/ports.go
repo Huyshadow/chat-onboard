@@ -5,14 +5,35 @@ import (
 	"math"
 
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/conversation"
+	"github.com/huydang/backend/internal/domain/queue"
 )
 
-// MessageAppender is what the Sequencer needs from durable storage. The Postgres adapter
-// satisfies it; the Sequencer never sees a transaction, a pool or an SQL type.
-type MessageAppender interface {
-	MaxSeq(ctx context.Context, convID int64) (int64, error)
-	Append(ctx context.Context, m chat.NewMessage) (chat.Message, bool, error) // bool = duplicate
+// IDs mints server_ids (a Snowflake generator).
+type IDs interface {
+	Next() (int64, error)
+}
+
+// Targets names the fan-out partitions a message in conv from sender must reach (the membership
+// cache: every member device except the sending one).
+type Targets interface {
+	TargetPartitions(ctx context.Context, conv int64, sender queue.Device) ([]int, error)
+}
+
+// MessageSaver stores one message with its server_id and its fan-out tasks in one transaction;
+// bool = it was a retry of a stored message, returned as stored.
+type MessageSaver interface {
+	Save(ctx context.Context, m chat.NewMessage, id int64, parts []int) (chat.Message, bool, error)
+}
+
+// FanoutWaker tells this core's fan-out worker that partitions have new tasks (the fast path;
+// without it the worker finds them on its next poll).
+type FanoutWaker interface {
+	Wake(parts []int)
+}
+
+// HistoryReader reads a page of a conversation's history, newest first, below a server_id.
+type HistoryReader interface {
+	History(ctx context.Context, convID, beforeServerID int64, limit int) ([]chat.Message, bool, error)
 }
 
 // Membership answers "may this user read and write this conversation?". The Postgres adapter and
@@ -21,7 +42,7 @@ type Membership interface {
 	IsMember(ctx context.Context, convID int64, user string) (bool, error)
 }
 
-// EncryptionModes reports whether a conversation is end-to-end encrypted, and since which seq.
+// EncryptionModes reports whether a conversation is end-to-end encrypted, and since which server_id.
 type EncryptionModes interface {
 	E2EESince(ctx context.Context, conv int64) (since int64, on bool, err error)
 }
@@ -32,39 +53,9 @@ type Attachments interface {
 	AttachmentFor(ctx context.Context, user string, claim chat.Attachment) (chat.Attachment, error)
 }
 
-// Ownership is the lease table as the SEND use case sees it.
-type Ownership interface {
-	Epoch(p int) (int64, bool)
-	Owner(ctx context.Context, p int) (conversation.Owner, bool, error)
-	TryAcquireWithinShare(ctx context.Context, p int) (int64, bool, error)
-	Fenced(ctx context.Context, p int, epoch, seen int64) error
-}
-
-// PartitionEpochs reads the highest epoch Postgres has seen for a partition.
-type PartitionEpochs interface {
-	PartitionEpoch(ctx context.Context, p int) (int64, error)
-}
-
-// Forwarder sends a SEND to the core that owns the partition and returns that core's answer.
-type Forwarder interface {
-	Send(ctx context.Context, owner conversation.Owner, cmd SendCommand) (SendResult, error)
-}
-
-// DeliveryScheduler starts delivery of a committed message. It must not tie delivery to the
-// caller's context: the caller may hang up the moment it has its ACK.
-type DeliveryScheduler interface {
-	Schedule(ctx context.Context, m chat.Message)
-}
-
-// MessageReader reads a page of the Conversation Log. The primary and the read replica both
-// satisfy it.
-type MessageReader interface {
-	Range(ctx context.Context, convID, fromSeq int64, limit int) ([]chat.Message, error)
-}
-
-// SeqReader reads the highest seq written for a conversation, always from the primary.
-type SeqReader interface {
-	MaxSeq(ctx context.Context, convID int64) (int64, error)
+// LastIDReader reads the newest server_id of a conversation, always from the primary.
+type LastIDReader interface {
+	LastServerID(ctx context.Context, convID int64) (int64, error)
 }
 
 // InboxReader reads the per-user sidebar and the per-conversation receipt snapshot.
@@ -140,34 +131,3 @@ type ReceiptMetrics interface {
 	SenderLoad() // one sender-range lookup went to Postgres
 }
 
-// Peer is one live core as it announced itself in the directory.
-type Peer struct {
-	Node string
-	Addr string
-}
-
-// LeaseBackend is where partition leases live (ZL-M8 A16). Two implementations exist, which is
-// what justifies an interface in a repo that otherwise has none: Redis (Lua scripts; a single
-// node, so its epoch counter can be lost and is repaired from Postgres) and etcd (Raft-replicated,
-// its revision is a linearizable, ever-growing epoch). Everything above it (fair share, hand-off,
-// the SEND use case's use) is the same for both, and so is the safety argument: Postgres refuses
-// any write with an older epoch. Epoch 0 from Acquire means someone else holds p.
-type LeaseBackend interface {
-	Acquire(ctx context.Context, p int, node, addr string) (epoch int64, ok bool, err error)
-	Renew(ctx context.Context, p int, me conversation.Owner) (bool, error)
-	Release(ctx context.Context, p int, me conversation.Owner) error
-	Fence(ctx context.Context, p int, me conversation.Owner, seen int64) error
-	Owner(ctx context.Context, p int) (conversation.Owner, bool, error)
-	Owners(ctx context.Context) ([]conversation.Owner, error) // the current owner of every held partition
-}
-
-// PeerDirectory is the live-core directory fair share reads: a liveness hint, not a safety
-// property. It stays in Redis whichever LeaseBackend is used.
-type PeerDirectory interface {
-	// Heartbeat (re)announces self for one more LeaseTTL and prunes entries that ran out.
-	Heartbeat(ctx context.Context, self Peer) error
-	// LivePeers lists every core whose entry has not run out.
-	LivePeers(ctx context.Context) ([]Peer, error)
-	// Leave removes self from the directory (graceful shutdown).
-	Leave(ctx context.Context, self Peer) error
-}

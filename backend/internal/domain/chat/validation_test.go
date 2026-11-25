@@ -36,12 +36,12 @@ func TestSendValidationPreservesBoundaryRules(t *testing.T) {
 		{"cipher plus body", NewMessage{ConvID: 1, ClientMsgID: "id", Body: "x", Sealed: []byte{1}}, false},
 		{"attachment", NewMessage{ConvID: 1, ClientMsgID: "id", Attachment: &Attachment{}}, true},
 		{"bad attachment name", NewMessage{ConvID: 1, ClientMsgID: "id", Attachment: &Attachment{Name: "a\x00b"}}, false},
-		{"recall", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall", RefSeq: 1}, true},
+		{"recall", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall", RefServerID: 1}, true},
 		{"recall no target", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall"}, false},
-		{"recall with text", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall", RefSeq: 1, Body: "x"}, false},
-		{"recall with file", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall", RefSeq: 1, Attachment: &Attachment{}}, false},
-		{"recall with cipher", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall", RefSeq: 1, Sealed: []byte{1}}, false},
-		{"normal with reference", NewMessage{ConvID: 1, ClientMsgID: "id", Body: "x", RefSeq: 1}, false},
+		{"recall with text", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall", RefServerID: 1, Body: "x"}, false},
+		{"recall with file", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall", RefServerID: 1, Attachment: &Attachment{}}, false},
+		{"recall with cipher", NewMessage{ConvID: 1, ClientMsgID: "id", Kind: "recall", RefServerID: 1, Sealed: []byte{1}}, false},
+		{"normal with reference", NewMessage{ConvID: 1, ClientMsgID: "id", Body: "x", RefServerID: 1}, false},
 		{"unknown kind", NewMessage{ConvID: 1, ClientMsgID: "id", Body: "x", Kind: "other"}, false},
 	}
 	for _, tc := range cases {

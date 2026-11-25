@@ -125,4 +125,4 @@ func (p *Pool) AuditTail(ctx context.Context, n int) ([]appaudit.Row, error) {
 }
 
 // recallObject names the message a recall withdraws, as audit rows refer to it.
-func recallObject(conv, seq int64) string { return fmt.Sprintf("conv/%d/seq/%d", conv, seq) }
+func recallObject(conv, serverID int64) string { return fmt.Sprintf("conv/%d/msg/%d", conv, serverID) }

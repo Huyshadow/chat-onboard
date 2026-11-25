@@ -3,104 +3,75 @@ package postgres
 import (
 	"context"
 	"errors"
-	"strconv"
 
-	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/contract/proto"
 	appaudit "github.com/huydang/backend/internal/core/application/audit"
-	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// OutboxChannel is the LISTEN/NOTIFY channel that announces new outbox rows.
-const OutboxChannel = "outbox"
-
-// Messages is the Conversation Log: the atomic append and the reads the Sequencer needs.
+// Messages is the Conversation Log: the atomic save and the history reads.
 type Messages struct {
 	p *Pool
-
-	// SkipNotify leaves out Append's pg_notify. Running cores set it: they poll the durable
-	// outbox (the sweeper). Every notifying commit otherwise takes
-	// Postgres' global notification-queue lock; the default retains the LISTEN/NOTIFY lab.
-	SkipNotify bool
 }
 
 // NewMessages returns the Conversation Log over p.
 func NewMessages(p *Pool) *Messages { return &Messages{p: p} }
 
-var _ appchat.MessageAppender = (*Messages)(nil)
-
-// MaxSeq returns the highest seq written for conv (0 if none). The Sequencer calls it when it
-// first touches a conversation after taking a partition: the Log, not memory, is the source
-// of truth for "where did the previous owner stop?"
-func (s *Messages) MaxSeq(ctx context.Context, convID int64) (int64, error) {
-	var n int64
-	err := s.p.pgx.QueryRow(ctx,
-		`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conv_id = $1`, convID).Scan(&n)
-	return n, err
-}
-
 // msgColumns is the one column list scanMessage reads, used by every query that returns
-// messages. Queries that join the outbox select its keys in a derived table (no created_at of its
-// own), so these unqualified names stay unambiguous; a third, hand-qualified copy of this list
-// used to mean a new column was three edits and a runtime scan error if one was missed.
-const msgColumns = `conv_id, seq, server_msg_id, sender_user, sender_device, body, created_at, attachment,
-	kind, COALESCE(ref_seq, 0), recalled_at IS NOT NULL, sealed`
+// messages, so a new column is one edit and not a runtime scan error in a forgotten copy.
+const msgColumns = `conv_id, server_id, client_msg_id, sender_user, sender_device, body, attachment,
+	kind, COALESCE(ref_server_id, 0), recalled_at IS NOT NULL, sealed`
 
 // scanMessage turns one row (in msgColumns order) into the domain Message.
 func scanMessage(row pgx.Row) (chat.Message, error) { return scanMessageWith(row) }
 
-// scanMessageWith is scanMessage for a query that selects extra columns after msgColumns (the
-// outbox queries add event_seq and the lease token); extra are the Scan destinations for them.
+// scanMessageWith is scanMessage for a query that selects extra columns after msgColumns (history
+// adds the reacts); extra are the Scan destinations for them.
 func scanMessageWith(row pgx.Row, extra ...any) (chat.Message, error) {
 	var r messageRow
-	dest := append([]any{&r.ConvID, &r.Seq, &r.ServerMsgID, &r.Sender, &r.SenderDevice, &r.Body, &r.CreatedAt,
-		&r.Attachment, &r.Kind, &r.RefSeq, &r.Recalled, &r.Sealed}, extra...)
+	dest := append([]any{&r.ConvID, &r.ServerID, &r.ClientMsgID, &r.Sender, &r.SenderDevice, &r.Body,
+		&r.Attachment, &r.Kind, &r.RefServerID, &r.Recalled, &r.Sealed}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return chat.Message{}, err
 	}
 	return messageFromRow(r)
 }
 
-// Append persists one message in a single transaction, and returns (message, duplicate, error).
-// Order matters:
+// Save persists one message with the server_id id the caller minted, and one fanout_tasks row
+// per device partition in parts, in a single transaction. It returns (message, duplicate, error).
+// Any core may call it for any conversation: there is no owner and no sequencer, the Snowflake
+// id orders the conversation and the dedupe key makes retries safe. Order matters:
 //
-//  0. Register (ZL-M9). Make sure the sender's user and device rows exist, and refuse a disabled
-//     user or a revoked device (ErrUserDisabled / ErrDeviceRevoked). It comes before dedupe on
-//     purpose: a revoked device retrying a message that already committed must be refused, not
-//     handed the old ACK, or a revoked device would keep talking to the server. It also has to
-//     precede the insert, whose foreign key needs the device row.
-//  1. Dedupe. If (user, device, client_msg_id) already exists this is a retry: return
-//     the original row with dup=true, so the client gets the same seq and server id as the
-//     first time. If that row belongs to another conversation, return ErrIDReused.
-//  2. Device order (ZL-M2). If DevSeq > 0 it must be last+1 for (user, device, inc, conv),
-//     else OutOfOrderError. This runs AFTER dedupe on purpose: a retry of a committed message
-//     has an old DevSeq and must get its original ACK back, not an "out of order" refusal.
-//     Within one core the Sequencer's per-conv mutex serializes this check with the insert.
-//     Across cores (an old and a new owner during a handover) that mutex doesn't exist, so the
-//     partial UNIQUE index on dev_seq is the real guarantee: a second message with the same
-//     number fails the INSERT.
-//     2b. Recall rules (ZL-M4): a recall locks its target and checks it (lockRecallable);
-//     after the insert, the target is blanked (blankRecalled).
-//  3. Fencing. UPDATE partition_epoch to our epoch only if no higher epoch was seen. Zero
-//     rows updated means a newer owner exists, so return ErrFenced. The UPDATE also takes a
-//     row lock, so an old and a new owner can't both pass the check in the same instant:
-//     the second waits, then sees the new epoch.
-//  4. Insert with a UUIDv7 server id (time-ordered, like a Snowflake id). A recall then blanks
-//     its target and writes its audit record (ZL-M4, ZL-M7).
-//  5. Event (ZL-M9). Write the message_created row of observation_events, numbered by the
-//     conversation's counter, and return that number as Message.EventSeq. It is taken here, inside
-//     the transaction, so a failure anywhere after it rolls the number back and the log has no gap.
-//  6. Outbox row (ZL-M2), so the commit also records "this still has to be fanned out".
-//  7. Optional pg_notify, which Postgres delivers only if the transaction commits.
-//
-// A dedupe hit (step 1) returns the original message with its original EventSeq.
+//  0. Register (ZL-M9). Make sure the sender's user, device and conversation rows exist, and refuse
+//     a disabled user or a revoked device (ErrUserDisabled / ErrDeviceRevoked). It comes before
+//     dedupe on purpose: a revoked device retrying a message that already committed must be
+//     refused, not handed the old ACK, or a revoked device would keep talking to the server.
+//  1. Dedupe. If (user, device, client_msg_id) already exists this is a retry: return the original
+//     row with dup=true, so the client gets the server_id of the first time (ACK_BATCH DUP), and
+//     write no tasks: the first save's tasks deliver it. The same key in another conversation is
+//     ErrIDReused.
+//  2. Recall rules (ZL-M4): a recall locks its target and checks it (lockRecallable).
+//  3. Insert. Two cores racing the same retry both pass step 1; the unique dedupe index makes the
+//     second insert fail, and it answers with the winner's row as a duplicate.
+//  4. A recall blanks its target and writes its audit record (ZL-M4, ZL-M7).
+//  5. One fanout_tasks row per partition, so the commit also records "this still has to reach
+//     these devices". The fan-out worker reads them; nothing is lost if this core dies after
+//     COMMIT.
 //
 // Only after COMMIT returns does the caller ACK. That is "persist before ACK" (§4 detail 3).
-func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message, bool, error) {
+func (s *Messages) Save(ctx context.Context, m chat.NewMessage, id int64, parts []int) (chat.Message, bool, error) {
+	out, dup, err := s.save(ctx, m, id, parts)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "messages_dedupe" {
+		// Lost the race of step 3: the other core's row is committed now, read it back.
+		return s.findCommitted(ctx, m)
+	}
+	return out, dup, err
+}
+
+func (s *Messages) save(ctx context.Context, m chat.NewMessage, id int64, parts []int) (chat.Message, bool, error) {
 	tx, err := s.p.pgx.Begin(ctx)
 	if err != nil {
 		return chat.Message{}, false, err
@@ -110,34 +81,15 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 	if err := register(ctx, tx, m.SenderUser, m.SenderDevice, m.ConvID); err != nil {
 		return chat.Message{}, false, err
 	}
-
-	if existing, found, err := findDuplicate(ctx, tx, m); err != nil {
-		return chat.Message{}, false, err
-	} else if found {
-		return existing, true, nil
+	if existing, found, err := findDuplicate(ctx, tx, m); err != nil || found {
+		return existing, found, err
 	}
-
-	if m.DevSeq > 0 {
-		var last int64
-		if err := tx.QueryRow(ctx,
-			`SELECT COALESCE(MAX(dev_seq), 0) FROM messages
-			 WHERE sender_user = $1 AND sender_device = $2 AND inc = $3 AND conv_id = $4 AND dev_seq > 0`,
-			m.SenderUser, m.SenderDevice, m.Inc, m.ConvID).Scan(&last); err != nil {
-			return chat.Message{}, false, err
-		}
-		if m.DevSeq != last+1 {
-			return chat.Message{}, false, &chat.OutOfOrderError{Expect: last + 1}
-		}
-	}
-
 	if m.Kind == proto.KindRecall {
 		if err := lockRecallable(ctx, tx, m); errors.Is(err, chat.ErrNotAllowed) {
 			// A racing copy of this same recall may have committed while we waited on the
 			// lock; this fresh statement sees it, and that is a duplicate ACK, not a refusal.
-			if existing, found, derr := findDuplicate(ctx, tx, m); derr != nil {
-				return chat.Message{}, false, derr
-			} else if found {
-				return existing, true, nil
+			if existing, found, derr := findDuplicate(ctx, tx, m); derr != nil || found {
+				return existing, found, derr
 			}
 			return chat.Message{}, false, err
 		} else if err != nil {
@@ -145,45 +97,29 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 		}
 	}
 
-	tag, err := tx.Exec(ctx,
-		`UPDATE partition_epoch SET epoch = $2 WHERE partition = $1 AND epoch <= $2`,
-		m.Partition, m.Epoch)
-	if err != nil {
-		return chat.Message{}, false, err
-	}
-	if tag.RowsAffected() == 0 {
-		return chat.Message{}, false, conversation.ErrFenced
-	}
-
-	id, err := uuid.NewV7()
-	if err != nil {
-		return chat.Message{}, false, err
-	}
 	// media_id is copied out of the attachment into its own column so CanReadMedia can find
 	// "messages that reference this file" through an index (ZL-M3).
-	var mediaID any
+	var mediaID, refID, attachment any // a nil interface is a NULL column
 	if m.Attachment != nil {
 		mediaID = m.Attachment.MediaID
 	}
-	var refSeq any
-	if m.RefSeq > 0 {
-		refSeq = m.RefSeq
+	if m.RefServerID > 0 {
+		refID = m.RefServerID
 	}
 	encoded, err := attachmentJSON(m.Attachment)
 	if err != nil {
 		return chat.Message{}, false, err
 	}
-	var attachment any // a nil interface is a NULL column
 	if encoded != nil {
 		attachment = encoded
 	}
 	out, err := scanMessage(tx.QueryRow(ctx,
-		`INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
-		                       client_msg_id, body, epoch, dev_seq, inc, media_id, attachment, kind, ref_seq, sealed)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		`INSERT INTO messages (conv_id, server_id, sender_user, sender_device, client_msg_id, body,
+		                       media_id, attachment, kind, ref_server_id, sealed)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		 RETURNING `+msgColumns,
-		m.ConvID, m.Seq, id, m.SenderUser, m.SenderDevice, m.ClientMsgID, m.Body, m.Epoch, m.DevSeq, m.Inc,
-		mediaID, attachment, storedKind(m.Kind), refSeq, m.Sealed))
+		m.ConvID, id, m.SenderUser, m.SenderDevice, m.ClientMsgID, m.Body,
+		mediaID, attachment, storedKind(m.Kind), refID, m.Sealed))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "messages_recall_once" {
 		return chat.Message{}, false, chat.ErrNotAllowed
@@ -195,39 +131,40 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 		if err := blankRecalled(ctx, tx, m); err != nil {
 			return chat.Message{}, false, err
 		}
-		// ZL-M7 A8: the recall's audit record commits or rolls back with the recall. Lock order
-		// is partition row (above) then the audit lock, and nothing holding the audit lock ever
-		// waits for a partition row, so the two can't deadlock.
+		// ZL-M7 A8: the recall's audit record commits or rolls back with the recall.
 		if err := appendAudit(ctx, tx, appaudit.Event{ActorUser: m.SenderUser, ActorDevice: m.SenderDevice,
-			Action: "message.recall", Object: recallObject(m.ConvID, m.RefSeq), Outcome: "allow"}); err != nil {
+			Action: "message.recall", Object: recallObject(m.ConvID, m.RefServerID), Outcome: "allow"}); err != nil {
 			return chat.Message{}, false, err
 		}
 	}
-	if out.EventSeq, err = appendCreatedEvent(ctx, tx, m); err != nil {
-		return chat.Message{}, false, err
-	}
-	// The outbox row is keyed by the event, not the message (ZL-M9): a later reaction on this
-	// message gets its own row instead of colliding with this one.
-	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, seq, event_seq) VALUES ($1, $2, $3)`,
-		m.ConvID, m.Seq, out.EventSeq); err != nil {
-		return chat.Message{}, false, err
-	}
-	// Wake every core's sweeper (ZL-M2b). Postgres queues the notification inside the
-	// transaction and delivers it only on COMMIT, so a rolled-back message wakes nobody.
-	if !s.SkipNotify {
-		payload := strconv.FormatInt(m.ConvID, 10) + ":" + strconv.FormatInt(out.EventSeq, 10)
-		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, OutboxChannel, payload); err != nil {
+	if len(parts) > 0 {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO fanout_tasks (part, conv_id, server_id, kind)
+			 SELECT p, $2, $3, 'msg' FROM unnest($1::int[]) AS p`,
+			parts, m.ConvID, id); err != nil {
 			return chat.Message{}, false, err
 		}
 	}
 	return out, false, tx.Commit(ctx)
 }
 
+// findCommitted reads back the committed row of a retry that lost the insert race in Save.
+func (s *Messages) findCommitted(ctx context.Context, m chat.NewMessage) (chat.Message, bool, error) {
+	tx, err := s.p.pgx.Begin(ctx)
+	if err != nil {
+		return chat.Message{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	existing, found, err := findDuplicate(ctx, tx, m)
+	if err == nil && !found {
+		err = errors.New("postgres: dedupe conflict but no committed row")
+	}
+	return existing, found, err
+}
+
 // findDuplicate looks up an earlier message with the same (sender_user, sender_device,
 // client_msg_id) inside tx, so a retry gets the original back. The same key already used in a
-// different conversation is ErrIDReused. The original's EventSeq is read back from its event row.
-// Append calls it twice for recalls: up front, and again after a refused lock, because a concurrent
-// copy may have committed in between.
+// different conversation is ErrIDReused.
 func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Message, bool, error) {
 	existing, err := scanMessage(tx.QueryRow(ctx,
 		`SELECT `+msgColumns+` FROM messages
@@ -241,16 +178,6 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Mess
 	}
 	if existing.ConvID != m.ConvID {
 		return chat.Message{}, false, chat.ErrIDReused
-	}
-	// The retry must see the same event_seq as the first ACK. A message with no event (written
-	// by a binary that predates ZL-M9 and not yet backfilled) keeps EventSeq 0 rather than failing
-	// the retry forever; `chat migrate` gives it one.
-	err = tx.QueryRow(ctx,
-		`SELECT event_seq FROM observation_events
-		 WHERE conv_id = $1 AND message_seq = $2 AND kind = 'message_created'`,
-		existing.ConvID, existing.Seq).Scan(&existing.EventSeq)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return chat.Message{}, false, err
 	}
 	return existing, true, nil
 }

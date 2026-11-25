@@ -27,6 +27,19 @@ func NewNodeClaim(rdb *goredis.Client, ttl time.Duration) *NodeClaim {
 
 func nodeKey(node int) string { return "snowflake:node:" + strconv.Itoa(node) }
 
+// renewScript extends the claim only if it still holds OUR value. If the key expired and another
+// core took it, the values differ and renewal fails: we have lost the node id.
+var renewScript = goredis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 0`)
+
+// releaseScript deletes the claim only if it is still ours (graceful shutdown).
+var releaseScript = goredis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0`)
+
 // Claim takes node for holder, or returns ErrNodeTaken.
 func (c *NodeClaim) Claim(ctx context.Context, node int, holder string) error {
 	ok, err := c.rdb.SetNX(ctx, nodeKey(node), holder, c.ttl).Result()

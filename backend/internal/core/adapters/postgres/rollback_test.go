@@ -7,7 +7,6 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
-	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
@@ -28,18 +27,18 @@ func execSQL(t *testing.T, sql string) {
 	}
 }
 
-// TestAppendRollbackLeavesNoPartialRows covers Review Focus #3: if the outbox insert fails inside
-// Append (here during a recall, the widest transaction), the whole transaction rolls back. There
-// is no recall row, the original is not blanked, no audit row is left, no outbox row appears,
-// and the next message still gets the next seq with no gap.
-func TestAppendRollbackLeavesNoPartialRows(t *testing.T) {
+// TestSaveRollbackLeavesNoPartialRows: if the fanout_tasks insert fails inside Save (here during a
+// recall, the widest transaction), the whole transaction rolls back. There is no recall row, the
+// original is not blanked, no audit row is left, no task appears, and the same recall then
+// succeeds.
+func TestSaveRollbackLeavesNoPartialRows(t *testing.T) {
 	ctx := context.Background()
 	pool, err := postgres.Open(ctx, testenv.PGURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	seq := appchat.NewSequencer(postgres.NewMessages(pool))
+	msgs := postgres.NewMessages(pool)
 
 	conn, err := pgx.Connect(ctx, testenv.URL(t))
 	if err != nil {
@@ -47,14 +46,9 @@ func TestAppendRollbackLeavesNoPartialRows(t *testing.T) {
 	}
 	defer conn.Close(ctx)
 
-	m1, _, err := seq.Append(ctx, 1, chat.NewMessage{ConvID: 1, SenderUser: "alice", SenderDevice: "phone",
-		ClientMsgID: "m-1", Body: "hi"})
-	if err != nil || m1.Seq != 1 {
-		t.Fatalf("first append: seq=%d err=%v, want seq 1", m1.Seq, err)
-	}
-	// Fan-out of M1 succeeded: the same statement the legacy DoneOutbox runs.
-	if _, err := conn.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND seq = $2`, 1, 1); err != nil {
-		t.Fatal(err)
+	if _, _, err := msgs.Save(ctx, chat.NewMessage{ConvID: 1, SenderUser: "alice", SenderDevice: "phone",
+		ClientMsgID: "m-1", Body: "hi"}, 1, nil); err != nil {
+		t.Fatalf("first save: %v", err)
 	}
 	count := func(query string) int {
 		t.Helper()
@@ -65,20 +59,20 @@ func TestAppendRollbackLeavesNoPartialRows(t *testing.T) {
 		return n
 	}
 	auditBefore := count(`SELECT count(*) FROM audit_log`)
-	outboxBefore := count(`SELECT count(*) FROM outbox WHERE conv_id = 1`)
 
-	execSQL(t, `CREATE OR REPLACE FUNCTION chat_test_fail_outbox() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'injected'; END$$`)
-	execSQL(t, `DROP TRIGGER IF EXISTS chat_test_fail_outbox ON outbox`)
-	execSQL(t, `CREATE TRIGGER chat_test_fail_outbox BEFORE INSERT ON outbox FOR EACH ROW WHEN (NEW.conv_id = 1) EXECUTE FUNCTION chat_test_fail_outbox()`)
+	execSQL(t, `CREATE OR REPLACE FUNCTION chat_test_fail_tasks() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'injected'; END$$`)
+	execSQL(t, `DROP TRIGGER IF EXISTS chat_test_fail_tasks ON fanout_tasks`)
+	execSQL(t, `CREATE TRIGGER chat_test_fail_tasks BEFORE INSERT ON fanout_tasks FOR EACH ROW WHEN (NEW.conv_id = 1) EXECUTE FUNCTION chat_test_fail_tasks()`)
 	t.Cleanup(func() {
-		execSQL(t, `DROP TRIGGER IF EXISTS chat_test_fail_outbox ON outbox`)
-		execSQL(t, `DROP FUNCTION IF EXISTS chat_test_fail_outbox()`)
+		execSQL(t, `DROP TRIGGER IF EXISTS chat_test_fail_tasks ON fanout_tasks`)
+		execSQL(t, `DROP FUNCTION IF EXISTS chat_test_fail_tasks()`)
 	})
 
-	_, _, err = seq.Append(ctx, 1, chat.NewMessage{ConvID: 1, SenderUser: "alice", SenderDevice: "phone",
-		ClientMsgID: "r-1", Kind: proto.KindRecall, RefSeq: 1})
+	recall := chat.NewMessage{ConvID: 1, SenderUser: "alice", SenderDevice: "phone",
+		ClientMsgID: "r-1", Kind: proto.KindRecall, RefServerID: 1}
+	_, _, err = msgs.Save(ctx, recall, 2, []int{5})
 	if err == nil || !strings.Contains(err.Error(), "injected") {
-		t.Fatalf("recall err = %v, want the injected outbox failure", err)
+		t.Fatalf("recall err = %v, want the injected fanout_tasks failure", err)
 	}
 
 	if n := count(`SELECT count(*) FROM messages WHERE conv_id = 1`); n != 1 {
@@ -86,7 +80,7 @@ func TestAppendRollbackLeavesNoPartialRows(t *testing.T) {
 	}
 	var body string
 	var recalled bool
-	if err := conn.QueryRow(ctx, `SELECT body, recalled_at IS NOT NULL FROM messages WHERE conv_id = 1 AND seq = 1`).Scan(&body, &recalled); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT body, recalled_at IS NOT NULL FROM messages WHERE conv_id = 1 AND server_id = 1`).Scan(&body, &recalled); err != nil {
 		t.Fatal(err)
 	}
 	if body != "hi" || recalled {
@@ -95,14 +89,12 @@ func TestAppendRollbackLeavesNoPartialRows(t *testing.T) {
 	if n := count(`SELECT count(*) FROM audit_log`); n != auditBefore {
 		t.Fatalf("audit rows = %d, want %d (the recall's audit row must roll back)", n, auditBefore)
 	}
-	if n := count(`SELECT count(*) FROM outbox WHERE conv_id = 1`); n != outboxBefore {
-		t.Fatalf("outbox rows = %d, want %d", n, outboxBefore)
+	if n := count(`SELECT count(*) FROM fanout_tasks`); n != 0 {
+		t.Fatalf("fanout_tasks rows = %d, want 0", n)
 	}
 
-	execSQL(t, `DROP TRIGGER IF EXISTS chat_test_fail_outbox ON outbox`)
-	m2, _, err := seq.Append(ctx, 1, chat.NewMessage{ConvID: 1, SenderUser: "alice", SenderDevice: "phone",
-		ClientMsgID: "m-2", Body: "again"})
-	if err != nil || m2.Seq != 2 {
-		t.Fatalf("append after rollback: seq=%d err=%v, want seq 2 (no gap)", m2.Seq, err)
+	execSQL(t, `DROP TRIGGER IF EXISTS chat_test_fail_tasks ON fanout_tasks`)
+	if m, dup, err := msgs.Save(ctx, recall, 3, []int{5}); err != nil || dup || m.ServerID != 3 {
+		t.Fatalf("recall after rollback: %+v dup=%v err=%v, want a fresh row 3", m, dup, err)
 	}
 }

@@ -20,10 +20,10 @@ func uniq(base string) string {
 	return fmt.Sprintf("%s-%d", base, time.Now().UnixNano())
 }
 
-// sendAs builds a conv 1 message from an arbitrary sender. seq is the Sequencer's choice, so the
+// sendAs builds a conv 1 message from an arbitrary sender. The caller picks its server_id, so the
 // caller keeps it unique within the test (messages is truncated for each test).
-func sendAs(user, device, clientID string, seq int64) chat.NewMessage {
-	m := msg(seq, 1, clientID)
+func sendAs(user, device, clientID string) chat.NewMessage {
+	m := msg(clientID)
 	m.SenderUser, m.SenderDevice = user, device
 	return m
 }
@@ -38,13 +38,13 @@ func count(t *testing.T, st fixture, sql string, args ...any) int {
 	return n
 }
 
-// TestAppendRegistersSender: until RC-27 makes login the source of users and devices, the first
+// TestSaveRegistersSender: until RC-27 makes login the source of users and devices, the first
 // SEND from an unknown (user, device) creates both rows, so the identity FKs hold from day one.
-func TestAppendRegistersSender(t *testing.T) {
+func TestSaveRegistersSender(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	user := uniq("newbie")
-	if _, _, err := st.Append(ctx, sendAs(user, "watch", "c-1", 1)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(user, "watch", "c-1"), 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, st, `SELECT count(*) FROM users WHERE user_id = $1 AND display_name = $1 AND password_hash IS NULL`, user); n != 1 {
@@ -54,7 +54,7 @@ func TestAppendRegistersSender(t *testing.T) {
 		t.Fatalf("devices rows for %s/watch = %d, want 1", user, n)
 	}
 	// A second send must not duplicate or fail on the existing rows.
-	if _, _, err := st.Append(ctx, sendAs(user, "watch", "c-2", 2)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(user, "watch", "c-2"), 2, nil); err != nil {
 		t.Fatalf("second send from a registered device: %v", err)
 	}
 	if n := count(t, st, `SELECT count(*) FROM devices WHERE user_id = $1`, user); n != 1 {
@@ -62,10 +62,10 @@ func TestAppendRegistersSender(t *testing.T) {
 	}
 }
 
-// TestAppendRegistersConcurrently: two cores see the same new user at the same instant, on
+// TestSaveRegistersConcurrently: two cores see the same new user at the same instant, on
 // different devices. Both inserts of the users row race; ON CONFLICT DO NOTHING lets the loser wait
 // for the winner and carry on, so both sends commit and exactly one users row exists.
-func TestAppendRegistersConcurrently(t *testing.T) {
+func TestSaveRegistersConcurrently(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	user := uniq("race")
@@ -75,7 +75,7 @@ func TestAppendRegistersConcurrently(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, errs[i] = st.Append(ctx, sendAs(user, dev, "c-"+dev, int64(i+1)))
+			_, _, errs[i] = st.Save(ctx, sendAs(user, dev, "c-"+dev), int64(i+1), nil)
 		}()
 	}
 	wg.Wait()
@@ -95,18 +95,18 @@ func TestAppendRegistersConcurrently(t *testing.T) {
 	}
 }
 
-// TestAppendRefusesDisabledUser: a disabled account cannot send, and nothing is written for it.
-func TestAppendRefusesDisabledUser(t *testing.T) {
+// TestSaveRefusesDisabledUser: a disabled account cannot send, and nothing is written for it.
+func TestSaveRefusesDisabledUser(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	user := uniq("disabled")
-	if _, _, err := st.Append(ctx, sendAs(user, "phone", "c-1", 1)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(user, "phone", "c-1"), 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DisableUser(ctx, user); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := st.Append(ctx, sendAs(user, "phone", "c-2", 2))
+	_, _, err := st.Save(ctx, sendAs(user, "phone", "c-2"), 2, nil)
 	if !errors.Is(err, chat.ErrUserDisabled) {
 		t.Fatalf("append from a disabled user: err = %v, want chat.ErrUserDisabled", err)
 	}
@@ -115,25 +115,25 @@ func TestAppendRefusesDisabledUser(t *testing.T) {
 	}
 }
 
-// TestAppendRefusesRevokedDeviceRetry: registration runs BEFORE dedupe. A revoked device that
+// TestSaveRefusesRevokedDeviceRetry: registration runs BEFORE dedupe. A revoked device that
 // retries an already committed message must be refused, not handed the old ACK (dup=true), or a
 // revoked device would still be talking to the server.
-func TestAppendRefusesRevokedDeviceRetry(t *testing.T) {
+func TestSaveRefusesRevokedDeviceRetry(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	user := uniq("revoked")
-	m := sendAs(user, "phone", "c-1", 1)
-	if _, _, err := st.Append(ctx, m); err != nil {
+	m := sendAs(user, "phone", "c-1")
+	if _, _, err := st.Save(ctx, m, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RevokeDevice(ctx, user, "phone"); err != nil {
 		t.Fatal(err)
 	}
-	if _, dup, err := st.Append(ctx, m); !errors.Is(err, chat.ErrDeviceRevoked) || dup {
+	if _, dup, err := st.Save(ctx, m, 2, nil); !errors.Is(err, chat.ErrDeviceRevoked) || dup {
 		t.Fatalf("retry from a revoked device: dup=%v err=%v, want chat.ErrDeviceRevoked", dup, err)
 	}
 	// Revoking one device leaves the user's others alone, and auto-registration never un-revokes.
-	if _, _, err := st.Append(ctx, sendAs(user, "pc", "c-2", 2)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(user, "pc", "c-2"), 3, nil); err != nil {
 		t.Fatalf("another device of the same user: %v", err)
 	}
 	if n := count(t, st, `SELECT count(*) FROM devices WHERE user_id = $1 AND device_id = 'phone' AND revoked_at IS NOT NULL`, user); n != 1 {
@@ -147,10 +147,10 @@ func TestDevicesKeyedPerUser(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	u1, u2 := uniq("keyed-a"), uniq("keyed-b")
-	if _, _, err := st.Append(ctx, sendAs(u1, "phone", "c-1", 1)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(u1, "phone", "c-1"), 1, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.Append(ctx, sendAs(u2, "phone", "c-1", 2)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(u2, "phone", "c-1"), 2, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, st, `SELECT count(*) FROM devices WHERE device_id = 'phone' AND user_id IN ($1, $2)`, u1, u2); n != 2 {
@@ -164,7 +164,7 @@ func TestUsersLoginFieldsTogether(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	user := uniq("login")
-	if _, _, err := st.Append(ctx, sendAs(user, "phone", "c-1", 1)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(user, "phone", "c-1"), 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, err := st.pgx.Exec(ctx, `UPDATE users SET password_hash = 'x' WHERE user_id = $1`, user)

@@ -2,26 +2,24 @@ package postgres
 
 import (
 	"encoding/json"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/platform/snowflake"
 )
 
 // messageRow is one row in msgColumns order, exactly as Postgres returns it.
 type messageRow struct {
-	ConvID, Seq  int64
-	ServerMsgID  uuid.UUID
-	Sender       string
-	SenderDevice string
-	Body         string
-	CreatedAt    time.Time
-	Attachment   []byte // jsonb, NULL for a text-only message
-	Kind         string
-	RefSeq       int64
-	Recalled     bool
-	Sealed       []byte
+	ConvID, ServerID int64
+	ClientMsgID      string
+	Sender           string
+	SenderDevice     string
+	Body             string
+	Attachment       []byte // jsonb, NULL for a text-only message
+	Kind             string
+	RefServerID      int64
+	Recalled         bool
+	Sealed           []byte
 }
 
 // messageFromRow turns one row into the domain Message. A NULL attachment leaves
@@ -33,10 +31,10 @@ func messageFromRow(r messageRow) (chat.Message, error) {
 		return chat.Message{}, err
 	}
 	m := chat.Message{
-		ConvID: r.ConvID, Seq: r.Seq, ServerMsgID: r.ServerMsgID.String(),
+		ConvID: r.ConvID, ServerID: r.ServerID, ClientMsgID: r.ClientMsgID,
 		Sender: r.Sender, SenderDevice: r.SenderDevice, Body: r.Body,
-		TS:         r.CreatedAt.UnixMilli(),
-		Attachment: a, RefSeq: r.RefSeq, Recalled: r.Recalled, Sealed: r.Sealed,
+		TS:         snowflake.Time(r.ServerID), // the id carries its mint time; every device shows the same
+		Attachment: a, RefServerID: r.RefServerID, Recalled: r.Recalled, Sealed: r.Sealed,
 	}
 	if r.Kind != kindMsg {
 		m.Kind = r.Kind

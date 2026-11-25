@@ -11,7 +11,7 @@ import (
 // ReceiptDeps are the collaborators of the receipt use cases.
 type ReceiptDeps struct {
 	Members   Membership
-	Seqs      SeqReader
+	LastIDs   LastIDReader
 	Cursors   Cursors
 	Senders   Senders
 	Persist   CursorSink // optional (ZL-M9 RC-15): nil keeps receipts in Redis only
@@ -31,13 +31,13 @@ func NewReceiptService(d ReceiptDeps) *ReceiptService {
 	return &ReceiptService{d: d, senders: newSenderCache(d.Metrics.SenderLoad)}
 }
 
-// cursorRequest authorizes the caller and clamps up_to_seq to the last real seq: the cursors only
+// cursorRequest authorizes the caller and clamps up_to_id to the newest real server_id: the cursors only
 // move forward, so one bogus huge value (bug or malice) would pin them forever.
 func (s *ReceiptService) cursorRequest(ctx context.Context, caller identity.Caller, conv, upTo int64) (int64, error) {
 	if err := authorize(ctx, s.d.Members, conv, caller.User); err != nil {
 		return 0, err
 	}
-	last, err := s.d.Seqs.MaxSeq(ctx, conv)
+	last, err := s.d.LastIDs.LastServerID(ctx, conv)
 	if err != nil {
 		return 0, ErrRetry
 	}
@@ -76,7 +76,7 @@ func (s *ReceiptService) moveReceipts(ctx context.Context, user string, conv, de
 	// Redis is what answers the live receipts; the flusher copies the cursors to Postgres a
 	// moment later, so a Redis flush costs at most one tick of receipts.
 	if s.d.Persist != nil {
-		s.d.Persist.Mark(chat.ReceiptState{ConvID: conv, User: user, DeliveredSeq: mv.DeliveredTo, ReadSeq: mv.ReadTo})
+		s.d.Persist.Mark(chat.ReceiptState{ConvID: conv, User: user, DeliveredID: mv.DeliveredTo, ReadID: mv.ReadTo})
 	}
 	if mv.Moved() {
 		s.notifyReceipt(user, conv, mv)
@@ -101,7 +101,7 @@ func (s *ReceiptService) notifyReceipt(user string, conv int64, mv CursorMove) {
 			}
 			return
 		}
-		rc := chat.ReceiptState{ConvID: conv, User: user, DeliveredSeq: mv.DeliveredTo, ReadSeq: mv.ReadTo}
+		rc := chat.ReceiptState{ConvID: conv, User: user, DeliveredID: mv.DeliveredTo, ReadID: mv.ReadTo}
 		if err := s.d.Publisher.DeliverReceipt(ctx, rc, senders); err != nil {
 			slog.Warn("receipt: publish incomplete; the SYNC snapshot will repair it", "conv", conv, "err", err)
 		}
@@ -109,4 +109,16 @@ func (s *ReceiptService) notifyReceipt(user string, conv int64, mv CursorMove) {
 	if !started {
 		s.d.Metrics.Shed()
 	}
+}
+
+// authorize is the membership check every cursor request starts with.
+func authorize(ctx context.Context, m Membership, conv int64, user string) error {
+	ok, err := m.IsMember(ctx, conv, user)
+	if err != nil {
+		return ErrRetry
+	}
+	if !ok {
+		return ErrForbidden
+	}
+	return nil
 }

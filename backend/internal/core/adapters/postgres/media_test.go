@@ -101,17 +101,17 @@ func TestAttachmentRules(t *testing.T) {
 		t.Fatal("bob can read before anything was shared with him")
 	}
 
-	in := msg(1, 1, "file-1")
+	in := msg("file-1")
 	in.Attachment = &att
-	sent, _, err := st.Append(ctx, in)
+	sent, _, err := st.Save(ctx, in, 1, nil)
 	must(t, err)
 	if sent.Attachment == nil || *sent.Attachment != want {
 		t.Fatalf("appended message attachment = %+v", sent.Attachment)
 	}
-	page, err := st.Range(ctx, 1, 0, 10)
+	page, _, err := st.History(ctx, 1, 0, 10)
 	must(t, err)
 	if len(page) != 1 || page[0].Attachment == nil || *page[0].Attachment != want {
-		t.Fatalf("SYNC lost the attachment: %+v", page)
+		t.Fatalf("history lost the attachment: %+v", page)
 	}
 	if ok, _ := st.CanReadMedia(ctx, m.ID, "bob"); !ok {
 		t.Fatal("bob is in conv 1 and must be able to read the file")

@@ -81,14 +81,14 @@ func TestCreateUserAndLookup(t *testing.T) {
 	}
 }
 
-// TestCreateUserClaimsLoginlessUser: Append auto-registers users with no login (the seed alice and
+// TestCreateUserClaimsLoginlessUser: Save auto-registers users with no login (the seed alice and
 // bob are such rows). CreateUser must give one a login rather than collide on the user_id key,
 // and only once.
 func TestCreateUserClaimsLoginlessUser(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	user := uniq("auto")
-	if _, _, err := st.Append(ctx, sendAs(user, "phone", "c-1", 1)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(user, "phone", "c-1"), 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.UserForLogin(ctx, user); !errors.Is(err, ErrNoUser) {
@@ -112,7 +112,7 @@ func TestCreateUserClaimsLoginlessUser(t *testing.T) {
 	}
 }
 
-// TestEnableUser: enable clears the flag so Append works again, leaves the revoked sessions
+// TestEnableUser: enable clears the flag so Save works again, leaves the revoked sessions
 // revoked, is idempotent, and reports an unknown user.
 func TestEnableUser(t *testing.T) {
 	ctx := context.Background()
@@ -131,7 +131,7 @@ func TestEnableUser(t *testing.T) {
 	if u, err := st.UserForLogin(ctx, user); err != nil || u.Disabled {
 		t.Fatalf("after enable: %+v, %v", u, err)
 	}
-	if _, _, err := st.Append(ctx, sendAs(user, "phone", "c-1", 1)); err != nil {
+	if _, _, err := st.Save(ctx, sendAs(user, "phone", "c-1"), 1, nil); err != nil {
 		t.Fatalf("append after enable: %v", err)
 	}
 	if readRow(t, st, s.ID).revokedAt == nil {

@@ -32,9 +32,9 @@ func lockRecallable(ctx context.Context, tx pgx.Tx, m chat.NewMessage) error {
 	err := tx.QueryRow(ctx,
 		`SELECT sender_user = $3 AND kind = 'msg' AND recalled_at IS NULL
 		        AND created_at > now() - make_interval(secs => $4)
-		   FROM messages WHERE conv_id = $1 AND seq = $2
+		   FROM messages WHERE conv_id = $1 AND server_id = $2
 		    FOR UPDATE`,
-		m.ConvID, m.RefSeq, m.SenderUser, RecallWindow.Seconds()).Scan(&ok)
+		m.ConvID, m.RefServerID, m.SenderUser, RecallWindow.Seconds()).Scan(&ok)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !ok) {
 		return chat.ErrNotAllowed
 	}
@@ -47,11 +47,11 @@ func lockRecallable(ctx context.Context, tx pgx.Tx, m chat.NewMessage) error {
 func blankRecalled(ctx context.Context, tx pgx.Tx, m chat.NewMessage) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE messages SET body = '', sealed = NULL, attachment = NULL, media_id = NULL, recalled_at = now()
-		  WHERE conv_id = $1 AND seq = $2`, m.ConvID, m.RefSeq)
+		  WHERE conv_id = $1 AND server_id = $2`, m.ConvID, m.RefServerID)
 	if err != nil {
 		return err
 	}
 	// MR-1: a recalled message loses its reacts (the revision stays, so no client's copy goes back).
-	_, err = tx.Exec(ctx, `DELETE FROM message_reactions WHERE conv_id = $1 AND message_seq = $2`, m.ConvID, m.RefSeq)
+	_, err = tx.Exec(ctx, `DELETE FROM message_reactions WHERE conv_id = $1 AND server_id = $2`, m.ConvID, m.RefServerID)
 	return err
 }

@@ -109,7 +109,7 @@ func validTitle(t string) bool {
 }
 
 // CreateConversation starts a group, or opens the direct chat of a pair (making it only when there
-// is none). It is one transaction: the conversation row, its event counter and every member row
+// is none). It is one transaction: the conversation row and every member row
 // commit together, so a refused member leaves nothing behind.
 //
 // A direct chat is unique per pair even when both people press "New chat" at once: each takes a
@@ -190,9 +190,6 @@ func (p *Pool) CreateConversation(ctx context.Context, n NewConversation) (Creat
 		if !errors.Is(err, pgx.ErrNoRows) || attempt+1 >= idAttempts {
 			return CreatedConversation{}, err
 		}
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO conv_event_counter (conv_id) VALUES ($1) ON CONFLICT DO NOTHING`, id); err != nil {
-		return CreatedConversation{}, err
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO conv_members (conv_id, user_id, role)
