@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ThorvgWorkerRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
 import type { PlayRequest, RendererOptions } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
 import type { WorkerRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/protocol';
@@ -109,9 +109,11 @@ describe('ThorvgWorkerRenderer', () => {
     expect(next).not.toBeNull();
     expect(workers[0]!.stops()).toEqual([g1Ids[0]]);
     expect(workers[1]!.stops()).toEqual([g1Ids[1]]);
-    await expect(effect.done).resolves.toMatchObject({ outcome: 'stopped' });
-    await expect(activate.done).resolves.toMatchObject({ outcome: 'stopped' });
     expect(renderer.stats().big).toBe(1);
+    workers[0]!.reply({ type: 'ended', id: g1Ids[0], frames: 10, ms: 333 });
+    workers[1]!.reply({ type: 'ended', id: g1Ids[1], frames: 11, ms: 366 });
+    await expect(effect.done).resolves.toEqual({ outcome: 'stopped', frames: 10, ms: 333 });
+    await expect(activate.done).resolves.toEqual({ outcome: 'stopped', frames: 11, ms: 366 });
   });
 
   it('a small play does not stop a running big one', () => {
@@ -201,15 +203,54 @@ describe('ThorvgWorkerRenderer', () => {
     await expect(onOne.done).resolves.toMatchObject({ outcome: 'ended' });
   });
 
-  it('stop() resolves stopped', async () => {
+  it("stop() resolves 'stopped'", async () => {
     const { renderer, workers } = setup();
     const r = req();
     const handle = renderer.play(r)!;
     handle.stop();
     handle.stop();
-    await expect(handle.done).resolves.toEqual({ outcome: 'stopped', frames: 0, ms: 0 });
-    expect(workers[0]!.stops()).toEqual([workers[0]!.plays()[0]!.id]);
+    const id = workers[0]!.plays()[0]!.id;
+    // Posted once; the canvas and the slot go at once, before the worker answers.
+    expect(workers[0]!.stops()).toEqual([id]);
     expect(r.host.querySelector('canvas')).toBeNull();
+    expect(renderer.stats().small).toBe(0);
+    workers[0]!.reply({ type: 'ended', id, frames: 0, ms: 0 });
+    await expect(handle.done).resolves.toMatchObject({ outcome: 'stopped' });
+  });
+
+  it("stop resolves with the worker's frames/ms", async () => {
+    const { renderer, workers } = setup();
+    const handle = renderer.play(req({ loop: true }))!;
+    handle.stop();
+    workers[0]!.reply({ type: 'ended', id: workers[0]!.plays()[0]!.id, frames: 150, ms: 5000 });
+    await expect(handle.done).resolves.toEqual({ outcome: 'stopped', frames: 150, ms: 5000 });
+  });
+
+  it('stop falls back to zeros after 1 s without a reply', async () => {
+    vi.useFakeTimers();
+    try {
+      const { renderer } = setup();
+      const handle = renderer.play(req({ loop: true }))!;
+      let settled = false;
+      void handle.done.then(() => { settled = true; });
+      handle.stop();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(handle.done).resolves.toEqual({ outcome: 'stopped', frames: 0, ms: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a stopped play resolves zeros when its worker errors before answering', async () => {
+    const { renderer, workers } = setup();
+    const handle = renderer.play(req())!;
+    handle.stop();
+    workers[0]!.onerror?.(new Event('error'));
+    await expect(handle.done).resolves.toEqual({ outcome: 'stopped', frames: 0, ms: 0 });
+    // A stopped play is not counted as a failed one.
+    expect(renderer.stats().failed).toBe(0);
   });
 
   it('unmount releases the slot', async () => {
@@ -220,18 +261,25 @@ describe('ThorvgWorkerRenderer', () => {
     const id = workers[0]!.plays()[0]!.id;
     workers[0]!.reply({ type: 'ended', id, frames: 5, ms: 100 });
     workers[0]!.reply({ type: 'failed', id: 9999, reason: 'late' });
-    await expect(handle.done).resolves.toMatchObject({ outcome: 'stopped' });
+    workers[0]!.reply({ type: 'ended', id, frames: 6, ms: 120 });
+    await expect(handle.done).resolves.toEqual({ outcome: 'stopped', frames: 5, ms: 100 });
     expect(renderer.stats()).toEqual({ small: 0, big: 0, refused: 0, failed: 0 });
     // The freed slot is usable: 40 more small plays fit.
     expect(Array.from({ length: 40 }, () => renderer.play(req())).every((h) => h !== null)).toBe(true);
   });
 
   it('dispose stops every play and terminates the workers', async () => {
+    // Fake timers: if dispose left the pending stop to the 1 s fallback, `b.done` would never settle.
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const { renderer, workers } = setup();
     const a = renderer.play(req())!;
-    renderer.play(req());
+    const b = renderer.play(req())!;
+    b.stop();
     renderer.dispose();
-    await expect(a.done).resolves.toMatchObject({ outcome: 'stopped' });
+    await expect(a.done).resolves.toEqual({ outcome: 'stopped', frames: 0, ms: 0 });
+    // A stop still waiting for the worker's answer is settled by dispose, not by the 1 s timer.
+    await expect(b.done).resolves.toEqual({ outcome: 'stopped', frames: 0, ms: 0 });
     expect(workers.every((w) => w.terminated)).toBe(true);
     expect(renderer.play(req())).toBeNull();
   });

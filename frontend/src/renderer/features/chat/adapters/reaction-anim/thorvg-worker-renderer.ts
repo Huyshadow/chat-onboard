@@ -7,14 +7,23 @@ const startAnimationWorker = (): Worker => {
 };
 
 const SMALL_CAP = 40;
+// How long a stopped play waits for the worker's `ended` (its real frames/ms) before reporting zeros.
+const STOP_REPLY_MS = 1000;
 
 interface Play {
   id: number;
   worker: Worker;
   size: PlayRequest['size'];
   group: string | undefined;
-  canvas: HTMLCanvasElement;
-  settle(result: PlayResult): void;
+  /** Frees the cap slot and removes the canvas. */
+  release(): void;
+  resolve(result: PlayResult): void;
+}
+
+/** A play that was stopped: its slot is free, `done` waits for the worker's last frame count. */
+interface Stopping {
+  worker: Worker;
+  finish(frames: number, ms: number): void;
 }
 
 /**
@@ -29,6 +38,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   private readonly log: (event: string, f?: object) => void;
   private readonly pool: (Worker | null)[];
   private readonly plays = new Map<number, Play>();
+  private readonly stopping = new Map<number, Stopping>();
   private readonly logged = new Set<string>();
   private next = 0;
   private lastId = 0;
@@ -83,13 +93,12 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     let resolve!: (result: PlayResult) => void;
     const done = new Promise<PlayResult>((res) => { resolve = res; });
     const play: Play = {
-      id, worker, size: r.size, group: r.group, canvas,
-      settle: (result) => {
-        if (this.plays.get(id) !== play) return;
+      id, worker, size: r.size, group: r.group,
+      release: () => {
         this.plays.delete(id);
         canvas.remove();
-        resolve(result);
       },
+      resolve: (result) => resolve(result),
     };
     this.plays.set(id, play);
     return { stop: () => this.stopPlay(play), done };
@@ -101,7 +110,8 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
 
   dispose(): void {
     this.disposed = true;
-    for (const p of [...this.plays.values()]) p.settle({ outcome: 'stopped', frames: 0, ms: 0 });
+    for (const p of [...this.plays.values()]) this.settle(p, { outcome: 'stopped', frames: 0, ms: 0 });
+    for (const s of [...this.stopping.values()]) s.finish(0, 0);
     for (const w of this.pool) w?.terminate();
     this.pool.fill(null);
   }
@@ -112,11 +122,25 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     return n;
   }
 
-  // The slot is freed at once (unmount, replaced big group); a late reply for this id is then ignored.
+  private settle(p: Play, result: PlayResult) {
+    if (this.plays.get(p.id) !== p) return;
+    p.release();
+    p.resolve(result);
+  }
+
+  // The slot is freed at once (unmount, replaced big group). `done` waits for the worker's `ended` answer to the
+  // stop, whose frames/ms are the play's real rate (the perf check reads them); zeros if it does not come in time.
   private stopPlay(p: Play) {
     if (this.plays.get(p.id) !== p) return;
+    p.release();
     p.worker.postMessage({ type: 'stop', id: p.id } satisfies WorkerRequest);
-    p.settle({ outcome: 'stopped', frames: 0, ms: 0 });
+    const finish = (frames: number, ms: number) => {
+      clearTimeout(timer);
+      this.stopping.delete(p.id);
+      p.resolve({ outcome: 'stopped', frames, ms });
+    };
+    const timer = setTimeout(() => finish(0, 0), STOP_REPLY_MS);
+    this.stopping.set(p.id, { worker: p.worker, finish });
   }
 
   private pickWorker(): Worker | null {
@@ -134,9 +158,15 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
         const parsed = WorkerReply.safeParse(event.data);
         if (!parsed.success) return;
         const reply = parsed.data;
+        const stopping = this.stopping.get(reply.id);
+        if (stopping?.worker === started) {
+          if (reply.type === 'ended') stopping.finish(reply.frames, reply.ms);
+          else stopping.finish(0, 0);
+          return;
+        }
         const play = this.plays.get(reply.id);
         if (!play || play.worker !== started) return;
-        if (reply.type === 'ended') play.settle({ outcome: 'ended', frames: reply.frames, ms: reply.ms });
+        if (reply.type === 'ended') this.settle(play, { outcome: 'ended', frames: reply.frames, ms: reply.ms });
         else this.failPlay(play, reply.reason);
       };
       // A dead worker never answers: fail its plays and let the next play on this slot start a fresh one.
@@ -144,6 +174,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
         started.terminate();
         if (this.pool[slot] === started) this.pool[slot] = null;
         for (const p of [...this.plays.values()]) if (p.worker === started) this.failPlay(p, 'worker-error');
+        for (const s of [...this.stopping.values()]) if (s.worker === started) s.finish(0, 0);
       };
       started.onerror = failAll;
       started.onmessageerror = failAll;
@@ -155,7 +186,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
 
   private failPlay(p: Play, reason: string) {
     this.fail(reason);
-    p.settle({ outcome: 'failed', frames: 0, ms: 0 });
+    this.settle(p, { outcome: 'failed', frames: 0, ms: 0 });
   }
 
   // Counted every time, logged once per reason: a missing file would otherwise log on every hover.
