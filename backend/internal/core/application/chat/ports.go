@@ -130,4 +130,3 @@ type ReceiptMetrics interface {
 	Shed()       // a notification was dropped because the receipt bulkhead was full
 	SenderLoad() // one sender-range lookup went to Postgres
 }
-

@@ -65,7 +65,9 @@ func service(f *sendFakes) *appchat.SendService {
 
 var alicePhone = identity.Caller{User: "alice", Device: "phone"}
 
-func text(id, body string) chat.NewMessage { return chat.NewMessage{ConvID: 1, ClientMsgID: id, Body: body} }
+func text(id, body string) chat.NewMessage {
+	return chat.NewMessage{ConvID: 1, ClientMsgID: id, Body: body}
+}
 
 func statuses(out []appchat.SendOutcome) string {
 	s := make([]string, len(out))
