@@ -14,7 +14,7 @@ import (
 // exactly what the CS gets back, type byte included.
 func TestRoundTrip(t *testing.T) {
 	var buf bytes.Buffer
-	in := SendMsg{ConvID: 7, ClientMsgID: "c-1", Body: "ok tối gặp"}
+	in := SendBatchMsg{ConvID: 7, Msgs: []OutgoingMsg{{ClientMsgID: "c-1", Body: "ok tối gặp"}}}
 	if err := WriteFrame(&buf, Send, in); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestRoundTrip(t *testing.T) {
 	if typ != Send {
 		t.Fatalf("type = %v, want Send", typ)
 	}
-	var out SendMsg
+	var out SendBatchMsg
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestReadRejectsBadLength(t *testing.T) {
 // would have to reject.
 func TestWriteRejectsOversized(t *testing.T) {
 	var buf bytes.Buffer
-	err := WriteFrame(&buf, Send, SendMsg{Body: strings.Repeat("x", MaxFrame)})
+	err := WriteFrame(&buf, SendBatch, SendBatchMsg{Msgs: []OutgoingMsg{{Body: strings.Repeat("x", MaxFrame)}}})
 	if !errors.Is(err, ErrBadFrame) {
 		t.Fatalf("err = %v, want ErrBadFrame", err)
 	}
@@ -86,15 +86,50 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if Send.String() != "SEND" || Deliver.String() != "DELIVER" || Receipt.String() != "RECEIPT" {
 		t.Fatalf("names: %s %s %s", Send, Deliver, Receipt)
 	}
-	if ReactAdd != 16 || ReactClear != 17 || EventSyncResult != 22 || ReactAck.String() != "REACT_ACK" ||
-		ReactReject.String() != "REACT_REJECT" || Event.String() != "EVENT" || EventSyncResult.String() != "EVENT_SYNC_RESULT" {
-		t.Fatalf("v4 react types moved or misnamed: %d %d %d %s %s %s", ReactAdd, ReactClear, EventSyncResult, ReactAck, Event, EventSyncResult)
-	}
-	if Reacts != 23 || ReactsResult != 24 || Reacts.String() != "REACTS" || ReactsResult.String() != "REACTS_RESULT" {
-		t.Fatalf("catalogue frame types moved or misnamed: %d %d %s %s", Reacts, ReactsResult, Reacts, ReactsResult)
+	if ReactAdd != 16 || ReactClear != 17 || EventSyncResult != 22 || Reacts != 23 || ReactsResult != 24 {
+		t.Fatalf("v4 types moved: %d %d %d %d %d (numbers are never reused)", ReactAdd, ReactClear, EventSyncResult, Reacts, ReactsResult)
 	}
 	if got := Type(200).String(); got != "Type(200)" {
 		t.Fatalf("unknown type = %q", got)
+	}
+}
+
+// TestTypeNamesV5: the v5 frames are appended after REACTS_RESULT with the diagram's names, so
+// logs read like the sequence diagram and no older number is reused.
+func TestTypeNamesV5(t *testing.T) {
+	want := map[Type]struct {
+		n    byte
+		name string
+	}{
+		SendBatch: {25, "SEND_BATCH"}, AckBatch: {26, "ACK_BATCH"}, Push: {27, "PUSH"}, Verify: {28, "VERIFY"},
+		PushMiss: {29, "PUSH_MISS"}, SyncNeeded: {30, "SYNC_NEEDED"}, React: {31, "REACT"}, ReactAckV2: {32, "REACT_ACK_V2"},
+		SyncBatch: {33, "SYNC_BATCH"}, SyncBatchResult: {34, "SYNC_BATCH_RESULT"}, DeliveredBatch: {35, "DELIVERED_BATCH"},
+	}
+	for typ, w := range want {
+		if byte(typ) != w.n || typ.String() != w.name {
+			t.Errorf("%s = %d, want %s = %d", typ, byte(typ), w.name, w.n)
+		}
+	}
+	if ProtocolVersion != 5 || MinProtocolVersion != 5 {
+		t.Fatalf("versions = %d/%d, want 5/5", ProtocolVersion, MinProtocolVersion)
+	}
+}
+
+// TestServerIDJSONExact: a 53-bit server_id survives JSON as a plain number, the largest one a JS
+// number holds exactly.
+func TestServerIDJSONExact(t *testing.T) {
+	const max = 1<<53 - 1
+	var buf bytes.Buffer
+	if err := WriteFrame(&buf, Push, QueueEntry{ActionID: 1, Kind: "msg", ServerID: max}); err != nil {
+		t.Fatal(err)
+	}
+	_, payload, _ := ReadFrame(&buf)
+	if !strings.Contains(string(payload), `"server_id":9007199254740991`) {
+		t.Fatalf("payload %s does not carry the id as a plain number", payload)
+	}
+	var e QueueEntry
+	if err := json.Unmarshal(payload, &e); err != nil || e.ServerID != max {
+		t.Fatalf("decoded %d, %v; want %d", e.ServerID, err, int64(max))
 	}
 }
 

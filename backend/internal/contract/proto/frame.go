@@ -52,6 +52,20 @@ const (
 	EventSyncResult // S→C EventSyncResultMsg
 	Reacts          // C→S {}: the published react catalogue
 	ReactsResult    // S→C ReactsResultMsg
+
+	// v5 (v2 sync, diagram "Send/sync/receipts v2"). SEND, ACK, DELIVER, SYNC, SYNC_RESULT and the
+	// v4 react frames above keep their numbers as reserved: a v5 CS refuses them.
+	SendBatch       // C→S SendBatchMsg: up to 12 messages of one chat
+	AckBatch        // S→C AckBatchMsg: one result per message
+	Push            // S→C QueueEntry: one new entry of this device's queue
+	Verify          // C→S VerifyMsg: the action_ids this device is missing
+	PushMiss        // S→C PushMissMsg: the answer to VERIFY
+	SyncNeeded      // S→C SyncNeededMsg: too far behind, PULL instead
+	React           // C→S reaction ops (step 5)
+	ReactAckV2      // S→C reaction acks (step 5)
+	SyncBatch       // C→S SyncBatchMsg: a page of one chat's history
+	SyncBatchResult // S→C SyncBatchResultMsg
+	DeliveredBatch  // C→S DeliveredBatchMsg: every chat's delivered cursor after a PULL
 )
 
 // MaxFrame caps a frame at 1 MiB. Without a cap, a client that sends the header
@@ -66,7 +80,8 @@ var ErrBadFrame = errors.New("proto: bad frame length")
 var typeNames = [...]string{"?", "HELLO", "HELLO_OK", "PING", "PONG", "SEND", "ACK", "DELIVER",
 	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT",
 	"REACT_ADD", "REACT_CLEAR", "REACT_ACK", "REACT_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT",
-	"REACTS", "REACTS_RESULT"}
+	"REACTS", "REACTS_RESULT", "SEND_BATCH", "ACK_BATCH", "PUSH", "VERIFY", "PUSH_MISS", "SYNC_NEEDED",
+	"REACT", "REACT_ACK_V2", "SYNC_BATCH", "SYNC_BATCH_RESULT", "DELIVERED_BATCH"}
 
 // String prints the frame type the way the spec names it, so logs read "SEND" not "5".
 func (t Type) String() string {

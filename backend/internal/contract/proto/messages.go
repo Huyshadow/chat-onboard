@@ -171,6 +171,10 @@ type PushMissMsg struct {
 	Entries []QueueEntry `json:"entries"`
 }
 
+// SyncNeededMsg (SYNC_NEEDED) tells a device it fell far behind: it PULLs from its ack point
+// instead of receiving a burst of PUSH frames. No fields.
+type SyncNeededMsg struct{}
+
 // PullResultMsg is one page of GET /pull?from_action_id=: the entries after it, whether more
 // follow, and the device's newest action_id.
 type PullResultMsg struct {
