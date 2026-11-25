@@ -7,17 +7,21 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
+	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	appconv "github.com/huydang/backend/internal/core/application/conversation"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
+	"github.com/huydang/backend/internal/platform/snowflake"
+	goredis "github.com/redis/go-redis/v9"
 )
 
 // corePoolDefault is a core's Postgres pool when --pg-max-conns isn't given. pgx's own default,
@@ -51,6 +55,7 @@ func runCore(ctx context.Context, args []string) error {
 	chaosSkip := fs.Bool("chaos-skip-fanout", false, "demo only: ACK but never fan out, as if the core crashed right after COMMIT")
 	mediaDir := fs.String("media-dir", env("CHAT_MEDIA", ".run/media"), "where uploaded file bytes live; every core must share it")
 	drainDelay := fs.Duration("drain-delay", defaultDrainDelay, "after SIGTERM, fail /readyz and keep serving this long before shutting down (ZL-M7)")
+	nodeIDFlag := fs.String("node-id", os.Getenv("CHAT_NODE_ID"), "Snowflake node id 0-15, unique per running core (default $CHAT_NODE_ID)")
 	pgMax := fs.Int("pg-max-conns", corePoolDefault, "Postgres pool size (0: pgx default max(4, NumCPU)); see pg_pool on /debug/vars (ZL-M7)")
 	fs.Parse(args)
 	// From here on ctx is "SIGTERM + drain delay": every step of the shutdown order below starts
@@ -76,6 +81,11 @@ func runCore(ctx context.Context, args []string) error {
 		return err
 	}
 	defer rdb.Close()
+	ids, releaseNode, err := claimSnowflake(ctx, rdb, *nodeIDFlag, *node)
+	if err != nil {
+		return err
+	}
+	defer releaseNode()
 	if n, err := st.PartitionCount(ctx); err != nil || n != conversation.Partitions {
 		return fmt.Errorf("partition_epoch has %d rows (err %v), the code expects %d: the schema and conversation.Partitions disagree", n, err, conversation.Partitions)
 	}
@@ -104,7 +114,7 @@ func runCore(ctx context.Context, args []string) error {
 	}()
 	defer stopCursors()
 	cfg := corewire.Config{Node: *node, Addr: *advertise, Store: st, Messages: msgs, Seq: seq,
-		Leases: leases, Redis: rdb, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret(), Cursors: flusher}
+		Leases: leases, Redis: rdb, SkipFanout: *chaosSkip, Members: mem, AuthSecret: authSecret(), Cursors: flusher, IDs: ids}
 	completed := postgres.NewOutboxBatcher(st)
 	defer completed.Close()
 	cfg.DoneOutbox = completed.Enqueue
@@ -166,6 +176,50 @@ func runCore(ctx context.Context, args []string) error {
 	leases.Release(rctx)
 	slog.Info("core stopped; leases released")
 	return nil
+}
+
+// snowflakeTTL is how long a node-id claim lives without renewal: a crashed core's id is free
+// again this long after it died.
+const snowflakeTTL = 10 * time.Second
+
+// claimSnowflake takes the node id in Redis for this core and keeps renewing it. A core that
+// cannot claim its id, or loses it later, stops: two live cores with one id mint duplicate ids.
+func claimSnowflake(ctx context.Context, rdb *goredis.Client, nodeIDText, holder string) (*snowflake.Generator, func(), error) {
+	id, err := parseNodeID(nodeIDText)
+	if err != nil {
+		return nil, nil, err
+	}
+	claim := redisadapter.NewNodeClaim(rdb, snowflakeTTL)
+	if err := claim.Claim(ctx, id, holder); err != nil {
+		return nil, nil, fmt.Errorf("CHAT_NODE_ID=%d: %w", id, err)
+	}
+	gen, err := snowflake.New(id, time.Now)
+	if err != nil {
+		return nil, nil, err
+	}
+	renewCtx, stop := context.WithCancel(context.Background())
+	go func() {
+		t := time.NewTicker(snowflakeTTL / 3)
+		defer t.Stop()
+		for {
+			select {
+			case <-renewCtx.Done():
+				return
+			case <-t.C:
+				if ok, err := claim.Renew(renewCtx, id, holder); err == nil && !ok {
+					slog.Error("snowflake node id lost to another core; exiting", "node_id", id)
+					os.Exit(1)
+				}
+			}
+		}
+	}()
+	release := func() {
+		stop()
+		rctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		claim.Release(rctx, id, holder)
+	}
+	return gen, release, nil
 }
 
 // advertiseFor turns a listen address into the URL other cores dial. A bare ":8001" listens on

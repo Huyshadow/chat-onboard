@@ -115,6 +115,8 @@ spec:
           imagePullPolicy: Never
           env:
             - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            # Snowflake node id = the StatefulSet ordinal (core-0 → 0); at most 16 replicas.
+            - {name: CHAT_NODE_ID, valueFrom: {fieldRef: {fieldPath: "metadata.labels['apps.kubernetes.io/pod-index']"}}}
             - {name: CHAT_PG, value: "postgres://chat:chat@postgres:5432/chat"}
             - {name: CHAT_REDIS, value: "redis:6379"}
             - {name: GOMEMLIMIT, value: "100MiB"}

@@ -49,7 +49,7 @@ services:
   core-app:
     build: .
     profiles: ["app"]
-    command: ["core", "--node", "core-app", "--listen", "0.0.0.0:8001", "--advertise", "http://core-app:8001", "--media-dir", "/data/media"]
+    command: ["core", "--node", "core-app", "--node-id", "0", "--listen", "0.0.0.0:8001", "--advertise", "http://core-app:8001", "--media-dir", "/data/media"]
     environment:
       <<: *app-env
       GOMEMLIMIT: 100MiB

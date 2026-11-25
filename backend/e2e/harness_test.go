@@ -288,7 +288,7 @@ func (c *cluster) args(name string) []string {
 	}
 	switch {
 	case strings.HasPrefix(name, "core-"):
-		return []string{"core", "--node", "e2e-" + name, "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(n)),
+		return []string{"core", "--node", "e2e-" + name, "--node-id", strconv.Itoa(n), "--listen", fmt.Sprintf("127.0.0.1:%d", corePort(n)),
 			"--media-dir", filepath.Join(c.dir, "media")}
 	case strings.HasPrefix(name, "cs-"):
 		cores := []string{}

@@ -31,9 +31,9 @@ start_node() {
   case $node in
     cs-1)   args=(cs --node cs-1 --listen 127.0.0.1:7001 --admin 127.0.0.1:9101 --core http://127.0.0.1:8001,http://127.0.0.1:8002,http://127.0.0.1:8003) ;;
     cs-2)   args=(cs --node cs-2 --listen 127.0.0.1:7002 --admin 127.0.0.1:9102 --core http://127.0.0.1:8002,http://127.0.0.1:8001,http://127.0.0.1:8003) ;;
-    core-1) args=(core --node core-1 --listen 127.0.0.1:8001) ;;
-    core-2) args=(core --node core-2 --listen 127.0.0.1:8002) ;;
-    core-3) args=(core --node core-3 --listen 127.0.0.1:8003) ;;
+    core-1) export CHAT_NODE_ID=1; args=(core --node core-1 --listen 127.0.0.1:8001) ;;
+    core-2) export CHAT_NODE_ID=2; args=(core --node core-2 --listen 127.0.0.1:8002) ;;
+    core-3) export CHAT_NODE_ID=3; args=(core --node core-3 --listen 127.0.0.1:8003) ;;
     # The login service (needs CHAT_AUTH_SECRET). It has no --node flag, so only its pid file finds it.
     auth)   args=(auth --listen 127.0.0.1:8100) ;;
     *) echo "unknown node $node (cs-1 cs-2 core-1 core-2 core-3 auth)"; exit 1 ;;

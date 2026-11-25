@@ -7,6 +7,7 @@ package corewire
 
 import (
 	"context"
+	"github.com/huydang/backend/internal/platform/snowflake"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -33,7 +34,9 @@ import (
 
 // Config holds the core's legacy dependencies. Node and Addr identify this core to other cores.
 type Config struct {
-	Node   string
+	Node string
+	// IDs mints server_id (Snowflake) on this core.
+	IDs    *snowflake.Generator
 	Addr   string
 	Store  *postgres.Pool
 	Seq    *appchat.Sequencer

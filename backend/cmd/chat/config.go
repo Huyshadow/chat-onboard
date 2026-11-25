@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -62,4 +63,14 @@ func setLogger(node, role string) {
 		opts.Level = slog.LevelDebug
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, opts)).With("node", node, "role", role))
+}
+
+// parseNodeID reads this core's Snowflake node (0-15), from --node-id or CHAT_NODE_ID. It has no
+// default: two cores that both fell back to one default would mint the same server_ids.
+func parseNodeID(v string) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 15 {
+		return 0, fmt.Errorf("node id %q: want a number 0-15 (--node-id or CHAT_NODE_ID), unique per running core", v)
+	}
+	return n, nil
 }
