@@ -56,8 +56,12 @@ async function requireBench(page: Page): Promise<void> {
   }
 }
 
-/** Runs the load on an open page and asserts spec 5.7; `errors` collects the page's console errors. */
-async function measure(page: Page, target: string, kind: string, errors: string[]): Promise<void> {
+/**
+ * Runs the load on an open page and checks spec 5.7; `errors` collects the page's console errors. Only `gate` targets fail
+ * the run: spec 5.7 measures the desktop build, and headless Chromium's software compositing of 42 canvases dips the web
+ * build's page rAF under load (user, 25 Nov), so the web target only records its numbers (deferred when below).
+ */
+async function measure(page: Page, target: string, kind: string, errors: string[], gate: boolean): Promise<void> {
   await requireBench(page);
   test.skip(!(await page.evaluate(() => window.__reactionLoad!.assets)), NO_ASSETS);
   const made = await page.evaluate(() => window.__reactionLoad!.rendererKind());
@@ -90,13 +94,14 @@ async function measure(page: Page, target: string, kind: string, errors: string[
     row: 'animation',
     name: `load-${target}-${kind}`,
     measured,
-    threshold: `0 long tasks > ${LONG_TASK_MS} ms, every 1 s rAF window >= ${PAGE_FPS_MIN} fps, every play >= ${PLAY_FPS_MIN} frames/s`,
-    status: pass ? 'pass' : 'fail',
+    threshold: `0 long tasks > ${LONG_TASK_MS} ms, every 1 s rAF window >= ${PAGE_FPS_MIN} fps, every play >= ${PLAY_FPS_MIN} frames/s${gate ? '' : ' (record-only: desktop gates)'}`,
+    status: pass ? 'pass' : gate ? 'fail' : 'deferred',
     tier: 'playwright',
   });
   console.log(`[reaction load] ${measured}`);
   if (run.logs.length > 0 || errors.length > 0) console.log(`[reaction load] ${target}/${kind} logs: ${[...run.logs, ...errors].join(' | ')}`);
 
+  if (!gate) return;
   expect(notStarted, `plays the renderer refused (logs: ${run.logs.join(' | ')})`).toBe(0);
   expect(slow.map((p) => `${p.label}: ${p.result?.outcome} ${p.result?.frames} frames in ${Math.round(p.result?.ms ?? 0)} ms`), 'plays under 25 frames/s').toEqual([]);
   expect(longTasks, 'long tasks during the load').toEqual([]);
@@ -132,7 +137,7 @@ test.describe('reaction animation load: 40 small + 1 big (web build)', () => {
         const url = new URL(target.url);
         url.searchParams.set('reactionRenderer', kind);
         await page.goto(url.href);
-        await measure(page, 'web', kind, errors);
+        await measure(page, 'web', kind, errors, false);
       } finally {
         await context.close();
       }
@@ -161,7 +166,7 @@ test.describe('reaction animation load: 40 small + 1 big (desktop build)', () =>
         const url = new URL(page.url());
         url.searchParams.set('reactionRenderer', kind);
         await page.goto(url.href);
-        await measure(page, 'desktop', kind, errors);
+        await measure(page, 'desktop', kind, errors, true);
       } finally {
         await app?.close();
       }
