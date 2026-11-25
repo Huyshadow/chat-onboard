@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatViewMessage } from '../../src/shared/domain/chat-view';
 import type { ViewMessage } from '../../src/renderer/features/chat/application/history-model';
 import { continuesGroup, GROUP_GAP_MS, rowKey } from '../../src/renderer/features/chat/presentation/utils/model';
-import { fromChatViewMessage, fromViewMessage, type ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
+import { fromChatViewMessage, fromViewMessage, keepUnchanged, type ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
 
 const view = (over: Partial<ViewMessage>): ViewMessage => ({
   convId: 1, seq: null, clientMsgId: null, sender: 'alice', body: 'hi', ts: 0, mine: false, state: 'sent', attachment: null, ...over,
@@ -87,5 +87,37 @@ describe('continuesGroup on ThreadMessage', () => {
   it('continues a run within the gap and breaks it past the gap', () => {
     expect(continuesGroup([row(0), row(60_000)], 1)).toBe(true);
     expect(continuesGroup([row(0), row(GROUP_GAP_MS + 1)], 1)).toBe(false);
+  });
+});
+
+describe('keepUnchanged', () => {
+  const reacts = (count: number): ChatViewMessage['reacts'] => ({ rows: [{ userId: 'alice', reactKey: 'heart', count }], pending: false, failed: false });
+  // Every snapshot from the chat Worker is a structured clone: equal data, new objects.
+  const snapshot = (heart: number) => structuredClone([
+    fromChatViewMessage(chat({ key: 'a', seq: 1 }), 'bob'),
+    fromChatViewMessage(chat({ key: 'b', seq: 2, reacts: reacts(heart) }), 'bob'),
+  ]);
+
+  it('gives back the previous object for a message whose data did not change, a new one where it did', () => {
+    const first = keepUnchanged(new Map(), snapshot(1));
+    const next = keepUnchanged(new Map(first.map((m) => [m.key, m])), snapshot(2));
+    expect(next[0]).toBe(first[0]);
+    expect(next[1]).not.toBe(first[1]);
+    expect(next[1]!.reacts).toEqual(reacts(2));
+  });
+
+  it('a message that is equal in every field is the same object, nested reacts included', () => {
+    const first = keepUnchanged(new Map(), snapshot(1));
+    const again = keepUnchanged(new Map(first.map((m) => [m.key, m])), snapshot(1));
+    expect(again[0]).toBe(first[0]);
+    expect(again[1]).toBe(first[1]);
+  });
+
+  it('a field added or removed is a change', () => {
+    const [plain] = keepUnchanged(new Map(), [fromChatViewMessage(chat({ key: 'a', seq: 1 }), 'bob')]);
+    const [reacted] = keepUnchanged(new Map([['a', plain!]]), [fromChatViewMessage(chat({ key: 'a', seq: 1, reacts: reacts(1) }), 'bob')]);
+    expect(reacted).not.toBe(plain);
+    const [back] = keepUnchanged(new Map([['a', reacted!]]), [fromChatViewMessage(chat({ key: 'a', seq: 1 }), 'bob')]);
+    expect(back).not.toBe(reacted);
   });
 });
