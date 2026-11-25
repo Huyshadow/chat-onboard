@@ -216,11 +216,6 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
   };
   useEffect(() => () => cancelPress(), []);
   useEffect(() => {
-    setIntro(open ? new Set(list.map((r) => r.id)) : new Set());
-    // Only on opening: a catalogue update while it is open does not replay the bar.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-  useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
@@ -241,7 +236,11 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
     // Zalo PC: a round like button on the bubble's bottom corner, shown while the message is hovered or focused.
     <span ref={root} className="chat-frame-picker" data-open={open || undefined}>
       <button ref={trigger} type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
-        disabled={disabled} onClick={() => setOpen((o) => !o)}>
+        disabled={disabled} onClick={() => {
+          // Set with the opening itself (not in an effect after it): one render opens the bar and starts the plays.
+          if (!open) setIntro(new Set(list.map((r) => r.id)));
+          setOpen(!open);
+        }}>
         {myKey ? <ReactIcon reactKey={myKey} size={14} /> : <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M5 7.2 7.6 2.3c.9 0 1.6.8 1.4 1.7L8.6 6.2h3.6c.9 0 1.6.9 1.4 1.8l-1 4.6c-.2.7-.8 1.2-1.5 1.2H5Z" />
           <path d="M2.4 7.2H5v6.6H2.4Z" />
