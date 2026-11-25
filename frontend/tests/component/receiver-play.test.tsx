@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewReacts } from '../../src/shared/domain/chat-view';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
@@ -212,6 +212,51 @@ describe('receiver plays what the sender saw: a click or a long press', () => {
     expect(onUnplayedSeen).toHaveBeenCalledWith(9);
     await act(async () => { for (const p of renderer.plays) p.finish('ended'); });
     expect(document.querySelector('[data-testid=reaction-burst]')).toBeNull();
+  });
+});
+
+describe('a received long press puts the message in the spotlight', () => {
+  it('the big play asks for the spotlight once; a click and my own long press do not', () => {
+    assets.urls.set('heart/effect.json', '/assets/heart/effect.json');
+    const onSpotlight = vi.fn();
+    const chip = (r: ChatViewReacts, flash: { reactKey: string; size: 'small' | 'big'; nonce: number } | null = null) => (
+      <ReactionRendererContext.Provider value={new FakeRenderer()}>
+        <ReactChip reacts={r} viewer="bob" sender="bob" flash={flash} onUnplayedSeen={() => undefined} onSpotlight={onSpotlight} />
+      </ReactionRendererContext.Provider>
+    );
+    const view = render(chip(reacts({ reactKey: 'heart', rev: 7 })));
+    showPill(1);
+    expect(onSpotlight).not.toHaveBeenCalled();
+    view.rerender(chip(reacts(null), { reactKey: 'heart', size: 'big', nonce: 1 }));
+    expect(onSpotlight).not.toHaveBeenCalled();
+    view.rerender(chip(reacts({ reactKey: 'heart', rev: 9, effect: 'big' })));
+    showPill(1);
+    expect(onSpotlight).toHaveBeenCalledTimes(1);
+  });
+
+  it('the bubble is lit while the ring plays and goes back when it ends', () => {
+    assets.urls.set('heart/effect.json', '/assets/heart/effect.json');
+    const message: ChatViewMessage = {
+      key: 's-1', convId: 2, seq: 1, sender: 'bob', body: 'hi', ts: 1_700_000_000_000, state: 'sent', attachment: null,
+      reacts: reacts({ reactKey: 'heart', rev: 9, effect: 'big' }),
+    };
+    const snapshot: ChatViewSnapshot = { state: 'online', user: 'bob', server: 's', node: 'n', conversations: [2], messages: [message] };
+    render(
+      <ReactionRendererContext.Provider value={new FakeRenderer()}>
+        <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
+          busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act: async () => true, send: async () => undefined, sendFile: async () => undefined }}
+          onBack={() => undefined} />
+      </ReactionRendererContext.Provider>,
+    );
+    const bubble = document.querySelector('.chat-bubble')!;
+    expect(bubble.hasAttribute('data-spotlight')).toBe(false);
+    showPill(1);
+    expect(bubble.hasAttribute('data-spotlight')).toBe(true);
+    // The pop ends first: still lit until the ring is done.
+    fireEvent.animationEnd(bubble, { animationName: 'chat-spot-pop' });
+    expect(bubble.hasAttribute('data-spotlight')).toBe(true);
+    fireEvent.animationEnd(bubble, { animationName: 'chat-spot-ring' });
+    expect(bubble.hasAttribute('data-spotlight')).toBe(false);
   });
 });
 

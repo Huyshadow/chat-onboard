@@ -80,7 +80,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, reacts: ChatViewReacts
  * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way. `flash` plays once per nonce;
  * if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen }: {
+export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight }: {
   reacts: ChatViewReacts;
   viewer: string | null;
   /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
@@ -89,12 +89,20 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen }: {
   sender?: string;
   /** The unplayed tap started playing (or could not): mark it played through `rev`. Without it nothing plays. */
   onUnplayedSeen?(rev: number): void;
+  /** Another member's long press started its big play here: the row puts the message in the spotlight. */
+  onSpotlight?(): void;
 }) {
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const [ended, setEnded] = useState<number | null>(null);
   const [burstAt, setBurstAt] = useState<{ nonce: number; x: number; y: number } | null>(null);
   const playing = useUnplayedPlay(chip, reacts, viewer !== null && sender === viewer ? onUnplayedSeen : undefined);
+  const spotlight = useRef(onSpotlight);
+  spotlight.current = onSpotlight;
+  const receivedBig = playing.play?.size === 'big' ? playing.play.nonce : null;
+  useEffect(() => {
+    if (receivedBig !== null) spotlight.current?.();
+  }, [receivedBig]);
   const totals = totalsOf(reacts);
   const total = totals.reduce((n, t) => n + t.count, 0);
   // My own tap's play first; otherwise the receiver's play of another member's tap.

@@ -516,6 +516,25 @@
   .chat-frame-menu [data-launch] > span { animation: none; opacity: 0; }
 }
 
+/* Receiver (spec 5.6): another member's long press on my message pops the bubble and rings it in the brand colour
+   while its big play runs, so the message it is about stands out. Reduced motion keeps the ring, without the pop.
+   MessageRow clears data-spotlight when chat-spot-ring ends. */
+.chat-bubble[data-spotlight] { animation: chat-spot-ring 1200ms var(--ease) both; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-bubble[data-spotlight] { animation: chat-spot-ring 1200ms var(--ease) both, chat-spot-pop 420ms var(--ease) both; }
+}
+.chat-message[data-mine='true'] .chat-bubble[data-spotlight] { transform-origin: 100% 50%; }
+.chat-message[data-mine='false'] .chat-bubble[data-spotlight] { transform-origin: 0% 50%; }
+@keyframes chat-spot-ring {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 60%, transparent); }
+  30% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand) 35%, transparent); }
+  100% { box-shadow: 0 0 0 14px transparent; }
+}
+@keyframes chat-spot-pop {
+  0%, 100% { transform: scale(1); }
+  40% { transform: scale(1.05); }
+}
+
 /* Multi-react: the chip on the bubble (top icons + total taps) and the reactions dialog. */
 .chat-react-chip {
   gap: 1px; height: 20px; min-height: 0; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px;

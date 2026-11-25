@@ -74,6 +74,8 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
   const named = !m.mine && showSender && first;
   // My last tap from the picker, played on the pill; a new nonce is a new play.
   const [flash, setFlash] = useState<ReactFlash | null>(null);
+  // Another member long-pressed my message and its big play started: the bubble pops and glows until the glow ends.
+  const [spotlit, setSpotlit] = useState(false);
   return (
     <li className="chat-message" data-testid="chat-message" data-mine={m.mine} data-state={m.state} data-first={first} data-last={last} data-hue={m.mine ? undefined : hueOf(m.sender)}>
       {!m.mine && (
@@ -82,7 +84,8 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
         </span>
       )}
       <div className="chat-stack">
-        <div className="chat-bubble">
+        <div className="chat-bubble" data-spotlight={spotlit || undefined}
+          onAnimationEnd={(e) => { if (e.target === e.currentTarget && e.animationName === 'chat-spot-ring') setSpotlit(false); }}>
           <span className={named ? 'chat-meta chat-sender' : 'chat-meta chat-sender sr-only'}>{m.mine ? 'You' : m.sender}</span>
           {m.attachment?.kind === 'media' && (
             <AttachmentView attachment={m.attachment.attachment} state={m.state} onlineEpoch={onlineEpoch} progress={progress} onSave={(mediaId) => actions.save?.(mediaId, m.attachment!.attachment.name)} onLoad={actions.onMediaLoad ?? noop} urlFor={actions.mediaUrl} saveLabel={actions.saveLabel} />
@@ -92,7 +95,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
             <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{clockTime(m.ts)}</time>
           </span>
           {m.reacts && (
-            <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash}
+            <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
               onUnplayedSeen={m.frameTarget && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq, rev) : undefined} />
           )}
           {m.frameTarget && actions.react && (
