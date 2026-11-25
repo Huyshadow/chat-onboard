@@ -785,3 +785,33 @@ BEGIN
             CHECK (kind IN ('message_created', 'reaction_added', 'reactions_cleared'));
     END IF;
 END $$;
+
+-- v2 sync (Snowflake + per-device queue). messages.server_id is a Snowflake minted on any core
+-- node; it orders messages only, and seq stays until the code stops using it. After the save, a
+-- fan-out worker split by device_id appends one device_queue row per target device (members'
+-- devices and the sender's other devices) with action_id = that device's last_action_id + 1, so
+-- one appender per device keeps action_id in commit order. Reactions ride the same queue (kind
+-- 'react'). Rows past the eviction window are deleted and evicted_upto goes up: a device that
+-- PULLs from below it refills those chats from history instead.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS server_id bigint;
+CREATE UNIQUE INDEX IF NOT EXISTS messages_server_id ON messages (conv_id, server_id) WHERE server_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS device_queue_head (
+    user_id        text   NOT NULL,
+    device_id      text   NOT NULL,
+    last_action_id bigint NOT NULL DEFAULT 0 CHECK (last_action_id >= 0),
+    evicted_upto   bigint NOT NULL DEFAULT 0 CHECK (evicted_upto >= 0 AND evicted_upto <= last_action_id),
+    PRIMARY KEY (user_id, device_id)
+);
+
+CREATE TABLE IF NOT EXISTS device_queue (
+    user_id    text        NOT NULL,
+    device_id  text        NOT NULL,
+    action_id  bigint      NOT NULL CHECK (action_id > 0),
+    kind       text        NOT NULL CHECK (kind IN ('msg', 'react')),
+    conv_id    bigint      NOT NULL,
+    server_id  bigint      NOT NULL,  -- the message, or the message a react is on
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, device_id, action_id)
+);
+CREATE INDEX IF NOT EXISTS device_queue_age ON device_queue (created_at);

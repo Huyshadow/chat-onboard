@@ -48,11 +48,12 @@ describe('chat IndexedDB schema', () => {
     expect(chatDbName('alice', 'web-1')).toBe('chat-alice-web-1');
   });
 
-  it('creates the eight stores with their key paths', async () => {
+  it('creates the ten stores with their key paths, the serverId index and the msgs sync cursor', async () => {
     const db = await openDb(new IDBFactory());
-    expect(CHAT_DB_VERSION).toBe(3);
-    expect([...db.objectStoreNames].sort()).toEqual(['conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'outbox', 'reacts']);
-    const tx = db.transaction(['messages', 'convs', 'outbox', 'meta', 'conversations', 'reacts', 'messageReacts', 'members']);
+    expect(CHAT_DB_VERSION).toBe(4);
+    const names = ['convReceipts', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'outbox', 'reacts', 'syncCursor'];
+    expect([...db.objectStoreNames].sort()).toEqual(names);
+    const tx = db.transaction(names);
     expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'seq', 'userId', 'reactKey']);
     expect(tx.objectStore('members').keyPath).toEqual(['convId', 'userId']);
     expect(tx.objectStore('conversations').keyPath).toBe('convId');
@@ -61,6 +62,24 @@ describe('chat IndexedDB schema', () => {
     expect(tx.objectStore('convs').keyPath).toBe('convId');
     expect(tx.objectStore('outbox').keyPath).toBe('clientMsgId');
     expect(tx.objectStore('meta').keyPath).toBe('k');
+    expect(tx.objectStore('convReceipts').keyPath).toEqual(['convId', 'userId']);
+    expect(tx.objectStore('syncCursor').keyPath).toBe('stream');
+    const serverId = tx.objectStore('messages').index('serverId');
+    expect([serverId.keyPath, serverId.unique]).toEqual([['convId', 'serverId'], true]);
+    expect(await done(tx.objectStore('syncCursor').getAll())).toEqual([{ stream: 'msgs', lastActionId: 0, verifyList: [] }]);
+    db.close();
+  });
+
+  it('keeps unsent rows out of the serverId index and refuses a second row with the same serverId', async () => {
+    const db = await openDb(new IDBFactory());
+    const ok = db.transaction('messages', 'readwrite');
+    ok.objectStore('messages').put({ convId: 1, seq: 1 });
+    ok.objectStore('messages').put({ convId: 1, seq: 2 });
+    ok.objectStore('messages').put({ convId: 1, seq: 3, serverId: 7 });
+    await committed(ok);
+    const dup = db.transaction('messages', 'readwrite');
+    dup.objectStore('messages').put({ convId: 1, seq: 4, serverId: 7 });
+    await expect(committed(dup)).rejects.toBeDefined();
     db.close();
   });
 
@@ -83,28 +102,27 @@ describe('chat IndexedDB schema', () => {
     db.close();
   });
 
-  it('opens a real v1 profile as v3 with data intact and the new fields at their defaults', async () => {
+  it('wipes a real v1 profile and opens it empty at v4', async () => {
     const factory = new IDBFactory();
     await v1Profile(factory, 'chat-v1');
     for (let i = 0; i < 2; i++) {
       const store = await openIndexedDbStore({ idb: factory, keyRange: IDBKeyRange, dbName: 'chat-v1', sources: createBlobSourceRegistry(), log: createLogger([]) });
       try {
         const loaded = await store.load();
-        expect([...loaded.convs]).toEqual([[1, { cursor: 1, lastSeq: 1, readSeq: 0, above: new Set() }]]);
-        expect([...loaded.outbox.values()]).toEqual([{ clientMsgId: 'c2', convId: 1, body: 'queued', ts: 101, state: 'pending' }]);
-        expect(loaded.ids).toEqual({ last: 42, recent: new Map([['r1', 'c2']]) });
-        expect((await store.readHistory(1, { limit: 10 })).messages.map((m) => [m.seq, m.body])).toEqual([[1, 'history']]);
+        expect([...loaded.convs]).toEqual([]);
+        expect([...loaded.outbox.values()]).toEqual([]);
+        expect((await store.readHistory(1, { limit: 10 })).messages).toEqual([]);
         expect(await store.eventCursor(1)).toBe(0);
         expect(await store.conversations()).toEqual([]);
         expect(await store.reacts()).toEqual([]);
-        expect(await store.messageReacts(1, 1)).toEqual({ rows: [], reactionRev: 0, baseRev: 0 });
+        expect(await store.messageReacts(1, 1)).toBeNull();
         expect(await store.members(1)).toEqual([]);
       } finally {
         store.close();
       }
     }
     const db = await openDb(factory, 'chat-v1');
-    expect(db.version).toBe(3);
+    expect(db.version).toBe(4);
     db.close();
   });
 });

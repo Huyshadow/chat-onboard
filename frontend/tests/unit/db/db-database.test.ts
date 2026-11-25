@@ -62,37 +62,44 @@ describe('chat database', () => {
     } finally { raw.close(); }
   }
 
-  it('upgrades a real encrypted v1 file without changing history, outbox, cursors or IDs', () => {
+  it('wipes a file from an older version and starts empty, with the msgs sync cursor at 0', () => {
     createV1();
     const upgraded = new DatabaseSync(file);
     try {
       applySchema(upgraded);
-      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
     } finally { upgraded.close(); }
     for (let n = 0; n < 2; n++) {
       const db = open();
       try {
-        expect(db.load()).toEqual({
-          convs: [{ convId: 1, cursor: 1, lastSeq: 3, readSeq: 1 }],
-          outbox: [{ clientMsgId: 'c1', convId: 1, body: 'v1 queued', ts: 2, state: 'pending' }],
-          lastClientId: 17,
-          recentRequests: [['00000000-0000-4000-8000-000000000001', 'c1']],
-        });
-        expect(db.messages('alice', { convId: 1, limit: 10 }).messages).toMatchObject([
-          { seq: 1, body: 'v1 history', state: 'sent' },
-          { seq: null, body: 'v1 queued', state: 'pending' },
-        ]);
+        expect(db.load()).toEqual({ convs: [], outbox: [], lastClientId: 0, recentRequests: [] });
+        expect(db.messages('alice', { convId: 1, limit: 10 }).messages).toEqual([]);
       } finally { db.close(); }
     }
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+      expect(raw.prepare('SELECT stream, last_action_id, verify_list FROM sync_cursor').all()).toEqual([{ stream: 'msgs', last_action_id: 0, verify_list: '[]' }]);
       expect(raw.prepare("SELECT name FROM sqlite_master WHERE name = 'messages_search_order'").get()).toEqual({ name: 'messages_search_order' });
     } finally { raw.close(); }
     expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
   });
 
-  it('applies the v2 migration on fresh files and preserves drafts on repeated opens', () => {
+  it('keeps unsent rows out of the server_id index and refuses a second row with the same (conv_id, server_id)', () => {
+    open().close();
+    const raw = new DatabaseSync(file);
+    try {
+      const put = raw.prepare("INSERT INTO messages (conv_id, seq, server_msg_id, sender, body_enc, ts, server_id) VALUES (1, ?, 's', 'bob', x'00', 1, ?)");
+      put.run(1, null);
+      put.run(2, null);
+      put.run(3, 7);
+      expect(() => put.run(4, 7)).toThrow(/UNIQUE/);
+      put.run(4, null);
+      expect(() => raw.exec("INSERT INTO sync_cursor VALUES ('x', -1, '[]')")).toThrow(/CHECK/);
+    } finally { raw.close(); }
+  });
+
+  it('creates the schema on fresh files and preserves drafts on repeated opens', () => {
     const db = open();
     db.saveDraft(1, 'fresh');
     db.close();
@@ -100,22 +107,23 @@ describe('chat database', () => {
     try { expect(again.loadDraft(1)).toEqual({ text: 'fresh' }); }
     finally { again.close(); }
     const raw = new DatabaseSync(file);
-    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 }); }
+    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 }); }
     finally { raw.close(); }
   });
 
-  it('rolls back an interrupted v2 migration and keeps the v1 file retryable', () => {
+  it('rolls back an interrupted wipe and keeps the old file retryable', () => {
     createV1();
     const raw = new DatabaseSync(file);
-    raw.exec('CREATE TABLE draft_migration (blocker INTEGER)');
+    // A view is not dropped with the tables, so creating the meta table fails halfway through.
+    raw.exec('CREATE VIEW meta AS SELECT 1');
     expect(() => open()).toThrow();
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
-    expect(raw.prepare("SELECT name FROM sqlite_master WHERE name IN ('drafts', 'draft_tombstones', 'messages_search_order')").all()).toEqual([]);
+    expect(raw.prepare("SELECT name FROM sqlite_master WHERE name IN ('drafts', 'sync_cursor', 'messages_search_order')").all()).toEqual([]);
     expect(raw.prepare('SELECT seq FROM messages').all()).toEqual([{ seq: 1 }]);
-    raw.exec('DROP TABLE draft_migration');
+    raw.exec('DROP VIEW meta');
     raw.close();
     const retry = open();
-    try { expect(retry.load().lastClientId).toBe(17); }
+    try { expect(retry.load().lastClientId).toBe(0); }
     finally { retry.close(); }
   });
 
