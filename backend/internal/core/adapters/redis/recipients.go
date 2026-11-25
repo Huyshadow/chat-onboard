@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
-	"github.com/huydang/backend/internal/domain/chat"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -23,15 +22,21 @@ func NewRecipients(rdb *goredis.Client) *Recipients {
 	return &Recipients{rdb: rdb, inbox: NewInbox(rdb)}
 }
 
-// BumpAndLocate queues every member's inbox bump, the sender's read cursor and every member's
-// session lookup on ONE pipeline and runs it once.
-func (r *Recipients) BumpAndLocate(ctx context.Context, users []string, m chat.Message) ([]appdelivery.Session, error) {
-	pipe := r.rdb.Pipeline()
-	for _, user := range users {
-		r.inbox.QueueBump(ctx, pipe, user, m.ConvID, m.Seq, m.TS)
+// Bump queues every member's inbox bump and each sender's read cursor (you have read your own
+// message; without it your sends count as unread on your other devices) on ONE pipeline.
+func (r *Recipients) Bump(ctx context.Context, bumps []appdelivery.Bump) error {
+	if len(bumps) == 0 {
+		return nil
 	}
-	r.inbox.QueueMarkRead(ctx, pipe, m.Sender, m.ConvID, m.Seq)
-	return r.locate(ctx, pipe, users)
+	pipe := r.rdb.Pipeline()
+	for _, b := range bumps {
+		r.inbox.QueueBump(ctx, pipe, b.User, b.Msg.ConvID, b.Msg.ServerID, b.Msg.TS)
+		if b.User == b.Msg.Sender {
+			r.inbox.QueueMarkRead(ctx, pipe, b.User, b.Msg.ConvID, b.Msg.ServerID)
+		}
+	}
+	cmds, _ := pipe.Exec(ctx)
+	return errors.Join(errsOf(cmds)...)
 }
 
 // Locate looks every user's sessions up in one pipeline.

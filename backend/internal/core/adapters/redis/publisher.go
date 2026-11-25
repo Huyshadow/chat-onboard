@@ -10,7 +10,6 @@ import (
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/observability/trace"
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -25,34 +24,60 @@ var _ appdelivery.Publisher = (*Publisher)(nil)
 // core on DB 12 never reaches the demo's CS on DB 0.
 func NewPublisher(rdb *goredis.Client) *Publisher { return &Publisher{rdb: rdb} }
 
-// PublishMessage sends m to each node with that node's targets.
-func (p *Publisher) PublishMessage(ctx context.Context, m chat.Message, byNode map[string][]appdelivery.Target) error {
-	return p.publish(ctx, byNode, proto.Envelope{Msg: httpchat.MessageToContract(m), Trace: trace.From(ctx)})
-}
-
 // PublishReceipt sends rc to each node with that node's targets.
 func (p *Publisher) PublishReceipt(ctx context.Context, rc chat.ReceiptState, byNode map[string][]appdelivery.Target) error {
 	r := httpchat.ReceiptToContract(rc)
 	return p.publish(ctx, byNode, proto.Envelope{Receipt: &r})
 }
 
-// PublishEvent sends a frame event (RF-1); the CS writes it only to v4 sockets.
-func (p *Publisher) PublishEvent(ctx context.Context, e reaction.Event, byNode map[string][]appdelivery.Target) error {
-	ev := httpchat.EventToContract(e)
-	return p.publish(ctx, byNode, proto.Envelope{Event: &ev, Trace: trace.From(ctx)})
+// PublishPush sends each node its devices' new queue entries (PUSH), one envelope per node.
+func (p *Publisher) PublishPush(ctx context.Context, byNode map[string][]appdelivery.DevicePush) error {
+	envs := make(map[string]proto.Envelope, len(byNode))
+	for node, pushes := range byNode {
+		env := proto.Envelope{Pushes: make([]proto.DevicePush, len(pushes)), Trace: trace.From(ctx)}
+		for i, x := range pushes {
+			env.Pushes[i] = proto.DevicePush{User: x.User, Device: x.Device, Entries: httpchat.EntriesToContract(x.Entries)}
+		}
+		envs[node] = env
+	}
+	return p.send(ctx, envs)
+}
+
+// PublishSyncNeeded tells each node which of its devices must PULL (SYNC_NEEDED).
+func (p *Publisher) PublishSyncNeeded(ctx context.Context, byNode map[string][]appdelivery.Target) error {
+	envs := make(map[string]proto.Envelope, len(byNode))
+	for node, targets := range byNode {
+		envs[node] = proto.Envelope{SyncNeeded: protoTargets(targets)}
+	}
+	return p.send(ctx, envs)
+}
+
+func protoTargets(ts []appdelivery.Target) []proto.Target {
+	out := make([]proto.Target, len(ts))
+	for i, t := range ts {
+		out[i] = proto.Target{User: t.User, Device: t.Device}
+	}
+	return out
 }
 
 func (p *Publisher) publish(ctx context.Context, byNode map[string][]appdelivery.Target, env proto.Envelope) error {
-	if len(byNode) == 0 {
+	envs := make(map[string]proto.Envelope, len(byNode))
+	for node, targets := range byNode {
+		e := env
+		e.Targets = protoTargets(targets)
+		envs[node] = e
+	}
+	return p.send(ctx, envs)
+}
+
+// send publishes one envelope per node, all in one round trip.
+func (p *Publisher) send(ctx context.Context, envs map[string]proto.Envelope) error {
+	if len(envs) == 0 {
 		return nil
 	}
 	var errs []error
 	pipe := p.rdb.Pipeline()
-	for node, targets := range byNode {
-		env.Targets = make([]proto.Target, len(targets))
-		for i, t := range targets {
-			env.Targets[i] = proto.Target{User: t.User, Device: t.Device}
-		}
+	for node, env := range envs {
 		payload, err := json.Marshal(env)
 		if err != nil {
 			errs = append(errs, err)

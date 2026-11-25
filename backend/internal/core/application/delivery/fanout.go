@@ -3,94 +3,125 @@ package delivery
 import (
 	"context"
 	"errors"
+	"slices"
 
+	"github.com/huydang/backend/internal/core/application/fanout"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/reaction"
+	"github.com/huydang/backend/internal/domain/queue"
 )
 
-// Fanout delivers a committed message to every device of every member.
-//
-// The key move is GROUP BY CS NODE: a 200-member group whose devices sit on 3 CS nodes costs
-// 3 PUBLISHes, not 200. Each CS subscribes to its own channel and writes DELIVER frames to the
-// sockets it holds. Delivery is best-effort: if a device isn't reachable, it still has the
-// inbox pointer and will SYNC. Nothing here can lose a message, because the message was
-// durable before we started.
+// Fanout delivers receipts to the devices of the users they concern.
 type Fanout struct {
-	members Members
-	rcpt    Recipients
-	pub     Publisher
+	rcpt Recipients
+	pub  Publisher
 }
 
-// NewFanout wires a Fanout from its ports.
-func NewFanout(m Members, r Recipients, p Publisher) *Fanout {
-	return &Fanout{members: m, rcpt: r, pub: p}
+// NewFanout builds receipt delivery on r and p.
+func NewFanout(r Recipients, p Publisher) *Fanout { return &Fanout{rcpt: r, pub: p} }
+
+// Pusher is the live side of the fan-out worker (fanout.Pusher): it pushes committed queue
+// entries to the devices that are online, tells far-behind devices to PULL, and records heads.
+type Pusher struct {
+	rcpt  Recipients
+	pub   Publisher
+	heads Heads
 }
 
-// Deliver runs the whole fan-out for one committed message:
-//
-//  1. members of the conversation (edge: Group service in the artifact)
-//  2. for each member: bump their inbox pointer (⑫), and look up their devices (⑩)
-//  3. skip the device that sent it (it already has the message from its own ACK), but DO
-//     deliver to the sender's other devices: that's how your laptop shows what you sent from
-//     your phone (multi-device, artifact §5)
-//  4. one PUBLISH per CS node (⑪)
-//
-// The sender's read cursor moves to this seq: you have obviously read your own message, and
-// without this your own sends would count as unread on your other devices.
-//
-// Round trips (ZL-M6, audit P1): steps 2 and the sender's cursor go in ONE round trip
-// (Recipients.BumpAndLocate), step 4 in a second. Before, it was three sequential round trips
-// per member, so a 1,000-member group paid ~3,000 network waits per message; now it pays two,
-// whatever the size.
-//
-// Errors are collected, not returned early: one broken member must not stop delivery to the
-// other 199. A PUBLISH reaching a node with no subscriber is silently dropped; that's fine, the
-// device will SYNC.
-func (f *Fanout) Deliver(ctx context.Context, m chat.Message) error {
-	members, err := f.members.Members(ctx, m.ConvID)
-	if err != nil {
-		return err
+var _ fanout.Pusher = (*Pusher)(nil)
+
+// NewPusher builds the pusher on r, p and h.
+func NewPusher(r Recipients, p Publisher, h Heads) *Pusher { return &Pusher{rcpt: r, pub: p, heads: h} }
+
+// Push sends each online device its own entries (one message has a different action_id in every
+// device's queue), one envelope per CS node.
+func (p *Pusher) Push(ctx context.Context, a []fanout.Appended) error {
+	sessions, lookupErr := p.rcpt.Locate(ctx, usersOf(a))
+	online := map[queue.Device]string{}
+	for _, s := range sessions {
+		online[queue.Device{User: s.User, Device: s.Device}] = s.Node
 	}
-	sessions, lookupErr := f.rcpt.BumpAndLocate(ctx, members, m)
-	byNode := groupByNode(sessions, func(user, device string) bool {
-		return user == m.Sender && device == m.SenderDevice
-	})
-	return errors.Join(lookupErr, f.publishMessage(ctx, m, byNode))
-}
-
-// DeliverEvent pushes a frame event (RF-1) to every online device of the conversation's members,
-// the one that made the change included. Unlike a message's sender, that device needs it: a FRAME_ACK
-// never moves a client's event cursor (the harness rule: events before it may not be applied yet),
-// so its own event is how it passes that event_seq. It bumps no inbox pointer: a frame is not a new
-// message. One lookup round trip, one publish round trip.
-func (f *Fanout) DeliverEvent(ctx context.Context, e reaction.Event) error {
-	members, err := f.members.Members(ctx, e.Conv)
-	if err != nil {
-		return err
+	byNode := map[string][]DevicePush{}
+	for _, x := range a {
+		if node, ok := online[x.Device]; ok {
+			byNode[node] = append(byNode[node], DevicePush{Target: Target{User: x.Device.User, Device: x.Device.Device}, Entries: x.Entries})
+		}
 	}
-	sessions, lookupErr := f.rcpt.Locate(ctx, members)
-	byNode := groupByNode(sessions, nil)
 	if len(byNode) == 0 {
 		return lookupErr
 	}
-	return errors.Join(lookupErr, f.pub.PublishEvent(ctx, e, byNode))
+	return errors.Join(lookupErr, p.pub.PublishPush(ctx, byNode))
 }
 
-func (f *Fanout) publishMessage(ctx context.Context, m chat.Message, byNode map[string][]Target) error {
-	if len(byNode) == 0 {
-		return nil
+// SyncNeeded tells the online ones among devs to PULL.
+func (p *Pusher) SyncNeeded(ctx context.Context, devs []queue.Device) error {
+	users := make([]string, 0, len(devs))
+	for _, d := range devs {
+		users = append(users, d.User)
 	}
-	return f.pub.PublishMessage(ctx, m, byNode)
-}
-
-// groupByNode groups the devices found by the CS node holding them, leaving out any device skip
-// says so (D5 of the audit: Deliver and DeliverReceipt had their own copies of this loop).
-func groupByNode(sessions []Session, skip func(user, device string) bool) map[string][]Target {
+	slices.Sort(users)
+	sessions, lookupErr := p.rcpt.Locate(ctx, slices.Compact(users))
 	byNode := map[string][]Target{}
 	for _, s := range sessions {
-		if skip == nil || !skip(s.User, s.Device) {
+		if slices.Contains(devs, queue.Device{User: s.User, Device: s.Device}) {
 			byNode[s.Node] = append(byNode[s.Node], Target{User: s.User, Device: s.Device})
 		}
 	}
+	if len(byNode) == 0 {
+		return lookupErr
+	}
+	return errors.Join(lookupErr, p.pub.PublishSyncNeeded(ctx, byNode))
+}
+
+// Heads records what a committed page changed for every device in it, online or not: its newest
+// action_id (for PONG), and each new message on its user's sidebar.
+func (p *Pusher) Heads(ctx context.Context, a []fanout.Appended) error {
+	heads := make(map[queue.Device]int64, len(a))
+	type key struct {
+		user        string
+		conv, msgID int64
+	}
+	seen := map[key]bool{}
+	var bumps []Bump
+	for _, x := range a {
+		for _, e := range x.Entries {
+			heads[x.Device] = max(heads[x.Device], e.ActionID)
+			if e.Msg == nil {
+				continue
+			}
+			k := key{x.Device.User, e.ConvID, e.ServerID}
+			if !seen[k] {
+				seen[k] = true
+				bumps = append(bumps, Bump{User: x.Device.User, Msg: *e.Msg})
+			}
+		}
+	}
+	return errors.Join(p.heads.SetHeads(ctx, heads), p.rcpt.Bump(ctx, bumps))
+}
+
+func usersOf(a []fanout.Appended) []string {
+	users := make([]string, 0, len(a))
+	for _, x := range a {
+		users = append(users, x.Device.User)
+	}
+	slices.Sort(users)
+	return slices.Compact(users)
+}
+
+// groupByNode groups sessions by the CS node that holds them.
+func groupByNode(sessions []Session) map[string][]Target {
+	byNode := map[string][]Target{}
+	for _, s := range sessions {
+		byNode[s.Node] = append(byNode[s.Node], Target{User: s.User, Device: s.Device})
+	}
 	return byNode
+}
+
+// DeliverReceipt pushes rc to every online device of users.
+func (f *Fanout) DeliverReceipt(ctx context.Context, rc chat.ReceiptState, users []string) error {
+	sessions, lookupErr := f.rcpt.Locate(ctx, users)
+	byNode := groupByNode(sessions)
+	if len(byNode) == 0 {
+		return lookupErr
+	}
+	return errors.Join(lookupErr, f.pub.PublishReceipt(ctx, rc, byNode))
 }

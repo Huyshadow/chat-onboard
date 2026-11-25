@@ -10,9 +10,8 @@ import "fmt"
 // Headers the CS sets on every core call after it authenticated the socket. The core trusts them
 // because only the CS (and, since ZL-M3, a client on loopback for /media) can reach it.
 const (
-	HeaderUser      = "X-Chat-User"
-	HeaderDevice    = "X-Chat-Device"
-	HeaderForwarded = "X-Chat-Forwarded" // set by a core forwarding a SEND to the owner
+	HeaderUser   = "X-Chat-User"
+	HeaderDevice = "X-Chat-Device"
 	// HeaderSig (ZL-M7 A9) is "<unix ts>.<hex HMAC>" over the identity, method, path and time,
 	// set by the CS (and by a forwarding core) when CHAT_AUTH_SECRET is configured.
 	HeaderSig = "X-Chat-Sig"
@@ -24,14 +23,25 @@ type Target struct {
 	Device string `json:"device"`
 }
 
-// Envelope is the payload on a CS channel: one message plus every device on that CS that needs
+// Envelope is the payload on a CS channel: queue entries per device, SYNC_NEEDED, or a receipt for
 // it, the "batch per node" RPC of edge ⑪.
 type Envelope struct {
-	Targets []Target    `json:"targets"`
-	Msg     Message     `json:"msg"`
-	Receipt *ReceiptMsg `json:"receipt,omitempty"` // ZL-M4: set instead of Msg for a RECEIPT
-	Event   *EventMsg   `json:"event,omitempty"`   // MR-1: set instead of Msg for a react EVENT (v4 sockets)
-	Trace   string      `json:"trace,omitempty"`   // ZL-M7 A19: the SEND's traceparent, so the delivering CS can log it
+	Targets []Target `json:"targets,omitempty"`
+	// Pushes (v5) are queue entries for devices on this CS node, each device its own entries:
+	// one message has a different action_id in every device's queue.
+	Pushes []DevicePush `json:"pushes,omitempty"`
+	// SyncNeeded (v5) lists devices on this node that fell far behind: the CS sends them
+	// SYNC_NEEDED and they PULL, instead of a burst of PUSH frames.
+	SyncNeeded []Target    `json:"sync_needed,omitempty"`
+	Receipt    *ReceiptMsg `json:"receipt,omitempty"` // ZL-M4: a RECEIPT for Targets
+	Trace      string      `json:"trace,omitempty"`   // ZL-M7 A19: the SEND's traceparent, so the delivering CS can log it
+}
+
+// DevicePush is one device's new queue entries, in action_id order.
+type DevicePush struct {
+	User    string       `json:"user"`
+	Device  string       `json:"device"`
+	Entries []QueueEntry `json:"entries"`
 }
 
 // Channel names the pub/sub channel a CS node listens on in Redis DB 0 (the demo's).

@@ -228,3 +228,21 @@ func TestRegisterRevokedDevice(t *testing.T) {
 		t.Fatalf("revoked device: err = %v, want ErrDeviceRevoked", err)
 	}
 }
+
+// TestRegisterDeviceRepairsMissingHead: a device row with no queue head (made before the trigger,
+// or its head lost) gets one at HELLO instead of failing the registration.
+func TestRegisterDeviceRepairsMissingHead(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	user := uniq("headless")
+	if _, err := st.RegisterDevice(ctx, user, "pc"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, `DELETE FROM device_queue_head WHERE user_id = '`+user+`'`)
+	if head, err := st.RegisterDevice(ctx, user, "pc"); err != nil || head != 0 {
+		t.Fatalf("RegisterDevice without a head = %d, %v; want 0, nil", head, err)
+	}
+	if n := count(t, st, `SELECT count(*) FROM device_queue_head WHERE user_id = $1`, user); n != 1 {
+		t.Fatalf("%d heads, want 1", n)
+	}
+}

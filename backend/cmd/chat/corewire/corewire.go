@@ -7,13 +7,11 @@ package corewire
 
 import (
 	"context"
+	appfanout "github.com/huydang/backend/internal/core/application/fanout"
 	"github.com/huydang/backend/internal/platform/snowflake"
-	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/core/adapters/filesystem"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	httpkeys "github.com/huydang/backend/internal/core/adapters/http/keys"
@@ -26,132 +24,92 @@ import (
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	appidentity "github.com/huydang/backend/internal/core/application/identity"
 	appmedia "github.com/huydang/backend/internal/core/application/media"
-	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
-	"github.com/huydang/backend/internal/platform/observability/trace"
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// Config holds the core's legacy dependencies. Node and Addr identify this core to other cores.
+// Config holds the core's dependencies. Node identifies this core in logs.
 type Config struct {
 	Node string
 	// IDs mints server_id (Snowflake) on this core.
-	IDs    *snowflake.Generator
-	Addr   string
-	Store  *postgres.Pool
-	Seq    *appchat.Sequencer
-	Leases *appchat.OwnershipManager
+	IDs   *snowflake.Generator
+	Store *postgres.Pool
 
-	// Frames (RF-1) is the Reaction Framing store. nil means Postgres over Store; tests may put
-	// appreaction.MemoryStore here.
-	Frames appreaction.FrameStore
-
-	// Messages is the Conversation Log over Store. nil means postgres.NewMessages(Store); main
-	// passes the one it built (with SkipNotify set) so the Sequencer and the core share it.
-	Messages *postgres.Messages
-
-	// Redis holds the inbox, the read cursors, the session registry and the CS pub/sub channels.
+	// Redis holds the inbox, the read cursors, the queue heads, the session registry and the CS
+	// pub/sub channels.
 	Redis *goredis.Client
 
-	// DoneOutbox accepts successful fast-path completions; nil uses an immediate store delete.
-	DoneOutbox func(context.Context, int64, int64) error
+	// Members answers the membership checks and names every chat's target devices. nil builds a
+	// cache with appconv.DefaultTTL over Store (no listener: tests); main passes the listening one.
+	Members *appconv.MembershipCache
 
-	// SkipFanout is a chaos switch (chat core --chaos-skip-fanout): commit and ACK as usual,
-	// but never run the fast-path fan-out, exactly like a core that crashed right after its
-	// ACK. Only the outbox sweeper can deliver those messages. Never set in normal runs.
-	SkipFanout bool
+	// Fanout tunes the fan-out worker (poll interval, batch, SYNC_NEEDED threshold); zero values
+	// take its defaults.
+	Fanout appfanout.Config
 
-	// Members answers the membership checks and the fan-out's member lists. nil means Store, which
-	// asks Postgres every time; main passes the membership cache (ZL-M6 WP8).
-	Members MemberSource
-
-	// MaxFanouts bounds the background fan-outs running at once (ZL-M6, audit P5). 0 means
-	// appdelivery.DefaultMaxFanouts.
-	MaxFanouts int
-
-	// MaxReceipts bounds the receipt notifications running at once, in their own bulkhead so
-	// best-effort receipts can never take the slots (or the Postgres connections) that
-	// messages need. 0 means appdelivery.DefaultMaxReceipts.
+	// MaxReceipts bounds the receipt notifications running at once, in their own bulkhead. 0 means
+	// appdelivery.DefaultMaxReceipts.
 	MaxReceipts int
 
 	// Cursors (ZL-M9 RC-15) makes the receipt cursors durable: every DELIVERED and READ is also
-	// marked here and flushed to Postgres in batches, and SYNC falls back to Postgres when Redis
+	// marked here and flushed to Postgres in batches, and history falls back to Postgres when Redis
 	// has none. nil keeps receipts in Redis only.
 	Cursors appchat.CursorSink
 
-	// AuthSecret (ZL-M7 A9) makes the core refuse any call whose identity headers the CS (or a
-	// forwarding core) did not sign with it. nil keeps the trusting demo: anyone who reaches the
-	// port can claim any user.
+	// AuthSecret (ZL-M7 A9) makes the core refuse any call whose identity headers the CS did not
+	// sign with it. nil keeps the trusting demo: anyone who reaches the port can claim any user.
 	AuthSecret []byte
 }
 
-// MemberSource is what the use cases ask about membership: "is this user in?" (SEND, SYNC,
-// receipts) and "who is in?" (fan-out).
-type MemberSource interface {
-	appchat.Membership
-	appdelivery.Members
-}
-
-// Core is a wired chat plane: the HTTP handler and what must outlive it.
+// Core is a wired chat plane: the HTTP handler, the fan-out worker, and what must outlive them.
 type Core struct {
-	h     *httpchat.Handler
-	sched *appdelivery.Scheduler
-	fan   *appdelivery.Fanout
+	h      *httpchat.Handler
+	sched  *appdelivery.Scheduler
+	worker *appfanout.Worker
 }
 
-// New wires the use cases from cfg and returns the core.
+// New wires the use cases from cfg and returns the core. Run must be started for messages to
+// reach any queue.
 func New(cfg Config) *Core {
-	if cfg.DoneOutbox == nil {
-		cfg.DoneOutbox = cfg.Store.DoneOutbox
-	}
 	if cfg.Members == nil {
-		cfg.Members = cfg.Store
+		cfg.Members = appconv.NewMembershipCache(cfg.Store, nil, appconv.DefaultTTL)
 	}
-	if cfg.Messages == nil {
-		cfg.Messages = postgres.NewMessages(cfg.Store)
-	}
+	msgs := postgres.NewMessages(cfg.Store)
 	inbox := redisadapter.NewInbox(cfg.Redis)
-	fan := appdelivery.NewFanout(cfg.Members, redisadapter.NewRecipients(cfg.Redis), redisadapter.NewPublisher(cfg.Redis))
-	sched := appdelivery.NewScheduler(fan, outboxDone(cfg.DoneOutbox), tracing{},
-		appdelivery.SchedulerConfig{MaxFanouts: cfg.MaxFanouts, MaxReceipts: cfg.MaxReceipts, Skip: cfg.SkipFanout},
-		schedulerMetrics{})
+	recipients, pub := redisadapter.NewRecipients(cfg.Redis), redisadapter.NewPublisher(cfg.Redis)
+	worker := appfanout.New(postgres.NewFanout(cfg.Store, cfg.Members.Devices),
+		appdelivery.NewPusher(recipients, pub, redisadapter.NewHeads(cfg.Redis)), cfg.Fanout)
+	sched := appdelivery.NewScheduler(appdelivery.SchedulerConfig{MaxReceipts: cfg.MaxReceipts})
 	send := appchat.NewSendService(appchat.SendDeps{
-		Node: cfg.Node, Members: cfg.Members, Modes: cfg.Store, Attachments: appmedia.NewAttachmentService(cfg.Store),
-		Owners: cfg.Leases, Epochs: cfg.Store, Seq: cfg.Seq,
-		Forward: httpchat.NewForwarder(cfg.Node, cfg.AuthSecret),
-		Deliver: sched,
+		Members: cfg.Members, Modes: cfg.Store, Attachments: appmedia.NewAttachmentService(cfg.Store),
+		IDs: cfg.IDs, Targets: cfg.Members, Store: msgs, Wake: worker,
 	})
 	sync := appchat.NewSyncService(appchat.SyncDeps{
-		Members: cfg.Members, Primary: cfg.Messages,
-		Inbox: inbox, Stored: cfg.Store, PageSize: proto.SyncPageSize,
+		Members: cfg.Members, Queue: postgres.NewQueue(cfg.Store), History: msgs,
+		Inbox: inbox, Stored: cfg.Store, Devices: cfg.Store,
 	})
-	sidebar := appchat.NewInboxService(inbox)
+	sidebar := appchat.NewInboxService(inbox, cfg.Store)
 	receipts := appchat.NewReceiptService(appchat.ReceiptDeps{
-		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
-		Persist: cfg.Cursors, Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
+		Members: cfg.Members, LastIDs: msgs, Cursors: inbox, Senders: msgs,
+		Persist: cfg.Cursors, Publisher: appdelivery.NewFanout(recipients, pub), Runner: sched, Metrics: receiptMetrics{},
 	})
-	if cfg.Frames == nil {
-		cfg.Frames = postgres.NewFrames(cfg.Store)
-	}
-	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames, Events: sched})
 	return &Core{
-		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts, Frames: frames,
+		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts,
 			Background: sched, AuthSecret: cfg.AuthSecret}),
-		sched: sched, fan: fan,
+		sched: sched, worker: worker,
 	}
 }
 
-// Handler serves the chat API.
+// Handler is the core's chat HTTP API.
 func (c *Core) Handler() http.Handler { return c.h.Handler() }
 
-// Wait blocks until the background fan-outs of already-ACKed messages finish; see
-// httpchat.Handler.Wait.
+// Run runs the fan-out worker until ctx ends.
+func (c *Core) Run(ctx context.Context) { c.worker.Run(ctx) }
+
+// Wait blocks until background receipt jobs finish.
 func (c *Core) Wait() { c.h.Wait() }
 
-// Fanout exposes the core's fan-out so main can give the same instance to the sweeper.
-func (c *Core) Fanout() *appdelivery.Fanout { return c.fan }
-
-// Scheduler exposes the background pools, for the tests that fill them.
+// Scheduler is the background bulkhead (metrics read it).
 func (c *Core) Scheduler() *appdelivery.Scheduler { return c.sched }
 
 // MediaConfig is the media service's wiring: metadata in Postgres, bytes in Dir (every core must
@@ -208,77 +166,7 @@ type receiptMetrics struct{}
 func (receiptMetrics) Shed()       { metrics.ReceiptsShed.Add(1) }
 func (receiptMetrics) SenderLoad() { metrics.ReceiptSenderLoads.Add(1) }
 
-// RedisLeases is the ownership manager with leases and the live-core directory in Redis.
-func RedisLeases(rdb *goredis.Client, node, addr string, onLost func(p int)) *appchat.OwnershipManager {
-	b := redisadapter.NewLeases(rdb)
-	return appchat.NewOwnership(node, addr, b, b, onLost)
-}
-
 // Members is the membership cache over st, invalidated by the conv_members NOTIFYs.
 func Members(st *postgres.Pool, ttl time.Duration) *appconv.MembershipCache {
 	return appconv.NewMembershipCache(st, postgres.NewMembershipEvents(st), ttl)
-}
-
-// outboxDone adapts a completion function (the batcher's Enqueue, or an immediate delete) to
-// appdelivery.OutboxCompletion.
-type outboxDone func(ctx context.Context, conv, seq int64) error
-
-func (f outboxDone) DoneOutbox(ctx context.Context, conv, seq int64) error { return f(ctx, conv, seq) }
-
-// tracing carries the SEND's traceparent onto the detached background context.
-type tracing struct{}
-
-func (tracing) From(ctx context.Context) string { return trace.From(ctx) }
-func (tracing) With(ctx context.Context, tp string) context.Context {
-	return trace.With(ctx, tp)
-}
-func (tracing) ID(tp string) string { return trace.ID(tp) }
-
-// schedulerMetrics counts fan-out work under the metric names the dashboards know.
-type schedulerMetrics struct{}
-
-func (schedulerMetrics) FanoutStarted() { metrics.FanoutInflight.Add(1) }
-func (schedulerMetrics) FanoutFinished(took time.Duration) {
-	metrics.ObserveFanout(took)
-	metrics.FanoutInflight.Add(-1)
-}
-func (schedulerMetrics) Spilled() { metrics.FanoutSpilled.Add(1) }
-
-// NewSweeper builds the outbox sweeper over the store and the core's fan-out.
-func NewSweeper(st *postgres.Pool, fan *appdelivery.Fanout, staleAfter time.Duration) *appdelivery.Sweeper {
-	return appdelivery.NewSweeper(st, fan, staleAfter)
-}
-
-// NewEventPruner builds the observation-event retention job (RC-30) over the Postgres store, with
-// the 7-day window.
-func NewEventPruner(st *postgres.Pool) *appreaction.Pruner {
-	p, err := appreaction.NewPruner(postgres.NewFrames(st), appreaction.DefaultRetention, time.Now)
-	if err != nil {
-		panic(err) // DefaultRetention is the floor itself
-	}
-	return p
-}
-
-// ListenOutbox keeps a LISTEN connection on the outbox channel open until ctx ends, waking sw on
-// every commit notification and reconnecting after 1s if the connection drops. onReady (may be
-// nil) is called the first time LISTEN is active. The poll (Sweeper.Run) is the guarantee; this
-// only makes recovery faster.
-func ListenOutbox(ctx context.Context, st *postgres.Pool, sw *appdelivery.Sweeper, onReady func()) {
-	var once sync.Once
-	ready := func() {
-		if onReady != nil {
-			once.Do(onReady)
-		}
-	}
-	for ctx.Err() == nil {
-		err := st.Listen(ctx, postgres.OutboxChannel, ready, func(string) { sw.Wake(ctx) })
-		if ctx.Err() != nil {
-			return
-		}
-		slog.Warn("outbox listener dropped; the poll still covers us, reconnecting", "err", err)
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Second):
-		}
-	}
 }

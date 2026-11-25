@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -41,5 +42,32 @@ func TestSendersIn(t *testing.T) {
 		if s := strings.Join(got, ","); s != c.want {
 			t.Errorf("SendersIn(%d, %d, except %s) = %q, want %q", c.from, c.to, c.except, s, c.want)
 		}
+	}
+}
+
+// TestUnreadCounts: unread = the other members' messages after my read id, capped at 100, for every
+// sidebar chat in one query (Snowflake ids are sparse, so last - read means nothing).
+func TestUnreadCounts(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	for i := int64(1); i <= 5; i++ {
+		m := chat.NewMessage{ConvID: 1, SenderUser: "bob", SenderDevice: "pc", ClientMsgID: fmt.Sprint("u", i), Body: "x"}
+		if _, _, err := st.Save(ctx, m, 1000*i, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(t, st, msg("mine"), 6000) // alice's own message never counts
+	for i := 0; i < 120; i++ {
+		m := chat.NewMessage{ConvID: 2, SenderUser: "carol", SenderDevice: "pc", ClientMsgID: fmt.Sprint("c", i), Body: "x"}
+		if _, _, err := st.Save(ctx, m, int64(10_000+i), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.UnreadCounts(ctx, "alice", []chat.InboxItem{{ConvID: 1, ReadID: 2000}, {ConvID: 2, ReadID: 0}, {ConvID: 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got) != "[3 100 0]" {
+		t.Fatalf("unread = %v, want [3 100 0] (after read 2000; capped at 100; empty chat)", got)
 	}
 }

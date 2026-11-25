@@ -85,9 +85,13 @@ func (p *Pool) RegisterDevice(ctx context.Context, user, device string) (lastAct
 	case revokedAt != nil:
 		return 0, chat.ErrDeviceRevoked
 	}
-	// A separate statement: the head the trigger just inserted is invisible to the one above.
+	// A separate statement: the head the trigger just inserted is invisible to the one above. The
+	// upsert also repairs a device whose head is missing (made before the trigger, or lost), so
+	// HELLO never fails for it; DO UPDATE with no change is what makes RETURNING see the row.
 	err = p.pgx.QueryRow(ctx,
-		`SELECT last_action_id FROM device_queue_head WHERE user_id = $1 AND device_id = $2`,
+		`INSERT INTO device_queue_head (user_id, device_id) VALUES ($1, $2)
+		 ON CONFLICT (user_id, device_id) DO UPDATE SET last_action_id = device_queue_head.last_action_id
+		 RETURNING last_action_id`,
 		user, device).Scan(&lastActionID)
 	return lastActionID, err
 }

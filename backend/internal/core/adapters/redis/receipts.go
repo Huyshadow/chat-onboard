@@ -17,7 +17,7 @@ import (
 func rcptKey(conv int64) string { return "rcpt:{" + strconv.FormatInt(conv, 10) + "}" }
 
 // cursorsScript max-merges both cursors of one user and returns {d_old, d_new, r_old, r_new}.
-// Same CRDT as maxScript, but it reports the old values: the caller needs the range of seqs
+// Same CRDT as maxScript, but it reports the old values: the caller needs the range of server_ids
 // that just became delivered or read to know whom to tell.
 var cursorsScript = goredis.NewScript(`
 local out = {}
@@ -62,9 +62,9 @@ func (i *Inbox) Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, 
 		}
 		n := toInt(v)
 		if kind == "d" {
-			r.DeliveredSeq = n
+			r.DeliveredID = n
 		} else {
-			r.ReadSeq = n
+			r.ReadID = n
 		}
 	}
 	out := make([]chat.ReceiptState, 0, len(by))

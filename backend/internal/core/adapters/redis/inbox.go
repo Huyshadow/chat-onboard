@@ -3,14 +3,14 @@
 // Conversation Log is sharded by conversation:
 //
 //	inbox:{user}        ZSET  conv_id scored by the time of its last message   → sidebar order
-//	inbox_last:{user}   HASH  conv_id → last seq                               → "is there news?"
-//	read:{user}:{conv}  STRING read seq, one value shared by all devices       → badge
+//	inbox_last:{user}   HASH  conv_id → newest server_id                       → "is there news?"
+//	read:{user}:{conv}  STRING read server_id, one value shared by all devices → badge
 //
-// Everything here is a POINTER (conv_id, seq). Message bodies live once, in Postgres. That is
+// Everything here is a POINTER (conv_id, server_id). Message bodies live once, in Postgres. That is
 // "fan-out on write of pointers, fan-out on read of payloads" from artifact §4.4.
 // All of it can be rebuilt from the Log, so losing this data costs freshness (stale badges,
 // a sidebar that needs a rebuild), not messages. Losing the WHOLE Redis also loses the
-// Sequencer's epoch counter; the ownership manager's Fenced repairs that from Postgres on the first fenced write.
+// device queue heads the PONG reads; the next drain of each device writes its head again.
 package redis
 
 import (
@@ -56,7 +56,7 @@ end
 return 0`)
 
 // hashMaxScript is the same max-merge for one field of a hash (inbox_last). Fan-out is
-// at-least-once, so a replayed old pointer must never move last_seq backwards.
+// at-least-once, so a replayed old pointer must never move the newest id backwards.
 var hashMaxScript = goredis.NewScript(`
 local cur = tonumber(redis.call('HGET', KEYS[1], ARGV[1]) or '0')
 if tonumber(ARGV[2]) > cur then
@@ -64,37 +64,37 @@ if tonumber(ARGV[2]) > cur then
 end
 return 0`)
 
-// Bump records "conv has a message at seq, sent at ts" in the user's inbox (edge ⑫). It runs
+// Bump records "conv has a message with server_id, sent at ts" in the user's inbox (edge ⑫). It runs
 // once per member per message: this is the write amplification a 1,000-member community
 // pays, and why it must stay a few bytes per member.
 // ZADD GT only raises the score, so a late replay can't push a conversation down the list.
-func (i *Inbox) Bump(ctx context.Context, user string, convID, seq, ts int64) error {
+func (i *Inbox) Bump(ctx context.Context, user string, convID, serverID, ts int64) error {
 	conv := strconv.FormatInt(convID, 10)
 	if err := i.rdb.ZAddGT(ctx, inboxKey(user), goredis.Z{Score: float64(ts), Member: conv}).Err(); err != nil {
 		return err
 	}
-	return hashMaxScript.Run(ctx, i.rdb, []string{lastKey(user)}, conv, seq).Err()
+	return hashMaxScript.Run(ctx, i.rdb, []string{lastKey(user)}, conv, serverID).Err()
 }
 
 // QueueBump is Bump queued on a pipeline (ZL-M6, audit P1): fan-out bumps every member in one
 // round trip instead of two per member. The script goes as EVAL, not EVALSHA: Script.Run's
 // "NOSCRIPT, then EVAL" fallback needs the answer before the next command, which a pipeline
 // only has after Exec. Errors surface on the queued commands after Exec.
-func (i *Inbox) QueueBump(ctx context.Context, pipe goredis.Pipeliner, user string, convID, seq, ts int64) {
+func (i *Inbox) QueueBump(ctx context.Context, pipe goredis.Pipeliner, user string, convID, serverID, ts int64) {
 	conv := strconv.FormatInt(convID, 10)
 	pipe.ZAddGT(ctx, inboxKey(user), goredis.Z{Score: float64(ts), Member: conv})
-	hashMaxScript.Eval(ctx, pipe, []string{lastKey(user)}, conv, seq)
+	hashMaxScript.Eval(ctx, pipe, []string{lastKey(user)}, conv, serverID)
 }
 
 // QueueMarkRead is MarkRead queued on a pipeline (see QueueBump).
-func (i *Inbox) QueueMarkRead(ctx context.Context, pipe goredis.Pipeliner, user string, convID, seq int64) {
-	maxScript.Eval(ctx, pipe, []string{readKey(user, convID)}, seq)
+func (i *Inbox) QueueMarkRead(ctx context.Context, pipe goredis.Pipeliner, user string, convID, id int64) {
+	maxScript.Eval(ctx, pipe, []string{readKey(user, convID)}, id)
 }
 
-// MarkRead moves the user's read cursor for conv forward to seq (never backward). The cursor
+// MarkRead moves the user's read cursor for conv forward to a server_id (never backward). The cursor
 // belongs to the USER, so reading on the phone clears the badge on the laptop too.
-func (i *Inbox) MarkRead(ctx context.Context, user string, convID, seq int64) error {
-	return maxScript.Run(ctx, i.rdb, []string{readKey(user, convID)}, seq).Err()
+func (i *Inbox) MarkRead(ctx context.Context, user string, convID, id int64) error {
+	return maxScript.Run(ctx, i.rdb, []string{readKey(user, convID)}, id).Err()
 }
 
 // List returns the most recent conversations with unread counts: everything the sidebar
@@ -113,7 +113,7 @@ func (i *Inbox) List(ctx context.Context, user string, limit int) ([]chat.InboxI
 	for n, c := range convs {
 		id, _ := strconv.ParseInt(c, 10, 64)
 		items[n].ConvID = id
-		items[n].LastSeq = toInt(lasts[n])
+		items[n].LastServerID = toInt(lasts[n])
 		readKeys[n] = readKey(user, id)
 	}
 	reads, err := i.rdb.MGet(ctx, readKeys...).Result()
@@ -121,14 +121,13 @@ func (i *Inbox) List(ctx context.Context, user string, limit int) ([]chat.InboxI
 		return nil, err
 	}
 	for n := range items {
-		items[n].ReadSeq = toInt(reads[n])
-		items[n].Unread = max(0, items[n].LastSeq-items[n].ReadSeq)
+		items[n].ReadID = toInt(reads[n]) // Unread is counted by the InboxService (ids are sparse)
 	}
 	return items, nil
 }
 
 // toInt converts a Redis reply (string or nil for a missing key) to int64, treating
-// missing as 0: "never read" and "read up to seq 0" mean the same thing.
+// missing as 0: "never read" and "read up to id 0" mean the same thing.
 func toInt(v any) int64 {
 	s, ok := v.(string)
 	if !ok {

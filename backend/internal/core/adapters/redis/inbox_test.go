@@ -18,8 +18,8 @@ func TestReadCursorOnlyMovesForward(t *testing.T) {
 
 	items, err := ib.List(ctx, "bob", 10)
 	must(t, err)
-	if len(items) != 1 || items[0].ReadSeq != 10 || items[0].Unread != 2 {
-		t.Fatalf("items = %+v, want read_seq 10 unread 2", items)
+	if len(items) != 1 || items[0].ReadID != 10 || items[0].Unread != 0 {
+		t.Fatalf("items = %+v, want read id 10 (unread is counted by the InboxService)", items)
 	}
 }
 
@@ -34,7 +34,7 @@ func TestBumpIgnoresOlderSeq(t *testing.T) {
 
 	items, err := ib.List(ctx, "bob", 10)
 	must(t, err)
-	if len(items) != 2 || items[0].ConvID != 1 || items[0].LastSeq != 7 || items[1].ConvID != 2 {
+	if len(items) != 2 || items[0].ConvID != 1 || items[0].LastServerID != 7 || items[1].ConvID != 2 {
 		t.Fatalf("items = %+v, want conv 1 (last 7) first, then conv 2", items)
 	}
 }
@@ -65,7 +65,7 @@ func TestQueuedBumpAndMarkReadMatchDirectCalls(t *testing.T) {
 	}
 	items, err := ib.List(ctx, "bob", 10)
 	must(t, err)
-	if len(items) != 2 || items[0].ConvID != 1 || items[0].LastSeq != 9 || items[0].ReadSeq != 6 || items[0].Unread != 3 || items[1].ConvID != 2 {
-		t.Fatalf("items = %+v, want conv 1 last 9 read 6 unread 3, then conv 2", items)
+	if len(items) != 2 || items[0].ConvID != 1 || items[0].LastServerID != 9 || items[0].ReadID != 6 || items[0].Unread != 0 || items[1].ConvID != 2 {
+		t.Fatalf("items = %+v, want conv 1 last 9 read 6, then conv 2", items)
 	}
 }

@@ -1,19 +1,16 @@
-// Package delivery is the core's direct-delivery use case: after a message is committed, tell
-// every member's inbox about it and push it to every device that is online, grouped by CS node.
-// It also owns the two safety nets under that fast path: the background bulkhead that runs it
-// after the ACK, and the outbox sweeper that delivers whatever the fast path never reached.
+// Package delivery is the core's live delivery: it pushes what the fan-out worker appended to the
+// device queues, SYNC_NEEDED to devices far behind, and receipts, to every device that is online,
+// grouped by CS node. It also owns the background bulkhead receipt jobs run in.
 //
-// Nothing here knows Redis or Postgres. The Redis and Postgres adapters implement the ports in
-// this file; each port method is one round trip, so the cost of a fan-out is visible here: two
-// for a message (bump and look up, then publish), two for a receipt.
+// Nothing here knows Redis or Postgres. The Redis adapters implement the ports in this file; each
+// port method is one round trip.
 package delivery
 
 import (
 	"context"
-	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/reaction"
+	"github.com/huydang/backend/internal/domain/queue"
 )
 
 // Session is one connected device of a user and the CS node holding its socket.
@@ -22,56 +19,39 @@ type Session struct{ User, Device, Node string }
 // Target is one device a CS node should write a frame to.
 type Target struct{ User, Device string }
 
-// Members answers "who is in this conversation?". The membership cache implements it.
-type Members interface {
-	Members(ctx context.Context, conv int64) ([]string, error)
+// DevicePush is one device's new queue entries, in action_id order.
+type DevicePush struct {
+	Target
+	Entries []queue.Entry
 }
 
-// Recipients is the user-keyed state fan-out touches: inbox pointers, the sender's read cursor
-// and the session registry.
-//
-// BumpAndLocate does three things in ONE round trip: it bumps every user's inbox pointer for m
-// (conversation m.ConvID, seq m.Seq, time m.TS), moves the sender's read cursor to m.Seq (you
-// have read your own message; without this your sends count as unread on your other devices),
-// and looks up every user's sessions. Splitting it into three calls would turn two round trips
-// into four, which is the audit P1 regression this shape exists to prevent.
-//
-// Both methods return what they found AND the joined errors of the commands that failed: one
-// broken member must not stop delivery to the other 199, so a caller delivers to the sessions
-// it got and reports the error afterwards.
+// Bump is one user's sidebar news: a message in one of their conversations.
+type Bump struct {
+	User string
+	Msg  chat.Message
+}
+
+// Recipients is the user-keyed state delivery touches. Bump moves each user's inbox pointer for
+// the message (and the sender's read cursor: you have read your own message) in one round trip;
+// Locate looks up every user's sessions in one round trip. Both return the joined errors of the
+// commands that failed: one broken member must not stop delivery to the other 199.
 type Recipients interface {
-	BumpAndLocate(ctx context.Context, users []string, m chat.Message) ([]Session, error)
+	Bump(ctx context.Context, b []Bump) error
 	Locate(ctx context.Context, users []string) ([]Session, error)
 }
 
 // Publisher sends one envelope per CS node, all of them in one round trip. A node with no
-// subscriber silently drops it; that is fine, the device will SYNC.
+// subscriber silently drops it; that is fine, the device finds the entries by VERIFY or PULL.
 type Publisher interface {
-	PublishMessage(ctx context.Context, m chat.Message, byNode map[string][]Target) error
 	PublishReceipt(ctx context.Context, rc chat.ReceiptState, byNode map[string][]Target) error
-	PublishEvent(ctx context.Context, e reaction.Event, byNode map[string][]Target) error // RF-1, v4 sockets
+	PublishPush(ctx context.Context, byNode map[string][]DevicePush) error
+	PublishSyncNeeded(ctx context.Context, byNode map[string][]Target) error
 }
 
-// OutboxCompletion deletes the outbox row of a message whose fast-path delivery succeeded. The
-// row is keyed by the message's event (ZL-M9), so it is named by eventSeq, not by the message seq.
-type OutboxCompletion interface {
-	DoneOutbox(ctx context.Context, convID, eventSeq int64) error
-}
-
-// StaleOutbox is the sweeper's unit of work: lock up to limit outbox rows older than olderThan,
-// call fn for each, delete the ones that succeeded and back off the ones that failed.
-//
-// An outbox row is keyed by an event (ZL-M9): a message's message_created, or (RF-1) a frame
-// change, which is delivered as that event and never as the message it is about.
-type StaleOutbox interface {
-	ClaimOutbox(ctx context.Context, olderThan time.Duration, limit int, fn func(Outboxed) error) (int, error)
-}
-
-// Outboxed is one claimed outbox row: Event is set for a frame event, otherwise Msg is the
-// message whose creation the row stands for.
-type Outboxed struct {
-	Msg   chat.Message
-	Event *reaction.Event
+// Heads records each device's newest action_id where the CS reads it for PONG (no DB read per
+// PING). Only ever moves up.
+type Heads interface {
+	SetHeads(ctx context.Context, heads map[queue.Device]int64) error
 }
 
 // Tracing carries a request's traceparent across the detach from the request's context.
@@ -79,11 +59,4 @@ type Tracing interface {
 	From(ctx context.Context) string
 	With(ctx context.Context, traceparent string) context.Context
 	ID(traceparent string) string
-}
-
-// SchedulerMetrics counts the fast path's background work under the names dashboards know.
-type SchedulerMetrics interface {
-	FanoutStarted()
-	FanoutFinished(took time.Duration)
-	Spilled() // the bulkhead was full and the message was left to the sweeper
 }

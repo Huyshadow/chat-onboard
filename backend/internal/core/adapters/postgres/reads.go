@@ -78,3 +78,26 @@ func (s *Messages) LastServerID(ctx context.Context, convID int64) (int64, error
 		`SELECT COALESCE(MAX(server_id), 0) FROM messages WHERE conv_id = $1`, convID).Scan(&n)
 	return n, err
 }
+
+// UnreadCap is where unread counting stops: the sidebar shows "99+" past it.
+const UnreadCap = 100
+
+// UnreadCounts returns, for each sidebar item, how many messages other members sent after the
+// item's ReadID, counting at most UnreadCap. One query for all items; each count is a range scan
+// of the primary key that stops after UnreadCap rows.
+func (s *Pool) UnreadCounts(ctx context.Context, user string, items []chat.InboxItem) ([]int64, error) {
+	convs, reads := make([]int64, len(items)), make([]int64, len(items))
+	for i, it := range items {
+		convs[i], reads[i] = it.ConvID, it.ReadID
+	}
+	rows, err := s.pgx.Query(ctx, `
+		SELECT (SELECT count(*) FROM (SELECT 1 FROM messages m
+		          WHERE m.conv_id = k.conv AND m.server_id > k.read AND m.sender_user <> $3
+		          LIMIT $4) AS x)
+		  FROM unnest($1::bigint[], $2::bigint[]) WITH ORDINALITY AS k(conv, read, n)
+		 ORDER BY k.n`, convs, reads, user, UnreadCap)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}

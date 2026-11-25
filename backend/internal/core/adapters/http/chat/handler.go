@@ -2,15 +2,13 @@
 // adapter that turns the CS's requests into calls on the use cases in core/application/chat. The
 // CS calls it for every request a client makes; it never holds a socket.
 //
-// For SEND the use case does three things, in this order:
+// v2 (diagram "Send/sync/receipts v2"): SEND_BATCH mints a Snowflake server_id on whichever core
+// gets it and saves the messages with their fan-out tasks; the fan-out worker fills every target
+// device's queue after the commit. A device reads its own queue (PULL, VERIFY) and a chat's
+// history (SYNC_BATCH). No core owns a conversation, so there is no routing and no forwarding.
 //
-//  1. authorize: is the sender a member of the conversation?
-//  2. route: who owns this conversation's partition? If it's me, sequence locally. If it's
-//     another core, forward the request there. If nobody, try to take the partition.
-//  3. after the commit, answer the CS with an ACK and start fan-out in the background.
-//
-// The Handler is stateless (all state is in Postgres, Redis, or the Sequencer behind the use
-// cases), so any core can receive any request: the CS just round-robins.
+// The Handler is stateless (all state is in Postgres and Redis behind the use cases), so any core
+// can receive any request: the CS just round-robins.
 package chat
 
 import (
@@ -18,14 +16,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
+	"strconv"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
-	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/chat"
 	identitydom "github.com/huydang/backend/internal/domain/identity"
+	"github.com/huydang/backend/internal/domain/queue"
 	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/platform/httpx"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
@@ -36,41 +34,9 @@ import (
 // trusts them because only the CS can reach the core: every port binds loopback (ZL-M6), and in
 // real life a private network plus mTLS. A client talks HTTP to the core only for /media.
 const (
-	HeaderUser      = proto.HeaderUser
-	HeaderDevice    = proto.HeaderDevice
-	HeaderForwarded = proto.HeaderForwarded
+	HeaderUser   = proto.HeaderUser
+	HeaderDevice = proto.HeaderDevice
 )
-
-// maxBody caps a message body. Not about storage: it bounds how much one SEND costs every
-// recipient's socket.
-const maxBody = 4000
-
-// maxSealed caps an E2EE message's ciphertext (ZL-M7): a padded 4000-byte body plus the sender
-// key header, signature and AEAD tag fits with room to spare.
-const maxSealed = 8 << 10
-
-// maxFileName caps an attachment's display name. It is shown to every receiver and ends up in
-// a Content-Disposition header, so it must stay short.
-const maxFileName = 255
-
-// maxClientID caps client_msg_id and inc (ZL-M6, audit S5). Both are indexed: a value past
-// Postgres' btree row limit, or one holding NUL, used to fail inside the INSERT and come back as
-// 500 "retry", so the client resent a message that could never commit. A UUID is 36 bytes;
-// DeskFlow caps its ids at 64 too.
-const maxClientID = 64
-
-// validID accepts a client_msg_id or inc of at most maxClientID bytes with no NUL.
-func validID(s string) bool {
-	return len(s) <= maxClientID && !strings.ContainsRune(s, 0)
-}
-
-// ValidFileName accepts a display name of at most maxFileName bytes with no NUL. Postgres can't
-// store U+0000 in text or jsonb, and that failure used to surface as a 500 "retry", so the
-// client resent the message forever (review 3, #2). Empty is allowed: it means "use the
-// upload's own name".
-func ValidFileName(s string) bool {
-	return chat.ValidFileName(s)
-}
 
 // Config holds what the Handler serves. Each use case arrives built, with its ports wired.
 type Config struct {
@@ -78,12 +44,9 @@ type Config struct {
 	Sync     *appchat.SyncService
 	Inbox    *appchat.InboxService
 	Receipts *appchat.ReceiptService
-	// Frames (RF-1) serves frame ops, event catch-up and the react catalogue. nil: /frames, /events
-	// and /reacts are not routed.
-	Frames *appreaction.Service
 
-	// Background is the scheduler the use cases run their delivery in; the Handler only waits for
-	// it at shutdown (Handler.Wait).
+	// Background is the scheduler the receipt jobs run in; the Handler only waits for it at
+	// shutdown (Handler.Wait).
 	Background interface{ Wait() }
 
 	// AuthSecret (ZL-M7 A9) makes the core refuse any call whose identity headers the CS (or a
@@ -98,20 +61,20 @@ type Handler struct{ cfg Config }
 // New builds a Handler.
 func New(cfg Config) *Handler { return &Handler{cfg: cfg} }
 
-// Handler exposes the four endpoints. All are POST with a JSON body, mirroring the frame
-// types one to one, so CS code is a thin translator.
+// Handler exposes the endpoints. All but PULL are POST with a JSON body, mirroring the frame
+// types one to one, so CS code is a thin translator. PULL is a plain GET (the client reads its
+// queue over HTTP through the CS).
 func (rt *Handler) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /send", rt.handleSend)
+	mux.HandleFunc("POST /send_batch", rt.handleSendBatch)
+	mux.HandleFunc("GET /pull", rt.handlePull)
+	mux.HandleFunc("POST /verify", rt.handleVerify)
+	mux.HandleFunc("POST /sync_batch", rt.handleSyncBatch)
+	mux.HandleFunc("POST /register_device", rt.handleRegister)
 	mux.HandleFunc("POST /read", rt.handleRead)
 	mux.HandleFunc("POST /delivered", rt.handleDelivered)
-	mux.HandleFunc("POST /sync", rt.handleSync)
+	mux.HandleFunc("POST /delivered_batch", rt.handleDeliveredBatch)
 	mux.HandleFunc("POST /inbox", rt.handleInbox)
-	if rt.cfg.Frames != nil {
-		mux.HandleFunc("POST /frames", rt.handleFrameOp)
-		mux.HandleFunc("POST /events", rt.handleEvents)
-		mux.HandleFunc("POST /reacts", rt.handleReacts)
-	}
 	if rt.cfg.AuthSecret == nil {
 		return withTrace(mux)
 	}
@@ -147,100 +110,183 @@ func (rt *Handler) Wait() { rt.cfg.Background.Wait() }
 
 // identity reads the authenticated user/device the CS attached. Missing headers mean a
 // caller other than our CS, so refuse.
-func identity(r *http.Request) (user, device string, ok bool) {
-	user, device = r.Header.Get(HeaderUser), r.Header.Get(HeaderDevice)
-	return user, device, user != "" && device != ""
+func identity(r *http.Request) (identitydom.Caller, bool) {
+	user, device := r.Header.Get(HeaderUser), r.Header.Get(HeaderDevice)
+	return identitydom.Caller{User: user, Device: device}, user != "" && device != ""
 }
 
-// validSend reports whether a SEND is well-formed before any lookup. A recall carries only its
-// target: text or a file on a recall would be content that nothing could ever recall.
-func validSend(in proto.SendMsg) bool {
-	if in.ConvID <= 0 || in.ClientMsgID == "" || !validID(in.ClientMsgID) || !validID(in.Inc) ||
-		len(in.Body) > maxBody || strings.ContainsRune(in.Body, 0) {
-		return false
-	}
-	switch in.Kind {
-	case "":
-		return in.RefSeq == 0 && (in.Body != "" || in.Attachment != nil || len(in.Sealed) > 0) &&
-			(in.Body == "" || len(in.Sealed) == 0) && len(in.Sealed) <= maxSealed &&
-			(in.Attachment == nil || ValidFileName(in.Attachment.Name))
-	case proto.KindRecall:
-		return in.RefSeq > 0 && in.Body == "" && in.Attachment == nil && len(in.Sealed) == 0
-	}
-	return false
-}
-
-// handleSend implements SEND → ACK. Every answer is counted by result (metrics "sends").
-func (rt *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
-	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+// handleSendBatch implements SEND_BATCH → ACK_BATCH. A whole-batch error is an ERROR answer
+// (bad_request, forbidden: final; retry: resend the same batch); otherwise every message has its
+// own result. Every message is counted by result (metrics "sends").
+func (rt *Handler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	defer func() {
-		metrics.Sends.Add(sendResult(rec.status), 1)
-		metrics.SendLatency.Observe(time.Since(start))
-	}()
-	w = rec
-	user, device, ok := identity(r)
-	var in proto.SendMsg
-	if !ok || httpx.DecodeBody(r, &in) != nil || !validSend(in) {
-		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, in.ClientMsgID)
+	defer func() { metrics.SendLatency.Observe(time.Since(start)) }()
+	caller, ok := identity(r)
+	var in proto.SendBatchMsg
+	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	res, err := rt.cfg.Send.Execute(r.Context(), appchat.SendCommand{
-		Caller:    identitydom.Caller{User: user, Device: device},
-		Message:   SendToDomain(in),
-		Forwarded: r.Header.Get(HeaderForwarded) != "",
-	})
+	msgs := make([]chat.NewMessage, len(in.Msgs))
+	for i, m := range in.Msgs {
+		msgs[i] = OutgoingToDomain(in.ConvID, m)
+	}
+	out, err := rt.cfg.Send.ExecuteBatch(r.Context(), caller, in.ConvID, msgs)
 	if err != nil {
-		status, e := statusFor(err, in.ClientMsgID)
+		status, e := statusFor(err)
 		if status == http.StatusInternalServerError {
 			slog.Error("send failed", "conv", in.ConvID, "err", err)
 		}
+		metrics.Sends.Add(e.Code, int64(len(in.Msgs)))
 		httpx.WriteErr(w, status, e)
 		return
 	}
-	ack := proto.AckMsg{ClientMsgID: res.ClientMsgID, ServerMsgID: res.ServerMsgID,
-		ConvID: res.ConvID, Seq: res.Seq, TS: res.TS, EventSeq: res.EventSeq}
+	ack := proto.AckBatchMsg{ConvID: in.ConvID, Results: make([]proto.AckResult, len(out))}
+	for i, o := range out {
+		ack.Results[i] = proto.AckResult{ClientMsgID: o.ClientMsgID, Status: o.Status, ServerID: o.ServerID, TS: o.TS, Code: o.Code}
+		metrics.Sends.Add(sendResult(o.Status), 1)
+	}
 	writeJSON(w, http.StatusOK, ack)
 }
 
-// statusRecorder remembers the status a handler wrote, so handleSend can count its result in one
-// place instead of at each of its ten exits.
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-// WriteHeader records the status and passes it on.
-func (s *statusRecorder) WriteHeader(code int) {
-	s.status = code
-	s.ResponseWriter.WriteHeader(code)
-}
-
-// sendResult names a SEND answer for the "sends" counter: the RED metrics' rate and errors.
-func sendResult(status int) string {
+// sendResult names one message's result for the "sends" counter: the RED metrics' rate and errors.
+func sendResult(status string) string {
 	switch status {
-	case http.StatusOK:
+	case appchat.StatusOK, appchat.StatusDup:
 		return "ok"
-	case http.StatusBadRequest:
-		return proto.CodeBadRequest
-	case http.StatusForbidden:
-		return proto.CodeForbidden
-	case http.StatusConflict:
-		return "conflict" // out_of_order or not_allowed: the client's state, not a server fault
+	case appchat.StatusRejected:
+		return "rejected"
 	}
 	return proto.CodeRetry
 }
 
+// handlePull returns one page of the caller's queue after from_action_id (PULL). A device asking
+// from below its evicted point gets 410 "evicted" and refills from history.
+func (rt *Handler) handlePull(w http.ResponseWriter, r *http.Request) {
+	caller, ok := identity(r)
+	from, ferr := strconv.ParseInt(r.URL.Query().Get("from_action_id"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if !ok || ferr != nil {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	}
+	page, err := rt.cfg.Sync.Pull(r.Context(), caller, from, limit)
+	if err != nil {
+		status, e := statusFor(err)
+		httpx.WriteErr(w, status, e)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.PullResultMsg{Entries: EntriesToContract(page.Entries), HasMore: page.HasMore,
+		LastActionID: page.LastActionID})
+}
+
+// handleVerify answers VERIFY with PUSH_MISS: the caller's entries in the ranges it is missing.
+func (rt *Handler) handleVerify(w http.ResponseWriter, r *http.Request) {
+	caller, ok := identity(r)
+	var in proto.VerifyMsg
+	if !ok || httpx.DecodeBody(r, &in) != nil {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	}
+	rs := make([]queue.Range, len(in.Ranges))
+	for i, x := range in.Ranges {
+		rs[i] = queue.Range{From: x[0], To: x[1]}
+	}
+	es, err := rt.cfg.Sync.Verify(r.Context(), caller, rs)
+	if err != nil {
+		status, e := statusFor(err)
+		httpx.WriteErr(w, status, e)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.PushMissMsg{Entries: EntriesToContract(es)})
+}
+
+// handleSyncBatch returns one page of a chat's history below before_server_id (SYNC_BATCH),
+// newest first, cut to fit a frame, with the other members' receipts.
+func (rt *Handler) handleSyncBatch(w http.ResponseWriter, r *http.Request) {
+	caller, ok := identity(r)
+	var in proto.SyncBatchMsg
+	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 || in.BeforeServerID < 0 {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	}
+	limit := in.Limit
+	if limit <= 0 || limit > proto.SyncPageSize {
+		limit = proto.SyncPageSize
+	}
+	page, more, err := rt.cfg.Sync.History(r.Context(), caller, in.ConvID, in.BeforeServerID, limit)
+	if err != nil {
+		status, e := statusFor(err)
+		httpx.WriteErr(w, status, e)
+		return
+	}
+	rows := make([]proto.Message, len(page))
+	for i, m := range page {
+		rows[i] = MessageToContract(m)
+	}
+	msgs, cut := pageByBytes(rows, proto.SyncPageBytes)
+	if cut {
+		metrics.SyncPagesCut.Add(1)
+	}
+	res := proto.SyncBatchResultMsg{ConvID: in.ConvID, Messages: msgs, HasMore: more || cut}
+	// Best-effort: a Redis error costs the snapshot, not the messages; an oversized one is dropped.
+	if rcpts, err := rt.cfg.Sync.Receipts(r.Context(), caller, in.ConvID); err == nil {
+		res.Receipts = ReceiptsToContract(rcpts)
+	}
+	if b, err := json.Marshal(res); err != nil || len(b)+1 > proto.MaxFrame {
+		res.Receipts = nil
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// pageByBytes keeps the longest prefix of msgs whose JSON encoding fits in budget bytes, and
+// reports whether it had to cut (ZL-M6, audit S1): a page that encodes past MaxFrame could never
+// be written to the socket. The first message is always kept, even alone over budget, so a page
+// always makes progress.
+func pageByBytes(msgs []proto.Message, budget int) ([]proto.Message, bool) {
+	used := 0
+	for i, m := range msgs {
+		b, err := json.Marshal(m)
+		if err != nil {
+			return msgs[:i], true
+		}
+		used += len(b) + 1 // +1 for the comma between array elements
+		if used > budget && i > 0 {
+			return msgs[:i], true
+		}
+		if used > budget {
+			return msgs[:1], len(msgs) > 1
+		}
+	}
+	return msgs, false
+}
+
+// handleRegister registers the calling device at HELLO and returns its newest action_id.
+func (rt *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
+	caller, ok := identity(r)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	}
+	head, err := rt.cfg.Sync.Register(r.Context(), caller)
+	if err != nil {
+		status, e := statusFor(err)
+		httpx.WriteErr(w, status, e)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.RegisterDeviceResult{LastActionID: head})
+}
+
 // cursorRequest decodes a READ or DELIVERED body and identifies the caller. ok=false means an
-// error was already written. Authorization and the clamp of up_to_seq to the last real seq are
-// the receipt service's.
+// error was already written. Authorization and the clamp of up_to_id to the newest real
+// server_id are the receipt service's.
 func (rt *Handler) cursorRequest(w http.ResponseWriter, r *http.Request) (caller identitydom.Caller, in proto.ReadMsg, ok bool) {
-	user, device, ok := identity(r)
-	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 || in.UpToSeq < 0 {
+	caller, ok = identity(r)
+	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 || in.UpToID < 0 {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return caller, in, false
 	}
-	return identitydom.Caller{User: user, Device: device}, in, true
+	return caller, in, true
 }
 
 // cursorAnswer writes the answer to a READ or DELIVERED: 204 once the cursors are stored, 403 for
@@ -262,7 +308,7 @@ func (rt *Handler) handleRead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cursorAnswer(w, rt.cfg.Receipts.Read(r.Context(), caller, in.ConvID, in.UpToSeq))
+	cursorAnswer(w, rt.cfg.Receipts.Read(r.Context(), caller, in.ConvID, in.UpToID))
 }
 
 // handleDelivered moves the user's delivered cursor (DELIVERED, ZL-M4).
@@ -271,90 +317,44 @@ func (rt *Handler) handleDelivered(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cursorAnswer(w, rt.cfg.Receipts.Delivered(r.Context(), caller, in.ConvID, in.UpToSeq))
+	cursorAnswer(w, rt.cfg.Receipts.Delivered(r.Context(), caller, in.ConvID, in.UpToID))
 }
 
-// handleSync returns one page of messages after from_seq (SYNC_MESSAGES, edge ⑭). Reads go
-// straight to the Log; no owner is needed. A recall rewrites an old row, but a reader sees it either
-// before or after the recall's transaction, both valid states, so any core may serve SYNC.
-func (rt *Handler) handleSync(w http.ResponseWriter, r *http.Request) {
-	user, device, ok := identity(r)
-	var in proto.SyncMsg
-	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 || in.FromSeq < 0 {
+// handleDeliveredBatch moves the delivered cursor of every chat a PULL just brought up to date
+// (DELIVERED_BATCH: one call for all chats). A chat the caller is not in is skipped, not an error:
+// the others still count.
+func (rt *Handler) handleDeliveredBatch(w http.ResponseWriter, r *http.Request) {
+	caller, ok := identity(r)
+	var in proto.DeliveredBatchMsg
+	if !ok || httpx.DecodeBody(r, &in) != nil || len(in.Items) > 1000 {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	caller := identitydom.Caller{User: user, Device: device}
-	page, err := rt.cfg.Sync.Range(r.Context(), caller, in.ConvID, in.FromSeq)
-	if errors.Is(err, appchat.ErrForbidden) {
-		writeErr(w, http.StatusForbidden, proto.CodeForbidden, "")
-		return
-	}
-	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
-		return
-	}
-	rows := make([]proto.Message, len(page))
-	for i, m := range page {
-		rows[i] = MessageToContract(m)
-	}
-	msgs, cut := pageByBytes(rows, proto.SyncPageBytes)
-	if cut {
-		metrics.SyncPagesCut.Add(1)
-	}
-	res := proto.SyncResultMsg{ConvID: in.ConvID, FromSeq: in.FromSeq, Messages: msgs,
-		More: cut || len(rows) == proto.SyncPageSize}
-	// Only the page that catches the client up carries the snapshot (decision 19). Best-effort:
-	// a Redis error costs the snapshot, not the messages.
-	if !res.More {
-		if rcpts, err := rt.cfg.Sync.Receipts(r.Context(), caller, in.ConvID); err == nil {
-			res.Receipts = ReceiptsToContract(rcpts)
-		}
-		// The byte budget covers messages only; a group with thousands of receipt holders could
-		// still push the final page past MaxFrame and bring the S1 lockout back. The snapshot is
-		// best-effort repair, so an oversized one is dropped rather than the page (ZL-M6 review).
-		if b, err := json.Marshal(res); err != nil || len(b)+1 > proto.MaxFrame {
-			res.Receipts = nil
+	for _, it := range in.Items {
+		if it.ConvID <= 0 || it.UpToID < 0 {
+			writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+			return
 		}
 	}
-	writeJSON(w, http.StatusOK, res)
+	for _, it := range in.Items {
+		err := rt.cfg.Receipts.Delivered(r.Context(), caller, it.ConvID, it.UpToID)
+		if err != nil && !errors.Is(err, appchat.ErrForbidden) {
+			writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// pageByBytes keeps the longest prefix of msgs whose JSON encoding fits in budget bytes, and
-// reports whether it had to cut (ZL-M6, audit S1). Without it a page of 200 rows could encode to
-// more than MaxFrame: the CS could never write that frame, closed the socket, and the client
-// asked for the same page again on every reconnect. Two rules make it safe:
-//   - sizes come from json.Marshal, the encoder the CS writes the frame with, so escaping
-//     ('"' → 2 bytes, '<' → 6) is counted exactly as it will be sent;
-//   - the first message is always kept, even alone over budget (a body is at most ~25 KiB
-//     encoded), because an empty page would never move the client's cursor.
-func pageByBytes(msgs []proto.Message, budget int) ([]proto.Message, bool) {
-	used := 0
-	for i, m := range msgs {
-		b, err := json.Marshal(m)
-		if err != nil {
-			return msgs[:i], true
-		}
-		used += len(b) + 1 // +1 for the comma between array elements
-		if used > budget && i > 0 {
-			return msgs[:i], true
-		}
-		if used > budget {
-			return msgs[:1], len(msgs) > 1
-		}
-	}
-	return msgs, false
-}
-
-// handleInbox returns the sidebar (SYNC_CONVERSATIONS): conversations, last seq, unread.
+// handleInbox returns the sidebar (SYNC_CONVERSATIONS): conversations, newest server_id, unread.
 // The first thing a cold-starting desktop asks for (artifact §5 "Cold start").
 func (rt *Handler) handleInbox(w http.ResponseWriter, r *http.Request) {
-	user, device, ok := identity(r)
+	caller, ok := identity(r)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	items, err := rt.cfg.Inbox.List(r.Context(), identitydom.Caller{User: user, Device: device})
+	items, err := rt.cfg.Inbox.List(r.Context(), caller)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
 		return
@@ -365,7 +365,7 @@ func (rt *Handler) handleInbox(w http.ResponseWriter, r *http.Request) {
 // writeJSON and writeErr are the httpx writers under the names every handler here uses.
 func writeJSON(w http.ResponseWriter, status int, v any) { httpx.WriteJSON(w, status, v) }
 
-// writeErr: see writeJSON. ref is the client_msg_id of a failed SEND, "" otherwise.
+// writeErr: see writeJSON. ref is the client_msg_id a failure is about, "" otherwise.
 func writeErr(w http.ResponseWriter, status int, code, ref string) {
 	httpx.WriteErr(w, status, proto.ErrorMsg{Code: code, Ref: ref})
 }
