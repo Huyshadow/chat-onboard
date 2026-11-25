@@ -277,18 +277,35 @@ describe('sender plays: hover loop, click small, long press big', () => {
   const smallOnPill = () => renderer.plays.filter((p) => p.req.file === 'center.json' && p.req.size === 'small' && p.onPill);
   const bigPlays = () => renderer.plays.filter((p) => p.req.size === 'big');
 
-  it('hover plays hover clip in loop', () => {
+  it('each time the bar opens, every choice plays its hover clip once', async () => {
     const { act, heart } = openPicker();
-    fireEvent.pointerEnter(heart);
-    expect(renderer.plays.map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: true, size: 'small', width: 24 }]);
+    // Only the heart has files in this test.
+    expect(renderer.plays.map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: false, size: 'small', width: 24 }]);
     expect(heart.contains(renderer.plays[0]!.req.host)).toBe(true);
+    await actReact(async () => { renderer.plays[0]!.finish('ended'); });
+    expect(renderer.plays).toHaveLength(1);
+    // Closed and opened again: it plays once more.
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    expect(renderer.plays.map((p) => p.req.loop)).toEqual([false, false]);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('hover plays hover clip in loop, taking over the opening play', () => {
+    const { act, heart } = openPicker();
+    const opening = renderer.plays[0]!;
+    fireEvent.pointerEnter(heart);
+    expect(opening.stop).toHaveBeenCalledTimes(1);
+    expect(renderer.plays.slice(1).map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: true, size: 'small', width: 24 }]);
+    // Left again: still, the opening play is not resumed.
     fireEvent.pointerLeave(heart);
-    expect(renderer.plays[0]!.stop).toHaveBeenCalledTimes(1);
-    fireEvent.focus(heart);
-    expect(renderer.plays.map((p) => p.req.file)).toEqual(['hover.json', 'hover.json']);
-    expect(renderer.plays[1]!.req.loop).toBe(true);
-    fireEvent.blur(heart);
     expect(renderer.plays[1]!.stop).toHaveBeenCalledTimes(1);
+    expect(renderer.plays).toHaveLength(2);
+    fireEvent.focus(heart);
+    expect(renderer.plays).toHaveLength(3);
+    expect(renderer.plays[2]!.req.loop).toBe(true);
+    fireEvent.blur(heart);
+    expect(renderer.plays[2]!.stop).toHaveBeenCalledTimes(1);
     expect(act).not.toHaveBeenCalled();
   });
 

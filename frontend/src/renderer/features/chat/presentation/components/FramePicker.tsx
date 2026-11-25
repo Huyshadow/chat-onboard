@@ -186,7 +186,7 @@ const LONG_PRESS_MS = 400;
 
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
- * so taps can follow each other (the engine sums them). Hovering or focusing a choice loops its hover play on this
+ * so taps can follow each other (the engine sums them). Each time it opens, every choice plays its hover clip once. Hovering or focusing a choice loops its hover play on this
  * device only; nothing is sent until it is picked. A click sends a tap with a small play on the pill; a held
  * choice grows, and at 400 ms it sends one tap, the bar closes and the big play shows over the pill.
  * Leaving the choice (or a cancelled press) before then sends nothing. A press anywhere outside it, or Escape, closes it.
@@ -196,7 +196,16 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
   const [playing, setPlaying] = useState<string | null>(null);
   // The choice being held: it grows until the long press fires.
   const [holding, setHolding] = useState<string | null>(null);
+  // Each time the bar opens, every choice plays its hover clip once; a choice leaves this set when its play ends or
+  // the pointer takes it over.
+  const [intro, setIntro] = useState<ReadonlySet<string>>(() => new Set());
   const { list } = useFrameReacts();
+  const endIntro = (id: string) => setIntro((s) => {
+    if (!s.has(id)) return s;
+    const next = new Set(s);
+    next.delete(id);
+    return next;
+  });
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -206,6 +215,11 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
     setHolding(null);
   };
   useEffect(() => () => cancelPress(), []);
+  useEffect(() => {
+    setIntro(open ? new Set(list.map((r) => r.id)) : new Set());
+    // Only on opening: a catalogue update while it is open does not replay the bar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
@@ -239,9 +253,9 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
             <button key={r.id} type="button" role="menuitem" aria-label={r.label}
               data-playing={playing === r.id || undefined}
               data-holding={holding === r.id || undefined}
-              onPointerEnter={() => setPlaying(r.id)}
+              onPointerEnter={() => { endIntro(r.id); setPlaying(r.id); }}
               onPointerLeave={() => { cancelPress(); setPlaying(null); }}
-              onFocus={() => setPlaying(r.id)} onBlur={() => setPlaying(null)}
+              onFocus={() => { endIntro(r.id); setPlaying(r.id); }} onBlur={() => setPlaying(null)}
               onPointerDown={() => {
                 cancelPress();
                 setHolding(r.id);
@@ -262,7 +276,8 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
                 onTap(r.id);
                 onPlayed?.(r.key, 'small');
               }}>
-              <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id ? 'hover' : null} loop />
+              <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
+                loop={playing === r.id} onDone={playing === r.id ? undefined : () => endIntro(r.id)} />
             </button>
           ))}
           {mine && (
