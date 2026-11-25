@@ -108,7 +108,15 @@ The user picked A on 25 Nov.
   Face 😁, wow → 14 Star-Struck 🤩, sad → 12 Crying Face 😢, angry → 11 Face with Symbols 🤬. (Telegram has no
   😆 or 😮; these are the closest.) Glyph text stays as fallback when an image fails.
 - The pill and picker show `idle.webp` instead of the emoji glyph when present.
-- **These are Telegram's assets: internal prototype only. Must be replaced with our own before any release.**
+- **Scope: the 6 seeded reacts only** (user, 25 Nov). The other 19 Telegram reacts need a server migration and a
+  bigger picker; later, separately.
+- **Telegram files are stand-ins.** The team has its own custom animations that will replace them. So:
+  - the Telegram files are **not committed**: `frontend/scripts/import-reaction-assets` copies them from the local
+    folder into a gitignored `frontend/src/renderer/assets/reactions/`; a build without them shows the glyphs;
+  - the folder layout (`<key>/idle.webp|hover.json|center.json|effect.json|activate.json`) is the **drop-in
+    contract**: the custom files replace them by name, with no code change. Any of the animation files may be
+    missing; that use then falls back to the static image (the big play falls back to `center` at big size);
+  - the perf check (5.7) skips with a clear message when the folder is empty.
 
 ### 5.5 Sender wiring (`FramePicker.tsx`, `ReactChip`)
 - Hover/focus: the existing `playing` state starts/stops a looping `hover` play on that emoji.
