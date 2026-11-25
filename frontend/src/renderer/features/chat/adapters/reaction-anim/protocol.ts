@@ -1,0 +1,17 @@
+import { z } from 'zod/mini';
+
+// Page ↔ animation worker messages. Requests are built by the page itself, so they are plain types; replies
+// cross back from the worker and are parsed, as the search worker's are.
+
+/** Draw `src` on the transferred canvas. `width`/`height` are pixels (CSS size × dpr). */
+export type PlayMsg = { type: 'play'; id: number; canvas: OffscreenCanvas; src: string; width: number; height: number; dpr: number; loop: boolean };
+/** Drop play `id`; the worker answers nothing more for it. */
+export type StopMsg = { type: 'stop'; id: number };
+export type WorkerRequest = PlayMsg | StopMsg;
+
+// ended: played through (loop false) or stopped; frames/ms = frames drawn and time since the first frame.
+export const WorkerReply = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ended'), id: z.number(), frames: z.number(), ms: z.number() }),
+  z.object({ type: z.literal('failed'), id: z.number(), reason: z.string() }),
+]);
+export type WorkerReply = z.infer<typeof WorkerReply>;

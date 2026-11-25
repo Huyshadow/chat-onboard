@@ -1,0 +1,170 @@
+import { WorkerReply, type WorkerRequest } from './protocol';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererOptions, RendererStats } from './renderer';
+
+// The animation worker is not built yet: until it is, every play reports "not played" and the static image stays.
+const startAnimationWorker = (): Worker => {
+  throw new Error('reaction animation worker not available');
+};
+
+const SMALL_CAP = 40;
+
+interface Play {
+  id: number;
+  worker: Worker;
+  size: PlayRequest['size'];
+  group: string | undefined;
+  canvas: HTMLCanvasElement;
+  settle(result: PlayResult): void;
+}
+
+/**
+ * Default renderer: dotlottie-web (ThorVG) in a small pool of module workers, started lazily and used round-robin
+ * per play. Each play mounts a fresh <canvas> in the host and transfers it to the worker, which draws there.
+ */
+export class ThorvgWorkerRenderer implements ReactionRenderer {
+  readonly kind = 'thorvg-worker';
+  private readonly makeWorker: () => Worker;
+  private readonly reducedMotion: () => boolean;
+  private readonly dpr: () => number;
+  private readonly log: (event: string, f?: object) => void;
+  private readonly pool: (Worker | null)[];
+  private readonly plays = new Map<number, Play>();
+  private readonly logged = new Set<string>();
+  private next = 0;
+  private lastId = 0;
+  private refused = 0;
+  private failed = 0;
+  private disposed = false;
+
+  constructor(opts: RendererOptions & { makeWorker?: () => Worker; poolSize?: number } = {}) {
+    this.makeWorker = opts.makeWorker ?? startAnimationWorker;
+    this.reducedMotion = opts.reducedMotion ?? (() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+    this.dpr = opts.dpr ?? (() => globalThis.devicePixelRatio || 1);
+    this.log = opts.log ?? ((event, f) => console.warn(event, f));
+    this.pool = new Array<Worker | null>(Math.max(1, opts.poolSize ?? 2)).fill(null);
+  }
+
+  play(r: PlayRequest): PlayHandle | null {
+    if (this.disposed || this.reducedMotion()) return null;
+    if (r.size === 'small' && this.count('small') >= SMALL_CAP) {
+      this.refused++;
+      return null;
+    }
+    // One big group at a time: a new long press replaces the running one; its own effect + activate run together.
+    if (r.size === 'big') {
+      for (const p of [...this.plays.values()]) {
+        if (p.size === 'big' && (r.group === undefined || p.group !== r.group)) this.stopPlay(p);
+      }
+    }
+
+    const worker = this.pickWorker();
+    if (!worker) return this.fail('worker-start');
+
+    const dpr = this.dpr();
+    const width = Math.round(r.width * dpr);
+    const height = Math.round(r.height * dpr);
+    const canvas = document.createElement('canvas');
+    canvas.style.width = `${r.width}px`;
+    canvas.style.height = `${r.height}px`;
+    canvas.width = width;
+    canvas.height = height;
+    r.host.append(canvas);
+    const id = ++this.lastId;
+    try {
+      const offscreen = canvas.transferControlToOffscreen();
+      const msg: WorkerRequest = { type: 'play', id, canvas: offscreen, src: r.src, width, height, dpr, loop: r.loop };
+      worker.postMessage(msg, [offscreen]);
+    } catch {
+      // A canvas that was already transferred, or a worker that cannot take it: no animation, the static image stays.
+      canvas.remove();
+      return this.fail('transfer');
+    }
+
+    let resolve!: (result: PlayResult) => void;
+    const done = new Promise<PlayResult>((res) => { resolve = res; });
+    const play: Play = {
+      id, worker, size: r.size, group: r.group, canvas,
+      settle: (result) => {
+        if (this.plays.get(id) !== play) return;
+        this.plays.delete(id);
+        canvas.remove();
+        resolve(result);
+      },
+    };
+    this.plays.set(id, play);
+    return { stop: () => this.stopPlay(play), done };
+  }
+
+  stats(): RendererStats {
+    return { small: this.count('small'), big: this.count('big'), refused: this.refused, failed: this.failed };
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    for (const p of [...this.plays.values()]) p.settle({ outcome: 'stopped', frames: 0, ms: 0 });
+    for (const w of this.pool) w?.terminate();
+    this.pool.fill(null);
+  }
+
+  private count(size: PlayRequest['size']): number {
+    let n = 0;
+    for (const p of this.plays.values()) if (p.size === size) n++;
+    return n;
+  }
+
+  // The slot is freed at once (unmount, replaced big group); a late reply for this id is then ignored.
+  private stopPlay(p: Play) {
+    if (this.plays.get(p.id) !== p) return;
+    p.worker.postMessage({ type: 'stop', id: p.id } satisfies WorkerRequest);
+    p.settle({ outcome: 'stopped', frames: 0, ms: 0 });
+  }
+
+  private pickWorker(): Worker | null {
+    const slot = this.next % this.pool.length;
+    let worker = this.pool[slot];
+    if (!worker) {
+      try {
+        worker = this.makeWorker();
+      } catch {
+        // A refused Trusted Types policy or worker URL throws here; the play falls back instead of throwing into a tap.
+        return null;
+      }
+      const started = worker;
+      started.onmessage = (event: MessageEvent<unknown>) => {
+        const parsed = WorkerReply.safeParse(event.data);
+        if (!parsed.success) return;
+        const reply = parsed.data;
+        const play = this.plays.get(reply.id);
+        if (!play || play.worker !== started) return;
+        if (reply.type === 'ended') play.settle({ outcome: 'ended', frames: reply.frames, ms: reply.ms });
+        else this.failPlay(play, reply.reason);
+      };
+      // A dead worker never answers: fail its plays and let the next play on this slot start a fresh one.
+      const failAll = () => {
+        started.terminate();
+        if (this.pool[slot] === started) this.pool[slot] = null;
+        for (const p of [...this.plays.values()]) if (p.worker === started) this.failPlay(p, 'worker-error');
+      };
+      started.onerror = failAll;
+      started.onmessageerror = failAll;
+      this.pool[slot] = started;
+    }
+    this.next++;
+    return worker;
+  }
+
+  private failPlay(p: Play, reason: string) {
+    this.fail(reason);
+    p.settle({ outcome: 'failed', frames: 0, ms: 0 });
+  }
+
+  // Counted every time, logged once per reason: a missing file would otherwise log on every hover.
+  private fail(reason: string): null {
+    this.failed++;
+    if (!this.logged.has(reason)) {
+      this.logged.add(reason);
+      this.log('reaction-anim-failed', { reason });
+    }
+    return null;
+  }
+}
