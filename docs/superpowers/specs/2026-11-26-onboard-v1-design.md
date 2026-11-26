@@ -273,6 +273,14 @@ Sender rules: only REACT events save to the DB. The ACK only stops resending and
     - The badge is per chat: the number of my messages with an unread reaction.
     - The reaction READ is a `REACT_READ{conv_id, server_id, rev}` frame. The server writes a `react_read` update to my own log only, so my other devices clear it.
     - The chat's "Mark all read" sends REACT_READ for each one.
+13. **Groups are capped at 50 members** (the user decided, 26 Nov). Change `conv_members_admit`, seed data and the sim/load tools to 50. Each message writes at most 50 update rows.
+14. **Custom reacts (`react_uploads`)**: the user decided on 26 Nov, "can chunk and upload more, why need ≤ 512".
+    - Upload: the bytes go through the existing chunked media upload (`POST /media` → `PUT /media/{id}/chunks/{n}` → `complete`), with the same size limit as attachments and no extra cap.
+    - Formats: PNG, GIF and Lottie JSON.
+    - Processing: sha256 dedupe (the server skips a known hash), a format check, and a still image (`static_path`).
+    - Rejected reasons: `bad_format` and `too_big`, the latter only above the media limit.
+    - Visibility: everyone in a chat where the react is used can see and download it.
+    - Replace: `rev` + 1, so old messages show the new version, as the ERD says.
 12. **Server schema during the stack:** PRs 2–6 edit `001_init.sql` in place and drop the dev Postgres volume, under the same one-time wipe approval. Nothing outside local dev runs this DB.
 
 ## 9. Left to the builder
