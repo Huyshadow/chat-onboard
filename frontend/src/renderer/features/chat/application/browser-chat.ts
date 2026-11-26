@@ -8,8 +8,9 @@ export type BrowserAction =
   | { type: 'sendFile'; file: File; body: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'retry'; clientMsgId: string }
-  | { type: 'react'; convId: number; seq: number; reactId: string }
+  | { type: 'react'; convId: number; seq: number; reactId: string; effect?: 'big' }
   | { type: 'clearReacts'; convId: number; seq: number }
+  | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
   | { type: 'signOut' };
 
 /** How much of an upload the Worker has sent; the same shape the thread draws a bar from. */
@@ -123,7 +124,38 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
       publish();
     },
     async act(action) {
-      if (working || disposed) return false;
+      if (disposed) return false;
+      // A receiver play's mark (spec 5.6) has its own path: fire and forget, never refused for a running action,
+      // and never shown (no busy, no error). Its answer is not applied: the Worker's `messageReacts` post carries
+      // the change, and a late snapshot must not replace a newer one. A refused mark may play once more later.
+      if (action.type === 'markReactionPlayed') {
+        void deps.access.action(action, selected).catch(() => undefined);
+        return true;
+      }
+      // A tap is best effort, like the desktop's: never refused for a running action and never busy, so a quick run
+      // of taps does not flip every row's picker and the composer on each one. Its answer is applied, as that is
+      // when the page sees the Worker's `messageReacts`, unless the reader has moved to another conversation.
+      if (action.type === 'react' || action.type === 'clearReacts') {
+        const started = selected;
+        if (error !== null) {
+          error = null;
+          publish();
+        }
+        try {
+          const next = await deps.access.action(action, selected);
+          if (disposed || selected !== started) return true;
+          apply(next);
+          outage = null;
+          publish();
+          return true;
+        } catch (err) {
+          if (disposed) return false;
+          error = message(err, 'Chat request failed.');
+          publish();
+          return false;
+        }
+      }
+      if (working) return false;
       let wire: ChatViewAction;
       if (action.type === 'send') {
         if (selected === undefined) return false;

@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createLottiePlayer, type LottieAnimation, type LottieConfig } from '../../src/renderer/features/chat/adapters/reaction-anim/lottie-player';
+import type { WorkerReply, WorkerRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/protocol';
+
+type Listener = (event: { type: string; error?: Error }) => void;
+
+/** Stands in for dotlottie-web's `DotLottie`: loads on the next microtask (or fails), records every setFrame. */
+class FakeLottie implements LottieAnimation {
+  static made: FakeLottie[] = [];
+  static failLoad = false;
+  readonly frames: number[] = [];
+  readonly listeners = new Map<string, Listener[]>();
+  destroyed = false;
+  isLoaded = false;
+  constructor(readonly config: LottieConfig, readonly totalFrames = 60, readonly duration = 1) {
+    FakeLottie.made.push(this);
+    void Promise.resolve().then(() => {
+      if (FakeLottie.failLoad) return this.emit('loadError', new Error('bad json'));
+      this.isLoaded = true;
+      this.emit('load');
+    });
+  }
+  setFrame(frame: number) {
+    if (this.destroyed) throw new Error('setFrame after destroy');
+    this.frames.push(frame);
+  }
+  addEventListener(type: string, listener: Listener) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  destroy() {
+    this.destroyed = true;
+  }
+  private emit(type: string, error?: Error) {
+    for (const l of this.listeners.get(type) ?? []) l({ type, error });
+  }
+}
+
+const ok = (text: string) => ({ ok: true, status: 200, text: async () => text });
+
+function setup(opts: { create?: (c: LottieConfig) => LottieAnimation } = {}) {
+  const replies: WorkerReply[] = [];
+  const fetch = vi.fn(async (_src: string) => ok('{"v":"5.7"}'));
+  const player = createLottiePlayer({
+    create: opts.create ?? ((config) => new FakeLottie(config)),
+    fetch,
+    post: (reply) => replies.push(reply),
+    now: () => Date.now(),
+  });
+  const canvas = () => ({ width: 0, height: 0 }) as unknown as OffscreenCanvas;
+  const play = (id: number, over: Partial<Extract<WorkerRequest, { type: 'play' }>> = {}) =>
+    player.handle({ type: 'play', id, canvas: canvas(), src: '/a/hover.json', width: 60, height: 60, dpr: 2, loop: false, ...over });
+  return { replies, fetch, player, play };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  FakeLottie.made = [];
+  FakeLottie.failLoad = false;
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('reaction lottie worker', () => {
+  it('plays a 1 s file at 60 fps and reports the frames drawn', async () => {
+    const { replies, play } = setup();
+    play(1, { width: 120, height: 90 });
+    await vi.advanceTimersByTimeAsync(1100);
+
+    const anim = FakeLottie.made[0]!;
+    expect(anim.config).toMatchObject({ data: '{"v":"5.7"}', autoplay: false, loop: false });
+    expect(anim.config.canvas).toMatchObject({ width: 120, height: 90 });
+    expect(anim.frames.length).toBeGreaterThanOrEqual(58);
+    expect(anim.frames.length).toBeLessThanOrEqual(62);
+    expect(anim.frames[0]).toBe(0);
+    expect(anim.frames.at(-1)).toBe(59);
+    // Frames advance with elapsed time at the file's own rate (60 fps): one file frame per drawn frame.
+    expect(anim.frames[30]).toBeCloseTo(30, 0);
+    expect(replies).toHaveLength(1);
+    const ended = replies[0]!;
+    expect(ended).toMatchObject({ type: 'ended', id: 1 });
+    if (ended.type !== 'ended') throw new Error('unreachable');
+    expect(ended.frames).toBe(anim.frames.length);
+    expect(ended.ms).toBeGreaterThanOrEqual(980);
+    expect(ended.ms).toBeLessThanOrEqual(1050);
+    expect(anim.destroyed).toBe(true);
+  });
+
+  it('same src fetched once', async () => {
+    const { replies, fetch, play } = setup();
+    play(1);
+    play(2);
+    await vi.advanceTimersByTimeAsync(10);
+    play(3);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(replies.map((r) => [r.type, r.id]).sort()).toEqual([['ended', 1], ['ended', 2], ['ended', 3]]);
+  });
+
+  it('a failed fetch reports failed and is not cached', async () => {
+    const { replies, fetch, play } = setup();
+    fetch.mockResolvedValueOnce({ ok: false, status: 404, text: async () => '' });
+    play(1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(replies).toEqual([{ type: 'failed', id: 1, reason: expect.stringContaining('404') }]);
+    play(2);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(replies[1]).toMatchObject({ type: 'ended', id: 2 });
+  });
+
+  it('DotLottie throws → failed', async () => {
+    const { replies, play } = setup({ create: () => { throw new Error('no wasm'); } });
+    play(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(replies).toEqual([{ type: 'failed', id: 1, reason: expect.stringContaining('no wasm') }]);
+  });
+
+  it('loadError → failed and destroyed', async () => {
+    FakeLottie.failLoad = true;
+    const { replies, play } = setup();
+    play(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(replies).toEqual([{ type: 'failed', id: 1, reason: expect.stringContaining('bad json') }]);
+    expect(FakeLottie.made[0]!.destroyed).toBe(true);
+  });
+
+  it('setFrame throws mid-play → failed and destroyed', async () => {
+    const { replies, play } = setup();
+    play(1);
+    await vi.advanceTimersByTimeAsync(200);
+    const anim = FakeLottie.made[0]!;
+    anim.setFrame = () => { throw new Error('render broke'); };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(replies).toEqual([{ type: 'failed', id: 1, reason: expect.stringContaining('render broke') }]);
+    expect(anim.destroyed).toBe(true);
+  });
+
+  it('loop restarts until stop, then stop answers ended with the frames drawn', async () => {
+    const { replies, player, play } = setup();
+    play(7, { loop: true });
+    await vi.advanceTimersByTimeAsync(2500);
+    const anim = FakeLottie.made[0]!;
+    expect(replies).toEqual([]);
+    expect(anim.frames.filter((f) => f === 0).length).toBeGreaterThanOrEqual(2);
+    player.handle({ type: 'stop', id: 7 });
+    expect(anim.destroyed).toBe(true);
+    const drawn = anim.frames.length;
+    expect(drawn).toBeGreaterThanOrEqual(145);
+    expect(drawn).toBeLessThanOrEqual(155);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toMatchObject({ type: 'ended', id: 7, frames: drawn });
+    if (replies[0]!.type !== 'ended') throw new Error('unreachable');
+    expect(replies[0]!.ms).toBeGreaterThanOrEqual(2450);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(anim.frames.length).toBe(drawn);
+    expect(replies).toHaveLength(1);
+  });
+
+  it('stop before the file loads → ended with 0 frames, nothing drawn later', async () => {
+    const { replies, player, play } = setup();
+    play(1);
+    player.handle({ type: 'stop', id: 1 });
+    expect(replies).toEqual([{ type: 'ended', id: 1, frames: 0, ms: 0 }]);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(replies).toHaveLength(1);
+    for (const anim of FakeLottie.made) {
+      expect(anim.frames).toEqual([]);
+      expect(anim.destroyed).toBe(true);
+    }
+  });
+
+  it('stop of an unknown id still answers ended, so the page never waits', () => {
+    const { replies, player } = setup();
+    player.handle({ type: 'stop', id: 42 });
+    expect(replies).toEqual([{ type: 'ended', id: 42, frames: 0, ms: 0 }]);
+  });
+
+  it('ignores malformed messages', () => {
+    const { replies, player } = setup();
+    player.handle({ type: 'nope' });
+    player.handle(null);
+    expect(replies).toEqual([]);
+  });
+});

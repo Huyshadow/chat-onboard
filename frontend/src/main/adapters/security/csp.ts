@@ -4,7 +4,9 @@ import { originOf } from './origins';
 
 export function buildCsp(opts: { devServerUrl?: string | undefined }): string {
   const dev = opts.devServerUrl ? originOf(opts.devServerUrl) : null;
-  const script = ["'self'"];
+  // 'wasm-unsafe-eval' lets the reaction animation worker compile the bundled ThorVG wasm (same origin, via
+  // connect-src 'self'); it does not allow eval() or new Function().
+  const script = ["'self'", "'wasm-unsafe-eval'"];
   const style = ["'self'"];
   const connect = ["'self'"];
   if (dev) {

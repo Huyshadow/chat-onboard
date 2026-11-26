@@ -8,7 +8,7 @@ export interface StoreSnapshot {
   messages: Map<string, MessageReacts>;
 }
 
-export type WriteKind = 'applyChanges' | 'applySnapshots';
+export type WriteKind = 'applyChanges' | 'applySnapshots' | 'markPlayed';
 
 /**
  * The react engine's store: its confirmed state in memory, with the DAL's atomicity rules (the runtime writes it
@@ -25,6 +25,8 @@ export interface FrameStore {
   applyChanges(convId: string, changes: ReactChange[], nextCursor: number, force?: boolean): boolean;
   /** History sets: each replaces a message's reacts when newer than its last one. */
   applySnapshots(convId: string, snapshots: ReactSnapshot[]): boolean;
+  /** The receiver played the message's reacts through `rev` (spec 5.6): its played revision keeps the max. */
+  markPlayed(convId: string, messageSeq: number, rev: number): boolean;
   failWrites(match: (kind: WriteKind) => boolean): void;
 }
 
@@ -60,6 +62,12 @@ export function createFrameStore(initial: Partial<StoreSnapshot> = {}): FrameSto
     applySnapshots(convId, snapshots) {
       if (refuse('applySnapshots')) return false;
       for (const s of snapshots) applySnapshot(reactsOf(messageKey(convId, s.seq)), s);
+      return true;
+    },
+    markPlayed(convId, messageSeq, rev) {
+      if (refuse('markPlayed')) return false;
+      const m = reactsOf(messageKey(convId, messageSeq));
+      m.playedRev = Math.max(m.playedRev, rev);
       return true;
     },
     failWrites(match) {

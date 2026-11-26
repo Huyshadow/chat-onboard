@@ -79,6 +79,99 @@ describe('browser chat coordinator', () => {
     expect(f.actions).toHaveLength(1);
   });
 
+  it('markReactionPlayed while a tap is in flight is still delivered', async () => {
+    const f = fixture();
+    const tapping = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
+    expect(await f.coordinator.act({ type: 'markReactionPlayed', convId: 1, seq: 2, rev: 4 })).toBe(true);
+    expect(f.actions.map((a) => a.action)).toEqual([
+      { type: 'react', convId: 1, seq: 1, reactId: 'r-1' },
+      { type: 'markReactionPlayed', convId: 1, seq: 2, rev: 4 },
+    ]);
+    // Fire and forget: the tap finishes on its own, whenever the mark is answered or refused.
+    f.actions[1]!.reply.reject(new Error('Reactions are not available.'));
+    f.actions[0]!.reply.resolve(online([1]));
+    expect(await tapping).toBe(true);
+    // A tap right after the mark is not refused either: the mark never holds the queue.
+    const marking = f.coordinator.act({ type: 'markReactionPlayed', convId: 1, seq: 3, rev: 5 });
+    const second = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
+    f.actions[3]!.reply.resolve(online([1]));
+    expect(await second).toBe(true);
+    expect(await marking).toBe(true);
+  });
+
+  it('markReactionPlayed never shows the picker busy', async () => {
+    const f = fixture();
+    const before = f.views.length;
+    await f.coordinator.act({ type: 'markReactionPlayed', convId: 1, seq: 2, rev: 4 });
+    f.actions[0]!.reply.resolve(online([1], 'late'));
+    await tick();
+    // Nothing is published for it: not busy, no error, and its late answer does not replace the page's snapshot.
+    expect(f.views.slice(before).some((v) => v.busy)).toBe(false);
+    expect(f.views).toHaveLength(before);
+    // A refused mark shows no error either.
+    await f.coordinator.act({ type: 'markReactionPlayed', convId: 1, seq: 2, rev: 5 });
+    f.actions[1]!.reply.reject(new Error('Reactions are not available.'));
+    await tick();
+    expect(f.views).toHaveLength(before);
+  });
+
+  it('a quick run of taps is never busy and none is refused, so rows and the composer stay as they are', async () => {
+    const f = fixture();
+    f.coordinator.selectConversation(1);
+    const before = f.views.length;
+    const taps = [
+      f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' }),
+      f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' }),
+      f.coordinator.act({ type: 'clearReacts', convId: 1, seq: 1 }),
+    ];
+    expect(f.actions).toHaveLength(3);
+    // Nothing is published until an answer comes, and no view is ever busy.
+    expect(f.views).toHaveLength(before);
+    for (const a of f.actions) a.reply.resolve(online([1], 'reacted'));
+    expect(await Promise.all(taps)).toEqual([true, true, true]);
+    expect(f.views.slice(before).some((v) => v.busy)).toBe(false);
+    expect(f.last().snapshot.messages[0]?.body).toBe('reacted');
+  });
+
+  it('a tap while a send runs is delivered, and the send stays busy', async () => {
+    const f = fixture();
+    f.coordinator.selectConversation(1);
+    const sending = f.coordinator.act({ type: 'send', body: 'hi' });
+    const tapping = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
+    expect(f.actions.map((a) => a.action.type)).toEqual(['send', 'react']);
+    f.actions[1]!.reply.resolve(online([1]));
+    expect(await tapping).toBe(true);
+    expect(f.last().busy).toBe(true);
+    f.actions[0]!.reply.resolve(online([1]));
+    await sending;
+    expect(f.last().busy).toBe(false);
+  });
+
+  it('a refused tap shows its error; the next tap clears it', async () => {
+    const f = fixture();
+    f.coordinator.selectConversation(1);
+    const tapping = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
+    f.actions[0]!.reply.reject(new Error('E_RATE_LIMITED'));
+    expect(await tapping).toBe(false);
+    expect(f.last().error).toBe('copy:E_RATE_LIMITED');
+    const again = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
+    expect(f.last().error).toBeNull();
+    f.actions[1]!.reply.resolve(online([1]));
+    await again;
+  });
+
+  it('a tap answered after the reader moved to another conversation is not applied', async () => {
+    const f = fixture([1, 2]);
+    f.coordinator.selectConversation(1);
+    const tapping = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
+    f.coordinator.selectConversation(2);
+    const before = f.views.length;
+    f.actions[0]!.reply.resolve(online([1], 'old chat'));
+    expect(await tapping).toBe(true);
+    expect(f.views).toHaveLength(before);
+    expect(f.last().selected).toBe(2);
+  });
+
   it('keeps one request key across an uncertain send of the same text, then mints a new one', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);

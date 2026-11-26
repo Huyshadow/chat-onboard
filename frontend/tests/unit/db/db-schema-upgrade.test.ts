@@ -41,7 +41,7 @@ function fixture() {
   return { file, key, open: () => openChatDatabase({ file, key, log }) };
 }
 describe('supported SQLite profile upgrades', () => {
-  it('reopens encrypted v2 history, outbox, IDs and drafts through v5 without import tables', () => {
+  it('reopens encrypted v2 history, outbox, IDs and drafts through v6 without import tables', () => {
     const f = fixture();
     for (let i = 0; i < 2; i++) {
       const db = f.open();
@@ -53,11 +53,11 @@ describe('supported SQLite profile upgrades', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
       expect(raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((r) => r.name)).toEqual(['conv_state', 'conversations', 'drafts', 'ids', 'members', 'message_reacts', 'messages', 'outbox', 'reacts']);
     } finally { raw.close(); }
   });
-  it('reopens a real v3 profile as v5 with data intact and the new columns at their defaults', () => {
+  it('reopens a real v3 profile as v6 with data intact and the new columns at their defaults', () => {
     const f = fixture();
     const v3 = new DatabaseSync(f.file);
     v3.exec('BEGIN; DROP TABLE draft_tombstones; DROP TABLE draft_migration; PRAGMA user_version = 3; COMMIT');
@@ -71,21 +71,56 @@ describe('supported SQLite profile upgrades', () => {
         expect(db.reactions.eventCursor(1)).toBe(0);
         expect(db.reactions.conversations()).toEqual([]);
         expect(db.reactions.reacts()).toEqual([]);
-        expect(db.reactions.messageReacts(1, 1)).toEqual({ rows: [], reactionRev: 0, baseRev: 0 });
+        expect(db.reactions.messageReacts(1, 1)).toEqual({ rows: [], reactionRev: 0, baseRev: 0, playedRev: 0 });
         expect(db.reactions.members(1)).toEqual([]);
       } finally { db.close(); }
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
       // The shared-frame columns are never created.
       expect((raw.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name)).not.toContain('frame_id');
       expect(raw.prepare('SELECT event_cursor FROM conv_state').all()).toEqual([{ event_cursor: 0 }]);
       expect(() => raw.exec("INSERT INTO conversations VALUES (9, 'channel', NULL, NULL, NULL, 1, 0)")).toThrow(/CHECK/);
-      expect(raw.prepare('SELECT reaction_rev, reacts_base_rev FROM messages').all()).toEqual([{ reaction_rev: 0, reacts_base_rev: 0 }]);
+      expect(raw.prepare('SELECT reaction_rev, reacts_base_rev, reaction_played_rev FROM messages').all()).toEqual([{ reaction_rev: 0, reacts_base_rev: 0, reaction_played_rev: 0 }]);
       // A count of 0 is only a clear marker (empty react_key), and a real react needs at least one tap.
       expect(() => raw.exec("INSERT INTO message_reacts VALUES (1, 1, 'tom', 'heart', 0, 1)")).toThrow(/CHECK/);
       expect(() => raw.exec("INSERT INTO message_reacts VALUES (1, 1, 'tom', '', 2, 1)")).toThrow(/CHECK/);
+    } finally { raw.close(); }
+  });
+  it('reopens a real v5 profile as v6: reactions already stored count as played', () => {
+    const f = fixture();
+    const v5 = new DatabaseSync(f.file);
+    // Literal shipped v3..v5 steps, independent of the current upgrade implementation.
+    v5.exec(`BEGIN;
+      DROP TABLE draft_tombstones; DROP TABLE draft_migration;
+      ALTER TABLE conv_state ADD COLUMN event_cursor INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE conversations (conv_id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('direct', 'group')),
+        title_enc BLOB, peer_user TEXT, peer_name_enc BLOB, member_count INTEGER NOT NULL, updated_at REAL NOT NULL);
+      CREATE TABLE reacts (react_id TEXT PRIMARY KEY, react_key TEXT NOT NULL, renderer TEXT NOT NULL,
+        static_path TEXT NOT NULL, animation_path TEXT, sha256 TEXT NOT NULL);
+      ALTER TABLE messages ADD COLUMN reaction_rev INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN reacts_base_rev INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, seq INTEGER NOT NULL, user_id TEXT NOT NULL, react_key TEXT NOT NULL,
+        count INTEGER NOT NULL, rev INTEGER NOT NULL, CHECK ((react_key = '') = (count = 0)), CHECK (count >= 0),
+        PRIMARY KEY (conv_id, seq, user_id, react_key)) WITHOUT ROWID;
+      CREATE TABLE members (conv_id INTEGER NOT NULL, user_id TEXT NOT NULL, name_enc BLOB NOT NULL, PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
+      INSERT INTO message_reacts VALUES (1, 1, 'tom', 'heart', 2, 4);
+      UPDATE messages SET reaction_rev = 4;
+      PRAGMA user_version = 5;
+      COMMIT`);
+    v5.close();
+    for (let i = 0; i < 2; i++) {
+      const db = f.open();
+      try {
+        expect(db.messages('alice', { convId: 1, limit: 10 }).messages[0]).toMatchObject({ seq: 1, body: 'history secret' });
+        expect(db.reactions.messageReacts(1, 1)).toEqual({ rows: [{ userId: 'tom', reactKey: 'heart', count: 2, rev: 4 }], reactionRev: 4, baseRev: 0, playedRev: 4 });
+      } finally { db.close(); }
+    }
+    const raw = new DatabaseSync(f.file);
+    try {
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+      expect(raw.prepare('SELECT reaction_rev, reaction_played_rev FROM messages').all()).toEqual([{ reaction_rev: 4, reaction_played_rev: 4 }]);
     } finally { raw.close(); }
   });
   it('refuses interrupted imports without trusting partial state or changing its marker', () => {

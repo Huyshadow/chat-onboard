@@ -67,15 +67,18 @@ func (f *Frames) Apply(ctx context.Context, a reaction.Actor, op reaction.ReactO
 	}
 	d.EventSeq = seq
 	ev := reaction.EventFor(op, a, d, seq)
-	var reactID, reactKey any // NULL for a clear
+	var reactID, reactKey, effect any // NULL for a clear; effect NULL for a click
 	if ev.Kind == reaction.EventReactionAdded {
 		reactID, reactKey = ev.ReactID, ev.ReactKey
+		if ev.Effect != reaction.EffectTap {
+			effect = ev.Effect
+		}
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device,
-		                                 client_event_id, react_key, react_id, count, delta, reaction_revision, is_noop)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		op.Conv, seq, ev.Kind, op.Seq, a.User, a.Device, op.OpID, reactKey, reactID, ev.Count, ev.Delta, d.Revision, ev.Noop); err != nil {
+		                                 client_event_id, react_key, react_id, count, delta, reaction_revision, is_noop, effect)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		op.Conv, seq, ev.Kind, op.Seq, a.User, a.Device, op.OpID, reactKey, reactID, ev.Count, ev.Delta, d.Revision, ev.Noop, effect); err != nil {
 		return reaction.Decision{}, nil, fmt.Errorf("react event: %w", err)
 	}
 	if d.Code == reaction.Applied {
@@ -113,12 +116,12 @@ func reactState(ctx context.Context, tx pgx.Tx, a reaction.Actor, op reaction.Re
 	var e reaction.Event
 	err = tx.QueryRow(ctx,
 		`SELECT kind, conv_id, message_seq, COALESCE(react_id::text, ''), COALESCE(react_key, ''),
-		        count, delta, reaction_revision, is_noop, event_seq
+		        count, delta, reaction_revision, is_noop, event_seq, COALESCE(effect, '')
 		   FROM observation_events
 		  WHERE actor_user = $1 AND actor_device = $2 AND client_event_id = $3
 		    AND kind IN ('reaction_added', 'reactions_cleared')`,
 		a.User, a.Device, op.OpID).Scan(&e.Kind, &e.Conv, &e.MessageSeq, &e.ReactID, &e.ReactKey,
-		&e.Count, &e.Delta, &e.Revision, &e.Noop, &e.EventSeq)
+		&e.Count, &e.Delta, &e.Revision, &e.Noop, &e.EventSeq, &e.Effect)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
@@ -205,7 +208,8 @@ func (f *Frames) EventsAfter(ctx context.Context, conv, after, through int64, li
 	}
 	rows, err := tx.Query(ctx,
 		`SELECT conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id,
-		        COALESCE(react_id::text, ''), COALESCE(react_key, ''), count, delta, reaction_revision, is_noop
+		        COALESCE(react_id::text, ''), COALESCE(react_key, ''), count, delta, reaction_revision, is_noop,
+		        COALESCE(effect, '')
 		   FROM observation_events
 		  WHERE conv_id = $1 AND event_seq > $2 AND event_seq <= $3
 		  ORDER BY event_seq LIMIT $4`, conv, max(after, pruned), through, limit)
@@ -215,7 +219,7 @@ func (f *Frames) EventsAfter(ctx context.Context, conv, after, through int64, li
 	evs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (reaction.Event, error) {
 		var e reaction.Event
 		err := r.Scan(&e.Conv, &e.EventSeq, &e.Kind, &e.MessageSeq, &e.ActorUser, &e.ActorDevice, &e.OpID,
-			&e.ReactID, &e.ReactKey, &e.Count, &e.Delta, &e.Revision, &e.Noop)
+			&e.ReactID, &e.ReactKey, &e.Count, &e.Delta, &e.Revision, &e.Noop, &e.Effect)
 		return e, err
 	})
 	return evs, high, pruned, err

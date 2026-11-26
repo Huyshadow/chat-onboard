@@ -13,7 +13,7 @@ import {
   type WireOp,
 } from './frame-contract';
 import { messageKey, type FrameStore } from './frame-store';
-import { applyChange as applyChangeTo, applySnapshot as applySnapshotTo, emptyReacts, mergeStored, rowsOf, type MessageReacts } from './react-rows';
+import { applyChange as applyChangeTo, applySnapshot as applySnapshotTo, emptyReacts, mergeStored, rowsOf, unplayedOf, type MessageReacts } from './react-rows';
 
 /** Runs fn once after ms; the returned function cancels it. */
 export type FrameScheduler = (fn: () => void, ms: number) => () => void;
@@ -55,6 +55,11 @@ export interface FrameEngineDeps {
   // RC-30: the events after this conversation's cursor were pruned (the device was away longer than the server
   // keeps them). The engine has moved the cursor past them; the app reloads the counts from message SYNC.
   onEventsPruned?: (convId: string) => void;
+  // Another member's change landed on a message whose stored played revision the engine has not seen (no restore()
+  // or markPlayed this session): the app reads what the device stored for it and calls restore(). Until then the
+  // message shows no unplayed tap, so an old reaction never plays after a restart. Asked on every such change; the
+  // app dedupes.
+  needStored?: (convId: string, messageSeq: number) => void;
   // Mutants for mutants.stress.ts: each switches on one deliberate bug. Unset, the client is correct.
   flags?: Partial<FrameFlags>;
 }
@@ -99,7 +104,7 @@ const THROUGH_UNKNOWN = Number.MAX_SAFE_INTEGER;
 
 /** A queued op, not sent yet: taps on one react of one message sum into one add. */
 type Entry =
-  | { kind: 'add'; convId: string; messageSeq: number; reactId: string; reactKey: string; delta: number }
+  | { kind: 'add'; convId: string; messageSeq: number; reactId: string; reactKey: string; delta: number; effect?: 'big' }
   | { kind: 'clear'; convId: string; messageSeq: number };
 
 /** The op on the wire, waiting for its answer; resent unchanged (same op_id) until it comes. */
@@ -198,6 +203,8 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
   // Refused, per message: cleared by the next tap there.
   let failed = new Set<string>();
   let views = new Map<string, ReactsView>();
+  // Messages whose stored played revision is merged in (restore() or markPlayed ran): only these show unplayed.
+  let known = new Set<string>();
   let syncs = new Map<string, ConvSync>();
   let link: Link | null = null;
   let generation = 0;
@@ -249,7 +256,8 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
       else rows.push({ userId: actor.userId, reactKey, count: taps });
     }
     rows.sort((a, b) => (a.userId === b.userId ? (a.reactKey < b.reactKey ? -1 : 1) : a.userId < b.userId ? -1 : 1));
-    return { rows, revision: m.reactionRev, pending: p.any, failed: failed.has(key) };
+    const unplayed = known.has(key) ? unplayedOf(m, actor.userId) : null;
+    return { rows, revision: m.reactionRev, pending: p.any, failed: failed.has(key), unplayed };
   }
 
   function refresh(convId: string, messageSeq: number) {
@@ -273,10 +281,10 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     const common = { schema_version: 1 as const, op_id: newOpId(), conversation_id: e.convId, message_seq: String(e.messageSeq) };
     return e.kind === 'clear'
       ? { ...common, type: 'REACT_CLEAR' }
-      : { ...common, type: 'REACT_ADD', react_id: e.reactId, delta: String(e.delta) };
+      : { ...common, type: 'REACT_ADD', react_id: e.reactId, delta: String(e.delta), ...(e.effect && { effect: e.effect }) };
   }
 
-  function tap(convId: string, messageSeq: number, reactId: string) {
+  function tap(convId: string, messageSeq: number, reactId: string, effect?: 'big') {
     const reactKey = reactKeyOf(reactId);
     if (reactKey === null) return;
     const lane = laneOf(convId, messageSeq);
@@ -284,8 +292,11 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     // Taps sum into the last queued op when it adds the same react, up to the server's per-op limit; a clear queued
     // after an add stays after it.
     const last = lane.queue.at(-1);
-    if (!flags.noCoalesce && last?.kind === 'add' && last.reactId === reactId && last.delta < KR1.maxDelta) last.delta += 1;
-    else lane.queue.push({ kind: 'add', convId, messageSeq, reactId, reactKey, delta: 1 });
+    // A long press among summed taps makes the whole op a long press: the author plays the big play once.
+    if (!flags.noCoalesce && last?.kind === 'add' && last.reactId === reactId && last.delta < KR1.maxDelta) {
+      last.delta += 1;
+      if (effect) last.effect = effect;
+    } else lane.queue.push({ kind: 'add', convId, messageSeq, reactId, reactKey, delta: 1, ...(effect && { effect }) });
     refresh(convId, messageSeq);
     pump(lane);
   }
@@ -408,15 +419,25 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     return true;
   }
 
-  function applyConfirmed(convId: string, c: ReactChange) {
+  function applyConfirmed(convId: string, c: ReactChange): boolean {
     const key = messageKey(convId, c.seq);
     let m = confirmed.get(key);
     if (!m) {
       m = emptyReacts();
       confirmed.set(key, m);
     }
-    if (flags.perMessageRevision && !flags.downgradeRevision && c.rev <= m.reactionRev) return;
-    applyChangeTo(m, c, flags.downgradeRevision);
+    if (flags.perMessageRevision && !flags.downgradeRevision && c.rev <= m.reactionRev) return false;
+    return applyChangeTo(m, c, flags.downgradeRevision);
+  }
+
+  function markBig(convId: string, messageSeq: number, rev: number) {
+    const m = confirmed.get(messageKey(convId, messageSeq));
+    if (m) m.bigRev = Math.max(m.bigRev, rev);
+  }
+
+  /** Another member changed the message: ask for its stored played revision unless it is already merged in. */
+  function askStored(convId: string, messageSeq: number) {
+    if (!known.has(messageKey(convId, messageSeq))) d.needStored?.(convId, messageSeq);
   }
 
   // ---------------------------------------------------------------- receive path
@@ -518,9 +539,15 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
     sync.retries = 0;
     sync.buffer.delete(seq);
     if (change) {
-      applyConfirmed(sync.convId, change);
+      const changed = applyConfirmed(sync.convId, change);
       const own = e.actor_user_id === actor.userId && e.actor_device_id === actor.deviceId;
       if (flags.autoplayOnCatchup && e.kind === 'reaction_added' && !own) playCalls += 1;
+      // Arrival never plays: a tap by another member only becomes unplayed in the view (spec 5.6). A long press is
+      // kept in memory only, for the play: after a restart it plays as a click.
+      if (changed && change.userId !== actor.userId) {
+        if (change.kind === 'set' && e.effect === 'big') markBig(sync.convId, change.seq, change.rev);
+        askStored(sync.convId, change.seq);
+      }
       refresh(sync.convId, change.seq);
     }
     return true;
@@ -610,6 +637,7 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
   function load() {
     lanes = new Map();
     failed = new Set();
+    known = new Set();
     views = new Map();
     const snap = store.snapshot();
     confirmed = snap.messages;
@@ -674,13 +702,28 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
         confirmed.set(key, m);
       }
       applySnapshotTo(m, snap);
+      if (rows.some((r) => r.userId !== actor.userId)) askStored(convId, messageSeq);
       refresh(convId, messageSeq);
     },
     restore(convId, messageSeq, stored) {
       const key = messageKey(convId, messageSeq);
       const m = confirmed.get(key) ?? emptyReacts();
-      if (!mergeStored(m, stored)) return;
-      confirmed.set(key, m);
+      // Known even when the merge changed nothing: the stored played revision is now in.
+      known.add(key);
+      if (mergeStored(m, stored)) confirmed.set(key, m);
+      if (confirmed.has(key) || views.has(key)) refresh(convId, messageSeq);
+    },
+    markPlayed(convId, messageSeq, rev) {
+      const key = messageKey(convId, messageSeq);
+      // The play already happened: a refused store write still marks it played for this session.
+      store.markPlayed(convId, messageSeq, rev);
+      let m = confirmed.get(key);
+      if (!m) {
+        m = emptyReacts();
+        confirmed.set(key, m);
+      }
+      m.playedRev = Math.max(m.playedRev, rev);
+      known.add(key);
       refresh(convId, messageSeq);
     },
     async ready() {
@@ -693,8 +736,8 @@ export function createFrameEngine(d: FrameEngineDeps): FrameEngine {
       }
       throw new Error('did not catch up');
     },
-    tap(convId, messageSeq, reactId) {
-      tap(convId, messageSeq, reactId);
+    tap(convId, messageSeq, reactId, effect) {
+      tap(convId, messageSeq, reactId, effect);
     },
     clear(convId, messageSeq) {
       clearMine(convId, messageSeq);

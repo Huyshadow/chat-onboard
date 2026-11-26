@@ -36,7 +36,7 @@ function requireChange(c: ReactChange): void {
 const CLEARED = '';
 
 export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, transaction: <T>(work: () => T) => T) {
-  const selectReactState = db.prepare('SELECT reaction_rev, reacts_base_rev FROM messages WHERE conv_id = ? AND seq = ?');
+  const selectReactState = db.prepare('SELECT reaction_rev, reacts_base_rev, reaction_played_rev FROM messages WHERE conv_id = ? AND seq = ?');
   const selectReactRows = db.prepare(
     "SELECT user_id, react_key, count, rev FROM message_reacts WHERE conv_id = ? AND seq = ? AND react_key <> '' ORDER BY user_id, react_key",
   );
@@ -49,6 +49,7 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   const deleteClearedRows = db.prepare("DELETE FROM message_reacts WHERE conv_id = ? AND seq = ? AND user_id = ? AND react_key <> '' AND rev < ?");
   const deleteRowsUpTo = db.prepare('DELETE FROM message_reacts WHERE conv_id = ? AND seq = ? AND rev <= ?');
   const bumpReactionRev = db.prepare('UPDATE messages SET reaction_rev = MAX(reaction_rev, ?) WHERE conv_id = ? AND seq = ?');
+  const raisePlayedRev = db.prepare('UPDATE messages SET reaction_played_rev = MAX(reaction_played_rev, ?) WHERE conv_id = ? AND seq = ?');
   const setBaseRev = db.prepare('UPDATE messages SET reacts_base_rev = ?, reaction_rev = MAX(reaction_rev, ?) WHERE conv_id = ? AND seq = ?');
   const upsertMember = db.prepare(
     'INSERT INTO members (conv_id, user_id, name_enc) VALUES (?, ?, ?) ON CONFLICT (conv_id, user_id) DO UPDATE SET name_enc = excluded.name_enc',
@@ -94,11 +95,17 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
 
   return {
     messageReacts(convId: number, seq: number): MessageReacts | null {
-      const state = selectReactState.get(convId, seq) as { reaction_rev: number; reacts_base_rev: number } | undefined;
+      const state = selectReactState.get(convId, seq) as { reaction_rev: number; reacts_base_rev: number; reaction_played_rev: number } | undefined;
       if (!state) return null;
       const rows = (selectReactRows.all(convId, seq) as unknown as { user_id: string; react_key: string; count: number; rev: number }[])
         .map((r): ReactCount => ({ userId: r.user_id, reactKey: r.react_key, count: r.count, rev: r.rev }));
-      return { rows, reactionRev: state.reaction_rev, baseRev: state.reacts_base_rev };
+      return { rows, reactionRev: state.reaction_rev, baseRev: state.reacts_base_rev, playedRev: state.reaction_played_rev };
+    },
+
+    /** Raises the played revision, never lowers it; a message that is not stored is a no-op. */
+    markReactionPlayed(convId: number, seq: number, rev: number): void {
+      requireRevision(rev);
+      raisePlayedRev.run(rev, convId, seq);
     },
 
     /** One batch of reaction changes and the cursor after it, in one transaction; a cursor of 0 leaves it alone. */

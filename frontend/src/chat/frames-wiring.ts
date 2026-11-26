@@ -142,6 +142,8 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
   // RC-30 reload state, used by reloadReacts below (declared before the engine that calls it).
   const reloading = new Map<number, number>();
   const owed = new Map<number, number>();
+  // Messages whose stored state is read or being read (hydrate below); declared before the engine that asks for it.
+  const hydrated = new Set<string>();
   const engine = createFrameEngine({
     actor: { userId: deps.user, deviceId: deps.device },
     server: link.server,
@@ -151,6 +153,8 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     convIds: [],
     reactKeyOf: (id) => keys.get(id) ?? null,
     onEventsPruned: (convId) => reloadReacts(Number(convId), 0),
+    // Another member changed a message whose stored played revision is not merged in yet (spec 5.6 race guard).
+    needStored: hydrate,
   });
   if (deps.onChange) engine.onReactsChange(deps.onChange);
   // Started but offline: nothing is sent until the socket says HELLO_OK.
@@ -225,17 +229,21 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
 
   // The engine starts each session empty: before a message's first tap or clear, what the device stored for it is
   // merged in, so the tap is shown and summed against every member's counts (desktop and browser alike). The tap
-  // goes at once; the merge follows and keeps the newer of each row by revision.
-  const hydrated = new Set<string>();
+  // goes at once; the merge follows and keeps the newer of each row by revision. The engine also asks for it
+  // (`needStored`) when another member's change lands on a message it has not merged yet: until then the message
+  // shows no unplayed tap. Asked once per message; a message not stored yet is asked again on its next change.
   function hydrate(convId: string, seq: number) {
     const key = `${convId}:${seq}`;
     if (!durable || hydrated.has(key)) return;
     hydrated.add(key);
     durable.messageReacts(Number(convId), seq).then(
       (stored) => {
-        if (!stored) return;
+        if (!stored) {
+          hydrated.delete(key);
+          return;
+        }
         const rows = new Map(stored.rows.map((r) => [rowKey(r.userId, r.reactKey), { ...r }]));
-        engine.restore(convId, seq, { rows, cleared: new Map(), baseRev: stored.baseRev, reactionRev: stored.reactionRev });
+        engine.restore(convId, seq, { rows, cleared: new Map(), baseRev: stored.baseRev, reactionRev: stored.reactionRev, playedRev: stored.playedRev ?? 0, bigRev: 0 });
       },
       (err: unknown) => {
         hydrated.delete(key);
@@ -247,13 +255,20 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
   return {
     engine: {
       ...engine,
-      tap(convId, seq, reactId) {
+      tap(convId, seq, reactId, effect) {
         hydrate(convId, seq);
-        return engine.tap(convId, seq, reactId);
+        return engine.tap(convId, seq, reactId, effect);
       },
       clear(convId, seq) {
         hydrate(convId, seq);
         return engine.clear(convId, seq);
+      },
+      // The pill was seen and its unplayed tap played: the engine stops showing it at once, and the device keeps the
+      // revision so a restart does not play it again. A failed save only means it may play once more next session.
+      markPlayed(convId, seq, rev) {
+        engine.markPlayed(convId, seq, rev);
+        durable?.markReactionPlayed(Number(convId), seq, rev).catch((err: unknown) =>
+          deps.log.warn('chat.react_played_save_failed', { convId: Number(convId), seq, rev, error: String(err) }));
       },
     },
     addConversation,

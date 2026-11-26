@@ -138,12 +138,17 @@ export function createChatSession(deps: SessionDeps): ChatSession {
       case 'react':
         // The engine shows the tap at once and sums fast taps; a session without reacts refuses it.
         if (!s.frames) return { reacted: false };
-        s.frames.tap(String(command.convId), command.seq, command.reactId);
+        s.frames.tap(String(command.convId), command.seq, command.reactId, command.effect);
         return { reacted: true };
       case 'clearReacts':
         if (!s.frames) return { reacted: false };
         s.frames.clear(String(command.convId), command.seq);
         return { reacted: true };
+      case 'markReactionPlayed':
+        // The engine forgets the unplayed tap at once; the device keeps the revision (spec 5.6).
+        if (!s.frames) return { played: false };
+        s.frames.markPlayed(String(command.convId), command.seq, command.rev);
+        return { played: true };
       case 'retry': {
         const attachment = s.engine.outbox.get(command.clientMsgId)?.attachment;
         if (attachment && !attachment.mediaId && s.connected() && !s.mediaAvailable()) return { retried: false };

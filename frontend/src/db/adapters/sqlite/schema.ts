@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export class SchemaError extends Error {
   override name = 'SchemaError';
@@ -46,6 +46,13 @@ CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, seq INTEGER NOT NULL, use
 CREATE TABLE members (conv_id INTEGER NOT NULL, user_id TEXT NOT NULL, name_enc BLOB NOT NULL, PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
 `;
 
+// The newest reaction revision the receiver has played. Reactions already stored count as played, so an upgrade
+// never plays old reactions.
+const V6_DDL = `
+ALTER TABLE messages ADD COLUMN reaction_played_rev INTEGER NOT NULL DEFAULT 0;
+UPDATE messages SET reaction_played_rev = reaction_rev;
+`;
+
 export function applySchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
@@ -58,6 +65,7 @@ export function applySchema(db: DatabaseSync): void {
     if (version < 3) db.exec('DROP TABLE draft_tombstones; DROP TABLE draft_migration');
     if (version < 4) db.exec(V4_DDL);
     if (version < 5) db.exec(V5_DDL);
+    if (version < 6) db.exec(V6_DDL);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

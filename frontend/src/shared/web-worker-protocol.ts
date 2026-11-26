@@ -25,8 +25,9 @@ const WorkerAction = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('discard'), clientMsgId: Text(64) }),
-  z.object({ type: z.literal('react'), convId: Id, seq: Id, reactId: Text(64) }),
+  z.object({ type: z.literal('react'), convId: Id, seq: Id, reactId: Text(64), effect: z.optional(z.literal('big')) }),
   z.object({ type: z.literal('clearReacts'), convId: Id, seq: Id }),
+  z.object({ type: z.literal('markReactionPlayed'), convId: Id, seq: Id, rev: Id }),
   z.object({ type: z.literal('signOut') }),
 ]);
 
@@ -99,6 +100,7 @@ export const FromWorker = z.discriminatedUnion('type', [
         userId: z.string().check(z.maxLength(64)), reactKey: z.string().check(z.maxLength(64)), count: z.number().check(z.int(), z.minimum(1)),
       })).check(z.maxLength(5000)),
       pending: z.boolean(), failed: z.boolean(),
+      unplayed: z.optional(z.nullable(z.object({ reactKey: z.string().check(z.minLength(1), z.maxLength(64)), rev: Id, effect: z.optional(z.literal('big')) }))),
     }),
   }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),

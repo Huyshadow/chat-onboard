@@ -78,6 +78,7 @@ function createFake() {
       receipts: unavailable,
       react: unavailable,
       clearReacts: unavailable,
+      markReactionPlayed: unavailable,
       attach: unavailable,
       saveAttachment: unavailable,
       discard: unavailable,

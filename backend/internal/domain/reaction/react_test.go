@@ -28,6 +28,9 @@ func TestValid(t *testing.T) {
 		{"clear with taps", ReactOp{Kind: OpClear, OpID: "a", Conv: 7, Seq: 42, Delta: 1}, false},
 		{"no op id", add("", 1), false},
 		{"NUL op id", add("a\x00", 1), false},
+		{"long press", ReactOp{Kind: OpAdd, OpID: "a", Conv: 7, Seq: 42, ReactID: heart, Delta: 1, Effect: EffectBig}, true},
+		{"unknown effect", ReactOp{Kind: OpAdd, OpID: "a", Conv: 7, Seq: 42, ReactID: heart, Delta: 1, Effect: "huge"}, false},
+		{"clear with an effect", ReactOp{Kind: OpClear, OpID: "a", Conv: 7, Seq: 42, Effect: EffectBig}, false},
 	} {
 		if got := tc.op.Valid(); got != tc.want {
 			t.Errorf("%s: Valid() = %v, want %v", tc.name, got, tc.want)
@@ -117,5 +120,26 @@ func TestPriorOfANoopClear(t *testing.T) {
 	p := PriorOf(EventFor(op, Actor{User: "tom", Device: "pc"}, d, 5))
 	if p.Op != op || p.Code != Noop || p.Revision != 4 || p.Count != 0 {
 		t.Fatalf("prior = %+v", p)
+	}
+}
+
+func TestEffectRidesTheEventAndNeverTurnsAResendAway(t *testing.T) {
+	op := add("a", 1)
+	op.Effect = EffectBig
+	first := Decide(state(0, 3), op)
+	ev := EventFor(op, Actor{User: "tom", Device: "pc"}, first, 50)
+	if ev.Effect != EffectBig {
+		t.Fatalf("event effect = %q, want %q", ev.Effect, EffectBig)
+	}
+	if p := PriorOf(ev); p.Op.Effect != EffectBig {
+		t.Fatalf("prior effect = %q", p.Op.Effect)
+	}
+	// A row stored without its effect (written before the column) still answers the resend.
+	ev.Effect = ""
+	st := state(1, 4)
+	p := PriorOf(ev)
+	st.Prior = &p
+	if d := Decide(st, op); d.Code != Applied || !d.Replay {
+		t.Fatalf("resend of a long press = %+v, want the first answer", d)
 	}
 }

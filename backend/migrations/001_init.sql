@@ -785,3 +785,16 @@ BEGIN
             CHECK (kind IN ('message_created', 'reaction_added', 'reactions_cleared'));
     END IF;
 END $$;
+
+-- Receiver play (reaction Lottie worker, 25 Nov 2026): how the sender tapped, so the message
+-- author's pill plays what the sender saw. NULL is a click (the tap play), 'big' a long press (the
+-- 160 px play). It only picks an animation: it is not part of the op's dedupe (a resend with
+-- another effect still gets its first answer), and rows written before it read as a click.
+ALTER TABLE observation_events ADD COLUMN IF NOT EXISTS effect text;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'observation_events_effect_check' AND conrelid = 'observation_events'::regclass) THEN
+        ALTER TABLE observation_events ADD CONSTRAINT observation_events_effect_check
+            CHECK (effect IS NULL OR (effect = 'big' AND kind = 'reaction_added'));
+    END IF;
+END $$;

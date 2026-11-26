@@ -55,4 +55,37 @@ describe('multi-react on the desktop', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove my reactions' }));
     await waitFor(() => expect(api.chat.clearReacts).toHaveBeenCalledWith({ convId: 1, seq: 1 }));
   });
+
+  it('my message\'s unplayed tap is marked played through the chat process once its pill is seen', async () => {
+    // Every pill is fully on screen, and the window is visible and focused.
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private readonly cb: IntersectionObserverCallback) {}
+      observe(target: Element) { this.cb([{ target, isIntersecting: true, intersectionRatio: 1 } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return []; }
+    });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    try {
+      signedIn();
+      api.chat.messages.mockResolvedValue(page([msg(1, { mine: true, sender: 'bob', clientMsgId: 'c-1' }), msg(2)]));
+      api.chat.markReactionPlayed.mockResolvedValue(ok({ played: true }));
+      render(<ChatPanel access={desktopAccess()} />);
+      await openConversation(1);
+      // Someone else's message with an unplayed tap is not mine to play.
+      act(() => fakeDesktop.emit('chatMessageReacts', { convId: 1, seq: 2, reacts: { rows: [{ userId: 'carol', reactKey: 'heart', count: 1 }], pending: false, failed: false, unplayed: { reactKey: 'heart', rev: 2 } } }));
+      act(() => fakeDesktop.emit('chatMessageReacts', { convId: 1, seq: 1, reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }], pending: false, failed: false, unplayed: { reactKey: 'heart', rev: 4 } } }));
+      await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 4 }));
+      expect(api.chat.markReactionPlayed).toHaveBeenCalledTimes(1);
+      // A refused mark is silent: an animation never puts up the error line.
+      api.chat.markReactionPlayed.mockResolvedValue({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true } } as never);
+      act(() => fakeDesktop.emit('chatMessageReacts', { convId: 1, seq: 1, reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 3 }], pending: false, failed: false, unplayed: { reactKey: 'heart', rev: 5 } } }));
+      await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 5 }));
+      await act(async () => undefined);
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
 });

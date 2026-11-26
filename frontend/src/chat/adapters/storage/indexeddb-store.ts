@@ -45,7 +45,7 @@ export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionStorage & {
 function openDb(idb: IDBFactory, dbName: string, onVersionChange: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = idb.open(dbName, CHAT_DB_VERSION);
-    request.onupgradeneeded = (event) => upgradeChatDb(request.result, event.oldVersion);
+    request.onupgradeneeded = (event) => upgradeChatDb(request.result, event.oldVersion, request.transaction!);
     let abandoned = false;
     request.onblocked = () => {
       abandoned = true;
@@ -208,8 +208,9 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
       const messages = tx.objectStore('messages');
-      for (const message of captured.messages) {
-        const request = messages.add(message);
+      for (const { reactionRev, ...message } of captured.messages) {
+        // The wire baseline becomes the played revision; the row's own reactionRev starts at 0, as in SQLite.
+        const request = messages.add({ ...message, reactionPlayedRev: reactionRev ?? 0 } satisfies MessageRow);
         // A duplicate [convId, seq] is the first-write-wins case, not a failure: keep the transaction alive.
         request.onerror = (event) => {
           if (request.error?.name !== 'ConstraintError') return;
@@ -334,8 +335,8 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     return done(request(db.transaction(store, 'readonly').objectStore(store)));
   }
 
-  /** The page's messages without the v3 reaction fields, as `readHistory` has always returned them. */
-  const plainMessage = ({ reactionRev: _rev, reactsBaseRev: _base, ...m }: MessageRow): StoredMessage => m;
+  /** The page's messages without the v3/v4 reaction fields, as `readHistory` has always returned them. */
+  const plainMessage = ({ reactionRev: _rev, reactsBaseRev: _base, reactionPlayedRev: _played, ...m }: MessageRow): StoredMessage => m;
 
   function pageReacts(messages: MessageRow[], rows: MessageReactRow[]): Map<number, EngineReacts> {
     const out = new Map<number, EngineReacts>();
@@ -343,7 +344,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       let m = out.get(seq);
       if (!m) {
         const row = messages.find((x) => x.seq === seq);
-        m = { rows: new Map(), cleared: new Map(), baseRev: row?.reactsBaseRev ?? 0, reactionRev: row?.reactionRev ?? 0 };
+        m = { rows: new Map(), cleared: new Map(), baseRev: row?.reactsBaseRev ?? 0, reactionRev: row?.reactionRev ?? 0, playedRev: row?.reactionPlayedRev ?? 0 };
         out.set(seq, m);
       }
       return m;
@@ -438,7 +439,20 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         rows: rows.filter((r) => r.reactKey !== CLEARED).map(({ userId, reactKey, count, rev }) => ({ userId, reactKey, count, rev })),
         reactionRev: row.reactionRev ?? 0,
         baseRev: row.reactsBaseRev ?? 0,
+        playedRev: row.reactionPlayedRev ?? 0,
       };
+    },
+    async markReactionPlayed(convId, seq, rev) {
+      requireRevision(rev);
+      await writeTx(['messages'], (tx) => {
+        const messages = tx.objectStore('messages');
+        const request = messages.get([convId, seq]) as IDBRequest<MessageRow | undefined>;
+        request.onsuccess = () => {
+          const row = request.result;
+          if (row && rev > (row.reactionPlayedRev ?? 0)) messages.put({ ...row, reactionPlayedRev: rev } satisfies MessageRow);
+        };
+        return () => undefined;
+      });
     },
     async applyReactChanges(convId, changes, eventSeq) {
       requireRevision(eventSeq);

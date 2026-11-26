@@ -55,7 +55,16 @@ type ReactOp struct {
 	Seq     int64
 	ReactID string // the catalogue id of the react; empty for a clear
 	Delta   int64  // taps to add; 0 for a clear
+	// Effect is how the taps were made: EffectTap or EffectBig. It only picks the animation the
+	// message author's pill plays, so it is not part of the op's identity (see Decide).
+	Effect string
 }
+
+// Effects of an add: a click, or a long press (the big play).
+const (
+	EffectTap = ""
+	EffectBig = "big"
+)
 
 // Valid reports whether the op is well formed. Anything else is a bad request, never retried.
 func (o ReactOp) Valid() bool {
@@ -64,9 +73,10 @@ func (o ReactOp) Valid() bool {
 	}
 	switch o.Kind {
 	case OpAdd:
-		return o.ReactID != "" && len(o.ReactID) <= maxOpID && o.Delta >= 1 && o.Delta <= MaxDelta
+		return o.ReactID != "" && len(o.ReactID) <= maxOpID && o.Delta >= 1 && o.Delta <= MaxDelta &&
+			(o.Effect == EffectTap || o.Effect == EffectBig)
 	case OpClear:
-		return o.ReactID == "" && o.Delta == 0
+		return o.ReactID == "" && o.Delta == 0 && o.Effect == EffectTap
 	}
 	return false
 }
@@ -127,7 +137,8 @@ type Decision struct {
 // a retry always gets its first answer, even after the sender lost access.
 func Decide(s ReactState, op ReactOp) Decision {
 	if p := s.Prior; p != nil {
-		if p.Op != op {
+		// Effect is left out: a row written before it was stored answers a resend the same way.
+		if !sameOp(op, p.Op) {
 			return Decision{Code: IDReuse}
 		}
 		return Decision{Code: p.Code, Replay: true, EventSeq: p.EventSeq, ReactKey: p.ReactKey, Count: p.Count, Revision: p.Revision}
@@ -153,6 +164,12 @@ func Decide(s ReactState, op ReactOp) Decision {
 		return Decision{Code: Noop, Write: true, ReactKey: key, Count: s.Count, Revision: s.Revision}
 	}
 	return Decision{Code: Applied, Write: true, ReactKey: key, Count: s.Count + accepted, Revision: s.Revision + 1}
+}
+
+// sameOp reports whether two ops ask for the same change, whatever their Effect.
+func sameOp(a, b ReactOp) bool {
+	a.Effect, b.Effect = "", ""
+	return a == b
 }
 
 // Event kinds of a conversation's observation log.
@@ -182,13 +199,14 @@ type Event struct {
 	Delta       int64
 	Revision    int64
 	Noop        bool
+	Effect      string // EffectBig for a long press; empty otherwise
 }
 
 // EventFor is the event a committed op writes: Decide's count and revision, numbered eventSeq.
 func EventFor(op ReactOp, a Actor, d Decision, eventSeq int64) Event {
 	e := Event{Conv: op.Conv, EventSeq: eventSeq, Kind: EventReactionAdded, MessageSeq: op.Seq,
 		ActorUser: a.User, ActorDevice: a.Device, OpID: op.OpID, ReactID: op.ReactID, ReactKey: d.ReactKey,
-		Count: d.Count, Delta: op.Delta, Revision: d.Revision, Noop: d.Code == Noop}
+		Count: d.Count, Delta: op.Delta, Revision: d.Revision, Noop: d.Code == Noop, Effect: op.Effect}
 	if op.Kind == OpClear {
 		e.Kind, e.ReactID, e.ReactKey, e.Count = EventReactionsCleared, "", "", 0
 	}
@@ -197,7 +215,7 @@ func EventFor(op ReactOp, a Actor, d Decision, eventSeq int64) Event {
 
 // PriorOf rebuilds the first answer to an op from its event row: everything an ACK replays.
 func PriorOf(e Event) Prior {
-	p := Prior{Op: ReactOp{Kind: OpAdd, OpID: e.OpID, Conv: e.Conv, Seq: e.MessageSeq, ReactID: e.ReactID, Delta: e.Delta},
+	p := Prior{Op: ReactOp{Kind: OpAdd, OpID: e.OpID, Conv: e.Conv, Seq: e.MessageSeq, ReactID: e.ReactID, Delta: e.Delta, Effect: e.Effect},
 		Code: Applied, EventSeq: e.EventSeq, ReactKey: e.ReactKey, Count: e.Count, Revision: e.Revision}
 	if e.Kind == EventReactionsCleared {
 		p.Op = ReactOp{Kind: OpClear, OpID: e.OpID, Conv: e.Conv, Seq: e.MessageSeq}

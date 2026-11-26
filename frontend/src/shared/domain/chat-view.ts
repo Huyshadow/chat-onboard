@@ -36,6 +36,11 @@ export interface ChatViewReacts {
   rows: { userId: string; reactKey: string; count: number }[];
   pending: boolean;
   failed: boolean;
+  /**
+   * The newest tap by another member this device has not played yet (spec 5.6): the author's page plays it once when
+   * the pill is seen, then sends `markReactionPlayed`. Absent or null: nothing to play (history, or already played).
+   */
+  unplayed?: { reactKey: string; rev: number; effect?: 'big' } | null;
 }
 
 /** How far the other members of a conversation got, the furthest of them: what the status under my last message says. */
@@ -79,6 +84,9 @@ export type ChatViewAction =
   | { type: 'sendFile'; convId: number; body: string; requestKey: string; file: File }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
-  | { type: 'react'; convId: number; seq: number; reactId: string }
+  /** `effect: 'big'`: a long press, so the message author's pill plays the big play too. */
+  | { type: 'react'; convId: number; seq: number; reactId: string; effect?: 'big' }
   | { type: 'clearReacts'; convId: number; seq: number }
+  /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */
+  | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
   | { type: 'signOut' };

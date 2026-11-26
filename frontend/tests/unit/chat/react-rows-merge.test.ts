@@ -2,10 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { applyChange, emptyReacts, mergeStored, rowKey, rowsOf, type MessageReacts } from '../../../src/chat/application/react-rows';
 
 const stored = (rows: { userId: string; reactKey: string; count: number; rev: number }[], over: Partial<MessageReacts> = {}): MessageReacts => ({
-  rows: new Map(rows.map((r) => [rowKey(r.userId, r.reactKey), r])), cleared: new Map(), baseRev: 0, reactionRev: Math.max(0, ...rows.map((r) => r.rev)), ...over,
+  rows: new Map(rows.map((r) => [rowKey(r.userId, r.reactKey), r])), cleared: new Map(), baseRev: 0, reactionRev: Math.max(0, ...rows.map((r) => r.rev)), playedRev: 0, bigRev: 0, ...over,
 });
 
 describe('mergeStored', () => {
+  it('keeps the larger played revision', () => {
+    const m = emptyReacts();
+    expect(mergeStored(m, stored([], { playedRev: 7 }))).toBe(true);
+    expect(mergeStored(m, stored([], { playedRev: 5 }))).toBe(false);
+    expect(m.playedRev).toBe(7);
+  });
+
   it('fills an empty engine copy with what the device stored', () => {
     const m = emptyReacts();
     expect(mergeStored(m, stored([{ userId: 'bob', reactKey: 'heart', count: 3, rev: 5 }]))).toBe(true);

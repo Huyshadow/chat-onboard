@@ -1,6 +1,6 @@
 import type { Logger } from '@platform/logger';
 import {
-  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyReactSnapshots, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
+  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyReactSnapshots, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
   type ChatSnapshot,
 } from '@shared/ipc/dal';
 import type { AnyChannel, ResultOf } from '@shared/ipc/contract';
@@ -101,6 +101,7 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     eventCursor: (convId) => serialize(async () => (await ask(dalEventCursor, { convId })).cursor),
     advanceEventCursor: (convId, eventSeq) => serialize(async () => (await ask(dalAdvanceEventCursor, { convId, eventSeq })).cursor),
     messageReacts: (convId, seq) => serialize(() => ask(dalMessageReacts, { convId, seq })),
+    markReactionPlayed: (convId, seq, rev) => serialize(async () => void (await ask(dalMarkReactionPlayed, { convId, seq, rev }))),
     applyReactChanges: (convId, changes, eventSeq) => serialize(async () => (await ask(dalApplyReactChanges, { convId, changes, eventSeq })).cursor),
     applyReactSnapshots: (convId, snapshots) => serialize(async () => void (await ask(dalApplyReactSnapshots, { convId, snapshots }))),
     upsertMembers: (convId, rows) => serialize(async () => void (await ask(dalUpsertMembers, { convId, rows }))),

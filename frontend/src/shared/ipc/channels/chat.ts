@@ -65,6 +65,8 @@ export const ChatMessageReacts = z
     rows: z.array(z.object({ userId: z.string().min(1).max(64), reactKey: z.string().min(1).max(64), count: z.number().int().positive() }).strict()).max(MAX_REACT_ROWS),
     pending: z.boolean(),
     failed: z.boolean(),
+    // The newest tap by another member not played yet (spec 5.6); only live changes carry it, never a history page.
+    unplayed: z.object({ reactKey: z.string().min(1).max(64), rev: z.number().int().positive(), effect: z.literal('big').optional() }).strict().nullable().optional(),
   })
   .strict();
 export type ChatMessageReacts = z.infer<typeof ChatMessageReacts>;
@@ -283,7 +285,7 @@ export const chatReceipts = defineChannel({
 /** A tap on a react (Zalo PC: every tap counts); the chat process shows it at once and sums fast taps. */
 export const chatReact = defineChannel({
   name: CHANNELS.chatReact,
-  request: z.object({ convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64) }).strict(),
+  request: z.object({ convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64), effect: z.literal('big').optional() }).strict(),
   response: z.object({ reacted: z.boolean() }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
@@ -295,6 +297,16 @@ export const chatClearReacts = defineChannel({
   name: CHANNELS.chatClearReacts,
   request: z.object({ convId: ConvId, seq: z.number().int().positive() }).strict(),
   response: z.object({ reacted: z.boolean() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: ['convId'],
+});
+
+/** The pill of my message was seen and its unplayed tap played through `rev` (spec 5.6): it never plays again. */
+export const chatMarkReactionPlayed = defineChannel({
+  name: CHANNELS.chatMarkReactionPlayed,
+  request: z.object({ convId: ConvId, seq: z.number().int().positive(), rev: z.number().int().positive() }).strict(),
+  response: z.object({ played: z.boolean() }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
   log: ['convId'],

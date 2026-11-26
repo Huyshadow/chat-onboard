@@ -9,7 +9,7 @@ import type { RowActions } from '../features/chat/presentation/components/thread
 import { ThreadHeader } from '../features/chat/presentation/components/thread/ThreadHeader';
 import { useScrollAnchor } from '../features/chat/presentation/hooks/useScrollAnchor';
 import { webMediaUrl } from '../features/chat/presentation/utils/attachment-display';
-import { fromChatViewMessage } from '../features/chat/presentation/utils/thread-message';
+import { fromChatViewMessage, keepUnchanged, type ThreadMessage } from '../features/chat/presentation/utils/thread-message';
 import { chatMessageFor } from '../features/chat/presentation/utils/ui-copy';
 
 export interface ThreadControls {
@@ -51,10 +51,13 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   // Why a pick was turned away before it reached the Worker; the Worker's own refusals show in the shell's alert.
   const [pickError, setPickError] = useState<string | null>(null);
   useEffect(() => setPickError(null), [selected]);
-  const messages = useMemo(
-    () => snapshot.messages.filter((m) => m.convId === selected).map((m) => fromChatViewMessage(m, snapshot.user)),
-    [snapshot.messages, snapshot.user, selected],
-  );
+  // Rows are memoized on their message: an unchanged message keeps last snapshot's object, so a react re-renders one row.
+  const shown = useRef<ReadonlyMap<string, ThreadMessage>>(new Map());
+  const messages = useMemo(() => {
+    const next = keepUnchanged(shown.current, snapshot.messages.filter((m) => m.convId === selected).map((m) => fromChatViewMessage(m, snapshot.user)));
+    shown.current = new Map(next.map((m) => [m.key, m]));
+    return next;
+  }, [snapshot.messages, snapshot.user, selected]);
   // Like the desktop: a reader at the bottom follows new messages; one scrolled up to read stays put.
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
@@ -67,8 +70,9 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   const actions = useMemo<RowActions>(() => ({
     retry: (clientMsgId) => void latestAct.current({ type: 'retry', clientMsgId }),
     discard: (clientMsgId) => void latestAct.current({ type: 'discard', clientMsgId }),
-    react: (convId, seq, reactId) => void latestAct.current({ type: 'react', convId, seq, reactId }),
+    react: (convId, seq, reactId, effect) => void latestAct.current({ type: 'react', convId, seq, reactId, ...(effect && { effect }) }),
     clearReacts: (convId, seq) => void latestAct.current({ type: 'clearReacts', convId, seq }),
+    markReactionPlayed: (convId, seq, rev) => void latestAct.current({ type: 'markReactionPlayed', convId, seq, rev }),
     save: download,
     mediaUrl: webMediaUrl,
     saveLabel: 'Download',

@@ -139,6 +139,7 @@ export async function startReactionHarness(boot: E2EBootstrap): Promise<void> {
     tap: (convId, seq, reactId) => engine.tap(toLocal(convId), seq, reactId),
     clear: (convId, seq) => engine.clear(toLocal(convId), seq),
     reactsOf: (convId, seq) => engine.reactsOf(toLocal(convId), seq),
+    markPlayed: (convId, seq, rev) => engine.markPlayed(toLocal(convId), seq, rev),
     onReactsChange: (l) => engine.onReactsChange((c) => l({ ...c, convId: toRemote(c.convId) })),
     setOnline: (online) => engine.setOnline(online),
     reload: () => engine.reload(),

@@ -1,31 +1,32 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, hueOf } from '../utils/model';
+import { usePillSeen } from '../hooks/use-pill-seen';
+import { ReactIcon } from './ReactIcon';
+import { ReactionLottie } from './ReactionLottie';
 
 /**
- * The six seeded reacts, drawn as static glyphs: what the picker lists until the device keeps a catalogue from the
- * server. Receivers never see an animation (no autoplay, spec step 8).
+ * The six seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
+ * until the device keeps a catalogue from the server. Nothing plays on arrival (spec step 8); the author sees one play when the pill is seen (spec 5.6).
  */
 export const FRAME_REACTS = SEEDED_REACTS;
 
-interface FrameReact { id: string; label: string; glyph: string }
+interface FrameReact { id: string; key: string; label: string }
 
-const glyphByKey = new Map<string, string>(FRAME_REACTS.map((r) => [r.key, r.glyph]));
 const labelOf = (key: string) => key.charAt(0).toUpperCase() + key.slice(1);
-const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
 
 /**
- * The stored react catalogue (REACTS_RESULT), ordered by id. Until there are files to draw, a react shows the glyph
- * of its key; a key without one is drawn as a neutral static frame.
+ * The stored react catalogue (REACTS_RESULT), ordered by id. A react shows its key's `idle.webp`, else the glyph of
+ * its key; a key without either is drawn as a neutral static frame.
  */
 export const FrameCatalogue = createContext<readonly ChatViewReact[] | undefined>(undefined);
 
 function useFrameReacts(): { list: readonly FrameReact[]; byId: ReadonlyMap<string, FrameReact> } {
   const stored = useContext(FrameCatalogue);
   return useMemo(() => {
-    const list = stored?.length ? stored.map((r) => ({ id: r.id, label: labelOf(r.key), glyph: glyphByKey.get(r.key) ?? '◻️' })) : FRAME_REACTS;
+    const list = stored?.length ? stored.map((r) => ({ id: r.id, key: r.key, label: labelOf(r.key) })) : FRAME_REACTS;
     return { list, byId: new Map(list.map((r) => [r.id, r])) };
   }, [stored]);
 }
@@ -38,29 +39,104 @@ function totalsOf(reacts: ChatViewReacts): { key: string; count: number }[] {
 }
 
 const CHIP_ICONS = 3;
+/** CSS px of a react icon on the pill. */
+const CHIP_ICON_PX = 14;
+
+/**
+ * A play my own tap asked for on the pill (spec §5.5): `small` plays Telegram Web's tap (`around` + `center`) on that key's icon, `big` a 112 px play
+ * centred on the pill. A new `nonce` is a new play, even of the same key.
+ */
+export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: number }
+
+/**
+ * Receiver play (spec 5.6): once the pill is seen, the unplayed tap plays what its sender saw: Telegram Web's tap on
+ * the key's icon for a click, the big play over the pill for a long press (`effect: 'big'`). It is marked played as
+ * the play starts (also when the renderer refuses it), so a crash mid-play never plays it again. A revision is played
+ * at most once per mount even before the view drops it. Its nonce is the negative revision, so it never meets one of
+ * my own taps' nonces.
+ */
+function useUnplayedPlay(pill: RefObject<Element | null>, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined) {
+  const unplayed = onSeen ? (reacts.unplayed ?? null) : null;
+  const seen = usePillSeen(pill, unplayed !== null);
+  const [play, setPlay] = useState<ReactFlash | null>(null);
+  const markedRev = useRef(0);
+  const report = useRef(onSeen);
+  report.current = onSeen;
+  const rev = unplayed?.rev ?? 0;
+  const reactKey = unplayed?.reactKey ?? null;
+  const big = unplayed?.effect === 'big';
+  useEffect(() => {
+    if (!seen || reactKey === null || rev <= markedRev.current) return;
+    markedRev.current = rev;
+    setPlay({ reactKey, size: big ? 'big' : 'small', nonce: -rev });
+    report.current?.(rev);
+  }, [seen, reactKey, rev, big]);
+  const done = useCallback(() => setPlay(null), []);
+  return { play, done };
+}
 
 /**
  * A message's reacts on its bubble: the most tapped icons and the sum of everyone's taps (every number on screen is
- * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way.
+ * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way. `flash` plays once per nonce;
+ * if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer }: { reacts: ChatViewReacts; viewer: string | null }) {
+export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight }: {
+  reacts: ChatViewReacts;
+  viewer: string | null;
+  /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
+  flash?: ReactFlash | null;
+  /** Who wrote the message: only its author's page plays an unplayed tap (spec 5.6). */
+  sender?: string;
+  /** The unplayed tap started playing (or could not): mark it played through `rev`. Without it nothing plays. */
+  onUnplayedSeen?(rev: number): void;
+  /** Another member's long press started its big play here: the row puts the message in the spotlight. */
+  onSpotlight?(): void;
+}) {
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
+  const [ended, setEnded] = useState<number | null>(null);
+  const [burstAt, setBurstAt] = useState<{ nonce: number; x: number; y: number } | null>(null);
+  const playing = useUnplayedPlay(chip, reacts, viewer !== null && sender === viewer ? onUnplayedSeen : undefined);
+  const spotlight = useRef(onSpotlight);
+  spotlight.current = onSpotlight;
+  const receivedBig = playing.play?.size === 'big' ? playing.play.nonce : null;
+  useEffect(() => {
+    if (receivedBig !== null) spotlight.current?.();
+  }, [receivedBig]);
   const totals = totalsOf(reacts);
   const total = totals.reduce((n, t) => n + t.count, 0);
+  // My own tap's play first; otherwise the receiver's play of another member's tap.
+  const live = (flash && flash.nonce !== ended ? flash : null) ?? playing.play;
+  const bigNonce = live?.size === 'big' ? live.nonce : null;
+  const drawn = total > 0;
+  // A big play sits on the page's body (the thread's scroll box would clip it), centred where the pill is now.
+  useLayoutEffect(() => {
+    if (bigNonce === null || !chip.current) return;
+    const r = chip.current.getBoundingClientRect();
+    setBurstAt({ nonce: bigNonce, x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  }, [bigNonce, drawn]);
   if (total === 0 && !reacts.failed) return null;
+  const end = (nonce: number) => () => (nonce < 0 ? playing.done() : setEnded(nonce));
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
     <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.failed ? 'failed' : 'confirmed'}>
       {total > 0 && (
         <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
-          {totals.slice(0, CHIP_ICONS).map((t) => <span key={t.key} aria-hidden="true">{glyphOf(t.key)}</span>)}
+          {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
+            ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
+            : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
           <span className="chat-react-total" data-testid="react-total">{total}</span>
         </button>
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
       {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
+      {live?.size === 'big' && burstAt?.nonce === live.nonce && createPortal(
+        <span className="chat-react-burst" data-testid="reaction-burst" aria-hidden="true" style={{ left: `${burstAt.x}px`, top: `${burstAt.y}px` }}>
+          <ReactionLottie key={live.nonce} reactKey={live.reactKey} size={CHIP_ICON_PX} clip="big" onDone={end(live.nonce)} />
+        </span>,
+        document.body,
+      )}
     </span>
   );
 }
@@ -111,7 +187,7 @@ export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewR
             </button>
             {totals.map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} aria-label={`${labelOf(t.key)} ${t.count}`} onClick={() => setTab(t.key)}>
-                <span aria-hidden="true" className="chat-reactions-glyph">{glyphOf(t.key)}</span> <span className="chat-reactions-count">{t.count}</span>
+                <ReactIcon reactKey={t.key} size={20} className="chat-reactions-glyph" /> <span className="chat-reactions-count">{t.count}</span>
               </button>
             ))}
           </div>
@@ -125,7 +201,7 @@ export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewR
                   <span className="chat-reactions-taps">
                     {list.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
                       <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}>
-                        <span aria-hidden="true">{glyphOf(x.key)}</span>{x.count}
+                        <ReactIcon reactKey={x.key} size={16} />{x.count}
                       </span>
                     ))}
                   </span>
@@ -146,21 +222,58 @@ interface ReactPickerProps {
   mine: boolean;
   /** My most tapped react on the message: the like button shows it, as Zalo PC does. */
   myKey?: string;
-  onTap(reactId: string): void;
+  /** One tap; `big` for a long press, which the message author's pill plays big too. */
+  onTap(reactId: string, effect?: 'big'): void;
   onClear(): void;
+  /** A tap was sent from the picker: `small` for a click, `big` for a long press. The row plays it on the pill. */
+  onPlayed?(reactKey: string, size: 'small' | 'big'): void;
 }
+
+/** Holding a choice this long sends one tap with the big play (spec §5.5). */
+const LONG_PRESS_MS = 500;
+/** How long the bar plays out after a long press before it closes; matches `chat-frame-out` in thread.css. */
+const CLOSE_MS = 220;
 
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
- * so taps can follow each other (the engine sums them). Hovering or focusing a choice plays it on this device only;
- * nothing is sent until it is picked. A press anywhere outside it, or Escape, closes it.
+ * so taps can follow each other (the engine sums them). Each time it opens, every choice plays its hover clip once. Hovering or focusing a choice loops its hover play on this
+ * device only; nothing is sent until it is picked. A click sends a tap with a small play on the pill; a held
+ * choice grows, and at 500 ms it sends one tap and the big play shows over the pill while the choice keeps growing
+ * and the bar fades out.
+ * Leaving the choice (or a cancelled press) before then sends nothing. A press anywhere outside it, or Escape, closes it.
  */
-export function FramePicker({ disabled, mine, myKey, onTap, onClear }: ReactPickerProps) {
+export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
+  // The choice being held: it grows until the long press fires.
+  const [holding, setHolding] = useState<string | null>(null);
+  // The long-pressed choice while the bar plays out: it keeps growing and fades, the rest of the bar fades, then closes.
+  const [launch, setLaunch] = useState<string | null>(null);
+  // Each time the bar opens, every choice plays its hover clip once; a choice leaves this set when its play ends or
+  // the pointer takes it over.
+  const [intro, setIntro] = useState<ReadonlySet<string>>(() => new Set());
   const { list } = useFrameReacts();
+  const endIntro = (id: string) => setIntro((s) => {
+    if (!s.has(id)) return s;
+    const next = new Set(s);
+    next.delete(id);
+    return next;
+  });
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const press = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelPress = () => {
+    if (press.current !== null) clearTimeout(press.current);
+    press.current = null;
+    setHolding(null);
+  };
+  const cancelClosing = () => {
+    if (closing.current !== null) clearTimeout(closing.current);
+    closing.current = null;
+    setLaunch(null);
+  };
+  useEffect(() => () => { cancelPress(); cancelClosing(); }, []);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
@@ -182,21 +295,55 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear }: ReactPick
     // Zalo PC: a round like button on the bubble's bottom corner, shown while the message is hovered or focused.
     <span ref={root} className="chat-frame-picker" data-open={open || undefined}>
       <button ref={trigger} type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
-        disabled={disabled} onClick={() => setOpen((o) => !o)}>
-        {myKey ? <span aria-hidden="true">{glyphOf(myKey)}</span> : <svg viewBox="0 0 16 16" aria-hidden="true">
+        disabled={disabled} onClick={() => {
+          // Set with the opening itself (not in an effect after it): one render opens the bar and starts the plays.
+          cancelClosing();
+          if (!open) setIntro(new Set(list.map((r) => r.id)));
+          setOpen(!open);
+        }}>
+        {myKey ? <ReactIcon reactKey={myKey} size={14} /> : <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M5 7.2 7.6 2.3c.9 0 1.6.8 1.4 1.7L8.6 6.2h3.6c.9 0 1.6.9 1.4 1.8l-1 4.6c-.2.7-.8 1.2-1.5 1.2H5Z" />
           <path d="M2.4 7.2H5v6.6H2.4Z" />
         </svg>}
       </button>
       {open && (
-        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu">
+        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-closing={launch !== null || undefined}>
           {list.map((r) => (
             <button key={r.id} type="button" role="menuitem" aria-label={r.label}
               data-playing={playing === r.id || undefined}
-              onPointerEnter={() => setPlaying(r.id)} onPointerLeave={() => setPlaying(null)}
-              onFocus={() => setPlaying(r.id)} onBlur={() => setPlaying(null)}
-              onClick={() => onTap(r.id)}>
-              <span aria-hidden="true">{r.glyph}</span>
+              data-holding={holding === r.id || undefined}
+              data-launch={launch === r.id || undefined}
+              onPointerEnter={() => { endIntro(r.id); setPlaying(r.id); }}
+              onPointerLeave={() => { cancelPress(); setPlaying(null); }}
+              onFocus={() => { endIntro(r.id); setPlaying(r.id); }} onBlur={() => setPlaying(null)}
+              onPointerDown={() => {
+                cancelPress();
+                setHolding(r.id);
+                press.current = setTimeout(() => {
+                  press.current = null;
+                  setHolding(null);
+                  setPlaying(null);
+                  onTap(r.id, 'big');
+                  onPlayed?.(r.key, 'big');
+                  // The bar gives way to the big play: the choice keeps growing as the bar fades (it takes no pointer
+                  // meanwhile, so the release's click lands on no choice), then it closes.
+                  setLaunch(r.id);
+                  closing.current = setTimeout(() => {
+                    closing.current = null;
+                    setLaunch(null);
+                    setOpen(false);
+                    trigger.current?.focus({ preventScroll: true });
+                  }, CLOSE_MS);
+                }, LONG_PRESS_MS);
+              }}
+              onPointerUp={cancelPress} onPointerCancel={cancelPress}
+              onClick={() => {
+                cancelPress();
+                onTap(r.id);
+                onPlayed?.(r.key, 'small');
+              }}>
+              <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
+                loop={playing === r.id} onDone={playing === r.id ? undefined : () => endIntro(r.id)} />
             </button>
           ))}
           {mine && (

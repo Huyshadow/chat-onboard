@@ -26,6 +26,7 @@ export const StoredMessage = z
     ts: z.number(),
     attachment: StoredAttachment.optional(),
     clientMsgId: ClientMsgId.optional(),
+    reactionRev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict() satisfies z.ZodType<StoredMessage>;
 export type StoredMessage = DomainStoredMessage;
@@ -130,6 +131,7 @@ export const MessageReacts = z
     rows: z.array(z.object({ userId: UserId, reactKey: ReactKey, count: TapCount, rev: Revision }).strict()).max(MAX_REACT_ROWS),
     reactionRev: Revision,
     baseRev: Revision,
+    playedRev: Revision.optional(),
   })
   .strict() satisfies z.ZodType<DomainMessageReacts>;
 
@@ -148,6 +150,8 @@ const dalChannel = <const Name extends `dal:${string}`, Req extends z.ZodType, R
 export const dalEventCursor = dalChannel('dal:eventCursor', z.object({ convId: ConvId }).strict(), z.object({ cursor: Revision }).strict());
 export const dalAdvanceEventCursor = dalChannel('dal:advanceEventCursor', z.object({ convId: ConvId, eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
 export const dalMessageReacts = dalChannel('dal:messageReacts', MessageAt, MessageReacts.nullable());
+export const dalMarkReactionPlayed = dalChannel('dal:markReactionPlayed',
+  z.object({ convId: ConvId, seq: z.number().int().positive(), rev: Revision }).strict(), z.object({ saved: z.literal(true) }).strict());
 export const dalApplyReactChanges = dalChannel('dal:applyReactChanges',
   z.object({ convId: ConvId, changes: z.array(ReactChangeWire).max(1000), eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
 export const dalApplyReactSnapshots = dalChannel('dal:applyReactSnapshots',
@@ -163,7 +167,7 @@ export const dalReacts = dalChannel('dal:reacts', z.undefined(), z.array(ReactRe
 export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
   dalEventCursor, dalAdvanceEventCursor,
-  dalMessageReacts, dalApplyReactChanges, dalApplyReactSnapshots, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
+  dalMessageReacts, dalMarkReactionPlayed, dalApplyReactChanges, dalApplyReactSnapshots, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
 ] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];
 export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatKeptTitles, chatKeepTitles, chatSearch] as const;

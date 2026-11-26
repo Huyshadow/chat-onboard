@@ -1,6 +1,6 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { AttachmentView } from '../AttachmentView';
-import { FramePicker, ReactChip } from '../FramePicker';
+import { FramePicker, ReactChip, type ReactFlash } from '../FramePicker';
 import type { UploadProgress } from '../../utils/attachment-display';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, clockTime, hueOf } from '../../utils/model';
@@ -18,9 +18,11 @@ export interface RowActions {
   saveLabel?: string;
   onMediaLoad?(): void;
   /** One tap of a react on a sent message; without it the row offers no picker. */
-  react?(convId: number, seq: number, reactId: string): void;
+  react?(convId: number, seq: number, reactId: string, effect?: 'big'): void;
   /** Removes all of my reacts on a sent message. */
   clearReacts?(convId: number, seq: number): void;
+  /** My message's pill was seen and its unplayed tap played through `rev` (spec 5.6). */
+  markReactionPlayed?(convId: number, seq: number, rev: number): void;
 }
 
 export interface MessageRowProps {
@@ -70,6 +72,10 @@ function MessageTick({ state, seenBy }: { state: TickState | undefined; seenBy: 
 export const MessageRow = memo(function MessageRow({ message: m, first, last, onlineEpoch, progress, actions, busy = false, showSender = true, receipt, seenBy }: MessageRowProps) {
   // Screen readers still get the name when it is not drawn: yours, a direct chat's, and the later bubbles of a run.
   const named = !m.mine && showSender && first;
+  // My last tap from the picker, played on the pill; a new nonce is a new play.
+  const [flash, setFlash] = useState<ReactFlash | null>(null);
+  // Another member long-pressed my message and its big play started: the bubble pops and glows until the glow ends.
+  const [spotlit, setSpotlit] = useState(false);
   return (
     <li className="chat-message" data-testid="chat-message" data-mine={m.mine} data-state={m.state} data-first={first} data-last={last} data-hue={m.mine ? undefined : hueOf(m.sender)}>
       {!m.mine && (
@@ -78,7 +84,8 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
         </span>
       )}
       <div className="chat-stack">
-        <div className="chat-bubble">
+        <div className="chat-bubble" data-spotlight={spotlit || undefined}
+          onAnimationEnd={(e) => { if (e.target === e.currentTarget && e.animationName === 'chat-spot-halo') setSpotlit(false); }}>
           <span className={named ? 'chat-meta chat-sender' : 'chat-meta chat-sender sr-only'}>{m.mine ? 'You' : m.sender}</span>
           {m.attachment?.kind === 'media' && (
             <AttachmentView attachment={m.attachment.attachment} state={m.state} onlineEpoch={onlineEpoch} progress={progress} onSave={(mediaId) => actions.save?.(mediaId, m.attachment!.attachment.name)} onLoad={actions.onMediaLoad ?? noop} urlFor={actions.mediaUrl} saveLabel={actions.saveLabel} />
@@ -87,12 +94,16 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           <span className="chat-stamp">
             <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{clockTime(m.ts)}</time>
           </span>
-          {m.reacts && <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} />}
+          {m.reacts && (
+            <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
+              onUnplayedSeen={m.frameTarget && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq, rev) : undefined} />
+          )}
           {m.frameTarget && actions.react && (
             <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}
               myKey={m.reacts?.rows.filter((r) => r.userId === m.viewer).sort((a, b) => b.count - a.count)[0]?.reactKey}
-              onTap={(reactId) => actions.react!(m.frameTarget!.convId, m.frameTarget!.seq, reactId)}
-              onClear={() => actions.clearReacts?.(m.frameTarget!.convId, m.frameTarget!.seq)} />
+              onTap={(reactId, effect) => actions.react!(m.frameTarget!.convId, m.frameTarget!.seq, reactId, effect)}
+              onClear={() => actions.clearReacts?.(m.frameTarget!.convId, m.frameTarget!.seq)}
+              onPlayed={(reactKey, size) => setFlash((f) => ({ reactKey, size, nonce: (f?.nonce ?? 0) + 1 }))} />
           )}
         </div>
         {m.state === 'failed' && m.clientMsgId && (

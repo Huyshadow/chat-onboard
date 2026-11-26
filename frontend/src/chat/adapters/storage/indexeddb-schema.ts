@@ -3,7 +3,7 @@
 
 import type { ConversationRecord, MemberRecord, ReactRecord, StoredMessage } from '@shared/domain/chat-domain';
 
-export const CHAT_DB_VERSION = 3;
+export const CHAT_DB_VERSION = 4;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -18,9 +18,14 @@ export interface OutboxRow {
 }
 
 export interface MessageRow extends StoredMessage {
-  /** v3 reaction fields, absent read as 0: the newest revision seen and the last full set's revision. */
+  /**
+   * v3 reaction fields, absent read as 0: the newest revision seen and the last full set's revision. A stored row's
+   * `reactionRev` is NOT the wire baseline `StoredMessage.reactionRev`: the store moves that to `reactionPlayedRev`.
+   */
   reactionRev?: number;
   reactsBaseRev?: number;
+  /** v4, absent reads as 0: the newest revision the receiver has played (the wire baseline on first store). */
+  reactionPlayedRev?: number;
 }
 
 /** v3. One member's count of one react; `reactKey` '' with `count` 0 marks "this member cleared at `rev`". */
@@ -55,7 +60,8 @@ export type MetaRow =
   | { k: 'recentRequests'; v: [string, string][] }
   | { k: 'writerEpoch'; v: number };
 
-export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
+/** `tx` is the open request's versionchange transaction (`request.transaction`), used by steps that rewrite rows. */
+export function upgradeChatDb(db: IDBDatabase, oldVersion: number, tx: IDBTransaction): void {
   if (oldVersion < 1) {
     db.createObjectStore('messages', { keyPath: ['convId', 'seq'] });
     db.createObjectStore('convs', { keyPath: 'convId' });
@@ -69,6 +75,17 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   if (oldVersion < 3) {
     db.createObjectStore('messageReacts', { keyPath: ['convId', 'seq', 'userId', 'reactKey'] });
     db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
+  }
+  if (oldVersion < 4) {
+    // Reactions already stored count as played, so an upgrade never plays old reactions.
+    const cursorRequest = tx.objectStore('messages').openCursor();
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) return;
+      const row = cursor.value as MessageRow;
+      cursor.update({ ...row, reactionPlayedRev: row.reactionRev ?? 0 } satisfies MessageRow);
+      cursor.continue();
+    };
   }
 }
 

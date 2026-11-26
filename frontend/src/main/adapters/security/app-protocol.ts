@@ -20,6 +20,8 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  // The reaction animation worker's ThorVG build; WebAssembly.instantiateStreaming refuses any other type.
+  '.wasm': 'application/wasm',
 };
 
 export function resolveAppAsset(rootDir: string, requestUrl: string): string | null {
