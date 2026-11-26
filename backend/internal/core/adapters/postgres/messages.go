@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strconv"
@@ -82,7 +83,8 @@ func scanMessageWith(row pgx.Row, extra ...any) (chat.Message, error) {
 //     precede the insert, whose foreign key needs the device row.
 //  1. Dedupe. If (user, device, client_msg_id) already exists this is a retry: return
 //     the original row with dup=true, so the client gets the same seq and server id as the
-//     first time. If that row belongs to another conversation, return ErrIDReused.
+//     first time. If that row belongs to another conversation or carries other content
+//     (spec §10 F3), return ErrIDReused.
 //  2. Device order (ZL-M2). If DevSeq > 0 it must be last+1 for (user, device, inc, conv),
 //     else OutOfOrderError. This runs AFTER dedupe on purpose: a retry of a committed message
 //     has an old DevSeq and must get its original ACK back, not an "out of order" refusal.
@@ -261,9 +263,27 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 	return out, false, tx.Commit(ctx)
 }
 
+// sameContent reports whether a retry carries what the stored message was sent with (spec §10
+// F3: a DUP whose conv_id OR content differs is a reused id, not a retry). Content is the body,
+// the ciphertext, the recall target and the attachment's media id (the server rewrote the rest of
+// the attachment). A message recalled since has its content blanked, so it cannot be compared:
+// any retry of it is taken as the retry it almost certainly is.
+func sameContent(stored chat.Message, m chat.NewMessage) bool {
+	if stored.Recalled {
+		return true
+	}
+	if stored.Body != m.Body || stored.Kind != m.Kind || stored.RefSeq != m.RefSeq || !bytes.Equal(stored.Sealed, m.Sealed) {
+		return false
+	}
+	if (stored.Attachment == nil) != (m.Attachment == nil) {
+		return false
+	}
+	return stored.Attachment == nil || stored.Attachment.MediaID == m.Attachment.MediaID
+}
+
 // findDuplicate looks up an earlier message with the same (sender_user, sender_device,
 // client_msg_id) inside tx, so a retry gets the original back. The same key already used in a
-// different conversation is ErrIDReused. The original's EventSeq is read back from its event row,
+// different conversation, or with other content (sameContent), is ErrIDReused. The original's EventSeq is read back from its event row,
 // and its per-user pts from user_updates.
 // Append calls it twice for recalls: up front, and again after a refused lock, because a concurrent
 // copy may have committed in between.
@@ -278,7 +298,7 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Mess
 	if err != nil {
 		return chat.Message{}, false, err
 	}
-	if existing.ConvID != m.ConvID {
+	if existing.ConvID != m.ConvID || !sameContent(existing, m) {
 		return chat.Message{}, false, chat.ErrIDReused
 	}
 	// The retry must see the same event_seq as the first ACK. A message with no event (written
@@ -298,16 +318,26 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Mess
 	return existing, true, nil
 }
 
-// LastClientMsgID is the client_msg_id of the device's most recently committed message (by commit
-// time, then server_id), "" when it never sent one (v5 HELLO_OK, spec §10 F3). The scan is over
-// the device's own rows through the (sender_user, sender_device, client_msg_id) dedupe index.
-func (s *Messages) LastClientMsgID(ctx context.Context, user, device string) (string, error) {
-	var id string
+// DeviceState answers the CS's POST /hello (v5, spec §10 F3), in one round trip:
+//   - the device's HIGHEST accepted client_msg_id ("" when it never sent one). Ids are compared
+//     longer-first, then byte by byte, so a decimal id (the client's clock) compares as a number
+//     and equal-length ids (UUIDs) in byte order. A client mints its next ids above
+//     max(its own, this), so it never reuses one after losing its DB;
+//   - the user's current pts (0 before their first update). The CS never trusts a HELLO pts
+//     above it: a client ahead of a server that lost state would otherwise see every push up to
+//     its stale pts dropped as "already seen".
+func (s *Messages) DeviceState(ctx context.Context, user, device string) (string, int64, error) {
+	var id *string
+	var pts int64
 	err := s.p.pgx.QueryRow(ctx,
-		`SELECT client_msg_id FROM messages WHERE sender_user = $1 AND sender_device = $2
-		  ORDER BY created_at DESC, server_id DESC LIMIT 1`, user, device).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		`SELECT (SELECT client_msg_id FROM messages WHERE sender_user = $1 AND sender_device = $2
+		          ORDER BY length(client_msg_id) DESC, client_msg_id COLLATE "C" DESC LIMIT 1),
+		        COALESCE((SELECT pts FROM user_pts WHERE user_id = $1), 0)`, user, device).Scan(&id, &pts)
+	if err != nil {
+		return "", 0, err
 	}
-	return id, err
+	if id == nil {
+		return "", pts, nil
+	}
+	return *id, pts, nil
 }

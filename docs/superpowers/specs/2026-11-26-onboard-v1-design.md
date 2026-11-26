@@ -322,7 +322,8 @@ These override the earlier sections where they conflict. Diagram rules are uncha
 - pts = 0 (a new device) goes straight to the too_far snapshot.
 
 **F6. Retention.**
-- `user_pts.pruned_upto` is tracked. too_far only when `client_pts < pruned_upto`, so a quiet account is never wiped.
+- `user_pts.pruned_upto` is tracked. too_far only when `client_pts < pruned_upto` (or `client_pts > server pts`, see below), so a quiet account is never wiped.
+- A client pts AHEAD of the server's (the server lost state, e.g. a wiped dev database) is too_far too: the client takes the snapshot's pts (it may move backward) and reloads. The CS clamps its push dedupe base to the server's pts for the same reason, or every push up to the client's stale pts would be dropped.
 - Prune **by pts** below the cutoff pts of the 7-day mark, never by `created_at`.
 - The too_far snapshot reads `pts` and the conversation heads in one REPEATABLE READ tx.
 

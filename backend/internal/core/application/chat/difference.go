@@ -30,8 +30,9 @@ const (
 	UpdatePruneEvery = time.Hour
 )
 
-// UpdateLog reads a user's update log. Difference answers either TooFar (pts 0, or pts below
-// what retention pruned) or at most limit updates after pts, with More when the log has more;
+// UpdateLog reads a user's update log. Difference answers either TooFar (pts 0, pts below what
+// retention pruned, or pts AHEAD of the server's, e.g. after the server lost state) or at most
+// limit updates after pts, with More when the log has more;
 // the log and the too-far snapshot are read in one REPEATABLE READ transaction (F6).
 type UpdateLog interface {
 	Difference(ctx context.Context, user string, pts int64, limit int) (chat.DifferencePage, error)
@@ -208,6 +209,9 @@ func (s *DifferenceService) receiptsOf(ctx context.Context, caller identity.Call
 	if err != nil {
 		slog.Warn("difference: receipt read failed; page goes without receipts", "err", err)
 		return nil
+	}
+	if live == nil {
+		live = map[int64][]chat.ReceiptState{} // a reader that found nothing may answer nil
 	}
 	var missing []int64
 	for _, c := range convs {

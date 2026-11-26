@@ -277,19 +277,20 @@ func (rt *Handler) handleDelivered(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleHello answers the CS's POST /hello for a device that just sent HELLO (v5, spec §10 F3):
-// the last client_msg_id this device got accepted, so HELLO_OK can carry it.
+// the highest client_msg_id this device got accepted, for HELLO_OK, and the user's current pts,
+// which the CS clamps the session's push dedupe to.
 func (rt *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 	user, device, ok := identity(r)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	last, err := rt.cfg.Devices.LastClientMsgID(r.Context(), identitydom.Caller{User: user, Device: device})
+	last, pts, err := rt.cfg.Devices.State(r.Context(), identitydom.Caller{User: user, Device: device})
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, proto.DeviceStateMsg{LastClientMsgID: last})
+	writeJSON(w, http.StatusOK, proto.DeviceStateMsg{LastClientMsgID: last, Pts: pts})
 }
 
 // writeJSON and writeErr are the httpx writers under the names every handler here uses.

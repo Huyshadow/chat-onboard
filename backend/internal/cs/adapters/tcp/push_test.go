@@ -154,7 +154,8 @@ func TestHelloOKCarriesClock(t *testing.T) {
 }
 
 // TestIDReusedOnOtherConv (spec §10 F3): a client_msg_id already accepted in conv 1 and sent again
-// for conv 2 is refused with ERROR id_reused (with the ref), never ACKed as "sent".
+// for conv 2, or again in conv 1 with another body, is refused with ERROR id_reused (with the
+// ref), never ACKed as "sent". The same id with the same body is a retry: ACKed.
 func TestIDReusedOnOtherConv(t *testing.T) {
 	addr := startStack(t)
 	alice := dial(t, addr, "alice", "phone")
@@ -165,6 +166,80 @@ func TestIDReusedOnOtherConv(t *testing.T) {
 	alice.expect(proto.Error, &e)
 	if e.Code != proto.CodeIDReused || e.Ref != "same" {
 		t.Fatalf("ERROR = %+v, want id_reused for ref same", e)
+	}
+	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "same", Body: "other text"})
+	alice.expect(proto.Error, &e)
+	if e.Code != proto.CodeIDReused || e.Ref != "same" {
+		t.Fatalf("same conv, other body: ERROR = %+v, want id_reused for ref same", e)
+	}
+	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "same", Body: "x"})
+	alice.expect(proto.Ack, &proto.AckMsg{})
+}
+
+// TestHelloOKHighestID (spec §10 F3): last_client_msg_id is the device's HIGHEST accepted id, not
+// its most recent: "id-9" sent after "id-10" leaves "id-10" (numeric order), and "b-2" sent before
+// "a-1" leaves "b-2".
+func TestHelloOKHighestID(t *testing.T) {
+	addr := startStack(t)
+	alice := dial(t, addr, "alice", "phone")
+	for _, cmid := range []string{"b-2", "a-1"} {
+		alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: cmid, Body: "x"})
+		alice.expect(proto.Ack, &proto.AckMsg{})
+	}
+	if _, ok := dialPts(t, addr, "alice", "phone", 2); ok.LastClientMsgID != "b-2" {
+		t.Fatalf("last_client_msg_id = %q, want the highest, b-2 (a-1 is the most recent)", ok.LastClientMsgID)
+	}
+	laptop := dial(t, addr, "alice", "laptop")
+	for _, cmid := range []string{"10", "9"} {
+		laptop.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: cmid, Body: "x"})
+		laptop.expect(proto.Ack, &proto.AckMsg{})
+	}
+	if _, ok := dialPts(t, addr, "alice", "laptop", 0); ok.LastClientMsgID != "10" {
+		t.Fatalf("last_client_msg_id = %q, want 10 (a number, not the byte-wise highest 9)", ok.LastClientMsgID)
+	}
+}
+
+// TestHelloPtsAheadOfServer (fix A): bob's HELLO says pts 500 but the server's log for him is at 1
+// (the server lost state; his getDifference will answer too_far and he takes the server's pts).
+// The CS must not trust 500: his next update, pts 2, is pushed, not dropped as "already seen".
+func TestHelloPtsAheadOfServer(t *testing.T) {
+	addr := startStack(t)
+	alice := dial(t, addr, "alice", "phone")
+	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "a-1", Body: "one"})
+	alice.expect(proto.Ack, &proto.AckMsg{})
+	bob, _ := dialPts(t, addr, "bob", "pc", 500)
+	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "a-2", Body: "two"})
+	alice.expect(proto.Ack, &proto.AckMsg{})
+	got := bob.readUpdates(1, 3*time.Second)
+	if len(got) != 1 || got[0].Pts != 2 || got[0].Message == nil || got[0].Message.Body != "two" {
+		t.Fatalf("bob (HELLO pts 500, server pts 1) got %+v, want the update at pts 2", got)
+	}
+}
+
+// TestHelloRefusedWithoutCore (spec §10 F3): when no core can say which ids this device already
+// used, the HELLO is refused with a retryable ERROR, not answered with a HELLO_OK that silently
+// lacks last_client_msg_id.
+func TestHelloRefusedWithoutCore(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Node: "cs-1", Presence: fakePresence{}, Subscriber: fakeSubscriber{},
+		Core: corehttp.New(corehttp.Config{Cores: []string{"http://127.0.0.1:1"}})}
+	go New(cfg).Serve(ctx, ln)
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &client{t: t, conn: conn}
+	t.Cleanup(func() { conn.Close() })
+	c.write(proto.Hello, proto.HelloMsg{V: proto.ProtocolVersion, User: "alice", Device: "phone"})
+	var e proto.ErrorMsg
+	c.expect(proto.Error, &e)
+	if e.Code != proto.CodeRetry || e.Ref != "" {
+		t.Fatalf("HELLO with no core = %+v, want ERROR retry", e)
 	}
 }
 
@@ -271,7 +346,8 @@ func TestTwoCoresTwoConvsInOrder(t *testing.T) {
 //   - core-1 commits and ACKs but dies before its fan-out (SkipFanout): core-2's outbox sweeper
 //     finds the row, re-reads bob's pts from user_updates and delivers it.
 //   - core-2 fans out but dies before deleting its outbox row (DoneOutbox does nothing): the
-//     sweeper delivers the same update a second time, and the CS drops it by pts.
+//     sweeper claims the row and delivers the same update ONE more time (it deletes the row by its
+//     lease token afterwards), and the CS drops that copy by pts.
 //
 // Either way bob sees each update exactly once.
 func TestCoreKilledAfterCommitDeliveredOnce(t *testing.T) {
@@ -309,7 +385,8 @@ func TestCoreKilledAfterCommitDeliveredOnce(t *testing.T) {
 	if seen[1] != 1 || seen[2] != 1 {
 		t.Fatalf("bob's updates by pts = %v, want pts 1 and 2 once each", seen)
 	}
-	// The sweeper keeps redelivering conv 2's row (its delete was "lost"): still nothing new.
+	// The sweeper's one redelivery of conv 2's row (its first delete was "lost") reaches the CS and
+	// is dropped there: still nothing new for bob.
 	if more := bob.readUpdates(1, 1500*time.Millisecond); len(more) != 0 {
 		t.Fatalf("redelivered update reached bob: %+v", more)
 	}

@@ -127,16 +127,24 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 	if err != nil {
 		return 0, err
 	}
-	// The message's per-user pts (v1, spec §6.1): user_updates by (conv_id, server_id, kind), the
-	// same rows the commit wrote, so a redelivery carries each member's ORIGINAL pts and the CS and
-	// the client can drop it as already seen. A frame event has none: it is not in the log.
-	for i := range batch {
-		if batch[i].event != nil {
-			continue
+	// The messages' per-user pts (v1, spec §6.1): user_updates by (conv_id, server_id, kind), the
+	// same rows the commits wrote, so a redelivery carries each member's ORIGINAL pts and the CS and
+	// the client can drop it as already seen. One read for the whole batch. A frame event has none:
+	// it is not in the log.
+	var keys []updateKey
+	for _, c := range batch {
+		if c.event == nil {
+			keys = append(keys, updateKey{c.msg.ConvID, c.msg.ServerID, updateKindOf(c.msg.Kind)})
 		}
-		m := &batch[i].msg
-		if m.Pts, err = writtenUpdates(ctx, p.pgx, updateKindOf(m.Kind), m.ConvID, m.ServerID); err != nil {
-			return 0, err
+	}
+	pts, err := writtenUpdatesMany(ctx, p.pgx, keys)
+	if err != nil {
+		return 0, err
+	}
+	for i := range batch {
+		if batch[i].event == nil {
+			m := &batch[i].msg
+			m.Pts = pts[updateKey{m.ConvID, m.ServerID, updateKindOf(m.Kind)}]
 		}
 	}
 	return p.deliverClaimed(ctx, batch, fn)

@@ -6,23 +6,23 @@ import (
 	"github.com/huydang/backend/internal/domain/identity"
 )
 
-// SentIDs reads what a device already got accepted.
-type SentIDs interface {
-	// LastClientMsgID is the client_msg_id of the device's most recently accepted message, "" if
-	// it never sent one.
-	LastClientMsgID(ctx context.Context, user, device string) (string, error)
+// DeviceStates reads what HELLO_OK needs about a device: its highest accepted client_msg_id ("" if
+// it never sent one) and its user's current pts.
+type DeviceStates interface {
+	DeviceState(ctx context.Context, user, device string) (lastClientMsgID string, pts int64, err error)
 }
 
-// DeviceService answers what HELLO_OK tells a device about itself (v5, spec §10 F3): the last
-// client_msg_id the server accepted from it. A client that lost its DB (reinstall, crash before a
+// DeviceService answers what HELLO_OK tells a device about itself (v5, spec §10 F3): the highest
+// client_msg_id the server accepted from it, and its user's current pts (the CS clamps its push
+// dedupe to it). A client that lost its DB (reinstall, crash before a
 // save) mints its next ids after max(its own, this), so it never reuses an id; one it reuses
 // anyway in another conversation is refused with id_reused, never ACKed as sent.
-type DeviceService struct{ ids SentIDs }
+type DeviceService struct{ states DeviceStates }
 
 // NewDeviceService builds the use case.
-func NewDeviceService(ids SentIDs) *DeviceService { return &DeviceService{ids: ids} }
+func NewDeviceService(states DeviceStates) *DeviceService { return &DeviceService{states: states} }
 
-// LastClientMsgID returns the caller device's last accepted client_msg_id, or "".
-func (s *DeviceService) LastClientMsgID(ctx context.Context, caller identity.Caller) (string, error) {
-	return s.ids.LastClientMsgID(ctx, caller.User, caller.Device)
+// State returns the caller device's highest accepted client_msg_id (or "") and its user's pts.
+func (s *DeviceService) State(ctx context.Context, caller identity.Caller) (string, int64, error) {
+	return s.states.DeviceState(ctx, caller.User, caller.Device)
 }

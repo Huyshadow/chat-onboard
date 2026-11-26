@@ -16,8 +16,12 @@ For an unclear feature, trace the current request and ask only about a decision 
 answer. Compare plausible approaches and their tradeoffs when useful; an already specified bug fix
 does not need a separate design approval. State the observable success condition before implementing.
 
-Trace the affected path: `proto → cs → router → sequencer/store → fanout/relay`. Find an existing utility or convention before adding a layer. Keep protocol shape/compatibility
-in `internal/contract/proto` and `internal/cs/adapters/tcp/compat.go`, not scattered throughout core handlers.
+Trace the affected path: `proto → cs → router → sequencer/store → fanout/relay`. Find an existing utility or convention before adding a layer. Keep protocol shape in
+`internal/contract/proto`, not scattered throughout core handlers. The CS speaks v5 only (no compatibility
+rewriting): frame numbers are append-only, and the removed DELIVER, SYNC, SYNC_RESULT, INBOX and INBOX_RESULT keep
+their numbers and are answered `bad_request`. Pushes are `MSG_BATCH` updates at each member's pts, queued per socket
+in `internal/cs/adapters/tcp/session.go` (200 ms reorder buffer, pts dedupe, `SYNC_NEEDED` when 20 updates each
+stay unwritten > 1 s); catch-up is HTTP `GET /difference` (getDifference) and `GET /history` on the core.
 
 ## Preserve the durable guarantees
 

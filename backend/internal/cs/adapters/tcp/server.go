@@ -259,14 +259,24 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		refuseHello(conn, *refusal)
 		return
 	}
-	helloOK := s.helloOK(ctx, hello)
+	helloOK, serverPts, err := s.helloOK(ctx, hello)
+	if err != nil {
+		// No core could say which ids this device already used (F3): a client that lost its DB
+		// would mint them again. Refuse; the client reconnects with backoff.
+		slog.Warn("HELLO refused: no core answered /hello", "user", hello.User, "device", hello.Device, "err", err)
+		refuseHello(conn, proto.ErrorMsg{Code: proto.CodeRetry, Message: "try again"})
+		return
+	}
 
 	// HELLO_OK goes into the outbox FIRST, before the writer starts (ZL-M6, audit C3). Once add()
 	// has run, deliver can queue a push for this device (a fan-out that read the registry an
 	// instant earlier), and a client that requires HELLO_OK as the first frame would drop the
 	// connection if a MSG_BATCH beat it. The writer only starts after HELLO_OK is queued, and it
 	// cannot take a push before its first select, so HELLO_OK is always written first.
-	sess := newSession(conn, hello.User, hello.Device, hello.V, hello.Pts)
+	// The push dedupe starts at the client's pts, but never above the server's: a client ahead of
+	// a server that lost state (it will get too_far and take the server's pts) would otherwise have
+	// every push up to its stale pts dropped as "already seen".
+	sess := newSession(conn, hello.User, hello.Device, hello.V, min(hello.Pts, serverPts))
 	sess.sid = claims.Sid
 	if s.cfg.AuthSecret != nil {
 		// The socket does not outlive its access token. The client reconnects with a fresh one
@@ -315,21 +325,18 @@ func refuseHello(conn net.Conn, e proto.ErrorMsg) {
 }
 
 // helloOK builds the HELLO_OK for an accepted HELLO (v5, spec §10 F3): this node, the media base,
-// the server clock, and the last client_msg_id the server accepted from this device, which only a
-// core knows. A core that cannot answer does not fail the HELLO (a CS stays reachable while its
-// cores restart); the field is then left out, as for a device that never sent anything.
-func (s *Server) helloOK(ctx context.Context, hello proto.HelloMsg) proto.HelloOKMsg {
-	ok := proto.HelloOKMsg{Node: s.cfg.Node, Media: s.cfg.MediaURL}
+// the server clock, and the highest client_msg_id the server accepted from this device, which
+// only a core knows. It also returns the user's current pts on the server. An error means no core
+// answered: the caller refuses the HELLO with retry rather than hide that it does not know.
+func (s *Server) helloOK(ctx context.Context, hello proto.HelloMsg) (proto.HelloOKMsg, int64, error) {
 	var dev proto.DeviceStateMsg
 	cctx, cancel := context.WithTimeout(ctx, helloCoreTimeout)
 	defer cancel()
 	if err := s.cfg.Core.Call(trace.With(cctx, trace.New()), hello.User, hello.Device, "/hello", &struct{}{}, &dev); err != nil {
-		slog.Warn("HELLO_OK without last_client_msg_id: no core answered", "user", hello.User, "device", hello.Device, "err", err)
-	} else {
-		ok.LastClientMsgID = dev.LastClientMsgID
+		return proto.HelloOKMsg{}, 0, err
 	}
-	ok.ServerTS = time.Now().UnixMilli()
-	return ok
+	return proto.HelloOKMsg{Node: s.cfg.Node, Media: s.cfg.MediaURL, ServerTS: time.Now().UnixMilli(),
+		LastClientMsgID: dev.LastClientMsgID}, dev.Pts, nil
 }
 
 // leeway is how long past exp a token's socket stays open.
@@ -500,11 +507,8 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 		return
 	}
 	if r, ok := reply.(*proto.AckMsg); ok {
-		// The ACK is the sending device's update of its own message: the reorder buffer must not
-		// wait for a push of that pts, which never comes to this device.
-		sess.own(r.Pts, r.PtsCount)
-	}
-	if replyType != 0 {
+		sess.enqueueAck(*r)
+	} else if replyType != 0 {
 		sess.enqueue(replyType, reply)
 	}
 	if replyType == proto.Ack {

@@ -116,6 +116,53 @@ func writtenUpdates(ctx context.Context, tx querier, kind string, conv, serverID
 	return out, rows.Err()
 }
 
+// updateKey names one write in the log: every member's row of it shares (conv_id, server_id, kind).
+type updateKey struct {
+	conv, serverID int64
+	kind           string
+}
+
+// countUpdates, when a test sets it, is called once per writtenUpdatesMany query.
+var countUpdates func()
+
+// writtenUpdatesMany is writtenUpdates for many writes in ONE query (the outbox sweeper reads a
+// whole claimed batch at once). A write whose rows were pruned is absent from the answer.
+func writtenUpdatesMany(ctx context.Context, q querier, keys []updateKey) (map[updateKey]map[string]chat.UserPts, error) {
+	out := map[updateKey]map[string]chat.UserPts{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	if countUpdates != nil {
+		countUpdates()
+	}
+	convs, ids, kinds := make([]int64, len(keys)), make([]int64, len(keys)), make([]string, len(keys))
+	for i, k := range keys {
+		convs[i], ids[i], kinds[i] = k.conv, k.serverID, k.kind
+	}
+	rows, err := q.Query(ctx,
+		`SELECT u.conv_id, u.server_id, u.kind, u.user_id, u.pts, u.pts_count
+		   FROM unnest($1::bigint[], $2::bigint[], $3::text[]) AS k(conv_id, server_id, kind)
+		   JOIN user_updates u ON u.conv_id = k.conv_id AND u.server_id = k.server_id AND u.kind = k.kind`,
+		convs, ids, kinds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k updateKey
+		var user string
+		var p chat.UserPts
+		if err := rows.Scan(&k.conv, &k.serverID, &k.kind, &user, &p.Pts, &p.PtsCount); err != nil {
+			return nil, err
+		}
+		if out[k] == nil {
+			out[k] = map[string]chat.UserPts{}
+		}
+		out[k][user] = p
+	}
+	return out, rows.Err()
+}
+
 // activeMembers lists conv's active members inside tx: the users a write to conv must reach.
 func activeMembers(ctx context.Context, tx pgx.Tx, conv int64) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT user_id FROM conv_members WHERE conv_id = $1 AND left_at IS NULL`, conv)

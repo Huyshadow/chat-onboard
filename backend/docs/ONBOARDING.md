@@ -35,7 +35,7 @@ architecture's responsibilities. Tests sit beside implementation as `*_test.go`.
 | `cmd/chat/config.go`, `migrate.go`, `ops.go` | Shared connection/logging configuration, schema setup, health/readiness/drain |
 | `cmd/chat/cli.go`, `load.go`, `sim.go` | Interactive client, load runner and simulation setup |
 | `internal/contract/proto` | Length-prefixed TCP frames, JSON payloads, identity headers and delivery envelopes |
-| `internal/cs` | The connection server: `application/session` (core pick order, retry budget, rate limit, cursor coalescing) and `adapters/{tcp,redis,corehttp}` (TCP sessions and protocol compatibility in `compat.go`, presence and delivery channel, calls to the cores) |
+| `internal/cs` | The connection server: `application/session` (core pick order, retry budget, rate limit, cursor coalescing) and `adapters/{tcp,redis,corehttp}` (TCP sessions and the per-socket push queue in `session.go`, presence and delivery channel, calls to the cores) |
 | `internal/core/application` | Core rules: `chat` (send, sync, inbox, receipts and the cursor flusher, sequencer, ownership), `conversation` (membership cache), `delivery` (fan-out, scheduler, outbox sweeper), `media`, `identity`, `audit` |
 | `internal/core/adapters` | Core I/O: `http/{chat,media,keys}` (handlers, authorization, forwarding to the owner), `postgres` (message log, dedupe, fencing, outbox, media jobs, keys, audit, receipt cursors, reacts; ZL-M9 tables `users`, `devices`, `auth_sessions`, `conversations`, `conv_event_counter`, `reacts`, `message_reactions`, `observation_events`; the outbox is keyed by `event_seq` and leased), `redis` (leases, peers, inbox, presence, publisher), `filesystem` (media bytes) |
 | `internal/client` | The terminal client: `application` (engine, durable state, seal decisions) and `adapters/{tcp,http,filesystem,e2ee,cryptosession,terminal}` |
@@ -56,7 +56,8 @@ CLI saves pending message → TCP SEND → CS → HTTP /send on any core
   → local Sequencer (or HTTP forward to owner)
   → store.Append: register → dedupe → epoch fence → message → message_created event → outbox → commit
   → ACK to sender
-  → fanout: bump Redis inbox pointers → publish cs:<node> → DELIVER to devices
+  → fanout: bump Redis inbox pointers → publish cs:<node> (each target at its user's pts) → MSG_BATCH to devices
+  (catch-up: the client calls GET /difference?pts= and GET /history on the core over HTTP)
 ```
 
 The Postgres log is authoritative. A lease chooses an owner; Postgres epoch fencing prevents an old
@@ -75,7 +76,7 @@ ACK means committed in Postgres.
 
 | I want to change… | Read together |
 | --- | --- |
-| A frame or error | `proto`, `cs/compat.go` and compatibility tests; DeskFlow speaks v1 |
+| A frame or error | `proto` and its compatibility fixtures; the CS speaks v5 only, frame numbers are append-only |
 | SEND, SYNC, recall or receipts | Matching README demo, `router`, `sequencer`, `store` and package tests |
 | Ownership or recovery | `sequencer`, `store.Append` or `relay`; preserve fencing and outbox guarantees |
 | Files | `media`, `store/media.go`, `store/jobs.go`, `cli/upload.go` |
@@ -84,7 +85,7 @@ ACK means committed in Postgres.
 | A milestone | Matching spec in `docs/superpowers/specs`; plans/QA reports are historical evidence |
 
 Keep existing packages as the responsibility boundaries. Shared role setup belongs in `cmd/chat`;
-protocol compatibility belongs in `cs/compat.go`; persistence belongs in `store`. Functions explain
+wire shapes belong in `contract/proto`; persistence belongs in `store`. Functions explain
 what they do, why and the relevant architecture node/edge; test comments name the failure scenario.
 Append guarded schema changes to the existing SQL file. Use the real-service fixtures instead of
 adding repository mocks. Update README learning material when behavior changes.

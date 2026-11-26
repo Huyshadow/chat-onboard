@@ -261,3 +261,69 @@ func TestUpdatePrunerCutoff(t *testing.T) {
 		t.Fatalf("retention %v every %v, want 7 days every hour", appchat.UpdateRetention, appchat.UpdatePruneEvery)
 	}
 }
+
+// countingConvs and countingReceipts count the round trips a page makes.
+type countingConvs struct {
+	everyConv
+	calls int
+}
+
+func (c *countingConvs) ActiveIn(ctx context.Context, user string, convs []int64) (map[int64]bool, error) {
+	c.calls++
+	return c.everyConv.ActiveIn(ctx, user, convs)
+}
+
+type countingReceipts struct {
+	inner appchat.ReceiptBatch
+	calls int
+	asked [][]int64
+}
+
+func (c *countingReceipts) ReceiptsMany(ctx context.Context, convs []int64) (map[int64][]chat.ReceiptState, error) {
+	c.calls++
+	c.asked = append(c.asked, append([]int64(nil), convs...))
+	return c.inner.ReceiptsMany(ctx, convs)
+}
+
+// TestDifferenceReceiptReadsBatched (Task 3 MINOR a): one page touching four conversations reads
+// membership once, the live receipts once, and the durable copy once, only for the conversations
+// Redis had nothing for: three round trips, whatever the page size.
+func TestDifferenceReceiptReadsBatched(t *testing.T) {
+	log := &fakeLog{updates: updatesIn(8, func(i int) int64 { return int64(i%4 + 1) })}
+	convs := &countingConvs{}
+	live := &countingReceipts{inner: liveBy{1: {{ConvID: 1, User: "alice"}}, 2: {{ConvID: 2, User: "alice"}}}}
+	stored := &countingReceipts{inner: liveBy{3: {{ConvID: 3, User: "carol"}}}}
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Convs: convs, Live: live, Stored: stored})
+	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 0+1)
+	if err != nil || len(got.Updates) != 7 {
+		t.Fatalf("page = %+v, %v", got, err)
+	}
+	if convs.calls != 1 || live.calls != 1 || stored.calls != 1 {
+		t.Fatalf("round trips: ActiveIn %d, live %d, stored %d; want 1 each", convs.calls, live.calls, stored.calls)
+	}
+	if a := stored.asked[0]; len(a) != 2 || a[0] != 3 || a[1] != 4 {
+		t.Fatalf("durable copy asked for %v, want only [3 4] (Redis had 1 and 2)", a)
+	}
+	if len(got.Receipts) != 3 {
+		t.Fatalf("receipts = %+v, want alice in 1 and 2, carol in 3", got.Receipts)
+	}
+}
+
+// nilReceipts answers with a nil map, as a batch reader may when it found nothing.
+type nilReceipts struct{}
+
+func (nilReceipts) ReceiptsMany(context.Context, []int64) (map[int64][]chat.ReceiptState, error) {
+	return nil, nil
+}
+
+// TestDifferenceLiveNilMap (Task 3 MINOR N): a live reader that answers a nil map must not panic
+// when the durable copy fills it in.
+func TestDifferenceLiveNilMap(t *testing.T) {
+	log := &fakeLog{updates: updatesIn(2, func(int) int64 { return 1 })}
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Convs: memberOf(nil).all(), Live: nilReceipts{},
+		Stored: liveBy{1: {{ConvID: 1, User: "alice", ReadSeq: 2}}}})
+	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 0+1)
+	if err != nil || len(got.Receipts) != 1 || got.Receipts[0].User != "alice" {
+		t.Fatalf("receipts = %+v (%v), want alice's from the durable copy", got.Receipts, err)
+	}
+}

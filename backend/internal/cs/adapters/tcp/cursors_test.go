@@ -40,6 +40,7 @@ func startSlowCursorCS(t *testing.T) (string, *slowCursorCore) {
 		time.Sleep(800 * time.Millisecond)
 		w.WriteHeader(http.StatusNoContent)
 	}
+	mux.HandleFunc("POST /hello", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"pts":0}`)) })
 	mux.HandleFunc("POST /delivered", cursor)
 	mux.HandleFunc("POST /read", cursor)
 	mux.HandleFunc("POST /send", func(w http.ResponseWriter, r *http.Request) {

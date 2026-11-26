@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -541,5 +542,48 @@ func TestEnqueueClearsByEventSeq(t *testing.T) {
 	b.Close()
 	if n, err := st.OutboxSize(ctx); err != nil || n != 0 {
 		t.Fatalf("OutboxSize after Enqueue(1, 9) = %d (err %v), want 0", n, err)
+	}
+}
+
+// TestClaimOutboxCarriesPts (v1, spec §10 G8): rows the sweeper claims come back with each
+// member's ORIGINAL pts, read from user_updates for the whole batch in ONE query (a message and a
+// recall in two conversations here), so a redelivery is dropped by pts where it was already seen.
+func TestClaimOutboxCarriesPts(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	want := map[int64]chat.Message{}
+	for _, m := range []chat.NewMessage{msg(1, 1, "p-1"), recall(2, 1, "p-2")} {
+		got, _, err := st.Append(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[got.ServerID] = got
+	}
+	other := msg(1, 1, "p-3")
+	other.ConvID, other.Partition = 2, 2
+	got3, _, err := st.Append(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queries atomic.Int64
+	countUpdates = func() { queries.Add(1) }
+	t.Cleanup(func() { countUpdates = nil })
+	claimed := map[[2]int64]chat.Message{}
+	if _, err := st.ClaimStale(ctx, 0, 10, func(m chat.Message) error { claimed[[2]int64{m.ConvID, m.ServerID}] = m; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if n := queries.Load(); n != 1 {
+		t.Fatalf("user_updates reads for one claimed batch = %d, want 1", n)
+	}
+	for key, w := range map[[2]int64]chat.Message{{1, 1}: want[1], {1, 2}: want[2], {2, got3.ServerID}: got3} {
+		c := claimed[key]
+		if len(c.Pts) == 0 || len(c.Pts) != len(w.Pts) {
+			t.Fatalf("claimed %v pts = %v, want %v", key, c.Pts, w.Pts)
+		}
+		for u, p := range w.Pts {
+			if c.Pts[u] != p {
+				t.Fatalf("claimed %v pts of %s = %+v, want the commit's %+v", key, u, c.Pts[u], p)
+			}
+		}
 	}
 }

@@ -223,3 +223,83 @@ func TestSessionNoSyncNeededWhenWriterKeepsUp(t *testing.T) {
 		}
 	}
 }
+
+// TestSessionAckBeforeReleasedBatch (fix B): a push at 16 waits for 15; my ACK at 15 releases it.
+// The ACK must reach the client before the batch it released, every time.
+func TestSessionAckBeforeReleasedBatch(t *testing.T) {
+	for i := range 20 {
+		sess, c := pipeSession(t, 14)
+		go sess.writeLoop()
+		sess.push(upd(16))
+		time.Sleep(10 * time.Millisecond) // the writer has looked at the queue and is holding 16
+		sess.enqueueAck(proto.AckMsg{ClientMsgID: "c-15", Pts: 15, PtsCount: 1})
+		typ, body, ok := readFrame(t, c, time.Second)
+		if !ok || typ != proto.Ack {
+			t.Fatalf("round %d: first frame %v %s, want the ACK", i, typ, body)
+		}
+		if got := batchPts(t, c, time.Second); !equalPts(got, []int64{16}) {
+			t.Fatalf("round %d: then %v, want [16]", i, got)
+		}
+		sess.close()
+	}
+}
+
+// TestSessionSyncNeededCountsEachAge (fix C, spec §10 F5): 20 queued updates of which only ONE has
+// been unwritten for over a second is not a stall of 20: no SYNC_NEEDED, nothing dropped. Once 20
+// of them are each over a second old, it fires.
+func TestSessionSyncNeededCountsEachAge(t *testing.T) {
+	sess, c := pipeSession(t, 0)
+	go sess.writeLoop()
+	sess.push(upd(1)) // the writer blocks on this frame
+	time.Sleep(50 * time.Millisecond)
+	sess.push(upd(2)) // the one old update
+	time.Sleep(1100 * time.Millisecond)
+	for p := int64(3); p <= 21; p++ { // 19 young ones: 20 queued, 1 old
+		sess.push(upd(p))
+	}
+	time.Sleep(500 * time.Millisecond)
+	sess.umu.Lock()
+	state, queued := sess.sync, sess.updatesQueued()
+	sess.umu.Unlock()
+	if state != syncIdle || queued != 20 {
+		t.Fatalf("1 old + 19 young: sync state %d with %d queued, want idle with 20 (no SYNC_NEEDED)", state, queued)
+	}
+	time.Sleep(700 * time.Millisecond) // now all 20 are over a second old
+	sess.umu.Lock()
+	state = sess.sync
+	sess.umu.Unlock()
+	if state != syncPending {
+		t.Fatalf("20 updates each over 1 s old: sync state %d, want a pending SYNC_NEEDED", state)
+	}
+	var syncs []int64
+	for {
+		typ, body, ok := readFrame(t, c, 400*time.Millisecond)
+		if !ok {
+			break
+		}
+		if typ == proto.SyncNeeded {
+			var s proto.SyncNeededMsg
+			json.Unmarshal(body, &s)
+			syncs = append(syncs, s.Pts)
+		}
+	}
+	if len(syncs) != 1 || syncs[0] != 21 {
+		t.Fatalf("SYNC_NEEDED frames = %v, want one at pts 21", syncs)
+	}
+}
+
+// TestSessionClosedQueuesNothing (fix D): after close, a push or an ACK fill queues nothing and
+// arms no timer.
+func TestSessionClosedQueuesNothing(t *testing.T) {
+	sess, _ := pipeSession(t, 0)
+	sess.close()
+	for p := int64(2); p <= 40; p++ {
+		sess.push(upd(p))
+	}
+	sess.own(1, 1)
+	sess.umu.Lock()
+	defer sess.umu.Unlock()
+	if len(sess.queue) != 0 || sess.ageTimer != nil || sess.holdTimer != nil {
+		t.Fatalf("after close: %d queued, age timer %v, hold timer %v; want nothing", len(sess.queue), sess.ageTimer != nil, sess.holdTimer != nil)
+	}
+}

@@ -118,3 +118,30 @@ func TestReceiptsFromPostgres(t *testing.T) {
 		t.Fatalf("Receipts(1) after bob left = %+v, %v, want none", got, err)
 	}
 }
+
+// TestActiveIn (Task 3 MINOR M): one read answers which of the asked conversations the user is
+// an ACTIVE member of. A conversation the user left (left_at set) is false, as are one they were
+// never in and one that does not exist; nothing outside the asked list comes back.
+func TestActiveIn(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	const left = 9201 // conv 1 and 2 are the seed's
+	exec(t, `INSERT INTO conv_members (conv_id, user_id) VALUES (9201, 'bob'), (9201, 'alice') ON CONFLICT DO NOTHING`)
+	exec(t, `UPDATE conv_members SET left_at = now() WHERE conv_id = 9201 AND user_id = 'bob'`)
+	t.Cleanup(func() {
+		st.pgx.Exec(context.Background(), `DELETE FROM conv_members WHERE conv_id = 9201`)
+	})
+	got, err := st.ActiveIn(ctx, "bob", []int64{1, left, 9202})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[1] || got[left] || got[9202] {
+		t.Fatalf("ActiveIn(bob) = %v, want only conv 1 (left %d, 9202 never)", got, left)
+	}
+	if got, err := st.ActiveIn(ctx, "carol", []int64{1, 2}); err != nil || len(got) != 1 || !got[2] {
+		t.Fatalf("ActiveIn(carol, [1 2]) = %v (%v), want only conv 2", got, err)
+	}
+	if got, err := st.ActiveIn(ctx, "bob", nil); err != nil || len(got) != 0 {
+		t.Fatalf("ActiveIn(bob, none) = %v (%v), want empty", got, err)
+	}
+}

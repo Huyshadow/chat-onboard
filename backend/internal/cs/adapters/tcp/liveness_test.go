@@ -91,7 +91,7 @@ func TestCSShutdownCleansRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{"http://unused"}}), Presence: s.reg,
+	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{helloCore(t)}}), Presence: s.reg,
 		Subscriber: csredis.NewSubscriber(s.rdb, "cs-1"), MediaURL: "http://media.test"})
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(srvCtx, ln) }()
@@ -119,7 +119,7 @@ func TestShutdownWithHelloInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{"http://unused"}}), Presence: s.reg,
+	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{helloCore(t)}}), Presence: s.reg,
 		Subscriber: csredis.NewSubscriber(s.rdb, "cs-1")})
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(srvCtx, ln) }()

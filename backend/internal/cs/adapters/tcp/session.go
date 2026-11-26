@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -99,6 +100,7 @@ type session struct {
 	ageTimer  *time.Timer   // re-checks the SYNC_NEEDED age
 	sync      syncState
 	syncPts   int64 // highest pts dropped for the pending SYNC_NEEDED
+	closed    bool  // set by close: nothing is queued and no timer is armed after it
 }
 
 // newSession wraps an authenticated socket. pts is the device's own pts from HELLO: the reorder
@@ -152,6 +154,14 @@ func (s *session) push(u proto.Update) {
 	s.queueEntry(queued{u: u, at: time.Now()})
 }
 
+// enqueueAck queues an ACK and then records its pts as the device's own (own). In that order: the
+// fill can release a push held behind this pts, and the ACK must reach the client before that
+// batch (the writer writes control frames first, so a queued ACK always goes ahead of it).
+func (s *session) enqueueAck(a proto.AckMsg) {
+	s.enqueue(proto.Ack, a)
+	s.own(a.Pts, a.PtsCount)
+}
+
 // own records that the device got the update at pts through its own ACK (the sending device gets
 // no push of its own message), so the reorder buffer does not wait for a push that never comes.
 func (s *session) own(pts, count int64) {
@@ -163,7 +173,7 @@ func (s *session) own(pts, count int64) {
 
 func (s *session) queueEntry(q queued) {
 	s.umu.Lock()
-	if s.seen(q.u.Pts) || s.has(q.u.Pts) {
+	if s.closed || s.seen(q.u.Pts) || s.has(q.u.Pts) {
 		s.umu.Unlock()
 		return
 	}
@@ -238,39 +248,51 @@ func (s *session) updatesQueued() int {
 	return n
 }
 
-// oldestUpdate is when the oldest queued real update was queued. The caller holds umu.
-func (s *session) oldestUpdate() (time.Time, bool) {
-	var oldest time.Time
-	found := false
+// agesOldestFirst returns when each queued real update (not a filler) was queued, oldest first.
+// The caller holds umu.
+func (s *session) agesOldestFirst() []time.Time {
+	var ats []time.Time
 	for _, q := range s.queue {
-		if !q.filler && (!found || q.at.Before(oldest)) {
-			oldest, found = q.at, true
+		if !q.filler {
+			ats = append(ats, q.at)
 		}
 	}
-	return oldest, found
+	slices.SortFunc(ats, func(a, b time.Time) int { return a.Compare(b) })
+	return ats
 }
 
-// armAge starts the SYNC_NEEDED age check when the backlog reached syncNeededBacklog. The caller
-// holds umu.
+// armAge starts the SYNC_NEEDED age check for the moment the syncNeededBacklog-th oldest queued
+// update will have been unwritten for syncNeededAfter: only then can 20 updates EACH be over a
+// second old (spec §10 F5). The caller holds umu.
 func (s *session) armAge() {
-	if s.sync != syncIdle || s.ageTimer != nil || s.updatesQueued() < syncNeededBacklog {
+	if s.closed || s.sync != syncIdle || s.ageTimer != nil {
 		return
 	}
-	oldest, _ := s.oldestUpdate()
-	s.ageTimer = time.AfterFunc(max(0, time.Until(oldest.Add(syncNeededAfter))), s.checkAge)
+	ats := s.agesOldestFirst()
+	if len(ats) < syncNeededBacklog {
+		return
+	}
+	due := ats[syncNeededBacklog-1].Add(syncNeededAfter + time.Millisecond)
+	s.ageTimer = time.AfterFunc(max(0, time.Until(due)), s.checkAge)
 }
 
-// checkAge drops the queued updates for a SYNC_NEEDED when 20 or more of them have stayed
-// unwritten for over a second (spec §10 F5). The writer is stuck on the socket by then, so this
-// runs on a timer, never on the writer.
+// checkAge drops the queued updates for a SYNC_NEEDED when 20 or more of them have each stayed
+// unwritten for over a second (spec §10 F5): the writer is stuck on the socket by then, so this
+// runs on a timer, never on the writer. Younger updates alone never trigger it, however many.
 func (s *session) checkAge() {
 	s.umu.Lock()
 	s.ageTimer = nil
-	if s.sync != syncIdle || s.updatesQueued() < syncNeededBacklog {
+	if s.closed || s.sync != syncIdle {
 		s.umu.Unlock()
 		return
 	}
-	if oldest, _ := s.oldestUpdate(); time.Since(oldest) < syncNeededAfter {
+	old := 0
+	for _, at := range s.agesOldestFirst() {
+		if time.Since(at) > syncNeededAfter {
+			old++
+		}
+	}
+	if old < syncNeededBacklog {
 		s.armAge()
 		s.umu.Unlock()
 		return
@@ -334,7 +356,7 @@ func (s *session) take(now time.Time) (syncPts int64, out []proto.Update) {
 				s.mark(q.u.Pts, q.u.Pts-q.u.PtsCount)
 			}
 			n = len(s.queue)
-		} else if s.holdTimer == nil {
+		} else if s.holdTimer == nil && !s.closed {
 			s.holdTimer = time.AfterFunc(wait, func() {
 				s.umu.Lock()
 				s.holdTimer = nil
@@ -385,11 +407,27 @@ func (s *session) writeLoop() {
 				return
 			}
 		case <-s.kick:
-			if !s.flushUpdates() {
+			// A kick and a control frame can be ready together (enqueueAck queues the ACK, then
+			// its fill kicks): select picks either, so drain the control frames first.
+			if !s.drainOut() || !s.flushUpdates() {
 				return
 			}
 		case <-s.done:
 			return
+		}
+	}
+}
+
+// drainOut writes every control frame already queued; false means the socket is closed.
+func (s *session) drainOut() bool {
+	for {
+		select {
+		case f := <-s.out:
+			if !s.writeOut(f) {
+				return false
+			}
+		default:
+			return true
 		}
 	}
 }
@@ -460,6 +498,7 @@ func (s *session) close() {
 			s.expiry.Stop()
 		}
 		s.umu.Lock()
+		s.closed = true
 		for _, t := range []*time.Timer{s.holdTimer, s.ageTimer} {
 			if t != nil {
 				t.Stop()

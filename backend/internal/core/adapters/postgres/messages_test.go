@@ -86,6 +86,40 @@ func TestDedupeRejectsIDReuseAcrossConvs(t *testing.T) {
 	}
 }
 
+// TestDedupeRejectsIDReuseWithOtherContent (spec §10 F3): the same client id in the SAME
+// conversation but with other content (another body, sealed bytes, a recall target) is a reused
+// id too, never a retry: ACKing it as "sent" would show the user a message the server never
+// stored. An identical retry still dedupes, and so does a retry of a message recalled since (its
+// stored content is blank, so it cannot be compared).
+func TestDedupeRejectsIDReuseWithOtherContent(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	first := msg(1, 1, "x")
+	if _, _, err := st.Append(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*chat.NewMessage){
+		"body":   func(m *chat.NewMessage) { m.Body = first.Body + "!" },
+		"sealed": func(m *chat.NewMessage) { m.Body, m.Sealed = "", []byte("c") },
+		"recall": func(m *chat.NewMessage) { m.Body, m.Kind, m.RefSeq = "", "recall", 1 },
+	} {
+		other := first
+		change(&other)
+		if _, _, err := st.Append(ctx, other); !errors.Is(err, chat.ErrIDReused) {
+			t.Fatalf("%s differs: err = %v, want ErrIDReused", name, err)
+		}
+	}
+	if _, dup, err := st.Append(ctx, first); err != nil || !dup {
+		t.Fatalf("identical retry: dup=%v err=%v, want a duplicate", dup, err)
+	}
+	if _, _, err := st.Append(ctx, recall(2, 1, "r")); err != nil {
+		t.Fatal(err)
+	}
+	if _, dup, err := st.Append(ctx, first); err != nil || !dup {
+		t.Fatalf("retry of a recalled message: dup=%v err=%v, want a duplicate", dup, err)
+	}
+}
+
 // TestDevSeqOrder: dev_seq must be exactly last+1 for (user, device, conv). A gap means an
 // earlier message is still on its way (or got "retry"), so this one must NOT commit yet.
 func TestDevSeqOrder(t *testing.T) {
