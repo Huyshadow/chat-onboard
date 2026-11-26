@@ -1,7 +1,8 @@
 import net from 'node:net';
 import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/server/frame';
-import { updateFromWire } from '../../src/chat/adapters/server/engine';
+import { messageFromWire, updateFromWire } from '../../src/chat/adapters/server/engine';
 import type { DifferencePort } from '../../src/chat/application/chat-engine';
+import type { HistoryPageIn } from '../../src/chat/application/history-sync';
 import type { WireUpdate } from '../../src/chat/adapters/server/protocol';
 import { listen } from './listen';
 
@@ -37,6 +38,7 @@ export function fakeServer(
   const sockets = new Set<net.Socket>();
   const received: { type: number; payload: Record<string, unknown> }[] = [];
   const asked: number[] = [];
+  const historyAsked: [number, number | undefined][] = [];
   const wire = (conv: number, m: FakeMessage, ts = m.ts ?? m.seq) => ({
     conv_id: conv, server_id: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts, ...(m.attachment && { attachment: m.attachment }),
   });
@@ -49,7 +51,17 @@ export function fakeServer(
   };
   for (const [conv, ms] of [...history].sort(([a], [b]) => a - b)) for (const m of ms) append(conv, wire(conv, m));
 
-  const difference: DifferencePort = {
+  /** GET /history: up to 50 below `before` (the newest when omitted), oldest first. */
+  const historyPage = (conv: number, before?: number): HistoryPageIn => {
+    historyAsked.push([conv, before]);
+    const rows = [...(history.get(conv) ?? [])].sort((a, b) => a.seq - b.seq).filter((m) => before === undefined || m.seq < before).slice(-50);
+    return { messages: rows.map((m) => messageFromWire(wire(conv, m), conv)), reactions: [], receipts: [] };
+  };
+
+  const difference: DifferencePort & { history(convId: number, before?: number): Promise<HistoryPageIn> } = {
+    async history(conv, before) {
+      return historyPage(conv, before);
+    },
     async getDifference(pts) {
       asked.push(pts);
       if (failNext.delete('difference')) throw Object.assign(new Error('difference unavailable'), { kind: 'unavailable', retryable: true });
@@ -117,6 +129,8 @@ export function fakeServer(
     failNext,
     /** The getDifference calls, by the pts they asked from. */
     asked,
+    /** The history calls: [conv_id, before]. */
+    historyAsked,
     difference,
     async listen(port = 0) {
       await listen(server, port);

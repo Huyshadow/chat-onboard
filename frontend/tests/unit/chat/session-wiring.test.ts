@@ -13,6 +13,7 @@ import { createLogger } from '../../../src/platform/logger';
 import type { OutboxEntry } from '../../../src/shared/domain/chat-domain';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 import { fakeDifference, memorySync } from '../../helpers/memory-sync';
+import type { HistoryPageIn } from '../../../src/chat/application/history-sync';
 
 const IDENTITY = { user: 'bob', device: 'web', servers: [{ host: '127.0.0.1', port: 7001 }] };
 
@@ -125,13 +126,11 @@ describe('session wiring with a platform attachment wiring', () => {
 });
 
 describe('session wiring: too far behind (spec F6, §11 D2)', () => {
-  it('new device (pts 0): too_far lists the chats and opening one loads its newest 50', async () => {
+  function tooFarSession(heads: { convId: number; lastServerId: number; readId: number }[], history?: (convId: number, before?: number) => Promise<HistoryPageIn>) {
     let client!: ClientOptions;
     const store = memoryStore();
-    const heads = [{ convId: 1, lastServerId: 60, readId: 58 }];
     const difference = fakeDifference([{ updates: [], pts: 120, more: false, receipts: [], tooFar: { pts: 120, convs: heads } }]);
-    const rows = Array.from({ length: 50 }, (_, i) => ({ convId: 1, serverId: 11 + i, serverMsgId: `s${11 + i}`, sender: 'alice', body: `m${11 + i}`, ts: 11 + i }));
-    difference.historyPages.push({ messages: rows, reactions: [], receipts: [] });
+    if (history) difference.history = history;
     const posts: unknown[] = [];
     const opener = createSessionResources({
       openStore: async () => store,
@@ -147,23 +146,67 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
       schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
       now: Date.now,
     });
-    const resources = await opener(IDENTITY, () => true);
+    return { store, difference, posts, opener, client: () => client };
+  }
+  const settle = async () => { for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r)); };
+
+  it('new device (pts 0): too_far lists the chats and their newest 50 load without opening them', async () => {
+    const heads = [{ convId: 1, lastServerId: 60, readId: 58 }];
+    const t = tooFarSession(heads);
+    const rows = Array.from({ length: 50 }, (_, i) => ({ convId: 1, serverId: 11 + i, serverMsgId: `s${11 + i}`, sender: 'alice', body: `m${11 + i}`, ts: 11 + i }));
+    t.difference.historyPages.push({ messages: rows, reactions: [], receipts: [] });
+    const resources = await t.opener(IDENTITY, () => true);
     resources.start();
-    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
-    client.engine.onConnected();
-    const settle = async () => { for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r)); };
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    t.client().engine.onConnected();
     await settle();
     // The snapshot is saved in one transaction (pts may go down, the heads list the chats), then a new loop from it.
-    expect(store.pages[0]).toMatchObject({ messages: [], pts: 120, snapshot: true, heads });
-    expect(difference.asked).toEqual([0, 120]);
-    expect(difference.resets).toBe(1);
-    expect(posts).toContainEqual({ type: 'changed', convId: 1 });
-    expect(posts.filter((p) => (p as { type: string }).type === 'status').at(-1)).toMatchObject({ state: 'online' });
-    // Opening the chat: history_from is NULL, so the newest 50 are asked and saved; history_from is the oldest.
-    expect(await resources.history?.(1, false)).toEqual({ loaded: 50, more: true });
-    expect(difference.historyAsked).toEqual([[1, undefined]]);
-    expect(store.historyPages.map((p) => p.historyFrom)).toEqual([11]);
+    expect(t.store.pages[0]).toMatchObject({ messages: [], pts: 120, snapshot: true, heads });
+    expect(t.difference.asked).toEqual([0, 120]);
+    expect(t.difference.resets).toBe(1);
+    expect(t.posts).toContainEqual({ type: 'changed', convId: 1 });
+    expect(t.posts.filter((p) => (p as { type: string }).type === 'status').at(-1)).toMatchObject({ state: 'online' });
+    // Once caught up, the chat's newest 50 are asked and saved; history_from is the oldest.
+    expect(t.difference.historyAsked).toEqual([[1, undefined]]);
+    expect(t.store.historyPages.map((p) => p.historyFrom)).toEqual([11]);
+    // Opening it later asks nothing more: history_from is set.
+    expect(await resources.history?.(1, false)).toEqual({ loaded: 0, more: true });
+    expect(t.difference.historyAsked).toEqual([[1, undefined]]);
     // G7: the history rows never went through applyUpdates (pts, synced_id).
-    expect(store.pages.flatMap((p) => p.messages)).toEqual([]);
+    expect(t.store.pages.flatMap((p) => p.messages)).toEqual([]);
+  });
+
+  it('too_far prefetches the 20 most recent chats, 2 at a time, only after catch-up; the rest load when opened', async () => {
+    const heads = Array.from({ length: 25 }, (_, i) => ({ convId: i + 1, lastServerId: (i + 1) * 10, readId: 0 }));
+    const events: string[] = [];
+    let inFlight = 0;
+    let most = 0;
+    const t = tooFarSession(heads, async (convId) => {
+      events.push(`history ${convId}`);
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight--;
+      return { messages: [{ convId, serverId: convId * 10, serverMsgId: `s${convId}`, sender: 'alice', body: `last of ${convId}`, ts: 1 }], reactions: [], receipts: [] };
+    });
+    const getDifference = t.difference.getDifference.bind(t.difference);
+    t.difference.getDifference = (pts) => { events.push(`difference ${pts}`); return getDifference(pts); };
+    const resources = await t.opener(IDENTITY, () => true);
+    resources.start();
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    t.client().engine.onConnected();
+    await settle();
+    await new Promise((r) => setTimeout(r, 100));
+    await settle();
+    // Catch-up first (the snapshot, then the loop from its pts); history never runs before or alongside it.
+    expect(events.slice(0, 2)).toEqual(['difference 0', 'difference 120']);
+    const asked = events.filter((e) => e.startsWith('history')).map((e) => Number(e.split(' ')[1]));
+    // Newest head first, the 20 most recent only.
+    expect(asked).toEqual(Array.from({ length: 20 }, (_, i) => 25 - i));
+    expect(most).toBe(2);
+    expect(t.store.historyPages).toHaveLength(20);
+    for (const convId of asked) expect(t.posts).toContainEqual({ type: 'changed', convId });
+    // A chat past the 20 still loads its newest page when opened.
+    expect(await resources.history?.(3, false)).toEqual({ loaded: 1, more: false });
   });
 });

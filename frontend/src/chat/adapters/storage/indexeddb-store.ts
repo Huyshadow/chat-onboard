@@ -709,7 +709,20 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const rows = page.filter((m) => m.convId === convId);
       await writeTx(['messages', 'convState', 'convs'], (tx) => {
         // G7: rows, history_from, the view head and unread; never synced_id or pts.
-        addMessages(tx.objectStore('messages'), rows);
+        const messages = tx.objectStore('messages');
+        addMessages(messages, rows);
+        // G5: a row the server already recalled. A new one was added marked; a stored one loses its body now. Placed
+        // before the conv row, so the unread count below sees it.
+        for (const m of rows) {
+          if (!m.recalled) continue;
+          const request = messages.get([convId, m.serverId]) as IDBRequest<MessageRow | undefined>;
+          request.onsuccess = () => {
+            const row = request.result;
+            if (!row || row.recalled) return;
+            const { attachment: _attachment, ...rest } = row;
+            messages.put({ ...rest, body: '', recalled: true } satisfies MessageRow);
+          };
+        }
         const states = tx.objectStore('convState');
         const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
         request.onsuccess = () => {

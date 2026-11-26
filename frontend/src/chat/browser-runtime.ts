@@ -22,6 +22,7 @@ import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import type { DifferencePort } from './application/chat-engine';
+import { HISTORY_PAGE } from './application/history-sync';
 
 export interface BrowserRuntimeDeps {
   post(m: FromWorker): void;
@@ -368,6 +369,36 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       },
       (err: unknown) => log.warn('chat.history_failed', { convId, err }),
     );
+  }
+
+  /**
+   * "Load older" (G7), as the desktop's: the stored page before `beforeSeq`; when the store has fewer than a page, the
+   * session asks the server for the page before them and the store is read again. `more`: older rows may remain, in the
+   * store or on the server (history_from is not 0). A failure is a `reply` with ok false.
+   */
+  async function olderPage(msg: Extract<ToWorker, { type: 'older' }>) {
+    const h = holding;
+    const fail = (error: string) => post({ type: 'reply', id: msg.id, ok: false, error });
+    if (!h || !h.store || h.closing) { fail(identity ? 'Chat is open in another tab.' : 'Not signed in.'); return; }
+    const { convId, beforeSeq } = msg;
+    try {
+      let page = await h.store.readHistory(convId, { limit: HISTORY_PAGE, beforeSeq });
+      let more = page.hasMore;
+      if (page.messages.length < HISTORY_PAGE && h.application) {
+        // As the desktop: before the oldest row the page shows; the session goes below history_from when that is lower.
+        const result = await h.application.execute({ op: 'history', convId, older: true, beforeSeq });
+        const server = 'loaded' in result ? result : { loaded: 0, more: true };
+        if (server.loaded > 0) page = await h.store.readHistory(convId, { limit: HISTORY_PAGE, beforeSeq });
+        more = page.hasMore || server.more;
+      }
+      if (h.closing || holding !== h) return;
+      restoreReacts(h, convId, page.reacts);
+      const messages = page.messages.map((m) => mapSent(m, requestOf(h), page.reacts?.get(m.serverId)));
+      post({ type: 'older', id: msg.id, convId, messages, more });
+    } catch (err) {
+      log.warn('chat.history_failed', { convId, err });
+      fail(err instanceof SessionFailure ? refusal(err) : 'Chat request failed.');
+    }
   }
 
   /** Asks the engine (its first ask per connection fetches them) and posts only what changed. */
@@ -721,6 +752,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           return;
         case 'front':
           void holding?.application?.front();
+          return;
+        case 'older':
+          void olderPage(msg);
           return;
         case 'titles': {
           const store = holding?.store;

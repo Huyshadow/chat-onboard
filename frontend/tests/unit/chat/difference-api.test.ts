@@ -233,6 +233,13 @@ describe('history over HTTP', () => {
     });
   });
 
+  it('a message the server already recalled comes marked recalled (G5)', async () => {
+    const t = client([json({ conv_id: 3, messages: [wireMessage(3, 1), wireMessage(3, 2, { body: '', recalled: true })] })]);
+    const page = await t.api.history(3);
+    expect(page.messages.map((m) => m.recalled)).toEqual([undefined, true]);
+    expect(page.messages[1]).toMatchObject({ serverId: 2, body: '' });
+  });
+
   it('pages older messages with before', async () => {
     const t = client([json({ conv_id: 3, messages: [] })]);
     await expect(t.api.history(3, 51)).resolves.toEqual({ messages: [], reactions: [], receipts: [] });

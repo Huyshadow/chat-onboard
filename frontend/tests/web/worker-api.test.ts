@@ -335,4 +335,28 @@ describe('worker chat api: reacts', () => {
     // The worker's own parse (chat.worker.ts) accepts it.
     expect(ToWorker.safeParse(posted).success).toBe(true);
   });
+
+  it('older asks the Worker for the page before a seq and keeps those rows past the snapshot limit', async () => {
+    const { worker, api } = setup();
+    const newest = Array.from({ length: MAX_SNAPSHOT_MESSAGES }, (_, i) => stored(i + 101));
+    worker.emit(snapshotMessage(newest.map(view)));
+    const pending = api.older!(1, 101);
+    expect(worker.posted.at(-1)).toEqual({ type: 'older', id: 0, convId: 1, beforeSeq: 101 });
+    worker.emit({ type: 'older', id: 0, convId: 1, messages: Array.from({ length: 50 }, (_, i) => view(stored(i + 51))), more: true });
+    await expect(pending).resolves.toEqual({ more: true });
+    const seqs = (await api.snapshot(1)).messages.map((m) => m.seq);
+    expect(seqs[0]).toBe(51);
+    expect(seqs).toHaveLength(MAX_SNAPSHOT_MESSAGES + 50);
+    // A snapshot of that conversation (a fresh newest page) replaces it, older rows included.
+    worker.emit(snapshotMessage(newest.slice(-50).map(view)));
+    expect((await api.snapshot(1)).messages.map((m) => m.seq)[0]).toBe(MAX_SNAPSHOT_MESSAGES + 50 + 1);
+  });
+
+  it('older fails when the Worker answers with an error', async () => {
+    const { worker, api } = setup();
+    const pending = api.older!(1, 10);
+    worker.emit({ type: 'reply', id: 0, ok: false, error: 'Not signed in.' });
+    await expect(pending).rejects.toThrow('Not signed in.');
+  });
 });
+

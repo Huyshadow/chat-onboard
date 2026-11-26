@@ -20,6 +20,9 @@ import { createHistorySync } from './application/history-sync';
 import type { UploadCoordinationDeps, UploadManager } from './adapters/media/upload-coordination';
 
 /** The only thing the wiring does to a session's source registry; each composition root owns the rest. */
+/** After too_far, how many of the most recent chats (by snapshot head) get their newest page without being opened. */
+export const PREFETCH_CHATS = 20;
+
 export interface SourceRegistry {
   clear(): void;
 }
@@ -177,6 +180,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     let difference: DifferencePort | null = null;
     let frames: Awaited<ReturnType<typeof createSessionFrames>> | null = null;
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
+    // After a too_far snapshot: the chats whose newest page loads once catch-up is done.
+    let prefetchOwed: number[] | null = null;
     const engine = createEngine(
       {
         user,
@@ -199,6 +204,9 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         tooFar: ({ pts: snapPts, convs, cleared }) => {
           deps.log.info('chat.difference_too_far', { pts: snapPts, convs: convs.length, cleared: cleared.length });
           for (const h of convs) frames?.addConversation(h.convId);
+          // Previews and unread counts for the most recent chats (Zalo shows them on a fresh login). They load once the
+          // new loop has caught up, never alongside it; the others load when opened.
+          prefetchOwed = [...convs].filter((h) => h.lastServerId > 0).sort((a, b) => b.lastServerId - a.lastServerId).slice(0, PREFETCH_CHATS).map((h) => h.convId);
         },
         changed: (convId) => {
           // Only once what it reports is written: the window re-reads the DB when it hears this.
@@ -215,6 +223,11 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           if (current) postStatus(current);
           // Chats opened before this connection could fetch their newest page (G7) ask again now.
           if (phase === 'online') void history.retry().catch(() => undefined);
+          if (phase === 'online' && prefetchOwed) {
+            const convIds = prefetchOwed;
+            prefetchOwed = null;
+            void history.prefetch(convIds).catch(() => undefined);
+          }
         },
       },
       { convs: restored.convs, outbox: restored.outbox, pts, syncedIds, receipts },

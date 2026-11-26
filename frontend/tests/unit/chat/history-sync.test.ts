@@ -125,3 +125,51 @@ describe('history paging', () => {
     expect(t.asked).toEqual([[1, undefined]]);
   });
 });
+
+describe('history prefetch after too_far (new device previews)', () => {
+  it('loads the newest page of each listed chat, 2 at a time, skipping chats that already have history', async () => {
+    const historyFrom = new Map<number, number | null>([[3, 40]]);
+    const asked: number[] = [];
+    let inFlight = 0;
+    let most = 0;
+    const waiting: (() => void)[] = [];
+    const sync = createHistorySync({
+      store: {
+        loadHistoryFrom: async (convId) => historyFrom.get(convId) ?? null,
+        saveHistory: async (convId, _messages, from) => { historyFrom.set(convId, from); },
+      },
+      api: () => ({
+        history: async (convId) => {
+          asked.push(convId);
+          inFlight++;
+          most = Math.max(most, inFlight);
+          await new Promise<void>((resolve) => waiting.push(resolve));
+          inFlight--;
+          return pageOf(range(convId, 1, 10));
+        },
+      }),
+      changed: () => undefined,
+    });
+    const done = sync.prefetch([5, 4, 3, 2, 1]);
+    const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    await tick();
+    // Two requests at a time, in the order given (newest chat first); chat 3 already has history and is not asked.
+    expect(asked).toEqual([5, 4]);
+    while (waiting.length > 0) { waiting.shift()!(); await tick(); }
+    await done;
+    expect(asked).toEqual([5, 4, 2, 1]);
+    expect(most).toBe(2);
+    expect(historyFrom.get(1)).toBe(0);
+  });
+
+  it('a prefetch that fails is owed like an open, and is asked again on retry', async () => {
+    const t = setup();
+    t.answers.push(new Error('down'));
+    await t.sync.prefetch([7]);
+    expect(t.saved).toEqual([]);
+    t.answers.push(pageOf(range(7, 1, 3)));
+    await t.sync.retry();
+    expect(t.asked).toEqual([[7, undefined], [7, undefined]]);
+    expect(t.saved.map((s) => s.convId)).toEqual([7]);
+  });
+});

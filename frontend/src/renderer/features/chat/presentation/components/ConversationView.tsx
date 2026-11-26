@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
 import type { ViewMessage } from '@renderer/features/chat/application/history-model';
@@ -9,6 +9,7 @@ import type { ChatCachePort } from '@renderer/features/chat/application/chat-acc
 import { Composer } from './Composer';
 import { ThreadHeader } from './thread/ThreadHeader';
 import { MessageList } from './thread/MessageList';
+import { LoadOlder } from './thread/LoadOlder';
 import type { RowActions } from './thread/MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
 import { fromViewMessage } from '../utils/thread-message';
@@ -134,34 +135,5 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
         <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} local={local} onError={setError} />
       </div>
     </section>
-  );
-}
-
-function LoadOlder({ root, onLoad }: { root: RefObject<HTMLOListElement | null>; onLoad(): Promise<void> }) {
-  const sentinel = useRef<HTMLLIElement>(null);
-
-  // Chunked loading: when the top of the list scrolls into view, fetch the previous page.
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !root.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) void onLoad();
-      },
-      { root: root.current, rootMargin: '200px 0px 0px 0px' },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [root, onLoad]);
-
-  return (
-    <>
-      <li className="chat-older">
-        <button type="button" className="btn-ghost" onClick={() => void onLoad()}>
-          Load older messages
-        </button>
-      </li>
-      <li ref={sentinel} aria-hidden="true" className="chat-sentinel" />
-    </>
   );
 }

@@ -34,6 +34,8 @@ export interface StoredMessage {
    * stored copy uses it, as the baseline of `MessageReacts.playedRev`: reactions already there never play.
    */
   reactionRev?: number;
+  /** G5: the server had already recalled it (a history page): stored blank and marked recalled, never unread. */
+  recalled?: boolean;
 }
 
 /** One conversation of a too_far snapshot (F6): its head and my read id on the server. */

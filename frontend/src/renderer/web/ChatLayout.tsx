@@ -10,7 +10,7 @@ import { BrowserThread, type ThreadControls } from './BrowserThread';
 
 interface ChatLayoutProps {
   user: string;
-  chat: Pick<BrowserChatView, 'snapshot' | 'loaded' | 'selected' | 'busy' | 'progress'>;
+  chat: Pick<BrowserChatView, 'snapshot' | 'loaded' | 'selected' | 'busy' | 'progress'> & Partial<Pick<BrowserChatView, 'hasOlder'>>;
   select(convId: number | undefined): void;
   setDirectoryIds(ids: ReadonlySet<number>): void;
   directory: DirectoryPort;
@@ -19,9 +19,11 @@ interface ChatLayoutProps {
   markRead?(convId: number): void;
   /** The tab is visible again: catch up with the server (getDifference). */
   front?(): void;
+  /** "Load older" for the open chat (G7). */
+  loadOlder?(beforeShow: () => void): Promise<void>;
 }
 
-export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front }: ChatLayoutProps) {
+export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder }: ChatLayoutProps) {
   const { snapshot, loaded, selected, busy, progress } = chat;
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
     directory, user, snapshot, loaded, setDirectoryIds,
@@ -78,6 +80,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
         </div>
       ) : (
         <BrowserThread key={selected} snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
+          older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }}
           conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}
       {creating && (

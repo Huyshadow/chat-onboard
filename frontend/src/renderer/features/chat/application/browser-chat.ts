@@ -30,6 +30,8 @@ export interface BrowserChatView {
   busy: boolean;
   /** By clientMsgId, for the rows still uploading. A new map on every change. */
   progress: ReadonlyMap<string, BrowserUploadProgress>;
+  /** The open chat may have rows older than those shown: "Load older" is offered (G7). */
+  hasOlder: boolean;
 }
 
 export interface BrowserChatDeps {
@@ -49,6 +51,11 @@ export interface BrowserChatCoordinator {
   poll(): Promise<void>;
   /** Resolves true when the bridge accepted the action. */
   act(action: BrowserAction): Promise<boolean>;
+  /**
+   * "Load older" (G7), as the desktop's: the page before the oldest row the open chat shows. `beforeShow` runs right
+   * before the rows are published (the thread keeps the reader's line in place). One at a time.
+   */
+  loadOlder(beforeShow?: () => void): Promise<void>;
   /** Undefined goes back to the list with nothing selected. */
   selectConversation(convId: number | undefined): void;
   dispose(): void;
@@ -81,7 +88,23 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     const waiting = drawn.filter((d) => !keys.has(d.requestKey!));
     return waiting.length > 0 ? { ...snapshot, messages: [...snapshot.messages, ...waiting] } : snapshot;
   };
-  const publish = () => deps.publish({ snapshot: shown(), loaded: deps.access.loaded(), selected, error, outage, busy, progress });
+  // Chats whose server said nothing older is left; and the "Load older" in flight.
+  const olderDone = new Set<number>();
+  let olderRunning: Promise<void> | null = null;
+  const oldestShown = (view: ChatViewSnapshot): number | null => {
+    let oldest: number | null = null;
+    for (const m of view.messages) if (m.convId === selected && m.seq !== null && (oldest === null || m.seq < oldest)) oldest = m.seq;
+    return oldest;
+  };
+  const hasOlder = (view: ChatViewSnapshot) => {
+    if (selected === undefined || !deps.access.older || olderDone.has(selected)) return false;
+    const oldest = oldestShown(view);
+    return oldest !== null && oldest > 1;
+  };
+  const publish = () => {
+    const view = shown();
+    deps.publish({ snapshot: view, loaded: deps.access.loaded(), selected, error, outage, busy, progress, hasOlder: hasOlder(view) });
+  };
   const apply = (next: ChatViewSnapshot) => {
     snapshot = next;
     if (drawn.length > 0) {
@@ -181,7 +204,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         apply(next);
         outage = null;
         if (action.type === 'signOut' || action.type === 'configure' || action.type === 'send') sendKey = null;
-        if (action.type === 'signOut' || action.type === 'configure') drawn = [];
+        if (action.type === 'signOut' || action.type === 'configure') { drawn = []; olderDone.clear(); }
         if (action.type === 'signOut' || action.type === 'configure' || action.type === 'sendFile') fileKey = null;
         return true;
       } catch (err) {
@@ -197,6 +220,31 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         busy = false;
         if (!disposed) publish();
       }
+    },
+    loadOlder(beforeShow) {
+      if (olderRunning) return olderRunning;
+      const older = deps.access.older;
+      const convId = selected;
+      const before = oldestShown(snapshot);
+      if (disposed || !older || convId === undefined || before === null || !hasOlder(snapshot)) return Promise.resolve();
+      olderRunning = (async () => {
+        try {
+          const { more } = await older(convId, before);
+          if (disposed) return;
+          if (!more) olderDone.add(convId);
+          // The rows joined the bridge's view: read it again so they show.
+          const next = await deps.access.snapshot(selected);
+          if (disposed) return;
+          if (selected === convId) beforeShow?.();
+          apply(next);
+        } catch (err) {
+          if (!disposed) error = message(err, 'Chat request failed.');
+        } finally {
+          olderRunning = null;
+          if (!disposed) publish();
+        }
+      })();
+      return olderRunning;
     },
     selectConversation(convId) {
       selected = convId;

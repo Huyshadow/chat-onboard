@@ -4,7 +4,7 @@ import type { BrowserChatAccess } from '@renderer/features/chat/application/chat
 import { chatMessageFor } from '../utils/ui-copy';
 import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '@renderer/features/chat/application/browser-chat';
 
-const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, loaded: [], selected: undefined, error: null, outage: null, busy: false, progress: new Map() };
+const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, loaded: [], selected: undefined, error: null, outage: null, busy: false, progress: new Map(), hasOlder: false };
 
 export interface BrowserChat {
   view: BrowserChatView;

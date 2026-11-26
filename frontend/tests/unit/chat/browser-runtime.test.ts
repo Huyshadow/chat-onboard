@@ -507,6 +507,26 @@ describe('browser runtime', () => {
     await waitFor(() => b.posted.some((m) => m.type === 'snapshot'), 'a snapshot');
     expect(viewOf(b.posted).map((m) => m.body)).toEqual(['kept']);
   });
+  it('older posts the page before a seq from the store, and asks the server once the store runs out', async () => {
+    const history: Parameters<typeof fakeServer>[1] = new Map([[1, Array.from({ length: 120 }, (_, i) => ({ seq: i + 1, body: `m${i + 1}` }))]]);
+    const t = await setup({ history });
+    const a = t.peer();
+    t.attach(a);
+    await waitFor(() => viewOf(a.posted).length === 120, 'the catch-up');
+    a.send({ type: 'older', id: 7, convId: 1, beforeSeq: 71 });
+    await waitFor(() => a.posted.some((m) => m.type === 'older'), 'the older page');
+    const first = a.posted.find((m) => m.type === 'older')!;
+    expect(first).toMatchObject({ type: 'older', id: 7, convId: 1, more: true });
+    expect((first as Extract<FromWorker, { type: 'older' }>).messages.map((m) => m.seq)).toEqual(Array.from({ length: 50 }, (_, i) => i + 21));
+    // Only 20 are stored below 21: the server is asked for the page before them, and it says nothing older is left.
+    a.send({ type: 'older', id: 8, convId: 1, beforeSeq: 21 });
+    await waitFor(() => a.posted.filter((m) => m.type === 'older').length === 2, 'the second older page');
+    const second = a.posted.filter((m) => m.type === 'older')[1] as Extract<FromWorker, { type: 'older' }>;
+    expect(second.messages.map((m) => m.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(second.more).toBe(false);
+    expect(t.server.historyAsked).toContainEqual([1, 21]);
+  });
+
   it('a reload shows the reactions the device stored, with every member\'s counts', async () => {
     const t = await setup();
     const a = t.peer();

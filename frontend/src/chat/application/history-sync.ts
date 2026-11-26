@@ -42,7 +42,15 @@ export interface HistorySync {
   older(convId: number, before?: number): Promise<HistoryResult>;
   /** Back online: the chats opened while the newest page could not be fetched ask again. */
   retry(): Promise<void>;
+  /**
+   * After a too_far snapshot: the newest page of each listed chat that has no history yet, in the order given and
+   * PREFETCH_PARALLEL at a time, so the chat list shows previews and unread counts before a chat is opened.
+   */
+  prefetch(convIds: readonly number[]): Promise<void>;
 }
+
+/** How many prefetch requests run at once: low priority next to catch-up and the chat being read. */
+export const PREFETCH_PARALLEL = 2;
 
 /**
  * History paging (spec G7, F8, §11 D2). Pages of 50 come from the server and are saved with their history_from (the
@@ -109,6 +117,13 @@ export function createHistorySync(deps: HistorySyncDeps): HistorySync {
       const convIds = [...owed];
       owed.clear();
       for (const convId of convIds) await open(convId);
+    },
+    async prefetch(convIds) {
+      const queue = [...convIds];
+      const lane = async () => {
+        for (let convId = queue.shift(); convId !== undefined; convId = queue.shift()) await open(convId);
+      };
+      await Promise.all(Array.from({ length: Math.min(PREFETCH_PARALLEL, queue.length) }, lane));
     },
   };
 }

@@ -30,6 +30,8 @@ export function messageFromWire(message: WireMessage, convId = message.conv_id):
     ...(attachment && { attachment: { mediaId: attachment.media_id, name: attachment.name, size: attachment.size, mime: attachment.mime, sha256: attachment.sha256 } }),
     // The baseline of the stored played revision: reactions the message already had when it arrived never play.
     ...(message.reaction_revision !== undefined && { reactionRev: Number(message.reaction_revision) }),
+    // G5: already recalled on the server (a history page): stored blank and marked, so it is never counted unread.
+    ...(message.recalled && { recalled: true }),
   };
 }
 

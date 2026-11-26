@@ -523,6 +523,21 @@ export const CASES: Case[] = [
     },
   },
   {
+    name: 'C31 a history row the server already marks recalled is stored recalled and not unread (G5)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 4)], syncedIds: new Map([[1, 4]]), pts: 4 });
+      check.equal(await backend.unread(1), 1, '4 is unread');
+      // The newest page overlaps the stored 4, which was recalled since; 2 arrives recalled.
+      await s.saveHistory(1, [msg(1, 1), { ...msg(1, 2), body: '', recalled: true }, msg(1, 3), { ...msg(1, 4), body: '', recalled: true }], 1);
+      check.equal(await backend.unread(1), 2, 'only 1 and 3 are unread');
+      check.equal(await backend.stored(1), [{ serverId: 1, body: 'm1' }, { serverId: 2, body: '' }, { serverId: 3, body: 'm3' }, { serverId: 4, body: '' }],
+        'the stored 4 lost its body too');
+      await (await backend.reopen()).saveHistory(1, [msg(1, 3)], 1);
+      check.equal(await backend.unread(1), 2, 'a recount later keeps them out');
+    },
+  },
+  {
     name: 'C22 clearCacheKeepUnsent empties messages, conv_state and conv_receipts and keeps the outbox',
     async run(backend, check) {
       const s = await backend.open();

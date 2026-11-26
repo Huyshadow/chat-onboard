@@ -319,14 +319,19 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         touched.add(convId);
       }
       for (const { convId, serverId } of page.recalls ?? []) {
-        const row = selectForRecall.get(convId, serverId) as { sender: string; server_msg_id: string; ts: number } | undefined;
-        if (!row) continue;
-        blankMessage.run(seal(key, '', aad.message({ convId, serverId, sender: row.sender, ts: row.ts, serverMsgId: row.server_msg_id })), convId, serverId);
-        touched.add(convId);
+        if (blank(convId, serverId)) touched.add(convId);
       }
       // G6: in the same transaction as every apply.
       for (const convId of touched) recount(convId);
     });
+  }
+
+  /** G5: the stored row keeps its place without its body and attachment, marked recalled. False when it is not stored. */
+  function blank(convId: number, serverId: number): boolean {
+    const row = selectForRecall.get(convId, serverId) as { sender: string; server_msg_id: string; ts: number } | undefined;
+    if (!row) return false;
+    blankMessage.run(seal(key, '', aad.message({ convId, serverId, sender: row.sender, ts: row.ts, serverMsgId: row.server_msg_id })), convId, serverId);
+    return true;
   }
 
   function saveHistory(convId: number, messages: StoredMessage[], historyFrom: number): void {
@@ -335,6 +340,8 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       for (const m of messages) {
         if (m.convId !== convId) continue;
         storeMessage(m);
+        // Recalled on the server already: a new row is stored blank and marked, a stored one loses its body now.
+        if (m.recalled) blank(convId, m.serverId);
         top = Math.max(top, m.serverId);
       }
       lowerHistoryFrom.run(convId, historyFrom);

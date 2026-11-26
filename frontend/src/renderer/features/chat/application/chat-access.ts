@@ -55,6 +55,8 @@ export interface BrowserChatAccess {
   markRead?(convId: number): void;
   /** The tab became visible again: catch up (getDifference). */
   front?(): void;
+  /** "Load older" (G7), as the desktop's: rows before `beforeSeq` join the snapshot; `more`: older ones may remain. */
+  older?(convId: number, beforeSeq: number): Promise<{ more: boolean }>;
   /** Upload progress by clientMsgId, as the Worker posts it. */
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
 }

@@ -27,6 +27,7 @@ export const StoredMessage = z
     attachment: StoredAttachment.optional(),
     clientMsgId: ClientMsgId.optional(),
     reactionRev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    recalled: z.boolean().optional(),
   })
   .strict() satisfies z.ZodType<StoredMessage>;
 export type StoredMessage = DomainStoredMessage;

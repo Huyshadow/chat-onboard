@@ -10,6 +10,7 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
     loaded: () => api.loaded(),
     ...(api.markRead && { markRead: (convId) => api.markRead!(convId) }),
     ...(api.front && { front: () => api.front!() }),
+    ...(api.older && { older: (convId, beforeSeq) => api.older!(convId, beforeSeq) }),
     ...(api.onProgress && { onProgress: (cb) => api.onProgress!(cb) }),
   };
 }
