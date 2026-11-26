@@ -1,0 +1,536 @@
+<title>Telegram Desktop Message Flow</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column (~72ch) with wide diagram panels that scroll sideways on their own. */
+:root {
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --fg: #17202a;
+  --muted: #5a6877;
+  --line: #d9e0e7;
+  --accent: #1f74c4;
+  --accent-soft: #e4f0fb;
+  --warn: #a35c00;
+  --warn-soft: #fdf1df;
+  --bad: #b3261e;
+  --good: #1d7a46;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151b; --surface: #161f28; --fg: #e3e9ef; --muted: #96a4b2; --line: #2a3643;
+    --accent: #5fadf0; --accent-soft: #15304a; --warn: #f0b157; --warn-soft: #3a2a12;
+    --bad: #ff8a80; --good: #6fd39a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f151b; --surface: #161f28; --fg: #e3e9ef; --muted: #96a4b2; --line: #2a3643;
+  --accent: #5fadf0; --accent-soft: #15304a; --warn: #f0b157; --warn-soft: #3a2a12;
+  --bad: #ff8a80; --good: #6fd39a; color-scheme: dark;
+}
+body {
+  background: var(--bg); color: var(--fg); font: 16px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 64px;
+}
+main { max-width: 980px; margin: 0 auto; display: grid; gap: 40px; }
+.prose { max-width: 72ch; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 2.8rem); }
+h2 { font-size: 1.6rem; }
+h3 { font-size: 1.15rem; }
+p { margin: 0; }
+.stack { display: grid; gap: 14px; }
+.eyebrow { font: 500 0.78rem/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+code { background: var(--accent-soft); padding: 0.05em 0.35em; border-radius: 4px; }
+.lede { font-size: 1.12rem; }
+.muted { color: var(--muted); }
+a { color: var(--accent); }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.facts div { background: var(--surface); padding: 12px 14px; display: grid; gap: 2px; min-width: 0; }
+.facts dt { font: 500 0.72rem/1.3 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+nav.toc ol { margin: 0; padding-left: 1.3em; columns: 2 260px; column-gap: 32px; }
+nav.toc li { break-inside: avoid; padding: 2px 0; }
+
+section.flow { display: grid; gap: 14px; scroll-margin-top: 16px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; padding: 16px; }
+.diagram pre.mermaid { margin: 0; background: transparent; min-width: 760px; font-family: var(--font-body); }
+.takeaways { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+
+.callout { border-left: 3px solid var(--warn); background: var(--warn-soft); padding: 12px 16px; border-radius: 0 6px 6px 0; }
+.callout strong { color: var(--warn); }
+
+dl.terms { display: grid; grid-template-columns: minmax(140px, max-content) 1fr; gap: 8px 20px; margin: 0; }
+dl.terms dt { font-family: var(--font-mono); font-size: 0.88rem; font-weight: 500; color: var(--accent); }
+dl.terms dd { margin: 0; min-width: 0; }
+@media (max-width: 560px) { dl.terms { grid-template-columns: 1fr; gap: 2px; } dl.terms dd { margin-bottom: 10px; } }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 0.92rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+th { font: 600 0.78rem/1.3 var(--font-mono); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+td.ref { font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
+.tag { display: inline-block; font: 500 0.72rem/1.4 var(--font-mono); padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.tag.lost { color: var(--bad); }
+.tag.ok { color: var(--good); }
+.tag.warn { color: var(--warn); }
+footer { font-size: 0.88rem; }
+</style>
+
+<main>
+  <header class="stack prose">
+    <span class="eyebrow">Telegram Desktop 7.4.4 · checked 24 Nov 2026</span>
+    <h1>How Telegram Desktop sends and receives a message</h1>
+    <p class="lede">Telegram Desktop keeps outgoing messages only in memory. When you press Send it draws the bubble with a temporary local id and a random 64-bit <code>random_id</code>, and sends the request. The server's reply carries the same <code>random_id</code> back, and the client swaps in the real server id. Order, dedup and catch-up all belong to the server: sends from one chat are chained with <code>invokeAfterMsg</code>, and missed events are replayed through the <code>pts</code> counter and <code>getDifference</code>. A message that never reached the server is gone after a crash.</p>
+  </header>
+
+  <dl class="facts">
+    <div><dt>Installed app</dt><dd>7.4.4 (build 7.4.4)</dd></div>
+    <div><dt>Bundle</dt><dd class="mono">com.tdesktop.Telegram</dd></div>
+    <div><dt>Source read</dt><dd>tdesktop tag v7.4.4 · <span class="mono">bf4f714</span></dd></div>
+    <div><dt>Evidence</dt><dd>Source + binary strings. No runtime capture yet</dd></div>
+  </dl>
+
+  <nav class="toc stack prose" aria-label="Contents">
+    <h2>Contents</h2>
+    <ol>
+      <li><a href="#terms">The words you need</a></li>
+      <li><a href="#send">Send, happy path</a></li>
+      <li><a href="#ack">Server reply and id swap</a></li>
+      <li><a href="#chain">Many sends, replies, ordering</a></li>
+      <li><a href="#fail">Network trouble and failure</a></li>
+      <li><a href="#media">Media send</a></li>
+      <li><a href="#recv">Receive, happy path</a></li>
+      <li><a href="#gap">Gaps and resync</a></li>
+      <li><a href="#channel">Channels and supergroups</a></li>
+      <li><a href="#restart">Crash and cold start</a></li>
+      <li><a href="#devices">Two devices, one account</a></li>
+      <li><a href="#edges">All edge cases in one table</a></li>
+      <li><a href="#zalo">Next to Zalo PC</a></li>
+    </ol>
+  </nav>
+
+  <section id="terms" class="flow">
+    <h2>1. The words you need</h2>
+    <dl class="terms">
+      <dt>local id</dt><dd>Temporary message id from an in-memory counter starting at <code>1 − 2^58</code> (a negative range, 2^31 wide). Restarts every launch. Used only until the server id arrives.</dd>
+      <dt>random_id</dt><dd>Random 64-bit number made per message. The server dedups by it, and the reply carries it back so the client can find the local bubble. A transport resend reuses the same bytes, so the same <code>random_id</code>.</dd>
+      <dt>server msg id</dt><dd>Increasing id the server assigns. In private chats and basic groups it is per account; in channels it is per channel. This is the real order.</dd>
+      <dt>pts / pts_count</dt><dd>Event counter for your account's message box. Every update says "I take you to pts N and I cover <code>pts_count</code> events". If <code>good + pts_count ≠ N</code>, something is missing.</dd>
+      <dt>channel pts</dt><dd>Same idea, but one counter per channel or supergroup.</dd>
+      <dt>seq / qts</dt><dd><code>seq</code> numbers the <code>Updates</code> containers themselves. <code>qts</code> is for secret-chat and bot queues.</dd>
+      <dt>invokeAfterMsg</dt><dd>MTProto wrapper: "run this request only after request X". Chains sends in one chat so the server executes them in order while many are in flight.</dd>
+      <dt>getDifference</dt><dd>"I'm at pts N, give me everything since." Server replies with missed messages and updates, sometimes in slices.</dd>
+      <dt>BeingSent / SendingFailed</dt><dd>Two flags on the message. Both show the same clock icon.</dd>
+      <dt>read_outbox_max_id</dt><dd>The highest of your messages the peer has read. Two checks = your id is at or below it.</dd>
+    </dl>
+  </section>
+
+  <section id="send" class="flow">
+    <h2>2. Send, happy path (text, private chat)</h2>
+    <p class="prose">The bubble is drawn before anything touches the network. Nothing about the message is written to disk. The only disk write is the composer draft, saved <strong>empty</strong>.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant W as Composer (HistoryWidget)
+  participant D as Memory (Session + History)
+  participant H as Histories send queue
+  participant M as MTProto session
+  participant S as Server
+  participant P as Peer device
+  U->>W: press Send
+  W->>D: nextLocalMessageId() gives local id
+  W->>W: start the fly-in send animation toward that id
+  W->>D: ApiWrap::sendMessage, randomId = random uint64
+  D->>D: registerMessageRandomId + registerMessageSentData (memory only)
+  D->>D: addNewLocalMessage with BeingSent + Local flags
+  Note over D: bubble appears at the bottom with a clock icon
+  D->>H: sendPreparedMessage(messages.sendMessage)
+  H->>M: request chained after this chat's previous send
+  W->>W: clear input, write draft file as EMPTY, clear cloud draft
+  M->>S: invokeAfterMsg(previous, messages.sendMessage with random_id)
+  S->>S: dedup by random_id, assign msg id N, pts + 1
+  S-->>M: rpc_result updateShortSentMessage(id N, pts, date)
+  M-->>D: done callback, applyUpdates(result, randomId)
+  D->>D: build updateMessageID(N, randomId), then setRealId(N)
+  Note over D: BeingSent cleared, one check shown.&lt;br/&gt;Bubble keeps its position and its local date
+  S--)P: updateShortMessage or updateNewMessage (with pts)
+    </pre></div>
+    <ul class="takeaways prose">
+      <li>Text longer than 4096 characters is split. Each part gets its own local id and <code>random_id</code> and goes through the same loop.</li>
+      <li>The bubble's time is the device clock corrected by the server-time offset that MTProto learns. The server's <code>date</code> is ignored for your own message (comment in source: <code>// ignore real date</code>).</li>
+      <li>One check means "the server has it". There is no "delivered to device" state.</li>
+    </ul>
+  </section>
+
+  <section id="ack" class="flow">
+    <h2>3. Server reply and id swap</h2>
+    <p class="prose">The reply comes in one of two shapes. A race is possible: the server can push the finished message to you before the reply that tells you its id. The client handles both orders.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant M as MTProto
+  participant U as Api::Updates
+  participant D as Data::Session
+  participant V as Chat view
+  alt short reply (private chat text)
+    M-->>U: updateShortSentMessage(id, pts, pts_count, date)
+    U->>U: look up the sent text by randomId
+    U->>D: feed updateMessageID(id, randomId)
+    U->>D: applySentMessage: entities, TTL, media preview. Date untouched
+    U->>U: updateAndApply(pts, pts_count) runs the gap check
+  else full reply (groups, channels, media, most cases)
+    M-->>U: Updates container with seq, updateMessageID, updateNewMessage
+    U->>U: seq check. Old: drop. Gap: buffer for 1 s
+    U->>D: updateMessageID, then setRealId
+    U->>D: updateNewMessage, then updateExistingMessage finds it by new id
+    Note over D,V: logged "Skipping message, because it is already in blocks!"
+  end
+  opt race: server copy N already arrived by push
+    alt local bubble has no view on screen
+      D->>D: move storage to the server item, destroy local
+    else local bubble is on screen
+      D->>D: destroy the server copy, setRealId(N) on local
+    end
+  end
+  U->>D: checkReplyTargetSent, checkTopicCreated, unregister randomId
+    </pre></div>
+    <ul class="takeaways prose">
+      <li><code>setRealId</code> re-keys the message map and clears <code>BeingSent</code>. The view object is reused, so the bubble does not jump or flash.</li>
+      <li>Whichever copy is on screen wins. That is how the client avoids showing the same message twice.</li>
+    </ul>
+  </section>
+
+  <section id="chain" class="flow">
+    <h2>4. Many sends, replies, ordering</h2>
+    <p class="prose">Sends are pipelined: the client does not wait for A's reply before sending B. The server keeps the order because every send is wrapped in <code>invokeAfterMsg</code> pointing at the previous one in that chat.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant C as Client (one device)
+  participant H as Histories
+  participant S as Server
+  C->>H: send A (local a)
+  H->>S: messages.sendMessage A
+  C->>H: send B (local b)
+  H->>S: invokeAfterMsg(A, send B)
+  C->>H: send C as a reply to B, while B is still sending
+  H->>H: park C in delayedByReplyTarget for b
+  S-->>H: A done, id 101
+  S-->>H: B done, id 102
+  H->>H: checkReplyTargetSent(b, 102) builds C with reply_to 102
+  H->>S: invokeAfterMsg(B, send C)
+  S-->>H: C done, id 103
+  alt B fails with an RPC error
+    H->>H: checkReplyTargetSent(b, 0) destroys parked C
+  end
+  alt server lost A, B gets MSG_WAIT_FAILED or MSG_WAIT_TIMEOUT
+    H->>S: resend B without the dependency, or re-link it
+  end
+  Note over H: while sends are in flight, history-load requests for this chat are postponed
+    </pre></div>
+    <ul class="takeaways prose">
+      <li>The same parking happens when you send into a forum topic that is still being created (<code>_creatingTopics</code>, flushed by <code>checkTopicCreated</code>).</li>
+      <li>Sends block history loading, not the other way round.</li>
+    </ul>
+  </section>
+
+  <section id="fail" class="flow">
+    <h2>5. Network trouble and failure</h2>
+    <p class="prose">Network problems never reach the message. MTProto keeps retrying with the same bytes. Only a final error from the server marks a message failed, and there is no Retry button.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant I as Bubble
+  participant A as ApiWrap
+  participant M as MTProto
+  participant S as Server
+  A->>M: sendMessage with random_id R
+  alt offline or socket drops
+    M->>M: keep request in haveSent, reconnect
+    M->>S: resendAll after reconnect (same bytes, same R)
+    Note over I: clock icon for as long as the app runs. No timeout
+  else no answer after 10 s
+    M->>S: msgs_state_req
+    S-->>M: msgs_state_info, resend if the server lost it
+  else server error 5xx or transport error
+    M->>M: re-queue with backoff, 1 s doubling up to 60 s
+  else FLOOD_WAIT_n, or SLOWMODE_WAIT_n with n under 3
+    M->>M: wait n seconds, re-queue
+  else X_MIGRATE_n
+    M->>S: re-route to data center n
+  else final RPC error such as PEER_FLOOD or USER_BANNED_IN_CHANNEL
+    S-->>A: fail callback
+    A->>A: sendMessageFail shows a box or toast
+    A->>I: unregister R, sendFailed() sets SendingFailed
+    alt text, not scheduled, both drafts empty
+      A->>A: put the text back in the composer as a draft
+      A->>I: destroy the bubble
+    else media, or a draft already exists
+      Note over I: bubble stays with the SAME clock icon. Only Delete is offered
+    end
+  else MESSAGE_EMPTY
+    A->>I: destroy the bubble
+  end
+    </pre></div>
+    <div class="callout prose"><strong>Dedup relies on the server.</strong> A resend keeps the same <code>random_id</code>, so the server can drop the duplicate. The client has no handling for <code>RANDOM_ID_DUPLICATE</code> (absent from source and binary).</div>
+  </section>
+
+  <section id="media" class="flow">
+    <h2>6. Media send</h2>
+    <p class="prose">For media the bubble is drawn before the upload, but the <code>random_id</code> is made only after the upload finishes.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  actor U as User
+  participant T as FileLoadTask (worker thread)
+  participant A as ApiWrap / Api::Sending
+  participant D as Memory
+  participant Up as Uploader
+  participant H as Histories
+  participant S as Server
+  U->>T: attach file and Send
+  T->>T: read, hash, make thumbnail, compress
+  T-->>A: SendConfirmedFile
+  A->>D: addNewLocalMessage, bubble with progress ring
+  A->>Up: upload(localId, file)
+  loop each part
+    Up->>S: upload.saveFilePart or saveBigFilePart
+  end
+  alt upload succeeds
+    Up-->>A: sendUploadedPhoto or sendUploadedDocument
+    A->>A: make random_id now and register it
+    A->>H: sendMedia, chained like text
+    H->>S: invokeAfterMsg(previous, messages.sendMedia)
+  else upload fails
+    Up->>D: status FileUploadFailed, progress -1
+    Note over D: sendFailed() is NOT called. Clock stays, cancel link hidden
+  end
+  Note over U: quitting asks for confirmation only while uploads run
+    </pre></div>
+  </section>
+
+  <section id="recv" class="flow">
+    <h2>7. Receive, happy path</h2>
+    <p class="prose">Incoming messages are applied only when their <code>pts</code> fits exactly after the last good one. The read receipt you send is batched, and the peer's second check is driven by it.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant S as Server
+  participant M as MTProto
+  participant U as Api::Updates
+  participant P as PtsWaiter
+  participant D as Session + History
+  participant N as Notifications
+  participant X as Sender device
+  S--)M: updateShortMessage(id, pts, pts_count, date) or Updates container
+  M->>U: mtpUpdateReceived, reset the 60 s no-updates timer
+  alt getDifference already running
+    U->>U: ignore the push, the difference will bring it
+  else sender or chat unknown locally
+    U->>S: getDifference (also returns the user and chat objects)
+  else normal
+    U->>P: updateAndApply(pts, pts_count)
+    alt pts at or below good (duplicate)
+      P->>P: drop
+    else pts equals good + pts_count
+      P->>D: applyUpdateNoPtsCheck, addNewMessage
+    else gap
+      P->>P: queue it, wait 1 s (section 8)
+    end
+  end
+  D->>D: already on screen? skip. Else append to the bottom, no sorting
+  Note over D: if the bottom of history is not loaded, it only becomes the chat-list last message
+  D->>N: unread + 1, notification unless muted or already read
+  Note over D: user opens the chat and sees it
+  D->>D: readInboxTill(id) updates local unread count at once
+  D->>S: messages.readHistory(max_id), now if fully read, else batched 3 s
+  S--)X: updateReadHistoryOutbox(max_id)
+  X->>X: outboxRead only moves forward, two checks for ids at or below max_id
+    </pre></div>
+    <ul class="takeaways prose">
+      <li>Edits (<code>updateEditMessage</code>) and deletes (<code>updateDeleteMessages</code>) use the same pts path, so they are also ordered and gap-checked.</li>
+      <li>The exact read time is fetched only when you open the "seen" menu (<code>messages.getOutboxReadDate</code>), and only if privacy allows.</li>
+      <li>If nothing arrives for 60 s, the client pings. It does not poll for messages.</li>
+    </ul>
+  </section>
+
+  <section id="gap" class="flow">
+    <h2>8. Gaps and resync</h2>
+    <p class="prose">A missing pts gets 1 second to show up on its own. After that the client asks the server for everything since its last good point. Message-id updates are applied first, so your own pending bubbles get their server ids before the same messages arrive as "new".</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant S as Server
+  participant U as Api::Updates
+  participant P as PtsWaiter
+  participant D as Session + History
+  Note over P: good pts = 103
+  S--)U: update with pts 105, pts_count 1
+  U->>P: gap detected, queue 105, start 1 s timer
+  alt pts 104 arrives within 1 s
+    P->>D: apply 104, then 105, in pts order
+  else timer fires
+    U->>S: updates.getDifference(pts 103, date, qts)
+    Note over U: live pushes are ignored while this runs
+    loop while the server returns differenceSlice
+      S-->>U: differenceSlice with new_messages, other_updates, intermediate state
+      U->>D: 1. feed updateMessageID entries first
+      U->>D: 2. new_messages
+      U->>D: 3. other updates, skipping message ids
+      U->>S: getDifference again from the intermediate state
+    end
+    S-->>U: difference or differenceEmpty, setState
+    opt differenceTooLong
+      Note over U: only logged. tdesktop does not support it
+    end
+  end
+  Note over U,S: seq gaps on Updates containers: buffer 1 s, then getDifference
+  Note over U,S: other triggers: new MTProto session, updatesTooLong, unknown peer, failed difference retry
+    </pre></div>
+  </section>
+
+  <section id="channel" class="flow">
+    <h2>9. Channels and supergroups</h2>
+    <p class="prose">Each channel has its own pts and its own catch-up call. The open channel is also short-polled, because large channels do not push every update to every member.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant V as Open channel view
+  participant U as Api::Updates
+  participant S as Server
+  V->>U: addActiveChat(channel)
+  U->>U: wait 1 s
+  loop while the channel is open
+    U->>S: updates.getChannelDifference(channel, pts, limit 100)
+    alt channelDifferenceEmpty
+      S-->>U: timeout T, poll again after T
+    else channelDifference, not final
+      S-->>U: new messages and updates
+      U->>U: apply, then call again immediately
+    else channelDifferenceTooLong
+      S-->>U: dialog + latest messages
+      U->>V: mark history not loaded at bottom
+      U->>S: re-check the loaded id range
+    end
+  end
+  Note over U: common updates for this channel are skipped while its difference runs
+  Note over U: updateChannelTooLong with a newer pts starts a channel difference
+    </pre></div>
+  </section>
+
+  <section id="restart" class="flow">
+    <h2>10. Crash and cold start</h2>
+    <p class="prose">This is where Telegram Desktop differs most from Zalo PC. There is no message database and no outbox, and the pts counter is not saved. On launch the client takes the server's current counters and rebuilds what it shows from the chat list and history requests.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant App as Telegram Desktop
+  participant Disk as tdata on disk
+  participant S as Server
+  Note over App: crash while X is pending (server never got it)&lt;br/&gt;and Y is pending (server got it, reply not yet back)
+  App->>Disk: read auth key, settings, drafts, sticker lists
+  Note over Disk: no messages, no pts, no outbox.&lt;br/&gt;Draft for that chat was already saved EMPTY at Send
+  App->>S: updates.getState
+  S-->>App: current pts, qts, seq, date. Nothing is replayed
+  App->>S: messages.getDialogs (chat list with top messages)
+  App->>S: user opens chat, messages.getHistory
+  S-->>App: Y arrives as a normal sent message with server id and date
+  Note over App: X is gone. Not in the chat, not in the draft
+  Note over App: a new MTProto session also triggers getDifference from the fresh state
+    </pre></div>
+    <ul class="takeaways prose">
+      <li>Lost on crash or quit: every pending or failed bubble, the random_id map, queued MTProto requests.</li>
+      <li>Kept: drafts (local and cloud), but the draft is cleared at Send, so it does not save you here.</li>
+      <li>Quit is blocked only for running uploads, not for pending text.</li>
+    </ul>
+  </section>
+
+  <section id="devices" class="flow">
+    <h2>11. Two devices, one account</h2>
+    <p class="prose">Each device chains its own sends. Between devices nothing is coordinated. The server orders by arrival, and each open chat view appends in the order updates arrive, so two screens can disagree until a reload.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant A as Your laptop
+  participant S as Server
+  participant B as Your phone
+  A->>A: draw "1" (local id)
+  B->>B: draw "2" (local id)
+  B->>S: send "2"
+  A->>S: send "1"
+  S->>S: "2" gets 201, "1" gets 202
+  S--)A: updateNewMessage 201 with out flag ("2")
+  A->>A: append "2" below pending "1"
+  S-->>A: updateMessageID 202 for "1", swapped in place
+  Note over A: laptop shows 1, 2. Server order is 2, 1
+  S-->>B: id 201 for "2"
+  S--)B: updateNewMessage 202 ("1")
+  Note over B: phone shows 2, 1
+  Note over A: laptop reorders only when that history range is reloaded
+    </pre></div>
+    <ul class="takeaways prose">
+      <li>After a reload, server slices are sorted by id. Pending bubbles that have no server id are put back by date (corrected local clock).</li>
+    </ul>
+  </section>
+
+  <section id="edges" class="flow">
+    <h2>12. All edge cases in one table</h2>
+    <p class="muted prose">Paths relative to <span class="mono">tdesktop-v7.4.4/Telegram/SourceFiles</span>.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Case</th><th>What happens</th><th>Result</th><th>Where</th></tr></thead>
+        <tbody>
+          <tr><td>Offline when sending</td><td>Bubble drawn, request waits in MTProto, resent on reconnect with the same bytes</td><td><span class="tag warn">clock forever</span></td><td class="ref">mtproto/session_private.cpp:2349</td></tr>
+          <tr><td>Reply lost in transit</td><td>After 10 s, <code>msgs_state_req</code>. Resend if the server did not get it. Same random_id, so the server dedups</td><td><span class="tag ok">no duplicate</span></td><td class="ref">session_private.cpp:267</td></tr>
+          <tr><td>Server overloaded (5xx)</td><td>Backoff from 1 s, doubling</td><td><span class="tag ok">silent retry</span></td><td class="ref">mtproto/mtp_instance.cpp:1466</td></tr>
+          <tr><td>FLOOD_WAIT / short SLOWMODE_WAIT</td><td>Wait n seconds, retry</td><td><span class="tag ok">silent retry</span></td><td class="ref">mtp_instance.cpp:1466</td></tr>
+          <tr><td>Final RPC error, text</td><td>Toast or box, text returned to the composer, bubble destroyed</td><td><span class="tag warn">back to draft</span></td><td class="ref">apiwrap.cpp:4978-5029</td></tr>
+          <tr><td>Final RPC error, media</td><td><code>SendingFailed</code> set, same clock icon, Delete only</td><td><span class="tag lost">no retry button</span></td><td class="ref">apiwrap.cpp:5455</td></tr>
+          <tr><td>Upload fails</td><td>Document status failed, item not marked failed</td><td><span class="tag warn">clock stays</span></td><td class="ref">storage/file_upload.cpp:588</td></tr>
+          <tr><td>Reply to a message still sending</td><td>Parked until the target has a server id. If the target fails, the reply is destroyed</td><td><span class="tag ok">ordered</span></td><td class="ref">data/data_histories.cpp:1188, 1258</td></tr>
+          <tr><td>Send into a topic being created</td><td>Parked until the topic exists</td><td><span class="tag ok">ordered</span></td><td class="ref">data_histories.cpp:1155</td></tr>
+          <tr><td>Earlier send dropped by server</td><td><code>MSG_WAIT_FAILED</code>: resend without dependency or re-link</td><td><span class="tag ok">recovers</span></td><td class="ref">mtp_instance.cpp:1544</td></tr>
+          <tr><td>Server copy arrives before id reply</td><td>Copy on screen wins, the other is destroyed</td><td><span class="tag ok">no duplicate</span></td><td class="ref">api/api_updates.cpp:1720-1736</td></tr>
+          <tr><td>Own message arrives again as updateNewMessage</td><td>Found by new id, "already in blocks", skipped</td><td><span class="tag ok">no duplicate</span></td><td class="ref">api_updates.cpp:1328</td></tr>
+          <tr><td>Incoming during your pending send</td><td>Appended below your pending bubble</td><td><span class="tag warn">order differs until reload</span></td><td class="ref">history/history.cpp:1100</td></tr>
+          <tr><td>pts gap</td><td>Wait 1 s, then getDifference, id updates first</td><td><span class="tag ok">catches up</span></td><td class="ref">data/data_pts_waiter.cpp:170</td></tr>
+          <tr><td>Duplicate update (old pts)</td><td>Dropped</td><td><span class="tag ok">idempotent</span></td><td class="ref">data_pts_waiter.cpp:81</td></tr>
+          <tr><td>Message from unknown user</td><td>getDifference to fetch the user too</td><td><span class="tag ok">catches up</span></td><td class="ref">api_updates.cpp:1573</td></tr>
+          <tr><td>differenceTooLong</td><td>Only logged</td><td><span class="tag warn">not handled</span></td><td class="ref">api_updates.cpp:492-528</td></tr>
+          <tr><td>channelDifferenceTooLong</td><td>History marked not loaded at bottom, loaded range re-checked</td><td><span class="tag ok">reloads</span></td><td class="ref">api_updates.cpp:396-451</td></tr>
+          <tr><td>Crash with pending message</td><td>In-memory only, draft already empty</td><td><span class="tag lost">lost</span></td><td class="ref">history_widget.cpp:6125-6129</td></tr>
+          <tr><td>Cold start</td><td><code>getState</code> gives fresh pts. Chat list and history rebuild the view</td><td><span class="tag warn">no replay</span></td><td class="ref">api_updates.cpp:258, 479</td></tr>
+          <tr><td>Wake from sleep, no updates 60 s</td><td>Ping, which reconnects and may trigger getDifference via new session</td><td><span class="tag ok">catches up</span></td><td class="ref">api_updates.cpp:294</td></tr>
+          <tr><td>Two own devices sending at once</td><td>No reconciliation, each view shows arrival order</td><td><span class="tag warn">order differs until reload</span></td><td class="ref">history.cpp:645-668</td></tr>
+          <tr><td>Peer reads your message</td><td><code>read_outbox_max_id</code> only moves forward, two checks</td><td><span class="tag ok">monotonic</span></td><td class="ref">history.cpp:3833</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="zalo" class="flow">
+    <h2>13. Next to Zalo PC</h2>
+    <p class="prose">Background only: our design follows Zalo PC. This table puts the two side by side on reliability, time and concurrency.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Axis</th><th>Telegram Desktop 7.4.4</th><th>Zalo PC (our notes)</th></tr></thead>
+        <tbody>
+          <tr><td>Unsent message survives crash</td><td>No, memory only</td><td>Yes, outbox in local DB</td></tr>
+          <tr><td>Id before draw</td><td>Local id + random_id, then draw</td><td>newId (Zalo clock), then draw, then send</td></tr>
+          <tr><td>Order authority</td><td>Server msg id. View appends until reload</td><td>Zalo clock with server reconciliation</td></tr>
+          <tr><td>Retry</td><td>Silent MTProto resend, no Retry button</td><td>Visible failed state with retry</td></tr>
+          <tr><td>Catch-up</td><td>pts + getDifference, fresh state at launch</td><td>Local DB plus sync from server</td></tr>
+          <tr><td>Receipts</td><td>Sent, read</td><td>Sent, delivered, seen</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="stack prose muted">
+    <h3>Not covered yet</h3>
+    <p>No runtime capture: the app has not been logged in here, so every flow comes from source and binary strings. Scheduled messages, quick replies and secret chats were not traced. This source tree carries a few non-upstream additions (<code>Tgw::MoveStorage</code>, wallet transfer drafts). They also appear in the installed binary and only affect special message types.</p>
+  </footer>
+</main>

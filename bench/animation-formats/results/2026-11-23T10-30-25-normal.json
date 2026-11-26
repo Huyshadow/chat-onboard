@@ -1,0 +1,432 @@
+{
+  "meta": {
+    "date": "2026-11-23T10:32:25.766Z",
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36",
+    "devicePixelRatio": 2,
+    "hardwareConcurrency": 8,
+    "deviceMemory": 16,
+    "config": {
+      "rounds": 3,
+      "sizePx": 32,
+      "gridCounts": [
+        1,
+        10,
+        50,
+        100
+      ],
+      "formats": [
+        "rive"
+      ],
+      "scenarios": [
+        "grid",
+        "churn",
+        "scroll"
+      ],
+      "warmupMs": 1000,
+      "measureMs": 5000,
+      "cooldownMs": 500,
+      "firstFrameTimeoutMs": 3000
+    },
+    "sources": {
+      "svg": {
+        "name": "reaction.svg",
+        "origin": "generated"
+      },
+      "gif": {
+        "name": "reaction.gif",
+        "origin": "generated"
+      },
+      "lottie": {
+        "name": "reaction.json",
+        "origin": "generated"
+      },
+      "rive": {
+        "name": "reaction.riv",
+        "origin": "generated"
+      },
+      "webm": {
+        "name": "reaction.webm",
+        "origin": "generated"
+      },
+      "mp4": {
+        "name": "reaction.mp4",
+        "origin": "generated"
+      }
+    },
+    "skipped": {},
+    "heapNote": "performance.memory is Chrome-only and approximate; GIF/video decode memory is not in the JS heap.",
+    "run": {
+      "id": "normal",
+      "label": "Chromium, no throttling",
+      "throttle": 1
+    },
+    "browser": "chromium 157.0.8103.79 (Google Chrome)",
+    "cpuThrottlingRate": 1
+  },
+  "fileSizes": {
+    "svg": {
+      "name": "reaction.svg",
+      "raw": 2803,
+      "gzip": 618
+    },
+    "gif": {
+      "name": "reaction.gif",
+      "raw": 23266,
+      "gzip": 9286
+    },
+    "lottie": {
+      "name": "reaction.json",
+      "raw": 7759,
+      "gzip": 662
+    },
+    "rive": {
+      "name": "reaction.riv",
+      "raw": 2610,
+      "gzip": 597
+    },
+    "webm": {
+      "name": "reaction.webm",
+      "raw": 31895,
+      "gzip": 27998
+    },
+    "mp4": {
+      "name": "reaction.mp4",
+      "raw": 10344,
+      "gzip": 7450
+    }
+  },
+  "results": [
+    {
+      "scenario": "grid-1",
+      "format": "rive",
+      "label": "Rive",
+      "instances": 1,
+      "ttffP50": 2.900000002235174,
+      "ttffP95": 2.900000002235174,
+      "ttffFail": 0,
+      "fpsAvg": 60.00240009600389,
+      "frameP95": 16.700000000004366,
+      "pctOver25": 0,
+      "longTaskCount": 0,
+      "longTaskMs": 0,
+      "heapDeltaMB": 3.3223352432250977
+    },
+    {
+      "scenario": "grid-10",
+      "format": "rive",
+      "label": "Rive",
+      "instances": 10,
+      "ttffP50": 6.149999998509884,
+      "ttffP95": 6.61999999769032,
+      "ttffFail": 0,
+      "fpsAvg": 60.00280949609674,
+      "frameP95": 16.799999999995634,
+      "pctOver25": 0,
+      "longTaskCount": 0,
+      "longTaskMs": 0,
+      "heapDeltaMB": 14.182657241821289
+    },
+    {
+      "scenario": "grid-50",
+      "format": "rive",
+      "label": "Rive",
+      "instances": 50,
+      "ttffP50": 21.600000001490116,
+      "ttffP95": 21.800000000745058,
+      "ttffFail": 0,
+      "fpsAvg": 60.00280949609683,
+      "frameP95": 16.799999999995634,
+      "pctOver25": 0,
+      "longTaskCount": 0,
+      "longTaskMs": 0,
+      "heapDeltaMB": 13.881583213806152
+    },
+    {
+      "scenario": "grid-100",
+      "format": "rive",
+      "label": "Rive",
+      "instances": 100,
+      "ttffP50": 29.899999998509884,
+      "ttffP95": 30.100000001490116,
+      "ttffFail": 0,
+      "fpsAvg": 60.00280949609683,
+      "frameP95": 16.799999999995634,
+      "pctOver25": 0,
+      "longTaskCount": 0,
+      "longTaskMs": 0,
+      "heapDeltaMB": 12.251477241516113
+    },
+    {
+      "scenario": "churn",
+      "format": "rive",
+      "label": "Rive",
+      "instances": 49,
+      "ttffP50": 0.8999999985098839,
+      "ttffP95": 1.4000000007450581,
+      "ttffFail": 0,
+      "fpsAvg": 60.002400096003804,
+      "frameP95": 16.70500000001048,
+      "pctOver25": 0,
+      "longTaskCount": 0,
+      "longTaskMs": 0,
+      "heapDeltaMB": 4.829801559448242
+    },
+    {
+      "scenario": "scroll",
+      "format": "rive",
+      "label": "Rive",
+      "instances": 600,
+      "ttffP50": 155.89999999850988,
+      "ttffP95": 161.5,
+      "ttffFail": 0,
+      "fpsAvg": 42.85856672979168,
+      "frameP95": 66.6300000000032,
+      "pctOver25": 16.417910447761194,
+      "longTaskCount": 12,
+      "longTaskMs": 838,
+      "heapDeltaMB": 29.964261054992676
+    }
+  ],
+  "raw": {
+    "grid-1": {
+      "rive": [
+        {
+          "instances": 1,
+          "ttffP50": 12.400000002235174,
+          "ttffP95": 12.400000002235174,
+          "ttffFail": 0,
+          "fpsAvg": 60.00160539412426,
+          "frameP95": 16.700000000000728,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 1.4942817687988281
+        },
+        {
+          "instances": 1,
+          "ttffP50": 1.3999999985098839,
+          "ttffP95": 1.3999999985098839,
+          "ttffFail": 0,
+          "fpsAvg": 60.00240009600389,
+          "frameP95": 16.700000000004366,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 3.3223352432250977
+        },
+        {
+          "instances": 1,
+          "ttffP50": 2.900000002235174,
+          "ttffP95": 2.900000002235174,
+          "ttffFail": 0,
+          "fpsAvg": 60.00280949609691,
+          "frameP95": 16.70000000001164,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 3.41851806640625
+        }
+      ]
+    },
+    "grid-10": {
+      "rive": [
+        {
+          "instances": 10,
+          "ttffP50": 6.149999998509884,
+          "ttffP95": 6.61999999769032,
+          "ttffFail": 0,
+          "fpsAvg": 60.0028094960968,
+          "frameP95": 16.799999999999272,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 1.562607765197754
+        },
+        {
+          "instances": 10,
+          "ttffP50": 5.700000002980232,
+          "ttffP95": 5.865000001341104,
+          "ttffFail": 0,
+          "fpsAvg": 60.002400096003804,
+          "frameP95": 16.799999999995634,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 14.509883880615234
+        },
+        {
+          "instances": 10,
+          "ttffP50": 11.450000001117587,
+          "ttffP95": 11.774999999999999,
+          "ttffFail": 0,
+          "fpsAvg": 60.00280949609674,
+          "frameP95": 16.71000000000931,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 14.182657241821289
+        }
+      ]
+    },
+    "grid-50": {
+      "rive": [
+        {
+          "instances": 50,
+          "ttffP50": 21.600000001490116,
+          "ttffP95": 21.800000000745058,
+          "ttffFail": 0,
+          "fpsAvg": 60.00280949609683,
+          "frameP95": 16.799999999999272,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 4.317826271057129
+        },
+        {
+          "instances": 50,
+          "ttffP50": 14,
+          "ttffP95": 14.100000001490116,
+          "ttffFail": 0,
+          "fpsAvg": 60.00280949609674,
+          "frameP95": 16.799999999995634,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 23.899869918823242
+        },
+        {
+          "instances": 50,
+          "ttffP50": 26.5,
+          "ttffP95": 26.899999998509884,
+          "ttffFail": 0,
+          "fpsAvg": 60.003600216013,
+          "frameP95": 16.799999999989087,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 13.881583213806152
+        }
+      ]
+    },
+    "grid-100": {
+      "rive": [
+        {
+          "instances": 100,
+          "ttffP50": 33.100000001490116,
+          "ttffP95": 33.20000000298023,
+          "ttffFail": 0,
+          "fpsAvg": 60.00280949609683,
+          "frameP95": 16.799999999999272,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 6.094643592834473
+        },
+        {
+          "instances": 100,
+          "ttffP50": 29.800000000745058,
+          "ttffP95": 29.900000002235174,
+          "ttffFail": 0,
+          "fpsAvg": 60.00401364639775,
+          "frameP95": 16.799999999995634,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 20.998557090759277
+        },
+        {
+          "instances": 100,
+          "ttffP50": 29.899999998509884,
+          "ttffP95": 30.100000001490116,
+          "ttffFail": 0,
+          "fpsAvg": 60.00280949609674,
+          "frameP95": 16.70000000001164,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 12.251477241516113
+        }
+      ]
+    },
+    "churn": {
+      "rive": [
+        {
+          "instances": 49,
+          "ttffP50": 0.8999999985098839,
+          "ttffP95": 1.4000000007450581,
+          "ttffFail": 0,
+          "fpsAvg": 60.002400096003804,
+          "frameP95": 16.799999999999272,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 4.829801559448242
+        },
+        {
+          "instances": 49,
+          "ttffP50": 0.7999999970197678,
+          "ttffP95": 1.3999999985098839,
+          "ttffFail": 0,
+          "fpsAvg": 60.002400096003804,
+          "frameP95": 16.70500000001048,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 3.389645576477051
+        },
+        {
+          "instances": 49,
+          "ttffP50": 1.5,
+          "ttffP95": 2.300000000745058,
+          "ttffFail": 0,
+          "fpsAvg": 60.003600216013,
+          "frameP95": 16.70000000001164,
+          "pctOver25": 0,
+          "longTaskCount": 0,
+          "longTaskMs": 0,
+          "heapDeltaMB": 16.489377975463867
+        }
+      ]
+    },
+    "scroll": {
+      "rive": [
+        {
+          "instances": 600,
+          "ttffP50": 177.5,
+          "ttffP95": 179.19999999925494,
+          "ttffFail": 0,
+          "fpsAvg": 40.607701321265544,
+          "frameP95": 66.69999999999709,
+          "pctOver25": 16.417910447761194,
+          "longTaskCount": 13,
+          "longTaskMs": 956,
+          "heapDeltaMB": 35.47447872161865
+        },
+        {
+          "instances": 600,
+          "ttffP50": 143.69999999925494,
+          "ttffP95": 145.19999999925494,
+          "ttffFail": 0,
+          "fpsAvg": 42.85856672979168,
+          "frameP95": 66.6300000000032,
+          "pctOver25": 16.74418604651163,
+          "longTaskCount": 12,
+          "longTaskMs": 838,
+          "heapDeltaMB": 26.612688064575195
+        },
+        {
+          "instances": 600,
+          "ttffP50": 155.89999999850988,
+          "ttffP95": 161.5,
+          "ttffFail": 0,
+          "fpsAvg": 43.20259215552923,
+          "frameP95": 50,
+          "pctOver25": 16.203703703703702,
+          "longTaskCount": 2,
+          "longTaskMs": 223,
+          "heapDeltaMB": 29.964261054992676
+        }
+      ]
+    }
+  }
+}

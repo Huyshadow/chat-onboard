@@ -14,6 +14,27 @@ block() { echo "Blocked: $msg" >&2; exit 2; }
 input=$(cat)
 tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
 
+# Owner-granted exception (25 Nov 2026): the v2 device-queue sync stack is built in this worktree,
+# and the owner reviews its DB changes in the stacked PRs. Only paths inside it, or shell commands
+# run from it that name no path outside it, are let through.
+v2='/.claude/worktrees/onboard-v2/'
+case "$tool" in
+  Write|Edit|MultiEdit|NotebookEdit)
+    target=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')
+    case "$target" in *"$v2"*) exit 0 ;; esac
+    ;;
+  Bash)
+    cwd=$(printf '%s' "$input" | jq -r '.cwd // ""')
+    cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
+    case "$cwd/" in
+      *"$v2"*)
+        # Any absolute path the command names must be inside the worktree too.
+        if ! printf '%s' "$cmd" | grep -Eo '/Users/[^[:space:];|&<>"'"'"']*' | grep -vq "$v2"; then exit 0; fi
+        ;;
+    esac
+    ;;
+esac
+
 case "$tool" in
   Write|Edit|MultiEdit|NotebookEdit)
     target=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')

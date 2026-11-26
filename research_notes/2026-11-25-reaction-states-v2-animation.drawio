@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" pages="1">
+  <diagram name="State machines v2 + animation" id="JzwTD17yXwM5TVXA24aN-anim">
+    <mxGraphModel dx="2116" dy="1641" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-0" />
+        <mxCell id="d_PuUk72rsGetuJKWszZ-1" parent="d_PuUk72rsGetuJKWszZ-0" />
+        <mxCell id="d_PuUk72rsGetuJKWszZ-2" parent="d_PuUk72rsGetuJKWszZ-1" style="text;html=1;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" value="Sender state machine (one tap · matches Reaction Sequence v2 · no seq)" vertex="1">
+          <mxGeometry height="30" width="420" y="-60" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-3" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="&lt;b&gt;A0 IDLE&lt;/b&gt;" vertex="1">
+          <mxGeometry height="50" width="240" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-4" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="&lt;b&gt;A1 PICKING&lt;/b&gt;&lt;br&gt;hover emoji: small anim in place (nothing sent)" vertex="1">
+          <mxGeometry height="50" width="240" y="110" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-5" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#d5e8d4;strokeColor=#82b366;" value="&lt;b&gt;A2 APPLIED LOCALLY&lt;/b&gt; (+ A3 animation ∥ · small or big, UI only, never waits on server)&lt;br&gt;overlay +1 in memory only (not in DB)&lt;br&gt;new client_react_id (UUID) per tap" vertex="1">
+          <mxGeometry height="50" width="240" y="220" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-6" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#ffe6cc;strokeColor=#d79b00;" value="&lt;b&gt;A4 QUEUED&lt;/b&gt;&lt;br&gt;tap saved to localStorage pending_react (tap order)&lt;br&gt;Engine sendQueue · flush 300 ms · ≤ 12 per chat" vertex="1">
+          <mxGeometry height="50" width="240" y="330" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-7" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#ffe6cc;strokeColor=#d79b00;" value="&lt;b&gt;A5 IN FLIGHT&lt;/b&gt;&lt;br&gt;REACT batch sent · 1 batch in flight per chat&lt;br&gt;other events still applied · overlay stays" vertex="1">
+          <mxGeometry height="50" width="240" y="440" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-8" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#d5e8d4;strokeColor=#82b366;" value="&lt;b&gt;A6 ACKED&lt;/b&gt;&lt;br&gt;ack {client_react_id, rev}&lt;br&gt;drop from pending_react, stop resending&lt;br&gt;writes nothing to DB · overlay stays" vertex="1">
+          <mxGeometry height="60" width="240" y="570" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-9" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="&lt;b&gt;A5b OFFLINE / RETRY&lt;/b&gt;&lt;br&gt;tap stays in localStorage + queue&lt;br&gt;retry with the SAME client_react_id" vertex="1">
+          <mxGeometry height="50" width="240" x="420" y="385" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-10" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;A6&#39; REJECTED&lt;/b&gt; (permanent: not allowed / limit)&lt;br&gt;drop overlay + pending_react → show DB state&lt;br&gt;DB never changed → nothing to roll back" vertex="1">
+          <mxGeometry height="64" width="240" x="420" y="563" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-11" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="&lt;b&gt;A7 SETTLED&lt;/b&gt;&lt;br&gt;UI = DB (written only by REACT events)&lt;br&gt;overlay cleared for this client_react_id" vertex="1">
+          <mxGeometry height="50" width="240" y="680" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-12" parent="d_PuUk72rsGetuJKWszZ-1" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontStyle=1;" value="Legend" vertex="1">
+          <mxGeometry height="20" width="100" y="780" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-13" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="idle / waiting" vertex="1">
+          <mxGeometry height="26" width="120" y="805" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-14" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#d5e8d4;strokeColor=#82b366;" value="applied / confirmed" vertex="1">
+          <mxGeometry height="26" width="120" x="130" y="805" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-15" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#ffe6cc;strokeColor=#d79b00;" value="in progress" vertex="1">
+          <mxGeometry height="26" width="120" x="260" y="805" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-16" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f8cecc;strokeColor=#b85450;" value="error" vertex="1">
+          <mxGeometry height="26" width="120" x="390" y="805" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-17" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="receiver unread flow" vertex="1">
+          <mxGeometry height="26" width="120" x="520" y="805" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-18" parent="d_PuUk72rsGetuJKWszZ-1" style="text;html=1;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" value="Receiver state machine (message author)" vertex="1">
+          <mxGeometry height="30" width="400" x="800" y="-60" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-19" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="&lt;b&gt;C0 NOT LOADED / OFFLINE&lt;/b&gt;" vertex="1">
+          <mxGeometry height="50" width="240" x="800" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-20" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;C1 REACT EVENT APPLIED&lt;/b&gt;&lt;br&gt;PUSH react (device queue) → 1 tx&lt;br&gt;(message_reacts + reaction_rev + sync_cursor + verify_list) → draw" vertex="1">
+          <mxGeometry height="66" width="240" x="1140" y="-16" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-21" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;arcSize=4;dashed=1;fillColor=none;strokeColor=#6c8ebf;html=1;fontSize=10;fontStyle=2;verticalAlign=bottom;align=right;spacingRight=8;spacingBottom=4;" value="has unread reaction (C2–C5) · more taps arriving here = count only, still 1 play" vertex="1">
+          <mxGeometry height="230" width="620" x="780" y="100" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-22" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;C2 UNREAD&lt;/b&gt;&lt;br&gt;badge, pill drawn, no anim" vertex="1">
+          <mxGeometry height="50" width="240" x="800" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-23" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;C3 NOTIFIED (optional)&lt;/b&gt;&lt;br&gt;≤ 1/message/hour" vertex="1">
+          <mxGeometry height="50" width="240" x="1140" y="120" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-24" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;C4 SEEN&lt;/b&gt;&lt;br&gt;pill in view, window active" vertex="1">
+          <mxGeometry height="50" width="240" x="800" y="250" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-25" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;C5 PLAY ANIMATION&lt;/b&gt;&lt;br&gt;once per unread period (small) · set local played flag" vertex="1">
+          <mxGeometry height="50" width="240" x="800" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-26" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;C6 READ&lt;/b&gt;&lt;br&gt;read sent once (retry won&#39;t replay)" vertex="1">
+          <mxGeometry height="50" width="240" x="800" y="500" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-27" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="&lt;b&gt;REACTION REMOVED&lt;/b&gt;&lt;br&gt;unread dropped, badge − 1" vertex="1">
+          <mxGeometry height="50" width="240" x="1140" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-28" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="&lt;b&gt;READ, no animation&lt;/b&gt;" vertex="1">
+          <mxGeometry height="50" width="240" x="1140" y="500" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-29" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-4" value="hover / right-click / dbl-click">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-30" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-5" value="click emoji → small anim&lt;br&gt;long press 400 ms → big canvas anim&lt;br&gt;(both = 1 tap, sent at the moment)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-31" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-5" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-6" value="send (debounced)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-32" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-6" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-7" value="socket write">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-33" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-8" value="ack&lt;br&gt;(stop resending)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-34" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-8" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-11" value="my REACT comes back (PUSH / PULL, mine too):&lt;br&gt;1 tx, skip if rev ≤ reaction_rev">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-35" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.7;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-3" value="cancel&lt;br&gt;(Esc / click outside)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="-60" y="135" />
+              <mxPoint x="-60" y="35" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-36" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-5" value="tap existing pill&lt;br&gt;(add / remove)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="320" y="25" />
+              <mxPoint x="320" y="245" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-37" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-6" value="tap again: new tap,&lt;br&gt;new client_react_id,&lt;br&gt;queued behind (no cancel)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="-60" y="465" />
+              <mxPoint x="-60" y="367.5" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-38" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-6" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-9" value="offline">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="540" y="355" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-39" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-9" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.75;entryY=1;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-6" value="reconnect: PULL first (from ack point),&lt;br&gt;then resend in tap order">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="180" y="410" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-40" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=1;exitY=0.3;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-9" value="disconnect / no ack /&lt;br&gt;5xx / RATE_LIMITED">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="540" y="455" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-41" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=1;exitY=0.8;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-10" value="REJECTED">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="330" y="480" />
+              <mxPoint x="330" y="595" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-42" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-10" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-11" value="overlay dropped">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="540" y="705" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-43" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-11" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.3;entryDx=0;entryDy=0;dashed=1;" target="d_PuUk72rsGetuJKWszZ-3" value="back to idle">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="-160" y="705" />
+              <mxPoint x="-160" y="15" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-44" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-19" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-22" value="launch / reconnect:&lt;br&gt;PULL from ack point (head of verify_list)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-45" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-20" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-22" value="live reaction update">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1260" y="75" />
+              <mxPoint x="980" y="75" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-46" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-22" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-23" value="notify settings allow">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-47" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-22" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-24" value="scroll into view / open chat">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-48" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-23" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-24" value="tap notification → open chat">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1260" y="275" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-49" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-24" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-25" value="immediately">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-50" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-25" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-26" value="send read">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-51" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-21" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0.774;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-27" value="reaction removed">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-52" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-21" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-28" value="Mark all read /&lt;br&gt;read on another device">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1440" y="215" />
+              <mxPoint x="1440" y="525" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-53" parent="d_PuUk72rsGetuJKWszZ-1" style="rounded=1;whiteSpace=wrap;html=1;fontSize=10;align=center;verticalAlign=middle;fillColor=#f5f5f5;strokeColor=#999999;" value="&lt;b&gt;A8 RESTART AFTER CRASH&lt;/b&gt;&lt;br&gt;pending_react not empty on start&lt;br&gt;→ PULL first (from ack point), draw DB state&lt;br&gt;no +1 for old taps, show &quot;sending…&quot;" vertex="1">
+          <mxGeometry height="70" width="240" x="420" y="240" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-54" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-53" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.25;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-6" value="resend SAME client_react_id&lt;br&gt;in original tap order">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-55" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0;exitY=0.8;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="d_PuUk72rsGetuJKWszZ-11" value="my event before ack:&lt;br&gt;1 tx + drop from pending_react">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="-130" y="480" />
+              <mxPoint x="-130" y="705" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="d_PuUk72rsGetuJKWszZ-56" parent="d_PuUk72rsGetuJKWszZ-1" style="shape=note;whiteSpace=wrap;html=1;fontSize=10;align=left;verticalAlign=top;spacingLeft=6;size=12;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;Rules&lt;/b&gt;&lt;br&gt;• Only REACT events write message_reacts (1 tx with reaction_rev + sync_cursor + verify_list)&lt;br&gt;• Ack = stop resending. It writes nothing&lt;br&gt;• Ack and event can arrive in any order&lt;br&gt;• Overlay cleared only after my event commits → no +2, no flicker&lt;br&gt;• No full-set replace, no localSeq, no rollback" vertex="1">
+          <mxGeometry height="110" width="340" x="380" as="geometry" />
+        </mxCell>
+        <mxCell id="--F103czY3vFaJxaO8pp-0" parent="d_PuUk72rsGetuJKWszZ-1" style="shape=note;whiteSpace=wrap;html=1;fontSize=10;align=left;verticalAlign=top;spacingLeft=6;size=12;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;Open&lt;/b&gt;&lt;br&gt;• Reacts share the msgs device queue (type = react) here&lt;br&gt;• Zalo splits them → 1 sync_cursor row per stream&lt;br&gt;• If split: only the PULL / cursor labels change, states stay the same" vertex="1">
+          <mxGeometry height="64" width="340" x="380" y="122" as="geometry" />
+        </mxCell>
+        <mxCell id="anim25-note" parent="d_PuUk72rsGetuJKWszZ-1" style="shape=note;whiteSpace=wrap;html=1;fontSize=10;align=left;verticalAlign=top;spacingLeft=6;size=12;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;Animation (25 Nov)&lt;/b&gt;&lt;br&gt;• Drawn by ThorVG (WASM) in one shared Web Worker on OffscreenCanvas · main thread only sends play/stop&lt;br&gt;• Sender: hover = small loop in picker · click = small on pill · long press 400 ms = big canvas over the bubble, plays once, sends +1 at 400 ms&lt;br&gt;• Receiver: always small, once per unread period, only at C4 SEEN (never on arrival / catch-up)&lt;br&gt;• No animation: reaction removed, Mark all read / read on another device, A6' rejected (pill falls back to DB state)" vertex="1"><mxGeometry height="96" width="580" x="800" y="590" as="geometry" /></mxCell>
+        <mxCell id="anim25-c6c2" edge="1" parent="d_PuUk72rsGetuJKWszZ-1" source="d_PuUk72rsGetuJKWszZ-26" target="d_PuUk72rsGetuJKWszZ-22" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;fontSize=10;labelBackgroundColor=default;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;dashed=1;strokeColor=#6c8ebf;" value="new live reaction&lt;br&gt;after READ → unread&lt;br&gt;again (1 new play)"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="750" y="525" /><mxPoint x="750" y="145" /></Array></mxGeometry></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
