@@ -14,6 +14,7 @@ const log = createLogger([]);
 const dirs: string[] = [];
 afterEach(() => { dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })); });
 // Literal shipped v2 schema: independent of the current upgrade implementation.
+// Post-rename shaped; real pre-v7 DBs are wiped in Task 5.
 const V2 = `
 CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, server_msg_id TEXT NOT NULL, sender TEXT NOT NULL, body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT, client_msg_id TEXT, PRIMARY KEY (conv_id, server_id)) WITHOUT ROWID;
 CREATE INDEX messages_media ON messages (media_id) WHERE media_id IS NOT NULL;

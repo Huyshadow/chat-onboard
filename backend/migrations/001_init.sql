@@ -1,6 +1,6 @@
 -- Conversation Log (artifact §2 node "Conversation Log", §2b.5).
 -- One row per message, stored ONCE no matter how many members the group has.
--- PRIMARY KEY (conv_id, server_id) is the same shape as Scylla's ((conv_id, bucket), seq):
+-- PRIMARY KEY (conv_id, server_id) is the same shape as Scylla's ((conv_id, bucket), server_id):
 -- every read is "messages of one conversation in server_id order", a single index range scan.
 CREATE TABLE IF NOT EXISTS messages (
     conv_id       bigint      NOT NULL,
@@ -60,8 +60,8 @@ CREATE TABLE IF NOT EXISTS outbox (
     PRIMARY KEY (conv_id, server_id)
 );
 
--- v1 ERD: the per-conversation ordering id is named server_id. A database created before the rename
--- keeps its rows; the key, indexes and foreign keys follow the column automatically.
+-- Only for the old-schema upgrade test fixtures (testdata/001_init_pre_*.sql): v1 dev DBs are
+-- recreated, not migrated. Delete this block together with those fixtures.
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.columns

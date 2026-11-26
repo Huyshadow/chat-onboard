@@ -139,7 +139,7 @@ type Check struct {
 	Live        int64 `json:"live"`        // arrived as a live DELIVER
 	ViaSync     int64 `json:"via_sync"`    // missed live, returned by SYNC afterwards (the client's normal repair)
 	Lost        int64 `json:"lost"`        // not even SYNC returns it: a real bug
-	Duplicates  int64 `json:"duplicates"`  // one device got the same seq twice (clients dedupe; informational)
+	Duplicates  int64 `json:"duplicates"`  // one device got the same server_id twice (clients dedupe; informational)
 	Unacked     int64 `json:"unacked"`     // sends that never got an ACK, even after the drain
 	Failed      int64 `json:"failed"`      // sends refused for good (forbidden, bad_request)
 	LogRows     int64 `json:"log_rows"`    // rows the Postgres Log holds for the load conversations

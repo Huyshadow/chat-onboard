@@ -19,6 +19,7 @@ function msg(convId: number, seq: number, extra: Partial<StoredMessage> = {}): S
 }
 
 // The original v1 DDL: this fixture must not acquire tables from the current migrator.
+// Post-rename shaped; real pre-v7 DBs are wiped in Task 5.
 const V1_DDL = `
 CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, server_msg_id TEXT NOT NULL, sender TEXT NOT NULL,
   body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT, client_msg_id TEXT, PRIMARY KEY (conv_id, server_id)) WITHOUT ROWID;

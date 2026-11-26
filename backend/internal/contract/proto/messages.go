@@ -122,7 +122,7 @@ type Message struct {
 	Attachment   *Attachment `json:"attachment,omitempty"`
 
 	Kind     string `json:"kind,omitempty"`     // "recall" or omitted (a normal message)
-	RefSeq   int64  `json:"ref_seq,omitempty"`  // on a recall: the seq it withdrew
+	RefSeq   int64  `json:"ref_seq,omitempty"`  // on a recall: the server_id it withdrew
 	Recalled bool   `json:"recalled,omitempty"` // on an original: recalled, body and attachment are gone
 
 	// Sealed (ZL-M7, protocol v3) is the end-to-end encrypted content of a message in an E2EE

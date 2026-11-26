@@ -12,6 +12,7 @@ import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb
 import { createLogger } from '../../../src/platform/logger';
 
 // Literal shipped v1 layout and rows: independent of the current upgrade implementation.
+// Post-rename shaped; real pre-v7 DBs are wiped in Task 5.
 async function v1Profile(factory: IDBFactory, name: string): Promise<void> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = factory.open(name, 1);
@@ -35,6 +36,7 @@ async function v1Profile(factory: IDBFactory, name: string): Promise<void> {
 }
 
 // Literal shipped v3 layout (v1 stores + v2 + v3 stores) and a message whose reactions are already stored.
+// Post-rename shaped; real pre-v7 DBs are wiped in Task 5.
 async function v3Profile(factory: IDBFactory, name: string): Promise<void> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = factory.open(name, 3);
