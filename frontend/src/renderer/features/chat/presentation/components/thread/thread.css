@@ -528,7 +528,7 @@
 .chat-react-lottie-host { position: absolute; top: 50%; left: 50%; z-index: 2; display: grid; place-items: center; transform: translate(-50%, -50%); pointer-events: none; }
 .chat-react-lottie-host[hidden] { display: none; }
 /* A tap's play on the page's body, placed on its icon by script (it adds no scroll height to the thread). */
-.chat-react-lottie-fixed { position: fixed; z-index: 30; }
+.chat-react-lottie-fixed { position: fixed; top: 0; left: 0; z-index: 30; will-change: transform; }
 .chat-react-lottie-host > * { grid-area: 1 / 1; }
 /* A long press: the big play centred on the pill, on the page's body so the thread's scroll box does not clip it. */
 .chat-react-burst { position: fixed; z-index: 30; display: block; line-height: 0; transform: translate(-50%, -50%); pointer-events: none; }

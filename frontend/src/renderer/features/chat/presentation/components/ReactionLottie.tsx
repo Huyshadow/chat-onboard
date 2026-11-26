@@ -132,17 +132,25 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone }: R
   }, [renderer, reactKey, size, clip, loop, groupBase]);
 
   // A tap's play hangs past the last row; in the thread it grew the scroll height, and the reader at the bottom was
-  // scrolled with it and back (a jump). On the page's body it adds none, and it follows the icon every frame.
+  // scrolled with it and back (a jump). On the page's body it adds none, and it follows the icon every frame. It moves
+  // by `transform` and only when the icon moved, so the write does not dirty layout again after the read.
   const tap = clip === 'tap';
   useLayoutEffect(() => {
     if (!tap) return;
     let frame = 0;
+    let x = NaN;
+    let y = NaN;
     const follow = () => {
       const el = host.current;
       const at = wrap.current?.getBoundingClientRect();
       if (el && at) {
-        el.style.left = `${at.left + at.width / 2}px`;
-        el.style.top = `${at.top + at.height / 2}px`;
+        const nx = at.left + at.width / 2;
+        const ny = at.top + at.height / 2;
+        if (nx !== x || ny !== y) {
+          x = nx;
+          y = ny;
+          el.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+        }
       }
       frame = requestAnimationFrame(follow);
     };
