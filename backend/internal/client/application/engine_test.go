@@ -71,7 +71,7 @@ func (b *bufOut) Printf(format string, args ...any) {
 	b.mu.Unlock()
 }
 func (b *bufOut) Message(m chat.Message, text string) {
-	b.Printf("[conv %d #%d] %s", m.ConvID, m.Seq, text)
+	b.Printf("[conv %d #%d] %s", m.ConvID, m.ServerID, text)
 }
 func (b *bufOut) Receipt(rc chat.ReceiptState) {
 	b.Printf("✓✓ conv %d: %s has #%d, read #%d", rc.ConvID, rc.User, rc.DeliveredSeq, rc.ReadSeq)
@@ -221,7 +221,7 @@ func (f openFake) Open(context.Context, chat.Message) ([]byte, error) { return f
 // "can't decrypt" line (not a crash, not garbage) for a message sealed for someone else.
 func TestOpenSealedRendersTextFileAndFailures(t *testing.T) {
 	e, _, _ := newEngine(t, &memStore{}, EngineOptions{})
-	m := chat.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone", Sealed: []byte("x")}
+	m := chat.Message{ConvID: 1, ServerID: 1, Sender: "alice", SenderDevice: "phone", Sealed: []byte("x")}
 	if got := e.openSealed(m); !strings.Contains(got, "no keys yet") {
 		t.Fatalf("keyless device: %q", got)
 	}

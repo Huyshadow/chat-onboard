@@ -178,20 +178,20 @@ func TestUserCursorAndDedupe(t *testing.T) {
 	u := newUser(r, 0)
 	conv := u.convs[0]
 	now := time.Now()
-	u.apply(proto.Message{ConvID: conv, Seq: 1, Sender: "x"}, true, now)
-	u.apply(proto.Message{ConvID: conv, Seq: 3, Sender: "x"}, true, now)
+	u.apply(proto.Message{ConvID: conv, ServerID: 1, Sender: "x"}, true, now)
+	u.apply(proto.Message{ConvID: conv, ServerID: 3, Sender: "x"}, true, now)
 	if u.cursor[conv] != 1 || u.maxSeen[conv] != 3 {
 		t.Fatalf("cursor %d maxSeen %d: a seq above a hole moved the cursor", u.cursor[conv], u.maxSeen[conv])
 	}
-	u.apply(proto.Message{ConvID: conv, Seq: 3, Sender: "x"}, true, now)
+	u.apply(proto.Message{ConvID: conv, ServerID: 3, Sender: "x"}, true, now)
 	if r.counts["duplicates"] != 1 {
 		t.Fatal("a re-delivered seq must count as a duplicate and be dropped")
 	}
-	u.apply(proto.Message{ConvID: conv, Seq: 2, Sender: "x"}, true, now)
+	u.apply(proto.Message{ConvID: conv, ServerID: 2, Sender: "x"}, true, now)
 	if u.cursor[conv] != 3 {
 		t.Fatalf("cursor %d: filling the hole must advance over everything above it", u.cursor[conv])
 	}
-	u.apply(proto.Message{ConvID: 999_999, Seq: 1}, true, now)
+	u.apply(proto.Message{ConvID: 999_999, ServerID: 1}, true, now)
 	if _, ok := u.got[999_999]; ok {
 		t.Fatal("a conversation the user isn't in must be ignored, not adopted")
 	}

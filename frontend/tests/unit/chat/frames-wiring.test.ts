@@ -237,7 +237,7 @@ describe('the react catalogue', () => {
 
 describe('RC-30: the events after the cursor were pruned', () => {
   const wireMsg = (seq: number, count: number, rev: number) => ({
-    conv_id: 7, seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'hi', ts: 1,
+    conv_id: 7, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'hi', ts: 1,
     reactions: [{ user_id: 'alice', react_key: 'heart', count: String(count) }], reaction_revision: String(rev),
   });
   const inbound = (type: FrameType, payload: unknown) => {
@@ -285,7 +285,7 @@ describe('receiver: the stored played revision (spec 5.6)', () => {
   // A SYNC page carrying alice's taps on bob's message 1, at revision `rev`.
   const page = (rev: number, count: number) => {
     const f = parseInbound(FrameType.SyncResult, { conv_id: 7, from_seq: 0, messages: [{
-      conv_id: 7, seq: 1, server_msg_id: 's1', sender: 'bob', body: 'hi', ts: 1,
+      conv_id: 7, server_id: 1, server_msg_id: 's1', sender: 'bob', body: 'hi', ts: 1,
       reactions: [{ user_id: 'alice', react_key: 'heart', count: String(count) }], reaction_revision: String(rev),
     }] });
     expect(f).not.toBe('invalid');

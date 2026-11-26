@@ -28,9 +28,9 @@ func NewRecipients(rdb *goredis.Client) *Recipients {
 func (r *Recipients) BumpAndLocate(ctx context.Context, users []string, m chat.Message) ([]appdelivery.Session, error) {
 	pipe := r.rdb.Pipeline()
 	for _, user := range users {
-		r.inbox.QueueBump(ctx, pipe, user, m.ConvID, m.Seq, m.TS)
+		r.inbox.QueueBump(ctx, pipe, user, m.ConvID, m.ServerID, m.TS)
 	}
-	r.inbox.QueueMarkRead(ctx, pipe, m.Sender, m.ConvID, m.Seq)
+	r.inbox.QueueMarkRead(ctx, pipe, m.Sender, m.ConvID, m.ServerID)
 	return r.locate(ctx, pipe, users)
 }
 

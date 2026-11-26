@@ -10,7 +10,7 @@ function conv(): ConvState {
 }
 
 function message(seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
-  return { convId: 1, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `message ${seq}`, ts: seq, ...extra };
+  return { convId: 1, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `message ${seq}`, ts: seq, ...extra };
 }
 
 function fixture(options: { convs?: number[] } = {}) {

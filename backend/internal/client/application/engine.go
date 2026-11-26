@@ -145,7 +145,7 @@ func (e *Engine) Handle(ev Event) {
 	case Accepted:
 		e.out.Printf("✓ sent  conv %d #%d", ev.ConvID, ev.Seq)
 		e.finish(ev.ConvID, ev.ClientMsgID)
-		e.accept(chat.Message{ConvID: ev.ConvID, Seq: ev.Seq, Sender: e.opt.User, SenderDevice: e.opt.Device}, false)
+		e.accept(chat.Message{ConvID: ev.ConvID, ServerID: ev.Seq, Sender: e.opt.User, SenderDevice: e.opt.Device}, false)
 	case Delivered:
 		e.accept(ev.Message, true)
 	case ReceiptEvent:
@@ -400,8 +400,8 @@ func (e *Engine) scheduleDelivered(conv int64) {
 // which returns the missing range AND this message again; Duplicate then drops the copy.
 // show=false is used for our own ACK: we already printed "sent", only the cursor matters.
 func (e *Engine) accept(m chat.Message, show bool) {
-	e.noteSeen(m.ConvID, m.Seq)
-	switch e.st.Apply(m.ConvID, m.Seq) {
+	e.noteSeen(m.ConvID, m.ServerID)
+	switch e.st.Apply(m.ConvID, m.ServerID) {
 	case Next:
 		text := m.Body
 		if show && len(m.Sealed) > 0 {
@@ -416,7 +416,7 @@ func (e *Engine) accept(m chat.Message, show bool) {
 		e.st.SaveLazy() // a lost cursor only means a re-SYNC
 	case Gap:
 		if e.RequestSync(m.ConvID) {
-			e.out.Printf("· gap in conv %d: have #%d, got #%d → SYNC", m.ConvID, e.st.Cursor(m.ConvID), m.Seq)
+			e.out.Printf("· gap in conv %d: have #%d, got #%d → SYNC", m.ConvID, e.st.Cursor(m.ConvID), m.ServerID)
 		}
 	case Duplicate:
 	}
@@ -467,9 +467,9 @@ func (e *Engine) onSyncResult(r SyncResult) {
 	e.flight(r.ConvID).syncing = false
 	e.mu.Unlock()
 	before := e.st.Cursor(r.ConvID)
-	if len(r.Messages) > 0 && r.FromSeq == before && r.Messages[0].Seq > before+1 {
-		e.out.Printf("! conv %d: the Log has no #%d..#%d; skipping the hole", r.ConvID, before+1, r.Messages[0].Seq-1)
-		e.st.SkipTo(r.ConvID, r.Messages[0].Seq-1)
+	if len(r.Messages) > 0 && r.FromSeq == before && r.Messages[0].ServerID > before+1 {
+		e.out.Printf("! conv %d: the Log has no #%d..#%d; skipping the hole", r.ConvID, before+1, r.Messages[0].ServerID-1)
+		e.st.SkipTo(r.ConvID, r.Messages[0].ServerID-1)
 	}
 	for _, m := range r.Messages {
 		e.accept(m, true)

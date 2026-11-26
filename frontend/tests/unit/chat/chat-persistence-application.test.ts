@@ -21,7 +21,7 @@ describe('application persistence recovery', () => {
     const batches: AppendBatch[] = [];
     const port: ChatPersistence = { load: async () => initial(), append: async (batch) => { batches.push(batch); return { ...batch, ...await gate }; }, save: async () => ({ ok: true }), flush: async () => undefined };
     const coordinator = createPersistenceCoordinator({ persistence: port, initial: initial(), capture: () => state, recover: (id, cursor) => { state.convs.get(id)!.cursor = cursor; state.convs.get(id)!.above.clear(); } });
-    coordinator.appendMessage({ convId: 1, seq: 3, serverMsgId: 's3', sender: 'a', body: 'b', ts: 3 });
+    coordinator.appendMessage({ convId: 1, serverId: 3, serverMsgId: 's3', sender: 'a', body: 'b', ts: 3 });
     state.convs.get(1)!.cursor = 3;
     await Promise.resolve();
     state.convs.get(1)!.cursor = 4;
@@ -36,7 +36,7 @@ describe('application persistence recovery', () => {
     const saved: PersistenceSnapshot[] = [];
     const port: ChatPersistence = { load: async () => initial(), append: async (batch) => ({ ...batch, ok: true, committed: { ...batch.proposed } }), save: async (snapshot) => { saved.push(snapshot); return { ok: true }; }, flush: async () => undefined };
     const coordinator = createPersistenceCoordinator({ persistence: port, initial: initial(), capture: () => state, recover: () => undefined });
-    coordinator.appendMessage({ convId: 1, seq: 3, serverMsgId: 's3', sender: 'a', body: 'b', ts: 3 });
+    coordinator.appendMessage({ convId: 1, serverId: 3, serverMsgId: 's3', sender: 'a', body: 'b', ts: 3 });
     state.convs.get(1)!.cursor = 3;
     await Promise.resolve();
     state.convs.get(1)!.cursor = 2;

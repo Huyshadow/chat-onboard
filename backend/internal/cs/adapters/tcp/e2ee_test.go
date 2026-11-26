@@ -25,7 +25,7 @@ func TestPreV3SeesSealedAsPlaceholder(t *testing.T) {
 	for _, c := range []*client{bob, bobTablet} {
 		var m proto.Message
 		c.expect(proto.Deliver, &m)
-		if m.Seq != 1 || m.Body != proto.SealedPlaceholder || len(m.Sealed) != 0 {
+		if m.ServerID != 1 || m.Body != proto.SealedPlaceholder || len(m.Sealed) != 0 {
 			t.Fatalf("pre-v3 DELIVER = %+v, want seq 1 with the placeholder and no sealed bytes", m)
 		}
 	}

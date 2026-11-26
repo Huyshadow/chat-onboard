@@ -102,18 +102,18 @@ type AckMsg struct {
 	ClientMsgID string `json:"client_msg_id"`
 	ServerMsgID string `json:"server_msg_id"`
 	ConvID      int64  `json:"conv_id"`
-	Seq         int64  `json:"seq"`
+	ServerID    int64  `json:"server_id"`
 	TS          int64  `json:"ts"`
 	// EventSeq (v4): the message's message_created event, so a client's event cursor can pass it.
 	EventSeq int64 `json:"event_seq,omitempty"`
 }
 
 // Message is one committed chat message, as pushed in DELIVER and returned by SYNC.
-// Seq orders messages inside one conversation; ServerMsgID is globally unique (UUIDv7,
+// ServerID orders messages inside one conversation; ServerMsgID is globally unique (UUIDv7,
 // our stand-in for Snowflake) and is what clients dedupe redelivered frames by.
 type Message struct {
 	ConvID       int64       `json:"conv_id"`
-	Seq          int64       `json:"seq"`
+	ServerID     int64       `json:"server_id"`
 	ServerMsgID  string      `json:"server_msg_id"`
 	Sender       string      `json:"sender"`
 	SenderDevice string      `json:"sender_device"`

@@ -424,7 +424,7 @@ func (r *runner) check(ctx context.Context) Check {
 	}
 	defer conn.Close(ctx)
 	end := r.g.base + int64(len(r.g.convs))
-	rows, err := conn.Query(ctx, `SELECT conv_id, seq FROM messages WHERE conv_id >= $1 AND conv_id < $2`, r.g.base, end)
+	rows, err := conn.Query(ctx, `SELECT conv_id, server_id FROM messages WHERE conv_id >= $1 AND conv_id < $2`, r.g.base, end)
 	if err == nil {
 		for rows.Next() {
 			var cv, seq int64

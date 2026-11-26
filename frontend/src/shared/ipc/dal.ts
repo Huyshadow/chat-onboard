@@ -19,7 +19,7 @@ export type StoredAttachment = DomainStoredAttachment;
 export const StoredMessage = z
   .object({
     convId: ConvId,
-    seq: z.number().int().positive(),
+    serverId: z.number().int().positive(),
     serverMsgId: z.string().max(64),
     sender: z.string().max(64),
     body: z.string().max(MAX_CHAT_BODY),

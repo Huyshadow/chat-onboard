@@ -31,7 +31,7 @@ func TestDemo1IdempotentResend(t *testing.T) {
 	alice.expect(fmt.Sprintf(`✓ sent  conv 1 #%d$`, seq), 10*time.Second)
 	bob.expect(fmt.Sprintf(`\[conv 1 #%d\] alice@phone: hi$`, seq), 10*time.Second)
 	bob.never(`alice@phone: hi$`, time.Second)
-	if n := len(queryInts(t, `SELECT seq FROM messages WHERE conv_id = 1`)); n != 1 {
+	if n := len(queryInts(t, `SELECT server_id FROM messages WHERE conv_id = 1`)); n != 1 {
 		t.Fatalf("%d rows for one message sent twice", n)
 	}
 }
@@ -52,7 +52,7 @@ func TestDirectCleanupSurvivesOwnerRestart(t *testing.T) {
 	eventually(t, 5*time.Second, "completed direct outbox to drain while cores stay up", func() bool {
 		return queryInts(t, `SELECT count(*) FROM outbox WHERE conv_id = 1`)[0] == 0
 	})
-	seqs := queryInts(t, `SELECT seq FROM messages WHERE conv_id = 1 ORDER BY seq`)
+	seqs := queryInts(t, `SELECT server_id FROM messages WHERE conv_id = 1 ORDER BY server_id`)
 	if len(seqs) != total {
 		t.Fatalf("burst committed %d messages, want %d", len(seqs), total)
 	}
@@ -64,7 +64,7 @@ func TestDirectCleanupSurvivesOwnerRestart(t *testing.T) {
 	c.waitBalanced(2)
 	alice.do("resend")
 	alice.expect(`✓ sent  conv 1 #140$`, 30*time.Second)
-	if got := queryInts(t, `SELECT seq FROM messages WHERE conv_id = 1 ORDER BY seq`); len(got) != total {
+	if got := queryInts(t, `SELECT server_id FROM messages WHERE conv_id = 1 ORDER BY server_id`); len(got) != total {
 		t.Fatalf("resend after cleanup and restart committed %d messages, want %d", len(got), total)
 	}
 	bob.never(`\[conv 1 #141\]`, time.Second)
@@ -134,7 +134,7 @@ func TestDemo4QuitMidFailover(t *testing.T) {
 	eventually(t, 30*time.Second, "A and B committed", func() bool {
 		return len(queryStrings(t, `SELECT body FROM messages WHERE conv_id = 2`)) == 2
 	})
-	if got := strings.Join(queryStrings(t, `SELECT body FROM messages WHERE conv_id = 2 ORDER BY seq`), ","); got != "A,B" {
+	if got := strings.Join(queryStrings(t, `SELECT body FROM messages WHERE conv_id = 2 ORDER BY server_id`), ","); got != "A,B" {
 		t.Fatalf("conv 2 = %s, want A,B", got)
 	}
 }
@@ -185,7 +185,7 @@ func TestDemo6Pipelining(t *testing.T) {
 	z.expect(`⏱ burst of 60 in conv 1`, 90*time.Second)
 	for _, dev := range []string{"w1", "w8", "kill-mid"} {
 		dense(t, "dev_seq of alice@"+dev, queryInts(t,
-			`SELECT dev_seq FROM messages WHERE sender_device = $1 ORDER BY seq`, dev))
+			`SELECT dev_seq FROM messages WHERE sender_device = $1 ORDER BY server_id`, dev))
 	}
 }
 
@@ -341,7 +341,7 @@ func TestDemo13RateLimit(t *testing.T) {
 	if alice.count(`! error rate_limited`) == 0 || vars(t, adminURL(1), "rate_limited") == 0 {
 		t.Fatal("the burst was never rate limited")
 	}
-	dense(t, "dev_seq", queryInts(t, `SELECT dev_seq FROM messages WHERE conv_id = 1 ORDER BY seq`))
+	dense(t, "dev_seq", queryInts(t, `SELECT dev_seq FROM messages WHERE conv_id = 1 ORDER BY server_id`))
 }
 
 // TestQuoteHeavySync (ZL-M6, audit S1): 200 messages of 4000 '"' used to make one SYNC page of
@@ -353,7 +353,7 @@ func TestQuoteHeavySync(t *testing.T) {
 	// A raw INSERT skips Append's registration, and messages has a foreign key to devices.
 	sql(t, `INSERT INTO users (user_id, display_name) VALUES ('alice', 'alice') ON CONFLICT DO NOTHING`)
 	sql(t, `INSERT INTO devices (user_id, device_id) VALUES ('alice', 'phone') ON CONFLICT DO NOTHING`)
-	sql(t, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device, client_msg_id, body, epoch)
+	sql(t, `INSERT INTO messages (conv_id, server_id, server_msg_id, sender_user, sender_device, client_msg_id, body, epoch)
 	        SELECT 1, g, gen_random_uuid(), 'alice', 'phone', 'q-' || g, repeat('"', 4000), 0 FROM generate_series(1, 200) g`)
 	ctx := context.Background()
 	rdb.ZAdd(ctx, "inbox:{bob}", redisZ(time.Now().UnixMilli(), "1"))

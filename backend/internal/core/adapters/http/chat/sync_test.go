@@ -21,7 +21,7 @@ import (
 func TestPageByBytes(t *testing.T) {
 	quotes := make([]proto.Message, proto.SyncPageSize)
 	for i := range quotes {
-		quotes[i] = proto.Message{ConvID: 1, Seq: int64(i + 1), Body: strings.Repeat(`<`, 4000)}
+		quotes[i] = proto.Message{ConvID: 1, ServerID: int64(i + 1), Body: strings.Repeat(`<`, 4000)}
 	}
 	kept, cut := httpchat.PageByBytes(quotes, proto.SyncPageBytes)
 	enc, _ := json.Marshal(proto.SyncResultMsg{ConvID: 1, Messages: kept})
@@ -32,7 +32,7 @@ func TestPageByBytes(t *testing.T) {
 	if kept, cut := httpchat.PageByBytes(small, 1024); len(kept) != 1 || !cut {
 		t.Fatalf("over-budget first message: kept %d (cut=%v), want 1 and cut", len(kept), cut)
 	}
-	plain := []proto.Message{{ConvID: 1, Seq: 1, Body: "hi"}, {ConvID: 1, Seq: 2, Body: "yo"}}
+	plain := []proto.Message{{ConvID: 1, ServerID: 1, Body: "hi"}, {ConvID: 1, ServerID: 2, Body: "yo"}}
 	if kept, cut := httpchat.PageByBytes(plain, proto.SyncPageBytes); len(kept) != 2 || cut {
 		t.Fatalf("small page: kept %d (cut=%v), want 2 and not cut", len(kept), cut)
 	}
@@ -47,7 +47,7 @@ func TestHugeReceiptSnapshotDropped(t *testing.T) {
 	srv, _ := e.startCore(t, "core-1")
 	body := strings.Repeat(`<`, 4000)
 	for i := int64(1); i <= 20; i++ {
-		if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: conversation.PartitionOf(1),
+		if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 1, ServerID: i, Epoch: 1, Partition: conversation.PartitionOf(1),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprint("r-", i), Body: body}); err != nil {
 			t.Fatal(err)
 		}

@@ -47,7 +47,7 @@ func TestOutboxSkipLocked(t *testing.T) {
 	slow := func(m chat.Message) error {
 		time.Sleep(10 * time.Millisecond)
 		mu.Lock()
-		seen[m.Seq]++
+		seen[m.ServerID]++
 		mu.Unlock()
 		return nil
 	}
@@ -76,7 +76,7 @@ func TestFailingOutboxRowBacksOff(t *testing.T) {
 	age(t, 5*time.Second)
 	st.ClaimStale(ctx, 2*time.Second, 1, func(chat.Message) error { return errors.New("boom") })
 	var got []int64
-	st.ClaimStale(ctx, 2*time.Second, 1, func(m chat.Message) error { got = append(got, m.Seq); return nil })
+	st.ClaimStale(ctx, 2*time.Second, 1, func(m chat.Message) error { got = append(got, m.ServerID); return nil })
 	if len(got) != 1 || got[0] != 2 {
 		t.Fatalf("second sweep claimed %v, want the healthy row (seq 2)", got)
 	}
@@ -145,7 +145,7 @@ func TestClaimStaleCarriesRecall(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := map[int64]chat.Message{}
-	if _, err := st.ClaimStale(ctx, 0, 10, func(m chat.Message) error { got[m.Seq] = m; return nil }); err != nil {
+	if _, err := st.ClaimStale(ctx, 0, 10, func(m chat.Message) error { got[m.ServerID] = m; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if ev := got[2]; ev.Kind != proto.KindRecall || ev.RefSeq != 1 {
@@ -490,7 +490,7 @@ func TestHotQueriesUseTheirIndex(t *testing.T) {
 		args               []any
 	}{
 		{"SYNC page (Range): keyset, no OFFSET, no sort", "messages_pkey",
-			`SELECT ` + msgColumns + ` FROM messages WHERE conv_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`,
+			`SELECT ` + msgColumns + ` FROM messages WHERE conv_id = $1 AND server_id > $2 ORDER BY server_id LIMIT $3`,
 			[]any{int64(1), int64(0), 50}},
 		{"dedupe (findDuplicate)", "messages_dedupe",
 			`SELECT ` + msgColumns + ` FROM messages WHERE sender_user = $1 AND sender_device = $2 AND client_msg_id = $3`,
@@ -500,7 +500,7 @@ func TestHotQueriesUseTheirIndex(t *testing.T) {
 			 WHERE sender_user = $1 AND sender_device = $2 AND inc = $3 AND conv_id = $4 AND dev_seq > 0`,
 			[]any{"alice", "phone", "i", int64(1)}},
 		{"sweeper claim (ClaimStale)", "outbox_next_try",
-			`SELECT conv_id, seq FROM outbox WHERE next_try <= now() ORDER BY next_try LIMIT 10`, nil},
+			`SELECT conv_id, server_id FROM outbox WHERE next_try <= now() ORDER BY next_try LIMIT 10`, nil},
 	}
 	for _, c := range cases {
 		plan := explain(t, st, c.query, c.args...)

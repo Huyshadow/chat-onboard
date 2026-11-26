@@ -75,7 +75,7 @@ func TestPrintReceiptFormat(t *testing.T) {
 
 // TestRender: a recall names what it withdrew; a recalled original never shows old text.
 func TestRender(t *testing.T) {
-	base := chat.Message{ConvID: 1, Seq: 3, Sender: "alice", SenderDevice: "phone"}
+	base := chat.Message{ConvID: 1, ServerID: 3, Sender: "alice", SenderDevice: "phone"}
 	ev, orig, plain := base, base, base
 	ev.Kind, ev.RefSeq = proto.KindRecall, 1
 	orig.Recalled = true

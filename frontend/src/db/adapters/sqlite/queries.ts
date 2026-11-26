@@ -17,7 +17,7 @@ interface ConvListRow {
   conv_id: number;
   last_seq: number;
   read_seq: number;
-  seq: number | null;
+  server_id: number | null;
   sender: string | null;
   server_msg_id: string | null;
   body_enc: Uint8Array | null;
@@ -27,7 +27,7 @@ interface ConvListRow {
 
 interface MessageRow {
   conv_id: number;
-  seq: number;
+  server_id: number;
   sender: string;
   server_msg_id: string;
   body_enc: Uint8Array;
@@ -51,29 +51,29 @@ const decodeStoredAttachment = (key: Buffer, enc: Uint8Array, aad: string): Stor
 export function listConversations(q: QueryContext): { items: Conversation[] } {
   const rows = q.db
     .prepare(
-      `SELECT c.conv_id, c.last_seq, c.read_seq, m.seq, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
-       FROM conv_state c LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.seq = c.cursor
+      `SELECT c.conv_id, c.last_seq, c.read_seq, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
+       FROM conv_state c LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.server_id = c.cursor
        ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
     )
     .all(CHAT_PAGE) as unknown as ConvListRow[];
   let skipped = 0;
-  let first: { convId: number; seq: number } | undefined;
+  let first: { convId: number; serverId: number } | undefined;
   const items: Conversation[] = [];
   let dropped = 0;
   for (const r of rows) {
     let preview: string | null = null;
     let lastTs: number | null = null;
-    if (r.seq !== null && r.body_enc !== null) {
+    if (r.server_id !== null && r.body_enc !== null) {
       try {
         if (typeof r.ts !== 'number' || !Number.isFinite(r.ts)) throw new Error('bad ts');
         if (r.sender === null || r.server_msg_id === null) throw new Error('bad row');
-        const body = open(q.key, r.body_enc, aad.message({ convId: r.conv_id, seq: r.seq, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id }));
-        const name = body || !r.attachment_enc ? '' : decodeStoredAttachment(q.key, r.attachment_enc, aad.messageAttachment(r.conv_id, r.seq)).name;
+        const body = open(q.key, r.body_enc, aad.message({ convId: r.conv_id, serverId: r.server_id, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id }));
+        const name = body || !r.attachment_enc ? '' : decodeStoredAttachment(q.key, r.attachment_enc, aad.messageAttachment(r.conv_id, r.server_id)).name;
         preview = (body || name).slice(0, PREVIEW_CHARS);
         lastTs = r.ts;
       } catch {
         skipped += 1;
-        first ??= { convId: r.conv_id, seq: r.seq };
+        first ??= { convId: r.conv_id, serverId: r.server_id };
       }
     }
     const item = Conversation.safeParse({
@@ -137,7 +137,7 @@ export function listMessages(
     const top = Math.min(conv.cursor, (req.beforeSeq ?? Infinity) - 1);
     const rows = q.db
       .prepare(
-        'SELECT conv_id, seq, sender, server_msg_id, body_enc, ts, attachment_enc, client_msg_id FROM messages WHERE conv_id = ? AND seq <= ? ORDER BY seq DESC LIMIT ?',
+        'SELECT conv_id, server_id, sender, server_msg_id, body_enc, ts, attachment_enc, client_msg_id FROM messages WHERE conv_id = ? AND server_id <= ? ORDER BY server_id DESC LIMIT ?',
       )
       .all(req.convId, top, limit + 1) as unknown as MessageRow[];
     hasMore = rows.length > limit;
@@ -146,19 +146,19 @@ export function listMessages(
         messages.push(
           ChatMessage.parse({
             convId: r.conv_id,
-            seq: r.seq,
+            seq: r.server_id,
             clientMsgId: r.client_msg_id,
             sender: r.sender,
-            body: open(q.key, r.body_enc, aad.message({ convId: r.conv_id, seq: r.seq, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id })),
+            body: open(q.key, r.body_enc, aad.message({ convId: r.conv_id, serverId: r.server_id, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id })),
             ts: r.ts,
             mine: r.sender === user,
             state: 'sent',
-            attachment: r.attachment_enc ? viewAttachment(decodeStoredAttachment(q.key, r.attachment_enc, aad.messageAttachment(r.conv_id, r.seq))) : null,
+            attachment: r.attachment_enc ? viewAttachment(decodeStoredAttachment(q.key, r.attachment_enc, aad.messageAttachment(r.conv_id, r.server_id))) : null,
           }),
         );
       } catch {
         skipped += 1;
-        first ??= { table: 'messages', convId: r.conv_id, seq: r.seq };
+        first ??= { table: 'messages', convId: r.conv_id, seq: r.server_id };
       }
     }
     attachReacts(q, req.convId, messages);

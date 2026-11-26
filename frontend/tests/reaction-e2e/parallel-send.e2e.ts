@@ -64,7 +64,7 @@ describe('parallel send against the real server', () => {
     for (const run of [serial, parallel]) {
       expect(run.latencies.every(Number.isFinite)).toBe(true);
       // Stored at the seq the server gave each ACK: increasing in the order the user sent them.
-      const bySeq = [...run.own].sort((a, b) => a.seq - b.seq).map((m) => m.clientMsgId);
+      const bySeq = [...run.own].sort((a, b) => a.serverId - b.serverId).map((m) => m.clientMsgId);
       expect(bySeq).toEqual(run.ids);
     }
     const summary = (r: typeof serial) => ({ totalMs: Math.round(r.total), p50: percentile(r.latencies, 50), p95: percentile(r.latencies, 95) });

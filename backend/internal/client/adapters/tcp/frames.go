@@ -14,7 +14,7 @@ func (c *Conn) onFrame(typ proto.Type, body []byte) {
 	case proto.Ack:
 		var a proto.AckMsg
 		json.Unmarshal(body, &a)
-		c.h.Handle(application.Accepted{ClientMsgID: a.ClientMsgID, ServerMsgID: a.ServerMsgID, ConvID: a.ConvID, Seq: a.Seq, TS: a.TS})
+		c.h.Handle(application.Accepted{ClientMsgID: a.ClientMsgID, ServerMsgID: a.ServerMsgID, ConvID: a.ConvID, Seq: a.ServerID, TS: a.TS})
 	case proto.Deliver:
 		var m proto.Message
 		json.Unmarshal(body, &m)
@@ -95,7 +95,7 @@ func toSendMsg(m application.PendingMessage) proto.SendMsg {
 }
 
 func toMessage(m proto.Message) chat.Message {
-	out := chat.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
+	out := chat.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
 		Body: m.Body, TS: m.TS, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed}
 	if a := m.Attachment; a != nil {
 		out.Attachment = &chat.Attachment{MediaID: a.MediaID, Name: a.Name, Size: a.Size, Mime: a.Mime, SHA256: a.SHA256}

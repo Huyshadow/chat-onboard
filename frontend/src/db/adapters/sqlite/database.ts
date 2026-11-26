@@ -71,15 +71,15 @@ interface OutboxRow {
 
 interface AttachmentRow {
   conv_id: number;
-  seq: number;
+  server_id: number;
   attachment_enc: Uint8Array;
 }
 
 function verifyCanary(db: DatabaseSync, key: Buffer): void {
   const row = db.prepare('SELECT v FROM ids WHERE k = ?').get(CANARY_KEY) as { v: string } | undefined;
   if (!row) {
-    const sealed = db.prepare('SELECT conv_id, seq, sender, ts, server_msg_id, body_enc FROM messages LIMIT 1').get() as
-      | { conv_id: number; seq: number; sender: string; ts: number; server_msg_id: string; body_enc: Uint8Array }
+    const sealed = db.prepare('SELECT conv_id, server_id, sender, ts, server_msg_id, body_enc FROM messages LIMIT 1').get() as
+      | { conv_id: number; server_id: number; sender: string; ts: number; server_msg_id: string; body_enc: Uint8Array }
       | undefined;
     const queued = sealed
       ? undefined
@@ -87,7 +87,7 @@ function verifyCanary(db: DatabaseSync, key: Buffer): void {
           | { client_msg_id: string; conv_id: number; body_enc: Uint8Array }
           | undefined);
     try {
-      if (sealed) open(key, sealed.body_enc, aad.message({ convId: sealed.conv_id, seq: sealed.seq, sender: sealed.sender, ts: sealed.ts, serverMsgId: sealed.server_msg_id }));
+      if (sealed) open(key, sealed.body_enc, aad.message({ convId: sealed.conv_id, serverId: sealed.server_id, sender: sealed.sender, ts: sealed.ts, serverMsgId: sealed.server_msg_id }));
       else if (queued) open(key, queued.body_enc, aad.outbox(queued.client_msg_id, queued.conv_id));
     } catch {
       throw new KeyMismatchError();
@@ -121,7 +121,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
   const insertMessage = db.prepare(
     // Only the first copy sets reaction_played_rev: a re-sent copy is ignored whole.
-    'INSERT OR IGNORE INTO messages (conv_id, seq, server_msg_id, sender, body_enc, ts, attachment_enc, media_id, client_msg_id, reaction_played_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, body_enc, ts, attachment_enc, media_id, client_msg_id, reaction_played_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const upsertConv = db.prepare(
     'INSERT INTO conv_state (conv_id, cursor, last_seq, read_seq) VALUES (?, ?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET cursor = excluded.cursor, last_seq = excluded.last_seq, read_seq = excluded.read_seq',
@@ -137,7 +137,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
   );
   const selectId = db.prepare('SELECT v FROM ids WHERE k = ?');
   const selectMessageMedia = db.prepare(
-    'SELECT conv_id, seq, attachment_enc FROM messages WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
+    'SELECT conv_id, server_id, attachment_enc FROM messages WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
   );
   const selectOutboxMedia = db.prepare(
     'SELECT client_msg_id, attachment_enc FROM outbox WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
@@ -158,12 +158,12 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
   function storeMessage(m: StoredMessage): number {
     const params: SQLInputValue[] = [
       m.convId,
-      m.seq,
+      m.serverId,
       m.serverMsgId,
       m.sender,
       seal(key, m.body, aad.message(m)),
       m.ts,
-      m.attachment ? seal(key, JSON.stringify(m.attachment), aad.messageAttachment(m.convId, m.seq)) : null,
+      m.attachment ? seal(key, JSON.stringify(m.attachment), aad.messageAttachment(m.convId, m.serverId)) : null,
       m.attachment?.mediaId ?? null,
       m.clientMsgId ?? null,
       m.reactionRev ?? 0,
@@ -285,11 +285,11 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
       const stored = selectMessageMedia.get(mediaId) as AttachmentRow | undefined;
       if (stored) {
         try {
-          const att = StoredAttachment.parse(JSON.parse(open(key, stored.attachment_enc, aad.messageAttachment(stored.conv_id, stored.seq))));
+          const att = StoredAttachment.parse(JSON.parse(open(key, stored.attachment_enc, aad.messageAttachment(stored.conv_id, stored.server_id))));
           if (att.mediaId !== mediaId) throw new Error('media id mismatch');
           return att;
         } catch {
-          log.warn('db.row_unreadable', { table: 'messages', convId: stored.conv_id, seq: stored.seq });
+          log.warn('db.row_unreadable', { table: 'messages', convId: stored.conv_id, serverId: stored.server_id });
         }
       }
       const queued = selectOutboxMedia.get(mediaId) as { client_msg_id: string; attachment_enc: Uint8Array } | undefined;

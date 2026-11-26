@@ -70,9 +70,9 @@ func NewScheduler(f *Fanout, done OutboxCompletion, tr Tracing, cfg SchedulerCon
 // message's outbox row; on failure it leaves the row for the sweeper, which is the durable path.
 func (s *Scheduler) Schedule(ctx context.Context, msg chat.Message) {
 	tp := s.tr.From(ctx)
-	slog.Debug("appended", "trace", s.tr.ID(tp), "conv", msg.ConvID, "seq", msg.Seq)
+	slog.Debug("appended", "trace", s.tr.ID(tp), "conv", msg.ConvID, "server_id", msg.ServerID)
 	if s.skip {
-		slog.Warn("chaos: skipping fast-path fan-out; the outbox sweeper must deliver", "conv", msg.ConvID, "seq", msg.Seq)
+		slog.Warn("chaos: skipping fast-path fan-out; the outbox sweeper must deliver", "conv", msg.ConvID, "server_id", msg.ServerID)
 		return
 	}
 	started := s.Background(func(ctx context.Context) {
@@ -82,7 +82,7 @@ func (s *Scheduler) Schedule(ctx context.Context, msg chat.Message) {
 		err := s.fan.Deliver(ctx, msg)
 		s.m.FanoutFinished(time.Since(start))
 		if err != nil {
-			slog.Warn("fanout incomplete; the outbox sweeper will retry", "conv", msg.ConvID, "seq", msg.Seq, "err", err)
+			slog.Warn("fanout incomplete; the outbox sweeper will retry", "conv", msg.ConvID, "server_id", msg.ServerID, "err", err)
 			return
 		}
 		if err := s.done.DoneOutbox(ctx, msg.ConvID, msg.EventSeq); err != nil {
@@ -94,7 +94,7 @@ func (s *Scheduler) Schedule(ctx context.Context, msg chat.Message) {
 		// and the sweeper delivers it within ~0.5–0.6s by poll. Nothing is lost; the
 		// bulkhead only trades a little latency for bounded memory.
 		s.m.Spilled()
-		slog.Warn("fan-out bulkhead full; leaving this message to the outbox sweeper", "conv", msg.ConvID, "seq", msg.Seq)
+		slog.Warn("fan-out bulkhead full; leaving this message to the outbox sweeper", "conv", msg.ConvID, "server_id", msg.ServerID)
 	}
 }
 

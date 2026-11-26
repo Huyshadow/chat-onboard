@@ -191,7 +191,7 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     if (reloading.get(convId) !== fromSeq) return;
     reloading.delete(convId);
     // A page may be cut by size before it is full, so only an empty page ends the reload.
-    const last = messages.at(-1)?.seq;
+    const last = messages.at(-1)?.server_id;
     if (last !== undefined) reloadReacts(convId, last);
   }
 
@@ -199,10 +199,10 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     addConversation(convId);
     if (m.reaction_revision !== undefined) {
       const rows = (m.reactions ?? []).map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: Number(r.count) }));
-      engine.observeMessage(String(convId), m.seq, rows, Number(m.reaction_revision));
+      engine.observeMessage(String(convId), m.server_id, rows, Number(m.reaction_revision));
     }
     if (m.event_seq !== undefined) {
-      link.messageCreated({ convId, seq: m.seq, eventSeq: m.event_seq, sender: m.sender, senderDevice: m.sender_device ?? '', opId: m.server_msg_id });
+      link.messageCreated({ convId, seq: m.server_id, eventSeq: m.event_seq, sender: m.sender, senderDevice: m.sender_device ?? '', opId: m.server_msg_id });
     }
   }
 
@@ -218,7 +218,7 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
       case FrameType.Ack:
         // This device's own message: the server delivers it to the user's other devices, not back here.
         if (payload.event_seq !== undefined) {
-          link.messageCreated({ convId: payload.conv_id, seq: payload.seq, eventSeq: payload.event_seq, sender: deps.user, senderDevice: deps.device, opId: payload.client_msg_id });
+          link.messageCreated({ convId: payload.conv_id, seq: payload.server_id, eventSeq: payload.event_seq, sender: deps.user, senderDevice: deps.device, opId: payload.client_msg_id });
         }
         return;
       case FrameType.InboxResult:

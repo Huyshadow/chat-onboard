@@ -218,7 +218,7 @@ func TestReactEventFansOutLive(t *testing.T) {
 	bob.expect(proto.Deliver, &m)
 	bobOld.expect(proto.Deliver, &m)
 
-	alice.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a1", ConvID: 1, MessageSeq: ack.Seq,
+	alice.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a1", ConvID: 1, MessageSeq: ack.ServerID,
 		ReactID: appreaction.ReactLike, Delta: 3})
 	var fack proto.ReactAckMsg
 	alice.expect(proto.ReactAck, &fack)

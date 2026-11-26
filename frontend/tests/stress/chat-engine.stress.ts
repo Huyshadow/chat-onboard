@@ -69,7 +69,7 @@ function simulate(seed: number, steps: number) {
         convs.set(m.convId, c);
       }
       const seqs = persisted.get(m.convId) ?? new Set<number>();
-      seqs.add(m.seq);
+      seqs.add(m.serverId);
       persisted.set(m.convId, seqs);
     }
     for (const [id, c] of convs) {
@@ -146,9 +146,9 @@ describe('stress: chat engine against a chaotic server', () => {
       expect(c.cursor, `conv ${conv} cursor`).toBe(server.last.get(conv));
       expect(c.above.size, `conv ${conv} above`).toBe(0);
       const stored = new Map<number, string>();
-      for (const m of disk) if (m.convId === conv) stored.set(m.seq, m.body);
-      for (const m of log) expect(stored.get(m.seq), `conv ${conv} seq ${m.seq}`).toBe(m.body);
-      for (const seq of stored.keys()) expect(log.some((m) => m.seq === seq), `conv ${conv} invented seq ${seq}`).toBe(true);
+      for (const m of disk) if (m.convId === conv) stored.set(m.serverId, m.body);
+      for (const m of log) expect(stored.get(m.server_id), `conv ${conv} seq ${m.server_id}`).toBe(m.body);
+      for (const seq of stored.keys()) expect(log.some((m) => m.server_id === seq), `conv ${conv} invented seq ${seq}`).toBe(true);
     }
 
     expect([...engine.outbox.values()].filter((e) => e.state !== 'failed')).toEqual([]);

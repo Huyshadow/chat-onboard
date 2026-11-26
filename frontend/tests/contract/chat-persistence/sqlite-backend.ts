@@ -43,7 +43,7 @@ export function createSqliteBackend(): Backend {
         return {
           hasMore: page.hasMore,
           messages: page.messages.flatMap((m) =>
-            m.seq === null ? [] : [{ convId: m.convId, seq: m.seq, serverMsgId: '', sender: m.sender, body: m.body, ts: m.ts, ...(m.clientMsgId && { clientMsgId: m.clientMsgId }) }],
+            m.seq === null ? [] : [{ convId: m.convId, serverId: m.seq, serverMsgId: '', sender: m.sender, body: m.body, ts: m.ts, ...(m.clientMsgId && { clientMsgId: m.clientMsgId }) }],
           ),
         };
       },

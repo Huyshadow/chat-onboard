@@ -11,7 +11,7 @@ import { chatConversations, chatMessages } from '../../../src/shared/ipc/channel
 import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
 
 function msg(convId: number, seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
-  return { convId, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
+  return { convId, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
 }
 
 describe('chat database queries', () => {
@@ -104,7 +104,7 @@ describe('chat database queries', () => {
   it('skips a tampered row and logs db.row_unreadable once', () => {
     seed(1, [1, 2, 3], { cursor: 9, lastSeq: 9, readSeq: 0 });
     const raw = new DatabaseSync(file);
-    raw.exec('UPDATE messages SET seq = 9 WHERE seq = 2');
+    raw.exec('UPDATE messages SET server_id = 9 WHERE server_id = 2');
     raw.close();
     const page = db.messages('me', { convId: 1, limit: 10 });
     expect(page.messages.map((m) => m.seq)).toEqual([1, 3]);
@@ -135,9 +135,9 @@ describe('chat database queries', () => {
       recentRequests: [],
     });
     const raw = new DatabaseSync(file);
-    raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 1 AND seq = 1");
-    raw.exec(`UPDATE messages SET sender = '${'s'.repeat(70)}' WHERE conv_id = 1 AND seq = 2`);
-    raw.exec(`UPDATE messages SET client_msg_id = '${'c'.repeat(300)}' WHERE conv_id = 1 AND seq = 3`);
+    raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 1 AND server_id = 1");
+    raw.exec(`UPDATE messages SET sender = '${'s'.repeat(70)}' WHERE conv_id = 1 AND server_id = 2`);
+    raw.exec(`UPDATE messages SET client_msg_id = '${'c'.repeat(300)}' WHERE conv_id = 1 AND server_id = 3`);
     raw.exec("UPDATE outbox SET state = 'bogus' WHERE client_msg_id = 'o1'");
     raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 2");
     raw.exec('UPDATE conv_state SET cursor = -1 WHERE conv_id = 3');

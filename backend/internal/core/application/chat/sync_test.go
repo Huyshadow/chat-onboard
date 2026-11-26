@@ -35,7 +35,7 @@ func (memberErr) IsMember(context.Context, int64, string) (bool, error) {
 func page(from, to int64) []chat.Message {
 	var out []chat.Message
 	for s := from + 1; s <= to; s++ {
-		out = append(out, chat.Message{ConvID: 1, Seq: s})
+		out = append(out, chat.Message{ConvID: 1, ServerID: s})
 	}
 	return out
 }

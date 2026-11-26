@@ -20,7 +20,7 @@ function messageFromWire(message: WireMessage, convId = message.conv_id): Stored
   const attachment = message.attachment;
   return {
     convId,
-    seq: message.seq,
+    serverId: message.server_id,
     serverMsgId: message.server_msg_id,
     sender: message.sender,
     // v3+ sockets get end-to-end encrypted messages as ciphertext; this client cannot open them.
@@ -46,7 +46,7 @@ function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
     case FrameType.Deliver:
       return { type: 'message', message: messageFromWire(payload) };
     case FrameType.Ack:
-      return { type: 'accepted', convId: payload.conv_id, clientMsgId: payload.client_msg_id, serverMsgId: payload.server_msg_id, seq: payload.seq, ts: payload.ts };
+      return { type: 'accepted', convId: payload.conv_id, clientMsgId: payload.client_msg_id, serverMsgId: payload.server_msg_id, seq: payload.server_id, ts: payload.ts };
     case FrameType.Error:
       // Only SEND failures have a reference. The application decides catch-up relevance.
       return payload.ref

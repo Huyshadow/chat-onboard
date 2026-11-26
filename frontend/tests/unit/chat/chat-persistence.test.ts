@@ -25,10 +25,10 @@ describe('chat persistence coordinator', () => {
     const recovered: number[] = [];
     const persistence = createPersistenceCoordinator({ persistence: port, initial: snapshot(), capture: () => state, recover: (_id, cursor) => recovered.push(cursor) });
     state.convs.get(1)!.cursor = 1;
-    persistence.appendMessage({ convId: 1, seq: 1, serverMsgId: 's1', sender: 'a', body: '', ts: 1 });
+    persistence.appendMessage({ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'a', body: '', ts: 1 });
     await Promise.resolve();
     state.convs.get(1)!.cursor = 2;
-    persistence.appendMessage({ convId: 1, seq: 2, serverMsgId: 's2', sender: 'a', body: '', ts: 2 });
+    persistence.appendMessage({ convId: 1, serverId: 2, serverMsgId: 's2', sender: 'a', body: '', ts: 2 });
     failFirst({ batchId: 1, generation: 1, observedConversationRevision: 1, ok: false });
     expect(await persistence.flush()).toBe(false);
     expect(proposed).toEqual([1, 0]);
@@ -52,11 +52,11 @@ describe('chat persistence coordinator', () => {
     const snapshot = (): PersistenceSnapshot => ({ ...empty, convs: new Map([[1, { cursor: 0, lastSeq: 0, readSeq: 0, above: new Set() }]]) });
     const state = snapshot();
     const persistence = createPersistenceCoordinator({ persistence: port, initial: snapshot(), capture: () => state, recover: () => undefined });
-    persistence.appendMessage({ convId: 1, seq: 1, serverMsgId: 's1', sender: 'a', body: '', ts: 1 });
+    persistence.appendMessage({ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'a', body: '', ts: 1 });
     await Promise.resolve();
     failFirst({ batchId: 1, generation: 1, observedConversationRevision: 1, ok: false });
     await Promise.resolve();
-    persistence.appendMessage({ convId: 1, seq: 1, serverMsgId: 's1', sender: 'a', body: '', ts: 1 });
+    persistence.appendMessage({ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'a', body: '', ts: 1 });
     state.convs.get(1)!.cursor = 1;
     expect(await persistence.flush()).toBe(true);
   });

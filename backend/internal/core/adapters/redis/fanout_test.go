@@ -121,7 +121,7 @@ func TestDeliverRoundTrips(t *testing.T) {
 	ch := f.subscribe(t, "cs-a")
 	var c counter
 	f.rdb.AddHook(&c)
-	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 77, Seq: 5, Sender: "u1", SenderDevice: "phone", TS: 1000}); err != nil {
+	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 77, ServerID: 5, Sender: "u1", SenderDevice: "phone", TS: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	if c.pipelines.Load() > 2 || c.singles.Load() != 0 {
@@ -148,7 +148,7 @@ func TestDeliverTargets(t *testing.T) {
 		}
 	}
 	ch1, ch2 := f.subscribe(t, "cs-1"), f.subscribe(t, "cs-2")
-	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 2, Seq: 9, Sender: "alice", SenderDevice: "phone", TS: 1}); err != nil {
+	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 2, ServerID: 9, Sender: "alice", SenderDevice: "phone", TS: 1}); err != nil {
 		t.Fatal(err)
 	}
 	names := func(env proto.Envelope) string {
@@ -180,7 +180,7 @@ func TestDeliverReportsRedisDown(t *testing.T) {
 	dead := redis.NewClient(&redis.Options{Addr: addr, MaxRetries: -1})
 	defer dead.Close()
 	fan := newFanout(f.st, dead)
-	if err := fan.Deliver(context.Background(), chat.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone"}); err == nil {
+	if err := fan.Deliver(context.Background(), chat.Message{ConvID: 1, ServerID: 1, Sender: "alice", SenderDevice: "phone"}); err == nil {
 		t.Fatal("Deliver with Redis down returned nil")
 	}
 }
@@ -203,7 +203,7 @@ func TestDeliverReceiptReachesEveryDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	e1, e2 := next(t, ch1), next(t, ch2)
-	if e1.Receipt == nil || *e1.Receipt != wire || e1.Msg.Seq != 0 || len(e1.Targets) != 2 {
+	if e1.Receipt == nil || *e1.Receipt != wire || e1.Msg.ServerID != 0 || len(e1.Targets) != 2 {
 		t.Fatalf("cs-1 envelope %+v, want the receipt for alice/phone and bob/pc", e1)
 	}
 	if e2.Receipt == nil || *e2.Receipt != wire || len(e2.Targets) != 1 || e2.Targets[0].Device != "laptop" {
@@ -243,7 +243,7 @@ func TestFanoutRoundTrips(t *testing.T) {
 	ch1, ch2 := f.subscribe(t, "cs-1"), f.subscribe(t, "cs-2")
 	var c counter
 	f.rdb.AddHook(&c)
-	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 2, Seq: 1, Sender: "alice", SenderDevice: "phone", TS: 1}); err != nil {
+	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 2, ServerID: 1, Sender: "alice", SenderDevice: "phone", TS: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.pipelines.Load(); got != legacyDeliverPipelines || c.singles.Load() != 0 {

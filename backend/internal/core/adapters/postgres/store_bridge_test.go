@@ -28,7 +28,7 @@ func openStore(t *testing.T) *postgres.Pool {
 
 // msg builds a NewMessage for conv 1 / partition 1 from alice's phone.
 func msg(seq, epoch int64, clientID string) chat.NewMessage {
-	return chat.NewMessage{ConvID: 1, Seq: seq, Epoch: epoch, Partition: 1,
+	return chat.NewMessage{ConvID: 1, ServerID: seq, Epoch: epoch, Partition: 1,
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: clientID, Body: "hi"}
 }
 
@@ -102,8 +102,8 @@ func TestRecallBlanksOriginal(t *testing.T) {
 		t.Fatal("the owner lost access to her own upload")
 	}
 	again, dup, err := msgs.Append(ctx, recall(3, 1, "r-1"))
-	if err != nil || !dup || again.Seq != 2 {
-		t.Fatalf("retry of recall: seq=%d dup=%v err=%v, want the original seq 2 as dup", again.Seq, dup, err)
+	if err != nil || !dup || again.ServerID != 2 {
+		t.Fatalf("retry of recall: seq=%d dup=%v err=%v, want the original seq 2 as dup", again.ServerID, dup, err)
 	}
 }
 
@@ -117,7 +117,7 @@ func TestRecallIsAudited(t *testing.T) {
 	if _, _, err := msgs.Append(ctx, msg(1, 1, "m1")); err != nil {
 		t.Fatal(err)
 	}
-	rc := chat.NewMessage{ConvID: 1, Seq: 2, Epoch: 1, Partition: 1, SenderUser: "alice", SenderDevice: "phone",
+	rc := chat.NewMessage{ConvID: 1, ServerID: 2, Epoch: 1, Partition: 1, SenderUser: "alice", SenderDevice: "phone",
 		ClientMsgID: "r1", Kind: proto.KindRecall, RefSeq: 1}
 	for range 2 { // the second is a retry
 		if _, _, err := msgs.Append(ctx, rc); err != nil {
@@ -173,7 +173,7 @@ func TestOutboxWrittenWithMessage(t *testing.T) {
 	age(t, 5*time.Second)
 	var got []chat.Message
 	n, err = st.ClaimStale(ctx, 2*time.Second, 10, func(m chat.Message) error { got = append(got, m); return nil })
-	if err != nil || n != 1 || got[0].Seq != 1 || got[0].Body != "hi" {
+	if err != nil || n != 1 || got[0].ServerID != 1 || got[0].Body != "hi" {
 		t.Fatalf("claim: n=%d err=%v got=%+v", n, err, got)
 	}
 	n, _ = st.ClaimStale(ctx, 2*time.Second, 10, func(chat.Message) error { return nil })

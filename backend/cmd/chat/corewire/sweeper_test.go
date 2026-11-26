@@ -39,7 +39,7 @@ func TestSweeperBacksOffFailingRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: conversation.PartitionOf(1),
+	if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 1, ServerID: 1, Epoch: 1, Partition: conversation.PartitionOf(1),
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "r-1", Body: "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestSweeperBacksOffFailingRow(t *testing.T) {
 	defer pg.Close(ctx)
 	var attempts int
 	var later bool
-	if err := pg.QueryRow(ctx, `SELECT attempts, next_try > now() FROM outbox WHERE conv_id = 1 AND seq = 1`).Scan(&attempts, &later); err != nil {
+	if err := pg.QueryRow(ctx, `SELECT attempts, next_try > now() FROM outbox WHERE conv_id = 1 AND server_id = 1`).Scan(&attempts, &later); err != nil {
 		t.Fatal(err)
 	}
 	if attempts != 1 || !later {
@@ -95,7 +95,7 @@ func relayFixtureStale(t *testing.T, n int, grace, staleAfter time.Duration) (*p
 	}
 	t.Cleanup(st.Close)
 	for i := 1; i <= n; i++ {
-		if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
+		if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 2, ServerID: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprintf("c-%d", i), Body: "x"}); err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +139,7 @@ func TestRunDeliversRowsADeadCoreLeftBehind(t *testing.T) {
 	select {
 	case m := <-ch:
 		var env proto.Envelope
-		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil || env.Msg.Seq != 1 {
+		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil || env.Msg.ServerID != 1 {
 			t.Fatalf("delivered %+v (%v), want seq 1", env, err)
 		}
 	case <-time.After(5 * time.Second):
@@ -168,7 +168,7 @@ func TestRunDeliversRowsLeftByAFormerKafkaCore(t *testing.T) {
 	select {
 	case m := <-ch:
 		var env proto.Envelope
-		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil || env.Msg.Seq != 1 {
+		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil || env.Msg.ServerID != 1 {
 			t.Fatalf("delivered %+v (%v), want seq 1", env, err)
 		}
 	case <-time.After(3 * time.Second):
@@ -209,7 +209,7 @@ func TestListenWakesSweeperAfterCommit(t *testing.T) {
 	}
 	defer st.Close()
 	for i := 1; i <= 3; i++ {
-		if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 2, Seq: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
+		if _, _, err := postgres.NewMessages(st).Append(ctx, chat.NewMessage{ConvID: 2, ServerID: int64(i), Epoch: 1, Partition: conversation.PartitionOf(2),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprintf("n-%d", i), Body: "x"}); err != nil {
 			t.Fatal(err)
 		}
@@ -255,7 +255,7 @@ func TestPollingRecoversWithoutCommitNotifications(t *testing.T) {
 	lst, sw, pg, ch := relayFixtureStale(t, 0, time.Hour, appdelivery.StaleAfter)
 	msgs := postgres.NewMessages(lst)
 	msgs.SkipNotify = true
-	if _, _, err := msgs.Append(context.Background(), chat.NewMessage{ConvID: 2, Seq: 1, Epoch: 1, Partition: 2, SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "poll-only", Body: "orphan"}); err != nil {
+	if _, _, err := msgs.Append(context.Background(), chat.NewMessage{ConvID: 2, ServerID: 1, Epoch: 1, Partition: 2, SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "poll-only", Body: "orphan"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -299,7 +299,7 @@ func TestSweeperDeliversReactEventAsEvent(t *testing.T) {
 		t.Fatal("the sweeper published nothing for the frame row")
 	}
 	if env.Event == nil || env.Event.OpID != "f1" || env.Event.EventSeq != 2 || env.Event.Kind != proto.EventReactionAdded || env.Event.Count != 1 ||
-		env.Msg.Seq != 0 || len(env.Targets) != 1 || env.Targets[0].User != "bob" {
+		env.Msg.ServerID != 0 || len(env.Targets) != 1 || env.Targets[0].User != "bob" {
 		t.Fatalf("envelope = %+v (event %+v), want the frame event for bob only", env, env.Event)
 	}
 	if outboxCount(t, pg) != 0 {

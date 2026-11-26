@@ -51,12 +51,12 @@ func wantPgCode(t *testing.T, err error, code string) {
 // reactMsg appends a message in conv 1 (alice) or conv 2 (bob) and returns its seq.
 func reactMsg(t *testing.T, st fixture, conv int64) int64 {
 	t.Helper()
-	m := chat.NewMessage{ConvID: conv, Seq: 1, Epoch: 1, Partition: int(conv % 16), SenderUser: "alice",
+	m := chat.NewMessage{ConvID: conv, ServerID: 1, Epoch: 1, Partition: int(conv % 16), SenderUser: "alice",
 		SenderDevice: "phone", ClientMsgID: "r-1", Body: "hi"}
 	if _, _, err := st.Append(context.Background(), m); err != nil {
 		t.Fatal(err)
 	}
-	return m.Seq
+	return m.ServerID
 }
 
 // TestSeededReacts: the migration seeds the six default reacts, so a fresh database and the tests

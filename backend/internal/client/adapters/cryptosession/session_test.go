@@ -87,7 +87,7 @@ func (s e2eStack) send(t *testing.T, c *Crypto, conv int64, id, text string) int
 	if code := s.post(t, "/send", c.user, c.device, proto.SendMsg{ConvID: conv, ClientMsgID: id, Sealed: sealed}, &ack); code != http.StatusOK {
 		t.Fatalf("send %s = %d", id, code)
 	}
-	return ack.Seq
+	return ack.ServerID
 }
 
 // sync returns every message of conv as user sees it.
@@ -118,7 +118,7 @@ func (s e2eStack) post(t *testing.T, path, user, device string, in, out any) int
 
 // asChat maps a message as the core serves it to the domain message the adapter opens.
 func asChat(m proto.Message) chat.Message {
-	out := chat.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
+	out := chat.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
 		Body: m.Body, TS: m.TS, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed}
 	if m.Attachment != nil {
 		out.Attachment = &chat.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}
@@ -131,7 +131,7 @@ func open(t *testing.T, c *Crypto, m proto.Message) string {
 	t.Helper()
 	pt, err := c.Open(context.Background(), asChat(m))
 	if err != nil {
-		t.Fatalf("%s/%s can't open #%d: %v", c.user, c.device, m.Seq, err)
+		t.Fatalf("%s/%s can't open #%d: %v", c.user, c.device, m.ServerID, err)
 	}
 	return string(pt)
 }

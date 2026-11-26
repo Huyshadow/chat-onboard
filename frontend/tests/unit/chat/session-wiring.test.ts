@@ -70,7 +70,7 @@ async function open(attachments: AttachmentWiring<BlobSourceRegistry>, outbox?: 
   };
   const settle = async () => { for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r)); };
   const ack = (clientMsgId: string, seq: number) =>
-    client.engine.handle(FrameType.Ack, { client_msg_id: clientMsgId, server_msg_id: `srv-${seq}`, conv_id: 1, seq, ts: seq });
+    client.engine.handle(FrameType.Ack, { client_msg_id: clientMsgId, server_msg_id: `srv-${seq}`, conv_id: 1, server_id: seq, ts: seq });
   return { resources, online, ack, sent, lines, onSignedOut, settle };
 }
 

@@ -26,8 +26,8 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"attachment", 5, &proto.SendMsg{}, `{"conv_id":7,"client_msg_id":"c-2","body":"file","dev_seq":2,"inc":"life","attachment":{"media_id":"m-1","name":"a.txt","size":3,"mime":"text/plain","sha256":"abc"}}`},
 		{"v2 recall", 5, &proto.SendMsg{}, `{"conv_id":7,"client_msg_id":"c-3","body":"","kind":"recall","ref_seq":1}`},
 		{"v3 sealed", 5, &proto.SendMsg{}, `{"conv_id":7,"client_msg_id":"c-4","body":"","sealed":"AAH/"}`},
-		{"timestamp", 7, &proto.Message{}, `{"conv_id":7,"seq":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
-		{"recalled original", 7, &proto.Message{}, `{"conv_id":7,"seq":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"","ts":1762230000123,"recalled":true}`},
+		{"timestamp", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
+		{"recalled original", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"","ts":1762230000123,"recalled":true}`},
 		{"sync receipts", 10, &proto.SyncResultMsg{}, `{"conv_id":7,"from_seq":1,"messages":[],"receipts":[{"conv_id":7,"user":"bob","delivered_seq":3,"read_seq":2}]}`},
 		{"sync more", 10, &proto.SyncResultMsg{}, `{"conv_id":7,"from_seq":1,"messages":null,"more":true}`},
 		{"send error ref", 13, &proto.ErrorMsg{}, `{"code":"out_of_order","ref":"c-4","message":"retry","expect":3,"conv_id":7,"retry_after_ms":50}`},
@@ -44,8 +44,8 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"event sync", 21, &proto.EventSyncMsg{}, `{"conversation_id":"7","after_event_seq":"4","through_event_seq":"40","limit":50}`},
 		{"event sync result", 22, &proto.EventSyncResultMsg{}, `{"conversation_id":"7","events":[{"conversation_id":"7","event_seq":"5","kind":"message_created","message_seq":"5","actor_user_id":"bob","actor_device_id":"laptop","op_id":"c-5","react_key":null,"count":"0","revision":"0","is_noop":false}],"high_water":"40","has_more":true}`},
 		{"event sync result pruned", 22, &proto.EventSyncResultMsg{}, `{"conversation_id":"7","events":[],"high_water":"40","pruned_through":"39"}`},
-		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"seq":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123,"event_seq":12,"reactions":[{"user_id":"alice","react_key":"heart","count":"2"}],"reaction_revision":"9"}`},
-		{"v4 ack", 6, &proto.AckMsg{}, `{"client_msg_id":"c-1","server_msg_id":"s-1","conv_id":7,"seq":1,"ts":1762230000123,"event_seq":9}`},
+		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123,"event_seq":12,"reactions":[{"user_id":"alice","react_key":"heart","count":"2"}],"reaction_revision":"9"}`},
+		{"v4 ack", 6, &proto.AckMsg{}, `{"client_msg_id":"c-1","server_msg_id":"s-1","conv_id":7,"server_id":1,"ts":1762230000123,"event_seq":9}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

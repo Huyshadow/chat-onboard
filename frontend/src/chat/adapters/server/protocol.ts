@@ -22,7 +22,7 @@ const Ts = z.number().transform((ts) => (Number.isSafeInteger(ts) && ts >= 0 ? t
 const Body = z.string().transform((body) => (body.length > MAX_CHAT_BODY ? body.slice(0, MAX_CHAT_BODY) : body));
 
 export const HelloOK = z.object({ node: z.string().max(128), media: z.string().max(256).optional() });
-export const Ack = z.object({ client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, seq: Seq, ts: Ts, event_seq: Seq.optional() });
+export const Ack = z.object({ client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, server_id: Seq, ts: Ts, event_seq: Seq.optional() });
 // The server fills size/mime/sha256 from its own record (ZL-M3 decision 9). mime is still only a label:
 // what renders inline is decided by inlineKind, never by this string.
 export const WireAttachment = z.object({
@@ -35,7 +35,7 @@ export const WireAttachment = z.object({
 export type WireAttachment = z.infer<typeof WireAttachment>;
 export const WireMessage = z.object({
   conv_id: ConvId,
-  seq: Seq,
+  server_id: Seq,
   server_msg_id: z.string().max(64),
   sender: z.string().max(64),
   sender_device: z.string().max(64).optional(),

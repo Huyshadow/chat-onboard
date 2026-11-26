@@ -35,7 +35,7 @@ func appendCreatedEvent(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (int6
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id)
 		 VALUES ($1, $2, 'message_created', $3, $4, $5, $6)`,
-		m.ConvID, seq, m.Seq, m.SenderUser, m.SenderDevice, m.ClientMsgID); err != nil {
+		m.ConvID, seq, m.ServerID, m.SenderUser, m.SenderDevice, m.ClientMsgID); err != nil {
 		return 0, err
 	}
 	return seq, nil

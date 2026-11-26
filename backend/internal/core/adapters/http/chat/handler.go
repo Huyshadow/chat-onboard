@@ -199,7 +199,7 @@ func (rt *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ack := proto.AckMsg{ClientMsgID: res.ClientMsgID, ServerMsgID: res.ServerMsgID,
-		ConvID: res.ConvID, Seq: res.Seq, TS: res.TS, EventSeq: res.EventSeq}
+		ConvID: res.ConvID, ServerID: res.Seq, TS: res.TS, EventSeq: res.EventSeq}
 	writeJSON(w, http.StatusOK, ack)
 }
 

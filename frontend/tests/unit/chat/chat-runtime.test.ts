@@ -293,7 +293,7 @@ describe('chat runtime client ids', () => {
     let now = 1_000;
     const t = setup({ now: () => now });
     await t.start();
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 61_000 });
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 61_000 });
     now = 1_500;
     send(t, 'r');
     await t.settle();
@@ -370,7 +370,7 @@ describe('chat runtime client ids', () => {
     await t.settle();
     failAppend = true;
     failSave = true;
-    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv-1', conv_id: 1, seq: 1, ts: 5_010 });
+    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv-1', conv_id: 1, server_id: 1, ts: 5_010 });
     await t.settle();
     expect(t.sent.filter((frame) => frame.type === FrameType.Sync)).toContainEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } });
     expect(disk.outbox.has('5000')).toBe(true);
@@ -384,10 +384,10 @@ describe('chat runtime client ids', () => {
     t.client().engine.handle(FrameType.SyncResult, {
       conv_id: 1,
       from_seq: 0,
-      messages: [{ conv_id: 1, seq: 1, server_msg_id: 'srv-1', sender: 'bob', body: 'hi', ts: 5_010 }],
+      messages: [{ conv_id: 1, server_id: 1, server_msg_id: 'srv-1', sender: 'bob', body: 'hi', ts: 5_010 }],
     });
     await t.settle();
-    expect(diskMessages).toEqual([expect.objectContaining({ convId: 1, seq: 1, serverMsgId: 'srv-1' })]);
+    expect(diskMessages).toEqual([expect.objectContaining({ convId: 1, serverId: 1, serverMsgId: 'srv-1' })]);
     expect(disk.convs.get(1)?.cursor).toBe(1);
     send(t, 'same-request');
     await t.settle();
@@ -401,7 +401,7 @@ describe('chat runtime client ids', () => {
     await t.start();
     send(t, 'a');
     await t.settle();
-    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, seq: 1, ts: 5_010 });
+    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, server_id: 1, ts: 5_010 });
     send(t, 'b');
     await t.settle();
     expect((t.replies()[1]!.data as { clientMsgId: string }).clientMsgId).toBe('5000');
@@ -447,7 +447,7 @@ describe('chat runtime send stages', () => {
     await t.start();
     t.ask('r', { op: 'send', convId: 1, body: 'secret words', requestKey: KEY });
     await t.settle();
-    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, seq: 3, ts: 5_010 });
+    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, server_id: 3, ts: 5_010 });
     const stages = t.logs().filter((l) => l.event === 'chat.send_stage');
     expect(stages.map((l) => [l.clientMsgId, l.stage])).toEqual([
       ['5000', 'transmit'],
@@ -485,7 +485,7 @@ describe('chat runtime renderer port', () => {
     await t.start();
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 'a', sender: 'alice', body: 'hi', ts: 10 });
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 'a', sender: 'alice', body: 'hi', ts: 10 });
     p.request('q1', 'chat:markRead', { convId: 1 });
     await t.settle();
     expect(p.replies).toEqual([{ id: 'q1', result: { ok: true, correlationId: CID, data: { readSeq: 1 } } }]);
@@ -583,7 +583,7 @@ describe('chat runtime renderer port', () => {
     const t = setup();
     await t.start();
     const e = t.client().engine;
-    e.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
+    e.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
     e.convs.get(1)!.cursor = 1.5;
     expect(e.convs.get(1)!.cursor).toBe(1);
   });
@@ -596,7 +596,7 @@ describe('chat runtime: status posts (P3)', () => {
     const statuses = () => t.posts.filter((p) => p.type === 'status').length;
     const before = statuses();
     const e = t.client().engine;
-    for (let seq = 1; seq <= 10; seq++) e.handle(FrameType.Deliver, { conv_id: 1, seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: seq });
+    for (let seq = 1; seq <= 10; seq++) e.handle(FrameType.Deliver, { conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: seq });
     expect(statuses()).toBe(before);
     t.ask('s', { op: 'send', convId: 1, body: 'hi', requestKey: KEY });
     await t.settle();
@@ -645,7 +645,7 @@ describe('chat runtime over a real DAL link', () => {
       return port;
     };
     const deliver = (from: number, n: number) => {
-      for (let seq = from; seq < from + n; seq++) client.engine.handle(FrameType.Deliver, { conv_id: 1, seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: 1_000 + seq });
+      for (let seq = from; seq < from + n; seq++) client.engine.handle(FrameType.Deliver, { conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: 1_000 + seq });
     };
     return { link, posts, runtime, ticks, begin, deliver, loads: () => loads, stops, client: () => client };
   }
@@ -686,10 +686,10 @@ describe('chat runtime over a real DAL link', () => {
     const page = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [page.port]);
     // My message, then a SYNC page with alice's taps on it: the engine reads the stored played revision, then shows it unplayed.
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'bob', body: 'mine', ts: 1_001 });
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'bob', body: 'mine', ts: 1_001 });
     await t.ticks();
     t.client().engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [{
-      conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'bob', body: 'mine', ts: 1_001,
+      conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'bob', body: 'mine', ts: 1_001,
       reactions: [{ user_id: 'alice', react_key: 'heart', count: '2' }], reaction_revision: '3',
     }] });
     const reactsOf = () => t.posts.filter((p): p is Extract<FromChat, { type: 'messageReacts' }> => p.type === 'messageReacts' && p.seq === 1).at(-1)?.reacts;
@@ -807,7 +807,7 @@ describe('chat runtime: changed waits for the write', () => {
     await t.start();
     store.flush.mockImplementation(() => gate.then(() => undefined));
     t.posts.length = 0;
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
     await t.settle();
     expect(t.posts.filter((p) => p.type === 'changed')).toEqual([]);
     release();
@@ -825,7 +825,7 @@ describe('chat runtime: changed waits for the write', () => {
     await t.start();
     t.posts.length = 0;
 
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 'old', sender: 'alice', body: 'old session', ts: 1 });
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 'old', sender: 'alice', body: 'old session', ts: 1 });
     await t.settle();
     t.runtime.handle({ type: 'stop' });
     await t.settle();
@@ -892,7 +892,7 @@ describe('chat runtime: failures it must survive and log', () => {
     const t = setup({ store });
     await t.start();
     t.posts.length = 0;
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 1 });
+    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 1 });
     await t.settle();
     expect(t.posts).not.toContainEqual({ type: 'changed', convId: 1 });
   });
@@ -900,7 +900,7 @@ describe('chat runtime: failures it must survive and log', () => {
   it('logs the range of a hole in the server log that catch-up skipped', async () => {
     const t = setup();
     await t.start();
-    const message = (seq: number) => ({ conv_id: 1, seq, server_msg_id: `s${seq}`, sender: 'alice', body: `m${seq}`, ts: seq });
+    const message = (seq: number) => ({ conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: `m${seq}`, ts: seq });
     t.client().engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [message(1), message(4)] });
     expect(t.logs().find((l) => l.event === 'chat.log_hole_skipped')).toMatchObject({ convId: 1, fromSeq: 2, toSeq: 3 });
   });

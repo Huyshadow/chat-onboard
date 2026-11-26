@@ -33,7 +33,7 @@ function setup(overrides: Partial<ChatEngineDeps> = {}) {
   return { engine, commands, messages, timers };
 }
 
-const message = (seq: number): StoredMessage => ({ convId: 1, seq, serverMsgId: `s${seq}`, sender: 'alice', body: `message ${seq}`, ts: seq });
+const message = (seq: number): StoredMessage => ({ convId: 1, serverId: seq, serverMsgId: `s${seq}`, sender: 'alice', body: `message ${seq}`, ts: seq });
 
 describe('chat application without protocol or storage adapters', () => {
   it('does not expose an attachment hash before its save succeeds', async () => {
@@ -107,7 +107,7 @@ describe('chat application without protocol or storage adapters', () => {
     expect(await queued).toBe(true);
     engine.handle({ type: 'accepted', convId: 1, clientMsgId: '10', serverMsgId: 's1', seq: 1, ts: 20 });
     expect(engine.outbox.size).toBe(0);
-    expect(messages).toEqual([{ convId: 1, seq: 1, serverMsgId: 's1', sender: 'bob', body: 'hello', ts: 20, clientMsgId: '10' }]);
+    expect(messages).toEqual([{ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'bob', body: 'hello', ts: 20, clientMsgId: '10' }]);
   });
 
   it('a failed outbox save keeps the message in memory: sent once, and sent again after a reconnect (proposal case 1)', async () => {

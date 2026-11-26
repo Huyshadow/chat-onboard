@@ -37,7 +37,7 @@ func TestHelloOKIsFirstFrame(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	env, _ := json.Marshal(proto.Envelope{Targets: []proto.Target{{User: "bob", Device: "pc"}},
-		Msg: proto.Message{ConvID: 1, Seq: 1, Body: "early"}})
+		Msg: proto.Message{ConvID: 1, ServerID: 1, Body: "early"}})
 	go func() {
 		for ctx.Err() == nil {
 			s.rdb.Publish(ctx, presence.DeliveryChannel(s.rdb.Options().DB, "cs-1"), env)

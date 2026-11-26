@@ -21,14 +21,14 @@ func (s *Messages) Range(ctx context.Context, convID, fromSeq int64, limit int) 
 	rows, err := s.p.pgx.Query(ctx,
 		`SELECT `+msgColumns+`,
 		        COALESCE((SELECT e.event_seq FROM observation_events e
-		                   WHERE e.conv_id = messages.conv_id AND e.message_seq = messages.seq
+		                   WHERE e.conv_id = messages.conv_id AND e.message_seq = messages.server_id
 		                     AND e.kind = 'message_created'), 0),
 		        COALESCE((SELECT json_agg(json_build_object('u', r.user_id, 'k', r.react_key, 'n', r.count)
 		                                  ORDER BY r.user_id, r.react_key)
 		                   FROM message_reactions r
-		                  WHERE r.conv_id = messages.conv_id AND r.message_seq = messages.seq), '[]'::json),
+		                  WHERE r.conv_id = messages.conv_id AND r.message_seq = messages.server_id), '[]'::json),
 		        reaction_revision
-		   FROM messages WHERE conv_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`,
+		   FROM messages WHERE conv_id = $1 AND server_id > $2 ORDER BY server_id LIMIT $3`,
 		convID, fromSeq, limit)
 	if err != nil {
 		return nil, err
@@ -56,7 +56,7 @@ func (s *Messages) Range(ctx context.Context, convID, fromSeq int64, limit int) 
 func (s *Messages) SendersIn(ctx context.Context, convID, from, to int64, except string) ([]string, error) {
 	rows, err := s.p.pgx.Query(ctx,
 		`SELECT DISTINCT sender_user FROM messages
-		  WHERE conv_id = $1 AND seq > $2 AND seq <= $3 AND kind = 'msg' AND sender_user <> $4
+		  WHERE conv_id = $1 AND server_id > $2 AND server_id <= $3 AND kind = 'msg' AND sender_user <> $4
 		  ORDER BY sender_user`, convID, from, to, except)
 	if err != nil {
 		return nil, err

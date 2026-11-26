@@ -222,7 +222,7 @@ describe('chat client against the fake CS: failures the real CS produces', () =>
     const server = transport.createServer((sock) => {
       sock.on('error', () => undefined);
       sock.once('data', () => {
-        sock.write(encodeFrame(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's', sender: 'alice', body: 'early', ts: 1 }));
+        sock.write(encodeFrame(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's', sender: 'alice', body: 'early', ts: 1 }));
         sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
       });
     });

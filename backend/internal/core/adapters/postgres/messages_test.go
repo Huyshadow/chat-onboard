@@ -30,7 +30,7 @@ func TestAppendDedupes(t *testing.T) {
 	if err != nil || !dup {
 		t.Fatalf("retry: dup=%v err=%v, want dup", dup, err)
 	}
-	if again.Seq != 1 || again.ServerMsgID != first.ServerMsgID {
+	if again.ServerID != 1 || again.ServerMsgID != first.ServerMsgID {
 		t.Fatalf("retry returned %+v, want the original %+v", again, first)
 	}
 	if max, _ := st.MaxSeq(ctx, 1); max != 1 {
@@ -62,7 +62,7 @@ func TestDedupeIsPerUser(t *testing.T) {
 	if _, _, err := st.Append(ctx, msg(1, 1, "1")); err != nil {
 		t.Fatal(err)
 	}
-	bob := chat.NewMessage{ConvID: 2, Seq: 1, Epoch: 1, Partition: 2,
+	bob := chat.NewMessage{ConvID: 2, ServerID: 1, Epoch: 1, Partition: 2,
 		SenderUser: "bob", SenderDevice: "phone", ClientMsgID: "1", Body: "hey"}
 	got, dup, err := st.Append(ctx, bob)
 	if err != nil || dup || got.ConvID != 2 || got.Sender != "bob" {
@@ -176,7 +176,7 @@ func TestDevSeqUniqueBackstop(t *testing.T) {
 		INSERT INTO devices (user_id, device_id) VALUES ('alice', 'phone') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	_, err = conn.Exec(ctx, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
+	_, err = conn.Exec(ctx, `INSERT INTO messages (conv_id, server_id, server_msg_id, sender_user, sender_device,
 		client_msg_id, body, epoch, dev_seq, inc) VALUES (1, 2, gen_random_uuid(), 'alice', 'phone', 'x-2', 'b', 1, 1, 'A')`)
 	if err == nil {
 		t.Fatal("a second message with the same dev_seq was accepted")
@@ -216,7 +216,7 @@ func TestSkipNotify(t *testing.T) {
 	go st.Listen(ctx, OutboxChannel, func() { close(ready) }, func(p string) { got <- p })
 	<-ready
 	msg := func(seq int64) chat.NewMessage {
-		return chat.NewMessage{ConvID: 1, Seq: seq, Epoch: 1, Partition: 1, SenderUser: "alice", SenderDevice: "phone",
+		return chat.NewMessage{ConvID: 1, ServerID: seq, Epoch: 1, Partition: 1, SenderUser: "alice", SenderDevice: "phone",
 			ClientMsgID: fmt.Sprint("n-", seq), Body: "x"}
 	}
 	st.SkipNotify = true
@@ -267,7 +267,7 @@ func TestConcurrentAppendsGetDenseSeq(t *testing.T) {
 				return
 			}
 			mu.Lock()
-			got = append(got, m.Seq)
+			got = append(got, m.ServerID)
 			mu.Unlock()
 		})
 	}

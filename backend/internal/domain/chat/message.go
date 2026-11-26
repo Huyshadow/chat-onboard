@@ -8,7 +8,7 @@ type Attachment struct {
 	SHA256  string
 }
 type NewMessage struct {
-	ConvID, Seq, Epoch                          int64
+	ConvID, ServerID, Epoch                     int64
 	Partition                                   int
 	SenderUser, SenderDevice, ClientMsgID, Body string
 	DevSeq                                      int64
@@ -19,7 +19,7 @@ type NewMessage struct {
 	Sealed                                      []byte
 }
 type Message struct {
-	ConvID, Seq                             int64
+	ConvID, ServerID                        int64
 	ServerMsgID, Sender, SenderDevice, Body string
 	TS                                      int64
 	Attachment                              *Attachment

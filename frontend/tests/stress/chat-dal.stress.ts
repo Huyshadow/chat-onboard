@@ -114,9 +114,9 @@ async function simulate(seed: number, steps: number) {
     try {
       const cursors = new Map((raw.prepare('SELECT conv_id, cursor FROM conv_state').all() as { conv_id: number; cursor: number }[]).map((r) => [r.conv_id, r.cursor]));
       const seqs = new Map<number, Set<number>>();
-      for (const r of raw.prepare('SELECT conv_id, seq FROM messages').all() as { conv_id: number; seq: number }[]) {
+      for (const r of raw.prepare('SELECT conv_id, server_id FROM messages').all() as { conv_id: number; server_id: number }[]) {
         const set = seqs.get(r.conv_id) ?? new Set<number>();
-        set.add(r.seq);
+        set.add(r.server_id);
         seqs.set(r.conv_id, set);
       }
       return { cursors, seqs };
@@ -129,7 +129,7 @@ async function simulate(seed: number, steps: number) {
     const { cursors, seqs } = persisted();
     for (const [conv, cursor] of cursors) {
       const have = seqs.get(conv) ?? new Set<number>();
-      const held = new Set((server.logs.get(conv) ?? []).map((m) => m.seq));
+      const held = new Set((server.logs.get(conv) ?? []).map((m) => m.server_id));
       for (let seq = 1; seq <= cursor; seq++) {
         if (have.has(seq)) continue;
         if (held.has(seq)) throw new Error(`seed ${seed} ${where}: conv ${conv} cursor ${cursor} claims seq ${seq}, which the server has and the disk lacks`);
@@ -184,7 +184,7 @@ async function simulate(seed: number, steps: number) {
     const { cursors, seqs } = persisted();
     for (const [conv, log] of server.logs) {
       const have = seqs.get(conv) ?? new Set<number>();
-      for (const m of log) expect(have.has(m.seq), `seed ${seed} conv ${conv} seq ${m.seq} missing on disk`).toBe(true);
+      for (const m of log) expect(have.has(m.server_id), `seed ${seed} conv ${conv} seq ${m.server_id} missing on disk`).toBe(true);
       expect(cursors.get(conv), `seed ${seed} conv ${conv} cursor`).toBe(server.last.get(conv));
     }
   } finally {

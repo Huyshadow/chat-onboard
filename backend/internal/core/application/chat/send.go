@@ -132,5 +132,5 @@ func (s *SendService) Execute(ctx context.Context, cmd SendCommand) (SendResult,
 	// receivers' inbox pointers (repeats are harmless: Bump is a max-merge, clients drop known seqs).
 	s.d.Deliver.Schedule(ctx, msg)
 	return SendResult{ClientMsgID: m.ClientMsgID, ServerMsgID: msg.ServerMsgID,
-		ConvID: msg.ConvID, Seq: msg.Seq, TS: msg.TS, EventSeq: msg.EventSeq}, nil
+		ConvID: msg.ConvID, Seq: msg.ServerID, TS: msg.TS, EventSeq: msg.EventSeq}, nil
 }

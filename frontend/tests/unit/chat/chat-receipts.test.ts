@@ -6,7 +6,7 @@ import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { DELIVERED_BATCH_MS } from '../../../src/chat/application/engine';
 
 const msg = (conv_id: number, seq: number, sender = 'alice') => ({
-  conv_id, seq, server_msg_id: `s-${conv_id}-${seq}`, sender, body: `m${seq}`, ts: 1_700_000_000_000 + seq,
+  conv_id, server_id: seq, server_msg_id: `s-${conv_id}-${seq}`, sender, body: `m${seq}`, ts: 1_700_000_000_000 + seq,
 });
 
 function setup() {

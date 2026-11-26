@@ -31,7 +31,7 @@ export interface Case {
 }
 
 export function msg(convId: number, seq: number, body = `m${seq}`): StoredMessage {
-  return { convId, seq, serverMsgId: `s-${convId}-${seq}`, sender: 'alice', body, ts: 1_700_000_000_000 + seq };
+  return { convId, serverId: seq, serverMsgId: `s-${convId}-${seq}`, sender: 'alice', body, ts: 1_700_000_000_000 + seq };
 }
 
 export function batch(convId: number, messages: StoredMessage[], cursor: number, id = 1): AppendBatch {
@@ -41,12 +41,12 @@ export function batch(convId: number, messages: StoredMessage[], cursor: number,
     observedConversationRevision: id,
     convId,
     messages,
-    proposed: { cursor, lastSeq: Math.max(...messages.map((m) => m.seq)), readSeq: 0 },
+    proposed: { cursor, lastSeq: Math.max(...messages.map((m) => m.serverId)), readSeq: 0 },
   };
 }
 
 export function seqs(page: HistoryPage): number[] {
-  return page.messages.map((m) => m.seq);
+  return page.messages.map((m) => m.serverId);
 }
 
 export function plain(s: PersistenceSnapshot): {
@@ -87,7 +87,7 @@ export function snapshot(
 }
 
 /** Fields both backends store for a sent message (SQLite does not return serverMsgId). */
-const view = (p: HistoryPage) => p.messages.map(({ convId, seq, sender, body, ts }) => ({ convId, seq, sender, body, ts }));
+const view = (p: HistoryPage) => p.messages.map(({ convId, serverId, sender, body, ts }) => ({ convId, seq: serverId, sender, body, ts }));
 
 export const CASES: Case[] = [
   {

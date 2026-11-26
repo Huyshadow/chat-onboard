@@ -345,7 +345,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           let added = false;
           let fromOthers = false;
           for (const m of messages) {
-            const stored = store(m, r.convId, m.seq);
+            const stored = store(m, r.convId, m.serverId);
             added = stored || added;
             if (stored && m.sender !== deps.user) fromOthers = true;
           }
@@ -359,16 +359,16 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           }
           // The server's Log is the truth, and a page answering the current cursor is the next slice of it in seq
           // order: a seq missing before or between its messages does not exist, and asking again would never end.
-          const end = messages.at(-1)?.seq;
+          const end = messages.at(-1)?.serverId;
           if (end !== undefined && r.fromSeq === before && end > c.cursor) {
             let expected = before + 1;
             let skippedAny = false;
             for (const m of messages) {
-              if (m.seq > expected) {
-                deps.skipped?.(r.convId, expected, m.seq - 1);
+              if (m.serverId > expected) {
+                deps.skipped?.(r.convId, expected, m.serverId - 1);
                 skippedAny = true;
               }
-              expected = Math.max(expected, m.seq + 1);
+              expected = Math.max(expected, m.serverId + 1);
             }
             c.cursor = end;
             advance(c);
@@ -392,11 +392,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         case 'message': {
           const m = event.message;
           deps.observeServerTs?.(m.ts);
-          if (store(m, m.convId, m.seq)) {
+          if (store(m, m.convId, m.serverId)) {
             const c = conv(convs, m.convId);
-            if (m.seq > c.lastSeq) c.lastSeq = m.seq;
+            if (m.serverId > c.lastSeq) c.lastSeq = m.serverId;
             // Sent from this user's other device: the server already counts it as read for us.
-            if (m.sender === deps.user) markOwnRead(c, m.seq);
+            if (m.sender === deps.user) markOwnRead(c, m.serverId);
             else oweDelivered(m.convId);
             if (needsSync(m.convId)) requestSync(m.convId);
             deps.changed(m.convId);
@@ -416,7 +416,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           const att = entry.attachment;
           const attachment = att?.mediaId && att.sha256 ? { mediaId: att.mediaId, name: att.name, size: att.size, mime: att.mime, sha256: att.sha256 } : undefined;
           store(
-            { convId: a.convId, seq: a.seq, serverMsgId: a.serverMsgId, sender: deps.user, body: entry.body, ts: a.ts, ...(attachment && { attachment }), clientMsgId: entry.clientMsgId },
+            { convId: a.convId, serverId: a.seq, serverMsgId: a.serverMsgId, sender: deps.user, body: entry.body, ts: a.ts, ...(attachment && { attachment }), clientMsgId: entry.clientMsgId },
             a.convId,
             a.seq,
           );

@@ -121,7 +121,7 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 		t.Fatalf("send status = %d", code)
 	}
 	post(t, srv.URL, "/send", "alice", "phone", send, &ack2)
-	if ack1.Seq != 1 || ack2.Seq != 1 || ack1.ServerMsgID != ack2.ServerMsgID {
+	if ack1.ServerID != 1 || ack2.ServerID != 1 || ack1.ServerMsgID != ack2.ServerMsgID {
 		t.Fatalf("acks = %+v / %+v, want the same seq 1 twice", ack1, ack2)
 	}
 
@@ -132,7 +132,7 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no DELIVER envelope published to cs-9")
 	}
-	if len(env.Targets) != 1 || env.Targets[0].User != "bob" || env.Msg.Seq != 1 {
+	if len(env.Targets) != 1 || env.Targets[0].User != "bob" || env.Msg.ServerID != 1 {
 		t.Fatalf("envelope = %+v, want one target bob, seq 1", env)
 	}
 	// The retry re-runs fan-out on purpose (review finding #5): if the first fan-out died after
@@ -142,7 +142,7 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 	case m := <-sub.Channel():
 		var again proto.Envelope
 		must(t, json.Unmarshal([]byte(m.Payload), &again))
-		if again.Msg.ServerMsgID != env.Msg.ServerMsgID || again.Msg.Seq != 1 {
+		if again.Msg.ServerMsgID != env.Msg.ServerMsgID || again.Msg.ServerID != 1 {
 			t.Fatalf("re-fanout carried a different message: %+v", again.Msg)
 		}
 	case <-time.After(3 * time.Second):
@@ -179,7 +179,7 @@ func TestForwardToOwner(t *testing.T) {
 	if code := post(t, srv2.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-1", Body: "hi"}, &ack); code != http.StatusOK {
 		t.Fatalf("status = %d", code)
 	}
-	if ack.Seq != 1 {
+	if ack.ServerID != 1 {
 		t.Fatalf("ack = %+v", ack)
 	}
 	if _, owns := leases2.Epoch(conversation.PartitionOf(1)); owns {
@@ -209,7 +209,7 @@ func TestFencedPartitionHeals(t *testing.T) {
 		t.Fatalf("first send status = %d, want 503 (fenced)", code)
 	}
 	var ack proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", m, &ack); code != http.StatusOK || ack.Seq != 1 {
+	if code := post(t, srv.URL, "/send", "alice", "phone", m, &ack); code != http.StatusOK || ack.ServerID != 1 {
 		t.Fatalf("retry status = %d ack = %+v, want 200 seq 1", code, ack)
 	}
 }
@@ -267,7 +267,7 @@ func TestSweeperDeliversWhenFastPathDies(t *testing.T) {
 	case m := <-sub.Channel():
 		var env proto.Envelope
 		must(t, json.Unmarshal([]byte(m.Payload), &env))
-		if env.Msg.Seq != ack.Seq {
+		if env.Msg.ServerID != ack.ServerID {
 			t.Fatalf("swept envelope = %+v", env)
 		}
 	case <-time.After(3 * time.Second):
@@ -294,8 +294,8 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 		case m := <-sub.Channel():
 			var env proto.Envelope
 			must(t, json.Unmarshal([]byte(m.Payload), &env))
-			if env.Msg.Seq != seq {
-				t.Fatalf("%s delivered seq %d, want %d", label, env.Msg.Seq, seq)
+			if env.Msg.ServerID != seq {
+				t.Fatalf("%s delivered seq %d, want %d", label, env.Msg.ServerID, seq)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatalf("no delivery after the %s SEND", label)
@@ -305,14 +305,14 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 	if code := post(t, srv.URL, "/send", "alice", "phone", in, &first); code != http.StatusOK {
 		t.Fatalf("first send status = %d", code)
 	}
-	delivered("first", first.Seq)
+	delivered("first", first.ServerID)
 	if code := post(t, srv.URL, "/send", "alice", "phone", in, &second); code != http.StatusOK {
 		t.Fatalf("duplicate send status = %d", code)
 	}
-	if second.ServerMsgID != first.ServerMsgID || second.Seq != first.Seq {
+	if second.ServerMsgID != first.ServerMsgID || second.ServerID != first.ServerID {
 		t.Fatalf("duplicate ack %+v differs from first %+v", second, first)
 	}
-	delivered("duplicate", second.Seq)
+	delivered("duplicate", second.ServerID)
 }
 
 // TestOutOfOrderIs409: the Router maps OutOfOrderError to 409 with the expected dev_seq, which

@@ -166,12 +166,12 @@ func TestSendAckDeliver(t *testing.T) {
 	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi bob"})
 	var ack proto.AckMsg
 	alice.expect(proto.Ack, &ack)
-	if ack.Seq != 1 || ack.ClientMsgID != "c-1" {
+	if ack.ServerID != 1 || ack.ClientMsgID != "c-1" {
 		t.Fatalf("ack = %+v", ack)
 	}
 	var msg proto.Message
 	bob.expect(proto.Deliver, &msg)
-	if msg.Seq != 1 || msg.Body != "hi bob" || msg.Sender != "alice" {
+	if msg.ServerID != 1 || msg.Body != "hi bob" || msg.Sender != "alice" {
 		t.Fatalf("deliver = %+v", msg)
 	}
 

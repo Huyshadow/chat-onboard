@@ -57,7 +57,7 @@ func TestRateLimitedKeepsOrder(t *testing.T) {
 	if metrics.RateLimited.Value() == limited {
 		t.Fatal("no SEND was rate limited: the test did not exercise the limit")
 	}
-	rows, err := pg.Query(ctx, `SELECT dev_seq, body FROM messages WHERE sender_user = 'alice' ORDER BY seq`)
+	rows, err := pg.Query(ctx, `SELECT dev_seq, body FROM messages WHERE sender_user = 'alice' ORDER BY server_id`)
 	if err != nil {
 		t.Fatal(err)
 	}

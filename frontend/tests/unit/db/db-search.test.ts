@@ -35,7 +35,7 @@ describe('encrypted local message search', () => {
     for (let start = 1; start <= count; start += 200) {
       const messages: StoredMessage[] = Array.from({ length: Math.min(200, count - start + 1) }, (_, i) => {
         const seq = start + i;
-        return { convId, seq, sender: 'alice', serverMsgId: `m${convId}-${seq}`, body: body(seq), ts: ts(seq) };
+        return { convId, serverId: seq, sender: 'alice', serverMsgId: `m${convId}-${seq}`, body: body(seq), ts: ts(seq) };
       });
       db.appendPage(dalAppendPage.request.parse({ convId, messages, meta: { convId, cursor: count, lastSeq: count, readSeq: 0 } }));
     }
@@ -77,11 +77,11 @@ describe('encrypted local message search', () => {
     const db = open();
     seed(db, 1, 449, () => 'private matching body');
     edit((raw) => {
-      raw.exec('UPDATE messages SET body_enc = zeroblob(40) WHERE seq > 1');
+      raw.exec('UPDATE messages SET body_enc = zeroblob(40) WHERE server_id > 1');
       // Authenticated ciphertext still needs schema validation before becoming a hit.
-      const invalid = { convId: 0, seq: 1, sender: 'alice', serverMsgId: 'invalid', body: 'private matching body', ts: 1000 };
-      raw.prepare('INSERT INTO messages (conv_id, seq, sender, server_msg_id, body_enc, ts) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(invalid.convId, invalid.seq, invalid.sender, invalid.serverMsgId, seal(key, invalid.body, aad.message(invalid)), invalid.ts);
+      const invalid = { convId: 0, serverId: 1, sender: 'alice', serverMsgId: 'invalid', body: 'private matching body', ts: 1000 };
+      raw.prepare('INSERT INTO messages (conv_id, server_id, sender, server_msg_id, body_enc, ts) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(invalid.convId, invalid.serverId, invalid.sender, invalid.serverMsgId, seal(key, invalid.body, aad.message(invalid)), invalid.ts);
     });
     expect((await db.search('matching')).hits).toEqual([{ convId: 1, seq: 1, sender: 'alice', body: 'private matching body', ts: 1 }]);
     expect(warnings()).toEqual([{ ts: expect.any(String), level: 'warn', event: 'db.row_unreadable', table: 'messages', skipped: 449 }]);

@@ -57,11 +57,11 @@ describe('engine: attachments in the outbox', () => {
       { conv_id: 1, client_msg_id: 'p', body: '', attachment: { media_id: MEDIA, name: 'cat.png' } },
       { conv_id: 1, client_msg_id: 't', body: 'look' },
     ]);
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'p', server_msg_id: 'sp', conv_id: 1, seq: 1, ts: 10 });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'p', server_msg_id: 'sp', conv_id: 1, server_id: 1, ts: 10 });
     expect(t.sends().at(-1)).not.toHaveProperty('attachment');
     expect(t.persisted[0]).toEqual({
       convId: 1,
-      seq: 1,
+      serverId: 1,
       serverMsgId: 'sp',
       sender: 'bob',
       body: '',
@@ -94,7 +94,7 @@ describe('engine: attachments in the outbox', () => {
     const t = engineSetup();
     t.engine.handle(FrameType.Deliver, {
       conv_id: 1,
-      seq: 1,
+      server_id: 1,
       server_msg_id: 's1',
       sender: 'alice',
       body: '',
@@ -113,7 +113,7 @@ describe('dal store: attachments', () => {
       const entry: ApplicationOutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'uploading', attachment: { source: store.sources.register(file.path), name: file.name, size: file.size, mime: file.mime, sha256: SHA } };
       store.outbox.set('p', entry);
       store.convs.set(1, { cursor: 1, lastSeq: 1, readSeq: 0, above: new Set() });
-      const line: StoredMessage = { convId: 1, seq: 1, serverMsgId: 's', sender: 'alice', body: '', ts: 2, attachment: { mediaId: MEDIA, name: 'a.png', size: 5, mime: 'image/png', sha256: SHA } };
+      const line: StoredMessage = { convId: 1, serverId: 1, serverMsgId: 's', sender: 'alice', body: '', ts: 2, attachment: { mediaId: MEDIA, name: 'a.png', size: 5, mime: 'image/png', sha256: SHA } };
       store.appendMessage(line);
       void store.saveState();
       await store.flush();

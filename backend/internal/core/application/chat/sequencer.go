@@ -66,14 +66,14 @@ func (s *Sequencer) Append(ctx context.Context, epoch int64, nm chat.NewMessage)
 		}
 		c.last, c.loaded = last, true
 	}
-	nm.Seq, nm.Epoch, nm.Partition = c.last+1, epoch, conversation.PartitionOf(nm.ConvID)
+	nm.ServerID, nm.Epoch, nm.Partition = c.last+1, epoch, conversation.PartitionOf(nm.ConvID)
 	msg, dup, err := s.appender.Append(ctx, nm)
 	if err != nil {
 		c.loaded = false
 		return chat.Message{}, false, err
 	}
 	if !dup {
-		c.last = msg.Seq
+		c.last = msg.ServerID
 	}
 	c.used = time.Now()
 	return msg, dup, nil

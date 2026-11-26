@@ -110,7 +110,7 @@ func (e *Engine) flagPlaintext(m chat.Message) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if since, on, err := cr.Mode(ctx, m.ConvID); err == nil && on && m.Seq > since {
+	if since, on, err := cr.Mode(ctx, m.ConvID); err == nil && on && m.ServerID > since {
 		return "⚠ NOT ENCRYPTED: " + m.Body
 	}
 	return m.Body

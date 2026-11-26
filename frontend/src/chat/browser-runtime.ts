@@ -110,7 +110,7 @@ function mapSent(m: StoredMessage, requestOf?: RequestOf, stored?: MessageReacts
   const a = m.attachment;
   const rows = stored ? rowsOf(stored) : [];
   return withRequestKey({
-    key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
+    key: m.clientMsgId ?? `${m.convId}:${m.serverId}`, convId: m.convId, seq: m.serverId, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
     attachment: a ? { mediaId: a.mediaId, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
     // The stored counts, as the desktop's history page shows them; live changes come as `messageReacts` on top.
     ...(rows.length > 0 && { reacts: { rows, pending: false, failed: false } }),
@@ -187,9 +187,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const page = await h.store!.readHistory(convId, { limit: CHAT_PAGE });
     restoreReacts(h, convId, page.reacts);
     const view = h.convs.get(convId)!;
-    view.lastSeq = page.messages.at(-1)?.seq ?? 0;
+    view.lastSeq = page.messages.at(-1)?.serverId ?? 0;
     view.pending.clear();
-    const sent = page.messages.map((m) => mapSent(m, requestOf(h), page.reacts?.get(m.seq)));
+    const sent = page.messages.map((m) => mapSent(m, requestOf(h), page.reacts?.get(m.serverId)));
     view.sentKeys = new Set(sent.filter((m) => !m.key.includes(':')).map((m) => m.key));
     const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).map((e) => mapPending(e, h.user, requestOf(h)));
     for (const m of pending) view.pending.set(m.key, m.state);
@@ -251,14 +251,14 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     for (;;) {
       const page = await h.store!.readHistory(convId, { limit: CHAT_PAGE, ...(beforeSeq !== undefined && { beforeSeq }) });
       for (const [seq, r] of page.reacts ?? []) if (seq > view.lastSeq) stored.set(seq, r);
-      fresh.unshift(...page.messages.filter((m) => m.seq > view.lastSeq));
+      fresh.unshift(...page.messages.filter((m) => m.serverId > view.lastSeq));
       if (fresh.length > WEB_SESSION_LIMITS.snapshotMessages) return null;
       const oldest = page.messages[0];
-      if (!oldest || oldest.seq <= view.lastSeq || !page.hasMore) break;
-      beforeSeq = oldest.seq;
+      if (!oldest || oldest.serverId <= view.lastSeq || !page.hasMore) break;
+      beforeSeq = oldest.serverId;
     }
     restoreReacts(h, convId, stored);
-    const upsert = fresh.map((m) => mapSent(m, requestOf(h), stored.get(m.seq)));
+    const upsert = fresh.map((m) => mapSent(m, requestOf(h), stored.get(m.serverId)));
     for (const m of upsert) if (m.seq !== null && !m.key.includes(':')) view.sentKeys.add(m.key);
     if (view.sentKeys.size > SENT_KEYS_KEPT) for (const key of [...view.sentKeys].slice(0, view.sentKeys.size - SENT_KEYS_KEPT)) view.sentKeys.delete(key);
     const outbox = pendingOf(h, convId).filter((m) => !view.sentKeys.has(m.key));
@@ -276,7 +276,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       // Acked: the sent message in this delta already replaces it under the same key.
       if (!view.sentKeys.has(key)) remove.push(key);
     }
-    if (fresh.length > 0) view.lastSeq = fresh[fresh.length - 1]!.seq;
+    if (fresh.length > 0) view.lastSeq = fresh[fresh.length - 1]!.serverId;
     return { upsert, remove };
   }
 

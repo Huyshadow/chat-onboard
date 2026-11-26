@@ -39,7 +39,7 @@ var _ appchat.MessageAppender = (*Messages)(nil)
 func (s *Messages) MaxSeq(ctx context.Context, convID int64) (int64, error) {
 	var n int64
 	err := s.p.pgx.QueryRow(ctx,
-		`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conv_id = $1`, convID).Scan(&n)
+		`SELECT COALESCE(MAX(server_id), 0) FROM messages WHERE conv_id = $1`, convID).Scan(&n)
 	return n, err
 }
 
@@ -47,7 +47,7 @@ func (s *Messages) MaxSeq(ctx context.Context, convID int64) (int64, error) {
 // messages. Queries that join the outbox select its keys in a derived table (no created_at of its
 // own), so these unqualified names stay unambiguous; a third, hand-qualified copy of this list
 // used to mean a new column was three edits and a runtime scan error if one was missed.
-const msgColumns = `conv_id, seq, server_msg_id, sender_user, sender_device, body, created_at, attachment,
+const msgColumns = `conv_id, server_id, server_msg_id, sender_user, sender_device, body, created_at, attachment,
 	kind, COALESCE(ref_seq, 0), recalled_at IS NOT NULL, sealed`
 
 // scanMessage turns one row (in msgColumns order) into the domain Message.
@@ -178,11 +178,11 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 		attachment = encoded
 	}
 	out, err := scanMessage(tx.QueryRow(ctx,
-		`INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
+		`INSERT INTO messages (conv_id, server_id, server_msg_id, sender_user, sender_device,
 		                       client_msg_id, body, epoch, dev_seq, inc, media_id, attachment, kind, ref_seq, sealed)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		 RETURNING `+msgColumns,
-		m.ConvID, m.Seq, id, m.SenderUser, m.SenderDevice, m.ClientMsgID, m.Body, m.Epoch, m.DevSeq, m.Inc,
+		m.ConvID, m.ServerID, id, m.SenderUser, m.SenderDevice, m.ClientMsgID, m.Body, m.Epoch, m.DevSeq, m.Inc,
 		mediaID, attachment, storedKind(m.Kind), refSeq, m.Sealed))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "messages_recall_once" {
@@ -208,8 +208,8 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 	}
 	// The outbox row is keyed by the event, not the message (ZL-M9): a later reaction on this
 	// message gets its own row instead of colliding with this one.
-	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, seq, event_seq) VALUES ($1, $2, $3)`,
-		m.ConvID, m.Seq, out.EventSeq); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, server_id, event_seq) VALUES ($1, $2, $3)`,
+		m.ConvID, m.ServerID, out.EventSeq); err != nil {
 		return chat.Message{}, false, err
 	}
 	// Wake every core's sweeper (ZL-M2b). Postgres queues the notification inside the
@@ -248,7 +248,7 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Mess
 	err = tx.QueryRow(ctx,
 		`SELECT event_seq FROM observation_events
 		 WHERE conv_id = $1 AND message_seq = $2 AND kind = 'message_created'`,
-		existing.ConvID, existing.Seq).Scan(&existing.EventSeq)
+		existing.ConvID, existing.ServerID).Scan(&existing.EventSeq)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return chat.Message{}, false, err
 	}

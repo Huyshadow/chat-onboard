@@ -284,12 +284,12 @@ it('accepts split UTF-8 frame writes and coalesced SENDs over a real TCP socket,
     if (failure) throw failure;
     return received.filter((f) => f.type === FrameType.Ack).length === 3;
   });
-  const acks = received.filter((f) => f.type === FrameType.Ack).map((f) => f.payload as { seq: number; server_msg_id: string });
-  expect(acks.map((a) => a.seq)).toEqual([1, 2, 3]);
+  const acks = received.filter((f) => f.type === FrameType.Ack).map((f) => f.payload as { server_id: number; server_msg_id: string });
+  expect(acks.map((a) => a.server_id)).toEqual([1, 2, 3]);
   socket.write(frames[0]!);
   await waitFor('duplicate ACK', () => received.filter((f) => f.type === FrameType.Ack).length === 4);
   const duplicate = received.filter((f) => f.type === FrameType.Ack)[3]!.payload;
-  expect(duplicate).toMatchObject({ seq: 1, server_msg_id: acks[0]!.server_msg_id });
+  expect(duplicate).toMatchObject({ server_id: 1, server_msg_id: acks[0]!.server_msg_id });
   const delivered = await until('three local recipient rows', async () => {
     const messages = await bob.messages(conv);
     return messages.length === 3 ? messages : undefined;
@@ -302,7 +302,7 @@ it('accepts split UTF-8 frame writes and coalesced SENDs over a real TCP socket,
 
 it('catches up over SYNC pages cut by bytes (200 messages of 4000 quotes) without dropping the socket', async () => {
   const conv = freshConv();
-  sql(`insert into messages (conv_id, seq, server_msg_id, sender_user, sender_device, client_msg_id, body, epoch)
+  sql(`insert into messages (conv_id, server_id, server_msg_id, sender_user, sender_device, client_msg_id, body, epoch)
        select ${conv}, g, gen_random_uuid(), 'alice', 'phone', 'live-q-${conv}-' || g, repeat('"', 4000), 0 from generate_series(1, 200) g`);
   redis('ZADD', 'inbox:{bob}', String(Date.now()), String(conv));
   redis('HSET', 'inbox_last:{bob}', String(conv), '200');

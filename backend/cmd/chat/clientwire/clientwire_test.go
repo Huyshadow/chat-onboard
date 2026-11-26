@@ -139,7 +139,7 @@ func TestWindowLimitsInFlight(t *testing.T) {
 		t.Fatalf("first sends = %q %q %q, want m1 m2 (window 2) then other", m1.Body, m2.Body, other.Body)
 	}
 	f.noSend(t)
-	proto.WriteFrame(conn, proto.Ack, proto.AckMsg{ClientMsgID: m1.ClientMsgID, ConvID: 1, Seq: 1})
+	proto.WriteFrame(conn, proto.Ack, proto.AckMsg{ClientMsgID: m1.ClientMsgID, ConvID: 1, ServerID: 1})
 	if m3 := f.nextSend(t); m3.Body != "m3" {
 		t.Fatalf("after ACK of m1 got %q, want m3", m3.Body)
 	}
@@ -273,14 +273,14 @@ func TestSyncSkipsLogHole(t *testing.T) {
 	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	conn := <-f.conns
 
-	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: 3, Body: "c"})
+	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: 3, Body: "c"})
 	req := nextSync(t, f)
 	if req.FromSeq != 0 {
 		t.Fatalf("SYNC from %d, want 0", req.FromSeq)
 	}
 	proto.WriteFrame(conn, proto.SyncResult, proto.SyncResultMsg{ConvID: 1, FromSeq: 0,
-		Messages: []proto.Message{{ConvID: 1, Seq: 2, Body: "b"}, {ConvID: 1, Seq: 3, Body: "c"}}})
-	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: 4, Body: "d"})
+		Messages: []proto.Message{{ConvID: 1, ServerID: 2, Body: "b"}, {ConvID: 1, ServerID: 3, Body: "c"}}})
+	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: 4, Body: "d"})
 	select {
 	case m := <-f.syncs:
 		t.Fatalf("client SYNCed again (from %d) after the Log answered", m.FromSeq)
@@ -295,7 +295,7 @@ func TestOneSyncInFlight(t *testing.T) {
 	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	conn := <-f.conns
 	for _, seq := range []int64{5, 6, 7} {
-		proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: seq})
+		proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: seq})
 	}
 	nextSync(t, f)
 	select {
@@ -376,7 +376,7 @@ func TestSyncFollowsMore(t *testing.T) {
 		t.Fatalf("first SYNC from %d, want 0", first.FromSeq)
 	}
 	proto.WriteFrame(conn, proto.SyncResult, proto.SyncResultMsg{ConvID: 1, FromSeq: 0, More: true,
-		Messages: []proto.Message{{ConvID: 1, Seq: 1, Body: "big"}}})
+		Messages: []proto.Message{{ConvID: 1, ServerID: 1, Body: "big"}}})
 	if req := nextSync(t, f); req.FromSeq != 1 {
 		t.Fatalf("second SYNC from %d, want 1", req.FromSeq)
 	}
@@ -391,11 +391,11 @@ func TestSyncErrorUnsticks(t *testing.T) {
 	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	conn := <-f.conns
 
-	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: 3})
+	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: 3})
 	nextSync(t, f)
 	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeForbidden, ConvID: 1})
 	time.Sleep(100 * time.Millisecond)
-	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: 4})
+	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: 4})
 	if req := nextSync(t, f); req.FromSeq != 0 {
 		t.Fatalf("SYNC after a forbidden one from %d, want 0", req.FromSeq)
 	}
@@ -429,7 +429,7 @@ func TestNotAllowedIsDropped(t *testing.T) {
 	io.WriteString(stdin, "recall 1 7\nsend 1 after\n")
 	rc, after := f.nextSend(t), f.nextSend(t)
 	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeNotAllowed, Ref: rc.ClientMsgID})
-	proto.WriteFrame(conn, proto.Ack, proto.AckMsg{ClientMsgID: after.ClientMsgID, ConvID: 1, Seq: 1})
+	proto.WriteFrame(conn, proto.Ack, proto.AckMsg{ClientMsgID: after.ClientMsgID, ConvID: 1, ServerID: 1})
 	f.noSend(t)
 }
 
@@ -443,7 +443,7 @@ func TestDeliveredDebounced(t *testing.T) {
 	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	conn := <-f.conns
 	for seq := int64(1); seq <= 3; seq++ {
-		proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, Seq: seq, Sender: "bob", Body: "x"})
+		proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: seq, Sender: "bob", Body: "x"})
 	}
 	select {
 	case d := <-f.delivered:

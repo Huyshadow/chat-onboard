@@ -112,7 +112,7 @@ func TestSnapshotOnFinalPageOnly(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
 	for i := int64(1); i <= proto.SyncPageSize; i++ {
-		if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: conversation.PartitionOf(1),
+		if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 1, ServerID: i, Epoch: 1, Partition: conversation.PartitionOf(1),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprint("p-", i), Body: "x"}); err != nil {
 			t.Fatal(err)
 		}

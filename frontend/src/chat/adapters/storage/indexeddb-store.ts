@@ -211,7 +211,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       for (const { reactionRev, ...message } of captured.messages) {
         // The wire baseline becomes the played revision; the row's own reactionRev starts at 0, as in SQLite.
         const request = messages.add({ ...message, reactionPlayedRev: reactionRev ?? 0 } satisfies MessageRow);
-        // A duplicate [convId, seq] is the first-write-wins case, not a failure: keep the transaction alive.
+        // A duplicate [convId, serverId] is the first-write-wins case, not a failure: keep the transaction alive.
         request.onerror = (event) => {
           if (request.error?.name !== 'ConstraintError') return;
           event.preventDefault();
@@ -343,7 +343,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     const of = (seq: number) => {
       let m = out.get(seq);
       if (!m) {
-        const row = messages.find((x) => x.seq === seq);
+        const row = messages.find((x) => x.serverId === seq);
         m = { rows: new Map(), cleared: new Map(), baseRev: row?.reactsBaseRev ?? 0, reactionRev: row?.reactionRev ?? 0, playedRev: row?.reactionPlayedRev ?? 0 };
         out.set(seq, m);
       }
@@ -382,7 +382,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
           const hasMore = rows.length > limit;
           if (messages.length === 0) { resolve({ messages, hasMore }); return; }
           // The page's stored reactions in one range, like the desktop's history query (multi-react).
-          const range = keyRange.bound([convId, messages[0]!.seq], [convId, messages.at(-1)!.seq, []]);
+          const range = keyRange.bound([convId, messages[0]!.serverId], [convId, messages.at(-1)!.serverId, []]);
           const reactRequest = tx.objectStore('messageReacts').getAll(range) as IDBRequest<MessageReactRow[]>;
           reactRequest.onsuccess = () => resolve({ messages: messages.map(plainMessage), hasMore, reacts: pageReacts(messages, reactRequest.result) });
         };

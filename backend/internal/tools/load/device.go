@@ -260,7 +260,7 @@ func (d *device) onAck(a proto.AckMsg, now time.Time) {
 	delete(d.pending, a.ClientMsgID)
 	d.mu.Unlock()
 	if m != nil {
-		d.r.recordAck(m, d.idx, a.Seq, now.Sub(m.due))
+		d.r.recordAck(m, d.idx, a.ServerID, now.Sub(m.due))
 	}
 }
 
@@ -271,8 +271,8 @@ func (d *device) onDeliver(m proto.Message, now time.Time) {
 		return
 	}
 	d.mu.Lock()
-	dup := d.got[m.Seq]
-	d.got[m.Seq] = true
+	dup := d.got[m.ServerID]
+	d.got[m.ServerID] = true
 	d.mu.Unlock()
 	if dup {
 		d.r.duplicates.Add(1)

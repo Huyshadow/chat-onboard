@@ -88,7 +88,7 @@ export function createPersistenceCoordinator(deps: PersistenceCoordinatorDeps) {
         if (generation !== capturedGeneration) return;
         const baseline = durable.get(batch.convId) ?? zero();
         const unresolved = uncertain.get(batch.convId) ?? new Set<number>();
-        const resolvedByBatch = new Set(batch.messages.map((message) => message.seq));
+        const resolvedByBatch = new Set(batch.messages.map((message) => message.serverId));
         const remainingHoles = [...unresolved].filter((seq) => !resolvedByBatch.has(seq));
         const firstUncertain = Math.min(...remainingHoles, Number.POSITIVE_INFINITY);
         const candidate = { ...batch.proposed };
@@ -110,7 +110,7 @@ export function createPersistenceCoordinator(deps: PersistenceCoordinatorDeps) {
         pending.set(batch.convId, (pending.get(batch.convId) ?? 1) - 1);
         if (!succeeded) {
           const holes = uncertain.get(batch.convId) ?? new Set<number>();
-          for (const message of batch.messages) holes.add(message.seq);
+          for (const message of batch.messages) holes.add(message.serverId);
           uncertain.set(batch.convId, holes);
           deps.recover(batch.convId, durable.get(batch.convId)?.cursor ?? 0);
         } else if (unresolved.size) {

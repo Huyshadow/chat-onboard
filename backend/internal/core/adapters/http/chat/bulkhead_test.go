@@ -39,11 +39,11 @@ func TestFanoutSpillsWhenFull(t *testing.T) {
 	}
 	defer pg.Close(ctx)
 	var rows []int64
-	res, err := pg.Query(ctx, `SELECT seq FROM outbox WHERE part = 1 ORDER BY conv_id, seq`)
+	res, err := pg.Query(ctx, `SELECT server_id FROM outbox WHERE part = 1 ORDER BY conv_id, server_id`)
 	if err == nil {
 		rows, err = pgx.CollectRows(res, pgx.RowTo[int64])
 	}
-	if err != nil || len(rows) != 1 || rows[0] != ack.Seq {
+	if err != nil || len(rows) != 1 || rows[0] != ack.ServerID {
 		t.Fatalf("outbox = %+v (%v), want the spilled message for the sweeper", rows, err)
 	}
 }

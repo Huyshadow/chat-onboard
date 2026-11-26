@@ -130,7 +130,7 @@ describe('indexeddb only', () => {
 
       const again = await openIndexedDbStore(deps(idb, 'chat-fence-append'));
       expect((await again.load()).convs.get(1)?.cursor).toBe(2);
-      expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.seq)).toEqual([1, 2]);
+      expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.serverId)).toEqual([1, 2]);
       again.close();
       holder.close();
       stale.close();
@@ -191,7 +191,7 @@ describe('indexeddb only', () => {
 
     // Nothing from the closed store reached the database.
     const again = await openIndexedDbStore(deps(idb, 'chat-closed'));
-    expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.seq)).toEqual([1]);
+    expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.serverId)).toEqual([1]);
     expect([...(await again.load()).outbox.keys()]).toEqual(['401']);
     again.close();
   });

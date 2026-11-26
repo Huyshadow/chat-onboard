@@ -82,12 +82,12 @@ func (d *device) repair(ctx context.Context, missing []int64) int64 {
 			break
 		}
 		for _, m := range page.Messages {
-			if want[m.Seq] {
-				delete(want, m.Seq)
+			if want[m.ServerID] {
+				delete(want, m.ServerID)
 				found++
 			}
 		}
-		from = page.Messages[len(page.Messages)-1].Seq
+		from = page.Messages[len(page.Messages)-1].ServerID
 		if !page.More && len(page.Messages) < proto.SyncPageSize {
 			break
 		}

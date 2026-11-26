@@ -111,7 +111,7 @@ func TestRemovedMemberStopsReceiving(t *testing.T) {
 		return !ok
 	})
 	fan := appdelivery.NewFanout(c, redisadapter.NewRecipients(rdb), redisadapter.NewPublisher(rdb))
-	if err := fan.Deliver(ctx, chat.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone"}); err != nil {
+	if err := fan.Deliver(ctx, chat.Message{ConvID: 1, ServerID: 1, Sender: "alice", SenderDevice: "phone"}); err != nil {
 		t.Fatal(err)
 	}
 	select {

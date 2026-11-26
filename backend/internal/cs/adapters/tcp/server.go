@@ -196,7 +196,7 @@ func (s *Server) deliver(env proto.Envelope) {
 				m = forV1(m)
 			}
 			sess.enqueue(proto.Deliver, m)
-			slog.Debug("delivered", "trace", trace.ID(env.Trace), "user", t.User, "device", t.Device, "conv", m.ConvID, "seq", m.Seq)
+			slog.Debug("delivered", "trace", trace.ID(env.Trace), "user", t.User, "device", t.Device, "conv", m.ConvID, "server_id", m.ServerID)
 		}
 	}
 }

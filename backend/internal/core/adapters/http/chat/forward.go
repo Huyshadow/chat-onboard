@@ -87,5 +87,5 @@ func (f *Forwarder) Send(ctx context.Context, owner conversation.Owner, cmd appc
 		return appchat.SendResult{}, errRetry
 	}
 	return appchat.SendResult{ClientMsgID: ack.ClientMsgID, ServerMsgID: ack.ServerMsgID,
-		ConvID: ack.ConvID, Seq: ack.Seq, TS: ack.TS, EventSeq: ack.EventSeq}, nil
+		ConvID: ack.ConvID, Seq: ack.ServerID, TS: ack.TS, EventSeq: ack.EventSeq}, nil
 }

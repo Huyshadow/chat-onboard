@@ -9,7 +9,7 @@ import type { PortRequest } from '../../../src/shared/ipc/port-frame';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 
 const REQ = '99999999-0000-4000-8000-0000000000aa';
-const msg = (convId: number, seq: number): StoredMessage => ({ convId, seq, serverMsgId: `s${seq}`, sender: 'alice', body: `b${seq}`, ts: seq });
+const msg = (convId: number, seq: number): StoredMessage => ({ convId, serverId: seq, serverMsgId: `s${seq}`, sender: 'alice', body: `b${seq}`, ts: seq });
 
 let links: DalLink[] = [];
 afterEach(() => {

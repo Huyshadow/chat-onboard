@@ -49,20 +49,20 @@ func (f pgFixture) append(m chat.NewMessage) {
 
 func (f pgFixture) maxSeq(conv int64) int64 {
 	var n int64
-	if err := f.p.pgx.QueryRow(context.Background(), `SELECT COALESCE(max(seq), 0) FROM messages WHERE conv_id = $1`, conv).Scan(&n); err != nil {
+	if err := f.p.pgx.QueryRow(context.Background(), `SELECT COALESCE(max(server_id), 0) FROM messages WHERE conv_id = $1`, conv).Scan(&n); err != nil {
 		f.t.Fatal(err)
 	}
 	return n
 }
 
 func (f pgFixture) AddMessage(conv, seq int64) {
-	f.append(chat.NewMessage{ConvID: conv, Seq: seq, SenderUser: "alice", SenderDevice: "phone",
+	f.append(chat.NewMessage{ConvID: conv, ServerID: seq, SenderUser: "alice", SenderDevice: "phone",
 		ClientMsgID: fmt.Sprintf("m-%d-%d", conv, seq), Body: "hi"})
 }
 
 // Recall sends a real recall, so blankRecalled is what clears the reacts.
 func (f pgFixture) Recall(conv, seq int64) {
-	f.append(chat.NewMessage{ConvID: conv, Seq: f.maxSeq(conv) + 1, SenderUser: "alice", SenderDevice: "phone",
+	f.append(chat.NewMessage{ConvID: conv, ServerID: f.maxSeq(conv) + 1, SenderUser: "alice", SenderDevice: "phone",
 		ClientMsgID: fmt.Sprintf("r-%d-%d", conv, seq), Kind: "recall", RefSeq: seq})
 }
 
@@ -73,7 +73,7 @@ func (f pgFixture) Delivered(conv int64) {
 
 func (f pgFixture) Counts(ctx context.Context, conv, seq int64) ([]string, int64, error) {
 	var rev int64
-	if err := f.p.pgx.QueryRow(ctx, `SELECT COALESCE((SELECT reaction_revision FROM messages WHERE conv_id = $1 AND seq = $2), 0)`,
+	if err := f.p.pgx.QueryRow(ctx, `SELECT COALESCE((SELECT reaction_revision FROM messages WHERE conv_id = $1 AND server_id = $2), 0)`,
 		conv, seq).Scan(&rev); err != nil {
 		return nil, 0, err
 	}
@@ -153,7 +153,7 @@ func TestReactEventGoesThroughTheOutbox(t *testing.T) {
 	if err != nil || n != 2 || len(got) != 2 {
 		t.Fatalf("ClaimStale = %d, %v, %+v", n, err, got)
 	}
-	if got[0].Event != nil || got[0].Msg.Seq != 1 || got[0].Msg.EventSeq != 1 {
+	if got[0].Event != nil || got[0].Msg.ServerID != 1 || got[0].Msg.EventSeq != 1 {
 		t.Fatalf("first row = %+v, want message 1 (event 1)", got[0])
 	}
 	ev := got[1].Event

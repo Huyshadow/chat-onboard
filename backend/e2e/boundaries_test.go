@@ -95,7 +95,7 @@ func TestRejectedRequestsPreserveNextSend(t *testing.T) {
 	body := strings.Repeat("界", 1333) + "!" // exactly 4000 bytes, fewer than 4000 runes
 	payload, _ := json.Marshal(map[string]any{"conv_id": 1, "client_msg_id": "boundary-accepted", "body": body})
 	var first struct {
-		Seq         int64  `json:"seq"`
+		ServerID    int64  `json:"server_id"`
 		ServerMsgID string `json:"server_msg_id"`
 	}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -104,13 +104,13 @@ func TestRejectedRequestsPreserveNextSend(t *testing.T) {
 			t.Fatalf("boundary SEND status=%d body=%s", status, data)
 		}
 		var ack struct {
-			Seq         int64  `json:"seq"`
+			ServerID    int64  `json:"server_id"`
 			ServerMsgID string `json:"server_msg_id"`
 		}
 		if err := json.Unmarshal(data, &ack); err != nil {
 			t.Fatal(err)
 		}
-		if ack.Seq != 1 || ack.ServerMsgID == "" {
+		if ack.ServerID != 1 || ack.ServerMsgID == "" {
 			t.Fatalf("ACK=%+v; want first committed seq=1", ack)
 		}
 		if attempt == 0 {
@@ -121,7 +121,7 @@ func TestRejectedRequestsPreserveNextSend(t *testing.T) {
 	}
 	bob.expect(fmt.Sprintf(`\[conv 1 #1\] alice@boundary-sender: %s$`, regexp.QuoteMeta(body)), 10*time.Second)
 	bob.never(`\[conv 1 #1\] alice@boundary-sender:`, time.Second)
-	if got := queryStrings(t, `SELECT body FROM messages WHERE conv_id=1 ORDER BY seq`); len(got) != 1 || got[0] != body {
+	if got := queryStrings(t, `SELECT body FROM messages WHERE conv_id=1 ORDER BY server_id`); len(got) != 1 || got[0] != body {
 		t.Fatalf("durable bodies=%q; want one exact UTF-8 body", got)
 	}
 }

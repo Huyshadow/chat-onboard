@@ -265,7 +265,7 @@ func TestReadFollowsConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	att := chat.Attachment{MediaID: got0.MediaID, Name: got0.Name, Size: got0.Size, Mime: got0.Mime, SHA256: got0.SHA256}
-	if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: 1,
+	if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 1, ServerID: 1, Epoch: 1, Partition: 1,
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "m1", Attachment: &att}); err != nil {
 		t.Fatal(err)
 	}

@@ -22,8 +22,8 @@ function setup() {
   return { worker, api };
 }
 
-const stored = (seq: number, convId = 1): StoredMessage => ({ convId, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `message ${seq}`, ts: seq });
-const view = (m: StoredMessage): ChatViewMessage => ({ key: `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent', attachment: null });
+const stored = (seq: number, convId = 1): StoredMessage => ({ convId, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `message ${seq}`, ts: seq });
+const view = (m: StoredMessage): ChatViewMessage => ({ key: `${m.convId}:${m.serverId}`, convId: m.convId, seq: m.serverId, sender: m.sender, body: m.body, ts: m.ts, state: 'sent', attachment: null });
 const pendingView = (key: string, state: 'pending' | 'failed' = 'pending', convId = 1): ChatViewMessage => ({ key, convId, seq: null, sender: 'alice', body: `body ${key}`, ts: 1_000, state, attachment: null });
 const head = (messages: ChatViewMessage[], convs = [1]): ChatViewSnapshot => ({ state: 'online', user: 'alice', server: 'localhost:7001', node: 'cs-test', conversations: convs, messages });
 const snapshotMessage = (messages: ChatViewMessage[], convs = [1]): FromWorker => {

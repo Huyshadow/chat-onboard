@@ -63,7 +63,7 @@ export type MetaRow =
 /** `tx` is the open request's versionchange transaction (`request.transaction`), used by steps that rewrite rows. */
 export function upgradeChatDb(db: IDBDatabase, oldVersion: number, tx: IDBTransaction): void {
   if (oldVersion < 1) {
-    db.createObjectStore('messages', { keyPath: ['convId', 'seq'] });
+    db.createObjectStore('messages', { keyPath: ['convId', 'serverId'] });
     db.createObjectStore('convs', { keyPath: 'convId' });
     db.createObjectStore('outbox', { keyPath: 'clientMsgId' });
     db.createObjectStore('meta', { keyPath: 'k' });

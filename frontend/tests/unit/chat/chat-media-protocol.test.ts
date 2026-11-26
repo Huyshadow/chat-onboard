@@ -12,7 +12,7 @@ import { MAX_UPLOAD_BYTES } from '../../../src/shared/media';
 const MEDIA_ID = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f';
 const SHA = 'a'.repeat(64);
 const attachment = { media_id: MEDIA_ID, name: 'cat.png', size: 1234, mime: 'image/png', sha256: SHA };
-const message = { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', sender_device: 'phone', body: '', ts: 10 };
+const message = { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', sender_device: 'phone', body: '', ts: 10 };
 
 describe('media base URL policy', () => {
   it.each([
@@ -59,7 +59,7 @@ describe('protocol: ZL-M3 fields', () => {
 
   it('reads an attachment on DELIVER and SYNC, with an empty body', () => {
     expect(parseInbound(FrameType.Deliver, { ...message, attachment })).toEqual([FrameType.Deliver, { ...message, attachment }]);
-    const sync = parseInbound(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [{ ...message, attachment }, { ...message, seq: 2, body: 'hi' }] });
+    const sync = parseInbound(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [{ ...message, attachment }, { ...message, server_id: 2, body: 'hi' }] });
     expect(sync).not.toBe('invalid');
     expect(sync?.[1]).toMatchObject({ messages: [{ attachment }, { body: 'hi' }] });
   });
@@ -121,7 +121,7 @@ describe('chat runtime: media base URL from HELLO_OK', () => {
 });
 
 describe('wire bounds (S2, S7)', () => {
-  const deliver = (over: Record<string, unknown>) => ({ conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 5, ...over });
+  const deliver = (over: Record<string, unknown>) => ({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 5, ...over });
 
   it('cuts a body past the server cap instead of refusing the frame', () => {
     const parsed = parseInbound(FrameType.Deliver, deliver({ body: 'y'.repeat(5_000) }));
@@ -131,7 +131,7 @@ describe('wire bounds (S2, S7)', () => {
   it.each([1e300, -1, 1.5, Number.MAX_SAFE_INTEGER + 2])('reads a timestamp of %d as unknown (0)', (ts) => {
     const parsed = parseInbound(FrameType.Deliver, deliver({ ts }));
     expect(parsed !== null && parsed !== 'invalid' && parsed[0] === FrameType.Deliver && parsed[1].ts).toBe(0);
-    const ack = parseInbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 1, seq: 1, ts });
+    const ack = parseInbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 1, server_id: 1, ts });
     expect(ack !== null && ack !== 'invalid' && ack[0] === FrameType.Ack && ack[1].ts).toBe(0);
   });
 });

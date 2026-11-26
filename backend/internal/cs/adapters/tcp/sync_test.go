@@ -22,7 +22,7 @@ func TestQuoteHeavySyncOverSocket(t *testing.T) {
 	s := startStackFull(t)
 	body := strings.Repeat(`"`, 4000)
 	for i := int64(1); i <= proto.SyncPageSize; i++ {
-		if _, _, err := postgres.NewMessages(s.st).Append(ctx, chat.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: conversation.PartitionOf(1),
+		if _, _, err := postgres.NewMessages(s.st).Append(ctx, chat.NewMessage{ConvID: 1, ServerID: i, Epoch: 1, Partition: conversation.PartitionOf(1),
 			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprint("q-", i), Body: body}); err != nil {
 			t.Fatal(err)
 		}
@@ -39,10 +39,10 @@ func TestQuoteHeavySyncOverSocket(t *testing.T) {
 			t.Fatalf("page %d from #%d is empty with more=%v", pages, from, page.More)
 		}
 		for _, m := range page.Messages {
-			if m.Seq != from+1 || m.Body != body {
-				t.Fatalf("page %d: got #%d (%d bytes), want #%d", pages, m.Seq, len(m.Body), from+1)
+			if m.ServerID != from+1 || m.Body != body {
+				t.Fatalf("page %d: got #%d (%d bytes), want #%d", pages, m.ServerID, len(m.Body), from+1)
 			}
-			from = m.Seq
+			from = m.ServerID
 		}
 		if !page.More {
 			break

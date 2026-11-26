@@ -103,7 +103,7 @@ func TestExpiredLeaseIsReclaimed(t *testing.T) {
 
 	var got []chat.Message
 	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(m chat.Message) error { got = append(got, m); return nil })
-	if err != nil || n != 1 || len(got) != 1 || got[0].Seq != 1 {
+	if err != nil || n != 1 || len(got) != 1 || got[0].ServerID != 1 {
 		t.Fatalf("after the lease expired: n=%d err=%v got=%+v, want the row delivered", n, err, got)
 	}
 
@@ -220,7 +220,7 @@ func TestClaimStaleSetsEventSeq(t *testing.T) {
 
 	var got []chat.Message
 	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(m chat.Message) error { got = append(got, m); return nil })
-	if err != nil || n != 1 || got[0].Seq != 1 || got[0].EventSeq != 9 {
+	if err != nil || n != 1 || got[0].ServerID != 1 || got[0].EventSeq != 9 {
 		t.Fatalf("claim: n=%d err=%v got=%+v, want Seq 1 and EventSeq 9", n, err, got)
 	}
 }

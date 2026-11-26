@@ -43,7 +43,7 @@ func TestSendAckOverTLS(t *testing.T) {
 	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "tls-1", Body: "over TLS"})
 	var ack proto.AckMsg
 	c.expect(proto.Ack, &ack)
-	if ack.Seq != 1 {
+	if ack.ServerID != 1 {
 		t.Fatalf("ack over TLS = %+v", ack)
 	}
 }

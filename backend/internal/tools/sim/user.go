@@ -458,7 +458,7 @@ func (u *user) onAck(a proto.AckMsg, now time.Time) {
 	m := u.pending[a.ClientMsgID]
 	delete(u.pending, a.ClientMsgID)
 	if m != nil {
-		u.mine[a.ConvID] = append(u.mine[a.ConvID], a.Seq)
+		u.mine[a.ConvID] = append(u.mine[a.ConvID], a.ServerID)
 		if len(u.mine[a.ConvID]) > 20 {
 			u.mine[a.ConvID] = u.mine[a.ConvID][1:]
 		}
@@ -469,7 +469,7 @@ func (u *user) onAck(a proto.AckMsg, now time.Time) {
 	}
 	if !m.recall {
 		u.mu.Lock()
-		u.own[a.ConvID] = append(u.own[a.ConvID], a.Seq)
+		u.own[a.ConvID] = append(u.own[a.ConvID], a.ServerID)
 		u.mu.Unlock()
 	}
 	if m.recall {
@@ -479,8 +479,8 @@ func (u *user) onAck(a proto.AckMsg, now time.Time) {
 		u.mu.Unlock()
 	}
 	u.r.rec.add("ack", m.phase, now.Sub(m.due))
-	u.r.recordAck(a.ConvID, a.Seq, u.idx)
-	u.see(a.ConvID, a.Seq, now)
+	u.r.recordAck(a.ConvID, a.ServerID, u.idx)
+	u.see(a.ConvID, a.ServerID, now)
 }
 
 // onError: "retry" and "rate_limited" committed nothing; resend after zcli's backoff or the
@@ -540,7 +540,7 @@ func (u *user) apply(m proto.Message, live bool, now time.Time) {
 		u.mu.Unlock()
 		return
 	}
-	if seen[m.Seq] {
+	if seen[m.ServerID] {
 		u.mu.Unlock()
 		if live {
 			u.r.count("duplicates", 1)
@@ -563,7 +563,7 @@ func (u *user) apply(m proto.Message, live bool, now time.Time) {
 	if !live {
 		u.r.count("via_sync", 1)
 	}
-	u.see(m.ConvID, m.Seq, now)
+	u.see(m.ConvID, m.ServerID, now)
 	if m.Sender != u.name {
 		u.markDirty(m.ConvID)
 	}
@@ -618,9 +618,9 @@ func (u *user) requestSync(conv int64) bool {
 // cursor but starts beyond cursor+1 proves a hole in the Log: skip it (zcli's rule) and count it.
 func (u *user) onSync(s proto.SyncResultMsg, now time.Time) {
 	u.mu.Lock()
-	if len(s.Messages) > 0 && s.FromSeq == u.cursor[s.ConvID] && s.Messages[0].Seq > s.FromSeq+1 {
-		u.r.count("log_holes", s.Messages[0].Seq-s.FromSeq-1)
-		u.cursor[s.ConvID] = s.Messages[0].Seq - 1
+	if len(s.Messages) > 0 && s.FromSeq == u.cursor[s.ConvID] && s.Messages[0].ServerID > s.FromSeq+1 {
+		u.r.count("log_holes", s.Messages[0].ServerID-s.FromSeq-1)
+		u.cursor[s.ConvID] = s.Messages[0].ServerID - 1
 	}
 	u.mu.Unlock()
 	for _, m := range s.Messages {

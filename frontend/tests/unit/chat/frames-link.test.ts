@@ -70,7 +70,7 @@ describe('react link over the chat protocol', () => {
 
   it('leaves chat frames to the chat engine', () => {
     const { link } = setup();
-    expect(link.handle(...inbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 7, seq: 1, ts: 1 }))).toBe(false);
+    expect(link.handle(...inbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 7, server_id: 1, ts: 1 }))).toBe(false);
     expect(link.handle(...inbound(FrameType.Error, { code: 'retry', ref: 'c-1' }))).toBe(false);
     expect(link.handle(...inbound(FrameType.Error, { code: 'retry', conv_id: 7 }))).toBe(false);
   });
@@ -117,10 +117,10 @@ describe('react link over the chat protocol', () => {
   });
 
   it('reads v4 message fields and keeps v2 messages valid', () => {
-    const m = { conv_id: 7, seq: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1, event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' };
+    const m = { conv_id: 7, server_id: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1, event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' };
     const [, parsed] = inbound(FrameType.Deliver, m) as [number, Record<string, unknown>];
     expect(parsed).toMatchObject({ event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' });
-    expect(parseInbound(FrameType.Deliver, { conv_id: 7, seq: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1 })).not.toBe('invalid');
+    expect(parseInbound(FrameType.Deliver, { conv_id: 7, server_id: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1 })).not.toBe('invalid');
     expect(parseInbound(FrameType.Deliver, { ...m, reactions: [{ user_id: 'bob', react_key: 'heart', count: '0' }] })).toBe('invalid');
   });
 });

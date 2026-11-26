@@ -21,7 +21,7 @@ export interface StoredAttachment {
 
 export interface StoredMessage {
   convId: number;
-  seq: number;
+  serverId: number;
   serverMsgId: string;
   sender: string;
   body: string;

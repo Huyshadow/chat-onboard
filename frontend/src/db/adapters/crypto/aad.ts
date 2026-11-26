@@ -5,9 +5,9 @@
  */
 export const aad = {
   draft: (convId: number): string => JSON.stringify(['draft', convId]),
-  message: (m: { convId: number; seq: number; sender: string; ts: number; serverMsgId: string }): string =>
-    JSON.stringify(['message', m.convId, m.seq, m.sender, m.ts, m.serverMsgId]),
-  messageAttachment: (convId: number, seq: number): string => JSON.stringify(['message-attachment', convId, seq]),
+  message: (m: { convId: number; serverId: number; sender: string; ts: number; serverMsgId: string }): string =>
+    JSON.stringify(['message', m.convId, m.serverId, m.sender, m.ts, m.serverMsgId]),
+  messageAttachment: (convId: number, serverId: number): string => JSON.stringify(['message-attachment', convId, serverId]),
   outbox: (clientMsgId: string, convId: number): string => JSON.stringify(['outbox', clientMsgId, convId]),
   outboxAttachment: (clientMsgId: string): string => JSON.stringify(['outbox-attachment', clientMsgId]),
   conversationTitle: (convId: number): string => JSON.stringify(['conversation-title', convId]),

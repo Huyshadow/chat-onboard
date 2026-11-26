@@ -15,13 +15,13 @@ import { ChatSnapshot, type StoredMessage } from '../../../src/shared/ipc/dal';
 const sha = 'a'.repeat(64);
 
 function msg(convId: number, seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
-  return { convId, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
+  return { convId, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
 }
 
 // The original v1 DDL: this fixture must not acquire tables from the current migrator.
 const V1_DDL = `
-CREATE TABLE messages (conv_id INTEGER NOT NULL, seq INTEGER NOT NULL, server_msg_id TEXT NOT NULL, sender TEXT NOT NULL,
-  body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT, client_msg_id TEXT, PRIMARY KEY (conv_id, seq)) WITHOUT ROWID;
+CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, server_msg_id TEXT NOT NULL, sender TEXT NOT NULL,
+  body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT, client_msg_id TEXT, PRIMARY KEY (conv_id, server_id)) WITHOUT ROWID;
 CREATE INDEX messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
 CREATE TABLE conv_state (conv_id INTEGER PRIMARY KEY, cursor INTEGER NOT NULL, last_seq INTEGER NOT NULL, read_seq INTEGER NOT NULL);
 CREATE TABLE outbox (client_msg_id TEXT PRIMARY KEY, conv_id INTEGER NOT NULL, body_enc BLOB NOT NULL, ts REAL NOT NULL,
@@ -50,7 +50,7 @@ describe('chat database', () => {
     const raw = new DatabaseSync(file);
     try {
       raw.exec(V1_DDL);
-      raw.prepare('INSERT INTO messages (conv_id, seq, server_msg_id, sender, body_enc, ts) VALUES (?, ?, ?, ?, ?, ?)')
+      raw.prepare('INSERT INTO messages (conv_id, server_id, server_msg_id, sender, body_enc, ts) VALUES (?, ?, ?, ?, ?, ?)')
         .run(1, 1, 's1', 'bob', seal(key, 'v1 history', aad.message(msg(1, 1))), 1);
       raw.prepare('INSERT INTO conv_state VALUES (?, ?, ?, ?)').run(1, 1, 3, 1);
       raw.prepare('INSERT INTO outbox (client_msg_id, conv_id, body_enc, ts, state, position) VALUES (?, ?, ?, ?, ?, ?)')
@@ -111,7 +111,7 @@ describe('chat database', () => {
     expect(() => open()).toThrow();
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
     expect(raw.prepare("SELECT name FROM sqlite_master WHERE name IN ('drafts', 'draft_tombstones', 'messages_search_order')").all()).toEqual([]);
-    expect(raw.prepare('SELECT seq FROM messages').all()).toEqual([{ seq: 1 }]);
+    expect(raw.prepare('SELECT server_id FROM messages').all()).toEqual([{ server_id: 1 }]);
     raw.exec('DROP TABLE draft_migration');
     raw.close();
     const retry = open();
@@ -147,7 +147,7 @@ describe('chat database', () => {
     expect(db.load().convs).toEqual([{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }]);
     db.close();
     const raw = new DatabaseSync(file);
-    expect(raw.prepare('SELECT seq FROM messages ORDER BY seq').all()).toEqual([{ seq: 1 }]);
+    expect(raw.prepare('SELECT server_id FROM messages ORDER BY server_id').all()).toEqual([{ server_id: 1 }]);
     raw.close();
 
     const again = open();
@@ -297,7 +297,7 @@ describe('chat database', () => {
       recentRequests: [],
     });
     db.close();
-    tamper('UPDATE messages SET attachment_enc = zeroblob(40) WHERE conv_id = 1 AND seq = ?', '1');
+    tamper('UPDATE messages SET attachment_enc = zeroblob(40) WHERE conv_id = 1 AND server_id = ?', '1');
     const again = open();
     expect(again.mediaInfo(mediaId)).toEqual(info);
     expect(unreadable()).toHaveLength(1);
@@ -358,7 +358,7 @@ describe('chat database', () => {
     db.appendPage({ convId: 1, messages: [msg(1, 1, { attachment: info })], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
     db.close();
     const other = randomUUID();
-    tamper('UPDATE messages SET media_id = ? WHERE seq = 1', other);
+    tamper('UPDATE messages SET media_id = ? WHERE server_id = 1', other);
     const again = open();
     expect(again.mediaInfo(other)).toBeNull();
     expect(unreadable()).toHaveLength(1);
@@ -371,9 +371,9 @@ describe('chat database', () => {
     db.saveState({ convs: [], outbox: [{ clientMsgId: '1:2', convId: 1, body: 'queued', ts: 5, state: 'pending' }], lastClientId: 0, recentRequests: [] });
     db.close();
     const raw = new DatabaseSync(file);
-    raw.prepare('UPDATE messages SET sender = ? WHERE seq = 1').run('mallory');
-    raw.prepare('UPDATE messages SET ts = ? WHERE seq = 2').run(999);
-    const stolen = raw.prepare('SELECT body_enc FROM messages WHERE seq = 3').get() as { body_enc: Uint8Array };
+    raw.prepare('UPDATE messages SET sender = ? WHERE server_id = 1').run('mallory');
+    raw.prepare('UPDATE messages SET ts = ? WHERE server_id = 2').run(999);
+    const stolen = raw.prepare('SELECT body_enc FROM messages WHERE server_id = 3').get() as { body_enc: Uint8Array };
     raw.prepare('UPDATE outbox SET body_enc = ? WHERE client_msg_id = ?').run(stolen.body_enc, '1:2');
     raw.close();
     const again = open();
