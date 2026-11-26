@@ -1,0 +1,240 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/huydang/backend/internal/contract/proto"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
+	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
+)
+
+// sendN appends n messages from alice to conv, at server_id from+1 .. from+n.
+func sendN(t *testing.T, st fixture, conv, from int64, n int) {
+	t.Helper()
+	for i := int64(1); i <= int64(n); i++ {
+		_, _, err := st.Append(context.Background(), ptsMsg(conv, from+i, fmt.Sprintf("df-%d-%d", conv, from+i)))
+		must(t, err)
+	}
+}
+
+// TestDifferenceLogPage: the log answers the updates after pts in pts order, at most limit, with
+// More while there are more; message updates carry the message joined by (conv_id, server_id).
+func TestDifferenceLogPage(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7201)
+	addMembers(t, st, 7201, "alice", "df-bob")
+	sendN(t, st, 7201, 0, 5)
+
+	page, err := st.Difference(ctx, "df-bob", 1, 3)
+	must(t, err)
+	if page.TooFar != nil || page.Pts != 5 || !page.More || len(page.Updates) != 3 {
+		t.Fatalf("page = %+v, want updates 2..4 of 5, more", page)
+	}
+	for i, u := range page.Updates {
+		want := int64(i + 2)
+		if u.Pts != want || u.PtsCount != 1 || u.Kind != UpdateMessage || u.ConvID != 7201 || u.ServerID != want ||
+			u.Message == nil || u.Message.ServerID != want || u.Message.Body != "hi" {
+			t.Fatalf("update %d = %+v (message %+v), want pts/server_id %d with its message", i, u, u.Message, want)
+		}
+	}
+	page, err = st.Difference(ctx, "df-bob", 4, 3)
+	must(t, err)
+	if page.More || len(page.Updates) != 1 || page.Updates[0].Pts != 5 {
+		t.Fatalf("last page = %+v, want update 5 alone, no more", page)
+	}
+	page, err = st.Difference(ctx, "df-bob", 5, 3)
+	must(t, err)
+	if page.More || len(page.Updates) != 0 || page.Pts != 5 || page.TooFar != nil {
+		t.Fatalf("up to date = %+v, want nothing at pts 5", page)
+	}
+}
+
+// TestDifferenceLogKinds: a message carries its reactions and reaction_revision (F8), a recall
+// carries its own row (kind recall, ref_seq), and a member update carries the conversation as it
+// is now with its active members and the join point (G1).
+func TestDifferenceLogKinds(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7202)
+	addMembers(t, st, 7202, "alice", "df-bob")
+	sendN(t, st, 7202, 0, 2) // df-bob pts 1, 2
+	reacts := appreaction.NewService(appreaction.Deps{Store: NewFrames(st.Pool)})
+	if _, err := reacts.Apply(ctx, reaction.Actor{User: "df-bob", Device: "pc"},
+		reaction.ReactOp{Kind: reaction.OpAdd, OpID: "df-op", Conv: 7202, Seq: 2, ReactID: appreaction.ReactLike, Delta: 1}); err != nil {
+		t.Fatal(err)
+	}
+	rc := ptsMsg(7202, 3, "df-rc")
+	rc.Body, rc.Kind, rc.RefSeq = "", proto.KindRecall, 1
+	_, _, err := st.Append(ctx, rc) // pts 3
+	must(t, err)
+	if _, err := st.AddMember(ctx, 7202, "df-carol"); err != nil { // pts 4
+		t.Fatal(err)
+	}
+
+	page, err := st.Difference(ctx, "df-bob", 1, 10)
+	must(t, err)
+	if len(page.Updates) != 3 || page.More {
+		t.Fatalf("page = %+v, want 3 updates", page)
+	}
+	m := page.Updates[0]
+	if m.Kind != UpdateMessage || m.Message == nil || m.Message.ReactionRevision < 1 || len(m.Message.Reactions) != 1 ||
+		m.Message.Reactions[0] != (chat.Reaction{User: "df-bob", ReactKey: m.Message.Reactions[0].ReactKey, Count: 1}) {
+		t.Fatalf("message update = %+v (message %+v), want server_id 2 with df-bob's react and its revision", m, m.Message)
+	}
+	r := page.Updates[1]
+	if r.Kind != UpdateRecall || r.ServerID != 3 || r.Message == nil || r.Message.Kind != proto.KindRecall || r.Message.RefSeq != 1 {
+		t.Fatalf("recall update = %+v (message %+v), want the recall row 3 pointing at 1", r, r.Message)
+	}
+	a := page.Updates[2]
+	if a.Kind != UpdateMemberAdd || a.ServerID != 3 || a.Message != nil || a.Conv == nil || a.Conv.ConvID != 7202 ||
+		fmt.Sprint(a.Conv.Members) != "[alice df-bob df-carol]" {
+		t.Fatalf("member_add update = %+v (conv %+v), want conv 7202 with 3 members at server_id 3", a, a.Conv)
+	}
+}
+
+// TestDifferenceLogConvUpdate: CreateConversation's conv update carries kind, title and members.
+func TestDifferenceLogConvUpdate(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	w := word(t)
+	ann, ben, cy := account(t, st, "ann"+w, "Ann"), account(t, st, "ben"+w, "Ben"), account(t, st, "cy"+w, "Cy")
+	first, err := st.CreateConversation(ctx, NewConversation{Creator: ann, Kind: "group", Title: "First", Members: []string{ben, cy}})
+	must(t, err) // ben pts 1
+	c, err := st.CreateConversation(ctx, NewConversation{Creator: ann, Kind: "group", Title: "Lunch", Members: []string{ben, cy}})
+	must(t, err) // ben pts 2
+	cleanupConvs(t, st, first.ConvID, c.ConvID)
+
+	page, err := st.Difference(ctx, ben, 0, 10)
+	must(t, err)
+	if page.TooFar == nil || page.TooFar.Pts != 2 || len(page.TooFar.Convs) != 2 {
+		t.Fatalf("pts 0 = %+v, want the too-far snapshot at pts 2 with both groups (a new device)", page)
+	}
+	page, err = st.Difference(ctx, ben, 1, 10)
+	must(t, err)
+	if len(page.Updates) != 1 {
+		t.Fatalf("page = %+v, want the conv update", page)
+	}
+	u := page.Updates[0]
+	if u.Kind != UpdateConv || u.ConvID != c.ConvID || u.ServerID != 0 || u.Conv == nil || u.Conv.Kind != "group" ||
+		u.Conv.Title == nil || *u.Conv.Title != "Lunch" || fmt.Sprint(u.Conv.Members) != fmt.Sprint([]string{ann, ben, cy}) {
+		t.Fatalf("conv update = %+v (conv %+v), want group Lunch with %s, %s and %s", u, u.Conv, ann, ben, cy)
+	}
+}
+
+// ageUpdates makes user's updates with pts <= upto look days old.
+func ageUpdates(t *testing.T, st fixture, user string, upto int64, days int) {
+	t.Helper()
+	if _, err := st.pgx.Exec(context.Background(),
+		`UPDATE user_updates SET created_at = now() - make_interval(days => $3) WHERE user_id = $1 AND pts <= $2`,
+		user, upto, days); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPruneUpdatesByPts (F6): the cutoff is the highest pts written before the 7-day mark; every
+// row at or below it goes (even one written later, so the log has no hole) and pruned_upto
+// records it. A quiet account (all rows old) is pruned to its current pts and is NOT too far.
+func TestPruneUpdatesByPts(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7203, 7204)
+	addMembers(t, st, 7203, "alice", "df-bob")
+	addMembers(t, st, 7204, "alice", "df-quiet")
+	sendN(t, st, 7203, 0, 50)
+	sendN(t, st, 7204, 0, 3)
+	ageUpdates(t, st, "df-bob", 39, 8)
+	// pts 37 was written "recently" though it is below the cutoff: pruned anyway (by pts).
+	if _, err := st.pgx.Exec(ctx, `UPDATE user_updates SET created_at = now() WHERE user_id = 'df-bob' AND pts = 37`); err != nil {
+		t.Fatal(err)
+	}
+	ageUpdates(t, st, "df-quiet", 3, 30)
+
+	n, err := st.PruneUpdates(ctx, time.Now().Add(-7*24*time.Hour))
+	must(t, err)
+	if n != 39+3 {
+		t.Fatalf("pruned %d rows, want 39 of df-bob and 3 of df-quiet", n)
+	}
+	var lo, pruned int64
+	must(t, st.pgx.QueryRow(ctx, `SELECT min(pts) FROM user_updates WHERE user_id = 'df-bob'`).Scan(&lo))
+	must(t, st.pgx.QueryRow(ctx, `SELECT pruned_upto FROM user_pts WHERE user_id = 'df-bob'`).Scan(&pruned))
+	if lo != 40 || pruned != 39 {
+		t.Fatalf("df-bob: lowest pts %d, pruned_upto %d; want 40 and 39", lo, pruned)
+	}
+	if page, err := st.Difference(ctx, "df-bob", 39, 100); err != nil || page.TooFar != nil || len(page.Updates) != 11 {
+		t.Fatalf("pts 39 after prune = %d updates, too far %v (err %v); want 40..50", len(page.Updates), page.TooFar, err)
+	}
+	if page, err := st.Difference(ctx, "df-bob", 38, 100); err != nil || page.TooFar == nil {
+		t.Fatalf("pts 38 after prune = %+v (err %v), want too far", page, err)
+	}
+	if page, err := st.Difference(ctx, "df-quiet", 3, 100); err != nil || page.TooFar != nil || len(page.Updates) != 0 || page.Pts != 3 {
+		t.Fatalf("quiet account at its pts = %+v (err %v), want nothing new, not too far", page, err)
+	}
+	if n, err := st.PruneUpdates(ctx, time.Now().Add(-7*24*time.Hour)); err != nil || n != 0 {
+		t.Fatalf("second prune = %d (err %v), want 0", n, err)
+	}
+}
+
+// TestDifferenceTooFarSnapshot (F6, D2): below pruned_upto the log answers the snapshot: the
+// current pts and every conversation the user is an active member of, with its last server_id
+// and the user's read cursor. Conversations the user left are not listed.
+func TestDifferenceTooFarSnapshot(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7205, 7206, 7207)
+	addMembers(t, st, 7205, "alice", "df-bob")
+	addMembers(t, st, 7206, "alice", "df-bob")
+	addMembers(t, st, 7207, "alice", "df-bob")
+	sendN(t, st, 7205, 0, 4)
+	sendN(t, st, 7207, 0, 1)
+	must(t, st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 7205, User: "df-bob", DeliveredSeq: 3, ReadSeq: 2}}))
+	if _, err := st.RemoveMember(ctx, 7207, "df-bob"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pgx.Exec(ctx, `UPDATE user_pts SET pruned_upto = 3 WHERE user_id = 'df-bob'`); err != nil {
+		t.Fatal(err)
+	}
+	cur := ptsOf(t, st, "df-bob")
+	page, err := st.Difference(ctx, "df-bob", 2, 100)
+	must(t, err)
+	if page.TooFar == nil || page.TooFar.Pts != cur || page.Pts != cur || len(page.Updates) != 0 {
+		t.Fatalf("pts 2 = %+v, want too far at pts %d", page, cur)
+	}
+	got := map[int64]chat.ConvHead{}
+	for _, h := range page.TooFar.Convs {
+		got[h.ConvID] = h
+	}
+	if got[7205] != (chat.ConvHead{ConvID: 7205, LastServerID: 4, ReadID: 2}) ||
+		got[7206] != (chat.ConvHead{ConvID: 7206}) {
+		t.Fatalf("convs = %+v, want 7205 at 4 read 2 and 7206 empty", page.TooFar.Convs)
+	}
+	if _, ok := got[7207]; ok {
+		t.Fatalf("convs = %+v lists 7207, which df-bob left", page.TooFar.Convs)
+	}
+}
+
+// TestHistoryPages: the newest limit messages oldest first when before is 0, then the limit just
+// below before, each with its reactions.
+func TestHistoryPages(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7208)
+	addMembers(t, st, 7208, "alice", "df-bob")
+	sendN(t, st, 7208, 0, 120)
+	first, err := st.History(ctx, 7208, 0, 50)
+	must(t, err)
+	older, err := st.History(ctx, 7208, 71, 50)
+	must(t, err)
+	oldest, err := st.History(ctx, 7208, 11, 50)
+	must(t, err)
+	if len(first) != 50 || first[0].ServerID != 71 || first[49].ServerID != 120 ||
+		len(older) != 50 || older[0].ServerID != 21 || older[49].ServerID != 70 ||
+		len(oldest) != 10 || oldest[0].ServerID != 1 {
+		t.Fatalf("pages = %d (%d..), %d (%d..), %d; want 71..120, 21..70, 1..10",
+			len(first), first[0].ServerID, len(older), older[0].ServerID, len(oldest))
+	}
+}

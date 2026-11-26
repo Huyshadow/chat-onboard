@@ -2,7 +2,10 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/domain/chat"
@@ -217,4 +220,194 @@ func membershipUpdates(ctx context.Context, tx pgx.Tx, kind string, conv int64, 
 		return nil, err
 	}
 	return appendUpdates(ctx, tx, kind, conv, at, users, 1)
+}
+
+// Difference reads one getDifference page of user's update log (v1, spec §6.1, §10 F5/F6), all
+// in ONE read-only REPEATABLE READ transaction, so the pts, pruned_upto, the log rows and the
+// joined state are one snapshot: a prune or a write committing halfway can't leave a hole or a
+// pts that doesn't match the rows.
+//
+//   - pts 0 (a new device) or pts below pruned_upto: the too-far snapshot. Its Pts is the current
+//     pts and Convs every conversation user is an active member of, with its last server_id and
+//     user's read cursor (conv_members.read_seq, the durable copy the cursor flusher writes).
+//   - otherwise: at most limit rows with pts above it, in pts order, More when there are more.
+//     The log has no payload (F2d): message and recall rows are joined with their message row
+//     (reactions and reaction_revision included, F8), conv and member rows with the conversation
+//     as it is now (kind, title, active members).
+//
+// A user with no user_pts row has pts 0 and nothing pruned.
+func (p *Pool) Difference(ctx context.Context, user string, pts int64, limit int) (chat.DifferencePage, error) {
+	tx, err := p.pgx.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return chat.DifferencePage{}, err
+	}
+	defer tx.Rollback(ctx)
+	var cur, pruned int64
+	err = tx.QueryRow(ctx, `SELECT pts, pruned_upto FROM user_pts WHERE user_id = $1`, user).Scan(&cur, &pruned)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return chat.DifferencePage{}, err
+	}
+	if pts == 0 || pts < pruned {
+		heads, err := convHeads(ctx, tx, user)
+		if err != nil {
+			return chat.DifferencePage{}, err
+		}
+		return chat.DifferencePage{Pts: cur, TooFar: &chat.TooFar{Pts: cur, Convs: heads}}, tx.Commit(ctx)
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT pts, pts_count, kind, conv_id, COALESCE(server_id, 0) FROM user_updates
+		 WHERE user_id = $1 AND pts > $2 ORDER BY pts LIMIT $3`, user, pts, limit+1)
+	if err != nil {
+		return chat.DifferencePage{}, err
+	}
+	ups, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (chat.Update, error) {
+		var u chat.Update
+		err := r.Scan(&u.Pts, &u.PtsCount, &u.Kind, &u.ConvID, &u.ServerID)
+		return u, err
+	})
+	if err != nil {
+		return chat.DifferencePage{}, err
+	}
+	page := chat.DifferencePage{Pts: cur}
+	if len(ups) > limit {
+		ups, page.More = ups[:limit], true
+	}
+	if err := joinUpdates(ctx, tx, ups); err != nil {
+		return chat.DifferencePage{}, err
+	}
+	page.Updates = ups
+	return page, tx.Commit(ctx)
+}
+
+// convHeads lists user's active conversations with their last server_id and user's read cursor.
+func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT m.conv_id,
+		       COALESCE((SELECT max(x.server_id) FROM messages x WHERE x.conv_id = m.conv_id), 0),
+		       m.read_seq
+		  FROM conv_members m
+		 WHERE m.user_id = $1 AND m.left_at IS NULL
+		 ORDER BY m.conv_id`, user)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (chat.ConvHead, error) {
+		var h chat.ConvHead
+		err := r.Scan(&h.ConvID, &h.LastServerID, &h.ReadID)
+		return h, err
+	})
+}
+
+// joinUpdates fills each update's Message (message, recall) or Conv (conv, member_add,
+// member_remove) from the current rows, two queries for the whole page. A row that is gone
+// leaves the field nil; the kinds with no payload yet (read, react, react_read) are left as they are.
+func joinUpdates(ctx context.Context, tx pgx.Tx, ups []chat.Update) error {
+	var mConvs, mIDs, cIDs []int64
+	for _, u := range ups {
+		switch u.Kind {
+		case UpdateMessage, UpdateRecall:
+			mConvs, mIDs = append(mConvs, u.ConvID), append(mIDs, u.ServerID)
+		case UpdateConv, UpdateMemberAdd, UpdateMemberRemove:
+			cIDs = append(cIDs, u.ConvID)
+		}
+	}
+	type key struct{ conv, sid int64 }
+	msgs := map[key]*chat.Message{}
+	if len(mIDs) > 0 {
+		got, err := queryFullMessages(ctx, tx,
+			`WHERE (conv_id, server_id) IN (SELECT * FROM unnest($1::bigint[], $2::bigint[]))`, mConvs, mIDs)
+		if err != nil {
+			return err
+		}
+		for i := range got {
+			msgs[key{got[i].ConvID, got[i].ServerID}] = &got[i]
+		}
+	}
+	convs := map[int64]*chat.ConvInfo{}
+	if len(cIDs) > 0 {
+		got, err := convInfos(ctx, tx, cIDs)
+		if err != nil {
+			return err
+		}
+		for i := range got {
+			convs[got[i].ConvID] = &got[i]
+		}
+	}
+	for i := range ups {
+		switch ups[i].Kind {
+		case UpdateMessage, UpdateRecall:
+			ups[i].Message = msgs[key{ups[i].ConvID, ups[i].ServerID}]
+		case UpdateConv, UpdateMemberAdd, UpdateMemberRemove:
+			ups[i].Conv = convs[ups[i].ConvID]
+		}
+	}
+	return nil
+}
+
+// convInfos reads conversations as they are now: kind, the group's own title, active members.
+func convInfos(ctx context.Context, tx pgx.Tx, ids []int64) ([]chat.ConvInfo, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT c.conv_id, c.kind, c.title,
+		       COALESCE(array_agg(m.user_id ORDER BY m.user_id) FILTER (WHERE m.user_id IS NOT NULL), '{}')
+		  FROM conversations c
+		  LEFT JOIN conv_members m ON m.conv_id = c.conv_id AND m.left_at IS NULL
+		 WHERE c.conv_id = ANY ($1)
+		 GROUP BY c.conv_id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (chat.ConvInfo, error) {
+		var c chat.ConvInfo
+		err := r.Scan(&c.ConvID, &c.Kind, &c.Title, &c.Members)
+		return c, err
+	})
+}
+
+// pruneUsersBatch is how many users one PruneUpdates round lists.
+const pruneUsersBatch = 500
+
+// PruneUpdates is the update-log retention (spec §8.4, §10 F6), run hourly by every core. For each
+// user, the cutoff is the highest pts among their rows written before `before`; every row with
+// pts <= cutoff is deleted and pruned_upto is raised to it, in one statement. Pruning by pts,
+// never by created_at alone, keeps the log a gapless suffix: a row written late with a lower pts
+// goes with the rest. A client at or above pruned_upto still reads a complete log; one below it
+// gets the too-far snapshot. A quiet account whose rows are all old is pruned up to its current
+// pts and stays NOT too far, because its pts equals pruned_upto.
+//
+// Each user is its own statement: it locks only that user's user_pts row (a writer may hold it a
+// moment, appendUpdates takes it last), so it can never be part of a lock cycle. Returns how many
+// rows were deleted.
+func (p *Pool) PruneUpdates(ctx context.Context, before time.Time) (int64, error) {
+	var total int64
+	after := ""
+	for {
+		rows, err := p.pgx.Query(ctx,
+			`SELECT user_id FROM user_pts WHERE user_id > $1 ORDER BY user_id LIMIT $2`, after, pruneUsersBatch)
+		if err != nil {
+			return total, err
+		}
+		users, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return total, err
+		}
+		for _, u := range users {
+			tag, err := p.pgx.Exec(ctx, `
+				WITH cut AS (
+				    SELECT max(pts) AS c FROM user_updates WHERE user_id = $1 AND created_at < $2
+				), raised AS (
+				    UPDATE user_pts p SET pruned_upto = GREATEST(p.pruned_upto, cut.c) FROM cut
+				     WHERE p.user_id = $1 AND cut.c IS NOT NULL
+				    RETURNING p.pruned_upto
+				)
+				DELETE FROM user_updates WHERE user_id = $1 AND pts <= (SELECT pruned_upto FROM raised)`, u, before)
+			if err != nil {
+				return total, fmt.Errorf("prune updates of %s: %w", u, err)
+			}
+			total += tag.RowsAffected()
+		}
+		if len(users) < pruneUsersBatch || ctx.Err() != nil {
+			return total, ctx.Err()
+		}
+		after = users[len(users)-1]
+	}
 }

@@ -269,3 +269,96 @@ type ReceiptMsg struct {
 	DeliveredSeq int64  `json:"delivered_seq"`
 	ReadSeq      int64  `json:"read_seq"`
 }
+
+// HeaderDifferenceContinue marks a GET /difference that follows a page answered with more=true
+// (v1, spec §10 F5): the same catch-up loop, so it is not rate-limited. Value "1".
+const HeaderDifferenceContinue = "X-Difference-Continue"
+
+// Update is one entry of a user's update log (v1, spec §6.1): getDifference returns them, and
+// MSG_BATCH (v1/1 Task 4) pushes the same shape. Pts is the END of the range the write took and
+// PtsCount its length, so a client at Pts-PtsCount applies it and one further behind has a gap.
+//
+// What it carries depends on Kind:
+//   - message, recall: Message, the current row with its reactions and reaction_revision (F8).
+//     A recall is its own row (kind "recall", ref_seq = the target).
+//   - conv, member_add, member_remove: Conv, the conversation as it is now (G1), and ServerID,
+//     the join/leave point (0 when the conversation had no message yet). A member_remove whose
+//     Conv.Members no longer lists me means I was removed: the chat turns read-only.
+//   - read, react, react_read: kinds only for now; later PRs give them a payload.
+//
+// Message or Conv may be missing when the row it names is gone (a log entry outlives nothing:
+// user_updates has no payload, F2d, so getDifference joins the current state).
+type Update struct {
+	Pts      int64     `json:"pts"`
+	PtsCount int64     `json:"pts_count"`
+	Kind     string    `json:"kind"`
+	ConvID   int64     `json:"conv_id"`
+	ServerID int64     `json:"server_id,omitempty"`
+	Message  *Message  `json:"message,omitempty"`
+	Conv     *ConvInfo `json:"conv,omitempty"`
+}
+
+// Update kinds, the values of Update.Kind.
+const (
+	UpdateMessage      = "message"
+	UpdateRecall       = "recall"
+	UpdateRead         = "read"
+	UpdateReact        = "react"
+	UpdateReactRead    = "react_read"
+	UpdateConv         = "conv"
+	UpdateMemberAdd    = "member_add"
+	UpdateMemberRemove = "member_remove"
+)
+
+// ConvInfo is enough for a client to create or refresh a conversation row: the same conv_id,
+// kind and title as GET /conversations, plus the active members' user ids. Title is the group's
+// own title (null for a direct chat or an untitled group; the client names a direct chat after
+// the other member).
+type ConvInfo struct {
+	ConvID  int64    `json:"conv_id"`
+	Kind    string   `json:"kind"`
+	Title   *string  `json:"title"`
+	Members []string `json:"members"`
+}
+
+// DifferenceResult answers GET /difference?pts= (getDifference, v1 spec §6.1, §10 F5/F6).
+//
+//   - Updates are the log entries after pts, in pts order. A page holds at most 1000 updates or
+//     512 KB; More says "call again from Pts" (with X-Difference-Continue: 1).
+//   - Pts is the last update's pts, or the user's current pts when there is nothing newer.
+//   - TooFar is set instead of Updates when pts is 0 (a new device) or below what retention has
+//     pruned: the client clears the chats whose head moved (spec §11 D2) and reloads history.
+//   - Receipts are the other members' current cursors in the conversations this page touches
+//     (F2a/G12): state, not log entries, because others' receipts are not in the pts log.
+type DifferenceResult struct {
+	Updates  []Update     `json:"updates"`
+	Pts      int64        `json:"pts"`
+	More     bool         `json:"more"`
+	TooFar   *TooFar      `json:"too_far,omitempty"`
+	Receipts []ReceiptMsg `json:"receipts,omitempty"`
+}
+
+// TooFar is the snapshot a client rebuilds from: its new pts and every conversation it is an
+// active member of, with the head (last server_id) and my read cursor, read in one REPEATABLE
+// READ transaction with Pts so nothing falls between them (F6).
+type TooFar struct {
+	Pts   int64      `json:"pts"`
+	Convs []ConvHead `json:"convs"`
+}
+
+// ConvHead is one conversation in a TooFar snapshot.
+type ConvHead struct {
+	ConvID       int64 `json:"conv_id"`
+	LastServerID int64 `json:"last_server_id"`
+	ReadID       int64 `json:"read_id"`
+}
+
+// HistoryResult answers GET /history?conv_id=&before=&limit=: up to limit (≤ 50) messages of one
+// conversation with server_id < before (the newest when before is omitted), oldest first, with
+// reactions and reaction_revision (F8). Receipts (the other members' cursors) come with the
+// first page only, the one without before.
+type HistoryResult struct {
+	ConvID   int64        `json:"conv_id"`
+	Messages []Message    `json:"messages"`
+	Receipts []ReceiptMsg `json:"receipts,omitempty"`
+}

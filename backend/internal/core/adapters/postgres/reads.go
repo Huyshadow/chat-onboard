@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"math"
+	"slices"
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/jackc/pgx/v5"
@@ -18,7 +20,32 @@ var _ interface {
 // that catches up by history moves its event cursor past the message and shows the right counts.
 // Both are one index probe per row (observation_events_one_created, message_reactions' key).
 func (s *Messages) Range(ctx context.Context, convID, fromSeq int64, limit int) ([]chat.Message, error) {
-	rows, err := s.p.pgx.Query(ctx,
+	return queryFullMessages(ctx, s.p.pgx,
+		`WHERE conv_id = $1 AND server_id > $2 ORDER BY server_id LIMIT $3`, convID, fromSeq, limit)
+}
+
+// History returns up to limit messages of conv with server_id < before (the newest when before is
+// 0), oldest first, each with its event_seq and reacts like Range (v1 GET /history, spec §10 F8).
+// One backward index range scan on the primary key.
+func (s *Messages) History(ctx context.Context, convID, before int64, limit int) ([]chat.Message, error) {
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	msgs, err := queryFullMessages(ctx, s.p.pgx,
+		`WHERE conv_id = $1 AND server_id < $2 ORDER BY server_id DESC LIMIT $3`, convID, before, limit)
+	slices.Reverse(msgs)
+	return msgs, err
+}
+
+// querier is what a pool and a transaction share, so a query helper can run in either.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// queryFullMessages selects messages (msgColumns) plus, per row, its message_created event_seq,
+// its reacts and its reaction_revision. tail is the WHERE / ORDER BY / LIMIT over messages.
+func queryFullMessages(ctx context.Context, q querier, tail string, args ...any) ([]chat.Message, error) {
+	rows, err := q.Query(ctx,
 		`SELECT `+msgColumns+`,
 		        COALESCE((SELECT e.event_seq FROM observation_events e
 		                   WHERE e.conv_id = messages.conv_id AND e.message_seq = messages.server_id
@@ -28,8 +55,7 @@ func (s *Messages) Range(ctx context.Context, convID, fromSeq int64, limit int) 
 		                   FROM message_reactions r
 		                  WHERE r.conv_id = messages.conv_id AND r.message_seq = messages.server_id), '[]'::json),
 		        reaction_revision
-		   FROM messages WHERE conv_id = $1 AND server_id > $2 ORDER BY server_id LIMIT $3`,
-		convID, fromSeq, limit)
+		   FROM messages `+tail, args...)
 	if err != nil {
 		return nil, err
 	}

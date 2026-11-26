@@ -1,0 +1,63 @@
+package chat
+
+// Update is one entry of a user's update log (v1, spec §6.1) joined with the current state it
+// names (the log stores no payload, spec §10 F2d). Message is set for the message and recall
+// kinds, Conv for conv / member_add / member_remove; either is nil when that row is gone.
+// ServerID is the message's server_id, or the join/leave point of a membership update.
+type Update struct {
+	Pts, PtsCount int64
+	Kind          string
+	ConvID        int64
+	ServerID      int64
+	Message       *Message
+	Conv          *ConvInfo
+}
+
+// ConvInfo is a conversation as a client needs it to create or refresh its row: kind, the group's
+// own title (nil for a direct chat or an untitled group) and the active members.
+type ConvInfo struct {
+	ConvID  int64
+	Kind    string
+	Title   *string
+	Members []string
+}
+
+// ConvHead is one conversation of a too-far snapshot: its last server_id and the user's read
+// cursor in it.
+type ConvHead struct{ ConvID, LastServerID, ReadID int64 }
+
+// TooFar is the snapshot a client too far behind rebuilds from (spec §10 F6, §11 D2): the user's
+// current pts and every conversation they are an active member of.
+type TooFar struct {
+	Pts   int64
+	Convs []ConvHead
+}
+
+// DifferencePage is what the update log answers for one getDifference call, before receipts are
+// added: either TooFar, or the updates after the asked pts (at most the asked limit; More says
+// the log has more). Pts is the user's current pts.
+type DifferencePage struct {
+	Pts     int64
+	Updates []Update
+	More    bool
+	TooFar  *TooFar
+}
+
+// Difference is one getDifference answer: a page of updates (Pts is the last one's, or the
+// current pts when there is none) or TooFar, plus the other members' receipt state in the
+// conversations the page touches (spec §10 F2a/G12).
+type Difference struct {
+	Updates  []Update
+	Pts      int64
+	More     bool
+	TooFar   *TooFar
+	Receipts []ReceiptState
+}
+
+// History is one page of a conversation's messages, oldest first, plus the other members'
+// receipt state on the first (newest) page.
+type History struct {
+	ConvID   int64
+	Messages []Message
+	Receipts []ReceiptState
+}

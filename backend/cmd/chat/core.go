@@ -135,6 +135,10 @@ func runCore(ctx context.Context, args []string) error {
 	}()
 	mux.Handle("/media", mh)
 	mux.Handle("/media/", mh)
+	// v1 catch-up (spec §6.1): clients call these directly with their device token, like /media.
+	dh := corewire.NewDifference(corewire.DifferenceConfig{Store: st, Redis: rdb, Members: mem, AuthSecret: authSecret()})
+	mux.Handle("/difference", dh)
+	mux.Handle("/history", dh)
 	mux.Handle("/keys/", corewire.NewKeys(corewire.KeysConfig{Store: st, AuthSecret: authSecret()})) // E2EE key directory + mailbox (ZL-M7)
 	addOps(mux, checks)
 	srv := newServer(*listen, mux)
@@ -178,7 +182,8 @@ func advertiseFor(listen string) string {
 }
 
 // startBackground starts the loops that run beside the HTTP server: idle-counter eviction,
-// membership cache invalidation, the outbox sweeper and the observation-event prune (RC-30). The lease loop is NOT here: it must
+// membership cache invalidation, the outbox sweeper, the observation-event prune (RC-30) and the
+// update-log prune (v1, F6). The lease loop is NOT here: it must
 // outlive the HTTP drain (see runCore). Wait on the returned group during shutdown, before
 // releasing leases.
 func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, mem *appconv.MembershipCache, fan *appdelivery.Fanout,
@@ -192,5 +197,6 @@ func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, me
 	}
 	wg.Go(func() { sweeper.Run(ctx) })
 	wg.Go(func() { corewire.NewEventPruner(st).Run(ctx) })
+	wg.Go(func() { corewire.NewUpdatePruner(st).Run(ctx) }) // v1 update-log retention, hourly (F6)
 	return &wg
 }
