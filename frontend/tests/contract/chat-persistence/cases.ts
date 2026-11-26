@@ -394,6 +394,28 @@ export const CASES: Case[] = [
     },
   },
   {
+    name: 'C23 a snapshot page may lower pts, a normal page may not, and synced_id stays monotonic',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [], syncedIds: new Map([[1, 9]]), pts: 12 });
+      await s.applyUpdates({ messages: [], syncedIds: new Map(), pts: 3 });
+      check.equal(await s.loadPts(), 12, 'a normal page with a lower pts leaves pts where it is');
+      await s.applyUpdates({ messages: [], syncedIds: new Map([[1, 4]]), pts: 5, snapshot: true });
+      check.equal(await s.loadPts(), 5, 'a snapshot writes pts exactly as given');
+      check.equal([...(await s.loadSyncedIds())], [[1, 9]], 'a snapshot does not lower synced_id');
+      check.equal(await (await backend.reopen()).loadPts(), 5, 'the lowered pts is durable');
+    },
+  },
+  {
+    name: 'C24 a null read_at never replaces a real one, even when read_id rises',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 1, readId: 1, readAt: 100 }]);
+      await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 2, readId: 4, readAt: null }]);
+      check.equal(await (await backend.reopen()).loadReceipts(), [{ convId: 1, userId: 'bob', deliveredId: 2, readId: 4, readAt: 100 }], 'read_id rose, the real read_at stays');
+    },
+  },
+  {
     name: 'C22 clearCacheKeepUnsent empties messages, conv_state and conv_receipts and keeps the outbox',
     async run(backend, check) {
       const s = await backend.open();

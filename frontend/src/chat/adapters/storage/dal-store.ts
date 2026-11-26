@@ -99,7 +99,7 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
       });
     },
     async flush() { await writes; },
-    applyUpdates: (page) => serialize(async () => void (await ask(dalApplyUpdates, { messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts }))),
+    applyUpdates: (page) => serialize(async () => void (await ask(dalApplyUpdates, { messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}) }))),
     loadPts: () => serialize(async () => (await ask(dalSyncState, undefined)).pts),
     loadServerOffset: () => serialize(async () => (await ask(dalSyncState, undefined)).serverOffset),
     saveServerOffset: (offsetMs) => serialize(async () => void (await ask(dalSaveServerOffset, { offsetMs }))),

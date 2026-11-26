@@ -169,16 +169,16 @@ const MAX_SYNC_MESSAGES = 1000;
 const Pts = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const ServerId = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const ReceiptRow = z
-  .object({ convId: ConvId, userId: UserId, deliveredId: ServerId, readId: ServerId, readAt: z.number().nullable() })
+  .object({ convId: ConvId, userId: UserId, deliveredId: ServerId, readId: ServerId, readAt: z.number().finite().nullable() })
   .strict() satisfies z.ZodType<DomainReceiptRow>;
 
 export const dalApplyUpdates = dalChannel('dal:applyUpdates',
-  z.object({ messages: z.array(StoredMessage).max(MAX_SYNC_MESSAGES), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS), pts: Pts }).strict(),
+  z.object({ messages: z.array(StoredMessage).max(MAX_SYNC_MESSAGES), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS), pts: Pts, snapshot: z.boolean().optional() }).strict(),
   z.object({ saved: z.literal(true) }).strict());
 export const dalSyncState = dalChannel('dal:syncState', z.undefined(),
   z.object({ pts: Pts, serverOffset: z.number().int(), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS) }).strict());
 export const dalSaveServerOffset = dalChannel('dal:saveServerOffset', z.object({ offsetMs: z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) }).strict(), z.object({ saved: z.literal(true) }).strict());
-export const dalSaveReceipts = dalChannel('dal:saveReceipts', z.array(ReceiptRow).max(10_000), z.object({ saved: z.literal(true) }).strict());
+export const dalSaveReceipts = dalChannel('dal:saveReceipts', z.array(ReceiptRow).max(MAX_DAL_RECEIPTS), z.object({ saved: z.literal(true) }).strict());
 export const dalReceipts = dalChannel('dal:receipts', z.undefined(), z.array(ReceiptRow).max(MAX_DAL_RECEIPTS));
 export const dalClearCache = dalChannel('dal:clearCache', z.undefined(), z.object({ saved: z.literal(true) }).strict());
 

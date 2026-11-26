@@ -45,6 +45,8 @@ export interface SyncPage {
   syncedIds: Map<number, number>;
   /** Never lowered by the store: the stored pts is max(stored, page.pts). */
   pts: number;
+  /** A too_far snapshot after a server wipe: `pts` is written exactly as given, even lower. `synced_id` stays monotonic. */
+  snapshot?: boolean;
 }
 
 /** One member's `conv_receipts` row. My own row holds my `readId`. `delivered` and `read` only go up. */

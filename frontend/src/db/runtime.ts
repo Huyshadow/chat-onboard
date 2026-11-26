@@ -78,8 +78,8 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           database.saveState(req as ChatSnapshot);
           return { saved: true };
         case 'dal:applyUpdates': {
-          const { messages, syncedIds, pts } = req as { messages: StoredMessage[]; syncedIds: [number, number][]; pts: number };
-          const page: SyncPage = { messages, syncedIds: new Map(syncedIds), pts };
+          const { messages, syncedIds, pts, snapshot } = req as { messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean };
+          const page: SyncPage = { messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}) };
           database.applyUpdates(page);
           return { saved: true };
         }

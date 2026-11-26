@@ -158,6 +158,10 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   const upsertPts = db.prepare(
     'INSERT INTO account_store (user_id, device_id, pts) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET pts = MAX(pts, excluded.pts)',
   );
+  // A too_far snapshot after a server wipe may lower pts (spec F6): written exactly as given.
+  const setPts = db.prepare(
+    'INSERT INTO account_store (user_id, device_id, pts) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET pts = excluded.pts',
+  );
   const upsertOffset = db.prepare(
     'INSERT INTO account_store (user_id, device_id, pts, server_offset) VALUES (?, ?, 0, ?) ON CONFLICT (user_id) DO UPDATE SET server_offset = excluded.server_offset',
   );
@@ -165,12 +169,12 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   const raiseSynced = db.prepare(
     'INSERT INTO conv_state (conv_id, synced_id) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET synced_id = MAX(synced_id, excluded.synced_id)',
   );
-  const selectSynced = db.prepare('SELECT conv_id, synced_id FROM conv_state WHERE synced_id > 0 ORDER BY conv_id');
+  const selectSynced = db.prepare('SELECT conv_id, synced_id FROM conv_state WHERE synced_id > 0 ORDER BY conv_id LIMIT ?');
   const upsertReceipt = db.prepare(
     `INSERT INTO conv_receipts (conv_id, user_id, delivered_id, read_id, read_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (conv_id, user_id) DO UPDATE SET
        delivered_id = MAX(delivered_id, excluded.delivered_id),
-       read_at = CASE WHEN excluded.read_id > read_id THEN excluded.read_at ELSE read_at END,
+       read_at = CASE WHEN excluded.read_id > read_id THEN COALESCE(excluded.read_at, read_at) ELSE read_at END,
        read_id = MAX(read_id, excluded.read_id)`,
   );
   const selectReceipts = db.prepare('SELECT conv_id, user_id, delivered_id, read_id, read_at FROM conv_receipts ORDER BY conv_id, user_id');
@@ -240,7 +244,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   function applyUpdates(page: SyncPage): void {
     // pts and synced_id go first: a throw from any later write must roll all of it back, and the tests rely on that order.
     transaction(() => {
-      upsertPts.run(account.userId, account.deviceId, page.pts);
+      (page.snapshot ? setPts : upsertPts).run(account.userId, account.deviceId, page.pts);
       for (const [convId, syncedId] of page.syncedIds) raiseSynced.run(convId, syncedId);
       for (const m of page.messages) storeMessage(m);
     });
@@ -331,7 +335,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     },
 
     loadSyncedIds() {
-      return new Map((selectSynced.all() as { conv_id: number; synced_id: number }[]).map((r) => [r.conv_id, r.synced_id]));
+      return new Map((selectSynced.all(MAX_DAL_CONVS) as { conv_id: number; synced_id: number }[]).map((r) => [r.conv_id, r.synced_id]));
     },
 
     saveReceipts(rows) {

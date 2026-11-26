@@ -584,7 +584,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         const request = accounts.get(account.userId) as IDBRequest<AccountRow | undefined>;
         request.onsuccess = () => {
           const row = request.result;
-          accounts.put({ userId: account.userId, deviceId: row?.deviceId ?? account.deviceId, pts: Math.max(row?.pts ?? 0, page.pts), serverOffset: row?.serverOffset ?? 0 } satisfies AccountRow);
+          accounts.put({ userId: account.userId, deviceId: row?.deviceId ?? account.deviceId, pts: page.snapshot ? page.pts : Math.max(row?.pts ?? 0, page.pts), serverOffset: row?.serverOffset ?? 0 } satisfies AccountRow);
         };
         return () => undefined;
       });
@@ -608,7 +608,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     },
     async loadSyncedIds() {
       const rows = await read('convState', (s) => s.getAll() as IDBRequest<ConvStateRow[]>);
-      return new Map(rows.filter((r) => r.syncedId > 0).map((r) => [r.convId, r.syncedId]));
+      return new Map(rows.filter((r) => r.syncedId > 0).sort((a, b) => a.convId - b.convId).slice(0, MAX_DAL_CONVS).map((r) => [r.convId, r.syncedId]));
     },
     async saveReceipts(rows) {
       await writeTx(['convReceipts'], (tx) => {
@@ -623,7 +623,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
               userId: r.userId,
               deliveredId: Math.max(old?.deliveredId ?? 0, r.deliveredId),
               readId: Math.max(old?.readId ?? 0, r.readId),
-              readAt: old && r.readId <= old.readId ? old.readAt : r.readAt,
+              readAt: old && r.readId <= old.readId ? old.readAt : (r.readAt ?? old?.readAt ?? null),
             } satisfies ConvReceiptRow);
           };
         }
