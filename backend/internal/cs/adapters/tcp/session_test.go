@@ -3,6 +3,7 @@ package tcp
 import (
 	"encoding/json"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -233,6 +234,40 @@ func TestSessionAckBeforeReleasedBatch(t *testing.T) {
 		sess.push(upd(16))
 		time.Sleep(10 * time.Millisecond) // the writer has looked at the queue and is holding 16
 		sess.enqueueAck(proto.AckMsg{ClientMsgID: "c-15", Pts: 15, PtsCount: 1})
+		typ, body, ok := readFrame(t, c, time.Second)
+		if !ok || typ != proto.Ack {
+			t.Fatalf("round %d: first frame %v %s, want the ACK", i, typ, body)
+		}
+		if got := batchPts(t, c, time.Second); !equalPts(got, []int64{16}) {
+			t.Fatalf("round %d: then %v, want [16]", i, got)
+		}
+		sess.close()
+	}
+}
+
+// TestSessionAckBeforeBatchWriterInFlush: the writer is already inside flushUpdates (woken by a
+// kick, before take) when the reader runs enqueueAck. take then releases the push held behind the
+// ACK's pts, and the ACK, queued in out before own, must still be written before that MSG_BATCH.
+func TestSessionAckBeforeBatchWriterInFlush(t *testing.T) {
+	for i := range 20 {
+		sess, c := pipeSession(t, 14)
+		inFlush, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		sess.beforeTake = func() {
+			once.Do(func() {
+				close(inFlush)
+				<-release
+			})
+		}
+		go sess.writeLoop()
+		sess.push(upd(16)) // held behind 15; its kick wakes the writer into flushUpdates
+		select {
+		case <-inFlush:
+		case <-time.After(time.Second):
+			t.Fatalf("round %d: the writer never entered flushUpdates", i)
+		}
+		sess.enqueueAck(proto.AckMsg{ClientMsgID: "c-15", Pts: 15, PtsCount: 1})
+		close(release)
 		typ, body, ok := readFrame(t, c, time.Second)
 		if !ok || typ != proto.Ack {
 			t.Fatalf("round %d: first frame %v %s, want the ACK", i, typ, body)

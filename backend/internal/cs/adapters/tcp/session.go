@@ -101,6 +101,10 @@ type session struct {
 	sync      syncState
 	syncPts   int64 // highest pts dropped for the pending SYNC_NEEDED
 	closed    bool  // set by close: nothing is queued and no timer is armed after it
+
+	// beforeTake is a test hook: flushUpdates calls it between the writer's wake-up and take, so a
+	// test can park the writer exactly there. nil in production.
+	beforeTake func()
 }
 
 // newSession wraps an authenticated socket. pts is the device's own pts from HELLO: the reorder
@@ -446,9 +450,18 @@ func (s *session) writeOut(f outFrame) bool {
 
 // flushUpdates writes a pending SYNC_NEEDED and the ready updates as MSG_BATCH frames: every
 // update queued since the last write goes in one frame (spec §6.1), split only to stay under
-// MaxFrame.
+// MaxFrame. Queued control frames go out first (see the drainOut below).
 func (s *session) flushUpdates() bool {
+	if s.beforeTake != nil {
+		s.beforeTake()
+	}
 	syncPts, batch := s.take(time.Now())
+	// take may have released a push held behind an ACK's pts. enqueueAck queues the ACK in out
+	// before it calls own, so by now that ACK is in out: write it first. Without this, a writer
+	// already past its select when the ACK arrived would write the batch ahead of it.
+	if !s.drainOut() {
+		return false
+	}
 	if syncPts > 0 && !s.write(proto.SyncNeeded, proto.SyncNeededMsg{Pts: syncPts}) {
 		return false
 	}

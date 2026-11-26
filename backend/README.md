@@ -150,7 +150,7 @@ The ZL-M4/ZL-M6 frame notes below are history: DELIVER, SYNC, INBOX and the v1 r
 | 14 | `DELIVERED` | client → CS | `{conv_id, up_to_seq}`, no reply |
 | 15 | `RECEIPT` | CS → client | `{conv_id, user, delivered_seq, read_seq}` |
 
-`SYNC_RESULT` also carries `receipts: [{user, delivered_seq, read_seq}]` (a snapshot of the other members, on the final page). `ERROR` gains the final code `not_allowed`. HELLO `v` is now 2; the CS accepts 1 and 2.
+`ERROR` gains the final code `not_allowed`. HELLO `v` is now 2; the CS accepts 1 and 2.
 
 ### Frame changes in ZL-M6
 
@@ -158,9 +158,7 @@ All additive: a field old clients don't know is ignored, and no v1 socket (DeskF
 
 | Frame | Field | Meaning |
 |---|---|---|
-| `ERROR` | `conv_id` | Set when a SYNC failed (still **no `ref`**: `ref` only ever names a failed SEND, which is how DeskFlow tells the two apart). zcli clears that conversation's SYNC-in-flight flag and, on `retry`, asks again after a backoff. |
 | `ERROR` | code `rate_limited` + `retry_after_ms` | This device sends faster than its per-device limit (20/s, burst 40); nothing was committed, resend after the wait. (Until v5 a v1 socket got plain `retry` instead.) |
-| `SYNC_RESULT` | `more` | The page was cut: ask again from its last seq. A page is bounded by **200 rows and 512 KiB** encoded (`proto.SyncPageBytes`), so a short page can still be cut. A v1 client that ignores `more` keeps asking while INBOX's `last_seq` is ahead of its cursor. |
 
 ## Operating it (ZL-M6)
 
@@ -448,7 +446,7 @@ Then read the tests as **specifications**: each test comment names the failure s
 | ⑫ inbox pointer | `Inbox.Bump` |
 | ⑭ getDifference / history | `DifferenceHandler` (`GET /difference`, `GET /history`) |
 | ⑮ media | `http/media` `Handler` (`/media/*` on every core sharing storage) ← `clienthttp.UploadWithToken` (optional configured fallbacks); messages carry only `attachment` (ZL-M3) |
-| recall (on ⑥⑦ ⑪) | `postgres.Messages.Append` (`lockRecallable`, `blankRecalled`) → normal fan-out; v1 rewrite in `Server.deliver` / `relay` (ZL-M4) |
+| recall (on ⑥⑦ ⑪) | `postgres.Messages.Append` (`lockRecallable`, `blankRecalled`) → normal fan-out (the v1 rewrite of a recalled message is gone with the v1 frames) |
 | receipts (on ③-style cursors + ⑪) | DELIVERED/READ → `ReceiptService.moveReceipts` → `Inbox.MoveReceipts` (`rcpt:{conv}`) → `notifyReceipt` → `Fanout.DeliverReceipt` → `Server.deliver` (ZL-M4) |
 | ③ device credential (ZL-M7) | HELLO `token` → `Server.authenticated` (`auth.Verify`); `/media` and `/keys` via `auth.Caller` |
 | ④ ⑤ signed identity (ZL-M7) | `corehttp.Client.Call` / `Forwarder.Send` → `auth.SignRequest`; `requireSigned` |
