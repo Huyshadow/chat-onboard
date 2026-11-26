@@ -43,7 +43,7 @@ export interface SyncPage {
   messages: StoredMessage[];
   /** conv_id -> synced_id: the highest server_id with no gap below it. Never lowered by the store. */
   syncedIds: Map<number, number>;
-  /** Never lowered by the store: the stored pts is max(stored, page.pts). */
+  /** The stored pts is max(stored, page.pts), unless `snapshot` is set. */
   pts: number;
   /** A too_far snapshot after a server wipe: `pts` is written exactly as given, even lower. `synced_id` stays monotonic. */
   snapshot?: boolean;
