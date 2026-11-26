@@ -177,8 +177,14 @@ export const dalApplyUpdates = dalChannel('dal:applyUpdates',
     messages: z.array(StoredMessage).max(MAX_SYNC_MESSAGES), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS), pts: Pts, snapshot: z.boolean().optional(),
     readIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS).optional(),
     recalls: z.array(z.object({ convId: ConvId, serverId: ServerId }).strict()).max(MAX_SYNC_MESSAGES).optional(),
+    // too_far (D2): the snapshot's conversation heads, with `snapshot`.
+    heads: z.array(z.object({ convId: ConvId, lastServerId: ServerId, readId: ServerId }).strict()).max(MAX_DAL_CONVS).optional(),
   }).strict(),
   z.object({ saved: z.literal(true) }).strict());
+// History paging (G7): 50 per page from the server; history_from null = none loaded yet, 0 = nothing older is left.
+export const dalHistoryFrom = dalChannel('dal:historyFrom', z.object({ convId: ConvId }).strict(), z.object({ historyFrom: ServerId.nullable() }).strict());
+export const dalSaveHistory = dalChannel('dal:saveHistory',
+  z.object({ convId: ConvId, messages: z.array(StoredMessage).max(CHAT_PAGE), historyFrom: ServerId }).strict(), z.object({ saved: z.literal(true) }).strict());
 export const dalSyncState = dalChannel('dal:syncState', z.undefined(),
   z.object({ pts: Pts, serverOffset: z.number().int(), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS) }).strict());
 export const dalSaveServerOffset = dalChannel('dal:saveServerOffset', z.object({ offsetMs: z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) }).strict(), z.object({ saved: z.literal(true) }).strict());
@@ -188,7 +194,7 @@ export const dalClearCache = dalChannel('dal:clearCache', z.undefined(), z.objec
 
 export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
-  dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache,
+  dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
   dalEventCursor, dalAdvanceEventCursor,
   dalMessageReacts, dalMarkReactionPlayed, dalApplyReactChanges, dalApplyReactSnapshots, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
 ] as const;

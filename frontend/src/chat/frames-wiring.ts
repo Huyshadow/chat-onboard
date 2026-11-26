@@ -122,6 +122,8 @@ export interface SessionFrames {
   addConversation(convId: number): void;
   /** Saved getDifference updates: their conversations, and each message's counts at its revision (F8). */
   observeUpdates(updates: Update[]): void;
+  /** A saved history page's counts (F8): each message's rows at its revision, so nothing already there replays. */
+  observeHistory(convId: number, list: { serverId: number; rows: { userId: string; reactKey: string; count: number }[]; reactionRev: number }[]): void;
 }
 
 /**
@@ -256,6 +258,10 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
         const m = u.message;
         if (m?.reactionRev !== undefined) engine.observeMessage(String(u.convId), m.serverId, u.reactions ?? [], m.reactionRev);
       }
+    },
+    observeHistory(convId, list) {
+      addConversation(convId);
+      for (const r of list) engine.observeMessage(String(convId), r.serverId, r.rows, r.reactionRev);
     },
     attach(chat) {
       const { handle, onConnected, onDisconnected } = chat;

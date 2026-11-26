@@ -20,6 +20,8 @@ export interface Backend {
   reopen(): Promise<Store>;
   /** Every stored message of one conversation, whatever the cursor says. */
   stored(convId: number): Promise<{ serverId: number; body: string }[]>;
+  /** The stored unread count of one conversation (G6), as the chat list reads it; 0 without a row. */
+  unread(convId: number): Promise<number>;
   /** The next append, save or applyUpdates fails inside the backend. */
   breakNextWrite(): void;
   attachment(): { source: string; name: string; size: number; mime: string };
@@ -441,6 +443,83 @@ export const CASES: Case[] = [
       check.equal((await backend.stored(1)).map((m) => m.body), ['m1', ''], 'the target lost its body; a target not stored is skipped');
       const page = await again.readHistory(1, { limit: 50 });
       check.equal(page.messages.map((m) => m.attachment ?? null), [null, null], 'the target lost its attachment');
+    },
+  },
+  {
+    name: 'C27 too far clears only changed chats, keeps unsent (D2)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.save(snapshot({}, [entry('701', { body: 'unsent' })], { last: 8, recent: new Map() }));
+      await s.applyUpdates({ messages: [msg(1, 1), msg(1, 2), msg(1, 3), msg(2, 1), msg(2, 2)], syncedIds: new Map([[1, 3], [2, 2]]), pts: 10 });
+      await s.saveHistory(1, [msg(1, 1)], 1);
+      await s.saveHistory(2, [msg(2, 1)], 1);
+      // Conversation 1's head moved past my synced_id, 2's did not, 3 is new to this device. The snapshot pts is lower.
+      await s.applyUpdates({
+        messages: [], syncedIds: new Map(), pts: 4, snapshot: true,
+        heads: [{ convId: 1, lastServerId: 7, readId: 6 }, { convId: 2, lastServerId: 2, readId: 2 }, { convId: 3, lastServerId: 5, readId: 0 }],
+      });
+      const again = await backend.reopen();
+      check.equal(await backend.stored(1), [], 'the changed chat lost its sent rows');
+      check.equal((await backend.stored(2)).map((m) => m.serverId), [1, 2], 'the unchanged chat keeps its rows');
+      check.equal(await again.loadHistoryFrom(1), null, 'the changed chat reloads history from the newest page');
+      check.equal(await again.loadHistoryFrom(2), 1, 'the unchanged chat keeps history_from');
+      check.equal(await again.loadHistoryFrom(3), null, 'a new chat has no history yet');
+      check.equal(await again.loadPts(), 4, 'pts is the snapshot pts, even lower');
+      check.equal([...(await again.loadSyncedIds())], [[1, 7], [2, 2], [3, 5]], 'synced_id is the head the snapshot names');
+      const loaded = plain(await again.load());
+      check.equal(loaded.convs, [[1, { cursor: 7, lastSeq: 7, readSeq: 6 }], [2, { cursor: 2, lastSeq: 2, readSeq: 2 }], [3, { cursor: 5, lastSeq: 5, readSeq: 0 }]],
+        'every chat of the snapshot is listed with its head and my read id');
+      check.equal(loaded.outbox.map((e) => e.clientMsgId), ['701'], 'the unsent row stays');
+      check.equal(loaded.last, 8, 'the client ids stay');
+      check.equal((await again.loadReceipts()).filter((r) => r.userId === 'bob'),
+        [{ convId: 1, userId: 'bob', deliveredId: 6, readId: 6, readAt: null }, { convId: 2, userId: 'bob', deliveredId: 2, readId: 2, readAt: null }, { convId: 3, userId: 'bob', deliveredId: 0, readId: 0, readAt: null }],
+        'my conv_receipts.read_id comes from the snapshot');
+    },
+  },
+  {
+    name: 'C28 history saves rows and history_from, never synced_id or pts (G7)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 60)], syncedIds: new Map([[1, 60]]), pts: 9 });
+      await s.saveHistory(1, [msg(1, 58), msg(1, 59), msg(1, 60, 'again')], 58);
+      const again = await backend.reopen();
+      check.equal(await backend.stored(1), [{ serverId: 58, body: 'm58' }, { serverId: 59, body: 'm59' }, { serverId: 60, body: 'm60' }], 'rows are saved, the first copy kept');
+      check.equal(await again.loadHistoryFrom(1), 58, 'history_from is the oldest server_id loaded');
+      check.equal([...(await again.loadSyncedIds())], [[1, 60]], 'synced_id is not moved');
+      check.equal(await again.loadPts(), 9, 'pts is not moved');
+      await again.saveHistory(1, [msg(1, 57)], 0);
+      check.equal(await again.loadHistoryFrom(1), 0, 'a short page says nothing older is left');
+      await again.saveHistory(5, [msg(5, 1), msg(5, 2)], 0);
+      check.equal(seqs(await again.readHistory(5, { limit: 50 })), [1, 2], 'a chat first seen through history shows its rows');
+      check.equal([...(await again.loadSyncedIds())], [[1, 60]], 'history of a new chat gives it no synced_id');
+    },
+  },
+  {
+    name: 'C29 unread is the exact count of the others\' messages above my read id, with a hole (G6)',
+    async run(backend, check) {
+      const s = await backend.open();
+      // 4 is missing. Mine (3) is not counted; read id 1.
+      await s.applyUpdates({ messages: [msg(1, 1), msg(1, 2), { ...msg(1, 3), sender: 'bob' }, msg(1, 5)], syncedIds: new Map([[1, 3]]), pts: 4, readIds: new Map([[1, 1]]) });
+      check.equal(await backend.unread(1), 2, 'others above read id 1: 2 and 5');
+      await s.applyUpdates({ messages: [msg(1, 4)], syncedIds: new Map([[1, 5]]), pts: 5 });
+      check.equal(await backend.unread(1), 3, 'the hole filled: 2, 4 and 5');
+      await s.save(snapshot({ 1: { cursor: 5, lastSeq: 5, readSeq: 4 } }, []));
+      check.equal(await backend.unread(1), 1, 'reading up to 4 leaves 5');
+      await s.saveHistory(1, [{ ...msg(1, 6), sender: 'carol' }], 6);
+      check.equal(await backend.unread(1), 2, 'a history row above my read id counts too');
+    },
+  },
+  {
+    name: 'C30 a recall lowers unread when its target was unread (G5)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1), msg(1, 2), msg(1, 3)], syncedIds: new Map([[1, 3]]), pts: 3, readIds: new Map([[1, 1]]) });
+      check.equal(await backend.unread(1), 2, '2 and 3 are unread');
+      await s.applyUpdates({ messages: [], syncedIds: new Map([[1, 4]]), pts: 4, recalls: [{ convId: 1, serverId: 2 }] });
+      check.equal(await backend.unread(1), 1, 'the recalled 2 is no longer unread');
+      await s.applyUpdates({ messages: [], syncedIds: new Map([[1, 5]]), pts: 5, recalls: [{ convId: 1, serverId: 1 }] });
+      check.equal(await backend.unread(1), 1, 'recalling a read message changes nothing');
+      check.equal(await (await backend.reopen()).loadPts(), 5, 'the recalls were saved');
     },
   },
   {

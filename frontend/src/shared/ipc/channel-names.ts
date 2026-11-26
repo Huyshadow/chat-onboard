@@ -20,6 +20,7 @@ export const CHANNELS = {
   chatSend: 'chat:send',
   chatMarkRead: 'chat:markRead',
   chatReceipts: 'chat:receipts',
+  chatHistory: 'chat:history',
   chatReact: 'chat:react',
   chatClearReacts: 'chat:clearReacts',
   chatMarkReactionPlayed: 'chat:markReactionPlayed',

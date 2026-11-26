@@ -135,6 +135,9 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         return { readSeq: s.engine.markRead(command.convId) };
       case 'receipts':
         return { receipts: s.engine.receipts(command.convId) };
+      case 'history':
+        // A session without a history client (tests, an old wiring) has nothing more than what is stored.
+        return s.history ? s.history(command.convId, command.older, command.beforeSeq) : { loaded: 0, more: false };
       case 'discard':
         return { discarded: s.engine.discard(command.clientMsgId) };
       case 'react':

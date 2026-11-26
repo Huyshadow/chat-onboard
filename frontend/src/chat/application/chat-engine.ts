@@ -1,5 +1,6 @@
 import type { ConvState, OutboxEntry, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import type { Update } from './inbound-queue';
+import type { HistoryPort } from './history-sync';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
@@ -59,11 +60,14 @@ export interface DifferencePageIn {
  * getDifference over HTTP. Rejections carry `kind` and `retryable` (the adapter's DifferenceError): `session_ended` ends
  * the session (G3), any other final kind stops catch-up.
  */
-export interface DifferencePort {
+export interface DifferencePort extends Partial<HistoryPort> {
   getDifference(pts: number): Promise<DifferencePageIn | { retryAfterMs: number }>;
-  /** Forgets a more=true page: for a fresh inbound queue (Task 9). */
+  /** Forgets a more=true page: for the fresh inbound queue a too_far snapshot starts. */
   reset(): void;
 }
+
+/** A too_far snapshot once it is saved (spec F6, D2): `cleared` lists the chats whose sent rows were dropped. */
+export interface TooFarApplied { pts: number; convs: ConvHeadIn[]; cleared: number[] }
 
 /** syncing until the first catch-up of a connection ends; storage_full (G10) and sync_failed stop catch-up for good. */
 export type EnginePhase = 'syncing' | 'online' | 'storage_full' | 'sync_failed';
@@ -107,8 +111,8 @@ export interface ChatEngineDeps {
   sessionEnded?(): void;
   /** The updates of a page that was just saved (the react path learns conversations and counts from them). */
   received?(updates: Update[]): void;
-  /** too_far (F6, D2): clear the moved chats and reload from the snapshot. Task 9. */
-  tooFar?(snapshot: { pts: number; convs: ConvHeadIn[] }): void;
+  /** too_far (F6, D2) was saved and a new getDifference loop runs from its pts: the cleared chats reload 50 per page. */
+  tooFar?(applied: TooFarApplied): void;
 }
 
 /** What HELLO_OK tells a device about itself (v5, spec F3). */

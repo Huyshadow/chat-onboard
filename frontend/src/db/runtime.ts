@@ -78,10 +78,14 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           database.saveState(req as ChatSnapshot);
           return { saved: true };
         case 'dal:applyUpdates': {
-          const { messages, syncedIds, pts, snapshot, readIds, recalls } = req as {
+          const { messages, syncedIds, pts, snapshot, readIds, recalls, heads } = req as {
             messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
+            heads?: SyncPage['heads'];
           };
-          const page: SyncPage = { messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }) };
+          const page: SyncPage = {
+            messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }),
+            ...(heads && { heads }),
+          };
           try {
             database.applyUpdates(page);
           } catch (err) {
@@ -99,6 +103,17 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           database.saveReceipts(req as ReceiptRow[]);
           return { saved: true };
         case 'dal:receipts': return database.loadReceipts();
+        case 'dal:historyFrom': return { historyFrom: database.loadHistoryFrom((req as { convId: number }).convId) };
+        case 'dal:saveHistory': {
+          const { convId, messages, historyFrom } = req as { convId: number; messages: StoredMessage[]; historyFrom: number };
+          try {
+            database.saveHistory(convId, messages, historyFrom);
+          } catch (err) {
+            if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
+            throw err;
+          }
+          return { saved: true };
+        }
         case 'dal:clearCache':
           database.clearCacheKeepUnsent();
           return { saved: true };

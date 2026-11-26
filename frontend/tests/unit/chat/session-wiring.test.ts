@@ -123,3 +123,47 @@ describe('session wiring with a platform attachment wiring', () => {
     expect(t.onSignedOut).not.toHaveBeenCalled();
   });
 });
+
+describe('session wiring: too far behind (spec F6, §11 D2)', () => {
+  it('new device (pts 0): too_far lists the chats and opening one loads its newest 50', async () => {
+    let client!: ClientOptions;
+    const store = memoryStore();
+    const heads = [{ convId: 1, lastServerId: 60, readId: 58 }];
+    const difference = fakeDifference([{ updates: [], pts: 120, more: false, receipts: [], tooFar: { pts: 120, convs: heads } }]);
+    const rows = Array.from({ length: 50 }, (_, i) => ({ convId: 1, serverId: 11 + i, serverMsgId: `s${11 + i}`, sender: 'alice', body: `m${11 + i}`, ts: 11 + i }));
+    difference.historyPages.push({ messages: rows, reactions: [], receipts: [] });
+    const posts: unknown[] = [];
+    const opener = createSessionResources({
+      openStore: async () => store,
+      createDifference: () => difference,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      log: createLogger([]),
+      post: (m) => posts.push(m),
+      schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
+      now: Date.now,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    client.engine.onConnected();
+    const settle = async () => { for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r)); };
+    await settle();
+    // The snapshot is saved in one transaction (pts may go down, the heads list the chats), then a new loop from it.
+    expect(store.pages[0]).toMatchObject({ messages: [], pts: 120, snapshot: true, heads });
+    expect(difference.asked).toEqual([0, 120]);
+    expect(difference.resets).toBe(1);
+    expect(posts).toContainEqual({ type: 'changed', convId: 1 });
+    expect(posts.filter((p) => (p as { type: string }).type === 'status').at(-1)).toMatchObject({ state: 'online' });
+    // Opening the chat: history_from is NULL, so the newest 50 are asked and saved; history_from is the oldest.
+    expect(await resources.history?.(1, false)).toEqual({ loaded: 50, more: true });
+    expect(difference.historyAsked).toEqual([[1, undefined]]);
+    expect(store.historyPages.map((p) => p.historyFrom)).toEqual([11]);
+    // G7: the history rows never went through applyUpdates (pts, synced_id).
+    expect(store.pages.flatMap((p) => p.messages)).toEqual([]);
+  });
+});

@@ -262,14 +262,64 @@ describe('engine: getDifference outcomes', () => {
     expect([...t.engine.outbox.keys()]).toEqual(['r1', 'n1']);
   });
 
-  it('too_far hands the snapshot to its handler (Task 9 seam)', async () => {
-    const t = setup();
-    const snap = { pts: 50, convs: [{ convId: 1, lastServerId: 9, readId: 2 }] };
-    t.answers.push({ ...page([], 50), tooFar: snap });
+  it('too far clears only changed chats, keeps unsent (D2)', async () => {
+    const t = setup({ initial: {
+      pts: 40, syncedIds: new Map([[1, 5], [2, 9]]), outbox: new Map([['u1', entry('u1', 1)]]),
+      convs: new Map([[1, { cursor: 5, lastSeq: 5, readSeq: 5 }], [2, { cursor: 9, lastSeq: 9, readSeq: 9 }]]),
+    } });
+    // The server lost state (F6): the snapshot pts is lower than mine. Chat 1 moved past my synced_id, chat 2 did not.
+    const heads = [{ convId: 1, lastServerId: 12, readId: 7 }, { convId: 2, lastServerId: 9, readId: 9 }];
+    t.answers.push({ ...page([], 30), tooFar: { pts: 30, convs: heads } });
     t.engine.onConnected({ serverTs: 0 });
     await flush();
-    expect(t.tooFar).toEqual([snap]);
-    expect(t.applied).toEqual([]);
+    // One transaction: pts as given (snapshot), the heads; the store clears what moved.
+    expect(t.applied).toEqual([{ messages: [], syncedIds: new Map(), pts: 30, snapshot: true, heads }]);
+    expect(t.tooFar).toEqual([{ pts: 30, convs: heads, cleared: [1] }]);
+    // A fresh queue continues from the snapshot pts, as a new getDifference loop.
+    expect(t.resets()).toBe(1);
+    expect(t.asked).toEqual([40, 30]);
+    expect(t.engine.pts).toBe(30);
+    expect(t.engine.convs.get(1)).toEqual({ cursor: 12, lastSeq: 12, readSeq: 7 });
+    expect(t.engine.convs.get(2)).toEqual({ cursor: 9, lastSeq: 9, readSeq: 9 });
+    expect(new Set(t.changed)).toEqual(new Set([1, 2]));
+    // The unsent row is kept and goes once the new loop is caught up.
+    expect([...t.engine.outbox.keys()]).toEqual(['u1']);
+    t.pendingAsks.shift()!(page([upd(31, 1, 13)], 31));
+    await flush();
+    expect(t.applied.at(-1)).toMatchObject({ pts: 31, syncedIds: new Map([[1, 13]]) });
+    expect(t.sends()).toEqual(['u1']);
+    expect(t.phases.at(-1)).toBe('online');
+  });
+
+  it('new device (pts 0): the too_far snapshot makes it usable', async () => {
+    const t = setup();
+    t.answers.push({ ...page([], 120), tooFar: { pts: 120, convs: [{ convId: 1, lastServerId: 40, readId: 38 }] } });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    expect(t.asked).toEqual([0, 120]);
+    expect(t.tooFar).toEqual([{ pts: 120, convs: [{ convId: 1, lastServerId: 40, readId: 38 }], cleared: [1] }]);
+    t.pendingAsks.shift()!(page([], 120));
+    await flush();
+    expect(t.phases.at(-1)).toBe('online');
+    expect(t.engine.convs.get(1)).toEqual({ cursor: 40, lastSeq: 40, readSeq: 38 });
+    // READ may reach the head the snapshot named: it is this device's synced_id now.
+    t.engine.markRead(1);
+    expect(t.sent).toContainEqual({ type: 'read', convId: 1, upToSeq: 40 });
+  });
+
+  it('a too_far snapshot whose save fails is asked again; nothing is cleared in memory', async () => {
+    let fail = true;
+    const t = setup({ apply: (p) => (p.snapshot && fail ? (fail = false, Promise.reject(new Error('busy'))) : Promise.resolve()) });
+    const snap = { pts: 50, convs: [{ convId: 1, lastServerId: 9, readId: 2 }] };
+    t.answers.push({ ...page([], 50), tooFar: snap }, { ...page([], 50), tooFar: snap });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    expect(t.tooFar).toEqual([]);
+    expect(t.engine.convs.get(1)).toBeUndefined();
+    t.clock.advance(20_000);
+    await flush();
+    expect(t.tooFar).toEqual([{ ...snap, cleared: [1] }]);
+    expect(t.asked).toEqual([0, 0, 50]);
   });
 
   it('G10: a full disk on receive stops retrying and shows storage_full', async () => {

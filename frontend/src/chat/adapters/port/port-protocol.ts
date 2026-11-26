@@ -41,6 +41,7 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('send'), convId: ConvId, body: z.string().min(1).max(MAX_CHAT_BODY), requestKey: z.uuid() }).strict(),
   z.object({ op: z.literal('markRead'), convId: ConvId }).strict(),
   z.object({ op: z.literal('receipts'), convId: ConvId }).strict(),
+  z.object({ op: z.literal('history'), convId: ConvId, older: z.boolean(), beforeSeq: z.number().int().positive().optional() }).strict(),
   z.object({ op: z.literal('react'), convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64), effect: z.literal('big').optional() }).strict(),
   z.object({ op: z.literal('clearReacts'), convId: ConvId, seq: z.number().int().positive() }).strict(),
   z.object({ op: z.literal('markReactionPlayed'), convId: ConvId, seq: z.number().int().positive(), rev: z.number().int().positive() }).strict(),

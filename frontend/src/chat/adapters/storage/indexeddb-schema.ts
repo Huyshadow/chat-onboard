@@ -25,6 +25,8 @@ export interface MessageRow extends StoredMessage {
   reactsBaseRev?: number;
   /** v4, absent reads as 0: the newest revision the receiver has played (the wire baseline on first store). */
   reactionPlayedRev?: number;
+  /** G5: the message was recalled (its body and attachment are gone); not counted as unread. Absent reads as false. */
+  recalled?: boolean;
 }
 
 /** v3. One member's count of one react; `reactKey` '' with `count` 0 marks "this member cleared at `rev`". */
@@ -48,6 +50,8 @@ export interface ConvRow {
   readSeq: number;
   /** v2; absent reads as 0. */
   eventCursor?: number;
+  /** G6: the others' messages above readSeq (recalled ones not counted), recounted in every write that changes them. Absent reads as 0. */
+  unread?: number;
 }
 
 export type ConversationRow = ConversationRecord;

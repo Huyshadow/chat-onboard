@@ -96,11 +96,17 @@ interface Holding {
   heldReacts: Map<number, Map<number, MessageReacts>>;
   /** The unread counts last posted, as JSON, so only a change is posted again. */
   unreadPosted: string | null;
+  /** G6: the stored unread count per conversation (IndexedDB `convs.unread`), read again after every change. */
+  unread: Map<number, number>;
 }
 
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
 
 const reactViewOf = (r: ReactRecord) => ({ id: r.reactId, key: r.reactKey });
+
+/** G11: unsent rows sit below the sent ones, in client_msg_id order (fixed-width decimal ids: a longer one is later). */
+const byClientMsgId = (a: OutboxEntry, b: OutboxEntry) =>
+  a.clientMsgId.length - b.clientMsgId.length || (a.clientMsgId < b.clientMsgId ? -1 : a.clientMsgId > b.clientMsgId ? 1 : 0);
 
 /** The request key a recent send of mine was minted for, so the page keeps the bubble it drew on Send. */
 type RequestOf = (clientMsgId: string) => string | undefined;
@@ -167,7 +173,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
 
   const requestOf = (h: Holding): RequestOf | undefined => h.resources?.requestOf?.bind(h.resources);
   const pendingOf = (h: Holding, convId: number): ChatViewMessage[] =>
-    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).map((e) => mapPending(e, h.user, requestOf(h)));
+    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).sort(byClientMsgId).map((e) => mapPending(e, h.user, requestOf(h)));
 
   function conversationList(h: Holding): number[] {
     return [...h.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations);
@@ -195,7 +201,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     view.pending.clear();
     const sent = page.messages.map((m) => mapSent(m, requestOf(h), page.reacts?.get(m.serverId)));
     view.sentKeys = new Set(sent.filter((m) => !m.key.includes(':')).map((m) => m.key));
-    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).map((e) => mapPending(e, h.user, requestOf(h)));
+    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).sort(byClientMsgId).map((e) => mapPending(e, h.user, requestOf(h)));
     for (const m of pending) view.pending.set(m.key, m.state);
     return [...sent, ...pending];
   }
@@ -224,17 +230,26 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     };
   }
 
-  /** Unread by conversation the way the desktop counts it (`last_seq - read_seq` of conv_state), only those above zero. */
+  /** Unread by conversation as the store keeps it (G6: the others' messages above my read id), only those above zero. */
   function unreadOf(h: Holding): Record<string, number> {
     const counts: Record<string, number> = {};
-    const convs = h.resources?.engine.convs;
-    if (!convs) return counts;
     for (const convId of conversationList(h)) {
-      const c = convs.get(convId);
-      if (c && c.lastSeq > c.readSeq) counts[convId] = c.lastSeq - c.readSeq;
+      const n = h.unread.get(convId) ?? 0;
+      if (n > 0) counts[convId] = n;
     }
     h.unreadPosted = JSON.stringify(counts);
     return counts;
+  }
+
+  /** Reads the stored counts again (the apply that changed them is already committed), then posts them if they moved. */
+  async function refreshUnread(h: Holding) {
+    try {
+      h.unread = await h.store!.unreadCounts();
+    } catch (err) {
+      log.warn('chat.unread_read_failed', { err });
+      return;
+    }
+    postUnread(h);
   }
 
   function postUnread(h: Holding) {
@@ -332,7 +347,27 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     h.dirty.add(convId);
     planDelta(h);
     if (h.receipts?.convId === convId) postReceipts(h);
-    postUnread(h);
+    void refreshUnread(h);
+  }
+
+  /**
+   * G7: the page shows a conversation. When it has no history yet (history_from NULL: a new device, a too_far reload)
+   * its newest 50 come from the server; once saved, the page gets that conversation's newest page again, since rows
+   * older than what it shows never come as a delta.
+   */
+  function openHistory(h: Holding, convId: number) {
+    const application = h.application;
+    if (!application || h.closing) return;
+    void application.execute({ op: 'history', convId, older: false }).then(
+      async (result) => {
+        if (!('loaded' in result) || result.loaded === 0 || h.closing || holding !== h) return;
+        if (!h.convs.has(convId)) h.convs.set(convId, { lastSeq: 0, pending: new Map(), sentKeys: new Set() });
+        const byConv = { [convId]: await conversationPage(h, convId, h.resources?.engine.outbox.values() ?? []) };
+        if (h.closing || holding !== h) return;
+        post({ type: 'snapshot', snapshot: snapshotOf(h, byConv), byConv });
+      },
+      (err: unknown) => log.warn('chat.history_failed', { convId, err }),
+    );
   }
 
   /** Asks the engine (its first ask per connection fetches them) and posts only what changed. */
@@ -440,6 +475,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       if (h.closing) return;
       const restored = await store.load();
       for (const convId of restored.convs.keys()) h.convs.set(convId, { lastSeq: 0, pending: new Map(), sentKeys: new Set() });
+      h.unread = await store.unreadCounts();
       // With a bridge-issued id the store's own is not the one HELLO carries, so the page learns it once it is resolved.
       h.device = deps.deviceId ? null : record.deviceId;
       const byConv = await attachPages(h, restored.outbox.values());
@@ -560,7 +596,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
-      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, heldReacts: new Map(), unreadPosted: null, conn: { state: 'connecting', node: null },
+      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, heldReacts: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
       receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
@@ -678,6 +714,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           if (!holding) return;
           holding.receipts = { convId: msg.convId, posted: null };
           postReceipts(holding);
+          openHistory(holding, msg.convId);
           return;
         case 'read':
           holding?.resources?.engine.markRead(msg.convId);

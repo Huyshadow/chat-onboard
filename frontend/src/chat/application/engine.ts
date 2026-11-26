@@ -1,7 +1,7 @@
 import { backoffDelay } from './backoff';
 import type { ConvState, OutboxEntry, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
-import type { ChatEngine, ChatEngineDeps, ChatEngineState, DifferencePageIn, EnginePhase, PeerReceipts, Receipt } from './chat-engine';
-import { createInboundQueue, type Update } from './inbound-queue';
+import type { ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, PeerReceipts, Receipt } from './chat-engine';
+import { createInboundQueue, type InboundQueue, type Update } from './inbound-queue';
 import { isStorageFull, StorageFull } from './persistence';
 
 /** Messages of one conversation in flight at once, unless the deps say otherwise. */
@@ -100,18 +100,26 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
   // ---- receive: the pts inbound queue (spec §6.3, F4) ----
 
-  const queue = createInboundQueue({
-    apply,
-    getDifference: fetchDifference,
-    schedule,
-    ...(deps.random && { random: deps.random }),
-    onCaughtUp() {
-      if (stopped || !isCurrent()) return;
-      gateOpen = true;
-      if (connected) phase('online');
-      pumpAll();
-    },
-  }, initial?.pts ?? 0);
+  /**
+   * The queue is monotonic in pts; a too_far snapshot (F6) may lower it, so it starts a fresh queue from the snapshot
+   * pts instead. A replaced queue is dropped: its timers and late answers reach nothing.
+   */
+  function newQueue(pts: number): InboundQueue {
+    const q: InboundQueue = createInboundQueue({
+      apply: (updates, newPts, raised) => (q === queue ? apply(updates, newPts, raised) : Promise.resolve(false)),
+      getDifference: (from) => { if (q === queue) fetchDifference(q, from); },
+      schedule,
+      ...(deps.random && { random: deps.random }),
+      onCaughtUp() {
+        if (q !== queue || stopped || !isCurrent()) return;
+        gateOpen = true;
+        if (connected) phase('online');
+        pumpAll();
+      },
+    }, pts);
+    return q;
+  }
+  let queue: InboundQueue = newQueue(initial?.pts ?? 0);
 
   function stop(reason: Stopped) {
     if (stopped) return;
@@ -133,35 +141,63 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   }
 
   /** One fetch per call; the queue follows `more` itself. */
-  function fetchDifference(pts: number) {
+  function fetchDifference(q: InboundQueue, pts: number) {
     if (stopped || !isCurrent()) return;
     const api = connected ? deps.difference() : null;
     // Offline: a network wait that the next connect (login/reconnect) skips.
-    if (!api) { queue.differenceFailed(); return; }
+    if (!api) { q.differenceFailed(); return; }
     armIdle();
     api.getDifference(pts).then(
-      (result) => { void takeDifference(result); },
+      (result) => { if (q === queue) void takeDifference(q, result); },
       (err: unknown) => {
-        if (stopped || !isCurrent()) return;
-        if (!isFinalKind(err)) { queue.differenceFailed(); return; }
+        if (stopped || !isCurrent() || q !== queue) return;
+        if (!isFinalKind(err)) { q.differenceFailed(); return; }
         if (err.kind === 'session_ended') stop('session_ended');
         else stop('sync_failed');
       },
     );
   }
 
-  async function takeDifference(result: DifferencePageIn | { retryAfterMs: number }) {
+  async function takeDifference(q: InboundQueue, result: DifferencePageIn | { retryAfterMs: number }) {
     if (stopped || !isCurrent()) return;
-    if ('retryAfterMs' in result) { queue.differenceFailed(result.retryAfterMs); return; }
-    if (result.tooFar) {
-      // TODO(Task 9, spec F6/D2): clear the moved chats (keep unsent rows), reload history, start a fresh queue from
-      // the snapshot pts and call difference().reset(). Until then this connection's catch-up stops here.
-      if (deps.tooFar) deps.tooFar(result.tooFar);
-      else stop('sync_failed');
+    if ('retryAfterMs' in result) { q.differenceFailed(result.retryAfterMs); return; }
+    if (result.tooFar) { await takeTooFar(q, result.tooFar); return; }
+    takeReceipts(result.receipts);
+    await q.difference({ updates: result.updates, pts: result.pts, more: result.more });
+  }
+
+  /**
+   * too_far (spec F6, §11 D2): one transaction saves pts as given (it may go down) and the heads; the store clears only
+   * the chats whose head moved past my synced_id (their sent rows, history_from back to NULL), keeps the outbox and
+   * drafts, and sets my read id. Then a fresh queue continues from the snapshot pts as a new getDifference loop. A save
+   * that fails leaves everything as it was and the same queue asks again with backoff.
+   */
+  async function takeTooFar(q: InboundQueue, snap: { pts: number; convs: ConvHeadIn[] }) {
+    const cleared = snap.convs.filter((h) => h.lastServerId > (syncedIds.get(h.convId) ?? 0)).map((h) => h.convId);
+    try {
+      await deps.applyUpdates({ messages: [], syncedIds: new Map(), pts: snap.pts, snapshot: true, heads: snap.convs });
+    } catch (err) {
+      if (q !== queue || stopped || !isCurrent()) return;
+      if (isStorageFull(err)) stop('storage_full');
+      else q.differenceFailed();
       return;
     }
-    takeReceipts(result.receipts);
-    await queue.difference({ updates: result.updates, pts: result.pts, more: result.more });
+    if (q !== queue || stopped || !isCurrent()) return;
+    const moved = new Set(cleared);
+    for (const h of snap.convs) {
+      const c = view(h.convId);
+      if (moved.has(h.convId)) {
+        c.cursor = h.lastServerId;
+        c.lastSeq = h.lastServerId;
+        syncedIds.set(h.convId, h.lastServerId);
+      }
+      c.readSeq = Math.max(c.readSeq, h.readId);
+    }
+    deps.difference()?.reset();
+    queue = newQueue(snap.pts);
+    for (const h of snap.convs) deps.changed(h.convId);
+    deps.tooFar?.({ pts: snap.pts, convs: snap.convs, cleared });
+    queue.trigger('login');
   }
 
   /**

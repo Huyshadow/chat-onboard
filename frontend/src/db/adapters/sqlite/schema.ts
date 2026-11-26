@@ -18,16 +18,20 @@ export class SchemaError extends Error {
 // `account_store` is file scope: one row, the user and device this file belongs to, the last pts the client committed
 // and the offset of the server clock from the device clock (HELLO_OK).
 // `conv_receipts` holds what other members have delivered and read; my own row holds my read_id.
+// `conv_state.unread` is G6's exact count (the others' messages above read_seq, recalled ones not counted), recounted in
+// every transaction that changes the rows or read_seq; `messages.recalled` marks a recalled row (G5). v7 is unreleased,
+// so they are in the v7 DDL without a version bump.
 const DDL = `
 CREATE TABLE account_store (user_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, pts INTEGER NOT NULL, server_offset INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, server_msg_id TEXT NOT NULL, sender TEXT NOT NULL,
   body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT, client_msg_id TEXT,
   reaction_rev INTEGER NOT NULL DEFAULT 0, reacts_base_rev INTEGER NOT NULL DEFAULT 0, reaction_played_rev INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (conv_id, server_id)) WITHOUT ROWID;
+  recalled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (conv_id, server_id)) WITHOUT ROWID;
 CREATE INDEX messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
 CREATE INDEX messages_search_order ON messages (ts DESC, conv_id DESC, server_id DESC);
 CREATE TABLE conv_state (conv_id INTEGER PRIMARY KEY, synced_id INTEGER NOT NULL DEFAULT 0, history_from INTEGER,
-  cursor INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0, read_seq INTEGER NOT NULL DEFAULT 0, event_cursor INTEGER NOT NULL DEFAULT 0);
+  cursor INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0, read_seq INTEGER NOT NULL DEFAULT 0, event_cursor INTEGER NOT NULL DEFAULT 0,
+  unread INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE conv_receipts (conv_id INTEGER NOT NULL, user_id TEXT NOT NULL, delivered_id INTEGER NOT NULL DEFAULT 0,
   read_id INTEGER NOT NULL DEFAULT 0, read_at REAL, PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
 CREATE TABLE outbox (client_msg_id TEXT PRIMARY KEY, conv_id INTEGER NOT NULL, body_enc BLOB NOT NULL, ts REAL NOT NULL,

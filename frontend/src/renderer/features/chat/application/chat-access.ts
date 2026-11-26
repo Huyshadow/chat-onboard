@@ -30,6 +30,11 @@ export interface DesktopChatAccess {
   history: {
     messages(query: HistoryQuery): Promise<AccessResult<HistoryPage>>;
     onChanged(listener: (event: { convId: number }) => void): () => void;
+    /**
+     * History paging (G7) in the chat process: opening a chat (`older` false) or scrolling past the stored rows. The rows
+     * land in the database; `messages` reads them.
+     */
+    fromServer?(query: { convId: number; older: boolean; beforeSeq?: number }): Promise<AccessResult<{ loaded: number; more: boolean }>>;
   };
   read: {
     markRead(convId: number): Promise<unknown>;

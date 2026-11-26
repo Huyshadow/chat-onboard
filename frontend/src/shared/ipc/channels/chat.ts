@@ -282,6 +282,21 @@ export const chatReceipts = defineChannel({
   log: ['convId'],
 });
 
+/**
+ * History paging (G7): opening a chat (`older` false) loads its newest 50 from the server when none are stored yet
+ * (history_from NULL); scrolling to the top (`older`) loads the 50 before history_from, or before `beforeSeq` when lower.
+ * The rows land in the local database; the page reads them from there. `more`: the server may hold older ones.
+ */
+export const chatHistory = defineChannel({
+  name: CHANNELS.chatHistory,
+  request: z.object({ convId: ConvId, older: z.boolean(), beforeSeq: z.number().int().positive().optional() }).strict(),
+  response: z.object({ loaded: z.number().int().nonnegative(), more: z.boolean() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  // One HTTP page (10 s timeout) plus its save.
+  timeoutMs: 15_000,
+  log: ['convId'],
+});
+
 /** A tap on a react (Zalo PC: every tap counts); the chat process shows it at once and sums fast taps. */
 export const chatReact = defineChannel({
   name: CHANNELS.chatReact,

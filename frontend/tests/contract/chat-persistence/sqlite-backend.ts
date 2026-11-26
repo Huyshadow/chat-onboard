@@ -68,6 +68,12 @@ export function createSqliteBackend(): Backend {
         return rows.map((r) => ({ serverId: r.server_id, body: open(key, r.body_enc, aad.message({ convId: r.conv_id, serverId: r.server_id, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id })) }));
       } finally { raw.close(); }
     },
+    async unread(convId) {
+      const raw = new DatabaseSync(join(dir, 'chat.db'));
+      try {
+        return (raw.prepare('SELECT unread FROM conv_state WHERE conv_id = ?').get(convId) as { unread: number } | undefined)?.unread ?? 0;
+      } finally { raw.close(); }
+    },
     breakNextWrite() {
       broken = true;
     },

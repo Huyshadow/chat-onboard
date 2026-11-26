@@ -1,6 +1,6 @@
 import type { Logger } from '@platform/logger';
 import {
-  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyUpdates, dalClearCache, dalReceipts, dalSaveReceipts, dalSaveServerOffset, dalSyncState, dalApplyReactSnapshots, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
+  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyUpdates, dalClearCache, dalHistoryFrom, dalSaveHistory, dalReceipts, dalSaveReceipts, dalSaveServerOffset, dalSyncState, dalApplyReactSnapshots, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
   type ChatSnapshot,
 } from '@shared/ipc/dal';
 import type { AnyChannel, ResultOf } from '@shared/ipc/contract';
@@ -101,8 +101,10 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     async flush() { await writes; },
     applyUpdates: (page) => serialize(async () => void (await ask(dalApplyUpdates, {
       messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}),
-      ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }),
+      ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }), ...(page.heads && { heads: page.heads }),
     }))),
+    loadHistoryFrom: (convId) => serialize(async () => (await ask(dalHistoryFrom, { convId })).historyFrom),
+    saveHistory: (convId, messages, historyFrom) => serialize(async () => void (await ask(dalSaveHistory, { convId, messages, historyFrom }))),
     loadPts: () => serialize(async () => (await ask(dalSyncState, undefined)).pts),
     loadServerOffset: () => serialize(async () => (await ask(dalSyncState, undefined)).serverOffset),
     saveServerOffset: (offsetMs) => serialize(async () => void (await ask(dalSaveServerOffset, { offsetMs }))),

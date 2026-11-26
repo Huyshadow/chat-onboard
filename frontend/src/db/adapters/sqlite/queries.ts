@@ -17,6 +17,7 @@ interface ConvListRow {
   conv_id: number;
   last_seq: number;
   read_seq: number;
+  unread: number;
   server_id: number | null;
   sender: string | null;
   server_msg_id: string | null;
@@ -51,7 +52,7 @@ const decodeStoredAttachment = (key: Buffer, enc: Uint8Array, aad: string): Stor
 export function listConversations(q: QueryContext): { items: Conversation[] } {
   const rows = q.db
     .prepare(
-      `SELECT c.conv_id, c.last_seq, c.read_seq, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
+      `SELECT c.conv_id, c.last_seq, c.read_seq, c.unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
        FROM conv_state c LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.server_id = c.cursor
        ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
     )
@@ -80,7 +81,8 @@ export function listConversations(q: QueryContext): { items: Conversation[] } {
       convId: r.conv_id,
       lastSeq: r.last_seq,
       readSeq: r.read_seq,
-      unread: Math.max(0, r.last_seq - r.read_seq),
+      // G6: the exact count kept in conv_state, recounted in every transaction that changes the rows or my read id.
+      unread: r.unread,
       preview,
       lastTs,
     });
@@ -125,7 +127,7 @@ export function listMessages(
   req: { convId: number; beforeSeq?: number; limit: number },
 ): { messages: ChatMessage[]; hasMore: boolean } {
   const limit = Math.min(req.limit, CHAT_PAGE);
-  const convRow = q.db.prepare('SELECT cursor FROM conv_state WHERE conv_id = ?').get(req.convId) as { cursor: number } | undefined;
+  const convRow = q.db.prepare('SELECT cursor, history_from FROM conv_state WHERE conv_id = ?').get(req.convId) as { cursor: number; history_from: number | null } | undefined;
   const conv = convRow && Number.isInteger(convRow.cursor) && convRow.cursor >= 0 ? convRow : undefined;
   if (convRow && !conv) q.log.warn('db.row_unreadable', { table: 'conv_state', convId: req.convId, skipped: 1 });
   const messages: ChatMessage[] = [];
@@ -140,7 +142,10 @@ export function listMessages(
         'SELECT conv_id, server_id, sender, server_msg_id, body_enc, ts, attachment_enc, client_msg_id FROM messages WHERE conv_id = ? AND server_id <= ? ORDER BY server_id DESC LIMIT ?',
       )
       .all(req.convId, top, limit + 1) as unknown as MessageRow[];
-    hasMore = rows.length > limit;
+    // Older rows stored here, or (G7) older ones still on the server: history has not reached the start (history_from 0)
+    // and the oldest row shown is not the first.
+    const oldest = rows.slice(0, limit).at(-1)?.server_id;
+    hasMore = rows.length > limit || (conv.history_from !== 0 && oldest !== undefined && oldest > 1);
     for (const r of rows.slice(0, limit).reverse()) {
       try {
         messages.push(
@@ -167,7 +172,9 @@ export function listMessages(
   if (req.beforeSeq === undefined) {
     const rows = q.db
       .prepare(
-        'SELECT client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM outbox WHERE conv_id = ? ORDER BY position DESC LIMIT ?',
+        // G11: unsent rows sit below the sent ones (server_id NULLS LAST), in client_msg_id order: fixed-width decimal ids
+        // from the clock, so a longer id is a later one.
+        'SELECT client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM outbox WHERE conv_id = ? ORDER BY length(client_msg_id) DESC, client_msg_id DESC LIMIT ?',
       )
       .all(req.convId, MAX_UNSENT_LISTED) as unknown as OutboxListRow[];
     for (const r of rows.reverse()) {

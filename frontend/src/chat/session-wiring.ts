@@ -16,6 +16,7 @@ import type { SyncStorage } from './application/sync-storage';
 import type { DifferencePort } from './application/chat-engine';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import { mediaBaseUrl } from './adapters/media/base-url';
+import { createHistorySync } from './application/history-sync';
 import type { UploadCoordinationDeps, UploadManager } from './adapters/media/upload-coordination';
 
 /** The only thing the wiring does to a session's source registry; each composition root owns the rest. */
@@ -193,11 +194,11 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         received: (updates) => frames?.observeUpdates(updates),
         // G3: the device session ended (HTTP 401 on getDifference): queues stopped, rows kept, the host shows the login.
         sessionEnded: () => signOut(),
-        tooFar: (snapshot) => {
-          // TODO(Task 9): clear the moved chats, reload history and start a fresh queue from snapshot.pts.
-          deps.log.warn('chat.difference_too_far', { pts: snapshot.pts, convs: snapshot.convs.length });
-          conn.state = 'sync_failed';
-          if (current) postStatus(current);
+        // D2: the snapshot is saved and a new loop runs from its pts. The cleared chats reload 50 per page when opened
+        // (history_from is NULL); the react path learns every chat the snapshot lists.
+        tooFar: ({ pts: snapPts, convs, cleared }) => {
+          deps.log.info('chat.difference_too_far', { pts: snapPts, convs: convs.length, cleared: cleared.length });
+          for (const h of convs) frames?.addConversation(h.convId);
         },
         changed: (convId) => {
           // Only once what it reports is written: the window re-reads the DB when it hears this.
@@ -212,11 +213,28 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         phase: (phase) => {
           conn.state = phase;
           if (current) postStatus(current);
+          // Chats opened before this connection could fetch their newest page (G7) ask again now.
+          if (phase === 'online') void history.retry().catch(() => undefined);
         },
       },
       { convs: restored.convs, outbox: restored.outbox, pts, syncedIds, receipts },
     );
     applicationEngine = engine;
+    // G7: history pages come over the same HTTP client as getDifference; they never move synced_id or pts.
+    const history = createHistorySync({
+      store: persistence,
+      api: () => {
+        const client = difference;
+        return client?.history ? { history: (convId, before) => client.history!(convId, before) } : null;
+      },
+      changed: (convId) => {
+        void store.flush().then((durable) => {
+          if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId });
+        }).catch(() => undefined);
+      },
+      reactions: (convId, list) => frames?.observeHistory(convId, list),
+      log: deps.log,
+    });
     // Reaction Framing (RF-1): the frame path sits in front of the chat engine on the socket.
     frames = await createSessionFrames({
       user, device, persistence, now, schedule, log: deps.log,
@@ -292,6 +310,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       halt: () => { uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
       front: () => engine.front(),
+      history: (convId, older, beforeSeq) => (older ? history.older(convId, beforeSeq) : history.open(convId)),
       flush: () => store.flush(),
       dispose: () => { store.invalidate(); sources.clear(); },
     };
