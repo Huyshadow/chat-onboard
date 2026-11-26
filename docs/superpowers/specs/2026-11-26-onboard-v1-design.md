@@ -1,0 +1,222 @@
+# Onboard v1: make main work like the v1 diagram
+
+Date: 26 Nov 2026 · Branch: `feat/onboard-v1` from origin/main `3092435`
+
+Spec source: `Sequence-Chat Diagram for Onboardv3_finale.drawio`, **v1 pages only**:
+High Level Design, Client DB (ERD), Send/sync/receipts, Reaction Sequence Diagram,
+State machines. A copy is committed as `research_notes/2026-11-26-onboardv3-finale.drawio.xml`.
+The v2 pages and the v2 drafts (#218→#221) are out of scope.
+
+## 1. Intent
+
+The user designed the v1 diagram and wants the code to do **exactly what it shows**: the same
+names, the same rules, the same numbers. This is not a "close the important gaps" pass. When
+the code and the diagram disagree, the diagram wins. When the diagram is silent, follow Zalo PC
+(research_notes/), then the calls listed in §8.
+
+The 26 Nov gap check found main about one third aligned. Main uses a per-chat `seq`, a per-chat
+socket `SYNC`, one message per frame, an outbox table, and in-memory reaction ops. None of the
+v1 names (`pts`, `getDifference`, `SYNC_NEEDED`, `MSG_BATCH`, `SEND_BATCH`, `ACK_BATCH`,
+`pending_reacts`) exist yet.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+- Every rule on the five v1 pages is implemented and covered by a test, using the diagram's names.
+- Desktop (Electron, SQLite) and web (IndexedDB) both follow it.
+- Each PR runs end to end: app starts, e2e passes, except the known baseline `reaction/*` failures.
+
+**Non-goals**
+- Data migration. The user approved a wipe (26 Nov): one fresh client DDL (older version → wipe),
+  Postgres volume dropped, v1 tables written into `backend/migrations/001_init.sql`.
+- Server infra redesign beyond what v1 needs (CS/core split, Redis presence, media pipeline stay).
+- The v2 design (Snowflake, device queue, verify_list).
+- Telegram-style extras not on the pages.
+
+**Anti-goals**
+- Keeping the old protocol "for compatibility". The old frames (`SEND`/`ACK` per msg, `SYNC`,
+  `INBOX`, `DELIVER`, `EVENT_SYNC`, `REACT_ADD`/`REACT_CLEAR` single ops) are removed, not kept
+  alongside the new ones.
+- Renaming to look aligned while keeping per-chat cursors (approach C below).
+- Showing "sent" before ACK, sending READ past `synced_id`, or letting `synced_id` skip a gap.
+- Weakening tests to get green.
+
+## 3. Constraints
+
+- Already-applied migrations are normally immutable. The wipe is the one-time exception, and the user approved it.
+- Every Postgres or Redis change still has to be listed in the PR description for the user.
+- Engine runs in a worker / Electron utility process. Only the DAL writes to the local DB.
+- Web runs one tab at a time (`navigator.locks`, "Use here").
+- zsh, `pnpm install --frozen-lockfile`. `backend/.env` comes from the main checkout.
+- Clean build before e2e (`rm -rf .vite out .run`).
+
+## 4. Approaches
+
+| | Approach | Trade-off |
+|---|---|---|
+| A | Layer by layer: DB → server → wire → client → UI | Small PRs, but nothing runs end to end until the last one, because old and new protocols can't both run |
+| **B** | **Flow by flow, sync first** | **Each PR runs end to end and passes e2e. Sync goes first because everything else uses `pts`** |
+| C | Rename the current code to the diagram's names | Looks close but isn't exact: cursors stay per chat. Rejected |
+
+**Picked: B** (the user picked it on 26 Nov: "B bro").
+The v2 drafts are not reused because they use a different model.
+
+## 5. PR stack (stacked drafts, each based on the previous)
+
+1. **v1/1-sync**: the base of the receive path.
+2. **v1/2-send**: send path and crash recovery.
+3. **v1/3-receipts**: DELIVERED / READ and `conv_receipts`.
+4. **v1/4-reactions**: reaction send/receive with `pending_reacts`.
+5. **v1/5-reaction-states**: receiver unread/notify (C2–C6) and the reacts catalogue with `react_uploads`.
+6. **v1/6-ui**: toasts, 🕒 "sending…", "Waiting for network", "Sending too fast", and anything else still open.
+
+Each PR edits the DDL in place and bumps the client schema version (wipe on mismatch).
+
+## 6. Design by area (the diagram's rules mapped to code)
+
+### 6.1 Server
+
+- **Sequencer**: `server_id` per chat (the current per-chat `seq` lock logic, renamed) **and**
+  `pts` per user. Writing a message appends one update-log row per member user,
+  `(user_id, pts, pts_count, kind, conv_id, server_id, payload)`, in the **same tx** as the message.
+  Kinds: message, REACT, READ (mine on other devices), receipt.
+- **Dedupe**: unique `(sender, device, client_msg_id)`. A duplicate returns the old `server_id`
+  (already on main). Drop the `dev_seq` `out_of_order` check, which isn't in v1.
+- **SEND_BATCH → ACK_BATCH**: each message gets OK / DUP / REJECTED, or the whole batch gets
+  `RATE_LIMITED` + `retry_after`. A batch is saved in 1 tx, and if that tx fails nothing is saved.
+  Missing pts in the ACK means the client calls getDifference after 500 ms.
+- **Rate limiter**: per device + per account (main has per session only).
+- **Push**: `PUSH MSG_BATCH` in pts order, carrying `pts` and `pts_count`. When a device is ≥ 20 behind,
+  send one `SYNC_NEEDED(pts)` instead of the updates.
+- **Delivery**: groups of ≤ 50 are delivered directly to every device of every member, with no queue.
+- **getDifference(pts)**: HTTP, paged ("more → call again"), all chats in one call.
+  `429 + Retry-After`. When the client is too far behind: return a "too far" result, and the client
+  clears its cache (keeps unsent rows) and reloads.
+- **Receipt store**: per member `upToId`. delivered/read only go up (already on main).
+
+### 6.2 Client DB (ERD v1, exactly)
+
+Tables: `account_store(user_id, device_id, pts)` (file scope), `conversations`,
+`conv_state(conv_id, synced_id, history_from)`, `conv_receipts(conv_id, user_id, delivered_id, read_id, read_at)`,
+`members`, `drafts`, `messages`, `message_reacts(conv_id, server_id, user_id, react_key, count)`,
+`reacts(react_key, static_path, animation_path, owner_id, name, rev, deleted)` with an index on owner_id,
+and `react_uploads(...)`.
+
+`messages` is **one table** for sent and unsent rows: `server_id` NULL while unsent, `status`
+(uploading · pending · failed · sent), `attempts` (max 5), `reaction_rev`.
+- PK `(sender, sender_device_id, client_msg_id)`.
+- Unique `(conv_id, server_id)`.
+- Partial index on status ≠ sent.
+- Remove the `outbox` table and the full-outbox rewrite.
+
+Reaction-play bookkeeping that main already needs and the ERD doesn't list
+(`reaction_played_rev`, `reacts_base_rev`) is kept; see §8.
+
+### 6.3 Client engine and DAL
+
+- **DAL**: one writer queue that commits every 50 items or 5 ms, 1 tx at a time. Reads use their
+  own connection and never wait for writes. That means adding a read-only SQLite connection on
+  desktop, and readonly IDB transactions on web.
+- **DB lock + epoch**: desktop gets a lock file plus an epoch fence in SQLite (main has none).
+  Web keeps `navigator.locks` and `writerEpoch`.
+- **Inbound queue ↓ in pts order** (pushes, getDifference pages, ACKs):
+  - Already have it → drop.
+  - Next in line → apply and move pts.
+  - Gap → apply now and keep pts. Still missing after 500 ms → getDifference.
+  - Missing ≥ 20 (`pts − pts_count − my pts`) → getDifference now.
+  - Only one getDifference at a time.
+  - 1 tx saves msgs + `synced_id` + pts.
+  - `synced_id` never skips a gap; remove the hole-skip in engine.ts:360-377.
+- **getDifference triggers**: login, reconnect, idle 15 min, app back to front, a gap still open
+  after 500 ms, `SYNC_NEEDED`. If a save fails, pts stays and getDifference retries with backoff,
+  not in a tight loop.
+- **Send queue ↑ per chat**:
+  - One batch in flight per chat; chats don't block each other.
+  - A batch is ≤ 12 msgs or 64 KB. The next batch goes right after the ACK.
+  - The send doesn't wait for the save.
+  - No ACK in 10 s → resend the **same** batch after 1, 2, 5, 10, 30 s. 5 fails while online → `failed` (tap to retry).
+  - Offline → "Waiting for network", with no limit.
+  - `RATE_LIMITED` → pause this chat for `retry_after`, then send in order with the same ids. Never drop a message.
+  - ≥ 50 pending → toast "Sending too fast", and the text stays in the input.
+  - Status only moves forward (pending → sent).
+  - If a save fails, keep the msgs in memory and retry on the next flush.
+- **clientMsgId** is made in the **Page**: `max(server now, last + 1)`. The Engine never changes it.
+  This moves the current engine-side generator to the Page. The Page needs `last`, from the
+  account store, plus the server time offset.
+- **Crash recovery**:
+  1. Restart the Engine with backoff 1, 2, 5 s.
+  2. Lock the DB and wait for the old Engine.
+  3. `SELECT unsent ORDER BY client_msg_id`, then send `ENGINE_READY(unsent)`.
+  4. Call getDifference first, then resend only what the server doesn't have.
+  While this runs the Page holds new msgs, and once it finishes it sends them in id order.
+  The same id is never sent twice.
+- **Catch up first, then send.**
+
+### 6.4 Receipts
+
+- DELIVERED goes up to `synced_id`, which is committed, not in memory. One call covers all chats.
+- READ is debounced 300 ms and never goes past `synced_id`. The server sends it to my other devices
+  and returns a pts.
+- Other members' receipts are saved to `conv_receipts`. `delivered_id` and `read_id` only go up.
+  They are grouped and saved in the next flush.
+- ✓✓ and seen never go back.
+
+### 6.5 Reactions (Reaction Sequence v1 + State machines v1)
+
+- **Tap**: show at once, then save to `pending_reacts` in **localStorage, owned by the Page**.
+  Each tap gets a new `client_react_id`; taps are not merged.
+- **Sending**: every 300 ms, ≤ 12 per chat, one REACT batch in flight per chat.
+- **Server**:
+  - Seen id → skip.
+  - New → apply, rev + 1, save the REACT event with pts.
+  - Message not on the server yet → map it to its `server_id`, so reacting to an unsent message works.
+  - Message gone or not a member → REJECTED.
+- **ACK `{client_react_id, rev, pts}` saves nothing.** It only removes the tap from `pending_reacts`.
+  **Only REACT events** (push or getDifference) write `message_reacts` + pts, and they skip if
+  the rev isn't newer.
+- The +1 overlay is removed only after my own event is saved, so there's no +2 and no flicker.
+  ACK and event can arrive in either order; they're matched by `client_react_id`.
+- REJECTED → remove the +1 and the tap. No DB rollback is needed.
+- Network error → retry with the same id. Pending taps are dropped after 1 day.
+- **Restart (A8)**: getDifference first, show the DB state with "sending…" and no +1, then resend
+  in tap order with the same ids.
+- **Too far behind** → the server sends the full reaction list and the client replaces its own.
+- **Unknown react_key** → look it up in `reacts`. If it's missing or old, download it and show a placeholder until it's ready.
+- **Receiver C0–C6**:
+  - Unread reaction → badge, the pill is drawn with no animation.
+  - Notify at most once per message per hour (optional state).
+  - Seen → play once. While still unread, more taps only change the count.
+  - READ is sent once and synced to my other devices.
+  - Removal → the unread is gone and the badge goes −1.
+  - A new reaction after READ → back to C2 and one new animation.
+  - My own reaction (any of my devices) → just show the pill.
+- **Catalogue**: `reacts.rev` + 1 on replace → re-download. `deleted` hides it in the picker.
+  The "My reacts" tab uses the index on `owner_id`. `react_uploads` goes uploading → processing →
+  rejected, and ready → one tx that upserts `reacts` and deletes the upload row.
+  The server skips a known sha256.
+
+## 7. Testing
+
+- Unit tests for the inbound pts state machine, covering dup, next, gap, ≥ 20, the 500 ms timer and the one-getDifference guard.
+- Unit tests for the send queue, covering batch caps, the 10 s timer and backoff ladder, 5 fails → failed, and RATE_LIMITED.
+- Unit tests for the reaction lane, covering ACK/event order and restart.
+- Go tests for the sequencer, which writes pts per user in the same tx, and for getDifference paging, 429 and too-far.
+- e2e for each PR covering its flow: send A, B, C; crash and resend; offline catch-up; a missing message filled in later; receipts; reaction restart.
+
+## 8. Calls made where the diagram is silent (mine, open to correction)
+
+1. **`server_id` type**: the ERD says `text`, but it must sort as "always increasing". I store it as an
+   integer column named `server_id`, to avoid sorting digits as text.
+2. **getDifference page size**: 100 updates per page, which I picked. Message history pages stay at 50 per the diagram.
+3. **getDifference endpoint**: `GET /v1/difference?pts=` on the existing public HTTP API (the same
+   auth as media upload). The socket gateway only signals.
+4. **Update-log retention**: keep 7 days. Past that → "too far behind".
+5. **`pending_reacts` key**: one localStorage key per user and device. On desktop it lives in the renderer's localStorage.
+6. **Extra play columns** (`reaction_played_rev`, `reacts_base_rev`) are kept. The C5 "remember it was played" state needs them.
+7. **Notification (C3)**: OS notifications go through Electron `Notification` on desktop and the web Notification API on the web, only when allowed.
+
+## 9. Left to the builder
+
+- File and module layout inside the existing hexagonal packages.
+- Exact JSON field names on new frames, beyond those the diagram names.
+- Which old tests to delete with the old protocol. A rule that still exists in v1 keeps its assertion.
