@@ -26,6 +26,10 @@ type Messages struct {
 	// outbox (the sweeper). Every notifying commit otherwise takes
 	// Postgres' global notification-queue lock; the default retains the LISTEN/NOTIFY lab.
 	SkipNotify bool
+
+	// beforeCommit, when set (tests only), runs after the pts updates and before COMMIT; an error
+	// from it rolls the whole append back (TestAppendPtsSameTx).
+	beforeCommit func(context.Context, pgx.Tx) error
 }
 
 // NewMessages returns the Conversation Log over p.
@@ -96,8 +100,12 @@ func scanMessageWith(row pgx.Row, extra ...any) (chat.Message, error) {
 //     the transaction, so a failure anywhere after it rolls the number back and the log has no gap.
 //  6. Outbox row (ZL-M2), so the commit also records "this still has to be fanned out".
 //  7. Optional pg_notify, which Postgres delivers only if the transaction commits.
+//  8. Per-user pts (v1, spec §6.1): one update (kind message or recall) in the log of every
+//     active member, read from conv_members inside this tx, returned as Message.Pts. It is LAST
+//     because it locks user_pts rows, and the lock order is content rows first, user_pts last
+//     (appendUpdates). One message is one pts per member (count 1).
 //
-// A dedupe hit (step 1) returns the original message with its original EventSeq.
+// A dedupe hit (step 1) returns the original message with its original EventSeq and Pts.
 //
 // Only after COMMIT returns does the caller ACK. That is "persist before ACK" (§4 detail 3).
 func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message, bool, error) {
@@ -220,12 +228,25 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 			return chat.Message{}, false, err
 		}
 	}
+	members, err := activeMembers(ctx, tx, m.ConvID)
+	if err != nil {
+		return chat.Message{}, false, err
+	}
+	if out.Pts, err = appendUpdates(ctx, tx, updateKindOf(m.Kind), m.ConvID, m.ServerID, members, 1); err != nil {
+		return chat.Message{}, false, err
+	}
+	if s.beforeCommit != nil {
+		if err := s.beforeCommit(ctx, tx); err != nil {
+			return chat.Message{}, false, err
+		}
+	}
 	return out, false, tx.Commit(ctx)
 }
 
 // findDuplicate looks up an earlier message with the same (sender_user, sender_device,
 // client_msg_id) inside tx, so a retry gets the original back. The same key already used in a
-// different conversation is ErrIDReused. The original's EventSeq is read back from its event row.
+// different conversation is ErrIDReused. The original's EventSeq is read back from its event row,
+// and its per-user pts from user_updates.
 // Append calls it twice for recalls: up front, and again after a refused lock, because a concurrent
 // copy may have committed in between.
 func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Message, bool, error) {
@@ -250,6 +271,10 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Mess
 		 WHERE conv_id = $1 AND message_seq = $2 AND kind = 'message_created'`,
 		existing.ConvID, existing.ServerID).Scan(&existing.EventSeq)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return chat.Message{}, false, err
+	}
+	// ... and the same per-user pts (v1).
+	if existing.Pts, err = writtenUpdates(ctx, tx, updateKindOf(existing.Kind), existing.ConvID, existing.ServerID); err != nil {
 		return chat.Message{}, false, err
 	}
 	return existing, true, nil

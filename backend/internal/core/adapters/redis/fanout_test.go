@@ -105,15 +105,16 @@ func next(t *testing.T, ch <-chan *redis.Message) proto.Envelope {
 
 // TestDeliverRoundTrips (ZL-M6 WP4, audit P1): fan-out to a 1,000-member conversation used to
 // make ~3,000 sequential Redis round trips (ZADD, EVALSHA and HGETALL per member). It must now be
-// two pipelines, whatever the size, and still bump every member.
+// two pipelines, whatever the size, and still bump every member. Since v1 the largest group is the
+// 50-member cap (spec §8.13), so that is the size tested: still 150 commands without pipelining.
 func TestDeliverRoundTrips(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	if _, err := f.pg.Exec(ctx, `INSERT INTO conv_members SELECT 77, 'u' || g FROM generate_series(1, 1000) g ON CONFLICT DO NOTHING`); err != nil {
+	if _, err := f.pg.Exec(ctx, `INSERT INTO conv_members SELECT 77, 'u' || g FROM generate_series(1, 50) g ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.pg.Exec(context.Background(), `DELETE FROM conv_members WHERE conv_id = 77`) })
-	for _, u := range []string{"u1", "u500", "u1000"} {
+	for _, u := range []string{"u1", "u25", "u50"} {
 		if err := f.reg.Register(ctx, u, "pc", "cs-a"); err != nil {
 			t.Fatal(err)
 		}
@@ -128,11 +129,11 @@ func TestDeliverRoundTrips(t *testing.T) {
 		t.Fatalf("%d pipelines and %d single commands, want at most 2 and 0", c.pipelines.Load(), c.singles.Load())
 	}
 	if env := next(t, ch); len(env.Targets) != 3 {
-		t.Fatalf("envelope targets %+v, want u1, u500 and u1000", env.Targets)
+		t.Fatalf("envelope targets %+v, want u1, u25 and u50", env.Targets)
 	}
-	items, err := f.ib.List(ctx, "u777", 10)
+	items, err := f.ib.List(ctx, "u37", 10)
 	if err != nil || len(items) != 1 || items[0].LastSeq != 5 {
-		t.Fatalf("u777's inbox = %+v (%v), want conv 77 at #5", items, err)
+		t.Fatalf("u37's inbox = %+v (%v), want conv 77 at #5", items, err)
 	}
 }
 

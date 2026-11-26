@@ -434,7 +434,7 @@ DO $$ BEGIN
     END IF;
 END $$;
 
--- The membership half of registration and the 1,000-member cap. Membership rows come from raw
+-- The membership half of registration and the member cap (50 since v1, spec §8.13; was 1,000). Membership rows come from raw
 -- SQL (internal/load, internal/sim, tests), not from one Go path, so the rule lives where every
 -- insert passes. A BEFORE row trigger registers the user, the conversation and its counter (which
 -- is what lets the FKs above hold), then enforces the cap:
@@ -443,7 +443,7 @@ END $$;
 --     (store.register does the same), so the two can't deadlock on each other.
 --   - active members OTHER than this row are counted, so re-saving an active member, or the seed
 --     INSERT ... ON CONFLICT DO NOTHING that reruns on every migrate, never trips the cap.
---   - at 1,000 the insert (or the un-leave UPDATE) fails with check_violation / 'group_full'.
+--   - at 50 the insert (or the un-leave UPDATE) fails with check_violation / 'group_full'.
 -- One function and one trigger, not two: Postgres fires same-event triggers in name order, and the
 -- cap needs the conversation row to exist, so registration and the cap must be in one body.
 -- On UPDATE the three inserts are no-ops (the rows exist) and only a re-activation is counted.
@@ -460,7 +460,7 @@ BEGIN
     IF NEW.left_at IS NULL THEN
         PERFORM 1 FROM conversations WHERE conv_id = NEW.conv_id FOR UPDATE;
         IF (SELECT count(*) FROM conv_members
-            WHERE conv_id = NEW.conv_id AND user_id <> NEW.user_id AND left_at IS NULL) >= 1000 THEN
+            WHERE conv_id = NEW.conv_id AND user_id <> NEW.user_id AND left_at IS NULL) >= 50 THEN
             RAISE EXCEPTION 'group_full' USING ERRCODE = 'check_violation';
         END IF;
     END IF;
@@ -812,3 +812,38 @@ DO $$ BEGIN
             CHECK (effect IS NULL OR (effect = 'big' AND kind = 'reaction_added'));
     END IF;
 END $$;
+
+-- v1 per-user update log (spec §6.1, §10 F2/F6/G1; Telegram-style pts). Every write a user must
+-- see (a message or recall in one of their conversations, their own READ, a membership change)
+-- takes the next pts in THAT USER's log, in the same transaction as the write, so a client that
+-- knows its pts can ask "what happened since?" (getDifference) and spot a gap in a push.
+--   - user_pts holds each user's last pts. pruned_upto is the highest pts deleted by retention
+--     (F6): a client below it is "too far behind"; a quiet account is never wiped.
+--   - user_updates is the log: one row per (user, write). A write of n items takes ONE range per
+--     user (pts_count = n, pts = the range end, F2b). No payload (F2d): getDifference joins the
+--     current state by (conv_id, server_id). server_id is NULL where there is no message (conv).
+--   - kinds: message, recall, read (my own READ, for my other devices), react, react_read,
+--     conv, member_add, member_remove (G1). Others' DELIVERED/READ receipts are not in the log
+--     (F2a): they are best-effort watermarks.
+--   - (conv_id, server_id, kind) finds a write's rows again: a duplicate SEND returns its pts, and
+--     the outbox sweeper re-reads per-user pts for a redelivery.
+-- Lock order for every writer: sequencer mutex -> content rows -> user_pts rows sorted by user_id,
+-- LAST, just before COMMIT (postgres.appendUpdates).
+CREATE TABLE IF NOT EXISTS user_pts (
+    user_id     text   PRIMARY KEY,
+    pts         bigint NOT NULL DEFAULT 0,
+    pruned_upto bigint NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS user_updates (
+    user_id    text        NOT NULL,
+    pts        bigint      NOT NULL,
+    pts_count  int         NOT NULL CHECK (pts_count > 0),
+    kind       text        NOT NULL CHECK (kind IN ('message', 'recall', 'read', 'react', 'react_read',
+                                                    'conv', 'member_add', 'member_remove')),
+    conv_id    bigint      NOT NULL,
+    server_id  bigint,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, pts)
+);
+CREATE INDEX IF NOT EXISTS user_updates_write ON user_updates (conv_id, server_id, kind);

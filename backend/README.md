@@ -299,7 +299,7 @@ and stop what you don't use.
 `chat load` asks how fast the cluster can go. `chat sim` asks whether it is a good app for 1000 people. Each simulated
 person is a real v2 socket with the client state a chat app keeps (a cursor per conversation, gap detection that
 SYNCs, dedupe, zcli's resend backoff). They live in a social graph rather than one conversation each: 3 000 1-1 chats,
-100 small groups, 10 work groups of 20-50, and one group of 200. Twenty of them can be real DeskFlow chat runtimes.
+100 small groups, 10 work groups of 20-50, and one group of 50 (the v1 member cap). Twenty of them can be real DeskFlow chat runtimes.
 
 ```bash
 scripts/demo.sh up

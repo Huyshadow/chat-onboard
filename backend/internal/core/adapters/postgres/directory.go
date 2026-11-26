@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -16,9 +17,10 @@ import (
 const (
 	// MaxSearchHits caps one search page; the client shows "Top 5 of 38".
 	MaxSearchHits = 20
-	// MaxNewGroupMembers caps the people (besides the creator) a new group starts with. The
-	// conv_members trigger still enforces 1,000 members for everything added later.
-	MaxNewGroupMembers = 100
+	// MaxNewGroupMembers caps the people (besides the creator) a new group starts with: the whole
+	// group is at most chat.MaxGroupMembers (50, spec §8.13), which the conv_members trigger also
+	// enforces for everything added later.
+	MaxNewGroupMembers = chat.MaxGroupMembers - 1
 	// MaxTitleRunes is the longest group title.
 	MaxTitleRunes = 64
 	// maxListed bounds one user's conversation list.
@@ -101,6 +103,8 @@ type CreatedConversation struct {
 	Kind    string
 	Title   string
 	Created bool
+	// Pts is each member's 'conv' update (v1, spec §10 G1); empty when an existing direct chat was opened.
+	Pts map[string]chat.UserPts
 }
 
 func validTitle(t string) bool {
@@ -200,10 +204,16 @@ func (p *Pool) CreateConversation(ctx context.Context, n NewConversation) (Creat
 		FROM unnest($4::text[]) AS u`, id, n.Creator, n.Kind, everyone); err != nil {
 		return CreatedConversation{}, err
 	}
+	// v1 (spec §10 G1): every member's log gets a 'conv' update, so their other devices learn about
+	// the new conversation. Last, as appendUpdates' lock order asks (user_pts after content rows).
+	pts, err := appendUpdates(ctx, tx, UpdateConv, id, 0, everyone, 1)
+	if err != nil {
+		return CreatedConversation{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return CreatedConversation{}, err
 	}
-	return CreatedConversation{ConvID: id, Kind: n.Kind, Title: title, Created: true}, nil
+	return CreatedConversation{ConvID: id, Kind: n.Kind, Title: title, Created: true, Pts: pts}, nil
 }
 
 // ConversationInfo is one row of a user's conversation list. Title is the group's own title, or for

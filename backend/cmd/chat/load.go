@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/tools/load"
 )
 
@@ -32,6 +33,9 @@ func runLoad(ctx context.Context, args []string) error {
 	res := fs.Bool("machine", true, "sample docker stats and the chat processes mid-step")
 	out := fs.String("out", "", "JSON report path (default .run/load-<time>.json)")
 	fs.Parse(args)
+	if *convSize > chat.MaxGroupMembers {
+		return fmt.Errorf("--conv-size %d is above the %d-member cap", *convSize, chat.MaxGroupMembers)
+	}
 
 	var rates []float64
 	for _, s := range strings.Split(*steps, ",") {

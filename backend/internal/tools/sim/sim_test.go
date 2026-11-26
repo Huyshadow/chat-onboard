@@ -45,7 +45,7 @@ func TestGraphIsDeterministicAndEveryoneTalks(t *testing.T) {
 		}
 	}
 	s := a.stats()
-	if s.BigGroup != 200 || s.OneToOne != 3000 || s.Groups != 100+10+1 {
+	if s.BigGroup != 50 || s.OneToOne != 3000 || s.Groups != 100+10+1 {
 		t.Fatalf("graph shape: %+v", s)
 	}
 	if a.convOf(100+int64(len(a.convs))) != nil || a.convOf(99) != nil || a.convOf(100) == nil {

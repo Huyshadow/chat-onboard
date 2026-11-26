@@ -14,16 +14,32 @@ import (
 // resetConvs removes everything a test put in the given conversations, now and again when the test
 // ends. conv_members, conversations and users are NOT truncated between tests (the seed
 // alice/bob/carol must survive), so a test that inserts members or relies on a conversation row
-// being absent starts from a known state and leaves nothing behind: no 1,000-member conversation
+// being absent starts from a known state and leaves nothing behind: no full (50-member) conversation
 // for the next test or package to trip over, and -count=N reruns see the same state.
 func resetConvs(t *testing.T, st fixture, convs ...int64) {
 	t.Helper()
-	wipe := func() {
+	wipe := wipeConvs(t, st, convs...)
+	wipe()
+	t.Cleanup(wipe)
+}
+
+// cleanupConvs is resetConvs without the wipe up front, for conversations the test has just
+// created (CreateConversation draws the id, so it can't be reset before).
+func cleanupConvs(t *testing.T, st fixture, convs ...int64) {
+	t.Helper()
+	t.Cleanup(wipeConvs(t, st, convs...))
+}
+
+// wipeConvs returns the delete that resetConvs and cleanupConvs run.
+func wipeConvs(t *testing.T, st fixture, convs ...int64) func() {
+	return func() {
 		ctx := context.Background()
 		for _, c := range convs {
 			for _, q := range []string{
 				`DELETE FROM outbox WHERE conv_id = $1`,
+				`DELETE FROM user_updates WHERE conv_id = $1`,
 				`DELETE FROM observation_events WHERE conv_id = $1`, // references messages
+				`DELETE FROM message_reactions WHERE conv_id = $1`,  // references messages
 				`DELETE FROM messages WHERE conv_id = $1`,
 				`DELETE FROM conv_members WHERE conv_id = $1`,
 				`DELETE FROM conv_event_counter WHERE conv_id = $1`,
@@ -35,13 +51,11 @@ func resetConvs(t *testing.T, st fixture, convs ...int64) {
 			}
 		}
 	}
-	wipe()
-	t.Cleanup(wipe)
 }
 
 // fillConv adds n active members cap-1..cap-n to conv in one statement. The usernames are fixed
 // (users are never deleted, so a rerun just finds them), and the trigger's cap check runs per row,
-// so filling to exactly 1,000 also proves the 1,000th join is allowed.
+// so filling to exactly the cap (50) also proves the 50th join is allowed.
 func fillConv(t *testing.T, st fixture, conv int64, n int) {
 	t.Helper()
 	if _, err := st.pgx.Exec(context.Background(),
@@ -165,27 +179,16 @@ func TestLeftMemberIsNotMember(t *testing.T) {
 	}
 }
 
-// TestGroupFullAt1000: 1,000 active members is allowed, the 1,001st is refused with the
-// check_violation the store will map to the group_full error code.
-func TestGroupFullAt1000(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	resetConvs(t, st, 4444)
-	fillConv(t, st, 4444, 1000)
-	_, err := st.pgx.Exec(ctx, `INSERT INTO conv_members (conv_id, user_id) VALUES (4444, 'cap-extra')`)
-	wantGroupFull(t, err)
-	if n := count(t, st, `SELECT count(*) FROM conv_members WHERE conv_id = 4444`); n != 1000 {
-		t.Fatalf("members after the refused join = %d, want 1000", n)
-	}
-}
+// The cap itself (50 allowed, the 51st refused) is TestGroupCap50 in updates_test.go; it replaced
+// TestGroupFullAt1000 when v1 lowered the cap (spec §8.13).
 
-// TestGroupFullConcurrentJoins: at 999 members two joins race. The FOR UPDATE on the conversation
+// TestGroupFullConcurrentJoins: at 49 members (one short of the cap) two joins race. The FOR UPDATE on the conversation
 // row serialises them, so the second one counts the first and is refused: exactly one succeeds.
 func TestGroupFullConcurrentJoins(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetConvs(t, st, 4545)
-	fillConv(t, st, 4545, 999)
+	fillConv(t, st, 4545, chat.MaxGroupMembers-1)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
@@ -210,18 +213,18 @@ func TestGroupFullConcurrentJoins(t *testing.T) {
 	if ok != 1 {
 		t.Fatalf("%d of 2 concurrent joins succeeded (errs %v), want exactly 1", ok, errs)
 	}
-	if n := count(t, st, `SELECT count(*) FROM conv_members WHERE conv_id = 4545`); n != 1000 {
-		t.Fatalf("members = %d, want 1000", n)
+	if n := count(t, st, `SELECT count(*) FROM conv_members WHERE conv_id = 4545`); n != chat.MaxGroupMembers {
+		t.Fatalf("members = %d, want %d", n, chat.MaxGroupMembers)
 	}
 }
 
-// TestGroupFullIgnoresLeavers: only ACTIVE members count. When one of 1,000 leaves, a newcomer
-// fits; the leaver cannot then come back, because that would make 1,001 active.
+// TestGroupFullIgnoresLeavers: only ACTIVE members count. When one of 50 leaves, a newcomer
+// fits; the leaver cannot then come back, because that would make 51 active.
 func TestGroupFullIgnoresLeavers(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetConvs(t, st, 4646)
-	fillConv(t, st, 4646, 1000)
+	fillConv(t, st, 4646, chat.MaxGroupMembers)
 	if _, err := st.pgx.Exec(ctx, `UPDATE conv_members SET left_at = now() WHERE conv_id = 4646 AND user_id = 'cap-1'`); err != nil {
 		t.Fatalf("leaving a full group: %v", err)
 	}

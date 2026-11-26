@@ -5,7 +5,7 @@
 // rate, steps until it breaks. `chat sim` asks "is it a good app at this size?":
 //
 //   - A social graph, not a load pattern. Every user is in several 1-1 chats and a few groups,
-//     including one big group, so a message fans out to 1, 5, 40 or 200 devices.
+//     including one big group, so a message fans out to 1, 5, 40 or 50 devices.
 //   - People, not a rate. Each user sends on their own Poisson clock, reads what arrives
 //     (READ → the sender's RECEIPT), sometimes recalls a message or sends a file, goes offline and
 //     comes back (catch-up through INBOX and SYNC), and a share of them reconnect at once, the way
