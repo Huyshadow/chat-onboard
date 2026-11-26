@@ -350,3 +350,11 @@ These override the earlier sections where they conflict. Diagram rules are uncha
 - **G11. List order:** `(server_id NULLS LAST, client_msg_id)`, so unsent rows sit at the bottom.
 - **G12. Receipts:** ✓✓ / seen per member come from `conv_receipts` (F2a), on all my devices.
 - **G13. C-states:** derived by diffing the old vs new reaction snapshot per reactor (add → C2, remove → REACTION REMOVED, badge −1).
+
+## 11. Diagram changes the user decided (26 Nov)
+
+- **D1. +1 overlay:** the +1 is removed when the saved `reaction_rev` ≥ the rev my tap got (from the ACK), or when an event with my `client_react_id` is saved. The server stores `client_react_id → rev`, so a resend that hits "seen id → skip" returns the original rev.
+- **D2. Too far:** clear only the chats whose head moved past my `synced_id`: reset their `history_from`, delete their sent rows, and reload 50 per page. Keep the other chats, the search index and the seen/played state.
+- **D3. Catch-up gate:** only unsent rows recovered after a crash wait for catch-up. New messages are sent right away; dedupe and server_id keep them safe and ordered.
+- **D4 (my call):** keep the 500 ms gap timer and lower server redelivery to 200 ms (F1).
+- **D5 (my call):** "≥ 20 behind" means ≥ 20 updates the server could not write to the socket within 1 s (F5).
