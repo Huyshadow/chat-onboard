@@ -255,6 +255,25 @@ Sender rules: only REACT events save to the DB. The ACK only stops resending and
 5. **`pending_reacts` key**: one localStorage key per user and device. On desktop it lives in the renderer's localStorage.
 6. **Extra play columns** (`reaction_played_rev`, `reacts_base_rev`) are kept. The C5 "remember it was played" state needs them.
 7. **Notification (C3)**: OS notifications go through Electron `Notification` on desktop and the web Notification API on the web, only when allowed.
+8. **A REACT event carries the message's full reaction set at its `rev`.** That is every member's count per react_key. "Apply only if newer rev" then replaces the message's `message_reacts` rows as a whole, so an older event that arrives late (through a gap) can be skipped safely. This matches the ERD: there is no per-row rev, no "cleared" marker row, and only `messages.reaction_rev`. A message has at most 50 members, so the payload stays small. The "too far behind" full list uses the same shape.
+9. **Merged features outside the v1 pages stay** as extra columns and kinds:
+   - attachments/media (`attachment_enc`, `media_id`; this is the `uploading` status)
+   - recall (its own update-log kind `recall`)
+   - encrypted local columns (`body_enc`)
+   - search index
+   - E2EE sealed bodies
+   - reacts-catalogue renderer fields (`renderer`, `sha256`)
+   Dropping any of them would break merged work, which is an anti-goal.
+10. **Receipts in the update log:**
+    - My READ writes one update (kind `read`) to **my own** log, so my other devices get it, and it returns that pts.
+    - Another member's DELIVERED/READ writes a `receipt` update **only to the senders of the messages it covers**, as main's RECEIPT does today.
+    - DELIVERED writes nothing to my own log.
+11. **Reaction unread (C2–C6):**
+    - Stored on the client per message as `reaction_seen_rev` (an extra column, like the play columns).
+    - The badge is per chat: the number of my messages with an unread reaction.
+    - The reaction READ is a `REACT_READ{conv_id, server_id, rev}` frame. The server writes a `react_read` update to my own log only, so my other devices clear it.
+    - The chat's "Mark all read" sends REACT_READ for each one.
+12. **Server schema during the stack:** PRs 2–6 edit `001_init.sql` in place and drop the dev Postgres volume, under the same one-time wipe approval. Nothing outside local dev runs this DB.
 
 ## 9. Left to the builder
 
