@@ -123,6 +123,95 @@ describe('getDifference over HTTP', () => {
     const dropped = await t.api.getDifference(1).catch((e: unknown) => e);
     expect(dropped).toMatchObject({ kind: 'unavailable', status: null, retryable: true });
   });
+
+  it('a final error after a more=true page ends that loop: the next call from the same pts is not a continuation', async () => {
+    const t = client([json({ updates: [], pts: 50, more: true }), json({ code: 'forbidden' }, 401), json({ updates: [], pts: 50, more: false })]);
+    await t.api.getDifference(10);
+    await expect(t.api.getDifference(50)).rejects.toMatchObject({ kind: 'session_ended' });
+    await t.api.getDifference(50);
+    expect(t.calls[1]!.headers['X-Difference-Continue']).toBe('1');
+    expect(t.calls[2]!.headers['X-Difference-Continue']).toBeUndefined();
+  });
+
+  it('a 429 after a more=true page ends that loop too', async () => {
+    const t = client([json({ updates: [], pts: 50, more: true }), limited('1'), json({ updates: [], pts: 50, more: false })]);
+    await t.api.getDifference(10);
+    await t.api.getDifference(50);
+    await t.api.getDifference(50);
+    expect(t.calls[2]!.headers['X-Difference-Continue']).toBeUndefined();
+  });
+
+  it('a retryable failure keeps the loop: the retry is still a continuation', async () => {
+    const t = client([json({ updates: [], pts: 50, more: true }), json({ code: 'retry' }, 503), json({ updates: [], pts: 50, more: false })]);
+    await t.api.getDifference(10);
+    await expect(t.api.getDifference(50)).rejects.toMatchObject({ kind: 'unavailable' });
+    await t.api.getDifference(50);
+    expect(t.calls[2]!.headers['X-Difference-Continue']).toBe('1');
+  });
+
+  it('reset() drops the continue state, for a fresh queue', async () => {
+    const t = client([json({ updates: [], pts: 50, more: true }), json({ updates: [], pts: 50, more: false })]);
+    await t.api.getDifference(10);
+    t.api.reset();
+    await t.api.getDifference(50);
+    expect(t.calls[1]!.headers['X-Difference-Continue']).toBeUndefined();
+  });
+
+  it('404 is final, not retried', async () => {
+    const t = client([json({ code: 'not_found' }, 404)]);
+    const err = await t.api.getDifference(1).catch((e: unknown) => e);
+    expect(err).toMatchObject({ kind: 'not_found', status: 404, retryable: false });
+  });
+
+  it('403 → forbidden, 400 → bad_request, neither retryable', async () => {
+    const t = client([json({ code: 'forbidden' }, 403), json({ code: 'bad_request' }, 400)]);
+    expect(await t.api.getDifference(1).catch((e: unknown) => e)).toMatchObject({ kind: 'forbidden', status: 403, retryable: false });
+    expect(await t.api.getDifference(1).catch((e: unknown) => e)).toMatchObject({ kind: 'bad_request', status: 400, retryable: false });
+  });
+
+  it('a token that cannot be had ends the session without a request', async () => {
+    const t = client([], async () => { throw new Error('refresh failed'); });
+    await expect(t.api.getDifference(1)).rejects.toEqual(new DifferenceError('session_ended', null));
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it('a request that outlives the timeout is unavailable (retryable)', async () => {
+    const api = createDifferenceClient({
+      base: 'http://x', user: 'bob', device: 'pc', timeoutMs: 20,
+      fetch: ((_: unknown, init?: RequestInit) => new Promise<Response>((_r, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason as Error));
+      })) as typeof fetch,
+    });
+    await expect(api.getDifference(1)).rejects.toMatchObject({ kind: 'unavailable', retryable: true });
+  });
+
+  it('a body past the byte cap is refused, not buffered', async () => {
+    const big = 'x'.repeat(4 * 1024 * 1024 + 1);
+    const t = client([() => new Response(big, { status: 200 })]);
+    await expect(t.api.getDifference(1)).rejects.toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('Retry-After above 60 s is clamped to 60 s', async () => {
+    const t = client([limited('120')]);
+    await expect(t.api.getDifference(1)).resolves.toEqual({ retryAfterMs: 60_000 });
+  });
+
+  it('the caller aborting while the body is read rethrows the abort, not unavailable', async () => {
+    const caller = new AbortController();
+    const reason = new Error('caller left');
+    const fetch = ((_: unknown, init?: RequestInit) => {
+      const signal = init!.signal!;
+      const body = new ReadableStream<Uint8Array>({
+        start(c) { c.enqueue(new TextEncoder().encode('{"updates":[')); },
+        pull: () => new Promise<void>((_r, reject) => { signal.addEventListener('abort', () => reject(signal.reason as Error)); }),
+      });
+      return Promise.resolve(new Response(body, { status: 200 }));
+    }) as typeof globalThis.fetch;
+    const api = createDifferenceClient({ base: 'http://x', user: 'bob', device: 'pc', fetch, signal: caller.signal });
+    const pending = api.getDifference(1);
+    setTimeout(() => caller.abort(reason), 10);
+    await expect(pending).rejects.toBe(reason);
+  });
 });
 
 describe('history over HTTP', () => {
@@ -148,6 +237,11 @@ describe('history over HTTP', () => {
     const t = client([json({ conv_id: 3, messages: [] })]);
     await expect(t.api.history(3, 51)).resolves.toEqual({ messages: [], reactions: [], receipts: [] });
     expect(t.calls[0]!.url).toBe('http://127.0.0.1:8001/history?conv_id=3&before=51');
+  });
+
+  it('refuses an invalid page', async () => {
+    const t = client([json({ conv_id: 3, messages: [{ conv_id: 3, server_id: 'one' }] })]);
+    await expect(t.api.history(3)).rejects.toMatchObject({ kind: 'unavailable' });
   });
 
   it('refuses a page for another conversation', async () => {

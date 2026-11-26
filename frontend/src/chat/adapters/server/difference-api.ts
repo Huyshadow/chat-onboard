@@ -18,9 +18,9 @@ const RETRY_AFTER_MAX_MS = 60_000;
 /** SRC/backend proto.HeaderDifferenceContinue: a call after a more=true page, which the server does not rate-limit (F5). */
 export const DIFFERENCE_CONTINUE_HEADER = 'X-Difference-Continue';
 
-export type DifferenceErrorKind = 'bad_request' | 'forbidden' | 'session_ended' | 'unavailable';
+export type DifferenceErrorKind = 'bad_request' | 'forbidden' | 'not_found' | 'session_ended' | 'unavailable';
 
-/** retryable: the same request may be sent again (503 "retry", a timeout, a dropped socket, a broken answer). */
+/** retryable: the same request may be sent again (503 "retry", a timeout, a dropped socket, a broken answer). Every other kind is final. */
 export class DifferenceError extends Error {
   constructor(
     readonly kind: DifferenceErrorKind,
@@ -35,7 +35,8 @@ export class DifferenceError extends Error {
   }
 }
 
-const KIND_BY_STATUS: Record<number, DifferenceErrorKind> = { 400: 'bad_request', 401: 'session_ended', 403: 'forbidden' };
+// 404: no such route on this base (a wrong HELLO_OK.media, an old core): resending cannot help.
+const KIND_BY_STATUS: Record<number, DifferenceErrorKind> = { 400: 'bad_request', 401: 'session_ended', 403: 'forbidden', 404: 'not_found' };
 
 /** One conversation of a too_far snapshot: its head and my read cursor (F6). */
 export interface ConvHead { convId: number; lastServerId: number; readId: number }
@@ -74,6 +75,8 @@ export interface DifferenceApi {
   getDifference(pts: number): Promise<DifferencePage | { retryAfterMs: number }>;
   /** GET /history?conv_id=&before=: up to 50 messages below `before` (the newest when omitted). */
   history(convId: number, before?: number): Promise<HistoryPage>;
+  /** Forgets a more=true page, so the next call starts a new loop: for a fresh inbound queue. */
+  reset(): void;
 }
 
 export interface DifferenceClientOptions {
@@ -119,6 +122,8 @@ export function createDifferenceClient(opts: DifferenceClientOptions): Differenc
     try {
       value = JSON.parse(new TextDecoder().decode(await readCapped(res, MAX_PAGE_BYTES)));
     } catch {
+      // The caller gave up mid-body: theirs to see, exactly as get() rethrows it, not a server failure to retry.
+      if (opts.signal?.aborted) throw opts.signal.reason;
       throw new DifferenceError('unavailable', res.status);
     }
     const parsed = schema.safeParse(value);
@@ -126,27 +131,45 @@ export function createDifferenceClient(opts: DifferenceClientOptions): Differenc
     return parsed.data;
   }
 
+  async function difference(pts: number): Promise<DifferencePage | { retryAfterMs: number }> {
+    const continued = continueFrom === pts;
+    const res = await get(`/difference?pts=${pts}`, continued ? { [DIFFERENCE_CONTINUE_HEADER]: '1' } : {});
+    if (res.status === 429) {
+      await res.body?.cancel();
+      const secs = Number(res.headers.get('Retry-After'));
+      const ms = Number.isFinite(secs) ? secs * 1000 : 0;
+      return { retryAfterMs: Math.min(RETRY_AFTER_MAX_MS, Math.max(RETRY_AFTER_MIN_MS, ms)) };
+    }
+    if (!res.ok) return fail(res);
+    const page = await json(res, DifferenceResult);
+    continueFrom = page.more ? page.pts : null;
+    const tooFar = page.too_far;
+    return {
+      updates: (page.updates ?? []).map(updateFromWire),
+      pts: page.pts,
+      more: page.more,
+      ...(tooFar && { tooFar: { pts: tooFar.pts, convs: (tooFar.convs ?? []).map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id })) } }),
+      receipts: (page.receipts ?? []).map((r) => ({ convId: r.conv_id, user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })),
+    };
+  }
+
   return {
     async getDifference(pts) {
-      const continued = continueFrom === pts;
-      const res = await get(`/difference?pts=${pts}`, continued ? { [DIFFERENCE_CONTINUE_HEADER]: '1' } : {});
-      if (res.status === 429) {
-        await res.body?.cancel();
-        const secs = Number(res.headers.get('Retry-After'));
-        const ms = Number.isFinite(secs) ? secs * 1000 : 0;
-        return { retryAfterMs: Math.min(RETRY_AFTER_MAX_MS, Math.max(RETRY_AFTER_MIN_MS, ms)) };
+      try {
+        const page = await difference(pts);
+        // A 429 ends the loop it answered (a continuation is never limited, so it was a new loop anyway).
+        if (!('updates' in page)) continueFrom = null;
+        return page;
+      } catch (err) {
+        // Only a retryable failure keeps the loop: its retry is still the same continuation. A final error or an abort
+        // ends it, so a later call from the same pts is a new, rate-limited loop.
+        if (!(err instanceof DifferenceError && err.retryable)) continueFrom = null;
+        throw err;
       }
-      if (!res.ok) return fail(res);
-      const page = await json(res, DifferenceResult);
-      continueFrom = page.more ? page.pts : null;
-      const tooFar = page.too_far;
-      return {
-        updates: (page.updates ?? []).map(updateFromWire),
-        pts: page.pts,
-        more: page.more,
-        ...(tooFar && { tooFar: { pts: tooFar.pts, convs: (tooFar.convs ?? []).map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id })) } }),
-        receipts: (page.receipts ?? []).map((r) => ({ convId: r.conv_id, user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })),
-      };
+    },
+
+    reset() {
+      continueFrom = null;
     },
 
     async history(convId, before) {

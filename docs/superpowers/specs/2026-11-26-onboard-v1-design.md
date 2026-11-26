@@ -249,7 +249,7 @@ Sender rules: only REACT events save to the DB. The ACK only stops resending and
 1. **`server_id` type**: the ERD says `text`, but it must sort as "always increasing". I store it as an
    integer column named `server_id`, to avoid sorting digits as text.
 2. **getDifference page size**: 100 updates per page, which I picked. Message history pages stay at 50 per the diagram.
-3. **getDifference endpoint**: `GET /v1/difference?pts=` on the existing public HTTP API (the same
+3. **getDifference endpoint**: `GET /difference?pts=` (and `GET /history?conv_id=&before=`) on the existing public HTTP API (the same
    auth as media upload). The socket gateway only signals.
 4. **Update-log retention**: keep 7 days. Past that → "too far behind".
 5. **`pending_reacts` key**: one localStorage key per user and device. On desktop it lives in the renderer's localStorage.
