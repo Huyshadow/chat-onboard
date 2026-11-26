@@ -58,19 +58,30 @@ export interface MediaClient extends MediaApi {
   getRange(mediaId: string, start: number, end: number): Promise<Uint8Array>;
 }
 
-export function createMediaClient(opts: MediaClientOptions): MediaClient {
+/**
+ * The headers a device's direct HTTP call carries: its identity, and its access token as a Bearer when it has one.
+ * A token that cannot be had rejects with `ended()`. Shared with the getDifference client (difference-api.ts).
+ */
+export function deviceIdentity(
+  opts: { user: string; device: string; token?: () => Promise<string> },
+  ended: () => Error = () => new MediaError('session_ended', null),
+): () => Promise<Record<string, string>> {
   const identity = { 'X-Chat-User': opts.user, 'X-Chat-Device': opts.device };
   const token = opts.token;
-  if (!token) return buildClient(opts, async () => identity);
-  return buildClient(opts, async () => {
+  if (!token) return async () => identity;
+  return async () => {
     let bearer: string;
     try {
       bearer = await token();
     } catch {
-      throw new MediaError('session_ended', null);
+      throw ended();
     }
     return { ...identity, Authorization: `Bearer ${bearer}` };
-  });
+  };
+}
+
+export function createMediaClient(opts: MediaClientOptions): MediaClient {
+  return buildClient(opts, deviceIdentity(opts));
 }
 
 export function createBrowserMediaClient(opts: BrowserMediaClientOptions): MediaApi {
@@ -167,7 +178,7 @@ function buildClient(opts: BrowserMediaClientOptions, identity: () => Promise<Re
 }
 
 /** Reads at most `cap` bytes; a body that runs past it is refused rather than buffered. */
-async function readCapped(res: Response, cap: number): Promise<Uint8Array> {
+export async function readCapped(res: Response, cap: number): Promise<Uint8Array> {
   if (!res.body) return new Uint8Array(0);
   const parts: Uint8Array[] = [];
   let total = 0;

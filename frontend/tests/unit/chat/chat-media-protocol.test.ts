@@ -53,8 +53,8 @@ describe('media base URL policy', () => {
 
 describe('protocol: ZL-M3 fields', () => {
   it('reads HELLO_OK with and without a media URL', () => {
-    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1', media: 'http://127.0.0.1:8001' })).toEqual([FrameType.HelloOK, { node: 'cs-1', media: 'http://127.0.0.1:8001' }]);
-    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1' })).toEqual([FrameType.HelloOK, { node: 'cs-1' }]);
+    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1', media: 'http://127.0.0.1:8001', server_ts: 1 })).toEqual([FrameType.HelloOK, { node: 'cs-1', media: 'http://127.0.0.1:8001', server_ts: 1 }]);
+    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 })).toEqual([FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }]);
   });
 
   it('reads an attachment on DELIVER and SYNC, with an empty body', () => {

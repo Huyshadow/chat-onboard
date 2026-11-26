@@ -53,13 +53,13 @@ function startClient(port: number) {
 }
 
 describe('chat client against a fake CS', () => {
-  it('says HELLO with protocol v4 (v2+ gets session_revoked and token_expired; v4 brings Reaction Framing), syncs history, and goes online on the node it landed on', async () => {
+  it('says HELLO with protocol v5 and pts (v2+ gets session_revoked and token_expired; v4 brings Reaction Framing), syncs history, and goes online on the node it landed on', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'hi' }, { seq: 2, body: 'there' }]]]));
     const port = await server.listen();
     cleanup.push(() => server.close());
     const { engine, states } = startClient(port);
     await until(() => states.some(([s]) => s === 'online'));
-    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 4, user: 'bob', device: 'deskflow-test', token: 'tok' } });
+    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 5, user: 'bob', device: 'deskflow-test', token: 'tok', pts: 0 } });
     expect(states).toContainEqual(['syncing', 'cs-1']);
     expect(engine.convs.get(1)!.cursor).toBe(2);
   });
@@ -105,8 +105,8 @@ describe('chat client against a fake CS', () => {
       open.add(sock);
       sock.on('error', () => undefined);
       sock.once('data', () => {
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       });
     });
     await listen(server);
@@ -139,7 +139,7 @@ describe('chat client against a fake CS', () => {
       open.add(sock);
       sock.on('error', () => undefined);
       sock.once('data', () => {
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
         const header = Buffer.alloc(5);
         header.writeUInt32BE(1_000);
         header[4] = FrameType.Deliver;
@@ -223,7 +223,7 @@ describe('chat client against the fake CS: failures the real CS produces', () =>
       sock.on('error', () => undefined);
       sock.once('data', () => {
         sock.write(encodeFrame(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's', sender: 'alice', body: 'early', ts: 1 }));
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       });
     });
     await listen(server);
@@ -280,7 +280,7 @@ describe('chat client timers', () => {
     const server = await rawServer((sock, n) => {
       sock.once('data', () => {
         if (n === 1) return sock.destroy();
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
         setTimeout(() => sock.destroy(), 120);
       });
     });

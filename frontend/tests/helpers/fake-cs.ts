@@ -40,7 +40,7 @@ export function fakeServer(
         const reply = (t: FrameType, body: unknown) => sock.write(encodeFrame(t, body));
         if (f.type === FrameType.Hello) {
           if (opts.fanout && typeof p.user === 'string') user = p.user;
-          reply(FrameType.HelloOK, opts.media ? { node, media: opts.media } : { node });
+          reply(FrameType.HelloOK, opts.media ? { node, media: opts.media, server_ts: Date.now() } : { node, server_ts: Date.now() });
         }
         if (f.type === FrameType.Ping) reply(FrameType.Pong, {});
         const fail = (kind: 'sync' | 'inbox' | 'send', ref?: string) => {

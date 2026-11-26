@@ -2,7 +2,13 @@ import type { StoredMessage } from '@shared/domain/chat-domain';
 import { backoffDelay } from './backoff';
 
 /** One row of my update log, from a MSG_BATCH push, a getDifference page or an ACK. It covers (pts − ptsCount, pts]. */
-export interface Update { pts: number; ptsCount: number; kind: string; convId: number; serverId?: number; message?: StoredMessage }
+export interface Update {
+  pts: number; ptsCount: number; kind: string; convId: number; serverId?: number; message?: StoredMessage;
+  /** The message's current reacts, every member's count (F8); `message.reactionRev` is their revision. */
+  reactions?: { userId: string; reactKey: string; count: number }[];
+  /** conv, member_add, member_remove: the conversation as it is now. Not in `members` after a member_remove: I left. */
+  conv?: { convId: number; kind: string; title: string | null; members: string[] };
+}
 
 export type Check = 'dup' | 'next' | 'gap';
 

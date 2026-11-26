@@ -11,7 +11,10 @@ import { FrameType } from './frame';
 // v2 adds recall messages, DELIVERED and RECEIPT frames; this client reads an unknown frame type as nothing.
 // v4 (MR-1) adds the multi-react frames and event_seq / reaction fields on messages. It brings v3's sealed
 // (end-to-end encrypted) messages too, which this client cannot open: messageFromWire shows a placeholder.
-export const PROTOCOL_VERSION = 4;
+// v5 (v1/1, spec §6.1): per-user pts. HELLO carries the client's pts, HELLO_OK the server clock and this device's
+// highest accepted client_msg_id (F3), ACK the sender's pts; pushes are MSG_BATCH, a stalled socket gets SYNC_NEEDED,
+// and catch-up is GET /difference over HTTP (difference-api.ts). The server speaks v5 only.
+export const PROTOCOL_VERSION = 5;
 export const SYNC_PAGE_SIZE = 200;
 
 const Seq = z.number().int().nonnegative();
@@ -21,8 +24,15 @@ const Ts = z.number().transform((ts) => (Number.isSafeInteger(ts) && ts >= 0 ? t
 // The server caps a body at MAX_CHAT_BODY bytes, which is never fewer UTF-16 units; only a broken peer sends more.
 const Body = z.string().transform((body) => (body.length > MAX_CHAT_BODY ? body.slice(0, MAX_CHAT_BODY) : body));
 
-export const HelloOK = z.object({ node: z.string().max(128), media: z.string().max(256).optional() });
-export const Ack = z.object({ client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, server_id: Seq, ts: Ts, event_seq: Seq.optional() });
+// server_ts (v5) is always sent; last_client_msg_id only once the device has sent something (F3).
+export const HelloOK = z.object({
+  node: z.string().max(128), media: z.string().max(256).optional(), server_ts: Ts, last_client_msg_id: z.string().max(64).optional(),
+});
+// pts/pts_count (v5): the sender's own update. Absent only when the log rows were already pruned.
+export const Ack = z.object({
+  client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, server_id: Seq, ts: Ts, event_seq: Seq.optional(),
+  pts: Seq.optional(), pts_count: Seq.optional(),
+});
 // The server fills size/mime/sha256 from its own record (ZL-M3 decision 9). mime is still only a label:
 // what renders inline is decided by inlineKind, never by this string.
 export const WireAttachment = z.object({
@@ -50,6 +60,10 @@ export const WireMessage = z.object({
     user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,9}$/),
   })).max(5000).optional(),
   reaction_revision: z.string().regex(/^\d{1,19}$/).optional(),
+  // v2 recall: a recall row names its target; a recalled original has lost its body and attachment.
+  kind: z.string().max(32).optional(),
+  ref_seq: Seq.optional(),
+  recalled: z.boolean().optional(),
 });
 export type WireMessage = z.infer<typeof WireMessage>;
 // from_seq echoes the request, so an answer to the current cursor can be told from a stale one: only the
@@ -67,6 +81,36 @@ export const InboxResult = z.object({
 export const ServerError = z.object({
   code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional(),
   expect: Seq.optional(), retry_after_ms: z.number().int().nonnegative().max(60_000).optional(),
+});
+
+// v5 (v1/1): the update log. SRC/backend internal/contract/proto/messages.go Update, ConvInfo, DifferenceResult,
+// TooFar, ConvHead, HistoryResult, MsgBatchMsg, SyncNeededMsg. pts is the END of the range the write took, pts_count
+// its length: an update covers (pts − pts_count, pts].
+export const DIFFERENCE_PAGE_MAX = 1000;
+export const HISTORY_PAGE_MAX = 50;
+const Pts = z.number().int().nonnegative();
+export const WireConvInfo = z.object({
+  conv_id: ConvId, kind: z.string().max(32), title: z.string().max(1024).nullable(), members: z.array(z.string().max(128)).max(1000).nullable(),
+});
+export const WireUpdate = z.object({
+  pts: Pts.min(1), pts_count: Pts.min(1), kind: z.string().max(32), conv_id: ConvId, server_id: Seq.optional(),
+  message: WireMessage.optional(), conv: WireConvInfo.optional(),
+}).refine((u) => u.pts_count <= u.pts, { message: 'pts_count past pts' });
+export type WireUpdate = z.infer<typeof WireUpdate>;
+// A MSG_BATCH is bounded by MAX_FRAME (the CS splits a batch that would pass it), not by a count.
+export const MsgBatch = z.object({ updates: z.array(WireUpdate).max(20_000) });
+export const SyncNeeded = z.object({ pts: Pts });
+export const WireConvHead = z.object({ conv_id: ConvId, last_server_id: Seq, read_id: Seq });
+export const DifferenceResult = z.object({
+  // The server never sends null, but Go's encoder would for a nil slice: read it as empty.
+  updates: z.array(WireUpdate).max(DIFFERENCE_PAGE_MAX).nullable(),
+  pts: Pts,
+  more: z.boolean(),
+  too_far: z.object({ pts: Pts, convs: z.array(WireConvHead).max(100_000).nullable() }).optional(),
+  receipts: z.array(Receipt).max(100_000).nullish(),
+});
+export const HistoryResult = z.object({
+  conv_id: ConvId, messages: z.array(WireMessage).max(HISTORY_PAGE_MAX).nullable(), receipts: z.array(Receipt).max(1000).nullish(),
 });
 
 // Multi-react (v4). Ids, seqs, counts and revisions are decimal strings, as the harness contract has them.
@@ -117,6 +161,8 @@ export const INBOUND = {
   [FrameType.Event]: WireEvent,
   [FrameType.EventSyncResult]: EventSyncResult,
   [FrameType.ReactsResult]: ReactsResult,
+  [FrameType.MsgBatch]: MsgBatch,
+  [FrameType.SyncNeeded]: SyncNeeded,
 } as const;
 type InboundMap = typeof INBOUND;
 export type InboundFrame = { [K in keyof InboundMap]: [type: K, payload: z.output<InboundMap[K]>] }[keyof InboundMap];

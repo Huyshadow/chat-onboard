@@ -1,4 +1,5 @@
 import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
+import type { Update } from './inbound-queue';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
@@ -27,7 +28,12 @@ export type ChatEvent =
   | { type: 'history'; convId: number; fromSeq?: number; messages: StoredMessage[]; receipts?: Receipt[] }
   | ({ type: 'receipt'; convId: number } & Receipt)
   | { type: 'message'; message: StoredMessage }
-  | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number }
+  // pts/ptsCount (v5): where the message landed in my own update log; the sending device gets no push of it.
+  | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number; pts?: number; ptsCount?: number }
+  // v5: pushed updates of my log, in pts order (MSG_BATCH).
+  | { type: 'msgBatch'; updates: Update[] }
+  // v5: the server dropped pushes up to pts that it could not write; call getDifference from my own pts.
+  | { type: 'syncNeeded'; pts: number }
   | { type: 'sendRejected'; clientMsgId: string; retryable: boolean; retryAfterMs?: number }
   | { type: 'catchUpRejected'; convId?: number; retryable: boolean };
 
@@ -68,10 +74,18 @@ export interface ChatEngineDeps {
   random?: () => number;
 }
 
+/** What HELLO_OK tells a device about itself (v5, spec F3). */
+export interface HelloInfo {
+  /** The server's clock, unix ms: the offset the Page mints client_msg_ids with. */
+  serverTs: number;
+  /** The highest client_msg_id the server accepted from this device; absent if it never sent anything. */
+  lastClientMsgId?: string;
+}
+
 export interface ChatEngine {
   convs: Map<number, ConvState>;
   outbox: Map<string, OutboxEntry>;
-  onConnected(): void;
+  onConnected(hello?: HelloInfo): void;
   onDisconnected(): void;
   handle(event: ChatEvent): void;
   /**

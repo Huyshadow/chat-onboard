@@ -24,6 +24,8 @@ export interface ClientOptions {
   getToken(): Promise<string>;
   user: string;
   device: string;
+  /** How far this device applied its update log (v5), read at every dial and sent in HELLO. Default 0. */
+  pts?: () => number;
   engine: Engine;
   /** media: HELLO_OK's raw media base URL, unvalidated (the runtime applies the loopback policy). */
   onState(state: ConnState, node: string | null, media?: string): void;
@@ -141,7 +143,7 @@ export function createChatClientCore(opts: ClientOptions): ChatClient {
 
     s.on('connect', () => {
       lastFrameAt = Date.now();
-      write(FrameType.Hello, { v: PROTOCOL_VERSION, user: opts.user, device: opts.device, token });
+      write(FrameType.Hello, { v: PROTOCOL_VERSION, user: opts.user, device: opts.device, token, pts: opts.pts?.() ?? 0 });
       helloTimer = setTimeout(() => drop('hello timeout'), helloTimeoutMs);
     });
 
@@ -199,7 +201,8 @@ export function createChatClientCore(opts: ClientOptions): ChatClient {
             if (Date.now() - lastFrameAt > deadMs) drop('no frames from server');
             else write(FrameType.Ping, {});
           }, pingMs);
-          opts.engine.onConnected();
+          const { server_ts: serverTs, last_client_msg_id: lastClientMsgId } = parsed[1];
+          opts.engine.onConnected({ serverTs, ...(lastClientMsgId !== undefined && { lastClientMsgId }) });
           continue;
         }
         // The CS registers the session before it queues HELLO_OK, so a DELIVER can overtake it; SYNC

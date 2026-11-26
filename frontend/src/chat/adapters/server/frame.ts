@@ -30,6 +30,9 @@ export const FrameType = {
   EventSyncResult: 22,
   Reacts: 23,
   ReactsResult: 24,
+  // v5 (v1/1, spec §6.1): pushes of my update log, and "pushes were dropped, call getDifference".
+  MsgBatch: 25,
+  SyncNeeded: 26,
 } as const;
 export type FrameType = (typeof FrameType)[keyof typeof FrameType];
 

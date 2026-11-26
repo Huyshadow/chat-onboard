@@ -293,8 +293,8 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
         see(...frame);
         handle(...frame);
       };
-      chat.onConnected = () => {
-        onConnected();
+      chat.onConnected = (hello) => {
+        onConnected(hello);
         void engine.setOnline(true);
         // The react catalogue: asked for on every connect, kept for the picker and for drawing reacts.
         if (catalogue) deps.send(FrameType.Reacts, {});
