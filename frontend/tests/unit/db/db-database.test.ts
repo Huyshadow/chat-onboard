@@ -63,60 +63,57 @@ describe('chat database', () => {
     } finally { raw.close(); }
   }
 
-  it('upgrades a real encrypted v1 file without changing history, outbox, cursors or IDs', () => {
+  // v1 ERD: any older file is wiped, never migrated (the server is the source of truth).
+  it('wipes a real encrypted v1 file and rebuilds the v7 tables empty', () => {
     createV1();
-    const upgraded = new DatabaseSync(file);
+    const wiped = new DatabaseSync(file);
     try {
-      applySchema(upgraded);
-      expect(upgraded.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
-    } finally { upgraded.close(); }
+      applySchema(wiped);
+      expect(wiped.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 });
+      for (const table of ['messages', 'conv_state', 'outbox', 'ids']) expect(wiped.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+    } finally { wiped.close(); }
     for (let n = 0; n < 2; n++) {
       const db = open();
       try {
-        expect(db.load()).toEqual({
-          convs: [{ convId: 1, cursor: 1, lastSeq: 3, readSeq: 1 }],
-          outbox: [{ clientMsgId: 'c1', convId: 1, body: 'v1 queued', ts: 2, state: 'pending' }],
-          lastClientId: 17,
-          recentRequests: [['00000000-0000-4000-8000-000000000001', 'c1']],
-        });
-        expect(db.messages('alice', { convId: 1, limit: 10 }).messages).toMatchObject([
-          { seq: 1, body: 'v1 history', state: 'sent' },
-          { seq: null, body: 'v1 queued', state: 'pending' },
-        ]);
+        expect(db.load()).toEqual({ convs: [], outbox: [], lastClientId: 0, recentRequests: [] });
+        expect(db.messages('alice', { convId: 1, limit: 10 }).messages).toEqual([]);
       } finally { db.close(); }
     }
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 });
       expect(raw.prepare("SELECT name FROM sqlite_master WHERE name = 'messages_search_order'").get()).toEqual({ name: 'messages_search_order' });
     } finally { raw.close(); }
-    expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
   });
 
-  it('applies the v2 migration on fresh files and preserves drafts on repeated opens', () => {
+  it('keeps a v7 file as it is on reopen: nothing is wiped', () => {
     const db = open();
     db.saveDraft(1, 'fresh');
+    db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
     db.close();
     const again = open();
-    try { expect(again.loadDraft(1)).toEqual({ text: 'fresh' }); }
-    finally { again.close(); }
+    try {
+      expect(again.loadDraft(1)).toEqual({ text: 'fresh' });
+      expect(again.messages('alice', { convId: 1, limit: 10 }).messages).toMatchObject([{ seq: 1, body: 'body 1' }]);
+    } finally { again.close(); }
     const raw = new DatabaseSync(file);
-    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 }); }
+    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 }); }
     finally { raw.close(); }
   });
 
-  it('rolls back an interrupted v2 migration and keeps the v1 file retryable', () => {
+  it('rolls back an interrupted wipe and keeps the old file as it was', () => {
     createV1();
     const raw = new DatabaseSync(file);
-    raw.exec('CREATE TABLE draft_migration (blocker INTEGER)');
+    // A view with a v7 table name makes CREATE TABLE fail after the old tables were dropped.
+    raw.exec('CREATE VIEW account_store AS SELECT 1 AS x');
     expect(() => open()).toThrow();
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
-    expect(raw.prepare("SELECT name FROM sqlite_master WHERE name IN ('drafts', 'draft_tombstones', 'messages_search_order')").all()).toEqual([]);
     expect(raw.prepare('SELECT server_id FROM messages').all()).toEqual([{ server_id: 1 }]);
-    raw.exec('DROP TABLE draft_migration');
+    expect(raw.prepare('SELECT client_msg_id FROM outbox').all()).toEqual([{ client_msg_id: 'c1' }]);
+    raw.exec('DROP VIEW account_store');
     raw.close();
     const retry = open();
-    try { expect(retry.load().lastClientId).toBe(17); }
+    try { expect(retry.load().lastClientId).toBe(0); }
     finally { retry.close(); }
   });
 

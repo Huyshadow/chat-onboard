@@ -2,6 +2,7 @@ import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
 import type { ReactionStorage } from '@chat/application/reaction-storage';
+import type { SyncStorage } from '@chat/application/sync-storage';
 import { rowKey, type MessageReacts as EngineReacts } from '@chat/application/react-rows';
 import type { MessageReacts, ReactChange, StoredMessage } from '@shared/domain/chat-domain';
 import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
@@ -11,8 +12,11 @@ import {
   committed,
   done,
   upgradeChatDb,
+  type AccountRow,
+  type ConvReceiptRow,
   type ConversationRow,
   type ConvRow,
+  type ConvStateRow,
   type MemberRow,
   type MessageReactRow,
   type MessageRow,
@@ -29,6 +33,8 @@ export interface IndexedDbStoreDeps {
   log: Logger;
   /** True: bump `meta.writerEpoch` on open and abort any append or save once a newer holder has bumped it again. */
   fenced?: boolean;
+  /** The user and device this database belongs to: what `account_store` is keyed and filled with. */
+  account?: { userId: string; deviceId: string };
 }
 
 type WriteOutcome = 'ok' | 'fenced' | 'failed' | 'quota';
@@ -36,7 +42,7 @@ type WriteOutcome = 'ok' | 'fenced' | 'failed' | 'quota';
 /** The browser refuses a write it has no room for either at once (the put throws) or when the transaction aborts. */
 const isQuota = (err: unknown) => err instanceof DOMException && err.name === 'QuotaExceededError';
 
-export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionStorage & {
+export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionStorage & SyncStorage & {
   close(): void;
   /** Fires once when another connection (a newer tab, `deleteDatabase`) forces this one closed; never for our own `close()`. */
   onClosed(cb: () => void): () => void;
@@ -45,7 +51,7 @@ export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionStorage & {
 function openDb(idb: IDBFactory, dbName: string, onVersionChange: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = idb.open(dbName, CHAT_DB_VERSION);
-    request.onupgradeneeded = (event) => upgradeChatDb(request.result, event.oldVersion, request.transaction!);
+    request.onupgradeneeded = (event) => upgradeChatDb(request.result, event.oldVersion);
     let abandoned = false;
     request.onblocked = () => {
       abandoned = true;
@@ -73,6 +79,20 @@ const copy = (value: PersistenceSnapshot): PersistenceSnapshot => ({
   outbox: new Map([...value.outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
   ids: { last: value.ids.last, recent: new Map(value.ids.recent) },
 });
+
+/** First write wins: a message already stored under [convId, serverId] is left as it is. */
+function addMessages(messages: IDBObjectStore, batch: StoredMessage[]): void {
+  for (const { reactionRev, ...message } of batch) {
+    // The wire baseline becomes the played revision; the row's own reactionRev starts at 0, as in SQLite.
+    const request = messages.add({ ...message, reactionPlayedRev: reactionRev ?? 0 } satisfies MessageRow);
+    // A duplicate [convId, serverId] is the first-write-wins case, not a failure: keep the transaction alive.
+    request.onerror = (event) => {
+      if (request.error?.name !== 'ConstraintError') return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+  }
+}
 
 /** Puts a conv row without losing the event cursor of the row it replaces. */
 function putConvRow(convs: IDBObjectStore, row: ConvRow): void {
@@ -160,6 +180,7 @@ async function claimWriterEpoch(db: IDBDatabase): Promise<number> {
 /** Browser chat store. Accepted writes share one queue so a later save cannot rewind an append. */
 export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<IndexedDbStore> {
   const { idb, keyRange, dbName, sources, log, fenced = false } = deps;
+  const account = deps.account ?? { userId: '', deviceId: '' };
   const closedListeners = new Set<() => void>();
   let closedExternally = false;
   const db = await openDb(idb, dbName, () => {
@@ -207,17 +228,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       tx = db.transaction(fenced ? ['messages', 'convs', 'meta'] : ['messages', 'convs'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
-      const messages = tx.objectStore('messages');
-      for (const { reactionRev, ...message } of captured.messages) {
-        // The wire baseline becomes the played revision; the row's own reactionRev starts at 0, as in SQLite.
-        const request = messages.add({ ...message, reactionPlayedRev: reactionRev ?? 0 } satisfies MessageRow);
-        // A duplicate [convId, serverId] is the first-write-wins case, not a failure: keep the transaction alive.
-        request.onerror = (event) => {
-          if (request.error?.name !== 'ConstraintError') return;
-          event.preventDefault();
-          event.stopPropagation();
-        };
-      }
+      addMessages(tx.objectStore('messages'), captured.messages);
       putConvRow(tx.objectStore('convs'), { convId: captured.convId, ...captured.proposed });
       await finished;
       return 'ok';
@@ -282,7 +293,15 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const tx = db.transaction(fenced ? [...stores, 'meta'] : stores, 'readwrite', { durability: 'strict' });
       const finished = committed(tx);
       const wasFenced = guardEpoch(tx);
-      const result = work(tx);
+      let result: () => T;
+      try {
+        result = work(tx);
+      } catch (error) {
+        // A put that throws (an uncloneable value) must not leave the requests queued before it to commit.
+        try { tx.abort(); } catch { /* already finished */ }
+        finished.catch(() => undefined);
+        throw error;
+      }
       try {
         await finished;
       } catch (error) {
@@ -344,7 +363,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       let m = out.get(seq);
       if (!m) {
         const row = messages.find((x) => x.serverId === seq);
-        m = { rows: new Map(), cleared: new Map(), baseRev: row?.reactsBaseRev ?? 0, reactionRev: row?.reactionRev ?? 0, playedRev: row?.reactionPlayedRev ?? 0 };
+        m = { rows: new Map(), cleared: new Map(), baseRev: row?.reactsBaseRev ?? 0, reactionRev: row?.reactionRev ?? 0, playedRev: row?.reactionPlayedRev ?? 0, bigRev: 0 };
         out.set(seq, m);
       }
       return m;
@@ -548,6 +567,78 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     },
     reacts() {
       return read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
+    },
+    async applyUpdates(page) {
+      await writeTx(['messages', 'accountStore', 'convState'], (tx) => {
+        // Messages, synced_id and pts are one transaction: if any request throws or fails, none of them is kept.
+        addMessages(tx.objectStore('messages'), page.messages);
+        const states = tx.objectStore('convState');
+        for (const [convId, syncedId] of page.syncedIds) {
+          const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
+          request.onsuccess = () => {
+            const row = request.result;
+            states.put({ convId, syncedId: Math.max(row?.syncedId ?? 0, syncedId), historyFrom: row?.historyFrom ?? null } satisfies ConvStateRow);
+          };
+        }
+        const accounts = tx.objectStore('accountStore');
+        const request = accounts.get(account.userId) as IDBRequest<AccountRow | undefined>;
+        request.onsuccess = () => {
+          const row = request.result;
+          accounts.put({ userId: account.userId, deviceId: row?.deviceId ?? account.deviceId, pts: Math.max(row?.pts ?? 0, page.pts), serverOffset: row?.serverOffset ?? 0 } satisfies AccountRow);
+        };
+        return () => undefined;
+      });
+    },
+    async loadPts() {
+      return (await read('accountStore', (s) => s.get(account.userId) as IDBRequest<AccountRow | undefined>))?.pts ?? 0;
+    },
+    async loadServerOffset() {
+      return (await read('accountStore', (s) => s.get(account.userId) as IDBRequest<AccountRow | undefined>))?.serverOffset ?? 0;
+    },
+    async saveServerOffset(offsetMs) {
+      await writeTx(['accountStore'], (tx) => {
+        const accounts = tx.objectStore('accountStore');
+        const request = accounts.get(account.userId) as IDBRequest<AccountRow | undefined>;
+        request.onsuccess = () => {
+          const row = request.result;
+          accounts.put({ userId: account.userId, deviceId: row?.deviceId ?? account.deviceId, pts: row?.pts ?? 0, serverOffset: offsetMs } satisfies AccountRow);
+        };
+        return () => undefined;
+      });
+    },
+    async loadSyncedIds() {
+      const rows = await read('convState', (s) => s.getAll() as IDBRequest<ConvStateRow[]>);
+      return new Map(rows.filter((r) => r.syncedId > 0).map((r) => [r.convId, r.syncedId]));
+    },
+    async saveReceipts(rows) {
+      await writeTx(['convReceipts'], (tx) => {
+        const store = tx.objectStore('convReceipts');
+        for (const r of rows) {
+          const request = store.get([r.convId, r.userId]) as IDBRequest<ConvReceiptRow | undefined>;
+          request.onsuccess = () => {
+            const old = request.result;
+            // delivered and read only go up; read_at follows read_id, and a null never replaces a real one.
+            store.put({
+              convId: r.convId,
+              userId: r.userId,
+              deliveredId: Math.max(old?.deliveredId ?? 0, r.deliveredId),
+              readId: Math.max(old?.readId ?? 0, r.readId),
+              readAt: old && r.readId <= old.readId ? old.readAt : r.readAt,
+            } satisfies ConvReceiptRow);
+          };
+        }
+        return () => undefined;
+      });
+    },
+    loadReceipts() {
+      return read('convReceipts', (s) => s.getAll() as IDBRequest<ConvReceiptRow[]>);
+    },
+    async clearCacheKeepUnsent() {
+      await writeTx(['messages', 'messageReacts', 'convs', 'convState', 'convReceipts'], (tx) => {
+        for (const name of ['messages', 'messageReacts', 'convs', 'convState', 'convReceipts']) tx.objectStore(name).clear();
+        // The outbox, meta (client ids), members, conversations and the account row stay.
+        return () => { current = { ...current, convs: new Map() }; };
+      });
     },
     close() { db.close(); },
     onClosed(cb) {

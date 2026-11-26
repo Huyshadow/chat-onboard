@@ -58,6 +58,21 @@ export function createIndexedDbBackend(env: { idb: IDBFactory; keyRange: typeof 
       store?.close();
       return connect();
     },
+    async stored(convId) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = env.idb.open(dbName);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      try {
+        const rows = await new Promise<{ serverId: number; body: string }[]>((resolve, reject) => {
+          const req = db.transaction('messages', 'readonly').objectStore('messages').getAll(env.keyRange.bound([convId, 0], [convId, Number.MAX_SAFE_INTEGER]));
+          req.onsuccess = () => resolve(req.result as { serverId: number; body: string }[]);
+          req.onerror = () => reject(req.error);
+        });
+        return rows.map((r) => ({ serverId: r.serverId, body: r.body }));
+      } finally { db.close(); }
+    },
     breakNextWrite() {
       armed.on = true;
     },

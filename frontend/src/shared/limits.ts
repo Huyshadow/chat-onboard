@@ -19,6 +19,8 @@ export const MAX_DAL_CONVS = 10_000;
 export const MAX_DAL_OUTBOX = 10_000;
 export const MAX_DAL_REACTS = 1_000;
 export const MAX_DAL_MEMBERS = 10_000;
+/** conv_receipts rows one load returns (groups hold at most 50 members). */
+export const MAX_DAL_RECEIPTS = 100_000;
 /** Reaction rows on one message (members × reacts) that one read or history set may carry. */
 export const MAX_REACT_ROWS = 5_000;
 

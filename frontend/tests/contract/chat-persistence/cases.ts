@@ -2,9 +2,10 @@
 // Where SQLite and IndexedDB disagree, SQLite is correct and the case or the adapter is wrong, never the DAL.
 import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
+import type { SyncStorage } from '@chat/application/sync-storage';
 import { createPersistenceCoordinator, type AppendBatch, type ChatPersistence, type PersistenceSnapshot } from '@chat/application/persistence';
 
-export type Store = ChatPersistence & ChatHistory;
+export type Store = ChatPersistence & ChatHistory & SyncStorage;
 
 export interface Check {
   equal(actual: unknown, expected: unknown, label: string): void;
@@ -17,7 +18,9 @@ export interface Backend {
   open(): Promise<Store>;
   /** Closes the current store and opens the same data again. */
   reopen(): Promise<Store>;
-  /** The next append or save fails inside the backend. */
+  /** Every stored message of one conversation, whatever the cursor says: `applyUpdates` does not move the cursor. */
+  stored(convId: number): Promise<{ serverId: number; body: string }[]>;
+  /** The next append, save or applyUpdates fails inside the backend. */
   breakNextWrite(): void;
   attachment(): { source: string; name: string; size: number; mime: string };
   /** Both sources resolve to the same bytes. */
@@ -322,6 +325,98 @@ export const CASES: Case[] = [
       check.equal(await s.save(snapshot(meta, [entry('402', { attachment: unknown })])), { ok: false }, 'an unregistered attachment source is refused');
       const after = await (await backend.reopen()).load();
       check.equal([...after.outbox.keys()], ['401'], 'the refused save wrote nothing');
+    },
+  },
+  {
+    name: 'C17 applyUpdates writes msgs, synced_id and pts, and survives a reopen',
+    async run(backend, check) {
+      const s = await backend.open();
+      check.equal(await s.loadPts(), 0, 'a new store is at pts 0');
+      check.equal(await s.loadServerOffset(), 0, 'a new store has no server offset');
+      await s.applyUpdates({ messages: [msg(1, 1), msg(1, 2), msg(2, 1)], syncedIds: new Map([[1, 2], [2, 1]]), pts: 7 });
+      const again = await backend.reopen();
+      check.equal(await again.loadPts(), 7, 'pts is committed');
+      check.equal([...(await again.loadSyncedIds())].sort(([a], [b]) => a - b), [[1, 2], [2, 1]], 'synced_id is committed per conversation');
+      check.equal((await backend.stored(1)).map((m) => m.serverId), [1, 2], 'the messages of conversation 1 are stored');
+      check.equal((await backend.stored(2)).map((m) => m.serverId), [1], 'the messages of conversation 2 are stored');
+    },
+  },
+  {
+    name: 'C18 applyUpdates never lowers pts or synced_id, and keeps the first copy of a message',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1, 'first')], syncedIds: new Map([[1, 5]]), pts: 10 });
+      await s.applyUpdates({ messages: [msg(1, 1, 'second')], syncedIds: new Map([[1, 2]]), pts: 4 });
+      check.equal(await s.loadPts(), 10, 'pts stays at the higher value');
+      check.equal([...(await s.loadSyncedIds())], [[1, 5]], 'synced_id stays at the higher value');
+      check.equal((await backend.stored(1)).map((m) => m.body), ['first'], 'the first body is kept');
+    },
+  },
+  {
+    name: 'C19 a refused applyUpdates changes none of messages, synced_id and pts',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 3 });
+      backend.breakNextWrite();
+      let refused = false;
+      try {
+        await s.applyUpdates({ messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 9 });
+      } catch {
+        refused = true;
+      }
+      check.ok(refused, 'a refused applyUpdates rejects, so the caller keeps pts and retries');
+      const again = await backend.reopen();
+      check.equal(await again.loadPts(), 3, 'pts is unchanged');
+      check.equal([...(await again.loadSyncedIds())], [[1, 1]], 'synced_id is unchanged');
+      check.equal((await backend.stored(1)).map((m) => m.serverId), [1], 'no message of the refused page is stored');
+      await again.applyUpdates({ messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 9 });
+      check.equal(await again.loadPts(), 9, 'the same page applies once the backend recovers');
+    },
+  },
+  {
+    name: 'C20 server offset is saved next to pts and survives applyUpdates',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.saveServerOffset(-1250);
+      await s.applyUpdates({ messages: [], syncedIds: new Map(), pts: 5 });
+      const again = await backend.reopen();
+      check.equal(await again.loadServerOffset(), -1250, 'the offset is kept');
+      check.equal(await again.loadPts(), 5, 'pts is kept beside it');
+    },
+  },
+  {
+    name: 'C21 receipts only go up',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 5, readId: 3, readAt: 100 }]);
+      await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 4, readId: 2, readAt: null }]);
+      check.equal(await (await backend.reopen()).loadReceipts(), [{ convId: 1, userId: 'bob', deliveredId: 5, readId: 3, readAt: 100 }], 'delivered and read keep the higher value and the real read_at');
+    },
+  },
+  {
+    name: 'C22 clearCacheKeepUnsent empties messages, conv_state and conv_receipts and keeps the outbox',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.save(snapshot({ 1: { cursor: 1, lastSeq: 1, readSeq: 0 } }, [entry('701', { body: 'unsent' })], { last: 8, recent: new Map() }));
+      await s.append(batch(1, [msg(1, 1)], 1));
+      await s.applyUpdates({ messages: [msg(1, 2), msg(2, 1)], syncedIds: new Map([[1, 2], [2, 1]]), pts: 12 });
+      await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 2, readId: 1, readAt: 5 }]);
+      await s.saveServerOffset(77);
+      await s.clearCacheKeepUnsent();
+      // Reads that go to the database answer right away; load() is the snapshot taken at open, so it is read after a reopen.
+      check.equal([...(await s.loadSyncedIds())], [], 'conv_state is empty');
+      check.equal(await s.loadReceipts(), [], 'conv_receipts is empty');
+      const again = await backend.reopen();
+      check.equal(await backend.stored(1), [], 'conversation 1 history is gone');
+      check.equal(await backend.stored(2), [], 'conversation 2 history is gone');
+      check.equal([...(await again.loadSyncedIds())], [], 'conv_state stays empty after a reopen');
+      check.equal(await again.loadReceipts(), [], 'conv_receipts stays empty after a reopen');
+      const loaded = plain(await again.load());
+      check.equal(loaded.outbox.map((e) => e.clientMsgId), ['701'], 'the outbox stays');
+      check.equal(loaded.last, 8, 'the last client id stays');
+      check.equal(loaded.convs, [], 'no conversation state is left');
+      check.equal(await again.loadPts(), 12, 'the account row stays');
+      check.equal(await again.loadServerOffset(), 77, 'the server offset stays');
     },
   },
 ];

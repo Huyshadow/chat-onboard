@@ -35,6 +35,27 @@ export interface StoredMessage {
   reactionRev?: number;
 }
 
+/**
+ * What one inbound page (a push, a getDifference page or an ACK) writes. Messages, `synced_id` per conversation and
+ * `pts` are saved in ONE transaction: if any write fails none of the three changes (spec F4).
+ */
+export interface SyncPage {
+  messages: StoredMessage[];
+  /** conv_id -> synced_id: the highest server_id with no gap below it. Never lowered by the store. */
+  syncedIds: Map<number, number>;
+  /** Never lowered by the store: the stored pts is max(stored, page.pts). */
+  pts: number;
+}
+
+/** One member's `conv_receipts` row. My own row holds my `readId`. `delivered` and `read` only go up. */
+export interface ReceiptRow {
+  convId: number;
+  userId: string;
+  deliveredId: number;
+  readId: number;
+  readAt: number | null;
+}
+
 export interface OutboxAttachment {
   /** Opaque, session-scoped identifier; file mechanics stay in the chat adapter. */
   source: string;

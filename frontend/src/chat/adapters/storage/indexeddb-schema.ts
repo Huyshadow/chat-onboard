@@ -1,9 +1,8 @@
-// The browser chat store's IndexedDB layout. Versioned like the settings migrations:
-// one step per version, never edited once shipped.
+// The browser chat store's IndexedDB layout. A version bump wipes the old database, no migration.
 
 import type { ConversationRecord, MemberRecord, ReactRecord, StoredMessage } from '@shared/domain/chat-domain';
 
-export const CHAT_DB_VERSION = 4;
+export const CHAT_DB_VERSION = 5;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -55,38 +54,53 @@ export type ConversationRow = ConversationRecord;
 
 export type ReactRow = ReactRecord;
 
+/** v5 `account_store`: one row per database. `pts` only goes up; `serverOffset` is the server clock minus the device clock, in ms. */
+export interface AccountRow {
+  userId: string;
+  deviceId: string;
+  pts: number;
+  serverOffset: number;
+}
+
+/** v5 `conv_state`: `syncedId` is the highest server_id with no gap below it; `historyFrom` is the oldest server_id loaded (null: none yet). */
+export interface ConvStateRow {
+  convId: number;
+  syncedId: number;
+  historyFrom: number | null;
+}
+
+/** v5 `conv_receipts`; my own row holds my `readId`. */
+export interface ConvReceiptRow {
+  convId: number;
+  userId: string;
+  deliveredId: number;
+  readId: number;
+  readAt: number | null;
+}
+
 export type MetaRow =
   | { k: 'lastClientId'; v: number }
   | { k: 'recentRequests'; v: [string, string][] }
   | { k: 'writerEpoch'; v: number };
 
-/** `tx` is the open request's versionchange transaction (`request.transaction`), used by steps that rewrite rows. */
-export function upgradeChatDb(db: IDBDatabase, oldVersion: number, tx: IDBTransaction): void {
-  if (oldVersion < 1) {
-    db.createObjectStore('messages', { keyPath: ['convId', 'serverId'] });
-    db.createObjectStore('convs', { keyPath: 'convId' });
-    db.createObjectStore('outbox', { keyPath: 'clientMsgId' });
-    db.createObjectStore('meta', { keyPath: 'k' });
-  }
-  if (oldVersion < 2) {
-    db.createObjectStore('conversations', { keyPath: 'convId' });
-    db.createObjectStore('reacts', { keyPath: 'reactId' });
-  }
-  if (oldVersion < 3) {
-    db.createObjectStore('messageReacts', { keyPath: ['convId', 'seq', 'userId', 'reactKey'] });
-    db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
-  }
-  if (oldVersion < 4) {
-    // Reactions already stored count as played, so an upgrade never plays old reactions.
-    const cursorRequest = tx.objectStore('messages').openCursor();
-    cursorRequest.onsuccess = () => {
-      const cursor = cursorRequest.result;
-      if (!cursor) return;
-      const row = cursor.value as MessageRow;
-      cursor.update({ ...row, reactionPlayedRev: row.reactionRev ?? 0 } satisfies MessageRow);
-      cursor.continue();
-    };
-  }
+/**
+ * v5 is the v1 ERD. Any older database is wiped (every store deleted, none migrated): the server is the source of
+ * truth and the client reloads through getDifference. The legacy stores (`convs`, `meta`, `reacts`) stay until the
+ * engine moves to the new ones.
+ */
+export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
+  if (oldVersion > 0) for (const name of Array.from(db.objectStoreNames)) db.deleteObjectStore(name);
+  db.createObjectStore('messages', { keyPath: ['convId', 'serverId'] });
+  db.createObjectStore('convs', { keyPath: 'convId' });
+  db.createObjectStore('outbox', { keyPath: 'clientMsgId' });
+  db.createObjectStore('meta', { keyPath: 'k' });
+  db.createObjectStore('conversations', { keyPath: 'convId' });
+  db.createObjectStore('reacts', { keyPath: 'reactId' });
+  db.createObjectStore('messageReacts', { keyPath: ['convId', 'seq', 'userId', 'reactKey'] });
+  db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
+  db.createObjectStore('accountStore', { keyPath: 'userId' });
+  db.createObjectStore('convState', { keyPath: 'convId' });
+  db.createObjectStore('convReceipts', { keyPath: ['convId', 'userId'] });
 }
 
 export function done<T>(request: IDBRequest<T>): Promise<T> {

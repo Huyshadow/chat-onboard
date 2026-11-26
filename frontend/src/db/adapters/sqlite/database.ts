@@ -12,6 +12,7 @@ import {
   type OutboxEntry,
   type StoredMessage,
 } from '@shared/ipc/dal';
+import type { ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import { MAX_DAL_CONVS, MAX_DAL_OUTBOX } from '@shared/limits';
 import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
@@ -31,6 +32,16 @@ export interface ChatDatabase {
   loadDraft(convId: number): { text: string };
   saveDraft(convId: number, text: string): { saved: true };
   clearDrafts(): void;
+  /** v1 ERD: messages, `synced_id` and `pts` of one inbound page in ONE transaction; none of the three changes if any write throws. */
+  applyUpdates(page: SyncPage): void;
+  loadPts(): number;
+  loadServerOffset(): number;
+  saveServerOffset(offsetMs: number): void;
+  loadSyncedIds(): Map<number, number>;
+  saveReceipts(rows: ReceiptRow[]): void;
+  loadReceipts(): ReceiptRow[];
+  /** Empties messages, conv_state, conv_receipts (and the reaction rows of the dropped messages); keeps the outbox, drafts and the account row. */
+  clearCacheKeepUnsent(): void;
   /** Frames, event cursors and the offline caches (schema v4). */
   reactions: SqliteReactionStore;
   checkpoint(): void;
@@ -103,8 +114,15 @@ function verifyCanary(db: DatabaseSync, key: Buffer): void {
   throw new KeyMismatchError();
 }
 
-export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger }): ChatDatabase {
+/** The user and device this file belongs to: what `account_store` is keyed and filled with. */
+export interface DbAccount {
+  userId: string;
+  deviceId: string;
+}
+
+export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger; account?: DbAccount }): ChatDatabase {
   const { key, log } = opts;
+  const account: DbAccount = opts.account ?? { userId: '', deviceId: '' };
   const lifetime = new AbortController();
   const db = new DatabaseSync(opts.file);
   try {
@@ -136,6 +154,26 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
     'SELECT client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM outbox ORDER BY position LIMIT ?',
   );
   const selectId = db.prepare('SELECT v FROM ids WHERE k = ?');
+  // account_store: one row per file. pts only goes up (spec F4); the server offset is replaced.
+  const upsertPts = db.prepare(
+    'INSERT INTO account_store (user_id, device_id, pts) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET pts = MAX(pts, excluded.pts)',
+  );
+  const upsertOffset = db.prepare(
+    'INSERT INTO account_store (user_id, device_id, pts, server_offset) VALUES (?, ?, 0, ?) ON CONFLICT (user_id) DO UPDATE SET server_offset = excluded.server_offset',
+  );
+  const selectAccount = db.prepare('SELECT pts, server_offset FROM account_store WHERE user_id = ?');
+  const raiseSynced = db.prepare(
+    'INSERT INTO conv_state (conv_id, synced_id) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET synced_id = MAX(synced_id, excluded.synced_id)',
+  );
+  const selectSynced = db.prepare('SELECT conv_id, synced_id FROM conv_state WHERE synced_id > 0 ORDER BY conv_id');
+  const upsertReceipt = db.prepare(
+    `INSERT INTO conv_receipts (conv_id, user_id, delivered_id, read_id, read_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (conv_id, user_id) DO UPDATE SET
+       delivered_id = MAX(delivered_id, excluded.delivered_id),
+       read_at = CASE WHEN excluded.read_id > read_id THEN excluded.read_at ELSE read_at END,
+       read_id = MAX(read_id, excluded.read_id)`,
+  );
+  const selectReceipts = db.prepare('SELECT conv_id, user_id, delivered_id, read_id, read_at FROM conv_receipts ORDER BY conv_id, user_id');
   const selectMessageMedia = db.prepare(
     'SELECT conv_id, server_id, attachment_enc FROM messages WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
   );
@@ -197,6 +235,15 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
   function readId(k: string): string | undefined {
     return (selectId.get(k) as { v: string } | undefined)?.v;
+  }
+
+  function applyUpdates(page: SyncPage): void {
+    // pts and synced_id go first: a throw from any later write must roll all of it back, and the tests rely on that order.
+    transaction(() => {
+      upsertPts.run(account.userId, account.deviceId, page.pts);
+      for (const [convId, syncedId] of page.syncedIds) raiseSynced.run(convId, syncedId);
+      for (const m of page.messages) storeMessage(m);
+    });
   }
 
   log.info('db.opened');
@@ -267,6 +314,41 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger 
 
     saveState(snapshot) {
       transaction(() => writeState(snapshot));
+    },
+
+    applyUpdates,
+
+    loadPts() {
+      return (selectAccount.get(account.userId) as { pts: number } | undefined)?.pts ?? 0;
+    },
+
+    loadServerOffset() {
+      return (selectAccount.get(account.userId) as { server_offset: number } | undefined)?.server_offset ?? 0;
+    },
+
+    saveServerOffset(offsetMs) {
+      upsertOffset.run(account.userId, account.deviceId, offsetMs);
+    },
+
+    loadSyncedIds() {
+      return new Map((selectSynced.all() as { conv_id: number; synced_id: number }[]).map((r) => [r.conv_id, r.synced_id]));
+    },
+
+    saveReceipts(rows) {
+      transaction(() => {
+        for (const r of rows) upsertReceipt.run(r.convId, r.userId, r.deliveredId, r.readId, r.readAt);
+      });
+    },
+
+    loadReceipts() {
+      return (selectReceipts.all() as { conv_id: number; user_id: string; delivered_id: number; read_id: number; read_at: number | null }[])
+        .map((r) => ({ convId: r.conv_id, userId: r.user_id, deliveredId: r.delivered_id, readId: r.read_id, readAt: r.read_at }));
+    },
+
+    clearCacheKeepUnsent() {
+      transaction(() => {
+        db.exec('DELETE FROM messages; DELETE FROM conv_state; DELETE FROM conv_receipts; DELETE FROM message_reacts');
+      });
     },
 
     conversations() {
