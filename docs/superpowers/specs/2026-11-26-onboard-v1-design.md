@@ -288,3 +288,65 @@ Sender rules: only REACT events save to the DB. The ACK only stops resending and
 - File and module layout inside the existing hexagonal packages.
 - Exact JSON field names on new frames, beyond those the diagram names.
 - Which old tests to delete with the old protocol. A rule that still exists in v1 keeps its assertion.
+
+## 10. Design review fixes (26 Nov; independent review against Zalo PC)
+
+These override the earlier sections where they conflict. Diagram rules are unchanged unless §11 says the user decided.
+
+**F1. Push order.**
+- The CS keeps a per-session reorder buffer keyed by pts. It holds an out-of-order update up to 200 ms waiting for the missing pts, then flushes.
+- The outbox sweeper grace drops from 500 ms to 200 ms, so a redelivered push lands before the client's 500 ms gap timer.
+- Test: 2 cores × 2 conversations × 1 user → no getDifference.
+
+**F2. Server write cost and locking.**
+- (a) Other members' DELIVERED/READ are **not** in the pts log. They are pushed best-effort as idempotent watermarks, and getDifference/history return the current `conv_receipts` state for the conversations they touch. My own READ stays in my log (the diagram's "READ … returns pts"). This replaces §8.10.
+- (b) A SEND_BATCH takes **one pts range per user** (`pts_count = n`), not one pts per message.
+- (c) The global lock order is: conversation sequencer mutex → content rows (message, receipt) → `user_pts` rows sorted by user_id, last, just before COMMIT.
+- (d) `user_updates` stores no payload; getDifference joins current state.
+- Concurrency test: send + react + recall + receipt on overlapping members, no deadlock. Measure append p99 with 10 groups of 50 that share members.
+
+**F3. clientMsgId reuse after a crash.**
+- `HELLO_OK` carries the server time and this device's highest accepted `client_msg_id`. The server offset is saved in `account_store`.
+- `ENGINE_READY` carries `last = max(DB, server)`. The Page mints ids for held messages only after it.
+- A DUP whose conv_id or body hash differs from the original → `REJECTED id_reused`, never "sent".
+
+**F4. Inbound queue keeps `committedPts` and `pendingPts`.**
+- On a failed save, rewind to `committedPts`, drop the applied-ahead map, and getDifference again.
+- `pts = max(current, page.pts)`, so pts never moves backwards.
+- Test: apply(106) fails while apply(107) is queued → 106 is not lost.
+
+**F5. SYNC_NEEDED and getDifference sizing.**
+- SYNC_NEEDED fires when ≥ 20 updates have stayed unwritten to the socket for > 1 s (writer stalled), not when the queue length is 20. ACK, ERROR and receipt frames are never dropped.
+- getDifference pages hold ≤ 1000 updates or 512 KB (replaces §8.2's 100).
+- `more` continuation pages of the same loop are not rate-limited.
+- pts = 0 (a new device) goes straight to the too_far snapshot.
+
+**F6. Retention.**
+- `user_pts.pruned_upto` is tracked. too_far only when `client_pts < pruned_upto`, so a quiet account is never wiped.
+- Prune **by pts** below the cutoff pts of the 7-day mark, never by `created_at`.
+- The too_far snapshot reads `pts` and the conversation heads in one REPEATABLE READ tx.
+
+**F7. Reacting to a message that isn't ACKed yet.** Taps on a message with `server_id NULL` stay in A4 until the message is ACKed (client-side gate). This replaces "the server maps it to its server_id".
+
+**F8. History and too_far keep reaction state.**
+- History and too_far rows carry reactions + `reaction_rev`. Rows loaded from history set `reaction_seen_rev = reaction_rev`, so nothing replays.
+- A REACT event for a message not stored locally is skipped; history brings it later.
+
+**F9.**
+- When v1/2 removes `outbox`, `clearCacheKeepUnsent` becomes `DELETE … WHERE status = 'sent'`.
+- A pts gap of any kind holds `synced_id` for every conversation. That is safe; it can delay DELIVERED by up to the gap fill.
+
+**Gaps filled (mine):**
+- **G1. Conversation and membership updates:** update kinds `conv`, `member_add`, `member_remove`. A new member's history starts at the join server_id. Kicked → the device stops receiving and the chat shows read-only.
+- **G2. Logout:** stop the Engine, close the DB (one file per user), clear the user-scoped localStorage keys (`pending_reacts`).
+- **G3. Revoked device:** HTTP 401 / `device_revoked` / `session_revoked` → stop all queues, keep rows, go to the login state.
+- **G4. Attachments:** text batches skip `uploading` rows. The attachment is sent when its upload finishes, so it gets a later server_id (Zalo-like). An upload that fails 5 times → `failed`.
+- **G5. Recall:** recall is a new row (kind `recall`) pointing at its target (Zalo 26.11.10). Applying it marks the target recalled and lowers unread if the target was unread.
+- **G6. Unread:** unread = count of others' messages with server_id > my `read_id`. It is recomputed in the same tx as every apply.
+- **G7. History paging:** writes only `history_from`, never `synced_id` or pts.
+- **G8. A core killed between COMMIT and fan-out:** the sweeper redelivers, and the F1 reorder buffer plus pts dedupe handle it. Test it.
+- **G9. Web device_id:** stable per browser profile (stored in IDB), not per tab.
+- **G10. Storage full on receive:** stop retrying and show "Storage full".
+- **G11. List order:** `(server_id NULLS LAST, client_msg_id)`, so unsent rows sit at the bottom.
+- **G12. Receipts:** ✓✓ / seen per member come from `conv_receipts` (F2a), on all my devices.
+- **G13. C-states:** derived by diffing the old vs new reaction snapshot per reactor (add → C2, remove → REACTION REMOVED, badge −1).
