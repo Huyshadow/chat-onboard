@@ -228,9 +228,13 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
         if (page.more || again) { startDifference(); return; }
         inFlight = false;
         if (ahead.size > 0) {
-          // A hole left over from the loop is timed from now.
-          let highestStart = 0;
-          for (const start of ahead.keys()) highestStart = Math.max(highestStart, start);
+          // A hole left over from the loop asks now when ≥ FAR_GAP are missing, else it is timed from now.
+          let lowestStart = Infinity, highestStart = 0;
+          for (const start of ahead.keys()) {
+            lowestStart = Math.min(lowestStart, start);
+            highestStart = Math.max(highestStart, start);
+          }
+          if (lowestStart - committedPts >= FAR_GAP) { startDifference(); return; }
           armHole(highestStart);
           owedCaughtUp = true;
           return;

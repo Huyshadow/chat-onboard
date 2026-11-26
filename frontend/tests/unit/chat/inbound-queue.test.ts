@@ -462,6 +462,15 @@ describe('inbound queue', () => {
     advance(GAP_MS * 4);
     expect(differences).toHaveLength(2);
   });
+
+  it('a far hole left when a loop ends asks now, not after the timer', async () => {
+    const { queue, differences, caughtUp } = setup(100);
+    queue.trigger('login');
+    await queue.push([upd(145)]);
+    await queue.difference({ updates: Array.from({ length: 20 }, (_, i) => upd(101 + i)), pts: 120, more: false });
+    expect(differences.map((d) => d.pts)).toEqual([100, 120]);
+    expect(caughtUp).toEqual([]);
+  });
 });
 
 const BACKOFF_WAIT_ALL = 60_000;
