@@ -307,6 +307,20 @@ describe('engine: getDifference outcomes', () => {
     expect(t.sent).toContainEqual({ type: 'read', convId: 1, upToSeq: 40 });
   });
 
+  it('an account with an empty log (too_far at pts 0 for pts 0) is caught up at once, not asked again forever', async () => {
+    const t = setup();
+    const snap = { pts: 0, convs: [{ convId: 1, lastServerId: 0, readId: 0 }] };
+    t.answers.push({ ...page([], 0), tooFar: snap }, { ...page([], 0), tooFar: snap });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    t.clock.advance(5_000);
+    await flush();
+    // The snapshot named the pts that was asked: nothing is newer, so the new loop has nothing to fetch.
+    expect(t.asked).toEqual([0]);
+    expect(t.tooFar).toEqual([{ ...snap, cleared: [] }]);
+    expect(t.phases.at(-1)).toBe('online');
+  });
+
   it('a too_far snapshot whose save fails is asked again; nothing is cleared in memory', async () => {
     let fail = true;
     const t = setup({ apply: (p) => (p.snapshot && fail ? (fail = false, Promise.reject(new Error('busy'))) : Promise.resolve()) });
@@ -335,6 +349,15 @@ describe('engine: getDifference outcomes', () => {
     await flush();
     expect(t.asked).toEqual([0]);
     expect(t.applied).toHaveLength(1);
+  });
+
+  it('a chat with no receipt from the others yet reads as nothing delivered ("Sent"); an unknown chat has none', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([upd(1, 5, 1)], 1));
+    await flush();
+    expect(t.engine.receipts(5)).toEqual({ deliveredSeq: 0, readSeq: 0 });
+    expect(t.engine.receipts(6)).toBeNull();
   });
 
   it('page receipts are kept and shown', async () => {

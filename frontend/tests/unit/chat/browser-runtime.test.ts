@@ -493,6 +493,21 @@ describe('browser runtime', () => {
     for (const m of rows) expect(m.requestKey).toBe('req-1');
   });
 
+  it('a hole filled later by getDifference reaches the page, below rows it already has', async () => {
+    const t = await setup();
+    const a = t.peer();
+    t.attach(a);
+    await waitFor(() => a.statuses().includes('online'), 'status online');
+    t.server.push(1, 1, 'one');
+    await waitFor(() => viewOf(a.posted).length === 1, 'the first message');
+    // 2 is lost on the way; 3 arrives and is shown at once, then the gap timer fetches 2.
+    t.server.hold(1, 2, 'two');
+    t.server.push(1, 3, 'three');
+    await waitFor(() => viewOf(a.posted).some((m) => m.body === 'three'), 'the message above the hole');
+    await waitFor(() => viewOf(a.posted).some((m) => m.body === 'two'), 'the filled hole', 3000);
+    expect(viewOf(a.posted).map((m) => m.seq).sort((x, y) => x! - y!)).toEqual([1, 2, 3]);
+  });
+
   it('a reload keeps history', async () => {
     const t = await setup();
     const a = t.peer();

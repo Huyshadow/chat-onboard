@@ -110,14 +110,17 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       getDifference: (from) => { if (q === queue) fetchDifference(q, from); },
       schedule,
       ...(deps.random && { random: deps.random }),
-      onCaughtUp() {
-        if (q !== queue || stopped || !isCurrent()) return;
-        gateOpen = true;
-        if (connected) phase('online');
-        pumpAll();
-      },
+      onCaughtUp: () => caughtUp(q),
     }, pts);
     return q;
+  }
+
+  /** A getDifference loop ended caught up (or nothing newer exists): the D3 gate opens and the phase is online. */
+  function caughtUp(q: InboundQueue) {
+    if (q !== queue || stopped || !isCurrent()) return;
+    gateOpen = true;
+    if (connected) phase('online');
+    pumpAll();
   }
   let queue: InboundQueue = newQueue(initial?.pts ?? 0);
 
@@ -148,7 +151,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     if (!api) { q.differenceFailed(); return; }
     armIdle();
     api.getDifference(pts).then(
-      (result) => { if (q === queue) void takeDifference(q, result); },
+      (result) => { if (q === queue) void takeDifference(q, result, pts); },
       (err: unknown) => {
         if (stopped || !isCurrent() || q !== queue) return;
         if (!isFinalKind(err)) { q.differenceFailed(); return; }
@@ -158,10 +161,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     );
   }
 
-  async function takeDifference(q: InboundQueue, result: DifferencePageIn | { retryAfterMs: number }) {
+  async function takeDifference(q: InboundQueue, result: DifferencePageIn | { retryAfterMs: number }, asked: number) {
     if (stopped || !isCurrent()) return;
     if ('retryAfterMs' in result) { q.differenceFailed(result.retryAfterMs); return; }
-    if (result.tooFar) { await takeTooFar(q, result.tooFar); return; }
+    if (result.tooFar) { await takeTooFar(q, result.tooFar, asked); return; }
     takeReceipts(result.receipts);
     await q.difference({ updates: result.updates, pts: result.pts, more: result.more });
   }
@@ -170,9 +173,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
    * too_far (spec F6, §11 D2): one transaction saves pts as given (it may go down) and the heads; the store clears only
    * the chats whose head moved past my synced_id (their sent rows, history_from back to NULL), keeps the outbox and
    * drafts, and sets my read id. Then a fresh queue continues from the snapshot pts as a new getDifference loop. A save
-   * that fails leaves everything as it was and the same queue asks again with backoff.
+   * that fails leaves everything as it was and the same queue asks again with backoff. A snapshot whose pts is the one
+   * that was asked (an account whose log is still empty: the server answers pts 0 with too_far) has nothing newer to
+   * fetch, so the new queue is caught up at once; asking again would get the same snapshot forever.
    */
-  async function takeTooFar(q: InboundQueue, snap: { pts: number; convs: ConvHeadIn[] }) {
+  async function takeTooFar(q: InboundQueue, snap: { pts: number; convs: ConvHeadIn[] }, asked: number) {
     const cleared = snap.convs.filter((h) => h.lastServerId > (syncedIds.get(h.convId) ?? 0)).map((h) => h.convId);
     try {
       await deps.applyUpdates({ messages: [], syncedIds: new Map(), pts: snap.pts, snapshot: true, heads: snap.convs });
@@ -197,7 +202,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     queue = newQueue(snap.pts);
     for (const h of snap.convs) deps.changed(h.convId);
     deps.tooFar?.({ pts: snap.pts, convs: snap.convs, cleared });
-    queue.trigger('login');
+    if (snap.pts === asked) caughtUp(queue);
+    else queue.trigger('login');
   }
 
   /**
@@ -673,7 +679,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
     receipts(convId) {
       const p = peers.get(convId);
-      return p ? { ...p } : null;
+      if (p) return { ...p };
+      // A chat this device holds with no receipt row from the others yet: they have delivered nothing (G12), so my
+      // sent messages read "Sent". Getting it from the server is v1 receipts' (getDifference/history pages, RECEIPT).
+      return convs.has(convId) ? { deliveredSeq: 0, readSeq: 0 } : null;
     },
   };
 }
