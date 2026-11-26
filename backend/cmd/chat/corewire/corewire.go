@@ -202,13 +202,14 @@ func NewKeys(cfg KeysConfig) http.Handler {
 // DifferenceConfig is the wiring of the client-facing catch-up API (v1 getDifference and
 // history): the update log, messages and durable cursors in Store, the live receipt cursors in
 // Redis, membership from Members (nil: Store), identity from the device token when AuthSecret is
-// set. PageUpdates, Rate, Burst and Now are test knobs; 0 / nil take the defaults.
+// set. PageUpdates, PageBytes, Rate, Burst and Now are test knobs; 0 / nil take the defaults.
 type DifferenceConfig struct {
 	Store       *postgres.Pool
 	Redis       *goredis.Client
 	Members     appchat.Membership
 	AuthSecret  []byte
 	PageUpdates int
+	PageBytes   int
 	Rate        float64
 	Burst       int
 	Now         func() time.Time
@@ -221,9 +222,10 @@ func NewDifference(cfg DifferenceConfig) http.Handler {
 		cfg.Members = cfg.Store
 	}
 	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{
-		Log: cfg.Store, History: postgres.NewMessages(cfg.Store), Members: cfg.Members,
-		Inbox: redisadapter.NewInbox(cfg.Redis), Stored: cfg.Store,
-		PageUpdates: cfg.PageUpdates, PageBytes: appchat.DifferencePageBytes, SizeOf: httpchat.UpdateSize,
+		Log: cfg.Store, History: postgres.NewMessages(cfg.Store), Members: cfg.Members, Convs: cfg.Store,
+		Live: redisadapter.NewInbox(cfg.Redis), Stored: cfg.Store,
+		PageUpdates: cfg.PageUpdates, PageBytes: cfg.PageBytes,
+		SizeOf: httpchat.UpdateSize, ReceiptSizeOf: httpchat.ReceiptSize,
 	})
 	return httpchat.NewDifference(httpchat.DifferenceConfig{Service: svc, AuthSecret: cfg.AuthSecret,
 		Rate: cfg.Rate, Burst: cfg.Burst, Now: cfg.Now}).Handler()

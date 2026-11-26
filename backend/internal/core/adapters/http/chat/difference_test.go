@@ -12,7 +12,9 @@ import (
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
+	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
+	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
 	"github.com/huydang/backend/internal/platform/auth"
@@ -286,5 +288,106 @@ func TestDifferenceNeedsAuth(t *testing.T) {
 	if code, _ := get(t, srv.URL, "/difference?pts=1", "", map[string]string{"Authorization": "Bearer " + tok}, &page); code != http.StatusOK ||
 		len(page.Updates) != 1 {
 		t.Fatalf("with bob's token: status %d, %d updates; want 200 and update 2", code, len(page.Updates))
+	}
+}
+
+// TestDifferenceReceiptsInBudget (review ruling): receipts count toward the page's byte budget.
+// Conv 2's 100 receipts don't fit a 4 KB page after two conv-1 updates, so the page stops before
+// conv 2's update with more=true and its encoded answer stays within 4 KB; the continuation
+// starts at that update, which goes alone (the first-item exception) with all its receipts.
+func TestDifferenceReceiptsInBudget(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	resetCursors(t)
+	sendConv1(t, e, 3) // bob pts 1..3
+	if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 2, ServerID: 1, Epoch: 1,
+		Partition: conversation.PartitionOf(2), SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "d2-1", Body: "g"}); err != nil {
+		t.Fatal(err) // bob pts 4
+	}
+	pipe := e.rdb.Pipeline()
+	for n := range 100 {
+		pipe.HSet(ctx, "rcpt:{2}", fmt.Sprintf("r:member-%03d", n), 1)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const budget = 4096
+	srv := e.startDifference(t, func(c *corewire.DifferenceConfig) { c.PageBytes = budget })
+
+	raw := func(pts int64, hdr map[string]string) (proto.DifferenceResult, int) {
+		var page proto.DifferenceResult
+		if code, _ := get(t, srv.URL, fmt.Sprint("/difference?pts=", pts), "bob", hdr, &page); code != http.StatusOK {
+			t.Fatalf("pts %d: status %d", pts, code)
+		}
+		enc, _ := json.Marshal(page)
+		return page, len(enc)
+	}
+	page, size := raw(1, nil)
+	if len(page.Updates) != 2 || !page.More || page.Pts != 3 || size > budget {
+		t.Fatalf("first page = %d updates, more %v, pts %d, %d bytes; want pts 2..3, more, <= %d bytes",
+			len(page.Updates), page.More, page.Pts, size, budget)
+	}
+	for _, r := range page.Receipts {
+		if r.ConvID == 2 {
+			t.Fatalf("first page carries conv 2's receipts %+v without its update", page.Receipts)
+		}
+	}
+	page, size = raw(3, cont)
+	if len(page.Updates) != 1 || page.Updates[0].ConvID != 2 || page.More || len(page.Receipts) != 100 || size <= budget {
+		t.Fatalf("continuation = %d updates, more %v, %d receipts, %d bytes; want conv 2's update alone with 100 receipts (over budget, first-item exception)",
+			len(page.Updates), page.More, len(page.Receipts), size)
+	}
+}
+
+// TestUpdateSizeMatchesEncoding: UpdateSize and ReceiptSize are each item's encoded size plus its
+// comma, and an answer is never bigger than the envelope allowance plus its items' sizes, so the
+// byte budget the service keeps is a bound on the real answer.
+func TestUpdateSizeMatchesEncoding(t *testing.T) {
+	title := "Lunch <&>"
+	ups := []chat.Update{
+		{Pts: 7, PtsCount: 1, Kind: proto.UpdateMessage, ConvID: 1, ServerID: 5, Message: &chat.Message{ConvID: 1, ServerID: 5,
+			Body: "<b>hi</b>", Reactions: []chat.Reaction{{User: "bob", ReactKey: "like", Count: 2}}, ReactionRevision: 3}},
+		{Pts: 9223372036854775807, PtsCount: 1, Kind: proto.UpdateMemberAdd, ConvID: 2, ServerID: 4,
+			Conv: &chat.ConvInfo{ConvID: 2, Kind: "group", Title: &title, Members: []string{"alice", "bob"}}},
+	}
+	rcpts := []chat.ReceiptState{{ConvID: 1, User: "alice", DeliveredSeq: 9, ReadSeq: 8}, {ConvID: 2, User: "carol"}}
+	sum := appchat.DifferenceEnvelopeBytes
+	for _, u := range ups {
+		one, _ := json.Marshal(httpchat.UpdateToContract(u))
+		if httpchat.UpdateSize(u) != len(one)+1 {
+			t.Fatalf("UpdateSize = %d, encoded %d (+1 comma)", httpchat.UpdateSize(u), len(one))
+		}
+		sum += httpchat.UpdateSize(u)
+	}
+	for _, r := range rcpts {
+		one, _ := json.Marshal(proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredSeq: r.DeliveredSeq, ReadSeq: r.ReadSeq})
+		if httpchat.ReceiptSize(r) != len(one)+1 {
+			t.Fatalf("ReceiptSize = %d, encoded %d (+1 comma)", httpchat.ReceiptSize(r), len(one))
+		}
+		sum += httpchat.ReceiptSize(r)
+	}
+	enc, _ := json.Marshal(httpchat.DifferenceToContract(chat.Difference{Updates: ups, Pts: ups[1].Pts, More: true, Receipts: rcpts}))
+	if len(enc) > sum {
+		t.Fatalf("encoded answer %d bytes > envelope + items %d: the budget would under-count", len(enc), sum)
+	}
+}
+
+// TestLimiterSweepsAtMostOncePerMinute: once the map is big, full (idle) buckets are dropped, but
+// not on every call: only after a minute since the last sweep.
+func TestLimiterSweepsAtMostOncePerMinute(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	l := httpchat.NewUserLimiter(5, 10, func() time.Time { return now })
+	for n := range 10000 {
+		l.Take(fmt.Sprint("u", n))
+	}
+	now = now.Add(10 * time.Second) // every bucket is full again
+	l.Take("x")
+	if l.Buckets() != 10001 {
+		t.Fatalf("buckets = %d 10 s in, want 10001 (no sweep within a minute)", l.Buckets())
+	}
+	now = now.Add(time.Minute)
+	l.Take("y")
+	if l.Buckets() != 1 {
+		t.Fatalf("buckets = %d after a minute, want only y's (the full ones swept)", l.Buckets())
 	}
 }

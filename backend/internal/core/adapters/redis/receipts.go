@@ -49,6 +49,35 @@ func (i *Inbox) Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, 
 	if err != nil {
 		return nil, err
 	}
+	return parseReceipts(conv, all), nil
+}
+
+// ReceiptsMany is Receipts for several conversations in one pipeline (one round trip), keyed by
+// conversation: the receipt state a getDifference page carries (v1, spec §10 F2a). A
+// conversation with no cursors is absent.
+func (i *Inbox) ReceiptsMany(ctx context.Context, convs []int64) (map[int64][]chat.ReceiptState, error) {
+	out := map[int64][]chat.ReceiptState{}
+	if len(convs) == 0 {
+		return out, nil
+	}
+	pipe := i.rdb.Pipeline()
+	cmds := make([]*goredis.MapStringStringCmd, len(convs))
+	for n, c := range convs {
+		cmds[n] = pipe.HGetAll(ctx, rcptKey(c))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return nil, err
+	}
+	for n, c := range convs {
+		if rc := parseReceipts(c, cmds[n].Val()); len(rc) > 0 {
+			out[c] = rc
+		}
+	}
+	return out, nil
+}
+
+// parseReceipts turns one rcpt hash into per-user cursors, sorted by user.
+func parseReceipts(conv int64, all map[string]string) []chat.ReceiptState {
 	by := map[string]*chat.ReceiptState{}
 	for field, v := range all {
 		kind, user, ok := strings.Cut(field, ":")
@@ -72,5 +101,5 @@ func (i *Inbox) Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, 
 		out = append(out, *r)
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].User < out[b].User })
-	return out, nil
+	return out
 }

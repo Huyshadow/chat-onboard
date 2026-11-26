@@ -43,19 +43,38 @@ type HistoryReader interface {
 	History(ctx context.Context, conv, before int64, limit int) ([]chat.Message, error)
 }
 
+// ActiveConvs answers, in one read, which of convs user is an active member of.
+type ActiveConvs interface {
+	ActiveIn(ctx context.Context, user string, convs []int64) (map[int64]bool, error)
+}
+
+// ReceiptBatch reads the receipt cursors of several conversations in one round trip, keyed by
+// conversation (absent: none). Redis (live) and Postgres (durable copy) both satisfy it.
+type ReceiptBatch interface {
+	ReceiptsMany(ctx context.Context, convs []int64) (map[int64][]chat.ReceiptState, error)
+}
+
+// DifferenceEnvelopeBytes is what a getDifference answer costs besides its updates and receipts
+// ({"updates":[],"pts":…,"more":…,"too_far":…,"receipts":[]}); the byte budget starts with it, so
+// a page that fits is an encoded answer that fits.
+const DifferenceEnvelopeBytes = 128
+
 // DifferenceDeps are the collaborators of getDifference and history.
 type DifferenceDeps struct {
 	Log     UpdateLog
 	History HistoryReader
-	Members Membership
-	Inbox   InboxReader      // the live receipt cursors (Redis)
-	Stored  ReceiptSnapshots // optional: the durable cursors, when Redis has none
+	Members Membership   // history's membership check
+	Convs   ActiveConvs  // getDifference's batched membership check of the touched conversations
+	Live    ReceiptBatch // the live receipt cursors (Redis)
+	Stored  ReceiptBatch // optional: the durable cursors, for conversations Redis has none of
 
 	// PageUpdates and PageBytes cap a page; 0 means DifferencePageUpdates / DifferencePageBytes.
-	// SizeOf measures one update the way the adapter will encode it; nil skips the byte cap.
-	PageUpdates int
-	PageBytes   int
-	SizeOf      func(chat.Update) int
+	// SizeOf and ReceiptSizeOf measure one update / receipt the way the adapter will encode it;
+	// a nil SizeOf skips the byte cap.
+	PageUpdates   int
+	PageBytes     int
+	SizeOf        func(chat.Update) int
+	ReceiptSizeOf func(chat.ReceiptState) int
 }
 
 // DifferenceService serves getDifference and history.
@@ -69,13 +88,17 @@ func NewDifferenceService(d DifferenceDeps) *DifferenceService {
 	if d.PageBytes <= 0 {
 		d.PageBytes = DifferencePageBytes
 	}
+	if d.ReceiptSizeOf == nil {
+		d.ReceiptSizeOf = func(chat.ReceiptState) int { return 0 }
+	}
 	return &DifferenceService{d: d}
 }
 
 // Difference returns the caller's updates after pts: one page, or the too-far snapshot. Pts in
 // the answer is the last update's pts (where the next call starts), or the current pts when
 // there is nothing newer. The page also carries the other members' current receipts in the
-// conversations it touches (F2a/G12). A negative pts is ErrBadRequest; a read failure ErrRetry.
+// conversations it touches (F2a/G12), and those receipts count toward the page's byte budget.
+// A negative pts is ErrBadRequest; a log read failure ErrRetry.
 func (s *DifferenceService) Difference(ctx context.Context, caller identity.Caller, pts int64) (chat.Difference, error) {
 	if pts < 0 {
 		return chat.Difference{}, ErrBadRequest
@@ -88,42 +111,52 @@ func (s *DifferenceService) Difference(ctx context.Context, caller identity.Call
 	if page.TooFar != nil {
 		return chat.Difference{Pts: page.TooFar.Pts, TooFar: page.TooFar}, nil
 	}
-	ups, cut := s.cutByBytes(page.Updates)
+	// Receipts of every conversation the fetched rows touch, read in one batch before the cut,
+	// because they take part in it.
+	rcpts := s.receiptsOf(ctx, caller, touched(page.Updates), true)
+	ups, cut := s.cutByBytes(page.Updates, rcpts)
 	out := chat.Difference{Updates: ups, Pts: page.Pts, More: page.More || cut}
 	if len(ups) > 0 {
 		out.Pts = ups[len(ups)-1].Pts
 	}
+	for _, c := range touched(ups) {
+		out.Receipts = append(out.Receipts, rcpts[c]...)
+	}
+	return out, nil
+}
+
+// touched lists the conversations ups touch, sorted, once each.
+func touched(ups []chat.Update) []int64 {
 	convs := make([]int64, 0, len(ups))
 	for _, u := range ups {
 		convs = append(convs, u.ConvID)
 	}
 	slices.Sort(convs)
-	for _, c := range slices.Compact(convs) {
-		// A conversation the caller has left (a member_remove touches it) gets no receipts: they
-		// lost access, like SYNC. A failed check costs that conversation's receipts only.
-		if ok, err := s.d.Members.IsMember(ctx, c, caller.User); err != nil || !ok {
-			continue
-		}
-		out.Receipts = append(out.Receipts, s.receipts(ctx, caller, c)...)
-	}
-	return out, nil
+	return slices.Compact(convs)
 }
 
-// cutByBytes keeps the longest prefix of ups within PageBytes. The first update always goes,
-// whatever its size: an empty page would make the client ask for the same pts forever.
-func (s *DifferenceService) cutByBytes(ups []chat.Update) ([]chat.Update, bool) {
+// cutByBytes keeps the longest prefix of ups whose encoded answer fits PageBytes: the envelope,
+// each update, and the receipts of each conversation the first time an update touches it. Equal
+// to the budget still fits. The first update always goes, whatever its size: an empty page would
+// make the client ask for the same pts forever.
+func (s *DifferenceService) cutByBytes(ups []chat.Update, rcpts map[int64][]chat.ReceiptState) ([]chat.Update, bool) {
 	if s.d.SizeOf == nil {
 		return ups, false
 	}
-	used := 0
+	used := DifferenceEnvelopeBytes
+	seen := map[int64]bool{}
 	for i, u := range ups {
-		used += s.d.SizeOf(u)
-		if used > s.d.PageBytes && i > 0 {
+		add := s.d.SizeOf(u)
+		if !seen[u.ConvID] {
+			for _, r := range rcpts[u.ConvID] {
+				add += s.d.ReceiptSizeOf(r)
+			}
+		}
+		if used+add > s.d.PageBytes && i > 0 {
 			return ups[:i], true
 		}
-		if used > s.d.PageBytes {
-			return ups[:1], len(ups) > 1
-		}
+		used += add
+		seen[u.ConvID] = true
 	}
 	return ups, false
 }
@@ -149,25 +182,55 @@ func (s *DifferenceService) History(ctx context.Context, caller identity.Caller,
 	}
 	out := chat.History{ConvID: conv, Messages: msgs}
 	if before == 0 {
-		out.Receipts = s.receipts(ctx, caller, conv)
+		out.Receipts = s.receiptsOf(ctx, caller, []int64{conv}, false)[conv]
 	}
 	return out, nil
 }
 
-// receipts is the other members' current cursors in conv, best-effort: a failed read costs the
-// snapshot, never the page (the live RECEIPT pushes and the next page repair it).
-func (s *DifferenceService) receipts(ctx context.Context, caller identity.Caller, conv int64) []chat.ReceiptState {
-	rc, err := receiptSnapshot(ctx, s.d.Inbox, s.d.Stored, caller, conv)
-	if err != nil {
-		slog.Warn("difference: receipt snapshot failed", "conv", conv, "err", err)
+// receiptsOf is the other members' current cursors in convs, keyed by conversation, without the
+// caller's own, in at most three batched reads: membership (when checkMembers; a conversation the
+// caller has left, which a member_remove touches, gets none, like SYNC), Redis, and Postgres for
+// the conversations Redis knows nothing of (flushed or replaced). Best-effort: a failed read costs
+// receipts, never the page; the live RECEIPT pushes and the next page repair them.
+func (s *DifferenceService) receiptsOf(ctx context.Context, caller identity.Caller, convs []int64, checkMembers bool) map[int64][]chat.ReceiptState {
+	if len(convs) == 0 {
 		return nil
 	}
-	return rc
+	if checkMembers {
+		active, err := s.d.Convs.ActiveIn(ctx, caller.User, convs)
+		if err != nil {
+			slog.Warn("difference: membership read failed; page goes without receipts", "err", err)
+			return nil
+		}
+		convs = slices.DeleteFunc(slices.Clone(convs), func(c int64) bool { return !active[c] })
+	}
+	live, err := s.d.Live.ReceiptsMany(ctx, convs)
+	if err != nil {
+		slog.Warn("difference: receipt read failed; page goes without receipts", "err", err)
+		return nil
+	}
+	var missing []int64
+	for _, c := range convs {
+		if len(live[c]) == 0 {
+			missing = append(missing, c)
+		}
+	}
+	if len(missing) > 0 && s.d.Stored != nil {
+		if pg, err := s.d.Stored.ReceiptsMany(ctx, missing); err == nil {
+			for c, rc := range pg {
+				live[c] = rc
+			}
+		}
+	}
+	for c, rc := range live {
+		live[c] = slices.DeleteFunc(rc, func(r chat.ReceiptState) bool { return r.User == caller.User })
+	}
+	return live
 }
 
 // receiptSnapshot is the other members' cursors in conv without the caller's own: Redis first,
-// and the durable Postgres copy when Redis answers with nothing (flushed or replaced). Shared by
-// SYNC and getDifference/history.
+// and the durable Postgres copy when Redis answers with nothing (flushed or replaced): SYNC's
+// receipt snapshot (getDifference and history use the batched receiptsOf).
 func receiptSnapshot(ctx context.Context, inbox InboxReader, stored ReceiptSnapshots, caller identity.Caller, conv int64) ([]chat.ReceiptState, error) {
 	rcpts, err := inbox.Receipts(ctx, conv)
 	if err != nil {

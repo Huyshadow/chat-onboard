@@ -227,7 +227,8 @@ func membershipUpdates(ctx context.Context, tx pgx.Tx, kind string, conv int64, 
 // joined state are one snapshot: a prune or a write committing halfway can't leave a hole or a
 // pts that doesn't match the rows.
 //
-//   - pts 0 (a new device) or pts below pruned_upto: the too-far snapshot. Its Pts is the current
+//   - pts 0 (a new device), pts below pruned_upto, or pts ABOVE the current pts (the server lost
+//     state, e.g. a DB wipe: its log can't answer for pts it never had): the too-far snapshot. Its Pts is the current
 //     pts and Convs every conversation user is an active member of, with its last server_id and
 //     user's read cursor (conv_members.read_seq, the durable copy the cursor flusher writes).
 //   - otherwise: at most limit rows with pts above it, in pts order, More when there are more.
@@ -235,7 +236,9 @@ func membershipUpdates(ctx context.Context, tx pgx.Tx, kind string, conv int64, 
 //     (reactions and reaction_revision included, F8), conv and member rows with the conversation
 //     as it is now (kind, title, active members).
 //
-// A user with no user_pts row has pts 0 and nothing pruned.
+// A user with no user_pts row has pts 0 and nothing pruned. So a fresh account always gets an
+// empty too-far snapshot (Pts 0, no conversations) by design: pts 0 is too far, and any other pts
+// is ahead of 0; the client starts from that empty snapshot.
 func (p *Pool) Difference(ctx context.Context, user string, pts int64, limit int) (chat.DifferencePage, error) {
 	tx, err := p.pgx.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -247,7 +250,7 @@ func (p *Pool) Difference(ctx context.Context, user string, pts int64, limit int
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return chat.DifferencePage{}, err
 	}
-	if pts == 0 || pts < pruned {
+	if pts == 0 || pts < pruned || pts > cur {
 		heads, err := convHeads(ctx, tx, user)
 		if err != nil {
 			return chat.DifferencePage{}, err

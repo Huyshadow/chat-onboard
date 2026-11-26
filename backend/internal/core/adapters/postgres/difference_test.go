@@ -238,3 +238,22 @@ func TestHistoryPages(t *testing.T) {
 			len(first), first[0].ServerID, len(older), older[0].ServerID, len(oldest))
 	}
 }
+
+// TestDifferenceClientAhead (review ruling): a client at pts 500 while the server is at 40 means
+// the server lost state (a DB wipe); its log can't answer, so it gets the snapshot at pts 40.
+func TestDifferenceClientAhead(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7209)
+	addMembers(t, st, 7209, "alice", "df-ahead")
+	sendN(t, st, 7209, 0, 40)
+	page, err := st.Difference(ctx, "df-ahead", 500, 100)
+	must(t, err)
+	if page.TooFar == nil || page.TooFar.Pts != 40 || page.Pts != 40 || len(page.Updates) != 0 ||
+		len(page.TooFar.Convs) != 1 || page.TooFar.Convs[0] != (chat.ConvHead{ConvID: 7209, LastServerID: 40}) {
+		t.Fatalf("pts 500 vs server 40 = %+v (too far %+v), want the snapshot at pts 40", page, page.TooFar)
+	}
+	if page, err := st.Difference(ctx, "df-ahead", 40, 100); err != nil || page.TooFar != nil {
+		t.Fatalf("pts 40 (equal) = %+v (err %v), want an empty page, not too far", page, err)
+	}
+}

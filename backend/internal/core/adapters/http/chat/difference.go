@@ -178,6 +178,16 @@ func UpdateSize(u chat.Update) int {
 	return len(b) + 1
 }
 
+// ReceiptSize is one receipt's encoded size in a page (plus the comma): receipts count toward
+// the getDifference byte cap too.
+func ReceiptSize(r chat.ReceiptState) int {
+	b, err := json.Marshal(proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredSeq: r.DeliveredSeq, ReadSeq: r.ReadSeq})
+	if err != nil {
+		return math.MaxInt32
+	}
+	return len(b) + 1
+}
+
 // DifferenceToContract maps a getDifference answer. Updates is never null on the wire.
 func DifferenceToContract(d chat.Difference) proto.DifferenceResult {
 	out := proto.DifferenceResult{Updates: make([]proto.Update, len(d.Updates)), Pts: d.Pts, More: d.More,
@@ -224,6 +234,7 @@ type userLimiter struct {
 	rate, burst float64
 	now         func() time.Time
 	buckets     map[string]*userBucket
+	lastSweep   time.Time
 }
 
 type userBucket struct {
@@ -231,12 +242,16 @@ type userBucket struct {
 	last   time.Time
 }
 
-// limiterSweepAt is how many buckets the map holds before full, idle ones are dropped: a full
-// bucket is the same as no bucket, so dropping it loses nothing.
-const limiterSweepAt = 10000
+// Once the map holds limiterSweepAt buckets, full (idle) ones are dropped, at most once per
+// limiterSweepEvery so a busy map isn't walked on every call: a full bucket is the same as no
+// bucket, so dropping it loses nothing.
+const (
+	limiterSweepAt    = 10000
+	limiterSweepEvery = time.Minute
+)
 
 func newUserLimiter(rate, burst float64, now func() time.Time) *userLimiter {
-	return &userLimiter{rate: rate, burst: burst, now: now, buckets: map[string]*userBucket{}}
+	return &userLimiter{rate: rate, burst: burst, now: now, buckets: map[string]*userBucket{}, lastSweep: now()}
 }
 
 // take spends one of user's tokens, or reports how long until one is there.
@@ -244,7 +259,8 @@ func (l *userLimiter) take(user string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if len(l.buckets) >= limiterSweepAt {
+	if len(l.buckets) >= limiterSweepAt && now.Sub(l.lastSweep) >= limiterSweepEvery {
+		l.lastSweep = now
 		for u, b := range l.buckets {
 			if b.tokens+now.Sub(b.last).Seconds()*l.rate >= l.burst {
 				delete(l.buckets, u)

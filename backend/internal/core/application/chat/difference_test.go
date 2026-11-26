@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -47,8 +48,8 @@ func updatesIn(n int, conv func(i int) int64) []chat.Update {
 // update bigger than the budget still goes alone, or the client would ask for the same pts forever.
 func TestDifferenceCutsByBytes(t *testing.T) {
 	log := &fakeLog{updates: updatesIn(10, func(int) int64 { return 1 })}
-	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: allMembers(true), Inbox: fakeInbox{},
-		PageUpdates: 1000, PageBytes: 350, SizeOf: func(chat.Update) int { return 100 }})
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: allMembers(true), Convs: memberOf(nil).all(), Live: liveBy{},
+		PageUpdates: 1000, PageBytes: appchat.DifferenceEnvelopeBytes + 350, SizeOf: func(chat.Update) int { return 100 }})
 	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 1)
 	if err != nil || len(got.Updates) != 3 || !got.More || got.Pts != 4 {
 		t.Fatalf("page = %d updates, more %v, pts %d (err %v); want 3 (pts 2..4), more, pts 4", len(got.Updates), got.More, got.Pts, err)
@@ -60,7 +61,7 @@ func TestDifferenceCutsByBytes(t *testing.T) {
 	if len(got.Updates) != 3 || got.More || got.Pts != 10 {
 		t.Fatalf("last page = %d updates, more %v, pts %d; want 3, no more, pts 10", len(got.Updates), got.More, got.Pts)
 	}
-	huge := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: allMembers(true), Inbox: fakeInbox{},
+	huge := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: allMembers(true), Convs: memberOf(nil).all(), Live: liveBy{},
 		PageUpdates: 1000, PageBytes: 50, SizeOf: func(chat.Update) int { return 100 }})
 	if got, _ := huge.Difference(context.Background(), identity.Caller{User: "bob"}, 0+1); len(got.Updates) != 1 || !got.More {
 		t.Fatalf("over-budget update: %d updates, more %v; want it alone, more", len(got.Updates), got.More)
@@ -73,24 +74,48 @@ func TestDifferenceDefaults(t *testing.T) {
 		t.Fatalf("caps = %d updates / %d bytes, want 1000 / 512 KB", appchat.DifferencePageUpdates, appchat.DifferencePageBytes)
 	}
 	log := &fakeLog{updates: updatesIn(2, func(int) int64 { return 1 })}
-	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: allMembers(true), Inbox: fakeInbox{}})
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: allMembers(true), Convs: memberOf(nil).all(), Live: liveBy{}})
 	if _, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 1); err != nil || log.limits[0] != 1000 {
 		t.Fatalf("zero PageUpdates asked the log for %v (err %v), want the default 1000", log.limits, err)
 	}
 }
 
-// receiptsBy is an InboxReader whose receipts depend on the conversation.
-type receiptsBy map[int64][]chat.ReceiptState
+// liveBy is a ReceiptBatch whose receipts depend on the conversation.
+type liveBy map[int64][]chat.ReceiptState
 
-func (receiptsBy) List(context.Context, string, int) ([]chat.InboxItem, error) { return nil, nil }
-func (r receiptsBy) Receipts(_ context.Context, conv int64) ([]chat.ReceiptState, error) {
-	return r[conv], nil
+func (l liveBy) ReceiptsMany(_ context.Context, convs []int64) (map[int64][]chat.ReceiptState, error) {
+	out := map[int64][]chat.ReceiptState{}
+	for _, c := range convs {
+		if rc := l[c]; len(rc) > 0 {
+			out[c] = append([]chat.ReceiptState(nil), rc...)
+		}
+	}
+	return out, nil
 }
 
+// memberOf is a Membership and ActiveConvs over a fixed set (nil with all: every conversation).
 type memberOf map[int64]bool
+
+type everyConv struct{}
+
+func (memberOf) all() everyConv { return everyConv{} }
+func (everyConv) ActiveIn(_ context.Context, _ string, convs []int64) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	for _, c := range convs {
+		out[c] = true
+	}
+	return out, nil
+}
 
 func (m memberOf) IsMember(_ context.Context, conv int64, _ string) (bool, error) {
 	return m[conv], nil
+}
+func (m memberOf) ActiveIn(_ context.Context, _ string, convs []int64) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	for _, c := range convs {
+		out[c] = m[c]
+	}
+	return out, nil
 }
 
 // TestDifferenceReceiptsOfTouchedConvs (F2a/G12): a page carries the others' current cursors of
@@ -98,13 +123,13 @@ func (m memberOf) IsMember(_ context.Context, conv int64, _ string) (bool, error
 // left (a member_remove can touch one).
 func TestDifferenceReceiptsOfTouchedConvs(t *testing.T) {
 	log := &fakeLog{updates: updatesIn(4, func(i int) int64 { return []int64{1, 2, 1, 3}[i] })}
-	in := receiptsBy{
+	in := liveBy{
 		1: {{ConvID: 1, User: "alice", ReadSeq: 5}, {ConvID: 1, User: "bob", ReadSeq: 9}},
 		2: {{ConvID: 2, User: "carol", ReadSeq: 1}},
 		3: {{ConvID: 3, User: "dave", ReadSeq: 1}},
 		4: {{ConvID: 4, User: "erin", ReadSeq: 1}},
 	}
-	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: memberOf{1: true, 2: true, 4: true}, Inbox: in})
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Convs: memberOf{1: true, 2: true, 4: true}, Live: in})
 	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +149,7 @@ func TestDifferenceReceiptsOfTouchedConvs(t *testing.T) {
 func TestDifferenceTooFarPassesThrough(t *testing.T) {
 	tf := &chat.TooFar{Pts: 3, Convs: []chat.ConvHead{{ConvID: 1, LastServerID: 7, ReadID: 2}}}
 	log := &fakeLog{updates: updatesIn(3, func(int) int64 { return 1 }), tooFar: tf}
-	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: allMembers(true), Inbox: fakeInbox{}})
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Members: allMembers(true), Convs: memberOf(nil).all(), Live: liveBy{}})
 	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 0)
 	if err != nil || got.TooFar != tf || got.Pts != 3 || len(got.Updates) != 0 || got.More {
 		t.Fatalf("got %+v (err %v), want the snapshot at pts 3", got, err)
@@ -133,9 +158,48 @@ func TestDifferenceTooFarPassesThrough(t *testing.T) {
 
 // TestDifferenceRefusesNegativePts: pts below 0 can never be a client's position.
 func TestDifferenceRefusesNegativePts(t *testing.T) {
-	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: &fakeLog{}, Members: allMembers(true), Inbox: fakeInbox{}})
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: &fakeLog{}, Members: allMembers(true), Convs: memberOf(nil).all(), Live: liveBy{}})
 	if _, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, -1); !errors.Is(err, appchat.ErrBadRequest) {
 		t.Fatalf("err = %v, want ErrBadRequest", err)
+	}
+}
+
+// TestDifferenceByteBoundary (F5): an answer of exactly PageBytes (envelope + updates) fits:
+// More stays false.
+func TestDifferenceByteBoundary(t *testing.T) {
+	log := &fakeLog{updates: updatesIn(10, func(int) int64 { return 1 })}
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Convs: memberOf(nil).all(), Live: liveBy{},
+		PageBytes: appchat.DifferenceEnvelopeBytes + 300, SizeOf: func(chat.Update) int { return 100 }})
+	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 7)
+	if err != nil || len(got.Updates) != 3 || got.More || got.Pts != 10 {
+		t.Fatalf("exact fit = %d updates, more %v, pts %d (err %v); want 3, no more, pts 10", len(got.Updates), got.More, got.Pts, err)
+	}
+}
+
+// TestDifferenceReceiptsCountTowardBudget (review ruling): the receipts of a conversation count
+// the first time an update touches it. Conv 2's receipts don't fit after two conv-1 updates, so
+// the page stops before conv 2 (More) and carries no conv-2 receipts; the next page starts at
+// conv 2's update, which goes alone (the first update always goes) with its receipts.
+func TestDifferenceReceiptsCountTowardBudget(t *testing.T) {
+	log := &fakeLog{updates: updatesIn(4, func(i int) int64 { return []int64{1, 1, 1, 2}[i] })}
+	big := make([]chat.ReceiptState, 10)
+	for i := range big {
+		big[i] = chat.ReceiptState{ConvID: 2, User: fmt.Sprint("u", i), ReadSeq: 1}
+	}
+	live := liveBy{1: {{ConvID: 1, User: "alice", ReadSeq: 1}}, 2: big}
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Convs: memberOf(nil).all(), Live: live,
+		PageBytes: appchat.DifferenceEnvelopeBytes + 500, SizeOf: func(chat.Update) int { return 100 },
+		ReceiptSizeOf: func(chat.ReceiptState) int { return 50 }})
+	// pts 2, 3 (conv 1: 100 + 50 receipt + 100 = 250), then pts 4 (conv 2: 100 + 10*50 = 600) → over.
+	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 1)
+	if err != nil || len(got.Updates) != 2 || !got.More || got.Pts != 3 || len(got.Receipts) != 1 || got.Receipts[0].ConvID != 1 {
+		t.Fatalf("page = %d updates, more %v, pts %d, receipts %+v (err %v); want pts 2..3, more, conv 1's receipt only",
+			len(got.Updates), got.More, got.Pts, got.Receipts, err)
+	}
+	got, _ = svc.Difference(context.Background(), identity.Caller{User: "bob"}, 3)
+	if len(got.Updates) != 1 || got.More || len(got.Receipts) != 10 {
+		t.Fatalf("next page = %d updates, more %v, %d receipts; want conv 2's update alone with its 10 receipts",
+			len(got.Updates), got.More, len(got.Receipts))
 	}
 }
 
@@ -155,8 +219,8 @@ func (f *fakeHistory) History(_ context.Context, conv, before int64, limit int) 
 func TestHistoryRules(t *testing.T) {
 	ctx := context.Background()
 	h := &fakeHistory{}
-	in := fakeInbox{rcpts: []chat.ReceiptState{{ConvID: 1, User: "alice", ReadSeq: 1}}}
-	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{History: h, Members: memberOf{1: true}, Inbox: in})
+	in := liveBy{1: {{ConvID: 1, User: "alice", ReadSeq: 1}, {ConvID: 1, User: "bob", ReadSeq: 1}}}
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{History: h, Members: memberOf{1: true}, Convs: memberOf{1: true}, Live: in})
 	if _, err := svc.History(ctx, identity.Caller{User: "bob"}, 2, 0, 0); !errors.Is(err, appchat.ErrForbidden) || h.conv != 0 {
 		t.Fatalf("non-member: err %v, read conv %d; want ErrForbidden and no read", err, h.conv)
 	}
