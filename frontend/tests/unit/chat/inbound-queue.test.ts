@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { backoffDelay } from '../../../src/chat/application/backoff';
-import { createInboundQueue, FAR_GAP, GAP_MS, type Update } from '../../../src/chat/application/inbound-queue';
+import { AHEAD_MAX, createInboundQueue, FAR_GAP, GAP_MS, type Update } from '../../../src/chat/application/inbound-queue';
 import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
 
 const RANDOM = 0.9;
@@ -16,17 +16,20 @@ function upd(pts: number, convId = 7, serverId = pts, ptsCount = 1): Update {
 
 interface Applied { pts: number[]; newPts: number; syncedIds: Map<number, number> }
 
-function setup(pts: number, results: (boolean | Promise<boolean>)[] = []) {
+function setup(pts: number, results: (boolean | Promise<boolean> | (() => Promise<boolean>))[] = []) {
   let now = 0;
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
   const applied: Applied[] = [];
   const differences: { pts: number; at: number }[] = [];
+  const caughtUp: number[] = [];
   const queue = createInboundQueue({
     apply: (updates, newPts, syncedIds) => {
       applied.push({ pts: updates.map((u) => u.pts), newPts, syncedIds: new Map(syncedIds) });
-      return Promise.resolve(results.length > 0 ? results.shift()! : true);
+      const result = results.length > 0 ? results.shift()! : true;
+      return typeof result === 'function' ? result() : Promise.resolve(result);
     },
     getDifference: (from) => { differences.push({ pts: from, at: now }); },
+    onCaughtUp: () => { caughtUp.push(now); },
     schedule: (fn, ms) => {
       const timer = { at: now + ms, fn, live: true };
       timers.push(timer);
@@ -45,7 +48,7 @@ function setup(pts: number, results: (boolean | Promise<boolean>)[] = []) {
     }
     now = end;
   }
-  return { queue, applied, differences, advance };
+  return { queue, applied, differences, caughtUp, advance };
 }
 
 describe('inbound queue', () => {
@@ -224,4 +227,187 @@ describe('inbound queue', () => {
     expect(applied.flatMap((a) => a.pts)).toEqual([102, 101, 103]);
     expect(queue.pts).toBe(103);
   });
+
+  it('an empty difference page resets the backoff', async () => {
+    const { queue, differences, advance } = setup(100, [false, false]);
+    await queue.push([upd(101)]);
+    advance(backoffDelay(0, () => RANDOM));
+    queue.differenceFailed();
+    advance(backoffDelay(1, () => RANDOM));
+    expect(differences).toHaveLength(2);
+    await queue.difference({ updates: [], pts: 100, more: false });
+    await queue.push([upd(101)]);
+    const at = backoffDelay(0, () => RANDOM) + backoffDelay(1, () => RANDOM);
+    advance(backoffDelay(0, () => RANDOM));
+    expect(differences.at(-1)).toEqual({ pts: 100, at: at + backoffDelay(0, () => RANDOM) });
+  });
+
+  it('the gap timer restarts when a newer hole becomes the lowest', async () => {
+    const { queue, differences, advance } = setup(100);
+    await queue.push([upd(102)]);
+    advance(400);
+    await queue.push([upd(101), upd(104)]);
+    expect(queue.pts).toBe(102);
+    advance(GAP_MS - 1);
+    expect(differences).toEqual([]);
+    advance(1);
+    expect(differences).toEqual([{ pts: 102, at: 400 + GAP_MS }]);
+  });
+
+  it('a hole that stays open keeps its first deadline', async () => {
+    const { queue, differences, advance } = setup(100);
+    await queue.push([upd(105)]);
+    advance(300);
+    await queue.push([upd(101)]);
+    await queue.push([upd(103)]);
+    advance(GAP_MS - 300);
+    expect(differences).toEqual([{ pts: 101, at: GAP_MS }]);
+  });
+
+  it('steady 200 ms reordering never asks for a difference', async () => {
+    const { queue, differences, advance } = setup(100);
+    await queue.push([upd(102)]);
+    for (let k = 0; k < 10; k++) {
+      advance(200);
+      await queue.push([upd(101 + 2 * k), upd(104 + 2 * k)]);
+    }
+    advance(200);
+    await queue.push([upd(121)]);
+    expect(queue.pts).toBe(122);
+    advance(GAP_MS * 4);
+    expect(differences).toEqual([]);
+  });
+
+  it('far gap uses the incoming update: missing = pts − pts_count − my pts', async () => {
+    const { queue, differences } = setup(100);
+    await queue.push([upd(102)]);
+    expect(differences).toEqual([]);
+    await queue.push([upd(130)]);
+    expect(differences).toEqual([{ pts: 100, at: 0 }]);
+  });
+
+  it('19 missing waits for the timer, 20 missing asks now', async () => {
+    const near = setup(100);
+    await near.queue.push([upd(100 + FAR_GAP)]);
+    expect(near.differences).toEqual([]);
+    near.advance(GAP_MS);
+    expect(near.differences).toEqual([{ pts: 100, at: GAP_MS }]);
+
+    const far = setup(100);
+    await far.queue.push([upd(100 + FAR_GAP + 1)]);
+    expect(far.differences).toEqual([{ pts: 100, at: 0 }]);
+  });
+
+  it('a hole holds every conversation’s synced_id', async () => {
+    const { queue, applied } = setup(100);
+    await queue.push([upd(102, 8, 50)]);
+    await queue.push([upd(103, 7, 60)]);
+    expect(applied[0]!.syncedIds).toEqual(new Map());
+    expect(applied[1]!.syncedIds).toEqual(new Map());
+    await queue.push([upd(101, 9, 70)]);
+    expect(applied[2]).toEqual({ pts: [101], newPts: 103, syncedIds: new Map([[9, 70], [8, 50], [7, 60]]) });
+  });
+
+  it('a rejected apply is a failed save', async () => {
+    const { queue, differences, advance } = setup(100, [() => Promise.reject(new Error('io'))]);
+    await queue.push([upd(101)]);
+    expect(queue.pts).toBe(100);
+    advance(backoffDelay(0, () => RANDOM));
+    expect(differences).toEqual([{ pts: 100, at: backoffDelay(0, () => RANDOM) }]);
+    await queue.difference({ updates: [upd(101)], pts: 101, more: false });
+    expect(queue.pts).toBe(101);
+  });
+
+  it('a page save that fails while a getDifference runs retries with backoff', async () => {
+    const { queue, differences, caughtUp, advance } = setup(100, [false]);
+    queue.trigger('login');
+    await queue.difference({ updates: [upd(101)], pts: 101, more: true });
+    expect(differences).toHaveLength(1);
+    queue.trigger('reconnect');
+    expect(differences).toHaveLength(1);
+    advance(backoffDelay(0, () => RANDOM));
+    expect(differences.map((d) => d.pts)).toEqual([100, 100]);
+    expect(caughtUp).toEqual([]);
+  });
+
+  it('a push that fails while a getDifference runs asks again when it ends', async () => {
+    const { queue, differences, caughtUp } = setup(100, [false]);
+    queue.trigger('login');
+    await queue.push([upd(101)]);
+    expect(differences).toHaveLength(1);
+    await queue.difference({ updates: [], pts: 100, more: false });
+    expect(differences.map((d) => d.pts)).toEqual([100, 100]);
+    expect(caughtUp).toEqual([]);
+  });
+
+  it('no trigger skips a backoff after a failed save', async () => {
+    const { queue, differences, advance } = setup(100, [false]);
+    await queue.push([upd(101)]);
+    queue.trigger('front');
+    queue.trigger('reconnect');
+    queue.trigger('login');
+    expect(differences).toEqual([]);
+    advance(backoffDelay(0, () => RANDOM));
+    expect(differences).toHaveLength(1);
+  });
+
+  it('reconnect or login skips a network backoff, other triggers wait', async () => {
+    const { queue, differences, advance } = setup(100);
+    queue.trigger('login');
+    queue.differenceFailed();
+    queue.trigger('front');
+    queue.trigger('idle');
+    expect(differences).toHaveLength(1);
+    queue.trigger('reconnect');
+    expect(differences).toHaveLength(2);
+    advance(BACKOFF_WAIT_ALL);
+    expect(differences).toHaveLength(2);
+    queue.differenceFailed();
+    queue.trigger('login');
+    expect(differences).toHaveLength(3);
+  });
+
+  it('Retry-After stretches the wait after a failed getDifference', async () => {
+    const { queue, differences, advance } = setup(100);
+    queue.trigger('reconnect');
+    queue.differenceFailed(5_000);
+    advance(4_999);
+    expect(differences).toHaveLength(1);
+    advance(1);
+    expect(differences.at(-1)).toEqual({ pts: 100, at: 5_000 });
+    queue.differenceFailed(10);
+    advance(backoffDelay(1, () => RANDOM));
+    expect(differences.at(-1)).toEqual({ pts: 100, at: 5_000 + backoffDelay(1, () => RANDOM) });
+  });
+
+  it(`${AHEAD_MAX} applied-ahead updates drop the map and ask now`, async () => {
+    const { queue, applied, differences } = setup(100);
+    queue.trigger('login');
+    queue.differenceFailed();
+    await queue.push(Array.from({ length: AHEAD_MAX - 1 }, (_, i) => upd(102 + 2 * i)));
+    expect(differences).toHaveLength(1);
+    await queue.push([upd(102 + 2 * (AHEAD_MAX - 1))]);
+    expect(differences).toEqual([{ pts: 100, at: 0 }, { pts: 100, at: 0 }]);
+    // The map is gone: filling 101 no longer passes 102.
+    await queue.difference({ updates: [upd(101)], pts: 101, more: false });
+    expect(applied.at(-1)).toEqual({ pts: [101], newPts: 101, syncedIds: new Map([[7, 101]]) });
+  });
+
+  it('caught up fires when a loop ends with no hole and no follow-up', async () => {
+    const { queue, caughtUp } = setup(100);
+    queue.trigger('login');
+    await queue.difference({ updates: [upd(101)], pts: 101, more: true });
+    expect(caughtUp).toEqual([]);
+    queue.trigger('front');
+    await queue.difference({ updates: [upd(102)], pts: 102, more: false });
+    expect(caughtUp).toEqual([]);
+    await queue.push([upd(104)]);
+    await queue.difference({ updates: [], pts: 102, more: false });
+    expect(caughtUp).toEqual([]);
+    queue.trigger('reconnect');
+    await queue.difference({ updates: [upd(103), upd(104)], pts: 104, more: false });
+    expect(caughtUp).toEqual([0]);
+  });
 });
+
+const BACKOFF_WAIT_ALL = 60_000;
