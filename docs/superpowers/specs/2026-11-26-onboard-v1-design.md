@@ -195,6 +195,47 @@ Reaction-play bookkeeping that main already needs and the ERD doesn't list
   rejected, and ready → one tx that upserts `reacts` and deletes the upload row.
   The server skips a known sha256.
 
+### 6.6 Reaction state machines (v1 "State machines" page: every edge is one test)
+
+**Sender (one tap).** The tap lane is implemented as an explicit state per tap.
+
+| From | Event | To | What happens |
+|---|---|---|---|
+| A0 IDLE | hover / right-click / dbl-click | A1 PICKING | small hover animation only; nothing sent |
+| A1 | cancel (Esc / click outside) | A0 | — |
+| A1 | click emoji / long press 400 ms | A2 SHOWN LOCALLY + A3 ANIMATION (same tap, parallel) | +1 on screen only (not in DB), new `client_react_id`; A3 small (click) / big (long press), UI only, never waits for the server, plays once, not undone if rejected |
+| A0 | tap existing pill (add / remove) | A2 | same as above |
+| A2 | send (debounced) | A4 QUEUED | tap saved to `pending_reacts` (localStorage); sent every 300 ms, ≤ 12 per chat |
+| A2/A4 | tap again | A2 (new tap) | new `client_react_id`, queued after the first; no cancel |
+| A4 | socket write | A5 SENDING | 1 batch at a time per chat; +1 stays on screen |
+| A5 | ACK | A6 ACKED | remove from `pending_reacts` and stop resending; nothing saved to DB; +1 stays |
+| A5 | no network / no ACK / server error / RATE_LIMITED | A5b OFFLINE/RETRY | tap stays in `pending_reacts`; retry with the SAME id; older than 1 day → drop |
+| A5b | reconnect | A5 | getDifference first, then resend in tap order |
+| A5 | REJECTED | A6' REJECTED | remove the +1 and the tap → show DB state; DB never changed so nothing to undo; animation already played is fine |
+| A6' | +1 removed | A0 | back to idle |
+| A6 | my REACT comes back (push / getDifference) | A7 DONE | save, skip if not newer; +1 overlay removed; screen = DB |
+| A5 | my event comes before ACK | A7 | save + remove from `pending_reacts` |
+| (start) | app restart with `pending_reacts` not empty | A8 RESTART AFTER CRASH | getDifference first, show DB state; no +1 for old taps, show "sending…"; then resend SAME ids in tap order → A5 |
+
+Sender rules: only REACT events save to the DB. The ACK only stops resending and removes the tap; it saves nothing. ACK and event can arrive in either order. The +1 is removed only after my event is saved (no +2, no flicker). No rollback is ever needed.
+
+**Receiver (message author).**
+
+| From | Event | To | What happens |
+|---|---|---|---|
+| C0 NOT LOADED / OFFLINE | open / reconnect / idle 15 min / back to front | getDifference(pts) | — |
+| C0 | someone else reacts (push) | C1 REACTION SAVED | 1 tx (reaction + rev + pts) → show |
+| C1 | immediately | C2 UNREAD | badge, pill drawn, no animation |
+| C2 | notifications allowed | C3 NOTIFIED (optional) | at most 1 per message per hour |
+| C2/C3 | scroll into view / open chat / tap notification | C4 SEEN | pill on screen, window active |
+| C4 | immediately | C5 PLAY ANIMATION | remember it was played |
+| C5 | send read | C6 READ | read sent once (a retry won't replay the animation) |
+| C2 | Mark all read / read on another device | C6 | READ, no animation |
+| C2–C5 | more taps | same state | count changes only (10 taps → 1 animation) |
+| C6 | new reaction after READ | C2 | one new animation |
+| C2–C5 | reaction removed | REACTION REMOVED | unread gone, badge − 1 |
+| any | reactor = me (any of my devices) | OWN REACTION | show the pill only; stays read; no unread, badge, notify or animation |
+
 ## 7. Testing
 
 - Unit tests for the inbound pts state machine, covering dup, next, gap, ≥ 20, the 500 ms timer and the one-getDifference guard.
