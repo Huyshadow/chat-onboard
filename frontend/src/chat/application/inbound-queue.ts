@@ -26,7 +26,7 @@ export interface InboundQueue {
   readonly pts: number;
   push(updates: Update[]): Promise<void>;
   difference(page: { updates: Update[]; pts: number; more: boolean }): Promise<void>;
-  /** The fetch failed. The wait is max(retryAfterMs, backoff), so an HTTP 429's Retry-After is honoured. */
+  /** The fetch failed. The wait is max(retryAfterMs, backoff), so an HTTP 429's Retry-After is honoured, even by reconnect. */
   differenceFailed(retryAfterMs?: number): void;
   trigger(reason: 'login' | 'reconnect' | 'idle' | 'front' | 'sync_needed'): void;
 }
@@ -34,6 +34,10 @@ export interface InboundQueue {
 export const GAP_MS = 500, FAR_GAP = 20;
 /** Applied-ahead updates kept at most; beyond that the holes are too many to wait out, so getDifference runs now. */
 export const AHEAD_MAX = 1000;
+
+type RetryReason = 'network' | 'server' | 'save';
+/** A second failure during a wait keeps the stricter reason. */
+const RETRY_RANK: Record<RetryReason, number> = { network: 0, server: 1, save: 2 };
 
 /** Kinds that add a row to the conversation, so their server_id counts towards `synced_id`. */
 const ROW_KINDS = new Set(['message', 'recall']);
@@ -63,8 +67,11 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
   // A trigger or a failed push while a getDifference runs: ask once more when it ends.
   let again = false;
   let retryTimer: (() => void) | null = null;
-  // 'network' (the fetch failed) may be skipped by reconnect/login; 'save' (the local DB failed) never is.
-  let retryReason: 'network' | 'save' | null = null;
+  // 'network' (the fetch failed) may be skipped by reconnect/login. 'server' (a 429 Retry-After) and 'save' (the local
+  // DB failed) never are.
+  let retryReason: RetryReason | null = null;
+  // A loop ended with only holes left: onCaughtUp fires once a push fills them.
+  let owedCaughtUp = false;
   let attempt = 0;
   let chain: Promise<void> = Promise.resolve();
 
@@ -89,23 +96,25 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
     cancelHoles();
     inFlight = true;
     again = false;
+    // The new loop fires onCaughtUp on its own.
+    owedCaughtUp = false;
     deps.getDifference(committedPts);
   }
 
   function request(skipNetworkWait = false) {
     if (inFlight) { again = true; return; }
     if (retryTimer) {
-      // Skipping a save's wait would loop on a failing DB.
+      // Skipping a save's wait would loop on a failing DB; skipping a 429's would ignore the server.
       if (!skipNetworkWait || retryReason !== 'network') return;
       cancelRetry();
     }
     startDifference();
   }
 
-  function retryLater(reason: 'network' | 'save', minMs = 0) {
+  function retryLater(reason: RetryReason, minMs = 0) {
     cancelHoles();
     if (retryTimer) {
-      if (reason === 'save') retryReason = 'save';
+      if (RETRY_RANK[reason] > RETRY_RANK[retryReason ?? 'network']) retryReason = reason;
       return;
     }
     retryReason = reason;
@@ -167,6 +176,7 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
     ahead.clear();
     if (!saved) {
       cancelHoles();
+      owedCaughtUp = false;
       return false;
     }
     attempt = 0;
@@ -179,12 +189,18 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
     if (ahead.size >= AHEAD_MAX) {
       ahead.clear();
       cancelHoles();
+      owedCaughtUp = false;
       if (inFlight) again = true;
       else { cancelRetry(); startDifference(); }
       return true;
     }
-    // Spec §6.3: missing = pts − pts_count − my pts, for each update still waiting on a hole.
-    if (fresh.some((u) => ahead.get(u.pts - u.ptsCount) === u && u.pts - u.ptsCount - committedPts >= FAR_GAP)) {
+    if (owedCaughtUp && ahead.size === 0 && !inFlight && !retryTimer) {
+      owedCaughtUp = false;
+      deps.onCaughtUp?.();
+    }
+    // Spec §6.3: missing = pts − pts_count − my pts, for each update still waiting on a hole. A fetch in flight
+    // re-checks the holes when its loop ends, so it is not asked twice.
+    if (!inFlight && fresh.some((u) => ahead.get(u.pts - u.ptsCount) === u && u.pts - u.ptsCount - committedPts >= FAR_GAP)) {
       request();
       return true;
     }
@@ -216,6 +232,7 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
           let highestStart = 0;
           for (const start of ahead.keys()) highestStart = Math.max(highestStart, start);
           armHole(highestStart);
+          owedCaughtUp = true;
           return;
         }
         deps.onCaughtUp?.();
@@ -225,7 +242,7 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
     differenceFailed(retryAfterMs) {
       inFlight = false;
       again = false;
-      retryLater('network', retryAfterMs);
+      retryLater(retryAfterMs === undefined ? 'network' : 'server', retryAfterMs);
     },
 
     trigger(reason) {

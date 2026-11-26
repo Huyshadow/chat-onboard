@@ -408,6 +408,60 @@ describe('inbound queue', () => {
     await queue.difference({ updates: [upd(103), upd(104)], pts: 104, more: false });
     expect(caughtUp).toEqual([0]);
   });
+
+  it('caught up is owed when a push fills the hole a loop left', async () => {
+    const { queue, differences, caughtUp, advance } = setup(100);
+    queue.trigger('login');
+    await queue.push([upd(112)]);
+    await queue.difference({ updates: Array.from({ length: 10 }, (_, i) => upd(101 + i)), pts: 110, more: false });
+    expect(caughtUp).toEqual([]);
+    advance(100);
+    await queue.push([upd(111)]);
+    expect(queue.pts).toBe(112);
+    expect(caughtUp).toEqual([100]);
+    advance(GAP_MS * 4);
+    expect(differences).toHaveLength(1);
+    expect(caughtUp).toEqual([100]);
+  });
+
+  it('a rewind clears the owed caught up; the new loop fires it', async () => {
+    const { queue, differences, caughtUp, advance } = setup(100, [true, true, false]);
+    queue.trigger('login');
+    await queue.push([upd(103)]);
+    await queue.difference({ updates: [upd(101)], pts: 101, more: false });
+    await queue.push([upd(102)]);
+    expect(caughtUp).toEqual([]);
+    advance(backoffDelay(0, () => RANDOM));
+    expect(differences).toHaveLength(2);
+    await queue.difference({ updates: [upd(102), upd(103)], pts: 103, more: false });
+    expect(caughtUp).toEqual([backoffDelay(0, () => RANDOM)]);
+  });
+
+  it('reconnect does not skip a 429 Retry-After wait', async () => {
+    const { queue, differences, advance } = setup(100);
+    queue.trigger('reconnect');
+    queue.differenceFailed(30_000);
+    advance(1_000);
+    queue.trigger('reconnect');
+    queue.trigger('login');
+    expect(differences).toHaveLength(1);
+    advance(28_999);
+    expect(differences).toHaveLength(1);
+    advance(1);
+    expect(differences.at(-1)).toEqual({ pts: 100, at: 30_000 });
+  });
+
+  it('a far push during a catch-up adds no fetch; caught up fires after the last page', async () => {
+    const { queue, differences, caughtUp, advance } = setup(100);
+    queue.trigger('login');
+    await queue.difference({ updates: Array.from({ length: 20 }, (_, i) => upd(101 + i)), pts: 120, more: true });
+    await queue.push([upd(145)]);
+    await queue.difference({ updates: Array.from({ length: 25 }, (_, i) => upd(121 + i)), pts: 145, more: false });
+    expect(differences.map((d) => d.pts)).toEqual([100, 120]);
+    expect(caughtUp).toEqual([0]);
+    advance(GAP_MS * 4);
+    expect(differences).toHaveLength(2);
+  });
 });
 
 const BACKOFF_WAIT_ALL = 60_000;
