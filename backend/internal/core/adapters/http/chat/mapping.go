@@ -34,31 +34,6 @@ func SendToContract(m chat.NewMessage) proto.SendMsg {
 	return proto.SendMsg{ConvID: m.ConvID, ClientMsgID: m.ClientMsgID, Body: m.Body, DevSeq: m.DevSeq, Inc: m.Inc, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Sealed: m.Sealed}
 }
 
-// InboxItemsToContract maps the sidebar. A nil list stays nil: the INBOX answer encodes "items":
-// null for a user with no conversations, exactly as before.
-func InboxItemsToContract(in []chat.InboxItem) []proto.InboxItem {
-	if in == nil {
-		return nil
-	}
-	out := make([]proto.InboxItem, len(in))
-	for i, it := range in {
-		out[i] = proto.InboxItem{ConvID: it.ConvID, LastSeq: it.LastSeq, ReadSeq: it.ReadSeq, Unread: it.Unread}
-	}
-	return out
-}
-
-// InboxItemsToDomain is the inverse of InboxItemsToContract.
-func InboxItemsToDomain(in []proto.InboxItem) []chat.InboxItem {
-	if in == nil {
-		return nil
-	}
-	out := make([]chat.InboxItem, len(in))
-	for i, it := range in {
-		out[i] = chat.InboxItem{ConvID: it.ConvID, LastSeq: it.LastSeq, ReadSeq: it.ReadSeq, Unread: it.Unread}
-	}
-	return out
-}
-
 // ReceiptToContract maps one receipt cursor pair.
 func ReceiptToContract(r chat.ReceiptState) proto.ReceiptMsg {
 	return proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredSeq: r.DeliveredSeq, ReadSeq: r.ReadSeq}

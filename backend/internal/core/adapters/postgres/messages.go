@@ -297,3 +297,17 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Mess
 	}
 	return existing, true, nil
 }
+
+// LastClientMsgID is the client_msg_id of the device's most recently committed message (by commit
+// time, then server_id), "" when it never sent one (v5 HELLO_OK, spec §10 F3). The scan is over
+// the device's own rows through the (sender_user, sender_device, client_msg_id) dedupe index.
+func (s *Messages) LastClientMsgID(ctx context.Context, user, device string) (string, error) {
+	var id string
+	err := s.p.pgx.QueryRow(ctx,
+		`SELECT client_msg_id FROM messages WHERE sender_user = $1 AND sender_device = $2
+		  ORDER BY created_at DESC, server_id DESC LIMIT 1`, user, device).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}

@@ -459,8 +459,8 @@ func TestBodyLimitsOverHTTP(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	if code := post("/sync", `{"conv_id":1,"x":"`+strings.Repeat("a", 2<<20)+`"}`); code != http.StatusBadRequest {
-		t.Fatalf("2 MiB SYNC = %d, want 400", code)
+	if code := post("/read", `{"conv_id":1,"x":"`+strings.Repeat("a", 2<<20)+`"}`); code != http.StatusBadRequest {
+		t.Fatalf("2 MiB READ = %d, want 400", code)
 	}
 	if code := post("/send", `{"conv_id":1,"client_msg_id":"`+strings.Repeat("a", 65)+`","body":"x"}`); code != http.StatusBadRequest {
 		t.Fatalf("65-byte client_msg_id = %d, want 400", code)

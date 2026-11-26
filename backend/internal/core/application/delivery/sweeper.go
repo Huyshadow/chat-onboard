@@ -18,16 +18,20 @@ import (
 // Defaults. StaleAfter must comfortably exceed a normal fast-path fan-out, or the sweeper
 // would race healthy cores and deliver everything twice (harmless, since delivery is
 // idempotent, but wasteful). The worst-case extra delay after a crash is StaleAfter + pollEvery.
+//
+// v1 (spec §10 F1, D4): 200 ms, down from 500 ms, so a redelivered push usually lands before a
+// client's 500 ms gap timer fires a getDifference. A redelivery the client already has is dropped
+// by pts on the CS (the reorder buffer) and again by the client.
 const (
 	pollEvery  = 100 * time.Millisecond
-	StaleAfter = 500 * time.Millisecond
+	StaleAfter = 200 * time.Millisecond
 	BatchSize  = 100
 )
 
 // defaultGrace is how long a woken sweeper waits before claiming a just-committed row (ZL-M2b).
-// The fast path normally finishes in a few ms; 500ms leaves it room so the sweeper only picks up
-// rows whose core really died. The polling path uses the same age threshold.
-const defaultGrace = 500 * time.Millisecond
+// The fast path normally finishes in a few ms; 200 ms (spec §10 F1) leaves it room so the sweeper
+// only picks up rows whose core really died. The polling path uses the same age threshold.
+const defaultGrace = 200 * time.Millisecond
 
 // Sweeper delivers outbox rows that their core never got to. It is woken two ways:
 // Wake, called by an optional LISTEN/NOTIFY adapter for the lab, and a periodic durable poll

@@ -52,7 +52,7 @@ func Run(ctx context.Context, opt Options) error {
 		keysUp sync.Once // starts loading the keys on the first HELLO_OK that names a media URL
 	)
 	conn := tcp.New(tcp.Config{User: opt.User, Device: opt.Device, Addrs: opt.Addrs, Token: opt.Token,
-		RingPick: opt.RingPick, TLS: opt.TLS, Lag: opt.Lag,
+		RingPick: opt.RingPick, TLS: opt.TLS, Lag: opt.Lag, Pts: st.GetPts,
 		OnMedia: func(base string) { keysUp.Do(func() { go startCrypto(term, eng, opt, base) }) }}, term)
 	eng = appclient.NewEngine(st, conn, term, nil, appclient.EngineOptions{User: opt.User, Device: opt.Device,
 		Window: opt.Window, Lag: opt.Lag, RetryBackoff: opt.RetryBackoff, SlowRetry: opt.SlowRetry})

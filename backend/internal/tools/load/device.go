@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,7 +41,7 @@ type device struct {
 	mu      sync.Mutex
 	pending map[string]*outMsg // client_msg_id → send still waiting for its ACK
 	got     map[int64]bool     // seqs of this device's conversation it has received
-	syncs   chan proto.SyncResultMsg
+	media   string             // the core's HTTP base from HELLO_OK: history for the repair check
 }
 
 // outMsg is one send. due is when the schedule wanted it sent: every latency is measured from it.
@@ -58,8 +59,7 @@ func newDevice(r *runner, i int) *device {
 		addrs[k] = r.cfg.CS[(i+k)%len(r.cfg.CS)]
 	}
 	return &device{r: r, idx: i, user: r.userOf(i), conv: r.convOf(i), addrs: addrs,
-		queue: make(chan *outMsg, 1024), pending: map[string]*outMsg{}, got: map[int64]bool{},
-		syncs: make(chan proto.SyncResultMsg, 16)}
+		queue: make(chan *outMsg, 1024), pending: map[string]*outMsg{}, got: map[int64]bool{}}
 }
 
 // enqueue hands a send to the device without ever blocking the scheduler. A full queue means
@@ -149,6 +149,12 @@ func (d *device) dial(ctx context.Context, addr string) (net.Conn, error) {
 		conn.Close()
 		return nil, err
 	}
+	var ok proto.HelloOKMsg
+	if json.Unmarshal(body, &ok) == nil && ok.Media != "" {
+		d.mu.Lock()
+		d.media = ok.Media
+		d.mu.Unlock()
+	}
 	conn.SetDeadline(time.Time{})
 	return conn, nil
 }
@@ -232,23 +238,19 @@ func (d *device) read(ctx context.Context, conn net.Conn) {
 			if json.Unmarshal(body, &a) == nil {
 				d.onAck(a, now)
 			}
-		case proto.Deliver:
-			var m proto.Message
-			if json.Unmarshal(body, &m) == nil {
-				d.onDeliver(m, now)
+		case proto.MsgBatch:
+			var b proto.MsgBatchMsg
+			if json.Unmarshal(body, &b) == nil {
+				for _, u := range b.Updates {
+					if u.Message != nil {
+						d.onDeliver(*u.Message, now)
+					}
+				}
 			}
 		case proto.Error:
 			var e proto.ErrorMsg
 			if json.Unmarshal(body, &e) == nil {
 				d.onError(e)
-			}
-		case proto.SyncResult:
-			var s proto.SyncResultMsg
-			if json.Unmarshal(body, &s) == nil {
-				select {
-				case d.syncs <- s:
-				default:
-				}
 			}
 		}
 	}
@@ -264,7 +266,7 @@ func (d *device) onAck(a proto.AckMsg, now time.Time) {
 	}
 }
 
-// onDeliver records a DELIVER once per seq. Its latency runs from the send's due time, which
+// onDeliver records a pushed message once per seq. Its latency runs from the send's due time, which
 // the sender wrote into the body: both ends live in this process, so they share one clock.
 func (d *device) onDeliver(m proto.Message, now time.Time) {
 	if m.ConvID != d.conv || m.Sender == d.user {
@@ -340,32 +342,41 @@ func (d *device) onError(e proto.ErrorMsg) {
 	}
 }
 
-// syncFrom asks for the device's conversation after from and returns the page, or an error if
-// none came back in time.
-func (d *device) syncFrom(ctx context.Context, from int64) (proto.SyncResultMsg, error) {
-	for {
-		select {
-		case <-d.syncs:
-			continue
-		default:
-		}
-		break
+// historyBefore reads the page of the device's conversation just below before (0 = the newest),
+// oldest first, over the core's GET /history (v5: there is no SYNC frame any more).
+func (d *device) historyBefore(ctx context.Context, before int64) ([]proto.Message, error) {
+	d.mu.Lock()
+	base := d.media
+	d.mu.Unlock()
+	if base == "" {
+		return nil, errors.New("no core HTTP base from HELLO_OK")
 	}
-	d.write(proto.Sync, proto.SyncMsg{ConvID: d.conv, FromSeq: from})
-	t := time.NewTimer(5 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case s := <-d.syncs:
-			if s.ConvID == d.conv && s.FromSeq == from {
-				return s, nil
-			}
-		case <-t.C:
-			return proto.SyncResultMsg{}, errors.New("no SYNC_RESULT within 5s")
-		case <-ctx.Done():
-			return proto.SyncResultMsg{}, ctx.Err()
-		}
+	u := fmt.Sprintf("%s/history?conv_id=%d", base, d.conv)
+	if before > 0 {
+		u += fmt.Sprintf("&before=%d", before)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(proto.HeaderUser, d.user)
+	req.Header.Set(proto.HeaderDevice, "load")
+	if tok := d.token(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("history: HTTP %d", resp.StatusCode)
+	}
+	var page proto.HistoryResult
+	err = json.NewDecoder(resp.Body).Decode(&page)
+	return page.Messages, err
 }
 
 func sleep(ctx context.Context, d time.Duration) {

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/jackc/pgx/v5"
 )
@@ -15,8 +14,8 @@ import (
 // Update kinds of the per-user log (user_updates.kind; spec §6.1, §10 F2a and G1). Others'
 // DELIVERED/READ receipts are deliberately not a kind: they are best-effort watermarks.
 const (
-	UpdateMessage      = "message"
-	UpdateRecall       = "recall"
+	UpdateMessage      = chat.UpdateMessage
+	UpdateRecall       = chat.UpdateRecall
 	UpdateRead         = "read"       // my own READ, so my other devices see it
 	UpdateReact        = "react"      // written from v1/4 (reactions keep EVENT_SYNC until then)
 	UpdateReactRead    = "react_read" // written from v1/4
@@ -26,12 +25,7 @@ const (
 )
 
 // updateKindOf is the log kind a message write takes: a recall is its own kind (spec §8.9).
-func updateKindOf(messageKind string) string {
-	if messageKind == proto.KindRecall {
-		return UpdateRecall
-	}
-	return UpdateMessage
-}
+func updateKindOf(messageKind string) string { return chat.UpdateKindOf(messageKind) }
 
 // appendUpdates writes one update of kind to the log of every user in users (deduplicated), in
 // tx, and returns where each landed. Each user takes ONE range of count pts (spec §10 F2b): a
@@ -99,10 +93,10 @@ func appendUpdates(ctx context.Context, tx pgx.Tx, kind string, conv, serverID i
 	return out, rows.Err()
 }
 
-// writtenUpdates reads back the per-user pts one write left in the log, found by
+// writtenUpdates (in a duplicate SEND's tx, or on the pool for the outbox sweeper) reads back the per-user pts one write left in the log, found by
 // (conv_id, server_id, kind). A duplicate SEND returns them, so the retry's ACK carries the same
 // pts as the first. Rows already pruned are simply missing.
-func writtenUpdates(ctx context.Context, tx pgx.Tx, kind string, conv, serverID int64) (map[string]chat.UserPts, error) {
+func writtenUpdates(ctx context.Context, tx querier, kind string, conv, serverID int64) (map[string]chat.UserPts, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT user_id, pts, pts_count FROM user_updates WHERE conv_id = $1 AND server_id = $2 AND kind = $3`,
 		conv, serverID, kind)

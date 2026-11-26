@@ -93,6 +93,13 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if Reacts != 23 || ReactsResult != 24 || Reacts.String() != "REACTS" || ReactsResult.String() != "REACTS_RESULT" {
 		t.Fatalf("catalogue frame types moved or misnamed: %d %d %s %s", Reacts, ReactsResult, Reacts, ReactsResult)
 	}
+	// v5 appends; the removed frames keep their numbers (reserved) so no number is ever reused.
+	if MsgBatch != 25 || SyncNeeded != 26 || MsgBatch.String() != "MSG_BATCH" || SyncNeeded.String() != "SYNC_NEEDED" {
+		t.Fatalf("v5 types moved or misnamed: %d %d %s %s", MsgBatch, SyncNeeded, MsgBatch, SyncNeeded)
+	}
+	if Deliver != 7 || Sync != 9 || SyncResult != 10 || Inbox != 11 || InboxResult != 12 {
+		t.Fatalf("reserved numbers moved: %d %d %d %d %d", Deliver, Sync, SyncResult, Inbox, InboxResult)
+	}
 	if got := Type(200).String(); got != "Type(200)" {
 		t.Fatalf("unknown type = %q", got)
 	}

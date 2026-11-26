@@ -45,8 +45,7 @@ func TestRecallOverHTTP(t *testing.T) {
 	if code := post(t, srv.URL, "/send", "alice", "phone", recallOf("r-1", 1), &ack); code != http.StatusOK || ack.ServerID != 3 {
 		t.Fatalf("recall: status %d ack %+v, want 200 seq 3", code, ack)
 	}
-	var page proto.SyncResultMsg
-	post(t, srv.URL, "/sync", "bob", "pc", proto.SyncMsg{ConvID: 1}, &page)
+	_, page := e.history(t, "bob", 1)
 	if len(page.Messages) != 3 || !page.Messages[0].Recalled || page.Messages[0].Body != "" ||
 		page.Messages[2].Kind != proto.KindRecall || page.Messages[2].RefSeq != 1 {
 		t.Fatalf("sync = %+v, want blank original, bob's msg, recall event", page.Messages)

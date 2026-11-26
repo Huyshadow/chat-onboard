@@ -19,8 +19,13 @@ import (
 // Session is one connected device of a user and the CS node holding its socket.
 type Session struct{ User, Device, Node string }
 
-// Target is one device a CS node should write a frame to.
-type Target struct{ User, Device string }
+// Target is one device a CS node should write a frame to. For a message, Update is the message as
+// an entry of THAT user's log (spec §6.1: each member has their own pts), which the CS pushes in a
+// MSG_BATCH. It is zero for a receipt or a react event.
+type Target struct {
+	User, Device string
+	Update       chat.Update
+}
 
 // Members answers "who is in this conversation?". The membership cache implements it.
 type Members interface {

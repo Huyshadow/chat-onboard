@@ -62,12 +62,12 @@ func (r *Repl) command(f []string) {
 		if id, ok := conv(); ok {
 			r.Eng.MarkRead(id)
 		}
-	case "sync":
+	case "sync", "inbox":
+		r.Eng.Sync() // getDifference from this device's pts (v5: no per-conversation SYNC)
+	case "history":
 		if id, ok := conv(); ok {
-			r.Eng.RequestSync(id)
+			r.Eng.History(id)
 		}
-	case "inbox":
-		r.Eng.RequestInbox()
 	case "burst":
 		id, ok := conv()
 		n := 0
@@ -100,7 +100,7 @@ func (r *Repl) command(f []string) {
 	case "e2ee", "verify":
 		r.e2eeCommand(f)
 	default:
-		r.Out.Printf("commands: send <conv> <text> | file <conv> <path> [caption] | burst <conv> <n> | recall <conv> <seq> | resend | read <conv> | sync <conv> | inbox | e2ee <conv> | verify <user> [ok] | quit")
+		r.Out.Printf("commands: send <conv> <text> | file <conv> <path> [caption] | burst <conv> <n> | recall <conv> <seq> | resend | read <conv> | sync | history <conv> | e2ee <conv> | verify <user> [ok] | quit")
 	}
 }
 

@@ -26,6 +26,7 @@ var errBadRequest = appchat.ErrBadRequest
 //	not a member             403 forbidden               final
 //	user disabled (ZL-M9)    403 user_disabled           final, client drops the message
 //	device revoked (ZL-M9)   403 device_revoked          final, client drops the message
+//	id reused (v5, F3)       400 id_reused               final, the id belongs to another conversation
 //	bad request              400 bad_request             final, client drops the message
 //	retry                    503 retry                   resend, dedupe makes it safe
 //	anything else            500 retry                   logged; resend
@@ -42,7 +43,9 @@ func statusFor(err error, ref string) (int, proto.ErrorMsg) {
 		return http.StatusForbidden, proto.ErrorMsg{Code: proto.CodeDeviceRevoked, Ref: ref}
 	case errors.Is(err, appchat.ErrForbidden):
 		return http.StatusForbidden, proto.ErrorMsg{Code: proto.CodeForbidden, Ref: ref}
-	case errors.Is(err, errBadRequest), errors.Is(err, appchat.ErrAttachmentUnusable), errors.Is(err, chat.ErrIDReused):
+	case errors.Is(err, chat.ErrIDReused):
+		return http.StatusBadRequest, proto.ErrorMsg{Code: proto.CodeIDReused, Ref: ref}
+	case errors.Is(err, errBadRequest), errors.Is(err, appchat.ErrAttachmentUnusable):
 		return http.StatusBadRequest, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: ref}
 	case errors.Is(err, errRetry):
 		return http.StatusServiceUnavailable, proto.ErrorMsg{Code: proto.CodeRetry, Ref: ref}
@@ -63,6 +66,8 @@ func errorFromOwner(status int, e proto.ErrorMsg) error {
 		return chat.ErrUserDisabled
 	case status == http.StatusForbidden && e.Code == proto.CodeDeviceRevoked:
 		return chat.ErrDeviceRevoked
+	case status == http.StatusBadRequest && e.Code == proto.CodeIDReused:
+		return chat.ErrIDReused
 	case status == http.StatusConflict || status == http.StatusBadRequest:
 		return errBadRequest
 	}

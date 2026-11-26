@@ -1,7 +1,6 @@
 package tcp
 
 import (
-	"bytes"
 	"encoding/json"
 	"testing"
 	"time"
@@ -122,25 +121,7 @@ func TestReactOpRoundTrip(t *testing.T) {
 	}
 }
 
-// TestReactsNeedV4: a v3 socket's react op is refused before any core call, and nothing about
-// reacts reaches it.
-func TestReactsNeedV4(t *testing.T) {
-	st := startFrameStack(t)
-	old := dialV(t, st.addr, "alice", "phone", 3)
-	old.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a1", ConvID: 1, MessageSeq: 1, ReactID: appreaction.ReactLike, Delta: 1})
-	var e proto.ErrorMsg
-	old.expect(proto.Error, &e)
-	if e.Code != proto.CodeBadRequest || e.Ref != "a1" {
-		t.Fatalf("v3 REACT_ADD: %+v", e)
-	}
-	old.write(proto.EventSync, proto.EventSyncMsg{ConvID: 1})
-	old.expect(proto.Error, &e)
-	if e.Code != proto.CodeBadRequest {
-		t.Fatalf("v3 EVENT_SYNC: %+v", e)
-	}
-}
-
-// TestReactsCatalogue: a v4 socket gets the published catalogue; a v3 socket is refused.
+// TestReactsCatalogue: a socket gets the published catalogue.
 func TestReactsCatalogue(t *testing.T) {
 	st := startFrameStack(t)
 	alice := dial(t, st.addr, "alice", "phone")
@@ -151,72 +132,42 @@ func TestReactsCatalogue(t *testing.T) {
 		res.Reacts[1].ReactKey != "heart" || res.Reacts[0].StaticPath == "" || len(res.Reacts[0].SHA256) != 64 {
 		t.Fatalf("REACTS_RESULT = %+v", res)
 	}
-	old := dialV(t, st.addr, "alice", "tablet", 3)
-	old.write(proto.Reacts, struct{}{})
-	var e proto.ErrorMsg
-	old.expect(proto.Error, &e)
-	if e.Code != proto.CodeBadRequest {
-		t.Fatalf("v3 REACTS: %+v", e)
-	}
 }
 
-// TestEventSeqOnlyForV4: v4 sockets get event_seq on ACK and DELIVER (their event cursor passes
-// messages by it); a v3 socket's frames are byte-for-byte what they were.
-func TestEventSeqOnlyForV4(t *testing.T) {
+// TestEventSeqOnAckAndPush: the ACK and the pushed message carry event_seq (a client's event
+// cursor passes messages by it).
+func TestEventSeqOnAckAndPush(t *testing.T) {
 	st := startStack(t)
 	alice := dial(t, st, "alice", "phone")
-	bobV4 := dial(t, st, "bob", "laptop")
-	bobV3 := dialV(t, st, "bob", "tablet", 3)
+	bob := dial(t, st, "bob", "laptop")
 
 	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi"})
 	typ, body := alice.raw()
 	var ack proto.AckMsg
 	if typ != proto.Ack || json.Unmarshal(body, &ack) != nil || ack.EventSeq != 1 {
-		t.Fatalf("v4 ACK = %v %s, want event_seq 1", typ, body)
+		t.Fatalf("ACK = %v %s, want event_seq 1", typ, body)
 	}
-	_, body = bobV4.raw()
-	var m proto.Message
-	if json.Unmarshal(body, &m) != nil || m.EventSeq != 1 {
-		t.Fatalf("v4 DELIVER = %s, want event_seq 1", body)
-	}
-	_, body = bobV3.raw()
-	if bytes.Contains(body, []byte("event_seq")) || bytes.Contains(body, []byte("frame_")) {
-		t.Fatalf("v3 DELIVER = %s, want no v4 field", body)
-	}
-
-	old := dialV(t, st, "alice", "laptop", 3)
-	old.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-2", Body: "again"})
-	_, body = old.raw()
-	if bytes.Contains(body, []byte("event_seq")) {
-		t.Fatalf("v3 ACK = %s, want no event_seq", body)
-	}
-	old.write(proto.Sync, proto.SyncMsg{ConvID: 1})
-	for {
-		typ, body = old.raw()
-		if typ == proto.SyncResult {
-			break
-		}
-	}
-	if bytes.Contains(body, []byte("event_seq")) {
-		t.Fatalf("v3 SYNC_RESULT = %s, want no event_seq", body)
+	got := bob.readUpdates(1, 3*time.Second)
+	if len(got) != 1 || got[0].Message == nil || got[0].Message.EventSeq != 1 {
+		t.Fatalf("pushed = %+v, want event_seq 1", got)
 	}
 }
 
 // TestReactEventFansOutLive: on the real (Postgres) store, a committed react op reaches every
-// member's v4 device as an EVENT right after the ACK, the device that made the change included (its
-// event cursor passes the op by the event, never by the ACK); a v3 device sees nothing.
+// member's device as an EVENT right after the ACK, the device that made the change included (its
+// event cursor passes the op by the event, never by the ACK).
 func TestReactEventFansOutLive(t *testing.T) {
-	st := startStack(t)
+	s := startStackFull(t)
+	st := s.addr
 	alice := dial(t, st, "alice", "phone")
 	bob := dial(t, st, "bob", "laptop")
-	bobOld := dialV(t, st, "bob", "tablet", 3)
 
 	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi"})
 	var ack proto.AckMsg
 	alice.expect(proto.Ack, &ack)
-	var m proto.Message
-	bob.expect(proto.Deliver, &m)
-	bobOld.expect(proto.Deliver, &m)
+	if got := bob.readUpdates(1, 3*time.Second); len(got) != 1 {
+		t.Fatalf("bob got %+v, want the message", got)
+	}
 
 	alice.write(proto.ReactAdd, proto.ReactOpMsg{OpID: "a1", ConvID: 1, MessageSeq: ack.ServerID,
 		ReactID: appreaction.ReactLike, Delta: 3})
@@ -236,15 +187,11 @@ func TestReactEventFansOutLive(t *testing.T) {
 	if own.EventSeq != fack.EventSeq || own.OpID != "a1" {
 		t.Fatalf("own EVENT = %+v, want the op's event", own)
 	}
-	bobOld.none(300 * time.Millisecond)
 
 	// History tells a device that missed the event every member's counts on the message.
-	bobOld.write(proto.Sync, proto.SyncMsg{ConvID: 1})
-	bob.write(proto.Sync, proto.SyncMsg{ConvID: 1})
-	var page proto.SyncResultMsg
-	bob.expect(proto.SyncResult, &page)
+	page := s.history(t, "bob", 1)
 	if len(page.Messages) != 1 || len(page.Messages[0].Reactions) != 1 || page.Messages[0].Reactions[0] != (proto.MessageReactMsg{User: "alice", ReactKey: "like", Count: 3}) ||
 		page.Messages[0].ReactionRevision != 1 || page.Messages[0].EventSeq != ack.EventSeq {
-		t.Fatalf("v4 SYNC message = %+v", page.Messages)
+		t.Fatalf("history message = %+v", page.Messages)
 	}
 }

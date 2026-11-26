@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,9 @@ func startE2E(t *testing.T) e2eStack {
 	mux := http.NewServeMux()
 	mux.Handle("/", rt.Handler())
 	mux.Handle("/keys/", corewire.NewKeys(corewire.KeysConfig{Store: st}))
+	dh := corewire.NewDifference(corewire.DifferenceConfig{Store: st, Redis: rdb})
+	mux.Handle("/difference", dh)
+	mux.Handle("/history", dh)
 	dir := t.TempDir()
 	mh := corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: dir})
 	mux.Handle("/media", mh)
@@ -90,11 +94,21 @@ func (s e2eStack) send(t *testing.T, c *Crypto, conv int64, id, text string) int
 	return ack.ServerID
 }
 
-// sync returns every message of conv as user sees it.
+// sync returns the newest page (up to 50) of conv as user sees it, from GET /history.
 func (s e2eStack) sync(t *testing.T, user string, conv int64) []proto.Message {
 	t.Helper()
-	var page proto.SyncResultMsg
-	s.post(t, "/sync", user, "any", proto.SyncMsg{ConvID: conv}, &page)
+	req, _ := http.NewRequest(http.MethodGet, s.url+"/history?conv_id="+strconv.FormatInt(conv, 10), nil)
+	req.Header.Set(proto.HeaderUser, user)
+	req.Header.Set(proto.HeaderDevice, "any")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var page proto.HistoryResult
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&page) != nil {
+		t.Fatalf("history of conv %d for %s: HTTP %d", conv, user, resp.StatusCode)
+	}
 	return page.Messages
 }
 

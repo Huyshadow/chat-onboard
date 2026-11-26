@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -52,18 +53,18 @@ func mustCreate(t *testing.T, access string, status int, body map[string]any) cr
 	return c
 }
 
-func inbox(t *testing.T, w *wire) map[int64]proto.InboxItem {
+// heads is the conversation list a new device gets (v5): getDifference from pts 0 answers the
+// too_far snapshot, one head per active conversation.
+func heads(t *testing.T, token string) map[int64]proto.ConvHead {
 	t.Helper()
-	if err := proto.WriteFrame(w.conn, proto.Inbox, struct{}{}); err != nil {
-		t.Fatal(err)
+	var res proto.DifferenceResult
+	getCore(t, "/difference?pts=0", token, &res)
+	if res.TooFar == nil {
+		t.Fatalf("getDifference(0) = %+v, want the too_far snapshot", res)
 	}
-	var res proto.InboxResultMsg
-	if err := json.Unmarshal(w.readType(proto.InboxResult, 10*time.Second), &res); err != nil {
-		t.Fatal(err)
-	}
-	out := map[int64]proto.InboxItem{}
-	for _, it := range res.Items {
-		out[it.ConvID] = it
+	out := map[int64]proto.ConvHead{}
+	for _, h := range res.TooFar.Convs {
+		out[h.ConvID] = h
 	}
 	return out
 }
@@ -120,24 +121,21 @@ func TestNewChatFlow(t *testing.T) {
 	erin := open(t, 2, "erin", "pc", e.AccessToken)
 	const text = "first message in a new chat"
 	dina.send(direct.ConvID, "e2e-newchat-1", text)
-	var got proto.Message
-	if err := json.Unmarshal(erin.readType(proto.Deliver, 10*time.Second), &got); err != nil || got.Body != text || got.ConvID != direct.ConvID {
-		t.Fatalf("erin got %+v (%v), want %q in conv %d", got, err, text, direct.ConvID)
+	if got := erin.pushed(10 * time.Second); got.Body != text || got.ConvID != direct.ConvID {
+		t.Fatalf("erin got %+v, want %q in conv %d", got, text, direct.ConvID)
 	}
-	if it, ok := inbox(t, erin)[direct.ConvID]; !ok || it.LastSeq != 1 {
-		t.Fatalf("erin's inbox lacks the new chat: %+v", it)
+	if h, ok := heads(t, e.AccessToken)[direct.ConvID]; !ok || h.LastServerID != 1 {
+		t.Fatalf("erin's conversation list lacks the new chat: %+v", h)
 	}
 
 	// A group: three people, a title, and a member who connects after the first message reads it.
 	group := mustCreate(t, d.AccessToken, http.StatusCreated, map[string]any{"kind": "group", "title": "Trip", "members": []string{"erin", "finn"}})
 	dina.send(group.ConvID, "e2e-newchat-2", "who is driving?")
 	finn := open(t, 1, "finn", "pc", f.AccessToken)
-	if err := proto.WriteFrame(finn.conn, proto.Sync, proto.SyncMsg{ConvID: group.ConvID, FromSeq: 0}); err != nil {
-		t.Fatal(err)
-	}
-	var page proto.SyncResultMsg
-	if err := json.Unmarshal(finn.readType(proto.SyncResult, 10*time.Second), &page); err != nil || len(page.Messages) != 1 || page.Messages[0].Body != "who is driving?" {
-		t.Fatalf("finn's SYNC = %+v (%v), want the group's first message", page.Messages, err)
+	var page proto.HistoryResult
+	getCore(t, fmt.Sprintf("/history?conv_id=%d", group.ConvID), f.AccessToken, &page)
+	if len(page.Messages) != 1 || page.Messages[0].Body != "who is driving?" {
+		t.Fatalf("finn's history = %+v, want the group's first message", page.Messages)
 	}
 
 	// Someone outside it cannot write to the direct chat.

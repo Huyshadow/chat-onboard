@@ -67,12 +67,6 @@ type SeqReader interface {
 	MaxSeq(ctx context.Context, convID int64) (int64, error)
 }
 
-// InboxReader reads the per-user sidebar and the per-conversation receipt snapshot.
-type InboxReader interface {
-	List(ctx context.Context, user string, limit int) ([]chat.InboxItem, error)
-	Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, error)
-}
-
 // CursorMove is what one MoveReceipts call did to a user's two cursors. A cursor that didn't
 // move has From == To.
 type CursorMove struct {

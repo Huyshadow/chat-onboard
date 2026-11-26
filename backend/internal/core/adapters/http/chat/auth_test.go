@@ -44,8 +44,11 @@ func TestCoreRefusesUnsignedIdentity(t *testing.T) {
 	if code := post(t, srv.URL, "/send", "alice", "phone", send, nil); code != http.StatusUnauthorized {
 		t.Fatalf("unsigned send = %d, want 401", code)
 	}
-	if code := post(t, srv.URL, "/sync", "alice", "phone", proto.SyncMsg{ConvID: 1}, nil); code != http.StatusUnauthorized {
-		t.Fatalf("unsigned sync = %d, want 401", code)
+	if code := post(t, srv.URL, "/read", "alice", "phone", proto.ReadMsg{ConvID: 1}, nil); code != http.StatusUnauthorized {
+		t.Fatalf("unsigned read = %d, want 401", code)
+	}
+	if code := post(t, srv.URL, "/hello", "alice", "phone", struct{}{}, nil); code != http.StatusUnauthorized {
+		t.Fatalf("unsigned hello = %d, want 401", code)
 	}
 	if code := postSigned(t, srv.URL, "/send", "alice", "phone", send); code != http.StatusOK {
 		t.Fatalf("signed send = %d, want 200", code)

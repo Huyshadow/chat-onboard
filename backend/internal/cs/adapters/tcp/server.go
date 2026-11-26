@@ -1,17 +1,18 @@
 // Package tcp is the Connection Server (artifact §2 node "Connection Server", §3).
 //
 // A CS does exactly four things: hold sockets, know who is on them, translate frames into
-// core HTTP calls, and push DELIVER frames that arrive on its Redis channel. No business
+// core HTTP calls, and push the updates that arrive on its Redis channel (MSG_BATCH, v5). No business
 // logic, no database. It is the most-replicated process in the system, because it scales
 // with the number of open sockets (RAM and file descriptors), not with messages per second.
 //
 // Per socket there are two goroutines:
 //
 //	reader: ReadFrame → dispatch → (HTTP to core) → enqueue reply
-//	writer: drains the session's outbox → WriteFrame
+//	writer: drains the session's outbox and update queue → WriteFrame
 //
-// Every frame to a client goes through the outbox, so there's a single writer per socket
-// and frames never interleave. The outbox is bounded: a client that can't keep up gets
+// Every frame to a client goes through the session (session.go), so there's a single writer per
+// socket and frames never interleave. Pushed updates wait in their own queue, where the writer
+// puts them in pts order and merges them into MSG_BATCH frames. The outbox is bounded: a client that can't keep up gets
 // disconnected instead of eating the node's RAM (artifact §2 CS card, "Câu hỏi Staff").
 package tcp
 
@@ -45,6 +46,9 @@ const (
 	// maxHelloFrame bounds the first frame, before we know who the client is. An
 	// unauthenticated socket gets the smallest possible budget.
 	maxHelloFrame = 1024
+
+	// helloCoreTimeout bounds the core call behind HELLO_OK's last_client_msg_id.
+	helloCoreTimeout = 2 * time.Second
 
 	// defaultMaxConns caps open sockets per CS. Past the cap new sockets are closed at once:
 	// refusing a few clients is better than the whole node running out of memory.
@@ -163,13 +167,14 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// deliver turns each fan-out Envelope into DELIVER frames for the sockets this node
-// holds (edge ⑪, receiving side). A target we don't hold (it just disconnected, or the
-// registry was stale) is skipped: that device will SYNC when it comes back.
+// deliver turns each fan-out Envelope into frames for the sockets this node holds (edge ⑪,
+// receiving side). A message becomes one Update per target, at that target's user's pts, queued
+// for the next MSG_BATCH (v5). A target we don't hold (it just disconnected, or the registry was
+// stale) is skipped: that device gets the update from getDifference when it comes back.
 func (s *Server) deliver(env proto.Envelope) {
 	if env.Receipt != nil {
 		for _, t := range env.Targets {
-			if sess := s.lookup(t.User, t.Device); sess != nil && sess.v >= 2 {
+			if sess := s.lookup(t.User, t.Device); sess != nil {
 				sess.enqueue(proto.Receipt, env.Receipt)
 			}
 		}
@@ -177,26 +182,24 @@ func (s *Server) deliver(env proto.Envelope) {
 	}
 	if env.Event != nil {
 		for _, t := range env.Targets {
-			if sess := s.lookup(t.User, t.Device); sess != nil && sess.v >= 4 {
+			if sess := s.lookup(t.User, t.Device); sess != nil {
 				sess.enqueue(proto.Event, env.Event)
 			}
 		}
 		return
 	}
+	kind := env.Kind
+	if kind == "" {
+		kind = proto.UpdateMessage
+	}
 	for _, t := range env.Targets {
+		if t.Pts <= 0 {
+			continue // not in this user's log: nothing to push it at
+		}
 		if sess := s.lookup(t.User, t.Device); sess != nil {
 			m := env.Msg
-			if sess.v < 4 {
-				m = forPreV4(m)
-			}
-			if sess.v < 3 {
-				m = forPreV3(m)
-			}
-			if sess.v < 2 {
-				m = forV1(m)
-			}
-			sess.enqueue(proto.Deliver, m)
-			slog.Debug("delivered", "trace", trace.ID(env.Trace), "user", t.User, "device", t.Device, "conv", m.ConvID, "server_id", m.ServerID)
+			sess.push(proto.Update{Pts: t.Pts, PtsCount: max(t.PtsCount, 1), Kind: kind, ConvID: m.ConvID, ServerID: m.ServerID, Message: &m})
+			slog.Debug("pushed", "trace", trace.ID(env.Trace), "user", t.User, "device", t.Device, "conv", m.ConvID, "server_id", m.ServerID, "pts", t.Pts)
 		}
 	}
 }
@@ -228,8 +231,8 @@ func (s *Server) kick(sid string) {
 // subscribes again by itself. Every PUBLISH in between reached nobody, yet returned no error, so
 // the publisher deleted its outbox row and the sockets here,
 // still open, never noticed a gap. A subscription confirmation after the first one is the only
-// trace of that; on it we hang up every socket, and each client reconnects and runs INBOX → SYNC,
-// which finds the messages through the inbox pointers that were bumped before the PUBLISH.
+// trace of that; on it we hang up every socket, and each client reconnects and calls
+// getDifference, which finds the updates in its pts log.
 func (s *Server) resubscribed() {
 	metrics.CSResubscribes.Add(1)
 	slog.Warn("delivery channel re-subscribed; messages published meanwhile were lost, closing every socket so clients resync",
@@ -247,21 +250,23 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 	var hello proto.HelloMsg
 	if json.Unmarshal(body, &hello) != nil || hello.V < proto.MinProtocolVersion || hello.V > proto.ProtocolVersion ||
-		hello.User == "" || hello.Device == "" {
-		refuseHello(conn, hello.V, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad HELLO"})
+		hello.User == "" || hello.Device == "" || hello.Pts < 0 {
+		refuseHello(conn, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad HELLO"})
 		return
 	}
 	claims, refusal := s.authenticated(ctx, hello)
 	if refusal != nil {
-		refuseHello(conn, hello.V, *refusal)
+		refuseHello(conn, *refusal)
 		return
 	}
+	helloOK := s.helloOK(ctx, hello)
 
-	// HELLO_OK goes into the outbox FIRST (ZL-M6, audit C3). Once add() has run, deliver can
-	// queue a DELIVER for this device (a fan-out that read the registry an instant earlier), and
-	// the outbox is FIFO: a DELIVER queued before HELLO_OK reached the client first, and a client
-	// that requires HELLO_OK as the first frame dropped the connection.
-	sess := newSession(conn, hello.User, hello.Device, hello.V)
+	// HELLO_OK goes into the outbox FIRST, before the writer starts (ZL-M6, audit C3). Once add()
+	// has run, deliver can queue a push for this device (a fan-out that read the registry an
+	// instant earlier), and a client that requires HELLO_OK as the first frame would drop the
+	// connection if a MSG_BATCH beat it. The writer only starts after HELLO_OK is queued, and it
+	// cannot take a push before its first select, so HELLO_OK is always written first.
+	sess := newSession(conn, hello.User, hello.Device, hello.V, hello.Pts)
 	sess.sid = claims.Sid
 	if s.cfg.AuthSecret != nil {
 		// The socket does not outlive its access token. The client reconnects with a fresh one
@@ -277,7 +282,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		sess.sends = appsession.NewBucket(s.cfg.SendRate, s.cfg.SendBurst, time.Now)
 		sess.frames = appsession.NewBucket(s.cfg.SendRate, s.cfg.SendBurst, time.Now)
 	}
-	sess.enqueue(proto.HelloOK, proto.HelloOKMsg{Node: s.cfg.Node, Media: s.cfg.MediaURL})
+	sess.enqueue(proto.HelloOK, helloOK)
 	go sess.writeLoop()
 	s.add(sess)
 	defer s.remove(sess)
@@ -289,7 +294,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if err := s.cfg.Presence.Register(ctx, sess.user, sess.device, s.cfg.Node); err != nil {
-		slog.Warn("registry register failed; deliveries will fall back to SYNC", "err", err)
+		slog.Warn("registry register failed; this device gets its updates from getDifference", "err", err)
 	}
 	slog.Info("session open", "user", sess.user, "device", sess.device)
 
@@ -303,14 +308,28 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 }
 
-// refuseHello answers a refused HELLO with one ERROR and lets the caller hang up. A v1 client gets
-// the code it knows.
-func refuseHello(conn net.Conn, v int, e proto.ErrorMsg) {
-	if v < 2 {
-		e = errorForV1(e)
-	}
+// refuseHello answers a refused HELLO with one ERROR and lets the caller hang up.
+func refuseHello(conn net.Conn, e proto.ErrorMsg) {
 	conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 	proto.WriteFrame(conn, proto.Error, e)
+}
+
+// helloOK builds the HELLO_OK for an accepted HELLO (v5, spec §10 F3): this node, the media base,
+// the server clock, and the last client_msg_id the server accepted from this device, which only a
+// core knows. A core that cannot answer does not fail the HELLO (a CS stays reachable while its
+// cores restart); the field is then left out, as for a device that never sent anything.
+func (s *Server) helloOK(ctx context.Context, hello proto.HelloMsg) proto.HelloOKMsg {
+	ok := proto.HelloOKMsg{Node: s.cfg.Node, Media: s.cfg.MediaURL}
+	var dev proto.DeviceStateMsg
+	cctx, cancel := context.WithTimeout(ctx, helloCoreTimeout)
+	defer cancel()
+	if err := s.cfg.Core.Call(trace.With(cctx, trace.New()), hello.User, hello.Device, "/hello", &struct{}{}, &dev); err != nil {
+		slog.Warn("HELLO_OK without last_client_msg_id: no core answered", "user", hello.User, "device", hello.Device, "err", err)
+	} else {
+		ok.LastClientMsgID = dev.LastClientMsgID
+	}
+	ok.ServerTS = time.Now().UnixMilli()
+	return ok
 }
 
 // leeway is how long past exp a token's socket stays open.
@@ -376,23 +395,14 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 		s.queueCursor(ctx, sess, "/read", body)
 	case proto.Delivered:
 		s.queueCursor(ctx, sess, "/delivered", body)
-	case proto.Sync:
-		s.relay(ctx, sess, "/sync", &proto.SyncMsg{}, body, proto.SyncResult, &proto.SyncResultMsg{})
-	case proto.Inbox:
-		s.relay(ctx, sess, "/inbox", &struct{}{}, body, proto.InboxResult, &proto.InboxResultMsg{})
+	case proto.Deliver, proto.Sync, proto.SyncResult, proto.Inbox, proto.InboxResult:
+		// Reserved numbers since v5: catch-up is getDifference over HTTP, pushes are MSG_BATCH.
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v5"})
 	case proto.ReactAdd, proto.ReactClear:
 		s.frameOp(ctx, sess, typ == proto.ReactClear, body)
 	case proto.EventSync:
-		if sess.v < 4 {
-			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "events need protocol v4"})
-			return
-		}
 		s.relay(ctx, sess, "/events", &proto.EventSyncMsg{}, body, proto.EventSyncResult, &proto.EventSyncResultMsg{})
 	case proto.Reacts:
-		if sess.v < 4 {
-			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "reacts need protocol v4"})
-			return
-		}
 		s.relay(ctx, sess, "/reacts", &struct{}{}, body, proto.ReactsResult, &proto.ReactsResultMsg{})
 	default:
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "unknown frame " + typ.String()})
@@ -467,33 +477,18 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 	if m, ok := req.(*proto.SendMsg); ok {
 		ref = m.ClientMsgID
 		slog.Debug("send", "trace", trace.ID(trace.From(ctx)), "user", sess.user, "device", sess.device, "conv", m.ConvID, "ref", ref)
-		if m.Kind != "" && sess.v < 2 {
-			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: ref, Message: "kind needs protocol v2"})
-			return
-		}
-		if len(m.Sealed) > 0 && sess.v < 3 {
-			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: ref, Message: "sealed needs protocol v3"})
-			return
-		}
 		// Per-device rate limit (ZL-M6 WP10), checked before any core call so a flood costs
 		// the cores nothing. The refused SEND committed nothing; the client resends it, in order.
 		if sess.sends != nil {
 			if ok, wait := sess.sends.Take(); !ok {
 				metrics.RateLimited.Add(1)
-				e := proto.ErrorMsg{Code: proto.CodeRateLimited, Ref: ref, RetryAfterMs: max(1, wait.Milliseconds())}
-				if sess.v < 2 {
-					e = errorForV1(e)
-				}
-				sess.enqueue(proto.Error, e)
+				sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeRateLimited, Ref: ref, RetryAfterMs: max(1, wait.Milliseconds())})
 				return
 			}
 		}
 	}
 	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, path, req, reply); err != nil {
 		e := proto.ErrorMsg{Code: proto.CodeRetry, Ref: ref}
-		if m, ok := req.(*proto.SyncMsg); ok {
-			e.ConvID = m.ConvID
-		}
 		if m, ok := req.(*proto.EventSyncMsg); ok {
 			e.ConvID = m.ConvID
 		}
@@ -501,23 +496,13 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 		if errors.As(err, &ce) {
 			e.Code, e.Expect = ce.Code, ce.Expect
 		}
-		if sess.v < 2 {
-			e = errorForV1(e) // a core's new final codes reach DeskFlow as ones it knows
-		}
 		sess.enqueue(proto.Error, e)
 		return
 	}
-	if r, ok := reply.(*proto.SyncResultMsg); ok && sess.v < 4 {
-		syncForPreV4(r)
-	}
-	if r, ok := reply.(*proto.AckMsg); ok && sess.v < 4 {
-		r.EventSeq = 0
-	}
-	if r, ok := reply.(*proto.SyncResultMsg); ok && sess.v < 3 {
-		syncForPreV3(r)
-	}
-	if r, ok := reply.(*proto.SyncResultMsg); ok && sess.v < 2 {
-		syncForV1(r)
+	if r, ok := reply.(*proto.AckMsg); ok {
+		// The ACK is the sending device's update of its own message: the reorder buffer must not
+		// wait for a push of that pts, which never comes to this device.
+		sess.own(r.Pts, r.PtsCount)
 	}
 	if replyType != 0 {
 		sess.enqueue(replyType, reply)
@@ -527,7 +512,7 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 	}
 }
 
-// frameOp relays a REACT_ADD or REACT_CLEAR (MR-1, v4 only) to a core and answers with the
+// frameOp relays a REACT_ADD or REACT_CLEAR (MR-1) to a core and answers with the
 // core's REACT_ACK or REACT_REJECT. Like a SEND it runs on the reader goroutine, so one device's ops
 // reach the core in the order it sent them. A failure that decided nothing is an ERROR with the
 // op_id as ref: the client resends the same op, and the core's dedupe makes that safe.
@@ -536,10 +521,6 @@ func (s *Server) frameOp(ctx context.Context, sess *session, clearAll bool, body
 	var in proto.ReactOpMsg
 	if err := json.Unmarshal(body, &in); err != nil {
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
-		return
-	}
-	if sess.v < 4 {
-		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Ref: in.OpID, Message: "reacts need protocol v4"})
 		return
 	}
 	if sess.frames != nil {
@@ -571,7 +552,7 @@ func (s *Server) frameOp(ctx context.Context, sess *session, clearAll bool, body
 
 // add registers a session locally. If the same device already had a socket here (it
 // reconnected before we noticed the old one died), the old one is closed: one device, one
-// socket, otherwise DELIVERs could go to a dead connection.
+// socket, otherwise pushes could go to a dead connection.
 func (s *Server) add(sess *session) {
 	key := sessionKey{sess.user, sess.device}
 	s.mu.Lock()

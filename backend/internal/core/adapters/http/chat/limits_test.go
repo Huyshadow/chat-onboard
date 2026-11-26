@@ -15,14 +15,14 @@ import (
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
-// TestBodyTooLarge (audit S2): READ, DELIVERED and SYNC used to decode their body with no size
+// TestBodyTooLarge (audit S2): READ, DELIVERED and SYNC (gone since v5) used to decode their body with no size
 // cap, so one client could make the core buffer gigabytes of JSON. A body bigger than a frame
 // can never be legitimate; it must be refused with 400, not read to the end.
 func TestBodyTooLarge(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
 	huge := `{"conv_id":1,"pad":"` + strings.Repeat("x", 2<<20) + `"}`
-	for _, path := range []string{"/sync", "/read", "/delivered", "/send"} {
+	for _, path := range []string{"/read", "/delivered", "/send"} {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, bytes.NewReader([]byte(huge)))
 		req.Header.Set(httpchat.HeaderUser, "alice")
 		req.Header.Set(httpchat.HeaderDevice, "phone")

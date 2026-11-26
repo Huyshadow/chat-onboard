@@ -6,23 +6,38 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	appclient "github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
-	"github.com/huydang/backend/internal/testenv"
 )
 
 // fakeCS is a scripted Connection Server: it completes HELLO and hands every later frame to
-// the test, which decides when to ACK. No Postgres or Redis needed.
+// the test, which decides when to ACK. Its HELLO_OK names a fake core HTTP base that serves GET
+// /difference: by default an empty page at the asked pts; with manual set, each call waits for
+// the test's answer. No Postgres or Redis needed.
 type fakeCS struct {
 	ln        net.Listener
 	frames    chan frame
-	syncs     chan proto.SyncMsg
 	conns     chan net.Conn
 	delivered chan proto.DeliveredMsg
+	hellos    chan proto.HelloMsg
+
+	http    *httptest.Server
+	manual  bool
+	diffs   chan diffReq                 // every GET /difference the client made
+	answers chan *proto.DifferenceResult // manual: the answer to the next call (nil = HTTP 503)
+}
+
+// diffReq is one GET /difference seen by the fake core.
+type diffReq struct {
+	pts  int64
+	more bool
 }
 
 // frame is one client → server frame seen by the fake.
@@ -38,8 +53,10 @@ func startFakeCS(t *testing.T) *fakeCS {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeCS{ln: ln, frames: make(chan frame, 100), syncs: make(chan proto.SyncMsg, 100), conns: make(chan net.Conn, 10), delivered: make(chan proto.DeliveredMsg, 100)}
-	t.Cleanup(func() { ln.Close() })
+	f := &fakeCS{ln: ln, frames: make(chan frame, 100), conns: make(chan net.Conn, 10), delivered: make(chan proto.DeliveredMsg, 100),
+		hellos: make(chan proto.HelloMsg, 10), diffs: make(chan diffReq, 100), answers: make(chan *proto.DifferenceResult, 10)}
+	f.http = httptest.NewServer(http.HandlerFunc(f.serveDifference))
+	t.Cleanup(func() { ln.Close(); f.http.Close() })
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -52,12 +69,68 @@ func startFakeCS(t *testing.T) *fakeCS {
 	return f
 }
 
-// serve answers HELLO, then forwards SEND and SYNC frames to the test (INBOX/PING ignored).
-func (f *fakeCS) serve(conn net.Conn) {
-	if _, _, err := proto.ReadFrame(conn); err != nil {
+// startManualCS is startFakeCS whose /difference calls wait for the test's answers.
+func startManualCS(t *testing.T) *fakeCS {
+	f := startFakeCS(t)
+	f.manual = true
+	return f
+}
+
+// serveDifference is the fake core's GET /difference.
+func (f *fakeCS) serveDifference(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/difference" {
+		http.NotFound(w, r) // the client's E2EE key loading also tries this base
 		return
 	}
-	proto.WriteFrame(conn, proto.HelloOK, proto.HelloOKMsg{Node: "fake"})
+	pts, _ := strconv.ParseInt(r.URL.Query().Get("pts"), 10, 64)
+	f.diffs <- diffReq{pts: pts, more: r.Header.Get(proto.HeaderDifferenceContinue) == "1"}
+	ans := &proto.DifferenceResult{Updates: []proto.Update{}, Pts: pts}
+	if f.manual {
+		select {
+		case ans = <-f.answers:
+		case <-time.After(5 * time.Second):
+			ans = nil
+		}
+	}
+	if ans == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	json.NewEncoder(w).Encode(ans)
+}
+
+// nextDiff waits for the next GET /difference.
+func (f *fakeCS) nextDiff(t *testing.T) diffReq {
+	t.Helper()
+	select {
+	case d := <-f.diffs:
+		return d
+	case <-time.After(3 * time.Second):
+		t.Fatal("client made no getDifference")
+		return diffReq{}
+	}
+}
+
+// noDiff asserts no GET /difference within wait.
+func (f *fakeCS) noDiff(t *testing.T, wait time.Duration) {
+	t.Helper()
+	select {
+	case d := <-f.diffs:
+		t.Fatalf("unexpected getDifference from pts %d", d.pts)
+	case <-time.After(wait):
+	}
+}
+
+// serve answers HELLO, then forwards SEND and DELIVERED frames to the test (PING ignored).
+func (f *fakeCS) serve(conn net.Conn) {
+	_, body, err := proto.ReadFrame(conn)
+	if err != nil {
+		return
+	}
+	var hello proto.HelloMsg
+	json.Unmarshal(body, &hello)
+	f.hellos <- hello
+	proto.WriteFrame(conn, proto.HelloOK, proto.HelloOKMsg{Node: "fake", Media: f.http.URL})
 	f.conns <- conn
 	for {
 		typ, body, err := proto.ReadFrame(conn)
@@ -67,10 +140,6 @@ func (f *fakeCS) serve(conn net.Conn) {
 		switch typ {
 		case proto.Send:
 			f.frames <- frame{typ, body}
-		case proto.Sync:
-			var m proto.SyncMsg
-			json.Unmarshal(body, &m)
-			f.syncs <- m
 		case proto.Delivered:
 			var m proto.DeliveredMsg
 			json.Unmarshal(body, &m)
@@ -264,57 +333,96 @@ func TestPendingSurvivesRestart(t *testing.T) {
 	}
 }
 
-// TestSyncSkipsLogHole: the Log has no seq 1 (data loss, or a bug elsewhere). The client gets
-// DELIVER #3, SYNCs from 0, and the answer starts at #2. The Log is the truth, so #1 does not
-// exist: the client must move past the hole, not SYNC forever (a real bug we hit: 7,451
-// SYNCs in 9 seconds).
-func TestSyncSkipsLogHole(t *testing.T) {
+// batch writes one MSG_BATCH of message updates in conv 1, pts = server_id = each of pts.
+func batch(conn net.Conn, pts ...int64) {
+	var us []proto.Update
+	for _, p := range pts {
+		us = append(us, proto.Update{Pts: p, PtsCount: 1, Kind: proto.UpdateMessage, ConvID: 1, ServerID: p,
+			Message: &proto.Message{ConvID: 1, ServerID: p, Sender: "bob", Body: "x"}})
+	}
+	proto.WriteFrame(conn, proto.MsgBatch, proto.MsgBatchMsg{Updates: us})
+}
+
+// TestConnectCallsDifference (v5): every connect starts with getDifference from the device's pts,
+// and HELLO carries that pts too.
+func TestConnectCallsDifference(t *testing.T) {
 	f := startFakeCS(t)
 	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
-	conn := <-f.conns
-
-	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: 3, Body: "c"})
-	req := nextSync(t, f)
-	if req.FromSeq != 0 {
-		t.Fatalf("SYNC from %d, want 0", req.FromSeq)
+	<-f.conns
+	if h := <-f.hellos; h.Pts != 0 || h.V != proto.ProtocolVersion {
+		t.Fatalf("HELLO = %+v, want v%d pts 0", h, proto.ProtocolVersion)
 	}
-	proto.WriteFrame(conn, proto.SyncResult, proto.SyncResultMsg{ConvID: 1, FromSeq: 0,
-		Messages: []proto.Message{{ConvID: 1, ServerID: 2, Body: "b"}, {ConvID: 1, ServerID: 3, Body: "c"}}})
-	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: 4, Body: "d"})
-	select {
-	case m := <-f.syncs:
-		t.Fatalf("client SYNCed again (from %d) after the Log answered", m.FromSeq)
-	case <-time.After(300 * time.Millisecond):
+	if d := f.nextDiff(t); d.pts != 0 || d.more {
+		t.Fatalf("first getDifference = %+v, want pts 0", d)
 	}
 }
 
-// TestOneSyncInFlight: three DELIVERs with gaps arrive before the first SYNC is answered.
-// Only one SYNC per conversation may be outstanding, or gaps multiply into a storm.
-func TestOneSyncInFlight(t *testing.T) {
-	f := startFakeCS(t)
+// TestGapCallsOneDifference (replaces the SYNC storm tests): pushes past a gap are held; after
+// GapWait the client calls getDifference ONCE from its pts, however many more gapped pushes
+// arrive while that call is unanswered. The answer fills the gap and the held updates apply.
+func TestGapCallsOneDifference(t *testing.T) {
+	old := appclient.GapWait
+	appclient.GapWait = 50 * time.Millisecond
+	t.Cleanup(func() { appclient.GapWait = old })
+	f := startManualCS(t)
 	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	conn := <-f.conns
-	for _, seq := range []int64{5, 6, 7} {
-		proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: seq})
+	f.nextDiff(t)
+	f.answers <- &proto.DifferenceResult{Updates: []proto.Update{}, Pts: 0}
+
+	batch(conn, 3)
+	if d := f.nextDiff(t); d.pts != 0 {
+		t.Fatalf("getDifference from %d, want 0", d.pts)
 	}
-	nextSync(t, f)
-	select {
-	case m := <-f.syncs:
-		t.Fatalf("second SYNC (from %d) while the first is unanswered", m.FromSeq)
-	case <-time.After(300 * time.Millisecond):
-	}
+	batch(conn, 5)
+	batch(conn, 6)
+	f.noDiff(t, 300*time.Millisecond)
+	f.answers <- &proto.DifferenceResult{Pts: 4, Updates: []proto.Update{
+		{Pts: 1, PtsCount: 1, Kind: proto.UpdateMessage, ConvID: 1, ServerID: 1, Message: &proto.Message{ConvID: 1, ServerID: 1}},
+		{Pts: 2, PtsCount: 1, Kind: proto.UpdateMessage, ConvID: 1, ServerID: 2, Message: &proto.Message{ConvID: 1, ServerID: 2}},
+		{Pts: 3, PtsCount: 1, Kind: proto.UpdateMessage, ConvID: 1, ServerID: 3, Message: &proto.Message{ConvID: 1, ServerID: 3}},
+		{Pts: 4, PtsCount: 1, Kind: proto.UpdateMessage, ConvID: 1, ServerID: 4, Message: &proto.Message{ConvID: 1, ServerID: 4}},
+	}}
+	// 5 and 6 now apply on top of 4: nothing is missing, so no further getDifference.
+	f.noDiff(t, 300*time.Millisecond)
 }
 
-// nextSync waits for the next SYNC the client sends.
-func nextSync(t *testing.T, f *fakeCS) proto.SyncMsg {
-	t.Helper()
-	select {
-	case m := <-f.syncs:
-		return m
-	case <-time.After(3 * time.Second):
-		t.Fatal("client sent no SYNC")
-		return proto.SyncMsg{}
+// TestDifferenceFollowsMore: a page answered with more=true is followed at once by the next page
+// from the page's pts, marked as a continuation (not rate-limited).
+func TestDifferenceFollowsMore(t *testing.T) {
+	f := startManualCS(t)
+	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
+	<-f.conns
+	f.nextDiff(t)
+	f.answers <- &proto.DifferenceResult{Pts: 1, More: true, Updates: []proto.Update{
+		{Pts: 1, PtsCount: 1, Kind: proto.UpdateMessage, ConvID: 1, ServerID: 1, Message: &proto.Message{ConvID: 1, ServerID: 1, Body: "big"}}}}
+	if d := f.nextDiff(t); d.pts != 1 || !d.more {
+		t.Fatalf("second call = %+v, want pts 1 marked as a continuation", d)
 	}
+	f.answers <- &proto.DifferenceResult{Updates: []proto.Update{}, Pts: 1}
+}
+
+// TestDifferenceErrorRetries (was TestSyncErrorUnsticks): a getDifference that fails does not
+// leave the catch-up stuck "in flight": it is asked again after a backoff, and a SYNC_NEEDED later
+// starts a new one.
+func TestDifferenceErrorRetries(t *testing.T) {
+	f := startManualCS(t)
+	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"), func(o *Options) {
+		o.RetryBackoff = func(int) time.Duration { return 20 * time.Millisecond }
+	})
+	conn := <-f.conns
+	f.nextDiff(t)
+	f.answers <- nil // 503
+	if d := f.nextDiff(t); d.pts != 0 {
+		t.Fatalf("retry from %d, want 0", d.pts)
+	}
+	f.answers <- &proto.DifferenceResult{Updates: []proto.Update{}, Pts: 0}
+	f.noDiff(t, 200*time.Millisecond)
+	proto.WriteFrame(conn, proto.SyncNeeded, proto.SyncNeededMsg{Pts: 30})
+	if d := f.nextDiff(t); d.pts != 0 {
+		t.Fatalf("after SYNC_NEEDED: getDifference from %d, want 0", d.pts)
+	}
+	f.answers <- &proto.DifferenceResult{Updates: []proto.Update{}, Pts: 30}
 }
 
 // TestIncarnationOnEverySend (finding #1): every SEND carries this state file's incarnation,
@@ -353,59 +461,6 @@ func TestNeverGivesUpForGood(t *testing.T) {
 	}
 }
 
-// TestSyncFollowsMore (ZL-M6 WP1): since pages are cut by bytes, a page of 1 message can still
-// be cut. With nothing else telling the client newer seqs exist (no INBOX, no DELIVER), the old
-// "only a 200-row page means more" rule stopped after one page and left the rest unsynced.
-func TestSyncFollowsMore(t *testing.T) {
-	f := startFakeCS(t)
-	w := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
-	conn := <-f.conns
-	// HELLO_OK is on the wire before the client has installed the socket, and "sync" while
-	// offline is a no-op, so type it until a SYNC shows up.
-	var first proto.SyncMsg
-	testenv.Eventually(t, 3*time.Second, "the first SYNC", func() bool {
-		w.Write([]byte("sync 1\n"))
-		select {
-		case first = <-f.syncs:
-			return true
-		case <-time.After(100 * time.Millisecond):
-			return false
-		}
-	})
-	if first.FromSeq != 0 {
-		t.Fatalf("first SYNC from %d, want 0", first.FromSeq)
-	}
-	proto.WriteFrame(conn, proto.SyncResult, proto.SyncResultMsg{ConvID: 1, FromSeq: 0, More: true,
-		Messages: []proto.Message{{ConvID: 1, ServerID: 1, Body: "big"}}})
-	if req := nextSync(t, f); req.FromSeq != 1 {
-		t.Fatalf("second SYNC from %d, want 1", req.FromSeq)
-	}
-}
-
-// TestSyncErrorUnsticks (ZL-M6, audit C1): one SYNC answered with ERROR used to leave the
-// "SYNC in flight" flag set forever, so every later gap was ignored and the conversation froze
-// until a reconnect. A forbidden SYNC clears the flag (the next gap asks again); a retry SYNC is
-// asked again by itself after a backoff.
-func TestSyncErrorUnsticks(t *testing.T) {
-	f := startFakeCS(t)
-	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
-	conn := <-f.conns
-
-	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: 3})
-	nextSync(t, f)
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeForbidden, ConvID: 1})
-	time.Sleep(100 * time.Millisecond)
-	proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: 4})
-	if req := nextSync(t, f); req.FromSeq != 0 {
-		t.Fatalf("SYNC after a forbidden one from %d, want 0", req.FromSeq)
-	}
-
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeRetry, ConvID: 1})
-	if req := nextSync(t, f); req.FromSeq != 0 {
-		t.Fatalf("retried SYNC from %d, want 0", req.FromSeq)
-	}
-}
-
 // TestRecallCommand: `recall 1 7` queues a SEND with kind recall, ref 7, no body, numbered like
 // any message of conv 1.
 func TestRecallCommand(t *testing.T) {
@@ -433,8 +488,8 @@ func TestNotAllowedIsDropped(t *testing.T) {
 	f.noSend(t)
 }
 
-// TestDeliveredDebounced (decision 12): three DELIVERs in a burst cost one DELIVERED, carrying
-// the cursor at the time it fires.
+// TestDeliveredDebounced (decision 12): three pushed messages in a burst cost one DELIVERED,
+// carrying the cursor at the time it fires.
 func TestDeliveredDebounced(t *testing.T) {
 	old := appclient.DeliveredEvery
 	appclient.DeliveredEvery = 300 * time.Millisecond // wide enough that a loaded -race run still reads the 3 frames inside one window
@@ -442,9 +497,8 @@ func TestDeliveredDebounced(t *testing.T) {
 	f := startFakeCS(t)
 	startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	conn := <-f.conns
-	for seq := int64(1); seq <= 3; seq++ {
-		proto.WriteFrame(conn, proto.Deliver, proto.Message{ConvID: 1, ServerID: seq, Sender: "bob", Body: "x"})
-	}
+	batch(conn, 1)
+	batch(conn, 2, 3)
 	select {
 	case d := <-f.delivered:
 		if d != (proto.DeliveredMsg{ConvID: 1, UpToSeq: 3}) {

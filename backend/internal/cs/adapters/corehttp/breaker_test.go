@@ -28,15 +28,15 @@ func TestCallSkipsHangingCore(t *testing.T) {
 	defer hang.Close()
 	defer close(stop)
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"items":[]}`))
+		w.Write([]byte(`{}`))
 	}))
 	defer good.Close()
 	const cooldown = 600 * time.Millisecond
 	c := New(Config{Cores: []string{hang.URL, good.URL}, CallTimeout: 150 * time.Millisecond, BreakerCooldown: cooldown})
 	call := func() time.Duration {
 		start := time.Now()
-		var out proto.InboxResultMsg
-		if err := c.Call(context.Background(), "bob", "pc", "/inbox", struct{}{}, &out); err != nil {
+		var out proto.DeviceStateMsg
+		if err := c.Call(context.Background(), "bob", "pc", "/hello", struct{}{}, &out); err != nil {
 			t.Fatalf("call failed: %v", err)
 		}
 		return time.Since(start)

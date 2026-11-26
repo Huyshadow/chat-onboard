@@ -228,23 +228,6 @@ func (s *DifferenceService) receiptsOf(ctx context.Context, caller identity.Call
 	return live
 }
 
-// receiptSnapshot is the other members' cursors in conv without the caller's own: Redis first,
-// and the durable Postgres copy when Redis answers with nothing (flushed or replaced): SYNC's
-// receipt snapshot (getDifference and history use the batched receiptsOf).
-func receiptSnapshot(ctx context.Context, inbox InboxReader, stored ReceiptSnapshots, caller identity.Caller, conv int64) ([]chat.ReceiptState, error) {
-	rcpts, err := inbox.Receipts(ctx, conv)
-	if err != nil {
-		return nil, err
-	}
-	if len(rcpts) == 0 && stored != nil {
-		// A failure there costs the snapshot, like a Redis error does.
-		if pg, perr := stored.Receipts(ctx, conv); perr == nil {
-			rcpts = pg
-		}
-	}
-	return slices.DeleteFunc(rcpts, func(rc chat.ReceiptState) bool { return rc.User == caller.User }), nil
-}
-
 // UpdateLogPruner is the part of the update log the prune job needs: delete every user's
 // updates up to the highest pts written before `before`, and record that pts as pruned_upto
 // (F6: by pts, so the log never has a hole).

@@ -61,3 +61,30 @@ type History struct {
 	Messages []Message
 	Receipts []ReceiptState
 }
+
+// The update kinds a message write takes in each member's log (user_updates.kind). A recall is
+// its own kind (spec §8.9).
+const (
+	UpdateMessage = "message"
+	UpdateRecall  = "recall"
+)
+
+// UpdateKindOf is the log kind of a message of the given message kind.
+func UpdateKindOf(messageKind string) string {
+	if messageKind == "recall" {
+		return UpdateRecall
+	}
+	return UpdateMessage
+}
+
+// UpdateFor is m as one user's update: at that user's pts in m.Pts, ok false when the user's
+// log holds no entry for m (not a member when it was written, or the row was pruned).
+func UpdateFor(m Message, user string) (Update, bool) {
+	p, ok := m.Pts[user]
+	if !ok || p.Pts <= 0 {
+		return Update{}, false
+	}
+	msg := m
+	return Update{Pts: p.Pts, PtsCount: p.PtsCount, Kind: UpdateKindOf(m.Kind), ConvID: m.ConvID,
+		ServerID: m.ServerID, Message: &msg}, true
+}

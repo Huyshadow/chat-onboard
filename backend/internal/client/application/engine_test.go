@@ -16,7 +16,8 @@ import (
 type fakeCmds struct {
 	mu     sync.Mutex
 	sent   []PendingMessage
-	syncs  []int64
+	diffs  []int64 // getDifference pts asked
+	hist   []int64 // conversations whose history was asked
 	reads  []int64
 	nDeliv int
 }
@@ -33,11 +34,22 @@ func (f *fakeCmds) SendBatch(_ int64, ms []PendingMessage) error {
 	}
 	return nil
 }
-func (f *fakeCmds) Sync(conv, from int64) error {
+func (f *fakeCmds) Difference(pts int64, more bool) error {
 	f.mu.Lock()
-	f.syncs = append(f.syncs, conv)
+	f.diffs = append(f.diffs, pts)
 	f.mu.Unlock()
 	return nil
+}
+func (f *fakeCmds) History(conv int64) error {
+	f.mu.Lock()
+	f.hist = append(f.hist, conv)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeCmds) calls() (diffs, hist []int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.diffs...), append([]int64(nil), f.hist...)
 }
 func (f *fakeCmds) Delivered(conv, upTo int64) error {
 	f.mu.Lock()
@@ -51,7 +63,6 @@ func (f *fakeCmds) Read(conv, upTo int64) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeCmds) Inbox() error { return nil }
 
 func (f *fakeCmds) sends() []PendingMessage {
 	f.mu.Lock()

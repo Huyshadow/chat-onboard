@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/core/adapters/filesystem"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	httpkeys "github.com/huydang/backend/internal/core/adapters/http/keys"
@@ -118,11 +117,6 @@ func New(cfg Config) *Core {
 		Forward: httpchat.NewForwarder(cfg.Node, cfg.AuthSecret),
 		Deliver: sched,
 	})
-	sync := appchat.NewSyncService(appchat.SyncDeps{
-		Members: cfg.Members, Primary: cfg.Messages,
-		Inbox: inbox, Stored: cfg.Store, PageSize: proto.SyncPageSize,
-	})
-	sidebar := appchat.NewInboxService(inbox)
 	receipts := appchat.NewReceiptService(appchat.ReceiptDeps{
 		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
 		Persist: cfg.Cursors, Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
@@ -132,7 +126,7 @@ func New(cfg Config) *Core {
 	}
 	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames, Events: sched})
 	return &Core{
-		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts, Frames: frames,
+		h: httpchat.New(httpchat.Config{Send: send, Receipts: receipts, Frames: frames, Devices: appchat.NewDeviceService(cfg.Messages),
 			Background: sched, AuthSecret: cfg.AuthSecret}),
 		sched: sched, fan: fan,
 	}

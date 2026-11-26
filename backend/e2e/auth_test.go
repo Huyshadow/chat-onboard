@@ -198,6 +198,35 @@ func (w *wire) readType(want proto.Type, d time.Duration) []byte {
 	}
 }
 
+// pushed waits for the next MSG_BATCH (v5) and returns its first update's message.
+func (w *wire) pushed(d time.Duration) proto.Message {
+	w.t.Helper()
+	var b proto.MsgBatchMsg
+	if err := json.Unmarshal(w.readType(proto.MsgBatch, d), &b); err != nil || len(b.Updates) == 0 || b.Updates[0].Message == nil {
+		w.t.Fatalf("MSG_BATCH = %+v (%v), want a message update", b, err)
+	}
+	return *b.Updates[0].Message
+}
+
+// getCore GETs a catch-up endpoint (v5: GET /difference, /history on the core) as the owner of
+// token, and decodes the answer into out.
+func getCore(t *testing.T, path, token string, out any) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, coreURL(1)+path, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s = %d", path, resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // send SENDs body to conv and returns the ACK's seq.
 func (w *wire) send(conv int64, id, body string) int64 {
 	w.t.Helper()
@@ -208,7 +237,7 @@ func (w *wire) send(conv int64, id, body string) int64 {
 	if err := json.Unmarshal(w.readType(proto.Ack, 10*time.Second), &ack); err != nil {
 		w.t.Fatal(err)
 	}
-	return ack.Seq
+	return ack.ServerID
 }
 
 // wantKicked requires ERROR code and then the end of the stream.
@@ -264,9 +293,8 @@ func TestLoginChatAndLogout(t *testing.T) {
 
 	const text = "hello from a logged-in alice"
 	alice.send(1, "e2e-auth-1", text)
-	var got proto.Message
-	if err := json.Unmarshal(bob.readType(proto.Deliver, 10*time.Second), &got); err != nil || got.Body != text {
-		t.Fatalf("bob got %+v (%v), want body %q", got, err, text)
+	if got := bob.pushed(10 * time.Second); got.Body != text {
+		t.Fatalf("bob got %+v, want body %q", got, text)
 	}
 
 	if n := queryInts(t, `SELECT count(*) FROM messages WHERE sender_user = 'alice' AND body = $1`, text); n[0] != 1 {
@@ -276,22 +304,18 @@ func TestLoginChatAndLogout(t *testing.T) {
 		t.Fatalf("live auth_sessions = %d, want 2", n[0])
 	}
 
-	// bob reconnects and SYNCs from 0: the message comes from the database.
+	// bob reconnects and reads the history over HTTP with his token: the message comes from the
+	// database.
 	bob.conn.Close()
 	bob2 := open(t, 2, "bob", "pc", b.AccessToken)
-	if err := proto.WriteFrame(bob2.conn, proto.Sync, proto.SyncMsg{ConvID: 1, FromSeq: 0}); err != nil {
-		t.Fatal(err)
-	}
-	var page proto.SyncResultMsg
-	if err := json.Unmarshal(bob2.readType(proto.SyncResult, 10*time.Second), &page); err != nil {
-		t.Fatal(err)
-	}
+	var page proto.HistoryResult
+	getCore(t, "/history?conv_id=1", b.AccessToken, &page)
 	found := false
 	for _, m := range page.Messages {
 		found = found || m.Body == text
 	}
 	if !found {
-		t.Fatalf("SYNC from 0 did not return the message: %+v", page.Messages)
+		t.Fatalf("history did not return the message: %+v", page.Messages)
 	}
 
 	// bob logs out: his socket is kicked, refresh and a new HELLO with the old token fail; alice stays.

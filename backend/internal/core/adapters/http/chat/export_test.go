@@ -6,7 +6,6 @@ import "time"
 var (
 	StatusFor      = statusFor
 	ErrorFromOwner = errorFromOwner
-	PageByBytes    = pageByBytes
 	ValidSend      = validSend
 )
 

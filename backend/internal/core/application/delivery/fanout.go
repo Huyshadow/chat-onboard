@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"sort"
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
@@ -11,9 +12,9 @@ import (
 // Fanout delivers a committed message to every device of every member.
 //
 // The key move is GROUP BY CS NODE: a 200-member group whose devices sit on 3 CS nodes costs
-// 3 PUBLISHes, not 200. Each CS subscribes to its own channel and writes DELIVER frames to the
-// sockets it holds. Delivery is best-effort: if a device isn't reachable, it still has the
-// inbox pointer and will SYNC. Nothing here can lose a message, because the message was
+// 3 PUBLISHes, not 200. Each CS subscribes to its own channel and pushes MSG_BATCH frames to the
+// sockets it holds. Delivery is best-effort: if a device isn't reachable, the update is still in
+// its user's log and the device gets it from getDifference. Nothing here can lose a message, because the message was
 // durable before we started.
 type Fanout struct {
 	members Members
@@ -28,33 +29,49 @@ func NewFanout(m Members, r Recipients, p Publisher) *Fanout {
 
 // Deliver runs the whole fan-out for one committed message:
 //
-//  1. members of the conversation (edge: Group service in the artifact)
-//  2. for each member: bump their inbox pointer (⑫), and look up their devices (⑩)
-//  3. skip the device that sent it (it already has the message from its own ACK), but DO
-//     deliver to the sender's other devices: that's how your laptop shows what you sent from
-//     your phone (multi-device, artifact §5)
-//  4. one PUBLISH per CS node (⑪)
+//  1. the users whose log holds it: m.Pts, written in the commit's own transaction (spec §6.1).
+//     That is exactly who was a member at commit time; the membership cache is only the fallback
+//     for a message without pts (its log rows were pruned)
+//  2. for each user: bump their inbox pointer (⑫), and look up their devices (⑩)
+//  3. skip the device that sent it (its ACK carries its pts), but DO deliver to the sender's other
+//     devices: that's how your laptop shows what you sent from your phone (multi-device, §5)
+//  4. one PUBLISH per CS node (⑪), each target carrying its own user's update (pts, pts_count)
+//
+// A user with no entry for m in their log gets no push: there is no pts to put it at.
 //
 // The sender's read cursor moves to this seq: you have obviously read your own message, and
 // without this your own sends would count as unread on your other devices.
 //
 // Round trips (ZL-M6, audit P1): steps 2 and the sender's cursor go in ONE round trip
-// (Recipients.BumpAndLocate), step 4 in a second. Before, it was three sequential round trips
-// per member, so a 1,000-member group paid ~3,000 network waits per message; now it pays two,
-// whatever the size.
+// (Recipients.BumpAndLocate), step 4 in a second, whatever the group size.
 //
 // Errors are collected, not returned early: one broken member must not stop delivery to the
-// other 199. A PUBLISH reaching a node with no subscriber is silently dropped; that's fine, the
-// device will SYNC.
+// others. A PUBLISH reaching a node with no subscriber is silently dropped; that's fine, the
+// device calls getDifference when it comes back.
 func (f *Fanout) Deliver(ctx context.Context, m chat.Message) error {
-	members, err := f.members.Members(ctx, m.ConvID)
-	if err != nil {
-		return err
+	users := make([]string, 0, len(m.Pts))
+	for u := range m.Pts {
+		users = append(users, u)
 	}
-	sessions, lookupErr := f.rcpt.BumpAndLocate(ctx, members, m)
-	byNode := groupByNode(sessions, func(user, device string) bool {
-		return user == m.Sender && device == m.SenderDevice
-	})
+	sort.Strings(users)
+	if len(users) == 0 {
+		var err error
+		if users, err = f.members.Members(ctx, m.ConvID); err != nil {
+			return err
+		}
+	}
+	sessions, lookupErr := f.rcpt.BumpAndLocate(ctx, users, m)
+	byNode := map[string][]Target{}
+	for _, s := range sessions {
+		if s.User == m.Sender && s.Device == m.SenderDevice {
+			continue
+		}
+		u, ok := chat.UpdateFor(m, s.User)
+		if !ok {
+			continue
+		}
+		byNode[s.Node] = append(byNode[s.Node], Target{User: s.User, Device: s.Device, Update: u})
+	}
 	return errors.Join(lookupErr, f.publishMessage(ctx, m, byNode))
 }
 

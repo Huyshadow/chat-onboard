@@ -31,8 +31,7 @@ func TestE2EEConversationTakesOnlySealed(t *testing.T) {
 	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "s-1", Sealed: sealed}, &ack); code != http.StatusOK || ack.ServerID != 1 {
 		t.Fatalf("sealed send = %d %+v", code, ack)
 	}
-	var page proto.SyncResultMsg
-	post(t, srv.URL, "/sync", "bob", "pc", proto.SyncMsg{ConvID: 1}, &page)
+	_, page := e.history(t, "bob", 1)
 	if len(page.Messages) != 1 || !bytes.Equal(page.Messages[0].Sealed, sealed) || page.Messages[0].Body != "" {
 		t.Fatalf("sync = %+v, want the ciphertext back byte for byte", page.Messages)
 	}

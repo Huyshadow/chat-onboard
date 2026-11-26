@@ -89,6 +89,16 @@ func (f *fixture) subscribe(t *testing.T, node string) <-chan *redis.Message {
 	return sub.Channel()
 }
 
+// ptsOf gives each user a pts in the message's log, as Append does for every member it wrote to
+// (fan-out pushes a message only at a user's pts, spec §6.1).
+func ptsOf(users ...string) map[string]chat.UserPts {
+	out := map[string]chat.UserPts{}
+	for i, u := range users {
+		out[u] = chat.UserPts{Pts: int64(10 + i), PtsCount: 1}
+	}
+	return out
+}
+
 // next waits for one envelope.
 func next(t *testing.T, ch <-chan *redis.Message) proto.Envelope {
 	t.Helper()
@@ -122,7 +132,11 @@ func TestDeliverRoundTrips(t *testing.T) {
 	ch := f.subscribe(t, "cs-a")
 	var c counter
 	f.rdb.AddHook(&c)
-	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 77, ServerID: 5, Sender: "u1", SenderDevice: "phone", TS: 1000}); err != nil {
+	members := make([]string, 50)
+	for i := range members {
+		members[i] = fmt.Sprintf("u%d", i+1)
+	}
+	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 77, ServerID: 5, Sender: "u1", SenderDevice: "phone", TS: 1000, Pts: ptsOf(members...)}); err != nil {
 		t.Fatal(err)
 	}
 	if c.pipelines.Load() > 2 || c.singles.Load() != 0 {
@@ -149,7 +163,8 @@ func TestDeliverTargets(t *testing.T) {
 		}
 	}
 	ch1, ch2 := f.subscribe(t, "cs-1"), f.subscribe(t, "cs-2")
-	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 2, ServerID: 9, Sender: "alice", SenderDevice: "phone", TS: 1}); err != nil {
+	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 2, ServerID: 9, Sender: "alice", SenderDevice: "phone", TS: 1,
+		Pts: ptsOf("alice", "bob", "carol")}); err != nil {
 		t.Fatal(err)
 	}
 	names := func(env proto.Envelope) string {
@@ -160,8 +175,12 @@ func TestDeliverTargets(t *testing.T) {
 		sort.Strings(out)
 		return fmt.Sprint(out)
 	}
-	if got := names(next(t, ch1)); got != "[bob/pc]" {
+	e1 := next(t, ch1)
+	if got := names(e1); got != "[bob/pc]" {
 		t.Fatalf("cs-1 targets %s, want [bob/pc] (never the sending device)", got)
+	}
+	if e1.Targets[0].Pts != 11 || e1.Targets[0].PtsCount != 1 || e1.Kind != proto.UpdateMessage {
+		t.Fatalf("bob's target %+v kind %q, want bob's own pts 11 and kind message", e1.Targets[0], e1.Kind)
 	}
 	if got := names(next(t, ch2)); got != "[alice/laptop]" {
 		t.Fatalf("cs-2 targets %s, want [alice/laptop]", got)
@@ -244,7 +263,8 @@ func TestFanoutRoundTrips(t *testing.T) {
 	ch1, ch2 := f.subscribe(t, "cs-1"), f.subscribe(t, "cs-2")
 	var c counter
 	f.rdb.AddHook(&c)
-	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 2, ServerID: 1, Sender: "alice", SenderDevice: "phone", TS: 1}); err != nil {
+	if err := f.fan.Deliver(ctx, chat.Message{ConvID: 2, ServerID: 1, Sender: "alice", SenderDevice: "phone", TS: 1,
+		Pts: ptsOf("alice", "bob", "carol")}); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.pipelines.Load(); got != legacyDeliverPipelines || c.singles.Load() != 0 {

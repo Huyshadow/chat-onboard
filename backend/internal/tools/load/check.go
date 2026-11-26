@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -66,8 +65,8 @@ func (r *runner) check(ctx context.Context) Check {
 	return c
 }
 
-// repair SYNCs the device's conversation from just before its first missing seq, page by page,
-// and returns how many of the missing seqs SYNC returned.
+// repair reads the device's conversation back from history (v5: GET /history, newest first,
+// page by page below the last missing seq) and returns how many of the missing seqs it found.
 func (d *device) repair(ctx context.Context, missing []int64) int64 {
 	slices.Sort(missing)
 	want := map[int64]bool{}
@@ -75,22 +74,19 @@ func (d *device) repair(ctx context.Context, missing []int64) int64 {
 		want[s] = true
 	}
 	var found int64
-	from := missing[0] - 1
-	for from < missing[len(missing)-1] {
-		page, err := d.syncFrom(ctx, from)
-		if err != nil || len(page.Messages) == 0 {
+	before := missing[len(missing)-1] + 1
+	for before > missing[0] {
+		page, err := d.historyBefore(ctx, before)
+		if err != nil || len(page) == 0 {
 			break
 		}
-		for _, m := range page.Messages {
+		for _, m := range page {
 			if want[m.ServerID] {
 				delete(want, m.ServerID)
 				found++
 			}
 		}
-		from = page.Messages[len(page.Messages)-1].ServerID
-		if !page.More && len(page.Messages) < proto.SyncPageSize {
-			break
-		}
+		before = page[0].ServerID
 	}
 	return found
 }

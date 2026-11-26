@@ -31,12 +31,12 @@ const (
 	Pong
 	Send
 	Ack
-	Deliver
+	Deliver // reserved since v5 (v1/1): pushes are MSG_BATCH; the CS answers it with bad_request
 	Read
-	Sync
-	SyncResult
-	Inbox
-	InboxResult
+	Sync        // reserved since v5: catch-up is GET /difference; bad_request
+	SyncResult  // reserved since v5; bad_request
+	Inbox       // reserved since v5: the conversation list comes from getDifference; bad_request
+	InboxResult // reserved since v5; bad_request
 	Error
 	Delivered // ZL-M4, v2 only
 	Receipt   // ZL-M4, v2 only
@@ -52,6 +52,10 @@ const (
 	EventSyncResult // S→C EventSyncResultMsg
 	Reacts          // C→S {}: the published react catalogue
 	ReactsResult    // S→C ReactsResultMsg
+
+	// v5 (v1/1, spec §6.1). Payloads in messages.go.
+	MsgBatch   // S→C MsgBatchMsg: pushed updates of my log, in pts order
+	SyncNeeded // S→C SyncNeededMsg: pushes were dropped, call getDifference
 )
 
 // MaxFrame caps a frame at 1 MiB. Without a cap, a client that sends the header
@@ -66,7 +70,7 @@ var ErrBadFrame = errors.New("proto: bad frame length")
 var typeNames = [...]string{"?", "HELLO", "HELLO_OK", "PING", "PONG", "SEND", "ACK", "DELIVER",
 	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT",
 	"REACT_ADD", "REACT_CLEAR", "REACT_ACK", "REACT_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT",
-	"REACTS", "REACTS_RESULT"}
+	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED"}
 
 // String prints the frame type the way the spec names it, so logs read "SEND" not "5".
 func (t Type) String() string {

@@ -60,11 +60,9 @@ func TestRejectedRequestsPreserveNextSend(t *testing.T) {
 		{"missing identity", "/send", "", sendBody("missing caller"), 400, ""},
 		{"malformed JSON", "/send", "alice", `{"conv_id":`, 400, ""},
 		{"recall with content", "/send", "alice", `{"conv_id":1,"client_msg_id":"bad-recall","kind":"recall","ref_seq":1,"body":"cannot hide this"}`, 400, "bad-recall"},
-		{"negative sync cursor", "/sync", "alice", `{"conv_id":1,"from_seq":-1}`, 400, ""},
 		{"negative read cursor", "/read", "alice", `{"conv_id":1,"up_to_seq":-1}`, 400, ""},
 		{"negative delivered cursor", "/delivered", "alice", `{"conv_id":1,"up_to_seq":-1}`, 400, ""},
 		{"non-member send", "/send", "carol", sendBody("not yours"), 403, "boundary-rejected"},
-		{"non-member sync", "/sync", "carol", `{"conv_id":1,"from_seq":0}`, 403, ""},
 		{"non-member read", "/read", "carol", `{"conv_id":1,"up_to_seq":1}`, 403, ""},
 		{"non-member delivered", "/delivered", "carol", `{"conv_id":1,"up_to_seq":1}`, 403, ""},
 	} {

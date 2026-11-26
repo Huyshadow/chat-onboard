@@ -13,7 +13,7 @@ import (
 func TestOutboxFullCounted(t *testing.T) {
 	server, client := net.Pipe()
 	defer client.Close()
-	sess := newSession(server, "bob", "pc", proto.ProtocolVersion) // no writeLoop: nobody drains
+	sess := newSession(server, "bob", "pc", proto.ProtocolVersion, 0) // no writeLoop: nobody drains
 	before := metrics.CSOutboxFull.Value()
 	for range sessionQueue {
 		if !sess.enqueue(proto.Pong, struct{}{}) {

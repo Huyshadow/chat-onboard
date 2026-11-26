@@ -33,6 +33,8 @@ var (
 	SyncPagesCut = expvar.NewInt("sync_pages_cut")
 	// CSOutboxFull counts sockets cut because their outbox filled up (a client too slow to read).
 	CSOutboxFull = expvar.NewInt("cs_outbox_full")
+	// CSSyncNeeded counts SYNC_NEEDED frames: pushes dropped because a socket stalled (v5, F5).
+	CSSyncNeeded = expvar.NewInt("cs_sync_needed")
 	// CSMaxConnsRejects counts sockets refused at the MaxConns cap.
 	CSMaxConnsRejects = expvar.NewInt("cs_maxconns_rejects")
 	// CSResubscribes counts delivery-channel re-subscriptions (each one closes every socket).

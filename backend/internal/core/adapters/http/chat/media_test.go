@@ -52,8 +52,7 @@ func TestSendWithAttachment(t *testing.T) {
 	if code := post(t, srv.URL, "/send", "alice", "phone", send, &ack); code != http.StatusOK {
 		t.Fatalf("finished upload: status = %d, want 200", code)
 	}
-	var page proto.SyncResultMsg
-	post(t, srv.URL, "/sync", "bob", "pc", proto.SyncMsg{ConvID: 1}, &page)
+	_, page := e.history(t, "bob", 1)
 	if len(page.Messages) != 1 || page.Messages[0].Attachment == nil {
 		t.Fatalf("sync = %+v, want one message with an attachment", page)
 	}

@@ -27,8 +27,9 @@ func NewFileStateStore(path string) *StateStore { return &StateStore{path: path}
 type stateFile struct {
 	Cursors map[int64]int64 `json:"cursors"`
 	Outbox  []proto.SendMsg `json:"outbox"`
-	DevSeqs map[int64]int64 `json:"dev_seqs"` // conv → last dev_seq handed out in this incarnation
-	Inc     string          `json:"inc"`      // this state file's incarnation (random, never reused)
+	DevSeqs map[int64]int64 `json:"dev_seqs"`      // conv → last dev_seq handed out in this incarnation
+	Inc     string          `json:"inc"`           // this state file's incarnation (random, never reused)
+	Pts     int64           `json:"pts,omitempty"` // v5: this device's position in its user's update log
 }
 
 // Load reads the state file. A missing file is an empty snapshot, not an error: the caller starts
@@ -74,7 +75,7 @@ func WriteFileDurably(path string, b []byte, perm os.FileMode) error {
 }
 
 func toFile(snap application.StateSnapshot) stateFile {
-	f := stateFile{Cursors: snap.Cursors, DevSeqs: snap.DevSeqs, Inc: snap.Inc}
+	f := stateFile{Cursors: snap.Cursors, DevSeqs: snap.DevSeqs, Inc: snap.Inc, Pts: snap.Pts}
 	if snap.Outbox != nil { // keep nil ("outbox":null) apart from empty ("outbox":[])
 		f.Outbox = make([]proto.SendMsg, len(snap.Outbox))
 		for i, m := range snap.Outbox {
@@ -86,7 +87,7 @@ func toFile(snap application.StateSnapshot) stateFile {
 }
 
 func fromFile(f stateFile) application.StateSnapshot {
-	snap := application.StateSnapshot{Cursors: f.Cursors, DevSeqs: f.DevSeqs, Inc: f.Inc}
+	snap := application.StateSnapshot{Cursors: f.Cursors, DevSeqs: f.DevSeqs, Inc: f.Inc, Pts: f.Pts}
 	if f.Outbox != nil {
 		snap.Outbox = make([]application.PendingMessage, len(f.Outbox))
 		for i, m := range f.Outbox {
