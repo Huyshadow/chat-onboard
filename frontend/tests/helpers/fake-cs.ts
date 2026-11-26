@@ -1,3 +1,4 @@
+import http from 'node:http';
 import net from 'node:net';
 import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/server/frame';
 import { messageFromWire, updateFromWire } from '../../src/chat/adapters/server/engine';
@@ -13,7 +14,11 @@ import { listen } from './listen';
  * and `failNext` to answer one request with a retryable failure.
  *
  * Simplifications: one update log shared by every user (all of them are members of every conversation), and pts 0
- * gets the log from the start instead of a too_far snapshot (Task 9).
+ * gets the log from the start instead of a too_far snapshot unless `tooFar` is set.
+ *
+ * `http`: the core's public HTTP API as the real clients call it, on its own loopback port: GET /difference and
+ * GET /history from the same log, every other path proxied to `media` when given. HELLO_OK.media then names this
+ * port, as the real CS names the core. Test-only hooks (`dropNextBatch`, `offline`) stand in for a lossy network.
  */
 type WireAttachment = { media_id: string; name: string; size: number; mime: string; sha256: string };
 /** ts: the message's server time (epoch ms); without it ts = seq. */
@@ -31,6 +36,12 @@ export function fakeServer(
     onAttachment?(mediaId: string): void;
     clock?(): number;
     fanout?: boolean;
+    http?: boolean;
+    /** The HTTP API's port (a restarted fake keeps the one the web bridge was given). */
+    httpPort?: number;
+    /** pts 0 (a new device) or a pts ahead of the log gets the too_far snapshot, as the real server (spec F5, F6).
+     * Default: on with `http` (the real client path), off without it. */
+    tooFar?: boolean;
   } = {},
 ) {
   const liveTs = (seq: number) => (opts.clock ? opts.clock() : seq);
@@ -39,6 +50,13 @@ export function fakeServer(
   const received: { type: number; payload: Record<string, unknown> }[] = [];
   const asked: number[] = [];
   const historyAsked: [number, number | undefined][] = [];
+  /** GET /difference over HTTP, by who asked (X-Chat-User / X-Chat-Device) and from which pts. */
+  const httpAsked: { user: string; device: string; pts: number; more: boolean; tooFar: boolean }[] = [];
+  // Test hooks: the users whose next MSG_BATCH is lost, and the users whose connections are refused.
+  const dropFor = new Map<string, number>();
+  const offlineUsers = new Set<string>();
+  const who = new Map<net.Socket, { user: string; device: string }>();
+  let httpBase: string | null = null;
   const wire = (conv: number, m: FakeMessage, ts = m.ts ?? m.seq) => ({
     conv_id: conv, server_id: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts, ...(m.attachment && { attachment: m.attachment }),
   });
@@ -58,6 +76,68 @@ export function fakeServer(
     return { messages: rows.map((m) => messageFromWire(wire(conv, m), conv)), reactions: [], receipts: [] };
   };
 
+  /** One getDifference page in the wire shape (GET /difference). */
+  const differencePage = (pts: number) => {
+    if ((opts.tooFar ?? opts.http === true) && (pts === 0 || pts > log.length)) {
+      const convs = [...history].map(([conv, ms]) => ({ conv_id: conv, last_server_id: ms.reduce((n, m) => Math.max(n, m.seq), 0), read_id: 0 }));
+      return { updates: [], pts: log.length, more: false, too_far: { pts: log.length, convs }, receipts: [] };
+    }
+    const updates = log.filter((u) => u.pts > pts).slice(0, 1000);
+    const last = updates.at(-1)?.pts;
+    return { updates, pts: last ?? Math.max(pts, log.length), more: last !== undefined && last < log.length, receipts: [] };
+  };
+
+  /** Writes a MSG_BATCH to a socket unless a test hook drops it. */
+  const pushTo = (sock: net.Socket, frame: Uint8Array) => {
+    const user = who.get(sock)?.user;
+    const drops = user === undefined ? 0 : dropFor.get(user) ?? 0;
+    if (user !== undefined && drops > 0) {
+      dropFor.set(user, drops - 1);
+      return;
+    }
+    sock.write(frame);
+  };
+
+  const proxy = (req: http.IncomingMessage, res: http.ServerResponse, base: string) => {
+    const upstream = http.request(`${base}${req.url}`, { method: req.method, headers: req.headers }, (up) => {
+      res.writeHead(up.statusCode ?? 502, up.headers);
+      up.pipe(res);
+    });
+    upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+    // A caller that gives up (an aborted chunk PUT on reload) aborts the upstream call too, as a direct one would.
+    res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
+    req.pipe(upstream);
+  };
+
+  const json = (res: http.ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+
+  const httpServer = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://fake');
+    const user = String(req.headers['x-chat-user'] ?? '');
+    const device = String(req.headers['x-chat-device'] ?? '');
+    if (req.method === 'GET' && url.pathname === '/difference') {
+      if (!user || !device) return json(res, 401, { error: 'no identity' });
+      const pts = Number(url.searchParams.get('pts'));
+      if (failNext.delete('difference')) return json(res, 503, { error: 'retry' });
+      const page = differencePage(pts);
+      httpAsked.push({ user, device, pts, more: page.more, tooFar: 'too_far' in page });
+      return json(res, 200, page);
+    }
+    if (req.method === 'GET' && url.pathname === '/history') {
+      if (!user || !device) return json(res, 401, { error: 'no identity' });
+      const conv = Number(url.searchParams.get('conv_id'));
+      const before = url.searchParams.has('before') ? Number(url.searchParams.get('before')) : undefined;
+      historyAsked.push([conv, before]);
+      const rows = [...(history.get(conv) ?? [])].sort((a, b) => a.seq - b.seq).filter((m) => before === undefined || m.seq < before).slice(-50);
+      return json(res, 200, { conv_id: conv, messages: rows.map((m) => wire(conv, m)), receipts: [] });
+    }
+    if (opts.media) return proxy(req, res, opts.media);
+    json(res, 404, { error: 'not_found' });
+  });
+
   const difference: DifferencePort & { history(convId: number, before?: number): Promise<HistoryPageIn> } = {
     async history(conv, before) {
       return historyPage(conv, before);
@@ -65,16 +145,19 @@ export function fakeServer(
     async getDifference(pts) {
       asked.push(pts);
       if (failNext.delete('difference')) throw Object.assign(new Error('difference unavailable'), { kind: 'unavailable', retryable: true });
-      const updates = log.filter((u) => u.pts > pts).slice(0, 1000);
-      const last = updates.at(-1)?.pts;
-      return { updates: updates.map(updateFromWire), pts: last ?? Math.max(pts, log.length), more: last !== undefined && last < log.length, receipts: [] };
+      const page = differencePage(pts);
+      const tooFar = 'too_far' in page ? page.too_far : undefined;
+      return {
+        updates: page.updates.map(updateFromWire), pts: page.pts, more: page.more, receipts: [],
+        ...(tooFar && { tooFar: { pts: tooFar.pts, convs: tooFar.convs.map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id })) } }),
+      };
     },
     reset() {},
   };
 
   const server = (opts.createServer ?? net.createServer)((sock) => {
     sockets.add(sock);
-    sock.on('close', () => sockets.delete(sock));
+    sock.on('close', () => { sockets.delete(sock); who.delete(sock); });
     sock.on('error', () => undefined);
     let user = 'bob';
     const decoder = new FrameDecoder();
@@ -84,8 +167,12 @@ export function fakeServer(
         received.push({ type: f.type, payload: p });
         const reply = (t: FrameType, body: unknown) => sock.write(encodeFrame(t, body));
         if (f.type === FrameType.Hello) {
+          // An offline user's connection drops before HELLO_OK, as a dead network would.
+          if (typeof p.user === 'string' && offlineUsers.has(p.user)) { sock.destroy(); return; }
+          who.set(sock, { user: String(p.user ?? ''), device: String(p.device ?? '') });
           if (opts.fanout && typeof p.user === 'string') user = p.user;
-          reply(FrameType.HelloOK, opts.media ? { node, media: opts.media, server_ts: Date.now() } : { node, server_ts: Date.now() });
+          const media = httpBase ?? opts.media;
+          reply(FrameType.HelloOK, media ? { node, media, server_ts: Date.now() } : { node, server_ts: Date.now() });
         }
         if (f.type === FrameType.Ping) reply(FrameType.Pong, {});
         if (f.type === FrameType.Send) {
@@ -118,7 +205,7 @@ export function fakeServer(
           });
           if (opts.fanout && !existing && update) {
             const push = encodeFrame(FrameType.MsgBatch, { updates: [update] });
-            for (const peer of sockets) if (peer !== sock) peer.write(push);
+            for (const peer of sockets) if (peer !== sock) pushTo(peer, push);
           }
         }
       }
@@ -131,14 +218,36 @@ export function fakeServer(
     asked,
     /** The history calls: [conv_id, before]. */
     historyAsked,
+    /** GET /difference calls over HTTP (with `http`), by user and device. */
+    httpAsked,
+    /** The HTTP base HELLO_OK names (with `http`), once listening. */
+    get httpUrl() { return httpBase; },
+    /** Test hook: the next `n` MSG_BATCH frames to `user` are lost on the way (getDifference must fill the hole). */
+    dropNextBatch(user: string, n = 1) { dropFor.set(user, (dropFor.get(user) ?? 0) + n); },
+    /** Test hook: `user` loses every connection and cannot connect until `online` (pushes meanwhile only reach the log). */
+    offline(user: string) {
+      offlineUsers.add(user);
+      for (const [s, w] of who) if (w.user === user) s.destroy();
+    },
+    online(user: string) { offlineUsers.delete(user); },
+    /** Every connected socket's HELLO identity. */
+    connected() { return [...who.values()]; },
     difference,
     async listen(port = 0) {
       await listen(server, port);
+      if (opts.http && httpBase === null) {
+        await listen(httpServer as unknown as net.Server, opts.httpPort ?? 0);
+        httpBase = `http://127.0.0.1:${(httpServer.address() as net.AddressInfo).port}`;
+      }
       return (server.address() as net.AddressInfo).port;
     },
     async close() {
       for (const s of sockets) s.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (httpServer.listening) {
+        httpServer.closeAllConnections();
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      }
     },
     /** A new message from alice, pushed live in a MSG_BATCH (and kept in the log for getDifference). */
     push(conv: number, seq: number, body: string) {
@@ -148,7 +257,7 @@ export function fakeServer(
       history.set(conv, list);
       const update = append(conv, wire(conv, message, liveTs(seq)));
       const frame = encodeFrame(FrameType.MsgBatch, { updates: [update] });
-      for (const s of sockets) s.write(frame);
+      for (const s of sockets) pushTo(s, frame);
     },
     /** Puts a message in the log without pushing it: getDifference brings it. */
     hold(conv: number, seq: number, body: string) {

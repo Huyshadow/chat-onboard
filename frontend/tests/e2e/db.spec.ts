@@ -49,9 +49,11 @@ async function identityDir(userDataDir: string): Promise<string> {
 }
 
 test.describe('DB process', () => {
-  test('a supported SQLite profile preserves history, queued sends and drafts through relaunch and leaves old files untouched', async () => {
+  // v1 (plan Global Constraints, schema.ts): SQLite v7 is the v1 ERD and an older file is wiped and rebuilt, with no
+  // migration. The old rule (history, queued sends and drafts carried through the upgrade) is gone with it.
+  test('an older SQLite profile is wiped and rebuilt at v7, history comes back from the server, and old files stay untouched', async () => {
     const history = new Map([[1, [{ seq: 1, body: 'existing encrypted history' }]]]);
-    const first = fakeServer('cs-1', history);
+    const first = fakeServer('cs-1', history, { http: true });
     const port = await first.listen();
     const one = await launchApp({ chatPort: port });
     let active = one.app;
@@ -98,16 +100,16 @@ test.describe('DB process', () => {
       await writeFile(path.join(dir, 'state.json'), oldState);
       await writeFile(path.join(dir, 'conv-1.jsonl'), oldHistory);
       const two = await launchApp({ userDataDir: one.userDataDir, chatPort: port }); active = two.app;
+      // Wiped: nothing of the old file is read back.
       await expect.poll(async () => {
         const r = await messages(two.page, 1);
-        return r.ok ? r.data.messages.map((m) => [m.body, m.state]) : null;
-      }).toEqual([['existing encrypted history', 'sent'], ['durable queued send', 'pending']]);
-      expect(await two.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.loadDraft({ convId: 1 }))).toMatchObject({ ok: true, data: { text: 'current SQLite draft' } });
-      server = fakeServer('cs-2', history); await server.listen(port);
+        return r.ok ? r.data.messages.map((m) => m.body) : null;
+      }).toEqual([]);
+      server = fakeServer('cs-2', history, { http: true }); await server.listen(port);
       await expect(two.page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
+      // pts 0 again: the too_far snapshot lists the chat and its newest page loads from the server.
       await two.page.getByRole('button', { name: /Conversation 1/ }).click();
-      await expect(two.page.getByLabel('Message', { exact: true })).toHaveValue('current SQLite draft');
-      await expect.poll(() => history.get(1)!.filter((m) => m.body === 'durable queued send').length).toBe(1);
+      await expect(two.page.getByTestId('chat-message')).toContainText(['existing encrypted history']);
       await sendAndSettle(two.page, 'send after relaunch');
       expect(await readFile(path.join(dir, 'state.json'), 'utf8')).toBe(oldState);
       expect(await readFile(path.join(dir, 'conv-1.jsonl'), 'utf8')).toBe(oldHistory);
@@ -123,7 +125,7 @@ test.describe('DB process', () => {
   });
 
   test('DeskFlow DB is its own process once signed in and is gone after sign-out', async () => {
-    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
+    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { http: true });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     expect(await dbPid(app)).toBeNull();
@@ -140,7 +142,7 @@ test.describe('DB process', () => {
   });
 
   test('reads come back after the DB process is killed', async () => {
-    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
+    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { http: true });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     await signIn(page);
@@ -162,7 +164,7 @@ test.describe('DB process', () => {
 
   test('a message sent before a DB kill is listed once after the DB restarts', async () => {
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
-    const server = fakeServer('cs-1', history);
+    const server = fakeServer('cs-1', history, { http: true });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     await signIn(page);
@@ -190,7 +192,7 @@ test.describe('DB process', () => {
   });
 
   test('reads keep answering across a chat kill, and commands work once a replacement chat process is up', async () => {
-    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
+    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { http: true });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     await signIn(page);
@@ -214,7 +216,7 @@ test.describe('DB process', () => {
   });
 
   test('chat.db holds no message body in plaintext', async () => {
-    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob xin chào' }]]]));
+    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob xin chào' }]]]), { http: true });
     const port = await server.listen();
     const { app, page, userDataDir } = await launchApp({ chatPort: port });
     await signIn(page);
@@ -240,7 +242,7 @@ test.describe('DB process', () => {
 
   test('a lost key offers Reset chat data, and a reset signs in again without the old data', async () => {
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
-    const first = fakeServer('cs-1', history);
+    const first = fakeServer('cs-1', history, { http: true });
     const port = await first.listen();
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'df-e2e-keylost-'));
     const one = await launchApp({ userDataDir, chatPort: port });
@@ -255,7 +257,7 @@ test.describe('DB process', () => {
     await one.app.close();
 
     await writeFile(path.join(dir, 'key.bin'), Buffer.alloc(64, 7));
-    const second = fakeServer('cs-2', history);
+    const second = fakeServer('cs-2', history, { http: true });
     await second.listen(port);
     const two = await launchApp({ userDataDir, chatPort: port });
     const panel = two.page.getByTestId('chat-status');
@@ -276,8 +278,8 @@ test.describe('DB process', () => {
   });
 
   test('after switching identity the new user reads none of the old one\'s conversations', async () => {
-    const a = fakeServer('cs-a', new Map([[1, [{ seq: 1, body: 'for bob only' }]]]));
-    const b = fakeServer('cs-b', new Map([[2, [{ seq: 1, body: 'for carol only' }]]]));
+    const a = fakeServer('cs-a', new Map([[1, [{ seq: 1, body: 'for bob only' }]]]), { http: true });
+    const b = fakeServer('cs-b', new Map([[2, [{ seq: 1, body: 'for carol only' }]]]), { http: true });
     // The app's chat server is fixed at launch (CHAT_SERVER), so the second user's server takes over the same port.
     const port = await a.listen();
     const { app, page } = await launchApp({ chatPort: port });
@@ -301,7 +303,7 @@ test.describe('DB process', () => {
   });
 
   test('both window ports are brokered and neither ever reaches the page', async () => {
-    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
+    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { http: true });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     const logs = collectLogs(app);

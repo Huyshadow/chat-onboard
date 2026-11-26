@@ -61,7 +61,7 @@ async function share(client: ReturnType<typeof createMediaClient>, bytes: Buffer
 test.describe('M8 chat', () => {
   test('sign in to a local CS, see history, send, and survive a server restart', async () => {
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
-    const first = fakeServer('cs-1', history);
+    const first = fakeServer('cs-1', history, { http: true });
     const port = await first.listen();
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'df-e2e-chat-'));
     const { app, page } = await launchApp({ userDataDir, chatPort: port });
@@ -81,7 +81,7 @@ test.describe('M8 chat', () => {
     await first.close();
     await expect(page.getByTestId('chat-status')).not.toHaveAttribute('data-state', 'online');
     history.get(1)!.push({ seq: 3, body: 'while you were away' });
-    const second = fakeServer('cs-2', history);
+    const second = fakeServer('cs-2', history, { http: true });
     await second.listen(port);
     await expect(page.getByTestId('chat-status')).toContainText('cs-2', { timeout: 20_000 });
     await expect(page.getByTestId('chat-message').last()).toContainText('while you were away');
@@ -92,7 +92,7 @@ test.describe('M8 chat', () => {
 
   test('chat reads and sends skip main once the window has its port, and the port comes back after a chat crash', async () => {
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
-    const server = fakeServer('cs-1', history);
+    const server = fakeServer('cs-1', history, { http: true });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     await signInDesktop(page);
@@ -162,7 +162,7 @@ test.describe('M8 chat', () => {
         ],
       ],
     ]);
-    const cs = fakeServer('cs-1', history, { media: mediaUrl, record: media.record, onAttachment: (id) => media.shared.add(id) });
+    const cs = fakeServer('cs-1', history, { http: true, media: mediaUrl, record: media.record, onAttachment: (id) => media.shared.add(id) });
     const port = await cs.listen();
 
     const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'df-e2e-media-'));
@@ -223,7 +223,7 @@ test.describe('M8 chat', () => {
     const alice = createMediaClient({ base: mediaUrl, user: 'alice', device: 'phone' });
     const photo = await share(alice, PNG, 'from-alice.png', 'image/png');
     media.shared.add(photo.media_id);
-    const cs = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: '', attachment: photo }]]]), { media: mediaUrl, record: media.record });
+    const cs = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: '', attachment: photo }]]]), { http: true, media: mediaUrl, record: media.record });
     const port = await cs.listen();
     const { app, page } = await launchApp({ chatPort: port });
 

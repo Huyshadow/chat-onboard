@@ -17,10 +17,11 @@ const BLOCKED = 'Chat is open in another tab';
 
 async function harness(node: string) {
   const history: FakeHistory = new Map([[1, []]]);
-  let fixture: FakeServer = fakeServer(node, history, { fanout: true });
+  let fixture: FakeServer = fakeServer(node, history, { http: true, fanout: true });
   const port = await fixture.listen();
   const server = `127.0.0.1:${port}`;
-  const bridge = await startWebServer(webOptions(server, assetsDir));
+  const httpPort = Number(new URL(fixture.httpUrl!).port);
+  const bridge = await startWebServer(webOptions(server, assetsDir, fixture.httpUrl));
   const browser: Browser = await chromium.launch({ headless: true });
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   return {
@@ -31,7 +32,7 @@ async function harness(node: string) {
     async restart() {
       const deadline = Date.now() + 2000;
       for (;;) {
-        const next = fakeServer(node, history, { fanout: true });
+        const next = fakeServer(node, history, { http: true, httpPort, fanout: true });
         try {
           await next.listen(port);
           fixture = next;

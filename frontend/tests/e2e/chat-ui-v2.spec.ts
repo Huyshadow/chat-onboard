@@ -61,9 +61,9 @@ let fixture: ReturnType<typeof fakeServer>;
 let bridge: Awaited<ReturnType<typeof startWebServer>>;
 
 test.beforeAll(async () => {
-  fixture = fakeServer('cs-ui-v2', history(), { fanout: true });
+  fixture = fakeServer('cs-ui-v2', history(), { http: true, fanout: true });
   const port = await fixture.listen();
-  bridge = await startWebServer({ ...webOptions(`127.0.0.1:${port}`, assetsDir), directoryFetch });
+  bridge = await startWebServer({ ...webOptions(`127.0.0.1:${port}`, assetsDir, fixture.httpUrl), directoryFetch });
   browser = await chromium.launch({ headless: true });
 });
 
@@ -121,12 +121,12 @@ test.describe('Chat UI v2 (browser)', () => {
     await expect(rows(page)).toHaveCount(1);
     await expect(row(page, /^Design team\b/)).toBeVisible();
 
-    // The browser keeps no read state: Unread is present and says it is empty rather than drawing a blank list.
+    // v1 (G6): the browser keeps read state like the desktop. Every chat here holds the others' unread messages.
     await tab(page, 'Unread').click();
     await expect(tab(page, 'Unread')).toHaveAttribute('aria-selected', 'true');
     await expect(tab(page, 'Groups')).toHaveAttribute('aria-selected', 'false');
-    await expect(rows(page)).toHaveCount(0);
-    await expect(list(page).getByText('No unread conversations')).toBeVisible();
+    await expect(rows(page)).toHaveCount(4);
+    await expect(list(page).getByText('No unread conversations')).toHaveCount(0);
 
     await tab(page, 'All').click();
     await expect(tabs.and(page.locator('[aria-selected="true"]'))).toHaveCount(1);
