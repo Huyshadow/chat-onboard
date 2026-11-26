@@ -826,9 +826,11 @@ END $$;
 --     conv, member_add, member_remove (G1). Others' DELIVERED/READ receipts are not in the log
 --     (F2a): they are best-effort watermarks.
 --   - (conv_id, server_id, kind) finds a write's rows again: a duplicate SEND returns its pts, and
---     the outbox sweeper re-reads per-user pts for a redelivery.
--- Lock order for every writer: sequencer mutex -> content rows -> user_pts rows sorted by user_id,
--- LAST, just before COMMIT (postgres.appendUpdates).
+--     (v1/1 Task 4, not yet) the outbox sweeper re-reads per-user pts for a redelivery.
+--   - Retention prunes by pts (F6), which the primary key serves; there is no created_at index.
+-- Lock order for every writer: sequencer mutex -> content rows -> conversations row (FOR SHARE by
+-- a send, FOR UPDATE by a member change, so membership can't change mid-send) -> user_pts rows
+-- sorted by user_id, LAST, just before COMMIT (postgres.appendUpdates).
 CREATE TABLE IF NOT EXISTS user_pts (
     user_id     text   PRIMARY KEY,
     pts         bigint NOT NULL DEFAULT 0,

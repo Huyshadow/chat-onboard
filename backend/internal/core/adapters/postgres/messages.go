@@ -30,6 +30,9 @@ type Messages struct {
 	// beforeCommit, when set (tests only), runs after the pts updates and before COMMIT; an error
 	// from it rolls the whole append back (TestAppendPtsSameTx).
 	beforeCommit func(context.Context, pgx.Tx) error
+	// afterMembers, when set (tests only), runs right after Append has read the members a message
+	// goes to; the membership race tests pause there.
+	afterMembers func(context.Context, pgx.Tx) error
 }
 
 // NewMessages returns the Conversation Log over p.
@@ -101,9 +104,11 @@ func scanMessageWith(row pgx.Row, extra ...any) (chat.Message, error) {
 //  6. Outbox row (ZL-M2), so the commit also records "this still has to be fanned out".
 //  7. Optional pg_notify, which Postgres delivers only if the transaction commits.
 //  8. Per-user pts (v1, spec §6.1): one update (kind message or recall) in the log of every
-//     active member, read from conv_members inside this tx, returned as Message.Pts. It is LAST
-//     because it locks user_pts rows, and the lock order is content rows first, user_pts last
-//     (appendUpdates). One message is one pts per member (count 1).
+//     active member, read from conv_members inside this tx, returned as Message.Pts. The
+//     conversation row is held FOR SHARE from that read to COMMIT, so a concurrent AddMember /
+//     RemoveMember (FOR UPDATE) is ordered before or after this message, never across it. It is
+//     LAST because it locks user_pts rows; the lock order is content rows → conversation row →
+//     user_pts (appendUpdates). One message is one pts per member (count 1).
 //
 // A dedupe hit (step 1) returns the original message with its original EventSeq and Pts.
 //
@@ -228,9 +233,22 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 			return chat.Message{}, false, err
 		}
 	}
+	// Hold the conversation row (FOR SHARE) from the member read to COMMIT, so a membership change
+	// can't land in between: AddMember's admit trigger and RemoveMember take it FOR UPDATE, so they
+	// wait for this send (and the join point they record sees it) or this read waits for them.
+	// Sends share it, so they don't wait on each other. (The message insert's FK check already
+	// holds a KEY SHARE on it; this makes the rule explicit rather than a side effect.)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM conversations WHERE conv_id = $1 FOR SHARE`, m.ConvID); err != nil {
+		return chat.Message{}, false, err
+	}
 	members, err := activeMembers(ctx, tx, m.ConvID)
 	if err != nil {
 		return chat.Message{}, false, err
+	}
+	if s.afterMembers != nil {
+		if err := s.afterMembers(ctx, tx); err != nil {
+			return chat.Message{}, false, err
+		}
 	}
 	if out.Pts, err = appendUpdates(ctx, tx, updateKindOf(m.Kind), m.ConvID, m.ServerID, members, 1); err != nil {
 		return chat.Message{}, false, err

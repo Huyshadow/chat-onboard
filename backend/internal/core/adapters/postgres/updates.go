@@ -40,6 +40,8 @@ func updateKindOf(messageKind string) string {
 //
 //	sequencer mutex (in memory, per conversation)
 //	  -> content rows (message / receipt / reaction rows, partition_epoch, event counter, ...)
+//	  -> the conversations row (FOR SHARE by a send, FOR UPDATE by a membership change), held from
+//	     the member read to COMMIT so membership can't change between "who gets it" and COMMIT
 //	  -> user_pts rows, sorted by user_id, taken LAST, just before COMMIT.
 //
 // Callers therefore call appendUpdates as their last statement before COMMIT, and never touch a
@@ -140,7 +142,9 @@ func lastServerID(ctx context.Context, tx pgx.Tx, conv int64) (int64, error) {
 // 50-member cap (check_violation 'group_full'). Adding someone who is already active changes
 // nothing and returns an empty map.
 //
-// Lock order: the trigger's conversations row and the member row (content), then user_pts last.
+// Lock order: the admit trigger takes the conversations row FOR UPDATE (after its counter insert),
+// so a join waits for every in-flight send in conv (Append holds the row FOR SHARE) and the
+// lastServerID it records covers them; then user_pts last.
 func (p *Pool) AddMember(ctx context.Context, conv int64, user string) (map[string]chat.UserPts, error) {
 	tx, err := p.pgx.Begin(ctx)
 	if err != nil {
@@ -177,6 +181,12 @@ func (p *Pool) RemoveMember(ctx context.Context, conv int64, user string) (map[s
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	// The admit trigger skips its lock on a leave, so take the conversation row here: the leave
+	// then waits for in-flight sends (Append holds it FOR SHARE), and a later send's member read
+	// no longer sees the leaver. Lock order: conversations row -> member row -> user_pts last.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM conversations WHERE conv_id = $1 FOR UPDATE`, conv); err != nil {
+		return nil, err
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE conv_members SET left_at = now() WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL`, conv, user)
 	if err != nil {

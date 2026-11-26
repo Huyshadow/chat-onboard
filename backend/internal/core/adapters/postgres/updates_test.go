@@ -480,3 +480,118 @@ func TestNoDeadlockMixedTx(t *testing.T) {
 		}
 	}
 }
+
+// holdAppend starts an Append of msg that pauses right after it has read conv's members (the
+// afterMembers hook) and returns: held closes once it is paused, release lets it finish, and done
+// receives its error. The pause is where a membership change used to slip between "who gets M"
+// and M's commit (fix round 1).
+func holdAppend(t *testing.T, st fixture, m chat.NewMessage) (held <-chan struct{}, release func(), done <-chan error) {
+	t.Helper()
+	h, r, d := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	var once sync.Once
+	st.Messages.afterMembers = func(context.Context, pgx.Tx) error {
+		close(h)
+		select {
+		case <-r:
+		case <-time.After(10 * time.Second):
+		}
+		return nil
+	}
+	t.Cleanup(func() { st.Messages.afterMembers = nil })
+	go func() { _, _, err := st.Append(context.Background(), m); d <- err }()
+	return h, func() { once.Do(func() { close(r) }) }, d
+}
+
+// runWhileHeld runs change while an Append is paused after reading members, gives change 300 ms
+// to finish on its own (it must not need the paused Append to), then releases the Append and waits
+// for both.
+func runWhileHeld(t *testing.T, st fixture, m chat.NewMessage, change func() error) {
+	t.Helper()
+	held, release, appended := holdAppend(t, st, m)
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Append never reached the member read")
+	}
+	changed := make(chan error, 1)
+	go func() { changed <- change() }()
+	select {
+	case err := <-changed: // finished while the Append was in flight
+		t.Log("the membership change committed while the Append was in flight")
+		release()
+		must(t, err)
+		must(t, <-appended)
+	case <-time.After(300 * time.Millisecond): // waiting for the in-flight Append
+		t.Log("the membership change waited for the in-flight Append")
+		var blocked []string
+		if rows, err := st.pgx.Query(context.Background(), `SELECT left(regexp_replace(query, '\s+', ' ', 'g'), 120)
+			FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0`); err == nil {
+			blocked, _ = pgx.CollectRows(rows, pgx.RowTo[string])
+		}
+		t.Logf("blocked statements: %q", blocked)
+		release()
+		must(t, <-appended)
+		must(t, <-changed)
+	}
+}
+
+// TestAddMemberDuringSend: a member added while message M is in flight either gets M's update or
+// joins at a point that covers M (member_add.server_id >= M), never neither.
+func TestAddMemberDuringSend(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7011)
+	addMembers(t, st, 7011, "alice", "pts-bob")
+	_, _, err := st.Append(ctx, ptsMsg(7011, 1, "pts-race-a1"))
+	must(t, err)
+	runWhileHeld(t, st, ptsMsg(7011, 2, "pts-race-a2"), func() error {
+		_, err := st.AddMember(ctx, 7011, "pts-dan")
+		return err
+	})
+	var gotM, joinAt int64
+	for _, r := range updatesOf(t, st, 7011) {
+		if r.User != "pts-dan" {
+			continue
+		}
+		if r.Kind == "message" && r.ServerID == 2 {
+			gotM = 1
+		}
+		if r.Kind == "member_add" {
+			joinAt = r.ServerID
+		}
+	}
+	if gotM == 0 && joinAt < 2 {
+		t.Fatalf("pts-dan joined at server_id %d and has no update for M (2): M is lost to them", joinAt)
+	}
+}
+
+// TestRemoveMemberDuringSend: a member removed while message M is in flight never gets M after
+// their member_remove: either M is not in their log, or it comes before the member_remove.
+func TestRemoveMemberDuringSend(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7012)
+	addMembers(t, st, 7012, "alice", "pts-bob", "pts-carol")
+	runWhileHeld(t, st, ptsMsg(7012, 1, "pts-race-r1"), func() error {
+		_, err := st.RemoveMember(ctx, 7012, "pts-carol")
+		return err
+	})
+	var mAt, removedAt int64
+	for _, r := range updatesOf(t, st, 7012) {
+		if r.User != "pts-carol" {
+			continue
+		}
+		switch r.Kind {
+		case "message":
+			mAt = r.Pts
+		case "member_remove":
+			removedAt = r.Pts
+		}
+	}
+	if removedAt == 0 {
+		t.Fatal("pts-carol has no member_remove update")
+	}
+	if mAt > removedAt {
+		t.Fatalf("pts-carol got M at pts %d, after their member_remove at pts %d", mAt, removedAt)
+	}
+}
