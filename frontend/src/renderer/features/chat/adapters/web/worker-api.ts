@@ -162,6 +162,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     },
     useHere: () => post({ type: 'useHere' }),
     markRead: (convId) => post({ type: 'read', convId }),
+    front: () => post({ type: 'front' }),
     titleCache: () => ({
       save(items) {
         titles = items;

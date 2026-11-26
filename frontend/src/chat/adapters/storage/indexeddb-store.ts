@@ -75,7 +75,7 @@ function openDb(idb: IDBFactory, dbName: string, onVersionChange: () => void): P
 }
 
 const copy = (value: PersistenceSnapshot): PersistenceSnapshot => ({
-  convs: new Map([...value.convs].map(([id, state]) => [id, { ...state, above: new Set(state.above) }])),
+  convs: new Map([...value.convs].map(([id, state]) => [id, { ...state }])),
   outbox: new Map([...value.outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
   ids: { last: value.ids.last, recent: new Map(value.ids.recent) },
 });
@@ -94,12 +94,22 @@ function addMessages(messages: IDBObjectStore, batch: StoredMessage[]): void {
   }
 }
 
-/** Puts a conv row without losing the event cursor of the row it replaces. */
+/**
+ * Raises a conv row's view columns (cursor, lastSeq, readSeq) without losing its event cursor. They only go up, so a
+ * snapshot captured before an applyUpdates landed cannot undo it.
+ */
 function putConvRow(convs: IDBObjectStore, row: ConvRow): void {
   const existing = convs.get(row.convId) as IDBRequest<ConvRow | undefined>;
   existing.onsuccess = () => {
-    const eventCursor = existing.result?.eventCursor;
-    convs.put(eventCursor ? { ...row, eventCursor } : row);
+    const old = existing.result;
+    const next: ConvRow = {
+      convId: row.convId,
+      cursor: Math.max(old?.cursor ?? 0, row.cursor),
+      lastSeq: Math.max(old?.lastSeq ?? 0, row.lastSeq),
+      readSeq: Math.max(old?.readSeq ?? 0, row.readSeq),
+    };
+    const eventCursor = old?.eventCursor;
+    convs.put(eventCursor ? { ...next, eventCursor } : next);
   };
 }
 
@@ -149,7 +159,7 @@ async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<Pe
   const lastClientId = meta.find((row) => row.k === 'lastClientId');
   const recentRequests = meta.find((row) => row.k === 'recentRequests');
   return {
-    convs: new Map(convs.map(({ convId, cursor, lastSeq, readSeq }) => [convId, { cursor, lastSeq, readSeq, above: new Set<number>() }])),
+    convs: new Map(convs.map(({ convId, cursor, lastSeq, readSeq }) => [convId, { cursor, lastSeq, readSeq }])),
     outbox: new Map(
       outbox
         .sort((a, b) => a.position - b.position)
@@ -569,9 +579,35 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       return read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
     },
     async applyUpdates(page) {
-      await writeTx(['messages', 'accountStore', 'convState'], (tx) => {
-        // Messages, synced_id and pts are one transaction: if any request throws or fails, none of them is kept.
-        addMessages(tx.objectStore('messages'), page.messages);
+      await writeTx(['messages', 'accountStore', 'convState', 'convs'], (tx) => {
+        // Messages, synced_id, pts and the view are one transaction: if any request throws or fails, none of them is kept.
+        const messages = tx.objectStore('messages');
+        addMessages(messages, page.messages);
+        // The view head and my read id (spec G6: unread, lastSeq - readSeq, is recomputed with every apply).
+        const views = new Map<number, ConvRow>();
+        const viewOf = (convId: number) => {
+          let v = views.get(convId);
+          if (!v) views.set(convId, (v = { convId, cursor: 0, lastSeq: 0, readSeq: 0 }));
+          return v;
+        };
+        for (const m of page.messages) {
+          const v = viewOf(m.convId);
+          v.cursor = Math.max(v.cursor, m.serverId);
+          v.lastSeq = Math.max(v.lastSeq, m.serverId);
+        }
+        for (const [convId, readId] of page.readIds ?? []) viewOf(convId).readSeq = Math.max(viewOf(convId).readSeq, readId);
+        const convs = tx.objectStore('convs');
+        for (const v of views.values()) putConvRow(convs, v);
+        // G5: a recalled message keeps its row, without its body and attachment. Queued after the adds above.
+        for (const { convId, serverId } of page.recalls ?? []) {
+          const request = messages.get([convId, serverId]) as IDBRequest<MessageRow | undefined>;
+          request.onsuccess = () => {
+            const row = request.result;
+            if (!row) return;
+            const { attachment: _attachment, ...rest } = row;
+            messages.put({ ...rest, body: '' } satisfies MessageRow);
+          };
+        }
         const states = tx.objectStore('convState');
         for (const [convId, syncedId] of page.syncedIds) {
           const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;

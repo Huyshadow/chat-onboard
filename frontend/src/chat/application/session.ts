@@ -23,6 +23,8 @@ export interface ChatSession {
   execute(command: SessionCommand, signal?: AbortSignal): Promise<SessionReply>;
   stop(): Promise<void>;
   reconnect(): Promise<void>;
+  /** Window focus / tab visible: the session's engine asks getDifference. */
+  front(): Promise<void>;
   /** Invalidates the old generation synchronously, before queued shutdown can begin. */
   storeChanged(available: boolean): Promise<void>;
 }
@@ -204,6 +206,7 @@ export function createChatSession(deps: SessionDeps): ChatSession {
       return enqueue(async () => { wanted = null; await retire(); });
     },
     reconnect: () => enqueue(async () => { if (active && activeGeneration === generation) active.reconnect(); }),
+    front: () => enqueue(async () => { if (active && activeGeneration === generation) active.front(); }),
     storeChanged(next) {
       available = next;
       invalidate();

@@ -41,7 +41,9 @@ export type ToWorker =
   // The page shows this conversation: the Worker keeps posting its receipts.
   | { type: 'receipts'; convId: number }
   // The person sees this conversation (shown, tab visible): the Worker marks it read up to what it has.
-  | { type: 'read'; convId: number };
+  | { type: 'read'; convId: number }
+  // The tab became visible: the Worker's engine asks getDifference.
+  | { type: 'front' };
 
 export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
@@ -51,6 +53,8 @@ export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('receipts'), convId: Id }),
   z.object({ type: z.literal('read'), convId: Id }),
+  // The tab became visible: getDifference (spec §6.3 "app back to front").
+  z.object({ type: z.literal('front') }),
 ]);
 const toWorkerConforms: z.ZodMiniType<ToWorker> = ToWorker;
 void toWorkerConforms;

@@ -20,6 +20,8 @@ import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
+import { createDifferenceClient } from './adapters/server/difference-api';
+import type { DifferencePort } from './application/chat-engine';
 
 export interface BrowserRuntimeDeps {
   post(m: FromWorker): void;
@@ -39,6 +41,8 @@ export interface BrowserRuntimeDeps {
   newId(): string;
   /** The media client uploads go through; tests hand theirs a fake fetch. */
   createMediaClient?(opts: BrowserMediaClientOptions): MediaApi;
+  /** The getDifference client; tests hand theirs. Default: the page origin's /api (see createSessionResources below). */
+  createDifference?(who: { user: string; device: string }): DifferencePort;
 }
 
 /** Bursts of `changed` collapse into one read of the store: one delta per interval, not one per message. */
@@ -345,8 +349,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
 
   // ---- the writer's tenure ------------------------------------------------------------------------------
 
-  function openStore(h: Holding, dbName: string): Promise<IndexedDbStore> {
-    return openIndexedDbStore({ idb, keyRange: deps.keyRange, dbName, sources: h.sources, log, fenced: true }).then((store) => {
+  function openStore(h: Holding, dbName: string, deviceId: string): Promise<IndexedDbStore> {
+    return openIndexedDbStore({ idb, keyRange: deps.keyRange, dbName, sources: h.sources, log, fenced: true, account: { userId: h.user, deviceId } }).then((store) => {
       h.unwatchStore?.();
       h.store = store;
       h.unwatchStore = store.onClosed(() => storeClosed(h, store));
@@ -389,6 +393,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
     } else if (message.type === 'status') {
       if (message.state === 'unavailable') status('error', { message: 'Chat storage is unavailable.' });
+      // G10: rows already saved stay on screen; nothing new can be saved.
+      else if (message.state === 'storage_full') status('error', { message: 'Storage full. New messages cannot be saved on this device.' });
+      else if (message.state === 'sync_failed') status('error', { message: 'Chat could not catch up with the server. Sign out and in again.' });
       else {
         h.conn = { state: message.state, node: message.node };
         status(message.state, { node: message.node });
@@ -428,7 +435,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     try {
       record = await withSessions((sessions) => sessions.resolve(user, server));
       if (h.closing) return;
-      const store = await openStore(h, record.dbName);
+      const store = await openStore(h, record.dbName, record.deviceId);
       h.preopened = store;
       if (h.closing) return;
       const restored = await store.load();
@@ -472,10 +479,14 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
             h.preopened = null;
             return first;
           }
-          return openStore(h, record.dbName);
+          return openStore(h, record.dbName, record.deviceId);
         },
         connect: deps.connect,
         getToken: deps.getToken,
+        // The Worker can only reach its own origin (CSP connect-src 'self'), so getDifference goes through the web
+        // server's /api/difference, the same cookie path as /api/media: the server names the session from the refresh
+        // cookie and calls the core with that session's Bearer token. No token is handled here.
+        createDifference: (_raw, who) => (deps.createDifference ?? ((w) => createDifferenceClient({ base: '/api', ...w })))(who),
         onSignedOut: () => { void signOut(false, 'signedOut'); },
         attachments,
         log,
@@ -670,6 +681,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           return;
         case 'read':
           holding?.resources?.engine.markRead(msg.convId);
+          return;
+        case 'front':
+          void holding?.application?.front();
           return;
         case 'titles': {
           const store = holding?.store;

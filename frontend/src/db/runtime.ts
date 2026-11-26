@@ -78,9 +78,17 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           database.saveState(req as ChatSnapshot);
           return { saved: true };
         case 'dal:applyUpdates': {
-          const { messages, syncedIds, pts, snapshot } = req as { messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean };
-          const page: SyncPage = { messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}) };
-          database.applyUpdates(page);
+          const { messages, syncedIds, pts, snapshot, readIds, recalls } = req as {
+            messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
+          };
+          const page: SyncPage = { messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }) };
+          try {
+            database.applyUpdates(page);
+          } catch (err) {
+            // G10: a full disk is not worth retrying; the engine stops catch-up and shows "Storage full".
+            if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
+            throw err;
+          }
           return { saved: true };
         }
         case 'dal:syncState': return { pts: database.loadPts(), serverOffset: database.loadServerOffset(), syncedIds: [...database.loadSyncedIds()] };

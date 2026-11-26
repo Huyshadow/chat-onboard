@@ -29,7 +29,7 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
   const loaded = await dal.call(dalLoad, undefined, crypto.randomUUID());
   if (!loaded.ok) throw new DalError(loaded.error.code, loaded.error.message);
   const current: PersistenceSnapshot = {
-    convs: new Map(loaded.data.convs.map(({ convId, ...meta }) => [convId, { ...meta, above: new Set<number>() }])),
+    convs: new Map(loaded.data.convs.map(({ convId, ...meta }) => [convId, { ...meta }])),
     outbox: new Map(loaded.data.outbox.map((entry) => [entry.clientMsgId, {
       clientMsgId: entry.clientMsgId,
       convId: entry.convId,
@@ -42,7 +42,7 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
   };
   let writes: Promise<unknown> = Promise.resolve();
   const copy = (value: PersistenceSnapshot): PersistenceSnapshot => ({
-    convs: new Map([...value.convs].map(([id, state]) => [id, { ...state, above: new Set(state.above) }])),
+    convs: new Map([...value.convs].map(([id, state]) => [id, { ...state }])),
     outbox: new Map([...value.outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
     ids: { last: value.ids.last, recent: new Map(value.ids.recent) },
   });
@@ -99,7 +99,10 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
       });
     },
     async flush() { await writes; },
-    applyUpdates: (page) => serialize(async () => void (await ask(dalApplyUpdates, { messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}) }))),
+    applyUpdates: (page) => serialize(async () => void (await ask(dalApplyUpdates, {
+      messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}),
+      ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }),
+    }))),
     loadPts: () => serialize(async () => (await ask(dalSyncState, undefined)).pts),
     loadServerOffset: () => serialize(async () => (await ask(dalSyncState, undefined)).serverOffset),
     saveServerOffset: (offsetMs) => serialize(async () => void (await ask(dalSaveServerOffset, { offsetMs }))),

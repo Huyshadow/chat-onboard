@@ -18,7 +18,7 @@ export interface Backend {
   open(): Promise<Store>;
   /** Closes the current store and opens the same data again. */
   reopen(): Promise<Store>;
-  /** Every stored message of one conversation, whatever the cursor says: `applyUpdates` does not move the cursor. */
+  /** Every stored message of one conversation, whatever the cursor says. */
   stored(convId: number): Promise<{ serverId: number; body: string }[]>;
   /** The next append, save or applyUpdates fails inside the backend. */
   breakNextWrite(): void;
@@ -53,7 +53,7 @@ export function seqs(page: HistoryPage): number[] {
 }
 
 export function plain(s: PersistenceSnapshot): {
-  convs: [number, { cursor: number; lastSeq: number; readSeq: number; above: number[] }][];
+  convs: [number, { cursor: number; lastSeq: number; readSeq: number }][];
   outbox: OutboxEntry[];
   last: number;
   recent: [string, string][];
@@ -61,7 +61,7 @@ export function plain(s: PersistenceSnapshot): {
   return {
     convs: [...s.convs]
       .sort(([a], [b]) => a - b)
-      .map(([id, c]) => [id, { cursor: c.cursor, lastSeq: c.lastSeq, readSeq: c.readSeq, above: [...c.above].sort((a, b) => a - b) }]),
+      .map(([id, c]) => [id, { cursor: c.cursor, lastSeq: c.lastSeq, readSeq: c.readSeq }]),
     outbox: [...s.outbox.values()],
     last: s.ids.last,
     recent: [...s.ids.recent],
@@ -83,7 +83,7 @@ export function snapshot(
   ids: PersistenceSnapshot['ids'] = { last: 0, recent: new Map() },
 ): PersistenceSnapshot {
   return {
-    convs: new Map(Object.entries(convs).map(([id, c]): [number, ConvState] => [Number(id), { ...c, above: new Set() }])),
+    convs: new Map(Object.entries(convs).map(([id, c]): [number, ConvState] => [Number(id), { ...c }])),
     outbox: new Map(outbox.map((e) => [e.clientMsgId, e])),
     ids,
   };
@@ -259,7 +259,7 @@ export const CASES: Case[] = [
       check.equal(seqs(await again.readHistory(1, { limit: 50 })), [1], 'the retried append stored the message once');
       const loaded = plain(await again.load());
       check.equal(loaded.outbox.map((e) => e.clientMsgId), ['601'], 'the retried save wrote its outbox entry');
-      check.equal(loaded.convs, [[1, { cursor: 1, lastSeq: 1, readSeq: 0, above: [] }]], 'the retried save wrote its conversation state');
+      check.equal(loaded.convs, [[1, { cursor: 1, lastSeq: 1, readSeq: 0 }]], 'the retried save wrote its conversation state');
     },
   },
   {
@@ -277,28 +277,19 @@ export const CASES: Case[] = [
     },
   },
   {
-    name: 'C15 coordinator end to end',
+    name: 'C15 applyUpdates pages and the coordinator end to end',
     async run(backend, check) {
       const store = await backend.open();
       const state = await store.load();
-      const coordinator = createPersistenceCoordinator({
-        persistence: store,
-        initial: state,
-        capture: () => state,
-        recover(id, cursor) {
-          const c = state.convs.get(id);
-          if (c) {
-            c.cursor = cursor;
-            c.above.clear();
-          }
-        },
-      });
-      for (let seq = 1; seq <= 450; seq++) {
-        state.convs.set(1, { cursor: seq, lastSeq: seq, readSeq: 0, above: new Set() });
-        coordinator.appendMessage(msg(1, seq));
+      const coordinator = createPersistenceCoordinator({ persistence: store, capture: () => state });
+      // Received rows go in through applyUpdates, one transaction per page; the coordinator saves the outbox and view.
+      for (let from = 1; from <= 450; from += 150) {
+        const messages = Array.from({ length: 150 }, (_, i) => msg(1, from + i));
+        await store.applyUpdates({ messages, syncedIds: new Map([[1, from + 149]]), pts: from + 149 });
       }
+      state.convs.set(1, { cursor: 450, lastSeq: 450, readSeq: 0 });
       check.equal(await coordinator.saveState(), true, 'the coordinator saves the state');
-      check.equal(await coordinator.flush(), true, 'the coordinator flushes every page');
+      check.equal(await coordinator.flush(), true, 'the coordinator flushes');
       const again = await backend.reopen();
       check.equal((await again.load()).convs.get(1)?.cursor, 450, 'the cursor reached the last message');
       const page = await again.readHistory(1, { limit: 200 });
@@ -413,6 +404,43 @@ export const CASES: Case[] = [
       await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 1, readId: 1, readAt: 100 }]);
       await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 2, readId: 4, readAt: null }]);
       check.equal(await (await backend.reopen()).loadReceipts(), [{ convId: 1, userId: 'bob', deliveredId: 2, readId: 4, readAt: 100 }], 'read_id rose, the real read_at stays');
+    },
+  },
+  {
+    name: 'C25 applyUpdates raises the view head and my read id in its transaction, and never lowers them (G6)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1), msg(1, 2), msg(1, 4)], syncedIds: new Map([[1, 2]]), pts: 3, readIds: new Map([[1, 1]]) });
+      const view = async (store: Store) => (await store.load()).convs.get(1);
+      check.equal(await view(await backend.reopen()), { cursor: 4, lastSeq: 4, readSeq: 1 }, 'the head is the highest stored row (a gap row is drawn), read is mine; unread = 4 - 1');
+      const again = await backend.reopen();
+      await again.applyUpdates({ messages: [msg(1, 3)], syncedIds: new Map([[1, 4]]), pts: 4, readIds: new Map([[1, 0]]) });
+      // A save captured before that page must not undo it.
+      await again.save(snapshot({ 1: { cursor: 2, lastSeq: 2, readSeq: 0 } }, []));
+      check.equal(await view(await backend.reopen()), { cursor: 4, lastSeq: 4, readSeq: 1 }, 'neither a lower page nor an older save lowers the view');
+      const third = await backend.reopen();
+      backend.breakNextWrite();
+      let refused = false;
+      try {
+        await third.applyUpdates({ messages: [msg(1, 9)], syncedIds: new Map([[1, 9]]), pts: 9, readIds: new Map([[1, 9]]) });
+      } catch {
+        refused = true;
+      }
+      check.ok(refused, 'the broken write is refused');
+      check.equal(await view(await backend.reopen()), { cursor: 4, lastSeq: 4, readSeq: 1 }, 'a refused page leaves the view as it was');
+    },
+  },
+  {
+    name: 'C26 a recall in applyUpdates blanks the stored body and attachment of its target (G5)',
+    async run(backend, check) {
+      const s = await backend.open();
+      const photo = { ...msg(1, 2, 'look'), attachment: { mediaId: '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f', name: 'a.png', size: 5, mime: 'image/png', sha256: 'a'.repeat(64) } };
+      await s.applyUpdates({ messages: [msg(1, 1), photo], syncedIds: new Map([[1, 2]]), pts: 2 });
+      await s.applyUpdates({ messages: [], syncedIds: new Map([[1, 3]]), pts: 3, recalls: [{ convId: 1, serverId: 2 }, { convId: 1, serverId: 99 }] });
+      const again = await backend.reopen();
+      check.equal((await backend.stored(1)).map((m) => m.body), ['m1', ''], 'the target lost its body; a target not stored is skipped');
+      const page = await again.readHistory(1, { limit: 50 });
+      check.equal(page.messages.map((m) => m.attachment ?? null), [null, null], 'the target lost its attachment');
     },
   },
   {

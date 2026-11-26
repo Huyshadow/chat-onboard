@@ -94,7 +94,7 @@ async function indexeddb(): Promise<Harness> {
     },
     async save(convId, cursor) {
       const snapshot = await current.load();
-      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0, above: new Set() });
+      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0 });
       expect(await current.save(snapshot)).toEqual({ ok: true });
     },
     async reopen() {
@@ -138,7 +138,7 @@ async function dal(): Promise<Harness> {
     },
     async save(convId, cursor) {
       const snapshot = await current.load();
-      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0, above: new Set() });
+      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0 });
       expect(await current.save(snapshot)).toEqual({ ok: true });
     },
     async reopen() {

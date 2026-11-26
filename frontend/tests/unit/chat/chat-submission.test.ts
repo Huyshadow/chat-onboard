@@ -102,7 +102,7 @@ describe('message submission', () => {
   it('keeps the request key when a save throws after the entry was queued', async () => {
     let failures = 1;
     const engine = createChatEngine({
-      user: 'bob', historyPageSize: 100, send: () => undefined, persistMessage: () => undefined, phase: () => undefined, changed: () => undefined,
+      user: 'bob', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, phase: () => undefined, changed: () => undefined,
       persistState: () => { if (failures-- > 0) throw new Error('store went away'); return true; },
     });
     const ids = { last: 0, recent: new Map<string, string>() };
@@ -120,7 +120,7 @@ describe('message submission', () => {
       const ids = { last: 0, recent: new Map(disk.recent) };
       let refuse = full;
       const engine = createChatEngine({
-        user: 'bob', historyPageSize: 100, send: () => undefined, persistMessage: () => undefined, phase: () => undefined, changed: () => undefined,
+        user: 'bob', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, phase: () => undefined, changed: () => undefined,
         persistState: async () => {
           if (refuse) { refuse = false; return STORAGE_FULL; }
           disk = { recent: new Map(ids.recent), outbox: [...engine.outbox.keys()] };
@@ -143,7 +143,7 @@ describe('message submission', () => {
 
   it('a quota refusal of a text message keeps it, sending and not saved (it went out beside its save)', async () => {
     const engine = createChatEngine({
-      user: 'bob', historyPageSize: 100, send: () => undefined, persistMessage: () => undefined, phase: () => undefined, changed: () => undefined,
+      user: 'bob', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, phase: () => undefined, changed: () => undefined,
       persistState: async () => STORAGE_FULL,
     });
     const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids: { last: 0, recent: new Map() }, recentLimit: RECENT_REQUESTS, queue: (entry, refused) => engine.queueSend(entry, refused) });

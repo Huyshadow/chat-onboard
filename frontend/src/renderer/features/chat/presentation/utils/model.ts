@@ -80,6 +80,8 @@ export function statusTone(state: ChatStatus['state']): 'ok' | 'warn' | 'bad' | 
     case 'offline':
       return 'warn';
     case 'unavailable':
+    case 'storage_full':
+    case 'sync_failed':
     case 'keystore_unavailable':
     case 'key_lost':
     case 'db_newer':
@@ -106,6 +108,10 @@ export function describeStatus(status: ChatStatus): string {
       return `Online${status.node ? ` · ${status.node}` : ''}`;
     case 'unavailable':
       return 'Chat stopped after repeated failures. Try again, or sign out and in again.';
+    case 'storage_full':
+      return 'Storage full. New messages cannot be saved until there is room on this device.';
+    case 'sync_failed':
+      return 'Chat could not catch up with the server. Sign out and in again.';
     case 'keystore_unavailable':
     case 'key_lost':
     case 'db_newer':

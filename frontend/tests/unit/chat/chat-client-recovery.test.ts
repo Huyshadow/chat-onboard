@@ -15,7 +15,7 @@ function fixture() {
   let handshakes = 0;
   const client = createChatClient({
     servers: [{ host: '127.0.0.1', port: 7001 }], getToken: async () => 'tok', user: 'bob', device: 'phone',
-    engine: createEngine({ user: 'bob', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined }),
+    engine: createEngine({ user: 'bob', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: () => undefined, changed: () => undefined, phase: () => undefined }),
     random: () => 0.999,
     pingMs: 1_000_000,
     connect: () => {
@@ -92,7 +92,7 @@ function listFixture(o: Opts = {}) {
   const client = createChatClient({
     servers, user: 'bob', device: o.device ?? 'phone',
     getToken: o.getToken ?? (async () => `tok-${++tokens}`),
-    engine: createEngine({ user: 'bob', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined }),
+    engine: createEngine({ user: 'bob', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: () => undefined, changed: () => undefined, phase: () => undefined }),
     random: () => 0.999,
     pingMs: 1_000_000,
     connect: (port) => {

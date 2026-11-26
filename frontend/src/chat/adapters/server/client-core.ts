@@ -205,9 +205,9 @@ export function createChatClientCore(opts: ClientOptions): ChatClient {
           opts.engine.onConnected({ serverTs, ...(lastClientMsgId !== undefined && { lastClientMsgId }) });
           continue;
         }
-        // The CS registers the session before it queues HELLO_OK, so a DELIVER can overtake it; SYNC
-        // after HELLO_OK refills anything ignored here.
-        if (!ready && frame.type === FrameType.Deliver) continue;
+        // The CS registers the session before it queues HELLO_OK, so a push (MSG_BATCH, SYNC_NEEDED) can overtake
+        // it; the getDifference after HELLO_OK refills anything ignored here.
+        if (!ready && (frame.type === FrameType.MsgBatch || frame.type === FrameType.SyncNeeded)) continue;
         if (!ready) {
           // Anything else before HELLO_OK (e.g. ERROR bad_request) means this session never started.
           drop(`frame type ${frame.type} before HELLO_OK`);

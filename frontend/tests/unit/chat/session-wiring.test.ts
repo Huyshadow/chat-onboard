@@ -12,16 +12,18 @@ import { createSessionResources, type AttachmentWiring, type SessionUploadDeps }
 import { createLogger } from '../../../src/platform/logger';
 import type { OutboxEntry } from '../../../src/shared/domain/chat-domain';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
+import { fakeDifference, memorySync } from '../../helpers/memory-sync';
 
 const IDENTITY = { user: 'bob', device: 'web', servers: [{ host: '127.0.0.1', port: 7001 }] };
 
-function memoryStore(outbox: Map<string, OutboxEntry> = new Map()): ChatPersistence {
+function memoryStore(outbox: Map<string, OutboxEntry> = new Map()): ChatPersistence & ReturnType<typeof memorySync> {
   const initial: PersistenceSnapshot = { convs: new Map(), outbox, ids: { last: 0, recent: new Map() } };
   return {
     load: async () => initial,
     append: async (batch) => ({ ...batch, ok: true, committed: { ...batch.proposed } }),
     save: async () => ({ ok: true }),
     flush: async () => undefined,
+    ...memorySync(),
   };
 }
 
@@ -48,6 +50,7 @@ async function open(attachments: AttachmentWiring<BlobSourceRegistry>, outbox?: 
   const onSignedOut = vi.fn();
   const opener = createSessionResources({
     openStore: async () => memoryStore(outbox),
+    createDifference: () => fakeDifference(),
     connect: () => { throw new Error('not dialed'); },
     getToken: async () => 'token',
     onSignedOut,
@@ -66,7 +69,6 @@ async function open(attachments: AttachmentWiring<BlobSourceRegistry>, outbox?: 
   const online = (media?: string) => {
     client.onState('syncing', 'cs-1', media);
     client.engine.onConnected();
-    client.engine.handle(FrameType.InboxResult, { items: [] });
   };
   const settle = async () => { for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r)); };
   const ack = (clientMsgId: string, seq: number) =>

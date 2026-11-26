@@ -21,7 +21,7 @@ export interface DesktopSessionDeps {
   };
   database: {
     /** null closes. */
-    open(request: { dir: string; key: StoreKey; user: string } | null): Promise<{ ok: boolean; code?: DatabaseOpenCode }>;
+    open(request: { dir: string; key: StoreKey; user: string; device: string } | null): Promise<{ ok: boolean; code?: DatabaseOpenCode }>;
     unavailable(): boolean;
     clearDrafts(): Promise<{ cleared: boolean }>;
   };

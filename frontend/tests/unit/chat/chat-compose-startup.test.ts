@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   getToken: null as (() => Promise<string>) | null,
 }));
 vi.mock('electron', () => ({
-  app: { getPath: () => '/tmp/compose-startup' },
+  app: { getPath: () => '/tmp/compose-startup', on: () => undefined },
   powerMonitor: { on() {} }, protocol: {}, safeStorage: {},
   webContents: { fromId: () => ({ isDestroyed: () => false, postMessage: (event: string, payload: unknown) => state.received.push({ event, payload }) }) },
   MessageChannelMain: class { port1 = { close() {} }; port2 = { close() {} }; },

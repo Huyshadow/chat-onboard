@@ -1,0 +1,385 @@
+import { describe, expect, it } from 'vitest';
+import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
+import type { ChatCommand, ChatEngineDeps, ChatEngineState, DifferencePageIn, DifferencePort } from '../../../src/chat/application/chat-engine';
+import type { Update } from '../../../src/chat/application/inbound-queue';
+import type { OutboxEntry, StoredMessage, SyncPage } from '../../../src/shared/domain/chat-domain';
+import { createFakeScheduler } from '../../helpers/fake-scheduler';
+
+// v1/1 receive (spec §6.3, §10 F3/F4/F6/F9, G3/G6/G10, §11 D3): the engine receives only through the pts inbound queue.
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+function msg(convId: number, serverId: number, sender = 'alice', extra: Partial<StoredMessage> = {}): StoredMessage {
+  return { convId, serverId, serverMsgId: `s${convId}-${serverId}`, sender, body: `m${serverId}`, ts: 1_000 + serverId, ...extra };
+}
+
+function upd(pts: number, convId: number, serverId: number, sender = 'alice'): Update {
+  return { pts, ptsCount: 1, kind: 'message', convId, serverId, message: msg(convId, serverId, sender) };
+}
+
+const page = (updates: Update[], pts: number, more = false): DifferencePageIn => ({ updates, pts, more, receipts: [] });
+
+class FakeDifferenceError extends Error {
+  constructor(readonly kind: string) { super(kind); }
+  get retryable() { return this.kind === 'unavailable'; }
+}
+
+type Answer = DifferencePageIn | { retryAfterMs: number } | Error;
+
+function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Promise<void>; now?: number } = {}) {
+  const clock = createFakeScheduler();
+  const sent: ChatCommand[] = [];
+  const applied: SyncPage[] = [];
+  const changed: number[] = [];
+  const phases: string[] = [];
+  const asked: number[] = [];
+  const answers: Answer[] = [];
+  const pendingAsks: ((a: Answer) => void)[] = [];
+  const offsets: number[] = [];
+  const tooFar: unknown[] = [];
+  let ended = 0;
+  let resets = 0;
+  const api: DifferencePort = {
+    getDifference(pts) {
+      asked.push(pts);
+      const next = answers.shift();
+      const settle = (a: Answer) => (a instanceof Error ? Promise.reject(a) : Promise.resolve(a));
+      if (next) return settle(next);
+      return new Promise<Answer>((resolve) => pendingAsks.push(resolve)).then(settle);
+    },
+    reset() { resets++; },
+  };
+  const deps: ChatEngineDeps = {
+    user: 'bob',
+    send: (c) => sent.push(c),
+    persistState: () => Promise.resolve(true),
+    changed: (c) => changed.push(c),
+    phase: (p) => phases.push(p),
+    schedule: clock.schedule,
+    random: () => 0.5,
+    now: () => opts.now ?? 5_000,
+    applyUpdates: (p) => {
+      applied.push(p);
+      return opts.apply ? opts.apply(p) : Promise.resolve();
+    },
+    difference: () => api,
+    saveServerOffset: (ms) => { offsets.push(ms); return Promise.resolve(); },
+    sessionEnded: () => { ended++; },
+    tooFar: (s) => { tooFar.push(s); },
+  };
+  const engine = createChatEngine(deps, opts.initial);
+  return {
+    engine, clock, sent, applied, changed, phases, asked, answers, pendingAsks, offsets, tooFar,
+    ended: () => ended, resets: () => resets,
+    sends: () => sent.filter((c): c is Extract<ChatCommand, { type: 'send' }> => c.type === 'send').map((c) => c.clientMsgId),
+  };
+}
+
+const entry = (clientMsgId: string, convId = 1): OutboxEntry => ({ clientMsgId, convId, body: clientMsgId, ts: 1, state: 'pending' });
+
+describe('engine: catch-up gate (D3)', () => {
+  it('recovered rows wait, new sends do not', async () => {
+    const t = setup({ initial: { outbox: new Map([['r1', entry('r1')]]) } });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    // Catch-up is in flight: the crash-recovered row waits for it.
+    expect(t.asked).toEqual([0]);
+    expect(t.sends()).toEqual([]);
+    // A new message goes at once; dedupe and server_id keep it safe and ordered.
+    await t.engine.queueSend({ clientMsgId: 'n1', convId: 1, body: 'new', ts: 2 });
+    expect(t.sends()).toEqual(['n1']);
+    t.pendingAsks.shift()!(page([], 0));
+    await flush();
+    expect(t.sends()).toEqual(['n1', 'r1']);
+    expect(t.phases.at(-1)).toBe('online');
+  });
+});
+
+describe('engine: receive through the inbound queue', () => {
+  it('not shown until saved', async () => {
+    let release!: () => void;
+    const t = setup({ apply: () => new Promise<void>((r) => { release = r; }) });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 0));
+    await flush();
+    t.engine.handle({ type: 'msgBatch', updates: [upd(1, 3, 1)] });
+    await flush();
+    expect(t.applied).toHaveLength(1);
+    expect(t.changed).toEqual([]);
+    release();
+    await flush();
+    expect(t.changed).toEqual([3]);
+  });
+
+  it('one page is one applyUpdates: messages, synced_id and pts together', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([upd(1, 3, 1), upd(2, 3, 2), upd(3, 4, 1)], 3));
+    await flush();
+    expect(t.applied).toHaveLength(1);
+    expect(t.applied[0]!.messages.map((m) => [m.convId, m.serverId])).toEqual([[3, 1], [3, 2], [4, 1]]);
+    expect(t.applied[0]!.syncedIds).toEqual(new Map([[3, 2], [4, 1]]));
+    expect(t.applied[0]!.pts).toBe(3);
+    expect(t.engine.pts).toBe(3);
+  });
+
+  it('a page re-applied after a rewind is the same idempotent write', async () => {
+    let fail = true;
+    const t = setup({ apply: () => (fail ? Promise.reject(new Error('disk')) : Promise.resolve()) });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([upd(1, 3, 1)], 1));
+    await flush();
+    expect(t.engine.pts).toBe(0);
+    fail = false;
+    t.answers.push(page([upd(1, 3, 1)], 1));
+    t.clock.advance(20_000);
+    await flush();
+    expect(t.applied.map((p) => p.messages.map((m) => m.serverId))).toEqual([[1], [1]]);
+    expect(t.engine.pts).toBe(1);
+    expect(t.changed).toEqual([3]);
+  });
+
+  it('ACK enters the queue at its pts', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 4));
+    await flush();
+    await t.engine.queueSend({ clientMsgId: 'c1', convId: 2, body: 'hi', ts: 9 });
+    t.engine.handle({ type: 'accepted', convId: 2, clientMsgId: 'c1', serverMsgId: 'sv', seq: 11, ts: 99, pts: 5, ptsCount: 1 });
+    await flush();
+    const own = t.applied.at(-1)!;
+    expect(own.pts).toBe(5);
+    expect(own.messages).toEqual([expect.objectContaining({ convId: 2, serverId: 11, sender: 'bob', body: 'hi', clientMsgId: 'c1' })]);
+    expect(own.syncedIds).toEqual(new Map([[2, 11]]));
+    expect(t.engine.pts).toBe(5);
+    expect(t.engine.outbox.has('c1')).toBe(false);
+  });
+
+  it('an ACK without pts asks getDifference after 500 ms', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 4));
+    await flush();
+    await t.engine.queueSend({ clientMsgId: 'c1', convId: 2, body: 'hi', ts: 9 });
+    t.engine.handle({ type: 'accepted', convId: 2, clientMsgId: 'c1', serverMsgId: 'sv', seq: 11, ts: 99 });
+    await flush();
+    expect(t.asked).toEqual([0]);
+    t.clock.advance(499);
+    expect(t.asked).toEqual([0]);
+    t.clock.advance(1);
+    expect(t.asked).toEqual([0, 4]);
+  });
+
+  it('SYNC_NEEDED asks getDifference from my pts', async () => {
+    const t = setup({ initial: { pts: 7 } });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 7));
+    await flush();
+    t.engine.handle({ type: 'syncNeeded', pts: 40 });
+    expect(t.asked).toEqual([7, 7]);
+  });
+
+  it('idle 15 min triggers getDifference', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 0));
+    await flush();
+    expect(IDLE_DIFFERENCE_MS).toBe(15 * 60_000);
+    t.clock.advance(15 * 60_000 - 1);
+    expect(t.asked).toEqual([0]);
+    t.clock.advance(1);
+    expect(t.asked).toEqual([0, 0]);
+  });
+
+  it('the first connect is the login trigger, a later one reconnect; back to front asks again', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 0));
+    await flush();
+    t.engine.front();
+    expect(t.asked).toEqual([0, 0]);
+    t.pendingAsks.shift()!(page([], 0));
+    await flush();
+    t.engine.onDisconnected();
+    t.engine.front();
+    expect(t.asked).toEqual([0, 0]);
+    t.engine.onConnected({ serverTs: 0 });
+    expect(t.asked).toEqual([0, 0, 0]);
+  });
+});
+
+describe('engine: getDifference outcomes', () => {
+  it('429 waits Retry-After before asking again', async () => {
+    const t = setup();
+    t.answers.push({ retryAfterMs: 30_000 });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    t.clock.advance(29_999);
+    expect(t.asked).toEqual([0]);
+    t.clock.advance(1);
+    expect(t.asked).toEqual([0, 0]);
+  });
+
+  it('a retryable error backs off and asks again', async () => {
+    const t = setup();
+    t.answers.push(new FakeDifferenceError('unavailable'));
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    expect(t.asked).toEqual([0]);
+    t.clock.advance(20_000);
+    expect(t.asked).toEqual([0, 0]);
+  });
+
+  it('forbidden, not_found and bad_request stop retrying and show sync_failed', async () => {
+    for (const kind of ['forbidden', 'not_found', 'bad_request']) {
+      const t = setup();
+      t.answers.push(new FakeDifferenceError(kind));
+      t.engine.onConnected({ serverTs: 0 });
+      await flush();
+      t.clock.advance(120_000);
+      t.engine.front();
+      t.engine.handle({ type: 'syncNeeded', pts: 3 });
+      expect(t.asked).toEqual([0]);
+      expect(t.phases.at(-1)).toBe('sync_failed');
+    }
+  });
+
+  it('G3: session_ended stops the queues, keeps rows and goes to login', async () => {
+    const t = setup({ initial: { outbox: new Map([['r1', entry('r1')]]) } });
+    t.answers.push(new FakeDifferenceError('session_ended'));
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    expect(t.ended()).toBe(1);
+    t.engine.handle({ type: 'msgBatch', updates: [upd(1, 3, 1)] });
+    t.engine.front();
+    await t.engine.queueSend({ clientMsgId: 'n1', convId: 1, body: 'x', ts: 2 });
+    await flush();
+    t.clock.advance(120_000);
+    expect(t.asked).toEqual([0]);
+    expect(t.applied).toEqual([]);
+    expect(t.sends()).toEqual([]);
+    // Rows are kept: nothing is dropped from the outbox.
+    expect([...t.engine.outbox.keys()]).toEqual(['r1', 'n1']);
+  });
+
+  it('too_far hands the snapshot to its handler (Task 9 seam)', async () => {
+    const t = setup();
+    const snap = { pts: 50, convs: [{ convId: 1, lastServerId: 9, readId: 2 }] };
+    t.answers.push({ ...page([], 50), tooFar: snap });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    expect(t.tooFar).toEqual([snap]);
+    expect(t.applied).toEqual([]);
+  });
+
+  it('G10: a full disk on receive stops retrying and shows storage_full', async () => {
+    const full = Object.assign(new Error('quota'), { name: 'QuotaExceededError' });
+    const t = setup({ apply: () => Promise.reject(full) });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([upd(1, 3, 1)], 1));
+    await flush();
+    expect(t.phases.at(-1)).toBe('storage_full');
+    t.clock.advance(120_000);
+    t.engine.handle({ type: 'msgBatch', updates: [upd(2, 3, 2)] });
+    t.engine.front();
+    await flush();
+    expect(t.asked).toEqual([0]);
+    expect(t.applied).toHaveLength(1);
+  });
+
+  it('page receipts are kept and shown', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!({ ...page([], 0), receipts: [{ convId: 3, user: 'alice', deliveredSeq: 4, readSeq: 2 }] });
+    await flush();
+    expect(t.engine.receipts(3)).toEqual({ deliveredSeq: 4, readSeq: 2 });
+  });
+});
+
+describe('engine: unread, read and recall in the apply transaction', () => {
+  it('G6: my own message raises my read id in the same page', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([upd(1, 3, 1), upd(2, 3, 2, 'bob'), upd(3, 3, 3)], 3));
+    await flush();
+    expect(t.applied[0]!.readIds).toEqual(new Map([[3, 2]]));
+    expect(t.engine.convs.get(3)).toEqual({ cursor: 3, lastSeq: 3, readSeq: 2 });
+  });
+
+  it('a recall update marks its target recalled in the same page', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    const recall: Update = { pts: 2, ptsCount: 1, kind: 'recall', convId: 3, serverId: 5, refSeq: 1, message: msg(3, 5, 'alice', { body: '' }) };
+    // An original that getDifference joins as it is now: already recalled (body gone). A stored copy is blanked too.
+    const recalledOriginal: Update = { ...upd(3, 3, 7), message: msg(3, 7, 'alice', { body: '' }), recalled: true };
+    t.pendingAsks.shift()!(page([upd(1, 3, 1), recall, recalledOriginal], 3));
+    await flush();
+    expect(t.applied[0]!.recalls).toEqual([{ convId: 3, serverId: 1 }, { convId: 3, serverId: 7 }]);
+    // The recall row itself is not a message to draw; it still counts towards synced_id.
+    expect(t.applied[0]!.messages.map((m) => m.serverId)).toEqual([1, 7]);
+    expect(t.applied[0]!.syncedIds).toEqual(new Map([[3, 7]]));
+  });
+
+  it('READ never goes past the committed synced_id', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    // 1 and 2 are saved; 4 arrives across a hole (pts 3 missing), so synced_id stays at 2.
+    t.pendingAsks.shift()!(page([upd(1, 3, 1), upd(2, 3, 2)], 2));
+    await flush();
+    t.engine.handle({ type: 'msgBatch', updates: [upd(4, 3, 4)] });
+    await flush();
+    expect(t.engine.markRead(3)).toBe(2);
+    expect(t.sent.filter((c) => c.type === 'read')).toEqual([{ type: 'read', convId: 3, upToSeq: 2 }]);
+  });
+});
+
+describe('engine: READ made offline (C3)', () => {
+  it('is sent on the next connect', async () => {
+    const t = setup({ initial: { syncedIds: new Map([[3, 4]]) } });
+    expect(t.engine.markRead(3)).toBe(4);
+    expect(t.sent.filter((c) => c.type === 'read')).toEqual([]);
+    t.engine.onConnected({ serverTs: 0 });
+    expect(t.sent.filter((c) => c.type === 'read')).toEqual([{ type: 'read', convId: 3, upToSeq: 4 }]);
+  });
+});
+
+describe('engine: receipts', () => {
+  it('DELIVERED never above committed synced_id', async () => {
+    let release!: () => void;
+    let hold = false;
+    const t = setup({ apply: () => (hold ? new Promise<void>((r) => { release = r; }) : Promise.resolve()) });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([upd(1, 3, 1), upd(2, 3, 2)], 2));
+    await flush();
+    t.engine.handle({ type: 'msgBatch', updates: [upd(4, 3, 4)] });
+    await flush();
+    hold = true;
+    t.engine.handle({ type: 'msgBatch', updates: [upd(3, 3, 3)] });
+    await flush();
+    t.clock.advance(1_000);
+    // 4 is saved but sits above the hole at 3; 3's save has not committed.
+    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([{ type: 'delivered', convId: 3, upToSeq: 2 }]);
+    release();
+    await flush();
+    t.clock.advance(1_000);
+    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([
+      { type: 'delivered', convId: 3, upToSeq: 2 },
+      { type: 'delivered', convId: 3, upToSeq: 4 },
+    ]);
+  });
+});
+
+describe('engine: clock offset (F3)', () => {
+  it('saves server_ts minus now on connect', () => {
+    const t = setup({ now: 5_000 });
+    t.engine.onConnected({ serverTs: 7_500 });
+    expect(t.offsets).toEqual([2_500]);
+  });
+
+  it('skips a server_ts of 0', () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    t.engine.onConnected();
+    expect(t.offsets).toEqual([]);
+  });
+});

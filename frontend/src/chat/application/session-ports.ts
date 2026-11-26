@@ -41,6 +41,8 @@ export interface SessionResources {
   start(): void;
   halt(): void;
   reconnect(): void;
+  /** The app came back to the front: getDifference (spec §6.3 triggers). */
+  front(): void;
   /** Settles after prior writes and their outcomes; false explicitly reports undurable work. */
   flush(): Promise<boolean>;
   dispose(): void;

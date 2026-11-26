@@ -48,6 +48,8 @@ export interface BrowserChatAccess {
   loaded(): readonly ChatViewMessage[];
   /** Marks a conversation read up to what this device has, as the desktop does for the conversation on screen. */
   markRead?(convId: number): void;
+  /** The tab became visible again: catch up (getDifference). */
+  front?(): void;
   /** Upload progress by clientMsgId, as the Worker posts it. */
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
 }

@@ -14,6 +14,9 @@ import { createLogger } from '../../../src/platform/logger';
 import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
 import type { OutboxEntry as ApplicationOutboxEntry } from '../../../src/shared/domain/chat-domain';
 import { attachmentKind, mimeForName } from '../../../src/shared/media';
+import { fakeDifference, memorySync, pushOf } from '../../helpers/memory-sync';
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 import { openDalLink } from '../../helpers/dal-link';
 import { createPortAsk } from '../../helpers/port-ask';
 
@@ -29,13 +32,13 @@ function engineSetup() {
     user: 'bob',
     schedule: () => () => undefined,
     send: (type, payload) => sent.push({ type, payload: payload as Record<string, unknown> }),
-    persistMessage: (m) => persisted.push(m),
     persistState: () => undefined,
     changed: () => undefined,
     phase: () => undefined,
+    applyUpdates: async (page) => { persisted.push(...page.messages); },
+    difference: () => fakeDifference(),
   });
   engine.onConnected();
-  engine.handle(FrameType.InboxResult, { items: [] });
   sent.length = 0;
   // dev_seq/inc are pinned in chat-engine.test.ts; this file is about what is sent and when.
   const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => (({ dev_seq: _d, inc: _i, ...rest }) => rest)(s.payload as Record<string, unknown>));
@@ -57,8 +60,9 @@ describe('engine: attachments in the outbox', () => {
       { conv_id: 1, client_msg_id: 'p', body: '', attachment: { media_id: MEDIA, name: 'cat.png' } },
       { conv_id: 1, client_msg_id: 't', body: 'look' },
     ]);
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'p', server_msg_id: 'sp', conv_id: 1, server_id: 1, ts: 10 });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'p', server_msg_id: 'sp', conv_id: 1, server_id: 1, ts: 10, pts: 1, pts_count: 1 });
     expect(t.sends().at(-1)).not.toHaveProperty('attachment');
+    await flush();
     expect(t.persisted[0]).toEqual({
       convId: 1,
       serverId: 1,
@@ -90,9 +94,9 @@ describe('engine: attachments in the outbox', () => {
     expect(t.engine.outbox.get('t')).not.toHaveProperty('attachment');
   });
 
-  it('stores the attachment the server delivers', () => {
+  it('stores the attachment the server pushes', async () => {
     const t = engineSetup();
-    t.engine.handle(FrameType.Deliver, {
+    t.engine.handle(FrameType.MsgBatch, pushOf({
       conv_id: 1,
       server_id: 1,
       server_msg_id: 's1',
@@ -100,7 +104,8 @@ describe('engine: attachments in the outbox', () => {
       body: '',
       ts: 5,
       attachment: { media_id: MEDIA, name: 'clip.mp4', size: 99, mime: 'video/mp4', sha256: SHA },
-    });
+    }));
+    await flush();
     expect(t.persisted[0]!.attachment).toEqual({ mediaId: MEDIA, name: 'clip.mp4', size: 99, mime: 'video/mp4', sha256: SHA });
   });
 });
@@ -112,9 +117,9 @@ describe('dal store: attachments', () => {
       const store = await openDalStore(link.client, createLogger([]));
       const entry: ApplicationOutboxEntry = { clientMsgId: 'p', convId: 1, body: '', ts: 1, state: 'uploading', attachment: { source: store.sources.register(file.path), name: file.name, size: file.size, mime: file.mime, sha256: SHA } };
       store.outbox.set('p', entry);
-      store.convs.set(1, { cursor: 1, lastSeq: 1, readSeq: 0, above: new Set() });
+      store.convs.set(1, { cursor: 1, lastSeq: 1, readSeq: 0 });
       const line: StoredMessage = { convId: 1, serverId: 1, serverMsgId: 's', sender: 'alice', body: '', ts: 2, attachment: { mediaId: MEDIA, name: 'a.png', size: 5, mime: 'image/png', sha256: SHA } };
-      store.appendMessage(line);
+      await store.applyUpdates({ messages: [line], syncedIds: new Map([[1, 1]]), pts: 1 });
       void store.saveState();
       await store.flush();
       const reopened = await openDalStore(link.client, createLogger([]));
@@ -148,7 +153,7 @@ describe('MIME from the extension', () => {
   });
 });
 
-function memoryStore(outbox: OutboxEntry[] = [], sources?: AttachmentSourceRegistry): ChatPersistence {
+function memoryStore(outbox: OutboxEntry[] = [], sources?: AttachmentSourceRegistry): ChatPersistence & ReturnType<typeof memorySync> {
   const snapshot: PersistenceSnapshot = {
     convs: new Map(),
     outbox: new Map(outbox.map((entry) => [entry.clientMsgId, {
@@ -166,6 +171,7 @@ function memoryStore(outbox: OutboxEntry[] = [], sources?: AttachmentSourceRegis
     append: async (batch) => ({ ...batch, ok: true, committed: { ...batch.proposed } }),
     save: async () => ({ ok: true }),
     flush: async () => undefined,
+    ...memorySync(),
   };
 }
 
@@ -186,6 +192,7 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
     post: (m) => posts.push(m),
     log: createLogger([(l) => lines.push(l)]),
     openStore: async (_dal, sources) => memoryStore(opts.outbox, sources),
+    createDifference: () => fakeDifference(),
     createClient: (o) => {
       client = o;
       return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: (type, payload) => (sent.push({ type, payload: payload as Record<string, unknown> }), true) };
@@ -214,7 +221,6 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
     await settle();
     client.onState('syncing', 'cs-1', media ?? undefined);
     client.engine.onConnected();
-    client.engine.handle(FrameType.InboxResult, { items: [] });
     await settle();
   };
   let n = 0;
@@ -604,7 +610,6 @@ describe('runtime: an empty node name (C14)', () => {
     await t.settle();
     t.client().onState('syncing', '', 'http://127.0.0.1:8001');
     t.client().engine.onConnected();
-    t.client().engine.handle(FrameType.InboxResult, { items: [] });
     await t.settle();
     expect(await t.attach()).toMatchObject({ ok: true });
     expect(t.uploads).toHaveLength(1);

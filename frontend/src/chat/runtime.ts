@@ -11,7 +11,7 @@ import { ToChat, type ChatOp, type FromChat } from './adapters/port/port-protoco
 import { createChatSession, SessionFailure } from './application/session';
 import { createSessionResources } from './session-wiring';
 import { IpcError } from '../shared/ipc/errors';
-import type { ChatPersistence } from './application/persistence';
+import type { SessionStore, SessionWiringDeps } from './session-wiring';
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './adapters/media/attachment-source-registry';
 import { createUploadManager } from './adapters/media/upload-manager';
 import type { ServedPort } from '../platform/port-router';
@@ -28,8 +28,10 @@ export type DalPortEnd = PortEnd & { onClose(listener: () => void): void };
 export interface ChatRuntimeDeps {
   post(message: FromChat): void;
   log: Logger;
-  openStore?(dal: PortClient, sources: AttachmentSourceRegistry): Promise<ChatPersistence>;
+  openStore?(dal: PortClient, sources: AttachmentSourceRegistry): Promise<SessionStore>;
   createClient?(opts: ClientOptions): ChatClient;
+  /** Test seam: the getDifference client per connection (default: HELLO_OK.media with the device token). */
+  createDifference?: SessionWiringDeps['createDifference'];
   createMediaClient?(opts: MediaClientOptions): MediaClient;
   upload?(opts: UploadOptions): Promise<{ mediaId: string }>;
   hashFile?(file: string): Promise<string>;
@@ -76,6 +78,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     connect: nodeConnect,
     getToken,
     ...(deps.createClient && { createClient: deps.createClient }),
+    ...(deps.createDifference && { createDifference: deps.createDifference }),
     attachments: {
       sources: createAttachmentSourceRegistry,
       inspect: (sources, isCurrent) => async (file) => {
@@ -216,6 +219,9 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
           break;
         case 'reconnectNow':
           work = application.reconnect();
+          break;
+        case 'front':
+          work = application.front();
           break;
         case 'request':
           work = request(msg);

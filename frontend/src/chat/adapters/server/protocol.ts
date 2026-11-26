@@ -13,9 +13,9 @@ import { FrameType } from './frame';
 // (end-to-end encrypted) messages too, which this client cannot open: messageFromWire shows a placeholder.
 // v5 (v1/1, spec §6.1): per-user pts. HELLO carries the client's pts, HELLO_OK the server clock and this device's
 // highest accepted client_msg_id (F3), ACK the sender's pts; pushes are MSG_BATCH, a stalled socket gets SYNC_NEEDED,
-// and catch-up is GET /difference over HTTP (difference-api.ts). The server speaks v5 only.
+// and catch-up is GET /difference over HTTP (difference-api.ts). The server speaks v5 only: it never sends DELIVER,
+// SYNC_RESULT or INBOX_RESULT, so this client has no schema for them (an unknown frame type reads as nothing).
 export const PROTOCOL_VERSION = 5;
-export const SYNC_PAGE_SIZE = 200;
 
 const Seq = z.number().int().nonnegative();
 // Refusing a frame drops the connection, and SYNC would replay the same message on every reconnect, so
@@ -66,18 +66,9 @@ export const WireMessage = z.object({
   recalled: z.boolean().optional(),
 });
 export type WireMessage = z.infer<typeof WireMessage>;
-// from_seq echoes the request, so an answer to the current cursor can be told from a stale one: only the
-// former proves a missing seq is a hole in the server's Log. Optional because an older server omits it.
-// One member's cursors (ZL-M4): pushed live as RECEIPT, and as a snapshot on the last page of a SYNC.
+// One member's cursors (ZL-M4): pushed live as RECEIPT, and as state on a getDifference page (F2a).
 export const Receipt = z.object({ conv_id: ConvId, user: z.string().max(128), delivered_seq: Seq, read_seq: Seq });
-export const SyncResult = z.object({
-  conv_id: ConvId, from_seq: Seq.optional(), messages: z.array(WireMessage).max(SYNC_PAGE_SIZE).nullable(),
-  receipts: z.array(Receipt).max(1000).nullish(),
-});
-export const InboxResult = z.object({
-  items: z.array(z.object({ conv_id: ConvId, last_seq: Seq, read_seq: Seq, unread: z.number().int() })).nullable(),
-});
-// conv_id names the conversation of a failed SYNC; ref only ever names a failed SEND.
+// conv_id names the conversation of a failed EVENT_SYNC; ref only ever names a failed SEND.
 export const ServerError = z.object({
   code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional(),
   expect: Seq.optional(), retry_after_ms: z.number().int().nonnegative().max(60_000).optional(),
@@ -151,9 +142,6 @@ export const ReactsResult = z.object({
 export const INBOUND = {
   [FrameType.HelloOK]: HelloOK,
   [FrameType.Ack]: Ack,
-  [FrameType.Deliver]: WireMessage,
-  [FrameType.SyncResult]: SyncResult,
-  [FrameType.InboxResult]: InboxResult,
   [FrameType.Error]: ServerError,
   [FrameType.Receipt]: Receipt,
   [FrameType.ReactAck]: ReactAck,

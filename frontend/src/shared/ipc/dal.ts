@@ -173,7 +173,11 @@ export const ReceiptRow = z
   .strict() satisfies z.ZodType<DomainReceiptRow>;
 
 export const dalApplyUpdates = dalChannel('dal:applyUpdates',
-  z.object({ messages: z.array(StoredMessage).max(MAX_SYNC_MESSAGES), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS), pts: Pts, snapshot: z.boolean().optional() }).strict(),
+  z.object({
+    messages: z.array(StoredMessage).max(MAX_SYNC_MESSAGES), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS), pts: Pts, snapshot: z.boolean().optional(),
+    readIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS).optional(),
+    recalls: z.array(z.object({ convId: ConvId, serverId: ServerId }).strict()).max(MAX_SYNC_MESSAGES).optional(),
+  }).strict(),
   z.object({ saved: z.literal(true) }).strict());
 export const dalSyncState = dalChannel('dal:syncState', z.undefined(),
   z.object({ pts: Pts, serverOffset: z.number().int(), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS) }).strict());

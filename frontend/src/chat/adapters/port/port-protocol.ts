@@ -54,6 +54,8 @@ export const ToChat = z.discriminatedUnion('type', [
   z.object({ type: z.literal('start'), identity: ChatIdentity }).strict(),
   z.object({ type: z.literal('stop') }).strict(),
   z.object({ type: z.literal('reconnectNow') }).strict(),
+  // A DeskFlow window got focus: the app is back in front, so the engine asks getDifference (spec §6.3).
+  z.object({ type: z.literal('front') }).strict(),
   z.object({ type: z.literal('request'), correlationId: z.uuid(), requestId: z.string().max(64), op: AttachOp }).strict(),
   // Arrives with a renderer's end of a channel main brokered; that page then calls the chat process directly.
   z.object({ type: z.literal('rendererPort'), portId: z.uuid(), windowId: z.number().int().nonnegative() }).strict(),
@@ -65,7 +67,8 @@ export const ToChat = z.discriminatedUnion('type', [
 ]);
 export type ToChat = z.infer<typeof ToChat>;
 
-export const ConnState = z.enum(['offline', 'connecting', 'syncing', 'online', 'unavailable']);
+// storage_full (G10) and sync_failed (a final getDifference refusal) stop catch-up until the next session.
+export const ConnState = z.enum(['offline', 'connecting', 'syncing', 'online', 'unavailable', 'storage_full', 'sync_failed']);
 
 export const FromChat = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ready') }).strict(),

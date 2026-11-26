@@ -118,10 +118,12 @@ describe('react link over the chat protocol', () => {
 
   it('reads v4 message fields and keeps v2 messages valid', () => {
     const m = { conv_id: 7, server_id: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1, event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' };
-    const [, parsed] = inbound(FrameType.Deliver, m) as [number, Record<string, unknown>];
-    expect(parsed).toMatchObject({ event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' });
-    expect(parseInbound(FrameType.Deliver, { conv_id: 7, server_id: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1 })).not.toBe('invalid');
-    expect(parseInbound(FrameType.Deliver, { ...m, reactions: [{ user_id: 'bob', react_key: 'heart', count: '0' }] })).toBe('invalid');
+    // v5: messages come inside MSG_BATCH updates; the message schema is the same.
+    const batch = (message: Record<string, unknown>) => ({ updates: [{ pts: 1, pts_count: 1, kind: 'message', conv_id: 7, server_id: 3, message }] });
+    const [, parsed] = inbound(FrameType.MsgBatch, batch(m)) as [number, { updates: { message: Record<string, unknown> }[] }];
+    expect(parsed.updates[0]!.message).toMatchObject({ event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' });
+    expect(parseInbound(FrameType.MsgBatch, batch({ conv_id: 7, server_id: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1 }))).not.toBe('invalid');
+    expect(parseInbound(FrameType.MsgBatch, batch({ ...m, reactions: [{ user_id: 'bob', react_key: 'heart', count: '0' }] }))).toBe('invalid');
   });
 });
 

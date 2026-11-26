@@ -30,10 +30,13 @@ async function burst(device: string, sendWindow: number) {
     user: 'alice', sendWindow,
     // Same delay for every frame, so they still leave in the order the engine sent them.
     send: (type, payload) => void setTimeout(() => void client?.send(type, payload), LATENCY_MS),
-    persistMessage: (m) => stored.push(m),
     persistState: () => undefined,
     changed: () => undefined,
-    phase: (p) => { if (p === 'online') online(); },
+    // Own rows are saved from the ACK's pts through the inbound queue; no catch-up is needed here, and new sends do
+    // not wait for it (D3), so the burst starts once connected.
+    applyUpdates: async (page) => { stored.push(...page.messages); },
+    difference: () => null,
+    phase: (p) => { if (p === 'syncing') online(); },
     stage: (entry, stage) => { if (stage === 'acked') ackedAt.set(entry.clientMsgId, performance.now()); },
   });
   const ready = new Promise<void>((resolve) => (online = resolve));

@@ -3,9 +3,8 @@ import type { ClientOptions } from '../../../src/chat/adapters/server/client';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
 import type { FromChat } from '../../../src/chat/adapters/port/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS, type ChatRuntimeDeps } from '../../../src/chat/runtime';
-import type { ChatPersistence, PersistenceSnapshot, SaveResult } from '../../../src/chat/application/persistence';
-import type { AppendBatch, AppendResult } from '../../../src/chat/application/persistence';
-import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
+import type { ChatPersistence, PersistenceSnapshot } from '../../../src/chat/application/persistence';
+import type { AppendResult } from '../../../src/chat/application/persistence';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { fakePort } from '../../helpers/fake-port';
@@ -13,6 +12,7 @@ import { createPortAsk } from '../../helpers/port-ask';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
+import { fakeDifference, memorySync, pushOf } from '../../helpers/memory-sync';
 
 const CID = '99999999-0000-4000-8000-000000000001';
 const KEY = '99999999-0000-4000-8000-0000000000aa';
@@ -27,12 +27,13 @@ function memoryStore() {
     append: vi.fn(async (batch): Promise<AppendResult> => ({ ...batch, ok: true, committed: { ...batch.proposed } })),
     save: vi.fn(async (_snapshot): Promise<{ ok: true } | { ok: false }> => ({ ok: true })),
     flush: vi.fn(async (): Promise<void> => undefined),
+    ...memorySync(),
   } satisfies ChatPersistence & PersistenceSnapshot;
 }
 
 function clonePersistence(snapshot: PersistenceSnapshot): PersistenceSnapshot {
   return {
-    convs: new Map([...snapshot.convs].map(([id, state]) => [id, { ...state, above: new Set(state.above) }])),
+    convs: new Map([...snapshot.convs].map(([id, state]) => [id, { ...state }])),
     outbox: new Map([...snapshot.outbox].map(([id, entry]) => [id, { ...entry, ...(entry.attachment && { attachment: { ...entry.attachment } }) }])),
     ids: { last: snapshot.ids.last, recent: new Map(snapshot.ids.recent) },
   };
@@ -45,6 +46,7 @@ function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore
   const clients: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }[] = [];
   const stores: ReturnType<typeof memoryStore>[] = [];
   const sent: { type: number; payload: unknown }[] = [];
+  const difference = fakeDifference();
   const openStore = vi.fn(async () => {
     await opts.gate;
     const store = opts.store ?? memoryStore();
@@ -59,6 +61,7 @@ function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore
     ...(opts.statFile && { statFile: opts.statFile }),
     ...(opts.timeoutSignal && { timeoutSignal: opts.timeoutSignal }),
     ...opts.media,
+    createDifference: () => difference,
     createClient: (opts) => {
       client = opts;
       const made = { start: vi.fn(), stop: vi.fn() };
@@ -74,11 +77,11 @@ function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore
     await settle();
     client.onState('syncing', 'cs-1');
     client.engine.onConnected();
-    client.engine.handle(FrameType.InboxResult, { items: [] });
+    await settle();
   };
   const ask = createPortAsk(runtime, posts, CID);
   const logs = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>);
-  return { runtime, ask, posts, sent, openStore, stores, clients, settle, replies, start, logs, client: () => client };
+  return { runtime, ask, posts, sent, openStore, stores, clients, settle, replies, start, logs, client: () => client, difference };
 }
 
 describe('chat runtime', () => {
@@ -293,7 +296,7 @@ describe('chat runtime client ids', () => {
     let now = 1_000;
     const t = setup({ now: () => now });
     await t.start();
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 61_000 });
+    t.client().engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 61_000 }));
     now = 1_500;
     send(t, 'r');
     await t.settle();
@@ -337,24 +340,20 @@ describe('chat runtime client ids', () => {
     expect(t.stores[0]?.ids.last).toBe(5_000);
   });
 
-  it('recovers an ACKed message through SYNC after append and outbox-save failures, then reuses its ID after restart', async () => {
+  it('recovers an ACKed message through getDifference after its save and the outbox save fail, then reuses its ID after restart', async () => {
     let disk: PersistenceSnapshot = { convs: new Map(), outbox: new Map(), ids: { last: 0, recent: new Map() } };
-    const diskMessages: StoredMessage[] = [];
-    let failAppend = false;
+    let failApply = false;
     let failSave = false;
     const store = memoryStore();
     store.load = async () => clonePersistence(disk);
-    store.append.mockImplementation(async (batch: AppendBatch): Promise<AppendResult> => {
-      if (failAppend) {
-        failAppend = false;
-        return { ...batch, ok: false };
+    const applyUpdates = store.applyUpdates;
+    store.applyUpdates = async (page) => {
+      if (failApply) {
+        failApply = false;
+        throw new Error('disk');
       }
-      diskMessages.push(...batch.messages.map((message) => ({ ...message })));
-      const convs = new Map(disk.convs);
-      convs.set(batch.convId, { ...batch.proposed, above: new Set() });
-      disk = { ...disk, convs };
-      return { ...batch, ok: true, committed: { ...batch.proposed } };
-    });
+      return applyUpdates(page);
+    };
     store.save.mockImplementation(async (snapshot) => {
       if (failSave) {
         failSave = false;
@@ -368,30 +367,27 @@ describe('chat runtime client ids', () => {
 
     send(t, 'first');
     await t.settle();
-    failAppend = true;
+    failApply = true;
     failSave = true;
-    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv-1', conv_id: 1, server_id: 1, ts: 5_010 });
+    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv-1', conv_id: 1, server_id: 1, ts: 5_010, pts: 1, pts_count: 1 });
     await t.settle();
-    expect(t.sent.filter((frame) => frame.type === FrameType.Sync)).toContainEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } });
+    // Neither the row nor the outbox removal reached the disk, and pts did not move past it.
     expect(disk.outbox.has('5000')).toBe(true);
     expect(disk.ids.recent.get(KEY)).toBe('5000');
+    expect(await store.loadPts()).toBe(0);
 
     t.runtime.handle({ type: 'stop' });
     await t.settle();
+    // The next session's catch-up brings the row the server has.
+    t.difference.pages.push({ updates: [{ pts: 1, ptsCount: 1, kind: 'message', convId: 1, serverId: 1,
+      message: { convId: 1, serverId: 1, serverMsgId: 'srv-1', sender: 'bob', body: 'hi', ts: 5_010 } }], pts: 1, more: false, receipts: [] });
     await t.start();
-    t.client().engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 1, read_seq: 0, unread: 0 }] });
-    expect(t.sent.filter((frame) => frame.type === FrameType.Sync).at(-1)).toEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } });
-    t.client().engine.handle(FrameType.SyncResult, {
-      conv_id: 1,
-      from_seq: 0,
-      messages: [{ conv_id: 1, server_id: 1, server_msg_id: 'srv-1', sender: 'bob', body: 'hi', ts: 5_010 }],
-    });
-    await t.settle();
-    expect(diskMessages).toEqual([expect.objectContaining({ convId: 1, serverId: 1, serverMsgId: 'srv-1' })]);
-    expect(disk.convs.get(1)?.cursor).toBe(1);
+    expect(store.pages.at(-1)!.messages).toEqual([expect.objectContaining({ convId: 1, serverId: 1, serverMsgId: 'srv-1' })]);
+    expect(await store.loadPts()).toBe(1);
     send(t, 'same-request');
     await t.settle();
     expect(t.replies().at(-1)).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
+    // The recovered row went out again after catch-up, with the same id: the server's dedupe answers it.
     expect(sends(t).map((item) => item.client_msg_id)).toEqual(['5000', '5000']);
     expect(disk.ids.last).toBe(5_000);
   });
@@ -485,7 +481,8 @@ describe('chat runtime renderer port', () => {
     await t.start();
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 'a', sender: 'alice', body: 'hi', ts: 10 });
+    t.client().engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 'a', sender: 'alice', body: 'hi', ts: 10 }));
+    await t.settle();
     p.request('q1', 'chat:markRead', { convId: 1 });
     await t.settle();
     expect(p.replies).toEqual([{ id: 'q1', result: { ok: true, correlationId: CID, data: { readSeq: 1 } } }]);
@@ -583,7 +580,8 @@ describe('chat runtime renderer port', () => {
     const t = setup();
     await t.start();
     const e = t.client().engine;
-    e.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
+    e.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 }));
+    await t.settle();
     e.convs.get(1)!.cursor = 1.5;
     expect(e.convs.get(1)!.cursor).toBe(1);
   });
@@ -596,7 +594,8 @@ describe('chat runtime: status posts (P3)', () => {
     const statuses = () => t.posts.filter((p) => p.type === 'status').length;
     const before = statuses();
     const e = t.client().engine;
-    for (let seq = 1; seq <= 10; seq++) e.handle(FrameType.Deliver, { conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: seq });
+    for (let seq = 1; seq <= 10; seq++) e.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: seq }));
+    await t.settle();
     expect(statuses()).toBe(before);
     t.ask('s', { op: 'send', convId: 1, body: 'hi', requestKey: KEY });
     await t.settle();
@@ -620,9 +619,11 @@ describe('chat runtime over a real DAL link', () => {
     let loads = 0;
     let client!: ClientOptions;
     const stops: ReturnType<typeof vi.fn>[] = [];
+    const difference = fakeDifference();
     const runtime = createChatRuntime({
       post: (m) => posts.push(m),
       log,
+      createDifference: () => difference,
       openStore: (dal) => (loads++, openChatPersistence(dal, log)),
       createClient: (o) => {
         client = o;
@@ -641,13 +642,13 @@ describe('chat runtime over a real DAL link', () => {
       await ticks();
       client.onState('syncing', 'cs-1');
       client.engine.onConnected();
-      client.engine.handle(FrameType.InboxResult, { items: [] });
+      await ticks();
       return port;
     };
     const deliver = (from: number, n: number) => {
-      for (let seq = from; seq < from + n; seq++) client.engine.handle(FrameType.Deliver, { conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: 1_000 + seq });
+      for (let seq = from; seq < from + n; seq++) client.engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: 1_000 + seq }));
     };
-    return { link, posts, runtime, ticks, begin, deliver, loads: () => loads, stops, client: () => client };
+    return { link, posts, runtime, ticks, begin, deliver, loads: () => loads, stops, client: () => client, difference };
   }
 
   it('a DAL close with appends in flight reports offline without waiting out the port timeout, and the next port reloads from dal:load', async () => {
@@ -685,13 +686,14 @@ describe('chat runtime over a real DAL link', () => {
     await t.begin();
     const page = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [page.port]);
-    // My message, then a SYNC page with alice's taps on it: the engine reads the stored played revision, then shows it unplayed.
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'bob', body: 'mine', ts: 1_001 });
+    // My message, then a getDifference page with alice's taps on it (the message as it is now, F8): the engine reads the
+    // stored played revision, then shows it unplayed.
+    t.client().engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'bob', body: 'mine', ts: 1_001 }));
     await t.ticks();
-    t.client().engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [{
-      conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'bob', body: 'mine', ts: 1_001,
-      reactions: [{ user_id: 'alice', react_key: 'heart', count: '2' }], reaction_revision: '3',
-    }] });
+    t.difference.pages.push({ updates: [{ pts: 2, ptsCount: 1, kind: 'message', convId: 1, serverId: 1,
+      message: { convId: 1, serverId: 1, serverMsgId: 's1', sender: 'bob', body: 'mine', ts: 1_001, reactionRev: 3 },
+      reactions: [{ userId: 'alice', reactKey: 'heart', count: 2 }] }], pts: 2, more: false, receipts: [] });
+    t.client().engine.front();
     const reactsOf = () => t.posts.filter((p): p is Extract<FromChat, { type: 'messageReacts' }> => p.type === 'messageReacts' && p.seq === 1).at(-1)?.reacts;
     await vi.waitFor(() => expect(reactsOf()?.unplayed).toEqual({ reactKey: 'heart', rev: 3 }));
 
@@ -782,23 +784,6 @@ describe('chat runtime: a store that will not open', () => {
 });
 
 describe('chat runtime: changed waits for the write', () => {
-  it('does not publish an inbox change when its metadata save fails', async () => {
-    let releaseSave!: (saved: SaveResult) => void;
-    const gate = new Promise<SaveResult>((resolve) => { releaseSave = resolve; });
-    const store = memoryStore();
-    const t = setup({ store });
-    await t.start();
-    store.save.mockImplementationOnce(() => gate);
-    t.posts.length = 0;
-
-    t.client().engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 0, read_seq: 0, unread: 0 }] });
-    await t.settle();
-    expect(t.posts.filter((post) => post.type === 'changed')).toEqual([]);
-    releaseSave({ ok: false });
-    await t.settle();
-    expect(t.posts.filter((post) => post.type === 'changed')).toEqual([]);
-  });
-
   it('is posted only after the store has flushed what the change reports', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => (release = r));
@@ -807,7 +792,7 @@ describe('chat runtime: changed waits for the write', () => {
     await t.start();
     store.flush.mockImplementation(() => gate.then(() => undefined));
     t.posts.length = 0;
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 });
+    t.client().engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 1 }));
     await t.settle();
     expect(t.posts.filter((p) => p.type === 'changed')).toEqual([]);
     release();
@@ -825,7 +810,7 @@ describe('chat runtime: changed waits for the write', () => {
     await t.start();
     t.posts.length = 0;
 
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 'old', sender: 'alice', body: 'old session', ts: 1 });
+    t.client().engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 'old', sender: 'alice', body: 'old session', ts: 1 }));
     await t.settle();
     t.runtime.handle({ type: 'stop' });
     await t.settle();
@@ -892,17 +877,18 @@ describe('chat runtime: failures it must survive and log', () => {
     const t = setup({ store });
     await t.start();
     t.posts.length = 0;
-    t.client().engine.handle(FrameType.Deliver, { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 1 });
+    t.client().engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 1 }));
     await t.settle();
     expect(t.posts).not.toContainEqual({ type: 'changed', convId: 1 });
   });
 
-  it('logs the range of a hole in the server log that catch-up skipped', async () => {
+  it('a window back in front (main\'s front message) asks getDifference', async () => {
     const t = setup();
     await t.start();
-    const message = (seq: number) => ({ conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: `m${seq}`, ts: seq });
-    t.client().engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [message(1), message(4)] });
-    expect(t.logs().find((l) => l.event === 'chat.log_hole_skipped')).toMatchObject({ convId: 1, fromSeq: 2, toSeq: 3 });
+    const before = t.difference.asked.length;
+    t.runtime.handle({ type: 'front' });
+    await t.settle();
+    expect(t.difference.asked.length).toBe(before + 1);
   });
 
   it('logs a protocol error the client reports', async () => {

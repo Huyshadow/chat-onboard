@@ -236,58 +236,43 @@ describe('the react catalogue', () => {
 });
 
 describe('RC-30: the events after the cursor were pruned', () => {
-  const wireMsg = (seq: number, count: number, rev: number) => ({
-    conv_id: 7, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'hi', ts: 1,
-    reactions: [{ user_id: 'alice', react_key: 'heart', count: String(count) }], reaction_revision: String(rev),
-  });
-  const inbound = (type: FrameType, payload: unknown) => {
-    const f = parseInbound(type, payload);
-    expect(f).not.toBe('invalid');
-    return f as InboundFrame;
-  };
-
-  it('jumps the cursor and reloads counts from message SYNC, page after page, again after a reconnect', async () => {
+  // v5 has no message SYNC to reload counts with; they come with the messages getDifference and history carry (F8).
+  it('jumps the cursor, logs it, and sends no message SYNC', async () => {
     const sent: [number, unknown][] = [];
-    let open = true;
+    const warns: string[] = [];
     const frames = await createSessionFrames({
-      user: 'bob', device: 'pc', persistence: {}, now: () => 0, schedule: () => () => undefined, log: quiet,
-      send: (type, payload) => { if (open) sent.push([type, payload]); return open; },
+      user: 'bob', device: 'pc', persistence: {}, now: () => 0, schedule: () => () => undefined, log: { warn: (event) => void warns.push(event) },
+      send: (type, payload) => { sent.push([type, payload]); return true; },
     });
-    const passed: number[] = [];
-    const chat = frames.attach({ handle: (...f: InboundFrame) => void passed.push(f[0]), onConnected: () => undefined, onDisconnected: () => undefined } as unknown as Engine);
-    const syncs = () => sent.filter(([t]) => t === FrameType.Sync).map(([, p]) => p);
+    const chat = frames.attach({ handle: () => undefined, onConnected: () => undefined, onDisconnected: () => undefined } as unknown as Engine);
     chat.onConnected();
     frames.addConversation(7);
     await vi.waitFor(() => expect(sent.some(([t]) => t === FrameType.EventSync)).toBe(true));
-
-    chat.handle(...inbound(FrameType.EventSyncResult, { conversation_id: '7', events: [], high_water: '9', pruned_through: '9' }));
-    expect(syncs()).toEqual([{ conv_id: 7, from_seq: 0 }]);
+    const f = parseInbound(FrameType.EventSyncResult, { conversation_id: '7', events: [], high_water: '9', pruned_through: '9' });
+    chat.handle(...(f as InboundFrame));
     expect(frames.engine.stats().eventCursor).toBe(9);
+    expect(warns).toContain('chat.react_events_pruned');
+    expect(sent.filter(([t]) => t === FrameType.Sync)).toEqual([]);
+  });
 
-    // The socket drops before the answer: the page is asked for again on the next connect.
-    open = false;
-    chat.onDisconnected();
-    open = true;
-    chat.onConnected();
-    expect(syncs()).toEqual([{ conv_id: 7, from_seq: 0 }, { conv_id: 7, from_seq: 0 }]);
-
-    chat.handle(...inbound(FrameType.SyncResult, { conv_id: 7, from_seq: 0, messages: [wireMsg(1, 3, 2), wireMsg(2, 1, 1)] }));
+  it('learns counts from saved getDifference updates', async () => {
+    const frames = await createSessionFrames({
+      user: 'bob', device: 'pc', persistence: {}, now: () => 0, schedule: () => () => undefined, log: quiet, send: () => true,
+    });
+    frames.observeUpdates([{ pts: 1, ptsCount: 1, kind: 'message', convId: 7, serverId: 1,
+      message: { convId: 7, serverId: 1, serverMsgId: 's1', sender: 'alice', body: 'hi', ts: 1, reactionRev: 2 },
+      reactions: [{ userId: 'alice', reactKey: 'heart', count: 3 }] }]);
     expect(frames.engine.reactsOf('7', 1)?.rows).toEqual([{ userId: 'alice', reactKey: 'heart', count: 3 }]);
-    expect(syncs().at(-1)).toEqual({ conv_id: 7, from_seq: 2 });
-    expect(passed).toContain(FrameType.SyncResult); // the chat engine sees it too, and ignores a page it did not ask for
-
-    chat.handle(...inbound(FrameType.SyncResult, { conv_id: 7, from_seq: 2, messages: [] }));
-    expect(syncs()).toHaveLength(3); // an empty page ends the reload
   });
 });
 
 describe('receiver: the stored played revision (spec 5.6)', () => {
-  // A SYNC page carrying alice's taps on bob's message 1, at revision `rev`.
+  // A pushed update carrying alice's taps on bob's message 1, at revision `rev` (the message as it is now, F8).
   const page = (rev: number, count: number) => {
-    const f = parseInbound(FrameType.SyncResult, { conv_id: 7, from_seq: 0, messages: [{
+    const f = parseInbound(FrameType.MsgBatch, { updates: [{ pts: rev, pts_count: 1, kind: 'message', conv_id: 7, server_id: 1, message: {
       conv_id: 7, server_id: 1, server_msg_id: 's1', sender: 'bob', body: 'hi', ts: 1,
       reactions: [{ user_id: 'alice', react_key: 'heart', count: String(count) }], reaction_revision: String(rev),
-    }] });
+    } }] });
     expect(f).not.toBe('invalid');
     return f as InboundFrame;
   };

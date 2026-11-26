@@ -3,9 +3,9 @@ import type { ChatEngine, ChatEngineDeps, ChatEngineState, ChatEvent } from '@ch
 import type { Update } from '@chat/application/inbound-queue';
 import type { StoredMessage } from '@shared/domain/chat-domain';
 import { FrameType } from './frame';
-import { SYNC_PAGE_SIZE, type InboundFrame, type WireMessage, type WireUpdate } from './protocol';
+import { type InboundFrame, type WireMessage, type WireUpdate } from './protocol';
 
-export interface EngineDeps extends Omit<ChatEngineDeps, 'send' | 'historyPageSize'> {
+export interface EngineDeps extends Omit<ChatEngineDeps, 'send'> {
   send(type: FrameType, payload: unknown): void;
 }
 
@@ -48,23 +48,16 @@ export function updateFromWire(update: WireUpdate): Update {
     ...(update.message && { message: messageFromWire(update.message, update.conv_id) }),
     ...(reactions && { reactions }),
     ...(conv && { conv: { convId: conv.conv_id, kind: conv.kind, title: conv.title, members: conv.members ?? [] } }),
+    ...(update.message?.ref_seq !== undefined && { refSeq: update.message.ref_seq }),
+    ...(update.message?.recalled && { recalled: true }),
   };
 }
 
 /** Exported for tests; the engine below is the only production caller. */
 export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
   switch (type) {
-    case FrameType.InboxResult:
-      return { type: 'inbox', items: (payload.items ?? []).map((item) => ({ convId: item.conv_id, lastSeq: item.last_seq, readSeq: item.read_seq })) };
-    case FrameType.SyncResult:
-      return {
-        type: 'history', convId: payload.conv_id, fromSeq: payload.from_seq, messages: (payload.messages ?? []).map((message) => messageFromWire(message, payload.conv_id)),
-        ...(payload.receipts && { receipts: payload.receipts.map((r) => ({ user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })) }),
-      };
     case FrameType.Receipt:
       return { type: 'receipt', convId: payload.conv_id, user: payload.user, deliveredSeq: payload.delivered_seq, readSeq: payload.read_seq };
-    case FrameType.Deliver:
-      return { type: 'message', message: messageFromWire(payload) };
     case FrameType.Ack:
       return {
         type: 'accepted', convId: payload.conv_id, clientMsgId: payload.client_msg_id, serverMsgId: payload.server_msg_id, seq: payload.server_id, ts: payload.ts,
@@ -76,7 +69,8 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
     case FrameType.SyncNeeded:
       return { type: 'syncNeeded', pts: payload.pts };
     case FrameType.Error:
-      // Only SEND failures have a reference. The application decides catch-up relevance.
+      // Only SEND failures have a reference. A ref-less ERROR (a refused READ or DELIVERED) changes nothing: catch-up
+      // is getDifference over HTTP now, which reports its own failures.
       return payload.ref
         ? {
             type: 'sendRejected', clientMsgId: payload.ref,
@@ -84,7 +78,7 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
             retryable: payload.code === 'retry' || payload.code === 'rate_limited' || payload.code === 'out_of_order',
             ...(payload.retry_after_ms !== undefined && { retryAfterMs: payload.retry_after_ms }),
           }
-        : { type: 'catchUpRejected', convId: payload.conv_id, retryable: payload.code === 'retry' };
+        : null;
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
     case FrameType.ReactAck:
@@ -101,15 +95,8 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
   let rejectedClientMsgId: string | undefined;
   const application = createChatEngine({
     ...deps,
-    historyPageSize: SYNC_PAGE_SIZE,
     send(command) {
       switch (command.type) {
-        case 'inbox':
-          deps.send(FrameType.Inbox, {});
-          return;
-        case 'sync':
-          deps.send(FrameType.Sync, { conv_id: command.convId, from_seq: command.fromSeq });
-          return;
         case 'send': {
           const attachment = command.attachment;
           deps.send(FrameType.Send, {
@@ -135,6 +122,7 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
     ...application,
     get convs() { return application.convs; },
     get outbox() { return application.outbox; },
+    get pts() { return application.pts; },
     snapshot() { return application.snapshot(); },
     handle(...frame) {
       const event = eventFromFrame(...frame);

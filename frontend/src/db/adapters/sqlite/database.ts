@@ -141,9 +141,22 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     // Only the first copy sets reaction_played_rev: a re-sent copy is ignored whole.
     'INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, body_enc, ts, attachment_enc, media_id, client_msg_id, reaction_played_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
+  // The window's view columns only go up: a snapshot captured before an applyUpdates landed must not undo it.
   const upsertConv = db.prepare(
-    'INSERT INTO conv_state (conv_id, cursor, last_seq, read_seq) VALUES (?, ?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET cursor = excluded.cursor, last_seq = excluded.last_seq, read_seq = excluded.read_seq',
+    `INSERT INTO conv_state (conv_id, cursor, last_seq, read_seq) VALUES (?, ?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
+       cursor = MAX(cursor, excluded.cursor), last_seq = MAX(last_seq, excluded.last_seq), read_seq = MAX(read_seq, excluded.read_seq)`,
   );
+  // applyUpdates: a stored message raises the view head; my own message (or a READ) raises my read id (spec G6: the
+  // unread count, last_seq - read_seq, is recomputed in the same transaction as every apply).
+  const raiseHead = db.prepare(
+    'INSERT INTO conv_state (conv_id, cursor, last_seq) VALUES (?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET cursor = MAX(cursor, excluded.cursor), last_seq = MAX(last_seq, excluded.last_seq)',
+  );
+  const raiseRead = db.prepare(
+    'INSERT INTO conv_state (conv_id, read_seq) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET read_seq = MAX(read_seq, excluded.read_seq)',
+  );
+  // G5: a recalled message keeps its row, without its body and attachment (as the server keeps it).
+  const selectForRecall = db.prepare('SELECT sender, server_msg_id, ts FROM messages WHERE conv_id = ? AND server_id = ?');
+  const blankMessage = db.prepare('UPDATE messages SET body_enc = ?, attachment_enc = NULL, media_id = NULL WHERE conv_id = ? AND server_id = ?');
   const clearOutbox = db.prepare('DELETE FROM outbox');
   const insertOutbox = db.prepare(
     'INSERT INTO outbox (client_msg_id, conv_id, body_enc, ts, state, attachment_enc, media_id, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -246,7 +259,16 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     transaction(() => {
       (page.snapshot ? setPts : upsertPts).run(account.userId, account.deviceId, page.pts);
       for (const [convId, syncedId] of page.syncedIds) raiseSynced.run(convId, syncedId);
-      for (const m of page.messages) storeMessage(m);
+      for (const m of page.messages) {
+        storeMessage(m);
+        raiseHead.run(m.convId, m.serverId, m.serverId);
+      }
+      for (const [convId, readId] of page.readIds ?? []) raiseRead.run(convId, readId);
+      for (const { convId, serverId } of page.recalls ?? []) {
+        const row = selectForRecall.get(convId, serverId) as { sender: string; server_msg_id: string; ts: number } | undefined;
+        if (!row) continue;
+        blankMessage.run(seal(key, '', aad.message({ convId, serverId, sender: row.sender, ts: row.ts, serverMsgId: row.server_msg_id })), convId, serverId);
+      }
     });
   }
 

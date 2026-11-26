@@ -6,10 +6,11 @@ export interface ConvMeta {
   readSeq: number;
 }
 
-export interface ConvState extends Omit<ConvMeta, 'convId'> {
-  /** Highest contiguous stored seq; messages above a gap wait for history. */
-  above: Set<number>;
-}
+/**
+ * The window's view of a conversation (the pre-v1 `conv_state` columns the list and history queries read): `cursor` and
+ * `lastSeq` are the highest stored server_id, `readSeq` my read id. Sync progress is `synced_id` (SyncPage), not this.
+ */
+export type ConvState = Omit<ConvMeta, 'convId'>;
 
 export interface StoredAttachment {
   mediaId: string;
@@ -47,6 +48,10 @@ export interface SyncPage {
   pts: number;
   /** A too_far snapshot after a server wipe: `pts` is written exactly as given, even lower. `synced_id` stays monotonic. */
   snapshot?: boolean;
+  /** conv_id -> my read id, raised (never lowered) in the same transaction: my own message is read (spec G6). */
+  readIds?: Map<number, number>;
+  /** Messages recalled (G5): their stored copy loses its body and attachment in the same transaction. */
+  recalls?: { convId: number; serverId: number }[];
 }
 
 /** One member's `conv_receipts` row. My own row holds my `readId`. `delivered` and `read` only go up. */

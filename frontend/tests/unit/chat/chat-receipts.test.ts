@@ -1,38 +1,45 @@
-// Message status (Zalo PC): DELIVERED goes out batched for the others' messages, and RECEIPT / the SYNC snapshot
-// tell how far the others got.
+// Message status (Zalo PC): DELIVERED goes out batched for the others' messages, up to the committed synced_id, and
+// RECEIPT / the receipts on a getDifference page tell how far the others got.
 import { describe, expect, it } from 'vitest';
 import { createEngine } from '../../../src/chat/adapters/server/engine';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
-import { DELIVERED_BATCH_MS } from '../../../src/chat/application/engine';
+import { DELIVERED_BATCH_MS, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
+import type { DifferencePageIn } from '../../../src/chat/application/chat-engine';
+import { fakeDifference, pushOf } from '../../helpers/memory-sync';
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
 const msg = (conv_id: number, seq: number, sender = 'alice') => ({
   conv_id, server_id: seq, server_msg_id: `s-${conv_id}-${seq}`, sender, body: `m${seq}`, ts: 1_700_000_000_000 + seq,
 });
 
-function setup() {
+function setup(pages: DifferencePageIn[] = []) {
+  const difference = fakeDifference(pages);
   const sent: { type: number; payload: Record<string, unknown> }[] = [];
   const changed: number[] = [];
   const timers: { fn: () => void; ms: number; cancelled: boolean }[] = [];
   const engine = createEngine({
     user: 'bob',
     schedule: (fn, ms) => {
+      if (ms === IDLE_DIFFERENCE_MS) return () => undefined;
       const t = { fn, ms, cancelled: false };
       timers.push(t);
       return () => (t.cancelled = true);
     },
     random: () => 0.5,
     send: (type, payload) => sent.push({ type, payload: payload as Record<string, unknown> }),
-    persistMessage: () => undefined,
     persistState: () => undefined,
     changed: (c) => changed.push(c),
     phase: () => undefined,
+    applyUpdates: async () => undefined,
+    difference: () => difference,
   });
   const fire = () => {
     for (const t of timers.splice(0)) if (!t.cancelled) t.fn();
   };
-  const online = () => {
+  const online = async () => {
     engine.onConnected();
-    engine.handle(FrameType.InboxResult, { items: [] });
+    await flush();
     sent.length = 0;
   };
   const delivered = () => sent.filter((s) => s.type === FrameType.Delivered).map((s) => s.payload);
@@ -40,62 +47,68 @@ function setup() {
 }
 
 describe('DELIVERED', () => {
-  it('a burst of the others\' messages sends one DELIVERED per conversation, up to the cursor, after the batch pause', () => {
+  it('a burst of the others\' messages sends one DELIVERED per conversation, up to synced_id, after the batch pause', async () => {
     const t = setup();
-    t.online();
-    for (const seq of [1, 2, 3]) t.engine.handle(FrameType.Deliver, msg(1, seq));
+    await t.online();
+    for (const seq of [1, 2, 3]) t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, seq)));
+    await flush();
     expect(t.delivered()).toEqual([]);
     expect(t.timers.map((x) => x.ms)).toEqual([DELIVERED_BATCH_MS]);
     t.fire();
     expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 3 }]);
   });
 
-  it('waits out a gap: the SYNC that fills it ends with one DELIVERED past it', () => {
+  it('waits out a gap: the update that fills it ends with one DELIVERED past it', async () => {
     const t = setup();
-    t.online();
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    t.engine.handle(FrameType.Deliver, msg(1, 3));
+    await t.online();
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 1)));
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 3)));
+    await flush();
+    for (const x of t.timers) if (x.ms !== DELIVERED_BATCH_MS) x.cancelled = true; // the gap timer is the queue's
     t.fire();
-    expect(t.delivered()).toEqual([]);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 1, messages: [msg(1, 2)] });
+    expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 1 }]);
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 2)));
+    await flush();
     t.fire();
-    expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 3 }]);
+    expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 1 }, { conv_id: 1, up_to_seq: 3 }]);
   });
 
-  it('my own messages (from my other device) owe nothing', () => {
+  it('my own messages (from my other device) owe nothing', async () => {
     const t = setup();
-    t.online();
-    t.engine.handle(FrameType.Deliver, msg(1, 1, 'bob'));
+    await t.online();
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 1, 'bob')));
+    await flush();
     t.fire();
     expect(t.delivered()).toEqual([]);
   });
 
-  it('messages caught up by SYNC are told once the catch-up ends', () => {
-    const t = setup();
+  it('messages caught up by getDifference are told once their page is saved', async () => {
+    const message = (seq: number) => ({ convId: 1, serverId: seq, serverMsgId: `s${seq}`, sender: 'alice', body: 'x', ts: seq });
+    const t = setup([{ updates: [1, 2].map((seq) => ({ pts: seq, ptsCount: 1, kind: 'message', convId: 1, serverId: seq, message: message(seq) })), pts: 2, more: false, receipts: [] }]);
     t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 2, read_seq: 0, unread: 2 }] });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 1), msg(1, 2)] });
+    await flush();
     t.fire();
     expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 2 }]);
   });
 
-  it('a disconnect keeps what is owed for after the next catch-up', () => {
+  it('a disconnect keeps what is owed for the next connect', async () => {
     const t = setup();
-    t.online();
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
+    await t.online();
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 1)));
+    await flush();
     t.engine.onDisconnected();
     t.fire();
     expect(t.delivered()).toEqual([]);
-    t.online();
+    await t.online();
     t.fire();
     expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 1 }]);
   });
 });
 
 describe('receipts', () => {
-  it('a RECEIPT from someone else sets how far the others got; read counts as delivered', () => {
+  it('a RECEIPT from someone else sets how far the others got; read counts as delivered', async () => {
     const t = setup();
-    t.online();
+    await t.online();
     t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_seq: 2, read_seq: 0 });
     expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 2, readSeq: 0 });
     t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'carol', delivered_seq: 0, read_seq: 4 });
@@ -103,9 +116,9 @@ describe('receipts', () => {
     expect(t.changed).toEqual([1, 1]);
   });
 
-  it('a stale RECEIPT never takes a status back, and my own is not the others\'', () => {
+  it('a stale RECEIPT never takes a status back, and my own is not the others\'', async () => {
     const t = setup();
-    t.online();
+    await t.online();
     t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_seq: 5, read_seq: 5 });
     t.changed.length = 0;
     t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_seq: 3, read_seq: 1 });
@@ -114,48 +127,4 @@ describe('receipts', () => {
     expect(t.changed).toEqual([]);
   });
 
-  it('the first ask per connection SYNCs from the cursor, and its last page\'s snapshot answers it', () => {
-    const t = setup();
-    t.online();
-    expect(t.engine.receipts(1)).toBeNull();
-    expect(t.engine.receipts(1)).toBeNull();
-    expect(t.sent).toEqual([{ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } }]);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [], receipts: [{ conv_id: 1, user: 'alice', delivered_seq: 0, read_seq: 0 }] });
-    expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 0, readSeq: 0 });
-    expect(t.changed).toEqual([1]);
-  });
-
-  it('an answer with no snapshot means nobody has it yet: the status can say Sent', () => {
-    const t = setup();
-    t.online();
-    t.engine.receipts(1);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [] });
-    expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 0, readSeq: 0 });
-  });
-
-  it('a page not from the cursor (a react reload from seq 0) does not answer the ask', () => {
-    const t = setup();
-    t.online();
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    t.engine.handle(FrameType.Deliver, msg(1, 2));
-    t.engine.receipts(1);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 1)] });
-    expect(t.engine.receipts(1)).toBeNull();
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 2, messages: [] });
-    expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 0, readSeq: 0 });
-  });
-
-  it('does not ask while offline, and asks again after each catch-up for a conversation asked about before', () => {
-    const t = setup();
-    expect(t.engine.receipts(1)).toBeNull();
-    expect(t.sent).toEqual([]);
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [] });
-    expect(t.sent.at(-1)).toEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } });
-    t.engine.onDisconnected();
-    t.sent.length = 0;
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [] });
-    expect(t.sent.filter((s) => s.type === FrameType.Sync)).toEqual([{ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } }]);
-  });
 });

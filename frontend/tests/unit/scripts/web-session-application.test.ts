@@ -6,7 +6,7 @@ import { WebChatSnapshot } from '../../../src/shared/web-chat';
 import type { ChatViewState } from '../../../src/shared/domain/chat-view';
 
 function conv(): ConvState {
-  return { cursor: 0, lastSeq: 0, readSeq: 0, above: new Set() };
+  return { cursor: 0, lastSeq: 0, readSeq: 0 };
 }
 
 function message(seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {

@@ -17,9 +17,11 @@ interface ChatLayoutProps {
   controls: ThreadControls;
   /** Marks the open conversation read; absent where nothing keeps read state. */
   markRead?(convId: number): void;
+  /** The tab is visible again: catch up with the server (getDifference). */
+  front?(): void;
 }
 
-export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead }: ChatLayoutProps) {
+export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front }: ChatLayoutProps) {
   const { snapshot, loaded, selected, busy, progress } = chat;
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
     directory, user, snapshot, loaded, setDirectoryIds,
@@ -42,6 +44,14 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
     document.addEventListener('visibilitychange', read);
     return () => document.removeEventListener('visibilitychange', read);
   }, [selected, openUnread, markRead]);
+
+  // Spec §6.3: the app back in front is a getDifference trigger, like window focus on the desktop.
+  useEffect(() => {
+    if (!front) return;
+    const visible = () => { if (document.visibilityState === 'visible') front(); };
+    document.addEventListener('visibilitychange', visible);
+    return () => document.removeEventListener('visibilitychange', visible);
+  }, [front]);
 
   return (
     <div className="chat-layout" data-pane={selected === undefined ? 'list' : 'thread'}>

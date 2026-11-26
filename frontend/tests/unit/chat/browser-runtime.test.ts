@@ -164,6 +164,8 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
       now: Date.now,
       newId: () => `t${++ids}`,
       createMediaClient: (mediaOpts) => createBrowserMediaClient({ ...mediaOpts, fetch: mediaFetch }),
+      // In the page this is GET /api/difference through the web server; here it reads the fake CS's log.
+      createDifference: () => server.difference,
     });
     cleanups.push(() => { runtime.handle({ type: 'signOut', clearLocal: false }); });
     return {
@@ -394,7 +396,8 @@ describe('browser runtime', () => {
   /** Preloads the server so the whole burst is durable before the first delta run reads it. */
   async function burst(total: number) {
     const t = await setup({ gateDeltas: true });
-    t.history.set(1, Array.from({ length: total }, (_, i) => ({ seq: i + 1, body: `m${i + 1}` })));
+    // In the server's log, not pushed: the session's getDifference brings them.
+    for (let seq = 1; seq <= total; seq++) t.server.hold(1, seq, `m${seq}`);
     const p = t.peer();
     t.attach(p);
     await waitFor(() => t.dbNames().length === 1 && p.statuses().includes('online'), 'status online');

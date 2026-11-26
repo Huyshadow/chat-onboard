@@ -8,6 +8,10 @@ export interface Update {
   reactions?: { userId: string; reactKey: string; count: number }[];
   /** conv, member_add, member_remove: the conversation as it is now. Not in `members` after a member_remove: I left. */
   conv?: { convId: number; kind: string; title: string | null; members: string[] };
+  /** kind recall: the server_id it withdrew (G5). */
+  refSeq?: number;
+  /** A message that was recalled since: its body and attachment are gone. */
+  recalled?: boolean;
 }
 
 export type Check = 'dup' | 'next' | 'gap';

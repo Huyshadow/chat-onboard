@@ -20,7 +20,7 @@ export const ChatServer = z
     return LOOPBACK.has(match[1]!.toLowerCase()) && port >= 1 && port <= 65_535;
   }, 'must be localhost:<port>, 127.0.0.1:<port> or [::1]:<port>');
 
-export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed', 'signedOut']);
+export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'storage_full', 'sync_failed', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed', 'signedOut']);
 export const ChatStatus = z
   .object({
     state: ChatState,

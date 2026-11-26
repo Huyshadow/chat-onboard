@@ -83,7 +83,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         theme={theme}
         onThemeChange={changeTheme}
       >
-        <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory} markRead={access.markRead}
+        <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory} markRead={access.markRead} front={access.front}
           controls={{ draft, setDraft, act, send, sendFile }} />
       </ChatShell>
     </main>

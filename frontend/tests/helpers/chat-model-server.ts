@@ -1,5 +1,8 @@
 import { FrameType } from '../../src/chat/adapters/server/frame';
-import { parseInbound, SYNC_PAGE_SIZE, type WireMessage } from '../../src/chat/adapters/server/protocol';
+import { parseInbound, type WireMessage } from '../../src/chat/adapters/server/protocol';
+
+/** The pre-v5 SYNC page size this model server still answers with (the reaction sims use it as is). */
+const SYNC_PAGE_SIZE = 200;
 import type { Engine } from '../../src/chat/adapters/server/engine';
 
 // A model of backend's CS: a Log with holes, dedupe by client_msg_id, ERROR{retry} on SEND and SYNC, other users posting.

@@ -63,7 +63,7 @@ describe('HELLO v5 handshake', () => {
   function fixture(pts: () => number) {
     vi.useFakeTimers();
     const sockets: { socket: net.Socket; written: Uint8Array[] }[] = [];
-    const engine = createEngine({ user: 'bob', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
+    const engine = createEngine({ user: 'bob', send: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined, applyUpdates: async () => undefined, difference: () => null });
     const onConnected = vi.spyOn(engine, 'onConnected');
     const client = createChatClient({
       servers: [{ host: '127.0.0.1', port: 7001 }], getToken: async () => 'tok', user: 'bob', device: 'pc', engine, pts,

@@ -138,7 +138,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     storeDir: (target) => chatDirFor(deps.userDataDir, target),
     keys: { load: (dir) => deps.keys.load(dir), reset: (dir) => deps.keys.reset(dir) },
     database: {
-      open: (request) => deps.db.open(request ? { file: path.join(request.dir, 'chat.db'), key: request.key as Buffer, user: request.user } : null),
+      open: (request) => deps.db.open(request ? { file: path.join(request.dir, 'chat.db'), key: request.key as Buffer, user: request.user, device: request.device } : null),
       unavailable: () => deps.db.state() === 'unavailable',
       clearDrafts: () => deps.db.clearDrafts(),
     },

@@ -8,6 +8,8 @@ export interface WebChatApi {
   loaded(): readonly ChatViewMessage[];
   /** Marks a conversation read up to what this device has; absent where nothing keeps read state. */
   markRead?(convId: number): void;
+  /** The tab became visible: the Worker's engine asks getDifference (spec §6.3 "back to front"). */
+  front?(): void;
   /** Upload progress as the Worker posts it; absent where nothing uploads. */
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
 }
