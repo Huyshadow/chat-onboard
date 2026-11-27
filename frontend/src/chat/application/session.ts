@@ -1,3 +1,4 @@
+import { reactUploadViewOf, reactViewOf } from '@shared/domain/chat-domain';
 import { StorageFull, type OutboxEntry } from './persistence';
 import type { SessionCommand, SessionDeps, SessionIdentity, SessionReply, SessionResources } from './session-ports';
 
@@ -164,6 +165,23 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         // The device keeps the revision so a restart does not play it again (spec 5.6).
         await s.markReactionPlayed(command.convId, command.seq, command.rev);
         return { played: true };
+      case 'reactUpload':
+        if (!s.stageReact) throw new SessionFailure('unavailable');
+        return s.stageReact(command.pick);
+      case 'reactUploads': {
+        if (!s.reactCatalogue || !s.reactUploads) throw new SessionFailure('unavailable');
+        const [uploads] = await Promise.all([s.reactUploads.list(), s.reactCatalogue.load()]);
+        return { uploads: uploads.map(reactUploadViewOf), catalogue: s.reactCatalogue.rows().map(reactViewOf) };
+      }
+      case 'reactDismiss':
+        if (!s.reactUploads) throw new SessionFailure('unavailable');
+        await s.reactUploads.dismiss(command.uploadId);
+        return { accepted: true };
+      case 'reactDelete':
+        if (!s.reactUploads) throw new SessionFailure('unavailable');
+        await s.reactUploads.deleteReact(command.reactKey);
+        void s.reactCatalogue?.sync().catch(() => undefined);
+        return { accepted: true };
       case 'retry': {
         const attachment = s.engine.outbox.get(command.clientMsgId)?.attachment;
         if (attachment && !attachment.mediaId && s.connected() && !s.mediaAvailable()) return { retried: false };

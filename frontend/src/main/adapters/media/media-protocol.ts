@@ -45,6 +45,7 @@ export interface MediaProtocolDeps {
   protocol: Pick<Protocol, 'handle'>;
   /** null: no stored message of the current identity points at this id (or chat is off). */
   resolve(mediaId: string): Promise<ResolvedMedia | null>;
+  resolveReactStill?(mediaId: string): Promise<Uint8Array<ArrayBuffer> | null>;
   log: Logger;
 }
 
@@ -60,7 +61,18 @@ export async function serveMedia(deps: Omit<MediaProtocolDeps, 'protocol'>, requ
     return status(404);
   }
   const media = await deps.resolve(mediaId).catch(() => null);
-  if (!media) return status(404);
+  if (!media) {
+    const still = await deps.resolveReactStill?.(mediaId).catch(() => null);
+    if (!still) return status(404);
+    return new Response(request.method === 'HEAD' ? null : still, {
+      headers: {
+        'Content-Type': 'image/png',
+        'Content-Length': String(still.byteLength),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
   // Only what our allowlist names renders here, under the type our table gives it. A PDF, an HTML file or
   // an SVG is "Save as…", whatever the server or the sender called it.
   const contentType = inlineMime(media.mime);

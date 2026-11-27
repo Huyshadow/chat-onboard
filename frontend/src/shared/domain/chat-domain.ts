@@ -293,3 +293,26 @@ export function reactViewOf(r: ReactRecord): { id: string; key: string; name: st
   const still = r.ownerId !== null && r.staticPath?.startsWith('media/') ? r.staticPath.slice('media/'.length) : null;
   return { id: r.reactId, key: r.reactKey, name: r.name, ownerId: r.ownerId, rev: r.rev, deleted: r.deleted, stillMediaId: still };
 }
+
+export const MAX_REACT_BYTES = 10 * 1024 * 1024;
+
+/**
+ * One custom react upload of mine (v1 ERD `react_uploads`, spec §6.5): uploading → processing → rejected; ready moves it
+ * into `reacts` and deletes this row in one transaction. `filePath` is the kept file until ready (desktop: a path; web:
+ * a blob key, Ruling R5). `replacesKey` set = replace that react of mine (rev + 1).
+ */
+export interface ReactUploadRecord {
+  uploadId: string;
+  name: string;
+  filePath: string | null;
+  sha256: string;
+  replacesKey: string | null;
+  status: 'uploading' | 'processing' | 'rejected';
+  error: string | null;
+  createdAt: number;
+}
+
+export function reactUploadViewOf(row: ReactUploadRecord) {
+  const { uploadId, name, status, error } = row;
+  return { uploadId, name, status, error };
+}

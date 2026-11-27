@@ -652,8 +652,8 @@ describe('chat runtime over a real DAL link', () => {
     const ticks = async (n = 8) => {
       for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
     };
-    const begin = async () => {
-      runtime.handle({ type: 'start', identity: IDENTITY });
+    const begin = async (reactUploadDir?: string) => {
+      runtime.handle({ type: 'start', identity: { ...IDENTITY, ...(reactUploadDir && { reactUploadDir }) } });
       const port = link.openPort();
       runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [port.end]);
       await ticks();
@@ -696,6 +696,26 @@ describe('chat runtime over a real DAL link', () => {
     expect(t.stops).toHaveLength(2);
     expect(t.stops[0]).toHaveBeenCalledOnce();
     expect(t.stops[1]).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid custom react on the renderer port and dismisses its persisted status', async () => {
+    const t = rig();
+    await t.begin(t.link.dir);
+    const page = fakePort();
+    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [page.port]);
+    page.request('add', 'chat:reactUpload', { name: 'Text', size: 4, bytes: new Uint8Array([116, 101, 120, 116]) });
+    await vi.waitFor(() => expect(page.replies[0]).toMatchObject({ id: 'add', result: { ok: true } }));
+
+    const rows = t.link.databases.at(-1)!.reactions.reactUploads();
+    expect(rows).toMatchObject([{ name: 'Text', status: 'rejected', error: 'bad_format', filePath: null }]);
+    page.request('list', 'chat:reactUploads', undefined);
+    await vi.waitFor(() => expect(page.replies[1]).toMatchObject({
+      id: 'list', result: { ok: true, data: { uploads: [{ name: 'Text', status: 'rejected', error: 'bad_format' }] } },
+    }));
+
+    page.request('dismiss', 'chat:reactDismiss', { uploadId: rows[0]!.uploadId });
+    await vi.waitFor(() => expect(page.replies[2]).toMatchObject({ id: 'dismiss', result: { ok: true } }));
+    expect(t.link.databases.at(-1)!.reactions.reactUploads()).toEqual([]);
   });
 
   it('between the DAL close and the stop job a port request is refused retryably', async () => {

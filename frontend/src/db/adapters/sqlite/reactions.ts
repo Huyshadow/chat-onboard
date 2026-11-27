@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Logger } from '@platform/logger';
-import type { ConversationRecord, MemberRecord, MessageReacts, ReactCount, ReactRecord, ReactSet } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, MessageReacts, ReactCount, ReactRecord, ReactSet, ReactUploadRecord } from '@shared/domain/chat-domain';
 import { aad } from '../crypto/aad';
 import { open, seal } from '../crypto/crypto';
 
@@ -42,7 +42,7 @@ const reactOf = (r: ReactRow): ReactRecord => ({
   sha256: r.sha256,
 });
 
-/** `ids` key of the catalogue cursor: GET /reacts?since_rev= continues from it. */
+/** `file_meta` key of the catalogue cursor (the `ids` table is gone since v8): GET /reacts?since_rev= continues from it. */
 const REACTS_REV = 'reacts_rev';
 
 function requireRevision(n: number): void {
@@ -101,6 +101,13 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   const selectReacts = db.prepare(`SELECT ${REACT_COLUMNS} FROM reacts ORDER BY react_id`);
   const selectMyReacts = db.prepare(`SELECT ${REACT_COLUMNS} FROM reacts WHERE owner_id = ? AND deleted = 0 ORDER BY react_id`);
   const setStill = db.prepare('UPDATE reacts SET static_path = ? WHERE react_key = ? AND rev = ?');
+  const selectUploads = db.prepare('SELECT upload_id, name, file_path, sha256, replaces_key, status, error, created_at FROM react_uploads ORDER BY created_at DESC, upload_id');
+  const upsertUpload = db.prepare(
+    `INSERT INTO react_uploads (upload_id, name, file_path, sha256, replaces_key, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (upload_id) DO UPDATE SET name = excluded.name, file_path = excluded.file_path, sha256 = excluded.sha256,
+       replaces_key = excluded.replaces_key, status = excluded.status, error = excluded.error`,
+  );
+  const deleteUpload = db.prepare('DELETE FROM react_uploads WHERE upload_id = ?');
   const selectId = db.prepare('SELECT v FROM file_meta WHERE k = ?');
   const upsertId = db.prepare('INSERT INTO file_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v');
 
@@ -209,6 +216,29 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
     reactsRev(): number {
       const v = (selectId.get(REACTS_REV) as { v: string } | undefined)?.v;
       return v === undefined ? 0 : Number(v);
+    },
+
+    /** My custom react uploads, newest first. */
+    reactUploads(): ReactUploadRecord[] {
+      return (selectUploads.all() as unknown as { upload_id: string; name: string; file_path: string | null; sha256: string; replaces_key: string | null; status: ReactUploadRecord['status']; error: string | null; created_at: number }[])
+        .map((r) => ({ uploadId: r.upload_id, name: r.name, filePath: r.file_path, sha256: r.sha256, replacesKey: r.replaces_key, status: r.status, error: r.error, createdAt: r.created_at }));
+    },
+
+    saveReactUpload(r: ReactUploadRecord): void {
+      upsertUpload.run(r.uploadId, r.name, r.filePath, r.sha256, r.replacesKey, r.status, r.error, r.createdAt);
+    },
+
+    deleteReactUpload(uploadId: string): void {
+      deleteUpload.run(uploadId);
+    },
+
+    /** Ready (§6.5): ONE transaction upserts the react and deletes the upload row. */
+    finishReactUpload(uploadId: string, react: ReactRecord): void {
+      requireRevision(react.rev);
+      transaction(() => {
+        upsertReact.run(react.reactKey, react.reactId, react.name, react.ownerId, react.rev, react.deleted ? 1 : 0, react.renderer, react.staticPath, react.animationPath, react.sha256);
+        deleteUpload.run(uploadId);
+      });
     },
 
     /** Records the downloaded still of `reactKey` at `rev`; false when the row moved on (or is gone) meanwhile. */

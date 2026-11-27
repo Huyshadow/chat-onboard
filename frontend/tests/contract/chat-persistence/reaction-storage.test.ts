@@ -16,7 +16,7 @@ import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-stor
 import { openIndexedDbStore, type IndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
-import type { ConversationRecord, ReactRecord, ReactSet, StoredMessage } from '../../../src/shared/domain/chat-domain';
+import type { ConversationRecord, ReactRecord, ReactSet, ReactUploadRecord, StoredMessage } from '../../../src/shared/domain/chat-domain';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import { batch, msg } from './cases';
 
@@ -48,6 +48,10 @@ function sqlite(): Harness & { file: string } {
     myReacts: async (owner) => db.reactions.myReacts(owner),
     reactsRev: async () => db.reactions.reactsRev(),
     setReactStill: async (k, rev, path) => db.reactions.setReactStill(k, rev, path),
+    reactUploads: async () => db.reactions.reactUploads(),
+    saveReactUpload: async (r) => db.reactions.saveReactUpload(r),
+    deleteReactUpload: async (id) => db.reactions.deleteReactUpload(id),
+    finishReactUpload: async (id, react) => db.reactions.finishReactUpload(id, react),
     markReactionPlayed: async (c, s, rev) => db.reactions.markReactionPlayed(c, s, rev),
   };
   return {
@@ -85,6 +89,10 @@ async function indexeddb(): Promise<Harness> {
     myReacts: (owner) => current.myReacts(owner),
     reactsRev: () => current.reactsRev(),
     setReactStill: (k, rev, path) => current.setReactStill(k, rev, path),
+    reactUploads: () => current.reactUploads(),
+    saveReactUpload: (r) => current.saveReactUpload(r),
+    deleteReactUpload: (id) => current.deleteReactUpload(id),
+    finishReactUpload: (id, react) => current.finishReactUpload(id, react),
     markReactionPlayed: (c, s, rev) => current.markReactionPlayed(c, s, rev),
   };
   return {
@@ -126,6 +134,10 @@ async function dal(): Promise<Harness> {
     myReacts: (owner) => reaction().myReacts(owner),
     reactsRev: () => reaction().reactsRev(),
     setReactStill: (k, rev, path) => reaction().setReactStill(k, rev, path),
+    reactUploads: () => reaction().reactUploads(),
+    saveReactUpload: (r) => reaction().saveReactUpload(r),
+    deleteReactUpload: (id) => reaction().deleteReactUpload(id),
+    finishReactUpload: (id, react) => reaction().finishReactUpload(id, react),
     markReactionPlayed: (c, s, rev) => reaction().markReactionPlayed(c, s, rev),
   };
   return {
@@ -327,6 +339,22 @@ describe.each([
     ]);
     expect((await h.store.myReacts('alice')).map((r) => r.reactKey)).toEqual(['key-r2', 'key-r5']);
     expect(await h.store.myReacts('carol')).toEqual([]);
+  });
+
+  it('react uploads: newest first, updated in place, survive reopen; ready moves one into reacts', async () => {
+    const h = await setup();
+    const upload = (uploadId: string, createdAt: number, over: Partial<ReactUploadRecord> = {}): ReactUploadRecord => ({
+      uploadId, name: `N ${uploadId}`, filePath: `/kept/${uploadId}`, sha256: 'c'.repeat(64), replacesKey: null, status: 'uploading', error: null, createdAt, ...over,
+    });
+    await h.store.saveReactUpload(upload('u1', 10));
+    await h.store.saveReactUpload(upload('u2', 20, { replacesKey: 'key-r9' }));
+    await h.store.saveReactUpload(upload('u1', 10, { status: 'rejected', error: 'too_big', filePath: null }));
+    await h.reopen();
+    expect(await h.store.reactUploads()).toEqual([upload('u2', 20, { replacesKey: 'key-r9' }), upload('u1', 10, { status: 'rejected', error: 'too_big', filePath: null })]);
+    await h.store.finishReactUpload('u2', react('r9', { ownerId: 'me', rev: 2, staticPath: 'media/x' }));
+    await h.store.deleteReactUpload('u1');
+    expect(await h.store.reactUploads()).toEqual([]);
+    expect(await h.store.myReacts('me')).toEqual([react('r9', { ownerId: 'me', rev: 2, staticPath: 'media/x' })]);
   });
 
   it('the catalogue cursor is saved with its rows and survives reopen', async () => {

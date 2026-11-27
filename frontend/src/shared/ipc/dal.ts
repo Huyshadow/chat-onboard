@@ -1,4 +1,4 @@
-import type { ReceiptRow as DomainReceiptRow, ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactCount as DomainReactCount, ReactRecord as DomainReactRecord, ReactSaved as DomainReactSaved, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedUnsentRow, WriteOp as DomainWriteOp } from '../domain/chat-domain';
+import type { ReceiptRow as DomainReceiptRow, ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactCount as DomainReactCount, ReactRecord as DomainReactRecord, ReactUploadRecord as DomainReactUploadRecord, ReactSaved as DomainReactSaved, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedUnsentRow, WriteOp as DomainWriteOp } from '../domain/chat-domain';
 import { z } from 'zod';
 import { chatConversations, chatMessages, chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
 import { defineChannel } from './contract';
@@ -171,6 +171,23 @@ export const dalReacts = dalChannel('dal:reacts', z.undefined(), z.array(ReactRe
 // v1/5 catalogue (spec §6.5): "My reacts" through the owner index, the catalogue cursor, a downloaded still.
 export const dalMyReacts = dalChannel('dal:myReacts', z.object({ ownerId: UserId }).strict(), z.array(ReactRecord).max(MAX_DAL_REACTS));
 export const dalReactsRev = dalChannel('dal:reactsRev', z.undefined(), z.object({ rev: Revision }).strict());
+const ReactUploadRecord = z
+  .object({
+    uploadId: z.string().min(1).max(64),
+    name: z.string().min(1).max(64),
+    filePath: z.string().max(4096).nullable(),
+    sha256: Sha256Hex,
+    replacesKey: z.string().min(1).max(64).nullable(),
+    status: z.enum(['uploading', 'processing', 'rejected']),
+    error: z.string().max(64).nullable(),
+    createdAt: z.number().finite(),
+  })
+  .strict() satisfies z.ZodType<DomainReactUploadRecord>;
+export const dalReactUploads = dalChannel('dal:reactUploads', z.undefined(), z.array(ReactUploadRecord));
+export const dalSaveReactUpload = dalChannel('dal:saveReactUpload', ReactUploadRecord, z.object({ saved: z.literal(true) }).strict());
+export const dalDeleteReactUpload = dalChannel('dal:deleteReactUpload', z.object({ uploadId: z.string().min(1).max(64) }).strict(), z.object({ saved: z.literal(true) }).strict());
+export const dalFinishReactUpload = dalChannel('dal:finishReactUpload',
+  z.object({ uploadId: z.string().min(1).max(64), react: ReactRecord }).strict(), z.object({ saved: z.literal(true) }).strict());
 export const dalSetReactStill = dalChannel('dal:setReactStill',
   z.object({ reactKey: z.string().min(1).max(64), rev: Revision, staticPath: z.string().min(1).max(1024) }).strict(), z.object({ saved: z.boolean() }).strict());
 
@@ -226,7 +243,7 @@ export const DAL_CHAT_CHANNELS = [
   dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
   dalClaimWriter, dalWriteBatch, dalLoadUnsent, dalMaxClientMsgId,
   dalMessageReacts, dalMarkReactionPlayed, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
-  dalMyReacts, dalReactsRev, dalSetReactStill,
+  dalMyReacts, dalReactsRev, dalSetReactStill, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
 ] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];
 export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatKeptTitles, chatKeepTitles, chatSearch] as const;

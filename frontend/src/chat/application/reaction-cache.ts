@@ -1,4 +1,4 @@
-import type { ConversationRecord, MemberRecord, MessageReacts, ReactRecord } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, MessageReacts, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
 
 /**
  * What a device keeps beside the v1 ERD tables: a message's stored reactions and played revision, member names and the
@@ -29,4 +29,10 @@ export interface ReactionCache {
   reactsRev(): Promise<number>;
   /** Records a downloaded still for `reactKey` at `rev`; false when the stored row moved on meanwhile. */
   setReactStill(reactKey: string, rev: number, staticPath: string): Promise<boolean>;
+  /** My custom react uploads (ERD `react_uploads`), newest first. */
+  reactUploads(): Promise<ReactUploadRecord[]>;
+  saveReactUpload(row: ReactUploadRecord): Promise<void>;
+  deleteReactUpload(uploadId: string): Promise<void>;
+  /** Ready: ONE transaction upserts the react and deletes the upload row (§6.5). */
+  finishReactUpload(uploadId: string, react: ReactRecord): Promise<void>;
 }

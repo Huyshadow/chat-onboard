@@ -59,6 +59,7 @@ export interface ChatHost {
   onUploadProgress(listener: (progress: UploadProgress) => void): () => void;
   /** v1/4: what the Engine tells the Page's reaction lane (a REACT batch's ACK, a saved set, caught up, my message ACKed). */
   onReactEvent(listener: (event: ReactEventOut) => void): () => void;
+  onReactLibraryChanged(listener: () => void): () => void;
   /** The worker has no port into the DB process and wants one brokered. */
   onNeedDal(listener: () => void): () => void;
   reconnectNow(): void;
@@ -105,6 +106,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
   const changedEvents = createEmitter<number>(listenerFailed);
   const progressEvents = createEmitter<UploadProgress>(listenerFailed);
   const reactEvents = createEmitter<ReactEventOut>(listenerFailed);
+  const reactLibraryEvents = createEmitter<void>(listenerFailed);
   const linkEvents = createEmitter<boolean>(listenerFailed);
   const needDalEvents = createEmitter<void>(listenerFailed);
   const announceLink = (up: boolean) => linkEvents.emit(up);
@@ -205,6 +207,9 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
         return;
       case 'reactEvent':
         reactEvents.emit(m.event);
+        return;
+      case 'reactLibraryChanged':
+        reactLibraryEvents.emit();
         return;
       case 'reply':
         if (m.ok) settle(m.requestId, { ok: true, data: m.data });
@@ -326,6 +331,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
     onChanged: changedEvents.on,
     onUploadProgress: progressEvents.on,
     onReactEvent: reactEvents.on,
+    onReactLibraryChanged: reactLibraryEvents.on,
     onNeedDal: needDalEvents.on,
 
     reconnectNow() {

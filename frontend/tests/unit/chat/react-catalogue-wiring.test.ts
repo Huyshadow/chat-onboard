@@ -11,6 +11,7 @@ function fakeCatalogue(): ReactCatalogue & { need: ReturnType<typeof vi.fn> } {
   return {
     load: vi.fn(async () => undefined),
     sync: vi.fn(async () => undefined),
+    refresh: vi.fn(async () => undefined),
     need: vi.fn((_key: string) => undefined),
     onReady: () => () => undefined,
     rows: (): ReactRecord[] => [],

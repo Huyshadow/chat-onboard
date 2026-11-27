@@ -1,8 +1,8 @@
 import type { Logger } from '../platform/logger';
-import { conversationRecordOf, conversationTitleOf, reactViewOf, type MessageReacts, type StoredMessage } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, reactUploadViewOf, reactViewOf, type MessageReacts, type StoredMessage } from '../shared/domain/chat-domain';
 import type { OutboxEntry } from './application/persistence';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
-import { CHAT_PAGE } from '../shared/limits';
+import { CHAT_PAGE, MAX_REACT_BYTES, MAX_REACT_STILL_BYTES } from '../shared/limits';
 import { attachmentKind, MAX_UPLOAD_BYTES, mimeForName } from '../shared/media';
 import type { FromWorker, ToWorker } from '../shared/web-worker-protocol';
 import { AuthError } from './adapters/auth/auth-client';
@@ -20,7 +20,9 @@ import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
-import { createReactsClient } from './adapters/server/reacts-api';
+import { createCustomReactClient, createReactsClient } from './adapters/server/reacts-api';
+import { hashBlob, readBlobChunk } from './adapters/media/blob-chunks';
+import { sniffReact, stillPathOf } from './application/react-uploads';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import type { DifferencePort } from './application/chat-engine';
 import { HISTORY_PAGE } from './application/history-sync';
@@ -109,6 +111,7 @@ interface Holding {
 }
 
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
+
 
 
 /** G11: unsent rows sit below the sent ones, in client_msg_id order (fixed-width decimal ids: a longer one is later). */
@@ -533,6 +536,11 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         },
         (err: unknown) => log.warn('chat.titles_read_failed', { err }),
       );
+      // My custom react uploads still in flight or rejected (v1/5).
+      void store.reactUploads().then(
+        (rows) => { if (holding === h) post({ type: 'reactUploads', items: rows.map(reactUploadViewOf) }); },
+        (err: unknown) => log.warn('chat.react_uploads_read_failed', { err }),
+      );
       // The react catalogue kept from the last connect, so the picker lists it before (or without) a new one.
       void store.reacts().then(
         (rows) => {
@@ -570,6 +578,36 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         createDifference: (_raw, who) => (deps.createDifference ?? ((w) => createDifferenceClient({ base: '/api', ...w })))(who),
         // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
         createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who }),
+        createCustomReacts: (_raw, who) => createCustomReactClient({ base: '/api', ...who }),
+        // Custom react files are kept in IndexedDB until ready (Ruling R5: file_path = the blob key).
+        reactFiles: {
+          upload: async (row, base, _identity, signal) => {
+            const blobs = h.store;
+            if (!blobs || row.filePath === null) throw new Error('react upload: no kept file');
+            const send = async (blob: Blob, sha256: string, name: string) => {
+              const kind = sniffReact(new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
+              const mime = kind === 'png' ? 'image/png' : kind === 'gif' ? 'image/gif' : 'application/json';
+              const { mediaId } = await uploadFile({
+                file: { size: blob.size, sha256, mime, name: `${name}.${kind === 'lottie' ? 'json' : kind ?? 'bin'}`, purpose: 'react' },
+                api: makeMedia({ base, signal }), read: (range) => readBlobChunk(blob, range), signal,
+              });
+              return mediaId;
+            };
+            const file = await blobs.reactBlob(row.filePath);
+            if (!file) throw new Error('react upload: kept file is gone');
+            const mediaId = await send(file, row.sha256, 'react');
+            const still = await blobs.reactBlob(stillPathOf(row.filePath));
+            const stillMediaId = still ? await send(still, await hashBlob(still), 'still') : undefined;
+            signal.throwIfAborted();
+            return { mediaId, ...(stillMediaId && { stillMediaId }) };
+          },
+          discard: async (row) => {
+            if (row.filePath !== null) await h.store?.deleteReactBlobs([row.filePath, stillPathOf(row.filePath)]);
+          },
+        },
+        reactUploadsChanged: (rows) => {
+          if (holding === h) post({ type: 'reactUploads', items: rows.map(reactUploadViewOf) });
+        },
         onSignedOut: () => { void signOut(false, 'signedOut'); },
         attachments,
         log,
@@ -690,6 +728,42 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         const result = await application.execute({ op: 'markReactionPlayed', convId: action.convId, seq: action.seq, rev: action.rev });
         if ('played' in result && result.played) reply(true);
         else reply(false, 'Reactions are not available.');
+      } else if (action.type === 'reactUpload') {
+        const lane = h.resources?.reactUploads;
+        const blobs = h.store;
+        if (!lane || !blobs) { reply(false, 'Custom reacts are not available.'); return; }
+        const { file, name, still, replacesKey } = action;
+        let head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+        const kind = sniffReact(head);
+        if (kind === 'lottie' && (!still || still.size > MAX_REACT_STILL_BYTES ||
+          sniffReact(new Uint8Array(await still.slice(0, 16).arrayBuffer())) !== 'png')) {
+          head = new Uint8Array(0);
+        }
+        const metadata = { name, size: file.size, head, ...(replacesKey && { replacesKey }) };
+        if (file.size > MAX_REACT_BYTES || sniffReact(head) === null) {
+          await lane.add({ ...metadata, filePath: null, sha256: await hashBlob(new Blob()) });
+        } else {
+          const key = `react-${crypto.randomUUID()}`;
+          const sha256 = await hashBlob(file);
+          try {
+            await blobs.putReactBlob(key, file);
+            if (kind === 'lottie' && still) await blobs.putReactBlob(stillPathOf(key), still);
+            await lane.add({ ...metadata, filePath: key, sha256 });
+          } catch (err) {
+            await blobs.deleteReactBlobs([key, stillPathOf(key)]).catch(() => undefined);
+            throw err;
+          }
+        }
+        reply(true);
+      } else if (action.type === 'reactDismiss') {
+        await h.resources?.reactUploads?.dismiss(action.uploadId);
+        reply(true);
+      } else if (action.type === 'reactDelete') {
+        const lane = h.resources?.reactUploads;
+        if (!lane) { reply(false, 'Custom reacts are not available.'); return; }
+        await lane.deleteReact(action.reactKey);
+        await h.resources?.reactCatalogue?.sync().catch(() => undefined);
+        reply(true);
       } else if (action.type === 'retry') {
         const result = await application.execute({ op: 'retry', clientMsgId: action.clientMsgId });
         if ('retried' in result && result.retried) reply(true);

@@ -12,6 +12,10 @@ export const PORT_OPS: OpTable = {
   'chat:history': (req) => ({ op: 'history', convId: req.convId, older: req.older, ...(req.beforeSeq !== undefined && { beforeSeq: req.beforeSeq }) }),
   'chat:reactBatch': (req) => ({ op: 'reactBatch', convId: req.convId, items: req.items }),
   'chat:markReactionPlayed': (req) => ({ op: 'markReactionPlayed', convId: req.convId, seq: req.seq, rev: req.rev }),
+  'chat:reactUpload': (pick) => ({ op: 'reactUpload', pick }),
+  'chat:reactUploads': () => ({ op: 'reactUploads' }),
+  'chat:reactDismiss': ({ uploadId }) => ({ op: 'reactDismiss', uploadId }),
+  'chat:reactDelete': ({ reactKey }) => ({ op: 'reactDelete', reactKey }),
   'chat:discard': (req) => ({ op: 'discard', clientMsgId: req.clientMsgId }),
   'chat:retry': (req) => ({ op: 'retry', clientMsgId: req.clientMsgId }),
 };

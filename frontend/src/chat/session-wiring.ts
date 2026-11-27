@@ -5,16 +5,18 @@ import { createEngine, type Engine } from './adapters/server/engine';
 import type { ReactRecord } from '../shared/domain/chat-domain';
 import { wireReactCatalogue, type ReactCatalogueWiring } from './react-catalogue';
 import type { FromChat } from './adapters/port/port-protocol';
-import { SessionOpenUnavailable } from './application/session';
-import type { SessionIdentity, SessionResources } from './application/session-ports';
+import { SessionFailure, SessionOpenUnavailable } from './application/session';
+import type { SelectedReact, SessionIdentity, SessionResources } from './application/session-ports';
 import { MAX_DAL_UNSENT } from '../shared/limits';
 import { byClientMsgId, createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
 import type { SyncStorage } from './application/sync-storage';
 import type { ReactionCache } from './application/reaction-cache';
 import type { DifferencePort } from './application/chat-engine';
 import { createDifferenceClient } from './adapters/server/difference-api';
-import { createReactsClient, ReactsError, type ReactsApi } from './adapters/server/reacts-api';
+import { createCustomReactClient, createReactsClient, ReactsError, type ReactsApi } from './adapters/server/reacts-api';
 import { createReactCatalogue } from './application/react-catalogue';
+import { createReactUploads, type CustomReactApi, type PickedReact } from './application/react-uploads';
+import type { ReactUploadRecord } from '../shared/domain/chat-domain';
 import { mediaBaseUrl } from './adapters/media/base-url';
 import { createHistorySync } from './application/history-sync';
 import type { UploadCoordinationDeps, UploadManager } from './adapters/media/upload-coordination';
@@ -70,6 +72,20 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
   createDifference?(raw: string | undefined, who: { user: string; device: string }): DifferencePort | null;
   /** The react catalogue client per connection (default: HELLO_OK.media with the device token); the browser uses /api. */
   createReacts?(raw: string | undefined, who: { user: string; device: string }): ReactsApi | null;
+  /** POST /reacts/custom and DELETE /reacts/{key} per connection; the same base and identity as createReacts. */
+  createCustomReacts?(raw: string | undefined, who: { user: string; device: string }): CustomReactApi | null;
+  /**
+   * The platform's kept files of custom react uploads (desktop: paths; web: blob keys, Ruling R5): upload one with
+   * purpose "react" over this connection's media base (resumable), and forget it. Absent: no custom react uploads.
+   */
+  reactFiles?: {
+    upload(row: ReactUploadRecord, mediaBase: string, identity: SessionIdentity, signal: AbortSignal): Promise<{ mediaId: string; stillMediaId?: string }>;
+    discard(row: { filePath: string | null }): Promise<void>;
+    stage?(pick: SelectedReact, identity: SessionIdentity): Promise<PickedReact>;
+    saveStill?(identity: SessionIdentity, mediaId: string, bytes: Uint8Array): Promise<void>;
+  };
+  /** My react uploads changed (newest first). */
+  reactUploadsChanged?(rows: ReactUploadRecord[]): void;
   /** The react catalogue was saved from the server's answer: the whole stored catalogue, for the picker. */
   reactsChanged?(rows: ReactRecord[]): void;
   connect: Connect;
@@ -182,9 +198,19 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     let difference: DifferencePort | null = null;
     const makeReacts = deps.createReacts ?? ((raw: string | undefined, who: { user: string; device: string }) => {
       const base = mediaBaseUrl(raw);
-      return base === null ? null : createReactsClient({ base, ...who, token: deps.getToken });
+      const saveStill = deps.reactFiles?.saveStill;
+      return base === null ? null : createReactsClient({
+        base, ...who, token: deps.getToken,
+        ...(saveStill && { saveStill: (mediaId, bytes) => saveStill(identity, mediaId, bytes) }),
+      });
     });
     let reactsApi: ReactsApi | null = null;
+    const makeCustomReacts = deps.createCustomReacts ?? ((raw: string | undefined, who: { user: string; device: string }) => {
+      const base = mediaBaseUrl(raw);
+      return base === null ? null : createCustomReactClient({ base, ...who, token: deps.getToken });
+    });
+    let customApi: CustomReactApi | null = null;
+    let reactMediaBase: string | null = null;
     const reactsNow = (): ReactsApi => {
       if (!reactsApi) throw new ReactsError('unavailable', null);
       return reactsApi;
@@ -198,6 +224,31 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     });
     // Kept only when the store keeps the catalogue (both storage adapters do; test fakes may not).
     let reactWiring: ReactCatalogueWiring | null = null;
+    const offline = () => new ReactsError('unavailable', null);
+    const files = deps.reactFiles;
+    const reactLifetime = new AbortController();
+    const stage = files?.stage;
+    const reactUploads = files && isUploadStore(persistence)
+      ? createReactUploads({
+          store: persistence as unknown as Parameters<typeof createReactUploads>[0]['store'],
+          api: {
+            custom: (req) => (customApi ? customApi.custom(req) : Promise.reject(offline())),
+            remove: (key) => (customApi ? customApi.remove(key) : Promise.reject(offline())),
+          },
+          upload: (row) => (reactMediaBase !== null ? files.upload(row, reactMediaBase, identity, reactLifetime.signal) : Promise.reject(offline())),
+          discard: (row) => files.discard(row),
+          keepReadyStill: !files.saveStill,
+          newId: () => crypto.randomUUID(),
+          now,
+          log: deps.log,
+        })
+      : undefined;
+    reactUploads?.onChange(({ uploads, ready }) => {
+      if (!isCurrent()) return;
+      deps.reactUploadsChanged?.(uploads);
+      // The new react is in the store: the catalogue reads it so the picker lists it and a tap knows its id.
+      if (ready) void catalogue.refresh().then(() => catalogue.need(ready.reactKey)).catch(() => undefined);
+    });
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
     // After a too_far snapshot: the chats whose newest page loads once catch-up is done.
     let prefetchOwed: number[] | null = null;
@@ -256,6 +307,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           if (current) postStatus(current);
           // Chats opened before this connection could fetch their newest page (G7) ask again now.
           if (phase === 'online') void history.retry().catch(() => undefined);
+          // Custom react uploads interrupted by a restart or a drop continue (uploading) or re-post (processing).
+          if (phase === 'online') void reactUploads?.resume().catch(() => undefined);
           if (phase === 'online' && prefetchOwed) {
             const convIds = prefetchOwed;
             prefetchOwed = null;
@@ -316,6 +369,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         // Before onConnected: the engine's 'login'/'reconnect' getDifference uses this connection's base.
         difference = state === 'syncing' ? makeDifference(mediaUrl, { user, device }) : null;
         reactsApi = state === 'syncing' ? makeReacts(mediaUrl, { user, device }) : null;
+        customApi = state === 'syncing' ? makeCustomReacts(mediaUrl, { user, device }) : null;
+        reactMediaBase = state === 'syncing' && media ? media.wiring.mediaBase(mediaUrl) : null;
         // 'syncing' and 'online' come from the engine's phase; the client only knows the socket.
         if (state !== 'offline' && state !== 'connecting' && state !== 'syncing') return;
         conn.state = state;
@@ -369,10 +424,23 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         s.client.start();
         void postEngineReady();
       },
-      halt: () => { uploads.stop(); s.client.stop(); },
+      halt: () => { reactLifetime.abort(); uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
       front: () => engine.front(),
       history: (convId, older, beforeSeq) => (older ? history.older(convId, beforeSeq) : history.open(convId)),
+      ...(reactUploads && { reactUploads }),
+      reactCatalogue: catalogue,
+      ...(reactUploads && stage && { stageReact: async (pick: SelectedReact) => {
+        const kept = await stage(pick, identity);
+        try {
+          if (!isCurrent()) throw new SessionFailure('unavailable');
+          const { uploadId } = await reactUploads.add(kept);
+          return { uploadId };
+        } catch (err) {
+          if (kept.filePath !== null) await files.discard(kept).catch(() => undefined);
+          throw err;
+        }
+      } }),
       flush: () => store.flush(),
       dispose: () => { store.invalidate(); sources.clear(); },
     };
@@ -384,4 +452,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
 /** The session's persistence keeps the v1 react catalogue (both storage adapters do; test fakes may not). */
 function isCatalogueStore(x: unknown): boolean {
   return typeof x === 'object' && x !== null && 'upsertReacts' in x && 'reacts' in x && 'reactsRev' in x && 'setReactStill' in x;
+}
+
+function isUploadStore(x: unknown): boolean {
+  return typeof x === 'object' && x !== null && 'reactUploads' in x && 'saveReactUpload' in x && 'finishReactUpload' in x;
 }

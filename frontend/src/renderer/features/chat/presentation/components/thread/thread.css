@@ -604,3 +604,53 @@
 .chat-reactions-taps > span { display: inline-flex; align-items: center; gap: 4px; }
 @media (max-width: 480px) { .chat-dialog > .chat-reactions-body { grid-template-columns: 96px minmax(0, 1fr); } }
 .chat-reactions-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.chat-frame-menu[data-custom-tab] {
+  flex-wrap: wrap;
+  border-radius: 16px;
+}
+.chat-frame-tabs, .chat-react-upload-status {
+  width: 100%;
+  display: flex;
+  gap: 4px;
+}
+.chat-frame-menu .chat-frame-tabs button,
+.chat-frame-menu .chat-react-item-actions button,
+.chat-frame-menu .chat-react-upload-status button {
+  width: auto;
+  height: auto;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.chat-frame-menu .chat-frame-tabs button[aria-selected='true'],
+.chat-frame-menu .chat-react-item-actions button:hover:not(:disabled),
+.chat-frame-menu .chat-react-upload-status button:hover:not(:disabled) {
+  background: var(--surface-selected);
+}
+.chat-react-upload-status {
+  flex-direction: column;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.chat-react-upload-status > span {
+  overflow-wrap: anywhere;
+}
+.chat-custom-react {
+  width: min(400px, 100%);
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--popover-bg);
+  box-shadow: var(--shadow-popover);
+}
+.chat-custom-react form, .chat-custom-react label {
+  display: grid;
+  gap: 8px;
+}
+.chat-custom-react form { gap: 16px; }
+.chat-custom-react h2 { margin: 0; }
+.chat-custom-react-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

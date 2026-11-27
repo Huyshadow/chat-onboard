@@ -3,6 +3,7 @@ import { DotLottie } from '@lottiefiles/dotlottie-web';
 // dotlottie-web falls back to. `no-inline` keeps it a file even if the inline limit ever grows.
 import wasmUrl from '@lottiefiles/dotlottie-web/dotlottie-player.wasm?url&no-inline';
 import { createLottiePlayer } from './lottie-player';
+import type { StillMsg, WorkerReply } from './protocol';
 
 // A module worker started by ThorvgWorkerRenderer (`?worker&url` + Trusted Types, like the search worker).
 // Plain `DotLottie`, not `DotLottieWorker`: that one builds a blob: worker and fetches wasm from a CDN.
@@ -16,4 +17,50 @@ const player = createLottiePlayer({
   now: () => performance.now(),
 });
 
-self.onmessage = (event: MessageEvent<unknown>) => player.handle(event.data);
+const STILL_SIZE = 256;
+
+function renderStill({ data, id }: StillMsg): void {
+  const canvas = new OffscreenCanvas(STILL_SIZE, STILL_SIZE);
+  let animation: DotLottie | undefined;
+  let settled = false;
+
+  const reply = (result: WorkerReply) => {
+    if (settled) return;
+    settled = true;
+    try {
+      animation?.destroy();
+    } finally {
+      self.postMessage(result);
+    }
+  };
+  const fail = () => reply({ type: 'failed', id, reason: 'still-render' });
+
+  try {
+    const lottie = new DotLottie({
+      canvas, data, autoplay: false, loop: false,
+      renderConfig: { autoResize: false, freezeOnOffscreen: false, devicePixelRatio: 1 },
+    });
+    animation = lottie;
+    const draw = async () => {
+      try {
+        lottie.setFrame(0);
+        const png = await canvas.convertToBlob({ type: 'image/png' });
+        reply({ type: 'still', id, png });
+      } catch {
+        fail();
+      }
+    };
+    lottie.addEventListener('loadError', fail);
+    lottie.addEventListener('renderError', fail);
+    if (lottie.isLoaded) void draw();
+    else lottie.addEventListener('load', () => { void draw(); });
+  } catch {
+    fail();
+  }
+}
+
+self.onmessage = (event: MessageEvent<unknown>) => {
+  const msg = event.data as StillMsg | null;
+  if (msg?.type === 'still' && typeof msg.data === 'string') renderStill(msg);
+  else player.handle(event.data);
+};

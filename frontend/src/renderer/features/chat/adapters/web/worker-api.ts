@@ -106,7 +106,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         loadedList = null;
         const { messages: _flat, ...rest } = message.snapshot;
         // The catalogue comes in its own message; a snapshot never carries it, so it stays.
-        head = { ...rest, ...(head.reacts && { reacts: head.reacts }) };
+        head = { ...rest, ...(head.reacts && { reacts: head.reacts }), ...(head.reactUploads && { reactUploads: head.reactUploads }) };
         return;
       }
       case 'delta':
@@ -149,6 +149,9 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         return;
       case 'reacts':
         head = { ...head, reacts: message.items };
+        return;
+      case 'reactUploads':
+        head = { ...head, reactUploads: message.items };
         return;
       case 'receipts':
         receipts.set(message.convId, mergeReceipts(receipts.get(message.convId), message.receipts));

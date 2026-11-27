@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
-import type { ChatViewReact } from '@shared/domain/chat-view';
+import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import { reactionAsset } from '../reactions/reaction-assets';
 import { mediaUrl } from '../utils/attachment-display';
 
@@ -13,6 +13,18 @@ export const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
  * downloaded still from it.
  */
 export const FrameCatalogue = createContext<readonly ChatViewReact[] | undefined>(undefined);
+
+/**
+ * Custom reacts in the picker (spec §6.5): who I am (the "My reacts" tab lists my reacts) and what "+" does. Absent:
+ * no tabs, the picker lists the builtins only.
+ */
+export const CustomReacts = createContext<{
+  me: string;
+  uploads?: readonly ChatViewReactUpload[];
+  onAdd(replacesKey?: string): void;
+  onDismiss?(uploadId: string): void;
+  onDelete?(reactKey: string): void;
+} | null>(null);
 
 /** Where a custom react's still loads from: `media://` on the desktop (the default), `/api/media/…` in the browser. */
 export const ReactStillUrl = createContext<(mediaId: string) => string | null>(mediaUrl);

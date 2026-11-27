@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import { MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_BATCH_MAX } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '@shared/ipc/primitives';
-import { ReactEventWire, ReactTapWire } from '@shared/ipc/channels/chat';
+import { ReactEventWire, ReactFilePick, ReactTapWire } from '@shared/ipc/channels/chat';
 
 // main ↔ "DeskFlow Chat" utilityProcess. Both sides parse: the worker is a separate crash domain and
 // main treats its output like any other untrusted input.
@@ -11,6 +11,7 @@ export const ChatIdentity = z
   .object({
     user: ChatName,
     device: ChatName,
+    reactUploadDir: z.string().min(1).max(4096).optional(),
     // Loopback addresses only; the client starts at a device-specific one and fails over along the list.
     servers: z.array(z.object({ host: z.enum(['127.0.0.1', '::1']), port: z.number().int().min(1).max(65_535) }).strict()).min(1).max(8),
   })
@@ -51,6 +52,10 @@ export const ChatOp = z.discriminatedUnion('op', [
   // v1/4: one REACT batch of the Page's sender lane (≤ 12 taps of one chat, tap order, ids kept on a resend).
   z.object({ op: z.literal('reactBatch'), convId: ConvId, items: z.array(ReactTapWire).min(1).max(REACT_BATCH_MAX) }).strict(),
   z.object({ op: z.literal('markReactionPlayed'), convId: ConvId, seq: z.number().int().positive(), rev: z.number().int().positive() }).strict(),
+  z.object({ op: z.literal('reactUpload'), pick: ReactFilePick }).strict(),
+  z.object({ op: z.literal('reactUploads') }).strict(),
+  z.object({ op: z.literal('reactDismiss'), uploadId: z.uuid() }).strict(),
+  z.object({ op: z.literal('reactDelete'), reactKey: z.string().min(1).max(64) }).strict(),
   z.object({ op: z.literal('discard'), clientMsgId: ClientMsgId }).strict(),
   z.object({ op: z.literal('retry'), clientMsgId: ClientMsgId }).strict(),
   AttachOp,
@@ -104,6 +109,7 @@ export const FromChat = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tokenRequest'), id: z.number().int().positive() }).strict(),
   // v1/4: what the Engine tells the Page's reaction lane; main passes it on to the windows.
   z.object({ type: z.literal('reactEvent'), event: ReactEventWire }).strict(),
+  z.object({ type: z.literal('reactLibraryChanged') }).strict(),
   z.object({ type: z.literal('uploadProgress'), clientMsgId: ClientMsgId, done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict(),
   z
     .object({

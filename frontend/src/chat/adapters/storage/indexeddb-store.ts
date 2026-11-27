@@ -25,6 +25,7 @@ import {
   type MetaRow,
   type ReactRow,
   type UnsentFile,
+  type ReactUploadRow,
 } from './indexeddb-schema';
 
 export interface IndexedDbStoreDeps {
@@ -47,6 +48,10 @@ const isQuota = (err: unknown) => err instanceof DOMException && err.name === 'Q
 export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionCache & SyncStorage & UnsentStorage & {
   /** G6: the stored unread count of every conversation that has a view row. */
   unreadCounts(): Promise<Map<number, number>>;
+  /** v1/5 (Ruling R5): a custom react upload's file (and a Lottie still) kept by blob key until ready or dismissed. */
+  putReactBlob(key: string, blob: Blob): Promise<void>;
+  reactBlob(key: string): Promise<Blob | undefined>;
+  deleteReactBlobs(keys: string[]): Promise<void>;
   close(): void;
   /** Fires once when another connection (a newer tab, `deleteDatabase`) forces this one closed; never for our own `close()`. */
   onClosed(cb: () => void): () => void;
@@ -713,6 +718,52 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     async reactsRev() {
       const row = await read('meta', (s) => s.get('reactsRev') as IDBRequest<MetaRow | undefined>);
       return row?.k === 'reactsRev' ? row.v : 0;
+    },
+    async reactUploads() {
+      const rows = await read('reactUploads', (s) => s.getAll() as IDBRequest<ReactUploadRow[]>);
+      return rows.sort((a, b) => b.createdAt - a.createdAt || (a.uploadId < b.uploadId ? -1 : 1));
+    },
+    async saveReactUpload(row) {
+      await writeTx(['reactUploads'], (tx) => {
+        tx.objectStore('reactUploads').put({ ...row } satisfies ReactUploadRow);
+        return () => undefined;
+      });
+    },
+    async deleteReactUpload(uploadId) {
+      await writeTx(['reactUploads', 'reactUploadBlobs'], (tx) => {
+        tx.objectStore('reactUploads').delete(uploadId);
+        return () => undefined;
+      });
+    },
+    async finishReactUpload(uploadId, react) {
+      // Ready (§6.5): the react and the upload row's removal are ONE transaction.
+      await writeTx(['reacts', 'reactUploads'], (tx) => {
+        const store = tx.objectStore('reacts');
+        const get = store.get(react.reactKey) as IDBRequest<ReactRow | undefined>;
+        get.onsuccess = () => {
+          const old = get.result;
+          if (old && react.rev < old.rev) return;
+          store.put({ ...react, staticPath: old && old.sha256 === react.sha256 ? (old.staticPath ?? react.staticPath) : react.staticPath } satisfies ReactRow);
+        };
+        tx.objectStore('reactUploads').delete(uploadId);
+        return () => undefined;
+      });
+    },
+    /** Web (Ruling R5): the picked file (and a Lottie still) kept until the upload is ready, by blob key. */
+    async putReactBlob(key, blob) {
+      await writeTx(['reactUploadBlobs'], (tx) => {
+        tx.objectStore('reactUploadBlobs').put(blob, key);
+        return () => undefined;
+      });
+    },
+    reactBlob(key) {
+      return read('reactUploadBlobs', (s) => s.get(key) as IDBRequest<Blob | undefined>);
+    },
+    async deleteReactBlobs(keys) {
+      await writeTx(['reactUploadBlobs'], (tx) => {
+        for (const k of keys) tx.objectStore('reactUploadBlobs').delete(k);
+        return () => undefined;
+      });
     },
     async setReactStill(reactKey, rev, staticPath) {
       return writeTx(['reacts'], (tx) => {

@@ -121,6 +121,8 @@ export interface ChatViewSnapshot {
   unread?: Record<string, number>;
   /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */
   reacts?: ChatViewReact[];
+  /** v1/5: my custom react uploads still in flight or rejected; absent until the store has been read. */
+  reactUploads?: ChatViewReactUpload[];
 }
 
 /** What the page's send path hears from the engine (v1/2): ENGINE_READY, its end, and each chat's unsent count. */
@@ -141,4 +143,18 @@ export type ChatViewAction =
   | { type: 'reactBatch'; convId: number; items: ReactTap[] }
   /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */
   | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
+  /** v1/5: a custom react from a picked file (PNG / GIF / Lottie JSON ≤ 10 MB); a Lottie brings its still PNG. */
+  | { type: 'reactUpload'; file: File; name: string; still?: File; replacesKey?: string }
+  /** A rejected upload the user dismisses. */
+  | { type: 'reactDismiss'; uploadId: string }
+  /** Deletes a custom react of mine (it still draws on old messages). */
+  | { type: 'reactDelete'; reactKey: string }
   | { type: 'signOut' };
+
+/** One custom react upload of mine (ERD react_uploads) as the page lists it, newest first. */
+export interface ChatViewReactUpload {
+  uploadId: string;
+  name: string;
+  status: 'uploading' | 'processing' | 'rejected';
+  error: string | null;
+}

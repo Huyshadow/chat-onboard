@@ -1,11 +1,11 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, Fragment, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import { REACT_LONG_PRESS_MS } from '@shared/limits';
-import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
+import type { ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, hueOf } from '../utils/model';
 import { usePillSeen } from '../hooks/use-pill-seen';
-import { FrameCatalogue, ReactIcon } from './ReactIcon';
+import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 
 /**
@@ -14,12 +14,21 @@ import { ReactionLottie } from './ReactionLottie';
  */
 export const FRAME_REACTS = SEEDED_REACTS;
 
-interface FrameReact { id: string; key: string; label: string }
+interface FrameReact { id: string; key: string; label: string; custom?: boolean }
 
 const labelOf = (key: string) => key.charAt(0).toUpperCase() + key.slice(1);
 
 // The catalogue context lives with ReactIcon, which draws from it; re-exported for the hosts that provide it.
 export { FrameCatalogue } from './ReactIcon';
+
+/** "My reacts": my custom reacts that are not deleted, from the catalogue (the owner index on the device side). */
+function useMyReacts(me: string | null): readonly FrameReact[] {
+  const stored = useContext(FrameCatalogue);
+  return useMemo(
+    () => (me === null ? [] : (stored ?? []).filter((r) => r.ownerId === me && !r.deleted).map((r) => ({ id: r.id, key: r.key, label: r.name || r.key, custom: true }))),
+    [stored, me],
+  );
+}
 
 function useFrameReacts(): { list: readonly FrameReact[]; byId: ReadonlyMap<string, FrameReact> } {
   const stored = useContext(FrameCatalogue);
@@ -259,7 +268,11 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   // Each time the bar opens, every choice plays its hover clip once; a choice leaves this set when its play ends or
   // the pointer takes it over.
   const [intro, setIntro] = useState<ReadonlySet<string>>(() => new Set());
-  const { list } = useFrameReacts();
+  const { list: builtins } = useFrameReacts();
+  const custom = useContext(CustomReacts);
+  const mineList = useMyReacts(custom?.me ?? null);
+  const [tab, setTab] = useState<'all' | 'mine'>('all');
+  const list = tab === 'mine' ? mineList : builtins;
   const endIntro = (id: string) => setIntro((s) => {
     if (!s.has(id)) return s;
     const next = new Set(s);
@@ -325,45 +338,82 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
         </svg>}
       </button>
       {open && (
-        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-closing={launch !== null || undefined}>
+        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}>
+          {custom && (
+            <span role="tablist" aria-label="Reaction sets" className="chat-frame-tabs">
+              <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')}>All</button>
+              <button type="button" role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>My reacts</button>
+            </span>
+          )}
           {list.map((r) => (
-            <button key={r.id} type="button" role="menuitem" aria-label={r.label}
-              data-playing={playing === r.id || undefined}
-              data-holding={holding === r.id || undefined}
-              data-launch={launch === r.id || undefined}
-              onPointerEnter={() => { endIntro(r.id); setPlaying(r.id); }}
-              onPointerLeave={() => { cancelPress(); setPlaying(null); }}
-              onFocus={() => { endIntro(r.id); setPlaying(r.id); }} onBlur={() => setPlaying(null)}
-              onPointerDown={() => {
-                cancelPress();
-                setHolding(r.id);
-                press.current = setTimeout(() => {
-                  press.current = null;
-                  setHolding(null);
-                  setPlaying(null);
-                  onTap(r.key, 'big');
-                  onPlayed?.(r.key, 'big');
-                  // The bar gives way to the big play: the choice keeps growing as the bar fades (it takes no pointer
-                  // meanwhile, so the release's click lands on no choice), then it closes.
-                  setLaunch(r.id);
-                  closing.current = setTimeout(() => {
-                    closing.current = null;
-                    setLaunch(null);
-                    setOpen(false);
-                    trigger.current?.focus({ preventScroll: true });
-                  }, CLOSE_MS);
-                }, LONG_PRESS_MS);
-              }}
-              onPointerUp={cancelPress} onPointerCancel={cancelPress}
-              onClick={() => {
-                cancelPress();
-                onTap(r.key);
-                onPlayed?.(r.key, 'small');
-              }}>
-              <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
-                loop={playing === r.id} onDone={playing === r.id ? undefined : () => endIntro(r.id)} />
-            </button>
+            <Fragment key={r.id}>
+              <button type="button" role="menuitem" aria-label={r.label}
+                data-playing={playing === r.id || undefined}
+                data-holding={holding === r.id || undefined}
+                data-launch={launch === r.id || undefined}
+                onPointerEnter={() => { endIntro(r.id); setPlaying(r.id); }}
+                onPointerLeave={() => { cancelPress(); setPlaying(null); }}
+                onFocus={() => { endIntro(r.id); setPlaying(r.id); }} onBlur={() => setPlaying(null)}
+                onPointerDown={() => {
+                  cancelPress();
+                  setHolding(r.id);
+                  press.current = setTimeout(() => {
+                    press.current = null;
+                    setHolding(null);
+                    setPlaying(null);
+                    onTap(r.key, 'big');
+                    onPlayed?.(r.key, 'big');
+                    // The bar gives way to the big play: the choice keeps growing as the bar fades (it takes no pointer
+                    // meanwhile, so the release's click lands on no choice), then it closes.
+                    setLaunch(r.id);
+                    closing.current = setTimeout(() => {
+                      closing.current = null;
+                      setLaunch(null);
+                      setOpen(false);
+                      trigger.current?.focus({ preventScroll: true });
+                    }, CLOSE_MS);
+                  }, LONG_PRESS_MS);
+                }}
+                onPointerUp={cancelPress} onPointerCancel={cancelPress}
+                onClick={() => {
+                  cancelPress();
+                  onTap(r.key);
+                  onPlayed?.(r.key, 'small');
+                }}>
+                {r.custom
+                  ? <ReactIcon reactKey={r.key} size={24} />
+                  : <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
+                    loop={playing === r.id} onDone={playing === r.id ? undefined : () => endIntro(r.id)} />}
+              </button>
+              {tab === 'mine' && custom?.onDelete && (
+                <span className="chat-react-item-actions">
+                  <button type="button" aria-label={`Replace ${r.label}`} onClick={() => { setOpen(false); custom.onAdd(r.key); }}>Replace</button>
+                  <button type="button" aria-label={`Delete ${r.label}`} onClick={() => custom.onDelete?.(r.key)}>Delete</button>
+                </span>
+              )}
+            </Fragment>
           ))}
+          {custom && tab === 'mine' && (
+            <button type="button" role="menuitem" className="chat-react-add" aria-label="Add custom react" title="Add custom react"
+              onClick={() => {
+                setOpen(false);
+                custom.onAdd();
+              }}>+</button>
+          )}
+          {tab === 'mine' && !!custom?.uploads?.length && (
+            <span className="chat-react-upload-status" role="status">
+              {custom.uploads.map((upload) => (
+                <span key={upload.uploadId}>
+                  {upload.name} · {upload.status === 'uploading' ? 'Uploading' : upload.status === 'processing' ? 'Processing' : (
+                    upload.error === 'too_big' ? 'Larger than 10 MB' : upload.error === 'bad_format' ? 'Unsupported file format' : 'Upload rejected'
+                  )}
+                  {upload.status === 'rejected' && custom.onDismiss && (
+                    <button type="button" aria-label={`Dismiss ${upload.name}`} onClick={() => custom.onDismiss?.(upload.uploadId)}>Dismiss</button>
+                  )}
+                </span>
+              ))}
+            </span>
+          )}
           {mine && (
             // Zalo PC: a small round ✕ at the end of the bar, named by its tooltip.
             <button type="button" role="menuitem" className="chat-react-clear" aria-label="Remove my reactions" title="Remove my reactions"

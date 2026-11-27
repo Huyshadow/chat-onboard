@@ -46,6 +46,11 @@ export const chatReactEvent = defineEvent({
   payload: ReactEventWire,
 });
 
+export const chatReactLibraryChanged = defineEvent({
+  name: EVENTS.chatReactLibraryChanged,
+  payload: z.object({}).strict(),
+});
+
 /** Sent with webContents.postMessage so it can carry the port; null tells the preload to drop the one it has. */
 export const chatPort = defineEvent({
   name: EVENTS.chatPort,
@@ -58,4 +63,4 @@ export const dalPort = defineEvent({
   payload: z.object({ portId: z.uuid(), session: z.string().min(1).max(194) }).strict().nullable(),
 });
 
-export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatReactEvent, chatPort, dalPort] as const;
+export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatReactEvent, chatReactLibraryChanged, chatPort, dalPort] as const;

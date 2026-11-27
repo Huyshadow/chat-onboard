@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { CatalogueReact, ReactsApi } from '@chat/application/react-catalogue';
+import type { CustomReactApi } from '@chat/application/react-uploads';
 import { deviceIdentity, readCapped } from '../media/media-api';
 
 export type { CatalogueReact, CataloguePage, ReactsApi } from '@chat/application/react-catalogue';
@@ -59,6 +60,7 @@ export interface ReactsClientOptions {
   token?: () => Promise<string>;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  saveStill?(mediaId: string, bytes: Uint8Array): Promise<void>;
 }
 
 export const reactFromWire = (r: z.infer<typeof WireReact>): CatalogueReact => ({
@@ -134,7 +136,41 @@ export function createReactsClient(opts: ReactsClientOptions): ReactsApi {
         throw new ReactsError('unavailable', res.status);
       }
       if (!PNG_MAGIC.every((b, i) => bytes[i] === b)) throw new ReactsError('unavailable', res.status);
+      await opts.saveStill?.(react.staticPath.slice('media/'.length), bytes);
       return react.staticPath;
+    },
+  };
+}
+
+const CustomResult = z.union([
+  z.object({ status: z.literal('ready'), react_key: Key, rev: z.number().int().min(1), react: WireReact }),
+  z.object({ status: z.literal('rejected'), error: z.string().min(1).max(64) }),
+]);
+
+/** POST /reacts/custom and DELETE /reacts/{key} (spec §6.5, §8.14): what the upload lane calls. */
+export function createCustomReactClient(opts: ReactsClientOptions): CustomReactApi {
+  const { request, fail, json } = reactsRequester(opts);
+  return {
+    async custom(req) {
+      const body = JSON.stringify({
+        media_id: req.mediaId, name: req.name,
+        ...(req.replacesKey !== undefined && { replaces_key: req.replacesKey }),
+        ...(req.stillMediaId !== undefined && { still_media_id: req.stillMediaId }),
+      });
+      const res = await request('/reacts/custom', { method: 'POST', body });
+      if (res.status === 400 || res.status === 403 || res.status === 404) {
+        await res.body?.cancel();
+        return { status: 'rejected', error: KIND_BY_STATUS[res.status]! };
+      }
+      // 422 is an answer (rejected with a reason), not a failure.
+      if (!res.ok && res.status !== 422) return fail(res);
+      const out = await json(res, CustomResult);
+      return out.status === 'ready' ? { status: 'ready', react: reactFromWire(out.react) } : { status: 'rejected', error: out.error };
+    },
+    async remove(reactKey) {
+      const res = await request(`/reacts/${encodeURIComponent(reactKey)}`, { method: 'DELETE' });
+      if (!res.ok) return fail(res);
+      await res.body?.cancel();
     },
   };
 }

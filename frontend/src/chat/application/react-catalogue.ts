@@ -59,6 +59,8 @@ export interface ReactCatalogueDeps {
 export interface ReactCatalogue {
   /** Reads the stored catalogue (start of a session, before any connection); onReady hears it. */
   load(): Promise<void>;
+  /** Reads the stored catalogue again after someone else wrote it (an upload became ready); onReady hears it. */
+  refresh(): Promise<void>;
   /** Login / reconnect: the delta since the stored cursor, then every still that is missing. */
   sync(): Promise<void>;
   /** A message uses `reactKey`: look it up when unknown, download its still when missing. */
@@ -140,6 +142,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
 
   return {
     load: () => track(load()),
+    refresh: () => track(refresh()),
 
     async sync() {
       await load();

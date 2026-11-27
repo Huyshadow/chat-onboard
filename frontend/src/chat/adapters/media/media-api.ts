@@ -132,7 +132,7 @@ function buildClient(opts: BrowserMediaClientOptions, identity: () => Promise<Re
       const res = await request('/media', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ size: meta.size, sha256: meta.sha256, mime: meta.mime, name: meta.name }),
+        body: JSON.stringify({ size: meta.size, sha256: meta.sha256, mime: meta.mime, name: meta.name, ...(meta.purpose && { purpose: meta.purpose }) }),
       });
       const created = await json(res, Created);
       return { mediaId: created.media_id, chunkSize: created.chunk_size };

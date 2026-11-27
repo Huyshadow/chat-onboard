@@ -1,6 +1,6 @@
 // The browser chat store's IndexedDB layout. A version bump wipes the old database, no migration.
 
-import type { ConversationRecord, MemberRecord, ReactRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, ReactRecord, ReactUploadRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
 
 /** v9 (v1/5a): `reacts` keyed by reactKey with the `ownerId` index ("My reacts"); v8 (v1/4) re-keyed `messageReacts`; v7 (v1/3) dropped `convs.readSeq`. */
 export const CHAT_DB_VERSION = 9;
@@ -69,6 +69,8 @@ export type ConversationRow = ConversationRecord;
 
 export type ReactRow = ReactRecord;
 
+export type ReactUploadRow = ReactUploadRecord;
+
 /** v5 `account_store`: one row per database. `pts` only goes up; `serverOffset` is the server clock minus the device clock, in ms. */
 export interface AccountRow {
   userId: string;
@@ -115,6 +117,9 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   db.createObjectStore('meta', { keyPath: 'k' });
   db.createObjectStore('conversations', { keyPath: 'convId' });
   db.createObjectStore('reacts', { keyPath: 'reactKey' }).createIndex('ownerId', 'ownerId');
+  // v9: custom react uploads (ERD react_uploads) and their kept files until ready (Ruling R5: file_path = a blob key).
+  db.createObjectStore('reactUploads', { keyPath: 'uploadId' });
+  db.createObjectStore('reactUploadBlobs');
   db.createObjectStore('messageReacts', { keyPath: ['convId', 'serverId', 'userId', 'reactKey'] });
   db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
   db.createObjectStore('accountStore', { keyPath: 'userId' });

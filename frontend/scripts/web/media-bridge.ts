@@ -38,7 +38,9 @@ const ROUTE = new RegExp(`^/api/media(?:/(?<id>${UUID})(?:/(?:(?<action>status|c
 /** The statuses the media client maps to a kind of its own; anything else the service says is "unavailable" (503). */
 const KIND: Record<number, MediaErrorKind> = { 400: 'bad_request', 404: 'not_found', 409: 'conflict', 413: 'too_large', 416: 'range', 422: 'rejected' };
 
-const Start = z.object({ size: z.number().int().positive(), sha256: z.string(), mime: z.string(), name: z.string() });
+const Start = z.object({ size: z.number().int().positive(), sha256: z.string(), mime: z.string(), name: z.string(), purpose: z.literal('react').optional() });
+/** v1/5: a custom react file (proto.MaxReactBytes). */
+const MAX_REACT_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 interface Identity {
   /** What the upstream call carries: the session's user and device, and its access token. */
@@ -135,6 +137,36 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
     res.end(text);
   }
 
+  /**
+   * v1/5: POST /reacts/custom and DELETE /reacts/{key}, with the session's identity. A 422 is an answer (rejected, with
+   * its reason), so its body passes on like a 200's.
+   */
+  async function reactWrite(req: http.IncomingMessage, res: http.ServerResponse, path: string, method: 'POST' | 'DELETE', cookies: BridgeRequest) {
+    if (deps.base === null) return send(res, unavailable());
+    const who = await identify(cookies);
+    if ('status' in who) return send(res, who);
+    let body: string | undefined;
+    if (method === 'POST') {
+      const raw = await readBody(req, MAX_START_BYTES);
+      if (raw === null) return tooLarge(res, who.cookies);
+      body = raw.toString('utf8');
+    }
+    const up = await call(res, path, { method, headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...who.headers }, ...(body !== undefined && { body }) }, MEDIA_TIMEOUT_MS);
+    if (up === null) return send(res, unavailable(who.cookies));
+    if (up.status === 422 || up.status === 403) {
+      const text = await readCapped(up, MAX_JSON_REPLY).catch(() => null);
+      if (who.cookies.length > 0) res.setHeader('Set-Cookie', who.cookies);
+      res.writeHead(up.status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(text ?? '{}');
+      return;
+    }
+    if (up.status === 401) {
+      await up.body?.cancel();
+      return send(res, fail(401, 'session_ended', who.cookies));
+    }
+    return relay(res, up, who.cookies);
+  }
+
   async function putChunk(req: http.IncomingMessage, res: http.ServerResponse, path: string, who: Identity) {
     const sha = req.headers['x-chunk-sha256'];
     if (typeof sha !== 'string' || !SHA256.test(sha)) return send(res, fail(400, 'bad_request', who.cookies));
@@ -206,7 +238,7 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
         let meta: z.ZodSafeParseResult<z.infer<typeof Start>>;
         try { meta = Start.safeParse(JSON.parse(raw.toString('utf8'))); } catch { return send(res, fail(400, 'bad_request', who.cookies)); }
         if (!meta.success) return send(res, fail(400, 'bad_request', who.cookies));
-        if (meta.data.size > MAX_UPLOAD_BYTES) return send(res, fail(413, 'too_large', who.cookies));
+        if (meta.data.size > MAX_UPLOAD_BYTES || (meta.data.purpose === 'react' && meta.data.size > MAX_REACT_UPLOAD_BYTES)) return send(res, fail(413, 'too_large', who.cookies));
         return relay(res, await call(res, '/media', { method: 'POST', headers: { 'Content-Type': 'application/json', ...who.headers }, body: JSON.stringify(meta.data) }, MEDIA_TIMEOUT_MS), who.cookies);
       }
       if (n !== undefined) return putChunk(req, res, `/media/${id}/chunks/${Number(n)}`, who);
@@ -226,8 +258,11 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
         const since = target.searchParams.get('since_rev') ?? '0';
         const keys = target.searchParams.get('keys');
         if (DIGITS.test(since) && (keys === null || REACT_KEYS.test(keys))) path = `/reacts?since_rev=${Number(since)}${keys === null ? '' : `&keys=${keys}`}`;
+      } else if (route === '/api/reacts/custom' && req.method === 'POST') {
+        return reactWrite(req, res, '/reacts/custom', 'POST', cookies);
       } else if (route.startsWith('/api/reacts/')) {
         const key = route.slice('/api/reacts/'.length);
+        if (req.method === 'DELETE') return REACT_KEY.test(key) ? reactWrite(req, res, `/reacts/${key}`, 'DELETE', cookies) : send(res, fail(400, 'bad_request'));
         if (REACT_KEY.test(key)) path = `/reacts/${key}`;
       } else if (route === '/api/history') {
         const conv = target.searchParams.get('conv_id') ?? '';

@@ -1,4 +1,5 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
+import { MAX_REACT_STILL_BYTES } from '@shared/limits';
 import { WorkerReply, type WorkerRequest } from './protocol';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererOptions, RendererStats } from './renderer';
 // `?worker&url`, as in search-client.ts: the only syntax Vite bundles a worker for that still lets the URL go
@@ -6,6 +7,41 @@ import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererOpt
 import animationWorkerUrl from './reaction-lottie.worker.ts?worker&url';
 
 const startAnimationWorker = () => new Worker(trustedWorkerUrl(animationWorkerUrl), { type: 'module' });
+
+export async function renderLottieStill(file: File, signal: AbortSignal): Promise<File> {
+  const data = await file.text();
+  signal.throwIfAborted();
+  const worker = startAnimationWorker();
+  const png = await new Promise<Blob>((resolve, reject) => {
+    const finish = (result: Blob | Error) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+      if (result instanceof Blob) resolve(result);
+      else reject(result);
+    };
+    const fail = () => finish(new Error('Lottie still rendering failed'));
+    const abort = () => finish(new DOMException('Rendering canceled', 'AbortError'));
+    const timer = setTimeout(fail, 10_000);
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.onmessage = ({ data }: MessageEvent<unknown>) => {
+      const reply = WorkerReply.safeParse(data);
+      if (reply.success && reply.data.type === 'still') finish(reply.data.png);
+      else fail();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      worker.postMessage({ type: 'still', id: 1, data } satisfies WorkerRequest);
+    } catch {
+      fail();
+    }
+  });
+  if (png.type !== 'image/png' || png.size === 0 || png.size > MAX_REACT_STILL_BYTES) {
+    throw new Error('Invalid Lottie still PNG');
+  }
+  return new File([png], file.name.replace(/\.json$/i, '') + '.png', { type: 'image/png' });
+}
 
 const SMALL_CAP = 40;
 // How long a stopped play waits for the worker's `ended` (its real frames/ms) before reporting zeros.
@@ -161,6 +197,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
         const parsed = WorkerReply.safeParse(event.data);
         if (!parsed.success) return;
         const reply = parsed.data;
+        if (reply.type === 'still') return;
         const stopping = this.stopping.get(reply.id);
         if (stopping?.worker === started) {
           if (reply.type === 'ended') stopping.finish(reply.frames, reply.ms);

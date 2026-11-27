@@ -1,6 +1,6 @@
 import { z } from 'zod/mini';
 import type { ReactEvent, ReactTap } from './domain/chat-domain';
-import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
+import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
 import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_BATCH_MAX } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
@@ -51,6 +51,14 @@ const WorkerAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('discard'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('reactBatch'), convId: Id, items: z.array(ReactTapMsg).check(z.minLength(1), z.maxLength(REACT_BATCH_MAX)) }),
   z.object({ type: z.literal('markReactionPlayed'), convId: Id, seq: Id, rev: Id }),
+  // v1/5 custom reacts: the size and type are the Worker's to check (and refuse with a reason row), like sendFile.
+  z.object({
+    type: z.literal('reactUpload'), name: Text(64), replacesKey: z.optional(Text(64)),
+    file: z.custom<File>((v) => v instanceof Blob && 'name' in v && typeof v.name === 'string' && v.name.length <= 255 && Number.isSafeInteger(v.size)),
+    still: z.optional(z.custom<File>((v) => v instanceof Blob && Number.isSafeInteger(v.size))),
+  }),
+  z.object({ type: z.literal('reactDismiss'), uploadId: Text(64) }),
+  z.object({ type: z.literal('reactDelete'), reactKey: Text(64) }),
   z.object({ type: z.literal('signOut') }),
 ]);
 
@@ -105,8 +113,10 @@ export type FromWorker =
   | { type: 'reactEvent'; event: ReactEvent }
   // The chat list rows kept from the account service's last answer, sent once the store is open.
   | { type: 'titles'; items: ConversationTitleRow[] }
-  // The stored react catalogue, sent once the store is open and again whenever the server's REACTS_RESULT is saved.
+  // The stored react catalogue, sent once the store is open and again whenever it changes (GET /reacts, a lookup, a still).
   | { type: 'reacts'; items: ChatViewReact[] }
+  // v1/5: my custom react uploads (newest first), whenever one is added, moves on, is rejected or becomes ready.
+  | { type: 'reactUploads'; items: ChatViewReactUpload[] }
   // The shown conversation's receipts changed (or were first known).
   | { type: 'receipts'; convId: number; receipts: ChatViewReceipts | null }
   // Unread counts changed (a message came, or a device read up to it); the whole map, only conversations above zero.
@@ -133,6 +143,12 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reactEvent'), event: ReactEventMsg }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('reacts'), items: WebReacts }),
+  z.object({
+    type: z.literal('reactUploads'),
+    items: z.array(z.object({
+      uploadId: Text(64), name: Text(64), status: z.enum(['uploading', 'processing', 'rejected']), error: z.nullable(z.string().check(z.maxLength(64))),
+    })),
+  }),
   z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
   z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))) }),
   z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, messages: z.array(WebMessage).check(z.maxLength(CHAT_PAGE)), more: z.boolean() }),

@@ -39,7 +39,7 @@ CREATE TABLE outbox (client_msg_id TEXT PRIMARY KEY, conv_id INTEGER NOT NULL, b
   state TEXT NOT NULL, attachment_enc BLOB, media_id TEXT, position INTEGER NOT NULL);
 CREATE TABLE ids (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE drafts (conv_id INTEGER PRIMARY KEY, text_enc BLOB NOT NULL);`;
-const V11_TABLES = ['account_store', 'conv_receipts', 'conv_state', 'conversations', 'drafts', 'file_meta', 'members', 'message_reacts', 'messages', 'reacts'];
+const V11_TABLES = ['account_store', 'conv_receipts', 'conv_state', 'conversations', 'drafts', 'file_meta', 'members', 'message_reacts', 'messages', 'react_uploads', 'reacts'];
 const tables = (raw: DatabaseSync) => (raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
 function newDir() { const dir = mkdtempSync(join(tmpdir(), 'chat-schema-')); dirs.push(dir); return join(dir, 'chat.db'); }
 /** An old-version file with sealed history, an outbox row and a draft: all of it must be gone after open. */
@@ -150,6 +150,9 @@ describe('SQLite schema v11', () => {
       expect(cols('reacts').map((c) => [c.name, c.notnull, c.pk])).toEqual([
         ['react_key', 1, 1], ['static_path', 0, 0], ['animation_path', 0, 0], ['owner_id', 0, 0], ['name', 1, 0], ['rev', 1, 0],
         ['deleted', 1, 0], ['renderer', 1, 0], ['sha256', 1, 0], ['react_id', 1, 0],
+      ]);
+      expect(cols('react_uploads').map((c) => [c.name, c.notnull, c.pk])).toEqual([
+        ['upload_id', 1, 1], ['name', 1, 0], ['file_path', 0, 0], ['sha256', 1, 0], ['replaces_key', 0, 0], ['status', 1, 0], ['error', 0, 0], ['created_at', 1, 0],
       ]);
       expect(raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'reacts_owner'").get()).toEqual({ sql: 'CREATE INDEX reacts_owner ON reacts (owner_id)' });
       expect(() => raw.exec("INSERT INTO messages (conv_id, sender, sender_device_id, client_msg_id, status, body_enc, ts) VALUES (1, 'a', 'd', '1', 'queued', x'00', 1)")).toThrow(/CHECK/);

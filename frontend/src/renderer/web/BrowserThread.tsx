@@ -3,7 +3,8 @@ import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
 import type { PageReacts } from '../features/chat/application/page-reacts';
-import { FrameCatalogue } from '../features/chat/presentation/components/FramePicker';
+import { CustomReactControls } from '../features/chat/presentation/components/CustomReactControls';
+import type { CustomReactSubmit } from '../features/chat/presentation/components/CustomReactDialog';
 import { ReactStillUrl } from '../features/chat/presentation/components/ReactIcon';
 import { ComposerView } from '../features/chat/presentation/components/thread/ComposerView';
 import { LoadOlder } from '../features/chat/presentation/components/thread/LoadOlder';
@@ -105,6 +106,10 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
     onMediaLoad: scroll.onMediaLoad,
   }), [scroll, reacts]);
 
+  const submitReact = useCallback((pick: CustomReactSubmit) => latestAct.current({ type: 'reactUpload', ...pick }), []);
+  const dismissReact = useCallback((uploadId: string) => void latestAct.current({ type: 'reactDismiss', uploadId }), []);
+  const deleteReact = useCallback((reactKey: string) => void latestAct.current({ type: 'reactDelete', reactKey }), []);
+
   function onPick(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     // So the same file can be picked again, after a refusal or a discard.
@@ -122,21 +127,22 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
     <section className="chat-conv" aria-label="Conversation">
       <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
       <ReactStillUrl.Provider value={webMediaUrl}>
-      <FrameCatalogue.Provider value={snapshot.reacts}>
-        <MessageList
-          messages={messages}
-          receipts={snapshot.receipts ?? null}
-          seenBy={kind === 'direct' ? title : null}
-          actions={actions}
-          progress={progress}
-          busy={busy}
-          showSenders={kind !== 'direct'}
-          emptyText="No messages yet. Say hello!"
-          listRef={list}
-          onScroll={scroll.onScroll}
-          extra={older?.has === true && <LoadOlder root={list} onLoad={onLoadOlder} />}
-        />
-      </FrameCatalogue.Provider>
+        <CustomReactControls key={snapshot.user} me={snapshot.user} catalogue={snapshot.reacts} uploads={snapshot.reactUploads}
+          submit={submitReact} dismiss={dismissReact} remove={deleteReact}>
+          <MessageList
+            messages={messages}
+            receipts={snapshot.receipts ?? null}
+            seenBy={kind === 'direct' ? title : null}
+            actions={actions}
+            progress={progress}
+            busy={busy}
+            showSenders={kind !== 'direct'}
+            emptyText="No messages yet. Say hello!"
+            listRef={list}
+            onScroll={scroll.onScroll}
+            extra={older?.has === true && <LoadOlder root={list} onLoad={onLoadOlder} />}
+          />
+        </CustomReactControls>
       </ReactStillUrl.Provider>
       <div className="chat-dock">
         {pickError && <p role="alert">{pickError}</p>}
