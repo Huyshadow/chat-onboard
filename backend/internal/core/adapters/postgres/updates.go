@@ -461,7 +461,7 @@ func readInfos(ctx context.Context, tx pgx.Tx, user string, convs []int64) (map[
 		return out, nil
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT conv_id, read_id, COALESCE((extract(epoch FROM read_at) * 1000)::bigint, 0)
+		SELECT conv_id, read_id, COALESCE(floor(extract(epoch FROM read_at) * 1000)::bigint, 0)
 		  FROM conv_members WHERE user_id = $1 AND conv_id = ANY ($2)`, user, convs)
 	if err != nil {
 		return nil, err
@@ -490,6 +490,7 @@ func (p *Pool) AppendRead(ctx context.Context, user string, conv, upTo int64, at
 		return false, chat.UserPts{}, err
 	}
 	defer tx.Rollback(ctx)
+	at = at.Truncate(time.Millisecond) // read_at travels in ms everywhere
 	tag, err := tx.Exec(ctx, `
 		UPDATE conv_members
 		   SET read_id = $3, delivered_id = GREATEST(delivered_id, $3), read_at = GREATEST(read_at, $4)

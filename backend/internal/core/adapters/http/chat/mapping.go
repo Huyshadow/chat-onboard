@@ -22,12 +22,12 @@ func MessageToContract(m chat.Message) proto.Message {
 
 // ReceiptToContract maps one receipt cursor pair.
 func ReceiptToContract(r chat.ReceiptState) proto.ReceiptMsg {
-	return proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID}
+	return proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID, ReadAt: r.ReadAt}
 }
 
 // ReceiptToDomain is the inverse of ReceiptToContract.
 func ReceiptToDomain(r proto.ReceiptMsg) chat.ReceiptState {
-	return chat.ReceiptState{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID}
+	return chat.ReceiptState{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID, ReadAt: r.ReadAt}
 }
 
 // ReceiptsToContract maps a snapshot, keeping nil as nil (the field is omitted when empty).

@@ -171,6 +171,14 @@ func (s *session) enqueueAckBatch(a proto.AckBatchMsg) {
 	}
 }
 
+// enqueueReadAck queues a READ_ACK (v1/3) and then records its pts as the device's own, like
+// enqueueAckBatch: the reading device gets its read update in this frame, never as a push, so
+// the reorder buffer must not wait for it. A control frame: never dropped for SYNC_NEEDED (F5).
+func (s *session) enqueueReadAck(a proto.ReadAckMsg) {
+	s.enqueue(proto.ReadAck, a)
+	s.own(a.Pts, a.PtsCount)
+}
+
 // own records that the device got the update at pts through its own ACK (the sending device gets
 // no push of its own message), so the reorder buffer does not wait for a push that never comes.
 func (s *session) own(pts, count int64) {

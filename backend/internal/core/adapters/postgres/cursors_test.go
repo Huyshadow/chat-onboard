@@ -20,7 +20,7 @@ func resetCursors(t *testing.T, st fixture, conv int64, d, r int64, users ...str
 	set := func(d, r int64) {
 		for _, u := range users {
 			if _, err := st.pgx.Exec(context.Background(),
-				`UPDATE conv_members SET delivered_id = $3, read_id = $4 WHERE conv_id = $1 AND user_id = $2`,
+				`UPDATE conv_members SET delivered_id = $3, read_id = $4, read_at = NULL WHERE conv_id = $1 AND user_id = $2`,
 				conv, u, d, r); err != nil {
 				t.Errorf("reset cursors of %s in conv %d: %v", u, conv, err)
 			}

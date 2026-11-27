@@ -25,11 +25,11 @@ func TestCursorQueueIsBounded(t *testing.T) {
 	busyFlusher(sess, "/read", 0) // The existing flusher is waiting on a core call.
 	srv := New(Config{})
 	for conv := int64(1); conv <= 20_000; conv++ {
-		body, err := json.Marshal(proto.ReadMsg{ConvID: conv, UpToSeq: 1})
+		body, err := json.Marshal(proto.ReadMsg{ConvID: conv, UpTo: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv.queueCursor(context.Background(), sess, "/read", body)
+		srv.queueRead(context.Background(), sess, body)
 	}
 	if got := sess.cursors.Len(); got > sessionQueue {
 		t.Fatalf("queued %d distinct cursors while the flusher was blocked; socket budget is %d", got, sessionQueue)
@@ -51,7 +51,7 @@ func TestCursorQueueCoalescesAtCapacity(t *testing.T) {
 		sess.cursors.Add(appsession.CursorKey{Path: "/read", Conv: conv}, 1, neverDead)
 	}
 	srv := New(Config{})
-	srv.queueCursor(context.Background(), sess, "/read", []byte(`{"conv_id":1,"up_to_seq":99}`))
+	srv.queueRead(context.Background(), sess, []byte(`{"conv_id":1,"up_to":99}`))
 	if got, _ := sess.cursors.Pending(appsession.CursorKey{Path: "/read", Conv: 1}); got != 99 {
 		t.Fatalf("coalesced cursor = %d, want 99", got)
 	}

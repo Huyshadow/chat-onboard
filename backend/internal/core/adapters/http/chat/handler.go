@@ -173,12 +173,12 @@ func validSend(in proto.SendItem) bool {
 	return false
 }
 
-// cursorRequest decodes a READ or DELIVERED body and identifies the caller. ok=false means an
-// error was already written. Authorization and the clamp of up_to_seq to the last real seq are
-// the receipt service's.
+// cursorRequest decodes a READ body and identifies the caller. ok=false means an error was
+// already written. Authorization and the clamp of up_to to the last server_id are the receipt
+// service's.
 func (rt *Handler) cursorRequest(w http.ResponseWriter, r *http.Request) (caller identitydom.Caller, in proto.ReadMsg, ok bool) {
 	user, device, ok := identity(r)
-	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 || in.UpToSeq < 0 {
+	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 || in.UpTo < 0 {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return caller, in, false
 	}
@@ -205,7 +205,7 @@ func (rt *Handler) handleRead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := rt.cfg.Receipts.Read(r.Context(), caller, in.ConvID, in.UpToSeq)
+	res, err := rt.cfg.Receipts.Read(r.Context(), caller, in.ConvID, in.UpTo)
 	if err != nil {
 		cursorAnswer(w, err)
 		return
@@ -213,13 +213,29 @@ func (rt *Handler) handleRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, proto.ReadAckMsg{ConvID: in.ConvID, UpTo: res.UpTo, Pts: res.Pts, PtsCount: res.PtsCount})
 }
 
-// handleDelivered moves the user's delivered cursor (DELIVERED, ZL-M4).
+// handleDelivered moves the caller's delivered cursor in every chat of one DELIVERED (v1/3):
+// 1..50 items (else 400 bad_request, nothing moves), 204 once stored, 503 retry otherwise.
 func (rt *Handler) handleDelivered(w http.ResponseWriter, r *http.Request) {
-	caller, in, ok := rt.cursorRequest(w, r)
-	if !ok {
+	user, device, ok := identity(r)
+	var in proto.DeliveredMsg
+	if !ok || httpx.DecodeBody(r, &in) != nil || len(in.Items) == 0 || len(in.Items) > proto.MaxDeliveredItems {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	cursorAnswer(w, rt.cfg.Receipts.Delivered(r.Context(), caller, in.ConvID, in.UpToSeq))
+	items := make([]appchat.DeliveredItem, len(in.Items))
+	for i, it := range in.Items {
+		if it.ConvID <= 0 || it.UpTo < 0 {
+			writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+			return
+		}
+		items[i] = appchat.DeliveredItem{ConvID: it.ConvID, UpTo: it.UpTo}
+	}
+	err := rt.cfg.Receipts.DeliveredMany(r.Context(), identitydom.Caller{User: user, Device: device}, items)
+	if errors.Is(err, appchat.ErrBadRequest) {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	}
+	cursorAnswer(w, err)
 }
 
 // handleHello answers the CS's POST /hello for a device that just sent HELLO (v5, spec §10 F3):

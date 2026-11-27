@@ -250,7 +250,7 @@ func TestReadIsClamped(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
 	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "r-1", Body: "hi"}, nil)
-	post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1e18}, nil)
+	post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpTo: 1e18}, nil)
 	if got := e.readCursor(t, "bob", 1); got != 1 {
 		t.Fatalf("bob's read cursor = %d, want clamped to 1", got)
 	}

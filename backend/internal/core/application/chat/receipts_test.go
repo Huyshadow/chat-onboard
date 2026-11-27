@@ -25,7 +25,7 @@ type fakeCursors struct {
 	markCalled int
 }
 
-func (f *fakeCursors) MoveReceipts(_ context.Context, _ string, _, delivered, read int64) (appchat.CursorMove, error) {
+func (f *fakeCursors) MoveReceipts(_ context.Context, _ string, _, delivered, read, _ int64) (appchat.CursorMove, error) {
 	f.moveCalls = append(f.moveCalls, [2]int64{delivered, read})
 	return f.moved, f.moveErr
 }

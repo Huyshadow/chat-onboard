@@ -32,6 +32,10 @@ func (c *Conn) onFrame(typ proto.Type, body []byte) {
 		var s proto.SyncNeededMsg
 		json.Unmarshal(body, &s)
 		c.h.Handle(application.SyncNeeded{Pts: s.Pts})
+	case proto.ReadAck:
+		var a proto.ReadAckMsg
+		json.Unmarshal(body, &a)
+		c.h.Handle(application.ReadAcked{ConvID: a.ConvID, UpTo: a.UpTo, Pts: a.Pts, PtsCount: a.PtsCount})
 	case proto.Receipt:
 		var rc proto.ReceiptMsg
 		json.Unmarshal(body, &rc)
@@ -55,12 +59,12 @@ func (c *Conn) SendBatch(conv int64, ms []application.PendingMessage) error {
 
 // Delivered writes DELIVERED: this device has stored conv up to upTo.
 func (c *Conn) Delivered(conv, upTo int64) error {
-	return c.write(proto.Delivered, proto.DeliveredMsg{ConvID: conv, UpToSeq: upTo})
+	return c.write(proto.Delivered, proto.DeliveredMsg{Items: []proto.DeliveredItem{{ConvID: conv, UpTo: upTo}}})
 }
 
 // Read writes READ: this user has read conv up to upTo.
 func (c *Conn) Read(conv, upTo int64) error {
-	return c.write(proto.Read, proto.ReadMsg{ConvID: conv, UpToSeq: upTo})
+	return c.write(proto.Read, proto.ReadMsg{ConvID: conv, UpTo: upTo})
 }
 
 // ToSendItem is m as a SEND_BATCH item.
@@ -94,5 +98,5 @@ func toUpdate(u proto.Update) chat.Update {
 }
 
 func toReceipt(rc proto.ReceiptMsg) chat.ReceiptState {
-	return chat.ReceiptState{ConvID: rc.ConvID, User: rc.User, DeliveredID: rc.DeliveredID, ReadID: rc.ReadID}
+	return chat.ReceiptState{ConvID: rc.ConvID, User: rc.User, DeliveredID: rc.DeliveredID, ReadID: rc.ReadID, ReadAt: rc.ReadAt}
 }

@@ -36,7 +36,14 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"react op error ref", 13, &proto.ErrorMsg{}, `{"code":"rate_limited","ref":"d1:a","message":"slow down","conv_id":7,"retry_after_ms":50}`},
 		{"event sync error no ref", 13, &proto.ErrorMsg{}, `{"code":"retry","conv_id":7}`},
 		{"id reused", 13, &proto.ErrorMsg{}, `{"code":"id_reused","ref":"c-4"}`},
-		{"receipt", 15, &proto.ReceiptMsg{}, `{"conv_id":7,"user":"bob","delivered_seq":3,"read_seq":2}`},
+		// v7 (v1/3): READ, DELIVERED (every chat in one frame), RECEIPT with the ERD names and read_at,
+		// READ_ACK (29); a read update carries my read_id and read_at.
+		{"receipt", 15, &proto.ReceiptMsg{}, `{"conv_id":7,"user":"bob","delivered_id":3,"read_id":2,"read_at":1762230000123}`},
+		{"read", 8, &proto.ReadMsg{}, `{"conv_id":7,"up_to":62}`},
+		{"delivered", 14, &proto.DeliveredMsg{}, `{"items":[{"conv_id":7,"up_to":64},{"conv_id":9,"up_to":3}]}`},
+		{"read ack", 29, &proto.ReadAckMsg{}, `{"conv_id":7,"up_to":62,"pts":104,"pts_count":1}`},
+		{"read ack nothing moved", 29, &proto.ReadAckMsg{}, `{"conv_id":7,"up_to":62,"pts":0,"pts_count":0}`},
+		{"msg batch read", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":104,"pts_count":1,"kind":"read","conv_id":7,"server_id":62,"read":{"up_to":62,"read_at":1762230000123}}]}`},
 		// v4 (MR-1): react ops and observation events, with the harness field names (contract.ts) and
 		// ids, seqs, counts and revisions as decimal strings. No react is null, not an absent field.
 		{"react add", 16, &proto.ReactOpMsg{}, `{"op_id":"d1:a","conversation_id":"7","message_seq":"3","react_id":"r-1","delta":"5"}`},

@@ -150,6 +150,10 @@ func (e *Engine) Handle(ev Event) {
 		e.onHistory(ev)
 	case ReceiptEvent:
 		e.out.Receipt(ev.Receipt)
+	case ReadAcked:
+		if ev.Pts > 0 { // my own read update: only the pts moves
+			e.receive([]chat.Update{{Pts: ev.Pts, PtsCount: max(ev.PtsCount, 1), Kind: chat.UpdateRead, ConvID: ev.ConvID, ServerID: ev.UpTo}})
+		}
 	case RequestFailed:
 		e.out.Printf("! error %s %s", ev.Code, ev.Message)
 	case Connected:

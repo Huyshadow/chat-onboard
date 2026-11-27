@@ -82,6 +82,10 @@ type RequestFailed struct {
 // ReceiptEvent is a live RECEIPT: another member's delivered and read cursors.
 type ReceiptEvent struct{ Receipt chat.ReceiptState }
 
+// ReadAcked is a READ_ACK (v1/3): my READ of ConvID up to UpTo landed in my log at Pts (0 when it
+// moved nothing). Like an ACK, it fills that pts in the inbound queue.
+type ReadAcked struct{ ConvID, UpTo, Pts, PtsCount int64 }
+
 // Connected means a socket is up and the HELLO handshake is done. Every conversation's send queue
 // starts again from its oldest message, one batch in flight per conversation (server-side dedupe makes that safe), and the device calls
 // getDifference for what it missed.
@@ -98,6 +102,7 @@ func (DifferenceFailed) isEvent() {}
 func (HistoryResult) isEvent()    {}
 func (RequestFailed) isEvent()    {}
 func (ReceiptEvent) isEvent()     {}
+func (ReadAcked) isEvent()        {}
 func (Connected) isEvent()        {}
 func (Disconnected) isEvent()     {}
 

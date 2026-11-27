@@ -60,6 +60,7 @@ func (f *CursorFlusher) merge(c chat.ReceiptState) {
 	cur.ConvID, cur.User = c.ConvID, c.User
 	cur.DeliveredID = max(cur.DeliveredID, c.DeliveredID)
 	cur.ReadID = max(cur.ReadID, c.ReadID)
+	cur.ReadAt = max(cur.ReadAt, c.ReadAt)
 	f.pending[k] = cur
 }
 

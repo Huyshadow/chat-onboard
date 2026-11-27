@@ -67,7 +67,7 @@ func TestCoreDrainKeepsLeases(t *testing.T) {
 	if v := owner(); !strings.HasPrefix(v, "core-drain|") {
 		t.Fatalf("3.5s into the drain partition 0 is %q: the lease expired while a request was still being served", v)
 	}
-	io.WriteString(w, `"up_to_seq":0}`)
+	io.WriteString(w, `"up_to":0}`)
 	w.Close()
 	if code := <-answered; code != http.StatusOK {
 		t.Fatalf("the in-flight READ got %d, want 200 (READ_ACK, v1/3)", code)

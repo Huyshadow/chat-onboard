@@ -76,6 +76,7 @@ type SeqReader interface {
 type CursorMove struct {
 	DeliveredFrom, DeliveredTo int64
 	ReadFrom, ReadTo           int64
+	ReadAt                     int64 // the stored read_at after the move (ms; 0 if never read)
 }
 
 // Moved reports whether either cursor went forward.
@@ -97,7 +98,9 @@ func (m CursorMove) Range() (lo, hi int64) {
 // Cursors stores a user's read and delivered cursors. Both are max-merges, so no partition owner
 // is needed.
 type Cursors interface {
-	MoveReceipts(ctx context.Context, user string, conv, delivered, read int64) (CursorMove, error)
+	// MoveReceipts max-merges both cursors (0 = leave it); readAt (ms) is stored as read_at only
+	// when read moves (v1/3, R4).
+	MoveReceipts(ctx context.Context, user string, conv, delivered, read, readAt int64) (CursorMove, error)
 	MarkRead(ctx context.Context, user string, convID, seq int64) error
 }
 
