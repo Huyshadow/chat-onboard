@@ -12,6 +12,8 @@ export interface Update {
   refSeq?: number;
   /** A message that was recalled since: its body and attachment are gone. */
   recalled?: boolean;
+  /** kind read (v1/3): my read id in the chat now and when it moved (ms; 0 when never said). */
+  read?: { upTo: number; readAt: number };
 }
 
 export type Check = 'dup' | 'next' | 'gap';

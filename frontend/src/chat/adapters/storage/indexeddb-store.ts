@@ -941,15 +941,12 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const rows = await read('convState', (s) => s.getAll() as IDBRequest<ConvStateRow[]>);
       return new Map(rows.filter((r) => r.syncedId > 0).sort((a, b) => a.convId - b.convId).slice(0, MAX_DAL_CONVS).map((r) => [r.convId, r.syncedId]));
     },
-    async saveReceipts(rows) {
-      await writeTx(['convReceipts', 'convs', 'messages'], (tx) => {
-        const scope = scopeOf(tx);
-        const convs = tx.objectStore('convs');
-        for (const r of rows) putReceipt(scope, r, () => { if (r.userId === account.userId) recountConv(convs, scope, r.convId, () => undefined); });
-        return () => undefined;
-      });
+    // Receipt rows ride the write queue with the other ops (one transaction per flush).
+    saveReceipts(rows) {
+      return writeQueue.push({ op: 'receipts', rows });
     },
-    loadReceipts() {
+    async loadReceipts() {
+      await writeQueue.flush().catch(() => undefined);
       return read('convReceipts', (s) => s.getAll() as IDBRequest<ConvReceiptRow[]>);
     },
     async clearCacheKeepUnsent() {

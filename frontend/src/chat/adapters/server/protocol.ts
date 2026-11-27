@@ -16,7 +16,10 @@ import { FrameType } from './frame';
 // and catch-up is GET /difference over HTTP (difference-api.ts). Since v5 it never sends DELIVER,
 // SYNC_RESULT or INBOX_RESULT, so this client has no schema for them (an unknown frame type reads as nothing).
 // v6 replaces SEND/ACK with conversation-scoped SEND_BATCH/ACK_BATCH.
-export const PROTOCOL_VERSION = 6;
+// v7 (v1/3): receipts. READ is {conv_id, up_to} and is answered with READ_ACK {conv_id, up_to, pts, pts_count}; DELIVERED
+// is {items: [{conv_id, up_to}]} for every chat in one frame; RECEIPT is {conv_id, user, delivered_id, read_id, read_at};
+// my own READ reaches my other devices as a `read` update in my log.
+export const PROTOCOL_VERSION = 7;
 
 const Seq = z.number().int().nonnegative();
 // Refusing a frame drops the connection, and SYNC would replay the same message on every reconnect, so
@@ -92,7 +95,11 @@ export const WireMessage = z.object({
 });
 export type WireMessage = z.infer<typeof WireMessage>;
 // One member's cursors (ZL-M4): pushed live as RECEIPT, and as state on a getDifference page (F2a).
-export const Receipt = z.object({ conv_id: ConvId, user: z.string().max(128), delivered_seq: Seq, read_seq: Seq });
+// read_at (v7): the server time (Unix ms) read_id last moved; 0 when never.
+export const Receipt = z.object({ conv_id: ConvId, user: z.string().max(128), delivered_id: Seq, read_id: Seq, read_at: Ts });
+// READ_ACK (v7): where my READ landed in my own log. pts 0 / pts_count 0: nothing moved, so no update was written.
+export const ReadAck = z.object({ conv_id: ConvId, up_to: Seq, pts: Seq, pts_count: Seq });
+export type ReadAck = z.infer<typeof ReadAck>;
 // conv_id names the conversation of a failed EVENT_SYNC; ref only ever names a failed SEND.
 export const ServerError = z.object({
   code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional(),
@@ -111,6 +118,8 @@ export const WireConvInfo = z.object({
 export const WireUpdate = z.object({
   pts: Pts.min(1), pts_count: Pts.min(1), kind: z.string().max(32), conv_id: ConvId, server_id: Seq.optional(),
   message: WireMessage.optional(), conv: WireConvInfo.optional(),
+  // kind read (v7): my read_id in the chat now, and when it moved.
+  read: z.object({ up_to: Seq, read_at: Ts }).optional(),
 }).refine((u) => u.pts_count <= u.pts, { message: 'pts_count past pts' });
 export type WireUpdate = z.infer<typeof WireUpdate>;
 // A MSG_BATCH is bounded by MAX_FRAME (the CS splits a batch that would pass it), not by a count.
@@ -168,6 +177,7 @@ export const ReactsResult = z.object({
 export const INBOUND = {
   [FrameType.HelloOK]: HelloOK,
   [FrameType.AckBatch]: AckBatch,
+  [FrameType.ReadAck]: ReadAck,
   [FrameType.Error]: ServerError,
   [FrameType.Receipt]: Receipt,
   [FrameType.ReactAck]: ReactAck,
