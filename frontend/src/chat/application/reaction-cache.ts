@@ -16,7 +16,17 @@ export interface ReactionCache {
   upsertConversations(rows: ConversationRecord[]): Promise<void>;
   /** Ordered by convId. */
   conversations(): Promise<ConversationRecord[]>;
-  upsertReacts(rows: ReactRecord[]): Promise<void>;
-  /** Ordered by reactId. */
+  /**
+   * Catalogue rows keyed by reactKey, and (when given) the catalogue cursor after them, in one transaction. A stored row
+   * is replaced only by a version at least as new; its downloaded still stays unless the sha256 changed (§6.5).
+   */
+  upsertReacts(rows: ReactRecord[], catalogueRev?: number): Promise<void>;
+  /** Ordered by reactId (the builtins first). */
   reacts(): Promise<ReactRecord[]>;
+  /** "My reacts": the owner's reacts that are not deleted, through the owner index. */
+  myReacts(ownerId: string): Promise<ReactRecord[]>;
+  /** The catalogue cursor (GET /reacts?since_rev=); 0 before the first sync. */
+  reactsRev(): Promise<number>;
+  /** Records a downloaded still for `reactKey` at `rev`; false when the stored row moved on meanwhile. */
+  setReactStill(reactKey: string, rev: number, staticPath: string): Promise<boolean>;
 }

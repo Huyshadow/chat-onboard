@@ -2,7 +2,7 @@ import { createWriteQueue } from '@chat/application/write-queue';
 import { realScheduler } from '@platform/scheduler';
 import type { Logger } from '@platform/logger';
 import {
-  dalAppendPage, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
+  dalAppendPage, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts, dalMyReacts, dalReactsRev, dalSetReactStill,
   type ChatSnapshot,
   type UnsentRow as PersistedUnsentRow,
   type WriteOp as PersistedWriteOp,
@@ -159,7 +159,10 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     members: (convId) => serialize(() => ask(dalMembers, { convId })),
     upsertConversations: (rows) => serialize(async () => void (await ask(dalUpsertConversations, rows))),
     conversations: () => serialize(() => ask(dalConversations, undefined)),
-    upsertReacts: (rows) => serialize(async () => void (await ask(dalUpsertReacts, rows))),
+    upsertReacts: (rows, catalogueRev) => serialize(async () => void (await ask(dalUpsertReacts, { rows, ...(catalogueRev !== undefined && { catalogueRev }) }))),
     reacts: () => serialize(() => ask(dalReacts, undefined)),
+    myReacts: (ownerId) => serialize(() => ask(dalMyReacts, { ownerId })),
+    reactsRev: () => serialize(async () => (await ask(dalReactsRev, undefined)).rev),
+    setReactStill: (reactKey, rev, staticPath) => serialize(async () => (await ask(dalSetReactStill, { reactKey, rev, staticPath })).saved),
   };
 }

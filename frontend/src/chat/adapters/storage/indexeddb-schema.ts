@@ -2,7 +2,8 @@
 
 import type { ConversationRecord, MemberRecord, ReactRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
 
-export const CHAT_DB_VERSION = 8;
+/** v9 (v1/5a): `reacts` keyed by reactKey with the `ownerId` index ("My reacts"); v8 (v1/4) re-keyed `messageReacts`; v7 (v1/3) dropped `convs.readSeq`. */
+export const CHAT_DB_VERSION = 9;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -92,7 +93,10 @@ export interface ConvReceiptRow {
   readAt: number | null;
 }
 
-export type MetaRow = { k: 'writerEpoch'; v: number };
+export type MetaRow =
+  | { k: 'writerEpoch'; v: number }
+  /** v8: the react catalogue cursor (GET /reacts?since_rev=). */
+  | { k: 'reactsRev'; v: number };
 
 /**
  * v8 (v1/4) keys `messageReacts` by [convId, serverId, userId, reactKey] with no rev per row, and drops `convs.eventCursor`.
@@ -110,7 +114,7 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   db.createObjectStore('convs', { keyPath: 'convId' });
   db.createObjectStore('meta', { keyPath: 'k' });
   db.createObjectStore('conversations', { keyPath: 'convId' });
-  db.createObjectStore('reacts', { keyPath: 'reactId' });
+  db.createObjectStore('reacts', { keyPath: 'reactKey' }).createIndex('ownerId', 'ownerId');
   db.createObjectStore('messageReacts', { keyPath: ['convId', 'serverId', 'userId', 'reactKey'] });
   db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
   db.createObjectStore('accountStore', { keyPath: 'userId' });

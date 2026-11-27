@@ -1,11 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, hueOf } from '../utils/model';
 import { usePillSeen } from '../hooks/use-pill-seen';
-import { ReactIcon } from './ReactIcon';
+import { FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 
 /**
@@ -18,16 +18,15 @@ interface FrameReact { id: string; key: string; label: string }
 
 const labelOf = (key: string) => key.charAt(0).toUpperCase() + key.slice(1);
 
-/**
- * The stored react catalogue (REACTS_RESULT), ordered by id. A react shows its key's `idle.webp`, else the glyph of
- * its key; a key without either is drawn as a neutral static frame.
- */
-export const FrameCatalogue = createContext<readonly ChatViewReact[] | undefined>(undefined);
+// The catalogue context lives with ReactIcon, which draws from it; re-exported for the hosts that provide it.
+export { FrameCatalogue } from './ReactIcon';
 
 function useFrameReacts(): { list: readonly FrameReact[]; byId: ReadonlyMap<string, FrameReact> } {
   const stored = useContext(FrameCatalogue);
   return useMemo(() => {
-    const list = stored?.length ? stored.map((r) => ({ id: r.id, key: r.key, label: labelOf(r.key) })) : FRAME_REACTS;
+    // "All" is the builtins (spec §6.5); my own custom reacts get their own tab, someone else's are drawn, never offered.
+    const builtins = stored?.filter((r) => r.ownerId === null && !r.deleted) ?? [];
+    const list = builtins.length ? builtins.map((r) => ({ id: r.id, key: r.key, label: labelOf(r.key) })) : FRAME_REACTS;
     return { list, byId: new Map(list.map((r) => [r.id, r])) };
   }, [stored]);
 }

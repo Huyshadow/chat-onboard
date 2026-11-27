@@ -86,10 +86,19 @@ export function mergeReceipts(prev: ChatViewReceipts | null | undefined, next: C
   return { members: [...byUser.values()].sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0)) };
 }
 
-/** One react of the stored catalogue (REACTS_RESULT), as the picker lists it. */
+/**
+ * One react of the stored catalogue (v1: GET /reacts, spec §6.5), as the picker lists and the pill draws it. `ownerId`
+ * null = builtin (drawn from the bundled assets by key). A custom react draws `stillMediaId` once its still is
+ * downloaded; null = not yet, a placeholder. `deleted` hides it in the picker; old messages still draw it.
+ */
 export interface ChatViewReact {
   id: string;
   key: string;
+  name: string;
+  ownerId: string | null;
+  rev: number;
+  deleted: boolean;
+  stillMediaId: string | null;
 }
 
 export interface ChatViewSnapshot {

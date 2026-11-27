@@ -26,6 +26,8 @@ export interface HistorySyncDeps {
   api(): HistoryPort | null;
   /** Only once the page is saved: the window re-reads the conversation. */
   changed(convId: number): void;
+  /** The page's rows once saved, for the react keys they use (an unknown custom react is looked up, §6.5). */
+  reactions?(rows: readonly StoredMessage[]): void;
   log?: { warn(event: string, fields?: object): void };
 }
 
@@ -79,6 +81,7 @@ export function createHistorySync(deps: HistorySyncDeps): HistorySync {
     const short = page.messages.length < HISTORY_PAGE;
     const historyFrom = short || !Number.isFinite(oldest) ? 0 : oldest;
     await deps.store.saveHistory(convId, rows, historyFrom);
+    deps.reactions?.(rows);
     deps.changed(convId);
     return { loaded: rows.length, more: historyFrom !== 0 };
   }

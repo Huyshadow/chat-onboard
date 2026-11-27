@@ -4,6 +4,7 @@ import type { ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
 import type { PageReacts } from '../features/chat/application/page-reacts';
 import { FrameCatalogue } from '../features/chat/presentation/components/FramePicker';
+import { ReactStillUrl } from '../features/chat/presentation/components/ReactIcon';
 import { ComposerView } from '../features/chat/presentation/components/thread/ComposerView';
 import { LoadOlder } from '../features/chat/presentation/components/thread/LoadOlder';
 import { MessageList } from '../features/chat/presentation/components/thread/MessageList';
@@ -120,6 +121,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   return (
     <section className="chat-conv" aria-label="Conversation">
       <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
+      <ReactStillUrl.Provider value={webMediaUrl}>
       <FrameCatalogue.Provider value={snapshot.reacts}>
         <MessageList
           messages={messages}
@@ -135,6 +137,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
           extra={older?.has === true && <LoadOlder root={list} onLoad={onLoadOlder} />}
         />
       </FrameCatalogue.Provider>
+      </ReactStillUrl.Provider>
       <div className="chat-dock">
         {pickError && <p role="alert">{pickError}</p>}
         <input ref={input} type="file" hidden onChange={onPick} />

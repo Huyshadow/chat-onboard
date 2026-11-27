@@ -43,8 +43,11 @@ function sqlite(): Harness & { file: string } {
     members: async (c) => db.reactions.members(c),
     upsertConversations: async (rows) => db.reactions.upsertConversations(rows),
     conversations: async () => db.reactions.conversations(),
-    upsertReacts: async (rows) => db.reactions.upsertReacts(rows),
+    upsertReacts: async (rows, rev) => db.reactions.upsertReacts(rows, rev),
     reacts: async () => db.reactions.reacts(),
+    myReacts: async (owner) => db.reactions.myReacts(owner),
+    reactsRev: async () => db.reactions.reactsRev(),
+    setReactStill: async (k, rev, path) => db.reactions.setReactStill(k, rev, path),
     markReactionPlayed: async (c, s, rev) => db.reactions.markReactionPlayed(c, s, rev),
   };
   return {
@@ -77,8 +80,11 @@ async function indexeddb(): Promise<Harness> {
     members: (c) => current.members(c),
     upsertConversations: (rows) => current.upsertConversations(rows),
     conversations: () => current.conversations(),
-    upsertReacts: (rows) => current.upsertReacts(rows),
+    upsertReacts: (rows, rev) => current.upsertReacts(rows, rev),
     reacts: () => current.reacts(),
+    myReacts: (owner) => current.myReacts(owner),
+    reactsRev: () => current.reactsRev(),
+    setReactStill: (k, rev, path) => current.setReactStill(k, rev, path),
     markReactionPlayed: (c, s, rev) => current.markReactionPlayed(c, s, rev),
   };
   return {
@@ -115,8 +121,11 @@ async function dal(): Promise<Harness> {
     members: (c) => reaction().members(c),
     upsertConversations: (rows) => reaction().upsertConversations(rows),
     conversations: () => reaction().conversations(),
-    upsertReacts: (rows) => reaction().upsertReacts(rows),
+    upsertReacts: (rows, rev) => reaction().upsertReacts(rows, rev),
     reacts: () => reaction().reacts(),
+    myReacts: (owner) => reaction().myReacts(owner),
+    reactsRev: () => reaction().reactsRev(),
+    setReactStill: (k, rev, path) => reaction().setReactStill(k, rev, path),
     markReactionPlayed: (c, s, rev) => reaction().markReactionPlayed(c, s, rev),
   };
   return {
@@ -155,8 +164,12 @@ const conv = (convId: number, over: Partial<ConversationRecord> = {}): Conversat
 });
 
 const react = (reactId: string, over: Partial<ReactRecord> = {}): ReactRecord => ({
-  reactId,
   reactKey: `key-${reactId}`,
+  reactId,
+  name: `Name ${reactId}`,
+  ownerId: null,
+  rev: 1,
+  deleted: false,
   renderer: 'lottie',
   staticPath: `reacts/${reactId}.png`,
   animationPath: `reacts/${reactId}.json`,
@@ -275,16 +288,72 @@ describe.each([
     ]);
   });
 
-  it('reacts upsert by reactId and round-trip after reopen', async () => {
+  it('reacts upsert by reactKey and round-trip after reopen, ordered by reactId', async () => {
     const h = await setup();
-    await h.store.upsertReacts([react('r2'), react('r1', { animationPath: null })]);
-    await h.store.upsertReacts([react('r2', { sha256: 'b'.repeat(64) })]);
+    await h.store.upsertReacts([react('r2'), react('r1', { animationPath: null, ownerId: 'alice', deleted: true })]);
+    await h.store.upsertReacts([react('r2', { reactId: 'r3', rev: 2, name: 'Renamed' })]);
     await h.reopen();
-    expect(await h.store.reacts()).toEqual([react('r1', { animationPath: null }), react('r2', { sha256: 'b'.repeat(64) })]);
+    expect(await h.store.reacts()).toEqual([react('r1', { animationPath: null, ownerId: 'alice', deleted: true }), react('r2', { reactId: 'r3', rev: 2, name: 'Renamed' })]);
+  });
+
+  it('a replace with new bytes clears the still; the same bytes keep it; an older version is ignored', async () => {
+    const h = await setup();
+    await h.store.upsertReacts([react('r1', { rev: 2 }), react('r2')]);
+    // rev + 1 with the same sha256 (a delete): the still stays.
+    await h.store.upsertReacts([react('r1', { rev: 3, staticPath: null, deleted: true })]);
+    // rev + 1 with new bytes (a replace): the still is cleared, to be downloaded again.
+    await h.store.upsertReacts([react('r2', { rev: 2, staticPath: null, sha256: 'b'.repeat(64) })]);
+    // An older version (a slow lookup answered late) changes nothing.
+    await h.store.upsertReacts([react('r2', { rev: 1, staticPath: null, name: 'Old' })]);
+    const byKey = new Map((await h.store.reacts()).map((r) => [r.reactKey, r]));
+    expect(byKey.get('key-r1')).toEqual(react('r1', { rev: 3, deleted: true }));
+    expect(byKey.get('key-r2')).toEqual(react('r2', { rev: 2, staticPath: null, sha256: 'b'.repeat(64) }));
+  });
+
+  it('a downloaded still is recorded only for the stored rev', async () => {
+    const h = await setup();
+    await h.store.upsertReacts([react('r1', { rev: 2, staticPath: null, ownerId: 'bob' })]);
+    expect(await h.store.setReactStill('key-r1', 1, 'media/old')).toBe(false);
+    expect(await h.store.setReactStill('key-missing', 2, 'media/x')).toBe(false);
+    expect(await h.store.setReactStill('key-r1', 2, 'media/new')).toBe(true);
+    await h.reopen();
+    expect((await h.store.reacts())[0]?.staticPath).toBe('media/new');
+  });
+
+  it('My reacts are the owner\'s reacts that are not deleted', async () => {
+    const h = await setup();
+    await h.store.upsertReacts([
+      react('r1'), react('r2', { ownerId: 'alice' }), react('r3', { ownerId: 'bob' }), react('r4', { ownerId: 'alice', deleted: true }), react('r5', { ownerId: 'alice' }),
+    ]);
+    expect((await h.store.myReacts('alice')).map((r) => r.reactKey)).toEqual(['key-r2', 'key-r5']);
+    expect(await h.store.myReacts('carol')).toEqual([]);
+  });
+
+  it('the catalogue cursor is saved with its rows and survives reopen', async () => {
+    const h = await setup();
+    expect(await h.store.reactsRev()).toBe(0);
+    await h.store.upsertReacts([react('r1')], 42);
+    await h.store.upsertReacts([react('r2')]);
+    await h.reopen();
+    expect(await h.store.reactsRev()).toBe(42);
+    expect((await h.store.reacts()).length).toBe(2);
   });
 });
 
 describe('reaction storage: sqlite only', () => {
+  it('My reacts reads through the reacts_owner index', async () => {
+    const h = sqlite();
+    harnesses.push(h);
+    await h.store.upsertReacts([react('r1', { ownerId: 'alice' })]);
+    const raw = new DatabaseSync(h.file);
+    try {
+      const plan = raw.prepare("EXPLAIN QUERY PLAN SELECT react_key FROM reacts WHERE owner_id = 'alice' AND deleted = 0 ORDER BY react_id").all() as { detail: string }[];
+      expect(plan.map((p) => p.detail).join(' ')).toContain('reacts_owner');
+    } finally {
+      raw.close();
+    }
+  });
+
   it('stores conversation titles and peer names encrypted', async () => {
     const h = sqlite();
     harnesses.push(h);

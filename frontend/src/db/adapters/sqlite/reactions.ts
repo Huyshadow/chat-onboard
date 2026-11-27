@@ -15,13 +15,35 @@ interface ConversationRow {
 }
 
 interface ReactRow {
-  react_id: string;
   react_key: string;
+  react_id: string;
+  name: string;
+  owner_id: string | null;
+  rev: number;
+  deleted: number;
   renderer: string;
-  static_path: string;
+  static_path: string | null;
   animation_path: string | null;
   sha256: string;
 }
+
+const REACT_COLUMNS = 'react_key, react_id, name, owner_id, rev, deleted, renderer, static_path, animation_path, sha256';
+
+const reactOf = (r: ReactRow): ReactRecord => ({
+  reactKey: r.react_key,
+  reactId: r.react_id,
+  name: r.name,
+  ownerId: r.owner_id,
+  rev: r.rev,
+  deleted: r.deleted === 1,
+  renderer: r.renderer,
+  staticPath: r.static_path,
+  animationPath: r.animation_path,
+  sha256: r.sha256,
+});
+
+/** `ids` key of the catalogue cursor: GET /reacts?since_rev= continues from it. */
+const REACTS_REV = 'reacts_rev';
 
 function requireRevision(n: number): void {
   if (!Number.isSafeInteger(n) || n < 0) throw new Error('invalid revision');
@@ -66,12 +88,21 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   const selectConversations = db.prepare(
     'SELECT conv_id, kind, title_enc, peer_user, peer_name_enc, member_count, updated_at FROM conversations ORDER BY conv_id',
   );
+  // A stored row is only replaced by a version at least as new. Its downloaded still stays unless the bytes changed (a
+  // replace: rev + 1 with a new sha256), which clears it so the new one is downloaded (§6.5).
   const upsertReact = db.prepare(
-    `INSERT INTO reacts (react_id, react_key, renderer, static_path, animation_path, sha256) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT (react_id) DO UPDATE SET react_key = excluded.react_key, renderer = excluded.renderer,
-       static_path = excluded.static_path, animation_path = excluded.animation_path, sha256 = excluded.sha256`,
+    `INSERT INTO reacts (${REACT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (react_key) DO UPDATE SET react_id = excluded.react_id, name = excluded.name, owner_id = excluded.owner_id,
+       rev = excluded.rev, deleted = excluded.deleted, renderer = excluded.renderer, animation_path = excluded.animation_path,
+       static_path = CASE WHEN excluded.sha256 = reacts.sha256 THEN COALESCE(reacts.static_path, excluded.static_path) ELSE excluded.static_path END,
+       sha256 = excluded.sha256
+     WHERE excluded.rev >= reacts.rev`,
   );
-  const selectReacts = db.prepare('SELECT react_id, react_key, renderer, static_path, animation_path, sha256 FROM reacts ORDER BY react_id');
+  const selectReacts = db.prepare(`SELECT ${REACT_COLUMNS} FROM reacts ORDER BY react_id`);
+  const selectMyReacts = db.prepare(`SELECT ${REACT_COLUMNS} FROM reacts WHERE owner_id = ? AND deleted = 0 ORDER BY react_id`);
+  const setStill = db.prepare('UPDATE reacts SET static_path = ? WHERE react_key = ? AND rev = ?');
+  const selectId = db.prepare('SELECT v FROM file_meta WHERE k = ?');
+  const upsertId = db.prepare('INSERT INTO file_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v');
 
   const sealNullable = (text: string | null, label: string): Uint8Array | null => (text === null ? null : seal(key, text, label));
   const openNullable = (enc: Uint8Array | null, label: string): string | null => (enc === null ? null : open(key, enc, label));
@@ -152,21 +183,37 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
       return items;
     },
 
-    upsertReacts(rows: ReactRecord[]): void {
+    /** Catalogue rows, and (when given) the catalogue cursor after them, in one transaction. */
+    upsertReacts(rows: ReactRecord[], catalogueRev?: number): void {
+      if (catalogueRev !== undefined) requireRevision(catalogueRev);
       transaction(() => {
-        for (const r of rows) upsertReact.run(r.reactId, r.reactKey, r.renderer, r.staticPath, r.animationPath, r.sha256);
+        for (const r of rows) {
+          requireRevision(r.rev);
+          upsertReact.run(r.reactKey, r.reactId, r.name, r.ownerId, r.rev, r.deleted ? 1 : 0, r.renderer, r.staticPath, r.animationPath, r.sha256);
+        }
+        if (catalogueRev !== undefined) upsertId.run(REACTS_REV, String(catalogueRev));
       });
     },
 
+    /** Ordered by reactId (the builtins first). */
     reacts(): ReactRecord[] {
-      return (selectReacts.all() as unknown as ReactRow[]).map((r) => ({
-        reactId: r.react_id,
-        reactKey: r.react_key,
-        renderer: r.renderer,
-        staticPath: r.static_path,
-        animationPath: r.animation_path,
-        sha256: r.sha256,
-      }));
+      return (selectReacts.all() as unknown as ReactRow[]).map(reactOf);
+    },
+
+    /** The "My reacts" tab: the owner's reacts that are not deleted, through `reacts_owner`. */
+    myReacts(ownerId: string): ReactRecord[] {
+      return (selectMyReacts.all(ownerId) as unknown as ReactRow[]).map(reactOf);
+    },
+
+    /** The stored catalogue cursor; 0 before the first sync. */
+    reactsRev(): number {
+      const v = (selectId.get(REACTS_REV) as { v: string } | undefined)?.v;
+      return v === undefined ? 0 : Number(v);
+    },
+
+    /** Records the downloaded still of `reactKey` at `rev`; false when the row moved on (or is gone) meanwhile. */
+    setReactStill(reactKey: string, rev: number, staticPath: string): boolean {
+      return Number(setStill.run(staticPath, reactKey, rev).changes) > 0;
     },
   };
 }

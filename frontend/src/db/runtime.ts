@@ -164,10 +164,18 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         reactions.upsertConversations(req as ConversationRecord[]);
         return { saved: true };
       case 'dal:conversations': return reactions.conversations();
-      case 'dal:upsertReacts':
-        reactions.upsertReacts(req as ReactRecord[]);
+      case 'dal:upsertReacts': {
+        const { rows, catalogueRev } = req as { rows: ReactRecord[]; catalogueRev?: number };
+        reactions.upsertReacts(rows, catalogueRev);
         return { saved: true };
+      }
       case 'dal:reacts': return reactions.reacts();
+      case 'dal:myReacts': return reactions.myReacts((req as { ownerId: string }).ownerId);
+      case 'dal:reactsRev': return { rev: reactions.reactsRev() };
+      case 'dal:setReactStill': {
+        const { reactKey, rev, staticPath } = req as { reactKey: string; rev: number; staticPath: string };
+        return { saved: reactions.setReactStill(reactKey, rev, staticPath) };
+      }
       default: throw new Error('unhandled chat channel');
     }
   }

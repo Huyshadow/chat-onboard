@@ -3,7 +3,7 @@ import { createChatClientCore, type ChatClient, type ClientOptions, type ConnSta
 import type { Connect } from './adapters/server/socket';
 import { createEngine, type Engine } from './adapters/server/engine';
 import type { ReactRecord } from '../shared/domain/chat-domain';
-import { createReactCatalogue } from './react-catalogue';
+import { wireReactCatalogue, type ReactCatalogueWiring } from './react-catalogue';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionOpenUnavailable } from './application/session';
 import type { SessionIdentity, SessionResources } from './application/session-ports';
@@ -13,6 +13,8 @@ import type { SyncStorage } from './application/sync-storage';
 import type { ReactionCache } from './application/reaction-cache';
 import type { DifferencePort } from './application/chat-engine';
 import { createDifferenceClient } from './adapters/server/difference-api';
+import { createReactsClient, ReactsError, type ReactsApi } from './adapters/server/reacts-api';
+import { createReactCatalogue } from './application/react-catalogue';
 import { mediaBaseUrl } from './adapters/media/base-url';
 import { createHistorySync } from './application/history-sync';
 import type { UploadCoordinationDeps, UploadManager } from './adapters/media/upload-coordination';
@@ -66,6 +68,8 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
    * the page origin's /api, where the web server adds the session's identity from its cookie.
    */
   createDifference?(raw: string | undefined, who: { user: string; device: string }): DifferencePort | null;
+  /** The react catalogue client per connection (default: HELLO_OK.media with the device token); the browser uses /api. */
+  createReacts?(raw: string | undefined, who: { user: string; device: string }): ReactsApi | null;
   /** The react catalogue was saved from the server's answer: the whole stored catalogue, for the picker. */
   reactsChanged?(rows: ReactRecord[]): void;
   connect: Connect;
@@ -176,6 +180,24 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     });
     // Per connection: HELLO_OK names the HTTP base before the engine hears onConnected.
     let difference: DifferencePort | null = null;
+    const makeReacts = deps.createReacts ?? ((raw: string | undefined, who: { user: string; device: string }) => {
+      const base = mediaBaseUrl(raw);
+      return base === null ? null : createReactsClient({ base, ...who, token: deps.getToken });
+    });
+    let reactsApi: ReactsApi | null = null;
+    const reactsNow = (): ReactsApi => {
+      if (!reactsApi) throw new ReactsError('unavailable', null);
+      return reactsApi;
+    };
+    const catalogue = createReactCatalogue({
+      user,
+      api: { list: (since, keys) => reactsNow().list(since, keys), byKey: (key) => reactsNow().byKey(key) },
+      store: persistence as unknown as Parameters<typeof createReactCatalogue>[0]['store'],
+      download: (r) => reactsNow().still(r),
+      log: deps.log,
+    });
+    // Kept only when the store keeps the catalogue (both storage adapters do; test fakes may not).
+    let reactWiring: ReactCatalogueWiring | null = null;
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
     // After a too_far snapshot: the chats whose newest page loads once catch-up is done.
     let prefetchOwed: number[] | null = null;
@@ -203,6 +225,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         saveServerOffset: (offsetMs) => persistence.saveServerOffset(offsetMs),
         saveReceipts: (rows) => persistence.saveReceipts(rows),
         // v1/4: committed reaction sets (with the taps behind them), a REACT batch's ACK, caught up, my message ACKed: the Page's lane.
+        received: (updates) => reactWiring?.updates(updates),
         reactsSaved: (saved) => { for (const r of saved) deps.post({ type: 'reactEvent', event: { type: 'saved', convId: r.convId, serverId: r.serverId, rev: r.rev, ops: r.ops } }); },
         react: (event) => deps.post({ type: 'reactEvent', event }),
         // G3: the device session ended (HTTP 401 on getDifference): queues stopped, rows kept, the host shows the login.
@@ -255,14 +278,15 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId });
         }).catch(() => undefined);
       },
+      reactions: (rows) => reactWiring?.rows(rows),
       log: deps.log,
     });
-    // The react catalogue sits in front of the chat engine on the socket (REACTS / REACTS_RESULT).
-    createReactCatalogue({
-      cache: persistence, log: deps.log,
-      send: (type, payload) => client?.send(type, payload) ?? false,
-      ...(deps.reactsChanged && { onReacts: deps.reactsChanged }),
-    }).attach(engine);
+    // The v1 react catalogue (HTTP, §6.5) is synced on every connect and asked about every react key a message shows.
+    if (isCatalogueStore(persistence)) {
+      if (deps.reactsChanged) catalogue.onReady(deps.reactsChanged);
+      reactWiring = wireReactCatalogue({ catalogue, log: deps.log });
+      reactWiring.attach(engine);
+    }
     const uploads: Uploads = media
       ? media.wiring.createUploads({
           user,
@@ -291,6 +315,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         if (state === 'signedOut') { signOut(); return; }
         // Before onConnected: the engine's 'login'/'reconnect' getDifference uses this connection's base.
         difference = state === 'syncing' ? makeDifference(mediaUrl, { user, device }) : null;
+        reactsApi = state === 'syncing' ? makeReacts(mediaUrl, { user, device }) : null;
         // 'syncing' and 'online' come from the engine's phase; the client only knows the socket.
         if (state !== 'offline' && state !== 'connecting' && state !== 'syncing') return;
         conn.state = state;
@@ -354,4 +379,9 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
   }
 
   return Object.assign(openSession, { postOffline, postUnavailable });
+}
+
+/** The session's persistence keeps the v1 react catalogue (both storage adapters do; test fakes may not). */
+function isCatalogueStore(x: unknown): boolean {
+  return typeof x === 'object' && x !== null && 'upsertReacts' in x && 'reacts' in x && 'reactsRev' in x && 'setReactStill' in x;
 }

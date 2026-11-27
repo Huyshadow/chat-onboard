@@ -20,6 +20,9 @@ export interface MediaBridge {
 const MAX_SYNC_REPLY = 4 * 1024 * 1024;
 /** Ids and pts of at most 15 digits: all below Number.MAX_SAFE_INTEGER, so Number() never rounds one. */
 const DIGITS = /^\d{1,15}$/;
+/** A react key as the server makes them (builtins' names, custom `c<hex>`); the list is comma-separated, ≤ 500 of them. */
+const REACT_KEY = /^[A-Za-z0-9_-]{1,64}$/;
+const REACT_KEYS = /^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,499}$/;
 /** What the difference client reads from a status; anything else the core says is "unavailable" (503). */
 const SYNC_STATUS = new Set([400, 401, 403, 404]);
 
@@ -218,6 +221,14 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
       if (route === '/api/difference') {
         const pts = target.searchParams.get('pts') ?? '';
         if (DIGITS.test(pts)) path = `/difference?pts=${Number(pts)}`;
+      } else if (route === '/api/reacts') {
+        // v1/5 catalogue (spec §6.5): since_rev and the stored other-owner keys pass on, checked.
+        const since = target.searchParams.get('since_rev') ?? '0';
+        const keys = target.searchParams.get('keys');
+        if (DIGITS.test(since) && (keys === null || REACT_KEYS.test(keys))) path = `/reacts?since_rev=${Number(since)}${keys === null ? '' : `&keys=${keys}`}`;
+      } else if (route.startsWith('/api/reacts/')) {
+        const key = route.slice('/api/reacts/'.length);
+        if (REACT_KEY.test(key)) path = `/reacts/${key}`;
       } else if (route === '/api/history') {
         const conv = target.searchParams.get('conv_id') ?? '';
         const before = target.searchParams.get('before');

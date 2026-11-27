@@ -168,6 +168,21 @@ describe('indexeddb only', () => {
     });
   });
 
+  it('My reacts reads through the reacts ownerId index', async () => {
+    const idb = new IDBFactory();
+    const store = await openIndexedDbStore(deps(idb, 'chat-reacts-index'));
+    store.close();
+    const raw = await openRaw(idb, 'chat-reacts-index', CHAT_DB_VERSION);
+    try {
+      const reacts = raw.transaction('reacts', 'readonly').objectStore('reacts');
+      expect(reacts.keyPath).toBe('reactKey');
+      expect(Array.from(reacts.indexNames)).toContain('ownerId');
+      expect(reacts.index('ownerId').keyPath).toBe('ownerId');
+    } finally {
+      raw.close();
+    }
+  });
+
   it('identities are isolated', async () => {
     const idb = new IDBFactory();
     const first = await openIndexedDbStore(deps(idb, 'chat-a-web-1'));

@@ -1,55 +1,48 @@
-import type { ReactionCache } from './application/reaction-cache';
-import type { ReactRecord } from '../shared/domain/chat-domain';
+import type { ReactCount } from '../shared/domain/chat-domain';
 import type { Engine } from './adapters/server/engine';
-import { FrameType } from './adapters/server/frame';
+import type { ReactCatalogue } from './application/react-catalogue';
+import type { Update } from './application/inbound-queue';
 
-export interface ReactCatalogueDeps {
-  /** The chat client's send; false while there is no socket. */
-  send(type: FrameType, payload: unknown): boolean;
-  /** The session's store; the catalogue is kept (and the picker fed) only when it also implements the react cache. */
-  cache: unknown;
-  log: { warn(event: string, fields?: object): void };
-  /** The server's react catalogue was saved; gets the whole stored catalogue, ordered by id. */
-  onReacts?(rows: ReactRecord[]): void;
-}
-
-export interface ReactCatalogue {
-  /** Puts the catalogue in front of the chat engine on the socket: REACTS_RESULT to it, the rest to the chat engine. */
+export interface ReactCatalogueWiring {
+  /** Puts the catalogue on the connection: the delta since the stored cursor (GET /reacts) on every connect. */
   attach(engine: Engine): Engine;
-}
-
-function keepsReacts(x: unknown): x is Pick<ReactionCache, 'upsertReacts' | 'reacts'> {
-  return typeof x === 'object' && x !== null && 'upsertReacts' in x && 'reacts' in x;
+  /** Every react key an inbound page shows (a `react` update, or a message update with reactions): unknown → lookup. */
+  updates(updates: readonly Update[]): void;
+  /** Every react key of a history page's rows. */
+  rows(rows: readonly { reactions?: readonly ReactCount[] }[]): void;
 }
 
 /**
- * The published react catalogue (REACTS / REACTS_RESULT): asked for on every connect, kept in the store for the picker
- * and for drawing reacts. The chat engine never sees the frame. (Taps and reaction state are not here: the Page's sender
- * lane sends REACT batches and the engine applies `react` updates, spec §6.5.)
+ * The v1 react catalogue sits beside the chat engine (spec §6.5): synced over HTTP on every connect, and asked about
+ * every react key a message uses, so an unknown (someone else's custom) react is looked up and downloaded, with a
+ * placeholder until it is on disk. No socket frame is involved. (Taps and reaction state are not here: the Page's sender
+ * lane sends REACT batches and the engine applies `react` updates.)
  */
-export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
-  const catalogue = keepsReacts(deps.cache) ? deps.cache : null;
+export function wireReactCatalogue(deps: {
+  catalogue: ReactCatalogue;
+  log: { warn(event: string, fields?: object): void };
+}): ReactCatalogueWiring {
+  const { catalogue } = deps;
+  const need = (rows: readonly { reactKey: string }[]) => { for (const r of rows) catalogue.need(r.reactKey); };
+  // Loaded in the background: a slow or restarting DB must not hold the session's start.
+  void catalogue.load().catch(() => undefined);
   return {
     attach(chat) {
-      const { handle, onConnected } = chat;
-      chat.handle = (...frame) => {
-        if (frame[0] === FrameType.ReactsResult) {
-          const rows = (frame[1].reacts ?? []).map((r) => ({
-            reactId: r.react_id, reactKey: r.react_key, renderer: r.renderer, staticPath: r.static_path, animationPath: r.animation_path ?? null, sha256: r.sha256,
-          }));
-          catalogue?.upsertReacts(rows)
-            .then(async () => deps.onReacts?.(await catalogue.reacts()))
-            .catch((err: unknown) => deps.log.warn('chat.reacts_save_failed', { error: String(err) }));
-          return;
-        }
-        handle(...frame);
-      };
+      const { onConnected } = chat;
       chat.onConnected = (hello) => {
         onConnected(hello);
-        // The react catalogue: asked for on every connect, kept for the picker and for drawing reacts.
-        if (catalogue) deps.send(FrameType.Reacts, {});
+        void catalogue.sync().catch((err: unknown) => deps.log.warn('chat.reacts_sync_failed', { error: String(err) }));
       };
       return chat;
+    },
+    updates(updates) {
+      for (const u of updates) {
+        if (u.kind === 'react' && u.react) need(u.react.rows);
+        else if (u.kind === 'message' && u.message?.reactions) need(u.message.reactions);
+      }
+    },
+    rows(rows) {
+      for (const m of rows) if (m.reactions) need(m.reactions);
     },
   };
 }

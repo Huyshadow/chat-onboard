@@ -1,5 +1,5 @@
 import type { Logger } from '../platform/logger';
-import { conversationRecordOf, conversationTitleOf, type MessageReacts, type ReactRecord, type StoredMessage } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, reactViewOf, type MessageReacts, type StoredMessage } from '../shared/domain/chat-domain';
 import type { OutboxEntry } from './application/persistence';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
@@ -20,6 +20,7 @@ import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
+import { createReactsClient } from './adapters/server/reacts-api';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import type { DifferencePort } from './application/chat-engine';
 import { HISTORY_PAGE } from './application/history-sync';
@@ -109,7 +110,6 @@ interface Holding {
 
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
 
-const reactViewOf = (r: ReactRecord) => ({ id: r.reactId, key: r.reactKey });
 
 /** G11: unsent rows sit below the sent ones, in client_msg_id order (fixed-width decimal ids: a longer one is later). */
 const byClientMsgId = (a: OutboxEntry, b: OutboxEntry) =>
@@ -568,6 +568,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // server's /api/difference, the same cookie path as /api/media: the server names the session from the refresh
         // cookie and calls the core with that session's Bearer token. No token is handled here.
         createDifference: (_raw, who) => (deps.createDifference ?? ((w) => createDifferenceClient({ base: '/api', ...w })))(who),
+        // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
+        createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who }),
         onSignedOut: () => { void signOut(false, 'signedOut'); },
         attachments,
         log,

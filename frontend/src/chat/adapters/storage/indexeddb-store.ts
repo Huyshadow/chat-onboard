@@ -685,15 +685,48 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     conversations() {
       return read('conversations', (s) => s.getAll() as IDBRequest<ConversationRow[]>);
     },
-    async upsertReacts(rows) {
-      await writeTx(['reacts'], (tx) => {
+    async upsertReacts(rows, catalogueRev) {
+      await writeTx(catalogueRev === undefined ? ['reacts'] : ['reacts', 'meta'], (tx) => {
         const store = tx.objectStore('reacts');
-        for (const row of rows) store.put({ ...row } satisfies ReactRow);
+        for (const row of rows) {
+          const get = store.get(row.reactKey) as IDBRequest<ReactRow | undefined>;
+          get.onsuccess = () => {
+            const old = get.result;
+            // Only a version at least as new replaces a row; its still stays unless the bytes changed (§6.5).
+            if (old && row.rev < old.rev) return;
+            const staticPath = old && old.sha256 === row.sha256 ? (old.staticPath ?? row.staticPath) : row.staticPath;
+            store.put({ ...row, staticPath } satisfies ReactRow);
+          };
+        }
+        if (catalogueRev !== undefined) tx.objectStore('meta').put({ k: 'reactsRev', v: catalogueRev } satisfies MetaRow);
         return () => undefined;
       });
     },
-    reacts() {
-      return read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
+    async reacts() {
+      const rows = await read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
+      return rows.sort((a, b) => (a.reactId < b.reactId ? -1 : a.reactId > b.reactId ? 1 : 0));
+    },
+    async myReacts(ownerId) {
+      const rows = await read('reacts', (s) => s.index('ownerId').getAll(ownerId) as IDBRequest<ReactRow[]>);
+      return rows.filter((r) => !r.deleted).sort((a, b) => (a.reactId < b.reactId ? -1 : a.reactId > b.reactId ? 1 : 0));
+    },
+    async reactsRev() {
+      const row = await read('meta', (s) => s.get('reactsRev') as IDBRequest<MetaRow | undefined>);
+      return row?.k === 'reactsRev' ? row.v : 0;
+    },
+    async setReactStill(reactKey, rev, staticPath) {
+      return writeTx(['reacts'], (tx) => {
+        const store = tx.objectStore('reacts');
+        let saved = false;
+        const get = store.get(reactKey) as IDBRequest<ReactRow | undefined>;
+        get.onsuccess = () => {
+          const row = get.result;
+          if (!row || row.rev !== rev) return;
+          store.put({ ...row, staticPath } satisfies ReactRow);
+          saved = true;
+        };
+        return () => saved;
+      });
     },
     async applyUpdates(page) {
       await writeQueue.flush().catch(() => undefined);

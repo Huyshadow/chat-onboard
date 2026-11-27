@@ -39,7 +39,7 @@ CREATE TABLE outbox (client_msg_id TEXT PRIMARY KEY, conv_id INTEGER NOT NULL, b
   state TEXT NOT NULL, attachment_enc BLOB, media_id TEXT, position INTEGER NOT NULL);
 CREATE TABLE ids (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE drafts (conv_id INTEGER PRIMARY KEY, text_enc BLOB NOT NULL);`;
-const V10_TABLES = ['account_store', 'conv_receipts', 'conv_state', 'conversations', 'drafts', 'file_meta', 'members', 'message_reacts', 'messages', 'reacts'];
+const V11_TABLES = ['account_store', 'conv_receipts', 'conv_state', 'conversations', 'drafts', 'file_meta', 'members', 'message_reacts', 'messages', 'reacts'];
 const tables = (raw: DatabaseSync) => (raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
 function newDir() { const dir = mkdtempSync(join(tmpdir(), 'chat-schema-')); dirs.push(dir); return join(dir, 'chat.db'); }
 /** An old-version file with sealed history, an outbox row and a draft: all of it must be gone after open. */
@@ -97,7 +97,19 @@ function v9File() {
   raw.close();
   return { file, key, open: () => openChatDatabase({ file, key, log, account: { userId: 'alice', deviceId: 'd1' } }) };
 }
-/** A current (v10) file with sealed history, built by the real schema code. */
+// Literal shipped v10 tables (v1/4): reacts is keyed by react_id with no owner, name, rev or deleted.
+// v11 wipes it: the ERD's reacts is keyed by react_key with an owner index ("My reacts", v1/5a).
+function v10File() {
+  const file = newDir(); const key = randomBytes(32);
+  const raw = new DatabaseSync(file);
+  raw.exec(`CREATE TABLE reacts (react_id TEXT PRIMARY KEY, react_key TEXT NOT NULL, renderer TEXT NOT NULL,
+      static_path TEXT NOT NULL, animation_path TEXT, sha256 TEXT NOT NULL);
+    INSERT INTO reacts VALUES ('r1', 'heart', 'svg', 'reacts/heart/1.svg', NULL, 'a');
+    PRAGMA user_version = 10`);
+  raw.close();
+  return { file, key, open: () => openChatDatabase({ file, key, log, account: { userId: 'alice', deviceId: 'd1' } }) };
+}
+/** A current (v11) file with sealed history, built by the real schema code. */
 function fixture() {
   const file = newDir(); const key = randomBytes(32);
   const db = openChatDatabase({ file, key, log });
@@ -105,15 +117,15 @@ function fixture() {
   db.close();
   return { file, key, open: () => openChatDatabase({ file, key, log }) };
 }
-describe('SQLite schema v10', () => {
-  it('SCHEMA_VERSION is 10', () => { expect(SCHEMA_VERSION).toBe(10); });
+describe('SQLite schema v11', () => {
+  it('SCHEMA_VERSION is 11', () => { expect(SCHEMA_VERSION).toBe(11); });
   it('creates the v1 ERD tables on a new file', () => {
     const file = newDir();
     openChatDatabase({ file, key: randomBytes(32), log }).close();
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 });
-      expect(tables(raw)).toEqual(V10_TABLES);
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+      expect(tables(raw)).toEqual(V11_TABLES);
       const cols = (t: string) => (raw.prepare(`PRAGMA table_info(${t})`).all() as { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }[]);
       expect(cols('account_store').map((c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk])).toEqual([
         ['user_id', 'TEXT', 0, null, 1], ['device_id', 'TEXT', 1, null, 0], ['pts', 'INTEGER', 1, null, 0], ['server_offset', 'INTEGER', 1, '0', 0], ['writer_epoch', 'INTEGER', 1, '0', 0],
@@ -134,10 +146,16 @@ describe('SQLite schema v10', () => {
       expect(indexes.find((i) => i.name === 'messages_unsent')?.sql).toMatch(/ON messages \(client_msg_id\) WHERE status <> 'sent'/);
       const unique = raw.prepare("SELECT il.name FROM pragma_index_list('messages') il WHERE il.\"unique\" = 1 AND il.origin = 'u'").all() as { name: string }[];
       expect(unique.map((u) => (raw.prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(u.name) as { name: string }[]).map((c) => c.name))).toEqual([['conv_id', 'server_id']]);
+      // v11 (v1/5a): the ERD's reacts, keyed by react_key, with the owner index for "My reacts".
+      expect(cols('reacts').map((c) => [c.name, c.notnull, c.pk])).toEqual([
+        ['react_key', 1, 1], ['static_path', 0, 0], ['animation_path', 0, 0], ['owner_id', 0, 0], ['name', 1, 0], ['rev', 1, 0],
+        ['deleted', 1, 0], ['renderer', 1, 0], ['sha256', 1, 0], ['react_id', 1, 0],
+      ]);
+      expect(raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'reacts_owner'").get()).toEqual({ sql: 'CREATE INDEX reacts_owner ON reacts (owner_id)' });
       expect(() => raw.exec("INSERT INTO messages (conv_id, sender, sender_device_id, client_msg_id, status, body_enc, ts) VALUES (1, 'a', 'd', '1', 'queued', x'00', 1)")).toThrow(/CHECK/);
     } finally { raw.close(); }
   });
-  it('v8 file is wiped to v10: conv_state has no read_seq, conv_receipts is empty and the only receipt store', () => {
+  it('v8 file is wiped to v11: conv_state has no read_seq, conv_receipts is empty and the only receipt store', () => {
     const f = v8File();
     for (let i = 0; i < 2; i++) {
       const db = f.open();
@@ -148,13 +166,13 @@ describe('SQLite schema v10', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 });
-      expect(tables(raw)).toEqual(V10_TABLES);
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+      expect(tables(raw)).toEqual(V11_TABLES);
       expect((raw.prepare('PRAGMA table_info(conv_state)').all() as { name: string }[]).map((c) => c.name)).not.toContain('read_seq');
       expect(raw.prepare('SELECT COUNT(*) AS n FROM conv_receipts').get()).toEqual({ n: 0 });
     } finally { raw.close(); }
   });
-  it('v9 file is wiped to v10: message_reacts is keyed by server_id with no per-row rev, conv_state has no event_cursor', () => {
+  it('v9 file is wiped to v11: message_reacts is keyed by server_id with no per-row rev, conv_state has no event_cursor', () => {
     const f = v9File();
     for (let i = 0; i < 2; i++) {
       const db = f.open();
@@ -162,8 +180,8 @@ describe('SQLite schema v10', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 });
-      expect(tables(raw)).toEqual(V10_TABLES);
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+      expect(tables(raw)).toEqual(V11_TABLES);
       const cols = (t: string) => (raw.prepare(`PRAGMA table_info(${t})`).all() as { name: string; type: string; notnull: number; pk: number }[]);
       expect(cols('message_reacts').map((c) => [c.name, c.type, c.notnull, c.pk])).toEqual([
         ['conv_id', 'INTEGER', 1, 1], ['server_id', 'INTEGER', 1, 2], ['user_id', 'TEXT', 1, 3], ['react_key', 'TEXT', 1, 4], ['count', 'INTEGER', 1, 0],
@@ -173,7 +191,22 @@ describe('SQLite schema v10', () => {
       expect(() => raw.exec("INSERT INTO message_reacts VALUES (1, 1, 'a', 'heart', 0)")).toThrow(/CHECK/);
     } finally { raw.close(); }
   });
-  it('v7 file is wiped to v10: outbox, ids and every row are gone, the tables are v10', () => {
+  it('v10 file is wiped to v11: reacts is keyed by react_key with owner_id, name, rev and deleted, and the owner index', () => {
+    const f = v10File();
+    for (let i = 0; i < 2; i++) {
+      const db = f.open();
+      try { expect(db.load()).toEqual({ convs: [] }); } finally { db.close(); }
+    }
+    const raw = new DatabaseSync(f.file);
+    try {
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+      expect(tables(raw)).toEqual(V11_TABLES);
+      expect(raw.prepare('SELECT COUNT(*) AS n FROM reacts').get()).toEqual({ n: 0 });
+      expect((raw.prepare('PRAGMA table_info(reacts)').all() as { name: string; pk: number }[]).filter((c) => c.pk === 1).map((c) => c.name)).toEqual(['react_key']);
+      expect(raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'reacts_owner'").get()).toEqual({ name: 'reacts_owner' });
+    } finally { raw.close(); }
+  });
+  it('v7 file is wiped to v11: outbox, ids and every row are gone, the tables are v11', () => {
     const f = v7File();
     for (let i = 0; i < 2; i++) {
       const db = f.open();
@@ -187,12 +220,12 @@ describe('SQLite schema v10', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 });
-      expect(tables(raw)).toEqual(V10_TABLES);
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+      expect(tables(raw)).toEqual(V11_TABLES);
       for (const t of ['messages', 'conv_state', 'drafts', 'account_store']) expect(raw.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
     } finally { raw.close(); }
   });
-  it.each([1, 2, 3, 4, 5, 6])('wipes a v%i file: the tables are recreated empty and user_version = 10', (version) => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])('wipes a v%i file: the tables are recreated empty and user_version = 11', (version) => {
     const f = oldFile(version);
     for (let i = 0; i < 2; i++) {
       const db = f.open();
@@ -205,12 +238,12 @@ describe('SQLite schema v10', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 });
-      expect(tables(raw)).toEqual(V10_TABLES);
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+      expect(tables(raw)).toEqual(V11_TABLES);
       for (const t of ['messages', 'conv_state', 'drafts', 'account_store', 'conv_receipts']) expect(raw.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
     } finally { raw.close(); }
   });
-  it('keeps a v10 file as it is', () => {
+  it('keeps a v11 file as it is', () => {
     const f = fixture();
     for (let i = 0; i < 2; i++) {
       const db = f.open();

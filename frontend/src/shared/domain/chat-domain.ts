@@ -267,12 +267,29 @@ export const SEEDED_REACTS = [
   { id: '00000000-0000-7000-8000-000000000006', key: 'angry', label: 'Angry', glyph: '😠' },
 ] as const;
 
-/** A cached reaction asset from the react catalog. */
+/**
+ * One react of the device's catalogue (v1 ERD `reacts`, spec §6.5), keyed by `reactKey`: `message_reacts.react_key`
+ * joins it. Builtins have `ownerId` null; custom reacts are their owner's. `rev` is +1 on every replace (re-download);
+ * `deleted` hides it in the picker while old messages still draw it. `staticPath` is the downloaded still (for a
+ * custom react `media/<id>`, for a builtin its bundled asset path); null = not downloaded yet, drawn as a placeholder.
+ * `reactId` (extra column, like `renderer` and `sha256`) is the server id of the newest version, which a REACT op
+ * still names until v1/4 moves the ops to react_key.
+ */
 export interface ReactRecord {
-  reactId: string;
   reactKey: string;
+  reactId: string;
+  name: string;
+  ownerId: string | null;
+  rev: number;
+  deleted: boolean;
   renderer: string;
-  staticPath: string;
+  staticPath: string | null;
   animationPath: string | null;
   sha256: string;
+}
+
+/** The catalogue row as the view shows it: a custom react's downloaded still (`media/<id>`) becomes its media id. */
+export function reactViewOf(r: ReactRecord): { id: string; key: string; name: string; ownerId: string | null; rev: number; deleted: boolean; stillMediaId: string | null } {
+  const still = r.ownerId !== null && r.staticPath?.startsWith('media/') ? r.staticPath.slice('media/'.length) : null;
+  return { id: r.reactId, key: r.reactKey, name: r.name, ownerId: r.ownerId, rev: r.rev, deleted: r.deleted, stillMediaId: still };
 }

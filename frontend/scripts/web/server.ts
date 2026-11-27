@@ -110,7 +110,7 @@ export async function startWebServer(options: {
       if (target.pathname.startsWith('/api/auth/')) { await authRoute(req, res, target.pathname); return; }
       if (target.pathname.startsWith('/api/directory/')) { await directoryRoute(req, res, target); return; }
       if (target.pathname === '/api/media' || target.pathname.startsWith('/api/media/')) { await mediaRoute(req, res, target); return; }
-      if (target.pathname === '/api/difference' || target.pathname === '/api/history') {
+      if (target.pathname === '/api/difference' || target.pathname === '/api/history' || target.pathname === '/api/reacts' || target.pathname.startsWith('/api/reacts/')) {
         const jar = cookiesOf(req.headers.cookie);
         await media.handleSync(req, res, target, { refresh: jar.get(REFRESH_COOKIE) || null, device: jar.get(DEVICE_COOKIE) || null });
         return;

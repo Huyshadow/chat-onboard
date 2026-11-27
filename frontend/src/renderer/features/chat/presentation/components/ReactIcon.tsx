@@ -1,23 +1,42 @@
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
+import type { ChatViewReact } from '@shared/domain/chat-view';
 import { reactionAsset } from '../reactions/reaction-assets';
+import { mediaUrl } from '../utils/attachment-display';
 
 const glyphByKey = new Map<string, string>(SEEDED_REACTS.map((r) => [r.key, r.glyph]));
 /** A react's emoji glyph; a key without one is a neutral static frame. */
 export const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
 
 /**
- * A react drawn still: its `idle.webp` at `size` CSS px when this build has one, else (or when the image fails to
- * load) its glyph. Decorative: the button around it carries the name.
+ * The stored react catalogue (v1: GET /reacts), ordered by id: the picker lists it, and a custom react's pill draws its
+ * downloaded still from it.
+ */
+export const FrameCatalogue = createContext<readonly ChatViewReact[] | undefined>(undefined);
+
+/** Where a custom react's still loads from: `media://` on the desktop (the default), `/api/media/…` in the browser. */
+export const ReactStillUrl = createContext<(mediaId: string) => string | null>(mediaUrl);
+
+/**
+ * A react drawn still. A builtin: its `idle.webp` at `size` CSS px when this build has one, else (or when the image
+ * fails to load) its glyph. A custom react: its downloaded still, and a placeholder until it is downloaded (or when it
+ * fails to load), spec §6.5. A key the device does not know yet is a placeholder too. Decorative: the button around it
+ * carries the name.
  */
 export function ReactIcon({ reactKey, size, className }: { reactKey: string; size: number; className?: string }) {
-  const src = reactionAsset(reactKey, 'idle.webp');
+  const catalogue = useContext(FrameCatalogue);
+  const urlFor = useContext(ReactStillUrl);
+  const custom = catalogue?.find((r) => r.key === reactKey && r.ownerId !== null);
+  const src = custom ? (custom.stillMediaId ? urlFor(custom.stillMediaId) : null) : reactionAsset(reactKey, 'idle.webp');
   const [failed, setFailed] = useState<string | null>(null);
+  const placeholder = !glyphByKey.has(reactKey);
   return (
     <span aria-hidden="true" className={className} data-react-key={reactKey}>
       {src && failed !== src
         ? <img src={src} alt="" width={size} height={size} draggable={false} decoding="async" style={{ display: 'block' }} onError={() => setFailed(src)} />
-        : glyphOf(reactKey)}
+        : placeholder
+          ? <span className="chat-react-placeholder" data-react-placeholder="" style={{ display: 'inline-block', width: size, height: size }}>{glyphOf(reactKey)}</span>
+          : glyphOf(reactKey)}
     </span>
   );
 }

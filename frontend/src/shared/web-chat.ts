@@ -23,7 +23,11 @@ export const WebMessage = z.object({
   requestKey: z.optional(z.string().check(z.maxLength(64))),
 });
 export type WebMessage = ChatViewMessage;
-export const WebReacts = z.array(z.object({ id: z.string().check(z.maxLength(64)), key: z.string().check(z.maxLength(64)) })).check(z.maxLength(MAX_DAL_REACTS));
+export const WebReacts = z.array(z.object({
+  id: z.string().check(z.maxLength(64)), key: z.string().check(z.maxLength(64)), name: z.string().check(z.maxLength(64)),
+  ownerId: z.nullable(z.string().check(z.maxLength(64))), rev: z.number().check(z.int(), z.minimum(0)), deleted: z.boolean(),
+  stillMediaId: z.nullable(z.string().check(z.maxLength(64))),
+})).check(z.maxLength(MAX_DAL_REACTS));
 const messageConforms: z.ZodMiniType<ChatViewMessage> = WebMessage;
 export const WebReceipts = z.object({
   members: z.array(z.object({
