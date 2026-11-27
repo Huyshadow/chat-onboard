@@ -65,7 +65,7 @@ type user struct {
 	catchup    *catchup
 	sent       int
 	stormed    bool                 // the next reconnect is the storm's: its catch-up is measured apart
-	receipts   map[receiptKey]int64 // highest read_seq seen per (conv, reader), so one READ counts once
+	receipts   map[receiptKey]int64 // highest read_id seen per (conv, reader), so one READ counts once
 	own        map[int64][]int64    // every seq this user sent, per conv, in ACK order
 }
 
@@ -881,8 +881,15 @@ func (u *user) flushDelivered() {
 	}
 	clear(u.dirty)
 	u.mu.Unlock()
-	for _, x := range out {
-		u.write(proto.Delivered, proto.DeliveredMsg{ConvID: x.conv, UpToSeq: x.seq})
+	// v1/3: every chat with something owed in one DELIVERED, at most 50 per frame.
+	for len(out) > 0 {
+		n := min(len(out), proto.MaxDeliveredItems)
+		m := proto.DeliveredMsg{Items: make([]proto.DeliveredItem, n)}
+		for i, x := range out[:n] {
+			m.Items[i] = proto.DeliveredItem{ConvID: x.conv, UpTo: x.seq}
+		}
+		out = out[n:]
+		u.write(proto.Delivered, m)
 	}
 }
 
@@ -899,7 +906,7 @@ func (u *user) sendRead(conv int64) {
 		return
 	}
 	u.r.noteRead(conv, u.name, seq, time.Now())
-	u.write(proto.Read, proto.ReadMsg{ConvID: conv, UpToSeq: seq})
+	u.write(proto.Read, proto.ReadMsg{ConvID: conv, UpTo: seq})
 }
 
 // openFile is the recipient tapping the photo: a Range request for the first 64 KiB, as an image

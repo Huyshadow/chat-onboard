@@ -100,6 +100,13 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if Deliver != 7 || Sync != 9 || SyncResult != 10 || Inbox != 11 || InboxResult != 12 {
 		t.Fatalf("reserved numbers moved: %d %d %d %d %d", Deliver, Sync, SyncResult, Inbox, InboxResult)
 	}
+	// v7 (v1/3): READ / DELIVERED / RECEIPT keep their numbers with new payloads; READ_ACK appends.
+	if Read != 8 || Delivered != 14 || Receipt != 15 || ReadAck != 29 || ReadAck.String() != "READ_ACK" {
+		t.Fatalf("v7 receipt types moved or misnamed: %d %d %d %d %s", Read, Delivered, Receipt, ReadAck, ReadAck)
+	}
+	if ProtocolVersion != 7 || MinProtocolVersion != 7 {
+		t.Fatalf("protocol %d..%d, want 7..7 (v1/3: no compat)", MinProtocolVersion, ProtocolVersion)
+	}
 	if got := Type(200).String(); got != "Type(200)" {
 		t.Fatalf("unknown type = %q", got)
 	}

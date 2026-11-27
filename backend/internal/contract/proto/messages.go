@@ -12,11 +12,22 @@ package proto
 // SYNC_NEEDED, catch-up is GET /difference over HTTP; DELIVER, SYNC and INBOX are gone.
 // v6 (v1/2, spec §6.1): SEND_BATCH → ACK_BATCH replace SEND → ACK (reserved numbers now); no
 // dev_seq/inc and no out_of_order; every Message carries its client_msg_id.
-const ProtocolVersion = 6
+// v7 (v1/3, spec §6.4): READ {conv_id, up_to} is answered by READ_ACK {pts}; DELIVERED carries
+// every chat in one frame (items); RECEIPT is {delivered_id, read_id, read_at}; read updates.
+const ProtocolVersion = 7
 
-// MinProtocolVersion is the oldest version the CS still accepts. v6 changed how a client sends
-// (batches, no dev_seq), which an older client cannot be rewritten into, so the CS speaks v6 only.
-const MinProtocolVersion = 6
+// MinProtocolVersion is the oldest version the CS still accepts. v7 changed the READ, DELIVERED
+// and RECEIPT payloads in place (no compat, v1/3), so the CS speaks v7 only.
+const MinProtocolVersion = 7
+
+// Receipt limits (v1/3; shared/limits.ts has the same numbers). A client debounces READ 300 ms
+// per chat and batches DELIVERED every 150 ms (Zalo's delivered queue), at most 50 chats per
+// frame (Zalo MAX_CHUNK_WS; more go in the next frame). The server refuses a bigger DELIVERED.
+const (
+	ReadDebounceMs    = 300
+	DeliveredBatchMs  = 150
+	MaxDeliveredItems = 50
+)
 
 // KindRecall is SendMsg.Kind / Message.Kind for a recall (ZL-M4). A normal message has no
 // kind on the wire, so v1 frames are byte-for-byte unchanged.
@@ -207,11 +218,11 @@ type MessageReactMsg struct {
 	Count    int64  `json:"count,string"`
 }
 
-// ReadMsg says "this user has read conv X up to seq N". It is a cursor, not a list of
-// message ids, which is what makes it safe to apply out of order (artifact §5).
+// ReadMsg (READ, v7) says "I have read conv up to server_id up_to". A cursor, not a list of
+// message ids, which is what makes it safe to apply out of order. Answered by READ_ACK.
 type ReadMsg struct {
-	ConvID  int64 `json:"conv_id"`
-	UpToSeq int64 `json:"up_to_seq"`
+	ConvID int64 `json:"conv_id"`
+	UpTo   int64 `json:"up_to"`
 }
 
 // ReadAckMsg answers my READ (v1/3, Ruling R2): where its `read` update landed in MY log (pts,
@@ -225,9 +236,18 @@ type ReadAckMsg struct {
 	PtsCount int64 `json:"pts_count"`
 }
 
-// DeliveredMsg (ZL-M4) says "this user has every message of conv up to seq N on a device".
-// Same shape and same cursor rules as READ.
-type DeliveredMsg = ReadMsg
+// DeliveredMsg (DELIVERED, v7) says "this device has stored each chat up to up_to": every chat
+// with something owed in ONE frame, at most MaxDeliveredItems. No reply; each item is a cursor
+// the server max-merges, and nothing is written to any log (F2a).
+type DeliveredMsg struct {
+	Items []DeliveredItem `json:"items"`
+}
+
+// DeliveredItem is one chat of a DELIVERED.
+type DeliveredItem struct {
+	ConvID int64 `json:"conv_id"`
+	UpTo   int64 `json:"up_to"`
+}
 
 // ErrorMsg reports a failed request. Ref echoes a react op's op_id so the client knows which op
 // failed, and is set for NOTHING else. Since v6 a SEND_BATCH is always answered by an ACK_BATCH
@@ -278,14 +298,16 @@ const (
 	CodeIDReused = "id_reused"
 )
 
-// ReceiptMsg (ZL-M4) is one user's progress in a conversation: every message up to
-// DeliveredID is on one of their devices, every one up to ReadID has been read. Cursors, like
-// READ, so a stale receipt can never undo a newer one.
+// ReceiptMsg (RECEIPT, v7) is one member's progress in a conversation: every message up to
+// DeliveredID is on one of their devices, every one up to ReadID has been read, at ReadAt (ms,
+// server time read_id last moved; 0 if never). Watermarks that only go up: a client max-merges
+// each field, so a late receipt can never undo a newer one (F2a).
 type ReceiptMsg struct {
 	ConvID      int64  `json:"conv_id"`
 	User        string `json:"user"`
-	DeliveredID int64  `json:"delivered_seq"`
-	ReadID      int64  `json:"read_seq"`
+	DeliveredID int64  `json:"delivered_id"`
+	ReadID      int64  `json:"read_id"`
+	ReadAt      int64  `json:"read_at"`
 }
 
 // HeaderDifferenceContinue marks a GET /difference that follows a page answered with more=true
@@ -403,8 +425,8 @@ type MsgBatchMsg struct {
 
 // SyncNeededMsg replaces pushes the CS could not write (spec §6.1, §10 F5): 20 or more updates
 // stayed unwritten to this socket for over a second, so they were dropped. Pts is the highest one
-// dropped; the client calls getDifference from its own pts. ACK, ERROR and RECEIPT frames are
-// never dropped.
+// dropped; the client calls getDifference from its own pts. ACK_BATCH, READ_ACK, ERROR and
+// RECEIPT frames are never dropped (F5).
 type SyncNeededMsg struct {
 	Pts int64 `json:"pts"`
 }

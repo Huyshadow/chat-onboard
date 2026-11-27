@@ -184,7 +184,7 @@ func UpdateSize(u chat.Update) int {
 // ReceiptSize is one receipt's encoded size in a page (plus the comma): receipts count toward
 // the getDifference byte cap too.
 func ReceiptSize(r chat.ReceiptState) int {
-	b, err := json.Marshal(proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID})
+	b, err := json.Marshal(proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID, ReadAt: r.ReadAt})
 	if err != nil {
 		return math.MaxInt32
 	}
@@ -223,7 +223,7 @@ func receiptsToContract(in []chat.ReceiptState) []proto.ReceiptMsg {
 	}
 	out := make([]proto.ReceiptMsg, len(in))
 	for i, r := range in {
-		out[i] = proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID}
+		out[i] = proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID, ReadAt: r.ReadAt}
 	}
 	return out
 }

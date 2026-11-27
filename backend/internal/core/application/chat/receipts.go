@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -38,7 +39,7 @@ func NewReceiptService(d ReceiptDeps) *ReceiptService {
 	return &ReceiptService{d: d, senders: newSenderCache(d.Metrics.SenderLoad)}
 }
 
-// cursorRequest authorizes the caller and clamps up_to_seq to the last real seq: the cursors only
+// cursorRequest authorizes the caller and clamps up_to to the last server_id: the cursors only
 // move forward, so one bogus huge value (bug or malice) would pin them forever.
 func (s *ReceiptService) cursorRequest(ctx context.Context, caller identity.Caller, conv, upTo int64) (int64, error) {
 	if err := authorize(ctx, s.d.Members, conv, caller.User); err != nil {
@@ -81,7 +82,7 @@ func (s *ReceiptService) Read(ctx context.Context, caller identity.Caller, conv,
 	if err := s.d.Cursors.MarkRead(ctx, caller.User, conv, upTo); err != nil {
 		return ReadResult{}, ErrRetry
 	}
-	return res, s.moveReceipts(ctx, caller.User, conv, upTo, upTo, push)
+	return res, s.moveReceipts(ctx, caller.User, conv, upTo, upTo, at.UnixMilli(), push)
 }
 
 // pushRead sends my read update to my other devices (best-effort: the update is in my log, so a
@@ -95,28 +96,60 @@ func (s *ReceiptService) pushRead(ctx context.Context, caller identity.Caller, u
 	}
 }
 
-// Delivered moves the user's delivered cursor (DELIVERED, ZL-M4).
+// DeliveredItem is one chat of a DELIVERED: this device has the chat up to UpTo.
+type DeliveredItem struct{ ConvID, UpTo int64 }
+
+// Delivered moves the user's delivered cursor in one chat (DELIVERED, ZL-M4).
 func (s *ReceiptService) Delivered(ctx context.Context, caller identity.Caller, conv, upTo int64) error {
 	upTo, err := s.cursorRequest(ctx, caller, conv, upTo)
 	if err != nil {
 		return err
 	}
-	return s.moveReceipts(ctx, caller.User, conv, upTo, 0, nil)
+	return s.moveReceipts(ctx, caller.User, conv, upTo, 0, 0, nil)
 }
+
+// DeliveredMany is one DELIVERED for every chat with something owed (v1/3, "DELIVERED for all
+// chats in 1 call"): 1..MaxDeliveredItems items (else ErrBadRequest, nothing moves). Each item is
+// clamped and max-merged in Redis like Delivered (the flusher copies it to Postgres; no log row,
+// F2a). A chat the caller is not a member of is skipped, so one stale chat can't fail the rest
+// (ErrForbidden only when every chat was refused); any other failure is ErrRetry after the
+// remaining items were tried (resending is harmless: every item is a max-merge).
+func (s *ReceiptService) DeliveredMany(ctx context.Context, caller identity.Caller, items []DeliveredItem) error {
+	if len(items) == 0 || len(items) > MaxDeliveredItems {
+		return ErrBadRequest
+	}
+	var failed error
+	forbidden := 0
+	for _, it := range items {
+		switch err := s.Delivered(ctx, caller, it.ConvID, it.UpTo); {
+		case errors.Is(err, ErrForbidden):
+			forbidden++
+		case err != nil:
+			failed = ErrRetry
+		}
+	}
+	if failed == nil && forbidden == len(items) {
+		return ErrForbidden
+	}
+	return failed
+}
+
+// MaxDeliveredItems is the most chats one DELIVERED may carry (Zalo MAX_CHUNK_WS).
+const MaxDeliveredItems = 50
 
 // moveReceipts stores the cursors before returning (so success means "stored") and, if they
 // moved, tells the senders of the newly covered messages in the background (decision 18). push,
 // when set (my READ moved: v1/3), runs first in the same background job, so one READ takes one
 // receipt-bulkhead slot and a full bulkhead sheds both together.
-func (s *ReceiptService) moveReceipts(ctx context.Context, user string, conv, delivered, read int64, push func(context.Context)) error {
-	mv, err := s.d.Cursors.MoveReceipts(ctx, user, conv, delivered, read)
+func (s *ReceiptService) moveReceipts(ctx context.Context, user string, conv, delivered, read, readAt int64, push func(context.Context)) error {
+	mv, err := s.d.Cursors.MoveReceipts(ctx, user, conv, delivered, read, readAt)
 	if err != nil {
 		return ErrRetry
 	}
 	// Redis is what answers the live receipts; the flusher copies the cursors to Postgres a
 	// moment later, so a Redis flush costs at most one tick of receipts.
 	if s.d.Persist != nil {
-		s.d.Persist.Mark(chat.ReceiptState{ConvID: conv, User: user, DeliveredID: mv.DeliveredTo, ReadID: mv.ReadTo})
+		s.d.Persist.Mark(chat.ReceiptState{ConvID: conv, User: user, DeliveredID: mv.DeliveredTo, ReadID: mv.ReadTo, ReadAt: mv.ReadAt})
 	}
 	if mv.Moved() || push != nil {
 		s.notifyReceipt(user, conv, mv, push)
@@ -147,7 +180,7 @@ func (s *ReceiptService) notifyReceipt(user string, conv int64, mv CursorMove, p
 			}
 			return
 		}
-		rc := chat.ReceiptState{ConvID: conv, User: user, DeliveredID: mv.DeliveredTo, ReadID: mv.ReadTo}
+		rc := chat.ReceiptState{ConvID: conv, User: user, DeliveredID: mv.DeliveredTo, ReadID: mv.ReadTo, ReadAt: mv.ReadAt}
 		if err := s.d.Publisher.DeliverReceipt(ctx, rc, senders); err != nil {
 			slog.Warn("receipt: publish incomplete; the SYNC snapshot will repair it", "conv", conv, "err", err)
 		}

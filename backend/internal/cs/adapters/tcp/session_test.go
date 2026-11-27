@@ -338,3 +338,78 @@ func TestSessionClosedQueuesNothing(t *testing.T) {
 		t.Fatalf("after close: %d queued, age timer %v, hold timer %v; want nothing", len(sess.queue), sess.ageTimer != nil, sess.holdTimer != nil)
 	}
 }
+
+// stuckThenDrain blocks the writer on update 1, pushes 2..21 and queues extra while stuck, waits
+// past the SYNC_NEEDED age, then reads everything: the frames by type, and the pts written.
+func stuckThenDrain(t *testing.T, extra func(*session)) (map[proto.Type][][]byte, []int64) {
+	t.Helper()
+	sess, c := pipeSession(t, 0)
+	go sess.writeLoop()
+	sess.push(upd(1))
+	time.Sleep(50 * time.Millisecond)
+	for p := int64(2); p <= 21; p++ {
+		sess.push(upd(p))
+	}
+	extra(sess)
+	time.Sleep(1300 * time.Millisecond)
+	frames := map[proto.Type][][]byte{}
+	var got []int64
+	for {
+		typ, body, ok := readFrame(t, c, 400*time.Millisecond)
+		if !ok {
+			return frames, got
+		}
+		frames[typ] = append(frames[typ], body)
+		if typ == proto.MsgBatch {
+			var b proto.MsgBatchMsg
+			json.Unmarshal(body, &b)
+			for _, u := range b.Updates {
+				got = append(got, u.Pts)
+			}
+		}
+	}
+}
+
+// TestReceiptNeverDroppedOnSyncNeeded (v1/3, F5): a RECEIPT queued while the socket is stuck
+// survives the drop that turns the queued updates into SYNC_NEEDED.
+func TestReceiptNeverDroppedOnSyncNeeded(t *testing.T) {
+	rc := proto.ReceiptMsg{ConvID: 1, User: "alice", DeliveredID: 5, ReadID: 4, ReadAt: 1762230000123}
+	frames, got := stuckThenDrain(t, func(s *session) { s.enqueue(proto.Receipt, rc) })
+	if len(frames[proto.SyncNeeded]) != 1 || !equalPts(got, []int64{1}) {
+		t.Fatalf("sync needed %d, written %v: want the updates dropped for one SYNC_NEEDED", len(frames[proto.SyncNeeded]), got)
+	}
+	var back proto.ReceiptMsg
+	if len(frames[proto.Receipt]) != 1 || json.Unmarshal(frames[proto.Receipt][0], &back) != nil || back != rc {
+		t.Fatalf("RECEIPT frames = %q, want exactly %+v", frames[proto.Receipt], rc)
+	}
+}
+
+// TestReadAckNeverDroppedOnSyncNeeded (v1/3, F5): a READ_ACK queued while the socket is stuck is
+// written, never dropped with the updates.
+func TestReadAckNeverDroppedOnSyncNeeded(t *testing.T) {
+	ack := proto.ReadAckMsg{ConvID: 1, UpTo: 62, Pts: 104, PtsCount: 1}
+	frames, _ := stuckThenDrain(t, func(s *session) { s.enqueueReadAck(ack) })
+	if len(frames[proto.SyncNeeded]) != 1 {
+		t.Fatalf("sync needed frames = %d, want 1", len(frames[proto.SyncNeeded]))
+	}
+	var back proto.ReadAckMsg
+	if len(frames[proto.ReadAck]) != 1 || json.Unmarshal(frames[proto.ReadAck][0], &back) != nil || back != ack {
+		t.Fatalf("READ_ACK frames = %q, want exactly %+v", frames[proto.ReadAck], ack)
+	}
+}
+
+// TestReadAckFillsReorderGap (v1/3, Review Focus 2): my READ's pts reaches this device in its
+// READ_ACK, not a push, so a push after it is not held waiting for that pts.
+func TestReadAckFillsReorderGap(t *testing.T) {
+	sess, c := pipeSession(t, 3)
+	go sess.writeLoop()
+	sess.enqueueReadAck(proto.ReadAckMsg{ConvID: 1, UpTo: 2, Pts: 4, PtsCount: 1})
+	if typ, _, ok := readFrame(t, c, time.Second); !ok || typ != proto.ReadAck {
+		t.Fatalf("first frame %v %v, want READ_ACK", typ, ok)
+	}
+	start := time.Now()
+	sess.push(upd(5))
+	if p := batchPts(t, c, time.Second); !equalPts(p, []int64{5}) || time.Since(start) > 150*time.Millisecond {
+		t.Fatalf("pushed %v after %s: pts 5 waited for the READ_ACK's pts 4", p, time.Since(start))
+	}
+}

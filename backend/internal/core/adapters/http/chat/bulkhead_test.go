@@ -83,7 +83,7 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 	if !rt.Scheduler().Background(func(context.Context) { <-releaseFanout; close(fanoutDone) }) {
 		t.Fatal("the only fan-out slot was not free")
 	}
-	post(t, srv.URL, "/read", "carol", "pc", proto.ReadMsg{ConvID: 2, UpToSeq: 1}, nil)
+	post(t, srv.URL, "/read", "carol", "pc", proto.ReadMsg{ConvID: 2, UpTo: 1}, nil)
 	if rc := nextReceipt(t, toAlice, 3*time.Second); rc == nil || rc.ReadID != 1 {
 		t.Fatalf("alice got %+v: a full fan-out bulkhead silenced carol's receipt", rc)
 	}
