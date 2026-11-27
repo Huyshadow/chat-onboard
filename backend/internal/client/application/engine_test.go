@@ -86,7 +86,7 @@ func (b *bufOut) Message(m chat.Message, text string) {
 	b.Printf("[conv %d #%d] %s", m.ConvID, m.ServerID, text)
 }
 func (b *bufOut) Receipt(rc chat.ReceiptState) {
-	b.Printf("✓✓ conv %d: %s has #%d, read #%d", rc.ConvID, rc.User, rc.DeliveredSeq, rc.ReadSeq)
+	b.Printf("✓✓ conv %d: %s has #%d, read #%d", rc.ConvID, rc.User, rc.DeliveredID, rc.ReadID)
 }
 func (b *bufOut) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.sb.String() }
 

@@ -401,7 +401,7 @@ func TestRemoveMemberWritesMemberRemove(t *testing.T) {
 	}
 }
 
-// TestNoDeadlockMixedTx (F2c): 20 goroutines send, recall, react and add/remove members on
+// TestNoDeadlockMixedTx (F2c): 20 goroutines send, recall, react, read and add/remove members on
 // conversations whose members overlap, so their user_pts sets intersect in every combination.
 // With user_pts locked last and sorted, all of it finishes with no deadlock (40P01) and no error.
 // There is no Sequencer mutex here, so the database's own locks are all that orders the writers.
@@ -472,6 +472,10 @@ func TestNoDeadlockMixedTx(t *testing.T) {
 					if err != nil {
 						errs <- fmt.Errorf("membership w%d r%d: %w", w, r, err)
 					}
+				}
+				// my READ (v1/3): the conv_members row, then user_pts last, like every writer above
+				if _, _, err := st.AppendRead(ctx, ms[(w+r+2)%len(ms)], conv, sid, time.Now()); err != nil {
+					errs <- fmt.Errorf("read w%d r%d: %w", w, r, err)
 				}
 			}
 		}()

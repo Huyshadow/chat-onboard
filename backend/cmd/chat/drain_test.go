@@ -69,8 +69,8 @@ func TestCoreDrainKeepsLeases(t *testing.T) {
 	}
 	io.WriteString(w, `"up_to_seq":0}`)
 	w.Close()
-	if code := <-answered; code != http.StatusNoContent {
-		t.Fatalf("the in-flight READ got %d, want 204", code)
+	if code := <-answered; code != http.StatusOK {
+		t.Fatalf("the in-flight READ got %d, want 200 (READ_ACK, v1/3)", code)
 	}
 	select {
 	case err := <-done:

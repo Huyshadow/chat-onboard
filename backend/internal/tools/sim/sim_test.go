@@ -210,12 +210,12 @@ func TestReceiptCountsOnlyNewlySeenOwnMessages(t *testing.T) {
 	u.own[conv] = []int64{5}
 	r.noteRead(conv, "bob", 4, time.Now().Add(-time.Minute))
 	r.noteRead(conv, "bob", 6, time.Now().Add(-10*time.Millisecond))
-	u.onReceipt(proto.ReceiptMsg{ConvID: conv, User: "bob", ReadSeq: 4}, time.Now())
+	u.onReceipt(proto.ReceiptMsg{ConvID: conv, User: "bob", ReadID: 4}, time.Now())
 	if r.rec.count("receipt") != 0 {
 		t.Fatal("a READ below the user's own message is not a 'seen' for it")
 	}
-	u.onReceipt(proto.ReceiptMsg{ConvID: conv, User: "bob", ReadSeq: 6}, time.Now())
-	u.onReceipt(proto.ReceiptMsg{ConvID: conv, User: "bob", ReadSeq: 6, DeliveredSeq: 7}, time.Now())
+	u.onReceipt(proto.ReceiptMsg{ConvID: conv, User: "bob", ReadID: 6}, time.Now())
+	u.onReceipt(proto.ReceiptMsg{ConvID: conv, User: "bob", ReadID: 6, DeliveredID: 7}, time.Now())
 	if r.rec.count("receipt") != 1 || r.rec.quick("receipt", "steady") > time.Second {
 		t.Fatalf("want one fast sample, got %d (p99 %s)", r.rec.count("receipt"), r.rec.quick("receipt", "steady"))
 	}

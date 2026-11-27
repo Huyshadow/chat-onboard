@@ -94,5 +94,5 @@ func toUpdate(u proto.Update) chat.Update {
 }
 
 func toReceipt(rc proto.ReceiptMsg) chat.ReceiptState {
-	return chat.ReceiptState{ConvID: rc.ConvID, User: rc.User, DeliveredSeq: rc.DeliveredSeq, ReadSeq: rc.ReadSeq}
+	return chat.ReceiptState{ConvID: rc.ConvID, User: rc.User, DeliveredID: rc.DeliveredID, ReadID: rc.ReadID}
 }

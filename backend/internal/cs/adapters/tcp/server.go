@@ -192,6 +192,20 @@ func (s *Server) deliver(env proto.Envelope) {
 		}
 		return
 	}
+	if env.Update != nil {
+		// A log update with no message (v1/3: my READ), at each target's own pts.
+		for _, t := range env.Targets {
+			if t.Pts <= 0 {
+				continue
+			}
+			if sess := s.lookup(t.User, t.Device); sess != nil {
+				u := *env.Update
+				u.Pts, u.PtsCount = t.Pts, max(t.PtsCount, 1)
+				sess.push(u)
+			}
+		}
+		return
+	}
 	kind := env.Kind
 	if kind == "" {
 		kind = proto.UpdateMessage

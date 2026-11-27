@@ -55,7 +55,7 @@ func TestReceiptOverSocket(t *testing.T) {
 	bob.write(proto.Delivered, proto.DeliveredMsg{ConvID: 1, UpToSeq: 1})
 	var rc proto.ReceiptMsg
 	alice.expect(proto.Receipt, &rc)
-	if rc != (proto.ReceiptMsg{ConvID: 1, User: "bob", DeliveredSeq: 1}) {
+	if rc != (proto.ReceiptMsg{ConvID: 1, User: "bob", DeliveredID: 1}) {
 		t.Fatalf("receipt = %+v", rc)
 	}
 }

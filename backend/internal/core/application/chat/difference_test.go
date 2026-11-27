@@ -124,17 +124,17 @@ func (m memberOf) ActiveIn(_ context.Context, _ string, convs []int64) (map[int6
 func TestDifferenceReceiptsOfTouchedConvs(t *testing.T) {
 	log := &fakeLog{updates: updatesIn(4, func(i int) int64 { return []int64{1, 2, 1, 3}[i] })}
 	in := liveBy{
-		1: {{ConvID: 1, User: "alice", ReadSeq: 5}, {ConvID: 1, User: "bob", ReadSeq: 9}},
-		2: {{ConvID: 2, User: "carol", ReadSeq: 1}},
-		3: {{ConvID: 3, User: "dave", ReadSeq: 1}},
-		4: {{ConvID: 4, User: "erin", ReadSeq: 1}},
+		1: {{ConvID: 1, User: "alice", ReadID: 5}, {ConvID: 1, User: "bob", ReadID: 9}},
+		2: {{ConvID: 2, User: "carol", ReadID: 1}},
+		3: {{ConvID: 3, User: "dave", ReadID: 1}},
+		4: {{ConvID: 4, User: "erin", ReadID: 1}},
 	}
 	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Convs: memberOf{1: true, 2: true, 4: true}, Live: in})
 	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []chat.ReceiptState{{ConvID: 1, User: "alice", ReadSeq: 5}, {ConvID: 2, User: "carol", ReadSeq: 1}}
+	want := []chat.ReceiptState{{ConvID: 1, User: "alice", ReadID: 5}, {ConvID: 2, User: "carol", ReadID: 1}}
 	if len(got.Receipts) != len(want) {
 		t.Fatalf("receipts = %+v, want %+v", got.Receipts, want)
 	}
@@ -184,9 +184,9 @@ func TestDifferenceReceiptsCountTowardBudget(t *testing.T) {
 	log := &fakeLog{updates: updatesIn(4, func(i int) int64 { return []int64{1, 1, 1, 2}[i] })}
 	big := make([]chat.ReceiptState, 10)
 	for i := range big {
-		big[i] = chat.ReceiptState{ConvID: 2, User: fmt.Sprint("u", i), ReadSeq: 1}
+		big[i] = chat.ReceiptState{ConvID: 2, User: fmt.Sprint("u", i), ReadID: 1}
 	}
-	live := liveBy{1: {{ConvID: 1, User: "alice", ReadSeq: 1}}, 2: big}
+	live := liveBy{1: {{ConvID: 1, User: "alice", ReadID: 1}}, 2: big}
 	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Convs: memberOf(nil).all(), Live: live,
 		PageBytes: appchat.DifferenceEnvelopeBytes + 500, SizeOf: func(chat.Update) int { return 100 },
 		ReceiptSizeOf: func(chat.ReceiptState) int { return 50 }})
@@ -219,7 +219,7 @@ func (f *fakeHistory) History(_ context.Context, conv, before int64, limit int) 
 func TestHistoryRules(t *testing.T) {
 	ctx := context.Background()
 	h := &fakeHistory{}
-	in := liveBy{1: {{ConvID: 1, User: "alice", ReadSeq: 1}, {ConvID: 1, User: "bob", ReadSeq: 1}}}
+	in := liveBy{1: {{ConvID: 1, User: "alice", ReadID: 1}, {ConvID: 1, User: "bob", ReadID: 1}}}
 	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{History: h, Members: memberOf{1: true}, Convs: memberOf{1: true}, Live: in})
 	if _, err := svc.History(ctx, identity.Caller{User: "bob"}, 2, 0, 0); !errors.Is(err, appchat.ErrForbidden) || h.conv != 0 {
 		t.Fatalf("non-member: err %v, read conv %d; want ErrForbidden and no read", err, h.conv)
@@ -321,7 +321,7 @@ func (nilReceipts) ReceiptsMany(context.Context, []int64) (map[int64][]chat.Rece
 func TestDifferenceLiveNilMap(t *testing.T) {
 	log := &fakeLog{updates: updatesIn(2, func(int) int64 { return 1 })}
 	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{Log: log, Convs: memberOf(nil).all(), Live: nilReceipts{},
-		Stored: liveBy{1: {{ConvID: 1, User: "alice", ReadSeq: 2}}}})
+		Stored: liveBy{1: {{ConvID: 1, User: "alice", ReadID: 2}}}})
 	got, err := svc.Difference(context.Background(), identity.Caller{User: "bob"}, 0+1)
 	if err != nil || len(got.Receipts) != 1 || got.Receipts[0].User != "alice" {
 		t.Fatalf("receipts = %+v (%v), want alice's from the durable copy", got.Receipts, err)

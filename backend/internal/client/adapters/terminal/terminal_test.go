@@ -67,7 +67,7 @@ func (r *rig) startCrypto(t *testing.T, base string) {
 // must carry the conv, the reader, and both the delivered and read watermarks, in that order.
 func TestPrintReceiptFormat(t *testing.T) {
 	r := offlineRig(t, t.TempDir())
-	New(r.out).Receipt(chat.ReceiptState{ConvID: 7, User: "bob", DeliveredSeq: 5, ReadSeq: 3})
+	New(r.out).Receipt(chat.ReceiptState{ConvID: 7, User: "bob", DeliveredID: 5, ReadID: 3})
 	if got, want := r.out.String(), "✓✓ conv 7: bob has #5, read #3\n"; got != want {
 		t.Fatalf("receipt line = %q, want %q", got, want)
 	}

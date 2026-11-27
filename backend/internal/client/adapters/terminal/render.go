@@ -35,7 +35,7 @@ func (t *Terminal) Message(m chat.Message, text string) { t.Printf("%s", render(
 
 // Receipt shows one receipt, live (RECEIPT) or from a SYNC snapshot, in one format.
 func (t *Terminal) Receipt(rc chat.ReceiptState) {
-	t.Printf("✓✓ conv %d: %s has #%d, read #%d", rc.ConvID, rc.User, rc.DeliveredSeq, rc.ReadSeq)
+	t.Printf("✓✓ conv %d: %s has #%d, read #%d", rc.ConvID, rc.User, rc.DeliveredID, rc.ReadID)
 }
 
 // render prints one message line. A recall event names what it withdrew; a recalled original
