@@ -264,6 +264,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     for (const [convId, top] of fromOthers) oweDelivered(convId, top);
     // synced_id rose past a row that was owed (saved earlier across a hole): tell it now.
     for (const convId of raised.keys()) if (owedDelivered.has(convId)) oweDelivered(convId, 0);
+    // An ACKed row whose own save failed, brought back without its client_msg_id: synced_id now covers it.
+    if (settleAcked()) void deps.persistState();
     deps.received?.(updates);
     for (const convId of touched) deps.changed(convId);
     return true;

@@ -327,8 +327,9 @@ describe('engine: receive through the inbound queue', () => {
     t.engine.onConnected({ serverTs: 0 });
     t.pendingAsks.shift()!(page([], 4));
     await flush();
-    await t.engine.queueSend({ clientMsgId: 'c1', convId: 2, body: 'hi', ts: 9 });
-    t.engine.handle({ type: 'accepted', convId: 2, clientMsgId: 'c1', serverMsgId: 'sv', seq: 11, ts: 99, pts: 5, ptsCount: 1 });
+    await t.engine.submit({ clientMsgId: 'c1', convId: 2, body: 'hi', ts: 9 });
+    t.clock.advance(0);
+    t.engine.handle({ type: 'ackBatch', convId: 2, items: [{ status: 'ok', clientMsgId: 'c1', serverMsgId: 'sv', serverId: 11, ts: 99, pts: 5, ptsCount: 1 }] });
     await flush();
     // The save failed: the bubble must not vanish, and the ACKed row is not sent again.
     expect(t.engine.pts).toBe(4);
