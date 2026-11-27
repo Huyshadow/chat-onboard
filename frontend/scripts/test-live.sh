@@ -67,7 +67,7 @@ case ${1:-all} in
     pnpm web:build
     pnpm exec vite build --config vite.idb-conformance.config.ts
     pnpm exec electron-forge package
-    CHAT_SERVER=127.0.0.1:$ui_cs_port CHAT_AUTH_URL=http://127.0.0.1:$ui_auth_port DESKFLOW_WEB_E2E_SERVER=localhost:$ui_cs_port pnpm exec playwright test "${@:2}" > ".run/live/electron-direct-e2e.log" 2>&1
+    CHAT_SERVER=127.0.0.1:$ui_cs_port CHAT_AUTH_URL=http://127.0.0.1:$ui_auth_port DESKFLOW_MEDIA_SERVER=http://127.0.0.1:$ui_core_port DESKFLOW_WEB_E2E_SERVER=localhost:$ui_cs_port pnpm exec playwright test "${@:2}" > ".run/live/electron-direct-e2e.log" 2>&1
     ;;
   all)
     bash "$APP/scripts/test-live.sh" up
