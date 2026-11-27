@@ -158,8 +158,8 @@ test.describe('browser engine Worker', () => {
       await expect(b.locator('[data-testid="chat-message"][data-state="sent"]')).toHaveCount(20, { timeout: 60_000 });
       const delivered = conv1(h.history).map((m) => m.body);
       expect([...delivered].sort()).toEqual([...bodies].sort());
-      const sends = h.fixture.received.filter((r) => r.payload.body !== undefined);
-      expect(new Set(sends.map((r) => r.payload.client_msg_id)).size).toBe(20);
+      const sends = h.fixture.sentItems.filter((i) => i.body !== undefined);
+      expect(new Set(sends.map((i) => i.client_msg_id)).size).toBe(20);
     } finally {
       await h.dispose();
     }

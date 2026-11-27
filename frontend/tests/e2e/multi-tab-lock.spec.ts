@@ -77,11 +77,12 @@ const readChatDb = (page: Page) => page.evaluate(async () => {
     req.onerror = () => reject(req.error);
   });
   try {
-    const tx = db.transaction(['meta', 'outbox'], 'readonly');
+    const tx = db.transaction(['meta', 'messages'], 'readonly');
     const get = <T>(r: IDBRequest<T>) => new Promise<T>((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
     const epoch = await get(tx.objectStore('meta').get('writerEpoch') as IDBRequest<{ v: number } | undefined>);
-    const outbox = await get(tx.objectStore('outbox').getAll() as IDBRequest<{ body: string }[]>);
-    return { epoch: epoch?.v ?? 0, outbox: outbox.map((e) => e.body) };
+    // v8: the outbox is the messages rows not yet sent (status pending, failed or uploading).
+    const rows = await get(tx.objectStore('messages').getAll() as IDBRequest<{ body: string; status: string }[]>);
+    return { epoch: epoch?.v ?? 0, outbox: rows.filter((r) => r.status !== 'sent').map((r) => r.body) };
   } finally {
     db.close();
   }

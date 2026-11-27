@@ -51,6 +51,9 @@ export function fakeServer(
     /** pts 0 (a new device) or a pts ahead of the log gets the too_far snapshot, as the real server (spec F5, F6).
      * Default: on with `http` (the real client path), off without it. */
     tooFar?: boolean;
+    /** v1/2: the CS's per-device send limit in messages (TakeN: all or none), as `chat cs --send-rate`. Over it, the whole
+     * batch is answered ACK_BATCH rate_limited with retry_after_ms and nothing is written. */
+    sendRate?: { perSec: number; burst: number };
   } = {},
 ) {
   const liveTs = (seq: number) => (opts.clock ? opts.clock() : seq);
@@ -64,6 +67,25 @@ export function fakeServer(
   // Test hooks: the users whose next MSG_BATCH is lost, and the users whose connections are refused.
   const dropFor = new Map<string, number>();
   const offlineUsers = new Set<string>();
+  // Test hook: users whose ACK_BATCH is lost after the batch is written (a crash or a dead socket before the ACK).
+  const swallowFor = new Set<string>();
+  // Per device: the send limiter's bucket (tokens, last refill).
+  const buckets = new Map<string, { tokens: number; at: number }>();
+  let rateLimited = 0;
+  const takeN = (key: string, n: number): number => {
+    const rate = opts.sendRate!;
+    const now = Date.now();
+    const b = buckets.get(key) ?? { tokens: rate.burst, at: now };
+    b.tokens = Math.min(rate.burst, b.tokens + ((now - b.at) / 1000) * rate.perSec);
+    b.at = now;
+    buckets.set(key, b);
+    // A batch bigger than the burst passes a full bucket and leaves debt, as the CS's Bucket.TakeN.
+    if (b.tokens >= Math.min(n, rate.burst)) {
+      b.tokens -= n;
+      return 0;
+    }
+    return Math.ceil(((Math.min(n, rate.burst) - b.tokens) / rate.perSec) * 1000);
+  };
   const who = new Map<net.Socket, { user: string; device: string }>();
   let httpBase: string | null = null;
   const wire = (conv: number, m: FakeMessage, ts = m.ts ?? m.seq) => ({
@@ -227,7 +249,7 @@ export function fakeServer(
           const media = httpBase ?? opts.media;
           const last = [...history.values()].flat().filter((m) => m.sender === user && m.senderDevice === device)
             .flatMap((m) => m.id ? [m.id] : []).sort((a, b) => a.length - b.length || a.localeCompare(b)).at(-1);
-          reply(FrameType.HelloOK, { node, server_ts: Date.now(), ...(last && { last_client_msg_id: last }), ...(media && { media }) });
+          reply(FrameType.HelloOK, { node, server_ts: opts.clock ? opts.clock() : Date.now(), ...(last && { last_client_msg_id: last }), ...(media && { media }) });
         }
         if (f.type === FrameType.Ping) reply(FrameType.Pong, {});
         const actor = who.get(sock);
@@ -249,6 +271,14 @@ export function fakeServer(
         if (failNext.delete('send')) {
           reply(FrameType.AckBatch, { conv_id: conv, status: 'retry' });
           continue;
+        }
+        if (opts.sendRate) {
+          const wait = takeN(`${actor.user}/${actor.device}`, items.length);
+          if (wait > 0) {
+            rateLimited++;
+            reply(FrameType.AckBatch, { conv_id: conv, status: 'rate_limited', retry_after_ms: wait });
+            continue;
+          }
         }
         const list = history.get(conv) ?? [];
         const updates: WireUpdate[] = [];
@@ -284,7 +314,7 @@ export function fakeServer(
             ...(update && { pts: update.pts, pts_count: update.pts_count }),
           });
         }
-        reply(FrameType.AckBatch, { conv_id: conv, items: verdicts });
+        if (!swallowFor.has(actor.user)) reply(FrameType.AckBatch, { conv_id: conv, items: verdicts });
         if (opts.fanout && updates.length) {
           const push = encodeFrame(FrameType.MsgBatch, { updates });
           for (const peer of sockets) if (peer !== sock && who.has(peer)) pushTo(peer, push);
@@ -315,6 +345,16 @@ export function fakeServer(
       for (const [s, w] of who) if (w.user === user) s.destroy();
     },
     online(user: string) { offlineUsers.delete(user); },
+    /** Test hook: `user`'s batches are written but their ACK_BATCH never arrives, until `swallowAcks(user, false)`. */
+    swallowAcks(user: string, on = true) { if (on) swallowFor.add(user); else swallowFor.delete(user); },
+    /** How many SEND_BATCH frames the send limiter refused (with `sendRate`). */
+    get rateLimited() { return rateLimited; },
+    /** The SEND_BATCH frames as they arrived: each one's client_msg_ids, in item order. */
+    get batches() {
+      return received.filter((f) => f.type === FrameType.SendBatch).map((f) => (f.payload.items as SendItem[]).map((i) => i.client_msg_id));
+    },
+    /** The messages the server holds for a conversation, oldest first. */
+    stored(conv: number) { return [...(history.get(conv) ?? [])].sort((a, b) => a.seq - b.seq); },
     /** Every connected socket's HELLO identity. */
     connected() { return [...who.values()]; },
     difference,

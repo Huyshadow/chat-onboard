@@ -34,7 +34,7 @@ async function harness(node: string) {
   return {
     history, media, fixture, port, server, bridge, context,
     /** Sends that carried an attachment, as the chat server received them. */
-    attachmentSends: () => fixture.received.filter((r) => r.payload.attachment !== undefined),
+    attachmentSends: () => fixture.sentItems.filter((i) => i.attachment !== undefined),
     async dispose() {
       await browser.close();
       await bridge.close();
@@ -79,7 +79,7 @@ test.describe('browser attachments', () => {
 
       expect(h.attachmentSends()).toHaveLength(1);
       // The SEND names the file; the chat server fills size and mime from the media service's own record.
-      expect(h.attachmentSends()[0]!.payload).toMatchObject({ attachment: { name: 'big.png' } });
+      expect(h.attachmentSends()[0]).toMatchObject({ attachment: { name: 'big.png' } });
       expect(h.history.get(1)![0]!.attachment).toMatchObject({ name: 'big.png', size: THREE_MIB_PNG.length, mime: 'image/png' });
     } finally {
       await h.dispose();
@@ -134,7 +134,7 @@ test.describe('browser attachments', () => {
       await expect(messages(b).last()).toHaveAttribute('data-state', 'sent', { timeout: 60_000 });
       await expect(messages(b).last().getByRole('img', { name: 'big.png' })).toBeVisible();
 
-      expect(h.attachmentSends().map((r) => r.payload.client_msg_id)).toHaveLength(1);
+      expect(h.attachmentSends().map((i) => i.client_msg_id)).toHaveLength(1);
       expect(h.history.get(1)).toHaveLength(1);
       expect(h.media.stored.map((s) => s.index).sort((x, y) => x - y)).toEqual(Array.from({ length: CHUNK_COUNT }, (_, i) => i));
     } finally {

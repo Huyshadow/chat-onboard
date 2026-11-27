@@ -202,7 +202,7 @@ test.describe('M8 chat', () => {
     await expect(mine).toHaveAttribute('data-state', 'sent', { timeout: 15_000 });
     await expect(mine).toContainText('my cat');
     await expect(mine.getByRole('img', { name: 'cat.png' })).toBeVisible();
-    expect(cs.received.find((f) => (f.payload as { attachment?: unknown }).attachment)?.payload).toMatchObject({ body: 'my cat', attachment: { name: 'cat.png' } });
+    expect(cs.sentItems.find((i) => i.attachment)).toMatchObject({ body: 'my cat', attachment: { name: 'cat.png' } });
 
     await page.screenshot({ path: test.info().outputPath('chat-media.png') });
     await page.getByTestId('chat-message').first().hover();
