@@ -19,10 +19,9 @@ export interface Receipt {
   readAt: number | null;
 }
 
-/** How far the other members of a conversation got, the furthest of them: what the status under my last message says. */
+/** How far each other member of a conversation got: what the ticks under my last message say (G12). */
 export interface PeerReceipts {
-  deliveredSeq: number;
-  readSeq: number;
+  members: { userId: string; deliveredId: number; readId: number; readAt: number | null }[];
 }
 
 /** Input port: values already validated and normalized by an outer adapter. */
@@ -171,8 +170,6 @@ export interface ChatEngine {
   markRead(convId: number): number;
   /** The others' receipts in this conversation, null until the server has said (getDifference pages, RECEIPT frames). */
   receipts(convId: number): PeerReceipts | null;
-  /** The other members' rows of a conversation, each with its own delivered, read and read_at (G12). */
-  memberReceipts(convId: number): ReceiptRow[];
   snapshot(): ChatEngineState;
   /** The committed pts: HELLO carries it. */
   readonly pts: number;

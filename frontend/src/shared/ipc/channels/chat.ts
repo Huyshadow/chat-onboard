@@ -287,11 +287,17 @@ export const chatMarkRead = defineChannel({
   log: ['convId'],
 });
 
-/** How far the other members got (the furthest of them), null until the server has said: the status under my last message. */
+/** How far each other member got, null until the server has said: the ticks under my last message (G12). */
 export const chatReceipts = defineChannel({
   name: CHANNELS.chatReceipts,
   request: z.object({ convId: ConvId }).strict(),
-  response: z.object({ receipts: z.object({ deliveredSeq: z.number().int().nonnegative(), readSeq: z.number().int().nonnegative() }).strict().nullable() }).strict(),
+  response: z.object({
+    receipts: z.object({
+      members: z.array(z.object({
+        userId: z.string().min(1).max(128), deliveredId: z.number().int().nonnegative(), readId: z.number().int().nonnegative(), readAt: z.number().int().nonnegative().nullable(),
+      }).strict()).max(1000),
+    }).strict().nullable(),
+  }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
   log: ['convId'],

@@ -43,10 +43,38 @@ export interface ChatViewReacts {
   unplayed?: { reactKey: string; rev: number; effect?: 'big' } | null;
 }
 
-/** How far the other members of a conversation got, the furthest of them: what the status under my last message says. */
+/** One other member's progress (G12): every message up to `deliveredId` is on a device of theirs, up to `readId` read at `readAt` (ms; null: never said). */
+export interface ChatViewMember {
+  userId: string;
+  deliveredId: number;
+  readId: number;
+  readAt: number | null;
+}
+
+/** How far each other member of a conversation got: what the ticks under my last message say. */
 export interface ChatViewReceipts {
-  deliveredSeq: number;
-  readSeq: number;
+  members: ChatViewMember[];
+}
+
+/**
+ * The receipts of `next` over `prev`: per member, delivered and read only go up (a read implies delivered), so an
+ * older snapshot arriving late never takes a tick back. A member missing from `next` stays as it was.
+ */
+export function mergeReceipts(prev: ChatViewReceipts | null | undefined, next: ChatViewReceipts | null | undefined): ChatViewReceipts | null {
+  if (!next) return prev ?? null;
+  if (!prev) return next;
+  const byUser = new Map(prev.members.map((m) => [m.userId, m]));
+  for (const m of next.members) {
+    const old = byUser.get(m.userId);
+    const readId = Math.max(old?.readId ?? 0, m.readId);
+    byUser.set(m.userId, {
+      userId: m.userId,
+      deliveredId: Math.max(old?.deliveredId ?? 0, m.deliveredId, readId),
+      readId,
+      readAt: old && m.readId <= old.readId ? old.readAt : (m.readAt ?? old?.readAt ?? null),
+    });
+  }
+  return { members: [...byUser.values()].sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0)) };
 }
 
 /** One react of the stored catalogue (REACTS_RESULT), as the picker lists it. */
