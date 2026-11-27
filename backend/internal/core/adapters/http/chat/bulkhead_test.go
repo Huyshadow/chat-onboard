@@ -86,6 +86,8 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 		t.Fatalf("alice got %+v: a full fan-out bulkhead silenced carol's receipt", rc)
 	}
 
+	// carol's READ job can still be finishing after alice has her receipt (v1: it also writes carol's own read update).
+	testenv.Eventually(t, 3*time.Second, "carol's receipt job to end", func() bool { return rt.Scheduler().ReceiptsRunning() == 0 })
 	if !rt.Scheduler().ReceiptJob(func(context.Context) { <-release }) {
 		t.Fatal("the only receipt slot was not free")
 	}

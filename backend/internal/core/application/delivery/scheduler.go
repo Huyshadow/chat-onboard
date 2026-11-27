@@ -174,3 +174,6 @@ func (s *Scheduler) runIn(slots chan struct{}, job func(ctx context.Context)) bo
 
 // FanoutsRunning is how many background fan-outs hold a slot right now.
 func (s *Scheduler) FanoutsRunning() int { return len(s.slots) }
+
+// ReceiptsRunning is how many receipt jobs hold a slot of the receipt bulkhead right now.
+func (s *Scheduler) ReceiptsRunning() int { return len(s.receiptSlots) }
