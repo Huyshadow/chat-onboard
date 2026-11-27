@@ -62,6 +62,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   // Text messages whose outbox save failed (proposal cases 1 and 3): kept in memory and still sent, until a later
   // save that succeeds writes them (every save writes the whole outbox) or the ACK takes them out.
   const notSaved = new Set<string>();
+  // ACKed sends whose own update's save failed: kept in the outbox until a later save stores the message.
+  const ackedUnstored = new Map<string, { convId: number; serverId: number }>();
   const hashSaves = new Map<string, { sha256: string; promise: Promise<boolean> }>();
   const retryAttempts = new Map<string, number>();
   const retryTimers = new Set<() => void>();
@@ -106,7 +108,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
    */
   function newQueue(pts: number): InboundQueue {
     const q: InboundQueue = createInboundQueue({
-      apply: (updates, newPts, raised) => (q === queue ? apply(updates, newPts, raised) : Promise.resolve(false)),
+      apply: (updates, newPts, raised) => (q === queue && q !== fenced ? apply(updates, newPts, raised) : Promise.resolve(false)),
       getDifference: (from) => { if (q === queue) fetchDifference(q, from); },
       schedule,
       ...(deps.random && { random: deps.random }),
@@ -123,6 +125,9 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     pumpAll();
   }
   let queue: InboundQueue = newQueue(initial?.pts ?? 0);
+  // The queue a too_far snapshot is replacing: from before the snapshot transaction until it ends, it saves nothing, so
+  // its (possibly higher, F6) pts can never be written over the snapshot's.
+  let fenced: InboundQueue | null = null;
 
   function stop(reason: Stopped) {
     if (stopped) return;
@@ -175,18 +180,22 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
    * drafts, and sets my read id. Then a fresh queue continues from the snapshot pts as a new getDifference loop. A save
    * that fails leaves everything as it was and the same queue asks again with backoff. A snapshot whose pts is the one
    * that was asked (an account whose log is still empty: the server answers pts 0 with too_far) has nothing newer to
-   * fetch, so the new queue is caught up at once; asking again would get the same snapshot forever.
+   * fetch, so the new queue is caught up at once; asking again would get the same snapshot forever. The old queue is
+   * fenced for the whole snapshot transaction: a push that lands meanwhile is not saved by it (the new loop fetches it).
    */
   async function takeTooFar(q: InboundQueue, snap: { pts: number; convs: ConvHeadIn[] }, asked: number) {
     const cleared = snap.convs.filter((h) => h.lastServerId > (syncedIds.get(h.convId) ?? 0)).map((h) => h.convId);
+    fenced = q;
     try {
       await deps.applyUpdates({ messages: [], syncedIds: new Map(), pts: snap.pts, snapshot: true, heads: snap.convs });
     } catch (err) {
+      if (fenced === q) fenced = null;
       if (q !== queue || stopped || !isCurrent()) return;
       if (isStorageFull(err)) stop('storage_full');
       else q.differenceFailed();
       return;
     }
+    if (fenced === q) fenced = null;
     if (q !== queue || stopped || !isCurrent()) return;
     const moved = new Set(cleared);
     for (const h of snap.convs) {
@@ -198,6 +207,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
       c.readSeq = Math.max(c.readSeq, h.readId);
     }
+    settleAcked([]);
     deps.difference()?.reset();
     queue = newQueue(snap.pts);
     for (const h of snap.convs) deps.changed(h.convId);
@@ -256,6 +266,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     for (const [convId, top] of fromOthers) oweDelivered(convId, top);
     // synced_id rose past a row that was owed (saved earlier across a hole): tell it now.
     for (const convId of raised.keys()) if (owedDelivered.has(convId)) oweDelivered(convId, 0);
+    settleAcked(messages);
     deps.received?.(updates);
     for (const convId of touched) deps.changed(convId);
     return true;
@@ -403,13 +414,18 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     awaitingSend.clear();
   }
 
-  /** The ACK's own update (my log, pts) goes through the queue; the outbox row leaves once that save is done. */
+  /**
+   * The ACK's own update (my log, pts) goes through the queue; the outbox row leaves once that save is done. A save that
+   * fails keeps the row (ACKed, so it is not sent again) until a later save stores the message: the queue's retry
+   * getDifference brings it back from my own log.
+   */
   async function takeAck(entry: OutboxEntry, a: Extract<Parameters<ChatEngine['handle']>[0], { type: 'accepted' }>) {
     const att = entry.attachment;
     const attachment = att?.mediaId && att.sha256 ? { mediaId: att.mediaId, name: att.name, size: att.size, mime: att.mime, sha256: att.sha256 } : undefined;
     const message: StoredMessage = { convId: a.convId, serverId: a.seq, serverMsgId: a.serverMsgId, sender: deps.user, body: entry.body, ts: a.ts, ...(attachment && { attachment }), clientMsgId: entry.clientMsgId };
+    let saved = true;
     if (a.pts !== undefined && a.ptsCount !== undefined) {
-      await queue.push([{ pts: a.pts, ptsCount: a.ptsCount, kind: 'message', convId: a.convId, serverId: a.seq, message }]);
+      saved = await queue.push([{ pts: a.pts, ptsCount: a.ptsCount, kind: 'message', convId: a.convId, serverId: a.seq, message }]);
     } else {
       // No pts (its log rows were pruned): getDifference brings the row after a short wait (spec §6.1).
       const cancel = schedule(() => {
@@ -419,11 +435,29 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       retryTimers.add(cancel);
     }
     if (!isCurrent() || outbox.get(entry.clientMsgId) !== entry) return;
-    outbox.delete(entry.clientMsgId);
-    acked.delete(entry.clientMsgId);
-    notSaved.delete(entry.clientMsgId);
+    if (!saved) {
+      ackedUnstored.set(entry.clientMsgId, { convId: a.convId, serverId: a.seq });
+      return;
+    }
+    finishAck(entry.clientMsgId, a.convId);
+  }
+
+  function finishAck(clientMsgId: string, convId: number): void {
+    outbox.delete(clientMsgId);
+    acked.delete(clientMsgId);
+    notSaved.delete(clientMsgId);
+    ackedUnstored.delete(clientMsgId);
     void deps.persistState();
-    deps.changed(a.convId);
+    deps.changed(convId);
+  }
+
+  /** ACKed rows whose own save failed leave the outbox once a save stored their message (or synced_id passed it). */
+  function settleAcked(stored: StoredMessage[]): void {
+    for (const [clientMsgId, at] of ackedUnstored) {
+      const done = (syncedIds.get(at.convId) ?? 0) >= at.serverId || stored.some((m) => m.convId === at.convId && m.serverId === at.serverId);
+      if (done && outbox.has(clientMsgId)) finishAck(clientMsgId, at.convId);
+      else if (!outbox.has(clientMsgId)) ackedUnstored.delete(clientMsgId);
+    }
   }
 
   function persistAttachmentOutcome(entry: OutboxEntry, previous: OutboxEntry): boolean | Promise<boolean> {

@@ -10,7 +10,7 @@ import (
 )
 
 // check accounts for every ACKed message after the drain. A delivery that never came live is
-// looked up with SYNC, exactly as a real client repairs a gap; only what SYNC can't return
+// looked up with GET /history, as a real client fills a gap; only what history can't return
 // either is "lost". Then the Postgres Log must hold at least every ACKed message: an ACK is a
 // promise that the message is durable.
 func (r *runner) check(ctx context.Context) Check {

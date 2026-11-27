@@ -327,11 +327,13 @@ type TooFar struct {
 	Convs []ConvHead `json:"convs"`
 }
 
-// ConvHead is one conversation in a TooFar snapshot.
+// ConvHead is one conversation in a TooFar snapshot. LastTS is its last message's time (Unix
+// ms, 0 when empty): the client ranks chats by it, since last_server_id only counts messages.
 type ConvHead struct {
 	ConvID       int64 `json:"conv_id"`
 	LastServerID int64 `json:"last_server_id"`
 	ReadID       int64 `json:"read_id"`
+	LastTS       int64 `json:"last_ts"`
 }
 
 // HistoryResult answers GET /history?conv_id=&before=&limit=: up to limit (≤ 50) messages of one

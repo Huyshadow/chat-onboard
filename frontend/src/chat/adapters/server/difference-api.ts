@@ -39,7 +39,8 @@ export class DifferenceError extends Error {
 const KIND_BY_STATUS: Record<number, DifferenceErrorKind> = { 400: 'bad_request', 401: 'session_ended', 403: 'forbidden', 404: 'not_found' };
 
 /** One conversation of a too_far snapshot: its head and my read cursor (F6). */
-export interface ConvHead { convId: number; lastServerId: number; readId: number }
+/** `lastTs` is the last message's time (Unix ms, 0 when empty): recency, since `lastServerId` only counts messages. */
+export interface ConvHead { convId: number; lastServerId: number; readId: number; lastTs: number }
 
 export interface DifferencePage {
   /** In pts order, in the inbound queue's shape. */
@@ -148,7 +149,7 @@ export function createDifferenceClient(opts: DifferenceClientOptions): Differenc
       updates: (page.updates ?? []).map(updateFromWire),
       pts: page.pts,
       more: page.more,
-      ...(tooFar && { tooFar: { pts: tooFar.pts, convs: (tooFar.convs ?? []).map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id })) } }),
+      ...(tooFar && { tooFar: { pts: tooFar.pts, convs: (tooFar.convs ?? []).map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id, lastTs: h.last_ts ?? 0 })) } }),
       receipts: (page.receipts ?? []).map((r) => ({ convId: r.conv_id, user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })),
     };
   }

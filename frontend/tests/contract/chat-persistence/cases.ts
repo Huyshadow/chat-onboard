@@ -456,7 +456,8 @@ export const CASES: Case[] = [
       // Conversation 1's head moved past my synced_id, 2's did not, 3 is new to this device. The snapshot pts is lower.
       await s.applyUpdates({
         messages: [], syncedIds: new Map(), pts: 4, snapshot: true,
-        heads: [{ convId: 1, lastServerId: 7, readId: 6 }, { convId: 2, lastServerId: 2, readId: 2 }, { convId: 3, lastServerId: 5, readId: 0 }],
+        // The heads as the snapshot carries them: with the last message's time (v1/1 review M2).
+        heads: [{ convId: 1, lastServerId: 7, readId: 6, lastTs: 1_700_000_000_007 }, { convId: 2, lastServerId: 2, readId: 2, lastTs: 1_700_000_000_002 }, { convId: 3, lastServerId: 5, readId: 0, lastTs: 0 }],
       });
       const again = await backend.reopen();
       check.equal(await backend.stored(1), [], 'the changed chat lost its sent rows');

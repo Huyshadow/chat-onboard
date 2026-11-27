@@ -43,6 +43,8 @@ export interface ConvHead {
   convId: number;
   lastServerId: number;
   readId: number;
+  /** The last message's time (Unix ms, 0 when empty). */
+  lastTs?: number;
 }
 
 /**

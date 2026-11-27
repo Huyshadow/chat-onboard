@@ -80,6 +80,17 @@ describe('browser sync bridge', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it('takes ids of at most 15 digits, so Number() never rounds them on the way up', async () => {
+    const cookie = await signIn();
+    expect((await fetch(`${web.url}/api/difference?pts=999999999999999`, { headers: { cookie } })).status).toBe(200);
+    expect(seen.at(-1)!.url).toBe('/difference?pts=999999999999999');
+    // 16 digits: above Number.MAX_SAFE_INTEGER (9007199254740991) they would be rounded.
+    expect((await fetch(`${web.url}/api/difference?pts=9999999999999999`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${web.url}/api/history?conv_id=9999999999999999`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${web.url}/api/history?conv_id=3&before=9999999999999999`, { headers: { cookie } })).status).toBe(400);
+    expect(seen).toHaveLength(1);
+  });
+
   it('answers 401 session_ended without a session', async () => {
     const res = await fetch(`${web.url}/api/difference?pts=0`);
     expect(res.status).toBe(401);

@@ -9,6 +9,7 @@ import (
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Update kinds of the per-user log (user_updates.kind; spec §6.1, §10 F2a and G1). Others'
@@ -199,6 +200,9 @@ func (p *Pool) AddMember(ctx context.Context, conv int64, user string) (map[stri
 		INSERT INTO conv_members (conv_id, user_id) VALUES ($1, $2)
 		ON CONFLICT (conv_id, user_id) DO UPDATE SET left_at = NULL, joined_at = now()
 		 WHERE conv_members.left_at IS NOT NULL`, conv, user)
+	if isGroupFull(err) {
+		return nil, fmt.Errorf("add %s to conv %d: %w", user, conv, chat.ErrGroupFull)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +214,13 @@ func (p *Pool) AddMember(ctx context.Context, conv int64, user string) (map[stri
 		return nil, err
 	}
 	return pts, tx.Commit(ctx)
+}
+
+// isGroupFull reports the conv_members_admit trigger's cap refusal: check_violation (23514) with
+// message 'group_full'.
+func isGroupFull(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.Message == "group_full"
 }
 
 // RemoveMember makes user leave conv (left_at is set; the row and their reactions stay) and
@@ -323,13 +334,19 @@ func (p *Pool) Difference(ctx context.Context, user string, pts int64, limit int
 	return page, tx.Commit(ctx)
 }
 
-// convHeads lists user's active conversations with their last server_id and user's read cursor.
+// convHeads lists user's active conversations with their last server_id, user's read cursor and
+// the last message's time (Unix ms; 0 for an empty conversation). The head is one index probe on
+// the (conv_id, server_id) primary key per conversation.
 func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT m.conv_id,
-		       COALESCE((SELECT max(x.server_id) FROM messages x WHERE x.conv_id = m.conv_id), 0),
-		       m.read_seq
+		       COALESCE(h.server_id, 0),
+		       m.read_seq,
+		       COALESCE((extract(epoch FROM h.created_at) * 1000)::bigint, 0)
 		  FROM conv_members m
+		  LEFT JOIN LATERAL (
+		        SELECT x.server_id, x.created_at FROM messages x
+		         WHERE x.conv_id = m.conv_id ORDER BY x.server_id DESC LIMIT 1) h ON true
 		 WHERE m.user_id = $1 AND m.left_at IS NULL
 		 ORDER BY m.conv_id`, user)
 	if err != nil {
@@ -337,7 +354,7 @@ func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, er
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (chat.ConvHead, error) {
 		var h chat.ConvHead
-		err := r.Scan(&h.ConvID, &h.LastServerID, &h.ReadID)
+		err := r.Scan(&h.ConvID, &h.LastServerID, &h.ReadID, &h.LastTS)
 		return h, err
 	})
 }

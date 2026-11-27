@@ -113,10 +113,11 @@ func next(t *testing.T, ch <-chan *redis.Message) proto.Envelope {
 	}
 }
 
-// TestDeliverRoundTrips (ZL-M6 WP4, audit P1): fan-out to a 1,000-member conversation used to
-// make ~3,000 sequential Redis round trips (ZADD, EVALSHA and HGETALL per member). It must now be
-// two pipelines, whatever the size, and still bump every member. Since v1 the largest group is the
-// 50-member cap (spec §8.13), so that is the size tested: still 150 commands without pipelining.
+// TestDeliverRoundTrips (ZL-M6 WP4, audit P1): fan-out to a big conversation used to make
+// sequential Redis round trips per member. It must be at most two pipelines, whatever the size.
+// Since v1 the largest group is the 50-member cap (spec §8.13), so that is the size tested. v1/1
+// review M3: the per-member inbox writes (inbox:{user} ZADD, inbox_last:{user}) are gone: nothing
+// reads them since /inbox was removed (the client's list and unread come from getDifference).
 func TestDeliverRoundTrips(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -145,9 +146,10 @@ func TestDeliverRoundTrips(t *testing.T) {
 	if env := next(t, ch); len(env.Targets) != 3 {
 		t.Fatalf("envelope targets %+v, want u1, u25 and u50", env.Targets)
 	}
-	items, err := f.ib.List(ctx, "u37", 10)
-	if err != nil || len(items) != 1 || items[0].LastSeq != 5 {
-		t.Fatalf("u37's inbox = %+v (%v), want conv 77 at #5", items, err)
+	for _, key := range []string{"inbox:{u37}", "inbox_last:{u37}", "inbox:{u1}", "inbox_last:{u1}"} {
+		if n, err := f.rdb.Exists(ctx, key).Result(); err != nil || n != 0 {
+			t.Fatalf("%s exists = %d (%v), want no inbox key written", key, n, err)
+		}
 	}
 }
 
@@ -185,8 +187,8 @@ func TestDeliverTargets(t *testing.T) {
 	if got := names(next(t, ch2)); got != "[alice/laptop]" {
 		t.Fatalf("cs-2 targets %s, want [alice/laptop]", got)
 	}
-	if items, _ := f.ib.List(ctx, "alice", 10); len(items) != 1 || items[0].ReadSeq != 9 {
-		t.Fatalf("alice's inbox = %+v, want read #9", items)
+	if got, err := f.rdb.Get(ctx, "read:{alice}:2").Int64(); err != nil || got != 9 {
+		t.Fatalf("alice's read cursor in conv 2 = %d (%v), want #9", got, err)
 	}
 }
 
@@ -229,8 +231,10 @@ func TestDeliverReceiptReachesEveryDevice(t *testing.T) {
 	if e2.Receipt == nil || *e2.Receipt != wire || len(e2.Targets) != 1 || e2.Targets[0].Device != "laptop" {
 		t.Fatalf("cs-2 envelope %+v, want the receipt for alice/laptop", e2)
 	}
-	if items, _ := f.ib.List(ctx, "alice", 10); len(items) != 0 {
-		t.Fatalf("a receipt bumped the inbox: %+v", items)
+	for _, pattern := range []string{"inbox*{alice}*", "read:{alice}:*"} {
+		if keys, err := f.rdb.Keys(ctx, pattern).Result(); err != nil || len(keys) != 0 {
+			t.Fatalf("a receipt wrote alice's inbox or read cursor: %v (%v)", keys, err)
+		}
 	}
 
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")

@@ -285,6 +285,27 @@ func TestGroupCap50(t *testing.T) {
 	}
 }
 
+// TestAddMemberGroupFull (RF5, v1/1 review M4): the 51st AddMember is refused with the domain's
+// ErrGroupFull (a clear refusal, not a raw Postgres error a caller would read as "retry"), and
+// nothing is written: no member row, no member_add update.
+func TestAddMemberGroupFull(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7013)
+	fillConv(t, st, 7013, chat.MaxGroupMembers)
+	before := len(updatesOf(t, st, 7013))
+	_, err := st.AddMember(ctx, 7013, "cap-51st")
+	if !errors.Is(err, chat.ErrGroupFull) {
+		t.Fatalf("51st AddMember err = %v, want chat.ErrGroupFull", err)
+	}
+	if n := count(t, st, `SELECT count(*) FROM conv_members WHERE conv_id = 7013`); n != 50 {
+		t.Fatalf("members after the refused add = %d, want 50", n)
+	}
+	if after := len(updatesOf(t, st, 7013)); after != before {
+		t.Fatalf("member_add updates written for a refused add: %d → %d", before, after)
+	}
+}
+
 // TestCreateConversationWritesConvUpdates (G1): a new conversation gives each member one 'conv'
 // update; opening an existing direct chat writes nothing.
 func TestCreateConversationWritesConvUpdates(t *testing.T) {

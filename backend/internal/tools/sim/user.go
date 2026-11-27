@@ -70,10 +70,10 @@ type receiptKey struct {
 	user string
 }
 
-// catchup is one reconnect's promise: everything INBOX said was waiting is on screen.
+// catchup is one reconnect's promise: everything the snapshot's heads said was waiting is on screen.
 type catchup struct {
 	start   time.Time
-	targets map[int64]int64 // conv → last_seq from INBOX
+	targets map[int64]int64 // conv → last server_id from the too_far snapshot
 	login   bool            // the first connect of the run (not a reconnect)
 	storm   bool            // the reconnect after the storm dropped this socket
 }
@@ -678,7 +678,7 @@ func (u *user) onHistory(conv, from int64, msgs []proto.Message, complete bool, 
 
 // heads starts the catch-up of a connect (or a SYNC_NEEDED): GET /difference?pts=0, whose too_far
 // snapshot lists every conversation's head (the sim keeps no pts; it reads history per
-// conversation, like the old INBOX → SYNC), then history for each that moved past the cursor.
+// conversation), then history for each that moved past the cursor.
 func (u *user) heads(start time.Time) {
 	var d proto.DifferenceResult
 	if err := u.getJSON(u.core()+"/difference?pts=0", &d); err != nil || d.TooFar == nil {

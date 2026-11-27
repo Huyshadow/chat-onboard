@@ -45,7 +45,8 @@ export interface ChatEngineState {
 }
 
 /** One conversation of a too_far snapshot: its head and my read cursor (F6). */
-export interface ConvHeadIn { convId: number; lastServerId: number; readId: number }
+/** `lastTs`: the last message's time (Unix ms); the prefetch ranks chats by it. */
+export interface ConvHeadIn { convId: number; lastServerId: number; readId: number; lastTs?: number }
 
 /** A getDifference page as the HTTP adapter hands it over (adapters/server/difference-api.ts). */
 export interface DifferencePageIn {

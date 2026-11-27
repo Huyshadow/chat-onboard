@@ -104,7 +104,7 @@ func judge(cfg Config, rep *Report) []SLOResult {
 	out = append(out,
 		SLOResult{"every ACK durable in the Log", "0 missing", fmt.Sprint(c.AckedNotInLog), c.AckedNotInLog == 0 && c.LogRows > 0},
 		SLOResult{"every online device has every message after the drain", "0 missing",
-			fmt.Sprintf("%d of %d (lost even after SYNC: %d)", c.MissingAtDrain, c.Owed, c.Lost), c.MissingAtDrain == 0},
+			fmt.Sprintf("%d of %d (lost even after a history read: %d)", c.MissingAtDrain, c.Owed, c.Lost), c.MissingAtDrain == 0},
 		SLOResult{"no duplicate on screen", "0", fmt.Sprintf("%d server re-deliveries, all dropped by seq", rep.Counts["duplicates"]), true},
 		SLOResult{"files openable by recipients", "0 failed", fmt.Sprintf("%d upload failures; %d failed reads of %d", rep.Counts["upload_failed"], rep.Counts["media_get_failed"], rep.Counts["media_gets"]+rep.Counts["media_get_failed"]), rep.Counts["media_get_failed"] == 0 && rep.Counts["upload_failed"] == 0},
 		SLOResult{"node logs: no panic, no data race", "0", fmt.Sprintf("%d panics, %d races", rep.Logs.Panics, rep.Logs.Races), rep.Logs.Panics == 0 && rep.Logs.Races == 0},

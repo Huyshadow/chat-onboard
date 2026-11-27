@@ -102,12 +102,17 @@ describe('getDifference over HTTP', () => {
     });
   });
 
-  it('parses a too_far snapshot: its pts and every conversation head', async () => {
-    const t = client([json({ updates: [], pts: 120, more: false, too_far: { pts: 120, convs: [{ conv_id: 1, last_server_id: 40, read_id: 38 }, { conv_id: 2, last_server_id: 0, read_id: 0 }] } })]);
+  it('parses a too_far snapshot: its pts and every conversation head with its last message time', async () => {
+    const t = client([json({ updates: [], pts: 120, more: false, too_far: { pts: 120, convs: [{ conv_id: 1, last_server_id: 40, read_id: 38, last_ts: 1_700_000_000_123 }, { conv_id: 2, last_server_id: 0, read_id: 0, last_ts: 0 }] } })]);
     await expect(t.api.getDifference(0)).resolves.toEqual({
       updates: [], pts: 120, more: false, receipts: [],
-      tooFar: { pts: 120, convs: [{ convId: 1, lastServerId: 40, readId: 38 }, { convId: 2, lastServerId: 0, readId: 0 }] },
+      tooFar: { pts: 120, convs: [{ convId: 1, lastServerId: 40, readId: 38, lastTs: 1_700_000_000_123 }, { convId: 2, lastServerId: 0, readId: 0, lastTs: 0 }] },
     });
+  });
+
+  it('a too_far head without last_ts (an older server) reads as time 0', async () => {
+    const t = client([json({ updates: [], pts: 5, more: false, too_far: { pts: 5, convs: [{ conv_id: 1, last_server_id: 4, read_id: 0 }] } })]);
+    await expect(t.api.getDifference(0)).resolves.toMatchObject({ tooFar: { convs: [{ convId: 1, lastServerId: 4, readId: 0, lastTs: 0 }] } });
   });
 
   it('refuses a page whose update is missing pts', async () => {

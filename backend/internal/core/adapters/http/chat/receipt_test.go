@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/cmd/chat/corewire"
+	"github.com/huydang/backend/internal/contract/proto"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/testenv"

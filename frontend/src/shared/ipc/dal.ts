@@ -179,7 +179,7 @@ export const dalApplyUpdates = dalChannel('dal:applyUpdates',
     readIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS).optional(),
     recalls: z.array(z.object({ convId: ConvId, serverId: ServerId }).strict()).max(MAX_SYNC_MESSAGES).optional(),
     // too_far (D2): the snapshot's conversation heads, with `snapshot`.
-    heads: z.array(z.object({ convId: ConvId, lastServerId: ServerId, readId: ServerId }).strict()).max(MAX_DAL_CONVS).optional(),
+    heads: z.array(z.object({ convId: ConvId, lastServerId: ServerId, readId: ServerId, lastTs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict()).max(MAX_DAL_CONVS).optional(),
   }).strict(),
   z.object({ saved: z.literal(true) }).strict());
 // History paging (G7): 50 per page from the server; history_from null = none loaded yet, 0 = nothing older is left.

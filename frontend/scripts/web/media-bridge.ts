@@ -18,7 +18,8 @@ export interface MediaBridge {
 
 /** The difference client caps a page at 4 MiB; the bridge passes up to that much on. */
 const MAX_SYNC_REPLY = 4 * 1024 * 1024;
-const DIGITS = /^\d{1,16}$/;
+/** Ids and pts of at most 15 digits: all below Number.MAX_SAFE_INTEGER, so Number() never rounds one. */
+const DIGITS = /^\d{1,15}$/;
 /** What the difference client reads from a status; anything else the core says is "unavailable" (503). */
 const SYNC_STATUS = new Set([400, 401, 403, 404]);
 

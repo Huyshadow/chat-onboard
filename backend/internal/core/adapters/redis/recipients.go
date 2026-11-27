@@ -9,8 +9,9 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// Recipients is the fan-out's view of the user-keyed Redis state: inbox pointers, the sender's
-// read cursor and the session registry, each call one pipeline (see appdelivery.Recipients).
+// Recipients is the fan-out's view of the user-keyed Redis state: the sender's read cursor and
+// the session registry, each call one pipeline (see appdelivery.Recipients). There are no inbox
+// pointers to bump since v1/1 (review M3): nothing read them.
 type Recipients struct {
 	rdb   *goredis.Client
 	inbox *Inbox
@@ -23,13 +24,10 @@ func NewRecipients(rdb *goredis.Client) *Recipients {
 	return &Recipients{rdb: rdb, inbox: NewInbox(rdb)}
 }
 
-// BumpAndLocate queues every member's inbox bump, the sender's read cursor and every member's
-// session lookup on ONE pipeline and runs it once.
+// BumpAndLocate queues the sender's read cursor and every member's session lookup on ONE
+// pipeline and runs it once. (The name is kept from when it also bumped every member's inbox.)
 func (r *Recipients) BumpAndLocate(ctx context.Context, users []string, m chat.Message) ([]appdelivery.Session, error) {
 	pipe := r.rdb.Pipeline()
-	for _, user := range users {
-		r.inbox.QueueBump(ctx, pipe, user, m.ConvID, m.ServerID, m.TS)
-	}
 	r.inbox.QueueMarkRead(ctx, pipe, m.Sender, m.ConvID, m.ServerID)
 	return r.locate(ctx, pipe, users)
 }

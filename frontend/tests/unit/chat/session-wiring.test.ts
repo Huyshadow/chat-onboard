@@ -126,7 +126,7 @@ describe('session wiring with a platform attachment wiring', () => {
 });
 
 describe('session wiring: too far behind (spec F6, §11 D2)', () => {
-  function tooFarSession(heads: { convId: number; lastServerId: number; readId: number }[], history?: (convId: number, before?: number) => Promise<HistoryPageIn>) {
+  function tooFarSession(heads: { convId: number; lastServerId: number; readId: number; lastTs?: number }[], history?: (convId: number, before?: number) => Promise<HistoryPageIn>) {
     let client!: ClientOptions;
     const store = memoryStore();
     const difference = fakeDifference([{ updates: [], pts: 120, more: false, receipts: [], tooFar: { pts: 120, convs: heads } }]);
@@ -174,6 +174,50 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
     expect(t.difference.historyAsked).toEqual([[1, undefined]]);
     // G7: the history rows never went through applyUpdates (pts, synced_id).
     expect(t.store.pages.flatMap((p) => p.messages)).toEqual([]);
+  });
+
+  it('too_far ranks chats by their last message time, not by how many messages they have (server_id)', async () => {
+    // Chat 1 is a long-dead busy group (5000 messages, a month old); 2 is yesterday's 1:1; 3 is an hour old.
+    const heads = [
+      { convId: 1, lastServerId: 5000, readId: 0, lastTs: 1_000 },
+      { convId: 2, lastServerId: 3, readId: 0, lastTs: 2_000 },
+      { convId: 3, lastServerId: 40, readId: 0, lastTs: 3_000 },
+      ...Array.from({ length: 20 }, (_, i) => ({ convId: 10 + i, lastServerId: 100 + i, readId: 0, lastTs: 10_000 + i })),
+    ];
+    const asked: number[] = [];
+    const t = tooFarSession(heads, async (convId) => {
+      asked.push(convId);
+      return { messages: [], reactions: [], receipts: [] };
+    });
+    const resources = await t.opener(IDENTITY, () => true);
+    resources.start();
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    t.client().engine.onConnected();
+    await settle();
+    await new Promise((r) => setTimeout(r, 100));
+    await settle();
+    // The 20 newest by time are 10..29 (newest first); of the three older ones none makes the cut, the busy group least.
+    expect(asked).toEqual(Array.from({ length: 20 }, (_, i) => 29 - i));
+  });
+
+  it('too_far prefetch order among older chats follows time: yesterday\'s 1:1 before the dead busy group', async () => {
+    const heads = [
+      { convId: 1, lastServerId: 5000, readId: 0, lastTs: 1_000 },
+      { convId: 2, lastServerId: 3, readId: 0, lastTs: 2_000 },
+    ];
+    const asked: number[] = [];
+    const t = tooFarSession(heads, async (convId) => {
+      asked.push(convId);
+      return { messages: [], reactions: [], receipts: [] };
+    });
+    const resources = await t.opener(IDENTITY, () => true);
+    resources.start();
+    t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    t.client().engine.onConnected();
+    await settle();
+    await new Promise((r) => setTimeout(r, 100));
+    await settle();
+    expect(asked).toEqual([2, 1]);
   });
 
   it('too_far prefetches the 20 most recent chats, 2 at a time, only after catch-up; the rest load when opened', async () => {

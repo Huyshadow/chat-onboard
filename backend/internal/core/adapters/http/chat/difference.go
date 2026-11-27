@@ -198,7 +198,7 @@ func DifferenceToContract(d chat.Difference) proto.DifferenceResult {
 	if d.TooFar != nil {
 		tf := &proto.TooFar{Pts: d.TooFar.Pts, Convs: make([]proto.ConvHead, len(d.TooFar.Convs))}
 		for i, h := range d.TooFar.Convs {
-			tf.Convs[i] = proto.ConvHead{ConvID: h.ConvID, LastServerID: h.LastServerID, ReadID: h.ReadID}
+			tf.Convs[i] = proto.ConvHead{ConvID: h.ConvID, LastServerID: h.LastServerID, ReadID: h.ReadID, LastTS: h.LastTS}
 		}
 		out.TooFar = tf
 	}

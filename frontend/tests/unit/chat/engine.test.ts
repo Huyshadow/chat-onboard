@@ -155,6 +155,30 @@ describe('engine: receive through the inbound queue', () => {
     expect(t.engine.outbox.has('c1')).toBe(false);
   });
 
+  it('an ACK whose save fails keeps the outbox row (not sent again) until a later save stores the message', async () => {
+    let failOwn = true;
+    const t = setup({ apply: (p) => (failOwn && p.messages.some((m) => m.clientMsgId === 'c1') ? (failOwn = false, Promise.reject(new Error('busy'))) : Promise.resolve()) });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 4));
+    await flush();
+    await t.engine.queueSend({ clientMsgId: 'c1', convId: 2, body: 'hi', ts: 9 });
+    t.engine.handle({ type: 'accepted', convId: 2, clientMsgId: 'c1', serverMsgId: 'sv', seq: 11, ts: 99, pts: 5, ptsCount: 1 });
+    await flush();
+    // The save failed: the bubble must not vanish, and the ACKed row is not sent again.
+    expect(t.engine.pts).toBe(4);
+    expect(t.engine.outbox.has('c1')).toBe(true);
+    expect(t.sends()).toEqual(['c1']);
+    // The queue asks again from its committed pts; getDifference brings the row from my own log (no client_msg_id).
+    t.clock.advance(20_000);
+    await flush();
+    expect(t.asked).toEqual([0, 4]);
+    t.pendingAsks.shift()!(page([upd(5, 2, 11, 'bob')], 5));
+    await flush();
+    expect(t.engine.pts).toBe(5);
+    expect(t.engine.outbox.has('c1')).toBe(false);
+    expect(t.sends()).toEqual(['c1']);
+  });
+
   it('an ACK without pts asks getDifference after 500 ms', async () => {
     const t = setup();
     t.engine.onConnected({ serverTs: 0 });
@@ -289,6 +313,28 @@ describe('engine: getDifference outcomes', () => {
     expect(t.applied.at(-1)).toMatchObject({ pts: 31, syncedIds: new Map([[1, 13]]) });
     expect(t.sends()).toEqual(['u1']);
     expect(t.phases.at(-1)).toBe('online');
+  });
+
+  it('a push that lands while the too_far snapshot saves is not saved by the old queue (its pts cannot climb back)', async () => {
+    let release!: () => void;
+    const t = setup({
+      initial: { pts: 40, syncedIds: new Map([[1, 5]]), convs: new Map([[1, { cursor: 5, lastSeq: 5, readSeq: 5 }]]) },
+      apply: (p) => (p.snapshot ? new Promise<void>((resolve) => { release = resolve; }) : Promise.resolve()),
+    });
+    // F6: the server lost state, so the snapshot pts (30) is below mine (40).
+    const heads = [{ convId: 1, lastServerId: 12, readId: 7 }];
+    t.answers.push({ ...page([], 30), tooFar: { pts: 30, convs: heads } });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    expect(t.applied).toHaveLength(1);
+    // A MSG_BATCH arrives while the snapshot transaction is in flight; the old queue (pts 40) would save it with its pts.
+    t.engine.handle({ type: 'msgBatch', updates: [upd(45, 1, 13)] });
+    await flush();
+    release();
+    await flush();
+    expect(t.applied.filter((p) => !p.snapshot)).toEqual([]);
+    expect(t.engine.pts).toBe(30);
+    expect(t.asked).toEqual([40, 30]);
   });
 
   it('new device (pts 0): the too_far snapshot makes it usable', async () => {

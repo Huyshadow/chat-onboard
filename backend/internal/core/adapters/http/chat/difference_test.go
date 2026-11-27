@@ -188,7 +188,11 @@ func TestDifferenceTooFar(t *testing.T) {
 		if err := conn.QueryRow(ctx, `SELECT count(*) FROM conv_members WHERE user_id = 'bob' AND left_at IS NULL`).Scan(&active); err != nil {
 			t.Fatal(err)
 		}
-		if heads[1] != (proto.ConvHead{ConvID: 1, LastServerID: 50, ReadID: 7}) || heads[2] != (proto.ConvHead{ConvID: 2}) ||
+		var lastTS int64
+		if err := conn.QueryRow(ctx, `SELECT (extract(epoch FROM created_at) * 1000)::bigint FROM messages WHERE conv_id = 1 AND server_id = 50`).Scan(&lastTS); err != nil {
+			t.Fatal(err)
+		}
+		if heads[1] != (proto.ConvHead{ConvID: 1, LastServerID: 50, ReadID: 7, LastTS: lastTS}) || lastTS <= 0 || heads[2] != (proto.ConvHead{ConvID: 2}) ||
 			len(page.TooFar.Convs) != active || len(heads) != active {
 			t.Fatalf("pts %d convs = %+v, want all %d of bob's, conv 1 at 50 read 7 and conv 2 empty", pts, page.TooFar.Convs, active)
 		}

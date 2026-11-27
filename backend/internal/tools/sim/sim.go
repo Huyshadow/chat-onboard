@@ -355,7 +355,7 @@ func (r *runner) progress(ctx context.Context) {
 	}
 }
 
-// drain waits for every send to be ACKed, every catch-up and SYNC to finish, and deliveries to
+// drain waits for every send to be ACKed, every catch-up and history read to finish, and deliveries to
 // stop arriving, or for Drain to run out.
 func (r *runner) drain(ctx context.Context) {
 	deadline := time.Now().Add(r.cfg.Drain)
@@ -396,7 +396,7 @@ type Check struct {
 	Unacked        int64    `json:"unacked"`          // sends still waiting after the drain
 	Owed           int64    `json:"owed"`             // (device, message) pairs every Go device should have
 	MissingAtDrain int64    `json:"missing_at_drain"` // online after the drain and still missing a message
-	Lost           int64    `json:"lost"`             // still missing after one more SYNC: the client can't get it at all
+	Lost           int64    `json:"lost"`             // still missing after one more history read: the client can't get it at all
 	Sample         []string `json:"missing_sample,omitempty"`
 	OutboxLeft     int64    `json:"outbox_left"`
 	OK             bool     `json:"ok"`

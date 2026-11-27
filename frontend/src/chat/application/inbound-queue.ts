@@ -34,7 +34,8 @@ export interface InboundQueueDeps {
 export interface InboundQueue {
   /** The committed pts: the last one whose save succeeded. */
   readonly pts: number;
-  push(updates: Update[]): Promise<void>;
+  /** Resolves true once the updates are saved (or were already), false when their save failed (a retry is scheduled). */
+  push(updates: Update[]): Promise<boolean>;
   difference(page: { updates: Update[]; pts: number; more: boolean }): Promise<void>;
   /** The fetch failed. The wait is max(retryAfterMs, backoff), so an HTTP 429's Retry-After is honoured, even by reconnect. */
   differenceFailed(retryAfterMs?: number): void;
@@ -85,9 +86,9 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
   let attempt = 0;
   let chain: Promise<void> = Promise.resolve();
 
-  function serial(task: () => Promise<void>): Promise<void> {
+  function serial<T>(task: () => Promise<T>): Promise<T> {
     const next = chain.then(task);
-    chain = next.catch(() => undefined);
+    chain = next.then(() => undefined, () => undefined);
     return next;
   }
 
@@ -223,9 +224,10 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
 
     push(updates) {
       return serial(async () => {
-        if (await take(updates, committedPts)) return;
+        if (await take(updates, committedPts)) return true;
         if (inFlight) again = true;
         else retryLater('save');
+        return false;
       });
     },
 

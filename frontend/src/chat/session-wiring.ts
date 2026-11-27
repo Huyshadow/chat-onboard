@@ -206,7 +206,10 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           for (const h of convs) frames?.addConversation(h.convId);
           // Previews and unread counts for the most recent chats (Zalo shows them on a fresh login). They load once the
           // new loop has caught up, never alongside it; the others load when opened.
-          prefetchOwed = [...convs].filter((h) => h.lastServerId > 0).sort((a, b) => b.lastServerId - a.lastServerId).slice(0, PREFETCH_CHATS).map((h) => h.convId);
+          // Recency is the last message's time: server_id only counts a chat's messages (a dead busy group is not recent).
+          prefetchOwed = [...convs].filter((h) => h.lastServerId > 0)
+            .sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0) || b.lastServerId - a.lastServerId)
+            .slice(0, PREFETCH_CHATS).map((h) => h.convId);
         },
         changed: (convId) => {
           // Only once what it reports is written: the window re-reads the DB when it hears this.

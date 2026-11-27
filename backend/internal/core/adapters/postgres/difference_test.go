@@ -208,12 +208,54 @@ func TestDifferenceTooFarSnapshot(t *testing.T) {
 	for _, h := range page.TooFar.Convs {
 		got[h.ConvID] = h
 	}
-	if got[7205] != (chat.ConvHead{ConvID: 7205, LastServerID: 4, ReadID: 2}) ||
+	if got[7205] != (chat.ConvHead{ConvID: 7205, LastServerID: 4, ReadID: 2, LastTS: headTS(t, st, 7205)}) ||
 		got[7206] != (chat.ConvHead{ConvID: 7206}) {
 		t.Fatalf("convs = %+v, want 7205 at 4 read 2 and 7206 empty", page.TooFar.Convs)
 	}
 	if _, ok := got[7207]; ok {
 		t.Fatalf("convs = %+v lists 7207, which df-bob left", page.TooFar.Convs)
+	}
+}
+
+// headTS is the created_at (Unix ms) of conv's newest message, 0 when it has none.
+func headTS(t *testing.T, st fixture, conv int64) int64 {
+	t.Helper()
+	var ts int64
+	must(t, st.pgx.QueryRow(context.Background(), `
+		SELECT COALESCE((SELECT (extract(epoch FROM created_at) * 1000)::bigint FROM messages
+		                  WHERE conv_id = $1 ORDER BY server_id DESC LIMIT 1), 0)`, conv).Scan(&ts))
+	return ts
+}
+
+// TestTooFarHeadsCarryLastMessageTime (v1/1 review M2): each head carries its newest message's
+// time, so a client can rank chats by recency. server_id counts a chat's messages, not how recent
+// it is: a long-dead busy group must not outrank yesterday's 1:1.
+func TestTooFarHeadsCarryLastMessageTime(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7210, 7211)
+	addMembers(t, st, 7210, "alice", "df-recent")
+	addMembers(t, st, 7211, "alice", "df-recent")
+	sendN(t, st, 7210, 0, 30)
+	sendN(t, st, 7211, 0, 2)
+	if _, err := st.pgx.Exec(ctx, `UPDATE messages SET created_at = now() - interval '30 days' WHERE conv_id = 7210`); err != nil {
+		t.Fatal(err)
+	}
+	page, err := st.Difference(ctx, "df-recent", 0, 100)
+	must(t, err)
+	if page.TooFar == nil {
+		t.Fatalf("pts 0 = %+v, want too far", page)
+	}
+	got := map[int64]chat.ConvHead{}
+	for _, h := range page.TooFar.Convs {
+		got[h.ConvID] = h
+	}
+	busy, recent := got[7210], got[7211]
+	if busy.LastServerID != 30 || recent.LastServerID != 2 || busy.LastTS != headTS(t, st, 7210) || recent.LastTS != headTS(t, st, 7211) {
+		t.Fatalf("heads = %+v, want 7210 at 30 and 7211 at 2, each with its newest message's time", page.TooFar.Convs)
+	}
+	if busy.LastTS <= 0 || recent.LastTS <= busy.LastTS {
+		t.Fatalf("last_ts 7210 = %d, 7211 = %d; want the recent chat newer than the dead busy one", busy.LastTS, recent.LastTS)
 	}
 }
 
@@ -250,7 +292,7 @@ func TestDifferenceClientAhead(t *testing.T) {
 	page, err := st.Difference(ctx, "df-ahead", 500, 100)
 	must(t, err)
 	if page.TooFar == nil || page.TooFar.Pts != 40 || page.Pts != 40 || len(page.Updates) != 0 ||
-		len(page.TooFar.Convs) != 1 || page.TooFar.Convs[0] != (chat.ConvHead{ConvID: 7209, LastServerID: 40}) {
+		len(page.TooFar.Convs) != 1 || page.TooFar.Convs[0] != (chat.ConvHead{ConvID: 7209, LastServerID: 40, LastTS: headTS(t, st, 7209)}) {
 		t.Fatalf("pts 500 vs server 40 = %+v (too far %+v), want the snapshot at pts 40", page, page.TooFar)
 	}
 	if page, err := st.Difference(ctx, "df-ahead", 40, 100); err != nil || page.TooFar != nil {

@@ -91,7 +91,8 @@ export type WireUpdate = z.infer<typeof WireUpdate>;
 // A MSG_BATCH is bounded by MAX_FRAME (the CS splits a batch that would pass it), not by a count.
 export const MsgBatch = z.object({ updates: z.array(WireUpdate).max(20_000) });
 export const SyncNeeded = z.object({ pts: Pts });
-export const WireConvHead = z.object({ conv_id: ConvId, last_server_id: Seq, read_id: Seq });
+// last_ts: the last message's time (Unix ms, 0 when empty); an older server leaves it out.
+export const WireConvHead = z.object({ conv_id: ConvId, last_server_id: Seq, read_id: Seq, last_ts: Ts.optional() });
 export const DifferenceResult = z.object({
   // The server never sends null, but Go's encoder would for a nil slice: read it as empty.
   updates: z.array(WireUpdate).max(DIFFERENCE_PAGE_MAX).nullable(),

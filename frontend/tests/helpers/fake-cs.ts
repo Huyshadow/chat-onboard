@@ -79,7 +79,11 @@ export function fakeServer(
   /** One getDifference page in the wire shape (GET /difference). */
   const differencePage = (pts: number) => {
     if ((opts.tooFar ?? opts.http === true) && (pts === 0 || pts > log.length)) {
-      const convs = [...history].map(([conv, ms]) => ({ conv_id: conv, last_server_id: ms.reduce((n, m) => Math.max(n, m.seq), 0), read_id: 0 }));
+      const convs = [...history].map(([conv, ms]) => {
+        const head = ms.reduce<FakeMessage | undefined>((top, m) => (top && top.seq >= m.seq ? top : m), undefined);
+        // last_ts: the head's server time, as the core sends it (ts = seq when the fixture gives none).
+        return { conv_id: conv, last_server_id: head?.seq ?? 0, read_id: 0, last_ts: head ? (head.ts ?? head.seq) : 0 };
+      });
       return { updates: [], pts: log.length, more: false, too_far: { pts: log.length, convs }, receipts: [] };
     }
     const updates = log.filter((u) => u.pts > pts).slice(0, 1000);
@@ -149,7 +153,7 @@ export function fakeServer(
       const tooFar = 'too_far' in page ? page.too_far : undefined;
       return {
         updates: page.updates.map(updateFromWire), pts: page.pts, more: page.more, receipts: [],
-        ...(tooFar && { tooFar: { pts: tooFar.pts, convs: tooFar.convs.map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id })) } }),
+        ...(tooFar && { tooFar: { pts: tooFar.pts, convs: tooFar.convs.map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id, lastTs: h.last_ts })) } }),
       };
     },
     reset() {},

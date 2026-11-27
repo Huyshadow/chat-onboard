@@ -4,15 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/presence"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
-	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
-	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
 	"net/http"
 	"net/http/httptest"
@@ -92,13 +91,16 @@ func (e *env) history(t *testing.T, user string, conv int64) (int, proto.History
 	return rec.Code, page
 }
 
-// inbox is user's sidebar as the core keeps it in Redis (the INBOX frame is gone since v5, the
-// pointers fan-out bumps are not).
-func (e *env) inbox(t *testing.T, user string) []chat.InboxItem {
+// readCursor is user's read cursor in conv as the core keeps it in Redis (read:{user}:conv;
+// 0 when never set). The inbox pointers are gone since v1/1 (review M3); this cursor is not.
+func (e *env) readCursor(t *testing.T, user string, conv int64) int64 {
 	t.Helper()
-	items, err := redisadapter.NewInbox(e.rdb).List(context.Background(), user, 50)
+	v, err := e.rdb.Get(context.Background(), fmt.Sprintf("read:{%s}:%d", user, conv)).Int64()
+	if errors.Is(err, redis.Nil) {
+		return 0
+	}
 	must(t, err)
-	return items
+	return v
 }
 
 // post calls a core endpoint as (user, device) and decodes the JSON answer into out.
@@ -184,11 +186,12 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 	if _, h := e.history(t, "bob", 1); len(h.Messages) != 1 || h.Messages[0].Body != "ok tối gặp" {
 		t.Fatalf("history = %+v", h)
 	}
-	if ib := e.inbox(t, "bob"); len(ib) != 1 || ib[0].Unread != 1 {
-		t.Fatalf("bob inbox = %+v, want 1 unread", ib)
+	// The sender's own message is read (her cursor moves to it); bob has not read it.
+	if got := e.readCursor(t, "bob", 1); got != 0 {
+		t.Fatalf("bob's read cursor = %d, want 0 (1 unread)", got)
 	}
-	if ib := e.inbox(t, "alice"); len(ib) != 1 || ib[0].Unread != 0 {
-		t.Fatalf("alice inbox = %+v, want 0 unread (own message)", ib)
+	if got := e.readCursor(t, "alice", 1); got != 1 {
+		t.Fatalf("alice's read cursor = %d, want 1 (own message, 0 unread)", got)
 	}
 }
 
@@ -248,8 +251,8 @@ func TestReadIsClamped(t *testing.T) {
 	srv, _ := e.startCore(t, "core-1")
 	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "r-1", Body: "hi"}, nil)
 	post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1e18}, nil)
-	if ib := e.inbox(t, "bob"); len(ib) != 1 || ib[0].ReadSeq != 1 {
-		t.Fatalf("bob inbox = %+v, want read_seq clamped to 1", ib)
+	if got := e.readCursor(t, "bob", 1); got != 1 {
+		t.Fatalf("bob's read cursor = %d, want clamped to 1", got)
 	}
 }
 

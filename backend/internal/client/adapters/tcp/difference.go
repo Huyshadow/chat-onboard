@@ -39,7 +39,7 @@ func (c *Conn) Difference(pts int64, more bool) error {
 		if r.TooFar != nil {
 			tf := &chat.TooFar{Pts: r.TooFar.Pts}
 			for _, h := range r.TooFar.Convs {
-				tf.Convs = append(tf.Convs, chat.ConvHead{ConvID: h.ConvID, LastServerID: h.LastServerID, ReadID: h.ReadID})
+				tf.Convs = append(tf.Convs, chat.ConvHead{ConvID: h.ConvID, LastServerID: h.LastServerID, ReadID: h.ReadID, LastTS: h.LastTS})
 			}
 			ev.TooFar = tf
 		}

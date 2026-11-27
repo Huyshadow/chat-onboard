@@ -22,9 +22,10 @@ type ConvInfo struct {
 	Members []string
 }
 
-// ConvHead is one conversation of a too-far snapshot: its last server_id and the user's read
-// cursor in it.
-type ConvHead struct{ ConvID, LastServerID, ReadID int64 }
+// ConvHead is one conversation of a too-far snapshot: its last server_id, the user's read cursor
+// in it, and LastTS, the time (Unix ms) of its last message (0 when it has none). server_id is a
+// per-conversation count, so recency is LastTS (the client prefetches the most recent chats).
+type ConvHead struct{ ConvID, LastServerID, ReadID, LastTS int64 }
 
 // TooFar is the snapshot a client too far behind rebuilds from (spec §10 F6, §11 D2): the user's
 // current pts and every conversation they are an active member of.
