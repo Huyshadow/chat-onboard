@@ -1,4 +1,4 @@
-import type { ChatViewMessage } from '@shared/domain/chat-view';
+import type { ChatViewEngineEvent, ChatViewMessage } from '@shared/domain/chat-view';
 import type { WebChatSnapshot, WebAction } from '@shared/web-chat';
 
 export interface WebChatApi {
@@ -14,4 +14,6 @@ export interface WebChatApi {
   older?(convId: number, beforeSeq: number): Promise<{ more: boolean }>;
   /** Upload progress as the Worker posts it; absent where nothing uploads. */
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
+  /** v1/2: ENGINE_READY, its end, and each chat's unsent count; the latest ready is replayed to a new listener. */
+  onEngine?(cb: (e: ChatViewEngineEvent) => void): () => void;
 }

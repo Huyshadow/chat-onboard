@@ -116,31 +116,23 @@ const reactViewOf = (r: ReactRecord) => ({ id: r.reactId, key: r.reactKey });
 const byClientMsgId = (a: OutboxEntry, b: OutboxEntry) =>
   a.clientMsgId.length - b.clientMsgId.length || (a.clientMsgId < b.clientMsgId ? -1 : a.clientMsgId > b.clientMsgId ? 1 : 0);
 
-/** The request key a recent send of mine was minted for, so the page keeps the bubble it drew on Send. */
-type RequestOf = (clientMsgId: string) => string | undefined;
-
-function withRequestKey(m: ChatViewMessage, clientMsgId: string | undefined, requestOf: RequestOf | undefined): ChatViewMessage {
-  const requestKey = clientMsgId === undefined ? undefined : requestOf?.(clientMsgId);
-  return requestKey === undefined ? m : { ...m, requestKey };
-}
-
-function mapSent(m: StoredMessage, requestOf?: RequestOf, stored?: MessageReacts): ChatViewMessage {
+function mapSent(m: StoredMessage, stored?: MessageReacts): ChatViewMessage {
   const a = m.attachment;
   const rows = stored ? rowsOf(stored) : [];
-  return withRequestKey({
+  return {
     key: m.clientMsgId ?? `${m.convId}:${m.serverId}`, convId: m.convId, seq: m.serverId, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
     attachment: a ? { mediaId: a.mediaId, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
     // The stored counts, as the desktop's history page shows them; live changes come as `messageReacts` on top.
     ...(rows.length > 0 && { reacts: { rows, pending: false, failed: false } }),
-  }, m.clientMsgId, requestOf);
+  };
 }
 
-function mapPending(e: OutboxEntry, user: string, requestOf?: RequestOf): ChatViewMessage {
+function mapPending(e: OutboxEntry, user: string): ChatViewMessage {
   const a = e.attachment;
-  return withRequestKey({
+  return {
     key: e.clientMsgId, convId: e.convId, seq: null, sender: user, body: e.body, ts: e.ts, state: e.state === 'failed' || e.state === 'uploading' ? e.state : 'pending',
     attachment: a ? { mediaId: a.mediaId ?? null, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
-  }, e.clientMsgId, requestOf);
+  };
 }
 
 /** Why a session refused a command, as the page's error code (or the line it shows as is). */
@@ -179,9 +171,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
 
   // ---- views of the store -------------------------------------------------------------------------------
 
-  const requestOf = (h: Holding): RequestOf | undefined => h.resources?.requestOf?.bind(h.resources);
   const pendingOf = (h: Holding, convId: number): ChatViewMessage[] =>
-    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).sort(byClientMsgId).map((e) => mapPending(e, h.user, requestOf(h)));
+    [...(h.resources?.engine.outbox.values() ?? [])].filter((e) => e.convId === convId).sort(byClientMsgId).map((e) => mapPending(e, h.user));
 
   function conversationList(h: Holding): number[] {
     return [...h.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations);
@@ -207,10 +198,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const view = h.convs.get(convId)!;
     view.lastSeq = page.messages.at(-1)?.serverId ?? 0;
     view.pending.clear();
-    const sent = page.messages.map((m) => mapSent(m, requestOf(h), page.reacts?.get(m.serverId)));
+    const sent = page.messages.map((m) => mapSent(m, page.reacts?.get(m.serverId)));
     view.sentKeys = new Set(sent.filter((m) => !m.key.includes(':')).map((m) => m.key));
     view.seqs = new Set(page.messages.map((m) => m.serverId));
-    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).sort(byClientMsgId).map((e) => mapPending(e, h.user, requestOf(h)));
+    const pending = [...outbox].filter((e) => e.convId === convId && !view.sentKeys.has(e.clientMsgId)).sort(byClientMsgId).map((e) => mapPending(e, h.user));
     for (const m of pending) view.pending.set(m.key, m.state);
     return [...sent, ...pending];
   }
@@ -290,7 +281,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       beforeSeq = oldest.serverId;
     }
     restoreReacts(h, convId, stored);
-    const upsert = fresh.map((m) => mapSent(m, requestOf(h), stored.get(m.serverId)));
+    const upsert = fresh.map((m) => mapSent(m, stored.get(m.serverId)));
     for (const m of upsert) if (m.seq !== null && !m.key.includes(':')) view.sentKeys.add(m.key);
     for (const m of upsert) if (m.seq !== null) view.seqs.add(m.seq);
     // Bounded: forgetting the oldest only raises the floor below which holes are not looked for.
@@ -408,7 +399,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       }
       if (h.closing || holding !== h) return;
       restoreReacts(h, convId, page.reacts);
-      const messages = page.messages.map((m) => mapSent(m, requestOf(h), page.reacts?.get(m.serverId)));
+      const messages = page.messages.map((m) => mapSent(m, page.reacts?.get(m.serverId)));
       post({ type: 'older', id: msg.id, convId, messages, more });
     } catch (err) {
       log.warn('chat.history_failed', { convId, err });
@@ -470,6 +461,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     if (h.closing) return;
     if (message.type === 'changed') {
       changed(h, message.convId);
+    } else if (message.type === 'engineReady') {
+      post({ type: 'engineReady', last: message.last, serverOffset: message.serverOffset, unsent: message.unsent });
+    } else if (message.type === 'sendState') {
+      post({ type: 'sendState', convId: message.convId, pending: message.pending, sendState: message.sendState });
     } else if (message.type === 'uploadProgress') {
       post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
     } else if (message.type === 'status') {
@@ -677,7 +672,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       if (action.type === 'send') {
         const body = action.body.trim();
         if (!body) { reply(false, 'Message is empty.'); return; }
-        await application.execute({ op: 'send', convId: action.convId, body, requestKey: action.requestKey });
+        await application.execute({ op: 'send', convId: action.convId, body, clientMsgId: action.clientMsgId, ts: action.ts, ...(action.held && { held: true }) });
         reply(true);
       } else if (action.type === 'sendFile') {
         // The page refuses these first; this is the second line.
@@ -686,7 +681,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         if (file.size > MAX_UPLOAD_BYTES) { reply(false, 'E_ATTACHMENT_TOO_LARGE'); return; }
         const source = h.sources.register(file);
         await application.execute({
-          op: 'attach', convId: action.convId, body: action.body.trim(), requestKey: action.requestKey,
+          op: 'attach', convId: action.convId, body: action.body.trim(), clientMsgId: action.clientMsgId, ts: action.ts,
           file: { source, name: file.name, size: file.size, mime: mimeForName(file.name) },
         });
         reply(true);

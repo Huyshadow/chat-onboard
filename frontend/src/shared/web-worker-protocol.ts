@@ -1,12 +1,15 @@
 import { z } from 'zod/mini';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReacts, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
 
 const Id = z.number().check(z.int(), z.minimum(1));
 const Text = (max: number) => z.string().check(z.minLength(1), z.maxLength(max));
+// A Page-minted client_msg_id: decimal milliseconds (v1/2).
+const Digits = z.string().check(z.regex(/^\d{1,20}$/));
+const Ts = z.number().check(z.int(), z.minimum(0));
 
 /** A chat list row as the account service names it; the page keeps the last answer in the chat runtime's store. */
 export interface ConversationTitleRow { convId: number; kind: 'direct' | 'group'; title: string | null; peer: string | null; memberCount: number }
@@ -17,9 +20,9 @@ const TitleRow = z.object({
 
 const WorkerAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('configure'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
-  z.object({ type: z.literal('send'), convId: Id, body: Text(MAX_CHAT_BODY), requestKey: Text(64) }),
+  z.object({ type: z.literal('send'), convId: Id, body: Text(MAX_CHAT_BODY), clientMsgId: Digits, ts: Ts, held: z.optional(z.boolean()) }),
   z.object({
-    type: z.literal('sendFile'), convId: Id, body: z.string().check(z.maxLength(MAX_CHAT_BODY)), requestKey: Text(64),
+    type: z.literal('sendFile'), convId: Id, body: z.string().check(z.maxLength(MAX_CHAT_BODY)), clientMsgId: Digits, ts: Ts,
     // Size limits are the Worker's to refuse with a code; a file that fails here would get no reply at all.
     file: z.custom<File>((v) => v instanceof Blob && 'name' in v && typeof v.name === 'string' && v.name.length <= 255 && Number.isSafeInteger(v.size)),
   }),
@@ -90,7 +93,11 @@ export type FromWorker =
   | { type: 'unread'; counts: Record<string, number> }
   // The answer to `older` (a failure is a `reply` with ok false): rows below what the page shows, oldest first, and
   // whether the server may still hold older ones.
-  | { type: 'older'; id: number; convId: number; messages: ChatViewMessage[]; more: boolean };
+  | { type: 'older'; id: number; convId: number; messages: ChatViewMessage[]; more: boolean }
+  // ENGINE_READY (v1/2, spec §6.3): the page arms its client_msg_id clock with it and sends what it held.
+  | { type: 'engineReady'; last: number; serverOffset: number; unsent: { clientMsgId: string; convId: number; status: 'pending' | 'uploading' | 'failed' }[] }
+  // A chat's unsent count and send-queue state (R5's count; v1/6 shows the state).
+  | { type: 'sendState'; convId: number; pending: number; sendState: 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying' };
 
 export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
@@ -118,6 +125,14 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
   z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))) }),
   z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, messages: z.array(WebMessage).check(z.maxLength(CHAT_PAGE)), more: z.boolean() }),
+  z.object({
+    type: z.literal('engineReady'), last: Ts, serverOffset: z.number().check(z.int()),
+    unsent: z.array(z.object({ clientMsgId: Digits, convId: Id, status: z.enum(['pending', 'uploading', 'failed']) })).check(z.maxLength(MAX_DAL_UNSENT)),
+  }),
+  z.object({
+    type: z.literal('sendState'), convId: Id, pending: z.number().check(z.int(), z.minimum(0)),
+    sendState: z.enum(['idle', 'sending', 'waiting_network', 'rate_limited', 'retrying']),
+  }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
 void fromWorkerConforms;

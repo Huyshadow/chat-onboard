@@ -117,19 +117,27 @@ async function boot(user = 'bob', existing?: LiveProfile) {
   };
   const statuses = () => posts.filter((p) => p.type === 'status').map((p) => (p as { state: string }).state);
   let stopped = false;
+  // The lab is the Page (v1/2): it mints client_msg_id, above the ENGINE_READY `last` and never backwards.
+  let last = 0;
+  const nextId = () => {
+    const ready = posts.filter((p) => p.type === 'engineReady').at(-1) as { last: number; serverOffset: number } | undefined;
+    last = Math.max(Date.now() + (ready?.serverOffset ?? 0), last + 1, (ready?.last ?? 0) + 1);
+    return String(last);
+  };
   const b = {
     device,
     profile,
     lines,
     statuses,
     online: () => waitFor('online', () => statuses().includes('online'), 30_000),
-    send: async (convId: number, body: string, requestKey = randomUUID()) => {
-      const reply = await request({ op: 'send', convId, body, requestKey });
+    send: async (convId: number, body: string, clientMsgId = nextId()) => {
+      const reply = await request({ op: 'send', convId, body, clientMsgId, ts: Number(clientMsgId) });
       expect(reply.ok).toBe(true);
       return (reply.data as { clientMsgId: string }).clientMsgId;
     },
     attach: async (convId: number, file: { path: string; name: string; size: number; mime: string }) => {
-      const reply = await request({ op: 'attach', convId, body: '', requestKey: randomUUID(), file });
+      const id = nextId();
+      const reply = await request({ op: 'attach', convId, body: '', clientMsgId: id, ts: Number(id), file });
       expect(reply.ok).toBe(true);
       return (reply.data as { clientMsgId: string }).clientMsgId;
     },

@@ -373,7 +373,7 @@ describe('browser runtime', () => {
     // The send's save queues behind this transaction, so the session's command chain stays busy.
     const unblock = await t.blockWrites(name!, 'messages');
     cleanups.push(unblock);
-    p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', requestKey: 'req-1' } });
+    p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', clientMsgId: '1700000000001', ts: 1700000000001 } });
     await sleep(50);
     expect(p.posted.some((m) => m.type === 'reply' && m.id === 1)).toBe(false);
     t.lock.steal(t.lockName);
@@ -475,7 +475,7 @@ describe('browser runtime', () => {
     const p = t.peer();
     t.attach(p);
     await waitFor(() => p.statuses().includes('online'), 'status online');
-    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', requestKey: 'req-1' } });
+    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', clientMsgId: '1700000000001', ts: 1700000000001 } });
     await waitFor(() => p.posted.some((m) => m.type === 'reply' && m.id === 7), 'the reply');
     expect(p.posted).toContainEqual({ type: 'reply', id: 7, ok: true });
     await waitFor(() => viewOf(p.posted).some((m) => m.body === 'hello' && m.state === 'sent'), 'the message to be sent');
@@ -484,17 +484,17 @@ describe('browser runtime', () => {
     expect(mine[0]).toMatchObject({ convId: 1, seq: 1, sender: USER, state: 'sent' });
   });
 
-  it('a send carries its request key on every row the page gets for it, so the page keeps one row', async () => {
+  it('every row the page gets for a send is keyed by the id the page minted, so the page keeps one row', async () => {
     const t = await setup();
     const p = t.peer();
     t.attach(p);
     await waitFor(() => p.statuses().includes('online'), 'status online');
-    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', requestKey: 'req-1' } });
+    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', clientMsgId: '1700000000001', ts: 1700000000001 } });
     await waitFor(() => viewOf(p.posted).some((m) => m.body === 'hello' && m.state === 'sent'), 'the message to be sent');
     const rows = p.posted.flatMap((m) => (m.type === 'delta' ? m.upsert : m.type === 'snapshot' ? Object.values(m.byConv).flat() : []))
       .filter((m) => m.body === 'hello');
     expect(rows).not.toHaveLength(0);
-    for (const m of rows) expect(m.requestKey).toBe('req-1');
+    for (const m of rows) expect(m.key).toBe('1700000000001');
   });
 
   it('a hole filled later by getDifference reaches the page, below rows it already has', async () => {
@@ -636,8 +636,8 @@ describe('browser runtime', () => {
     const MEDIA_ID = '0b9e6a4e-6f1f-4d8e-9a3c-2f1d5b7c8e90';
     /** 5 KiB and a bit: six 1 KiB chunks at the fake service's chunk size. */
     const bytes = () => Uint8Array.from({ length: 5 * 1024 + 10 }, (_, i) => (i * 31) % 251);
-    const sendFile = (p: Peer, id: number, file: File, requestKey = `file-${id}`) =>
-      p.send({ type: 'action', id, action: { type: 'sendFile', convId: 1, body: '', requestKey, file } });
+    const sendFile = (p: Peer, id: number, file: File, clientMsgId = String(1_700_000_000_000 + id)) =>
+      p.send({ type: 'action', id, action: { type: 'sendFile', convId: 1, body: '', clientMsgId, ts: Number(clientMsgId), file } });
     const replyTo = async (p: Peer, id: number) => {
       await waitFor(() => p.posted.some((m) => m.type === 'reply' && m.id === id), `reply ${id}`);
       return p.posted.find((m) => m.type === 'reply' && m.id === id);
@@ -745,7 +745,7 @@ describe('browser runtime', () => {
       expect(await replyTo(p, 1)).toEqual({ type: 'reply', id: 1, ok: false, error: 'E_ATTACHMENT_NOT_SAVED' });
       expect(await t.outboxRows(name)).toEqual([]);
       // The refused file must not ride along with the next save, nor show on the page.
-      p.send({ type: 'action', id: 2, action: { type: 'send', convId: 1, body: 'after', requestKey: 'text-2' } });
+      p.send({ type: 'action', id: 2, action: { type: 'send', convId: 1, body: 'after', clientMsgId: '1700000000002', ts: 1700000000002 } });
       expect(await replyTo(p, 2)).toEqual({ type: 'reply', id: 2, ok: true });
       await waitFor(() => viewOf(p.posted).some((m) => m.body === 'after' && m.state === 'sent'), 'the text to be sent');
       const rows = p.posted.flatMap((m) => (m.type === 'delta' ? m.upsert : m.type === 'snapshot' ? Object.values(m.byConv).flat() : []));

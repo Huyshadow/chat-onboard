@@ -185,7 +185,7 @@ describe('worker chat api', () => {
   it('posts an action with an id and resolves the local view once the worker replies ok', async () => {
     const { worker, api } = setup();
     worker.emit(snapshotMessage([view(stored(1))]));
-    const action = { type: 'send', convId: 1, body: 'hi', requestKey: 'k1' } as const;
+    const action = { type: 'send', convId: 1, body: 'hi', clientMsgId: '1', ts: 1 } as const;
     const result = api.action(action, 1);
     expect(worker.posted).toHaveLength(1);
     const posted = worker.posted[0] as Extract<ToWorker, { type: 'action' }>;
@@ -270,9 +270,9 @@ describe('worker chat api', () => {
   it('sendFile posts the File untouched, and the Worker schema accepts it', () => {
     const { worker, api } = setup();
     const file = new File([new Uint8Array([1, 2, 3])], 'photo.png');
-    void api.action({ type: 'sendFile', convId: 1, body: '', requestKey: 'k1', file }, 1);
+    void api.action({ type: 'sendFile', convId: 1, body: '', clientMsgId: '1', ts: 1, file }, 1);
     const posted = worker.posted[0] as Extract<ToWorker, { type: 'action' }>;
-    expect(posted.action).toMatchObject({ type: 'sendFile', convId: 1, body: '', requestKey: 'k1' });
+    expect(posted.action).toMatchObject({ type: 'sendFile', convId: 1, body: '', clientMsgId: '1', ts: 1 });
     expect((posted.action as Extract<typeof posted.action, { type: 'sendFile' }>).file).toBe(file);
     const parsed = ToWorker.safeParse(posted);
     expect(parsed.success).toBe(true);

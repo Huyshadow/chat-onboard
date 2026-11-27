@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_ROWS } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_ROWS } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
 export { CHAT_PAGE, MAX_CHAT_BODY };
@@ -29,6 +29,17 @@ export const ChatStatus = z
     device: z.string().max(128).nullable(),
     pending: z.number().int().nonnegative(),
     storageWarning: z.literal('draft_cleanup_incomplete').optional(),
+    // v1/2: ENGINE_READY (the Page arms its client_msg_id clock with it) and each chat's send state.
+    engine: z.object({
+      readyId: z.number().int().positive(),
+      last: z.number().int().nonnegative(),
+      serverOffset: z.number().int(),
+      unsent: z.array(z.object({ clientMsgId: ClientMsgId, convId: ConvId, status: z.enum(['pending', 'uploading', 'failed']) }).strict()).max(MAX_DAL_UNSENT),
+    }).strict().nullable().optional(),
+    sends: z.array(z.object({
+      convId: ConvId, pending: z.number().int().nonnegative(),
+      sendState: z.enum(['idle', 'sending', 'waiting_network', 'rate_limited', 'retrying']),
+    }).strict()).max(MAX_DAL_UNSENT).optional(),
   })
   .strict();
 export type ChatStatus = z.infer<typeof ChatStatus>;
@@ -211,10 +222,13 @@ export const chatMessages = defineChannel({
 
 export const chatSend = defineChannel({
   name: CHANNELS.chatSend,
-  // The page picks a request key once per draft: a send it saw time out may still have gone through, and
-  // pressing Enter again must reuse the key so the chat process answers with the id it already minted.
-  // client_msg_id itself is minted there, from the server clock (Chat PC's scheme).
-  request: z.object({ convId: ConvId, body: z.string().trim().min(1).max(MAX_CHAT_BODY), requestKey: z.uuid() }).strict(),
+  // v1/2: the Page mints client_msg_id (Chat PC's scheme, from the server clock ENGINE_READY gave it); ts is its
+  // value. A send it saw time out may still have gone through: the retry carries the same id, so the engine answers
+  // with the row it has. `held`: drawn before ENGINE_READY, so it goes after the crash-recovered rows.
+  request: z.object({
+    convId: ConvId, body: z.string().trim().min(1).max(MAX_CHAT_BODY), clientMsgId: ClientMsgId.min(1),
+    ts: z.number().int().nonnegative(), held: z.boolean().optional(),
+  }).strict(),
   response: z.object({ clientMsgId: ClientMsgId }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
@@ -225,7 +239,8 @@ export const chatSend = defineChannel({
 // file the user just chose. queued: false (and no client id) means the picker was cancelled.
 export const chatAttach = defineChannel({
   name: CHANNELS.chatAttach,
-  request: z.object({ convId: ConvId, requestKey: z.uuid(), caption: z.string().trim().max(MAX_CHAT_BODY).optional() }).strict(),
+  // The Page mints the id before the picker opens (a cancelled pick leaves a gap, which is fine); a retry reuses it.
+  request: z.object({ convId: ConvId, clientMsgId: ClientMsgId.min(1), ts: z.number().int().nonnegative(), caption: z.string().trim().max(MAX_CHAT_BODY).optional() }).strict(),
   response: z.object({ clientMsgId: ClientMsgId.nullable(), queued: z.boolean() }).strict(),
   errors: ['E_BUSY', 'E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE', 'E_ATTACHMENT_TOO_LARGE', 'E_ATTACHMENT_UNREADABLE', 'E_MEDIA_UNAVAILABLE'],
   // Covers the picker, which waits on the user.

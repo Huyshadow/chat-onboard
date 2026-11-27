@@ -62,7 +62,7 @@ test.describe('DB process', () => {
       await expect(one.page.getByTestId('chat-message')).toContainText(['existing encrypted history']);
       await first.close();
       await expect(one.page.getByTestId('chat-status')).not.toHaveAttribute('data-state', 'online');
-      const queued = await one.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.send({ convId: 1, body: 'durable queued send', requestKey: '99999999-0000-4000-8000-000000000001' }));
+      const queued = await one.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.send({ convId: 1, body: 'durable queued send', clientMsgId: String(Date.now()), ts: Date.now() }));
       expect(queued.ok).toBe(true);
       await one.page.getByLabel('Message', { exact: true }).fill('current SQLite draft');
       expect(await one.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.saveDraft({ convId: 1, text: 'current SQLite draft' }))).toMatchObject({ ok: true, data: { saved: true } });

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { DesktopRendererAccess, DesktopSendResult } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { PageMessage } from '@renderer/features/chat/application/message-submission';
 import { composerHint } from '../utils/attachment-display';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import type { LocalSends } from '@renderer/features/chat/application/conversation';
@@ -8,7 +9,7 @@ import { useDraft } from '../hooks/useDraft';
 import { ComposerView } from './thread/ComposerView';
 
 export interface ComposerProps {
-  access: Pick<DesktopRendererAccess, 'chat'>;
+  access: Pick<DesktopRendererAccess, 'chat' | 'sender'>;
   identity: string;
   convId: number;
   cache: ChatCachePort | null;
@@ -19,52 +20,76 @@ export interface ComposerProps {
   onError(message: string | null): void;
 }
 
+type Handed = PageMessage<never>;
+
 export function Composer({ access, identity, convId, cache, sendBlockedBy, placeholder, local, onError }: ComposerProps) {
   const [draft, setDraft] = useDraft(cache, identity, convId);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   const [sending, setSending] = useState(false);
-  // One idempotency key per draft: a retry of a send that timed out reuses it; editing makes a new one.
-  const sendId = useRef<string | null>(null);
+  // A hand-over the chat process did not confirm (a timeout may still have gone through): Send again with the same
+  // text reuses its client_msg_id, so the engine answers with the row it has. Editing the text drops it.
+  const unconfirmed = useRef<Handed | null>(null);
   // Same rule for Attach: an attach that timed out may still have been queued, so trying again reuses its id
   // and the chat process answers it as a duplicate instead of sending the file twice.
-  const attachId = useRef<string | null>(null);
+  const attachId = useRef<{ clientMsgId: string; ts: number } | null>(null);
 
+  // Not gated on an earlier send: the Page mints ids in the order Send is pressed (v1/2), so a burst queues in order.
   async function send() {
     const typed = draft;
     const body = typed.trim();
-    if (body === '' || sending || sendBlockedBy) return;
+    if (body === '' || sendBlockedBy) return;
     onError(null);
-    setSending(true);
-    const requestKey = (sendId.current ??= crypto.randomUUID());
+    const again = unconfirmed.current?.convId === convId && unconfirmed.current.body === body ? unconfirmed.current : null;
+    unconfirmed.current = null;
+    let key: string;
+    let done: Promise<{ message: Handed; result: DesktopSendResult }>;
+    if (again) {
+      key = again.key;
+      done = access.sender.resend(again).then((result) => ({ message: again, result }));
+    } else {
+      const submitted = access.sender.submit({ convId, body });
+      // R5: refused before an id is minted. No bubble; the text stays in the box.
+      if (!submitted.ok) {
+        onError(chatMessageFor('E_SEND_TOO_FAST'));
+        return;
+      }
+      key = submitted.key;
+      done = submitted.done;
+    }
     // Draw first and empty the box, as the save and the SEND start (proposal, send flow: draw, save and SEND at
-    // once). Waiting for the save would add it, the changed event and a page read to every send.
-    local?.sending(requestKey, body);
+    // once). Before ENGINE_READY the bubble is drawn and the message held without an id.
+    local?.sending(key, body);
     setDraft('');
-    const res = await access.chat.send({ convId, body, requestKey });
-    setSending(false);
-    if (!res.ok) {
-      local?.refused(requestKey);
+    const outcome = await done.catch(() => null);
+    if (!outcome || !outcome.result.ok) {
+      local?.refused(key);
       // The text comes back unless something new was typed meanwhile; then Send again is a new message.
       if (latestDraft.current === '') {
         setDraft(typed);
-        sendId.current = requestKey;
+        if (outcome) unconfirmed.current = outcome.message;
       }
-      onError(chatMessageFor(res.error.code));
+      onError(chatMessageFor(outcome && !outcome.result.ok ? outcome.result.error.code : 'E_CHAT_UNAVAILABLE'));
       return;
     }
-    local?.saved(requestKey, res.data.clientMsgId);
-    if (sendId.current === requestKey) sendId.current = null;
+    local?.saved(key, outcome.message.clientMsgId);
   }
 
   // The draft goes along as the caption, so "type a line, then Attach" sends one message, not two.
   async function attach() {
     if (sending || sendBlockedBy) return;
     onError(null);
+    if (!attachId.current) {
+      const reserved = access.sender.reserve(convId);
+      if (!reserved.ok) {
+        onError(chatMessageFor(reserved.reason === 'too_fast' ? 'E_SEND_TOO_FAST' : 'E_CHAT_UNAVAILABLE'));
+        return;
+      }
+      attachId.current = { clientMsgId: reserved.clientMsgId, ts: reserved.ts };
+    }
     setSending(true);
     const caption = draft.trim();
-    attachId.current ??= crypto.randomUUID();
-    const res = await access.chat.attach({ convId, requestKey: attachId.current, ...(caption && { caption }) });
+    const res = await access.chat.attach({ convId, ...attachId.current, ...(caption && { caption }) });
     setSending(false);
     if (!res.ok) {
       onError(chatMessageFor(res.error.code));
@@ -72,7 +97,7 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, place
     }
     attachId.current = null;
     if (res.data.queued) {
-      sendId.current = null;
+      unconfirmed.current = null;
       setDraft('');
     }
   }
@@ -81,7 +106,7 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, place
     <ComposerView
       draft={draft}
       onDraftChange={(next) => {
-        sendId.current = null;
+        unconfirmed.current = null;
         setDraft(next);
       }}
       onSend={() => void send()}

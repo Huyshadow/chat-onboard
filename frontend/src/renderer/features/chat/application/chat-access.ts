@@ -1,4 +1,4 @@
-import type { ChatViewAction, ChatViewMessage, ChatViewReceipts, ChatViewSnapshot } from '@shared/domain/chat-view';
+import type { ChatViewAction, ChatViewEngineEvent, ChatViewMessage, ChatViewReceipts, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { CachedRow, ViewMessage } from './history-model';
 
 export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };
@@ -59,6 +59,8 @@ export interface BrowserChatAccess {
   older?(convId: number, beforeSeq: number): Promise<{ more: boolean }>;
   /** Upload progress by clientMsgId, as the Worker posts it. */
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
+  /** v1/2: ENGINE_READY, its end, and each chat's unsent count (the page's id clock and R5 count). */
+  onEngine?(cb: (e: ChatViewEngineEvent) => void): () => void;
 }
 
 export type ChatAccess = DesktopChatAccess | BrowserChatAccess;

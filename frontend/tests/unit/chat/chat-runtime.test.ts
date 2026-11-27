@@ -16,7 +16,8 @@ import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { fakeDifference, memorySync, pushOf } from '../../helpers/memory-sync';
 
 const CID = '99999999-0000-4000-8000-000000000001';
-const KEY = '99999999-0000-4000-8000-0000000000aa';
+// v1/2: the Page mints client_msg_id; these ops carry one as the renderer would.
+const CMID = '1792487376881';
 
 const IDENTITY = { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }, { host: '127.0.0.1', port: 7002 }] } as const;
 
@@ -102,7 +103,7 @@ describe('chat runtime', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(posts).toContainEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
     expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>).some((l) => l.event === 'chat.store_unavailable')).toBe(true);
-    runtime.handle({ type: 'request', correlationId: CID, requestId: 'r1', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
+    runtime.handle({ type: 'request', correlationId: CID, requestId: 'r1', op: { op: 'attach', convId: 1, body: '', clientMsgId: CMID, ts: Number(CMID), file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
     await new Promise((r) => setTimeout(r, 0));
     expect(posts.at(-1)).toMatchObject({ type: 'reply', requestId: 'r1', ok: false });
   });
@@ -196,7 +197,9 @@ describe('chat runtime', () => {
     await t.settle();
     expect(t.openStore).toHaveBeenCalledOnce();
     expect(t.client()).toBeDefined();
-    expect(t.posts.at(-1)).toEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
+    expect(t.posts.filter((m) => m.type === 'status').at(-1)).toEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
+    // ENGINE_READY follows the status once the store is read (v1/2).
+    expect(t.posts.at(-1)).toEqual({ type: 'engineReady', last: 0, serverOffset: 0, unsent: [] });
     expect(t.clients[0]!.start).toHaveBeenCalledOnce();
   });
 
@@ -280,35 +283,23 @@ describe('chat runtime', () => {
       await t.settle();
       return t.replies().find((r) => r.requestId === requestId);
     };
-    expect(await ask('s', { op: 'send', convId: 1, body: 'hi', requestKey: KEY })).toMatchObject({ ok: true, data: { clientMsgId: '7000' } });
+    expect(await ask('s', { op: 'send', convId: 1, body: 'hi', clientMsgId: '7000', ts: 7000 })).toMatchObject({ ok: true, data: { clientMsgId: '7000' } });
     expect([...t.client().engine.outbox.keys()]).toEqual(['7000']);
     expect(await ask('m', { op: 'markRead', convId: 1 })).toMatchObject({ ok: true, data: { readSeq: 0 } });
     expect(await ask('r', { op: 'retry', clientMsgId: '7000' })).toMatchObject({ ok: true, data: { retried: false } });
     expect(await ask('d', { op: 'discard', clientMsgId: '7000' })).toMatchObject({ ok: true, data: { discarded: false } });
     expect(t.client().engine.outbox.size).toBe(1);
     const file = { path: '/nope/x.png', name: 'x.png', size: 10, mime: 'image/png' };
-    expect(await ask('a', { op: 'attach', convId: 1, body: '', requestKey: '99999999-0000-4000-8000-0000000000ab', file })).toMatchObject({ ok: false, code: 'E_MEDIA_UNAVAILABLE' });
+    expect(await ask('a', { op: 'attach', convId: 1, body: '', clientMsgId: '7001', ts: 7001, file })).toMatchObject({ ok: false, code: 'E_MEDIA_UNAVAILABLE' });
   });
 });
 
-describe('chat runtime client ids', () => {
-  const send = (t: ReturnType<typeof setup>, requestId: string, requestKey = KEY) =>
-    t.ask(requestId, { op: 'send', convId: 1, body: 'hi', requestKey });
+describe('chat runtime client ids (v1/2: minted in the Page)', () => {
+  const send = (t: ReturnType<typeof setup>, requestId: string, clientMsgId = '5000') =>
+    t.ask(requestId, { op: 'send', convId: 1, body: 'hi', clientMsgId, ts: Number(clientMsgId) });
   const sends = (t: ReturnType<typeof setup>) => sendItemsOf(t.sent);
 
-  it('mints the client id from the server clock it learned from a delivered message', async () => {
-    let now = 1_000;
-    const t = setup({ now: () => now });
-    await t.start();
-    t.client().engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'x', ts: 61_000 }));
-    now = 1_500;
-    send(t, 'r');
-    await t.settle();
-    expect(t.replies()[0]).toMatchObject({ ok: true, data: { clientMsgId: '61500' } });
-    expect(sends(t).map((p) => p.client_msg_id)).toEqual(['61500']);
-  });
-
-  it('answers a repeated request key with the same id and sends once', async () => {
+  it('answers a repeated id with the same id and sends once', async () => {
     const t = setup({ now: () => 5_000 });
     await t.start();
     send(t, 'a');
@@ -341,10 +332,9 @@ describe('chat runtime client ids', () => {
     await t.settle();
     expect(t.replies()[1]).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
     expect(sends(t).map((p) => p.client_msg_id)).toEqual(['5000']);
-    expect(t.stores[0]?.ids.last).toBe(5_000);
   });
 
-  it('recovers an ACKed message through getDifference after its save and the outbox save fail, then reuses its ID after restart', async () => {
+  it('recovers an ACKed message through getDifference after its save and the outbox save fail', async () => {
     let disk: PersistenceSnapshot = { convs: new Map(), outbox: new Map(), ids: { last: 0, recent: new Map() } };
     let failApply = false;
     let failSave = false;
@@ -377,67 +367,28 @@ describe('chat runtime client ids', () => {
     await t.settle();
     // Neither the row nor the outbox removal reached the disk, and pts did not move past it.
     expect(disk.outbox.has('5000')).toBe(true);
-    expect(disk.ids.recent.get(KEY)).toBe('5000');
     expect(await store.loadPts()).toBe(0);
 
     t.runtime.handle({ type: 'stop' });
     await t.settle();
-    // The next session's catch-up brings the row the server has.
+    // The next session's catch-up brings the row the server has (this page names no client_msg_id, so the row is not
+    // matched and goes out again after catch-up, with the same id: the server's dedupe answers it).
     t.difference.pages.push({ updates: [{ pts: 1, ptsCount: 1, kind: 'message', convId: 1, serverId: 1,
       message: { convId: 1, serverId: 1, serverMsgId: 'srv-1', sender: 'bob', body: 'hi', ts: 5_010 } }], pts: 1, more: false, receipts: [] });
     await t.start();
     expect(store.pages.at(-1)!.messages).toEqual([expect.objectContaining({ convId: 1, serverId: 1, serverMsgId: 'srv-1' })]);
     expect(await store.loadPts()).toBe(1);
-    send(t, 'same-request');
     await t.settle();
-    expect(t.replies().at(-1)).toMatchObject({ ok: true, data: { clientMsgId: '5000' } });
-    // The recovered row went out again after catch-up, with the same id: the server's dedupe answers it.
     expect(sends(t).map((item) => item.client_msg_id)).toEqual(['5000', '5000']);
-    expect(disk.ids.last).toBe(5_000);
   });
 
-  it('still recognises a request key after its message was ACKed and left the outbox', async () => {
-    const t = setup({ now: () => 5_000 });
+  it('keeps the id and ts the Page gave it', async () => {
+    const t = setup({ now: () => 1_000 });
     await t.start();
-    send(t, 'a');
-    await t.settle();
-    t.client().engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: '5000', server_msg_id: 'srv', server_id: 1, ts: 5_010 }));
-    send(t, 'b');
-    await t.settle();
-    expect((t.replies()[1]!.data as { clientMsgId: string }).clientMsgId).toBe('5000');
-    expect(sends(t)).toHaveLength(1);
-  });
-
-  // Send-before-save (proposal): the minted id's save starts with the SEND, not before it. A crash inside that save,
-  // followed by the clock going back past the id before the next start, could mint it again (accepted, see notes).
-  it('saves the minted id beside the SEND, without holding the SEND for it', async () => {
-    const store = memoryStore();
-    const saves: { last: number; sendsSoFar: number }[] = [];
-    const t = setup({ now: () => 5_000, store });
-    store.save.mockImplementation(async (snapshot) => (saves.push({ last: snapshot.ids.last, sendsSoFar: sends(t).length }), { ok: true }));
-    await t.start();
-    send(t, 'a');
-    await t.settle();
-    expect(sends(t)).toHaveLength(1);
-    expect(saves.some((x) => x.last === 5_000)).toBe(true);
-  });
-
-  it('continues above the persisted high-water mark after a restart', async () => {
-    const store = memoryStore();
-    store.ids.last = 9_000;
-    const t = setup({ now: () => 1_000, store });
-    await t.start();
-    send(t, 'a');
-    await t.settle();
-    expect(sends(t).map((p) => p.client_msg_id)).toEqual(['9001']);
-  });
-
-  it('dates a pending message by its server-clock id', async () => {
-    const t = setup({ now: () => 5_000 });
-    await t.start();
-    send(t, 'a');
+    send(t, 'a', '5000');
     await t.settle();
     expect(t.client().engine.outbox.get('5000')).toMatchObject({ clientMsgId: '5000', ts: 5_000 });
+    expect(sends(t).map((p) => p.client_msg_id)).toEqual(['5000']);
   });
 });
 
@@ -445,7 +396,7 @@ describe('chat runtime send stages', () => {
   it('logs every stage of a send under its client id, and never the body', async () => {
     const t = setup({ now: () => 5_000 });
     await t.start();
-    t.ask('r', { op: 'send', convId: 1, body: 'secret words', requestKey: KEY });
+    t.ask('r', { op: 'send', convId: 1, body: 'secret words', clientMsgId: '5000', ts: 5000 });
     await t.settle();
     t.client().engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: '5000', server_msg_id: 'srv', server_id: 3, ts: 5_010 }));
     const stages = t.logs().filter((l) => l.event === 'chat.send_stage');
@@ -460,7 +411,7 @@ describe('chat runtime correlation', () => {
   it('logs each answered request with the id of the call that asked', async () => {
     const t = setup();
     await t.start();
-    t.ask('r', { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/nope/a.png', name: 'a.png', size: 1, mime: 'image/png' } });
+    t.ask('r', { op: 'attach', convId: 1, body: '', clientMsgId: CMID, ts: Number(CMID), file: { path: '/nope/a.png', name: 'a.png', size: 1, mime: 'image/png' } });
     await t.settle();
     expect(t.logs().find((l) => l.event === 'chat.request_refused')).toMatchObject({ correlationId: CID, op: 'attach' });
   });
@@ -468,7 +419,7 @@ describe('chat runtime correlation', () => {
   it('refuses a request that carries no correlation id', async () => {
     const t = setup();
     await t.start();
-    t.runtime.handle({ type: 'request', requestId: 'r', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
+    t.runtime.handle({ type: 'request', requestId: 'r', op: { op: 'attach', convId: 1, body: '', clientMsgId: CMID, ts: Number(CMID), file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
     await t.settle();
     expect(t.replies()).toEqual([]);
     expect(t.logs().some((l) => l.event === 'chat.bad_message')).toBe(true);
@@ -495,7 +446,7 @@ describe('chat runtime renderer port', () => {
     await t.start();
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    p.request('q1', 'chat:send', { convId: 1, body: '   ', requestKey: KEY });
+    p.request('q1', 'chat:send', { convId: 1, body: '   ', clientMsgId: CMID, ts: Number(CMID) });
     await t.settle();
     expect(p.replies[0]!.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
     expect(sendItemsOf(t.sent)).toEqual([]);
@@ -523,14 +474,14 @@ describe('chat runtime renderer port', () => {
     expect(p.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_NOT_CONFIGURED', message: 'Chat is not set up', retryable: false }, correlationId: CID });
   });
 
-  it('a send retried on the other path gets the same client id: the request key lives below both', async () => {
+  it('a send retried on the other path gets the same client id: one row below both', async () => {
     const t = setup({ now: () => 1_792_487_376_881 });
     await t.start();
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    p.request('q1', 'chat:send', { convId: 1, body: 'once', requestKey: KEY });
+    p.request('q1', 'chat:send', { convId: 1, body: 'once', clientMsgId: CMID, ts: Number(CMID) });
     await t.settle();
-    t.ask('r', { op: 'send', convId: 1, body: 'once', requestKey: KEY });
+    t.ask('r', { op: 'send', convId: 1, body: 'once', clientMsgId: CMID, ts: Number(CMID) });
     await t.settle();
     const viaPort = (p.replies[0]!.result as { data: { clientMsgId: string } }).data.clientMsgId;
     expect(t.replies()[0]!.data).toEqual({ clientMsgId: viaPort });
@@ -542,7 +493,7 @@ describe('chat runtime renderer port', () => {
     await t.start();
     const p = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [p.port]);
-    p.request('q1', 'chat:send', { convId: 4, body: 'queued first', requestKey: KEY });
+    p.request('q1', 'chat:send', { convId: 4, body: 'queued first', clientMsgId: CMID, ts: Number(CMID) });
     t.ask('r', { op: 'markRead', convId: 4 });
     await t.settle();
     expect(t.replies()[0]).toMatchObject({ requestId: 'r', ok: true });
@@ -599,7 +550,7 @@ describe('chat runtime: status posts (P3)', () => {
     for (let seq = 1; seq <= 10; seq++) e.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: seq, server_msg_id: `s${seq}`, sender: 'alice', body: 'x', ts: seq }));
     await t.settle();
     expect(statuses()).toBe(before);
-    t.ask('s', { op: 'send', convId: 1, body: 'hi', requestKey: KEY });
+    t.ask('s', { op: 'send', convId: 1, body: 'hi', clientMsgId: CMID, ts: Number(CMID) });
     await t.settle();
     expect(t.posts.filter((p) => p.type === 'status').at(-1)).toMatchObject({ pending: 1 });
     expect(statuses()).toBe(before + 1);
@@ -711,7 +662,7 @@ describe('chat runtime over a real DAL link', () => {
     const port = await t.begin();
     const page = fakePort();
     t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [page.port]);
-    page.request('q1', 'chat:send', { convId: 1, body: 'hi', requestKey: KEY });
+    page.request('q1', 'chat:send', { convId: 1, body: 'hi', clientMsgId: CMID, ts: Number(CMID) });
     port.kill();
     await t.ticks();
     expect(page.replies[0]!.result).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true }, correlationId: CID });
@@ -865,7 +816,7 @@ describe('chat runtime: failures it must survive and log', () => {
     store.save.mockImplementation(async () => ({ ok: false }));
     const t = setup({ store });
     await t.start();
-    t.ask('send', { op: 'send', convId: 1, body: 'pending', requestKey: KEY });
+    t.ask('send', { op: 'send', convId: 1, body: 'pending', clientMsgId: CMID, ts: Number(CMID) });
     await t.settle();
     t.runtime.handle({ type: 'stop' });
     await t.settle();
@@ -907,7 +858,7 @@ describe('chat runtime: failures it must survive and log', () => {
     await t.start();
     t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
     const file = { path: '/f/a.png', name: 'a.png', size: 10, mime: 'image/png' };
-    t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file } });
+    t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: { op: 'attach', convId: 1, body: '', clientMsgId: CMID, ts: Number(CMID), file } });
     await vi.waitFor(() => expect(createMediaClient).toHaveBeenCalled());
     const opts = createMediaClient.mock.calls[0]![0];
     expect(opts).toMatchObject({ base: 'http://127.0.0.1:9000', user: 'bob', device: 'pc' });
@@ -922,7 +873,7 @@ describe('chat runtime: failures it must survive and log', () => {
     await t.start();
     t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
     const file = { path: '/definitely/not/here.png', name: 'here.png', size: 10, mime: 'image/png' };
-    t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file } });
+    t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: { op: 'attach', convId: 1, body: '', clientMsgId: CMID, ts: Number(CMID), file } });
     await vi.waitFor(() => expect(t.replies().find((r) => r.requestId === 'a')).toMatchObject({ ok: false, code: 'E_ATTACHMENT_UNREADABLE' }));
   });
 
@@ -934,7 +885,7 @@ describe('chat runtime: failures it must survive and log', () => {
     await t.start(dal);
     t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
     t.runtime.handle({ type: 'request', correlationId: CID, requestId: 'a', op: {
-      op: 'attach', convId: 1, body: '', requestKey: KEY,
+      op: 'attach', convId: 1, body: '', clientMsgId: CMID, ts: Number(CMID),
       file: { path: '/selected/a.png', name: 'a.png', size: 1, mime: 'image/png' },
     } });
     await t.settle();
@@ -960,7 +911,7 @@ describe('chat runtime: failures it must survive and log', () => {
     runtime.handle({ type: 'start', identity: IDENTITY });
     await new Promise((r) => setTimeout(r, 0));
     expect(lines.some((l) => l.includes('chat.runtime_failed'))).toBe(true);
-    runtime.handle({ type: 'request', correlationId: CID, requestId: 'r1', op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
+    runtime.handle({ type: 'request', correlationId: CID, requestId: 'r1', op: { op: 'attach', convId: 1, body: '', clientMsgId: CMID, ts: Number(CMID), file: { path: '/f/a.png', name: 'a.png', size: 1, mime: 'image/png' } } });
     await new Promise((r) => setTimeout(r, 0));
     expect(posts.at(-1)).toMatchObject({ type: 'reply', requestId: 'r1', ok: false });
   });

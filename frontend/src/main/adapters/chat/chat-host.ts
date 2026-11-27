@@ -2,6 +2,7 @@ import { FromChat, type AttachOp, type ChatIdentity, type ToChat } from '@chat/a
 import { createCrashBreaker } from '@platform/crash-breaker';
 import { createEmitter } from '@platform/emitter';
 import { relayWorkerLog, type Logger } from '@platform/logger';
+import type { ChatSendStateView, EngineReadyView } from '@shared/domain/chat-session-domain';
 
 export interface ChatLink {
   /** transfer: MessagePorts that travel with the message (Electron's MessagePortMain; opaque here). */
@@ -17,6 +18,8 @@ export interface HostStatus {
   node: string | null;
   pending: number;
   mediaBase: string | null;
+  engine?: EngineReadyView | null;
+  sends?: ChatSendStateView[];
 }
 export type ChatReplyCode = 'E_CHAT_NOT_CONFIGURED' | 'E_CHAT_UNAVAILABLE' | 'E_MEDIA_UNAVAILABLE' | 'E_ATTACHMENT_UNREADABLE';
 export type ChatReply = { ok: true; data: unknown } | { ok: false; code: ChatReplyCode };
@@ -102,9 +105,21 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
   const announceLink = (up: boolean) => linkEvents.emit(up);
   const announceChanged = (convId: number) => changedEvents.emit(convId);
 
+  // ENGINE_READY of the running engine (null while none is ready) and its chats' send states, kept apart from the
+  // connection fields so every status the windows read carries them.
+  let engine: EngineReadyView | null = null;
+  let readyIds = 0;
+  const sends = new Map<number, ChatSendStateView>();
+  const view = (): HostStatus => ({ ...current, engine, sends: [...sends.values()] });
+
   function setStatus(next: HostStatus) {
     current = next;
-    statusEvents.emit(next);
+    statusEvents.emit(view());
+  }
+
+  function engineGone() {
+    engine = null;
+    sends.clear();
   }
 
   function settle(requestId: string, reply: ChatReply) {
@@ -159,6 +174,15 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
         );
         return;
       }
+      case 'engineReady':
+        engine = { readyId: ++readyIds, last: m.last, serverOffset: m.serverOffset, unsent: m.unsent };
+        statusEvents.emit(view());
+        return;
+      case 'sendState':
+        if (m.pending === 0 && m.sendState === 'idle') sends.delete(m.convId);
+        else sends.set(m.convId, { convId: m.convId, pending: m.pending, sendState: m.sendState });
+        statusEvents.emit(view());
+        return;
       case 'tokenRequest': {
         const l = link;
         const { id } = m;
@@ -199,6 +223,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
       link = null;
       generation++;
       failPending();
+      engineGone();
       announceLink(false);
       if (disposed || target === null) return;
       const tripped = breaker.record();
@@ -263,6 +288,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
     async configure(next) {
       target = next;
       breaker.reset();
+      engineGone();
       if (next === null) {
         setStatus({ state: 'off', node: null, pending: 0, mediaBase: null });
         await shutdown();
@@ -287,7 +313,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
       });
     },
 
-    status: () => current,
+    status: () => view(),
 
     onStatus: statusEvents.on,
     onChanged: changedEvents.on,

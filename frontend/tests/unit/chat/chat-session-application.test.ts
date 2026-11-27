@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { createChatSession, SessionFailure, SessionOpenUnavailable } from '../../../src/chat/application/session';
 import type { SessionResources } from '../../../src/chat/application/session-ports';
 import { createChatEngine } from '../../../src/chat/application/engine';
-import { createMessageSubmission } from '../../../src/chat/application/message-submission';
-import { createClientIdClock } from '../../../src/chat/application/client-id';
+import { STORAGE_FULL } from '../../../src/chat/application/persistence';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const identity = { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }] };
-const send = { op: 'send', convId: 1, body: 'hello', requestKey: 'key' } as const;
-const attach = { op: 'attach', convId: 1, body: '', requestKey: 'photo', file: { source: 'selected', name: 'a.png', size: 1, mime: 'image/png' } } as const;
+// v1/2: the Page mints the id; the session hands it to the engine as it is.
+const send = { op: 'send', convId: 1, body: 'hello', clientMsgId: '100', ts: 100 } as const;
+const attach = { op: 'attach', convId: 1, body: '', clientMsgId: '100', ts: 100, file: { source: 'selected', name: 'a.png', size: 1, mime: 'image/png' } } as const;
 const settle = async () => { for (let n = 0; n < 30; n++) await Promise.resolve(); };
 function gate<T>() {
   let resolve!: (value: T) => void;
@@ -26,7 +26,7 @@ function rig() {
   let failOpen = false;
   let opening = Promise.resolve();
   let flushing: Promise<boolean> = Promise.resolve(true);
-  let saving: Promise<boolean> = Promise.resolve(true);
+  let saving: Promise<boolean> | (() => Promise<unknown>) = Promise.resolve(true);
   let media = true;
   let readable = true;
   const app = createChatSession({
@@ -35,15 +35,13 @@ function rig() {
       events.push('open');
       await opening;
       if (failOpen) throw new SessionOpenUnavailable(new Error('locked'));
-      const ids = { last: 0, recent: new Map<string, string>() };
       const engine = createChatEngine({
-        user: 'bob', send: () => undefined, persistState: () => saving,
+        user: 'bob', send: () => undefined, persistState: () => (typeof saving === 'function' ? saving() : saving) as Promise<boolean>,
         applyUpdates: async () => undefined, difference: () => null,
         changed: () => undefined, phase: () => undefined,
       });
       const resource: SessionResources = {
-        engine, submission: createMessageSubmission({ ids, clock: createClientIdClock({ now: () => 100, last: 0 }), recentLimit: 1000, queue: (entry) => engine.submit(entry) }),
-        knownRequest: (key) => ids.recent.get(key),
+        engine,
         connected: () => true, mediaAvailable: () => media,
         inspectAttachment: async (file) => readable ? file : null,
         kickAttachments: () => events.push('upload'), resetAttachment: () => undefined,
@@ -65,7 +63,7 @@ function rig() {
     failOpen: () => { failOpen = true; },
     opening: (p: Promise<void>) => { opening = p; },
     flushing: (p: Promise<boolean>) => { flushing = p; },
-    saving: (p: Promise<boolean>) => { saving = p; },
+    saving: (p: Promise<boolean> | (() => Promise<unknown>)) => { saving = p; },
     media: (value: boolean) => { media = value; }, readable: (value: boolean) => { readable = value; },
     begin: async () => { await app.storeChanged(true); await app.start(identity); },
   };
@@ -246,7 +244,7 @@ describe('worker session application', () => {
     t.media(false);
     t.readable(false);
     expect(await t.app.execute(attach)).toEqual({ clientMsgId: '100' });
-    await expect(t.app.execute({ ...attach, requestKey: 'new' })).rejects.toMatchObject({ reason: 'mediaUnavailable' });
+    await expect(t.app.execute({ ...attach, clientMsgId: '101', ts: 101 })).rejects.toMatchObject({ reason: 'mediaUnavailable' });
     void t.engines[0]!.uploadFailed('100');
     expect(await t.app.execute({ op: 'retry', clientMsgId: '100' })).toEqual({ retried: false });
     expect(await t.app.execute({ op: 'discard', clientMsgId: '100' })).toEqual({ discarded: true });
@@ -270,5 +268,47 @@ describe('worker session application', () => {
     t.saving(Promise.resolve(false));
     await expect(t.app.execute(send)).resolves.toBeDefined();
     expect(t.resources[0]!.engine.outbox.size).toBe(1);
+  });
+
+  it('engine never rewrites the id', async () => {
+    const t = rig();
+    await t.begin();
+    expect(await t.app.execute({ ...send, clientMsgId: '1762230000123', ts: 1762230000123 })).toEqual({ clientMsgId: '1762230000123' });
+    expect([...t.resources[0]!.engine.outbox.values()]).toEqual([expect.objectContaining({ clientMsgId: '1762230000123', ts: 1762230000123, body: 'hello' })]);
+  });
+
+  it('a retry of the hand-over with the same id answers the row it has; other content under that id is refused', async () => {
+    const t = rig();
+    await t.begin();
+    const saved = gate<boolean>();
+    t.saving(saved.promise);
+    const first = t.app.execute(send);
+    const again = t.app.execute(send);
+    saved.resolve(true);
+    expect(await first).toEqual({ clientMsgId: '100' });
+    expect(await again).toEqual({ clientMsgId: '100' });
+    expect(t.resources[0]!.engine.outbox.size).toBe(1);
+    await expect(t.app.execute({ ...send, body: 'something else' })).rejects.toMatchObject({ reason: 'unavailable' });
+    expect(t.resources[0]!.engine.outbox.get('100')?.body).toBe('hello');
+  });
+
+  it('a quota refusal of a text message keeps it, sending and not saved (it went out beside its save)', async () => {
+    const t = rig();
+    await t.begin();
+    t.saving(() => Promise.resolve(STORAGE_FULL));
+    expect(await t.app.execute(send)).toEqual({ clientMsgId: '100' });
+    expect(t.resources[0]!.engine.outbox.has('100')).toBe(true);
+    expect(t.resources[0]!.engine.notSaved('100')).toBe(true);
+  });
+
+  it('a quota refusal of a file queues nothing, so a retry with the same id queues it', async () => {
+    const t = rig();
+    await t.begin();
+    let refuse = true;
+    t.saving(() => { if (refuse) { refuse = false; return Promise.resolve(STORAGE_FULL); } return Promise.resolve(true); });
+    await expect(t.app.execute(attach)).rejects.toMatchObject({ reason: 'notSaved' });
+    expect(t.resources[0]!.engine.outbox.size).toBe(0);
+    expect(await t.app.execute(attach)).toEqual({ clientMsgId: '100' });
+    expect([...t.resources[0]!.engine.outbox.keys()]).toEqual(['100']);
   });
 });

@@ -21,7 +21,7 @@ export function createDesktopAttachmentActions<C = void>(deps: DesktopAttachment
       const file = await deps.inspect(source);
       if (!file || file.size < 1) throw new AttachmentActionError('unreadable');
       if (file.size > deps.maxBytes) throw new AttachmentActionError('too_large');
-      const { clientMsgId } = await deps.submit({ convId: input.convId, caption: input.caption ?? '', requestKey: input.requestKey, source, file }, context);
+      const { clientMsgId } = await deps.submit({ convId: input.convId, caption: input.caption ?? '', clientMsgId: input.clientMsgId, ts: input.ts, source, file }, context);
       return { clientMsgId, queued: true };
     },
 

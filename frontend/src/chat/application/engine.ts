@@ -102,9 +102,12 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     return q;
   }
 
+  // D3 gate: open once a getDifference loop of this engine has ended caught up.
+  let gateOpen = false;
   /** A getDifference loop ended caught up (or nothing newer exists): the D3 gate opens and the phase is online. */
   function caughtUp(q: InboundQueue) {
     if (q !== queue || stopped || !isCurrent()) return;
+    gateOpen = true;
     sendQueue.release();
     if (connected) phase('online');
   }
@@ -571,8 +574,12 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
     },
 
-    async submit(e, refused) {
+    async submit(e, refused, held) {
       if (!isCurrent()) return false;
+      if (held && !gateOpen && !outbox.has(e.clientMsgId)) {
+        recovered.add(e.clientMsgId);
+        sendQueue.hold([e.clientMsgId]);
+      }
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
       const existing = outbox.get(e.clientMsgId);
       if (existing && !unsaved.has(e.clientMsgId)) return true;

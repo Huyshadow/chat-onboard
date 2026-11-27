@@ -147,7 +147,11 @@ export interface ChatEngine {
    * Rejects with `StorageFull` when the store had no room for a new attachment, which is then dropped. `refused` runs
    * before the save that records the drop, so whatever the caller tied to the entry is released in that same save.
    */
-  submit(entry: Omit<OutboxEntry, 'state'>, refused?: () => void): Promise<boolean>;
+  /**
+   * `held` (v1/2 Task 9): the Page drew it before ENGINE_READY. Until the first catch-up of this engine ends it waits
+   * with the crash-recovered rows and goes after them, in id order; new messages (not held) go at once (D3).
+   */
+  submit(entry: Omit<OutboxEntry, 'state'>, refused?: () => void, held?: boolean): Promise<boolean>;
   /** The message's outbox save failed and no later save has written it: it is only in memory (proposal cases 1, 3). */
   notSaved(clientMsgId: string): boolean;
   /** Uploading entries hold their conversation's queue, so a caption-less text sent after a photo lands after it. */

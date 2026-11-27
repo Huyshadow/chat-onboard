@@ -36,12 +36,12 @@ export interface DesktopAttachmentDeps<C = void> {
   pickSource(convId: number): Promise<string | null>;
   /** null when the token is missing, not a regular file or unreadable. */
   inspect(source: string): Promise<InspectedFile | null>;
-  submit(input: { convId: number; caption: string; requestKey: string; source: string; file: InspectedFile }, context: C): Promise<{ clientMsgId: string }>;
+  submit(input: { convId: number; caption: string; clientMsgId: string; ts: number; source: string; file: InspectedFile }, context: C): Promise<{ clientMsgId: string }>;
   resolveMedia(mediaId: string, context: C): Promise<SavableMedia | null>;
   pickDestination(name: string): Promise<string | null>;
 }
 
 export interface DesktopAttachmentActions<C = void> {
-  attach(input: { convId: number; caption?: string; requestKey: string }, context: C): Promise<{ clientMsgId: string | null; queued: boolean }>;
+  attach(input: { convId: number; caption?: string; clientMsgId: string; ts: number }, context: C): Promise<{ clientMsgId: string | null; queued: boolean }>;
   saveAttachment(mediaId: string, context: C): Promise<{ saved: boolean }>;
 }

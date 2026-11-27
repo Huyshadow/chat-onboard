@@ -179,7 +179,6 @@ function memoryStore(outbox: OutboxEntry[] = [], sources?: AttachmentSourceRegis
   };
 }
 
-const KEY = '99999999-0000-4000-8000-0000000000aa';
 // The first id the runtime mints while the test clock reads 0: one above the empty high-water mark.
 const MINTED = '1';
 
@@ -234,7 +233,7 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
   let n = 0;
   const attach = async (patch: Record<string, unknown> = {}) => {
     const requestId = `r${++n}`;
-    runtime.handle({ type: 'request', correlationId: CID, requestId, op: { op: 'attach', convId: 1, body: '', requestKey: KEY, file, ...patch } });
+    runtime.handle({ type: 'request', correlationId: CID, requestId, op: { op: 'attach', convId: 1, body: '', clientMsgId: MINTED, ts: Number(MINTED), file, ...patch } });
     await settle();
     return posts.find((p) => p.type === 'reply' && p.requestId === requestId);
   };
@@ -391,7 +390,7 @@ describe('runtime: attach and upload', () => {
     expect(await t.attach()).toMatchObject({ ok: false, code: 'E_ATTACHMENT_UNREADABLE' });
   });
 
-  it('mints no id for a refused attach, so retrying the same request key queues the file', async () => {
+  it('queues nothing for a refused attach, so retrying the same id queues the file', async () => {
     let size = 1;
     const t = runtimeSetup({ deps: { statFile: async () => ({ isFile: () => true, size }) } });
     await t.start();
@@ -610,7 +609,7 @@ describe('runtime: retry on a server that shares no files (C5)', () => {
     await t.settle();
     expect(t.posts.find((p) => p.type === 'reply' && p.requestId === 'r')).toMatchObject({ ok: true, data: { retried: false } });
     expect(t.client().engine.outbox.get('p')!.state).toBe('failed');
-    t.ask('s', { op: 'send', convId: 1, body: 'after', requestKey: '99999999-0000-4000-8000-0000000000bb' });
+    t.ask('s', { op: 'send', convId: 1, body: 'after', clientMsgId: '2', ts: 2 });
     await t.settle();
     expect(t.sends()).toContainEqual(expect.objectContaining({ body: 'after' }));
   });

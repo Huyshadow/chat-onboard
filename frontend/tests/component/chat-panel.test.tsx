@@ -289,8 +289,23 @@ describe('ChatPanel composer', () => {
     await waitFor(() => expect(composer().value).toBe(''));
     const [first, second] = api.chat.send.mock.calls.map(([req]) => req);
     expect(first).toMatchObject({ convId: 1, body: 'hi' });
-    expect(second!.requestKey).toBe(first!.requestKey);
+    // The retry of the hand-over carries the same Page-minted id.
+    expect(first!.clientMsgId).toMatch(/^\d+$/);
+    expect(second).toEqual(first);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('50th pending → refused, composer keeps text (R5)', async () => {
+    signedIn();
+    api.chat.status.mockResolvedValue(ok({ ...ONLINE, sends: [{ convId: 1, pending: 50, sendState: 'waiting_network' }] }));
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    fireEvent.change(composer(), { target: { value: 'one too many' } });
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/too fast/);
+    expect(composer().value).toBe('one too many');
+    expect(api.chat.send).not.toHaveBeenCalled();
+    api.chat.status.mockResolvedValue(ok(ONLINE));
   });
 
   it('draws the bubble as sending before the chat process has saved it, then takes the saved row', async () => {

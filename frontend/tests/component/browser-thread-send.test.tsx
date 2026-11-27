@@ -31,7 +31,7 @@ describe('browser text send', () => {
       action: async (action: WebAction) => {
         if (action.type !== 'send') return snapshotOf(messages);
         await new Promise<void>((resolve) => { answer = resolve; });
-        messages = [{ key: '1700000000001', requestKey: action.requestKey, convId: 1, seq: null, sender: 'alice', body: action.body, ts: 2, state: 'pending', attachment: null }];
+        messages = [{ key: action.clientMsgId, convId: 1, seq: null, sender: 'alice', body: action.body, ts: 2, state: 'pending', attachment: null }];
         return snapshotOf(messages);
       },
       loaded: () => messages,

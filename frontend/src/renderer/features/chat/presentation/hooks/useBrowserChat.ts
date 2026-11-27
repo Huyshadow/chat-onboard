@@ -24,7 +24,7 @@ export function useBrowserChat(access: BrowserChatAccess, pollMs: number): Brows
   const setDirectoryIds = useCallback((ids: ReadonlySet<number>) => { directoryIds.current = ids; }, []);
 
   useEffect(() => {
-    const next = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: setView, newRequestKey: () => crypto.randomUUID(), directoryIds: () => directoryIds.current, errorText: chatMessageFor });
+    const next = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: setView, directoryIds: () => directoryIds.current, errorText: chatMessageFor });
     setCoordinator(next);
     return () => {
       next.dispose();

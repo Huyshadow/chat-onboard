@@ -12,5 +12,6 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
     ...(api.front && { front: () => api.front!() }),
     ...(api.older && { older: (convId, beforeSeq) => api.older!(convId, beforeSeq) }),
     ...(api.onProgress && { onProgress: (cb) => api.onProgress!(cb) }),
+    ...(api.onEngine && { onEngine: (cb) => api.onEngine!(cb) }),
   };
 }

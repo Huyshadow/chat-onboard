@@ -19,6 +19,8 @@ function fakeApi() {
     titleCache: () => ({ save: () => undefined, load: () => [] }),
     onStatus: (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
     onProgress: () => () => undefined,
+    // The Worker's engine is ready at once (v1/2): the page's id clock is armed.
+    onEngine: (cb) => { cb({ type: 'ready', last: 0, serverOffset: 0, unsent: [] }); return () => undefined; },
   };
   const emit = (state: Status['state'], extra: Partial<Status> = {}) => act(() => { for (const cb of listeners) cb({ type: 'status', state, ...extra }); });
   return { api, emit };

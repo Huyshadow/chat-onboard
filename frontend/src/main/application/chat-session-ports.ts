@@ -1,6 +1,8 @@
 import type {
   ChatConfiguration,
   ChatEndpoint,
+  ChatSendStateView,
+  EngineReadyView,
   ChatServerAddress,
   ChatTarget,
   DatabaseOpenCode,
@@ -28,7 +30,7 @@ export interface DesktopSessionDeps {
   worker: {
     start(endpoint: ChatEndpoint): Promise<void>;
     stop(): Promise<void>;
-    status(): { state: WorkerState; node: string | null; pending: number };
+    status(): { state: WorkerState; node: string | null; pending: number; engine?: EngineReadyView | null; sends?: ChatSendStateView[] };
   };
   settings: {
     current(): ChatTarget | null;
