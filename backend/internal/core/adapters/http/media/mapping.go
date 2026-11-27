@@ -17,6 +17,8 @@ type createReq struct {
 	SHA256 string `json:"sha256"`
 	Mime   string `json:"mime"`
 	Name   string `json:"name"`
+	// Purpose "react" (v1/5) caps the size at proto.MaxReactBytes.
+	Purpose string `json:"purpose,omitempty"`
 }
 
 type createResp struct {

@@ -31,7 +31,15 @@ type InitInput struct {
 	SHA256 string
 	Mime   string
 	Name   string
+	// Purpose "react" (v1/5) caps the file at MaxReactSize; "" is a plain attachment (MaxSize).
+	Purpose string
 }
+
+// PurposeReact is InitInput.Purpose for a custom react's file.
+const PurposeReact = "react"
+
+// MaxReactSize caps a custom react file (the user decided 10 MB on 26 Nov; proto.MaxReactBytes).
+const MaxReactSize = 10 << 20
 
 // Init starts an upload, or returns the existing one for the same file (content addressing,
 // see Repository.CreateMedia). The size limit is enforced here, before any bytes move: a
@@ -40,7 +48,10 @@ func (u *UploadService) Init(ctx context.Context, c Caller, in InitInput) (Media
 	if in.Size <= 0 || !isSHA256(in.SHA256) || !chat.ValidFileName(in.Name) || in.Name == "" || !validMime(in.Mime) {
 		return Media{}, ErrBadRequest
 	}
-	if in.Size > MaxSize {
+	if in.Purpose != "" && in.Purpose != PurposeReact {
+		return Media{}, ErrBadRequest
+	}
+	if in.Size > MaxSize || (in.Purpose == PurposeReact && in.Size > MaxReactSize) {
 		return Media{}, ErrTooLarge
 	}
 	return u.repo.CreateMedia(ctx, Media{

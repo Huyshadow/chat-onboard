@@ -132,6 +132,8 @@ func (p *Pool) CompleteMedia(ctx context.Context, id string) error {
 // any conversation that has a message referencing it. Access follows the conversation, the same
 // way reading a message does; there is no separate share list to keep in sync. Someone who left
 // the conversation keeps their row (and reactions), but loses access, so only active members count.
+// v1/5: a custom react's file and still follow the react the same way: readable by a member of a
+// conversation where some message carries a reaction with that react's key (§8.14).
 func (p *Pool) CanReadMedia(ctx context.Context, id, user string) (bool, error) {
 	uid, err := uuid.Parse(id)
 	if err != nil {
@@ -141,7 +143,11 @@ func (p *Pool) CanReadMedia(ctx context.Context, id, user string) (bool, error) 
 	err = p.pgx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM media WHERE id = $1 AND owner = $2)
 		     OR EXISTS (SELECT 1 FROM messages m JOIN conv_members c ON c.conv_id = m.conv_id
-		                 WHERE m.media_id = $1 AND c.user_id = $2 AND c.left_at IS NULL)`,
+		                 WHERE m.media_id = $1 AND c.user_id = $2 AND c.left_at IS NULL)
+		     OR EXISTS (SELECT 1 FROM reacts r
+		                  JOIN message_reactions mr ON mr.react_key = r.react_key
+		                  JOIN conv_members c ON c.conv_id = mr.conv_id
+		                 WHERE (r.media_id = $1 OR r.still_media_id = $1) AND c.user_id = $2 AND c.left_at IS NULL)`,
 		uid, user).Scan(&ok)
 	return ok, err
 }

@@ -8,6 +8,7 @@ import (
 
 	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var _ appreaction.CatalogueStore = (*Pool)(nil)
@@ -126,4 +127,89 @@ func (p *Pool) ownerCheck(ctx context.Context, owner, key string) error {
 		return appreaction.ErrNotOwner
 	}
 	return nil
+}
+
+var _ appreaction.CustomStore = (*Pool)(nil)
+
+// PublishedBySHA implements appreaction.CustomStore: the owner's published react with these bytes.
+func (p *Pool) PublishedBySHA(ctx context.Context, owner, sha string) (appreaction.React, bool, error) {
+	x, err := scanReact(p.pgx.QueryRow(ctx, `
+		SELECT `+newestReactColumns+`
+		  FROM reacts r
+		 WHERE r.owner_id = $1 AND r.content_sha256 = $2 AND r.status = 'published'
+		 ORDER BY r.react_key, r.asset_version DESC`, owner, sha))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return appreaction.React{}, false, nil
+	}
+	return x, err == nil, err
+}
+
+// CreateCustom implements appreaction.CustomStore: version 1 of a new key.
+func (p *Pool) CreateCustom(ctx context.Context, n appreaction.NewCustom) (appreaction.React, error) {
+	tx, err := p.pgx.Begin(ctx)
+	if err != nil {
+		return appreaction.React{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := insertCustom(ctx, tx, n, 1); err != nil {
+		return appreaction.React{}, err
+	}
+	return commitNewest(ctx, tx, n.Key)
+}
+
+// ReplaceCustom implements appreaction.CustomStore: retire the owner's published version and add
+// version + 1 under the same key, in one tx (the row lock orders two replaces of one key).
+func (p *Pool) ReplaceCustom(ctx context.Context, n appreaction.NewCustom) (appreaction.React, error) {
+	tx, err := p.pgx.Begin(ctx)
+	if err != nil {
+		return appreaction.React{}, err
+	}
+	defer tx.Rollback(ctx)
+	var version int
+	err = tx.QueryRow(ctx, `
+		UPDATE reacts SET status = 'retired'
+		 WHERE react_key = $2 AND owner_id = $1 AND status = 'published'
+		RETURNING asset_version`, n.Owner, n.Key).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := p.ownerCheck(ctx, n.Owner, n.Key); err != nil {
+			return appreaction.React{}, err
+		}
+		return appreaction.React{}, appreaction.ErrNoReact // the owner's react is deleted
+	}
+	if err != nil {
+		return appreaction.React{}, err
+	}
+	if err := insertCustom(ctx, tx, n, version+1); err != nil {
+		return appreaction.React{}, err
+	}
+	return commitNewest(ctx, tx, n.Key)
+}
+
+func insertCustom(ctx context.Context, tx pgx.Tx, n appreaction.NewCustom, version int) error {
+	var anim *string
+	if n.AnimationPath != "" {
+		anim = &n.AnimationPath
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO reacts (react_id, react_key, asset_version, display_name, renderer, static_path, animation_path,
+		                    content_sha256, owner_id, media_id, still_media_id)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::uuid, $11::uuid)`,
+		uuid.Must(uuid.NewV7()).String(), n.Key, version, n.Name, n.Renderer, n.StaticPath, anim,
+		n.SHA256, n.Owner, n.MediaID, n.StillMediaID)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "reacts_owner_sha" {
+		return appreaction.ErrDuplicateReact
+	}
+	return err
+}
+
+// commitNewest reads key's newest version inside tx, then commits.
+func commitNewest(ctx context.Context, tx pgx.Tx, key string) (appreaction.React, error) {
+	x, err := scanReact(tx.QueryRow(ctx, `
+		SELECT `+newestReactColumns+` FROM reacts r WHERE r.react_key = $1
+		 ORDER BY r.react_key, r.asset_version DESC`, key))
+	if err != nil {
+		return appreaction.React{}, err
+	}
+	return x, tx.Commit(ctx)
 }
