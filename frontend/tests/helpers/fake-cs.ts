@@ -19,6 +19,13 @@ import { listen } from './listen';
  * `http`: the core's public HTTP API as the real clients call it, on its own loopback port: GET /difference and
  * GET /history from the same log, every other path proxied to `media` when given. HELLO_OK.media then names this
  * port, as the real CS names the core. Test-only hooks (`dropNextBatch`, `offline`) stand in for a lossy network.
+ *
+ * Receipts as the core keeps them (ZL-M4, core/application/chat/receipts.go): DELIVERED and READ ({conv_id, up_to_seq},
+ * no reply) max-merge the sender's two cursors per conversation, clamped to the conversation's last seq, and a READ
+ * moves both. When a cursor moves, a RECEIPT {conv_id, user, delivered_seq, read_seq} goes to every socket of the
+ * senders of the newly covered messages (lo, hi], never the reader (with `fanout`, which is what relays to peers).
+ * GET /difference carries the other members' cursors in the conversations its updates touch, GET /history's first
+ * page (no `before`) those of its conversation; a too_far snapshot carries none, as in difference.go.
  */
 type WireAttachment = { media_id: string; name: string; size: number; mime: string; sha256: string };
 /** ts: the message's server time (epoch ms); without it ts = seq. */
@@ -69,6 +76,37 @@ export function fakeServer(
   };
   for (const [conv, ms] of [...history].sort(([a], [b]) => a - b)) for (const m of ms) append(conv, wire(conv, m));
 
+  // Receipt cursors by conversation, then user: max-merges, like the core's Redis cursors.
+  type Cursor = { delivered: number; read: number };
+  const cursors = new Map<number, Map<string, Cursor>>();
+  const receiptWire = (conv: number, user: string, c: Cursor) => ({ conv_id: conv, user, delivered_seq: c.delivered, read_seq: c.read });
+  /** The other members' cursors in convs (receiptsOf in difference.go), without the caller's own. */
+  const receiptsOf = (convs: Iterable<number>, caller: string) =>
+    [...new Set(convs)].sort((a, b) => a - b).flatMap((conv) =>
+      [...(cursors.get(conv) ?? [])].filter(([u]) => u !== caller).map(([u, c]) => receiptWire(conv, u, c)));
+  /** ReceiptService.moveReceipts: moves user's cursors and, if either moved, tells the senders of (lo, hi]. */
+  const moveCursor = (user: string, conv: number, upTo: number, read: boolean) => {
+    if (!Number.isInteger(conv) || !Number.isInteger(upTo)) return;
+    const list = history.get(conv) ?? [];
+    const last = list.reduce((top, m) => Math.max(top, m.seq), 0);
+    upTo = Math.min(upTo, last);
+    const byUser = cursors.get(conv) ?? new Map<string, Cursor>();
+    cursors.set(conv, byUser);
+    const from = byUser.get(user) ?? { delivered: 0, read: 0 };
+    const to = { delivered: Math.max(from.delivered, upTo), read: read ? Math.max(from.read, upTo) : from.read };
+    byUser.set(user, to);
+    let lo = Infinity;
+    let hi = 0;
+    if (to.delivered > from.delivered) { lo = from.delivered; hi = to.delivered; }
+    if (to.read > from.read) { lo = Math.min(lo, from.read); hi = Math.max(hi, to.read); }
+    if (hi === 0 || !opts.fanout) return;
+    const senders = new Set(list.filter((m) => m.seq > lo && m.seq <= hi).map((m) => m.sender ?? 'alice'));
+    senders.delete(user);
+    if (senders.size === 0) return;
+    const frame = encodeFrame(FrameType.Receipt, receiptWire(conv, user, to));
+    for (const [s, w] of who) if (senders.has(w.user)) s.write(frame);
+  };
+
   /** GET /history: up to 50 below `before` (the newest when omitted), oldest first. */
   const historyPage = (conv: number, before?: number): HistoryPageIn => {
     historyAsked.push([conv, before]);
@@ -77,7 +115,7 @@ export function fakeServer(
   };
 
   /** One getDifference page in the wire shape (GET /difference). */
-  const differencePage = (pts: number) => {
+  const differencePage = (pts: number, caller = '') => {
     if ((opts.tooFar ?? opts.http === true) && (pts === 0 || pts > log.length)) {
       const convs = [...history].map(([conv, ms]) => {
         const head = ms.reduce<FakeMessage | undefined>((top, m) => (top && top.seq >= m.seq ? top : m), undefined);
@@ -88,7 +126,8 @@ export function fakeServer(
     }
     const updates = log.filter((u) => u.pts > pts).slice(0, 1000);
     const last = updates.at(-1)?.pts;
-    return { updates, pts: last ?? Math.max(pts, log.length), more: last !== undefined && last < log.length, receipts: [] };
+    const receipts = caller ? receiptsOf(updates.map((u) => u.conv_id), caller) : [];
+    return { updates, pts: last ?? Math.max(pts, log.length), more: last !== undefined && last < log.length, receipts };
   };
 
   /** Writes a MSG_BATCH to a socket unless a test hook drops it. */
@@ -126,7 +165,7 @@ export function fakeServer(
       if (!user || !device) return json(res, 401, { error: 'no identity' });
       const pts = Number(url.searchParams.get('pts'));
       if (failNext.delete('difference')) return json(res, 503, { error: 'retry' });
-      const page = differencePage(pts);
+      const page = differencePage(pts, user);
       httpAsked.push({ user, device, pts, more: page.more, tooFar: 'too_far' in page });
       return json(res, 200, page);
     }
@@ -136,7 +175,7 @@ export function fakeServer(
       const before = url.searchParams.has('before') ? Number(url.searchParams.get('before')) : undefined;
       historyAsked.push([conv, before]);
       const rows = [...(history.get(conv) ?? [])].sort((a, b) => a.seq - b.seq).filter((m) => before === undefined || m.seq < before).slice(-50);
-      return json(res, 200, { conv_id: conv, messages: rows.map((m) => wire(conv, m)), receipts: [] });
+      return json(res, 200, { conv_id: conv, messages: rows.map((m) => wire(conv, m)), receipts: before === undefined ? receiptsOf([conv], user) : [] });
     }
     if (opts.media) return proxy(req, res, opts.media);
     json(res, 404, { error: 'not_found' });
@@ -152,7 +191,8 @@ export function fakeServer(
       const page = differencePage(pts);
       const tooFar = 'too_far' in page ? page.too_far : undefined;
       return {
-        updates: page.updates.map(updateFromWire), pts: page.pts, more: page.more, receipts: [],
+        updates: page.updates.map(updateFromWire), pts: page.pts, more: page.more,
+        receipts: page.receipts.map((r) => ({ convId: r.conv_id, user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })),
         ...(tooFar && { tooFar: { pts: tooFar.pts, convs: tooFar.convs.map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id, lastTs: h.last_ts })) } }),
       };
     },
@@ -179,6 +219,9 @@ export function fakeServer(
           reply(FrameType.HelloOK, media ? { node, media, server_ts: Date.now() } : { node, server_ts: Date.now() });
         }
         if (f.type === FrameType.Ping) reply(FrameType.Pong, {});
+        if (f.type === FrameType.Read || f.type === FrameType.Delivered) {
+          moveCursor(who.get(sock)?.user ?? user, p.conv_id as number, p.up_to_seq as number, f.type === FrameType.Read);
+        }
         if (f.type === FrameType.Send) {
           if (failNext.delete('send')) {
             reply(FrameType.Error, { code: 'retry', ref: p.client_msg_id });
