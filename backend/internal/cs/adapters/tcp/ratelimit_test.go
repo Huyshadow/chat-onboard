@@ -3,6 +3,7 @@ package tcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -57,18 +58,18 @@ func TestRateLimitedKeepsOrder(t *testing.T) {
 	if metrics.RateLimited.Value() == limited {
 		t.Fatal("no SEND was rate limited: the test did not exercise the limit")
 	}
-	rows, err := pg.Query(ctx, `SELECT dev_seq, body FROM messages WHERE sender_user = 'alice' ORDER BY server_id`)
+	// v1 has no dev_seq column: the burst's bodies ("burst k/100") carry its order instead.
+	rows, err := pg.Query(ctx, `SELECT body FROM messages WHERE sender_user = 'alice' ORDER BY server_id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	want := int64(1)
 	for rows.Next() {
-		var dev int64
 		var body string
-		rows.Scan(&dev, &body)
-		if dev != want {
-			t.Fatalf("seq order has dev_seq %d (%q) where %d belongs: rate limiting reordered or duplicated", dev, body, want)
+		rows.Scan(&body)
+		if wantBody := fmt.Sprintf("burst %d/100", want); body != wantBody {
+			t.Fatalf("seq order has %q where %q belongs: rate limiting reordered or duplicated", body, wantBody)
 		}
 		want++
 	}

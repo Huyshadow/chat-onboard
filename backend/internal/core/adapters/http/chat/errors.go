@@ -21,7 +21,6 @@ var errBadRequest = appchat.ErrBadRequest
 // answer contract (ZL-M6, audit Q1; it used to be a ladder of five ifs). forward reads answers
 // back with errorFromOwner, its exact inverse, and TestStatusForRoundTrip pins the pair:
 //
-//	out of order (expect N)  409 out_of_order + expect   final verdict, client renumbers/goes back
 //	not allowed (recall)     409 not_allowed             final, client drops the message
 //	not a member             403 forbidden               final
 //	user disabled (ZL-M9)    403 user_disabled           final, client drops the message
@@ -31,10 +30,7 @@ var errBadRequest = appchat.ErrBadRequest
 //	retry                    503 retry                   resend, dedupe makes it safe
 //	anything else            500 retry                   logged; resend
 func statusFor(err error, ref string) (int, proto.ErrorMsg) {
-	var ooo *chat.OutOfOrderError
 	switch {
-	case errors.As(err, &ooo):
-		return http.StatusConflict, proto.ErrorMsg{Code: proto.CodeOutOfOrder, Ref: ref, Expect: ooo.Expect}
 	case errors.Is(err, chat.ErrNotAllowed):
 		return http.StatusConflict, proto.ErrorMsg{Code: proto.CodeNotAllowed, Ref: ref}
 	case errors.Is(err, chat.ErrUserDisabled):
@@ -55,11 +51,9 @@ func statusFor(err error, ref string) (int, proto.ErrorMsg) {
 
 // errorFromOwner turns the owner core's non-200 answer to a forwarded SEND back into the error
 // statusFor made it from. The owner's verdict is final and must reach the client unchanged:
-// turning "out of order, expect 7" into a generic retry would leave it resending blindly.
+// turning "not allowed" into a generic retry would leave it resending a refused recall forever.
 func errorFromOwner(status int, e proto.ErrorMsg) error {
 	switch {
-	case status == http.StatusConflict && e.Code == proto.CodeOutOfOrder:
-		return &chat.OutOfOrderError{Expect: e.Expect}
 	case status == http.StatusConflict && e.Code == proto.CodeNotAllowed:
 		return chat.ErrNotAllowed
 	case status == http.StatusForbidden && e.Code == proto.CodeUserDisabled:

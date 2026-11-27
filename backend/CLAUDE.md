@@ -50,11 +50,13 @@ deploy/, scripts/, migrations/ local infrastructure and operations
 ## Non-negotiable invariants
 
 - `conversation.Partitions` is fixed at 16; leases and epoch fencing follow `conv_id % 16`.
-- `postgres.Messages.Append` is one transaction, in this order: register (user/device rows; refuses a
-  disabled user or revoked device) → dedupe → dev_seq → recall lock → epoch fencing → message insert →
-  recall blank/audit → `message_created` event → outbox insert (keyed by `event_seq`) → optional
-  notify → conversations row FOR SHARE + active members → per-user pts updates (`appendUpdates`:
-  `user_pts` rows locked sorted, LAST before COMMIT). ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
+- `postgres.Messages.AppendBatch` (and `Append`, a batch of one) is one transaction, in this order:
+  register (user/device rows; refuses a disabled user or revoked device) → per-item dedupe (dup /
+  rejected id_reused) → recall lock (a recall is alone in its batch) → epoch fencing → per message:
+  insert at contiguous server_ids, recall blank/audit, `message_created` event, outbox insert
+  (keyed by `event_seq`), optional notify → conversations row FOR SHARE + active members → ONE pts
+  range per member (`appendUpdates(count = n)`: `user_pts` rows locked sorted, LAST before COMMIT).
+  No dev_seq (v1/2). ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
 - The outbox is keyed `(conv_id, event_seq)` and swept with a lease: `ClaimStale` stamps
   `locked_until` and `lock_token`, runs fan-out with no transaction open, and deletes or backs off
   only `WHERE lock_token = $token`. An expired lease is claimed again, so delivery stays at-least-once.

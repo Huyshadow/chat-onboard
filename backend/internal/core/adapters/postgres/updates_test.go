@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -614,5 +615,34 @@ func TestRemoveMemberDuringSend(t *testing.T) {
 	}
 	if mAt > removedAt {
 		t.Fatalf("pts-carol got M at pts %d, after their member_remove at pts %d", mAt, removedAt)
+	}
+}
+
+// TestOutboxRedeliveryRange (spec §10 G8 with F2b): a batch of 3 is one range row per member, yet
+// the sweeper re-reads each message's OWN pts (end−2..end, count 1), the same as the batch's
+// answer, so every redelivery is dropped by pts where it was already seen.
+func TestOutboxRedeliveryRange(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	st.SkipNotify = true
+	items, err := st.AppendBatch(ctx, []chat.NewMessage{msg(1, 1, "rr-1"), msg(2, 1, "rr-2"), msg(3, 1, "rr-3")})
+	must(t, err)
+	claimed := map[int64]chat.Message{}
+	if _, err := st.ClaimStale(ctx, 0, 10, func(m chat.Message) error { claimed[m.ServerID] = m; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 3 {
+		t.Fatalf("claimed %d messages, want 3", len(claimed))
+	}
+	for _, it := range items {
+		c := claimed[it.Msg.ServerID]
+		if len(it.Msg.Pts) != 2 || !maps.Equal(c.Pts, it.Msg.Pts) {
+			t.Fatalf("server_id %d: redelivered pts %v, want the batch's %v (2 members)", it.Msg.ServerID, c.Pts, it.Msg.Pts)
+		}
+		for u, p := range c.Pts {
+			if p.PtsCount != 1 {
+				t.Fatalf("server_id %d pts of %s = %+v, want count 1", it.Msg.ServerID, u, p)
+			}
+		}
 	}
 }

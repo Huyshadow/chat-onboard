@@ -74,21 +74,14 @@ BEGIN
     END IF;
 END $$;
 
--- Per-device sequence (ZL-M2). Lets the server refuse a message whose predecessor from the same
--- device hasn't committed yet, so clients can pipeline sends without reordering. 0 = legacy.
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS dev_seq bigint NOT NULL DEFAULT 0;
-
--- Incarnation: a random id per client state file. dev_seq counts within one incarnation, so a
--- device that lost its state starts a fresh count at 1 instead of colliding with its old one.
--- (Without it, a reset client's in-flight message could match the server's counter by chance
--- and commit ahead of messages typed before it: review 2, finding #1.)
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS inc text NOT NULL DEFAULT '';
-
--- UNIQUE is the database-level backstop for ordering: even if two owners both pass the
--- dev_seq check during a handover, two messages can't share one number.
+-- v1/2 (spec §6.1): no per-device sequence. SEND_BATCH sends one batch per chat at a time and
+-- dedupe on (sender_user, sender_device, client_msg_id) makes every resend safe, so the ZL-M2
+-- dev_seq/inc columns and their index are gone. The DROPs bring a dev DB created before v1/2
+-- (and the shared test database) to the same shape; a fresh database never had them.
 DROP INDEX IF EXISTS messages_dev_seq;
-CREATE UNIQUE INDEX IF NOT EXISTS messages_dev_seq_u
-    ON messages (sender_user, sender_device, inc, conv_id, dev_seq) WHERE dev_seq > 0;
+DROP INDEX IF EXISTS messages_dev_seq_u;
+ALTER TABLE messages DROP COLUMN IF EXISTS dev_seq;
+ALTER TABLE messages DROP COLUMN IF EXISTS inc;
 
 -- Outbox backoff (review 2, finding #7): a row whose fan-out keeps failing is pushed later each
 -- time, so a few poison rows can't hog every sweep while newer rows wait.
@@ -134,8 +127,8 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS kind        text        NOT NULL D
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS ref_seq     bigint;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS recalled_at timestamptz;
 
--- Database backstop for "a message is recalled at most once", like messages_dev_seq_u for
--- ordering: the row lock in store.Append is the normal guard, this catches an owner handover.
+-- Database backstop for "a message is recalled at most once": the row lock in
+-- Messages.AppendBatch is the normal guard, this catches an owner handover.
 CREATE UNIQUE INDEX IF NOT EXISTS messages_recall_once
     ON messages (conv_id, ref_seq) WHERE kind = 'recall';
 
@@ -825,8 +818,12 @@ END $$;
 --   - kinds: message, recall, read (my own READ, for my other devices), react, react_read,
 --     conv, member_add, member_remove (G1). Others' DELIVERED/READ receipts are not in the log
 --     (F2a): they are best-effort watermarks.
+--   - A message range (v1/2 SEND_BATCH): a row of pts_count = n at server_id = end covers the n
+--     messages with server_id in (end - n, end], one pts each: the message at sid has pts
+--     pts - (end - sid). The n server_ids of one batch are contiguous, and a recall is always
+--     alone, so a range has one kind.
 --   - (conv_id, server_id, kind) finds a write's rows again: a duplicate SEND returns its pts, and
---     (v1/1 Task 4, not yet) the outbox sweeper re-reads per-user pts for a redelivery.
+--     the outbox sweeper re-reads per-message pts for a redelivery (both range-aware).
 --   - Retention prunes by pts (F6), which the primary key serves; there is no created_at index.
 -- Lock order for every writer: sequencer mutex -> content rows -> conversations row (FOR SHARE by
 -- a send, FOR UPDATE by a member change, so membership can't change mid-send) -> user_pts rows

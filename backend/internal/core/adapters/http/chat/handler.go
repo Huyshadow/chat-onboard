@@ -228,7 +228,7 @@ func sendResult(status int) string {
 	case http.StatusForbidden:
 		return proto.CodeForbidden
 	case http.StatusConflict:
-		return "conflict" // out_of_order or not_allowed: the client's state, not a server fault
+		return "conflict" // not_allowed: the client's state, not a server fault
 	}
 	return proto.CodeRetry
 }

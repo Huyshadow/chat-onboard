@@ -84,9 +84,9 @@ func sendsOf(result string) int64 {
 // TestStatusForRoundTrip (ZL-M6, audit Q1): a forwarded SEND's answer crosses two cores. Every
 // failure must come back out of httpchat.ErrorFromOwner as the same kind of error it went into httpchat.StatusFor
 // as, or the receiving core would answer the client differently from the owner (a final
-// "out of order, expect 7" turned into a blind retry, or a retry into a final refusal).
+// "not allowed" turned into a blind retry, or a retry into a final refusal).
 func TestStatusForRoundTrip(t *testing.T) {
-	for _, err := range []error{&chat.OutOfOrderError{Expect: 7}, chat.ErrNotAllowed, chat.ErrUserDisabled, chat.ErrDeviceRevoked, appchat.ErrBadRequest, appchat.ErrRetry, errors.New("boom")} {
+	for _, err := range []error{chat.ErrNotAllowed, chat.ErrIDReused, chat.ErrUserDisabled, chat.ErrDeviceRevoked, appchat.ErrBadRequest, appchat.ErrRetry, errors.New("boom")} {
 		status, e := httpchat.StatusFor(err, "ref-1")
 		if e.Ref != "ref-1" {
 			t.Errorf("%v: ref %q lost", err, e.Ref)

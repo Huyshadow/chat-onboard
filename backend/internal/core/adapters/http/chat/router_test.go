@@ -343,27 +343,6 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 	delivered("duplicate", second.ServerID)
 }
 
-// TestOutOfOrderIs409: the Router maps OutOfOrderError to 409 with the expected dev_seq, which
-// the CS forwards to the client so it can go back or renumber.
-func TestOutOfOrderIs409(t *testing.T) {
-	e := newEnv(t)
-	srv, _ := e.startCore(t, "core-1")
-	body, _ := json.Marshal(proto.SendMsg{ConvID: 1, ClientMsgID: "o-2", Body: "hi", DevSeq: 2})
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/send", bytes.NewReader(body))
-	req.Header.Set(httpchat.HeaderUser, "alice")
-	req.Header.Set(httpchat.HeaderDevice, "phone")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var e2 proto.ErrorMsg
-	json.NewDecoder(resp.Body).Decode(&e2)
-	if resp.StatusCode != http.StatusConflict || e2.Code != proto.CodeOutOfOrder || e2.Expect != 1 || e2.Ref != "o-2" {
-		t.Fatalf("status %d body %+v, want 409 out_of_order expect 1", resp.StatusCode, e2)
-	}
-}
-
 // TestListenerRecoversFast (ZL-M2b): same crash as TestSweeperDeliversWhenFastPathDies, but no
 // manual SweepOnce and no 1s poll: the commit notification alone gets bob his message within
 // about Grace.

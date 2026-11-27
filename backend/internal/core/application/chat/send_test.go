@@ -107,7 +107,7 @@ func newFakes() *sendFakes {
 func sendCmd() appchat.SendCommand {
 	return appchat.SendCommand{
 		Caller:  identity.Caller{User: "alice", Device: "phone"},
-		Message: chat.NewMessage{ConvID: 5, ClientMsgID: "c-1", Body: "hi", Inc: "life"},
+		Message: chat.NewMessage{ConvID: 5, ClientMsgID: "c-1", Body: "hi"},
 	}
 }
 
