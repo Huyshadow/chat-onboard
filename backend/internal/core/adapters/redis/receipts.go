@@ -91,9 +91,9 @@ func parseReceipts(conv int64, all map[string]string) []chat.ReceiptState {
 		}
 		n := toInt(v)
 		if kind == "d" {
-			r.DeliveredSeq = n
+			r.DeliveredID = n
 		} else {
-			r.ReadSeq = n
+			r.ReadID = n
 		}
 	}
 	out := make([]chat.ReceiptState, 0, len(by))

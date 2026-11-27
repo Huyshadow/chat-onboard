@@ -367,12 +367,25 @@ CREATE TABLE IF NOT EXISTS conv_event_counter (
 
 -- Member fields. Active member = left_at IS NULL: leaving is an UPDATE, not a DELETE, so the
 -- leaver's row (and, later, their reactions) survives while their access does not.
--- delivered_seq / read_seq are the receipt cursors, one pair per (user, conversation).
+-- delivered_id / read_id are the receipt cursors, one pair per (user, conversation) (v1/3, ERD
+-- names; were delivered_seq / read_seq). read_at is the server time read_id last moved. All three
+-- only go up. A database from before v1/3 has its columns renamed in place (the CHECK follows).
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_name = 'conv_members' AND column_name = 'delivered_seq') THEN
+        ALTER TABLE conv_members RENAME COLUMN delivered_seq TO delivered_id;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_name = 'conv_members' AND column_name = 'read_seq') THEN
+        ALTER TABLE conv_members RENAME COLUMN read_seq TO read_id;
+    END IF;
+END $$;
 ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS role          text        NOT NULL DEFAULT 'member';
 ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS joined_at     timestamptz NOT NULL DEFAULT now();
 ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS left_at       timestamptz;
-ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS delivered_seq bigint      NOT NULL DEFAULT 0;
-ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS read_seq      bigint      NOT NULL DEFAULT 0;
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS delivered_id  bigint      NOT NULL DEFAULT 0;
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS read_id       bigint      NOT NULL DEFAULT 0;
+ALTER TABLE conv_members ADD COLUMN IF NOT EXISTS read_at       timestamptz;
 
 -- Backfill BEFORE the FKs, like users above: 2 members is a direct chat, anything else (including
 -- a conversation that only has messages) a group. Every conversation also gets its counter.
@@ -423,7 +436,7 @@ DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint
                    WHERE conname = 'conv_members_receipt_check' AND conrelid = 'conv_members'::regclass) THEN
         ALTER TABLE conv_members ADD CONSTRAINT conv_members_receipt_check
-            CHECK (0 <= read_seq AND read_seq <= delivered_seq);
+            CHECK (0 <= read_id AND read_id <= delivered_id);
     END IF;
 END $$;
 

@@ -185,7 +185,7 @@ func (rt *Handler) cursorRequest(w http.ResponseWriter, r *http.Request) (caller
 	return identitydom.Caller{User: user, Device: device}, in, true
 }
 
-// cursorAnswer writes the answer to a READ or DELIVERED: 204 once the cursors are stored, 403 for
+// cursorAnswer writes the answer to a DELIVERED (and a failed READ): 204 once the cursors are stored, 403 for
 // a non-member, 503 retry for anything else.
 func cursorAnswer(w http.ResponseWriter, err error) {
 	switch {
@@ -198,13 +198,19 @@ func cursorAnswer(w http.ResponseWriter, err error) {
 	}
 }
 
-// handleRead moves the user's read cursor (READ).
+// handleRead moves my read cursor (READ) and answers 200 with READ_ACK's payload (v1/3): where
+// the `read` update landed in my log, pts 0 when nothing moved. Errors as cursorAnswer.
 func (rt *Handler) handleRead(w http.ResponseWriter, r *http.Request) {
 	caller, in, ok := rt.cursorRequest(w, r)
 	if !ok {
 		return
 	}
-	cursorAnswer(w, rt.cfg.Receipts.Read(r.Context(), caller, in.ConvID, in.UpToSeq))
+	res, err := rt.cfg.Receipts.Read(r.Context(), caller, in.ConvID, in.UpToSeq)
+	if err != nil {
+		cursorAnswer(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.ReadAckMsg{ConvID: in.ConvID, UpTo: res.UpTo, Pts: res.Pts, PtsCount: res.PtsCount})
 }
 
 // handleDelivered moves the user's delivered cursor (DELIVERED, ZL-M4).

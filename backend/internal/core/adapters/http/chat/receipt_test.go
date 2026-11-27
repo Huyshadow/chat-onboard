@@ -59,10 +59,10 @@ func TestReceiptGoesOnlyToSenders(t *testing.T) {
 	toAlice, toBob := subscribe(t, e, "cs-a"), subscribe(t, e, "cs-b")
 	postSend(t, srv.URL, "alice", "phone", 2, proto.SendItem{ClientMsgID: "a-1", Body: "hi all"}, nil)
 
-	if code := post(t, srv.URL, "/read", "carol", "pc", proto.ReadMsg{ConvID: 2, UpToSeq: 1}, nil); code != http.StatusNoContent {
+	if code := post(t, srv.URL, "/read", "carol", "pc", proto.ReadMsg{ConvID: 2, UpToSeq: 1}, nil); code != http.StatusOK {
 		t.Fatalf("read status %d", code)
 	}
-	if rc := nextReceipt(t, toAlice, 3*time.Second); rc == nil || *rc != (proto.ReceiptMsg{ConvID: 2, User: "carol", DeliveredSeq: 1, ReadSeq: 1}) {
+	if rc := nextReceipt(t, toAlice, 3*time.Second); rc == nil || *rc != (proto.ReceiptMsg{ConvID: 2, User: "carol", DeliveredID: 1, ReadID: 1}) {
 		t.Fatalf("alice got %+v, want carol delivered 1 read 1", rc)
 	}
 	if rc := nextReceipt(t, toBob, 300*time.Millisecond); rc != nil {
@@ -70,7 +70,7 @@ func TestReceiptGoesOnlyToSenders(t *testing.T) {
 	}
 
 	post(t, srv.URL, "/delivered", "bob", "pc", proto.DeliveredMsg{ConvID: 2, UpToSeq: 1}, nil)
-	if rc := nextReceipt(t, toAlice, 3*time.Second); rc == nil || *rc != (proto.ReceiptMsg{ConvID: 2, User: "bob", DeliveredSeq: 1}) {
+	if rc := nextReceipt(t, toAlice, 3*time.Second); rc == nil || *rc != (proto.ReceiptMsg{ConvID: 2, User: "bob", DeliveredID: 1}) {
 		t.Fatalf("alice got %+v, want bob delivered 1 read 0", rc)
 	}
 
@@ -80,7 +80,7 @@ func TestReceiptGoesOnlyToSenders(t *testing.T) {
 	}
 
 	_, page := e.history(t, "alice", 2)
-	want := []proto.ReceiptMsg{{ConvID: 2, User: "bob", DeliveredSeq: 1}, {ConvID: 2, User: "carol", DeliveredSeq: 1, ReadSeq: 1}}
+	want := []proto.ReceiptMsg{{ConvID: 2, User: "bob", DeliveredID: 1}, {ConvID: 2, User: "carol", DeliveredID: 1, ReadID: 1}}
 	if len(page.Receipts) != 2 || page.Receipts[0] != want[0] || page.Receipts[1] != want[1] {
 		t.Fatalf("snapshot = %+v, want %+v (alice's own cursor left out)", page.Receipts, want)
 	}
@@ -94,7 +94,7 @@ func TestReceiptCursorClamped(t *testing.T) {
 	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "a-1", Body: "hi"}, nil)
 	post(t, srv.URL, "/delivered", "bob", "pc", proto.DeliveredMsg{ConvID: 1, UpToSeq: 1e18}, nil)
 	_, page := e.history(t, "alice", 1)
-	if len(page.Receipts) != 1 || page.Receipts[0].DeliveredSeq != 1 {
+	if len(page.Receipts) != 1 || page.Receipts[0].DeliveredID != 1 {
 		t.Fatalf("snapshot = %+v, want bob delivered clamped to 1", page.Receipts)
 	}
 }
@@ -142,7 +142,7 @@ func resetBobCursors(t *testing.T, e *env) {
 	t.Cleanup(func() { conn.Close(context.Background()) })
 	reset := func() {
 		if _, err := conn.Exec(context.Background(),
-			`UPDATE conv_members SET delivered_seq = 0, read_seq = 0 WHERE conv_id = 1 AND user_id = 'bob'`); err != nil {
+			`UPDATE conv_members SET delivered_id = 0, read_id = 0 WHERE conv_id = 1 AND user_id = 'bob'`); err != nil {
 			t.Errorf("reset bob's cursors: %v", err)
 		}
 	}
@@ -160,15 +160,72 @@ func TestSyncReceiptsFallBackToPostgres(t *testing.T) {
 	flusher := appchat.NewCursorFlusher(e.st, time.Hour) // only the explicit Flush below writes
 	srv, _, _ := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.Cursors = flusher })
 	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "fb-1", Body: "hi"}, nil)
-	if code := post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1}, nil); code != http.StatusNoContent {
+	if code := post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1}, nil); code != http.StatusOK {
 		t.Fatalf("read status %d", code)
 	}
 	must(t, flusher.Flush(ctx))
 	must(t, e.rdb.FlushDB(ctx).Err())
 
 	_, page := e.history(t, "alice", 1)
-	want := proto.ReceiptMsg{ConvID: 1, User: "bob", DeliveredSeq: 1, ReadSeq: 1}
+	want := proto.ReceiptMsg{ConvID: 1, User: "bob", DeliveredID: 1, ReadID: 1}
 	if len(page.Receipts) != 1 || page.Receipts[0] != want {
 		t.Fatalf("snapshot after FLUSHDB = %+v, want [%+v] from Postgres", page.Receipts, want)
+	}
+}
+
+// nextUpdate returns the next envelope on sub that carries a non-message update (v1/3: my READ),
+// skipping the others, or nil if none arrives within wait.
+func nextUpdate(t *testing.T, sub *redis.PubSub, wait time.Duration) *proto.Envelope {
+	t.Helper()
+	deadline := time.After(wait)
+	for {
+		select {
+		case m := <-sub.Channel():
+			var env proto.Envelope
+			must(t, json.Unmarshal([]byte(m.Payload), &env))
+			if env.Update != nil {
+				return &env
+			}
+		case <-deadline:
+			return nil
+		}
+	}
+}
+
+// TestReadAnswersPtsAndPushesMyOtherDevices (v1/3, Review Focus 2): bob reads on his pc → the
+// answer is READ_ACK's payload (conv, up_to, pts, pts_count 1), and his phone gets the `read`
+// update at that pts; the pc gets no push. A second READ at the same up_to moves nothing: pts 0.
+func TestReadAnswersPtsAndPushesMyOtherDevices(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	resetBobCursors(t, e)
+	srv, _ := e.startCore(t, "core-1")
+	must(t, e.reg.Register(ctx, "bob", "pc", "cs-a"))
+	must(t, e.reg.Register(ctx, "bob", "phone", "cs-b"))
+	toPC, toPhone := subscribe(t, e, "cs-a"), subscribe(t, e, "cs-b")
+	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "a-1", Body: "hi"}, nil)
+
+	var ack proto.ReadAckMsg
+	if code := post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1}, &ack); code != http.StatusOK {
+		t.Fatalf("read status %d, want 200 with READ_ACK", code)
+	}
+	if ack.ConvID != 1 || ack.UpTo != 1 || ack.Pts <= 0 || ack.PtsCount != 1 {
+		t.Fatalf("READ_ACK = %+v, want conv 1 up to 1 with a pts", ack)
+	}
+	env := nextUpdate(t, toPhone, 3*time.Second)
+	if env == nil || len(env.Targets) != 1 || env.Targets[0] != (proto.Target{User: "bob", Device: "phone", Pts: ack.Pts, PtsCount: 1}) {
+		t.Fatalf("phone envelope = %+v, want bob's phone at pts %d", env, ack.Pts)
+	}
+	if u := env.Update; u.Kind != proto.UpdateRead || u.ConvID != 1 || u.ServerID != 1 || u.Read == nil || u.Read.UpTo != 1 || u.Read.ReadAt <= 0 {
+		t.Fatalf("pushed update = %+v (read %+v), want read up to 1 with read_at", u, u.Read)
+	}
+	if env := nextUpdate(t, toPC, 300*time.Millisecond); env != nil {
+		t.Fatalf("the reading device was pushed its own READ: %+v", env)
+	}
+
+	var again proto.ReadAckMsg
+	if code := post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1}, &again); code != http.StatusOK ||
+		again != (proto.ReadAckMsg{ConvID: 1, UpTo: 1}) {
+		t.Fatalf("repeat READ = %d %+v, want 200 with pts 0", code, again)
 	}
 }

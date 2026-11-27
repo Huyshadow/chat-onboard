@@ -2,8 +2,9 @@ package chat
 
 // Update is one entry of a user's update log (v1, spec §6.1) joined with the current state it
 // names (the log stores no payload, spec §10 F2d). Message is set for the message and recall
-// kinds, Conv for conv / member_add / member_remove; either is nil when that row is gone.
-// ServerID is the message's server_id, or the join/leave point of a membership update.
+// kinds, Conv for conv / member_add / member_remove, Read for read (v1/3); either is nil when that
+// row is gone. ServerID is the message's server_id, the join/leave point of a membership update,
+// or the up_to of my READ.
 type Update struct {
 	Pts, PtsCount int64
 	Kind          string
@@ -11,7 +12,12 @@ type Update struct {
 	ServerID      int64
 	Message       *Message
 	Conv          *ConvInfo
+	Read          *ReadInfo
 }
+
+// ReadInfo is a read update's payload (v1/3, F2d): my read_id in the conversation now (it only
+// goes up, so a later READ's value is fine for an earlier row) and when it last moved, in ms.
+type ReadInfo struct{ UpTo, ReadAt int64 }
 
 // ConvInfo is a conversation as a client needs it to create or refresh its row: kind, the group's
 // own title (nil for a direct chat or an untitled group) and the active members.
@@ -68,6 +74,7 @@ type History struct {
 const (
 	UpdateMessage = "message"
 	UpdateRecall  = "recall"
+	UpdateRead    = "read" // my own READ (v1/3), in my log only
 )
 
 // UpdateKindOf is the log kind of a message of the given message kind.

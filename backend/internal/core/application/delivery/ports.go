@@ -54,6 +54,7 @@ type Publisher interface {
 	PublishMessage(ctx context.Context, m chat.Message, byNode map[string][]Target) error
 	PublishReceipt(ctx context.Context, rc chat.ReceiptState, byNode map[string][]Target) error
 	PublishEvent(ctx context.Context, e reaction.Event, byNode map[string][]Target) error // RF-1, v4 sockets
+	PublishUpdate(ctx context.Context, byNode map[string][]Target) error                  // v1/3: each target's own log update (my READ)
 }
 
 // OutboxCompletion deletes the outbox row of a message whose fast-path delivery succeeded. The

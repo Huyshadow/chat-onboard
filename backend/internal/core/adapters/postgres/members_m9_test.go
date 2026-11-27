@@ -240,17 +240,17 @@ func TestReceiptCheck(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	restore := func() {
-		st.pgx.Exec(context.Background(), `UPDATE conv_members SET read_seq = 0, delivered_seq = 0 WHERE conv_id = 1 AND user_id = 'alice'`)
+		st.pgx.Exec(context.Background(), `UPDATE conv_members SET read_id = 0, delivered_id = 0 WHERE conv_id = 1 AND user_id = 'alice'`)
 	}
 	restore()
 	t.Cleanup(restore)
-	_, err := st.pgx.Exec(ctx, `UPDATE conv_members SET read_seq = 5, delivered_seq = 3 WHERE conv_id = 1 AND user_id = 'alice'`)
+	_, err := st.pgx.Exec(ctx, `UPDATE conv_members SET read_id = 5, delivered_id = 3 WHERE conv_id = 1 AND user_id = 'alice'`)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
-		t.Fatalf("read_seq 5 > delivered_seq 3: err = %v, want check_violation", err)
+		t.Fatalf("read_id 5 > delivered_id 3: err = %v, want check_violation", err)
 	}
-	if _, err := st.pgx.Exec(ctx, `UPDATE conv_members SET read_seq = 3, delivered_seq = 5 WHERE conv_id = 1 AND user_id = 'alice'`); err != nil {
-		t.Fatalf("read_seq 3 <= delivered_seq 5: %v", err)
+	if _, err := st.pgx.Exec(ctx, `UPDATE conv_members SET read_id = 3, delivered_id = 5 WHERE conv_id = 1 AND user_id = 'alice'`); err != nil {
+		t.Fatalf("read_id 3 <= delivered_id 5: %v", err)
 	}
 }
 

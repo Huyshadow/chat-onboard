@@ -837,17 +837,17 @@ func (u *user) onReceipt(rc proto.ReceiptMsg, now time.Time) {
 	prev := u.receipts[k]
 	fresh := false
 	for _, s := range u.own[rc.ConvID] {
-		if s > prev && s <= rc.ReadSeq {
+		if s > prev && s <= rc.ReadID {
 			fresh = true
 			break
 		}
 	}
-	u.receipts[k] = max(prev, rc.ReadSeq)
+	u.receipts[k] = max(prev, rc.ReadID)
 	u.mu.Unlock()
 	if !fresh {
 		return
 	}
-	if at, ok := u.r.readSent(rc.ConvID, rc.User, rc.ReadSeq); ok {
+	if at, ok := u.r.readSent(rc.ConvID, rc.User, rc.ReadID); ok {
 		u.r.rec.add("receipt", u.r.phaseAt(at), now.Sub(at))
 	}
 }

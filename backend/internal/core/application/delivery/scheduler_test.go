@@ -49,6 +49,9 @@ func (fakePublisher) PublishReceipt(context.Context, chat.ReceiptState, map[stri
 func (fakePublisher) PublishEvent(context.Context, reaction.Event, map[string][]appdelivery.Target) error {
 	return nil
 }
+func (fakePublisher) PublishUpdate(context.Context, map[string][]appdelivery.Target) error {
+	return nil
+}
 
 // fakeTracing keeps the traceparent under a context key, as the real one does.
 type fakeTracing struct{}

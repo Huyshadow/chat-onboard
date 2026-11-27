@@ -219,8 +219,8 @@ func TestDeliverReceiptReachesEveryDevice(t *testing.T) {
 		}
 	}
 	ch1, ch2 := f.subscribe(t, "cs-1"), f.subscribe(t, "cs-2")
-	wire := proto.ReceiptMsg{ConvID: 2, User: "bob", DeliveredSeq: 4, ReadSeq: 3}
-	rc := chat.ReceiptState{ConvID: 2, User: "bob", DeliveredSeq: 4, ReadSeq: 3}
+	wire := proto.ReceiptMsg{ConvID: 2, User: "bob", DeliveredID: 4, ReadID: 3}
+	rc := chat.ReceiptState{ConvID: 2, User: "bob", DeliveredID: 4, ReadID: 3}
 	if err := f.fan.DeliverReceipt(ctx, rc, []string{"alice", "bob"}); err != nil {
 		t.Fatal(err)
 	}

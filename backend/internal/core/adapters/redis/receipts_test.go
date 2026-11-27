@@ -37,7 +37,7 @@ func TestReceiptCursorsMaxMerge(t *testing.T) {
 	must(t, func() error { _, err := ib.MoveReceipts(ctx, "carol", 1, 3, 0); return err }())
 	got, err := ib.Receipts(ctx, 1)
 	must(t, err)
-	want := []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredSeq: 12, ReadSeq: 12}, {ConvID: 1, User: "carol", DeliveredSeq: 3}}
+	want := []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredID: 12, ReadID: 12}, {ConvID: 1, User: "carol", DeliveredID: 3}}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("receipts = %+v, want %+v", got, want)
 	}

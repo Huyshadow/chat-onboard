@@ -10,11 +10,17 @@ import (
 	"strings"
 
 	"github.com/huydang/backend/migrations"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Pool is a connection pool. All methods are safe for concurrent use.
-type Pool struct{ pgx *pgxpool.Pool }
+type Pool struct {
+	pgx *pgxpool.Pool
+	// beforeReadCommit, when set (tests only), runs in AppendRead after the read update and
+	// before COMMIT; an error rolls the whole READ back.
+	beforeReadCommit func(context.Context, pgx.Tx) error
+}
 
 // Open connects a pool and pings it, so a wrong URL fails at startup, not on the first SEND.
 func Open(ctx context.Context, url string) (*Pool, error) {

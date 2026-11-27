@@ -84,7 +84,7 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 		t.Fatal("the only fan-out slot was not free")
 	}
 	post(t, srv.URL, "/read", "carol", "pc", proto.ReadMsg{ConvID: 2, UpToSeq: 1}, nil)
-	if rc := nextReceipt(t, toAlice, 3*time.Second); rc == nil || rc.ReadSeq != 1 {
+	if rc := nextReceipt(t, toAlice, 3*time.Second); rc == nil || rc.ReadID != 1 {
 		t.Fatalf("alice got %+v: a full fan-out bulkhead silenced carol's receipt", rc)
 	}
 

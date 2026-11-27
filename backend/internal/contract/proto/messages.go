@@ -214,6 +214,17 @@ type ReadMsg struct {
 	UpToSeq int64 `json:"up_to_seq"`
 }
 
+// ReadAckMsg answers my READ (v1/3, Ruling R2): where its `read` update landed in MY log (pts,
+// pts_count 1), so the reading device takes it into its inbound queue like an ACK. Pts and
+// PtsCount are 0 when the READ moved nothing (up_to at or below my stored read_id). UpTo is the
+// READ's up_to after the server clamped it to the last server_id.
+type ReadAckMsg struct {
+	ConvID   int64 `json:"conv_id"`
+	UpTo     int64 `json:"up_to"`
+	Pts      int64 `json:"pts"`
+	PtsCount int64 `json:"pts_count"`
+}
+
 // DeliveredMsg (ZL-M4) says "this user has every message of conv up to seq N on a device".
 // Same shape and same cursor rules as READ.
 type DeliveredMsg = ReadMsg
@@ -268,13 +279,13 @@ const (
 )
 
 // ReceiptMsg (ZL-M4) is one user's progress in a conversation: every message up to
-// DeliveredSeq is on one of their devices, every one up to ReadSeq has been read. Cursors, like
+// DeliveredID is on one of their devices, every one up to ReadID has been read. Cursors, like
 // READ, so a stale receipt can never undo a newer one.
 type ReceiptMsg struct {
-	ConvID       int64  `json:"conv_id"`
-	User         string `json:"user"`
-	DeliveredSeq int64  `json:"delivered_seq"`
-	ReadSeq      int64  `json:"read_seq"`
+	ConvID      int64  `json:"conv_id"`
+	User        string `json:"user"`
+	DeliveredID int64  `json:"delivered_seq"`
+	ReadID      int64  `json:"read_seq"`
 }
 
 // HeaderDifferenceContinue marks a GET /difference that follows a page answered with more=true
@@ -291,7 +302,9 @@ const HeaderDifferenceContinue = "X-Difference-Continue"
 //   - conv, member_add, member_remove: Conv, the conversation as it is now (G1), and ServerID,
 //     the join/leave point (0 when the conversation had no message yet). A member_remove whose
 //     Conv.Members no longer lists me means I was removed: the chat turns read-only.
-//   - read, react, react_read: kinds only for now; later PRs give them a payload.
+//   - read (v1/3): Read, my current read_id in the conversation (it only goes up) and read_at;
+//     ServerID is that READ's up_to. Only in my own log, so my other devices see it.
+//   - react, react_read: kinds only for now; later PRs give them a payload.
 //
 // Message or Conv may be missing when the row it names is gone (a log entry outlives nothing:
 // user_updates has no payload, F2d, so getDifference joins the current state).
@@ -303,6 +316,13 @@ type Update struct {
 	ServerID int64     `json:"server_id,omitempty"`
 	Message  *Message  `json:"message,omitempty"`
 	Conv     *ConvInfo `json:"conv,omitempty"`
+	Read     *ReadInfo `json:"read,omitempty"`
+}
+
+// ReadInfo is a read update's payload (v1/3): my read_id now and when it moved (ms).
+type ReadInfo struct {
+	UpTo   int64 `json:"up_to"`
+	ReadAt int64 `json:"read_at"`
 }
 
 // Update kinds, the values of Update.Kind.
