@@ -28,10 +28,10 @@ const noEscapingImports = (message) => [
   { selector: 'TSImportEqualsDeclaration', message },
   { selector: "CallExpression[callee.name='require']", message },
 ];
-const application = (files, up, shared, message) => ({
+const application = (files, up, shared, message, sharedRoots = []) => ({
   files,
   rules: {
-    'no-restricted-imports': restrict([{ regex: `^(?!${sibling}|(?:${'\\.\\./'.repeat(up)}shared|@shared)/domain/(?:${shared.join('|')})$)`, message }]),
+    'no-restricted-imports': restrict([{ regex: `^(?!${sibling}|(?:${'\\.\\./'.repeat(up)}shared|@shared)/(?:${[...shared.map((name) => 'domain/' + name), ...sharedRoots].join('|')})$)`, message }]),
     'no-restricted-syntax': noEscapingImports(message),
   },
 });
@@ -52,7 +52,7 @@ const architectureBoundaries = [
   adapters('src/renderer/features/chat', ['presentation', 'main', 'preload'], ['main', 'web/main'], 'A renderer adapter imports the chat application, plain shared values and renderer libraries; never the presentation layer, another process, or the entry that wires it.', [{ group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' }]),
   adapters('src/main', ['renderer', 'preload'], ['compose/.*', 'main', 'startup'], 'A desktop adapter imports the desktop application and plain shared values; never the renderer or preload, and never the compose modules, main entry or startup that wire it.'),
   adapters('src/chat', ['main', 'renderer', 'preload', 'indexer', 'db'], ['runtime', 'chat-worker'], 'A chat adapter imports the chat application and plain shared values only: no other process, and never the runtime or worker entry that composes it.'),
-  application(['src/chat/application/**/*.ts'], 2, ['chat-domain', 'chat-view'], 'The chat application imports only its own modules and the plain shared chat values.'),
+  application(['src/chat/application/**/*.ts'], 2, ['chat-domain', 'chat-view'], 'The chat application imports only its own modules and the plain shared chat values.', ['limits']),
   application(['src/main/application/**/*.ts'], 2, ['chat-session-domain', 'settings-domain', 'auth-copy'], 'The desktop application imports only its own modules and the plain session and settings values.'),
   application(['src/renderer/features/chat/application/**/*.ts'], 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.'),
   {

@@ -6,11 +6,14 @@ import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, t
 import { ToDb, type FromDb } from './adapters/control/control-protocol';
 import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase, type DbAccount } from './adapters/sqlite/database';
 import { SchemaError } from './adapters/sqlite/schema';
+import { tryLockDatabase } from './adapters/sqlite/file-lock';
+import type { DbReader } from './read-client';
 
 export interface DbRuntimeDeps {
   post(message: FromDb): void;
   log: Logger;
   openDatabase?(opts: { file: string; key: Buffer; log: Logger; account?: DbAccount }): ChatDatabase;
+  openReader?(opts: { file: string; key: Buffer; user: string; log: Logger }): DbReader & { close(): Promise<void> };
   timeoutSignal?(ms: number): AbortSignal;
 }
 
@@ -24,6 +27,10 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
   const { post, log } = deps;
   const openDatabase = deps.openDatabase ?? openChatDatabase;
   let db: ChatDatabase | null = null;
+  let reader: ReturnType<NonNullable<DbRuntimeDeps['openReader']>> | undefined;
+  let unlock: (() => void) | undefined;
+  let retryOpen: ReturnType<typeof setTimeout> | undefined;
+  const writers = new Map<string, number>();
   let user = '';
   const attached = new Map<ServedPort, { role: 'window' | 'chat'; abort: AbortController }>();
   let lifetime = new AbortController();
@@ -43,9 +50,10 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
     handle: async (channel, req, ctx) => {
       if (windowQuiesced || ctx.signal.aborted) throw new IpcError('E_CHAT_UNAVAILABLE', 'Chat is not responding', true);
       const database = current();
+      const reads = reader ?? database;
       switch (channel.name) {
-        case 'chat:conversations': return database.conversations();
-        case 'chat:messages': return database.messages(user, req as Parameters<ChatDatabase['messages']>[1]);
+        case 'chat:conversations': return reads.conversations();
+        case 'chat:messages': return reads.messages(user, req as Parameters<ChatDatabase['messages']>[1]);
         case 'chat:loadDraft': return database.loadDraft((req as { convId: number }).convId);
         case 'chat:saveDraft': {
           const { convId, text } = req as { convId: number; text: string };
@@ -57,7 +65,7 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           database.reactions.upsertConversations((req as { items: ConversationTitleRow[] }).items.map((t) => conversationRecordOf(t, now)));
           return { saved: true };
         }
-        case 'chat:search': return database.search((req as { query: string }).query, AbortSignal.any([ctx.signal, lifetime.signal]));
+        case 'chat:search': return reads.search((req as { query: string }).query, AbortSignal.any([ctx.signal, lifetime.signal]));
         default: throw new Error('unhandled window channel');
       }
     },
@@ -68,106 +76,114 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
     channels: DAL_CHAT_CHANNELS,
     busy: { code: 'E_DB_UNAVAILABLE', message: 'Database is not responding' },
     ...timeout,
-    handle: async (channel, req) => {
+    handle: async (channel, req, _ctx, portId) => {
       const database = current();
-      const reactions = database.reactions;
-      switch (channel.name) {
-        case 'dal:load': return database.load();
-        case 'dal:appendPage': return { stored: database.appendPage(req as { convId: number; messages: StoredMessage[]; meta: ConvMeta }) };
-        case 'dal:saveState':
-          database.saveState(req as ChatSnapshot);
-          return { saved: true };
-        case 'dal:applyUpdates': {
-          const { messages, syncedIds, pts, snapshot, readIds, recalls, heads } = req as {
-            messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
-            heads?: SyncPage['heads'];
-          };
-          const page: SyncPage = {
-            messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }),
-            ...(heads && { heads }),
-          };
-          try {
-            database.applyUpdates(page);
-          } catch (err) {
-            // G10: a full disk is not worth retrying; the engine stops catch-up and shows "Storage full".
-            if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
-            throw err;
-          }
-          return { saved: true };
-        }
-        case 'dal:syncState': return { pts: database.loadPts(), serverOffset: database.loadServerOffset(), syncedIds: [...database.loadSyncedIds()] };
-        case 'dal:saveServerOffset':
-          database.saveServerOffset((req as { offsetMs: number }).offsetMs);
-          return { saved: true };
-        case 'dal:saveReceipts':
-          database.saveReceipts(req as ReceiptRow[]);
-          return { saved: true };
-        case 'dal:receipts': return database.loadReceipts();
-        case 'dal:historyFrom': return { historyFrom: database.loadHistoryFrom((req as { convId: number }).convId) };
-        case 'dal:saveHistory': {
-          const { convId, messages, historyFrom } = req as { convId: number; messages: StoredMessage[]; historyFrom: number };
-          try {
-            database.saveHistory(convId, messages, historyFrom);
-          } catch (err) {
-            if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
-            throw err;
-          }
-          return { saved: true };
-        }
-        case 'dal:clearCache':
-          database.clearCacheKeepUnsent();
-          return { saved: true };
-        case 'dal:writeBatch':
-          try {
-            database.writeBatch(req as WriteOp[]);
-          } catch (err) {
-            if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
-            throw err;
-          }
-          return { saved: true };
-        case 'dal:loadUnsent': return database.loadUnsent();
-        case 'dal:maxClientMsgId': return { clientMsgId: database.maxClientMsgId((req as { device?: string }).device) };
-        case 'dal:eventCursor': return { cursor: reactions.eventCursor((req as { convId: number }).convId) };
-        case 'dal:advanceEventCursor': {
-          const { convId, eventSeq } = req as { convId: number; eventSeq: number };
-          return { cursor: reactions.advanceEventCursor(convId, eventSeq) };
-        }
-        case 'dal:messageReacts': {
-          const { convId, seq } = req as { convId: number; seq: number };
-          return reactions.messageReacts(convId, seq);
-        }
-        case 'dal:markReactionPlayed': {
-          const { convId, seq, rev } = req as { convId: number; seq: number; rev: number };
-          reactions.markReactionPlayed(convId, seq, rev);
-          return { saved: true };
-        }
-        case 'dal:applyReactChanges': {
-          const { convId, changes, eventSeq } = req as { convId: number; changes: ReactChange[]; eventSeq: number };
-          return { cursor: reactions.applyReactChanges(convId, changes, eventSeq) };
-        }
-        case 'dal:applyReactSnapshots': {
-          const { convId, snapshots } = req as { convId: number; snapshots: ReactSnapshot[] };
-          reactions.applyReactSnapshots(convId, snapshots);
-          return { saved: true };
-        }
-        case 'dal:upsertMembers': {
-          const { convId, rows } = req as { convId: number; rows: MemberRecord[] };
-          reactions.upsertMembers(convId, rows);
-          return { saved: true };
-        }
-        case 'dal:members': return reactions.members((req as { convId: number }).convId);
-        case 'dal:upsertConversations':
-          reactions.upsertConversations(req as ConversationRecord[]);
-          return { saved: true };
-        case 'dal:conversations': return reactions.conversations();
-        case 'dal:upsertReacts':
-          reactions.upsertReacts(req as ReactRecord[]);
-          return { saved: true };
-        case 'dal:reacts': return reactions.reacts();
-        default: throw new Error('unhandled chat channel');
-      }
+      const epoch = writers.get(portId);
+      if (epoch === undefined) throw new IpcError('E_FENCED', 'This engine does not own database writes');
+      if (channel.name === 'dal:claimWriter') return { epoch };
+      return database.withWriterEpoch(epoch, () => handleChatRequest(database, channel.name, req));
     },
   });
+
+  // The epoch is scoped to one synchronous request so window writes have no engine epoch.
+  function handleChatRequest(database: ChatDatabase, channel: string, req: unknown): unknown {
+    const reactions = database.reactions;
+    switch (channel) {
+      case 'dal:load': return database.load();
+      case 'dal:appendPage': return { stored: database.appendPage(req as { convId: number; messages: StoredMessage[]; meta: ConvMeta }) };
+      case 'dal:saveState':
+        database.saveState(req as ChatSnapshot);
+        return { saved: true };
+      case 'dal:applyUpdates': {
+        const { messages, syncedIds, pts, snapshot, readIds, recalls, heads } = req as {
+          messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
+          heads?: SyncPage['heads'];
+        };
+        const page: SyncPage = {
+          messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }),
+          ...(heads && { heads }),
+        };
+        try {
+          database.applyUpdates(page);
+        } catch (err) {
+          // G10: a full disk is not worth retrying; the engine stops catch-up and shows "Storage full".
+          if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
+          throw err;
+        }
+        return { saved: true };
+      }
+      case 'dal:syncState': return { pts: database.loadPts(), serverOffset: database.loadServerOffset(), syncedIds: [...database.loadSyncedIds()] };
+      case 'dal:saveServerOffset':
+        database.saveServerOffset((req as { offsetMs: number }).offsetMs);
+        return { saved: true };
+      case 'dal:saveReceipts':
+        database.saveReceipts(req as ReceiptRow[]);
+        return { saved: true };
+      case 'dal:receipts': return database.loadReceipts();
+      case 'dal:historyFrom': return { historyFrom: database.loadHistoryFrom((req as { convId: number }).convId) };
+      case 'dal:saveHistory': {
+        const { convId, messages, historyFrom } = req as { convId: number; messages: StoredMessage[]; historyFrom: number };
+        try {
+          database.saveHistory(convId, messages, historyFrom);
+        } catch (err) {
+          if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
+          throw err;
+        }
+        return { saved: true };
+      }
+      case 'dal:clearCache':
+        database.clearCacheKeepUnsent();
+        return { saved: true };
+      case 'dal:writeBatch':
+        try {
+          database.writeBatch(req as WriteOp[]);
+        } catch (err) {
+          if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
+          throw err;
+        }
+        return { saved: true };
+      case 'dal:loadUnsent': return database.loadUnsent();
+      case 'dal:maxClientMsgId': return { clientMsgId: database.maxClientMsgId((req as { device?: string }).device) };
+      case 'dal:eventCursor': return { cursor: reactions.eventCursor((req as { convId: number }).convId) };
+      case 'dal:advanceEventCursor': {
+        const { convId, eventSeq } = req as { convId: number; eventSeq: number };
+        return { cursor: reactions.advanceEventCursor(convId, eventSeq) };
+      }
+      case 'dal:messageReacts': {
+        const { convId, seq } = req as { convId: number; seq: number };
+        return reactions.messageReacts(convId, seq);
+      }
+      case 'dal:markReactionPlayed': {
+        const { convId, seq, rev } = req as { convId: number; seq: number; rev: number };
+        reactions.markReactionPlayed(convId, seq, rev);
+        return { saved: true };
+      }
+      case 'dal:applyReactChanges': {
+        const { convId, changes, eventSeq } = req as { convId: number; changes: ReactChange[]; eventSeq: number };
+        return { cursor: reactions.applyReactChanges(convId, changes, eventSeq) };
+      }
+      case 'dal:applyReactSnapshots': {
+        const { convId, snapshots } = req as { convId: number; snapshots: ReactSnapshot[] };
+        reactions.applyReactSnapshots(convId, snapshots);
+        return { saved: true };
+      }
+      case 'dal:upsertMembers': {
+        const { convId, rows } = req as { convId: number; rows: MemberRecord[] };
+        reactions.upsertMembers(convId, rows);
+        return { saved: true };
+      }
+      case 'dal:members': return reactions.members((req as { convId: number }).convId);
+      case 'dal:upsertConversations':
+        reactions.upsertConversations(req as ConversationRecord[]);
+        return { saved: true };
+      case 'dal:conversations': return reactions.conversations();
+      case 'dal:upsertReacts':
+        reactions.upsertReacts(req as ReactRecord[]);
+        return { saved: true };
+      case 'dal:reacts': return reactions.reacts();
+      default: throw new Error('unhandled chat channel');
+    }
+  }
 
   function closePorts(role?: 'window') {
     for (const [port, entry] of [...attached]) {
@@ -180,19 +196,29 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
 
   function closeDatabase() {
     lifetime.abort();
+    clearTimeout(retryOpen);
+    retryOpen = undefined;
     closePorts();
-    if (!db) return;
+    writers.clear();
+    const read = reader;
+    reader = undefined;
+    void read?.close().catch((err: unknown) => log.warn('db.reader_close_failed', { err }));
     const old = db;
     db = null;
     try {
-      old.checkpoint();
+      old?.checkpoint();
     } catch (err) {
       log.warn('db.checkpoint_failed', { err });
     }
     try {
-      old.close();
+      old?.close();
     } catch (err) {
       log.warn('db.close_failed', { err });
+    } finally {
+      const release = unlock;
+      unlock = undefined;
+      try { release?.(); }
+      catch (err) { log.warn('db.unlock_failed', { err }); }
     }
   }
 
@@ -206,18 +232,28 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
       post({ type: 'opened', ok: false, code: 'E_DB_OPEN_FAILED' });
       return;
     }
-    try {
-      db = openDatabase({ file: msg.file, key, log, account: { userId: msg.user, deviceId: msg.device ?? '' } });
-      user = msg.user;
-      post({ type: 'opened', ok: true });
-    } catch (err) {
-      const newer = err instanceof SchemaError && err.kind === 'newer';
-      const wrongKey = err instanceof KeyMismatchError;
-      const interrupted = err instanceof InterruptedImportError;
-      const reason = interrupted ? 'interrupted_import' : newer ? 'newer' : wrongKey ? 'key' : 'error';
-      log.warn('db.open_failed', { reason, err });
-      post({ type: 'opened', ok: false, code: interrupted ? 'E_DB_IMPORT_INCOMPLETE' : newer ? 'E_DB_NEWER' : wrongKey ? 'E_DB_KEY' : 'E_DB_OPEN_FAILED' });
+    function attempt() {
+      try {
+        unlock = tryLockDatabase(msg.file);
+        if (!unlock) {
+          retryOpen = setTimeout(attempt, 50);
+          return;
+        }
+        db = openDatabase({ file: msg.file, key, log, account: { userId: msg.user, deviceId: msg.device ?? '' } });
+        if (msg.file !== ':memory:') reader = deps.openReader?.({ file: msg.file, key, user: msg.user, log });
+        user = msg.user;
+        post({ type: 'opened', ok: true });
+      } catch (err) {
+        closeDatabase();
+        const newer = err instanceof SchemaError && err.kind === 'newer';
+        const wrongKey = err instanceof KeyMismatchError;
+        const interrupted = err instanceof InterruptedImportError;
+        const reason = interrupted ? 'interrupted_import' : newer ? 'newer' : wrongKey ? 'key' : 'error';
+        log.warn('db.open_failed', { reason, err });
+        post({ type: 'opened', ok: false, code: interrupted ? 'E_DB_IMPORT_INCOMPLETE' : newer ? 'E_DB_NEWER' : wrongKey ? 'E_DB_KEY' : 'E_DB_OPEN_FAILED' });
+      }
     }
+    attempt();
   }
 
   return {
@@ -258,18 +294,30 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
             return;
           }
           if (msg.role === 'window' && windowQuiesced) { port.close(); return; }
+          if (msg.role === 'chat' && db) {
+            try { writers.set(msg.portId, db.claimWriter()); }
+            catch (err) {
+              log.warn('db.writer_claim_failed', { err });
+              port.close();
+              return;
+            }
+          }
           const abort = new AbortController();
+          const detach = () => {
+            writers.delete(msg.portId);
+            attached.delete(port);
+            abort.abort();
+          };
           attached.set(port, { role: msg.role, abort });
           const tracked: ServedPort = {
             post: (m) => port.post(m),
             onMessage: (l) => port.onMessage(l),
             onClose: (l) =>
               port.onClose(() => {
-                attached.delete(port);
-                abort.abort();
+                detach();
                 l();
               }),
-            close: () => { abort.abort(); attached.delete(port); port.close(); },
+            close: () => { detach(); port.close(); },
           };
           (msg.role === 'window' ? windowRouter : chatRouter).attach(tracked, msg.portId, msg.peerId, abort.signal);
           return;

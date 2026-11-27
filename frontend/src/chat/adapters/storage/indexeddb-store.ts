@@ -1,3 +1,6 @@
+import { createWriteQueue } from '@chat/application/write-queue';
+import { realScheduler } from '@platform/scheduler';
+import { IpcError } from '@shared/ipc/errors';
 import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import { byClientMsgId, fromUnsentRow, outboxOps, type AppendBatch, type AppendResult, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type SaveResult, type UnsentStorage } from '@chat/application/persistence';
@@ -448,12 +451,31 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       try {
         await finished;
       } catch (error) {
-        if (wasFenced()) log.warn('chat.writer_fenced', { epoch });
+        if (wasFenced()) {
+          log.warn('chat.writer_fenced', { epoch });
+          throw new IpcError('E_FENCED', 'This engine no longer owns database writes');
+        }
         throw error;
       }
       return result();
     });
   }
+
+  const writeQueue = createWriteQueue<IdbOp>({
+    schedule: realScheduler,
+    async commit(ops) {
+      let thrown: () => unknown = () => undefined;
+      try {
+        await writeTx(['messages', 'convs'], (tx) => {
+          thrown = placeOps(tx, ops);
+          return () => undefined;
+        });
+      } catch (err) {
+        // QuotaExceededError from a failed put carries the storage-full signal.
+        throw thrown() ?? err;
+      }
+    },
+  });
 
   const reactRange = (convId: number, seq: number): IDBKeyRange => keyRange.bound([convId, seq], [convId, seq, []]);
 
@@ -585,7 +607,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         return { ok: true };
       });
     },
-    async flush() { await writes; },
+    async flush() { await writeQueue.flush(); await writes; },
     readHistory: readPage,
     async messageReacts(convId, seq): Promise<MessageReacts | null> {
       const [row, rows] = await new Promise<[MessageRow | undefined, MessageReactRow[]]>((resolve, reject) => {
@@ -711,6 +733,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       return read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
     },
     async applyUpdates(page) {
+      await writeQueue.flush().catch(() => undefined);
       await writeTx(['messages', 'messageReacts', 'accountStore', 'convState', 'convs', 'convReceipts'], (tx) => {
         // Messages, synced_id, pts, the view and unread are one transaction: if any request throws or fails, none is kept.
         // Requests run in the order they are placed; the view rows (and their unread counts) are placed last.
@@ -904,18 +927,10 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     async writeBatch(ops) {
       const resolved = resolveOps(ops);
       if (!resolved) throw new Error('An attachment source is not known');
-      let thrown: () => unknown = () => undefined;
-      try {
-        await writeTx(['messages', 'convs'], (tx) => {
-          thrown = placeOps(tx, resolved);
-          return () => undefined;
-        });
-      } catch (err) {
-        // The write that aborted the transaction says why (QuotaExceededError: storage full, spec G10).
-        throw thrown() ?? err;
-      }
+      await Promise.all(resolved.map((op) => writeQueue.push(op)));
     },
-    loadUnsent() {
+    async loadUnsent() {
+      await writeQueue.flush().catch(() => undefined);
       return serialize(() => readUnsent(db, keyRange, sources, account));
     },
     maxClientMsgId(device) {

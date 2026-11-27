@@ -90,7 +90,7 @@ describe('SQLite schema v8', () => {
       expect(tables(raw)).toEqual(V8_TABLES);
       const cols = (t: string) => (raw.prepare(`PRAGMA table_info(${t})`).all() as { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }[]);
       expect(cols('account_store').map((c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk])).toEqual([
-        ['user_id', 'TEXT', 0, null, 1], ['device_id', 'TEXT', 1, null, 0], ['pts', 'INTEGER', 1, null, 0], ['server_offset', 'INTEGER', 1, '0', 0],
+        ['user_id', 'TEXT', 0, null, 1], ['device_id', 'TEXT', 1, null, 0], ['pts', 'INTEGER', 1, null, 0], ['server_offset', 'INTEGER', 1, '0', 0], ['writer_epoch', 'INTEGER', 1, '0', 0],
       ]);
       expect(cols('conv_state').filter((c) => ['conv_id', 'synced_id', 'history_from'].includes(c.name)).map((c) => [c.name, c.notnull, c.dflt_value, c.pk])).toEqual([
         ['conv_id', 0, null, 1], ['synced_id', 1, '0', 0], ['history_from', 0, null, 0],

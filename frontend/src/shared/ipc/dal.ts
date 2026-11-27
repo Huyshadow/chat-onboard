@@ -82,7 +82,7 @@ export const dalLoad = defineChannel({
   name: 'dal:load',
   request: z.undefined(),
   response: ChatSnapshot,
-  errors: ['E_DB_UNAVAILABLE'],
+  errors: ['E_DB_UNAVAILABLE', 'E_FENCED'],
   timeoutMs: 5_000,
   log: [],
 });
@@ -91,7 +91,7 @@ export const dalAppendPage = defineChannel({
   name: 'dal:appendPage',
   request: z.object({ convId: ConvId, messages: z.array(StoredMessage).min(1).max(CHAT_PAGE), meta: ConvMeta }).strict(),
   response: z.object({ stored: Count }).strict(),
-  errors: ['E_DB_UNAVAILABLE'],
+  errors: ['E_DB_UNAVAILABLE', 'E_FENCED'],
   timeoutMs: 5_000,
   log: [],
 });
@@ -100,7 +100,7 @@ export const dalSaveState = defineChannel({
   name: 'dal:saveState',
   request: ChatSnapshot,
   response: z.object({ saved: z.literal(true) }).strict(),
-  errors: ['E_DB_UNAVAILABLE'],
+  errors: ['E_DB_UNAVAILABLE', 'E_FENCED'],
   timeoutMs: 5_000,
   log: [],
 });
@@ -158,7 +158,7 @@ const ReactSnapshotWire = z
 export const MemberRecord = z.object({ userId: UserId, name: z.string().max(255) }).strict() satisfies z.ZodType<DomainMemberRecord>;
 
 const dalChannel = <const Name extends `dal:${string}`, Req extends z.ZodType, Res extends z.ZodType>(name: Name, request: Req, response: Res) =>
-  defineChannel({ name, request, response, errors: ['E_DB_UNAVAILABLE'], timeoutMs: 5_000, log: [] });
+  defineChannel({ name, request, response, errors: ['E_DB_UNAVAILABLE', 'E_FENCED'], timeoutMs: 5_000, log: [] });
 
 export const dalEventCursor = dalChannel('dal:eventCursor', z.object({ convId: ConvId }).strict(), z.object({ cursor: Revision }).strict());
 export const dalAdvanceEventCursor = dalChannel('dal:advanceEventCursor', z.object({ convId: ConvId, eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
@@ -206,6 +206,7 @@ export const dalReceipts = dalChannel('dal:receipts', z.undefined(), z.array(Rec
 export const dalClearCache = dalChannel('dal:clearCache', z.undefined(), z.object({ saved: z.literal(true) }).strict());
 // Schema v8: my unsent rows live in `messages` (spec §6.2). One writeBatch is one transaction.
 export const dalWriteBatch = dalChannel('dal:writeBatch', z.array(WriteOp).max(MAX_DAL_UNSENT), z.object({ saved: z.literal(true) }).strict());
+export const dalClaimWriter = dalChannel('dal:claimWriter', z.undefined(), z.object({ epoch: Revision }).strict());
 export const dalLoadUnsent = dalChannel('dal:loadUnsent', z.undefined(), z.array(UnsentRow).max(MAX_DAL_UNSENT));
 // No device: the device the database was opened for.
 export const dalMaxClientMsgId = dalChannel('dal:maxClientMsgId', z.object({ device: z.string().max(64).optional() }).strict(), z.object({ clientMsgId: z.string().max(64) }).strict());
@@ -213,7 +214,7 @@ export const dalMaxClientMsgId = dalChannel('dal:maxClientMsgId', z.object({ dev
 export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
   dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
-  dalWriteBatch, dalLoadUnsent, dalMaxClientMsgId,
+  dalClaimWriter, dalWriteBatch, dalLoadUnsent, dalMaxClientMsgId,
   dalEventCursor, dalAdvanceEventCursor,
   dalMessageReacts, dalMarkReactionPlayed, dalApplyReactChanges, dalApplyReactSnapshots, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
 ] as const;

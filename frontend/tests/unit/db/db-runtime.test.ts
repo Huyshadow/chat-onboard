@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,6 +62,53 @@ describe('db runtime', () => {
       }
     }
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('rejects the old engine’s write after a new port claims the writer epoch', async () => {
+    const rt = make();
+    open(rt);
+    const old = attach(rt, 'chat');
+    old.request('claim-old', 'dal:claimWriter', undefined);
+    expect((await answered(old))[0]!.result).toMatchObject({ ok: true, data: { epoch: 1 } });
+    const fresh = fakePort();
+    rt.handle({ type: 'port', role: 'chat', portId: randomUUID(), peerId: 2 }, [fresh.port]);
+    fresh.request('claim-new', 'dal:claimWriter', undefined);
+    expect((await answered(fresh))[0]!.result).toMatchObject({ ok: true, data: { epoch: 2 } });
+    const row = { clientMsgId: '100', convId: 1, body: 'queued', ts: 100, status: 'pending', attempts: 0 };
+    fresh.request('save-new', 'dal:writeBatch', [{ op: 'saveUnsent', row }]);
+    old.request('save-stale', 'dal:writeBatch', [{ op: 'setStatus', clientMsgId: '100', status: 'failed' }]);
+    expect((await answered(fresh, 2))[1]!.result).toMatchObject({ ok: true });
+    expect((await answered(old, 2))[1]!.result).toMatchObject({ ok: false, error: { code: 'E_FENCED' } });
+    expect(opened[0]!.loadUnsent()).toEqual([row]);
+  });
+
+  it.each([true, false])('waits for the external DB owner to leave (clean release: %s)', async (cleanRelease) => {
+    const lock = join(dir, 'chat.db.lock');
+    const child = spawn(process.execPath, ['-e', `
+      const fs = require('node:fs');
+      const lock = process.argv[1];
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      process.send('ready');
+      process.on('message', () => {
+        if (process.argv[2] === 'true') fs.unlinkSync(lock);
+        process.exit(0);
+      });
+    `, lock, String(cleanRelease)], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    const exited = once(child, 'exit');
+    const rt = make();
+    try {
+      await once(child, 'message');
+      open(rt);
+      await new Promise((resolve) => setTimeout(resolve, 70));
+      expect(posted).toEqual([]);
+      child.send('release');
+      await exited;
+      await vi.waitFor(() => expect(posted).toEqual([{ type: 'opened', ok: true }]));
+    } finally {
+      child.kill();
+      await exited;
+      rt.handle({ type: 'close' });
+    }
   });
 
   it('retires the previous window port for the same peer when replacing it', async () => {

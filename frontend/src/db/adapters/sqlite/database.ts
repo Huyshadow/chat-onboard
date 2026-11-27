@@ -13,6 +13,7 @@ import {
   type UnsentRow,
   type WriteOp,
 } from '@shared/ipc/dal';
+import { IpcError } from '@shared/ipc/errors';
 import type { ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import { MAX_DAL_CONVS, MAX_DAL_UNSENT } from '@shared/limits';
 import { open, seal } from '../crypto/crypto';
@@ -23,6 +24,8 @@ import { createReactionStore, type SqliteReactionStore } from './reactions';
 import { applySchema } from './schema';
 
 export interface ChatDatabase {
+  claimWriter(): number;
+  withWriterEpoch<T>(epoch: number, work: () => T): T;
   load(): ChatSnapshot;
   appendPage(page: { convId: number; messages: StoredMessage[]; meta: ConvMeta }): number;
   saveState(snapshot: ChatSnapshot): void;
@@ -226,6 +229,11 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     'INSERT INTO account_store (user_id, device_id, pts, server_offset) VALUES (?, ?, 0, ?) ON CONFLICT (user_id) DO UPDATE SET server_offset = excluded.server_offset',
   );
   const selectAccount = db.prepare('SELECT pts, server_offset FROM account_store WHERE user_id = ?');
+  const selectEpoch = db.prepare('SELECT writer_epoch FROM account_store WHERE user_id = ?');
+  const incrementEpoch = db.prepare(
+    'INSERT INTO account_store (user_id, device_id, pts, writer_epoch) VALUES (?, ?, 0, 1) ON CONFLICT (user_id) DO UPDATE SET writer_epoch = writer_epoch + 1 RETURNING writer_epoch',
+  );
+  let writerEpoch: number | undefined;
   const raiseSynced = db.prepare(
     'INSERT INTO conv_state (conv_id, synced_id) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET synced_id = MAX(synced_id, excluded.synced_id)',
   );
@@ -248,6 +256,10 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   function transaction<T>(work: () => T): T {
     db.exec('BEGIN IMMEDIATE');
     try {
+      if (writerEpoch !== undefined) {
+        const row = selectEpoch.get(account.userId) as { writer_epoch: number } | undefined;
+        if (row?.writer_epoch !== writerEpoch) throw new IpcError('E_FENCED', 'This engine no longer owns database writes');
+      }
       const result = work();
       db.exec('COMMIT');
       return result;
@@ -411,6 +423,15 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   log.info('db.opened');
 
   return {
+    claimWriter() {
+      return transaction(() => (incrementEpoch.get(account.userId, account.deviceId) as { writer_epoch: number }).writer_epoch);
+    },
+    withWriterEpoch(epoch, work) {
+      const previous = writerEpoch;
+      writerEpoch = epoch;
+      try { return work(); }
+      finally { writerEpoch = previous; }
+    },
     ...createDraftStore(db, key, transaction),
     reactions: createReactionStore(db, key, log, transaction),
     load() {
@@ -457,7 +478,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     },
 
     saveServerOffset(offsetMs) {
-      upsertOffset.run(account.userId, account.deviceId, offsetMs);
+      transaction(() => upsertOffset.run(account.userId, account.deviceId, offsetMs));
     },
 
     loadSyncedIds() {

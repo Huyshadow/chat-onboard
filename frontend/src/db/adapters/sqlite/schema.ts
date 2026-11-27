@@ -26,7 +26,7 @@ export class SchemaError extends Error {
 // A row from a sender whose client_msg_id the wire did not carry is keyed '~conv:server_id' (see database.ts).
 // `file_meta` keeps the key canary and the interrupted-import marker; it is not part of the ERD.
 const DDL = `
-CREATE TABLE account_store (user_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, pts INTEGER NOT NULL, server_offset INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE account_store (user_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, pts INTEGER NOT NULL, server_offset INTEGER NOT NULL DEFAULT 0, writer_epoch INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NULL, server_msg_id TEXT NULL, sender TEXT NOT NULL,
   sender_device_id TEXT NOT NULL, client_msg_id TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('uploading','pending','failed','sent')), attempts INTEGER NOT NULL DEFAULT 0,
@@ -64,7 +64,13 @@ export function applySchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
   if (version > SCHEMA_VERSION) throw new SchemaError('newer');
-  if (version === SCHEMA_VERSION) return;
+  if (version === SCHEMA_VERSION) {
+    // Early v8 files already use the new message layout. Preserve their queued messages.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('account_store') WHERE name = 'writer_epoch'").get()) {
+      db.exec('ALTER TABLE account_store ADD COLUMN writer_epoch INTEGER NOT NULL DEFAULT 0');
+    }
+    return;
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
     // Any older version (0 < version < 8) is dropped whole; version 0 is a new, empty file.

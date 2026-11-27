@@ -39,7 +39,7 @@ function scripted(answer: (channel: string, payload: unknown) => Record<string, 
       // Schema v8: the store also reads the unsent rows and the last id at open; unless `unsent` says the script answers
       // those itself, there are none.
       const none: Record<string, Record<string, unknown>> = { 'dal:loadUnsent': { ok: true, data: [] }, 'dal:maxClientMsgId': { ok: true, data: { clientMsgId: '' } } };
-      const reply = (!opts.unsent && none[req.channel]) || answer(req.channel, payload);
+      const reply = req.channel === 'dal:claimWriter' ? { ok: true, data: { epoch: 1 } } : (!opts.unsent && none[req.channel]) || answer(req.channel, payload);
       void Promise.resolve(opts.hold?.(req.channel, payload)).then(() => listener({ data: { id: req.id, result: { ...reply, correlationId } } }));
     },
     addEventListener: (_t, l) => (listener = l),

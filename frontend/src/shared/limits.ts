@@ -27,3 +27,7 @@ export const MAX_REACT_ROWS = 5_000;
 export const CHAT_NAME_PATTERN = /^[a-z0-9._-]{1,64}$/;
 export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Collect message writes for one durable transaction. */
+export const DAL_WRITE_MAX_ITEMS = 50;
+export const DAL_WRITE_MAX_DELAY_MS = 5;

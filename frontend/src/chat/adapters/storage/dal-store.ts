@@ -1,6 +1,8 @@
+import { createWriteQueue } from '@chat/application/write-queue';
+import { realScheduler } from '@platform/scheduler';
 import type { Logger } from '@platform/logger';
 import {
-  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyUpdates, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveReceipts, dalSaveServerOffset, dalSyncState, dalApplyReactSnapshots, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
+  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveReceipts, dalSaveServerOffset, dalSyncState, dalApplyReactSnapshots, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
   type ChatSnapshot,
   type UnsentRow as PersistedUnsentRow,
   type WriteOp as PersistedWriteOp,
@@ -35,6 +37,7 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     return reply.data;
   };
   const loaded = await opening(dalLoad, undefined);
+  await opening(dalClaimWriter, undefined);
   const fromDal = (row: PersistedUnsentRow): UnsentRow => {
     const { attachment, ...rest } = row;
     if (!attachment) return { ...rest };
@@ -87,6 +90,13 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     return out;
   }
 
+  const writeQueue = createWriteQueue<PersistedWriteOp>({
+    commit: (ops) => serialize(async () => void (await ask(dalWriteBatch, ops))),
+    schedule: realScheduler,
+  });
+  const afterBatch = <T>(work: () => Promise<T>): Promise<T> =>
+    writeQueue.flush().catch(() => undefined).then(() => serialize(work));
+
   return {
     async load() { return copy(current); },
     append(batch: AppendBatch): Promise<AppendResult> {
@@ -117,8 +127,8 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
         return { ok: true };
       });
     },
-    async flush() { await writes; },
-    applyUpdates: (page) => serialize(async () => void (await ask(dalApplyUpdates, {
+    async flush() { await writeQueue.flush(); await writes; },
+    applyUpdates: (page) => afterBatch(async () => void (await ask(dalApplyUpdates, {
       messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}),
       ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }), ...(page.heads && { heads: page.heads }),
     }))),
@@ -130,12 +140,12 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     loadSyncedIds: () => serialize(async () => new Map((await ask(dalSyncState, undefined)).syncedIds)),
     saveReceipts: (rows) => serialize(async () => void (await ask(dalSaveReceipts, rows))),
     loadReceipts: () => serialize(() => ask(dalReceipts, undefined)),
-    writeBatch: (ops) => serialize(async () => {
+    async writeBatch(ops) {
       const persisted = toDal(ops);
       if (!persisted) throw new DalError('E_SOURCE_MISSING', 'An attachment source is not known');
-      await ask(dalWriteBatch, persisted);
-    }),
-    loadUnsent: () => serialize(async () => (await ask(dalLoadUnsent, undefined)).map(fromDal)),
+      await Promise.all(persisted.map((op) => writeQueue.push(op)));
+    },
+    loadUnsent: () => afterBatch(async () => (await ask(dalLoadUnsent, undefined)).map(fromDal)),
     maxClientMsgId: (device) => serialize(async () => (await ask(dalMaxClientMsgId, { device })).clientMsgId),
     clearCacheKeepUnsent: () => serialize(async () => {
       await ask(dalClearCache, undefined);

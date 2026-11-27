@@ -95,6 +95,23 @@ describe('indexeddb only', () => {
       return { events, log };
     };
 
+    it('reports E_FENCED on a stale batch and leaves the current writer’s row intact', async () => {
+      const idb = new IDBFactory();
+      const opts = { ...deps(idb, 'chat-fence-batch'), fenced: true };
+      const stale = await openIndexedDbStore(opts);
+      const holder = await openIndexedDbStore(opts);
+      try {
+        const row = { clientMsgId: '100', convId: 1, body: 'queued', ts: 100, status: 'pending', attempts: 0 } as const;
+        await holder.writeBatch([{ op: 'saveUnsent', row }]);
+        await expect(stale.writeBatch([{ op: 'setStatus', clientMsgId: '100', status: 'failed' }]))
+          .rejects.toMatchObject({ code: 'E_FENCED' });
+        expect(await holder.loadUnsent()).toEqual([row]);
+      } finally {
+        stale.close();
+        holder.close();
+      }
+    });
+
     it('stale epoch save aborts and leaves the new holder\'s outbox intact', async () => {
       const idb = new IDBFactory();
       const { events, log } = capture();
