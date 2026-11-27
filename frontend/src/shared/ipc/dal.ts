@@ -61,14 +61,6 @@ export const UnsentRow = z
   .strict() satisfies z.ZodType<PersistedUnsentRow>;
 export type UnsentRow = PersistedUnsentRow;
 
-export const WriteOp = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('saveUnsent'), row: UnsentRow }).strict(),
-  z.object({ op: z.literal('setStatus'), clientMsgId: ClientMsgId.min(1), status: UnsentStatus }).strict(),
-  z.object({ op: z.literal('setAttempts'), clientMsgId: ClientMsgId.min(1), attempts: z.number().int().min(0).max(1000) }).strict(),
-  z.object({ op: z.literal('markSent'), message: StoredMessage }).strict(),
-  z.object({ op: z.literal('deleteUnsent'), clientMsgId: ClientMsgId.min(1) }).strict(),
-]) satisfies z.ZodType<DomainWriteOp<PersistedOutboxAttachment>>;
-export type WriteOp = DomainWriteOp<PersistedOutboxAttachment>;
 
 /** The view state the engine saves (conv_state's view columns). Unsent rows go through `dal:writeBatch` (schema v8). */
 export const ChatSnapshot = z
@@ -184,6 +176,16 @@ const ServerId = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const ReceiptRow = z
   .object({ convId: ConvId, userId: UserId, deliveredId: ServerId, readId: ServerId, readAt: z.number().finite().nullable() })
   .strict() satisfies z.ZodType<DomainReceiptRow>;
+
+export const WriteOp = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('saveUnsent'), row: UnsentRow }).strict(),
+  z.object({ op: z.literal('setStatus'), clientMsgId: ClientMsgId.min(1), status: UnsentStatus }).strict(),
+  z.object({ op: z.literal('setAttempts'), clientMsgId: ClientMsgId.min(1), attempts: z.number().int().min(0).max(1000) }).strict(),
+  z.object({ op: z.literal('markSent'), message: StoredMessage }).strict(),
+  z.object({ op: z.literal('deleteUnsent'), clientMsgId: ClientMsgId.min(1) }).strict(),
+  z.object({ op: z.literal('receipts'), rows: z.array(ReceiptRow).max(MAX_DAL_RECEIPTS) }).strict(),
+]) satisfies z.ZodType<DomainWriteOp<PersistedOutboxAttachment>>;
+export type WriteOp = DomainWriteOp<PersistedOutboxAttachment>;
 
 export const dalApplyUpdates = dalChannel('dal:applyUpdates',
   z.object({
