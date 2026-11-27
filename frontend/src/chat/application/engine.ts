@@ -519,6 +519,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         void deps.saveServerOffset?.(hello.serverTs - now())?.catch(() => undefined);
         deps.observeServerTs?.(hello.serverTs);
       }
+      if (hello && isCurrent()) deps.hello?.(hello);
       if (stopped) return;
       phase('syncing');
       for (const [convId, upTo] of owedReads) deps.send({ type: 'read', convId, upToSeq: upTo });

@@ -20,6 +20,8 @@ import type { UploadCoordinationDeps, UploadManager } from './adapters/media/upl
 /** The only thing the wiring does to a session's source registry; each composition root owns the rest. */
 /** After too_far, how many of the most recent chats (by snapshot head) get their newest page without being opened. */
 export const PREFETCH_CHATS = 20;
+/** Ruling R11: ENGINE_READY waits this long for HELLO_OK, then goes with the DB's `last` and the saved offset. */
+export const READY_WAIT_MS = 2_000;
 
 export interface SourceRegistry {
   clear(): void;
@@ -178,6 +180,12 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
     // After a too_far snapshot: the chats whose newest page loads once catch-up is done.
     let prefetchOwed: number[] | null = null;
+    // ENGINE_READY waits for the first HELLO_OK of this engine, at most READY_WAIT_MS (R11).
+    const firstHello = (() => {
+      let resolve!: (h: { serverTs: number; lastClientMsgId?: string } | null) => void;
+      const promise = new Promise<{ serverTs: number; lastClientMsgId?: string } | null>((r) => { resolve = r; });
+      return { promise, resolve };
+    })();
     const engine = createEngine(
       {
         user,
@@ -185,6 +193,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         isCurrent,
         send: (type, payload) => client?.send(type, payload),
         persistState: saveApplicationState,
+        hello: (h) => firstHello.resolve(h),
         // Per chat, for the Page's ≥ 50 rule (R5) and the v1/6 send state.
         sendState: (convId, { pending, sendState }) => deps.post({ type: 'sendState', convId, pending, sendState }),
         stage: (entry, stage, fields) => deps.log.info('chat.send_stage', { clientMsgId: entry.clientMsgId, stage, ...fields }),
@@ -301,11 +310,21 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     });
     /** ENGINE_READY (spec §6.3): the Page arms its id clock with it and sends what it held, after these rows. */
     async function postEngineReady() {
-      const serverOffset = await persistence.loadServerOffset().catch(() => 0);
+      const saved = await persistence.loadServerOffset().catch(() => 0);
+      const cancel = schedule(() => firstHello.resolve(null), READY_WAIT_MS);
+      const hello = await firstHello.promise;
+      cancel();
       if (!isCurrent()) return;
+      const serverLast = Number(hello?.lastClientMsgId);
+      const serverOffset = hello && hello.serverTs > 0 ? hello.serverTs - now() : saved;
+      // F3: max(DB, HELLO_OK.last_client_msg_id). Offline (R11): max(DB, now + saved offset); ids are clock-based, so
+      // reuse needs the clock to go back, and a rare id_reused fails one bubble.
+      const last = hello
+        ? Math.max(ids.last, Number.isSafeInteger(serverLast) ? serverLast : 0)
+        : Math.max(ids.last, Math.floor(now() + saved));
       const unsent = [...engine.outbox.values()].sort((a, b) => byClientMsgId(a.clientMsgId, b.clientMsgId))
         .slice(0, MAX_DAL_UNSENT).map((e) => ({ clientMsgId: e.clientMsgId, convId: e.convId, status: e.state }));
-      deps.post({ type: 'engineReady', last: ids.last, serverOffset, unsent });
+      deps.post({ type: 'engineReady', last, serverOffset: Math.round(serverOffset), unsent });
       for (const convId of new Set(unsent.map((u) => u.convId))) {
         const { pending, sendState } = engine.sendStatus(convId);
         deps.post({ type: 'sendState', convId, pending, sendState });

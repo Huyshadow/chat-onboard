@@ -12,6 +12,7 @@ import { createPortAsk } from '../../helpers/port-ask';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
+import { READY_WAIT_MS } from '../../../src/chat/session-wiring';
 import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { fakeDifference, memorySync, pushOf } from '../../helpers/memory-sync';
 
@@ -197,9 +198,7 @@ describe('chat runtime', () => {
     await t.settle();
     expect(t.openStore).toHaveBeenCalledOnce();
     expect(t.client()).toBeDefined();
-    expect(t.posts.filter((m) => m.type === 'status').at(-1)).toEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
-    // ENGINE_READY follows the status once the store is read (v1/2).
-    expect(t.posts.at(-1)).toEqual({ type: 'engineReady', last: 0, serverOffset: 0, unsent: [] });
+    expect(t.posts.at(-1)).toEqual({ type: 'status', state: 'offline', node: null, pending: 0, mediaBase: null });
     expect(t.clients[0]!.start).toHaveBeenCalledOnce();
   });
 
@@ -389,6 +388,71 @@ describe('chat runtime client ids (v1/2: minted in the Page)', () => {
     await t.settle();
     expect(t.client().engine.outbox.get('5000')).toMatchObject({ clientMsgId: '5000', ts: 5_000 });
     expect(sends(t).map((p) => p.client_msg_id)).toEqual(['5000']);
+  });
+});
+
+describe('chat runtime crash recovery (v1/2 Task 9)', () => {
+  const entry = (clientMsgId: string, convId = 1) => ({ clientMsgId, convId, body: `m${clientMsgId}`, ts: Number(clientMsgId), state: 'pending' as const });
+  const ready = (posts: FromChat[]) => posts.filter((p): p is Extract<FromChat, { type: 'engineReady' }> => p.type === 'engineReady');
+
+  it('ENGINE_READY carries unsent ordered by id and last = max(DB, server)', async () => {
+    const store = memoryStore();
+    store.load = async () => ({ convs: new Map(), outbox: new Map([['1000000000300', entry('1000000000300', 2)], ['999999999', entry('999999999')], ['1000000000200', entry('1000000000200')]]), ids: { last: 0, recent: new Map() } });
+    const t = setup({ now: () => 1_000_000_000_000, store });
+    t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    t.runtime.handle({ type: 'start', identity: IDENTITY });
+    await t.settle();
+    // Nothing before HELLO_OK (R11 waits up to READY_WAIT_MS for it).
+    expect(ready(t.posts)).toEqual([]);
+    t.client().onState('syncing', 'cs-1');
+    t.client().engine.onConnected({ serverTs: 1_000_000_000_500, lastClientMsgId: '1000000000900' });
+    await t.settle();
+    expect(ready(t.posts)).toEqual([{
+      type: 'engineReady', last: 1_000_000_000_900, serverOffset: 500,
+      unsent: [
+        { clientMsgId: '999999999', convId: 1, status: 'pending' },
+        { clientMsgId: '1000000000200', convId: 1, status: 'pending' },
+        { clientMsgId: '1000000000300', convId: 2, status: 'pending' },
+      ],
+    }]);
+    // The DB's own highest id wins when the server knows less (its log was pruned, or the rows never reached it).
+    const u = setup({ now: () => 1_000_000_000_000, store });
+    u.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+    u.runtime.handle({ type: 'start', identity: IDENTITY });
+    await u.settle();
+    u.client().onState('syncing', 'cs-1');
+    u.client().engine.onConnected({ serverTs: 1_000_000_000_500, lastClientMsgId: '5' });
+    await u.settle();
+    expect(ready(u.posts)[0]!.last).toBe(1_000_000_000_300);
+  });
+
+  it('offline, ENGINE_READY goes after READY_WAIT_MS with last = max(DB, now + saved offset) (R11)', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = memoryStore();
+      await store.saveServerOffset(250);
+      const t = setup({ now: () => 2_000_000_000_000, store });
+      t.runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [fakeDalPort().end]);
+      t.runtime.handle({ type: 'start', identity: IDENTITY });
+      await vi.advanceTimersByTimeAsync(READY_WAIT_MS - 1);
+      expect(ready(t.posts)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ready(t.posts)).toEqual([{ type: 'engineReady', last: 2_000_000_000_250, serverOffset: 250, unsent: [] }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('same id never sent twice with different content', async () => {
+    const t = setup({ now: () => 5_000 });
+    await t.start();
+    t.ask('a', { op: 'send', convId: 1, body: 'hi', clientMsgId: '5000', ts: 5000 });
+    await t.settle();
+    t.ask('b', { op: 'send', convId: 1, body: 'not hi', clientMsgId: '5000', ts: 5000 });
+    await t.settle();
+    expect(t.replies().map((r) => r.ok)).toEqual([true, false]);
+    expect(sendItemsOf(t.sent).map((i) => [i.client_msg_id, i.body])).toEqual([['5000', 'hi']]);
+    expect(t.client().engine.outbox.get('5000')?.body).toBe('hi');
   });
 });
 
@@ -708,6 +772,10 @@ describe('chat runtime: a store that will not open', () => {
     t.sched.advance(1);
     await t.settle();
     expect(t.openStore).toHaveBeenCalledTimes(2);
+    // No HELLO_OK in this rig: ENGINE_READY goes after READY_WAIT_MS (R11), and then nothing is left scheduled.
+    t.sched.advance(READY_WAIT_MS);
+    await t.settle();
+    expect(t.posts.filter((p) => p.type === 'engineReady')).toHaveLength(1);
     expect(t.sched.pending()).toBe(0);
   });
 

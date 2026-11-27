@@ -31,6 +31,9 @@ export interface UploadProgress {
   total: number;
 }
 
+/** Restart after a chat process crash: 1, 2, 5 s (spec §6.3 crash recovery). */
+export const RESTART_LADDER_MS = [1_000, 2_000, 5_000] as const;
+
 export interface ChatHostOptions {
   spawn(): ChatLink;
   log: Logger;
@@ -39,7 +42,8 @@ export interface ChatHostOptions {
   newId?: () => string;
   now?: () => number;
   requestTimeoutMs?: number;
-  restartDelayMs?: number;
+  /** v1/2 Task 9: the wait before restart n after a crash (1, 2, 5 s); the last repeats. */
+  restartLadderMs?: readonly number[];
   drainTimeoutMs?: number;
   breaker?: { maxCrashes: number; windowMs: number };
   changedCoalesceMs?: number;
@@ -73,9 +77,10 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
   const newId = opts.newId ?? (() => crypto.randomUUID());
   const now = opts.now ?? Date.now;
   const requestTimeoutMs = opts.requestTimeoutMs ?? 2_500;
-  const restartDelayMs = opts.restartDelayMs ?? 1_000;
-  // No cooldown: a chat process that keeps dying stays down until the user signs in again.
-  const breaker = createCrashBreaker({ ...(opts.breaker ?? { maxCrashes: 3, windowMs: 60_000 }), now });
+  const restartLadderMs = opts.restartLadderMs ?? RESTART_LADDER_MS;
+  // No cooldown: a chat process that keeps dying stays down until the user signs in again. Four crashes in a minute:
+  // restarts after 1, 2 and 5 s, then the fourth one trips it.
+  const breaker = createCrashBreaker({ ...(opts.breaker ?? { maxCrashes: 4, windowMs: 60_000 }), now });
   const drainTimeoutMs = opts.drainTimeoutMs ?? 2_000;
   const changedCoalesceMs = opts.changedCoalesceMs ?? 40;
   const schedule =
@@ -92,7 +97,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
   let link: ChatLink | null = null;
   let generation = 0;
   let disposed = false;
-  let restartTimer: NodeJS.Timeout | null = null;
+  let restartTimer: (() => void) | null = null;
   let current: HostStatus = { state: 'off', node: null, pending: 0, mediaBase: null };
   const pending = new Map<string, { resolve(reply: ChatReply): void; timer: NodeJS.Timeout }>();
   const listenerFailed = (err: unknown) => log.error('chat.listener_failed', { err });
@@ -227,17 +232,19 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
       announceLink(false);
       if (disposed || target === null) return;
       const tripped = breaker.record();
-      log.error('chat.worker_exited', { code, crashes: tripped ? opts.breaker?.maxCrashes ?? 3 : breaker.recent });
+      log.error('chat.worker_exited', { code, crashes: tripped ? opts.breaker?.maxCrashes ?? 4 : breaker.recent });
       if (tripped) {
         setStatus({ state: 'unavailable', node: null, pending: current.pending, mediaBase: null });
         return;
       }
       setStatus({ state: 'offline', node: null, pending: current.pending, mediaBase: null });
-      // Restarting re-opens the store from disk, so unsent messages in the outbox are resent.
-      restartTimer = setTimeout(() => {
+      // Restarting re-opens the store from disk: the new engine posts ENGINE_READY with the unsent rows and resends
+      // only what the server lacks (spec §6.3, D3). Crash n inside the breaker's window waits the ladder's step n.
+      const delay = restartLadderMs[Math.min(Math.max(breaker.recent, 1), restartLadderMs.length) - 1] ?? 1_000;
+      restartTimer = schedule(() => {
         restartTimer = null;
         if (target && !link && !disposed) start();
-      }, restartDelayMs);
+      }, delay);
     });
   }
 
@@ -251,7 +258,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
   }
 
   async function shutdown(): Promise<void> {
-    if (restartTimer) clearTimeout(restartTimer);
+    restartTimer?.();
     restartTimer = null;
     for (const cancel of changedHeld.values()) cancel();
     changedHeld.clear();

@@ -16,6 +16,8 @@ export interface WorkerChatApi extends WebChatApi {
   /** Every upload progress post from the Worker, as it comes. */
   onProgress(cb: (p: ProgressMessage) => void): () => void;
   onEngine(cb: (e: ChatViewEngineEvent) => void): () => void;
+  /** A new Worker replaced a crashed one: attach the signed-in account to it again. */
+  reattach(): void;
   /** The chat list kept in the Worker's store, for the offline chat list. */
   titleCache(): TitleCache;
 }
@@ -53,6 +55,8 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   // snapshot limit, so a second "Load older" pages on from it instead of asking for rows the view has cut.
   const olderFloor = new Map<number, number>();
   let nextId = 0;
+  // The account the page attached the Worker to, so a replacement Worker (after a crash) gets it too.
+  let attached: string | null = null;
 
   const post = (message: ToWorker) => worker.postMessage(message);
   // The receipts of the conversation the page last asked a snapshot of: the one it shows.
@@ -203,10 +207,12 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     loaded: () => (loadedList ??= [...messages.values()].map(withFrame)),
     action(action: WebAction, convId) {
       if (action.type === 'configure') {
+        attached = action.user;
         post({ type: 'attach', user: action.user });
         return Promise.resolve(view(convId));
       }
       if (action.type === 'signOut') {
+        attached = null;
         post({ type: 'signOut', clearLocal: false });
         return Promise.resolve(view(convId));
       }
@@ -224,6 +230,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       });
     },
     useHere: () => post({ type: 'useHere' }),
+    reattach: () => { if (attached !== null) post({ type: 'attach', user: attached }); },
     markRead: (convId) => post({ type: 'read', convId }),
     front: () => post({ type: 'front' }),
     titleCache: () => ({

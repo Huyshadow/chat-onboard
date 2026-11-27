@@ -118,6 +118,8 @@ export interface ChatEngineDeps {
   difference(): DifferencePort | null;
   /** HELLO_OK's server clock minus the device clock (F3), into account_store. */
   saveServerOffset?(offsetMs: number): Promise<void>;
+  /** Every HELLO_OK as the engine hears it (ENGINE_READY waits for the first one, R11). */
+  hello?(hello: { serverTs: number; lastClientMsgId?: string }): void;
   /** Other members' cursors (F2a), into conv_receipts. */
   saveReceipts?(rows: ReceiptRow[]): Promise<void>;
   /** G3: getDifference said the device session ended (HTTP 401). Queues are stopped, rows kept. */

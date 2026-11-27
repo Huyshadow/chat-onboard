@@ -217,6 +217,49 @@ describe('engine: catch-up gate (D3)', () => {
   });
 });
 
+describe('engine: crash recovery (v1/2 Task 9)', () => {
+  const mine = (pts: number, serverId: number, clientMsgId: string): Update => ({
+    pts, ptsCount: 1, kind: 'message', convId: 1, serverId,
+    message: msg(1, serverId, 'bob', { clientMsgId, body: clientMsgId }),
+  });
+
+  it('A, B on server → marked sent by getDifference; only C resent', async () => {
+    const t = setup({ initial: { outbox: new Map([['a', entry('a')], ['b', entry('b')], ['c', entry('c')]]) } });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    t.clock.advance(0);
+    expect(t.sends()).toEqual([]);
+    // The crash came after A and B committed: getDifference brings them back as my rows (sender, device, client_msg_id).
+    t.pendingAsks.shift()!(page([mine(1, 1, 'a'), mine(2, 2, 'b')], 2));
+    await flush();
+    t.clock.advance(0);
+    expect(t.applied.at(-1)!.messages.map((m) => m.clientMsgId)).toEqual(['a', 'b']);
+    expect([...t.engine.outbox.keys()]).toEqual(['c']);
+    expect(t.sends()).toEqual(['c']);
+  });
+
+  it('page held msgs are sent after recovered ones, in id order', async () => {
+    const t = setup({ initial: { outbox: new Map([['1001', entry('1001')], ['1002', entry('1002')]]) } });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    // Held in the Page before ENGINE_READY: they wait with the recovered rows.
+    await t.engine.submit({ clientMsgId: '1003', convId: 1, body: 'h1', ts: 1003 }, undefined, true);
+    await t.engine.submit({ clientMsgId: '1004', convId: 1, body: 'h2', ts: 1004 }, undefined, true);
+    t.clock.advance(0);
+    expect(t.sends()).toEqual([]);
+    t.pendingAsks.shift()!(page([], 0));
+    await flush();
+    t.clock.advance(0);
+    expect(t.sent).toEqual([expect.objectContaining({ type: 'sendBatch', items: ['1001', '1002', '1003', '1004'].map((clientMsgId) => expect.objectContaining({ clientMsgId })) })]);
+    // After the first catch-up, a held flag no longer holds anything.
+    t.engine.handle({ type: 'ackBatch', convId: 1, items: ['1001', '1002', '1003', '1004'].map((id, i) => ({ clientMsgId: id, status: 'ok' as const, serverId: i + 1, serverMsgId: `s${i}`, pts: i + 1, ptsCount: 1 })) });
+    await flush();
+    await t.engine.submit({ clientMsgId: '1005', convId: 1, body: 'late', ts: 1005 }, undefined, true);
+    t.clock.advance(0);
+    expect(t.sends().at(-1)).toBe('1005');
+  });
+});
+
 describe('engine: receive through the inbound queue', () => {
   it('not shown until saved', async () => {
     let release!: () => void;
