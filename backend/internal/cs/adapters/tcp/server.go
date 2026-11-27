@@ -74,6 +74,10 @@ type Config struct {
 	SendRate  float64
 	SendBurst int
 
+	// Accounts is the per-account budget every device of a user shares (Ruling R4), checked after
+	// the device's own bucket. nil: no account limit.
+	Accounts AccountLimiter
+
 	// AuthSecret (ZL-M7 A9): when set, HELLO must carry a device token that verifies and names
 	// the same user and device. The corehttp client is given the same secret and signs every core
 	// call, so the core can tell it came from a CS. nil keeps the trusting demo.
@@ -396,8 +400,6 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 		// device unreachable until its next PING. Only HELLO claims.
 		s.cfg.Presence.Refresh(ctx, sess.user, sess.device, s.cfg.Node)
 		sess.enqueue(proto.Pong, struct{}{})
-	case proto.Send:
-		s.relay(ctx, sess, "/send", &proto.SendMsg{}, body, proto.Ack, &proto.AckMsg{})
 	case proto.Read:
 		s.queueCursor(ctx, sess, "/read", body)
 	case proto.Delivered:
@@ -405,6 +407,11 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 	case proto.Deliver, proto.Sync, proto.SyncResult, proto.Inbox, proto.InboxResult:
 		// Reserved numbers since v5: catch-up is getDifference over HTTP, pushes are MSG_BATCH.
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v5"})
+	case proto.SendBatch:
+		s.sendBatch(ctx, sess, body)
+	case proto.Send, proto.Ack:
+		// Reserved numbers since v6: messages go in SEND_BATCH, answered by ACK_BATCH.
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v6"})
 	case proto.ReactAdd, proto.ReactClear:
 		s.frameOp(ctx, sess, typ == proto.ReactClear, body)
 	case proto.EventSync:
@@ -471,48 +478,95 @@ func (s *Server) flushCursors(ctx context.Context, sess *session) {
 	}
 }
 
-// relay decodes the frame into req, calls the core, and enqueues the reply (or an ERROR).
-// A reply type of 0 means "no reply on success" (READ is fire-and-forget).
-func (s *Server) relay(ctx context.Context, sess *session, path string, req any, body []byte, replyType proto.Type, reply any) {
+// finalBatchCodes are the core's whole-batch refusals that resending cannot change: every item of
+// the batch is answered rejected with that code. Any other failure is a retry of the whole batch.
+var finalBatchCodes = map[string]bool{proto.CodeBadRequest: true, proto.CodeForbidden: true,
+	proto.CodeNotAllowed: true, proto.CodeUserDisabled: true, proto.CodeDeviceRevoked: true}
+
+// sendBatch relays one SEND_BATCH (v6, spec §6.1) to a core and answers with an ACK_BATCH, always
+// (never an ERROR with a ref, unless the payload is not even JSON). Before any core call it spends
+// the batch's messages from the device's bucket, then from the account's window (Ruling R4): over
+// either → the whole batch is answered rate_limited with retry_after_ms and nothing reaches a core.
+// The client resends the same batch, same ids, in order. It runs on the reader goroutine, so one
+// device's batches reach the core in the order it sent them.
+func (s *Server) sendBatch(ctx context.Context, sess *session, body []byte) {
 	start := time.Now()
 	ctx = trace.With(ctx, trace.New()) // ZL-M7 A19: every client request starts a trace here
-	ref := ""
+	var in proto.SendBatchMsg
+	if err := json.Unmarshal(body, &in); err != nil {
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
+		return
+	}
+	n := len(in.Items)
+	slog.Debug("send_batch", "trace", trace.ID(trace.From(ctx)), "user", sess.user, "device", sess.device, "conv", in.ConvID, "n", n)
+	if n == 0 || n > proto.MaxBatchMsgs {
+		sess.enqueueAckBatch(rejectAll(in, proto.CodeBadRequest))
+		return
+	}
+	if sess.sends != nil {
+		if ok, wait := sess.sends.TakeN(n); !ok {
+			s.rateLimited(sess, in.ConvID, wait)
+			return
+		}
+	}
+	if s.cfg.Accounts != nil {
+		if ok, wait := s.cfg.Accounts.Take(ctx, sess.user, n); !ok {
+			s.rateLimited(sess, in.ConvID, wait)
+			return
+		}
+	}
+	var reply proto.AckBatchMsg
+	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/send_batch", &in, &reply); err != nil {
+		var ce *corehttp.CallError
+		if errors.As(err, &ce) && finalBatchCodes[ce.Code] {
+			sess.enqueueAckBatch(rejectAll(in, ce.Code))
+		} else {
+			sess.enqueueAckBatch(proto.AckBatchMsg{ConvID: in.ConvID, Status: proto.BatchRetry})
+		}
+		return
+	}
+	reply.ConvID = in.ConvID
+	sess.enqueueAckBatch(reply)
+	metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `chat slo` reads
+}
+
+// rateLimited answers a whole SEND_BATCH rate_limited (ZL-M6 WP10, v1/2 Ruling R4).
+func (s *Server) rateLimited(sess *session, conv int64, wait time.Duration) {
+	metrics.RateLimited.Add(1)
+	sess.enqueueAckBatch(proto.AckBatchMsg{ConvID: conv, Status: proto.BatchRateLimit, RetryAfterMs: max(1, wait.Milliseconds())})
+}
+
+// rejectAll answers every item of a batch rejected with code: a final whole-batch refusal.
+func rejectAll(in proto.SendBatchMsg, code string) proto.AckBatchMsg {
+	out := proto.AckBatchMsg{ConvID: in.ConvID, Items: make([]proto.AckItem, len(in.Items))}
+	for i, it := range in.Items {
+		out.Items[i] = proto.AckItem{ClientMsgID: it.ClientMsgID, Status: proto.AckRejected, Code: code}
+	}
+	return out
+}
+
+// relay decodes the frame into req, calls the core, and enqueues the reply (or an ERROR).
+// A reply type of 0 means "no reply on success".
+func (s *Server) relay(ctx context.Context, sess *session, path string, req any, body []byte, replyType proto.Type, reply any) {
+	ctx = trace.With(ctx, trace.New()) // ZL-M7 A19: every client request starts a trace here
 	if err := json.Unmarshal(body, req); err != nil {
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
 		return
 	}
-	if m, ok := req.(*proto.SendMsg); ok {
-		ref = m.ClientMsgID
-		slog.Debug("send", "trace", trace.ID(trace.From(ctx)), "user", sess.user, "device", sess.device, "conv", m.ConvID, "ref", ref)
-		// Per-device rate limit (ZL-M6 WP10), checked before any core call so a flood costs
-		// the cores nothing. The refused SEND committed nothing; the client resends it, in order.
-		if sess.sends != nil {
-			if ok, wait := sess.sends.Take(); !ok {
-				metrics.RateLimited.Add(1)
-				sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeRateLimited, Ref: ref, RetryAfterMs: max(1, wait.Milliseconds())})
-				return
-			}
-		}
-	}
 	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, path, req, reply); err != nil {
-		e := proto.ErrorMsg{Code: proto.CodeRetry, Ref: ref}
+		e := proto.ErrorMsg{Code: proto.CodeRetry}
 		if m, ok := req.(*proto.EventSyncMsg); ok {
 			e.ConvID = m.ConvID
 		}
 		var ce *corehttp.CallError
 		if errors.As(err, &ce) {
-			e.Code, e.Expect = ce.Code, ce.Expect
+			e.Code = ce.Code
 		}
 		sess.enqueue(proto.Error, e)
 		return
 	}
-	if r, ok := reply.(*proto.AckMsg); ok {
-		sess.enqueueAck(*r)
-	} else if replyType != 0 {
+	if replyType != 0 {
 		sess.enqueue(replyType, reply)
-	}
-	if replyType == proto.Ack {
-		metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `chat slo` reads
 	}
 }
 

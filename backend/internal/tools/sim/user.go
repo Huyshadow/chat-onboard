@@ -50,6 +50,10 @@ type user struct {
 	session    time.Time // when the current session's HELLO_OK arrived; zero while offline
 	everOnline bool
 	pending    map[string]*outMsg
+	outq       map[int64][]*outMsg      // per conv: the unACKed sends in press order; the next batch is the head
+	inflight   map[int64][]*outMsg      // per conv: the one SEND_BATCH on the socket (v6)
+	waiting    map[int64]bool           // per conv: a resend of the batch is scheduled
+	gen        int                      // socket generation: a resend timer of an older socket does nothing
 	cursor     map[int64]int64          // highest seq with nothing missing below it
 	got        map[int64]map[int64]bool // every seq this device has (own sends included)
 	maxSeen    map[int64]int64          // highest seq seen, to spot a gap
@@ -81,7 +85,8 @@ type catchup struct {
 // outMsg is one send waiting for its ACK. due is when the person pressed "send": every latency is
 // measured from it, so a slow cluster can't hide its stall in the client's queue.
 type outMsg struct {
-	msg     proto.SendMsg
+	conv    int64
+	msg     proto.SendItem
 	due     time.Time
 	phase   string
 	retries int
@@ -91,7 +96,8 @@ type outMsg struct {
 func newUser(r *runner, i int) *user {
 	u := &user{r: r, idx: i, name: r.g.user(i), wake: make(chan struct{}, 1),
 		rng:     mrand.New(mrand.NewPCG(uint64(r.cfg.Seed), uint64(i)+1)),
-		pending: map[string]*outMsg{}, cursor: map[int64]int64{}, got: map[int64]map[int64]bool{},
+		pending: map[string]*outMsg{}, outq: map[int64][]*outMsg{}, inflight: map[int64][]*outMsg{}, waiting: map[int64]bool{},
+		cursor: map[int64]int64{}, got: map[int64]map[int64]bool{},
 		maxSeen: map[int64]int64{}, syncing: map[int64]bool{}, mine: map[int64][]int64{},
 		readAt: map[int64]int64{}, readTimer: map[int64]bool{}, dirty: map[int64]bool{},
 		receipts: map[receiptKey]int64{}, own: map[int64][]int64{}}
@@ -223,8 +229,9 @@ func (u *user) dial(ctx context.Context, addr string) (net.Conn, string, error) 
 	return conn, ok.Node, nil
 }
 
-// attach makes conn the session: resend every unACKed message (same client_msg_id: the server's
-// dedupe makes that safe) and ask the conversation heads what changed while away.
+// attach makes conn the session: resend every conversation's oldest unACKed batch (same
+// client_msg_ids: the server's dedupe makes that safe) and ask the conversation heads what changed
+// while away.
 func (u *user) attach(conn net.Conn, hello time.Time) {
 	u.wmu.Lock()
 	u.conn = conn
@@ -236,13 +243,16 @@ func (u *user) attach(conn net.Conn, hello time.Time) {
 	u.catchup = &catchup{start: hello, login: login, storm: u.stormed}
 	u.stormed = false
 	clear(u.syncing)
-	again := make([]*outMsg, 0, len(u.pending))
-	for _, m := range u.pending {
-		again = append(again, m)
+	clear(u.inflight)
+	clear(u.waiting)
+	u.gen++
+	convs := make([]int64, 0, len(u.outq))
+	for c := range u.outq {
+		convs = append(convs, c)
 	}
 	u.mu.Unlock()
-	for _, m := range again {
-		u.write(proto.Send, m.msg)
+	for _, c := range convs {
+		u.pump(c)
 	}
 	go u.heads(hello)
 }
@@ -299,10 +309,10 @@ func (u *user) read(ctx context.Context, conn net.Conn) {
 		}
 		now := time.Now()
 		switch typ {
-		case proto.Ack:
-			var a proto.AckMsg
+		case proto.AckBatch:
+			var a proto.AckBatchMsg
 			if json.Unmarshal(body, &a) == nil {
-				u.onAck(a, now)
+				u.onAckBatch(a, now)
 			}
 		case proto.MsgBatch:
 			var b proto.MsgBatchMsg
@@ -389,7 +399,7 @@ func (u *user) body(due time.Time, what string) string {
 }
 
 func (u *user) sendText(due time.Time) {
-	u.queue(&outMsg{due: due, msg: proto.SendMsg{ConvID: u.pickConv(), ClientMsgID: uuid.NewString(), Body: u.body(due, "text")}})
+	u.queue(&outMsg{due: due, conv: u.pickConv(), msg: proto.SendItem{ClientMsgID: uuid.NewString(), Body: u.body(due, "text")}})
 }
 
 // recall withdraws one of the user's recent messages. The rule (own message, within 24h, once)
@@ -410,7 +420,7 @@ func (u *user) recall(due time.Time) {
 		return
 	}
 	u.r.noteRecall(conv, seq, due)
-	u.queue(&outMsg{due: due, recall: true, msg: proto.SendMsg{ConvID: conv, ClientMsgID: uuid.NewString(), Kind: proto.KindRecall, RefSeq: seq}})
+	u.queue(&outMsg{due: due, recall: true, conv: conv, msg: proto.SendItem{ClientMsgID: uuid.NewString(), Kind: proto.KindRecall, RefSeq: seq}})
 }
 
 // sendFile writes a fresh file (a new photo each time, so content addressing can't skip it),
@@ -439,86 +449,144 @@ func (u *user) sendFile(ctx context.Context) {
 	u.r.count("uploads", 1)
 	due := time.Now()
 	u.r.rec.add("upload", u.r.phase(), due.Sub(start))
-	u.queue(&outMsg{due: due, msg: proto.SendMsg{ConvID: u.pickConv(), ClientMsgID: uuid.NewString(), Body: u.body(due, "file"), Attachment: &att}})
+	u.queue(&outMsg{due: due, conv: u.pickConv(), msg: proto.SendItem{ClientMsgID: uuid.NewString(), Body: u.body(due, "file"), Attachment: &att}})
 }
 
 func (u *user) queue(m *outMsg) {
 	m.phase = u.r.phase()
 	u.mu.Lock()
 	u.pending[m.msg.ClientMsgID] = m
+	u.outq[m.conv] = append(u.outq[m.conv], m)
 	u.mu.Unlock()
 	u.r.count("sent", 1)
-	u.write(proto.Send, m.msg)
+	u.pump(m.conv)
 }
 
-func (u *user) onAck(a proto.AckMsg, now time.Time) {
+// pump sends conv's next batch if none is in flight (v6: one SEND_BATCH per conversation, up to
+// proto.MaxBatchMsgs, a recall alone). A failed write leaves the batch "in flight": the socket is
+// gone and attach starts every conversation again.
+func (u *user) pump(conv int64) {
 	u.mu.Lock()
-	m := u.pending[a.ClientMsgID]
-	delete(u.pending, a.ClientMsgID)
-	if m != nil {
-		u.mine[a.ConvID] = append(u.mine[a.ConvID], a.ServerID)
-		if len(u.mine[a.ConvID]) > 20 {
-			u.mine[a.ConvID] = u.mine[a.ConvID][1:]
+	q := u.outq[conv]
+	if u.inflight[conv] != nil || u.waiting[conv] || len(q) == 0 {
+		u.mu.Unlock()
+		return
+	}
+	n := 0
+	for n < len(q) && n < proto.MaxBatchMsgs {
+		if q[n].recall {
+			if n == 0 {
+				n = 1
+			}
+			break
 		}
+		n++
 	}
+	batch := append([]*outMsg(nil), q[:n]...)
+	u.inflight[conv] = batch
 	u.mu.Unlock()
-	if m == nil {
-		return
+	in := proto.SendBatchMsg{ConvID: conv, Items: make([]proto.SendItem, n)}
+	for i, m := range batch {
+		in.Items[i] = m.msg
 	}
-	if !m.recall {
-		u.mu.Lock()
-		u.own[a.ConvID] = append(u.own[a.ConvID], a.ServerID)
-		u.mu.Unlock()
-	}
-	if m.recall {
-		u.mu.Lock()
-		s := u.mine[a.ConvID]
-		u.mine[a.ConvID] = s[:len(s)-1] // a recall event can't itself be recalled
-		u.mu.Unlock()
-	}
-	u.r.rec.add("ack", m.phase, now.Sub(m.due))
-	u.r.recordAck(a.ConvID, a.ServerID, u.idx)
-	u.see(a.ConvID, a.ServerID, now)
+	u.write(proto.SendBatch, in)
 }
 
-// onError: "retry" and "rate_limited" committed nothing; resend after zcli's backoff or the
-// server's retry_after_ms. Anything else is final for a send. A ref-less ERROR (a failed READ or
-// DELIVERED) is only counted.
-func (u *user) onError(e proto.ErrorMsg) {
-	if e.Ref == "" {
-		u.r.count("request_errors", 1)
-		return
-	}
-	u.mu.Lock()
-	m := u.pending[e.Ref]
-	attempt := 0
-	if m != nil {
-		attempt = m.retries
-		m.retries++
-	}
-	u.mu.Unlock()
-	if m == nil {
-		return
-	}
-	u.r.countErr(e.Code)
-	switch e.Code {
-	case proto.CodeRetry, proto.CodeRateLimited:
-		wait := max(appclient.Backoff(attempt), time.Duration(e.RetryAfterMs)*time.Millisecond)
+// onAckBatch: "retry" and "rate_limited" committed nothing; the same batch goes again after zcli's
+// backoff or the server's retry_after_ms. Otherwise each send has its verdict: ok and dup are
+// ACKed, rejected is final. Then the conversation's next batch goes.
+func (u *user) onAckBatch(a proto.AckBatchMsg, now time.Time) {
+	conv := a.ConvID
+	if a.Status != "" {
+		u.mu.Lock()
+		batch := u.inflight[conv]
+		if len(batch) == 0 || u.waiting[conv] {
+			u.mu.Unlock()
+			return
+		}
+		attempt := batch[0].retries
+		for _, m := range batch {
+			m.retries++
+		}
+		u.waiting[conv] = true
+		gen := u.gen
+		u.mu.Unlock()
+		u.r.countErr(a.Status)
+		wait := max(appclient.Backoff(attempt), time.Duration(a.RetryAfterMs)*time.Millisecond)
 		time.AfterFunc(wait, func() {
 			u.mu.Lock()
-			still := u.pending[e.Ref] == m
-			u.mu.Unlock()
-			if still {
-				u.write(proto.Send, m.msg)
+			if u.gen != gen {
+				u.mu.Unlock()
+				return
 			}
+			delete(u.waiting, conv)
+			delete(u.inflight, conv)
+			u.mu.Unlock()
+			u.pump(conv)
 		})
-	default:
-		u.mu.Lock()
-		delete(u.pending, e.Ref)
-		u.mu.Unlock()
-		u.r.count("send_failed", 1)
-		u.r.errorf("%s send %s in conv %d refused: %s %s", u.name, e.Ref, m.msg.ConvID, e.Code, e.Message)
+		return
 	}
+	for _, it := range a.Items {
+		u.mu.Lock()
+		m := u.pending[it.ClientMsgID]
+		delete(u.pending, it.ClientMsgID)
+		if m != nil {
+			u.outq[conv] = without(u.outq[conv], m)
+			if len(u.outq[conv]) == 0 {
+				delete(u.outq, conv)
+			}
+		}
+		u.mu.Unlock()
+		if m == nil {
+			continue
+		}
+		if it.Status == proto.AckRejected {
+			u.r.countErr(it.Code)
+			u.r.count("send_failed", 1)
+			u.r.errorf("%s send %s in conv %d refused: %s", u.name, it.ClientMsgID, conv, it.Code)
+			continue
+		}
+		u.onAck(m, conv, it.ServerID, now)
+	}
+	u.mu.Lock()
+	delete(u.inflight, conv)
+	u.mu.Unlock()
+	u.pump(conv)
+}
+
+// without returns ms without m.
+func without(ms []*outMsg, m *outMsg) []*outMsg {
+	for i, x := range ms {
+		if x == m {
+			return append(ms[:i], ms[i+1:]...)
+		}
+	}
+	return ms
+}
+
+// onAck records one ACKed send (ok or dup) of conv at seq.
+func (u *user) onAck(m *outMsg, conv, seq int64, now time.Time) {
+	u.mu.Lock()
+	u.mine[conv] = append(u.mine[conv], seq)
+	if len(u.mine[conv]) > 20 {
+		u.mine[conv] = u.mine[conv][1:]
+	}
+	if !m.recall {
+		u.own[conv] = append(u.own[conv], seq)
+	} else {
+		s := u.mine[conv]
+		u.mine[conv] = s[:len(s)-1] // a recall event can't itself be recalled
+	}
+	u.mu.Unlock()
+	u.r.rec.add("ack", m.phase, now.Sub(m.due))
+	u.r.recordAck(conv, seq, u.idx)
+	u.see(conv, seq, now)
+}
+
+// onError counts a failed request (a READ or DELIVERED). Since v6 a send is never answered by an
+// ERROR: SEND_BATCH always gets an ACK_BATCH.
+func (u *user) onError(e proto.ErrorMsg) {
+	u.r.count("request_errors", 1)
 }
 
 // --- receiving -----------------------------------------------------------------------------

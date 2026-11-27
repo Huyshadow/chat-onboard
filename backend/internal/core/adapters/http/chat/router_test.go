@@ -125,7 +125,7 @@ func post(t *testing.T, base, path, user, device string, in, out any) int {
 func TestNonMemberIsForbidden(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
-	if code := post(t, srv.URL, "/send", "carol", "pc", proto.SendMsg{ConvID: 1, ClientMsgID: "x", Body: "hi"}, nil); code != http.StatusForbidden {
+	if code := postSend(t, srv.URL, "carol", "pc", 1, proto.SendItem{ClientMsgID: "x", Body: "hi"}, nil); code != http.StatusForbidden {
 		t.Fatalf("send status = %d, want 403", code)
 	}
 	if code, _ := e.history(t, "carol", 1); code != http.StatusForbidden {
@@ -147,12 +147,12 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	send := proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "ok tối gặp"}
-	var ack1, ack2 proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", send, &ack1); code != http.StatusOK {
+	send := proto.SendItem{ClientMsgID: "c-1", Body: "ok tối gặp"}
+	var ack1, ack2 proto.AckItem
+	if code := postSend(t, srv.URL, "alice", "phone", 1, send, &ack1); code != http.StatusOK {
 		t.Fatalf("send status = %d", code)
 	}
-	post(t, srv.URL, "/send", "alice", "phone", send, &ack2)
+	postSend(t, srv.URL, "alice", "phone", 1, send, &ack2)
 	if ack1.ServerID != 1 || ack2.ServerID != 1 || ack1.ServerMsgID != ack2.ServerMsgID ||
 		ack1.Pts != 1 || ack1.PtsCount != 1 || ack2.Pts != 1 {
 		t.Fatalf("acks = %+v / %+v, want the same seq 1 and alice's pts 1 twice", ack1, ack2)
@@ -205,8 +205,8 @@ func TestForwardToOwner(t *testing.T) {
 	leases1.Tick(ctx)
 	leases2.Tick(ctx)
 
-	var ack proto.AckMsg
-	if code := post(t, srv2.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-1", Body: "hi"}, &ack); code != http.StatusOK {
+	var ack proto.AckItem
+	if code := postSend(t, srv2.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "f-1", Body: "hi"}, &ack); code != http.StatusOK {
 		t.Fatalf("status = %d", code)
 	}
 	if ack.ServerID != 1 {
@@ -234,12 +234,12 @@ func TestFencedPartitionHeals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := proto.SendMsg{ConvID: 1, ClientMsgID: "h-1", Body: "hi"}
-	if code := post(t, srv.URL, "/send", "alice", "phone", m, nil); code != http.StatusServiceUnavailable {
+	m := proto.SendItem{ClientMsgID: "h-1", Body: "hi"}
+	if code := postSend(t, srv.URL, "alice", "phone", 1, m, nil); code != http.StatusServiceUnavailable {
 		t.Fatalf("first send status = %d, want 503 (fenced)", code)
 	}
-	var ack proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", m, &ack); code != http.StatusOK || ack.ServerID != 1 {
+	var ack proto.AckItem
+	if code := postSend(t, srv.URL, "alice", "phone", 1, m, &ack); code != http.StatusOK || ack.ServerID != 1 {
 		t.Fatalf("retry status = %d ack = %+v, want 200 seq 1", code, ack)
 	}
 }
@@ -249,7 +249,7 @@ func TestFencedPartitionHeals(t *testing.T) {
 func TestReadIsClamped(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
-	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "r-1", Body: "hi"}, nil)
+	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "r-1", Body: "hi"}, nil)
 	post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1e18}, nil)
 	if got := e.readCursor(t, "bob", 1); got != 1 {
 		t.Fatalf("bob's read cursor = %d, want clamped to 1", got)
@@ -276,8 +276,8 @@ func TestSweeperDeliversWhenFastPathDies(t *testing.T) {
 	defer sub.Close()
 	sub.Receive(ctx)
 
-	var ack proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "lost", Body: "hi"}, &ack); code != http.StatusOK {
+	var ack proto.AckItem
+	if code := postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "lost", Body: "hi"}, &ack); code != http.StatusOK {
 		t.Fatalf("send status = %d", code)
 	}
 	select {
@@ -315,7 +315,7 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 	defer sub.Close()
 	sub.Receive(ctx)
 
-	in := proto.SendMsg{ConvID: 1, ClientMsgID: "dup-1", Body: "hi"}
+	in := proto.SendItem{ClientMsgID: "dup-1", Body: "hi"}
 	delivered := func(label string, seq int64) {
 		t.Helper()
 		select {
@@ -329,12 +329,12 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 			t.Fatalf("no delivery after the %s SEND", label)
 		}
 	}
-	var first, second proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", in, &first); code != http.StatusOK {
+	var first, second proto.AckItem
+	if code := postSend(t, srv.URL, "alice", "phone", 1, in, &first); code != http.StatusOK {
 		t.Fatalf("first send status = %d", code)
 	}
 	delivered("first", first.ServerID)
-	if code := post(t, srv.URL, "/send", "alice", "phone", in, &second); code != http.StatusOK {
+	if code := postSend(t, srv.URL, "alice", "phone", 1, in, &second); code != http.StatusOK {
 		t.Fatalf("duplicate send status = %d", code)
 	}
 	if second.ServerMsgID != first.ServerMsgID || second.ServerID != first.ServerID {
@@ -363,7 +363,7 @@ func TestListenerRecoversFast(t *testing.T) {
 	<-ready
 
 	start := time.Now()
-	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "fast", Body: "hi"}, nil)
+	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "fast", Body: "hi"}, nil)
 	select {
 	case <-sub.Channel():
 		if d := time.Since(start); d > 1500*time.Millisecond {

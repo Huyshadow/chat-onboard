@@ -23,33 +23,33 @@ func TestSendWithAttachment(t *testing.T) {
 	must(t, err)
 	claim := &proto.Attachment{MediaID: m.ID, Name: "clip.mp4", Mime: "text/html"}
 
-	send := proto.SendMsg{ConvID: 1, ClientMsgID: "f-1", Attachment: claim}
-	if code := post(t, srv.URL, "/send", "alice", "phone", send, nil); code != http.StatusBadRequest {
+	send := proto.SendItem{ClientMsgID: "f-1", Attachment: claim}
+	if code := postSend(t, srv.URL, "alice", "phone", 1, send, nil); code != http.StatusBadRequest {
 		t.Fatalf("unfinished upload: status = %d, want 400", code)
 	}
 	must(t, e.st.CompleteMedia(ctx, m.ID))
-	if code := post(t, srv.URL, "/send", "bob", "pc", proto.SendMsg{ConvID: 1, ClientMsgID: "f-2", Attachment: claim}, nil); code != http.StatusBadRequest {
+	if code := postSend(t, srv.URL, "bob", "pc", 1, proto.SendItem{ClientMsgID: "f-2", Attachment: claim}, nil); code != http.StatusBadRequest {
 		t.Fatalf("bob attaching alice's private file: status = %d, want 400", code)
 	}
 	long := *claim
 	long.Name = strings.Repeat("x", 256)
-	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-3", Attachment: &long}, nil); code != http.StatusBadRequest {
+	if code := postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "f-3", Attachment: &long}, nil); code != http.StatusBadRequest {
 		t.Fatalf("256-byte name: status = %d, want 400", code)
 	}
 	nul := *claim
 	nul.Name = "a\x00b"
-	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-5", Attachment: &nul}, nil); code != http.StatusBadRequest {
+	if code := postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "f-5", Attachment: &nul}, nil); code != http.StatusBadRequest {
 		t.Fatalf("NUL in name: status = %d, want 400 (review 3, #2: it was a 500 retried forever)", code)
 	}
-	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-6", Body: "a\x00b"}, nil); code != http.StatusBadRequest {
+	if code := postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "f-6", Body: "a\x00b"}, nil); code != http.StatusBadRequest {
 		t.Fatalf("NUL in body: status = %d, want 400", code)
 	}
-	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-4"}, nil); code != http.StatusBadRequest {
+	if code := postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "f-4"}, nil); code != http.StatusBadRequest {
 		t.Fatalf("no body and no attachment: status = %d, want 400", code)
 	}
 
-	var ack proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", send, &ack); code != http.StatusOK {
+	var ack proto.AckItem
+	if code := postSend(t, srv.URL, "alice", "phone", 1, send, &ack); code != http.StatusOK {
 		t.Fatalf("finished upload: status = %d, want 200", code)
 	}
 	_, page := e.history(t, "bob", 1)

@@ -24,13 +24,16 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"v5 hello token", 1, &proto.HelloMsg{}, `{"v":5,"user":"alice","device":"phone","token":"credential","pts":42}`},
 		{"v5 hello ok", 2, &proto.HelloOKMsg{}, `{"node":"cs-1","media":"http://127.0.0.1:8001","server_ts":1762230000123,"last_client_msg_id":"c-9"}`},
 		{"v5 hello ok new device", 2, &proto.HelloOKMsg{}, `{"node":"cs-1","server_ts":1762230000123}`},
-		{"v1 send", 5, &proto.SendMsg{}, `{"conv_id":7,"client_msg_id":"c-1","body":"hello"}`},
-		{"attachment", 5, &proto.SendMsg{}, `{"conv_id":7,"client_msg_id":"c-2","body":"file","dev_seq":2,"inc":"life","attachment":{"media_id":"m-1","name":"a.txt","size":3,"mime":"text/plain","sha256":"abc"}}`},
-		{"v2 recall", 5, &proto.SendMsg{}, `{"conv_id":7,"client_msg_id":"c-3","body":"","kind":"recall","ref_seq":1}`},
-		{"v3 sealed", 5, &proto.SendMsg{}, `{"conv_id":7,"client_msg_id":"c-4","body":"","sealed":"AAH/"}`},
+		// v6 (v1/2): SEND_BATCH (27) and ACK_BATCH (28) replace SEND and ACK; no dev_seq/inc.
+		{"send batch", 27, &proto.SendBatchMsg{}, `{"conv_id":7,"items":[{"client_msg_id":"c-1","body":"hello"},{"client_msg_id":"c-2","body":"file","attachment":{"media_id":"m-1","name":"a.txt","size":3,"mime":"text/plain","sha256":"abc"}},{"client_msg_id":"c-4","body":"","sealed":"AAH/"}]}`},
+		{"send batch recall", 27, &proto.SendBatchMsg{}, `{"conv_id":7,"items":[{"client_msg_id":"c-3","body":"","kind":"recall","ref_seq":1}]}`},
+		{"ack batch", 28, &proto.AckBatchMsg{}, `{"conv_id":7,"items":[{"client_msg_id":"c-1","status":"ok","server_msg_id":"s-1","server_id":1,"ts":1762230000123,"event_seq":9,"pts":41,"pts_count":1},{"client_msg_id":"c-2","status":"dup","server_msg_id":"s-0","ts":1762230000100,"pts":40,"pts_count":1},{"client_msg_id":"c-4","status":"rejected","code":"id_reused"}]}`},
+		{"ack batch rate limited", 28, &proto.AckBatchMsg{}, `{"conv_id":7,"status":"rate_limited","retry_after_ms":50}`},
+		{"ack batch retry", 28, &proto.AckBatchMsg{}, `{"conv_id":7,"status":"retry"}`},
 		{"timestamp", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
+		{"v6 message client id", 7, &proto.Message{}, `{"conv_id":7,"client_msg_id":"c-1","server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
 		{"recalled original", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"","ts":1762230000123,"recalled":true}`},
-		{"send error ref", 13, &proto.ErrorMsg{}, `{"code":"out_of_order","ref":"c-4","message":"retry","expect":3,"conv_id":7,"retry_after_ms":50}`},
+		{"react op error ref", 13, &proto.ErrorMsg{}, `{"code":"rate_limited","ref":"d1:a","message":"slow down","conv_id":7,"retry_after_ms":50}`},
 		{"event sync error no ref", 13, &proto.ErrorMsg{}, `{"code":"retry","conv_id":7}`},
 		{"id reused", 13, &proto.ErrorMsg{}, `{"code":"id_reused","ref":"c-4"}`},
 		{"receipt", 15, &proto.ReceiptMsg{}, `{"conv_id":7,"user":"bob","delivered_seq":3,"read_seq":2}`},
@@ -46,9 +49,7 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"event sync result", 22, &proto.EventSyncResultMsg{}, `{"conversation_id":"7","events":[{"conversation_id":"7","event_seq":"5","kind":"message_created","message_seq":"5","actor_user_id":"bob","actor_device_id":"laptop","op_id":"c-5","react_key":null,"count":"0","revision":"0","is_noop":false}],"high_water":"40","has_more":true}`},
 		{"event sync result pruned", 22, &proto.EventSyncResultMsg{}, `{"conversation_id":"7","events":[],"high_water":"40","pruned_through":"39"}`},
 		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123,"event_seq":12,"reactions":[{"user_id":"alice","react_key":"heart","count":"2"}],"reaction_revision":"9"}`},
-		{"v4 ack", 6, &proto.AckMsg{}, `{"client_msg_id":"c-1","server_msg_id":"s-1","conv_id":7,"server_id":1,"ts":1762230000123,"event_seq":9}`},
-		// v5 (v1/1): the ACK carries the sender's own update; pushes are MSG_BATCH; SYNC_NEEDED.
-		{"v5 ack", 6, &proto.AckMsg{}, `{"client_msg_id":"c-1","server_msg_id":"s-1","conv_id":7,"server_id":1,"ts":1762230000123,"event_seq":9,"pts":41,"pts_count":1}`},
+		// v5 (v1/1): pushes are MSG_BATCH; SYNC_NEEDED.
 		{"msg batch", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":41,"pts_count":1,"kind":"message","conv_id":7,"server_id":3,"message":{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123}},{"pts":42,"pts_count":1,"kind":"recall","conv_id":7,"server_id":4,"message":{"conv_id":7,"server_id":4,"server_msg_id":"s-4","sender":"alice","sender_device":"phone","body":"","ts":1762230000124,"kind":"recall","ref_seq":3}}]}`},
 		{"sync needed", 26, &proto.SyncNeededMsg{}, `{"pts":45}`},
 	}
@@ -82,12 +83,12 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		})
 	}
 	for _, sealed := range [][]byte{nil, {}} {
-		value := proto.SendMsg{ConvID: 7, ClientMsgID: "c-1", Body: "hello", Sealed: sealed}
+		value := proto.SendItem{ClientMsgID: "c-1", Body: "hello", Sealed: sealed}
 		got, err := json.Marshal(value)
-		if err != nil || string(got) != `{"conv_id":7,"client_msg_id":"c-1","body":"hello"}` {
+		if err != nil || string(got) != `{"client_msg_id":"c-1","body":"hello"}` {
 			t.Fatalf("nil/empty sealed = %s, %v", got, err)
 		}
-		var decoded proto.SendMsg
+		var decoded proto.SendItem
 		if err := json.Unmarshal(got, &decoded); err != nil || decoded.Sealed != nil {
 			t.Fatalf("omitted sealed decodes to %v, %v", decoded.Sealed, err)
 		}

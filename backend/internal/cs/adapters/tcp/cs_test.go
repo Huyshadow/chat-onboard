@@ -164,6 +164,18 @@ func (c *client) expect(want proto.Type, out any) {
 	json.Unmarshal(body, out)
 }
 
+// sendOne sends one message to conv as a SEND_BATCH of one and returns its verdict (v6).
+func (c *client) sendOne(conv int64, it proto.SendItem) proto.AckItem {
+	c.t.Helper()
+	c.write(proto.SendBatch, proto.SendBatchMsg{ConvID: conv, Items: []proto.SendItem{it}})
+	var a proto.AckBatchMsg
+	c.expect(proto.AckBatch, &a)
+	if a.Status != "" || len(a.Items) != 1 {
+		c.t.Fatalf("ACK_BATCH %+v, want one verdict", a)
+	}
+	return a.Items[0]
+}
+
 // TestSendAckDeliver is the whole artifact §4 sequence over real sockets: alice SENDs, gets
 // an ACK with seq 1, and bob (another socket on the same CS) gets it pushed in a MSG_BATCH.
 func TestSendAckDeliver(t *testing.T) {
@@ -171,10 +183,8 @@ func TestSendAckDeliver(t *testing.T) {
 	alice := dial(t, addr, "alice", "phone")
 	bob := dial(t, addr, "bob", "pc")
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi bob"})
-	var ack proto.AckMsg
-	alice.expect(proto.Ack, &ack)
-	if ack.ServerID != 1 || ack.ClientMsgID != "c-1" {
+	ack := alice.sendOne(1, proto.SendItem{ClientMsgID: "c-1", Body: "hi bob"})
+	if ack.ServerID != 1 || ack.ClientMsgID != "c-1" || ack.Status != proto.AckOK {
 		t.Fatalf("ack = %+v", ack)
 	}
 	got := bob.readUpdates(1, 3*time.Second)
@@ -182,11 +192,9 @@ func TestSendAckDeliver(t *testing.T) {
 		t.Fatalf("pushed = %+v", got)
 	}
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-2", Body: ""})
-	var e proto.ErrorMsg
-	alice.expect(proto.Error, &e)
-	if e.Code != proto.CodeBadRequest || e.Ref != "c-2" {
-		t.Fatalf("error = %+v, want bad_request for c-2", e)
+	// A malformed message is the core's 400: the CS answers it as that item rejected bad_request.
+	if e := alice.sendOne(1, proto.SendItem{ClientMsgID: "c-2", Body: ""}); e.Status != proto.AckRejected || e.Code != proto.CodeBadRequest || e.ClientMsgID != "c-2" {
+		t.Fatalf("verdict = %+v, want rejected bad_request for c-2", e)
 	}
 }
 

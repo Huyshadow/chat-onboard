@@ -146,7 +146,7 @@ func TestSessionSyncNeededAt20(t *testing.T) {
 	for p := int64(2); p <= 21; p++ {
 		sess.push(upd(p))
 	}
-	sess.enqueue(proto.Ack, proto.AckMsg{ClientMsgID: "c-1", Pts: 99, PtsCount: 1})
+	sess.enqueue(proto.AckBatch, proto.AckBatchMsg{ConvID: 1, Items: []proto.AckItem{{ClientMsgID: "c-1", Status: proto.AckOK, Pts: 99, PtsCount: 1}}})
 	time.Sleep(1300 * time.Millisecond) // > 1 s unwritten: 2..21 are dropped
 	for p := int64(22); p <= 45; p++ {  // 24 more while still stuck: no second SYNC_NEEDED
 		sess.push(upd(p))
@@ -172,7 +172,7 @@ func TestSessionSyncNeededAt20(t *testing.T) {
 			for _, u := range b.Updates {
 				got = append(got, u.Pts)
 			}
-		case proto.Ack:
+		case proto.AckBatch:
 			acks++
 		default:
 			t.Fatalf("unexpected %v %s", typ, body)
@@ -233,10 +233,10 @@ func TestSessionAckBeforeReleasedBatch(t *testing.T) {
 		go sess.writeLoop()
 		sess.push(upd(16))
 		time.Sleep(10 * time.Millisecond) // the writer has looked at the queue and is holding 16
-		sess.enqueueAck(proto.AckMsg{ClientMsgID: "c-15", Pts: 15, PtsCount: 1})
+		sess.enqueueAckBatch(proto.AckBatchMsg{ConvID: 1, Items: []proto.AckItem{{ClientMsgID: "c-15", Status: proto.AckOK, Pts: 15, PtsCount: 1}}})
 		typ, body, ok := readFrame(t, c, time.Second)
-		if !ok || typ != proto.Ack {
-			t.Fatalf("round %d: first frame %v %s, want the ACK", i, typ, body)
+		if !ok || typ != proto.AckBatch {
+			t.Fatalf("round %d: first frame %v %s, want the ACK_BATCH", i, typ, body)
 		}
 		if got := batchPts(t, c, time.Second); !equalPts(got, []int64{16}) {
 			t.Fatalf("round %d: then %v, want [16]", i, got)
@@ -266,11 +266,11 @@ func TestSessionAckBeforeBatchWriterInFlush(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("round %d: the writer never entered flushUpdates", i)
 		}
-		sess.enqueueAck(proto.AckMsg{ClientMsgID: "c-15", Pts: 15, PtsCount: 1})
+		sess.enqueueAckBatch(proto.AckBatchMsg{ConvID: 1, Items: []proto.AckItem{{ClientMsgID: "c-15", Status: proto.AckOK, Pts: 15, PtsCount: 1}}})
 		close(release)
 		typ, body, ok := readFrame(t, c, time.Second)
-		if !ok || typ != proto.Ack {
-			t.Fatalf("round %d: first frame %v %s, want the ACK", i, typ, body)
+		if !ok || typ != proto.AckBatch {
+			t.Fatalf("round %d: first frame %v %s, want the ACK_BATCH", i, typ, body)
 		}
 		if got := batchPts(t, c, time.Second); !equalPts(got, []int64{16}) {
 			t.Fatalf("round %d: then %v, want [16]", i, got)

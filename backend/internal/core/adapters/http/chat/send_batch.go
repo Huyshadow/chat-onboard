@@ -15,6 +15,12 @@ import (
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
+// errRetry and errBadRequest are the use case's two whole-batch errors under this package's names.
+var (
+	errRetry      = appchat.ErrRetry
+	errBadRequest = appchat.ErrBadRequest
+)
+
 // handleSendBatch implements SEND_BATCH → ACK_BATCH (v6, spec §6.1). Answers:
 //   - 400 bad_request: a malformed batch (no items, more than proto.MaxBatchMsgs, items over
 //     proto.MaxBatchBytes, a malformed item, a recall that is not alone). Final; nothing saved.
@@ -22,12 +28,15 @@ import (
 //     or the transaction failed, no owner core answered, this core was fenced).
 //   - 200 ACK_BATCH with one item per message (ok / dup / rejected + code).
 //
-// Every answer is counted by result (metrics "sends"), one per batch.
+// Every answer is counted by result (metrics "sends", the RED metrics' rate and errors): one per
+// message for a verdict ("ok" for ok and dup, else the rejection code), one per batch otherwise.
 func (rt *Handler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 	result := "ok"
 	start := time.Now()
 	defer func() {
-		metrics.Sends.Add(result, 1)
+		if result != "" {
+			metrics.Sends.Add(result, 1)
+		}
 		metrics.SendLatency.Observe(time.Since(start))
 	}()
 	user, device, ok := identity(r)
@@ -56,6 +65,14 @@ func (rt *Handler) handleSendBatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, proto.AckBatchMsg{ConvID: in.ConvID, Status: proto.BatchRetry})
 		return
 	}
+	result = "" // counted per message below
+	for _, it := range res.Items {
+		if it.Status == chat.ItemRejected {
+			metrics.Sends.Add(it.Code, 1)
+		} else {
+			metrics.Sends.Add("ok", 1)
+		}
+	}
 	writeJSON(w, http.StatusOK, AckBatchToContract(res))
 }
 
@@ -74,8 +91,7 @@ func validBatch(in proto.SendBatchMsg) bool {
 		if size += len(b); size > proto.MaxBatchBytes {
 			return false
 		}
-		if !validSend(proto.SendMsg{ConvID: in.ConvID, ClientMsgID: it.ClientMsgID, Body: it.Body,
-			Attachment: it.Attachment, Kind: it.Kind, RefSeq: it.RefSeq, Sealed: it.Sealed}) {
+		if !validSend(it) {
 			return false
 		}
 	}
@@ -121,24 +137,4 @@ func ackBatchToDomain(a proto.AckBatchMsg) appchat.SendBatchResult {
 			ServerMsgID: it.ServerMsgID, ServerID: it.ServerID, TS: it.TS, EventSeq: it.EventSeq, Pts: it.Pts, PtsCount: it.PtsCount}
 	}
 	return out
-}
-
-// rejectErr is the error a rejected item stands for on the one-message POST /send: the same
-// error statusFor turns into that refusal's HTTP status and code.
-func rejectErr(code string) error {
-	switch code {
-	case chat.RejectForbidden:
-		return appchat.ErrForbidden
-	case chat.RejectIDReused:
-		return chat.ErrIDReused
-	case chat.RejectNotAllowed:
-		return chat.ErrNotAllowed
-	case chat.RejectUserDisabled:
-		return chat.ErrUserDisabled
-	case chat.RejectDeviceRevoked:
-		return chat.ErrDeviceRevoked
-	case chat.RejectAttachmentUnusable:
-		return appchat.ErrAttachmentUnusable
-	}
-	return errBadRequest
 }

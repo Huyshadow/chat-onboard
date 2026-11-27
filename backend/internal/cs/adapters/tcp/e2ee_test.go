@@ -19,8 +19,7 @@ func TestSealedPushedAsIs(t *testing.T) {
 	alice := dial(t, s.addr, "alice", "phone")
 	bob := dial(t, s.addr, "bob", "pc")
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "s-1", Sealed: []byte("ciphertext")})
-	alice.expect(proto.Ack, &proto.AckMsg{})
+	alice.sendOne(1, proto.SendItem{ClientMsgID: "s-1", Sealed: []byte("ciphertext")})
 	got := bob.readUpdates(1, 3*time.Second)
 	if len(got) != 1 || got[0].Message == nil || string(got[0].Message.Sealed) != "ciphertext" || got[0].Message.Body != "" {
 		t.Fatalf("pushed = %+v, want the ciphertext and no body", got)
@@ -33,10 +32,7 @@ func TestPlaintextIntoE2EEIsRefusedWithRef(t *testing.T) {
 	s := startStackFull(t)
 	s.st.EnableE2EE(context.Background(), 1)
 	bob := dial(t, s.addr, "bob", "pc")
-	bob.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "p-1", Body: "hello"})
-	var e proto.ErrorMsg
-	bob.expect(proto.Error, &e)
-	if e.Code != proto.CodeBadRequest || e.Ref != "p-1" {
+	if e := bob.sendOne(1, proto.SendItem{ClientMsgID: "p-1", Body: "hello"}); e.Status != proto.AckRejected || e.Code != proto.CodeBadRequest || e.ClientMsgID != "p-1" {
 		t.Fatalf("plaintext into E2EE: %+v, want bad_request ref p-1", e)
 	}
 }

@@ -87,11 +87,12 @@ func (s e2eStack) send(t *testing.T, c *Crypto, conv int64, id, text string) int
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ack proto.AckMsg
-	if code := s.post(t, "/send", c.user, c.device, proto.SendMsg{ConvID: conv, ClientMsgID: id, Sealed: sealed}, &ack); code != http.StatusOK {
-		t.Fatalf("send %s = %d", id, code)
+	var ack proto.AckBatchMsg
+	in := proto.SendBatchMsg{ConvID: conv, Items: []proto.SendItem{{ClientMsgID: id, Sealed: sealed}}}
+	if code := s.post(t, "/send_batch", c.user, c.device, in, &ack); code != http.StatusOK || len(ack.Items) != 1 || ack.Items[0].Status != proto.AckOK {
+		t.Fatalf("send %s = %d %+v", id, code, ack)
 	}
-	return ack.ServerID
+	return ack.Items[0].ServerID
 }
 
 // sync returns the newest page (up to 50) of conv as user sees it, from GET /history.
@@ -202,8 +203,10 @@ func TestServerNeverSeesPlaintext(t *testing.T) {
 	// Positive control: the same scan must FIND a plaintext canary sent in conv 2, which is not
 	// E2EE. Without it, a scan that silently read nothing would pass this test too.
 	const control = "CONTROL-plaintext-in-a-normal-conversation"
-	if code := s.post(t, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "ctl", Body: control}, nil); code != http.StatusOK {
-		t.Fatalf("control send = %d", code)
+	var ctl proto.AckBatchMsg
+	in := proto.SendBatchMsg{ConvID: 2, Items: []proto.SendItem{{ClientMsgID: "ctl", Body: control}}}
+	if code := s.post(t, "/send_batch", "alice", "phone", in, &ctl); code != http.StatusOK || len(ctl.Items) != 1 || ctl.Items[0].Status != proto.AckOK {
+		t.Fatalf("control send = %d %+v", code, ctl)
 	}
 	if got := open(t, bob, s.sync(t, "bob", 1)[0]); got != canary {
 		t.Fatalf("bob read %q", got)

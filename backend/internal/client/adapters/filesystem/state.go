@@ -1,5 +1,5 @@
-// Package filesystem keeps the client's state file: the sync cursors, the outbox and the
-// device-sequence counters of one device, in one JSON file that is replaced atomically.
+// Package filesystem keeps the client's state file: the sync cursors, the pts and the outbox of one
+// device, in one JSON file that is replaced atomically.
 package filesystem
 
 import (
@@ -22,14 +22,19 @@ var _ application.StateStore = (*StateStore)(nil)
 // NewFileStateStore stores a device's state at path.
 func NewFileStateStore(path string) *StateStore { return &StateStore{path: path} }
 
-// stateFile is the on-disk shape, private to this adapter. The outbox reuses proto.SendMsg as its
-// codec so the bytes are identical to the ones the pre-extraction client wrote.
+// stateFile is the on-disk shape, private to this adapter. An outbox entry is a SEND_BATCH item
+// (proto.SendItem) plus its conversation. Older files with dev_seq/inc fields still load (v6
+// ignores them, and drops them on the next save).
 type stateFile struct {
 	Cursors map[int64]int64 `json:"cursors"`
-	Outbox  []proto.SendMsg `json:"outbox"`
-	DevSeqs map[int64]int64 `json:"dev_seqs"`      // conv → last dev_seq handed out in this incarnation
-	Inc     string          `json:"inc"`           // this state file's incarnation (random, never reused)
+	Outbox  []outboxEntry   `json:"outbox"`
 	Pts     int64           `json:"pts,omitempty"` // v5: this device's position in its user's update log
+}
+
+// outboxEntry is one pending message on disk.
+type outboxEntry struct {
+	ConvID int64 `json:"conv_id"`
+	proto.SendItem
 }
 
 // Load reads the state file. A missing file is an empty snapshot, not an error: the caller starts
@@ -75,23 +80,23 @@ func WriteFileDurably(path string, b []byte, perm os.FileMode) error {
 }
 
 func toFile(snap application.StateSnapshot) stateFile {
-	f := stateFile{Cursors: snap.Cursors, DevSeqs: snap.DevSeqs, Inc: snap.Inc, Pts: snap.Pts}
+	f := stateFile{Cursors: snap.Cursors, Pts: snap.Pts}
 	if snap.Outbox != nil { // keep nil ("outbox":null) apart from empty ("outbox":[])
-		f.Outbox = make([]proto.SendMsg, len(snap.Outbox))
+		f.Outbox = make([]outboxEntry, len(snap.Outbox))
 		for i, m := range snap.Outbox {
-			f.Outbox[i] = proto.SendMsg{ConvID: m.ConvID, ClientMsgID: m.ClientMsgID, Body: m.Body, DevSeq: m.DevSeq, Inc: m.Inc,
-				Attachment: toWireAttachment(m.Attachment), Kind: m.Kind, RefSeq: m.RefSeq, Sealed: m.Sealed}
+			f.Outbox[i] = outboxEntry{ConvID: m.ConvID, SendItem: proto.SendItem{ClientMsgID: m.ClientMsgID, Body: m.Body,
+				Attachment: toWireAttachment(m.Attachment), Kind: m.Kind, RefSeq: m.RefSeq, Sealed: m.Sealed}}
 		}
 	}
 	return f
 }
 
 func fromFile(f stateFile) application.StateSnapshot {
-	snap := application.StateSnapshot{Cursors: f.Cursors, DevSeqs: f.DevSeqs, Inc: f.Inc, Pts: f.Pts}
+	snap := application.StateSnapshot{Cursors: f.Cursors, Pts: f.Pts}
 	if f.Outbox != nil {
 		snap.Outbox = make([]application.PendingMessage, len(f.Outbox))
 		for i, m := range f.Outbox {
-			snap.Outbox[i] = application.PendingMessage{ConvID: m.ConvID, ClientMsgID: m.ClientMsgID, Body: m.Body, DevSeq: m.DevSeq, Inc: m.Inc,
+			snap.Outbox[i] = application.PendingMessage{ConvID: m.ConvID, ClientMsgID: m.ClientMsgID, Body: m.Body,
 				Attachment: fromWireAttachment(m.Attachment), Kind: m.Kind, RefSeq: m.RefSeq, Sealed: m.Sealed}
 		}
 	}

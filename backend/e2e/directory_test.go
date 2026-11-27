@@ -139,11 +139,9 @@ func TestNewChatFlow(t *testing.T) {
 	}
 
 	// Someone outside it cannot write to the direct chat.
-	if err := proto.WriteFrame(finn.conn, proto.Send, proto.SendMsg{ConvID: direct.ConvID, ClientMsgID: "e2e-newchat-3", Body: "let me in"}); err != nil {
-		t.Fatal(err)
-	}
-	if code := errorCode(finn.readType(proto.Error, 10*time.Second)); code == "" {
-		t.Fatal("finn's SEND into a chat he is not in got no error")
+	if ack := finn.sendBatch(direct.ConvID, "e2e-newchat-3", "let me in"); len(ack.Items) != 1 ||
+		ack.Items[0].Status != proto.AckRejected || ack.Items[0].Code != proto.CodeForbidden {
+		t.Fatalf("finn's SEND_BATCH into a chat he is not in = %+v, want rejected forbidden", ack)
 	}
 
 	// The list names each one for its reader: the peer for a direct chat, the title for a group.

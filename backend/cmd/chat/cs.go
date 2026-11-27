@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/huydang/backend/internal/cs/adapters/corehttp"
 	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
@@ -23,8 +24,9 @@ func runCS(ctx context.Context, args []string) error {
 	cores := fs.String("core", "http://127.0.0.1:8001", "comma-separated core URLs")
 	mediaURL := fs.String("media", "", "media base URL announced in HELLO_OK (default: the first --core)")
 	admin := fs.String("admin", "", "HTTP address for /healthz, /readyz, /debug/vars and pprof, e.g. 127.0.0.1:9101 (off if empty)")
-	sendRate := fs.Float64("send-rate", 0, "per-device SENDs per second (0: cs.DefaultSendRate; negative turns the limit off)")
+	sendRate := fs.Float64("send-rate", 0, "per-device messages per second (0: cs.DefaultSendRate; negative turns both send limits off)")
 	sendBurst := fs.Int("send-burst", 0, "per-device burst above --send-rate (0: cs.DefaultSendBurst)")
+	acctLimit := fs.Int("account-send-limit", 0, "per-account messages per second over all devices, in Redis rl:send:acct:{user} (0: 60; negative turns it off)")
 	drainDelay := fs.Duration("drain-delay", defaultDrainDelay, "after SIGTERM, fail /readyz and keep serving this long before closing sockets (ZL-M7)")
 	tlsCert := fs.String("tls-cert", "", "serve clients over TLS 1.3 with this certificate (ZL-M8; see `chat cert`)")
 	tlsKey := fs.String("tls-key", "", "the key for --tls-cert")
@@ -56,10 +58,17 @@ func runCS(ctx context.Context, args []string) error {
 		ln = tls.NewListener(ln, conf)
 	}
 	secret := authSecret()
+	var accounts tcp.AccountLimiter // Ruling R4: checked after the device bucket
+	if *acctLimit == 0 {
+		*acctLimit = csredis.DefaultAccountSendLimit
+	}
+	if *acctLimit > 0 && *sendRate >= 0 {
+		accounts = csredis.NewSendLimiter(rdb, *acctLimit, time.Second)
+	}
 	srv := tcp.New(tcp.Config{Node: *node,
 		Core:     corehttp.New(corehttp.Config{Cores: coreList, AuthSecret: secret}),
 		Presence: csredis.NewPresence(rdb), Subscriber: csredis.NewSubscriber(rdb, *node), Revocations: csredis.NewRevocations(rdb),
-		MediaURL: *mediaURL, SendRate: *sendRate, SendBurst: *sendBurst, AuthSecret: secret})
+		MediaURL: *mediaURL, SendRate: *sendRate, SendBurst: *sendBurst, Accounts: accounts, AuthSecret: secret})
 	metrics.Gauge("cs_sessions", func() any { return srv.Sessions() })
 	if *admin != "" {
 		mux := http.NewServeMux()

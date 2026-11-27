@@ -26,8 +26,8 @@ func TestFanoutSpillsWhenFull(t *testing.T) {
 	}
 	defer close(release)
 	spilled := metrics.FanoutSpilled.Value()
-	var ack proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "b-1", Body: "x"}, &ack); code != http.StatusOK {
+	var ack proto.AckItem
+	if code := postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "b-1", Body: "x"}, &ack); code != http.StatusOK {
 		t.Fatalf("send with a full bulkhead = %d, want 200", code)
 	}
 	if metrics.FanoutSpilled.Value()-spilled != 1 {
@@ -72,7 +72,7 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 	srv, _, rt := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.MaxFanouts = 1; c.MaxReceipts = 1 })
 	must(t, e.reg.Register(ctx, "alice", "pc", "cs-a"))
 	toAlice := subscribe(t, e, "cs-a")
-	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "rb-1", Body: "hi"}, nil)
+	postSend(t, srv.URL, "alice", "phone", 2, proto.SendItem{ClientMsgID: "rb-1", Body: "hi"}, nil)
 	// The send took the only fan-out slot before its ACK; wait for that fan-out to end and free it.
 	// (A fixed sleep was not enough on a loaded run: v1 fan-out also reads every target's pts.)
 	testenv.Eventually(t, 3*time.Second, "the first send's fan-out to end", func() bool { return rt.Scheduler().FanoutsRunning() == 0 })
@@ -98,7 +98,7 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 	<-fanoutDone
 	testenv.Eventually(t, time.Second, "the fan-out slot to be free", func() bool { return rt.Scheduler().FanoutsRunning() == 0 })
 	spilled := metrics.FanoutSpilled.Value()
-	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "rb-2", Body: "again"}, nil); code != http.StatusOK {
+	if code := postSend(t, srv.URL, "alice", "phone", 2, proto.SendItem{ClientMsgID: "rb-2", Body: "again"}, nil); code != http.StatusOK {
 		t.Fatalf("send = %d", code)
 	}
 	if metrics.FanoutSpilled.Value() != spilled {

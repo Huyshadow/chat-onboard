@@ -1,6 +1,7 @@
 package tcp
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -40,21 +41,47 @@ func TestEngineConstantsMatchTheContract(t *testing.T) {
 	if application.KindRecall != proto.KindRecall {
 		t.Fatalf("KindRecall %q != contract %q", application.KindRecall, proto.KindRecall)
 	}
-	// The codes are unexported in the engine; the behaviour test is that an ERROR frame with each
-	// contract code reaches the engine as a SendFailed carrying that exact string.
+	if application.MaxBatch != proto.MaxBatchMsgs || application.MaxBatchBytes != proto.MaxBatchBytes {
+		t.Fatalf("batch limits %d/%d != contract %d/%d", application.MaxBatch, application.MaxBatchBytes, proto.MaxBatchMsgs, proto.MaxBatchBytes)
+	}
+	for _, p := range [][2]string{{application.AckOK, proto.AckOK}, {application.AckDup, proto.AckDup}, {application.AckRejected, proto.AckRejected},
+		{application.BatchRateLimit, proto.BatchRateLimit}, {application.BatchRetry, proto.BatchRetry}} {
+		if p[0] != p[1] {
+			t.Fatalf("ACK_BATCH status %q != contract %q", p[0], p[1])
+		}
+	}
+	// An ACK_BATCH frame reaches the engine as one AckBatch event with every field.
 	h := &recorder{}
 	c := New(Config{}, nil)
 	c.Bind(h)
-	for _, code := range []string{proto.CodeRetry, proto.CodeOutOfOrder, proto.CodeRateLimited} {
-		c.onFrame(proto.Error, []byte(fmt.Sprintf(`{"code":%q,"ref":"r","expect":4,"retry_after_ms":9}`, code)))
+	c.onFrame(proto.AckBatch, []byte(`{"conv_id":7,"items":[{"client_msg_id":"a","status":"ok","server_msg_id":"s","server_id":3,"ts":9,"pts":41,"pts_count":1},{"client_msg_id":"b","status":"rejected","code":"id_reused"}]}`))
+	c.onFrame(proto.AckBatch, []byte(`{"conv_id":7,"status":"rate_limited","retry_after_ms":9}`))
+	if len(h.got) != 2 {
+		t.Fatalf("events = %+v, want 2", h.got)
 	}
-	want := []application.Event{
-		application.SendFailed{Ref: "r", Code: "retry", Expect: 4, RetryAfterMs: 9},
-		application.SendFailed{Ref: "r", Code: "out_of_order", Expect: 4, RetryAfterMs: 9},
-		application.SendFailed{Ref: "r", Code: "rate_limited", Expect: 4, RetryAfterMs: 9},
+	a, b := h.got[0].(application.AckBatch), h.got[1].(application.AckBatch)
+	if a.ConvID != 7 || len(a.Items) != 2 || a.Items[0] != (application.AckItem{ClientMsgID: "a", Status: "ok", ServerMsgID: "s", ServerID: 3, TS: 9, Pts: 41, PtsCount: 1}) ||
+		a.Items[1] != (application.AckItem{ClientMsgID: "b", Status: "rejected", Code: "id_reused"}) {
+		t.Fatalf("verdicts = %+v", a)
 	}
-	if !slices.Equal(h.got, want) {
-		t.Fatalf("events = %+v, want %+v", h.got, want)
+	if b.ConvID != 7 || b.Status != "rate_limited" || b.RetryAfterMs != 9 || len(b.Items) != 0 {
+		t.Fatalf("rate limited = %+v", b)
+	}
+}
+
+// TestItemBytesIsTheWireSize: the engine sizes a batch with ItemBytes; it must be exactly the JSON
+// encoding of the SEND_BATCH item the server measures, or a batch the engine thinks fits could be
+// refused whole.
+func TestItemBytesIsTheWireSize(t *testing.T) {
+	for _, m := range []application.PendingMessage{
+		{ConvID: 1, ClientMsgID: "c-1", Body: "chào <b>&</b> \"quoted\""},
+		{ConvID: 1, ClientMsgID: "c-2", Kind: "recall", RefSeq: 4},
+		{ConvID: 1, ClientMsgID: "c-3", Sealed: []byte{0, 1, 2, 255}, Attachment: &chat.Attachment{MediaID: "m", Name: "a.txt", Size: 3, Mime: "text/plain", SHA256: "h"}},
+	} {
+		b, _ := json.Marshal(ToSendItem(m))
+		if got := application.ItemBytes(m); got != len(b) {
+			t.Fatalf("ItemBytes(%+v) = %d, wire = %d", m, got, len(b))
+		}
 	}
 }
 

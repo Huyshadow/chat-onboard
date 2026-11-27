@@ -28,7 +28,7 @@ type Options struct {
 	StatePath string
 	In        io.Reader
 	Out       io.Writer
-	Window    int           // max unACKed messages per conversation; 0 = DefaultWindow
+	Batch     int           // max messages per SEND_BATCH; 0 = MaxBatch
 	Lag       time.Duration // simulated one-way network delay on outgoing frames (demo)
 	Token     string        // device token for HELLO and /media (ZL-M7 A9); "" when auth is off
 	RingPick  bool          // order Addrs by consistent hashing of user/device instead of as given (ZL-M7 A11)
@@ -55,7 +55,7 @@ func Run(ctx context.Context, opt Options) error {
 		RingPick: opt.RingPick, TLS: opt.TLS, Lag: opt.Lag, Pts: st.GetPts,
 		OnMedia: func(base string) { keysUp.Do(func() { go startCrypto(term, eng, opt, base) }) }}, term)
 	eng = appclient.NewEngine(st, conn, term, nil, appclient.EngineOptions{User: opt.User, Device: opt.Device,
-		Window: opt.Window, Lag: opt.Lag, RetryBackoff: opt.RetryBackoff, SlowRetry: opt.SlowRetry})
+		Batch: opt.Batch, Lag: opt.Lag, RetryBackoff: opt.RetryBackoff, SlowRetry: opt.SlowRetry})
 	conn.Bind(eng)
 	repl := &terminal.Repl{In: opt.In, Out: term, Eng: eng,
 		Files: &terminal.Files{Eng: eng, Out: term, Media: conn.Media, User: opt.User, Device: opt.Device, Token: opt.Token,

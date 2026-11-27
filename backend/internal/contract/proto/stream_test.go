@@ -17,15 +17,15 @@ import (
 // on the first real network.
 func TestFrameSplitAcrossReads(t *testing.T) {
 	var buf bytes.Buffer
-	in := SendMsg{ConvID: 3, ClientMsgID: "c-9", Body: "chào bạn, tối nay ăn phở không?"}
-	if err := WriteFrame(&buf, Send, in); err != nil {
+	in := SendBatchMsg{ConvID: 3, Items: []SendItem{{ClientMsgID: "c-9", Body: "chào bạn, tối nay ăn phở không?"}}}
+	if err := WriteFrame(&buf, SendBatch, in); err != nil {
 		t.Fatal(err)
 	}
 	typ, body, err := ReadFrame(iotest.OneByteReader(&buf))
-	if err != nil || typ != Send {
+	if err != nil || typ != SendBatch {
 		t.Fatalf("ReadFrame = %v, %v", typ, err)
 	}
-	var out SendMsg
+	var out SendBatchMsg
 	if err := json.Unmarshal(body, &out); err != nil || !reflect.DeepEqual(out, in) {
 		t.Fatalf("got %+v (%v), want %+v", out, err, in)
 	}
@@ -36,17 +36,17 @@ func TestFrameSplitAcrossReads(t *testing.T) {
 // the first ends: the second must come out of the next call intact, not glued to the first.
 func TestTwoFramesInOneRead(t *testing.T) {
 	var buf bytes.Buffer
-	WriteFrame(&buf, Send, SendMsg{ConvID: 1, ClientMsgID: "a", Body: "one"})
-	WriteFrame(&buf, Send, SendMsg{ConvID: 1, ClientMsgID: "b", Body: "two"})
+	WriteFrame(&buf, SendBatch, SendBatchMsg{ConvID: 1, Items: []SendItem{{ClientMsgID: "a", Body: "one"}}})
+	WriteFrame(&buf, SendBatch, SendBatchMsg{ConvID: 1, Items: []SendItem{{ClientMsgID: "b", Body: "two"}}})
 	for _, want := range []string{"a", "b"} {
 		_, body, err := ReadFrame(&buf)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var m SendMsg
+		var m SendBatchMsg
 		json.Unmarshal(body, &m)
-		if m.ClientMsgID != want {
-			t.Fatalf("got %q, want %q", m.ClientMsgID, want)
+		if m.Items[0].ClientMsgID != want {
+			t.Fatalf("got %q, want %q", m.Items[0].ClientMsgID, want)
 		}
 	}
 	if _, _, err := ReadFrame(&buf); err != io.EOF {
@@ -60,7 +60,7 @@ func TestTwoFramesInOneRead(t *testing.T) {
 func TestPeerClosesMidFrame(t *testing.T) {
 	client, server := net.Pipe()
 	var buf bytes.Buffer
-	WriteFrame(&buf, Send, SendMsg{ConvID: 1, ClientMsgID: "x", Body: "cut off"})
+	WriteFrame(&buf, SendBatch, SendBatchMsg{ConvID: 1, Items: []SendItem{{ClientMsgID: "x", Body: "cut off"}}})
 	go func() {
 		client.Write(buf.Bytes()[:buf.Len()/2])
 		client.Close()

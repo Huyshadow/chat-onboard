@@ -40,8 +40,8 @@ func postSigned(t *testing.T, base, path, user, device string, in any) int {
 func TestCoreRefusesUnsignedIdentity(t *testing.T) {
 	e := newEnv(t)
 	srv, _, _ := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.AuthSecret = testSecret })
-	send := proto.SendMsg{ConvID: 1, ClientMsgID: "u-1", Body: "hi"}
-	if code := post(t, srv.URL, "/send", "alice", "phone", send, nil); code != http.StatusUnauthorized {
+	send := proto.SendBatchMsg{ConvID: 1, Items: []proto.SendItem{{ClientMsgID: "u-1", Body: "hi"}}}
+	if code := post(t, srv.URL, "/send_batch", "alice", "phone", send, nil); code != http.StatusUnauthorized {
 		t.Fatalf("unsigned send = %d, want 401", code)
 	}
 	if code := post(t, srv.URL, "/read", "alice", "phone", proto.ReadMsg{ConvID: 1}, nil); code != http.StatusUnauthorized {
@@ -50,7 +50,7 @@ func TestCoreRefusesUnsignedIdentity(t *testing.T) {
 	if code := post(t, srv.URL, "/hello", "alice", "phone", struct{}{}, nil); code != http.StatusUnauthorized {
 		t.Fatalf("unsigned hello = %d, want 401", code)
 	}
-	if code := postSigned(t, srv.URL, "/send", "alice", "phone", send); code != http.StatusOK {
+	if code := postSigned(t, srv.URL, "/send_batch", "alice", "phone", send); code != http.StatusOK {
 		t.Fatalf("signed send = %d, want 200", code)
 	}
 }
@@ -66,7 +66,7 @@ func TestForwardIsResigned(t *testing.T) {
 	srv2, leases2, _ := e.startCoreConf(t, "core-2", on)
 	leases1.Tick(ctx)
 	leases2.Tick(ctx)
-	if code := postSigned(t, srv2.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-1", Body: "hi"}); code != http.StatusOK {
+	if code := postSigned(t, srv2.URL, "/send_batch", "alice", "phone", proto.SendBatchMsg{ConvID: 1, Items: []proto.SendItem{{ClientMsgID: "f-1", Body: "hi"}}}); code != http.StatusOK {
 		t.Fatalf("forwarded signed send = %d, want 200", code)
 	}
 	if _, owns := leases2.Epoch(conversation.PartitionOf(1)); owns {

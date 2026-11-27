@@ -668,6 +668,18 @@ func queryStrings(t *testing.T, q string, args ...any) []string {
 	return out
 }
 
+// inBurstOrder fails unless bodies are exactly "burst 1/n", "burst 2/n", … (zcli's burst command):
+// every message of the burst committed once, in typing order.
+func inBurstOrder(t *testing.T, what string, bodies []string) {
+	t.Helper()
+	for i, b := range bodies {
+		var k, n int
+		if _, err := fmt.Sscanf(b, "burst %d/%d", &k, &n); err != nil || k != i+1 || n != len(bodies) {
+			t.Fatalf("%s is not burst 1..%d in order: position %d holds %q", what, len(bodies), i+1, b)
+		}
+	}
+}
+
 // dense fails unless xs is exactly 1, 2, …, len(xs).
 func dense(t *testing.T, what string, xs []int64) {
 	t.Helper()

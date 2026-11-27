@@ -2,8 +2,6 @@ package application
 
 import (
 	"sync"
-
-	"github.com/google/uuid"
 )
 
 // Verdict is what the client decides about an incoming seq for a conversation.
@@ -36,8 +34,6 @@ type State struct {
 	saveMu  sync.Mutex // serializes Save: two writers on one .tmp file would interleave
 	Cursors map[int64]int64
 	Outbox  []PendingMessage
-	DevSeqs map[int64]int64 // conv → last dev_seq handed out in this incarnation
-	Inc     string          // this state file's incarnation (random, never reused)
 	// Pts (v5, spec §6.1) is how far this device has applied its user's update log: every update
 	// up to Pts is in Cursors. HELLO carries it, and getDifference starts from it.
 	Pts int64
@@ -50,39 +46,11 @@ func LoadState(s StateStore) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &State{store: s, Cursors: snap.Cursors, Outbox: snap.Outbox, DevSeqs: snap.DevSeqs, Inc: snap.Inc, Pts: snap.Pts}
+	st := &State{store: s, Cursors: snap.Cursors, Outbox: snap.Outbox, Pts: snap.Pts}
 	if st.Cursors == nil {
 		st.Cursors = map[int64]int64{}
 	}
-	if st.DevSeqs == nil {
-		st.DevSeqs = map[int64]int64{}
-	}
-	if st.Inc == "" {
-		st.startIncarnation()
-	}
 	return st, nil
-}
-
-// startIncarnation gives this state a fresh incarnation and numbers any pending messages from 1
-// within it, in queue order.
-//
-// Why a new incarnation instead of continuing the old count: the old count is exactly what was
-// lost. Guessing it from the server's "expect" is unsafe while a window of old-numbered copies
-// is in flight, because one of them can match the server's counter by chance and commit ahead
-// of messages typed before it (review 2, finding #1). A new incarnation has its own count on
-// the server, starting at 1, so there is nothing to guess.
-//
-// It also upgrades M1 state files, whose outbox entries have dev_seq 0 (finding #2): numbering
-// them keeps them inside the ordering check instead of letting newer messages overtake them.
-// A pending message that was in fact already committed is still caught by dedupe (by id).
-func (s *State) startIncarnation() {
-	s.Inc = uuid.NewString()
-	s.DevSeqs = map[int64]int64{}
-	for i := range s.Outbox {
-		m := &s.Outbox[i]
-		s.DevSeqs[m.ConvID]++
-		m.DevSeq, m.Inc = s.DevSeqs[m.ConvID], s.Inc
-	}
 }
 
 // GetPts returns how far the device has applied its update log.
@@ -141,18 +109,12 @@ func (s *State) SkipTo(conv, seq int64) {
 	}
 }
 
-// Enqueue numbers a message with the conversation's next dev_seq and appends it to the
-// outbox. The caller saves right after, BEFORE writing the message to the socket: if we crash
-// in between, the message is resent on the next start with the same id and dev_seq.
-// The counter lives in the same file as the outbox, so they can never disagree after a crash.
+// Enqueue appends a message to the outbox. The caller saves right after, BEFORE writing the
+// message to the socket: if we crash in between, the message is resent on the next start with the
+// same id (v6: no dev_seq; the server dedupes by client_msg_id).
 func (s *State) Enqueue(m PendingMessage) PendingMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if m.DevSeq == 0 {
-		s.DevSeqs[m.ConvID]++
-		m.DevSeq = s.DevSeqs[m.ConvID]
-	}
-	m.Inc = s.Inc
 	s.Outbox = append(s.Outbox, m)
 	return m
 }
@@ -168,22 +130,6 @@ func (s *State) Pending(conv int64) []PendingMessage {
 		}
 	}
 	return out
-}
-
-// Renumber gives the conversation's pending messages consecutive dev_seqs starting at from,
-// in queue order, and moves the counter to the last one. Used to close a hole left by a
-// message the server refused for good (see Client.onSendFailed).
-func (s *State) Renumber(conv, from int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := from
-	for i := range s.Outbox {
-		if s.Outbox[i].ConvID == conv {
-			s.Outbox[i].DevSeq = next
-			next++
-		}
-	}
-	s.DevSeqs[conv] = next - 1
 }
 
 // Ack removes a message from the outbox and reports whether it was there. An ACK for an id we
@@ -212,7 +158,7 @@ func (s *State) Head(conv int64) (PendingMessage, bool) {
 	return PendingMessage{}, false
 }
 
-// Find returns a pending message by id (used to resend it after a "retry" error).
+// Find returns a pending message by id.
 func (s *State) Find(id string) (PendingMessage, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -244,12 +190,9 @@ func (s *State) PendingConvs() []int64 {
 func (s *State) snapshot() StateSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snap := StateSnapshot{Inc: s.Inc, Pts: s.Pts, Cursors: make(map[int64]int64, len(s.Cursors)), DevSeqs: make(map[int64]int64, len(s.DevSeqs))}
+	snap := StateSnapshot{Pts: s.Pts, Cursors: make(map[int64]int64, len(s.Cursors))}
 	for k, v := range s.Cursors {
 		snap.Cursors[k] = v
-	}
-	for k, v := range s.DevSeqs {
-		snap.DevSeqs[k] = v
 	}
 	if s.Outbox != nil {
 		snap.Outbox = append([]PendingMessage{}, s.Outbox...)
@@ -276,8 +219,7 @@ func (s *State) Save() error {
 // file or the new one), but a power cut may lose the latest version. Right for changes whose loss
 // is harmless (handbook ch05: pick your rung of the durability ladder per piece of data):
 //   - a cursor that moved forward: losing it means a re-SYNC, the client drops repeated seqs;
-//   - an ACKed message removed from the outbox: losing that means one resend, which dedupe answers;
-//   - a renumbered queue: the server answers out_of_order again and the client renumbers again.
+//   - an ACKed message removed from the outbox: losing that means one resend, which dedupe answers.
 //
 // Only ADDING to the outbox needs Save: a message the UI showed as pending must survive. Using
 // fsync for everything made a 100-message burst trickle at disk-flush speed (F_FULLFSYNC on

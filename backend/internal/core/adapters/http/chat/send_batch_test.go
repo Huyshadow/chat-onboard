@@ -129,3 +129,43 @@ func postHeader(t *testing.T, base, path, user, device, key, value string, in, o
 	}
 	return resp.StatusCode
 }
+
+// sendStatus is the HTTP status the pre-v6 one-message POST /send gave each outcome. The tests
+// written against /send keep their assertions through postSend: a v6 verdict is an item of a 200
+// ACK_BATCH, and this table names the same outcome the way those tests did.
+var sendStatus = map[string]int{
+	proto.CodeForbidden: http.StatusForbidden, proto.CodeUserDisabled: http.StatusForbidden,
+	proto.CodeDeviceRevoked: http.StatusForbidden, proto.CodeNotAllowed: http.StatusConflict,
+	proto.CodeBadRequest: http.StatusBadRequest, proto.CodeIDReused: http.StatusBadRequest,
+	proto.CodeAttachmentUnusable: http.StatusBadRequest,
+}
+
+// postSend sends one message to conv as a SEND_BATCH of one, fills ack (when not nil) with its
+// verdict, and returns the status /send used to give it (sendStatus; 503 for a batch "retry").
+func postSend(t *testing.T, base, user, device string, conv int64, it proto.SendItem, ack *proto.AckItem) int {
+	t.Helper()
+	code, _ := postSendErr(t, base, user, device, conv, it, ack)
+	return code
+}
+
+// postSendErr is postSend that also returns the refusal's code as an ErrorMsg.
+func postSendErr(t *testing.T, base, user, device string, conv int64, it proto.SendItem, ack *proto.AckItem) (int, proto.ErrorMsg) {
+	t.Helper()
+	var res proto.AckBatchMsg
+	code := post(t, base, "/send_batch", user, device, proto.SendBatchMsg{ConvID: conv, Items: []proto.SendItem{it}}, &res)
+	switch {
+	case code != http.StatusOK:
+		return code, proto.ErrorMsg{Code: proto.CodeBadRequest}
+	case res.Status == proto.BatchRetry:
+		return http.StatusServiceUnavailable, proto.ErrorMsg{Code: proto.CodeRetry}
+	case len(res.Items) != 1:
+		t.Fatalf("ACK_BATCH %+v, want one item", res)
+	}
+	if ack != nil {
+		*ack = res.Items[0]
+	}
+	if res.Items[0].Status == proto.AckRejected {
+		return sendStatus[res.Items[0].Code], proto.ErrorMsg{Code: res.Items[0].Code, Ref: res.Items[0].ClientMsgID}
+	}
+	return http.StatusOK, proto.ErrorMsg{}
+}

@@ -1,0 +1,1 @@
+{"cursors":{"7":2},"outbox":[{"conv_id":7,"client_msg_id":"pending-1","body":"","sealed":"AAH/"},{"conv_id":8,"client_msg_id":"pending-2","body":"file","attachment":{"media_id":"m-1","name":"a.txt","size":3,"mime":"text/plain","sha256":"abc"}},{"conv_id":7,"client_msg_id":"pending-3","body":"","kind":"recall","ref_seq":1}]}

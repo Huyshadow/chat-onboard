@@ -204,10 +204,11 @@ func TestSendSealedFileHidesNameAndBytes(t *testing.T) {
 			t.Fatalf("server stored plaintext in %s", f)
 		}
 	}
-	wire := proto.SendMsg{ConvID: m.ConvID, ClientMsgID: m.ClientMsgID, Body: m.Body, DevSeq: m.DevSeq, Inc: m.Inc, Sealed: m.Sealed,
-		Attachment: &proto.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}}
-	if code := s.Post(t, "/send", "alice", "phone", wire, nil); code != 200 {
-		t.Fatalf("send = %d", code)
+	wire := proto.SendBatchMsg{ConvID: m.ConvID, Items: []proto.SendItem{{ClientMsgID: m.ClientMsgID, Body: m.Body, Sealed: m.Sealed,
+		Attachment: &proto.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}}}}
+	var ack proto.AckBatchMsg
+	if code := s.Post(t, "/send_batch", "alice", "phone", wire, &ack); code != 200 || len(ack.Items) != 1 || ack.Items[0].Status != proto.AckOK {
+		t.Fatalf("send = %d %+v", code, ack)
 	}
 	pt, err := bobKeys.Open(ctx, e2estack.AsChat(s.History(t, "bob", 1)[0]))
 	if err != nil {

@@ -27,7 +27,7 @@ func TestEngineAppliesInPtsOrder(t *testing.T) {
 		t.Fatalf("output = %q, want first then second", got)
 	}
 	e.Handle(Pushed{Updates: []chat.Update{msgUpdate(2, 1, 2, "second-again")}})
-	e.Handle(Accepted{ClientMsgID: "x", ConvID: 1, Seq: 3, Pts: 3, PtsCount: 1})
+	e.Handle(AckBatch{ConvID: 1, Items: []AckItem{{ClientMsgID: "x", Status: AckOK, ServerID: 3, Pts: 3, PtsCount: 1}}})
 	e.Handle(Pushed{Updates: []chat.Update{msgUpdate(4, 1, 4, "fourth")}})
 	if strings.Contains(out.String(), "second-again") || !strings.Contains(out.String(), "fourth") {
 		t.Fatalf("output = %q, want the redelivery dropped and pts 4 applied after my ACK at 3", out.String())

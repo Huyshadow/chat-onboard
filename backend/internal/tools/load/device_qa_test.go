@@ -16,45 +16,44 @@ func qaDevice() *device {
 	return newDevice(r, 0)
 }
 
-// A final refusal (forbidden, bad_request) must drop the send for good and count it as failed.
-// If it stayed pending, the device would resend a message the server will never accept on every
-// reconnect, and the run would never drain. An ERROR with no ref is not about any send (DeskFlow
-// reads it as "catch-up failed") and must not touch the counters.
-func TestOnErrorFinalCodeFailsTheSend(t *testing.T) {
+// A final refusal (rejected item: forbidden, bad_request, …) must drop the send for good and count
+// it as failed. If it stayed pending, the device would resend a message the server will never
+// accept on every reconnect, and the run would never drain. A verdict for an unknown send must not
+// touch the counters.
+func TestAckBatchRejectedFailsTheSend(t *testing.T) {
 	d := qaDevice()
-	d.pending["c1"] = &outMsg{cmid: "c1", step: 0}
-	d.onError(proto.ErrorMsg{Code: proto.CodeForbidden})
+	m := &outMsg{cmid: "c1", step: 0}
+	d.pending["c1"], d.order, d.inflight = m, []*outMsg{m}, []*outMsg{m}
+	d.onAckBatch(proto.AckBatchMsg{Items: []proto.AckItem{{ClientMsgID: "nope", Status: proto.AckRejected, Code: proto.CodeForbidden}}}, time.Now())
 	if len(d.pending) != 1 || d.r.failed.Load() != 0 {
-		t.Fatal("a ref-less ERROR changed state")
+		t.Fatal("a verdict for an unknown send changed state")
 	}
-	d.onError(proto.ErrorMsg{Code: proto.CodeForbidden, Ref: "nope"})
-	if len(d.pending) != 1 || d.r.failed.Load() != 0 {
-		t.Fatal("an ERROR for an unknown send changed state")
-	}
-	d.onError(proto.ErrorMsg{Code: proto.CodeForbidden, Ref: "c1"})
-	if len(d.pending) != 0 || d.r.failed.Load() != 1 || d.r.steps[0].errors[proto.CodeForbidden] != 1 {
-		t.Fatalf("pending %d failed %d errors %v", len(d.pending), d.r.failed.Load(), d.r.steps[0].errors)
+	d.inflight = []*outMsg{m}
+	d.onAckBatch(proto.AckBatchMsg{Items: []proto.AckItem{{ClientMsgID: "c1", Status: proto.AckRejected, Code: proto.CodeForbidden}}}, time.Now())
+	if len(d.pending) != 0 || len(d.order) != 0 || d.r.failed.Load() != 1 || d.r.steps[0].errors[proto.CodeForbidden] != 1 {
+		t.Fatalf("pending %d order %d failed %d errors %v", len(d.pending), len(d.order), d.r.failed.Load(), d.r.steps[0].errors)
 	}
 }
 
-// "retry" committed nothing, so the send stays pending and goes out AGAIN after zcli's backoff
+// "retry" committed nothing, so the batch stays pending and goes out AGAIN after zcli's backoff
 // (not at once: the first version resent immediately and measured its own retry storm). The
 // resend must be the same client_msg_id, or the server could not dedupe it.
-func TestOnErrorRetryResendsAfterBackoff(t *testing.T) {
+func TestAckBatchRetryResendsAfterBackoff(t *testing.T) {
 	d := qaDevice()
 	srv, cli := net.Pipe()
 	defer srv.Close()
 	defer cli.Close()
-	d.conn = cli
-	d.pending["c1"] = &outMsg{cmid: "c1", step: 0}
+	d.conn, d.online = cli, true
+	m := &outMsg{cmid: "c1", step: 0}
+	d.pending["c1"], d.order, d.inflight = m, []*outMsg{m}, []*outMsg{m}
 	start := time.Now()
-	d.onError(proto.ErrorMsg{Code: proto.CodeRetry, Ref: "c1"})
+	d.onAckBatch(proto.AckBatchMsg{Status: proto.BatchRetry}, time.Now())
 	if d.pending["c1"] == nil || d.pending["c1"].retries != 1 || d.r.failed.Load() != 0 {
-		t.Fatal("a retryable ERROR dropped the send")
+		t.Fatal("a retry answer dropped the send")
 	}
 	srv.SetReadDeadline(time.Now().Add(3 * time.Second))
 	typ, body, err := proto.ReadFrame(srv)
-	if err != nil || typ != proto.Send || !strings.Contains(string(body), `"c1"`) {
+	if err != nil || typ != proto.SendBatch || !strings.Contains(string(body), `"c1"`) {
 		t.Fatalf("resend = %v %s %v", typ, body, err)
 	}
 	if time.Since(start) < 400*time.Millisecond {

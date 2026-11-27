@@ -69,9 +69,7 @@ func TestAckCarriesPts(t *testing.T) {
 	bob := dial(t, addr, "bob", "pc")
 
 	for i, cmid := range []string{"p-1", "p-2"} {
-		alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: cmid, Body: "hi"})
-		var ack proto.AckMsg
-		alice.expect(proto.Ack, &ack)
+		ack := alice.sendOne(1, proto.SendItem{ClientMsgID: cmid, Body: "hi"})
 		if ack.Pts != int64(i+1) || ack.PtsCount != 1 || ack.ServerID != int64(i+1) {
 			t.Fatalf("ack %d = %+v, want pts %d count 1", i, ack, i+1)
 		}
@@ -82,10 +80,8 @@ func TestAckCarriesPts(t *testing.T) {
 		t.Fatalf("bob updates = %+v, want message updates at pts 1, 2", got)
 	}
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "p-1", Body: "hi"})
-	var dup proto.AckMsg
-	alice.expect(proto.Ack, &dup)
-	if dup.Pts != 1 || dup.PtsCount != 1 || dup.ServerID != 1 {
+	dup := alice.sendOne(1, proto.SendItem{ClientMsgID: "p-1", Body: "hi"})
+	if dup.Status != proto.AckDup || dup.Pts != 1 || dup.PtsCount != 1 || dup.ServerID != 1 {
 		t.Fatalf("duplicate ack = %+v, want the original pts 1", dup)
 	}
 }
@@ -140,8 +136,7 @@ func TestHelloOKCarriesClock(t *testing.T) {
 		t.Fatalf("last_client_msg_id = %q before any send", ok.LastClientMsgID)
 	}
 	for _, cmid := range []string{"id-1", "id-2"} {
-		alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: cmid, Body: "x"})
-		alice.expect(proto.Ack, &proto.AckMsg{})
+		alice.sendOne(1, proto.SendItem{ClientMsgID: cmid, Body: "x"})
 	}
 	_, again := dialPts(t, addr, "alice", "phone", 2)
 	if again.LastClientMsgID != "id-2" {
@@ -159,21 +154,18 @@ func TestHelloOKCarriesClock(t *testing.T) {
 func TestIDReusedOnOtherConv(t *testing.T) {
 	addr := startStack(t)
 	alice := dial(t, addr, "alice", "phone")
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "same", Body: "x"})
-	alice.expect(proto.Ack, &proto.AckMsg{})
-	alice.write(proto.Send, proto.SendMsg{ConvID: 2, ClientMsgID: "same", Body: "y"})
-	var e proto.ErrorMsg
-	alice.expect(proto.Error, &e)
-	if e.Code != proto.CodeIDReused || e.Ref != "same" {
-		t.Fatalf("ERROR = %+v, want id_reused for ref same", e)
+	if a := alice.sendOne(1, proto.SendItem{ClientMsgID: "same", Body: "x"}); a.Status != proto.AckOK {
+		t.Fatalf("first = %+v, want ok", a)
 	}
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "same", Body: "other text"})
-	alice.expect(proto.Error, &e)
-	if e.Code != proto.CodeIDReused || e.Ref != "same" {
-		t.Fatalf("same conv, other body: ERROR = %+v, want id_reused for ref same", e)
+	if e := alice.sendOne(2, proto.SendItem{ClientMsgID: "same", Body: "y"}); e.Status != proto.AckRejected || e.Code != proto.CodeIDReused || e.ClientMsgID != "same" {
+		t.Fatalf("verdict = %+v, want rejected id_reused for same", e)
 	}
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "same", Body: "x"})
-	alice.expect(proto.Ack, &proto.AckMsg{})
+	if e := alice.sendOne(1, proto.SendItem{ClientMsgID: "same", Body: "other text"}); e.Status != proto.AckRejected || e.Code != proto.CodeIDReused {
+		t.Fatalf("same conv, other body: %+v, want rejected id_reused", e)
+	}
+	if a := alice.sendOne(1, proto.SendItem{ClientMsgID: "same", Body: "x"}); a.Status != proto.AckDup {
+		t.Fatalf("identical retry = %+v, want dup", a)
+	}
 }
 
 // TestHelloOKHighestID (spec §10 F3): last_client_msg_id is the device's HIGHEST accepted id, not
@@ -183,16 +175,14 @@ func TestHelloOKHighestID(t *testing.T) {
 	addr := startStack(t)
 	alice := dial(t, addr, "alice", "phone")
 	for _, cmid := range []string{"b-2", "a-1"} {
-		alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: cmid, Body: "x"})
-		alice.expect(proto.Ack, &proto.AckMsg{})
+		alice.sendOne(1, proto.SendItem{ClientMsgID: cmid, Body: "x"})
 	}
 	if _, ok := dialPts(t, addr, "alice", "phone", 2); ok.LastClientMsgID != "b-2" {
 		t.Fatalf("last_client_msg_id = %q, want the highest, b-2 (a-1 is the most recent)", ok.LastClientMsgID)
 	}
 	laptop := dial(t, addr, "alice", "laptop")
 	for _, cmid := range []string{"10", "9"} {
-		laptop.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: cmid, Body: "x"})
-		laptop.expect(proto.Ack, &proto.AckMsg{})
+		laptop.sendOne(1, proto.SendItem{ClientMsgID: cmid, Body: "x"})
 	}
 	if _, ok := dialPts(t, addr, "alice", "laptop", 0); ok.LastClientMsgID != "10" {
 		t.Fatalf("last_client_msg_id = %q, want 10 (a number, not the byte-wise highest 9)", ok.LastClientMsgID)
@@ -205,11 +195,9 @@ func TestHelloOKHighestID(t *testing.T) {
 func TestHelloPtsAheadOfServer(t *testing.T) {
 	addr := startStack(t)
 	alice := dial(t, addr, "alice", "phone")
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "a-1", Body: "one"})
-	alice.expect(proto.Ack, &proto.AckMsg{})
+	alice.sendOne(1, proto.SendItem{ClientMsgID: "a-1", Body: "one"})
 	bob, _ := dialPts(t, addr, "bob", "pc", 500)
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "a-2", Body: "two"})
-	alice.expect(proto.Ack, &proto.AckMsg{})
+	alice.sendOne(1, proto.SendItem{ClientMsgID: "a-2", Body: "two"})
 	got := bob.readUpdates(1, 3*time.Second)
 	if len(got) != 1 || got[0].Pts != 2 || got[0].Message == nil || got[0].Message.Body != "two" {
 		t.Fatalf("bob (HELLO pts 500, server pts 1) got %+v, want the update at pts 2", got)
@@ -320,7 +308,7 @@ func TestTwoCoresTwoConvsInOrder(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range n {
-				proto.WriteFrame(s.c.conn, proto.Send, proto.SendMsg{ConvID: s.conv, ClientMsgID: fmt.Sprintf("%d-%d", s.conv, i), Body: "x"})
+				proto.WriteFrame(s.c.conn, proto.SendBatch, proto.SendBatchMsg{ConvID: s.conv, Items: []proto.SendItem{{ClientMsgID: fmt.Sprintf("%d-%d", s.conv, i), Body: "x"}}})
 			}
 		}()
 	}
@@ -367,10 +355,8 @@ func TestCoreKilledAfterCommitDeliveredOnce(t *testing.T) {
 	bob, _ := dialPts(t, cl.addr, "bob", "pc", 0)
 	alice := dial(t, cl.addr, "alice", "phone")
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "lost-fanout", Body: "a"})
-	alice.expect(proto.Ack, &proto.AckMsg{})
-	alice.write(proto.Send, proto.SendMsg{ConvID: 2, ClientMsgID: "kept-row", Body: "b"})
-	alice.expect(proto.Ack, &proto.AckMsg{})
+	alice.sendOne(1, proto.SendItem{ClientMsgID: "lost-fanout", Body: "a"})
+	alice.sendOne(2, proto.SendItem{ClientMsgID: "kept-row", Body: "b"})
 
 	go corewire.NewSweeper(cl.st, cl.cores[1].Fanout(), appdelivery.StaleAfter).Run(ctx)
 

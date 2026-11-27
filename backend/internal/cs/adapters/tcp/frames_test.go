@@ -141,10 +141,10 @@ func TestEventSeqOnAckAndPush(t *testing.T) {
 	alice := dial(t, st, "alice", "phone")
 	bob := dial(t, st, "bob", "laptop")
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi"})
+	alice.write(proto.SendBatch, proto.SendBatchMsg{ConvID: 1, Items: []proto.SendItem{{ClientMsgID: "c-1", Body: "hi"}}})
 	typ, body := alice.raw()
-	var ack proto.AckMsg
-	if typ != proto.Ack || json.Unmarshal(body, &ack) != nil || ack.EventSeq != 1 {
+	var ack proto.AckBatchMsg
+	if typ != proto.AckBatch || json.Unmarshal(body, &ack) != nil || len(ack.Items) != 1 || ack.Items[0].EventSeq != 1 {
 		t.Fatalf("ACK = %v %s, want event_seq 1", typ, body)
 	}
 	got := bob.readUpdates(1, 3*time.Second)
@@ -162,9 +162,7 @@ func TestReactEventFansOutLive(t *testing.T) {
 	alice := dial(t, st, "alice", "phone")
 	bob := dial(t, st, "bob", "laptop")
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi"})
-	var ack proto.AckMsg
-	alice.expect(proto.Ack, &ack)
+	ack := alice.sendOne(1, proto.SendItem{ClientMsgID: "c-1", Body: "hi"})
 	if got := bob.readUpdates(1, 3*time.Second); len(got) != 1 {
 		t.Fatalf("bob got %+v, want the message", got)
 	}
