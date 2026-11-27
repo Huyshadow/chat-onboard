@@ -31,3 +31,10 @@ export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 /** Collect message writes for one durable transaction. */
 export const DAL_WRITE_MAX_ITEMS = 50;
 export const DAL_WRITE_MAX_DELAY_MS = 5;
+
+/** SEND_BATCH limits and online retry policy. */
+export const BATCH_MAX = 12;
+export const BATCH_BYTES = 65_536;
+export const ACK_TIMEOUT_MS = 10_000;
+export const RESEND_LADDER = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+export const MAX_FAILS = 5;
