@@ -8,6 +8,7 @@ export const FrameType = {
   HelloOK: 2,
   Ping: 3,
   Pong: 4,
+  // Reserved on the v6 wire; transitional fixtures still use the old numbers.
   Send: 5,
   Ack: 6,
   Deliver: 7,
@@ -33,6 +34,9 @@ export const FrameType = {
   // v5 (v1/1, spec §6.1): pushes of my update log, and "pushes were dropped, call getDifference".
   MsgBatch: 25,
   SyncNeeded: 26,
+  // v6: one conversation per batch, with an ordered verdict for each item.
+  SendBatch: 27,
+  AckBatch: 28,
 } as const;
 export type FrameType = (typeof FrameType)[keyof typeof FrameType];
 

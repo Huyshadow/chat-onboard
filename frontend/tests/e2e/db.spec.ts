@@ -3,7 +3,6 @@ import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { FrameType } from '../../src/chat/adapters/server/frame';
 import { fakeServer } from '../helpers/fake-cs';
 import { chatPid, collectLogs, dbPid, launchApp, signInDesktop, type DesktopWindow } from './helpers';
 import { SCHEMA_VERSION } from '../../src/db/adapters/sqlite/schema';
@@ -271,7 +270,7 @@ test.describe('DB process', () => {
     await two.page.getByRole('button', { name: /Conversation 1/ }).click();
     await expect(two.page.getByTestId('chat-message')).toHaveText([/chào bob/]);
     expect(history.get(1)!.map((m) => m.body)).toEqual(['chào bob']);
-    expect(second.received.filter((f) => f.type === FrameType.Send)).toEqual([]);
+    expect(second.sentItems).toEqual([]);
 
     await two.app.close();
     await second.close();

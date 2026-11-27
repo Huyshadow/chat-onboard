@@ -12,6 +12,7 @@ import { createPortAsk } from '../../helpers/port-ask';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
+import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { fakeDifference, memorySync, pushOf } from '../../helpers/memory-sync';
 
 const CID = '99999999-0000-4000-8000-000000000001';
@@ -69,7 +70,10 @@ function setup(opts: { now?: () => number; store?: ReturnType<typeof memoryStore
       return { ...made, reconnectNow: vi.fn(), send: (type, payload) => (sent.push({ type, payload }), true) };
     },
   });
-  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const settle = async () => {
+    // Port dispatch can schedule a coalesced SEND_BATCH while settling the command.
+    for (let i = 0; i < 2; i++) await new Promise((r) => setTimeout(r, 0));
+  };
   const replies = () => posts.filter((p): p is Extract<FromChat, { type: 'reply' }> => p.type === 'reply');
   const start = async (dal = fakeDalPort()) => {
     runtime.handle({ type: 'dalPort', portId: DAL_PORT_ID }, [dal.end]);
@@ -290,7 +294,7 @@ describe('chat runtime', () => {
 describe('chat runtime client ids', () => {
   const send = (t: ReturnType<typeof setup>, requestId: string, requestKey = KEY) =>
     t.ask(requestId, { op: 'send', convId: 1, body: 'hi', requestKey });
-  const sends = (t: ReturnType<typeof setup>) => t.sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload as { client_msg_id: string });
+  const sends = (t: ReturnType<typeof setup>) => sendItemsOf(t.sent);
 
   it('mints the client id from the server clock it learned from a delivered message', async () => {
     let now = 1_000;
@@ -369,7 +373,7 @@ describe('chat runtime client ids', () => {
     await t.settle();
     failApply = true;
     failSave = true;
-    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv-1', conv_id: 1, server_id: 1, ts: 5_010, pts: 1, pts_count: 1 });
+    t.client().engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: '5000', server_msg_id: 'srv-1', server_id: 1, ts: 5_010, pts: 1, pts_count: 1 }));
     await t.settle();
     // Neither the row nor the outbox removal reached the disk, and pts did not move past it.
     expect(disk.outbox.has('5000')).toBe(true);
@@ -397,7 +401,7 @@ describe('chat runtime client ids', () => {
     await t.start();
     send(t, 'a');
     await t.settle();
-    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, server_id: 1, ts: 5_010 });
+    t.client().engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: '5000', server_msg_id: 'srv', server_id: 1, ts: 5_010 }));
     send(t, 'b');
     await t.settle();
     expect((t.replies()[1]!.data as { clientMsgId: string }).clientMsgId).toBe('5000');
@@ -443,13 +447,11 @@ describe('chat runtime send stages', () => {
     await t.start();
     t.ask('r', { op: 'send', convId: 1, body: 'secret words', requestKey: KEY });
     await t.settle();
-    t.client().engine.handle(FrameType.Ack, { client_msg_id: '5000', server_msg_id: 'srv', conv_id: 1, server_id: 3, ts: 5_010 });
+    t.client().engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: '5000', server_msg_id: 'srv', server_id: 3, ts: 5_010 }));
     const stages = t.logs().filter((l) => l.event === 'chat.send_stage');
-    expect(stages.map((l) => [l.clientMsgId, l.stage])).toEqual([
-      ['5000', 'transmit'],
-      ['5000', 'saved'],
-      ['5000', 'acked'],
-    ]);
+    expect(stages.map((l) => l.clientMsgId)).toEqual(['5000', '5000', '5000']);
+    expect(stages.slice(0, -1).map((l) => l.stage).sort()).toEqual(['saved', 'transmit']);
+    expect(stages.at(-1)?.stage).toBe('acked');
     expect(JSON.stringify(t.logs())).not.toContain('secret words');
   });
 });
@@ -496,7 +498,7 @@ describe('chat runtime renderer port', () => {
     p.request('q1', 'chat:send', { convId: 1, body: '   ', requestKey: KEY });
     await t.settle();
     expect(p.replies[0]!.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
-    expect(t.sent.filter((s) => s.type === FrameType.Send)).toEqual([]);
+    expect(sendItemsOf(t.sent)).toEqual([]);
   });
 
   it.each(['chat:attach', 'mediaInfo'])('refuses %s on the port: it is not a channel the chat port serves', async (channel) => {
@@ -509,7 +511,7 @@ describe('chat runtime renderer port', () => {
     expect(p.replies).toEqual([
       { id: 'q1', result: { ok: false, error: { code: 'E_VALIDATION', message: 'Unknown channel', retryable: false }, correlationId: CID } },
     ]);
-    expect(t.sent.filter((s) => s.type === FrameType.Send)).toEqual([]);
+    expect(sendItemsOf(t.sent)).toEqual([]);
   });
 
   it('answers not-configured before start, like the IPC path', async () => {
@@ -532,7 +534,7 @@ describe('chat runtime renderer port', () => {
     await t.settle();
     const viaPort = (p.replies[0]!.result as { data: { clientMsgId: string } }).data.clientMsgId;
     expect(t.replies()[0]!.data).toEqual({ clientMsgId: viaPort });
-    expect(t.sent.filter((s) => s.type === FrameType.Send)).toHaveLength(1);
+    expect(sendItemsOf(t.sent)).toHaveLength(1);
   });
 
   it('port and IPC requests share one queue: an IPC send after a port send sees its outbox entry', async () => {

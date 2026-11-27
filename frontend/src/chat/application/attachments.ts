@@ -1,7 +1,7 @@
 import { backoffDelay } from './backoff';
 import type { AttachmentDeps, AttachmentUpload } from './attachment-ports';
 
-export const MAX_ATTACHMENT_RETRIES = 8;
+export const MAX_ATTACHMENT_RETRIES = 4;
 const PROGRESS_INTERVAL_MS = 100;
 
 export interface AttachmentCoordinator {

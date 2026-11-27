@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_CHAT_BODY } from '@shared/limits';
+import { BATCH_MAX, MAX_CHAT_BODY } from '@shared/limits';
 import { ConvId, Sha256Hex } from '@shared/ipc/primitives';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import { FrameType } from './frame';
@@ -13,9 +13,10 @@ import { FrameType } from './frame';
 // (end-to-end encrypted) messages too, which this client cannot open: messageFromWire shows a placeholder.
 // v5 (v1/1, spec §6.1): per-user pts. HELLO carries the client's pts, HELLO_OK the server clock and this device's
 // highest accepted client_msg_id (F3), ACK the sender's pts; pushes are MSG_BATCH, a stalled socket gets SYNC_NEEDED,
-// and catch-up is GET /difference over HTTP (difference-api.ts). The server speaks v5 only: it never sends DELIVER,
+// and catch-up is GET /difference over HTTP (difference-api.ts). Since v5 it never sends DELIVER,
 // SYNC_RESULT or INBOX_RESULT, so this client has no schema for them (an unknown frame type reads as nothing).
-export const PROTOCOL_VERSION = 5;
+// v6 replaces SEND/ACK with conversation-scoped SEND_BATCH/ACK_BATCH.
+export const PROTOCOL_VERSION = 6;
 
 const Seq = z.number().int().nonnegative();
 // Refusing a frame drops the connection, and SYNC would replay the same message on every reconnect, so
@@ -29,10 +30,35 @@ export const HelloOK = z.object({
   node: z.string().max(128), media: z.string().max(256).optional(), server_ts: Ts, last_client_msg_id: z.string().max(64).optional(),
 });
 // pts/pts_count (v5): the sender's own update. Absent only when the log rows were already pruned.
+// Legacy parser retained for deterministic fixtures that still inject a single ACK.
 export const Ack = z.object({
   client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, server_id: Seq, ts: Ts, event_seq: Seq.optional(),
   pts: Seq.optional(), pts_count: Seq.optional(),
 });
+export const AckItem = z.object({
+  client_msg_id: z.string().min(1).max(64),
+  status: z.enum(['ok', 'dup', 'rejected']),
+  code: z.string().min(1).max(64).optional(),
+  server_msg_id: z.string().min(1).max(64).optional(),
+  server_id: Seq.optional(),
+  ts: Ts.optional(),
+  event_seq: Seq.optional(),
+  pts: Seq.optional(),
+  pts_count: Seq.optional(),
+});
+export type AckItem = z.infer<typeof AckItem>;
+
+// Go omits zero-value fields. In particular a deduplicated message can outlive its update-log pts.
+export const AckBatch = z.object({
+  conv_id: ConvId,
+  status: z.enum(['rate_limited', 'retry']).optional(),
+  retry_after_ms: Seq.optional(),
+  items: z.array(AckItem).min(1).max(BATCH_MAX).optional(),
+}).refine(({ status, items }) => status === undefined ? items !== undefined : items === undefined, {
+  message: 'expected either item verdicts or a batch-wide status',
+});
+export type AckBatch = z.infer<typeof AckBatch>;
+
 // The server fills size/mime/sha256 from its own record (ZL-M3 decision 9). mime is still only a label:
 // what renders inline is decided by inlineKind, never by this string.
 export const WireAttachment = z.object({
@@ -50,7 +76,7 @@ export const WireMessage = z.object({
   sender: z.string().max(64),
   sender_device: z.string().max(64).optional(),
   // v6 (spec §6.2, Ruling R12): the sender's id for the message; with sender and sender_device it keys the row, so my
-  // own row is matched and turned sent. Optional until the client speaks v6 (v1/2 Task 7).
+  // own row is matched and turned sent. Older stored messages can lack it.
   client_msg_id: z.string().min(1).max(64).optional(),
   body: Body,
   ts: Ts,
@@ -146,6 +172,7 @@ export const ReactsResult = z.object({
 export const INBOUND = {
   [FrameType.HelloOK]: HelloOK,
   [FrameType.Ack]: Ack,
+  [FrameType.AckBatch]: AckBatch,
   [FrameType.Error]: ServerError,
   [FrameType.Receipt]: Receipt,
   [FrameType.ReactAck]: ReactAck,

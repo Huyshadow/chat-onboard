@@ -10,6 +10,7 @@ export interface OutboxEntry {
   body: string;
   ts: number;
   state: UnsentStatus;
+  attempts?: number;
   attachment?: OutboxAttachment;
 }
 
@@ -27,12 +28,12 @@ export interface UnsentStorage {
 /** Ids from the clock are decimal and grow in length: shorter first, then by text. */
 export const byClientMsgId = (a: string, b: string): number => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 
-export const fromUnsentRow = ({ status, attempts: _attempts, ...rest }: UnsentRow): OutboxEntry => ({
-  ...rest, state: status, ...(rest.attachment && { attachment: { ...rest.attachment } }),
+export const fromUnsentRow = ({ status, attempts, ...rest }: UnsentRow): OutboxEntry => ({
+  ...rest, state: status, ...(attempts > 0 && { attempts }), ...(rest.attachment && { attachment: { ...rest.attachment } }),
 });
 
-export const toUnsentRow = ({ state, ...rest }: OutboxEntry): UnsentRow => ({
-  ...rest, status: state, attempts: 0, ...(rest.attachment && { attachment: { ...rest.attachment } }),
+export const toUnsentRow = ({ state, attempts = 0, ...rest }: OutboxEntry): UnsentRow => ({
+  ...rest, status: state, attempts, ...(rest.attachment && { attachment: { ...rest.attachment } }),
 });
 
 /**
@@ -45,6 +46,7 @@ export function outboxOps(before: Map<string, OutboxEntry>, after: Map<string, O
   for (const [id, entry] of after) {
     const old = before.get(id);
     if (!old || JSON.stringify(old) !== JSON.stringify(entry)) ops.push({ op: 'saveUnsent', row: toUnsentRow(entry) });
+    if (old && (old.attempts ?? 0) !== (entry.attempts ?? 0)) ops.push({ op: 'setAttempts', clientMsgId: id, attempts: entry.attempts ?? 0 });
   }
   for (const id of before.keys()) if (!after.has(id)) ops.push({ op: 'deleteUnsent', clientMsgId: id });
   return ops;

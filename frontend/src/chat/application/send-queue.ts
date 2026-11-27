@@ -9,7 +9,7 @@ export type SendOutcome =
   | { kind: 'rate_limited'; retryAfterMs: number }
   | { kind: 'retry' };
 
-type SendState = 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying';
+export type SendState = 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying';
 type Wait = 'ack' | 'rate_limit' | 'retry';
 
 export interface SendQueueDeps {
@@ -70,6 +70,7 @@ export function createSendQueue(deps: SendQueueDeps) {
   function wait(chat: ChatQueue, kind: Wait, delay: number, ready: () => void) {
     cancelWait(chat);
     const cancel = deps.schedule(() => {
+      if (chat.wait?.cancel !== cancel) return;
       delete chat.wait;
       ready();
     }, delay);
@@ -111,6 +112,7 @@ export function createSendQueue(deps: SendQueueDeps) {
       state(chat, { ack: 'sending', rate_limit: 'rate_limited', retry: 'retrying' }[chat.wait.kind] as SendState);
       return;
     }
+    chat.batch = chat.batch.filter((row) => chat.rows.has(row.clientMsgId));
     if (chat.batch.length === 0) chat.batch = takeBatch(chat);
     if (chat.batch.length === 0 || chat.batch.some((row) => held.has(row.clientMsgId))) {
       state(chat, 'idle');
@@ -133,6 +135,7 @@ export function createSendQueue(deps: SendQueueDeps) {
     const remaining: SendQueueRow[] = [];
     let maxAttempts = 0;
     for (const row of chat.batch) {
+      if (!chat.rows.has(row.clientMsgId)) continue;
       const attempts = Math.min(row.attempts + 1, MAX_FAILS);
       deps.attempts(row.clientMsgId, attempts);
       if (attempts >= MAX_FAILS) {
@@ -162,10 +165,12 @@ export function createSendQueue(deps: SendQueueDeps) {
       return;
     }
     if (chat.wait || chat.kick) return;
-    chat.kick = deps.schedule(() => {
+    const cancel = deps.schedule(() => {
+      if (chat.kick !== cancel) return;
       delete chat.kick;
       pump(chat);
     }, 0);
+    chat.kick = cancel;
   }
 
   return {
@@ -190,6 +195,16 @@ export function createSendQueue(deps: SendQueueDeps) {
       const row = chat?.rows.get(clientMsgId);
       if (!chat || row?.status !== 'uploading') return;
       chat.rows.set(clientMsgId, { ...row, status: 'pending' });
+      enqueue(chat);
+    },
+    forget(clientMsgId: string) {
+      const chat = rowsById.get(clientMsgId);
+      if (!chat) return;
+      retire(chat, clientMsgId);
+      if (chat.batch.length > 0 && chat.batch.every((row) => !chat.rows.has(row.clientMsgId))) {
+        cancelWait(chat);
+        chat.batch = [];
+      }
       enqueue(chat);
     },
     answer(convId: number, outcome: SendOutcome) {

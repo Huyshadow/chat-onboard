@@ -4,14 +4,16 @@ import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/se
 import { messageFromWire, updateFromWire } from '../../src/chat/adapters/server/engine';
 import type { DifferencePort } from '../../src/chat/application/chat-engine';
 import type { HistoryPageIn } from '../../src/chat/application/history-sync';
-import type { WireUpdate } from '../../src/chat/adapters/server/protocol';
+import { PROTOCOL_VERSION, type AckItem, type WireUpdate } from '../../src/chat/adapters/server/protocol';
+import { BATCH_MAX } from '../../src/shared/limits';
 import { listen } from './listen';
+import { sendItemsOf, type SendItem } from './send-batch';
 
 /**
- * A tiny stand-in for backend's CS at protocol v5: HELLO → HELLO_OK, SEND → ACK with the sender's pts, and pushes as
+ * A tiny stand-in for backend's CS at protocol v6: HELLO → HELLO_OK, SEND_BATCH → ACK_BATCH with the sender's pts, and pushes as
  * MSG_BATCH. Catch-up is getDifference, which the real client calls over HTTP; here `difference` answers it in process
- * from the same update log. Like backend's CS where it matters: dedupe by client_msg_id, a ref only on SEND errors,
- * and `failNext` to answer one request with a retryable failure.
+ * from the same update log. The fake dedupes by sender, device, and client_msg_id,
+ * and `failNext` can refuse one batch with a retryable failure.
  *
  * Simplifications: one update log shared by every user (all of them are members of every conversation), and pts 0
  * gets the log from the start instead of a too_far snapshot unless `tooFar` is set.
@@ -29,7 +31,7 @@ import { listen } from './listen';
  */
 type WireAttachment = { media_id: string; name: string; size: number; mime: string; sha256: string };
 /** ts: the message's server time (epoch ms); without it ts = seq. */
-type FakeMessage = { seq: number; body: string; id?: string; sender?: string; ts?: number; attachment?: WireAttachment };
+type FakeMessage = { seq: number; body: string; id?: string; sender?: string; senderDevice?: string; ts?: number; attachment?: WireAttachment };
 
 /** media: the HELLO_OK media URL. record: the media service's own record, which a SEND's attachment is filled from (ZL-M3 decision 9).
  * clock: the server's time for live ACK/MSG_BATCH ts, as backend stamps them (epoch ms); without it ts = seq. */
@@ -65,7 +67,10 @@ export function fakeServer(
   const who = new Map<net.Socket, { user: string; device: string }>();
   let httpBase: string | null = null;
   const wire = (conv: number, m: FakeMessage, ts = m.ts ?? m.seq) => ({
-    conv_id: conv, server_id: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts, ...(m.attachment && { attachment: m.attachment }),
+    conv_id: conv, server_id: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts,
+    ...(m.senderDevice && { sender_device: m.senderDevice }),
+    ...(m.id && { client_msg_id: m.id }),
+    ...(m.attachment && { attachment: m.attachment }),
   });
   // The update log: the preloaded history first (by conversation, then seq), then every new message.
   const log: WireUpdate[] = [];
@@ -203,7 +208,6 @@ export function fakeServer(
     sockets.add(sock);
     sock.on('close', () => { sockets.delete(sock); who.delete(sock); });
     sock.on('error', () => undefined);
-    let user = 'bob';
     const decoder = new FrameDecoder();
     sock.on('data', (chunk) => {
       for (const f of decoder.push(chunk)) {
@@ -213,53 +217,87 @@ export function fakeServer(
         if (f.type === FrameType.Hello) {
           // An offline user's connection drops before HELLO_OK, as a dead network would.
           if (typeof p.user === 'string' && offlineUsers.has(p.user)) { sock.destroy(); return; }
-          who.set(sock, { user: String(p.user ?? ''), device: String(p.device ?? '') });
-          if (opts.fanout && typeof p.user === 'string') user = p.user;
+          if (p.v !== PROTOCOL_VERSION || typeof p.user !== 'string' || typeof p.device !== 'string') {
+            reply(FrameType.Error, { code: 'bad_request', message: 'bad HELLO' });
+            sock.destroySoon();
+            return;
+          }
+          const { user, device } = p;
+          who.set(sock, { user, device });
           const media = httpBase ?? opts.media;
-          reply(FrameType.HelloOK, media ? { node, media, server_ts: Date.now() } : { node, server_ts: Date.now() });
+          const last = [...history.values()].flat().filter((m) => m.sender === user && m.senderDevice === device)
+            .flatMap((m) => m.id ? [m.id] : []).sort((a, b) => a.length - b.length || a.localeCompare(b)).at(-1);
+          reply(FrameType.HelloOK, { node, server_ts: Date.now(), ...(last && { last_client_msg_id: last }), ...(media && { media }) });
         }
         if (f.type === FrameType.Ping) reply(FrameType.Pong, {});
+        const actor = who.get(sock);
+        if (!actor) continue;
         if (f.type === FrameType.Read || f.type === FrameType.Delivered) {
-          moveCursor(who.get(sock)?.user ?? user, p.conv_id as number, p.up_to_seq as number, f.type === FrameType.Read);
+          moveCursor(actor.user, p.conv_id as number, p.up_to_seq as number, f.type === FrameType.Read);
         }
-        if (f.type === FrameType.Send) {
-          if (failNext.delete('send')) {
-            reply(FrameType.Error, { code: 'retry', ref: p.client_msg_id });
+        if (f.type === FrameType.Send || f.type === FrameType.Ack) {
+          reply(FrameType.Error, { code: 'bad_request', message: 'frame removed in protocol v6' });
+        }
+        if (f.type !== FrameType.SendBatch) continue;
+
+        const conv = p.conv_id as number;
+        const items = p.items as SendItem[];
+        if (!Number.isSafeInteger(conv) || conv < 1 || !Array.isArray(items) || items.length < 1 || items.length > BATCH_MAX) {
+          reply(FrameType.Error, { code: 'bad_request', message: 'bad SEND_BATCH' });
+          continue;
+        }
+        if (failNext.delete('send')) {
+          reply(FrameType.AckBatch, { conv_id: conv, status: 'retry' });
+          continue;
+        }
+        const list = history.get(conv) ?? [];
+        const updates: WireUpdate[] = [];
+        const verdicts: AckItem[] = [];
+        for (const item of items) {
+          const id = item.client_msg_id;
+          const ref = item.attachment;
+          // IDs are scoped by sender and device. The backend also refuses changing the message for an existing ID.
+          const existing = [...history.values()].flat().find((m) => m.id === id && m.sender === actor.user && m.senderDevice === actor.device);
+          if (existing && (!list.includes(existing) || existing.body !== item.body || existing.attachment?.media_id !== ref?.media_id || existing.attachment?.name !== ref?.name)) {
+            verdicts.push({ client_msg_id: id, status: 'rejected', code: 'id_reused' });
             continue;
           }
-          const conv = p.conv_id as number;
-          const list = history.get(conv) ?? [];
-          const existing = list.find((m) => m.id === p.client_msg_id);
-          const seq = existing?.seq ?? (list.at(-1)?.seq ?? 0) + 1;
-          const ref = p.attachment as { media_id: string; name: string } | undefined;
           const rec = ref ? opts.record?.(ref.media_id) : undefined;
-          if (ref && !rec) {
-            reply(FrameType.Error, { code: 'bad_request', ref: p.client_msg_id });
+          if (!existing && ref && !rec) {
+            verdicts.push({ client_msg_id: id, status: 'rejected', code: 'attachment_unusable' });
             continue;
           }
-          if (ref) opts.onAttachment?.(ref.media_id);
-          const attachment = ref && rec ? { media_id: ref.media_id, name: ref.name, ...rec } : undefined;
-          const message: FakeMessage = { seq, body: p.body as string, id: p.client_msg_id as string, sender: user, ...(attachment && { attachment }) };
+          const seq = existing?.seq ?? (list.at(-1)?.seq ?? 0) + 1;
           let update = existing ? log.find((u) => u.conv_id === conv && u.server_id === seq) : undefined;
           if (!existing) {
+            if (ref) opts.onAttachment?.(ref.media_id);
+            const attachment = ref && rec ? { media_id: ref.media_id, name: ref.name, ...rec } : undefined;
+            const message: FakeMessage = { seq, body: item.body, id, sender: actor.user, senderDevice: actor.device, ts: liveTs(seq), ...(attachment && { attachment }) };
             list.push(message);
-            update = append(conv, wire(conv, message, liveTs(seq)));
+            history.set(conv, list);
+            update = append(conv, wire(conv, message));
+            updates.push(update);
           }
-          history.set(conv, list);
-          reply(FrameType.Ack, {
-            client_msg_id: p.client_msg_id, server_msg_id: `s${seq}`, conv_id: conv, server_id: seq, ts: liveTs(seq),
+          verdicts.push({
+            client_msg_id: id, status: existing ? 'dup' : 'ok', server_msg_id: `s${seq}`, server_id: seq,
+            ts: existing?.ts ?? update?.message?.ts ?? liveTs(seq),
             ...(update && { pts: update.pts, pts_count: update.pts_count }),
           });
-          if (opts.fanout && !existing && update) {
-            const push = encodeFrame(FrameType.MsgBatch, { updates: [update] });
-            for (const peer of sockets) if (peer !== sock) pushTo(peer, push);
-          }
+        }
+        reply(FrameType.AckBatch, { conv_id: conv, items: verdicts });
+        if (opts.fanout && updates.length) {
+          const push = encodeFrame(FrameType.MsgBatch, { updates });
+          for (const peer of sockets) if (peer !== sock && who.has(peer)) pushTo(peer, push);
         }
       }
     });
   });
   return {
     received,
+    /** Messages observed on the wire, in batch and item order. */
+    get sentItems() {
+      return sendItemsOf(received);
+    },
     failNext,
     /** The getDifference calls, by the pts they asked from. */
     asked,

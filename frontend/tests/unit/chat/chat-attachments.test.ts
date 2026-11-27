@@ -20,6 +20,7 @@ import { fakeDifference, memorySync, pushOf } from '../../helpers/memory-sync';
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 import { openDalLink } from '../../helpers/dal-link';
+import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { createPortAsk } from '../../helpers/port-ask';
 
 const MEDIA = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f';
@@ -32,7 +33,11 @@ function engineSetup() {
   const persisted: StoredMessage[] = [];
   const engine = createEngine({
     user: 'bob',
-    schedule: () => () => undefined,
+    schedule: (fn, ms) => {
+      if (ms !== 0) return () => undefined;
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
     send: (type, payload) => sent.push({ type, payload: payload as Record<string, unknown> }),
     persistState: () => undefined,
     changed: () => undefined,
@@ -42,47 +47,44 @@ function engineSetup() {
   });
   engine.onConnected();
   sent.length = 0;
-  // dev_seq/inc are pinned in chat-engine.test.ts; this file is about what is sent and when.
-  const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => (({ dev_seq: _d, inc: _i, ...rest }) => rest)(s.payload as Record<string, unknown>));
-  return { engine, sends, persisted };
+  const sends = () => sendItemsOf(sent);
+  const sendTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
+  return { engine, sends, persisted, sendTurn };
 }
 
 describe('engine: attachments in the outbox', () => {
-  it('holds the conversation while uploading, so text sent after a photo arrives after it', async () => {
+  it('sends later text while a photo uploads and puts the photo in a subsequent batch', async () => {
     const t = engineSetup();
     await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
     await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'look', ts: 2 });
     await t.engine.queueSend({ clientMsgId: 'o', convId: 2, body: 'other conv', ts: 3 });
     expect(t.engine.outbox.get('p')!.state).toBe('uploading');
-    expect(t.sends().map((s) => s.client_msg_id)).toEqual(['o']);
+    await t.sendTurn();
+    expect(t.sends().map((s) => s.client_msg_id)).toEqual(['t', 'o']);
 
+    t.engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: 't', server_msg_id: 'st', server_id: 1, ts: 9, pts: 1, pts_count: 1 }));
     void t.engine.uploaded('p', MEDIA);
-    // The photo, then the text held behind it, in that order and both in flight.
-    expect(t.sends().slice(-2)).toEqual([
-      { conv_id: 1, client_msg_id: 'p', body: '', attachment: { media_id: MEDIA, name: 'cat.png' } },
-      { conv_id: 1, client_msg_id: 't', body: 'look' },
-    ]);
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'p', server_msg_id: 'sp', conv_id: 1, server_id: 1, ts: 10, pts: 1, pts_count: 1 });
-    expect(t.sends().at(-1)).not.toHaveProperty('attachment');
+    await t.sendTurn();
+    expect(t.sends().at(-1)).toEqual({
+      conv_id: 1, client_msg_id: 'p', body: '',
+      attachment: { media_id: MEDIA, name: 'cat.png', size: 0, mime: '', sha256: '' },
+    });
+    t.engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: 'p', server_msg_id: 'sp', server_id: 2, ts: 10, pts: 2, pts_count: 1 }));
     await flush();
-    expect(t.persisted[0]).toEqual({
-      convId: 1,
-      serverId: 1,
-      serverMsgId: 'sp',
-      sender: 'bob',
-      body: '',
-      ts: 10,
+    expect(t.persisted.at(-1)).toEqual({
+      convId: 1, serverId: 2, serverMsgId: 'sp', sender: 'bob', body: '', ts: 10,
       attachment: { mediaId: MEDIA, name: 'cat.png', size: 1234, mime: 'image/png', sha256: SHA },
       clientMsgId: 'p',
     });
   });
 
-  it('a failed upload stops holding the queue', async () => {
+  it('keeps a failed upload out of batches', async () => {
     const t = engineSetup();
     await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
     await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'after', ts: 2 });
     void t.engine.uploadFailed('p');
     expect(t.engine.outbox.get('p')!.state).toBe('failed');
+    await t.sendTurn();
     expect(t.sends().map((s) => s.client_msg_id)).toEqual(['t']);
   });
 
@@ -203,7 +205,11 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
     upload: (o) => new Promise((resolve, reject) => uploads.push({ opts: o, resolve, reject })),
     hashFile: async () => SHA,
     statFile: async () => ({ isFile: () => true, size: file.size }),
-    schedule: (fn) => {
+    schedule: (fn, ms) => {
+      if (ms === 0) {
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
+      }
       const t = { fn, cancelled: false };
       timers.push(t);
       return () => (t.cancelled = true);
@@ -232,8 +238,7 @@ function runtimeSetup(opts: { outbox?: OutboxEntry[]; deps?: Partial<ChatRuntime
     await settle();
     return posts.find((p) => p.type === 'reply' && p.requestId === requestId);
   };
-  // dev_seq/inc are pinned in chat-engine.test.ts; this file is about what is sent and when.
-  const sends = () => sent.filter((s) => s.type === FrameType.Send).map((s) => (({ dev_seq: _d, inc: _i, ...rest }) => rest)(s.payload as Record<string, unknown>));
+  const sends = () => sendItemsOf(sent);
   const events = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).map((l) => l.event);
   const tick = (ms: number) => (clock += ms);
   const fire = async () => {
@@ -261,14 +266,14 @@ describe('runtime: attach and upload', () => {
     expect(t.sends().at(-1)).toMatchObject({ attachment: { media_id: MEDIA } });
   });
 
-  it('retries recording an exhausted upload failure without a tenth network attempt', async () => {
+  it('retries recording an exhausted upload failure without another network attempt', async () => {
     let failSave = false;
     const store = memoryStore();
     store.save = async () => { if (failSave) { failSave = false; return { ok: false }; } return { ok: true }; };
     const t = runtimeSetup({ deps: { openStore: async () => store } });
     await t.start();
     await t.attach();
-    for (let retry = 0; retry < 8; retry++) {
+    for (let retry = 0; retry < MAX_UPLOAD_RETRIES; retry++) {
       t.uploads.at(-1)!.reject(new MediaError('unavailable', 503));
       await t.settle();
       await t.fire();
@@ -280,7 +285,7 @@ describe('runtime: attach and upload', () => {
     t.client().onState('offline', null);
     t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:8001');
     await t.settle();
-    expect(t.uploads).toHaveLength(9);
+    expect(t.uploads).toHaveLength(5);
     expect(t.client().engine.outbox.get(MINTED)!.state).toBe('failed');
   });
 
@@ -370,7 +375,7 @@ describe('runtime: attach and upload', () => {
     expect(t.sends()).toEqual([]);
     t.uploads[0]!.resolve({ mediaId: MEDIA });
     await t.settle();
-    expect(t.sends()).toEqual([{ conv_id: 1, client_msg_id: MINTED, body: '', attachment: { media_id: MEDIA, name: 'cat.png' } }]);
+    expect(t.sends()).toEqual([{ conv_id: 1, client_msg_id: MINTED, body: '', attachment: { media_id: MEDIA, name: 'cat.png', size: 0, mime: '', sha256: '' } }]);
   });
 
   it('answers E_MEDIA_UNAVAILABLE when connected to a server with no usable media URL', async () => {
@@ -573,9 +578,11 @@ describe('runtime: retry', () => {
   it('resends a failed text message', async () => {
     const t = engineSetup();
     await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'hi', ts: 1 });
-    t.engine.handle(FrameType.Error, { code: 'bad_request', ref: 't' });
+    await t.sendTurn();
+    t.engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: 't', code: 'bad_request' }, 'rejected'));
     expect(t.engine.outbox.get('t')!.state).toBe('failed');
     expect(t.engine.retry('t')).toBe(true);
+    await t.sendTurn();
     expect(t.sends().filter((s) => s.client_msg_id === 't')).toHaveLength(2);
   });
 });

@@ -204,6 +204,15 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
           link.messageCreated({ convId: payload.conv_id, seq: payload.server_id, eventSeq: payload.event_seq, sender: deps.user, senderDevice: deps.device, opId: payload.client_msg_id });
         }
         return;
+      case FrameType.AckBatch:
+        for (const item of payload.items ?? []) {
+          if (item.status === 'rejected' || item.event_seq === undefined || item.server_id === undefined) continue;
+          link.messageCreated({
+            convId: payload.conv_id, seq: item.server_id, eventSeq: item.event_seq,
+            sender: deps.user, senderDevice: deps.device, opId: item.client_msg_id,
+          });
+        }
+        return;
     }
   }
 

@@ -72,11 +72,82 @@ function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Pr
   return {
     engine, clock, sent, applied, changed, phases, asked, answers, pendingAsks, offsets, tooFar,
     ended: () => ended, resets: () => resets,
-    sends: () => sent.filter((c): c is Extract<ChatCommand, { type: 'send' }> => c.type === 'send').map((c) => c.clientMsgId),
+    sends: () => sent.flatMap((c) => c.type === 'sendBatch' ? c.items.map((item) => item.clientMsgId) : []),
   };
 }
 
 const entry = (clientMsgId: string, convId = 1): OutboxEntry => ({ clientMsgId, convId, body: clientMsgId, ts: 1, state: 'pending' });
+
+describe('engine: SEND_BATCH', () => {
+  it('puts new rows in one batch and retires them only after the ACK page commits', async () => {
+    let commit!: () => void;
+    const t = setup({ apply: () => new Promise<void>((resolve) => { commit = resolve; }) });
+    t.engine.onConnected();
+    await t.engine.queueSend(entry('a'));
+    await t.engine.queueSend(entry('b'));
+    t.clock.advance(0);
+    expect(t.sent).toContainEqual(expect.objectContaining({
+      type: 'sendBatch', convId: 1, items: [expect.objectContaining({ clientMsgId: 'a' }), expect.objectContaining({ clientMsgId: 'b' })],
+    }));
+    t.engine.handle({
+      type: 'ackBatch', convId: 1, items: [
+        { clientMsgId: 'a', status: 'ok', serverId: 1, serverMsgId: 's1', ts: 5, pts: 1, ptsCount: 1 },
+        { clientMsgId: 'b', status: 'dup', serverId: 2, serverMsgId: 's2', ts: 6, pts: 2, ptsCount: 1 },
+      ],
+    });
+    await flush();
+    expect(t.applied).toHaveLength(1);
+    expect(t.applied[0]?.messages.map((m) => m.serverId)).toEqual([1, 2]);
+    expect(t.engine.outbox.size).toBe(2);
+    commit();
+    await flush();
+    expect(t.engine.pts).toBe(2);
+    expect(t.engine.outbox.size).toBe(0);
+  });
+
+  it('retains the exact batch through server backoff and fails an id reuse rejection', async () => {
+    const t = setup();
+    t.engine.onConnected();
+    await t.engine.queueSend(entry('a'));
+    t.clock.advance(0);
+    const batch = t.sent.at(-1);
+    expect(batch).toMatchObject({ type: 'sendBatch' });
+    t.engine.handle({ type: 'ackBatch', convId: 1, status: 'rate_limited', retryAfterMs: 100, items: [] });
+    expect(t.engine.sendStatus(1)).toEqual({ pending: 1, sendState: 'rate_limited' });
+    t.clock.advance(99);
+    expect(t.sent).toHaveLength(1);
+    t.clock.advance(1);
+    expect(t.sent).toEqual([batch, batch]);
+    t.engine.handle({ type: 'ackBatch', convId: 1, items: [{ clientMsgId: 'a', status: 'rejected', code: 'id_reused' }] });
+    expect(t.engine.outbox.get('a')?.state).toBe('failed');
+  });
+
+  it('does not retransmit an accepted row when its pts save fails and catch-up rewrites it', async () => {
+    let fail = true;
+    const t = setup({ apply: () => fail ? Promise.reject(new Error('disk busy')) : Promise.resolve() });
+    t.engine.onConnected();
+    t.pendingAsks.shift()!(page([], 0));
+    await flush();
+    await t.engine.queueSend(entry('a'));
+    t.clock.advance(0);
+    t.engine.handle({ type: 'ackBatch', convId: 1, items: [
+      { clientMsgId: 'a', status: 'ok', serverMsgId: 's1', serverId: 1, pts: 1, ptsCount: 1 },
+    ] });
+    await flush();
+    expect(t.engine.pts).toBe(0);
+    expect(t.engine.sendStatus(1).pending).toBe(0);
+    fail = false;
+    t.engine.onDisconnected();
+    t.engine.onConnected();
+    const update = { ...upd(1, 1, 1, 'bob'), message: msg(1, 1, 'bob', { clientMsgId: 'a' }) };
+    t.answers.push(page([update], 1));
+    t.clock.advance(1_000);
+    await flush();
+    expect(t.sends()).toEqual(['a']);
+    expect(t.engine.pts).toBe(1);
+    expect(t.engine.outbox.has('a')).toBe(false);
+  });
+});
 
 describe('engine: catch-up gate (D3)', () => {
   it('recovered rows wait, new sends do not', async () => {
@@ -88,9 +159,12 @@ describe('engine: catch-up gate (D3)', () => {
     expect(t.sends()).toEqual([]);
     // A new message goes at once; dedupe and server_id keep it safe and ordered.
     await t.engine.queueSend({ clientMsgId: 'n1', convId: 1, body: 'new', ts: 2 });
+    t.clock.advance(0);
     expect(t.sends()).toEqual(['n1']);
+    t.engine.handle({ type: 'ackBatch', convId: 1, items: [{ status: 'ok', clientMsgId: 'n1', serverId: 1, serverMsgId: 's1', pts: 1, ptsCount: 1 }] });
     t.pendingAsks.shift()!(page([], 0));
     await flush();
+    t.clock.advance(0);
     expect(t.sends()).toEqual(['n1', 'r1']);
     expect(t.phases.at(-1)).toBe('online');
   });
@@ -146,7 +220,8 @@ describe('engine: receive through the inbound queue', () => {
     t.pendingAsks.shift()!(page([], 4));
     await flush();
     await t.engine.queueSend({ clientMsgId: 'c1', convId: 2, body: 'hi', ts: 9 });
-    t.engine.handle({ type: 'accepted', convId: 2, clientMsgId: 'c1', serverMsgId: 'sv', seq: 11, ts: 99, pts: 5, ptsCount: 1 });
+    t.clock.advance(0);
+    t.engine.handle({ type: 'ackBatch', convId: 2, items: [{ status: 'ok', clientMsgId: 'c1', serverMsgId: 'sv', serverId: 11, ts: 99, pts: 5, ptsCount: 1 }] });
     await flush();
     const own = t.applied.at(-1)!;
     expect(own.pts).toBe(5);
@@ -186,13 +261,33 @@ describe('engine: receive through the inbound queue', () => {
     t.pendingAsks.shift()!(page([], 4));
     await flush();
     await t.engine.queueSend({ clientMsgId: 'c1', convId: 2, body: 'hi', ts: 9 });
-    t.engine.handle({ type: 'accepted', convId: 2, clientMsgId: 'c1', serverMsgId: 'sv', seq: 11, ts: 99 });
+    t.clock.advance(0);
+    t.engine.handle({ type: 'ackBatch', convId: 2, items: [{ status: 'ok', clientMsgId: 'c1', serverMsgId: 'sv', serverId: 11, ts: 99 }] });
     await flush();
     expect(t.asked).toEqual([0]);
     t.clock.advance(499);
     expect(t.asked).toEqual([0]);
     t.clock.advance(1);
     expect(t.asked).toEqual([0, 4]);
+  });
+
+  it('retains a pruned ACK across disconnect and writes it without raising pts', async () => {
+    const t = setup({ initial: { pts: 4 } });
+    t.engine.onConnected();
+    await t.engine.queueSend(entry('a'));
+    t.clock.advance(0);
+    t.engine.handle({
+      type: 'ackBatch', convId: 1,
+      items: [{ status: 'dup', clientMsgId: 'a', serverMsgId: 's1', serverId: 1 }],
+    });
+    t.engine.onDisconnected();
+    t.clock.advance(500);
+    t.engine.onConnected();
+    t.clock.advance(500);
+    await flush();
+    expect(t.sends()).toEqual(['a']);
+    expect(t.applied.at(-1)).toMatchObject({ pts: 4, messages: [{ clientMsgId: 'a', serverId: 1 }] });
+    expect(t.engine.outbox.has('a')).toBe(false);
   });
 
   it('SYNC_NEEDED asks getDifference from my pts', async () => {
@@ -312,6 +407,7 @@ describe('engine: getDifference outcomes', () => {
     t.pendingAsks.shift()!(page([upd(31, 1, 13)], 31));
     await flush();
     expect(t.applied.at(-1)).toMatchObject({ pts: 31, syncedIds: new Map([[1, 13]]) });
+    t.clock.advance(0);
     expect(t.sends()).toEqual(['u1']);
     expect(t.phases.at(-1)).toBe('online');
   });

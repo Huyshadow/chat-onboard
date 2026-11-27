@@ -1,5 +1,4 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { FrameType } from '../../src/chat/adapters/server/frame';
 import { fakeServer } from '../helpers/fake-cs';
 import { chatPid, collectLogs, launchApp, signInDesktop, type DesktopWindow } from './helpers';
 
@@ -56,7 +55,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     // The page retries a send it thinks timed out: same key, same id, and the server sees it once.
     expect(await send(page, 'second', KEY_2)).toBe(second);
     await expect(page.getByTestId('chat-message').last()).toHaveAttribute('data-state', 'sent');
-    const sends = server.received.filter((f) => f.type === FrameType.Send && f.payload.client_msg_id === second);
+    const sends = server.sentItems.filter((f) => f.client_msg_id === second);
     expect(sends).toHaveLength(1);
 
     await app.close();
@@ -144,7 +143,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
       expect(history.get(1)!.filter((m) => m.body === 'saved across app restart')).toEqual([
         expect.objectContaining({ seq: 2, id }),
       ]);
-      expect(server.received.filter((f) => f.type === FrameType.Send && f.payload.client_msg_id === id)).toHaveLength(1);
+      expect(server.sentItems.filter((f) => f.client_msg_id === id)).toHaveLength(1);
       await expect(second.page.getByTestId('chat-message')).toHaveCount(2);
     } finally {
       await running?.close();

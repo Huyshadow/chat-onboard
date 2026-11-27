@@ -1,6 +1,7 @@
 import { createChatEngine } from '@chat/application/engine';
 import type { ChatEngine, ChatEngineDeps, ChatEngineState, ChatEvent } from '@chat/application/chat-engine';
 import type { Update } from '@chat/application/inbound-queue';
+import { sendBatchItem } from '@chat/application/send-queue';
 import type { StoredMessage } from '@shared/domain/chat-domain';
 import { FrameType } from './frame';
 import { type InboundFrame, type WireMessage, type WireUpdate } from './protocol';
@@ -63,27 +64,35 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
   switch (type) {
     case FrameType.Receipt:
       return { type: 'receipt', convId: payload.conv_id, user: payload.user, deliveredSeq: payload.delivered_seq, readSeq: payload.read_seq };
+    case FrameType.AckBatch:
+      return {
+        type: 'ackBatch', convId: payload.conv_id,
+        ...(payload.status && { status: payload.status }),
+        ...(payload.retry_after_ms !== undefined && { retryAfterMs: payload.retry_after_ms }),
+        items: (payload.items ?? []).map((item) => ({
+          clientMsgId: item.client_msg_id, status: item.status,
+          ...(item.code && { code: item.code }),
+          ...(item.server_msg_id && { serverMsgId: item.server_msg_id }),
+          ...(item.server_id !== undefined && { serverId: item.server_id }),
+          ...(item.ts !== undefined && { ts: item.ts }),
+          ...(item.pts !== undefined && { pts: item.pts }),
+          ...(item.pts_count !== undefined && { ptsCount: item.pts_count }),
+        })),
+      };
     case FrameType.Ack:
       return {
-        type: 'accepted', convId: payload.conv_id, clientMsgId: payload.client_msg_id, serverMsgId: payload.server_msg_id, seq: payload.server_id, ts: payload.ts,
-        // v5: the sender's own update in its log (absent only when those log rows were pruned).
-        ...(payload.pts !== undefined && payload.pts_count !== undefined && { pts: payload.pts, ptsCount: payload.pts_count }),
+        type: 'ackBatch', convId: payload.conv_id,
+        items: [{
+          status: 'ok', clientMsgId: payload.client_msg_id, serverMsgId: payload.server_msg_id, serverId: payload.server_id, ts: payload.ts,
+          ...(payload.pts !== undefined && payload.pts_count !== undefined && { pts: payload.pts, ptsCount: payload.pts_count }),
+        }],
       };
     case FrameType.MsgBatch:
       return { type: 'msgBatch', updates: payload.updates.map(updateFromWire) };
     case FrameType.SyncNeeded:
       return { type: 'syncNeeded', pts: payload.pts };
     case FrameType.Error:
-      // Only SEND failures have a reference. A ref-less ERROR (a refused READ or DELIVERED) changes nothing: catch-up
-      // is getDifference over HTTP now, which reports its own failures.
-      return payload.ref
-        ? {
-            type: 'sendRejected', clientMsgId: payload.ref,
-            // A wait, not a verdict: resend the window in order (out_of_order: an earlier one has not committed yet).
-            retryable: payload.code === 'retry' || payload.code === 'rate_limited' || payload.code === 'out_of_order',
-            ...(payload.retry_after_ms !== undefined && { retryAfterMs: payload.retry_after_ms }),
-          }
-        : null;
+      return null; // SEND_BATCH refusals are returned in ACK_BATCH.
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
     case FrameType.ReactAck:
@@ -96,20 +105,13 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
 }
 
 export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engine {
-  let rejectionCode: string | undefined;
-  let rejectedClientMsgId: string | undefined;
   const application = createChatEngine({
     ...deps,
     send(command) {
       switch (command.type) {
-        case 'send': {
-          const attachment = command.attachment;
-          deps.send(FrameType.Send, {
-            conv_id: command.convId, client_msg_id: command.clientMsgId, body: command.body, dev_seq: command.devSeq, inc: command.inc,
-            ...(attachment && { attachment: { media_id: attachment.mediaId, name: attachment.name } }),
-          });
+        case 'sendBatch':
+          deps.send(FrameType.SendBatch, { conv_id: command.convId, items: command.items.map(sendBatchItem) });
           return;
-        }
         case 'read':
           deps.send(FrameType.Read, { conv_id: command.convId, up_to_seq: command.upToSeq });
           return;
@@ -117,10 +119,6 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
           deps.send(FrameType.Delivered, { conv_id: command.convId, up_to_seq: command.upToSeq });
           return;
       }
-    },
-    stage(entry, stage, fields) {
-      const isRejectedSend = entry.clientMsgId === rejectedClientMsgId && (stage === 'retry' || stage === 'failed');
-      deps.stage?.(entry, stage, { ...fields, ...(isRejectedSend && rejectionCode !== undefined && { code: rejectionCode }) });
     },
   }, initial);
   return {
@@ -131,14 +129,7 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
     snapshot() { return application.snapshot(); },
     handle(...frame) {
       const event = eventFromFrame(...frame);
-      rejectionCode = frame[0] === FrameType.Error ? frame[1].code : undefined;
-      rejectedClientMsgId = event?.type === 'sendRejected' ? event.clientMsgId : undefined;
-      try {
-        if (event) application.handle(event);
-      } finally {
-        rejectionCode = undefined;
-        rejectedClientMsgId = undefined;
-      }
+      if (event) application.handle(event);
     },
   };
 }

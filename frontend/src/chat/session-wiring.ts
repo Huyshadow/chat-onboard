@@ -185,6 +185,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const engine = createEngine(
       {
         user,
+        device,
         isCurrent,
         send: (type, payload) => client?.send(type, payload),
         persistState: saveApplicationState,

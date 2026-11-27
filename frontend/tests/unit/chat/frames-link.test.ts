@@ -29,8 +29,8 @@ const add: WireOp = { schema_version: 1, type: 'REACT_ADD', op_id: 'phone:1', co
 const clear: WireOp = { schema_version: 1, type: 'REACT_CLEAR', op_id: 'phone:2', conversation_id: '7', message_seq: '3' };
 
 describe('react link over the chat protocol', () => {
-  it('speaks protocol v5 (the react frames are v4\'s, unchanged)', () => {
-    expect(PROTOCOL_VERSION).toBe(5);
+  it('speaks protocol v6 (the react frames are v4\'s, unchanged)', () => {
+    expect(PROTOCOL_VERSION).toBe(6);
   });
 
   it('sends ops as REACT_ADD / REACT_CLEAR with the wire fields only', () => {

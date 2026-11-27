@@ -199,8 +199,8 @@ test.describe('multi-tab lock', () => {
       await expect(message(first, 'right before the new tab')).toHaveAttribute('data-state', 'sent', { timeout: 30_000 });
       await expect(message(first, 'right before the new tab')).toHaveCount(1);
       expect((h.history.get(1) ?? []).filter((m) => m.body === 'right before the new tab')).toHaveLength(1);
-      const sends = h.fixture.received.filter((r) => r.type === FrameType.Send && r.payload.body === 'right before the new tab');
-      expect(new Set(sends.map((r) => r.payload.client_msg_id)).size).toBe(1);
+      const sends = h.fixture.sentItems.filter((r) => r.body === 'right before the new tab');
+      expect(new Set(sends.map((r) => r.client_msg_id)).size).toBe(1);
     } finally {
       await h.dispose();
     }

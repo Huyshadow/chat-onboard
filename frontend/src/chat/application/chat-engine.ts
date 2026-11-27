@@ -2,10 +2,11 @@ import type { ConvState, ReceiptRow, SyncPage } from '@shared/domain/chat-domain
 import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
+import type { SendQueueRow, SendState } from './send-queue';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
-  | { type: 'send'; convId: number; clientMsgId: string; body: string; attachment?: { mediaId: string; name: string }; devSeq: number; inc: string }
+  | { type: 'sendBatch'; convId: number; items: SendQueueRow[] }
   | { type: 'read'; convId: number; upToSeq: number }
   | { type: 'delivered'; convId: number; upToSeq: number };
 
@@ -23,15 +24,24 @@ export interface PeerReceipts {
 }
 
 /** Input port: values already validated and normalized by an outer adapter. */
+export type AckItem = {
+  clientMsgId: string;
+  status: 'ok' | 'dup' | 'rejected';
+  code?: string;
+  serverMsgId?: string;
+  serverId?: number;
+  ts?: number;
+  pts?: number;
+  ptsCount?: number;
+};
+
 export type ChatEvent =
   | ({ type: 'receipt'; convId: number } & Receipt)
-  // pts/ptsCount (v5): where the message landed in my own update log; the sending device gets no push of it.
-  | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number; pts?: number; ptsCount?: number }
+  | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
   // v5: pushed updates of my log, in pts order (MSG_BATCH).
   | { type: 'msgBatch'; updates: Update[] }
   // v5: the server dropped pushes up to pts that it could not write; call getDifference from my own pts.
-  | { type: 'syncNeeded'; pts: number }
-  | { type: 'sendRejected'; clientMsgId: string; retryable: boolean; retryAfterMs?: number };
+  | { type: 'syncNeeded'; pts: number };
 
 export interface ChatEngineState {
   convs?: Map<number, ConvState>;
@@ -79,12 +89,12 @@ export interface SendStageFields {
   convId: number;
   attempt?: number;
   seq?: number;
+  code?: string;
 }
 
 export interface ChatEngineDeps {
-  /** Messages of one conversation in flight at once (parallel send, ordered by dev_seq). Default 8; 1 is one at a time. */
-  sendWindow?: number;
   user: string;
+  device?: string;
   send(command: ChatCommand): void;
   /** Persist outbox + per-conv view (coalesced by the caller). A new text message is transmitted beside
    * this save, not after it; an attachment waits for it. A returned promise reports the outcome. */
@@ -98,6 +108,7 @@ export interface ChatEngineDeps {
   observeServerTs?(ts: number): void;
   /** One call per step of a send, so a stuck message shows which step it is stuck in. */
   stage?(entry: OutboxEntry, stage: SendStage, fields: SendStageFields): void;
+  sendState?(convId: number, status: { pending: number; sendState: SendState }): void;
   schedule?(fn: () => void, ms: number): () => void;
   random?: () => number;
   now?(): number;
@@ -155,4 +166,5 @@ export interface ChatEngine {
   readonly pts: number;
   /** The app came back to the front (window focus, tab visible): getDifference. */
   front(): void;
+  sendStatus(convId: number): { pending: number; sendState: SendState };
 }

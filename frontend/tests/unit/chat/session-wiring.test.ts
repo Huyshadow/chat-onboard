@@ -10,6 +10,7 @@ import { createBlobSourceRegistry, type BlobSourceRegistry } from '../../../src/
 import type { ChatPersistence, OutboxEntry, PersistenceSnapshot } from '../../../src/chat/application/persistence';
 import { createSessionResources, type AttachmentWiring, type SessionUploadDeps } from '../../../src/chat/session-wiring';
 import { createLogger } from '../../../src/platform/logger';
+import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 import { fakeDifference, memorySync } from '../../helpers/memory-sync';
 import type { HistoryPageIn } from '../../../src/chat/application/history-sync';
@@ -70,9 +71,9 @@ async function open(attachments: AttachmentWiring<BlobSourceRegistry>, outbox?: 
     client.onState('syncing', 'cs-1', media);
     client.engine.onConnected();
   };
-  const settle = async () => { for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r)); };
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
   const ack = (clientMsgId: string, seq: number) =>
-    client.engine.handle(FrameType.Ack, { client_msg_id: clientMsgId, server_msg_id: `srv-${seq}`, conv_id: 1, server_id: seq, ts: seq });
+    client.engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: clientMsgId, server_msg_id: `srv-${seq}`, server_id: seq, ts: seq, pts: seq, pts_count: 1 }));
   return { resources, online, ack, sent, lines, onSignedOut, settle };
 }
 
@@ -113,12 +114,14 @@ describe('session wiring with a platform attachment wiring', () => {
     t.online('http://127.0.0.1:9000');
     await t.settle();
     // One conversation sends in order: the second goes out once the first is acknowledged.
-    const first = t.sent.find((s) => s.type === FrameType.Send)!.payload as { client_msg_id: string };
-    t.ack(first.client_msg_id, 1);
+    const first = sendItemsOf(t.sent)[0];
+    expect(first?.client_msg_id).toBe('1');
+    t.ack(first!.client_msg_id, 1);
     await t.settle();
-    const sends = t.sent.filter((s) => s.type === FrameType.Send).map((s) => s.payload as { client_msg_id: string; attachment: { media_id: string } });
+    const sends = sendItemsOf(t.sent);
     expect(sends.map((s) => s.client_msg_id).sort()).toEqual(['1', '2']);
-    expect(sends[0]!.attachment.media_id).toBe(sends[1]!.attachment.media_id);
+    expect(sends[0]?.attachment?.media_id).toBeTruthy();
+    expect(sends[0]?.attachment?.media_id).toBe(sends[1]?.attachment?.media_id);
     expect(fake.uploads.size).toBe(1);
     expect(t.onSignedOut).not.toHaveBeenCalled();
   });

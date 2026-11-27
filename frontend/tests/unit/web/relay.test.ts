@@ -12,7 +12,7 @@ import { startWebServer } from '../../../scripts/web/server';
 import { fakeServer } from '../../helpers/fake-cs';
 import { listen } from '../../helpers/listen';
 
-const hello = encodeFrame(FrameType.Hello, { user: 'alice', device: 'web-test' });
+const hello = encodeFrame(FrameType.Hello, { v: 6, user: 'alice', device: 'web-test', pts: 0 });
 const ping = encodeFrame(FrameType.Ping, {});
 const concat = (...parts: Uint8Array[]) => Uint8Array.from(parts.flatMap((part) => [...part]));
 const until = (check: () => boolean) => vi.waitFor(() => { if (!check()) throw new Error('not yet'); });

@@ -128,7 +128,7 @@ describe('dal store', () => {
     }), { unsent: true });
     const store = await openDalStore(t.client, logs().log);
     expect(store.convs.get(1)).toEqual({ cursor: 4, lastSeq: 6, readSeq: 2 });
-    expect([...store.outbox.values()]).toEqual([{ clientMsgId: '1700000000005', convId: 1, body: 'hi', ts: 1, state: 'failed' }]);
+    expect([...store.outbox.values()]).toEqual([{ clientMsgId: '1700000000005', convId: 1, body: 'hi', ts: 1, state: 'failed', attempts: 5 }]);
     expect(store.ids.recent).toEqual(new Map());
     expect(store.ids.last).toBe(1_700_000_000_009);
   });

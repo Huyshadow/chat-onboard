@@ -1,8 +1,5 @@
-// Parallel send end to end (spec step 3): the shipped chat engine and protocol client against the real server.
-// The same burst is sent one at a time (sendWindow 1, the old behaviour) and with the default window, so the
-// report holds the before and after numbers. Order must hold either way: the server commits by dev_seq.
-// Each frame leaves after a fixed delay (a stand-in for the network): on loopback a round trip is a few ms, so
-// both modes finish in about the same time and the speed check would be a coin toss.
+// Compare a paced single-item baseline with coalesced SEND_BATCH on the shipped v6 client.
+// Adding a fixed delay per frame lets loopback tests detect the effect of fewer round trips.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createChatClientCore, type ChatClient } from '../../src/chat/adapters/server/client-core';
@@ -20,14 +17,14 @@ function percentile(xs: number[], p: number) {
   return Math.round(s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)] ?? 0);
 }
 
-async function burst(device: string, sendWindow: number) {
+async function burst(device: string, oneAtATime: boolean) {
   const queuedAt = new Map<string, number>();
   const ackedAt = new Map<string, number>();
   const stored: StoredMessage[] = [];
   let client: ChatClient | null = null;
   let online: () => void = () => undefined;
   const engine = createEngine({
-    user: 'alice', sendWindow,
+    user: 'alice', device,
     // Same delay for every frame, so they still leave in the order the engine sent them.
     send: (type, payload) => void setTimeout(() => void client?.send(type, payload), LATENCY_MS),
     persistState: () => undefined,
@@ -45,14 +42,18 @@ async function burst(device: string, sendWindow: number) {
   await ready;
   const ids: string[] = [];
   const start = performance.now();
+  const deadline = Date.now() + 60_000;
+  const waitUntil = async (done: () => boolean) => {
+    while (!done() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  };
   for (let i = 0; i < BURST; i += 1) {
     const id = `${device}-${Date.now()}-${i}`;
     ids.push(id);
     queuedAt.set(id, performance.now());
     void engine.queueSend({ clientMsgId: id, convId: CONV, body: `${device} ${i}`, ts: Date.now() });
+    if (oneAtATime) await waitUntil(() => ackedAt.has(id));
   }
-  const deadline = Date.now() + 60_000;
-  while (ackedAt.size < BURST && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  await waitUntil(() => ackedAt.size === BURST);
   const total = performance.now() - start;
   client.stop();
   const latencies = ids.map((id) => (ackedAt.get(id) ?? Number.NaN) - queuedAt.get(id)!);
@@ -60,10 +61,10 @@ async function burst(device: string, sendWindow: number) {
   return { ids, total, latencies, own };
 }
 
-describe('parallel send against the real server', () => {
-  it('a burst keeps its order and is faster with the window than one at a time', async () => {
-    const serial = await burst('serial', 1);
-    const parallel = await burst('parallel', 8);
+describe('batched send against the real server', () => {
+  it('a burst keeps its order and is faster in batches than one at a time', async () => {
+    const serial = await burst('serial', true);
+    const parallel = await burst('batched', false);
     for (const run of [serial, parallel]) {
       expect(run.latencies.every(Number.isFinite)).toBe(true);
       // Stored at the seq the server gave each ACK: increasing in the order the user sent them.
@@ -71,7 +72,7 @@ describe('parallel send against the real server', () => {
       expect(bySeq).toEqual(run.ids);
     }
     const summary = (r: typeof serial) => ({ totalMs: Math.round(r.total), p50: percentile(r.latencies, 50), p95: percentile(r.latencies, 95) });
-    const report = { burst: BURST, latencyMs: LATENCY_MS, oneAtATime: summary(serial), window8: summary(parallel) };
+    const report = { burst: BURST, latencyMs: LATENCY_MS, oneAtATime: summary(serial), batched: summary(parallel) };
     if (process.env.REACTION_REPORT) {
       const path = process.env.REACTION_REPORT.replace(/report\.json$/, 'parallel-send.json');
       fs.writeFileSync(path, JSON.stringify(report, null, 2));
