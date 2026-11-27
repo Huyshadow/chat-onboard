@@ -15,6 +15,12 @@ export const MAX_CLIENT_MSG_ID = 64;
 export const RECENT_REQUESTS = 64;
 export const PREVIEW_CHARS = 80;
 export const MAX_UNSENT_LISTED = 100;
+/** READ goes out this long after the first markRead of a chat (later ones only raise the owed id). */
+export const READ_DEBOUNCE_MS = 300;
+/** DELIVERED goes out batched, like Zalo PC's receipt queue (`queue_delay`, 150 ms): a burst of commits sends one frame. */
+export const DELIVERED_BATCH_MS = 150;
+/** Chats in one DELIVERED frame (Zalo `MAX_CHUNK_WS`); more go in the next frame. */
+export const DELIVERED_MAX_CHATS = 50;
 export const MAX_DAL_CONVS = 10_000;
 export const MAX_DAL_UNSENT = 10_000;
 export const MAX_DAL_REACTS = 1_000;
