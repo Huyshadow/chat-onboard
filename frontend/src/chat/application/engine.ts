@@ -691,13 +691,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     },
 
     receipts(convId) {
-      const rows = receipts.members(convId);
-      if (rows.length > 0) return { deliveredSeq: Math.max(...rows.map((r) => r.deliveredId)), readSeq: Math.max(...rows.map((r) => r.readId)) };
+      const members = receipts.members(convId).map(({ userId, deliveredId, readId, readAt }) => ({ userId, deliveredId, readId, readAt }));
+      if (members.length > 0) return { members };
       // A chat this device holds with no receipt row from the others yet: they have delivered nothing (G12), so my
       // sent messages read "Sent".
-      return convs.has(convId) ? { deliveredSeq: 0, readSeq: 0 } : null;
+      return convs.has(convId) ? { members: [] } : null;
     },
-
-    memberReceipts: (convId) => receipts.members(convId),
   };
 }

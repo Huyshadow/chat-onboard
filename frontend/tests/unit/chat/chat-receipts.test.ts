@@ -112,9 +112,9 @@ describe('receipts', () => {
     const t = setup();
     await t.online();
     t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_id: 2, read_id: 0, read_at: 0 });
-    expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 2, readSeq: 0 });
+    expect(t.engine.receipts(1)).toEqual({ members: [{ userId: 'alice', deliveredId: 2, readId: 0, readAt: null }] });
     t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'carol', delivered_id: 0, read_id: 4, read_at: 0 });
-    expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 4, readSeq: 4 });
+    expect(t.engine.receipts(1)).toEqual({ members: [{ userId: 'alice', deliveredId: 2, readId: 0, readAt: null }, { userId: 'carol', deliveredId: 4, readId: 4, readAt: null }] });
     expect(t.changed).toEqual([1, 1]);
   });
 
@@ -125,7 +125,7 @@ describe('receipts', () => {
     t.changed.length = 0;
     t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_id: 3, read_id: 1, read_at: 0 });
     t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'bob', delivered_id: 9, read_id: 9, read_at: 0 });
-    expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 5, readSeq: 5 });
+    expect(t.engine.receipts(1)).toEqual({ members: [{ userId: 'alice', deliveredId: 5, readId: 5, readAt: null }] });
     expect(t.changed).toEqual([]);
   });
 

@@ -1,6 +1,6 @@
 import { MAX_SNAPSHOT_MESSAGES } from '@shared/limits';
 import { SESSION_ENDED } from '@shared/domain/auth-copy';
-import type { ChatViewEngineEvent, ChatViewMessage, ChatViewReceipts } from '@shared/domain/chat-view';
+import { mergeReceipts, type ChatViewEngineEvent, type ChatViewMessage, type ChatViewReceipts } from '@shared/domain/chat-view';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
 import type { TitleCache } from '@renderer/features/chat/application/offline-directory';
@@ -154,7 +154,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         head = { ...head, reacts: message.items };
         return;
       case 'receipts':
-        receipts.set(message.convId, message.receipts);
+        receipts.set(message.convId, mergeReceipts(receipts.get(message.convId), message.receipts));
         return;
       case 'unread':
         head = { ...head, unread: message.counts };

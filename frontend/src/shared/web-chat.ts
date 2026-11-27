@@ -18,7 +18,14 @@ export const WebMessage = z.object({
 export type WebMessage = ChatViewMessage;
 export const WebReacts = z.array(z.object({ id: z.string().check(z.maxLength(64)), key: z.string().check(z.maxLength(64)) })).check(z.maxLength(MAX_DAL_REACTS));
 const messageConforms: z.ZodMiniType<ChatViewMessage> = WebMessage;
-export const WebReceipts = z.object({ deliveredSeq: z.number().check(z.int(), z.minimum(0)), readSeq: z.number().check(z.int(), z.minimum(0)) });
+export const WebReceipts = z.object({
+  members: z.array(z.object({
+    userId: z.string().check(z.minLength(1), z.maxLength(128)),
+    deliveredId: z.number().check(z.int(), z.minimum(0)),
+    readId: z.number().check(z.int(), z.minimum(0)),
+    readAt: z.nullable(z.number().check(z.int(), z.minimum(0))),
+  })).check(z.maxLength(1000)),
+});
 export const WebChatSnapshot = z.object({
   state: z.enum(['off', 'offline', 'connecting', 'syncing', 'online']),
   user: z.nullable(z.string()), displayName: z.optional(z.nullable(z.string())), server: z.nullable(z.string()), node: z.nullable(z.string()),

@@ -592,7 +592,7 @@ describe('engine: getDifference outcomes', () => {
     t.engine.onConnected({ serverTs: 0 });
     t.pendingAsks.shift()!(page([upd(1, 5, 1)], 1));
     await flush();
-    expect(t.engine.receipts(5)).toEqual({ deliveredSeq: 0, readSeq: 0 });
+    expect(t.engine.receipts(5)).toEqual({ members: [] });
     expect(t.engine.receipts(6)).toBeNull();
   });
 
@@ -601,7 +601,7 @@ describe('engine: getDifference outcomes', () => {
     t.engine.onConnected({ serverTs: 0 });
     t.pendingAsks.shift()!({ ...page([], 0), receipts: [{ convId: 3, user: 'alice', deliveredId: 4, readId: 2, readAt: null }] });
     await flush();
-    expect(t.engine.receipts(3)).toEqual({ deliveredSeq: 4, readSeq: 2 });
+    expect(t.engine.receipts(3)).toEqual({ members: [{ userId: 'alice', deliveredId: 4, readId: 2, readAt: null }] });
   });
 });
 
@@ -752,11 +752,10 @@ describe('engine: v1 receipts (v1/3)', () => {
       convs: new Map([[3, { cursor: 9, lastSeq: 9, readSeq: 9 }]]),
     };
     const t = setup({ initial });
-    expect(t.engine.memberReceipts(3)).toEqual([
-      { convId: 3, userId: 'alice', deliveredId: 9, readId: 7, readAt: 70 },
-      { convId: 3, userId: 'carol', deliveredId: 8, readId: 0, readAt: null },
-    ]);
-    expect(t.engine.receipts(3)).toEqual({ deliveredSeq: 9, readSeq: 7 });
+    expect(t.engine.receipts(3)).toEqual({ members: [
+      { userId: 'alice', deliveredId: 9, readId: 7, readAt: 70 },
+      { userId: 'carol', deliveredId: 8, readId: 0, readAt: null },
+    ] });
   });
 });
 
