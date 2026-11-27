@@ -163,7 +163,7 @@ describe('indexeddb only', () => {
 
   it('open rejects a newer on-disk version', async () => {
     const idb = new IDBFactory();
-    (await openRaw(idb, 'chat-newer', 5)).close();
+    (await openRaw(idb, 'chat-newer', CHAT_DB_VERSION + 1)).close();
     await expect(openIndexedDbStore(deps(idb, 'chat-newer'))).rejects.toThrow();
   });
 

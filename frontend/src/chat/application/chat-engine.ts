@@ -1,4 +1,5 @@
-import type { ConvState, OutboxEntry, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ConvState, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
 

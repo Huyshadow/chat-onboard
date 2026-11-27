@@ -27,7 +27,7 @@ export interface DalLink {
 }
 
 /** A dal port client wired straight to a real DB runtime over an encrypted temp-file database. */
-export function openDalLink(dir = mkdtempSync(join(tmpdir(), 'deskflow-dal-')), key = randomBytes(32)): DalLink {
+export function openDalLink(dir = mkdtempSync(join(tmpdir(), 'deskflow-dal-')), key = randomBytes(32), device?: string): DalLink {
   const databases: ChatDatabase[] = [];
   const log = createLogger([]);
   const runtime = createDbRuntime({
@@ -39,7 +39,7 @@ export function openDalLink(dir = mkdtempSync(join(tmpdir(), 'deskflow-dal-')), 
       return db;
     },
   });
-  runtime.handle({ type: 'open', file: join(dir, 'chat.db'), key: key.toString('base64'), user: 'bob' });
+  runtime.handle({ type: 'open', file: join(dir, 'chat.db'), key: key.toString('base64'), user: 'bob', ...(device !== undefined && { device }) });
 
   function openPort(role: 'chat' | 'window' | 'migrate' = 'chat'): DalPort {
     let toClient: (event: { data: unknown }) => void = () => undefined;

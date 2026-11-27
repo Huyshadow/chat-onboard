@@ -1,5 +1,6 @@
 import type { Logger } from '../platform/logger';
-import { conversationRecordOf, conversationTitleOf, type ReactRecord, type StoredMessage, type OutboxEntry } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type ReactRecord, type StoredMessage } from '../shared/domain/chat-domain';
+import type { OutboxEntry } from './application/persistence';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
 import { attachmentKind, MAX_UPLOAD_BYTES, mimeForName } from '../shared/media';

@@ -16,7 +16,7 @@ export const RECENT_REQUESTS = 64;
 export const PREVIEW_CHARS = 80;
 export const MAX_UNSENT_LISTED = 100;
 export const MAX_DAL_CONVS = 10_000;
-export const MAX_DAL_OUTBOX = 10_000;
+export const MAX_DAL_UNSENT = 10_000;
 export const MAX_DAL_REACTS = 1_000;
 export const MAX_DAL_MEMBERS = 10_000;
 /** conv_receipts rows one load returns (groups hold at most 50 members). */

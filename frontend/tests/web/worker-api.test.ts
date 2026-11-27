@@ -3,7 +3,8 @@ import { createWebSessionApplication, WEB_SESSION_LIMITS } from '../../src/chat/
 import type { WebSessionEngine } from '../../src/chat/application/web-session-ports';
 import { createWorkerChatApi } from '../../src/renderer/features/chat/adapters/web/worker-api';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
-import type { OutboxEntry, StoredMessage } from '../../src/shared/domain/chat-domain';
+import type { StoredMessage } from '../../src/shared/domain/chat-domain';
+import type { OutboxEntry } from '../../src/chat/application/persistence';
 import { MAX_SNAPSHOT_MESSAGES } from '../../src/shared/limits';
 import { SESSION_ENDED } from '../../src/shared/domain/auth-copy';
 import { SIGNED_OUT } from '../../src/shared/web-chat';

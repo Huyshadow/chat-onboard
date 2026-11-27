@@ -8,7 +8,7 @@ import { createAttachmentSourceRegistry } from '../../../src/chat/adapters/media
 import { DatabaseSync } from 'node:sqlite';
 import { aad } from '../../../src/db/adapters/crypto/aad';
 import { open } from '../../../src/db/adapters/crypto/crypto';
-import { dalAppendPage, dalApplyUpdates, dalSaveState } from '../../../src/shared/ipc/dal';
+import { dalAppendPage, dalApplyUpdates, dalSaveState, dalWriteBatch } from '../../../src/shared/ipc/dal';
 import type { PortClient } from '../../../src/shared/ipc/port-client';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import type { Backend, Store } from './cases';
@@ -27,7 +27,7 @@ export function createSqliteBackend(): Backend {
     detach: () => client.detach(),
     close: () => client.close(),
     call: async (channel, payload, id) => {
-      if (broken && (channel.name === dalAppendPage.name || channel.name === dalSaveState.name || channel.name === dalApplyUpdates.name)) {
+      if (broken && (channel.name === dalAppendPage.name || channel.name === dalSaveState.name || channel.name === dalApplyUpdates.name || channel.name === dalWriteBatch.name)) {
         broken = false;
         return { ok: false, error: { code: 'E_DB_UNAVAILABLE', message: 'broken by test', retryable: true }, correlationId: id } as never;
       }
@@ -36,7 +36,7 @@ export function createSqliteBackend(): Backend {
   });
 
   async function connect(): Promise<Store> {
-    const current = openDalLink(dir, key);
+    const current = openDalLink(dir, key, 'd1');
     link = current;
     const persistence = await openChatPersistence(faulty(current.client), log, sources);
     return {
@@ -55,6 +55,7 @@ export function createSqliteBackend(): Backend {
 
   return {
     name: 'sqlite',
+    device: 'd1',
     open: connect,
     async reopen() {
       link?.shutdown();
@@ -63,9 +64,16 @@ export function createSqliteBackend(): Backend {
     async stored(convId) {
       const raw = new DatabaseSync(join(dir, 'chat.db'));
       try {
-        const rows = raw.prepare('SELECT conv_id, server_id, server_msg_id, sender, ts, body_enc FROM messages WHERE conv_id = ? ORDER BY server_id').all(convId) as
+        const rows = raw.prepare("SELECT conv_id, server_id, server_msg_id, sender, ts, body_enc FROM messages WHERE conv_id = ? AND status = 'sent' ORDER BY server_id").all(convId) as
           { conv_id: number; server_id: number; server_msg_id: string; sender: string; ts: number; body_enc: Uint8Array }[];
         return rows.map((r) => ({ serverId: r.server_id, body: open(key, r.body_enc, aad.message({ convId: r.conv_id, serverId: r.server_id, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id })) }));
+      } finally { raw.close(); }
+    },
+    async rows(convId) {
+      const raw = new DatabaseSync(join(dir, 'chat.db'));
+      try {
+        return (raw.prepare('SELECT server_id, client_msg_id, status FROM messages WHERE conv_id = ? ORDER BY server_id IS NULL, server_id, length(client_msg_id), client_msg_id').all(convId) as
+          { server_id: number | null; client_msg_id: string; status: string }[]).map((r) => ({ serverId: r.server_id, clientMsgId: r.client_msg_id, status: r.status }));
       } finally { raw.close(); }
     },
     async unread(convId) {

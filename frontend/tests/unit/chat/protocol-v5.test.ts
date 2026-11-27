@@ -29,7 +29,7 @@ describe('protocol v5 frames', () => {
     expect(eventFromFrame(...frame(FrameType.MsgBatch, { updates: [update(4, { message }), update(5, { kind: 'read', server_id: undefined })] }))).toEqual({
       type: 'msgBatch',
       updates: [
-        { pts: 4, ptsCount: 1, kind: 'message', convId: 1, serverId: 4, message: { convId: 1, serverId: 4, serverMsgId: 'm-4', sender: 'alice', body: 'hi', ts: 10 } },
+        { pts: 4, ptsCount: 1, kind: 'message', convId: 1, serverId: 4, message: { convId: 1, serverId: 4, serverMsgId: 'm-4', sender: 'alice', senderDeviceId: 'pc', body: 'hi', ts: 10 } },
         { pts: 5, ptsCount: 1, kind: 'read', convId: 1 },
       ],
     });

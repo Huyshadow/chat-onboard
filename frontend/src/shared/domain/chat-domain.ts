@@ -30,6 +30,11 @@ export interface StoredMessage {
   attachment?: StoredAttachment;
   clientMsgId?: string;
   /**
+   * The sender's device. With `sender` and `clientMsgId` it is the row's key (v1 ERD): my own row is matched on it and
+   * turned sent, never stored twice. Absent: my own message is taken as this device's, another sender's as ''.
+   */
+  senderDeviceId?: string;
+  /**
    * The wire message's `reaction_revision` when it arrived; absent (0) for a message this device sent. Only the first
    * stored copy uses it, as the baseline of `MessageReacts.playedRev`: reactions already there never play.
    */
@@ -100,18 +105,40 @@ export interface PersistedOutboxAttachment {
   mediaId?: string;
 }
 
-export interface OutboxEntry {
+export type UnsentStatus = 'uploading' | 'pending' | 'failed';
+
+/**
+ * v1 ERD: one of my `messages` rows that has no server_id yet (status uploading · pending · failed). The row is keyed
+ * by (me, my device, client_msg_id); the id never changes, and once the row is `sent` it never goes back (spec §6.2).
+ * `A` is the attachment as the side holding the row sees it: a source handle in the chat process, a path on the DAL.
+ */
+export interface UnsentRow<A = OutboxAttachment> {
   clientMsgId: string;
   convId: number;
   body: string;
   ts: number;
-  state: 'uploading' | 'pending' | 'failed';
-  attachment?: OutboxAttachment;
+  status: UnsentStatus;
+  /** Send fails counted so far (max 5, then `failed`). */
+  attempts: number;
+  attachment?: A;
 }
 
-export interface PersistedOutboxEntry extends Omit<OutboxEntry, 'attachment'> {
-  attachment?: PersistedOutboxAttachment;
-}
+export type PersistedUnsentRow = UnsentRow<PersistedOutboxAttachment>;
+
+/**
+ * One write of the DAL writer queue; a batch of them is one transaction. Every op only touches my rows that are not
+ * `sent` yet, except `markSent`, which writes the row as sent (inserting it if its save was lost).
+ * - `saveUnsent`: insert the row, or replace its content and status (attempts stay as stored once it exists).
+ * - `setStatus` / `setAttempts`: one field of an unsent row.
+ * - `markSent`: the ACKed message, sent, with its server_id.
+ * - `deleteUnsent`: a failed row the user discarded (or one the store had no room for).
+ */
+export type WriteOp<A = OutboxAttachment> =
+  | { op: 'saveUnsent'; row: UnsentRow<A> }
+  | { op: 'setStatus'; clientMsgId: string; status: UnsentStatus }
+  | { op: 'setAttempts'; clientMsgId: string; attempts: number }
+  | { op: 'markSent'; message: StoredMessage }
+  | { op: 'deleteUnsent'; clientMsgId: string };
 
 /** One member's count of one react on a message; `rev` is the message revision that last set it. */
 export interface ReactCount {

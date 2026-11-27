@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
 import type { ChatCommand, ChatEngineDeps, ChatEngineState, DifferencePageIn, DifferencePort } from '../../../src/chat/application/chat-engine';
 import type { Update } from '../../../src/chat/application/inbound-queue';
-import type { OutboxEntry, StoredMessage, SyncPage } from '../../../src/shared/domain/chat-domain';
+import type { StoredMessage, SyncPage } from '../../../src/shared/domain/chat-domain';
+import type { OutboxEntry } from '../../../src/chat/application/persistence';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 // v1/1 receive (spec §6.3, §10 F3/F4/F6/F9, G3/G6/G10, §11 D3): the engine receives only through the pts inbound queue.

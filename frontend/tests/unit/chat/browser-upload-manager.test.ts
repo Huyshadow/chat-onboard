@@ -10,7 +10,7 @@ import { createBrowserMediaClient, MediaError } from '../../../src/chat/adapters
 import { hashFile, readChunk } from '../../../src/chat/adapters/media/read-chunks';
 import { uploadFile } from '../../../src/chat/adapters/media/uploader';
 import { createLogger } from '../../../src/platform/logger';
-import type { OutboxEntry } from '../../../src/shared/domain/chat-domain';
+import type { OutboxEntry } from '../../../src/chat/application/persistence';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 

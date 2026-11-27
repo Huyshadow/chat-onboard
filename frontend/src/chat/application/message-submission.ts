@@ -1,6 +1,6 @@
-import type { OutboxAttachment, OutboxEntry } from '@shared/domain/chat-domain';
+import type { OutboxAttachment } from '@shared/domain/chat-domain';
 import type { ClientIdClock } from './client-id';
-import { StorageFull } from './persistence';
+import { StorageFull, type OutboxEntry } from './persistence';
 
 export interface MessageSubmissionInput {
   requestKey: string;

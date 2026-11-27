@@ -2,7 +2,10 @@ import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthError } from '../../../src/chat/adapters/auth/auth-client';
 import { createBrowserMediaClient } from '../../../src/chat/adapters/media/media-api';
-import type { OutboxRow } from '../../../src/chat/adapters/storage/indexeddb-schema';
+import type { MessageRow, UnsentFile } from '../../../src/chat/adapters/storage/indexeddb-schema';
+
+/** An unsent `messages` row as stored (schema v6), its file as `attachment`. */
+type OutboxRow = Omit<MessageRow, 'attachment' | 'file'> & { attachment?: UnsentFile };
 import { nodeConnect } from '../../../src/chat/adapters/server/node-socket';
 import type { ByteSocket } from '../../../src/chat/adapters/server/socket';
 import { createBrowserRuntime, DELTA_COALESCE_MS } from '../../../src/chat/browser-runtime';
@@ -206,13 +209,14 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
     return () => { released = true; setTimeout(() => db.close(), 0); };
   }
 
-  /** The outbox rows as stored, blobs included. */
+  /** The unsent rows as stored, blobs included. */
   async function outboxRows(dbName: string): Promise<OutboxRow[]> {
     const request = base.open(dbName);
     const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
     try {
-      const all = db.transaction('outbox', 'readonly').objectStore('outbox').getAll();
-      return await new Promise<OutboxRow[]>((resolve, reject) => { all.onsuccess = () => resolve(all.result as OutboxRow[]); all.onerror = () => reject(all.error); });
+      const all = db.transaction('messages', 'readonly').objectStore('messages').getAll();
+      const rows = await new Promise<MessageRow[]>((resolve, reject) => { all.onsuccess = () => resolve(all.result as MessageRow[]); all.onerror = () => reject(all.error); });
+      return rows.filter((r) => r.status !== 'sent').map(({ file, attachment: _sent, ...rest }) => ({ ...rest, ...(file && { attachment: file }) }));
     } finally { db.close(); }
   }
 
@@ -367,7 +371,7 @@ describe('browser runtime', () => {
     await waitFor(() => p.statuses().includes('online'), 'status online');
     const [name] = t.dbNames();
     // The send's save queues behind this transaction, so the session's command chain stays busy.
-    const unblock = await t.blockWrites(name!, 'outbox');
+    const unblock = await t.blockWrites(name!, 'messages');
     cleanups.push(unblock);
     p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', requestKey: 'req-1' } });
     await sleep(50);
@@ -558,7 +562,7 @@ describe('browser runtime', () => {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(['messages', 'messageReacts'], 'readwrite');
       const messages = tx.objectStore('messages');
-      const got = messages.get([1, 1]);
+      const got = messages.index('byServer').get([1, 1]);
       got.onsuccess = () => messages.put({ ...got.result, reactionRev: 7 });
       const reacts = tx.objectStore('messageReacts');
       reacts.put({ convId: 1, seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 5 });
@@ -593,7 +597,7 @@ describe('browser runtime', () => {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(['messages', 'messageReacts'], 'readwrite');
       const messages = tx.objectStore('messages');
-      const got = messages.get([1, 1]);
+      const got = messages.index('byServer').get([1, 1]);
       got.onsuccess = () => messages.put({ ...got.result, reactionRev: 5, reactionPlayedRev: 0 });
       tx.objectStore('messageReacts').put({ convId: 1, seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 5 });
       tx.oncomplete = () => resolve();
@@ -617,7 +621,7 @@ describe('browser runtime', () => {
       const conn = await openDb();
       try {
         return await new Promise<number | undefined>((resolve, reject) => {
-          const got = conn.transaction('messages', 'readonly').objectStore('messages').get([1, 1]);
+          const got = conn.transaction('messages', 'readonly').objectStore('messages').index('byServer').get([1, 1]);
           got.onsuccess = () => resolve((got.result as { reactionPlayedRev?: number }).reactionPlayedRev);
           got.onerror = () => reject(got.error);
         });
@@ -733,7 +737,7 @@ describe('browser runtime', () => {
       const { t, p, name } = await online();
       const put = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
-        if (this.name === 'outbox' && (value as OutboxRow).attachment) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        if (this.name === 'messages' && (value as MessageRow).file) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
         return put.call(this, value, key);
       };
       cleanups.push(() => { IDBObjectStore.prototype.put = put; });

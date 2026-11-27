@@ -1,8 +1,8 @@
 import { backoffDelay } from './backoff';
-import type { ConvState, OutboxEntry, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConvState, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, PeerReceipts, Receipt } from './chat-engine';
 import { createInboundQueue, type InboundQueue, type Update } from './inbound-queue';
-import { isStorageFull, StorageFull } from './persistence';
+import { isStorageFull, StorageFull, type OutboxEntry } from './persistence';
 
 /** Messages of one conversation in flight at once, unless the deps say otherwise. */
 const WINDOW = 8;

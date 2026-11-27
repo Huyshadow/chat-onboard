@@ -1,7 +1,7 @@
 import type { Logger } from '../platform/logger';
 import { createPortRouter, type PortRouter, type ServedPort } from '../platform/port-router';
 import { IpcError } from '../shared/ipc/errors';
-import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConversationRecord, type ConvMeta, type ReactRecord, type StoredMessage } from '../shared/ipc/dal';
+import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConversationRecord, type ConvMeta, type ReactRecord, type StoredMessage, type WriteOp } from '../shared/ipc/dal';
 import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type MemberRecord, type ReactChange, type ReactSnapshot, type ReceiptRow, type SyncPage } from '../shared/domain/chat-domain';
 import { ToDb, type FromDb } from './adapters/control/control-protocol';
 import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase, type DbAccount } from './adapters/sqlite/database';
@@ -117,6 +117,16 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         case 'dal:clearCache':
           database.clearCacheKeepUnsent();
           return { saved: true };
+        case 'dal:writeBatch':
+          try {
+            database.writeBatch(req as WriteOp[]);
+          } catch (err) {
+            if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
+            throw err;
+          }
+          return { saved: true };
+        case 'dal:loadUnsent': return database.loadUnsent();
+        case 'dal:maxClientMsgId': return { clientMsgId: database.maxClientMsgId((req as { device?: string }).device) };
         case 'dal:eventCursor': return { cursor: reactions.eventCursor((req as { convId: number }).convId) };
         case 'dal:advanceEventCursor': {
           const { convId, eventSeq } = req as { convId: number; eventSeq: number };

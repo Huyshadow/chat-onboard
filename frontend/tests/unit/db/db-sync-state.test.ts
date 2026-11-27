@@ -127,7 +127,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
     } finally { db.close(); }
   });
 
-  it('clearCacheKeepUnsent empties messages, conv_state and conv_receipts, and keeps the outbox, drafts and the account row', () => {
+  it('clearCacheKeepUnsent deletes the sent rows, conv_state and conv_receipts, and keeps the unsent rows, drafts and the account row (F9)', () => {
     const db = open();
     try {
       db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
@@ -135,17 +135,14 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
       db.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 2, readId: 1, readAt: 5 }]);
       db.saveServerOffset(77);
       db.saveDraft(1, 'keep me');
-      db.saveState({
-        convs: [], lastClientId: 9, recentRequests: [],
-        outbox: [{ clientMsgId: '101', convId: 1, body: 'unsent', ts: 1, state: 'pending' }],
-      });
+      db.writeBatch([{ op: 'saveUnsent', row: { clientMsgId: '101', convId: 1, body: 'unsent', ts: 1, status: 'pending', attempts: 0 } }]);
       db.clearCacheKeepUnsent();
-      expect(peek('SELECT COUNT(*) AS n FROM messages')).toEqual([{ n: 0 }]);
+      expect(peek("SELECT COUNT(*) AS n FROM messages WHERE status = 'sent'")).toEqual([{ n: 0 }]);
       expect(peek('SELECT COUNT(*) AS n FROM conv_state')).toEqual([{ n: 0 }]);
       expect(peek('SELECT COUNT(*) AS n FROM conv_receipts')).toEqual([{ n: 0 }]);
       expect(db.loadSyncedIds()).toEqual(new Map());
-      expect(db.load().outbox).toEqual([{ clientMsgId: '101', convId: 1, body: 'unsent', ts: 1, state: 'pending' }]);
-      expect(db.load().lastClientId).toBe(9);
+      expect(db.loadUnsent()).toEqual([{ clientMsgId: '101', convId: 1, body: 'unsent', ts: 1, status: 'pending', attempts: 0 }]);
+      expect(db.maxClientMsgId()).toBe('101');
       expect(db.loadDraft(1)).toEqual({ text: 'keep me' });
       expect(peek('SELECT user_id, device_id FROM account_store')).toEqual([{ user_id: 'alice', device_id: 'dev-1' }]);
       expect(db.loadServerOffset()).toBe(77);

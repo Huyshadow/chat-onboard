@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createWebSessionApplication, WEB_SESSION_LIMITS, WebSessionError } from '../../../src/chat/application/web-session';
 import type { WebSessionDeps, WebSessionEngine } from '../../../src/chat/application/web-session-ports';
-import type { ConvState, OutboxEntry, StoredMessage } from '../../../src/shared/domain/chat-domain';
+import type { ConvState, StoredMessage } from '../../../src/shared/domain/chat-domain';
+import type { OutboxEntry } from '../../../src/chat/application/persistence';
 import { WebChatSnapshot } from '../../../src/shared/web-chat';
 import type { ChatViewState } from '../../../src/shared/domain/chat-view';
 

@@ -59,6 +59,31 @@ async function v3Profile(factory: IDBFactory, name: string): Promise<void> {
   db.close();
 }
 
+// Literal shipped v5 layout (v1/1): messages keyed by [convId, serverId], a separate outbox and client ids in meta.
+async function v5Profile(factory: IDBFactory, name: string): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = factory.open(name, 5);
+    req.onupgradeneeded = () => {
+      for (const [store, keyPath] of [
+        ['messages', ['convId', 'serverId']], ['convs', 'convId'], ['outbox', 'clientMsgId'], ['meta', 'k'],
+        ['conversations', 'convId'], ['reacts', 'reactId'], ['messageReacts', ['convId', 'seq', 'userId', 'reactKey']],
+        ['members', ['convId', 'userId']], ['accountStore', 'userId'], ['convState', 'convId'], ['convReceipts', ['convId', 'userId']],
+      ] as const) req.result.createObjectStore(store, { keyPath: keyPath as string | string[] });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const tx = db.transaction(['messages', 'convs', 'outbox', 'meta', 'accountStore', 'convState'], 'readwrite');
+  tx.objectStore('messages').put({ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'alice', body: 'history', ts: 100 });
+  tx.objectStore('convs').put({ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 });
+  tx.objectStore('outbox').put({ clientMsgId: '1764000000001', convId: 1, body: 'queued', ts: 101, state: 'pending', position: 0 });
+  tx.objectStore('meta').put({ k: 'lastClientId', v: 1764000000001 });
+  tx.objectStore('accountStore').put({ userId: 'bob', deviceId: 'd1', pts: 5, serverOffset: 0 });
+  tx.objectStore('convState').put({ convId: 1, syncedId: 1, historyFrom: null });
+  await committed(tx);
+  db.close();
+}
+
 function openDb(factory: IDBFactory, name = 'x'): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = factory.open(name, CHAT_DB_VERSION);
@@ -73,18 +98,22 @@ describe('chat IndexedDB schema', () => {
     expect(chatDbName('alice', 'web-1')).toBe('chat-alice-web-1');
   });
 
-  it('creates the eleven stores with their key paths', async () => {
+  it('creates the ten stores with their key paths', async () => {
     const db = await openDb(new IDBFactory());
-    expect(CHAT_DB_VERSION).toBe(5);
-    expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'outbox', 'reacts']);
-    const tx = db.transaction(['messages', 'convs', 'outbox', 'meta', 'conversations', 'reacts', 'messageReacts', 'members', 'accountStore', 'convState', 'convReceipts']);
+    expect(CHAT_DB_VERSION).toBe(6);
+    expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'reacts']);
+    const tx = db.transaction(['messages', 'convs', 'meta', 'conversations', 'reacts', 'messageReacts', 'members', 'accountStore', 'convState', 'convReceipts']);
     expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'seq', 'userId', 'reactKey']);
     expect(tx.objectStore('members').keyPath).toEqual(['convId', 'userId']);
     expect(tx.objectStore('conversations').keyPath).toBe('convId');
     expect(tx.objectStore('reacts').keyPath).toBe('reactId');
-    expect(tx.objectStore('messages').keyPath).toEqual(['convId', 'serverId']);
+    // v6 (spec §6.2, Ruling R9): one store for sent and unsent rows, keyed like the SQLite table.
+    const messages = tx.objectStore('messages');
+    expect(messages.keyPath).toEqual(['sender', 'senderDeviceId', 'clientMsgId']);
+    expect([...messages.indexNames].sort()).toEqual(['byServer', 'unsent']);
+    expect([messages.index('byServer').keyPath, messages.index('byServer').unique]).toEqual([['convId', 'serverId'], true]);
+    expect([messages.index('unsent').keyPath, messages.index('unsent').unique]).toEqual([['status', 'clientMsgId'], false]);
     expect(tx.objectStore('convs').keyPath).toBe('convId');
-    expect(tx.objectStore('outbox').keyPath).toBe('clientMsgId');
     expect(tx.objectStore('meta').keyPath).toBe('k');
     expect(tx.objectStore('accountStore').keyPath).toBe('userId');
     expect(tx.objectStore('convState').keyPath).toBe('convId');
@@ -92,13 +121,15 @@ describe('chat IndexedDB schema', () => {
     db.close();
   });
 
-  it('orders messages numerically by serverId within a conversation', async () => {
+  it('orders messages numerically by serverId within a conversation; an unsent row (no serverId) is not in that index', async () => {
     const db = await openDb(new IDBFactory());
     const tx = db.transaction('messages', 'readwrite');
-    for (const serverId of [10, 2, 100]) tx.objectStore('messages').put({ convId: 1, serverId });
+    for (const serverId of [10, 2, 100]) tx.objectStore('messages').put({ convId: 1, serverId, sender: 'a', senderDeviceId: '', clientMsgId: `~1:${serverId}`, status: 'sent' });
+    tx.objectStore('messages').put({ convId: 1, sender: 'bob', senderDeviceId: 'd1', clientMsgId: '5', status: 'pending' });
     await committed(tx);
-    const rows = await done(db.transaction('messages').objectStore('messages').getAll());
+    const rows = await done(db.transaction('messages').objectStore('messages').index('byServer').getAll());
     expect(rows.map((r: { serverId: number }) => r.serverId)).toEqual([2, 10, 100]);
+    expect(await done(db.transaction('messages').objectStore('messages').count())).toBe(4);
     db.close();
   });
 
@@ -111,7 +142,7 @@ describe('chat IndexedDB schema', () => {
     db.close();
   });
 
-  it.each([['v1', v1Profile, 1], ['v3', v3Profile, 3]] as const)('wipes a real %s profile: every store is recreated empty at the current version', async (_name, make, version) => {
+  it.each([['v1', v1Profile, 1], ['v3', v3Profile, 3], ['v5', v5Profile, 5]] as const)('wipes a real %s profile: every store is recreated empty at the current version', async (_name, make, version) => {
     const factory = new IDBFactory();
     await make(factory, 'chat-old');
     // The old data really is there before the open.
@@ -120,13 +151,15 @@ describe('chat IndexedDB schema', () => {
     expect(await done(old.transaction('messages').objectStore('messages').count())).toBeGreaterThan(0);
     old.close();
     for (let i = 0; i < 2; i++) {
-      const store = await openIndexedDbStore({ idb: factory, keyRange: IDBKeyRange, dbName: 'chat-old', sources: createBlobSourceRegistry(), log: createLogger([]) });
+      const store = await openIndexedDbStore({ idb: factory, keyRange: IDBKeyRange, dbName: 'chat-old', sources: createBlobSourceRegistry(), log: createLogger([]), account: { userId: 'bob', deviceId: 'd1' } });
       try {
         const loaded = await store.load();
         expect([...loaded.convs]).toEqual([]);
         expect([...loaded.outbox.values()]).toEqual([]);
         expect(loaded.ids).toEqual({ last: 0, recent: new Map() });
         expect((await store.readHistory(1, { limit: 10 })).messages).toEqual([]);
+        expect(await store.loadUnsent()).toEqual([]);
+        expect(await store.maxClientMsgId('d1')).toBe('');
         expect(await store.loadPts()).toBe(0);
         expect(await store.members(1)).toEqual([]);
       } finally {
@@ -135,7 +168,8 @@ describe('chat IndexedDB schema', () => {
     }
     const db = await openDb(factory, 'chat-old');
     expect(db.version).toBe(CHAT_DB_VERSION);
-    for (const name of ['messages', 'convs', 'outbox', 'meta', 'messageReacts', 'convState', 'convReceipts', 'accountStore']) {
+    expect([...db.objectStoreNames]).not.toContain('outbox');
+    for (const name of ['messages', 'convs', 'meta', 'messageReacts', 'convState', 'convReceipts', 'accountStore']) {
       expect(await done(db.transaction(name).objectStore(name).count()), name).toBe(0);
     }
     db.close();

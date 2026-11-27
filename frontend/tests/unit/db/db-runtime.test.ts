@@ -95,10 +95,10 @@ describe('db runtime', () => {
     win.request('late', 'chat:saveDraft', { convId: 1, text: 'late' });
     const next = attach(rt, 'window');
     next.request('new', 'chat:saveDraft', { convId: 1, text: 'new' });
-    chat.request('chat', 'dal:saveState', { convs: [], outbox: [], lastClientId: 3, recentRequests: [] });
+    chat.request('chat', 'dal:saveState', { convs: [{ convId: 1, cursor: 3, lastSeq: 3, readSeq: 0 }] });
     expect((await answered(chat))[0]!.result).toMatchObject({ ok: true });
     expect(opened[0]!.loadDraft(1)).toEqual({ text: '' });
-    expect(opened[0]!.load().lastClientId).toBe(3);
+    expect(opened[0]!.load().convs[0]?.cursor).toBe(3);
     open(rt);
     const fresh = attach(rt, 'window');
     fresh.request('save', 'chat:saveDraft', { convId: 1, text: 'fresh' });
@@ -143,7 +143,7 @@ describe('db runtime', () => {
     expect(replies.find((r) => r.id === 'c1')!.result).toMatchObject({ ok: true, data: { stored: 2 } });
     expect(replies.find((r) => r.id === 'c2')!.result).toMatchObject({
       ok: true,
-      data: { convs: [{ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 }], outbox: [], lastClientId: 0, recentRequests: [] },
+      data: { convs: [{ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 }] },
     });
 
     const win = attach(rt, 'window');
@@ -152,14 +152,16 @@ describe('db runtime', () => {
     expect(reply!.result).toMatchObject({ ok: true, data: { hasMore: false, messages: [{ seq: 1 }, { seq: 2 }] } });
   });
 
-  it('a window port asking dal:saveState gets E_VALIDATION and the outbox is untouched', async () => {
+  it('a window port asking dal:saveState or dal:writeBatch gets E_VALIDATION and nothing is written', async () => {
     const rt = make();
     open(rt);
     const win = attach(rt, 'window');
-    win.request('w1', 'dal:saveState', { convs: [], outbox: [], lastClientId: 9, recentRequests: [] });
-    const [reply] = await answered(win);
-    expect(reply!.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
-    expect(opened[0]!.load()).toEqual({ convs: [], outbox: [], lastClientId: 0, recentRequests: [] });
+    win.request('w1', 'dal:saveState', { convs: [{ convId: 1, cursor: 9, lastSeq: 9, readSeq: 0 }] });
+    win.request('w2', 'dal:writeBatch', [{ op: 'saveUnsent', row: { clientMsgId: '1', convId: 1, body: 'x', ts: 1, status: 'pending', attempts: 0 } }]);
+    const replies = await answered(win, 2);
+    for (const reply of replies) expect(reply.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
+    expect(opened[0]!.load()).toEqual({ convs: [] });
+    expect(opened[0]!.loadUnsent()).toEqual([]);
   });
 
   it('a port attached before open answers busy, then works once opened', async () => {

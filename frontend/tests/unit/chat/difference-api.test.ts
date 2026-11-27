@@ -92,7 +92,7 @@ describe('getDifference over HTTP', () => {
       updates: [
         {
           pts: 5, ptsCount: 1, kind: 'message', convId: 3, serverId: 9,
-          message: { convId: 3, serverId: 9, serverMsgId: 'm-9', sender: 'alice', body: 'hi 9', ts: 1_700_000_000_009, reactionRev: 4 },
+          message: { convId: 3, serverId: 9, serverMsgId: 'm-9', sender: 'alice', senderDeviceId: 'pc', body: 'hi 9', ts: 1_700_000_000_009, reactionRev: 4 },
           reactions: [{ userId: 'carol', reactKey: 'heart', count: 2 }],
         },
         { pts: 6, ptsCount: 1, kind: 'member_add', convId: 4, serverId: 0, conv: { convId: 4, kind: 'group', title: null, members: ['bob', 'alice'] } },
@@ -230,8 +230,8 @@ describe('history over HTTP', () => {
     expect(t.calls[0]!.url).toBe('http://127.0.0.1:8001/history?conv_id=3');
     expect(page).toEqual({
       messages: [
-        { convId: 3, serverId: 1, serverMsgId: 'm-1', sender: 'alice', body: 'hi 1', ts: 1_700_000_000_001 },
-        { convId: 3, serverId: 2, serverMsgId: 'm-2', sender: 'alice', body: 'hi 2', ts: 1_700_000_000_002, reactionRev: 7 },
+        { convId: 3, serverId: 1, serverMsgId: 'm-1', sender: 'alice', senderDeviceId: 'pc', body: 'hi 1', ts: 1_700_000_000_001 },
+        { convId: 3, serverId: 2, serverMsgId: 'm-2', sender: 'alice', senderDeviceId: 'pc', body: 'hi 2', ts: 1_700_000_000_002, reactionRev: 7 },
       ],
       reactions: [{ convId: 3, serverId: 2, rows: [{ userId: 'bob', reactKey: 'like', count: 1 }], reactionRev: 7 }],
       receipts: [{ user: 'alice', deliveredSeq: 2, readSeq: 1 }],

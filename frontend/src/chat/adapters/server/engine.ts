@@ -24,6 +24,9 @@ export function messageFromWire(message: WireMessage, convId = message.conv_id):
     serverId: message.server_id,
     serverMsgId: message.server_msg_id,
     sender: message.sender,
+    // The row's key (v1 ERD): my own unsent row is matched on (sender, device, client_msg_id) and turned sent.
+    ...(message.sender_device && { senderDeviceId: message.sender_device }),
+    ...(message.client_msg_id && { clientMsgId: message.client_msg_id }),
     // v3+ sockets get end-to-end encrypted messages as ciphertext; this client cannot open them.
     body: message.sealed && message.body === '' ? SEALED_PLACEHOLDER : message.body,
     ts: message.ts,

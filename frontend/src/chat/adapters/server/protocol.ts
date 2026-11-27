@@ -49,6 +49,9 @@ export const WireMessage = z.object({
   server_msg_id: z.string().max(64),
   sender: z.string().max(64),
   sender_device: z.string().max(64).optional(),
+  // v6 (spec §6.2, Ruling R12): the sender's id for the message; with sender and sender_device it keys the row, so my
+  // own row is matched and turned sent. Optional until the client speaks v6 (v1/2 Task 7).
+  client_msg_id: z.string().min(1).max(64).optional(),
   body: Body,
   ts: Ts,
   attachment: WireAttachment.nullish(),

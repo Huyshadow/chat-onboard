@@ -35,12 +35,12 @@ describe('encrypted chat drafts', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('keeps an encrypted draft after reopen without changing the outbox', () => {
+  it('keeps an encrypted draft after reopen without changing the unsent rows', () => {
     const db = open();
-    db.saveState({ convs: [], outbox: [{ convId: 1, clientMsgId: 'c1', body: 'submitted', ts: 1, state: 'pending' }], lastClientId: 1, recentRequests: [] });
-    const before = db.load();
+    db.writeBatch([{ op: 'saveUnsent', row: { convId: 1, clientMsgId: '1', body: 'submitted', ts: 1, status: 'pending', attempts: 0 } }]);
+    const before = db.loadUnsent();
     expect(db.saveDraft(1, '  draft-secret-42\n')).toEqual({ saved: true });
-    expect(db.load()).toEqual(before);
+    expect(db.loadUnsent()).toEqual(before);
     db.checkpoint();
     close(db);
     expect(readFileSync(file).includes('draft-secret-42')).toBe(false);
@@ -69,15 +69,15 @@ describe('encrypted chat drafts', () => {
 
   it('clears every draft durably without changing queued sends', () => {
     const db = open();
-    db.saveState({ convs: [], outbox: [{ convId: 1, clientMsgId: 'c1', body: 'submitted', ts: 1, state: 'pending' }], lastClientId: 1, recentRequests: [] });
-    const before = db.load();
+    db.writeBatch([{ op: 'saveUnsent', row: { convId: 1, clientMsgId: '1', body: 'submitted', ts: 1, status: 'pending', attempts: 0 } }]);
+    const before = db.loadUnsent();
     db.saveDraft(1, 'draft'); db.saveDraft(2, 'other');
     db.clearDrafts();
     close(db);
     const again = open();
     expect(again.loadDraft(1)).toEqual({ text: '' });
     expect(again.loadDraft(2)).toEqual({ text: '' });
-    expect(again.load()).toEqual(before);
+    expect(again.loadUnsent()).toEqual(before);
   });
 
   it('rejects swapped ciphertext instead of returning another conversation text', () => {

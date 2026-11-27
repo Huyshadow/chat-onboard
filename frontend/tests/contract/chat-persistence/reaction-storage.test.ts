@@ -56,7 +56,7 @@ function sqlite(): Harness & { file: string } {
       db.appendPage({ convId, messages, meta: { convId, cursor, lastSeq: Math.max(cursor, ...messages.map((m) => m.serverId)), readSeq: 0 } });
     },
     async save(convId, cursor) {
-      db.saveState({ convs: [{ convId, cursor, lastSeq: cursor, readSeq: 0 }], outbox: [], lastClientId: 0, recentRequests: [] });
+      db.saveState({ convs: [{ convId, cursor, lastSeq: cursor, readSeq: 0 }] });
     },
     async reopen() {
       db.close();

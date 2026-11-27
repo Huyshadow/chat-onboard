@@ -28,8 +28,8 @@ export async function searchMessages(q: QueryContext, query: string, signal: Abo
       signal.throwIfAborted();
       const columns = 'SELECT conv_id, server_id, sender, server_msg_id, body_enc, ts FROM messages';
       const rows = (after
-        ? q.db.prepare(`${columns} WHERE (ts, conv_id, server_id) < (?, ?, ?) ORDER BY ts DESC, conv_id DESC, server_id DESC LIMIT ?`).all(after.ts, after.conv_id, after.server_id, CHAT_SEARCH_PAGE)
-        : q.db.prepare(`${columns} ORDER BY ts DESC, conv_id DESC, server_id DESC LIMIT ?`).all(CHAT_SEARCH_PAGE)) as unknown as SearchRow[];
+        ? q.db.prepare(`${columns} WHERE status = 'sent' AND (ts, conv_id, server_id) < (?, ?, ?) ORDER BY ts DESC, conv_id DESC, server_id DESC LIMIT ?`).all(after.ts, after.conv_id, after.server_id, CHAT_SEARCH_PAGE)
+        : q.db.prepare(`${columns} WHERE status = 'sent' ORDER BY ts DESC, conv_id DESC, server_id DESC LIMIT ?`).all(CHAT_SEARCH_PAGE)) as unknown as SearchRow[];
       for (const r of rows) {
         try {
           const body = open(q.key, r.body_enc, aad.message({ convId: r.conv_id, serverId: r.server_id, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id }));
