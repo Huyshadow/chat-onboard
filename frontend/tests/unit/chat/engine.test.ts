@@ -486,6 +486,17 @@ describe('engine: receipts', () => {
       { type: 'delivered', convId: 3, upToSeq: 4 },
     ]);
   });
+
+  it('a too_far snapshot owes DELIVERED up to the head it commits as synced_id, for the chats whose head moved', async () => {
+    const t = setup({ initial: { pts: 40, syncedIds: new Map([[2, 9]]), convs: new Map([[2, { cursor: 9, lastSeq: 9, readSeq: 9 }]]) } });
+    // Chat 1 is new to this device, chat 2 did not move: only chat 1's synced_id rises.
+    const heads = [{ convId: 1, lastServerId: 12, readId: 7 }, { convId: 2, lastServerId: 9, readId: 9 }];
+    t.answers.push({ ...page([], 30), tooFar: { pts: 30, convs: heads } });
+    t.engine.onConnected({ serverTs: 0 });
+    await flush();
+    t.clock.advance(1_000);
+    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([{ type: 'delivered', convId: 1, upToSeq: 12 }]);
+  });
 });
 
 describe('engine: clock offset (F3)', () => {

@@ -204,6 +204,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         c.cursor = h.lastServerId;
         c.lastSeq = h.lastServerId;
         syncedIds.set(h.convId, h.lastServerId);
+        // §6.4: DELIVERED goes up to the committed synced_id, which the snapshot just set to the head.
+        oweDelivered(h.convId, h.lastServerId);
       }
       c.readSeq = Math.max(c.readSeq, h.readId);
     }
