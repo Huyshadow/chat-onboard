@@ -37,6 +37,8 @@ export const FrameType = {
   // v6: one conversation per batch, with an ordered verdict for each item.
   SendBatch: 27,
   AckBatch: 28,
+  // v7 (v1/3): where my READ landed in my own log (pts), like an ACK.
+  ReadAck: 29,
 } as const;
 export type FrameType = (typeof FrameType)[keyof typeof FrameType];
 

@@ -150,7 +150,7 @@ export function createDifferenceClient(opts: DifferenceClientOptions): Differenc
       pts: page.pts,
       more: page.more,
       ...(tooFar && { tooFar: { pts: tooFar.pts, convs: (tooFar.convs ?? []).map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id, lastTs: h.last_ts ?? 0 })) } }),
-      receipts: (page.receipts ?? []).map((r) => ({ convId: r.conv_id, user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })),
+      receipts: (page.receipts ?? []).map((r) => ({ convId: r.conv_id, user: r.user, deliveredId: r.delivered_id, readId: r.read_id, readAt: r.read_at > 0 ? r.read_at : null })),
     };
   }
 
@@ -188,7 +188,7 @@ export function createDifferenceClient(opts: DifferenceClientOptions): Differenc
       return {
         messages: wire.map((m) => messageFromWire(m, convId)),
         reactions,
-        receipts: (page.receipts ?? []).map((r) => ({ user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })),
+        receipts: (page.receipts ?? []).map((r) => ({ user: r.user, deliveredId: r.delivered_id, readId: r.read_id, readAt: r.read_at > 0 ? r.read_at : null })),
       };
     },
   };

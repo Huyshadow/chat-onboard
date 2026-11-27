@@ -56,6 +56,7 @@ export function updateFromWire(update: WireUpdate): Update {
     ...(conv && { conv: { convId: conv.conv_id, kind: conv.kind, title: conv.title, members: conv.members ?? [] } }),
     ...(update.message?.ref_seq !== undefined && { refSeq: update.message.ref_seq }),
     ...(update.message?.recalled && { recalled: true }),
+    ...(update.read && { read: { upTo: update.read.up_to, readAt: update.read.read_at } }),
   };
 }
 
@@ -63,7 +64,9 @@ export function updateFromWire(update: WireUpdate): Update {
 export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | null {
   switch (type) {
     case FrameType.Receipt:
-      return { type: 'receipt', convId: payload.conv_id, user: payload.user, deliveredSeq: payload.delivered_seq, readSeq: payload.read_seq };
+      return { type: 'receipt', convId: payload.conv_id, user: payload.user, deliveredId: payload.delivered_id, readId: payload.read_id, readAt: payload.read_at > 0 ? payload.read_at : null };
+    case FrameType.ReadAck:
+      return { type: 'readAck', convId: payload.conv_id, upTo: payload.up_to, pts: payload.pts, ptsCount: payload.pts_count };
     case FrameType.AckBatch:
       return {
         type: 'ackBatch', convId: payload.conv_id,
@@ -105,10 +108,10 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
           deps.send(FrameType.SendBatch, { conv_id: command.convId, items: command.items.map(sendBatchItem) });
           return;
         case 'read':
-          deps.send(FrameType.Read, { conv_id: command.convId, up_to_seq: command.upToSeq });
+          deps.send(FrameType.Read, { conv_id: command.convId, up_to: command.upTo });
           return;
         case 'delivered':
-          deps.send(FrameType.Delivered, { conv_id: command.convId, up_to_seq: command.upToSeq });
+          deps.send(FrameType.Delivered, { items: command.items.map((i) => ({ conv_id: i.convId, up_to: i.upTo })) });
           return;
       }
     },

@@ -2,7 +2,7 @@ import { createWriteQueue } from '@chat/application/write-queue';
 import { realScheduler } from '@platform/scheduler';
 import type { Logger } from '@platform/logger';
 import {
-  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveReceipts, dalSaveServerOffset, dalSyncState, dalApplyReactSnapshots, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
+  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalApplyReactSnapshots, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
   type ChatSnapshot,
   type UnsentRow as PersistedUnsentRow,
   type WriteOp as PersistedWriteOp,
@@ -138,8 +138,9 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     loadServerOffset: () => serialize(async () => (await ask(dalSyncState, undefined)).serverOffset),
     saveServerOffset: (offsetMs) => serialize(async () => void (await ask(dalSaveServerOffset, { offsetMs }))),
     loadSyncedIds: () => serialize(async () => new Map((await ask(dalSyncState, undefined)).syncedIds)),
-    saveReceipts: (rows) => serialize(async () => void (await ask(dalSaveReceipts, rows))),
-    loadReceipts: () => serialize(() => ask(dalReceipts, undefined)),
+    // Receipt rows ride the write queue with the other ops (one transaction per flush).
+    saveReceipts: (rows) => writeQueue.push({ op: 'receipts', rows }),
+    loadReceipts: () => afterBatch(() => ask(dalReceipts, undefined)),
     async writeBatch(ops) {
       const persisted = toDal(ops);
       if (!persisted) throw new DalError('E_SOURCE_MISSING', 'An attachment source is not known');

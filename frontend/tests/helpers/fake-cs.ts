@@ -22,9 +22,12 @@ import { sendItemsOf, type SendItem } from './send-batch';
  * GET /history from the same log, every other path proxied to `media` when given. HELLO_OK.media then names this
  * port, as the real CS names the core. Test-only hooks (`dropNextBatch`, `offline`) stand in for a lossy network.
  *
- * Receipts as the core keeps them (ZL-M4, core/application/chat/receipts.go): DELIVERED and READ ({conv_id, up_to_seq},
- * no reply) max-merge the sender's two cursors per conversation, clamped to the conversation's last seq, and a READ
- * moves both. When a cursor moves, a RECEIPT {conv_id, user, delivered_seq, read_seq} goes to every socket of the
+ * Receipts as the core keeps them (v7, core/application/chat/receipts.go): DELIVERED ({items: [{conv_id, up_to}]}, no
+ * reply) and READ ({conv_id, up_to}) max-merge the sender's two cursors per conversation, clamped to the conversation's
+ * last seq, and a READ moves both. A READ that moved is also a `read` update in the reader's own log: the reading socket
+ * gets READ_ACK {conv_id, up_to, pts, pts_count} (pts 0: nothing moved), the reader's other sockets the update (with
+ * `fanout`); the shared log lets other users see it only as an empty read (up_to 0). When a cursor moves, a RECEIPT
+ * {conv_id, user, delivered_id, read_id, read_at} goes to every socket of the
  * senders of the newly covered messages (lo, hi], never the reader (with `fanout`, which is what relays to peers).
  * GET /difference carries the other members' cursors in the conversations its updates touch, GET /history's first
  * page (no `before`) those of its conversation; a too_far snapshot carries none, as in difference.go.
@@ -104,34 +107,42 @@ export function fakeServer(
   for (const [conv, ms] of [...history].sort(([a], [b]) => a - b)) for (const m of ms) append(conv, wire(conv, m));
 
   // Receipt cursors by conversation, then user: max-merges, like the core's Redis cursors.
-  type Cursor = { delivered: number; read: number };
+  type Cursor = { delivered: number; read: number; readAt: number };
   const cursors = new Map<number, Map<string, Cursor>>();
-  const receiptWire = (conv: number, user: string, c: Cursor) => ({ conv_id: conv, user, delivered_seq: c.delivered, read_seq: c.read });
+  const receiptWire = (conv: number, user: string, c: Cursor) => ({ conv_id: conv, user, delivered_id: c.delivered, read_id: c.read, read_at: c.readAt });
+  // Whose log a `read` update belongs to: the log is shared, so everyone else sees it emptied.
+  const readOwner = new Map<number, string>();
+  const forUser = (u: WireUpdate, user: string): WireUpdate =>
+    u.kind === 'read' && user && readOwner.get(u.pts) !== user ? { ...u, read: { up_to: 0, read_at: 0 } } : u;
   /** The other members' cursors in convs (receiptsOf in difference.go), without the caller's own. */
   const receiptsOf = (convs: Iterable<number>, caller: string) =>
     [...new Set(convs)].sort((a, b) => a - b).flatMap((conv) =>
       [...(cursors.get(conv) ?? [])].filter(([u]) => u !== caller).map(([u, c]) => receiptWire(conv, u, c)));
   /** ReceiptService.moveReceipts: moves user's cursors and, if either moved, tells the senders of (lo, hi]. */
-  const moveCursor = (user: string, conv: number, upTo: number, read: boolean) => {
-    if (!Number.isInteger(conv) || !Number.isInteger(upTo)) return;
+  const moveCursor = (user: string, conv: number, upTo: number, read: boolean): { readMoved: boolean; read: number } => {
+    const none = { readMoved: false, read: 0 };
+    if (!Number.isInteger(conv) || !Number.isInteger(upTo)) return none;
     const list = history.get(conv) ?? [];
     const last = list.reduce((top, m) => Math.max(top, m.seq), 0);
     upTo = Math.min(upTo, last);
     const byUser = cursors.get(conv) ?? new Map<string, Cursor>();
     cursors.set(conv, byUser);
-    const from = byUser.get(user) ?? { delivered: 0, read: 0 };
-    const to = { delivered: Math.max(from.delivered, upTo), read: read ? Math.max(from.read, upTo) : from.read };
+    const from = byUser.get(user) ?? { delivered: 0, read: 0, readAt: 0 };
+    const readMoved = read && upTo > from.read;
+    const to = { delivered: Math.max(from.delivered, upTo), read: read ? Math.max(from.read, upTo) : from.read, readAt: readMoved ? (opts.clock ? opts.clock() : Date.now()) : from.readAt };
     byUser.set(user, to);
     let lo = Infinity;
     let hi = 0;
     if (to.delivered > from.delivered) { lo = from.delivered; hi = to.delivered; }
     if (to.read > from.read) { lo = Math.min(lo, from.read); hi = Math.max(hi, to.read); }
-    if (hi === 0 || !opts.fanout) return;
+    const moved = { readMoved, read: to.read };
+    if (hi === 0 || !opts.fanout) return moved;
     const senders = new Set(list.filter((m) => m.seq > lo && m.seq <= hi).map((m) => m.sender ?? 'alice'));
     senders.delete(user);
-    if (senders.size === 0) return;
+    if (senders.size === 0) return moved;
     const frame = encodeFrame(FrameType.Receipt, receiptWire(conv, user, to));
     for (const [s, w] of who) if (senders.has(w.user)) s.write(frame);
+    return moved;
   };
 
   /** GET /history: up to 50 below `before` (the newest when omitted), oldest first. */
@@ -151,7 +162,7 @@ export function fakeServer(
       });
       return { updates: [], pts: log.length, more: false, too_far: { pts: log.length, convs }, receipts: [] };
     }
-    const updates = log.filter((u) => u.pts > pts).slice(0, 1000);
+    const updates = log.filter((u) => u.pts > pts).slice(0, 1000).map((u) => forUser(u, caller));
     const last = updates.at(-1)?.pts;
     const receipts = caller ? receiptsOf(updates.map((u) => u.conv_id), caller) : [];
     return { updates, pts: last ?? Math.max(pts, log.length), more: last !== undefined && last < log.length, receipts };
@@ -219,7 +230,7 @@ export function fakeServer(
       const tooFar = 'too_far' in page ? page.too_far : undefined;
       return {
         updates: page.updates.map(updateFromWire), pts: page.pts, more: page.more,
-        receipts: page.receipts.map((r) => ({ convId: r.conv_id, user: r.user, deliveredSeq: r.delivered_seq, readSeq: r.read_seq })),
+        receipts: page.receipts.map((r) => ({ convId: r.conv_id, user: r.user, deliveredId: r.delivered_id, readId: r.read_id, readAt: r.read_at > 0 ? r.read_at : null })),
         ...(tooFar && { tooFar: { pts: tooFar.pts, convs: tooFar.convs.map((h) => ({ convId: h.conv_id, lastServerId: h.last_server_id, readId: h.read_id, lastTs: h.last_ts })) } }),
       };
     },
@@ -254,8 +265,26 @@ export function fakeServer(
         if (f.type === FrameType.Ping) reply(FrameType.Pong, {});
         const actor = who.get(sock);
         if (!actor) continue;
-        if (f.type === FrameType.Read || f.type === FrameType.Delivered) {
-          moveCursor(actor.user, p.conv_id as number, p.up_to_seq as number, f.type === FrameType.Read);
+        if (f.type === FrameType.Delivered && Array.isArray(p.items)) {
+          for (const item of p.items as { conv_id: number; up_to: number }[]) moveCursor(actor.user, item.conv_id, item.up_to, false);
+        }
+        if (f.type === FrameType.Read) {
+          const conv = p.conv_id as number;
+          const { readMoved, read } = moveCursor(actor.user, conv, p.up_to as number, true);
+          if (!readMoved) {
+            reply(FrameType.ReadAck, { conv_id: conv, up_to: read, pts: 0, pts_count: 0 });
+          } else {
+            const update: WireUpdate = { pts: log.length + 1, pts_count: 1, kind: 'read', conv_id: conv, read: { up_to: read, read_at: opts.clock ? opts.clock() : Date.now() } };
+            log.push(update);
+            readOwner.set(update.pts, actor.user);
+            reply(FrameType.ReadAck, { conv_id: conv, up_to: read, pts: update.pts, pts_count: 1 });
+            if (opts.fanout) {
+              for (const peer of sockets) {
+                if (peer === sock || !who.has(peer)) continue;
+                pushTo(peer, encodeFrame(FrameType.MsgBatch, { updates: [forUser(update, who.get(peer)!.user)] }));
+              }
+            }
+          }
         }
         if (f.type === FrameType.Send || f.type === FrameType.Ack) {
           reply(FrameType.Error, { code: 'bad_request', message: 'frame removed in protocol v6' });

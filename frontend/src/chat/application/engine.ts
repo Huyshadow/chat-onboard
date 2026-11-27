@@ -1,5 +1,6 @@
 import type { ConvState, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
-import type { ChatEvent, ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, PeerReceipts, Receipt } from './chat-engine';
+import type { ChatEvent, ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, Receipt } from './chat-engine';
+import { createReceipts } from './receipts';
 import { createInboundQueue, type InboundQueue, type Update } from './inbound-queue';
 import { isStorageFull, StorageFull, toUnsentRow, type OutboxEntry } from './persistence';
 import { createSendQueue, MAX_FAILS, type SendState } from './send-queue';
@@ -60,20 +61,6 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   let ackRefreshNeeded = false;
   const sendStates = new Map<number, SendState>();
   const rejectionCodes = new Map<string, string>();
-  // READs made while offline are sent on the next connect.
-  const owedReads = new Map<number, number>();
-  // Delivered (ZL-M4): per conversation, the newest saved server_id from someone else not yet told, and what was told.
-  // An entry stays until synced_id reaches it, so a row saved above a hole is told once the hole fills.
-  const owedDelivered = new Map<number, number>();
-  const deliveredSent = new Map<number, number>();
-  let deliveredTimer: (() => void) | null = null;
-  // The others' receipts: what conv_receipts held at start, then getDifference pages and RECEIPT frames.
-  const peers = new Map<number, PeerReceipts>();
-  for (const r of initial?.receipts ?? []) {
-    if (r.userId === deps.user) continue;
-    const p = peers.get(r.convId) ?? { deliveredSeq: 0, readSeq: 0 };
-    peers.set(r.convId, { deliveredSeq: Math.max(p.deliveredSeq, r.deliveredId, r.readId), readSeq: Math.max(p.readSeq, r.readId) });
-  }
   const schedule =
     deps.schedule ??
     ((fn: () => void, ms: number) => {
@@ -81,6 +68,16 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       return () => clearTimeout(t);
     });
   const now = () => deps.now?.() ?? Date.now();
+  // Receipts (§6.4): DELIVERED, READ and the others' receipts. The module owns the rules; the engine feeds it commits.
+  const receipts = createReceipts({
+    send: (f) => { if (f.type === 'delivered') deps.send({ type: 'delivered', items: f.items }); else deps.send({ type: 'read', convId: f.convId, upTo: f.upTo }); },
+    synced: (convId) => syncedIds.get(convId) ?? 0,
+    save: (rows) => { void deps.saveReceipts?.(rows).catch(() => undefined); },
+    changed: (convId) => { if (isCurrent()) deps.changed(convId); },
+    schedule,
+  }, deps.user, initial?.receipts ?? []);
+  // Chats where a stored message from someone else sits above synced_id (a hole below it): DELIVERED waits for the fill.
+  const waitingDelivered = new Map<number, number>();
   let connected = false;
   let everConnected = false;
   let stopped: Stopped | null = null;
@@ -114,6 +111,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function caughtUp(q: InboundQueue) {
     if (q !== queue || stopped || !isCurrent()) return;
     gateOpen = true;
+    // §6.4: a catch-up ended, so every chat's committed synced_id is current: DELIVERED for all chats, in one call.
+    receipts.caughtUp();
     sendQueue.release();
     if (connected) phase('online');
   }
@@ -163,7 +162,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     if (stopped || !isCurrent()) return;
     if ('retryAfterMs' in result) { q.differenceFailed(result.retryAfterMs); return; }
     if (result.tooFar) { await takeTooFar(q, result.tooFar, asked); return; }
-    takeReceipts(result.receipts);
+    receipts.peers(result.receipts.map(rowOf));
     await q.difference({ updates: result.updates, pts: result.pts, more: result.more });
   }
 
@@ -198,8 +197,9 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         c.lastSeq = h.lastServerId;
         syncedIds.set(h.convId, h.lastServerId);
         // §6.4: DELIVERED goes up to the committed synced_id, which the snapshot just set to the head.
-        oweDelivered(h.convId, h.lastServerId);
+        receipts.committed([h.convId]);
       }
+      receipts.myRead(h.convId, h.readId);
       c.readSeq = Math.max(c.readSeq, h.readId);
     }
     if (settleAcked()) void deps.persistState();
@@ -222,6 +222,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     const readIds = new Map<number, number>();
     const fromOthers = new Map<number, number>();
     for (const u of updates) {
+      if (u.kind === 'read') {
+        // v1/3: my own READ, from this device (READ_ACK) or another one: my read id in that chat (it only goes up).
+        if (u.read && u.read.upTo > 0) readIds.set(u.convId, Math.max(readIds.get(u.convId) ?? 0, u.read.upTo));
+        continue;
+      }
       if (u.kind === 'recall') {
         // G5: a recall is its own row pointing at its target; the target is blanked, the recall row is not drawn.
         if (u.refSeq !== undefined) recalls.push({ convId: u.convId, serverId: u.refSeq });
@@ -259,13 +264,19 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
       touched.add(m.convId);
     }
-    for (const [convId, readId] of readIds) view(convId).readSeq = Math.max(view(convId).readSeq, readId);
+    for (const [convId, readId] of readIds) {
+      view(convId).readSeq = Math.max(view(convId).readSeq, readId);
+      receipts.myRead(convId, readId);
+    }
     if (retired) void deps.persistState();
     for (const { convId } of recalls) touched.add(convId);
     for (const [convId, syncedId] of raised) syncedIds.set(convId, Math.max(syncedIds.get(convId) ?? 0, syncedId));
-    for (const [convId, top] of fromOthers) oweDelivered(convId, top);
-    // synced_id rose past a row that was owed (saved earlier across a hole): tell it now.
-    for (const convId of raised.keys()) if (owedDelivered.has(convId)) oweDelivered(convId, 0);
+    // §6.4: DELIVERED follows the commit, never the push. A row above a hole waits until synced_id reaches it.
+    const owed = new Set<number>();
+    for (const [convId, top] of fromOthers) { waitingDelivered.set(convId, Math.max(waitingDelivered.get(convId) ?? 0, top)); owed.add(convId); }
+    for (const convId of raised.keys()) if (waitingDelivered.has(convId)) owed.add(convId);
+    for (const [convId, top] of waitingDelivered) if ((syncedIds.get(convId) ?? 0) >= top) waitingDelivered.delete(convId);
+    if (owed.size > 0) receipts.committed([...owed]);
     // An ACKed row whose own save failed, brought back without its client_msg_id: synced_id now covers it.
     if (settleAcked()) void deps.persistState();
     deps.received?.(updates);
@@ -284,46 +295,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
   // ---- receipts ----
 
-  function flushDelivered(): void {
-    deliveredTimer = null;
-    if (!connected || stopped) return;
-    for (const [convId, want] of owedDelivered) {
-      // Up to the committed synced_id only: a row above a hole, or one whose save is in flight, is not "delivered".
-      const upTo = syncedIds.get(convId) ?? 0;
-      if (upTo > (deliveredSent.get(convId) ?? 0)) {
-        deliveredSent.set(convId, upTo);
-        deps.send({ type: 'delivered', convId, upToSeq: upTo });
-      }
-      if (upTo >= want) owedDelivered.delete(convId);
-    }
-  }
-
-  function oweDelivered(convId: number, upTo: number): void {
-    owedDelivered.set(convId, Math.max(owedDelivered.get(convId) ?? 0, upTo));
-    if (connected && !deliveredTimer) deliveredTimer = schedule(flushDelivered, DELIVERED_BATCH_MS);
-  }
-
-  /** A read implies delivered; cursors only move forward, so a stale receipt never undoes a newer one. */
-  function takeReceipt(convId: number, r: Receipt): boolean {
-    if (r.user === deps.user) return false;
-    const p = peers.get(convId) ?? { deliveredSeq: 0, readSeq: 0 };
-    const next = { deliveredSeq: Math.max(p.deliveredSeq, r.deliveredSeq, r.readSeq), readSeq: Math.max(p.readSeq, r.readSeq) };
-    if (next.deliveredSeq === p.deliveredSeq && next.readSeq === p.readSeq && peers.has(convId)) return false;
-    peers.set(convId, next);
-    return true;
-  }
-
-  function takeReceipts(receipts: ({ convId: number } & Receipt)[]) {
-    const rows: ReceiptRow[] = [];
-    const changed = new Set<number>();
-    for (const r of receipts) {
-      if (r.user === deps.user) continue;
-      rows.push({ convId: r.convId, userId: r.user, deliveredId: Math.max(r.deliveredSeq, r.readSeq), readId: r.readSeq, readAt: null });
-      if (takeReceipt(r.convId, r)) changed.add(r.convId);
-    }
-    if (rows.length > 0) void deps.saveReceipts?.(rows).catch(() => undefined);
-    for (const convId of changed) deps.changed(convId);
-  }
+  const rowOf = (r: { convId: number } & Receipt): ReceiptRow => ({ convId: r.convId, userId: r.user, deliveredId: r.deliveredId, readId: r.readId, readAt: r.readAt });
 
   // ---- send ----
 
@@ -460,6 +432,17 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     scheduleAckRefresh();
   }
 
+  /**
+   * READ_ACK: my READ's own update, at its pts, enters the inbound queue like an ACK. pts 0 means the READ moved
+   * nothing (it was not past my read id), so there is no update to wait for.
+   */
+  function takeReadAck(event: Extract<ChatEvent, { type: 'readAck' }>) {
+    if (!isCurrent() || stopped) return;
+    receipts.readAcked(event.convId, event.upTo);
+    if (event.pts <= 0 || event.ptsCount <= 0 || event.pts <= queue.pts) return;
+    void queue.push([{ pts: event.pts, ptsCount: event.ptsCount, kind: 'read', convId: event.convId, read: { upTo: event.upTo, readAt: 0 } }]);
+  }
+
   function scheduleAckRefresh() {
     if (!ackRefreshNeeded || !connected || ackTimer) return;
     const cancel = schedule(() => {
@@ -532,9 +515,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       if (hello && isCurrent()) deps.hello?.(hello);
       if (stopped) return;
       phase('syncing');
-      for (const [convId, upTo] of owedReads) deps.send({ type: 'read', convId, upToSeq: upTo });
-      owedReads.clear();
-      if (owedDelivered.size > 0 && !deliveredTimer) deliveredTimer = schedule(flushDelivered, DELIVERED_BATCH_MS);
+      receipts.online();
       queue.trigger(everConnected ? 'reconnect' : 'login');
       everConnected = true;
       // New and already-caught-up rows go now (same ids: dedupe makes the resend safe); recovered ones wait (D3).
@@ -546,8 +527,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       connected = false;
       sendQueue.offline();
       cancelAckTimer();
-      deliveredTimer?.();
-      deliveredTimer = null;
+      receipts.offline();
       idleTimer?.();
       idleTimer = null;
     },
@@ -569,14 +549,12 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         case 'syncNeeded':
           if (connected && !stopped) queue.trigger('sync_needed');
           return;
-        case 'receipt': {
-          if (takeReceipt(event.convId, event)) {
-            void deps.saveReceipts?.([{ convId: event.convId, userId: event.user, deliveredId: Math.max(event.deliveredSeq, event.readSeq), readId: event.readSeq, readAt: null }])
-              .catch(() => undefined);
-            deps.changed(event.convId);
-          }
+        case 'receipt':
+          receipts.peers([rowOf(event)]);
           return;
-        }
+        case 'readAck':
+          takeReadAck(event);
+          return;
         case 'ackBatch':
           takeBatchAck(event);
           return;
@@ -708,23 +686,18 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     /** READ never goes past the committed synced_id (§6.4): a row above a hole is not read yet. */
     markRead(convId) {
       const c = view(convId);
-      const upTo = syncedIds.get(convId) ?? 0;
-      if (upTo > c.readSeq) {
-        c.readSeq = upTo;
-        if (connected) deps.send({ type: 'read', convId, upToSeq: upTo });
-        else owedReads.set(convId, upTo);
-        deps.persistState();
-        deps.changed(convId);
-      }
+      c.readSeq = Math.max(c.readSeq, receipts.markRead(convId));
       return c.readSeq;
     },
 
     receipts(convId) {
-      const p = peers.get(convId);
-      if (p) return { ...p };
+      const rows = receipts.members(convId);
+      if (rows.length > 0) return { deliveredSeq: Math.max(...rows.map((r) => r.deliveredId)), readSeq: Math.max(...rows.map((r) => r.readId)) };
       // A chat this device holds with no receipt row from the others yet: they have delivered nothing (G12), so my
-      // sent messages read "Sent". Getting it from the server is v1 receipts' (getDifference/history pages, RECEIPT).
+      // sent messages read "Sent".
       return convs.has(convId) ? { deliveredSeq: 0, readSeq: 0 } : null;
     },
+
+    memberReceipts: (convId) => receipts.members(convId),
   };
 }

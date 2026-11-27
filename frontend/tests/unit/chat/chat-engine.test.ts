@@ -152,7 +152,9 @@ describe('chat engine: read', () => {
     t.sent.length = 0;
     expect(t.engine.markRead(1)).toBe(2);
     expect(t.engine.markRead(1)).toBe(2);
-    expect(t.sent).toEqual([{ type: FrameType.Read, payload: { conv_id: 1, up_to_seq: 2 } }]);
+    expect(t.sent).toEqual([]); // debounced (READ_DEBOUNCE_MS)
+    t.fire();
+    expect(t.sent).toEqual([{ type: FrameType.Read, payload: { conv_id: 1, up_to: 2 } }]);
   });
 });
 

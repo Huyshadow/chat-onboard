@@ -77,7 +77,7 @@ export function createServer(random: () => number, opts: { holeRate: number; sen
       }
       case FrameType.Read: {
         const conv = payload.conv_id as number;
-        reads.set(conv, Math.max(reads.get(conv) ?? 0, payload.up_to_seq as number));
+        reads.set(conv, Math.max(reads.get(conv) ?? 0, (payload.up_to ?? payload.up_to_seq) as number));
         return;
       }
     }

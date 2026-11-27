@@ -55,7 +55,7 @@ describe('DELIVERED', () => {
     expect(t.delivered()).toEqual([]);
     expect(t.timers.map((x) => x.ms)).toEqual([DELIVERED_BATCH_MS]);
     t.fire();
-    expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 3 }]);
+    expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 3 }] }]);
   });
 
   it('waits out a gap: the update that fills it ends with one DELIVERED past it', async () => {
@@ -66,11 +66,11 @@ describe('DELIVERED', () => {
     await flush();
     for (const x of t.timers) if (x.ms !== DELIVERED_BATCH_MS) x.cancelled = true; // the gap timer is the queue's
     t.fire();
-    expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 1 }]);
+    expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 1 }] }]);
     t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 2)));
     await flush();
     t.fire();
-    expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 1 }, { conv_id: 1, up_to_seq: 3 }]);
+    expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 1 }] }, { items: [{ conv_id: 1, up_to: 3 }] }]);
   });
 
   it('my own messages (from my other device) owe nothing', async () => {
@@ -88,7 +88,7 @@ describe('DELIVERED', () => {
     t.engine.onConnected();
     await flush();
     t.fire();
-    expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 2 }]);
+    expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 2 }] }]);
   });
 
   it('a disconnect keeps what is owed for the next connect', async () => {
@@ -99,9 +99,11 @@ describe('DELIVERED', () => {
     t.engine.onDisconnected();
     t.fire();
     expect(t.delivered()).toEqual([]);
-    await t.online();
+    // The next connect's catch-up ends: DELIVERED for every chat goes in one call, at once (§6.4).
+    t.engine.onConnected();
+    await flush();
     t.fire();
-    expect(t.delivered()).toEqual([{ conv_id: 1, up_to_seq: 1 }]);
+    expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 1 }] }]);
   });
 });
 
@@ -109,9 +111,9 @@ describe('receipts', () => {
   it('a RECEIPT from someone else sets how far the others got; read counts as delivered', async () => {
     const t = setup();
     await t.online();
-    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_seq: 2, read_seq: 0 });
+    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_id: 2, read_id: 0, read_at: 0 });
     expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 2, readSeq: 0 });
-    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'carol', delivered_seq: 0, read_seq: 4 });
+    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'carol', delivered_id: 0, read_id: 4, read_at: 0 });
     expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 4, readSeq: 4 });
     expect(t.changed).toEqual([1, 1]);
   });
@@ -119,10 +121,10 @@ describe('receipts', () => {
   it('a stale RECEIPT never takes a status back, and my own is not the others\'', async () => {
     const t = setup();
     await t.online();
-    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_seq: 5, read_seq: 5 });
+    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_id: 5, read_id: 5, read_at: 0 });
     t.changed.length = 0;
-    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_seq: 3, read_seq: 1 });
-    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'bob', delivered_seq: 9, read_seq: 9 });
+    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'alice', delivered_id: 3, read_id: 1, read_at: 0 });
+    t.engine.handle(FrameType.Receipt, { conv_id: 1, user: 'bob', delivered_id: 9, read_id: 9, read_at: 0 });
     expect(t.engine.receipts(1)).toEqual({ deliveredSeq: 5, readSeq: 5 });
     expect(t.changed).toEqual([]);
   });

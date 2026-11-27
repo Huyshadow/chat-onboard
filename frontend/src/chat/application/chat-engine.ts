@@ -7,14 +7,16 @@ import type { SendQueueRow, SendState } from './send-queue';
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
   | { type: 'sendBatch'; convId: number; items: SendQueueRow[] }
-  | { type: 'read'; convId: number; upToSeq: number }
-  | { type: 'delivered'; convId: number; upToSeq: number };
+  | { type: 'read'; convId: number; upTo: number }
+  // One frame for many chats (at most DELIVERED_MAX_CHATS).
+  | { type: 'delivered'; items: { convId: number; upTo: number }[] };
 
-/** One member's progress in a conversation (ZL-M4): every message up to deliveredSeq is on a device of theirs. */
+/** One member's progress in a conversation (ZL-M4): every message up to deliveredId is on a device of theirs, up to readId read at readAt (ms, null: never said). */
 export interface Receipt {
   user: string;
-  deliveredSeq: number;
-  readSeq: number;
+  deliveredId: number;
+  readId: number;
+  readAt: number | null;
 }
 
 /** How far the other members of a conversation got, the furthest of them: what the status under my last message says. */
@@ -37,6 +39,8 @@ export type AckItem = {
 
 export type ChatEvent =
   | ({ type: 'receipt'; convId: number } & Receipt)
+  // v7: where my READ landed in my own log; pts 0 means nothing moved.
+  | { type: 'readAck'; convId: number; upTo: number; pts: number; ptsCount: number }
   | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
   // v5: pushed updates of my log, in pts order (MSG_BATCH).
   | { type: 'msgBatch'; updates: Update[] }
@@ -167,6 +171,8 @@ export interface ChatEngine {
   markRead(convId: number): number;
   /** The others' receipts in this conversation, null until the server has said (getDifference pages, RECEIPT frames). */
   receipts(convId: number): PeerReceipts | null;
+  /** The other members' rows of a conversation, each with its own delivered, read and read_at (G12). */
+  memberReceipts(convId: number): ReceiptRow[];
   snapshot(): ChatEngineState;
   /** The committed pts: HELLO carries it. */
   readonly pts: number;
