@@ -39,6 +39,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   // ACKed rows whose own update is on its way through the inbound queue: they stay in the outbox (so the bubble does
   // not vanish) until that save, but are never sent again.
   const acked = new Set<string>();
+  // Ids this engine saw confirmed and retired, newest last: a late retry of the Page's hand-over is a no-op, not a
+  // second SEND of the same id. Bounded; an older id the server answers `dup`.
+  const confirmed = new Set<string>();
+  const CONFIRMED_KEEP = 512;
   // Saves still running. A text message is sent beside its save; an attachment waits for it (its upload resumes
   // from the saved file path, and takes far longer than the save anyway).
   const unsaved = new Set<string>();
@@ -378,6 +382,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     outbox.delete(id);
     acked.delete(id);
     ackedAt.delete(id);
+    confirmed.add(id);
+    if (confirmed.size > CONFIRMED_KEEP) confirmed.delete(confirmed.values().next().value!);
     unstampedAcks.delete(id);
     undurable.delete(id);
     recovered.delete(id);
@@ -582,6 +588,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         sendQueue.hold([e.clientMsgId]);
       }
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
+      if (confirmed.has(e.clientMsgId)) return true;
       const existing = outbox.get(e.clientMsgId);
       if (existing && !unsaved.has(e.clientMsgId)) return true;
       if (!existing) {
