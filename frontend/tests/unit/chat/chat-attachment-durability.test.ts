@@ -42,8 +42,8 @@ function rig() {
 describe('attachment outcome durability', () => {
   it('holds only the attachment until its upload result is durable', async () => {
     const t = rig();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
-    await t.engine.queueSend({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
     await t.ackText();
     const saving = gate<boolean>();
     t.save(saving.promise);
@@ -63,8 +63,8 @@ describe('attachment outcome durability', () => {
 
   it.each(['false', 'result', 'rejection'])('keeps the attachment out of the queue after its outcome save fails (%s)', async (failure) => {
     const t = rig();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
-    await t.engine.queueSend({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
     await t.ackText();
     t.save(failure === 'false' ? false : failure === 'result' ? { ok: false } : Promise.reject(new Error('disk full')));
     void t.engine.uploaded('1', 'media');
@@ -79,8 +79,8 @@ describe('attachment outcome durability', () => {
 
   it('sends text while persisting a failed upload outcome', async () => {
     const t = rig();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
-    await t.engine.queueSend({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
     const saving = gate<boolean>();
     t.save(saving.promise);
     void t.engine.uploadFailed('1');
@@ -95,7 +95,7 @@ describe('attachment outcome durability', () => {
 
   it('does not publish a hash save that finishes after session retirement', async () => {
     const t = rig();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
     const saving = gate<boolean>();
     t.save(saving.promise);
     const hash = t.engine.recordAttachmentHash('1', 'a'.repeat(64));
@@ -109,7 +109,7 @@ describe('attachment outcome durability', () => {
 
   it('does not release a completed upload save into a retired session', async () => {
     const t = rig();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
     const saving = gate<boolean>();
     t.save(saving.promise);
     void t.engine.uploaded('1', 'media');
@@ -123,8 +123,8 @@ describe('attachment outcome durability', () => {
 
   it('restores an uploading head if recording its failure fails', async () => {
     const t = rig();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
-    await t.engine.queueSend({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
     t.save(Promise.resolve(false));
     void t.engine.uploadFailed('1');
     expect(t.engine.discard('1')).toBe(false);
@@ -168,7 +168,7 @@ describe('autonomous attachment durability recovery', () => {
       t.save(saving.promise);
       return outcome === 'success' ? { ok: true, mediaId: 'media' } : { ok: false, retryable: false, reason: 'not_found' };
     });
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
     t.coordinator.kick(true);
     await t.flush();
     t.coordinator.kick(false);
@@ -185,8 +185,8 @@ describe('autonomous attachment durability recovery', () => {
 
   it('retries a failed first-hash save and releases the same queued attachment without reconnecting', async () => {
     const t = coordinated();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
-    await t.engine.queueSend({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
     await t.ackText();
     t.save(false);
     t.coordinator.kick(true);
@@ -207,7 +207,7 @@ describe('autonomous attachment durability recovery', () => {
 
   it('retries saving a completed upload without inspecting or transferring its source again', async () => {
     const t = coordinated(() => { t.save(false); return { ok: true, mediaId: 'media' }; });
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
     t.coordinator.kick(true);
     await t.flush();
     expect(t.engine.outbox.get('1')?.state).toBe('uploading');
@@ -223,8 +223,8 @@ describe('autonomous attachment durability recovery', () => {
 
   it('retries saving a terminal upload failure while later text proceeds', async () => {
     const t = coordinated(() => { t.save(false); return { ok: false, retryable: false, reason: 'not_found' }; });
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
-    await t.engine.queueSend({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '2', convId: 1, body: 'after', ts: 2 });
     t.coordinator.kick(true);
     await t.flush();
     expect(t.scheduler.pending()).toBe(1);
@@ -240,7 +240,7 @@ describe('autonomous attachment durability recovery', () => {
 
   it('bounds automatic storage retries and permits a later kick to recover', async () => {
     const t = coordinated();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
     t.save(false);
     t.coordinator.kick(true);
     await t.flush();
@@ -258,7 +258,7 @@ describe('autonomous attachment durability recovery', () => {
 
   it('rejects a changed source after an uncertain first-hash save', async () => {
     const t = coordinated();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
     t.save(false);
     t.coordinator.kick(true);
     await t.flush();
@@ -273,7 +273,7 @@ describe('autonomous attachment durability recovery', () => {
 
   it('cancels a scheduled storage retry when the coordinator stops', async () => {
     const t = coordinated();
-    await t.engine.queueSend({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
+    await t.engine.submit({ clientMsgId: '1', convId: 1, body: '', ts: 1, attachment });
     t.save(false);
     t.coordinator.kick(true);
     await t.flush();

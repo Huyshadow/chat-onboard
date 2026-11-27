@@ -55,9 +55,9 @@ function engineSetup() {
 describe('engine: attachments in the outbox', () => {
   it('sends later text while a photo uploads and puts the photo in a subsequent batch', async () => {
     const t = engineSetup();
-    await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
-    await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'look', ts: 2 });
-    await t.engine.queueSend({ clientMsgId: 'o', convId: 2, body: 'other conv', ts: 3 });
+    await t.engine.submit({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
+    await t.engine.submit({ clientMsgId: 't', convId: 1, body: 'look', ts: 2 });
+    await t.engine.submit({ clientMsgId: 'o', convId: 2, body: 'other conv', ts: 3 });
     expect(t.engine.outbox.get('p')!.state).toBe('uploading');
     await t.sendTurn();
     expect(t.sends().map((s) => s.client_msg_id)).toEqual(['t', 'o']);
@@ -80,8 +80,8 @@ describe('engine: attachments in the outbox', () => {
 
   it('keeps a failed upload out of batches', async () => {
     const t = engineSetup();
-    await t.engine.queueSend({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
-    await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'after', ts: 2 });
+    await t.engine.submit({ clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: file.path, name: file.name, size: file.size, mime: file.mime, sha256: SHA } });
+    await t.engine.submit({ clientMsgId: 't', convId: 1, body: 'after', ts: 2 });
     void t.engine.uploadFailed('p');
     expect(t.engine.outbox.get('p')!.state).toBe('failed');
     await t.sendTurn();
@@ -90,7 +90,7 @@ describe('engine: attachments in the outbox', () => {
 
   it('ignores uploaded/uploadFailed for an entry that is not uploading', async () => {
     const t = engineSetup();
-    await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'x', ts: 1 });
+    await t.engine.submit({ clientMsgId: 't', convId: 1, body: 'x', ts: 1 });
     void t.engine.uploaded('t', MEDIA);
     void t.engine.uploadFailed('t');
     void t.engine.uploaded('missing', MEDIA);
@@ -537,6 +537,20 @@ describe('review fixes: attach reply, stuck uploads, discard', () => {
     expect(t.client().engine.outbox.get(MINTED)!.state).toBe('failed');
   });
 
+  it('upload fails 5 times → failed (G4: the first try + 4 retries)', async () => {
+    const t = runtimeSetup();
+    await t.start();
+    await t.attach();
+    for (let i = 0; i < 5; i++) {
+      expect(t.client().engine.outbox.get(MINTED)!.state).toBe('uploading');
+      t.uploads.at(-1)!.reject(new MediaError('unavailable', 503));
+      await t.settle();
+      await t.fire();
+    }
+    expect(t.uploads).toHaveLength(5);
+    expect(t.client().engine.outbox.get(MINTED)!.state).toBe('failed');
+  });
+
   it('discards only a failed message', async () => {
     const t = runtimeSetup();
     await t.start();
@@ -577,7 +591,7 @@ describe('runtime: retry', () => {
 
   it('resends a failed text message', async () => {
     const t = engineSetup();
-    await t.engine.queueSend({ clientMsgId: 't', convId: 1, body: 'hi', ts: 1 });
+    await t.engine.submit({ clientMsgId: 't', convId: 1, body: 'hi', ts: 1 });
     await t.sendTurn();
     t.engine.handle(FrameType.AckBatch, ackOne(1, { client_msg_id: 't', code: 'bad_request' }, 'rejected'));
     expect(t.engine.outbox.get('t')!.state).toBe('failed');

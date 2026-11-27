@@ -105,7 +105,7 @@ describe('chat client against a fake CS', () => {
     await first.close();
     await until(() => states.at(-1)?.[0] === 'offline' || states.at(-1)?.[0] === 'connecting');
     history.get(1)!.push({ seq: 2, body: 'while you were away' });
-    void engine.queueSend({ clientMsgId: 'c-1', convId: 1, body: 'queued offline', ts: 1 });
+    void engine.submit({ clientMsgId: 'c-1', convId: 1, body: 'queued offline', ts: 1 });
 
     const second = fakeServer('cs-2', history);
     current = second;

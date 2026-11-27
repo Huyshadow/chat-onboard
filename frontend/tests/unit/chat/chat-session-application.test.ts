@@ -42,7 +42,7 @@ function rig() {
         changed: () => undefined, phase: () => undefined,
       });
       const resource: SessionResources = {
-        engine, submission: createMessageSubmission({ ids, clock: createClientIdClock({ now: () => 100, last: 0 }), recentLimit: 1000, queue: (entry) => engine.queueSend(entry) }),
+        engine, submission: createMessageSubmission({ ids, clock: createClientIdClock({ now: () => 100, last: 0 }), recentLimit: 1000, queue: (entry) => engine.submit(entry) }),
         knownRequest: (key) => ids.recent.get(key),
         connected: () => true, mediaAvailable: () => media,
         inspectAttachment: async (file) => readable ? file : null,

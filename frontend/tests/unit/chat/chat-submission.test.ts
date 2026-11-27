@@ -105,7 +105,7 @@ describe('message submission', () => {
       persistState: () => { if (failures-- > 0) throw new Error('store went away'); return true; },
     });
     const ids = { last: 0, recent: new Map<string, string>() };
-    const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids, recentLimit: RECENT_REQUESTS, queue: (entry) => engine.queueSend(entry) });
+    const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids, recentLimit: RECENT_REQUESTS, queue: (entry) => engine.submit(entry) });
     await expect(submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).rejects.toThrow('store went away');
     expect([...engine.outbox.keys()]).toEqual(['5000']);
     await expect(submission.submit({ requestKey: KEY, convId: 1, body: 'hello' })).resolves.toEqual({ clientMsgId: '5000' });
@@ -126,7 +126,7 @@ describe('message submission', () => {
           return { ok: true };
         },
       });
-      const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids, recentLimit: RECENT_REQUESTS, queue: (entry, refused) => engine.queueSend(entry, refused) });
+      const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids, recentLimit: RECENT_REQUESTS, queue: (entry, refused) => engine.submit(entry, refused) });
       return { engine, submission };
     };
     const first = open(true);
@@ -145,7 +145,7 @@ describe('message submission', () => {
       user: 'bob', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, phase: () => undefined, changed: () => undefined,
       persistState: async () => STORAGE_FULL,
     });
-    const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids: { last: 0, recent: new Map() }, recentLimit: RECENT_REQUESTS, queue: (entry, refused) => engine.queueSend(entry, refused) });
+    const submission = createMessageSubmission({ clock: createClientIdClock({ now: () => 5_000, last: 0 }), ids: { last: 0, recent: new Map() }, recentLimit: RECENT_REQUESTS, queue: (entry, refused) => engine.submit(entry, refused) });
     const { clientMsgId } = await submission.submit({ requestKey: KEY, convId: 1, body: 'hello' });
     expect([...engine.outbox.keys()]).toEqual([clientMsgId]);
     expect(engine.notSaved(clientMsgId)).toBe(true);

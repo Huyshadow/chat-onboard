@@ -13,7 +13,7 @@ export interface MessageSubmissionDeps {
   clock: ClientIdClock;
   ids: { last: number; recent: Map<string, string> };
   recentLimit: number;
-  /** `refused` is the engine's `queueSend` hook: it frees the request key before the store records the dropped entry. */
+  /** `refused` is the engine's `submit` hook: it frees the request key before the store records the dropped entry. */
   queue(entry: Omit<OutboxEntry, 'state'>, refused: () => void): Promise<boolean>;
 }
 

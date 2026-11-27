@@ -41,7 +41,7 @@ describe('chat application without protocol or storage adapters', () => {
     let finish!: (ok: boolean) => void;
     let calls = 0;
     const { engine } = setup({ persistState: () => ++calls === 1 ? true : new Promise<boolean>((resolve) => { finish = resolve; }) });
-    await engine.queueSend({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
+    await engine.submit({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
     const saving = engine.recordAttachmentHash('hash', 'a'.repeat(64));
     expect(engine.outbox.get('hash')?.attachment?.sha256).toBeUndefined();
     finish(false);
@@ -52,7 +52,7 @@ describe('chat application without protocol or storage adapters', () => {
     let finish!: (ok: boolean) => void;
     let calls = 0;
     const { engine } = setup({ persistState: () => ++calls === 1 ? true : new Promise<boolean>((resolve) => { finish = resolve; }) });
-    await engine.queueSend({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
+    await engine.submit({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
     const first = engine.recordAttachmentHash('hash', 'a'.repeat(64));
     expect(await engine.recordAttachmentHash('hash', 'b'.repeat(64))).toBe(false);
     finish(true);
@@ -98,7 +98,7 @@ describe('chat application without protocol or storage adapters', () => {
     const saved = new Promise<void>((resolve) => { finishSave = resolve; });
     const t = setup({ persistState: () => saved });
     t.engine.onConnected();
-    const queued = t.engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
+    const queued = t.engine.submit({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
     expect(t.engine.outbox.get('10')?.state).toBe('pending');
     t.fire(0);
     expect(t.commands).toEqual([{
@@ -115,7 +115,7 @@ describe('chat application without protocol or storage adapters', () => {
   it('a failed outbox save keeps the message in memory and reconnect sends it with the same id', async () => {
     const t = setup({ persistState: async () => ({ ok: false }) });
     t.engine.onConnected();
-    expect(await t.engine.queueSend({ convId: 1, clientMsgId: 'same-id', body: 'hello', ts: 10 })).toBe(true);
+    expect(await t.engine.submit({ convId: 1, clientMsgId: 'same-id', body: 'hello', ts: 10 })).toBe(true);
     expect(t.engine.notSaved('same-id')).toBe(true);
     t.fire(0);
     t.engine.onDisconnected();
@@ -126,8 +126,8 @@ describe('chat application without protocol or storage adapters', () => {
   it('allows text to pass an uploading attachment and preserves its metadata on acceptance', async () => {
     const t = setup();
     t.engine.onConnected();
-    await t.engine.queueSend({ convId: 1, clientMsgId: '10', body: 'photo', ts: 10, attachment: { source: 'photo-source', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) } });
-    await t.engine.queueSend({ convId: 1, clientMsgId: '11', body: 'next', ts: 11 });
+    await t.engine.submit({ convId: 1, clientMsgId: '10', body: 'photo', ts: 10, attachment: { source: 'photo-source', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) } });
+    await t.engine.submit({ convId: 1, clientMsgId: '11', body: 'next', ts: 11 });
     t.fire(0);
     expect(t.sends()).toEqual([['11']]);
     expect(await t.engine.uploaded('10', 'media-1')).toBe(true);
@@ -142,7 +142,7 @@ describe('chat application without protocol or storage adapters', () => {
   it('cancels retries on disconnect and resends the same batch on connect', async () => {
     const t = setup();
     t.engine.onConnected();
-    await t.engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
+    await t.engine.submit({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
     t.fire(0);
     t.engine.handle({ type: 'ackBatch', convId: 1, status: 'retry', items: [] });
     const timer = t.timers.find((item) => item.ms === 1_000)!;
@@ -158,7 +158,7 @@ describe('chat application without protocol or storage adapters', () => {
     const { engine } = setup();
     const attachment = { source: 'photo-source', name: 'photo.jpg', size: 4, mime: 'image/jpeg', sha256: undefined as string | undefined };
     const input = { clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment };
-    await engine.queueSend(input);
+    await engine.submit(input);
     attachment.source = 'changed-source';
     expect(engine.outbox.get('p')?.attachment?.source).toBe('photo-source');
   });
@@ -166,7 +166,7 @@ describe('chat application without protocol or storage adapters', () => {
   it('schedules one resend for repeated retry verdicts on the same attempt', async () => {
     const t = setup();
     t.engine.onConnected();
-    await t.engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
+    await t.engine.submit({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
     t.fire(0);
     t.engine.handle({ type: 'ackBatch', convId: 1, status: 'retry', items: [] });
     t.engine.handle({ type: 'ackBatch', convId: 1, status: 'retry', items: [] });

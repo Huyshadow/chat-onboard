@@ -29,12 +29,8 @@ const Body = z.string().transform((body) => (body.length > MAX_CHAT_BODY ? body.
 export const HelloOK = z.object({
   node: z.string().max(128), media: z.string().max(256).optional(), server_ts: Ts, last_client_msg_id: z.string().max(64).optional(),
 });
-// pts/pts_count (v5): the sender's own update. Absent only when the log rows were already pruned.
-// Legacy parser retained for deterministic fixtures that still inject a single ACK.
-export const Ack = z.object({
-  client_msg_id: z.string().max(64), server_msg_id: z.string().max(64), conv_id: ConvId, server_id: Seq, ts: Ts, event_seq: Seq.optional(),
-  pts: Seq.optional(), pts_count: Seq.optional(),
-});
+// v6: SEND/ACK (5/6) are reserved; the server answers SEND_BATCH with ACK_BATCH only.
+// pts/pts_count: the sender's own update. Absent only when the log rows were already pruned.
 export const AckItem = z.object({
   client_msg_id: z.string().min(1).max(64),
   status: z.enum(['ok', 'dup', 'rejected']),
@@ -171,7 +167,6 @@ export const ReactsResult = z.object({
 // this map, so a payload is only ever translated as the shape its schema checked.
 export const INBOUND = {
   [FrameType.HelloOK]: HelloOK,
-  [FrameType.Ack]: Ack,
   [FrameType.AckBatch]: AckBatch,
   [FrameType.Error]: ServerError,
   [FrameType.Receipt]: Receipt,

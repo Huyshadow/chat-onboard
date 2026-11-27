@@ -70,7 +70,7 @@ describe('react link over the chat protocol', () => {
 
   it('leaves chat frames to the chat engine', () => {
     const { link } = setup();
-    expect(link.handle(...inbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 7, server_id: 1, ts: 1 }))).toBe(false);
+    expect(link.handle(...inbound(FrameType.AckBatch, { conv_id: 7, items: [{ client_msg_id: 'c', status: 'ok', server_msg_id: 's', server_id: 1, ts: 1 }] }))).toBe(false);
     expect(link.handle(...inbound(FrameType.Error, { code: 'retry', ref: 'c-1' }))).toBe(false);
     expect(link.handle(...inbound(FrameType.Error, { code: 'retry', conv_id: 7 }))).toBe(false);
   });

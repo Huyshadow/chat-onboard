@@ -8,7 +8,7 @@ export const FrameType = {
   HelloOK: 2,
   Ping: 3,
   Pong: 4,
-  // Reserved on the v6 wire; transitional fixtures still use the old numbers.
+  // Reserved on the v6 wire (the server answers bad_request); kept so the numbers are never reused.
   Send: 5,
   Ack: 6,
   Deliver: 7,

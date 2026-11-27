@@ -79,14 +79,6 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
           ...(item.pts_count !== undefined && { ptsCount: item.pts_count }),
         })),
       };
-    case FrameType.Ack:
-      return {
-        type: 'ackBatch', convId: payload.conv_id,
-        items: [{
-          status: 'ok', clientMsgId: payload.client_msg_id, serverMsgId: payload.server_msg_id, serverId: payload.server_id, ts: payload.ts,
-          ...(payload.pts !== undefined && payload.pts_count !== undefined && { pts: payload.pts, ptsCount: payload.pts_count }),
-        }],
-      };
     case FrameType.MsgBatch:
       return { type: 'msgBatch', updates: payload.updates.map(updateFromWire) };
     case FrameType.SyncNeeded:

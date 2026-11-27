@@ -571,7 +571,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
     },
 
-    async queueSend(e, refused) {
+    async submit(e, refused) {
       if (!isCurrent()) return false;
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
       const existing = outbox.get(e.clientMsgId);

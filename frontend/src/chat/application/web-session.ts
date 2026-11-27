@@ -72,7 +72,7 @@ export function createWebSessionApplication(deps: WebSessionDeps): WebSessionApp
       }
       const id = deps.clock.next();
       memory.requests.set(input.requestKey, { id, convId: input.convId, body: input.body });
-      await engine.queueSend({ clientMsgId: id, convId: input.convId, body: input.body, ts: Number(id) });
+      await engine.submit({ clientMsgId: id, convId: input.convId, body: input.body, ts: Number(id) });
       return id;
     },
     retry(id) {

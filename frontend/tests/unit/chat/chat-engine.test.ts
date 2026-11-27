@@ -72,7 +72,7 @@ describe('chat engine: reaction baseline', () => {
   it('my own sent message, stored at its ACK, has no reactionRev (its played revision starts at 0)', async () => {
     const t = setup();
     online(t);
-    void t.engine.queueSend({ clientMsgId: 'c-1', convId: 1, body: 'hi', ts: 1 });
+    void t.engine.submit({ clientMsgId: 'c-1', convId: 1, body: 'hi', ts: 1 });
     t.engine.handle(FrameType.AckBatch, { conv_id: 1, items: [{ status: 'ok', client_msg_id: 'c-1', server_msg_id: 's', server_id: 1, ts: 5, pts: 1, pts_count: 1 }] });
     await flush();
     expect(t.persisted).toHaveLength(1);
@@ -86,7 +86,7 @@ describe('chat engine: sending', () => {
   it('sends at once when online and stores its own message at the ACKed seq', async () => {
     const t = setup();
     online(t);
-    void t.engine.queueSend(entry);
+    void t.engine.submit(entry);
     t.fire();
     expect(t.sent).toEqual([{ type: FrameType.SendBatch, payload: { conv_id: 1, items: [{ client_msg_id: 'c-1', body: 'hi' }] } }]);
     t.engine.handle(FrameType.AckBatch, { conv_id: 1, items: [{ status: 'ok', client_msg_id: 'c-1', server_msg_id: 's', server_id: 1, ts: 5, pts: 1, pts_count: 1 }] });
@@ -97,7 +97,7 @@ describe('chat engine: sending', () => {
 
   it('holds a message queued offline and sends it on connect, beside catch-up (D3)', () => {
     const t = setup();
-    void t.engine.queueSend(entry);
+    void t.engine.submit(entry);
     expect(t.sent).toEqual([]);
     t.engine.onConnected();
     expect(t.types()).toEqual([FrameType.SendBatch]);
@@ -106,7 +106,7 @@ describe('chat engine: sending', () => {
   it('marks an entry failed on forbidden', () => {
     const t = setup();
     online(t);
-    void t.engine.queueSend(entry);
+    void t.engine.submit(entry);
     t.fire();
     t.engine.handle(FrameType.AckBatch, { conv_id: 1, items: [{ status: 'rejected', client_msg_id: 'c-1', code: 'forbidden' }] });
     expect(t.engine.outbox.get('c-1')!.state).toBe('failed');
@@ -115,7 +115,7 @@ describe('chat engine: sending', () => {
   it('resends every pending entry after a reconnect, with the same client_msg_id', () => {
     const t = setup();
     online(t);
-    void t.engine.queueSend(entry);
+    void t.engine.submit(entry);
     t.engine.onDisconnected();
     t.sent.length = 0;
     t.engine.onConnected();
@@ -144,8 +144,8 @@ describe('chat engine: wire batching', () => {
   it('encodes ordered items in one SEND_BATCH and stores both accepted rows', async () => {
     const t = setup();
     online(t);
-    void t.engine.queueSend(a);
-    void t.engine.queueSend(b);
+    void t.engine.submit(a);
+    void t.engine.submit(b);
     t.fire();
     expect(t.sent).toEqual([{ type: FrameType.SendBatch, payload: { conv_id: 1, items: [
       { client_msg_id: 'a', body: 'A' }, { client_msg_id: 'b', body: 'B' },
@@ -196,8 +196,8 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
   it('normal send: the bubble is drawn, the save starts and SEND goes out, without waiting for the disk or earlier ACKs', async () => {
     const t = slowDisk();
     t.goOnline();
-    const qa = t.engine.queueSend(a);
-    const qb = t.engine.queueSend(b);
+    const qa = t.engine.submit(a);
+    const qb = t.engine.submit(b);
     t.pump();
     expect(t.sendIds()).toEqual(['a', 'b']);
     expect(t.log).toEqual(['save', 'draw 1', 'save', 'draw 1', 'send a,b']);
@@ -209,7 +209,7 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
   it('case 1, local database dies: the send is already out, the row stays in memory as sending and is stored on ACK', async () => {
     const t = slowDisk();
     t.goOnline();
-    const qa = t.engine.queueSend(a);
+    const qa = t.engine.submit(a);
     t.saves[0]!(false);
     expect(await qa).toBe(true);
     t.pump();
@@ -225,7 +225,7 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
 
   it('case 3, both die: the row is kept in memory, marked not saved, and sent with the same id after reconnect and catch-up', async () => {
     const t = slowDisk();
-    const qa = t.engine.queueSend(a);
+    const qa = t.engine.submit(a);
     t.saves[0]!(false);
     expect(await qa).toBe(true);
     expect(t.sendIds()).toEqual([]);
@@ -237,10 +237,10 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
   it('a later save that succeeds covers a row an earlier save lost', async () => {
     const t = slowDisk();
     t.goOnline();
-    const qa = t.engine.queueSend(a);
+    const qa = t.engine.submit(a);
     t.saves[0]!(false);
     await qa;
-    const qb = t.engine.queueSend(b);
+    const qb = t.engine.submit(b);
     t.saves[1]!(true);
     await qb;
     expect(t.engine.notSaved('a')).toBe(false);
@@ -249,8 +249,8 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
   it('a resend of the same id while its save runs sends nothing twice', async () => {
     const t = slowDisk();
     t.goOnline();
-    const first = t.engine.queueSend(a);
-    const again = t.engine.queueSend(a);
+    const first = t.engine.submit(a);
+    const again = t.engine.submit(a);
     for (const save of t.saves) save(true);
     expect(await Promise.all([first, again])).toEqual([true, true]);
     t.pump();
@@ -261,8 +261,8 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
     const t = slowDisk();
     t.goOnline();
     const photo = { clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: 's1', name: 'p.png', size: 3, mime: 'image/png', mediaId: '00000000-0000-4000-8000-000000000001' } };
-    const qp = t.engine.queueSend(photo as never);
-    const qb = t.engine.queueSend(b);
+    const qp = t.engine.submit(photo as never);
+    const qb = t.engine.submit(b);
     t.pump();
     expect(t.sendIds()).toEqual(['b']); // The text can go while the photo waits for its save.
     for (const save of t.saves) save(true);
@@ -275,7 +275,7 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
     const t = slowDisk();
     t.goOnline();
     const photo = { clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment: { source: 's1', name: 'p.png', size: 3, mime: 'image/png', mediaId: '00000000-0000-4000-8000-000000000001' } };
-    const qp = t.engine.queueSend(photo as never);
+    const qp = t.engine.submit(photo as never);
     t.saves[0]!(false);
     expect(await qp).toBe(false);
     expect(t.sendIds()).toEqual([]);
@@ -297,7 +297,7 @@ describe('chat engine: review fixes', () => {
   it('a send retry timer that fires while a pushed gap waits does not wedge the conversation', async () => {
     const t = setup();
     online(t);
-    void t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'A', ts: 1 });
+    void t.engine.submit({ clientMsgId: 'a', convId: 1, body: 'A', ts: 1 });
     t.fire();
     t.engine.handle(FrameType.AckBatch, { conv_id: 1, status: 'retry' });
     t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 3)));
@@ -310,8 +310,8 @@ describe('chat engine: review fixes', () => {
     const t = setup();
     online(t);
     const e = { clientMsgId: 'a', convId: 1, body: 'A', ts: 1 };
-    void t.engine.queueSend(e);
-    void t.engine.queueSend(e);
+    void t.engine.submit(e);
+    void t.engine.submit(e);
     t.fire();
     expect(sends(t)).toEqual(['a']);
     expect(t.engine.outbox.size).toBe(1);
@@ -320,7 +320,7 @@ describe('chat engine: review fixes', () => {
   it('its own messages are read: an ACK and a push from its other device move readSeq up', async () => {
     const t = setup();
     online(t);
-    void t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'A', ts: 1 });
+    void t.engine.submit({ clientMsgId: 'a', convId: 1, body: 'A', ts: 1 });
     t.engine.handle(FrameType.AckBatch, { conv_id: 1, items: [{ status: 'ok', client_msg_id: 'a', server_msg_id: 's1', server_id: 1, ts: 1, pts: 1, pts_count: 1 }] });
     await flush();
     expect(t.engine.convs.get(1)!.readSeq).toBe(1);
@@ -337,7 +337,7 @@ describe('send stages', () => {
   it('reports saved, transmit and acked for a message that goes through', async () => {
     const t = setup();
     online(t);
-    await t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'hi', ts: 1 });
+    await t.engine.submit({ clientMsgId: 'a', convId: 1, body: 'hi', ts: 1 });
     t.fire();
     t.engine.handle(FrameType.AckBatch, { conv_id: 1, items: [{ status: 'ok', client_msg_id: 'a', server_msg_id: 's', server_id: 7, ts: 2 }] });
     expect(t.stages).toEqual([
@@ -350,7 +350,7 @@ describe('send stages', () => {
   it('numbers each resend after a retry answer, and reports a refusal as failed', async () => {
     const t = setup();
     online(t);
-    await t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'hi', ts: 1 });
+    await t.engine.submit({ clientMsgId: 'a', convId: 1, body: 'hi', ts: 1 });
     t.fire();
     t.engine.handle(FrameType.AckBatch, { conv_id: 1, status: 'retry' });
     t.fire();
@@ -366,9 +366,9 @@ describe('send stages', () => {
   it('keeps raw rejection codes off the next message transmit stage', async () => {
     const t = setup();
     online(t);
-    await t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'first', ts: 1 });
+    await t.engine.submit({ clientMsgId: 'a', convId: 1, body: 'first', ts: 1 });
     t.fire();
-    await t.engine.queueSend({ clientMsgId: 'b', convId: 1, body: 'second', ts: 2 });
+    await t.engine.submit({ clientMsgId: 'b', convId: 1, body: 'second', ts: 2 });
     t.engine.handle(FrameType.AckBatch, { conv_id: 1, items: [{ status: 'rejected', client_msg_id: 'a', code: 'forbidden' }] });
     expect(t.stages.slice(-2)).toEqual([
       ['a', 'failed', { convId: 1, code: 'forbidden' }],

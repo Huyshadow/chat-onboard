@@ -49,7 +49,7 @@ describe('worker chat api', () => {
     const engine: WebSessionEngine = {
       convs: new Map([[1, { cursor: 0, lastSeq: 0, readSeq: 0, above: new Set<number>() }]]),
       outbox: new Map([[pending.clientMsgId, pending]]),
-      queueSend: () => Promise.resolve(true),
+      submit: () => Promise.resolve(true),
       retry: () => false,
     };
     const memory = { messages: new Map<string, StoredMessage>(), requests: new Map() };

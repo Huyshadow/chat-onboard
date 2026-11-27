@@ -265,7 +265,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       clock,
       ids,
       recentLimit: RECENT_REQUESTS,
-      queue: (entry, refused) => engine.queueSend(entry, refused),
+      queue: (entry, refused) => engine.submit(entry, refused),
     });
     submission = messageSubmission;
     const uploads: Uploads = media

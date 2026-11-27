@@ -25,7 +25,7 @@ function fixture(options: { convs?: number[] } = {}) {
   const engine: WebSessionEngine = {
     convs,
     outbox,
-    queueSend: (entry) => {
+    submit: (entry) => {
       queued.push(entry);
       outbox.set(entry.clientMsgId, { ...entry, state: 'pending' });
       return Promise.resolve(true);

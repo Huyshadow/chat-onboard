@@ -50,7 +50,7 @@ async function burst(device: string, oneAtATime: boolean) {
     const id = `${device}-${Date.now()}-${i}`;
     ids.push(id);
     queuedAt.set(id, performance.now());
-    void engine.queueSend({ clientMsgId: id, convId: CONV, body: `${device} ${i}`, ts: Date.now() });
+    void engine.submit({ clientMsgId: id, convId: CONV, body: `${device} ${i}`, ts: Date.now() });
     if (oneAtATime) await waitUntil(() => ackedAt.has(id));
   }
   await waitUntil(() => ackedAt.size === BURST);
