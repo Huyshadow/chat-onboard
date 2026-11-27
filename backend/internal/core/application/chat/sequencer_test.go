@@ -34,20 +34,57 @@ func (f *fakeAppender) MaxSeq(_ context.Context, convID int64) (int64, error) {
 	return f.log[convID], nil
 }
 
-func (f *fakeAppender) Append(_ context.Context, m chat.NewMessage) (chat.Message, bool, error) {
+func (f *fakeAppender) AppendBatch(_ context.Context, ms []chat.NewMessage) ([]chat.BatchItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.attempts = append(f.attempts, m.ServerID)
+	f.attempts = append(f.attempts, ms[0].ServerID)
 	if f.failNext {
 		f.failNext = false
-		return chat.Message{}, false, errors.New("boom")
+		return nil, errors.New("boom")
 	}
-	if f.dupNext {
-		f.dupNext = false
-		return chat.Message{ConvID: m.ConvID, ServerID: f.log[m.ConvID]}, true, nil
+	out := make([]chat.BatchItem, len(ms))
+	next := ms[0].ServerID
+	for i, m := range ms {
+		if f.dupNext {
+			f.dupNext = false
+			out[i] = chat.BatchItem{Status: chat.ItemDup, Msg: chat.Message{ConvID: m.ConvID, ServerID: f.log[m.ConvID]}}
+			continue
+		}
+		f.log[m.ConvID] = next
+		out[i] = chat.BatchItem{Status: chat.ItemOK, Msg: chat.Message{ConvID: m.ConvID, ServerID: next}}
+		next++
 	}
-	f.log[m.ConvID] = m.ServerID
-	return chat.Message{ConvID: m.ConvID, ServerID: m.ServerID}, false, nil
+	return out, nil
+}
+
+// TestSequencerAppendBatchContiguous (spec §6.1): a batch is numbered last+1.. in order; the
+// counter moves past the items the store wrote (a dup inside takes none), and the next batch
+// continues right after them.
+func TestSequencerAppendBatchContiguous(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeAppender{log: map[int64]int64{1: 4}}
+	s := appchat.NewSequencer(f)
+	b := func(ids ...string) []chat.NewMessage {
+		out := make([]chat.NewMessage, len(ids))
+		for i, id := range ids {
+			out[i] = chat.NewMessage{ConvID: 1, SenderUser: "alice", SenderDevice: "phone", ClientMsgID: id, Body: "x"}
+		}
+		return out
+	}
+	f.dupNext = true
+	items, err := s.AppendBatch(ctx, 3, b("dup", "a", "b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items[0].Status != chat.ItemDup || items[1].Msg.ServerID != 5 || items[2].Msg.ServerID != 6 {
+		t.Fatalf("items = %+v, want dup then 5, 6", items)
+	}
+	if _, err := s.AppendBatch(ctx, 3, b("c")); err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{5, 7}; fmt.Sprint(f.attempts) != fmt.Sprint(want) {
+		t.Fatalf("proposed first ids = %v, want %v", f.attempts, want)
+	}
 }
 
 // TestSequencerUsesAppenderPort pins the Sequencer's rules through the port alone: one lazy

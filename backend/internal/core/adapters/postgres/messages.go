@@ -57,7 +57,7 @@ func (s *Messages) MaxSeq(ctx context.Context, convID int64) (int64, error) {
 // own), so these unqualified names stay unambiguous; a third, hand-qualified copy of this list
 // used to mean a new column was three edits and a runtime scan error if one was missed.
 const msgColumns = `conv_id, server_id, server_msg_id, sender_user, sender_device, body, created_at, attachment,
-	kind, COALESCE(ref_seq, 0), recalled_at IS NOT NULL, sealed`
+	kind, COALESCE(ref_seq, 0), recalled_at IS NOT NULL, sealed, client_msg_id`
 
 // scanMessage turns one row (in msgColumns order) into the domain Message.
 func scanMessage(row pgx.Row) (chat.Message, error) { return scanMessageWith(row) }
@@ -67,7 +67,7 @@ func scanMessage(row pgx.Row) (chat.Message, error) { return scanMessageWith(row
 func scanMessageWith(row pgx.Row, extra ...any) (chat.Message, error) {
 	var r messageRow
 	dest := append([]any{&r.ConvID, &r.Seq, &r.ServerMsgID, &r.Sender, &r.SenderDevice, &r.Body, &r.CreatedAt,
-		&r.Attachment, &r.Kind, &r.RefSeq, &r.Recalled, &r.Sealed}, extra...)
+		&r.Attachment, &r.Kind, &r.RefSeq, &r.Recalled, &r.Sealed, &r.ClientMsgID}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return chat.Message{}, err
 	}

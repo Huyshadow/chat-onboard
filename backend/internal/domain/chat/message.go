@@ -19,6 +19,7 @@ type NewMessage struct {
 type Message struct {
 	ConvID, ServerID                        int64
 	ServerMsgID, Sender, SenderDevice, Body string
+	ClientMsgID                             string // the sender's id for it (v6, Ruling R12)
 	TS                                      int64
 	Attachment                              *Attachment
 	Kind                                    string
@@ -54,8 +55,13 @@ const (
 
 // Codes of a rejected item (spec §10 R3).
 const (
-	RejectIDReused   = "id_reused"   // the client_msg_id names another conv or other content (F3)
-	RejectNotAllowed = "not_allowed" // a recall the rules refuse
+	RejectIDReused           = "id_reused"           // the client_msg_id names another conv or other content (F3)
+	RejectNotAllowed         = "not_allowed"         // a recall the rules refuse
+	RejectAttachmentUnusable = "attachment_unusable" // the attachment is not the sender's, or not ready
+	RejectForbidden          = "forbidden"           // the sender is not a member: every item of the batch
+	RejectBadRequest         = "bad_request"         // plaintext into an E2EE conversation: every item
+	RejectUserDisabled       = "user_disabled"       // the sender's account is disabled: every item
+	RejectDeviceRevoked      = "device_revoked"      // the sender's device is revoked: every item
 )
 
 // BatchItem is the outcome of one message of AppendBatch, in the batch's order. Msg is set for

@@ -66,35 +66,46 @@ func NewScheduler(f *Fanout, done OutboxCompletion, tr Tracing, cfg SchedulerCon
 
 // Schedule runs delivery after the ACK, on a context detached from the request: the CS
 // may hang up once it has its ACK, and that must not cancel delivery to everyone else.
-// This is the artifact's "hot path" (Sequencer → Fan-out directly). On success it deletes the
+// This is the artifact's "hot path" (Sequencer → Fan-out directly). On success it deletes each
 // message's outbox row; on failure it leaves the row for the sweeper, which is the durable path.
-func (s *Scheduler) Schedule(ctx context.Context, msg chat.Message) {
+//
+// The messages of one call (one SEND_BATCH, v1/2) are delivered by ONE job, one after another in
+// the given order, so their pushes leave in pts order. The first failure stops the job: that
+// message and the ones after it keep their outbox rows and the sweeper delivers them, because
+// pushing a later one first would give every receiver a pts gap.
+func (s *Scheduler) Schedule(ctx context.Context, ms ...chat.Message) {
+	if len(ms) == 0 {
+		return
+	}
+	first, last := ms[0], ms[len(ms)-1]
 	tp := s.tr.From(ctx)
-	slog.Debug("appended", "trace", s.tr.ID(tp), "conv", msg.ConvID, "server_id", msg.ServerID)
+	slog.Debug("appended", "trace", s.tr.ID(tp), "conv", first.ConvID, "server_id", first.ServerID, "count", len(ms))
 	if s.skip {
-		slog.Warn("chaos: skipping fast-path fan-out; the outbox sweeper must deliver", "conv", msg.ConvID, "server_id", msg.ServerID)
+		slog.Warn("chaos: skipping fast-path fan-out; the outbox sweeper must deliver", "conv", first.ConvID, "server_id", last.ServerID)
 		return
 	}
 	started := s.Background(func(ctx context.Context) {
 		ctx = s.tr.With(ctx, tp) // the detached context keeps the request's trace (ZL-M7 A19)
-		s.m.FanoutStarted()
-		start := time.Now()
-		err := s.fan.Deliver(ctx, msg)
-		s.m.FanoutFinished(time.Since(start))
-		if err != nil {
-			slog.Warn("fanout incomplete; the outbox sweeper will retry", "conv", msg.ConvID, "server_id", msg.ServerID, "err", err)
-			return
-		}
-		if err := s.done.DoneOutbox(ctx, msg.ConvID, msg.EventSeq); err != nil {
-			slog.Warn("could not clear outbox row; the sweeper will deliver it again (harmless)", "err", err)
+		for _, msg := range ms {
+			s.m.FanoutStarted()
+			start := time.Now()
+			err := s.fan.Deliver(ctx, msg)
+			s.m.FanoutFinished(time.Since(start))
+			if err != nil {
+				slog.Warn("fanout incomplete; the outbox sweeper will retry", "conv", msg.ConvID, "server_id", msg.ServerID, "err", err)
+				return
+			}
+			if err := s.done.DoneOutbox(ctx, msg.ConvID, msg.EventSeq); err != nil {
+				slog.Warn("could not clear outbox row; the sweeper will deliver it again (harmless)", "err", err)
+			}
 		}
 	})
 	if !started {
-		// Spill to the durable path: the outbox row committed with the message is still there,
-		// and the sweeper delivers it within ~0.5–0.6s by poll. Nothing is lost; the
+		// Spill to the durable path: the outbox rows committed with the messages are still there,
+		// and the sweeper delivers them within ~0.5–0.6s by poll. Nothing is lost; the
 		// bulkhead only trades a little latency for bounded memory.
 		s.m.Spilled()
-		slog.Warn("fan-out bulkhead full; leaving this message to the outbox sweeper", "conv", msg.ConvID, "server_id", msg.ServerID)
+		slog.Warn("fan-out bulkhead full; leaving these messages to the outbox sweeper", "conv", first.ConvID, "server_id", first.ServerID, "count", len(ms))
 	}
 }
 

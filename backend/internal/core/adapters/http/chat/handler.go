@@ -73,7 +73,8 @@ func ValidFileName(s string) bool {
 
 // Config holds what the Handler serves. Each use case arrives built, with its ports wired.
 type Config struct {
-	Send     *appchat.SendService
+	// Send is the SEND_BATCH use case; POST /send (one message) runs through it too.
+	Send     *appchat.SendBatchService
 	Receipts *appchat.ReceiptService
 	// Devices answers the CS's POST /hello (v5, spec §10 F3): what HELLO_OK tells a device about
 	// itself. nil: /hello is not routed and the CS sends HELLO_OK without it.
@@ -104,6 +105,7 @@ func New(cfg Config) *Handler { return &Handler{cfg: cfg} }
 func (rt *Handler) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /send", rt.handleSend)
+	mux.HandleFunc("POST /send_batch", rt.handleSendBatch)
 	mux.HandleFunc("POST /read", rt.handleRead)
 	mux.HandleFunc("POST /delivered", rt.handleDelivered)
 	if rt.cfg.Devices != nil {
@@ -172,7 +174,9 @@ func validSend(in proto.SendMsg) bool {
 	return false
 }
 
-// handleSend implements SEND → ACK. Every answer is counted by result (metrics "sends").
+// handleSend implements the one-message SEND → ACK as a SEND_BATCH of one, answered the pre-batch
+// way (an ACK, or an ERROR with the status statusFor gives it). It stays until the CS relays
+// SEND_BATCH (v1/2 Task 3). Every answer is counted by result (metrics "sends").
 func (rt *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
 	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 	start := time.Now()
@@ -187,11 +191,17 @@ func (rt *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, in.ClientMsgID)
 		return
 	}
-	res, err := rt.cfg.Send.Execute(r.Context(), appchat.SendCommand{
+	res, err := rt.cfg.Send.Execute(r.Context(), appchat.SendBatchCommand{
 		Caller:    identitydom.Caller{User: user, Device: device},
-		Message:   SendToDomain(in),
+		ConvID:    in.ConvID,
+		Items:     []chat.NewMessage{SendToDomain(in)},
 		Forwarded: r.Header.Get(HeaderForwarded) != "",
 	})
+	if err == nil && len(res.Items) == 1 && res.Items[0].Status == chat.ItemRejected {
+		err = rejectErr(res.Items[0].Code)
+	} else if err == nil && len(res.Items) != 1 {
+		err = errRetry
+	}
 	if err != nil {
 		status, e := statusFor(err, in.ClientMsgID)
 		if status == http.StatusInternalServerError {
@@ -200,9 +210,9 @@ func (rt *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, status, e)
 		return
 	}
-	ack := proto.AckMsg{ClientMsgID: res.ClientMsgID, ServerMsgID: res.ServerMsgID,
-		ConvID: res.ConvID, ServerID: res.Seq, TS: res.TS, EventSeq: res.EventSeq, Pts: res.Pts, PtsCount: res.PtsCount}
-	writeJSON(w, http.StatusOK, ack)
+	it := res.Items[0]
+	writeJSON(w, http.StatusOK, proto.AckMsg{ClientMsgID: it.ClientMsgID, ServerMsgID: it.ServerMsgID,
+		ConvID: res.ConvID, ServerID: it.ServerID, TS: it.TS, EventSeq: it.EventSeq, Pts: it.Pts, PtsCount: it.PtsCount})
 }
 
 // statusRecorder remembers the status a handler wrote, so handleSend can count its result in one

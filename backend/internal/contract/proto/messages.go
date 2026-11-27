@@ -104,6 +104,77 @@ type SendMsg struct {
 	Sealed []byte `json:"sealed,omitempty"`
 }
 
+// SEND_BATCH limits (v6, spec §6.1): a batch carries at most MaxBatchMsgs messages and at most
+// MaxBatchBytes of items, measured as the JSON encoding of each item. A bigger batch is refused
+// whole (bad_request); nothing of it is saved.
+const (
+	MaxBatchMsgs  = 12
+	MaxBatchBytes = 64 << 10
+)
+
+// SendItem is one message of a SEND_BATCH: a SEND without a conversation (the batch names it).
+// ClientMsgID is minted by the client before the first try and reused on every resend: it is the
+// idempotency key. Attachment, Kind/RefSeq and Sealed mean what they mean on SendMsg. A recall
+// travels alone in its batch (Ruling R2).
+type SendItem struct {
+	ClientMsgID string      `json:"client_msg_id"`
+	Body        string      `json:"body"`
+	Attachment  *Attachment `json:"attachment,omitempty"`
+	Kind        string      `json:"kind,omitempty"`
+	RefSeq      int64       `json:"ref_seq,omitempty"`
+	Sealed      []byte      `json:"sealed,omitempty"`
+}
+
+// SendBatchMsg (v6, spec §6.1) sends up to MaxBatchMsgs messages of ONE conversation, in order.
+// The server saves the batch in one transaction and answers one ACK_BATCH.
+type SendBatchMsg struct {
+	ConvID int64      `json:"conv_id"`
+	Items  []SendItem `json:"items"`
+}
+
+// AckItem is the verdict on one message of a batch, in the batch's order.
+//   - ok: saved now. dup: saved before (a resend); the fields are the ORIGINAL's. Both carry the
+//     server_id, the message's server_msg_id/ts/event_seq, and where it landed in the SENDER's
+//     update log (pts, pts_count 1; 0 when those log rows were pruned).
+//   - rejected: refused on its own, final; Code says why (id_reused, not_allowed,
+//     attachment_unusable, forbidden, bad_request, user_disabled, device_revoked).
+type AckItem struct {
+	ClientMsgID string `json:"client_msg_id"`
+	Status      string `json:"status"`
+	Code        string `json:"code,omitempty"`
+	ServerMsgID string `json:"server_msg_id,omitempty"`
+	ServerID    int64  `json:"server_id,omitempty"`
+	TS          int64  `json:"ts,omitempty"`
+	EventSeq    int64  `json:"event_seq,omitempty"`
+	Pts         int64  `json:"pts,omitempty"`
+	PtsCount    int64  `json:"pts_count,omitempty"`
+}
+
+// AckBatchMsg answers a SEND_BATCH (v6, spec §6.1). Status "" means Items holds one verdict per
+// message. Otherwise the whole batch got one answer and nothing of it was saved:
+//   - rate_limited: the device or account sends too fast; resend the SAME batch after
+//     RetryAfterMs. It never counts as a failure.
+//   - retry: the server could not save it (a tx failure, no owner core); resend the same batch.
+type AckBatchMsg struct {
+	ConvID       int64     `json:"conv_id"`
+	Status       string    `json:"status,omitempty"`
+	RetryAfterMs int64     `json:"retry_after_ms,omitempty"`
+	Items        []AckItem `json:"items,omitempty"`
+}
+
+// AckItem.Status and AckBatchMsg.Status values.
+const (
+	AckOK          = "ok"
+	AckDup         = "dup"
+	AckRejected    = "rejected"
+	BatchRateLimit = "rate_limited"
+	BatchRetry     = "retry"
+)
+
+// CodeAttachmentUnusable (v6) rejects one message of a batch whose attachment is not the
+// sender's, not uploaded or not ready. Final for that message.
+const CodeAttachmentUnusable = "attachment_unusable"
+
 // Attachment is a reference to a file, never the file itself: a chat frame stays a few hundred
 // bytes even when it shares a 200 MiB video. Receivers fetch the bytes from the media service.
 type Attachment struct {
@@ -136,7 +207,11 @@ type AckMsg struct {
 // ServerID orders messages inside one conversation; ServerMsgID is globally unique (UUIDv7,
 // our stand-in for Snowflake) and is what clients dedupe redelivered frames by.
 type Message struct {
-	ConvID       int64       `json:"conv_id"`
+	ConvID int64 `json:"conv_id"`
+	// ClientMsgID (v6) is the sender's id for the message, on every message: the sender's devices
+	// match their own unsent row by (sender, sender_device, client_msg_id), and every client keys
+	// others' rows by it (Ruling R12). Like Zalo's cliMsgId, others can see it.
+	ClientMsgID  string      `json:"client_msg_id,omitempty"`
 	ServerID     int64       `json:"server_id"`
 	ServerMsgID  string      `json:"server_msg_id"`
 	Sender       string      `json:"sender"`

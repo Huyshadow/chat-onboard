@@ -341,11 +341,37 @@ func (p *Pool) Difference(ctx context.Context, user string, pts int64, limit int
 	if len(ups) > limit {
 		ups, page.More = ups[:limit], true
 	}
+	// A SEND_BATCH range row becomes one update per message (Ruling R1), and the updates at or
+	// below pts go: a page that stopped inside a range resumes at its next message.
+	if ups = expandRanges(ups, pts); len(ups) > limit {
+		ups, page.More = ups[:limit], true
+	}
 	if err := joinUpdates(ctx, tx, ups); err != nil {
 		return chat.DifferencePage{}, err
 	}
 	page.Updates = ups
 	return page, tx.Commit(ctx)
+}
+
+// expandRanges turns each message/recall row of pts_count n (a SEND_BATCH, spec §10 F2b) into its
+// n messages: the one at server_id end − j has pts end − j, pts_count 1 (Ruling R1: the wire and
+// the client keep one update per message). Updates at or below after (already applied by the
+// caller) are dropped. Other kinds pass through as they are.
+func expandRanges(ups []chat.Update, after int64) []chat.Update {
+	out := make([]chat.Update, 0, len(ups))
+	for _, u := range ups {
+		if u.PtsCount <= 1 || (u.Kind != UpdateMessage && u.Kind != UpdateRecall) {
+			out = append(out, u)
+			continue
+		}
+		for j := u.PtsCount - 1; j >= 0; j-- {
+			if u.Pts-j <= after {
+				continue
+			}
+			out = append(out, chat.Update{Pts: u.Pts - j, PtsCount: 1, Kind: u.Kind, ConvID: u.ConvID, ServerID: u.ServerID - j})
+		}
+	}
+	return out
 }
 
 // convHeads lists user's active conversations with their last server_id, user's read cursor and
