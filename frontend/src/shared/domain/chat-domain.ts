@@ -132,13 +132,15 @@ export type PersistedUnsentRow = UnsentRow<PersistedOutboxAttachment>;
  * - `setStatus` / `setAttempts`: one field of an unsent row.
  * - `markSent`: the ACKed message, sent, with its server_id.
  * - `deleteUnsent`: a failed row the user discarded (or one the store had no room for).
+ * - `receipts`: conv_receipts rows (mine and the others'); delivered, read and read_at only go up, a read implies delivered.
  */
 export type WriteOp<A = OutboxAttachment> =
   | { op: 'saveUnsent'; row: UnsentRow<A> }
   | { op: 'setStatus'; clientMsgId: string; status: UnsentStatus }
   | { op: 'setAttempts'; clientMsgId: string; attempts: number }
   | { op: 'markSent'; message: StoredMessage }
-  | { op: 'deleteUnsent'; clientMsgId: string };
+  | { op: 'deleteUnsent'; clientMsgId: string }
+  | { op: 'receipts'; rows: ReceiptRow[] };
 
 /** One member's count of one react on a message; `rev` is the message revision that last set it. */
 export interface ReactCount {

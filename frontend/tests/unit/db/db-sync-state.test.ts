@@ -119,7 +119,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
       db.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 5, readId: 3, readAt: 100 }, { convId: 1, userId: 'alice', deliveredId: 0, readId: 4, readAt: null }]);
       db.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 4, readId: 3, readAt: null }]);
       expect(db.loadReceipts()).toEqual([
-        { convId: 1, userId: 'alice', deliveredId: 0, readId: 4, readAt: null },
+        { convId: 1, userId: 'alice', deliveredId: 4, readId: 4, readAt: null },
         { convId: 1, userId: 'bob', deliveredId: 5, readId: 3, readAt: 100 },
       ]);
       db.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 6, readId: 5, readAt: 200 }]);

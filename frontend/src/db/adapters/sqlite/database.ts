@@ -180,35 +180,29 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     "SELECT client_msg_id FROM messages WHERE sender = ? AND sender_device_id = ? AND client_msg_id NOT LIKE '~%' ORDER BY length(client_msg_id) DESC, client_msg_id DESC LIMIT 1",
   );
   // The window's view columns only go up: a snapshot captured before an applyUpdates landed must not undo it.
-  const upsertConv = db.prepare(
-    `INSERT INTO conv_state (conv_id, cursor, last_seq, read_seq) VALUES (?, ?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
-       cursor = MAX(cursor, excluded.cursor), last_seq = MAX(last_seq, excluded.last_seq), read_seq = MAX(read_seq, excluded.read_seq)`,
-  );
-  // applyUpdates: a stored message raises the view head; my own message (or a READ) raises my read id (spec G6: the
-  // unread count, last_seq - read_seq, is recomputed in the same transaction as every apply).
+  // applyUpdates: a stored message raises the view head; a READ of mine raises my own conv_receipts row (spec G6: the
+  // unread count is recomputed in the same transaction as every apply).
   const raiseHead = db.prepare(
     'INSERT INTO conv_state (conv_id, cursor, last_seq) VALUES (?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET cursor = MAX(cursor, excluded.cursor), last_seq = MAX(last_seq, excluded.last_seq)',
-  );
-  const raiseRead = db.prepare(
-    'INSERT INTO conv_state (conv_id, read_seq) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET read_seq = MAX(read_seq, excluded.read_seq)',
   );
   // G5: a recalled message keeps its row, without its body and attachment (as the server keeps it), marked recalled.
   const selectForRecall = db.prepare('SELECT sender, server_msg_id, ts FROM messages WHERE conv_id = ? AND server_id = ?');
   const blankMessage = db.prepare('UPDATE messages SET body_enc = ?, attachment_enc = NULL, media_id = NULL, recalled = 1 WHERE conv_id = ? AND server_id = ?');
   // G6: unread is the exact count of the others' messages above my read id; a recalled one is not counted (G5).
   const recountUnread = db.prepare(
-    `UPDATE conv_state SET unread = (SELECT COUNT(*) FROM messages m WHERE m.conv_id = conv_state.conv_id AND m.server_id > conv_state.read_seq
+    `UPDATE conv_state SET unread = (SELECT COUNT(*) FROM messages m WHERE m.conv_id = conv_state.conv_id AND m.server_id >
+         COALESCE((SELECT r.read_id FROM conv_receipts r WHERE r.conv_id = conv_state.conv_id AND r.user_id = ?), 0)
        AND m.sender <> ? AND m.recalled = 0) WHERE conv_id = ?`,
   );
-  const selectReadSeq = db.prepare('SELECT read_seq FROM conv_state WHERE conv_id = ?');
+  // My read id is my own conv_receipts row (v9): there is no read_seq column any more.
+  const selectMyRead = db.prepare('SELECT read_id FROM conv_receipts WHERE conv_id = ? AND user_id = ?');
   // too_far (D2): a conversation whose head moved past my synced_id loses its sent rows and their reactions.
   const selectSyncedOf = db.prepare('SELECT synced_id FROM conv_state WHERE conv_id = ?');
   const deleteMessagesOf = db.prepare("DELETE FROM messages WHERE conv_id = ? AND status = 'sent'");
   const deleteReactsOf = db.prepare('DELETE FROM message_reacts WHERE conv_id = ?');
   const resetToHead = db.prepare(
-    `INSERT INTO conv_state (conv_id, synced_id, history_from, cursor, last_seq, read_seq) VALUES (?, ?, NULL, ?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
-       synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq,
-       read_seq = MAX(read_seq, excluded.read_seq)`,
+    `INSERT INTO conv_state (conv_id, synced_id, history_from, cursor, last_seq) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
+       synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq`,
   );
   // History (G7) only lowers history_from (0: nothing older is left); it never touches synced_id or pts.
   const lowerHistoryFrom = db.prepare(
@@ -216,7 +210,10 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
        history_from = CASE WHEN history_from IS NULL THEN excluded.history_from ELSE MIN(history_from, excluded.history_from) END`,
   );
   const selectHistoryFrom = db.prepare('SELECT history_from FROM conv_state WHERE conv_id = ?');
-  const selectConvs = db.prepare('SELECT conv_id, cursor, last_seq, read_seq FROM conv_state ORDER BY conv_id LIMIT ?');
+  const selectConvs = db.prepare(
+    `SELECT c.conv_id, c.cursor, c.last_seq, COALESCE(r.read_id, 0) AS read_seq FROM conv_state c
+     LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ? ORDER BY c.conv_id LIMIT ?`,
+  );
   // account_store: one row per file. pts only goes up (spec F4); the server offset is replaced.
   const upsertPts = db.prepare(
     'INSERT INTO account_store (user_id, device_id, pts) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET pts = MAX(pts, excluded.pts)',
@@ -241,7 +238,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   const upsertReceipt = db.prepare(
     `INSERT INTO conv_receipts (conv_id, user_id, delivered_id, read_id, read_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (conv_id, user_id) DO UPDATE SET
-       delivered_id = MAX(delivered_id, excluded.delivered_id),
+       delivered_id = MAX(delivered_id, excluded.delivered_id, excluded.read_id),
        read_at = CASE WHEN excluded.read_id > read_id THEN COALESCE(excluded.read_at, read_at) ELSE read_at END,
        read_id = MAX(read_id, excluded.read_id)`,
   );
@@ -326,6 +323,12 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
           case 'setStatus': setUnsentStatus.run(o.status, ...myKey(o.clientMsgId)); break;
           case 'setAttempts': setUnsentAttempts.run(o.attempts, ...myKey(o.clientMsgId)); break;
           case 'deleteUnsent': deleteUnsent.run(...myKey(o.clientMsgId)); break;
+          case 'receipts':
+            for (const r of o.rows) {
+              putReceipt(r);
+              if (r.userId === account.userId) touched.add(r.convId);
+            }
+            break;
           case 'markSent': {
             // The ACKed row is written sent even if its own save was lost; the view head covers it (as applyUpdates does).
             const m = { ...o.message, sender: account.userId, senderDeviceId: o.message.senderDeviceId ?? account.deviceId };
@@ -345,14 +348,20 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   }
 
   function putConv(meta: ConvMeta): void {
-    const before = (selectReadSeq.get(meta.convId) as { read_seq: number } | undefined)?.read_seq;
-    upsertConv.run(meta.convId, meta.cursor, meta.lastSeq, meta.readSeq);
-    // Marking read raises read_seq: unread is recounted in the same transaction (G6).
+    const before = (selectMyRead.get(meta.convId, account.userId) as { read_id: number } | undefined)?.read_id;
+    raiseHead.run(meta.convId, meta.cursor, meta.lastSeq);
+    if (meta.readSeq > 0) putReceipt({ convId: meta.convId, userId: account.userId, deliveredId: meta.readSeq, readId: meta.readSeq, readAt: null });
+    // Marking read raises my read_id: unread is recounted in the same transaction (G6).
     if (before === undefined || meta.readSeq > before) recount(meta.convId);
   }
 
   function recount(convId: number): void {
-    recountUnread.run(account.userId, convId);
+    recountUnread.run(account.userId, account.userId, convId);
+  }
+
+  /** One conv_receipts row: delivered, read and read_at only go up, and a read implies delivered. */
+  function putReceipt(r: ReceiptRow): void {
+    upsertReceipt.run(r.convId, r.userId, Math.max(r.deliveredId, r.readId), r.readId, r.readAt);
   }
 
   /** too_far (D2): clears only the conversations whose head moved past my synced_id; my read id for all of them. */
@@ -362,11 +371,9 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       if (h.lastServerId > synced) {
         deleteMessagesOf.run(h.convId);
         deleteReactsOf.run(h.convId);
-        resetToHead.run(h.convId, h.lastServerId, h.lastServerId, h.lastServerId, h.readId);
-      } else {
-        raiseRead.run(h.convId, h.readId);
+        resetToHead.run(h.convId, h.lastServerId, h.lastServerId, h.lastServerId);
       }
-      upsertReceipt.run(h.convId, account.userId, h.readId, h.readId, null);
+      putReceipt({ convId: h.convId, userId: account.userId, deliveredId: h.readId, readId: h.readId, readAt: null });
       touched.add(h.convId);
     }
   }
@@ -384,7 +391,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         touched.add(m.convId);
       }
       for (const [convId, readId] of page.readIds ?? []) {
-        raiseRead.run(convId, readId);
+        if (readId > 0) putReceipt({ convId, userId: account.userId, deliveredId: readId, readId, readAt: null });
         touched.add(convId);
       }
       for (const { convId, serverId } of page.recalls ?? []) {
@@ -437,7 +444,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     load() {
       const convs: ConvMeta[] = [];
       let badConvs = 0;
-      const convRows = selectConvs.all(MAX_DAL_CONVS + 1) as unknown as ConvRow[];
+      const convRows = selectConvs.all(account.userId, MAX_DAL_CONVS + 1) as unknown as ConvRow[];
       if (convRows.length > MAX_DAL_CONVS) log.warn('db.load_capped', { table: 'conv_state', cap: MAX_DAL_CONVS });
       for (const r of convRows.slice(0, MAX_DAL_CONVS)) {
         const parsed = ConvMeta.safeParse({ convId: r.conv_id, cursor: r.cursor, lastSeq: r.last_seq, readSeq: r.read_seq });
@@ -487,7 +494,10 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
 
     saveReceipts(rows) {
       transaction(() => {
-        for (const r of rows) upsertReceipt.run(r.convId, r.userId, r.deliveredId, r.readId, r.readAt);
+        for (const r of rows) {
+          putReceipt(r);
+          if (r.userId === account.userId) recount(r.convId);
+        }
       });
     },
 
@@ -533,7 +543,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     },
 
     conversations() {
-      return listConversations({ db, key, log });
+      return listConversations({ db, key, log }, account.userId);
     },
 
     messages(user, req) {
