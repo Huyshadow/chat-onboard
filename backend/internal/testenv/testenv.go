@@ -71,6 +71,8 @@ func PGURL(t *testing.T) string {
 		// stale row would answer the next test's reuse of an id).
 		"ALTER TABLE audit_log DISABLE TRIGGER USER",
 		"TRUNCATE react_ops, message_reactions, messages, outbox, user_updates, user_pts, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
+		// v1/5: custom reacts (an owner) are test data; the seeded builtins stay.
+		"DELETE FROM reacts WHERE owner_id IS NOT NULL",
 		"ALTER TABLE audit_log ENABLE TRIGGER USER",
 		"UPDATE partition_epoch SET epoch = 0",
 	} {

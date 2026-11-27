@@ -24,12 +24,13 @@ type Frames struct {
 // NewFrames returns the react store over p.
 func NewFrames(p *Pool) *Frames { return &Frames{p: p} }
 
-// Reacts implements appreaction.FrameStore. Retired versions are left out: a client can no longer
+// Reacts implements appreaction.FrameStore: the builtins only (custom reacts are private to their
+// owner and the chats using them, §8.14; GET /reacts serves them). Retired versions are left out: a client can no longer
 // add them, and counts already on messages name their react by key.
 func (f *Frames) Reacts(ctx context.Context) ([]appreaction.React, error) {
 	rows, err := f.p.pgx.Query(ctx,
 		`SELECT react_id::text, react_key, renderer, static_path, COALESCE(animation_path, ''), content_sha256
-		   FROM reacts WHERE status = 'published' ORDER BY react_id`)
+		   FROM reacts WHERE status = 'published' AND owner_id IS NULL ORDER BY react_id`)
 	if err != nil {
 		return nil, err
 	}

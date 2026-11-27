@@ -1,0 +1,129 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
+	"github.com/jackc/pgx/v5"
+)
+
+var _ appreaction.CatalogueStore = (*Pool)(nil)
+
+// newestReactColumns picks each react's newest version (its rev) among the rows the WHERE keeps;
+// change is that version's created_at in microseconds, the catalogue cursor (every catalogue
+// change, delete included, adds a version). reactVisibleToUser is the §8.14 rule for user $1: a
+// react used on a message in one of the user's active conversations (builtins and the owner are
+// checked beside it).
+const (
+	reactVisibleToUser = `EXISTS (SELECT 1 FROM conv_members c
+	                               JOIN message_reactions mr ON mr.conv_id = c.conv_id AND mr.react_key = r.react_key
+	                              WHERE c.user_id = $1 AND c.left_at IS NULL)`
+	newestReactColumns = `DISTINCT ON (r.react_key) r.react_id::text, r.react_key, r.display_name, COALESCE(r.owner_id, ''),
+	        r.asset_version, r.status <> 'published', r.renderer, r.static_path, COALESCE(r.animation_path, ''),
+	        r.content_sha256, (extract(epoch FROM r.created_at) * 1000000)::bigint AS change`
+)
+
+func scanReact(row pgx.Row) (appreaction.React, error) {
+	var x appreaction.React
+	err := row.Scan(&x.ID, &x.Key, &x.Name, &x.OwnerID, &x.Rev, &x.Deleted, &x.Renderer, &x.StaticPath,
+		&x.AnimationPath, &x.SHA256, &x.Change)
+	return x, err
+}
+
+// Catalogue implements appreaction.CatalogueStore: the builtins, mine, and the asked-for keys I
+// can see, as their newest version, changed after sinceRev (spec §6.5, Ruling R2).
+func (p *Pool) Catalogue(ctx context.Context, user string, sinceRev int64, keys []string) ([]appreaction.React, int64, error) {
+	if keys == nil {
+		keys = []string{}
+	}
+	rows, err := p.pgx.Query(ctx, `
+		SELECT * FROM (
+		  SELECT `+newestReactColumns+`
+		    FROM reacts r
+		   WHERE r.owner_id IS NULL OR r.owner_id = $1 OR (r.react_key = ANY($3) AND `+reactVisibleToUser+`)
+		   ORDER BY r.react_key, r.asset_version DESC) newest
+		 WHERE change > $2
+		 ORDER BY react_key`, user, sinceRev, keys)
+	if err != nil {
+		return nil, 0, err
+	}
+	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (appreaction.React, error) { return scanReact(r) })
+	if err != nil {
+		return nil, 0, err
+	}
+	rev, list := sinceRev, make([]appreaction.React, 0, len(all))
+	for _, x := range all {
+		rev = max(rev, x.Change)
+		// A first fetch has nothing to hide: a deleted react is left out (an old message that
+		// uses it looks it up by key). A delta reports the deletion.
+		if sinceRev == 0 && x.Deleted {
+			continue
+		}
+		list = append(list, x)
+	}
+	return list, rev, nil
+}
+
+// ReactByKey implements appreaction.CatalogueStore.
+func (p *Pool) ReactByKey(ctx context.Context, user, key string) (appreaction.React, error) {
+	x, err := scanReact(p.pgx.QueryRow(ctx, `
+		SELECT `+newestReactColumns+`
+		  FROM reacts r
+		 WHERE r.react_key = $2 AND (r.owner_id IS NULL OR r.owner_id = $1 OR `+reactVisibleToUser+`)
+		 ORDER BY r.react_key, r.asset_version DESC`, user, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return appreaction.React{}, appreaction.ErrNoReact
+	}
+	return x, err
+}
+
+// DeleteCustom marks the owner's react deleted (DELETE /reacts/{key}): the published version is
+// retired and a version with status 'deleted' (same bytes, rev + 1) is added, so it is the newest
+// and a catalogue delta reports it. Deleting twice is a no-op. Someone else's key is ErrNotOwner;
+// a key with no custom react is ErrNoReact.
+func (p *Pool) DeleteCustom(ctx context.Context, owner, key string) error {
+	tx, err := p.pgx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var id string
+	err = tx.QueryRow(ctx, `
+		UPDATE reacts SET status = 'retired'
+		 WHERE react_key = $2 AND owner_id = $1 AND status = 'published'
+		RETURNING react_id::text`, owner, key).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p.ownerCheck(ctx, owner, key)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO reacts (react_id, react_key, asset_version, display_name, renderer, static_path, animation_path,
+		                    content_sha256, duration_ms, status, owner_id, media_id, still_media_id)
+		SELECT $2::uuid, react_key, asset_version + 1, display_name, renderer, static_path, animation_path,
+		       content_sha256, duration_ms, 'deleted', owner_id, media_id, still_media_id
+		  FROM reacts WHERE react_id = $1::uuid`, id, uuid.Must(uuid.NewV7()).String()); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ownerCheck answers why a write to key found no published row of owner's: nil when the owner's
+// react exists (already deleted), ErrNotOwner when it is someone else's, else ErrNoReact.
+func (p *Pool) ownerCheck(ctx context.Context, owner, key string) error {
+	var who *string
+	err := p.pgx.QueryRow(ctx, `SELECT owner_id FROM reacts WHERE react_key = $1 ORDER BY asset_version DESC LIMIT 1`, key).Scan(&who)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return appreaction.ErrNoReact
+	case err != nil:
+		return err
+	case who == nil || *who != owner:
+		return appreaction.ErrNotOwner
+	}
+	return nil
+}

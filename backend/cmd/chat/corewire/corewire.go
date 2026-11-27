@@ -225,6 +225,27 @@ func NewDifference(cfg DifferenceConfig) http.Handler {
 		Rate: cfg.Rate, Burst: cfg.Burst, Now: cfg.Now}).Handler()
 }
 
+// ReactsConfig is the react catalogue's wiring (v1, spec §6.5): reacts in Store, identity from
+// the device token when AuthSecret is set. Dir is the media blob directory (custom react bytes).
+type ReactsConfig struct {
+	Store      *postgres.Pool
+	Dir        string
+	AuthSecret []byte
+}
+
+// MountReacts puts the catalogue routes (httpchat.ReactsRoutes) on mux, the core's public mux
+// beside /media and /difference. Each route is mounted by method pattern so the CS-facing
+// "POST /reacts" relay still reaches the chat API under "/".
+func MountReacts(mux *http.ServeMux, cfg ReactsConfig) {
+	h := httpchat.NewReacts(httpchat.ReactsConfig{
+		Catalogue:  appreaction.NewCatalogueService(cfg.Store),
+		AuthSecret: cfg.AuthSecret,
+	}).Handler()
+	for _, pattern := range httpchat.ReactsRoutes {
+		mux.Handle(pattern, h)
+	}
+}
+
 // NewUpdatePruner builds the update-log retention job (v1, spec §10 F6) over the Postgres store.
 func NewUpdatePruner(st *postgres.Pool) *appchat.UpdatePruner {
 	return appchat.NewUpdatePruner(st, time.Now)
