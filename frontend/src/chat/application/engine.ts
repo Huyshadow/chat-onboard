@@ -4,8 +4,10 @@ import { createInboundQueue, type InboundQueue, type Update } from './inbound-qu
 import { isStorageFull, StorageFull, toUnsentRow, type OutboxEntry } from './persistence';
 import { createSendQueue, MAX_FAILS, type SendState } from './send-queue';
 
-/** DELIVERED goes out batched, like Zalo PC's receipt queue (`queue_delay`, 150 ms): a burst sends one per conversation. */
-export const DELIVERED_BATCH_MS = 150;
+import { DELIVERED_BATCH_MS } from '@shared/limits';
+
+/** DELIVERED goes out batched (shared/limits): a burst sends one frame. */
+export { DELIVERED_BATCH_MS };
 
 /** getDifference after this long without one (spec §6.3 triggers: idle 15 min). */
 export const IDLE_DIFFERENCE_MS = 15 * 60_000;
