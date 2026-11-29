@@ -81,6 +81,9 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
   const [flash, setFlash] = useState<ReactFlash | null>(null);
   // Another member long-pressed my message and its big play started: the bubble pops and glows until the glow ends.
   const [spotlit, setSpotlit] = useState(false);
+  // A0 → A1: hovering the bubble, a right-click or a double-click on it asks the picker to open (Esc or a press outside closes it).
+  const [openAsk, setOpenAsk] = useState(0);
+  const askPicker = m.frameTarget && actions.react ? () => setOpenAsk((n) => n + 1) : undefined;
   return (
     <li className="chat-message" data-testid="chat-message" data-mine={m.mine} data-state={m.state} data-first={first} data-last={last} data-hue={m.mine ? undefined : hueOf(m.sender)}>
       {!m.mine && (
@@ -90,6 +93,9 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
       )}
       <div className="chat-stack">
         <div className="chat-bubble" data-spotlight={spotlit || undefined}
+          onPointerEnter={askPicker && ((e) => { if (e.pointerType !== 'touch') askPicker(); })}
+          onContextMenu={askPicker && ((e) => { e.preventDefault(); askPicker(); })}
+          onDoubleClick={askPicker}
           onAnimationEnd={(e) => { if (e.target === e.currentTarget && e.animationName === 'chat-spot-halo') setSpotlit(false); }}>
           <span className={named ? 'chat-meta chat-sender' : 'chat-meta chat-sender sr-only'}>{m.mine ? 'You' : m.sender}</span>
           {m.attachment?.kind === 'media' && (
@@ -108,6 +114,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
               myKey={m.reacts?.rows.filter((r) => r.userId === m.viewer).sort((a, b) => b.count - a.count)[0]?.reactKey}
               onTap={(reactKey, effect) => actions.react!(m.frameTarget!, reactKey, effect)}
               onClear={() => actions.clearReacts?.(m.frameTarget!)}
+              openSignal={openAsk}
               onPlayed={(reactKey, size) => setFlash((f) => ({ reactKey, size, nonce: (f?.nonce ?? 0) + 1 }))} />
           )}
         </div>

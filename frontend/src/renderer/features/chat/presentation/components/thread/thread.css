@@ -494,10 +494,10 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-frame-menu [data-playing] > span { animation: none; transform: scale(1.2); }
 }
-/* Long press: the held choice grows over the 500 ms (LONG_PRESS_MS), then plays out below. */
+/* Long press: the held choice grows over the 400 ms (LONG_PRESS_MS), then plays out below. */
 .chat-frame-menu [data-holding] > span { animation: none; transform: translateY(-6px) scale(1.7); }
 @media (prefers-reduced-motion: no-preference) {
-  .chat-frame-menu [data-holding] > span { transition: transform 500ms var(--ease); }
+  .chat-frame-menu [data-holding] > span { transition: transform 400ms var(--ease); }
 }
 /* Then the bar plays out (CLOSE_MS in FramePicker): the pressed choice keeps growing and fades, the rest fade with
    the bar's pill. It takes no pointer meanwhile. */

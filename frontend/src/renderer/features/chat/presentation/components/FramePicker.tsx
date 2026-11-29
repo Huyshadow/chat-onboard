@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
+import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, hueOf } from '../utils/model';
 import { usePillSeen } from '../hooks/use-pill-seen';
@@ -229,22 +230,27 @@ interface ReactPickerProps {
   onClear(): void;
   /** A tap was sent from the picker: `small` for a click, `big` for a long press. The row plays it on the pill. */
   onPlayed?(reactKey: string, size: 'small' | 'big'): void;
+  /**
+   * A1: the bubble asked for the bar (hover, right-click or double-click on it). A new number opens it; 0 is "never asked".
+   * Opening plays each choice's hover clip once and sends nothing (A0 → A1).
+   */
+  openSignal?: number;
 }
 
-/** Holding a choice this long sends one tap with the big play (spec §5.5). */
-const LONG_PRESS_MS = 500;
+/** Holding a choice this long sends one tap with the big play (spec §5.5, A3). */
+const LONG_PRESS_MS = REACT_LONG_PRESS_MS;
 /** How long the bar plays out after a long press before it closes; matches `chat-frame-out` in thread.css. */
 const CLOSE_MS = 220;
 
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
- * so taps can follow each other (the engine sums them). Each time it opens, every choice plays its hover clip once. Hovering or focusing a choice loops its hover play on this
+ * so taps can follow each other (the lane sums them). Hovering the bubble, a right-click or a double-click on it opens it too. Each time it opens, every choice plays its hover clip once. Hovering or focusing a choice loops its hover play on this
  * device only; nothing is sent until it is picked. A click sends a tap with a small play on the pill; a held
- * choice grows, and at 500 ms it sends one tap and the big play shows over the pill while the choice keeps growing
+ * choice grows, and at 400 ms it sends one tap and the big play shows over the pill while the choice keeps growing
  * and the bar fades out.
  * Leaving the choice (or a cancelled press) before then sends nothing. A press anywhere outside it, or Escape, closes it.
  */
-export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }: ReactPickerProps) {
+export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, openSignal = 0 }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
   // The choice being held: it grows until the long press fires.
@@ -276,6 +282,17 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
     setLaunch(null);
   };
   useEffect(() => () => { cancelPress(); cancelClosing(); }, []);
+  // A0 → A1 from the bubble: open (once per request), play each choice's hover clip once; nothing is sent.
+  const asked = useRef(openSignal);
+  useEffect(() => {
+    if (openSignal === asked.current) return;
+    asked.current = openSignal;
+    if (disabled || open) return;
+    cancelClosing();
+    setIntro(new Set(list.map((r) => r.id)));
+    setOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSignal]);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {

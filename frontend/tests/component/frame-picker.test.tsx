@@ -352,13 +352,13 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(smallOnPill()[0]!.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('hold 500 ms → the choice grows, then 1 tap at 500 ms and the big flash; the bar plays out, then closes', () => {
+  it('hold 400 ms → the choice grows, then 1 tap at 400 ms and the big flash; the bar plays out, then closes', () => {
     vi.useFakeTimers();
     const { act, tap, heart } = openPicker();
     vi.spyOn(pill(), 'getBoundingClientRect').mockReturnValue({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON: () => ({}) });
     fireEvent.pointerDown(heart);
     expect(heart.hasAttribute('data-holding')).toBe(true);
-    advance(499);
+    advance(399);
     expect(act).not.toHaveBeenCalled();
     expect(bigPlays()).toHaveLength(0);
     expect(screen.getByRole('menu')).toBeTruthy();
@@ -400,12 +400,12 @@ describe('sender plays: hover loop, click small, long press big', () => {
     vi.useFakeTimers();
     const { heart } = openPicker();
     fireEvent.pointerDown(heart);
-    advance(500);
+    advance(400);
     const like = screen.getByRole('button', { name: 'React to message' });
     fireEvent.click(like);
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(like);
-    advance(500);
+    advance(400);
     expect(screen.getByRole('menu').hasAttribute('data-closing')).toBe(false);
     expect(screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label }).hasAttribute('data-launch')).toBe(false);
   });
@@ -414,17 +414,17 @@ describe('sender plays: hover loop, click small, long press big', () => {
     vi.useFakeTimers();
     const { heart } = openPicker();
     fireEvent.pointerDown(heart);
-    advance(500);
+    advance(400);
     expect(screen.getByTestId('reaction-burst')).toBeTruthy();
     await actReact(async () => { for (const p of bigPlays()) p.finish('ended'); });
     expect(screen.queryByTestId('reaction-burst')).toBeNull();
   });
 
-  it('hold 499 ms then release → 1 tap small', () => {
+  it('hold 399 ms then release → 1 tap small', () => {
     vi.useFakeTimers();
     const { act, heart } = openPicker();
     fireEvent.pointerDown(heart);
-    advance(499);
+    advance(399);
     fireEvent.pointerUp(heart);
     fireEvent.click(heart);
     advance(2000);
@@ -433,7 +433,7 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(bigPlays()).toHaveLength(0);
   });
 
-  it('leave before 500 ms → 0 taps', () => {
+  it('leave before 400 ms → 0 taps', () => {
     vi.useFakeTimers();
     const { act, heart } = openPicker();
     fireEvent.pointerDown(heart);
@@ -474,5 +474,145 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(act).toHaveBeenCalledTimes(1);
     expect(smallOnPill()).toHaveLength(1);
     expect(bigPlays()).toHaveLength(0);
+  });
+});
+
+// v1/4 Task 7: the picker's edges A0-A3 on the bubble, and the "sending…" marker of a kept tap (A8).
+describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
+  const HEART_KEY = FRAME_REACTS[1]!.key;
+  const withFiles = () => {
+    for (const f of ['idle.webp', 'hover.json', 'center.json', 'effect.json', 'activate.json']) assets.urls.set(`${HEART_KEY}/${f}`, `/assets/${HEART_KEY}/${f}`);
+  };
+  const bubble = () => screen.getByTestId('chat-message').querySelector('.chat-bubble') as HTMLElement;
+  const advance = (ms: number) => actReact(() => { vi.advanceTimersByTime(ms); });
+  const heartChoice = () => screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label });
+  const hoverPlays = () => renderer.plays.filter((p) => p.req.file === 'hover.json' && p.req.size === 'small');
+  const bigPlays = () => renderer.plays.filter((p) => p.req.size === 'big');
+  const smallOnPill = () => renderer.plays.filter((p) => p.req.file === 'center.json' && p.req.size === 'small' && p.onPill);
+
+  it('A0 → A1 hover opens picker with small anim, nothing sent', () => {
+    withFiles();
+    const { act } = renderThread([message()]);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.pointerEnter(bubble(), { pointerType: 'mouse' });
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(hoverPlays()).toHaveLength(1);
+    expect(bigPlays()).toHaveLength(0);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('A0 → A1 right-click', () => {
+    withFiles();
+    const { act } = renderThread([message()]);
+    const notPrevented = fireEvent.contextMenu(bubble());
+    expect(notPrevented).toBe(false);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(hoverPlays()).toHaveLength(1);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('A0 → A1 dbl-click', () => {
+    withFiles();
+    const { act } = renderThread([message()]);
+    fireEvent.doubleClick(bubble());
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(hoverPlays()).toHaveLength(1);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('a touch pointer entering the bubble does not open it', () => {
+    renderThread([message()]);
+    fireEvent.pointerEnter(bubble(), { pointerType: 'touch' });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('A1 → A0 Esc', () => {
+    const { act } = renderThread([message()]);
+    fireEvent.doubleClick(bubble());
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('A1 → A0 click outside', () => {
+    const { act } = renderThread([message()]);
+    fireEvent.doubleClick(bubble());
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('A1 → A2+A3 click: small anim', () => {
+    vi.useFakeTimers();
+    withFiles();
+    const { act, tap } = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })]);
+    fireEvent.doubleClick(bubble());
+    const heart = heartChoice();
+    fireEvent.pointerDown(heart);
+    fireEvent.pointerUp(heart);
+    fireEvent.click(heart);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'heart', op: 'add' });
+    expect(smallOnPill()).toHaveLength(1);
+    expect(bigPlays()).toHaveLength(0);
+  });
+
+  it('A1 → A2+A3 long press 400 ms: big anim', () => {
+    vi.useFakeTimers();
+    withFiles();
+    const { act, tap } = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })]);
+    fireEvent.doubleClick(bubble());
+    const heart = heartChoice();
+    fireEvent.pointerDown(heart);
+    advance(399);
+    expect(act).not.toHaveBeenCalled();
+    expect(bigPlays()).toHaveLength(0);
+    advance(1);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'heart', op: 'add', effect: 'big' });
+    expect(bigPlays().length).toBeGreaterThan(0);
+    expect(smallOnPill()).toHaveLength(0);
+  });
+
+  it('A3 not undone on REJECTED: the +1 goes, the play that was started keeps going', () => {
+    vi.useFakeTimers();
+    withFiles();
+    const { lane, tap } = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })]);
+    fireEvent.doubleClick(bubble());
+    const heart = heartChoice();
+    fireEvent.pointerDown(heart);
+    fireEvent.pointerUp(heart);
+    fireEvent.click(heart);
+    expect(tap).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('react-total').textContent).toBe('2');
+    const play = smallOnPill()[0]!;
+    actReact(() => { lane.event({ type: 'ack', convId: 2, items: [{ clientReactId: 'r1', status: 'rejected', code: 'unknown_message' }] }); });
+    expect(screen.getByTestId('react-total').textContent).toBe('1');
+    expect(play.stop).not.toHaveBeenCalled();
+    expect(smallOnPill()).toHaveLength(1);
+  });
+
+  it('A8 shows sending… and no +1', () => {
+    const storage = new Map<string, string>();
+    storage.set('pending_reacts:alice:d1', JSON.stringify([{ clientReactId: 'k1', convId: 2, serverId: 1, reactKey: 'heart', op: 'add', at: 0 }]));
+    const lane = createPageReacts({
+      storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v), removeItem: (k) => void storage.delete(k) },
+      transmit: () => undefined, schedule: () => () => undefined, now: () => 0, newId: () => 'r1',
+    });
+    lane.identity({ user: 'alice', device: 'd1' });
+    lane.connection('syncing');
+    const snapshot: ChatViewSnapshot = { state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages: [message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })] };
+    render(
+      <ReactionRendererContext.Provider value={new FakeRenderer()}>
+        <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
+          busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act: async () => true, send: async () => undefined, sendFile: async () => undefined }}
+          onBack={() => undefined} reacts={lane} />
+      </ReactionRendererContext.Provider>,
+    );
+    expect(screen.getByTestId('react-sending').textContent).toContain('sending…');
+    expect(screen.getByTestId('react-total').textContent).toBe('1');
+    expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('sending');
   });
 });
