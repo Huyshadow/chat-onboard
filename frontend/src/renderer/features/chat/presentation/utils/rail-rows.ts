@@ -7,6 +7,8 @@ export interface KnownConversation {
   preview: string | null;
   lastTs: number | null;
   unread: number;
+  /** My messages with a reaction not read yet (the reaction badge, v1/5). */
+  reactUnread?: number;
 }
 
 /** One message the search found; the same shape the desktop's search returns. */
@@ -27,6 +29,7 @@ export interface RailRow {
   preview: string | null;
   lastTs: number | null;
   unread: number;
+  reactUnread?: number;
 }
 
 /** The list's rows: conversations only the directory knows (a new one has no messages yet) first, then the ones the
@@ -40,7 +43,7 @@ export function mergeRows(known: KnownConversation[] | null, titles: Conversatio
   if (known === null && fresh.length === 0) return null;
   const listed = (known ?? []).map((k): RailRow => {
     const t = titleOf.get(k.convId);
-    return { convId: k.convId, title: t?.title ?? null, kind: t?.kind ?? 'group', peer: t?.peer ?? null, preview: k.preview, lastTs: k.lastTs, unread: k.unread };
+    return { convId: k.convId, title: t?.title ?? null, kind: t?.kind ?? 'group', peer: t?.peer ?? null, preview: k.preview, lastTs: k.lastTs, unread: k.unread, ...(k.reactUnread && { reactUnread: k.reactUnread }) };
   });
   return [...fresh, ...listed];
 }
@@ -48,7 +51,7 @@ export function mergeRows(known: KnownConversation[] | null, titles: Conversatio
 /** What the browser knows of each conversation, from the messages the page holds: the newest sent or pending message is
  * the preview and sets the time. The newest conversation comes first and one with no message yet goes last. Unread
  * comes from the chat Worker's counts, keyed by conversation id; a conversation it does not list has none. */
-export function knownFromLoaded(conversations: number[], loaded: readonly ChatViewMessage[], unread: Readonly<Record<string, number>> = {}): KnownConversation[] {
+export function knownFromLoaded(conversations: number[], loaded: readonly ChatViewMessage[], unread: Readonly<Record<string, number>> = {}, reactUnread: Readonly<Record<string, number>> = {}): KnownConversation[] {
   const newest = new Map<number, ChatViewMessage>();
   for (const m of loaded) {
     if (m.state === 'failed') continue;
@@ -58,7 +61,7 @@ export function knownFromLoaded(conversations: number[], loaded: readonly ChatVi
   return conversations
     .map((convId): KnownConversation => {
       const m = newest.get(convId);
-      return { convId, preview: m?.body ?? null, lastTs: m?.ts ?? null, unread: unread[convId] ?? 0 };
+      return { convId, preview: m?.body ?? null, lastTs: m?.ts ?? null, unread: unread[convId] ?? 0, ...(reactUnread[convId] && { reactUnread: reactUnread[convId]! }) };
     })
     .sort((a, b) => (b.lastTs ?? -1) - (a.lastTs ?? -1));
 }

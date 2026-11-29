@@ -36,18 +36,20 @@ export type SessionCommand =
   | { op: 'retry'; clientMsgId: string }
   /** v1/4: the Page's REACT batch (≤ 12 taps of one chat, tap order); the engine relays it as it is. */
   | { op: 'reactBatch'; convId: number; items: ReactTap[] }
+  /** v1/5: my READ of reactions (`items` absent: every unread one of the chat); the engine writes it at once and sends REACT_READ. */
+  | { op: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   | { op: 'reactUpload'; pick: SelectedReact }
   | { op: 'reactUploads' }
   | { op: 'reactDismiss'; uploadId: string }
   | { op: 'reactDelete'; reactKey: string }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { played: boolean } | { loaded: number; more: boolean }
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { read: number } | { played: boolean } | { loaded: number; more: boolean }
   | { uploadId: string } | { catalogue: ChatViewReact[]; uploads: ChatViewReactUpload[] } | { accepted: true };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
-  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit' | 'sendReacts'>;
+  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit' | 'sendReacts' | 'reactRead' | 'reactReadChat'>;
   /** The author's pill played an unplayed tap through `rev` (spec 5.6): the device keeps it. A store with no reactions does nothing. */
   markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
   connected(): boolean;

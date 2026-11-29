@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 /**
- * v11 (v1/5a) keys `reacts` by react_key with the ERD's owner_id / name / rev / deleted and the `reacts_owner` index
+ * v11 (v1/5) adds the receiver state of my messages (spec 6.6, G13, R8): `messages.reaction_seen_rev`, `reaction_other_rev` and
+ * `conv_state.react_unread` (the reaction badge: my messages with `reaction_other_rev > reaction_seen_rev`), and keys `reacts` by react_key with the ERD's owner_id / name / rev / deleted and the `reacts_owner` index
  * ("My reacts"), and adds `react_uploads` (custom react uploads: uploading -> processing -> rejected; ready moves the
  * row into `reacts` in one transaction).
  * v10 (v1/4) keys `message_reacts` by server_id with no per-row rev: a message's reactions are one full set at
@@ -39,13 +40,14 @@ CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NULL, server_
   status TEXT NOT NULL CHECK (status IN ('uploading','pending','failed','sent')), attempts INTEGER NOT NULL DEFAULT 0,
   body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT,
   reaction_rev INTEGER NOT NULL DEFAULT 0, reacts_base_rev INTEGER NOT NULL DEFAULT 0, reaction_played_rev INTEGER NOT NULL DEFAULT 0,
+  reaction_seen_rev INTEGER NOT NULL DEFAULT 0, reaction_other_rev INTEGER NOT NULL DEFAULT 0,
   recalled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sender, sender_device_id, client_msg_id), UNIQUE (conv_id, server_id)) WITHOUT ROWID;
 CREATE INDEX messages_unsent ON messages (client_msg_id) WHERE status <> 'sent';
 CREATE INDEX messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
 CREATE INDEX messages_search_order ON messages (ts DESC, conv_id DESC, server_id DESC);
 CREATE TABLE conv_state (conv_id INTEGER PRIMARY KEY, synced_id INTEGER NOT NULL DEFAULT 0, history_from INTEGER,
   cursor INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0,
-  unread INTEGER NOT NULL DEFAULT 0);
+  unread INTEGER NOT NULL DEFAULT 0, react_unread INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE conv_receipts (conv_id INTEGER NOT NULL, user_id TEXT NOT NULL, delivered_id INTEGER NOT NULL DEFAULT 0,
   read_id INTEGER NOT NULL DEFAULT 0, read_at REAL, PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
 CREATE TABLE file_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);

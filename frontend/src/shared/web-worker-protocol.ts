@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
 import type { ReactEvent, ReactTap } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_BATCH_MAX } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_BATCH_MAX, REACT_READ_MAX } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -28,6 +28,9 @@ const ReactEventMsg = z.discriminatedUnion('type', [
       op: z.enum(['add', 'clear']), effect: z.optional(z.literal('big')), rev: Rev,
     })).check(z.maxLength(1000)),
   }),
+  z.object({
+    type: z.literal('state'), convId: Id, serverId: Id, unread: z.boolean(), rev: Id, reactKey: z.optional(Text(64)), effect: z.optional(z.literal('big')), from: z.optional(Text(64)),
+  }),
   z.object({ type: z.literal('caughtUp') }),
   z.object({ type: z.literal('messageAcked'), clientMsgId: Text(64), serverId: Id }),
 ]);
@@ -50,6 +53,7 @@ const WorkerAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('discard'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('reactBatch'), convId: Id, items: z.array(ReactTapMsg).check(z.minLength(1), z.maxLength(REACT_BATCH_MAX)) }),
+  z.object({ type: z.literal('reactRead'), convId: Id, items: z.optional(z.array(z.object({ serverId: Id, rev: Id })).check(z.minLength(1), z.maxLength(REACT_READ_MAX))) }),
   z.object({ type: z.literal('markReactionPlayed'), convId: Id, seq: Id, rev: Id }),
   // v1/5 custom reacts: the size and type are the Worker's to check (and refuse with a reason row), like sendFile.
   z.object({
@@ -120,7 +124,7 @@ export type FromWorker =
   // The shown conversation's receipts changed (or were first known).
   | { type: 'receipts'; convId: number; receipts: ChatViewReceipts | null }
   // Unread counts changed (a message came, or a device read up to it); the whole map, only conversations above zero.
-  | { type: 'unread'; counts: Record<string, number> }
+  | { type: 'unread'; counts: Record<string, number>; reactCounts?: Record<string, number> }
   // The answer to `older` (a failure is a `reply` with ok false): rows below what the page shows, oldest first, and
   // whether the server may still hold older ones.
   | { type: 'older'; id: number; convId: number; messages: ChatViewMessage[]; more: boolean }
@@ -150,7 +154,7 @@ export const FromWorker = z.discriminatedUnion('type', [
     })),
   }),
   z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
-  z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))) }),
+  z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))), reactCounts: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(1)))) }),
   z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, messages: z.array(WebMessage).check(z.maxLength(CHAT_PAGE)), more: z.boolean() }),
   z.object({
     type: z.literal('engineReady'), last: Ts, serverOffset: z.number().check(z.int()),

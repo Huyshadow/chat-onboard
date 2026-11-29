@@ -48,6 +48,13 @@ export const MAX_FAILS = 5;
 /** Reactions (v1/4, spec 6.5): a chat's taps go out in one REACT batch on this step, at most this many per batch. */
 export const REACT_FLUSH_MS = 300;
 export const REACT_BATCH_MAX = 12;
+/**
+ * REACT_READ (v1/5, spec 6.6): the Engine sends what the Page has read every 100 ms, at most 50 messages per frame (Zalo's
+ * react_seen); SRC/backend proto.ReactReadMax / ReactReadMs. A notification for one message is at most once per hour.
+ */
+export const REACT_READ_FLUSH_MS = 100;
+export const REACT_READ_MAX = 50;
+export const REACT_NOTIFY_MS = 3_600_000;
 /** A tap the server has not ACKed is dropped after a day, sent or not. */
 export const PENDING_REACT_TTL_MS = 86_400_000;
 /** Holding a react choice this long sends one tap with the big play (spec 5.5, 6.6 A1 → A2 + A3). */

@@ -40,6 +40,12 @@ export interface MessageRow {
   reactsBaseRev?: number;
   /** v4, absent reads as 0: the newest revision the receiver has played (the wire baseline on first store). */
   reactionPlayedRev?: number;
+  /**
+   * v9 receiver state of my message (spec 6.6, G13, R8), absent reads as 0: `reactionOtherRev` is the rev of the newest
+   * reaction by someone else, `reactionSeenRev` the rev I have read up to; unread = other > seen.
+   */
+  reactionSeenRev?: number;
+  reactionOtherRev?: number;
   /** G5: the message was recalled (its body and attachment are gone); not counted as unread. Absent reads as false. */
   recalled?: boolean;
 }
@@ -63,6 +69,8 @@ export interface ConvRow {
   lastSeq: number;
   /** G6: the others' messages above my read id, my own `convReceipts` row (recalled ones not counted), recounted in every write that changes them. Absent reads as 0. */
   unread?: number;
+  /** v9: my messages with a reaction not read yet (`reactionOtherRev > reactionSeenRev`), recounted with `unread`. Absent reads as 0. */
+  reactUnread?: number;
 }
 
 export type ConversationRow = ConversationRecord;

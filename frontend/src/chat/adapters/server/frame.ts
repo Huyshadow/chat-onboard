@@ -43,6 +43,8 @@ export const FrameType = {
   // v8 (v1/4): one batch of taps of a chat, and one verdict per tap (or the whole batch rate_limited / retry).
   React: 30,
   ReactAckBatch: 31,
+  // v9 (v1/5): the reactions of my messages I have read (up to 50 per frame), answered by READ_ACK with a `react` field.
+  ReactRead: 32,
 } as const;
 export type FrameType = (typeof FrameType)[keyof typeof FrameType];
 

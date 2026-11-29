@@ -80,6 +80,7 @@ function createFake() {
       receipts: unavailable,
       history: unavailable,
       reactBatch: unavailable,
+      reactRead: unavailable,
       markReactionPlayed: unavailable,
       reactUpload: unavailable,
       reactUploads: unavailable,

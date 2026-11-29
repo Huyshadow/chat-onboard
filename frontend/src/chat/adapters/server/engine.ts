@@ -56,6 +56,7 @@ export function updateFromWire(update: WireUpdate): Update {
     ...(update.message?.ref_seq !== undefined && { refSeq: update.message.ref_seq }),
     ...(update.message?.recalled && { recalled: true }),
     ...(update.read && { read: { upTo: update.read.up_to, readAt: update.read.read_at } }),
+    ...(update.react_read && { reactRead: { serverId: update.react_read.server_id, rev: update.react_read.rev } }),
     ...(update.react && {
       react: {
         serverId: update.react.server_id, rev: update.react.rev,
@@ -77,6 +78,8 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
     case FrameType.Receipt:
       return { type: 'receipt', convId: payload.conv_id, user: payload.user, deliveredId: payload.delivered_id, readId: payload.read_id, readAt: payload.read_at > 0 ? payload.read_at : null };
     case FrameType.ReadAck:
+      // v9: the answer to a REACT_READ (R6): one item per message, each with where its `react_read` landed in my log.
+      if (payload.react) return { type: 'reactReadAck', items: (payload.react.items ?? []).map((i) => ({ convId: i.conv_id, serverId: i.server_id, pts: i.pts, ptsCount: i.pts_count })) };
       return { type: 'readAck', convId: payload.conv_id, upTo: payload.up_to, pts: payload.pts, ptsCount: payload.pts_count };
     case FrameType.AckBatch:
       return {
@@ -127,6 +130,9 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
           return;
         case 'read':
           deps.send(FrameType.Read, { conv_id: command.convId, up_to: command.upTo });
+          return;
+        case 'reactRead':
+          deps.send(FrameType.ReactRead, { items: command.items.map((i) => ({ conv_id: i.convId, server_id: i.serverId, rev: i.rev })) });
           return;
         case 'delivered':
           deps.send(FrameType.Delivered, { items: command.items.map((i) => ({ conv_id: i.convId, up_to: i.upTo })) });

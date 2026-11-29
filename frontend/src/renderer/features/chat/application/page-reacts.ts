@@ -23,6 +23,8 @@ export interface PageReactsDeps {
   transmit(convId: number, items: ReactTap[]): void;
   /** The author's pill played an unplayed tap through `rev`: the device keeps it (spec 5.6). */
   markPlayed?(convId: number, serverId: number, rev: number): void;
+  /** My READ of the reactions of my messages (C5 → C6, Mark all read: `items` absent): the chat process writes it and sends REACT_READ. */
+  read?(convId: number, items?: { serverId: number; rev: number }[]): void;
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
   newId(): string;

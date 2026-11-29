@@ -202,6 +202,24 @@
 .chat-convs li[data-unread='true'] button[aria-current='true'] .chat-conv-time {
   color: var(--time-unread-selected);
 }
+.chat-convs .chat-react-badge {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+/* The reaction badge: my messages with a reaction not seen yet. A softer chip than the unread count. */
+.chat-react-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--selected);
+  color: var(--badge-fg);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 20px;
+  text-align: center;
+}
 .chat-unread {
   min-width: 20px;
   height: 20px;

@@ -1,4 +1,4 @@
-import type { ReactCount, ReactOp, ReactSaved, ReactSet } from '@shared/domain/chat-domain';
+import type { ReactCount, ReactEvent, ReactOp, ReactSaved, ReactSet } from '@shared/domain/chat-domain';
 
 export type { ReactOp };
 import type { Update } from './inbound-queue';
@@ -45,8 +45,41 @@ export function reactsSavedOf(updates: readonly Update[], saved: readonly ReactS
     const k = keyOf(u.convId, u.react.serverId);
     ops.set(k, [...(ops.get(k) ?? []), u.react.op]);
   }
-  return saved.map((s) => ({
+  return saved.filter((s) => !s.read).map((s) => ({
     convId: s.convId, serverId: s.serverId, rev: s.rev,
     ops: (ops.get(keyOf(s.convId, s.serverId)) ?? []).sort((a, b) => a.rev - b.rev),
   }));
+}
+
+/** The `react_read` updates of a page (v9: my READ from my other device or, via its READ_ACK, this one): the newest rev per message. */
+export function reactReadsOf(updates: readonly Update[]): { convId: number; serverId: number; rev: number }[] {
+  const newest = new Map<string, { convId: number; serverId: number; rev: number }>();
+  for (const u of updates) {
+    if (u.kind !== 'react_read' || !u.reactRead) continue;
+    const k = keyOf(u.convId, u.reactRead.serverId);
+    const held = newest.get(k);
+    if (!held || u.reactRead.rev > held.rev) newest.set(k, { convId: u.convId, serverId: u.reactRead.serverId, rev: u.reactRead.rev });
+  }
+  return [...newest.values()];
+}
+
+/**
+ * What the Page is told about the receiver state of my messages once a page has committed (spec 6.6, G13): one `state` event
+ * per message the store tells a state for (my message). `reactKey` / `from` name the newest reaction by someone else that the
+ * set added; `effect` is the tap's, when the page carried it. Another member's reaction is never `unread: false` for a set
+ * that added one: the store decided it from the diff, not from the event.
+ */
+export function reactStatesOf(updates: readonly Update[], saved: readonly ReactSaved[]): Extract<ReactEvent, { type: 'state' }>[] {
+  const out: Extract<ReactEvent, { type: 'state' }>[] = [];
+  for (const s of saved) {
+    if (s.unread === undefined) continue;
+    const base = { type: 'state' as const, convId: s.convId, serverId: s.serverId, unread: s.unread, rev: s.rev };
+    const last = s.added?.at(-1);
+    if (!last || s.read) { out.push(base); continue; }
+    const tap = updates
+      .filter((u) => u.kind === 'react' && u.convId === s.convId && u.react?.serverId === s.serverId && u.react.op?.user === last.userId && u.react.op.reactKey === last.reactKey)
+      .map((u) => u.react!.op!).sort((a, b) => a.rev - b.rev).at(-1);
+    out.push({ ...base, reactKey: last.reactKey, from: last.userId, ...(tap?.effect && { effect: tap.effect }) });
+  }
+  return out;
 }

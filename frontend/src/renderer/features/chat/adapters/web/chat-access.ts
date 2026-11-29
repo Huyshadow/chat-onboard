@@ -18,6 +18,7 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
     storage: pageStorage(),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, items) => { void api.action({ type: 'reactBatch', convId, items }).catch(() => undefined); },
+    read: (convId, items) => { void api.action({ type: 'reactRead', convId, ...(items && { items }) }).catch(() => undefined); },
     markPlayed: (convId, seq, rev) => { void api.action({ type: 'markReactionPlayed', convId, seq, rev }).catch(() => undefined); },
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
     now: () => Date.now(),
