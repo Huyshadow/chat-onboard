@@ -20,7 +20,7 @@ const itemIds = (payload: Record<string, unknown>) =>
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
-function setup() {
+function setup(persistState: () => unknown = () => undefined, applyGate: Promise<void> = Promise.resolve()) {
   const sent: { type: number; payload: Record<string, unknown> }[] = [];
   const persisted: StoredMessage[] = [];
   const phases: string[] = [];
@@ -40,10 +40,10 @@ function setup() {
     },
     random: () => 0.5,
     send: (type, payload) => sent.push({ type, payload: payload as Record<string, unknown> }),
-    persistState: () => undefined,
+    persistState,
     changed: (c) => changed.push(c),
     phase: (p) => phases.push(p),
-    applyUpdates: async (page) => { persisted.push(...page.messages); },
+    applyUpdates: async (page) => { await applyGate; persisted.push(...page.messages); },
     difference: () => difference,
   });
   const types = () => sent.map((s) => s.type);
@@ -93,6 +93,25 @@ describe('chat engine: sending', () => {
     await flush();
     expect(t.engine.outbox.size).toBe(0);
     expect(t.persisted).toMatchObject([{ serverId: 1, sender: 'bob', body: 'hi', clientMsgId: 'c-1' }]);
+  });
+
+  it('a save that ends after the ACK does not send the acked row again', async () => {
+    let endSave = () => {};
+    let endApply = () => {};
+    const t = setup(() => new Promise<void>((resolve) => { endSave = resolve; }), new Promise<void>((resolve) => { endApply = resolve; }));
+    online(t);
+    void t.engine.submit(entry);
+    t.fire();
+    expect(t.types()).toEqual([FrameType.SendBatch]);
+    // The ACK comes, and the outbox save ends before the acked message is saved: the row is still in the outbox.
+    t.engine.handle(FrameType.AckBatch, { conv_id: 1, items: [{ status: 'ok', client_msg_id: 'c-1', server_msg_id: 's', server_id: 1, ts: 5, pts: 1, pts_count: 1 }] });
+    endSave();
+    await flush();
+    t.fire();
+    expect(t.types()).toEqual([FrameType.SendBatch]);
+    endApply();
+    await flush();
+    expect(t.engine.outbox.size).toBe(0);
   });
 
   it('holds a message queued offline and sends it on connect, beside catch-up (D3)', () => {

@@ -635,7 +635,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       if (undurable.delete(e.clientMsgId)) deps.changed(e.convId);
       // Sent beside its save (proposal cases 1-3): its ACK may have come first and taken it out of the outbox.
       deps.stage?.(entry ?? { ...e, state: 'pending' }, 'saved', { convId: e.convId });
-      if (entry) syncSendRow(entry);
+      // An acked row stays in the outbox until its message is saved; the send queue has let it go, so adding it again would SEND it twice.
+      if (entry && !acked.has(e.clientMsgId)) syncSendRow(entry);
       return true;
     },
 
