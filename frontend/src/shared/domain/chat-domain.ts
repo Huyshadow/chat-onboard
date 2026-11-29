@@ -173,6 +173,51 @@ export interface ReactSet {
   rows: ReactCount[];
 }
 
+/**
+ * The tap behind a `react` update (§6.5): who tapped what. The tapping device matches its +1 overlay by `clientReactId`
+ * (D1); the author's pill plays another member's `add` (spec 5.6). `reactKey` is null for a `clear`.
+ */
+export interface ReactOp {
+  user: string;
+  device: string;
+  clientReactId: string;
+  reactKey: string | null;
+  op: 'add' | 'clear';
+  effect?: 'big';
+  rev: number;
+}
+
+/** One tap of a REACT batch as the Page hands it to the chat process (`client_react_id` ... `server_id` on the wire). */
+export interface ReactTap {
+  clientReactId: string;
+  /** null for `clear` (remove all my reacts on the message, R6). */
+  reactKey: string | null;
+  op: 'add' | 'clear';
+  effect?: 'big';
+  serverId: number;
+}
+
+/** The verdict on one tap of a REACT batch (REACT_ACK_BATCH). */
+export interface ReactAckItem {
+  clientReactId: string;
+  status: 'ok' | 'rejected';
+  code?: string;
+  /** The message's reaction_rev that my tap produced (a seen id returns the original rev). */
+  rev?: number;
+}
+
+/**
+ * What the chat process (Engine) tells the Page about reactions, in the order things happened: the answer to a REACT
+ * batch (`ack`: saves nothing), a committed reaction set with the taps behind it (`saved`: the only thing that writes
+ * `message_reacts`, after its commit), a getDifference loop that ended caught up, and my own message getting its
+ * server_id (the F7 gate of taps on it opens).
+ */
+export type ReactEvent =
+  | { type: 'ack'; convId: number; status?: 'rate_limited' | 'retry'; retryAfterMs?: number; items: ReactAckItem[] }
+  | { type: 'saved'; convId: number; serverId: number; rev: number; ops: ReactOp[] }
+  | { type: 'caughtUp' }
+  | { type: 'messageAcked'; clientMsgId: string; serverId: number };
+
 /** A message's reactions as stored: every member's counts and the revision of that set (`messages.reaction_rev`). */
 export interface MessageReacts {
   rows: ReactCount[];

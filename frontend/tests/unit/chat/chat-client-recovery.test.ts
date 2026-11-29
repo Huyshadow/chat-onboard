@@ -170,7 +170,7 @@ it('sends token in HELLO and asks for a fresh one per dial', async () => {
   try {
     await t.settle();
     t.dials[0]!.socket.emit('connect');
-    expect(t.dials[0]!.sent[0]).toEqual({ type: FrameType.Hello, payload: { v: 7, user: 'bob', device: 'phone', token: 'tok-1', pts: 0 } });
+    expect(t.dials[0]!.sent[0]).toEqual({ type: FrameType.Hello, payload: { v: 8, user: 'bob', device: 'phone', token: 'tok-1', pts: 0 } });
     t.dials[0]!.socket.emit('close');
     await t.settle();
     t.dials[1]!.socket.emit('connect');

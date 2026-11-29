@@ -21,7 +21,7 @@ describe('protocol v6 frames', () => {
   it('numbers MSG_BATCH 25 and SYNC_NEEDED 26, as the server does', () => {
     expect(FrameType.MsgBatch).toBe(25);
     expect(FrameType.SyncNeeded).toBe(26);
-    expect(PROTOCOL_VERSION).toBe(7);
+    expect(PROTOCOL_VERSION).toBe(8);
   });
 
   it('MSG_BATCH → msgBatch with the queue\'s Update shape', () => {
@@ -64,7 +64,7 @@ describe('protocol v6 frames', () => {
 
   it('reads the Go ACK_BATCH fixture with ordered saved, duplicate, and rejected items', () => {
     const ack = { conv_id: 7, items: [
-      { client_msg_id: 'c-1', status: 'ok', server_msg_id: 's-1', server_id: 1, ts: 1762230000123, event_seq: 9, pts: 41, pts_count: 1 },
+      { client_msg_id: 'c-1', status: 'ok', server_msg_id: 's-1', server_id: 1, ts: 1762230000123, pts: 41, pts_count: 1 },
       { client_msg_id: 'c-2', status: 'dup', server_msg_id: 's-0', ts: 1762230000100, pts: 40, pts_count: 1 },
       { client_msg_id: 'c-4', status: 'rejected', code: 'id_reused' },
     ] };
@@ -91,7 +91,40 @@ describe('protocol v6 frames', () => {
   });
 });
 
-describe('HELLO v7 handshake', () => {
+describe('v1/4 REACT frames', () => {
+  const react = { server_id: 4, rev: 7, rows: [{ user_id: 'alice', react_key: 'heart', count: '2' }] };
+
+  it('zod rejects a react update without rev', () => {
+    const { rev: _rev, ...noRev } = react;
+    expect(parseInbound(FrameType.MsgBatch, { updates: [update(4, { kind: 'react', react: noRev })] })).toBe('invalid');
+    expect(parseInbound(FrameType.MsgBatch, { updates: [update(4, { kind: 'react', react })] })).not.toBe('invalid');
+  });
+
+  it('engine sends the Page\'s REACT batch as one REACT frame, tap order and ids kept', () => {
+    const sent: [number, unknown][] = [];
+    const engine = createEngine({ user: 'bob', send: (t, p) => { sent.push([t, p]); }, persistState: () => undefined, changed: () => undefined, phase: () => undefined, applyUpdates: async () => undefined, difference: () => null });
+    engine.onConnected();
+    const items = [
+      { clientReactId: 'r1', reactKey: 'heart', op: 'add' as const, effect: 'big' as const, serverId: 3 },
+      { clientReactId: 'r2', reactKey: null, op: 'clear' as const, serverId: 3 },
+    ];
+    expect(engine.sendReacts(1, items)).toBe(true);
+    expect(sent).toEqual([[FrameType.React, { conv_id: 1, items: [
+      { client_react_id: 'r1', op: 'add', server_id: 3, react_key: 'heart', effect: 'big' },
+      { client_react_id: 'r2', op: 'clear', server_id: 3 },
+    ] }]]);
+  });
+
+  it('REACT_ACK_BATCH becomes a reactAck with every verdict unchanged', () => {
+    const wire = { conv_id: 1, items: [{ client_react_id: 'r1', status: 'ok', rev: 7, pts: 9, pts_count: 1 }, { client_react_id: 'r2', status: 'rejected', code: 'recalled' }] };
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, wire))).toEqual({
+      type: 'reactAck', convId: 1,
+      items: [{ clientReactId: 'r1', status: 'ok', rev: 7 }, { clientReactId: 'r2', status: 'rejected', code: 'recalled' }],
+    });
+  });
+});
+
+describe('HELLO v8 handshake', () => {
   afterEach(() => vi.useRealTimers());
 
   function fixture(pts: () => number) {
@@ -117,19 +150,19 @@ describe('HELLO v7 handshake', () => {
 
   const hello = (written: Uint8Array[]) => new FrameDecoder().push(written[0]!)[0];
 
-  it('says HELLO with v7 and the client pts read at each dial', async () => {
+  it('says HELLO with v8 and the client pts read at each dial', async () => {
     let pts = 41;
     const t = fixture(() => pts);
     try {
       await t.settle();
       t.sockets[0]!.socket.emit('connect');
-      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 7, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
+      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 8, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
       t.sockets[0]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       pts = 57;
       t.sockets[0]!.socket.emit('close');
       for (let i = 0; i < 100 && t.sockets.length < 2; i++) await vi.advanceTimersByTimeAsync(100);
       t.sockets[1]!.socket.emit('connect');
-      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 7, pts: 57 });
+      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 8, pts: 57 });
     } finally {
       t.client.stop();
     }

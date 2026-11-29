@@ -1,3 +1,4 @@
+import type { ReactEvent } from '../../src/shared/domain/chat-domain';
 import { describe, expect, it } from 'vitest';
 import { createWebSessionApplication, WEB_SESSION_LIMITS } from '../../src/chat/application/web-session';
 import type { WebSessionEngine } from '../../src/chat/application/web-session-ports';
@@ -9,6 +10,7 @@ import { MAX_SNAPSHOT_MESSAGES } from '../../src/shared/limits';
 import { SESSION_ENDED } from '../../src/shared/domain/auth-copy';
 import { SIGNED_OUT } from '../../src/shared/web-chat';
 import { FromWorker, ToWorker } from '../../src/shared/web-worker-protocol';
+import { chatReactBatch, ReactEventWire } from '../../src/shared/ipc/channels/chat';
 
 class FakeWorker extends EventTarget {
   posted: ToWorker[] = [];
@@ -296,40 +298,61 @@ describe('worker chat api', () => {
 });
 
 describe('worker chat api: reacts', () => {
-  const reacts = (count: number, pending = false) => ({ rows: [{ userId: 'bob', reactKey: 'heart', count }], pending, failed: false });
+  const reacts = (count: number) => ({ rows: [{ userId: 'bob', reactKey: 'heart', count }], pending: false, failed: false });
 
-  it('merges each reacts change into the message it belongs to, and forgets them on sign-out', async () => {
+  it('carries each message\'s database set and its rev in a delta, and forgets them on sign-out', async () => {
     const { worker, api } = setup();
     worker.emit(snapshotMessage([view(stored(1)), view(stored(2))]));
-    worker.emit({ type: 'messageReacts', convId: 1, seq: 2, reacts: reacts(1, true) } satisfies FromWorker);
-    let snap = await api.snapshot(1);
-    expect(snap.messages.map((m) => m.reacts)).toEqual([undefined, reacts(1, true)]);
-    expect(api.loaded().find((m) => m.seq === 2)?.reacts).toEqual(reacts(1, true));
-
-    worker.emit({ type: 'messageReacts', convId: 1, seq: 2, reacts: reacts(3) } satisfies FromWorker);
-    snap = await api.snapshot(1);
-    expect(snap.messages[1]!.reacts).toEqual(reacts(3));
+    const changed: ChatViewMessage = { ...view(stored(2)), reacts: reacts(3), reactionRev: 7 };
+    expect(FromWorker.safeParse({ type: 'delta', upsert: [changed], remove: [] }).success).toBe(true);
+    worker.emit({ type: 'delta', upsert: [changed], remove: [] });
+    const snap = await api.snapshot(1);
+    expect(snap.messages.map((m) => [m.reacts, m.reactionRev])).toEqual([[undefined, undefined], [reacts(3), 7]]);
+    expect(api.loaded().find((m) => m.seq === 2)?.reactionRev).toBe(7);
 
     worker.emit({ type: 'status', state: 'off' } satisfies FromWorker);
     worker.emit(snapshotMessage([view(stored(2))]));
     expect((await api.snapshot(1)).messages[0]!.reacts).toBeUndefined();
   });
 
-  it('sends react and clear actions to the worker', () => {
+  it('hands every reactEvent of the Worker to the page\'s lane, as it comes', () => {
     const { worker, api } = setup();
-    void api.action({ type: 'react', convId: 1, seq: 2, reactId: 'r-1' }, 1);
-    expect(worker.posted.at(-1)).toMatchObject({ type: 'action', action: { type: 'react', convId: 1, seq: 2, reactId: 'r-1' } });
-    void api.action({ type: 'clearReacts', convId: 1, seq: 2 }, 1);
-    expect(worker.posted.at(-1)).toMatchObject({ type: 'action', action: { type: 'clearReacts', convId: 1, seq: 2 } });
+    const seen: unknown[] = [];
+    const stop = api.onReact((e) => seen.push(e));
+    const events: ReactEvent[] = [
+      { type: 'ack', convId: 1, items: [{ clientReactId: 'r1', status: 'ok', rev: 4 }] },
+      { type: 'saved', convId: 1, serverId: 2, rev: 4, ops: [{ user: 'bob', device: 'd', clientReactId: 'r1', reactKey: 'heart', op: 'add', rev: 4 }] },
+      { type: 'caughtUp' },
+      { type: 'messageAcked', clientMsgId: '1700000000001', serverId: 5 },
+    ];
+    for (const event of events) {
+      expect(FromWorker.safeParse({ type: 'reactEvent', event }).success).toBe(true);
+      worker.emit({ type: 'reactEvent', event } satisfies FromWorker);
+    }
+    expect(seen).toEqual(events);
+    stop();
+    worker.emit({ type: 'reactEvent', event: { type: 'caughtUp' } } satisfies FromWorker);
+    expect(seen).toHaveLength(4);
   });
 
-  it('carries the unplayed tap to the page and markReactionPlayed back to the worker (spec 5.6)', async () => {
-    const { worker, api } = setup();
-    worker.emit(snapshotMessage([view(stored(1))]));
-    const withUnplayed = { ...reacts(2), unplayed: { reactKey: 'heart', rev: 4 } };
-    worker.emit({ type: 'messageReacts', convId: 1, seq: 1, reacts: withUnplayed } satisfies FromWorker);
-    expect((await api.snapshot(1)).messages[0]!.reacts).toEqual(withUnplayed);
+  it('zod refuses a saved event without a rev (the page could not order it)', () => {
+    expect(FromWorker.safeParse({ type: 'reactEvent', event: { type: 'saved', convId: 1, serverId: 2, ops: [] } }).success).toBe(false);
+  });
 
+  it('sends a reactBatch action to the worker, which parses it (tap order and ids kept)', () => {
+    const { worker, api } = setup();
+    const items = [
+      { clientReactId: 'r1', reactKey: 'heart', op: 'add' as const, effect: 'big' as const, serverId: 2 },
+      { clientReactId: 'r2', reactKey: null, op: 'clear' as const, serverId: 2 },
+    ];
+    void api.action({ type: 'reactBatch', convId: 1, items }, 1);
+    const posted = worker.posted.at(-1);
+    expect(posted).toMatchObject({ type: 'action', action: { type: 'reactBatch', convId: 1, items } });
+    expect(ToWorker.safeParse(posted).success).toBe(true);
+  });
+
+  it('sends markReactionPlayed back to the worker (spec 5.6)', () => {
+    const { worker, api } = setup();
     void api.action({ type: 'markReactionPlayed', convId: 1, seq: 1, rev: 4 }, 1);
     const posted = worker.posted.at(-1);
     expect(posted).toMatchObject({ type: 'action', action: { type: 'markReactionPlayed', convId: 1, seq: 1, rev: 4 } });
@@ -361,3 +384,37 @@ describe('worker chat api: reacts', () => {
   });
 });
 
+describe('web worker and desktop IPC carry the same messages (v1/4)', () => {
+  const events: ReactEvent[] = [
+    { type: 'ack', convId: 1, items: [{ clientReactId: 'r1', status: 'ok', rev: 4 }, { clientReactId: 'r2', status: 'rejected', code: 'recalled' }] },
+    { type: 'ack', convId: 1, items: [], status: 'rate_limited', retryAfterMs: 500 },
+    { type: 'saved', convId: 1, serverId: 2, rev: 4, ops: [{ user: 'bob', device: 'd', clientReactId: 'r1', reactKey: 'heart', op: 'add', effect: 'big', rev: 4 }] },
+    { type: 'caughtUp' },
+    { type: 'messageAcked', clientMsgId: 'c1', serverId: 9 },
+  ];
+  const items = [
+    { clientReactId: 'r1', reactKey: 'heart', op: 'add' as const, effect: 'big' as const, serverId: 2 },
+    { clientReactId: 'r2', reactKey: null, op: 'clear' as const, serverId: 2 },
+  ];
+
+  it('every ReactEvent parses in both the Worker protocol and the IPC wire, to the same value', () => {
+    for (const event of events) {
+      const worker = FromWorker.safeParse({ type: 'reactEvent', event });
+      const ipc = ReactEventWire.safeParse(event);
+      expect(worker.success).toBe(true);
+      expect(ipc.success).toBe(true);
+      expect(ipc.data).toEqual(event);
+      expect(worker.success && worker.data.type === 'reactEvent' ? worker.data.event : null).toEqual(event);
+    }
+  });
+
+  it('a REACT batch is accepted or refused alike by both', () => {
+    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, items } }).success).toBe(true);
+    expect(chatReactBatch.request.safeParse({ convId: 1, items }).success).toBe(true);
+    const tooMany = Array.from({ length: 13 }, (_, i) => ({ ...items[0]!, clientReactId: `r${i}` }));
+    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, items: tooMany } }).success).toBe(false);
+    expect(chatReactBatch.request.safeParse({ convId: 1, items: tooMany }).success).toBe(false);
+    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, items: [] } }).success).toBe(false);
+    expect(chatReactBatch.request.safeParse({ convId: 1, items: [] }).success).toBe(false);
+  });
+});

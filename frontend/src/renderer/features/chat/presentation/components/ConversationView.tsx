@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
-import type { ChatViewReacts } from '@shared/domain/chat-view';
 import type { ViewMessage } from '@renderer/features/chat/application/history-model';
 import type { IpcResult } from '@shared/ipc/errors';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
@@ -15,6 +14,8 @@ import { chatMessageFor } from '../utils/ui-copy';
 import { fromViewMessage } from '../utils/thread-message';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
+import { useReactEpoch } from '../hooks/useReactView';
+import { createReactMerge } from '../utils/react-merge';
 
 export interface ConversationViewProps {
   access: DesktopRendererAccess;
@@ -44,32 +45,19 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   const scroll = useScrollAnchor(list);
   const { messages, hasMore, receipts, loadOlder, local } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
 
-  // Multi-react: what the chat process shows now (my pending taps included) beats the counts the page read from the
-  // database, which only has what the server confirmed.
-  const [live, setLive] = useState<ReadonlyMap<number, ChatViewReacts>>(new Map());
-  useEffect(
-    () =>
-      access.chat.onMessageReacts((change) => {
-        if (change.convId !== convId) return;
-        setLive((current) => new Map(current).set(change.seq, change.reacts));
-      }),
-    [access, convId],
-  );
-  // The same message and view give back the same object, so a memoized row re-renders only when its reacts change.
-  const merged = useRef(new WeakMap<ChatViewReacts, { base: ViewMessage; message: ViewMessage }>());
+  // v1/4 (§6.5): the rows show the database set; the Page's lane adds the +1 of taps on their way, and "sending…" after a
+  // restart. The lane tells when a row draws differently; a message of mine that was ACKed since a tap was kept leaves its gate.
+  const { reacts } = access;
+  const epoch = useReactEpoch(reacts, convId);
+  useEffect(() => {
+    reacts.observe(messages.flatMap((m) => (m.mine && m.seq !== null && m.clientMsgId !== null ? [{ convId: m.convId, seq: m.seq, clientMsgId: m.clientMsgId, mine: true }] : [])));
+  }, [reacts, messages]);
+  const merge = useRef(createReactMerge<ViewMessage>());
   const threadMessages = useMemo(
-    () =>
-      messages.map((m) => {
-        const reacts = m.seq !== null ? live.get(m.seq) : undefined;
-        if (!reacts) return fromViewMessage(m, identity);
-        let hit = merged.current.get(reacts);
-        if (hit?.base !== m) {
-          hit = { base: m, message: { ...m, reacts } };
-          merged.current.set(reacts, hit);
-        }
-        return fromViewMessage(hit.message, identity);
-      }),
-    [messages, live, identity],
+    () => messages.map((m) => fromViewMessage(merge.current(m, reacts.view({ convId: m.convId, seq: m.seq, clientMsgId: m.clientMsgId, mine: m.mine }, m.reacts, m.reactionRev)), identity)),
+    // `epoch` is the lane's own change counter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages, reacts, identity, epoch],
   );
 
   // Runs after React wrote the DOM but before the browser paints, so neither correction is visible.
@@ -104,11 +92,12 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
     };
     return {
       retry: (clientMsgId) => void report(access.chat.retry(clientMsgId)),
-      react: (conv, seq, reactId, effect) => void report(access.chat.react({ convId: conv, seq, reactId, ...(effect && { effect }) })),
-      clearReacts: (conv, seq) => void report(access.chat.clearReacts({ convId: conv, seq })),
-      // A receiver play's mark (spec 5.6) is fire and forget on its own port channel: it neither clears nor shows an
-      // error, so an animation never touches the alert. A refused mark may play once more later.
-      markReactionPlayed: (conv, seq, rev) => void access.chat.markReactionPlayed({ convId: conv, seq, rev }).catch(() => undefined),
+      // A tap shows at once (the lane's +1) and goes out in the next REACT batch; nothing here can fail (A2, §6.5).
+      react: (target, reactKey, effect) => void access.reacts.tap(target, { reactKey, op: 'add', ...(effect && { effect }) }),
+      clearReacts: (target) => void access.reacts.tap(target, { reactKey: null, op: 'clear' }),
+      // A receiver play's mark (spec 5.6) is fire and forget: it neither clears nor shows an error, so an animation never
+      // touches the alert. A refused mark may play once more later.
+      markReactionPlayed: (conv, seq, rev) => access.reacts.played(conv, seq, rev),
       discard: (clientMsgId) => void report(access.chat.discard(clientMsgId)),
       save: (mediaId) => void report(access.chat.saveAttachment(mediaId)),
       onMediaLoad: scroll.onMediaLoad,

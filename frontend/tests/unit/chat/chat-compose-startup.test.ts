@@ -31,7 +31,7 @@ vi.mock('../../../src/main/adapters/db/db-host', () => ({ createDbHost: () => ({
 vi.mock('../../../src/main/adapters/chat/chat-host', () => ({ createChatHost: (opts: { getToken(): Promise<string> }) => ({
   getToken: (state.getToken = opts.getToken),
   configure: async () => {}, status: () => ({ state: 'off', node: null, pending: 0, mediaBase: null }),
-  onLink: () => () => {}, onChanged() {}, onNeedDal() {}, onStatus() {}, onUploadProgress() {}, onMessageReacts() {}, dispose: async () => {},
+  onLink: () => () => {}, onChanged() {}, onNeedDal() {}, onStatus() {}, onUploadProgress() {}, onReactEvent() {}, dispose: async () => {},
 }) }));
 vi.mock('../../../src/main/adapters/db/key-store', () => ({ createKeyStore: () => ({ load: async () => ({ status: 'ok', key: Buffer.alloc(32) }) }) }));
 vi.mock('../../../src/main/adapters/chat/chat-media', () => ({ createChatMedia: () => ({ resolve: async () => null, signedOut: async () => {} }) }));

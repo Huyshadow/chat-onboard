@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
-import { MAX_CHAT_BODY, MAX_DAL_UNSENT } from '@shared/limits';
+import { MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_BATCH_MAX } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '@shared/ipc/primitives';
-import { ChatMessageReacts } from '@shared/ipc/channels/chat';
+import { ReactEventWire, ReactTapWire } from '@shared/ipc/channels/chat';
 
 // main ↔ "DeskFlow Chat" utilityProcess. Both sides parse: the worker is a separate crash domain and
 // main treats its output like any other untrusted input.
@@ -48,8 +48,8 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('markRead'), convId: ConvId }).strict(),
   z.object({ op: z.literal('receipts'), convId: ConvId }).strict(),
   z.object({ op: z.literal('history'), convId: ConvId, older: z.boolean(), beforeSeq: z.number().int().positive().optional() }).strict(),
-  z.object({ op: z.literal('react'), convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64), effect: z.literal('big').optional() }).strict(),
-  z.object({ op: z.literal('clearReacts'), convId: ConvId, seq: z.number().int().positive() }).strict(),
+  // v1/4: one REACT batch of the Page's sender lane (≤ 12 taps of one chat, tap order, ids kept on a resend).
+  z.object({ op: z.literal('reactBatch'), convId: ConvId, items: z.array(ReactTapWire).min(1).max(REACT_BATCH_MAX) }).strict(),
   z.object({ op: z.literal('markReactionPlayed'), convId: ConvId, seq: z.number().int().positive(), rev: z.number().int().positive() }).strict(),
   z.object({ op: z.literal('discard'), clientMsgId: ClientMsgId }).strict(),
   z.object({ op: z.literal('retry'), clientMsgId: ClientMsgId }).strict(),
@@ -102,8 +102,8 @@ export const FromChat = z.discriminatedUnion('type', [
   z.object({ type: z.literal('needDal') }).strict(),
   // The worker holds no credentials: it asks main for an access token whenever the client needs one.
   z.object({ type: z.literal('tokenRequest'), id: z.number().int().positive() }).strict(),
-  // Multi-react: what a message's reacts show changed; main passes it on to the windows.
-  z.object({ type: z.literal('messageReacts'), convId: ConvId, seq: z.number().int().positive(), reacts: ChatMessageReacts }).strict(),
+  // v1/4: what the Engine tells the Page's reaction lane; main passes it on to the windows.
+  z.object({ type: z.literal('reactEvent'), event: ReactEventWire }).strict(),
   z.object({ type: z.literal('uploadProgress'), clientMsgId: ClientMsgId, done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict(),
   z
     .object({

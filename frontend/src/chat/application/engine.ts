@@ -112,6 +112,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   function caughtUp(q: InboundQueue) {
     if (q !== queue || stopped || !isCurrent()) return;
     gateOpen = true;
+    // v1/4: the Page's reaction lane resends only after a getDifference loop has ended (A5b → A5, A8).
+    deps.react?.({ type: 'caughtUp' });
     // §6.4: a catch-up ended, so every chat's committed synced_id is current: DELIVERED for all chats, in one call.
     receipts.caughtUp();
     sendQueue.release();
@@ -250,7 +252,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       ...(recalls.length > 0 && { recalls }),
       ...(reactSets.length > 0 && { reactSets }),
     };
-    let stored: ReactSaved[] = [];
+    let stored: ReactSaved[];
     try {
       stored = (await deps.applyUpdates(page)) ?? [];
     } catch (err) {
@@ -403,6 +405,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         if (item.code) rejectionCodes.set(item.clientMsgId, item.code);
         continue;
       }
+      // F7: my message has its server_id: the Page's taps on it leave the gate (also for a resend's `dup`).
+      if (item.serverId) deps.react?.({ type: 'messageAcked', clientMsgId: item.clientMsgId, serverId: item.serverId });
       if (acked.has(item.clientMsgId)) continue;
       const ts = item.ts ?? entry.ts;
       if (item.ts !== undefined) deps.observeServerTs?.(item.ts);
@@ -570,6 +574,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         case 'ackBatch':
           takeBatchAck(event);
           return;
+        case 'reactAck':
+          // Relayed as it came: the lane owns pending_reacts and the +1 overlay; nothing is saved here (§6.5).
+          if (isCurrent() && !stopped) deps.react?.({ type: 'ack', convId: event.convId, items: event.items, ...(event.status && { status: event.status }), ...(event.retryAfterMs !== undefined && { retryAfterMs: event.retryAfterMs }) });
+          return;
         default:
           return;
       }
@@ -693,6 +701,12 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       })();
       hashSaves.set(clientMsgId, { sha256, promise });
       try { return await promise; } finally { hashSaves.delete(clientMsgId); }
+    },
+
+    sendReacts(convId, items) {
+      if (!connected || stopped || !isCurrent()) return false;
+      deps.send({ type: 'react', convId, items });
+      return true;
     },
 
     /** READ never goes past the committed synced_id (§6.4): a row above a hole is not read yet. */

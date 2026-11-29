@@ -2,12 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
+import type { PageReacts } from '../features/chat/application/page-reacts';
 import { FrameCatalogue } from '../features/chat/presentation/components/FramePicker';
 import { ComposerView } from '../features/chat/presentation/components/thread/ComposerView';
 import { LoadOlder } from '../features/chat/presentation/components/thread/LoadOlder';
 import { MessageList } from '../features/chat/presentation/components/thread/MessageList';
 import type { RowActions } from '../features/chat/presentation/components/thread/MessageRow';
 import { ThreadHeader } from '../features/chat/presentation/components/thread/ThreadHeader';
+import { useReactEpoch } from '../features/chat/presentation/hooks/useReactView';
 import { useScrollAnchor } from '../features/chat/presentation/hooks/useScrollAnchor';
 import { webMediaUrl } from '../features/chat/presentation/utils/attachment-display';
 import { fromChatViewMessage, keepUnchanged, type ThreadMessage } from '../features/chat/presentation/utils/thread-message';
@@ -35,6 +37,8 @@ interface BrowserThreadProps {
   backUnread?: number | undefined;
   /** "Load older" (G7), as on the desktop: shown while the chat may have older rows. */
   older?: { has: boolean; load(beforeShow: () => void): Promise<void> } | undefined;
+  /** v1/4: the page's reaction lane; without it rows draw the database set and offer no picker. */
+  reacts?: PageReacts | undefined;
 }
 
 /** The server decides what is served inline; `?download=1` asks for the bytes as a file under the name the sender gave. */
@@ -47,7 +51,7 @@ function download(mediaId: string, name: string) {
   link.click();
 }
 
-export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older }: BrowserThreadProps) {
+export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older, reacts }: BrowserThreadProps) {
   const { title, kind, memberCount, presence } = conversation;
   const { draft, setDraft, act, sendFile } = controls;
   const input = useRef<HTMLInputElement>(null);
@@ -56,11 +60,23 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   useEffect(() => setPickError(null), [selected]);
   // Rows are memoized on their message: an unchanged message keeps last snapshot's object, so a react re-renders one row.
   const shown = useRef<ReadonlyMap<string, ThreadMessage>>(new Map());
+  // v1/4 (§6.5): a row shows the database set; the page's lane adds the +1 of taps on their way and "sending…" after a restart.
+  const epoch = useReactEpoch(reacts, selected);
   const messages = useMemo(() => {
-    const next = keepUnchanged(shown.current, snapshot.messages.filter((m) => m.convId === selected).map((m) => fromChatViewMessage(m, snapshot.user)));
+    const next = keepUnchanged(shown.current, snapshot.messages.filter((m) => m.convId === selected).map((m) => {
+      const row = fromChatViewMessage(m, snapshot.user);
+      const view = reacts?.view({ convId: m.convId, seq: m.seq, clientMsgId: row.clientMsgId, mine: row.mine }, m.reacts, m.reactionRev);
+      return view ? { ...row, reacts: view, viewer: snapshot.user } : row;
+    }));
     shown.current = new Map(next.map((m) => [m.key, m]));
     return next;
-  }, [snapshot.messages, snapshot.user, selected]);
+    // `epoch` is the lane's own change counter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot.messages, snapshot.user, selected, reacts, epoch]);
+  useEffect(() => {
+    if (!reacts) return;
+    reacts.observe(snapshot.messages.flatMap((m) => (m.convId === selected && m.seq !== null && m.sender === snapshot.user ? [{ convId: m.convId, seq: m.seq, clientMsgId: m.key, mine: true }] : [])));
+  }, [reacts, snapshot.messages, snapshot.user, selected]);
   // Like the desktop: a reader at the bottom follows new messages; one scrolled up to read stays put.
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
@@ -76,14 +92,17 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   const actions = useMemo<RowActions>(() => ({
     retry: (clientMsgId) => void latestAct.current({ type: 'retry', clientMsgId }),
     discard: (clientMsgId) => void latestAct.current({ type: 'discard', clientMsgId }),
-    react: (convId, seq, reactId, effect) => void latestAct.current({ type: 'react', convId, seq, reactId, ...(effect && { effect }) }),
-    clearReacts: (convId, seq) => void latestAct.current({ type: 'clearReacts', convId, seq }),
-    markReactionPlayed: (convId, seq, rev) => void latestAct.current({ type: 'markReactionPlayed', convId, seq, rev }),
+    // A tap shows at once (the lane's +1) and goes out in the next REACT batch; nothing here can fail (A2, §6.5).
+    ...(reacts && {
+      react: (target, reactKey, effect) => void reacts.tap(target, { reactKey, op: 'add', ...(effect && { effect }) }),
+      clearReacts: (target) => void reacts.tap(target, { reactKey: null, op: 'clear' }),
+      markReactionPlayed: (convId, seq, rev) => reacts.played(convId, seq, rev),
+    }),
     save: download,
     mediaUrl: webMediaUrl,
     saveLabel: 'Download',
     onMediaLoad: scroll.onMediaLoad,
-  }), [scroll]);
+  }), [scroll, reacts]);
 
   function onPick(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];

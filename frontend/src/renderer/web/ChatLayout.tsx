@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { BrowserChatView } from '../features/chat/application/browser-chat';
+import type { PageReacts } from '../features/chat/application/page-reacts';
 import type { DirectoryPort } from '../features/chat/application/directory-port';
 import { ConversationRail } from '../features/chat/presentation/components/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
@@ -21,9 +22,11 @@ interface ChatLayoutProps {
   front?(): void;
   /** "Load older" for the open chat (G7). */
   loadOlder?(beforeShow: () => void): Promise<void>;
+  /** v1/4: the page's reaction lane. */
+  reacts?: PageReacts;
 }
 
-export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder }: ChatLayoutProps) {
+export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder, reacts }: ChatLayoutProps) {
   const { snapshot, loaded, selected, busy, progress } = chat;
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
     directory, user, snapshot, loaded, setDirectoryIds,
@@ -80,7 +83,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
         </div>
       ) : (
         <BrowserThread key={selected} snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
-          older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }}
+          older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }} reacts={reacts}
           conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}
       {creating && (

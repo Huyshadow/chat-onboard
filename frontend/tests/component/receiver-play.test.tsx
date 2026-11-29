@@ -5,6 +5,7 @@ import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../.
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { ReactChip } from '../../src/renderer/features/chat/presentation/components/FramePicker';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
+import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
@@ -238,14 +239,15 @@ describe('a received long press puts the message in the spotlight', () => {
     assets.urls.set('heart/effect.json', '/assets/heart/effect.json');
     const message: ChatViewMessage = {
       key: 's-1', convId: 2, seq: 1, sender: 'bob', body: 'hi', ts: 1_700_000_000_000, state: 'sent', attachment: null,
-      reacts: reacts({ reactKey: 'heart', rev: 9, effect: 'big' }),
+      reacts: reacts(undefined), reactionRev: 9,
     };
     const snapshot: ChatViewSnapshot = { state: 'online', user: 'bob', server: 's', node: 'n', conversations: [2], messages: [message] };
+    const { lane } = laneWith([{ serverId: 1, rev: 9, effect: 'big' }]);
     render(
       <ReactionRendererContext.Provider value={new FakeRenderer()}>
         <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
           busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act: async () => true, send: async () => undefined, sendFile: async () => undefined }}
-          onBack={() => undefined} />
+          onBack={() => undefined} reacts={lane} />
       </ReactionRendererContext.Provider>,
     );
     const bubble = document.querySelector('.chat-bubble')!;
@@ -261,23 +263,35 @@ describe('a received long press puts the message in the spotlight', () => {
   });
 });
 
+/** The page's lane for user bob, with the chat process's `saved` events given at once: the unplayed tap is live data (spec 5.6). */
+function laneWith(saved: { serverId: number; rev: number; effect?: 'big' }[], markPlayed = vi.fn()) {
+  const lane = createPageReacts({ storage: null, transmit: () => undefined, markPlayed, schedule: () => () => undefined, now: () => 0, newId: () => 'r1' });
+  lane.identity({ user: 'bob', device: 'd1' });
+  for (const e of saved) {
+    lane.event({ type: 'saved', convId: 2, serverId: e.serverId, rev: e.rev, ops: [{ user: 'alice', device: 'd2', clientReactId: `c${e.rev}`, reactKey: 'heart', op: 'add', rev: e.rev, ...(e.effect && { effect: e.effect }) }] });
+  }
+  return { lane, markPlayed };
+}
+
 describe('receiver in the browser thread', () => {
-  it('my message\'s unplayed tap goes to the Worker as markReactionPlayed; another\'s message does not', () => {
+  it('my message\'s unplayed tap is marked played through the lane; another\'s message does not', () => {
     const message = (seq: number, sender: string): ChatViewMessage => ({
       key: `s-${seq}`, convId: 2, seq, sender, body: 'hi', ts: 1_700_000_000_000, state: 'sent', attachment: null,
-      reacts: reacts({ reactKey: 'heart', rev: 6 }),
+      reacts: reacts(undefined), reactionRev: 6,
     });
     const act = vi.fn(async () => true);
+    const { lane, markPlayed } = laneWith([{ serverId: 1, rev: 6 }, { serverId: 2, rev: 6 }]);
     const snapshot: ChatViewSnapshot = { state: 'online', user: 'bob', server: 's', node: 'n', conversations: [2], messages: [message(1, 'bob'), message(2, 'alice')] };
     render(
       <ReactionRendererContext.Provider value={new FakeRenderer()}>
         <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
           busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act, send: async () => undefined, sendFile: async () => undefined }}
-          onBack={() => undefined} />
+          onBack={() => undefined} reacts={lane} />
       </ReactionRendererContext.Provider>,
     );
     showPill(1);
-    expect(act).toHaveBeenCalledTimes(1);
-    expect(act).toHaveBeenCalledWith({ type: 'markReactionPlayed', convId: 2, seq: 1, rev: 6 });
+    expect(markPlayed).toHaveBeenCalledTimes(1);
+    expect(markPlayed).toHaveBeenCalledWith(2, 1, 6);
+    expect(act).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BATCH_MAX, MAX_CHAT_BODY, MAX_REACT_ROWS } from '@shared/limits';
+import { BATCH_MAX, MAX_CHAT_BODY, MAX_REACT_ROWS, REACT_BATCH_MAX } from '@shared/limits';
 import { ConvId, Sha256Hex } from '@shared/ipc/primitives';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import { FrameType } from './frame';
@@ -19,7 +19,10 @@ import { FrameType } from './frame';
 // v7 (v1/3): receipts. READ is {conv_id, up_to} and is answered with READ_ACK {conv_id, up_to, pts, pts_count}; DELIVERED
 // is {items: [{conv_id, up_to}]} for every chat in one frame; RECEIPT is {conv_id, user, delivered_id, read_id, read_at};
 // my own READ reaches my other devices as a `read` update in my log.
-export const PROTOCOL_VERSION = 7;
+// v8 (v1/4): REACT (30) carries a chat's taps and REACT_ACK_BATCH (31) answers them; the state comes as `react` updates
+// that carry the message's FULL reaction set and its rev. The seven MR-1 frames (16-22) are reserved: the server answers
+// them with bad_request. Messages and ACK items carry no event_seq any more.
+export const PROTOCOL_VERSION = 8;
 
 const Seq = z.number().int().nonnegative();
 // Refusing a frame drops the connection, and SYNC would replay the same message on every reconnect, so
@@ -41,7 +44,6 @@ export const AckItem = z.object({
   server_msg_id: z.string().min(1).max(64).optional(),
   server_id: Seq.optional(),
   ts: Ts.optional(),
-  event_seq: Seq.optional(),
   pts: Seq.optional(),
   pts_count: Seq.optional(),
 });
@@ -82,8 +84,7 @@ export const WireMessage = z.object({
   attachment: WireAttachment.nullish(),
   // v3: an end-to-end encrypted message carries its ciphertext here (base64) and an empty body.
   sealed: z.string().max(1 << 16).optional(),
-  // v4 (MR-1): the message's message_created event, and every member's counts per react with their revision.
-  event_seq: Seq.optional(),
+  // v4: every member's counts per react, and (v8) the revision of that set: F8's history rows and message updates.
   reactions: z.array(z.object({
     user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,9}$/),
   })).max(5000).optional(),
@@ -100,7 +101,7 @@ export const Receipt = z.object({ conv_id: ConvId, user: z.string().max(128), de
 // READ_ACK (v7): where my READ landed in my own log. pts 0 / pts_count 0: nothing moved, so no update was written.
 export const ReadAck = z.object({ conv_id: ConvId, up_to: Seq, pts: Seq, pts_count: Seq });
 export type ReadAck = z.infer<typeof ReadAck>;
-// conv_id names the conversation of a failed EVENT_SYNC; ref only ever names a failed SEND.
+// ref only ever names a failed SEND.
 export const ServerError = z.object({
   code: z.string().max(64), ref: z.string().max(64).optional(), message: z.string().max(500).optional(), conv_id: ConvId.optional(),
   expect: Seq.optional(), retry_after_ms: z.number().int().nonnegative().max(60_000).optional(),
@@ -156,28 +157,26 @@ export const HistoryResult = z.object({
   conv_id: ConvId, messages: z.array(WireMessage).max(HISTORY_PAGE_MAX).nullable(), receipts: z.array(Receipt).max(1000).nullish(),
 });
 
-// Multi-react (v4). Ids, seqs, counts and revisions are decimal strings, as the harness contract has them.
-const Decimal = z.string().regex(/^\d{1,19}$/);
-const OpId = z.string().max(64);
-const ReactKey = z.string().min(1).max(64).nullable();
-export const ReactAck = z.object({
-  op_id: OpId, outcome: z.enum(['APPLIED', 'NOOP']), conversation_id: Decimal, message_seq: Decimal,
-  event_seq: Decimal, react_key: ReactKey, count: Decimal, revision: Decimal,
+// REACT_ACK_BATCH (v8): one verdict per tap, or the whole batch answered `rate_limited` (resend the SAME batch after
+// retry_after_ms) or `retry` (the server could not decide it). An ok tap carries the message's reaction_rev that it made
+// (the original rev for a resend) and its `react` update's pts in MY log; the ACK saves nothing (D1, R5).
+export const ReactAckItem = z.object({
+  client_react_id: z.string().min(1).max(64),
+  status: z.enum(['ok', 'rejected']),
+  code: z.string().min(1).max(64).optional(),
+  rev: Seq.optional(),
+  pts: Seq.optional(),
+  pts_count: Seq.optional(),
 });
-export const ReactReject = z.object({
-  op_id: OpId, code: z.enum(['ID_REUSE', 'FORBIDDEN', 'UNKNOWN_MESSAGE', 'UNKNOWN_FRAME']),
+export const ReactAckBatch = z.object({
+  conv_id: ConvId,
+  status: z.enum(['rate_limited', 'retry']).optional(),
+  retry_after_ms: Seq.optional(),
+  items: z.array(ReactAckItem).min(1).max(REACT_BATCH_MAX).optional(),
+}).refine(({ status, items }) => status === undefined ? items !== undefined : items === undefined, {
+  message: 'expected either item verdicts or a batch-wide status',
 });
-export const WireEvent = z.object({
-  conversation_id: Decimal, event_seq: Decimal, kind: z.string().max(32), message_seq: Decimal,
-  actor_user_id: z.string().max(64), actor_device_id: z.string().max(64), op_id: z.string().max(64),
-  react_key: ReactKey, count: Decimal, revision: Decimal, is_noop: z.boolean(),
-  // A long press (the author's pill plays big). Anything else a newer server sends reads as a click.
-  effect: z.literal('big').optional().catch(undefined),
-});
-export const EventSyncResult = z.object({
-  conversation_id: Decimal, events: z.array(WireEvent).max(1000).nullable(), high_water: Decimal, has_more: z.boolean().optional(),
-  pruned_through: Decimal.optional(),
-});
+export type ReactAckBatch = z.infer<typeof ReactAckBatch>;
 
 // Catalogue paths are relative to the asset root; one that names a scheme ("https:", "data:") would make the
 // client fetch from elsewhere, so it is refused here as the server's CHECK refuses it there.
@@ -197,10 +196,7 @@ export const INBOUND = {
   [FrameType.ReadAck]: ReadAck,
   [FrameType.Error]: ServerError,
   [FrameType.Receipt]: Receipt,
-  [FrameType.ReactAck]: ReactAck,
-  [FrameType.ReactReject]: ReactReject,
-  [FrameType.Event]: WireEvent,
-  [FrameType.EventSyncResult]: EventSyncResult,
+  [FrameType.ReactAckBatch]: ReactAckBatch,
   [FrameType.ReactsResult]: ReactsResult,
   [FrameType.MsgBatch]: MsgBatch,
   [FrameType.SyncNeeded]: SyncNeeded,

@@ -1,9 +1,31 @@
 import type { BrowserChatAccess } from '@renderer/features/chat/application/chat-access';
+import { createPageReacts } from '@renderer/features/chat/application/page-reacts';
 import type { WebChatApi } from './api';
+
+/** The page's localStorage, or null when the browser blocks it (pending_reacts then lives in memory). */
+function pageStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 /** Composition root for the browser page: the HTTP bridge is the only capability it owns. */
 export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
+  // v1/4: the page owns the reaction lane and pending_reacts (§8.5); the Worker relays its REACT batches and says what came back.
+  const reacts = createPageReacts({
+    storage: pageStorage(),
+    // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
+    transmit: (convId, items) => { void api.action({ type: 'reactBatch', convId, items }).catch(() => undefined); },
+    markPlayed: (convId, seq, rev) => { void api.action({ type: 'markReactionPlayed', convId, seq, rev }).catch(() => undefined); },
+    schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
+    now: () => Date.now(),
+    newId: () => crypto.randomUUID(),
+  });
+  api.onReact?.((event) => reacts.event(event));
   return {
+    reacts,
     kind: 'browser',
     snapshot: (convId) => api.snapshot(convId),
     action: (action, convId) => api.action(action, convId),
@@ -13,5 +35,6 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
     ...(api.older && { older: (convId, beforeSeq) => api.older!(convId, beforeSeq) }),
     ...(api.onProgress && { onProgress: (cb) => api.onProgress!(cb) }),
     ...(api.onEngine && { onEngine: (cb) => api.onEngine!(cb) }),
+    ...(api.onReact && { onReact: (cb) => api.onReact!(cb) }),
   };
 }

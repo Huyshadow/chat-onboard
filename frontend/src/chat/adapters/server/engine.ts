@@ -101,12 +101,19 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
       return null; // SEND_BATCH refusals are returned in ACK_BATCH.
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
-    case FrameType.ReactAck:
-    case FrameType.ReactReject:
-    case FrameType.Event:
-    case FrameType.EventSyncResult:
+    case FrameType.ReactAckBatch:
+      return {
+        type: 'reactAck', convId: payload.conv_id,
+        ...(payload.status && { status: payload.status }),
+        ...(payload.retry_after_ms !== undefined && { retryAfterMs: payload.retry_after_ms }),
+        items: (payload.items ?? []).map((item) => ({
+          clientReactId: item.client_react_id, status: item.status,
+          ...(item.code && { code: item.code }),
+          ...(item.rev !== undefined && item.rev > 0 && { rev: item.rev }),
+        })),
+      };
     case FrameType.ReactsResult:
-      return null; // The react path's (frames-link.ts, frames-wiring.ts); never the chat engine's.
+      return null; // The catalogue's (react-catalogue.ts); never the chat engine's.
   }
 }
 
@@ -123,6 +130,15 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
           return;
         case 'delivered':
           deps.send(FrameType.Delivered, { items: command.items.map((i) => ({ conv_id: i.convId, up_to: i.upTo })) });
+          return;
+        case 'react':
+          deps.send(FrameType.React, {
+            conv_id: command.convId,
+            items: command.items.map((t) => ({
+              client_react_id: t.clientReactId, op: t.op, server_id: t.serverId,
+              ...(t.reactKey !== null && { react_key: t.reactKey }), ...(t.effect && { effect: t.effect }),
+            })),
+          });
           return;
       }
     },

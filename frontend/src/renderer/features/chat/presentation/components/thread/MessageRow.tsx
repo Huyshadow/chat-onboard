@@ -2,6 +2,7 @@ import { memo, useState } from 'react';
 import { AttachmentView } from '../AttachmentView';
 import { FramePicker, ReactChip, type ReactFlash } from '../FramePicker';
 import type { UploadProgress } from '../../utils/attachment-display';
+import type { MessageRef } from '@renderer/features/chat/application/page-reacts';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, clockTime, hueOf } from '../../utils/model';
 import type { ReceiptLabel } from './MessageList';
@@ -17,10 +18,10 @@ export interface RowActions {
   /** The save button's text; "Save as…" when absent. */
   saveLabel?: string;
   onMediaLoad?(): void;
-  /** One tap of a react on a sent message; without it the row offers no picker. */
-  react?(convId: number, seq: number, reactId: string, effect?: 'big'): void;
-  /** Removes all of my reacts on a sent message. */
-  clearReacts?(convId: number, seq: number): void;
+  /** One tap of a react (by its key) on a message; without it the row offers no picker. */
+  react?(target: MessageRef, reactKey: string, effect?: 'big'): void;
+  /** Removes all of my reacts on a message. */
+  clearReacts?(target: MessageRef): void;
   /** My message's pill was seen and its unplayed tap played through `rev` (spec 5.6). */
   markReactionPlayed?(convId: number, seq: number, rev: number): void;
 }
@@ -100,13 +101,13 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
           {m.reacts && (
             <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
-              onUnplayedSeen={m.frameTarget && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq, rev) : undefined} />
+              onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined} />
           )}
           {m.frameTarget && actions.react && (
             <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}
               myKey={m.reacts?.rows.filter((r) => r.userId === m.viewer).sort((a, b) => b.count - a.count)[0]?.reactKey}
-              onTap={(reactId, effect) => actions.react!(m.frameTarget!.convId, m.frameTarget!.seq, reactId, effect)}
-              onClear={() => actions.clearReacts?.(m.frameTarget!.convId, m.frameTarget!.seq)}
+              onTap={(reactKey, effect) => actions.react!(m.frameTarget!, reactKey, effect)}
+              onClear={() => actions.clearReacts?.(m.frameTarget!)}
               onPlayed={(reactKey, size) => setFlash((f) => ({ reactKey, size, nonce: (f?.nonce ?? 0) + 1 }))} />
           )}
         </div>

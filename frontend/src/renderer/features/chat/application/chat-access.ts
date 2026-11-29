@@ -1,4 +1,5 @@
-import type { ChatViewAction, ChatViewEngineEvent, ChatViewMessage, ChatViewReceipts, ChatViewSnapshot } from '@shared/domain/chat-view';
+import type { PageReacts } from './page-reacts';
+import type { ChatViewAction, ChatViewEngineEvent, ChatViewMessage, ReactEvent, ChatViewReceipts, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { CachedRow, ViewMessage } from './history-model';
 
 export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };
@@ -61,6 +62,10 @@ export interface BrowserChatAccess {
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
   /** v1/2: ENGINE_READY, its end, and each chat's unsent count (the page's id clock and R5 count). */
   onEngine?(cb: (e: ChatViewEngineEvent) => void): () => void;
+  /** v1/4: what the Worker's engine tells the page's reaction lane. */
+  onReact?(cb: (e: ReactEvent) => void): () => void;
+  /** v1/4: the page's reaction lane (R8: one per page); the coordinator tells it who is signed in and whether the chat is up. */
+  reacts?: PageReacts;
 }
 
 export type ChatAccess = DesktopChatAccess | BrowserChatAccess;

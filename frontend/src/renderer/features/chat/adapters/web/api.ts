@@ -1,3 +1,4 @@
+import type { ReactEvent } from '@shared/domain/chat-domain';
 import type { ChatViewEngineEvent, ChatViewMessage } from '@shared/domain/chat-view';
 import type { WebChatSnapshot, WebAction } from '@shared/web-chat';
 
@@ -16,4 +17,6 @@ export interface WebChatApi {
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
   /** v1/2: ENGINE_READY, its end, and each chat's unsent count; the latest ready is replayed to a new listener. */
   onEngine?(cb: (e: ChatViewEngineEvent) => void): () => void;
+  /** v1/4: what the Worker's engine tells the page's reaction lane (ACK, saved set, caught up, my message ACKed). */
+  onReact?(cb: (e: ReactEvent) => void): () => void;
 }

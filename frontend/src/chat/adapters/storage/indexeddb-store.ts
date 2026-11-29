@@ -558,6 +558,10 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       }
       m.rows.push({ userId: r.userId, reactKey: r.reactKey, count: r.count });
     }
+    // A set that was cleared has no rows but still has its rev (the Page's +1 overlay is measured against it, D1).
+    for (const row of messages) {
+      if ((row.reactionRev ?? 0) > 0 && !out.has(row.serverId!)) out.set(row.serverId!, { rows: [], reactionRev: row.reactionRev!, playedRev: row.reactionPlayedRev ?? 0 });
+    }
     return out;
   }
 

@@ -16,7 +16,6 @@ import { createBlobSourceRegistry, type BlobSourceRegistry } from './adapters/st
 import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
 import { openIndexedDbStore, type IndexedDbStore } from './adapters/storage/indexeddb-store';
 import type { FromChat } from './adapters/port/port-protocol';
-import { rowKey, type MessageReacts as EngineReacts } from './application/react-rows';
 import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
@@ -100,8 +99,8 @@ interface Holding {
   conn: { state: ChatViewSnapshot['state']; node: string | null };
   /** The conversation the page shows, whose receipts it is posted, and what it was last posted. */
   receipts: { convId: number; posted: string | null } | null;
-  /** Stored reactions read with history pages before the session's react engine exists, handed to it once it does. */
-  heldReacts: Map<number, Map<number, MessageReacts>>;
+  /** Messages whose reaction set was just saved (`saved` events), by conversation: the next delta re-reads them (F8's older rows). */
+  reactDirty: Map<number, Set<number>>;
   /** The unread counts last posted, as JSON, so only a change is posted again. */
   unreadPosted: string | null;
   /** G6: the stored unread count per conversation (IndexedDB `convs.unread`), read again after every change. */
@@ -116,20 +115,15 @@ const reactViewOf = (r: ReactRecord) => ({ id: r.reactId, key: r.reactKey });
 const byClientMsgId = (a: OutboxEntry, b: OutboxEntry) =>
   a.clientMsgId.length - b.clientMsgId.length || (a.clientMsgId < b.clientMsgId ? -1 : a.clientMsgId > b.clientMsgId ? 1 : 0);
 
-/** The stored set in the MR-1 engine's shape (it goes with the op engine, v1/4 Task 6): every row at the set's revision. */
-const toEngineReacts = (r: MessageReacts): EngineReacts => ({
-  rows: new Map(r.rows.map((x) => [rowKey(x.userId, x.reactKey), { ...x, rev: r.reactionRev }])),
-  cleared: new Map(), baseRev: r.reactionRev, reactionRev: r.reactionRev, playedRev: r.playedRev ?? 0, bigRev: 0,
-});
-
 function mapSent(m: StoredMessage, stored?: MessageReacts): ChatViewMessage {
   const a = m.attachment;
   const rows = stored?.rows ?? [];
   return {
     key: m.clientMsgId ?? `${m.convId}:${m.serverId}`, convId: m.convId, seq: m.serverId, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
     attachment: a ? { mediaId: a.mediaId, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
-    // The stored counts, as the desktop's history page shows them; live changes come as `messageReacts` on top.
+    // The stored counts and the set's rev, as the desktop's history page shows them; the Page adds its +1 overlay (§6.5).
     ...(rows.length > 0 && { reacts: { rows, pending: false, failed: false } }),
+    ...(stored && stored.reactionRev > 0 && { reactionRev: stored.reactionRev }),
   };
 }
 
@@ -184,23 +178,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     return [...h.convs.keys()].sort((a, b) => a - b).slice(0, WEB_SESSION_LIMITS.snapshotConversations);
   }
 
-  /** Hands a page's stored reactions to the react engine, or holds them until the session has one. */
-  function restoreReacts(h: Holding, convId: number, reacts: ReadonlyMap<number, MessageReacts> | undefined) {
-    if (!reacts || reacts.size === 0) return;
-    const frames = h.resources?.frames;
-    if (frames) {
-      for (const [seq, r] of reacts) frames.restore(String(convId), seq, toEngineReacts(r));
-      return;
-    }
-    const held = h.heldReacts.get(convId) ?? new Map<number, MessageReacts>();
-    for (const [seq, r] of reacts) held.set(seq, r);
-    h.heldReacts.set(convId, held);
-  }
-
   /** One page of history for a conversation (newest `CHAT_PAGE`) plus its outbox, as the attach snapshot shows it. */
   async function conversationPage(h: Holding, convId: number, outbox: Iterable<OutboxEntry>): Promise<ChatViewMessage[]> {
     const page = await h.store!.readHistory(convId, { limit: CHAT_PAGE });
-    restoreReacts(h, convId, page.reacts);
     const view = h.convs.get(convId)!;
     view.lastSeq = page.messages.at(-1)?.serverId ?? 0;
     view.pending.clear();
@@ -265,13 +245,17 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     if (h.unreadPosted !== before) post({ type: 'unread', counts });
   }
 
-  // TODO(reactions): see plan "Pending: reactions". A reaction changes an older message without a new `seq`, so the
-  // "seq above lastSeq" rule below misses it; the engine will have to report changed message keys.
-  /** Messages and outbox changes the page does not have yet for one conversation, or null when it must be re-snapshotted. */
+  /**
+   * Messages and outbox changes the page does not have yet for one conversation, or null when it must be re-snapshotted.
+   * A reaction changes an older message without a new `seq`: the messages whose set was just saved (`reactDirty`) are
+   * read again, so the page gets their rows and rev.
+   */
   async function conversationDelta(h: Holding, convId: number): Promise<{ upsert: ChatViewMessage[]; remove: string[] } | null> {
     const view = h.convs.get(convId)!;
     const fresh: StoredMessage[] = [];
     const stored = new Map<number, MessageReacts>();
+    const dirty = h.reactDirty.get(convId) ?? new Set<number>();
+    h.reactDirty.delete(convId);
     let beforeSeq: number | undefined;
     // Within the range the page shows (its oldest known seq up), a stored row it lacks is a filled hole.
     let floor = Number.POSITIVE_INFINITY;
@@ -286,8 +270,15 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       if (!oldest || oldest.serverId <= Math.min(view.lastSeq, floor) || !page.hasMore) break;
       beforeSeq = oldest.serverId;
     }
-    restoreReacts(h, convId, stored);
     const upsert = fresh.map((m) => mapSent(m, stored.get(m.serverId)));
+    // Rows the page already shows whose reactions changed: read each (the newest row at or below its seq is it).
+    const refreshed = new Set(fresh.map((m) => m.serverId));
+    for (const seq of dirty) {
+      if (refreshed.has(seq) || !view.seqs.has(seq)) continue;
+      const one = await h.store!.readHistory(convId, { limit: 1, beforeSeq: seq + 1 });
+      const m = one.messages.find((x) => x.serverId === seq);
+      if (m) upsert.push(mapSent(m, one.reacts?.get(seq)));
+    }
     for (const m of upsert) if (m.seq !== null && !m.key.includes(':')) view.sentKeys.add(m.key);
     for (const m of upsert) if (m.seq !== null) view.seqs.add(m.seq);
     // Bounded: forgetting the oldest only raises the floor below which holes are not looked for.
@@ -404,7 +395,6 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         more = page.hasMore || server.more;
       }
       if (h.closing || holding !== h) return;
-      restoreReacts(h, convId, page.reacts);
       const messages = page.messages.map((m) => mapSent(m, page.reacts?.get(m.serverId)));
       post({ type: 'older', id: msg.id, convId, messages, more });
     } catch (err) {
@@ -473,6 +463,14 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       post({ type: 'sendState', convId: message.convId, pending: message.pending, sendState: message.sendState });
     } else if (message.type === 'uploadProgress') {
       post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
+    } else if (message.type === 'reactEvent') {
+      // v1/4: the Page's lane hears it. A saved set also marks its message for the delta that follows the engine's `changed`.
+      if (message.event.type === 'saved') {
+        const set = h.reactDirty.get(message.event.convId) ?? new Set<number>();
+        set.add(message.event.serverId);
+        h.reactDirty.set(message.event.convId, set);
+      }
+      post({ type: 'reactEvent', event: message.event });
     } else if (message.type === 'status') {
       if (message.state === 'unavailable') status('error', { message: 'Chat storage is unavailable.' });
       // G10: rows already saved stay on screen; nothing new can be saved.
@@ -574,12 +572,6 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         attachments,
         log,
         post: (message) => onChat(h, message),
-        // Multi-react: each change of what a message's reacts show goes to the page as it happens.
-        frameChanged: (c) => {
-          if (holding !== h) return;
-          const { rows, pending, failed, unplayed } = c.view;
-          post({ type: 'messageReacts', convId: Number(c.convId), seq: c.messageSeq, reacts: { rows, pending, failed, unplayed } });
-        },
         reactsChanged: (rows) => {
           if (holding === h) post({ type: 'reacts', items: rows.map(reactViewOf) });
         },
@@ -590,9 +582,6 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         open: Object.assign(async (id: Parameters<typeof wiring>[0], isCurrent: () => boolean) => {
           const resources = await wiring(id, isCurrent);
           h.resources = resources;
-          const held = h.heldReacts;
-          h.heldReacts = new Map();
-          for (const [convId, reacts] of held) restoreReacts(h, convId, reacts);
           return resources;
         }, { postOffline: wiring.postOffline, postUnavailable: wiring.postUnavailable }),
         schedule,
@@ -643,7 +632,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
-      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, heldReacts: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
+      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, reactDirty: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
       receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
@@ -691,14 +680,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           file: { source, name: file.name, size: file.size, mime: mimeForName(file.name) },
         });
         reply(true);
-      } else if (action.type === 'react' || action.type === 'clearReacts') {
-        const result = await application.execute(
-          action.type === 'react'
-            ? { op: 'react', convId: action.convId, seq: action.seq, reactId: action.reactId, ...(action.effect && { effect: action.effect }) }
-            : { op: 'clearReacts', convId: action.convId, seq: action.seq },
-        );
-        if ('reacted' in result && result.reacted) reply(true);
-        else reply(false, 'Reactions are not available.');
+      } else if (action.type === 'reactBatch') {
+        // Relayed as it is. A batch the socket could not take is not an error: the Page's lane resends the same ids.
+        await application.execute({ op: 'reactBatch', convId: action.convId, items: action.items });
+        reply(true);
       } else if (action.type === 'markReactionPlayed') {
         const result = await application.execute({ op: 'markReactionPlayed', convId: action.convId, seq: action.seq, rev: action.rev });
         if ('played' in result && result.played) reply(true);

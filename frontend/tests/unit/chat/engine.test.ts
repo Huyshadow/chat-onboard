@@ -852,3 +852,32 @@ describe('engine: react updates (spec §6.5, §8.8, F8)', () => {
     expect(t.engine.pts).toBe(1);
   });
 });
+
+describe('engine: REACT relay (v1/4, §6.5)', () => {
+  it('engine relays REACT batch and its ACK unchanged', () => {
+    const lane: unknown[] = [];
+    const t = setup();
+    // setup() has no react sink: build one by hand with the same deps shape.
+    const sent: ChatCommand[] = [];
+    const engine = createChatEngine({
+      user: 'bob', send: (c) => sent.push(c), persistState: () => Promise.resolve(true), changed: () => undefined, phase: () => undefined,
+      schedule: t.clock.schedule, random: () => 0.5, now: () => 5_000, applyUpdates: () => Promise.resolve(),
+      difference: () => ({ getDifference: () => new Promise(() => undefined), reset: () => undefined }),
+      saveServerOffset: () => Promise.resolve(), sessionEnded: () => undefined, tooFar: () => undefined,
+      react: (e) => lane.push(e),
+    });
+    const items = [
+      { clientReactId: 'r1', reactKey: 'heart', op: 'add' as const, effect: 'big' as const, serverId: 3 },
+      { clientReactId: 'r2', reactKey: 'heart', op: 'add' as const, serverId: 3 },
+    ];
+    expect(engine.sendReacts(1, items)).toBe(false); // no socket: the lane's timer resends
+    engine.onConnected();
+    expect(engine.sendReacts(1, items)).toBe(true);
+    expect(sent).toEqual([{ type: 'react', convId: 1, items }]);
+    const ack = { type: 'reactAck' as const, convId: 1, items: [{ clientReactId: 'r1', status: 'ok' as const, rev: 7 }, { clientReactId: 'r2', status: 'rejected' as const, code: 'recalled' }] };
+    engine.handle(ack);
+    expect(lane).toEqual([{ type: 'ack', convId: 1, items: ack.items }]);
+    engine.handle({ type: 'reactAck', convId: 1, items: [], status: 'rate_limited', retryAfterMs: 500 });
+    expect(lane[1]).toEqual({ type: 'ack', convId: 1, items: [], status: 'rate_limited', retryAfterMs: 500 });
+  });
+});

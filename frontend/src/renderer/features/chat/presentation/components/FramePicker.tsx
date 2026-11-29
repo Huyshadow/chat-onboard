@@ -115,11 +115,11 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
     const r = chip.current.getBoundingClientRect();
     setBurstAt({ nonce: bigNonce, x: r.left + r.width / 2, y: r.top + r.height / 2 });
   }, [bigNonce, drawn]);
-  if (total === 0 && !reacts.failed) return null;
+  if (total === 0 && !reacts.failed && !reacts.sending) return null;
   const end = (nonce: number) => () => (nonce < 0 ? playing.done() : setEnded(nonce));
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
-    <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.failed ? 'failed' : 'confirmed'}>
+    <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.sending ? 'sending' : reacts.failed ? 'failed' : 'confirmed'}>
       {total > 0 && (
         <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
@@ -130,6 +130,8 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
         </button>
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
+      {/* A8: a tap kept from before a restart is being resent; it is not in the database yet and is not counted. */}
+      {reacts.sending && <small className="chat-meta chat-sending" data-testid="react-sending"> sending…</small>}
       {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
       {live?.size === 'big' && burstAt?.nonce === live.nonce && createPortal(
         <span className="chat-react-burst" data-testid="reaction-burst" aria-hidden="true" style={{ left: `${burstAt.x}px`, top: `${burstAt.y}px` }}>
@@ -223,7 +225,7 @@ interface ReactPickerProps {
   /** My most tapped react on the message: the like button shows it, as Zalo PC does. */
   myKey?: string;
   /** One tap; `big` for a long press, which the message author's pill plays big too. */
-  onTap(reactId: string, effect?: 'big'): void;
+  onTap(reactKey: string, effect?: 'big'): void;
   onClear(): void;
   /** A tap was sent from the picker: `small` for a click, `big` for a long press. The row plays it on the pill. */
   onPlayed?(reactKey: string, size: 'small' | 'big'): void;
@@ -323,7 +325,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
                   press.current = null;
                   setHolding(null);
                   setPlaying(null);
-                  onTap(r.id, 'big');
+                  onTap(r.key, 'big');
                   onPlayed?.(r.key, 'big');
                   // The bar gives way to the big play: the choice keeps growing as the bar fades (it takes no pointer
                   // meanwhile, so the release's click lands on no choice), then it closes.
@@ -339,7 +341,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
               onPointerUp={cancelPress} onPointerCancel={cancelPress}
               onClick={() => {
                 cancelPress();
-                onTap(r.id);
+                onTap(r.key);
                 onPlayed?.(r.key, 'small');
               }}>
               <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}

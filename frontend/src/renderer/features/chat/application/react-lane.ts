@@ -15,16 +15,12 @@
 // A5b's own ladder retry (still online) resends straight from A5b → A5 (§6.6 table).
 // A0/A1/A3 are UI-only (picker, animation) and never reach this module.
 
-import { PENDING_REACT_TTL_MS, type PendingReacts, type PendingTap } from './pending-reacts';
+import { ACK_TIMEOUT_MS, PENDING_REACT_TTL_MS, REACT_BATCH_MAX, REACT_FLUSH_MS, RESEND_LADDER } from '@shared/limits';
+import type { PendingReacts, PendingTap } from './pending-reacts';
 
-/** Taps go out on a 300 ms step per chat. */
-export const REACT_FLUSH_MS = 300;
-/** At most this many taps per REACT batch (per chat). */
-export const REACT_BATCH_MAX = 12;
-/** Same as messages (v1/2, Ruling R4): no ACK in 10 s → the batch failed. */
-export const ACK_TIMEOUT_MS = 10_000;
-/** Wait before resending after the n-th failure in a row; the last step repeats (taps never become failed). */
-export const RESEND_LADDER: readonly number[] = [1_000, 2_000, 5_000, 10_000, 30_000];
+// Taps go out on a 300 ms step per chat, at most 12 per REACT batch. Same ACK timeout and resend ladder as messages
+// (v1/2, Ruling R4): no ACK in 10 s → the batch failed; the last ladder step repeats (taps never become failed).
+export { ACK_TIMEOUT_MS, REACT_BATCH_MAX, REACT_FLUSH_MS, RESEND_LADDER };
 
 export type TapState = 'A2' | 'A4' | 'A5' | 'A5b' | 'A6' | "A6'" | 'A7' | 'A8';
 /** A tap's states as traced: A0 is the idle state a removed tap goes back to (A6' → A0, dropped after 1 day). */
@@ -70,6 +66,12 @@ export interface ReactLaneDeps {
   newId(): string;
   /** Every state a tap enters, for logs and tests. */
   trace?(clientReactId: string, state: LaneState): void;
+  /**
+   * A tap left the lane because my event for it was saved (A7), at `rev` when that is what said so (a `saved` event; an
+   * ACK that finds the rev already saved gives none). The Page keeps drawing its +1 until its own read of the message has
+   * that rev, so the count never dips between "overlay removed" and "database page read" (no flicker).
+   */
+  landed?(tap: PendingTap, rev: number | undefined): void;
 }
 
 export interface ReactLane {
@@ -133,7 +135,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
   };
 
   /** Takes the tap out of the lane and pending_reacts. A7 → A0 = done; A6' → A7 → A0 = rejected; drop → A0 = older than 1 day. */
-  const finish = (t: Tap, how: 'A7' | "A6'" | 'drop') => {
+  const finish = (t: Tap, how: 'A7' | "A6'" | 'drop', rev?: number) => {
     const c = chatOf(t.p.convId);
     c.taps = c.taps.filter((x) => x !== t);
     byId.delete(t.p.clientReactId);
@@ -141,6 +143,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     if (how === "A6'") enter(t, "A6'");
     if (how !== 'drop') enter(t, 'A7');
     d.trace?.(t.p.clientReactId, 'A0');
+    if (how === 'A7') d.landed?.({ ...t.p }, rev);
     d.changed(t.p.convId, keyOf(t));
   };
 
@@ -275,7 +278,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       for (const t of [...c.taps]) {
         const byOp = mine.has(t.p.clientReactId);
         const byRev = t.state === 'A6' && t.p.serverId === serverId && t.rev !== undefined && rev >= t.rev;
-        if (byOp || byRev) finish(t, 'A7');
+        if (byOp || byRev) finish(t, 'A7', rev);
       }
     },
 

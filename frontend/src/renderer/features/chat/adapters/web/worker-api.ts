@@ -1,5 +1,6 @@
 import { MAX_SNAPSHOT_MESSAGES } from '@shared/limits';
 import { SESSION_ENDED } from '@shared/domain/auth-copy';
+import type { ReactEvent } from '@shared/domain/chat-domain';
 import { mergeReceipts, type ChatViewEngineEvent, type ChatViewMessage, type ChatViewReceipts } from '@shared/domain/chat-view';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
@@ -16,6 +17,8 @@ export interface WorkerChatApi extends WebChatApi {
   /** Every upload progress post from the Worker, as it comes. */
   onProgress(cb: (p: ProgressMessage) => void): () => void;
   onEngine(cb: (e: ChatViewEngineEvent) => void): () => void;
+  /** v1/4: what the Worker's engine tells the page's reaction lane, as it comes. */
+  onReact(cb: (e: ReactEvent) => void): () => void;
   /** A new Worker replaced a crashed one: attach the signed-in account to it again. */
   reattach(): void;
   /** The chat list kept in the Worker's store, for the offline chat list. */
@@ -26,19 +29,14 @@ export interface WorkerChatApi extends WebChatApi {
 export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>): WorkerChatApi {
   let head: Omit<WebChatSnapshot, 'messages'> = SIGNED_OUT;
   let messages = new Map<string, ChatViewMessage>();
-  // The reacts each message shows, by conv:seq; merged into the messages handed out (the Worker sends them apart).
-  let frames = new Map<string, NonNullable<ChatViewMessage['reacts']>>();
   let titles: ConversationTitleRow[] = [];
-  const withFrame = (m: ChatViewMessage): ChatViewMessage => {
-    const f = m.seq === null ? undefined : frames.get(`${m.convId}:${m.seq}`);
-    return f ? { ...m, reacts: f } : m;
-  };
   // `loaded()` hands out one array until a message changes, so what is derived from it can be memoized.
   let loadedList: readonly ChatViewMessage[] | null = null;
   let latest: StatusMessage | null = null;
   const listeners = new Set<(s: StatusMessage) => void>();
   const progressListeners = new Set<(p: ProgressMessage) => void>();
   const engineListeners = new Set<(e: ChatViewEngineEvent) => void>();
+  const reactListeners = new Set<(e: ReactEvent) => void>();
   // The running engine's ENGINE_READY, replayed to a listener that comes later; null while none is ready.
   let ready: Extract<ChatViewEngineEvent, { type: 'ready' }> | null = null;
   const sendCounts = new Map<number, number>();
@@ -75,7 +73,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     const cut = Math.max(0, sent.length - (MAX_SNAPSHOT_MESSAGES - pending.length));
     const from = floor === undefined ? cut : Math.min(cut, Math.max(0, sent.findIndex((m) => m.seq! >= floor)));
     return {
-      ...head, messages: [...sent.slice(from), ...pending].map(withFrame),
+      ...head, messages: [...sent.slice(from), ...pending],
       ...(convId !== undefined && receipts.get(convId) && { receipts: receipts.get(convId) }),
     };
   }
@@ -137,7 +135,6 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
           head = message.state === 'signedOut' ? { ...SIGNED_OUT, notice: SESSION_ENDED } : SIGNED_OUT;
           messages = new Map();
           olderFloor.clear();
-          frames = new Map();
           receipts.clear();
           watched = undefined;
           titles = [];
@@ -159,9 +156,8 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       case 'unread':
         head = { ...head, unread: message.counts };
         return;
-      case 'messageReacts':
-        frames.set(`${message.convId}:${message.seq}`, message.reacts);
-        loadedList = null;
+      case 'reactEvent':
+        for (const cb of reactListeners) cb(message.event);
         return;
       case 'older': {
         const entry = olderWaiting.get(message.id);
@@ -204,7 +200,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
 
   return {
     snapshot: (convId) => Promise.resolve(view(convId)),
-    loaded: () => (loadedList ??= [...messages.values()].map(withFrame)),
+    loaded: () => (loadedList ??= [...messages.values()]),
     action(action: WebAction, convId) {
       if (action.type === 'configure') {
         attached = action.user;
@@ -248,6 +244,10 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     onProgress(cb) {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };
+    },
+    onReact(cb) {
+      reactListeners.add(cb);
+      return () => { reactListeners.delete(cb); };
     },
     onEngine(cb) {
       engineListeners.add(cb);

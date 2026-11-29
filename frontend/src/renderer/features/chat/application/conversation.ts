@@ -1,4 +1,5 @@
 import { mergeReceipts, type ChatViewReceipts } from '@shared/domain/chat-view';
+import { CHAT_PAGE } from '@shared/limits';
 import type { ChatCachePort, DesktopChatAccess } from './chat-access';
 import { fromCache, mergeLatest, oldestSeq, PAGE, prependOlder, trimOldest, type ViewMessage } from './history-model';
 
@@ -86,7 +87,10 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
     const gen = ++generation;
     // A RECEIPT reaches the page as a change, like a message: each reload reads both.
     const asked = deps.read.receipts?.(convId);
-    const res = await deps.history.messages({ convId, limit: PAGE });
+    // A reaction changes a row without a new seq: the reload covers every sent row shown (up to one DAL page), so a saved
+    // set on an older message reaches the screen too.
+    const shown = messages.reduce((n, m) => (m.seq !== null ? n + 1 : n), 0);
+    const res = await deps.history.messages({ convId, limit: Math.min(CHAT_PAGE, Math.max(PAGE, shown)) });
     const got = await asked;
     if (disposed || gen !== generation) return;
     if (got?.ok) receipts = mergeReceipts(receipts, got.data.receipts);

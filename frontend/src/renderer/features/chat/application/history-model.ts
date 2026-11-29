@@ -29,8 +29,10 @@ export interface ViewMessage {
    * flow: draw, save and SEND at once). It is the send's request key; the row from the database replaces the bubble.
    */
   localKey?: string;
-  /** Multi-react: what the message's reacts show; absent when nobody reacted. */
+  /** The reactions the database has for the message (absent when nobody reacted); the Page adds its overlay (§6.5). */
   reacts?: ChatViewReacts;
+  /** The revision of that set (`reaction_rev`), when above 0: my +1 overlay goes once it is saved (D1). */
+  reactionRev?: number;
 }
 
 export interface CachedRow {

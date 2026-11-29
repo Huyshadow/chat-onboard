@@ -1,19 +1,7 @@
-import type { ReactCount, ReactSaved, ReactSet } from '@shared/domain/chat-domain';
-import type { Update } from './inbound-queue';
+import type { ReactCount, ReactOp, ReactSaved, ReactSet } from '@shared/domain/chat-domain';
 
-/**
- * The tap behind a `react` update (§6.5): who tapped what. The tapping device matches its +1 overlay by `clientReactId`
- * (D1); the author's pill plays another member's `add` (spec 5.6). `reactKey` is null for a `clear`.
- */
-export interface ReactOp {
-  user: string;
-  device: string;
-  clientReactId: string;
-  reactKey: string | null;
-  op: 'add' | 'clear';
-  effect?: 'big';
-  rev: number;
-}
+export type { ReactOp };
+import type { Update } from './inbound-queue';
 
 /** What the Engine tells the Page once a page that stored `rev` of a message's reactions has committed. */
 export interface ReactsSaved {

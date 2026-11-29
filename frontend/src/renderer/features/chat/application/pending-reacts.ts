@@ -3,8 +3,10 @@
 // localStorage can be missing or throw (private window, blocked site data, quota). Then the store keeps working in
 // memory: taps still send, they just do not survive a restart.
 
-/** A tap older than this is dropped, sent or not (§6.5 "pending taps are dropped after 1 day"). */
-export const PENDING_REACT_TTL_MS = 86_400_000;
+import { PENDING_REACT_TTL_MS } from '@shared/limits';
+
+// A tap older than this is dropped, sent or not (§6.5 "pending taps are dropped after 1 day").
+export { PENDING_REACT_TTL_MS };
 
 export interface PendingTap {
   clientReactId: string;

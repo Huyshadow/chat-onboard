@@ -1,6 +1,6 @@
 import { z } from 'zod/mini';
 import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from './domain/chat-view';
-import { MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_SNAPSHOT_MESSAGES } from './limits';
+import { MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_REACT_ROWS, MAX_SNAPSHOT_MESSAGES } from './limits';
 
 const Id = z.number().check(z.int(), z.minimum(1));
 const WebAttachment = z.object({
@@ -11,7 +11,14 @@ export const WebMessage = z.object({
   key: z.string(), convId: Id, seq: z.nullable(Id), sender: z.string(),
   body: z.string().check(z.maxLength(MAX_CHAT_BODY)), ts: z.number(),
   state: z.enum(['sent', 'uploading', 'pending', 'failed']), attachment: z.nullable(WebAttachment),
-  frame: z.optional(z.object({ id: z.nullable(z.string().check(z.maxLength(64))), status: z.enum(['pending', 'confirmed', 'failed']) })),
+  // The reactions the database has for this message (one full set at `reactionRev`); the page adds its +1 overlay.
+  reacts: z.optional(z.object({
+    rows: z.array(z.object({
+      userId: z.string().check(z.minLength(1), z.maxLength(64)), reactKey: z.string().check(z.minLength(1), z.maxLength(64)), count: z.number().check(z.int(), z.minimum(1)),
+    })).check(z.maxLength(MAX_REACT_ROWS)),
+    pending: z.boolean(), failed: z.boolean(),
+  })),
+  reactionRev: z.optional(z.number().check(z.int(), z.minimum(1))),
   // Without it the page cannot match the bubble it drew on Send to the Worker's row for it (zod drops unknown keys).
   requestKey: z.optional(z.string().check(z.maxLength(64))),
 });

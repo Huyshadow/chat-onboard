@@ -41,7 +41,7 @@ function rig() {
         changed: () => undefined, phase: () => undefined,
       });
       const resource: SessionResources = {
-        engine,
+        engine, markReactionPlayed: async () => undefined,
         connected: () => true, mediaAvailable: () => media,
         inspectAttachment: async (file) => readable ? file : null,
         kickAttachments: () => events.push('upload'), resetAttachment: () => undefined,

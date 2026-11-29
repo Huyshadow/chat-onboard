@@ -1,6 +1,7 @@
 import { z } from 'zod/mini';
-import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReacts, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT } from './limits';
+import type { ReactEvent, ReactTap } from './domain/chat-domain';
+import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_BATCH_MAX } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -10,6 +11,26 @@ const Text = (max: number) => z.string().check(z.minLength(1), z.maxLength(max))
 // A Page-minted client_msg_id: decimal milliseconds (v1/2).
 const Digits = z.string().check(z.regex(/^\d{1,20}$/));
 const Ts = z.number().check(z.int(), z.minimum(0));
+const Rev = z.number().check(z.int(), z.minimum(0));
+const ReactTapMsg = z.object({
+  clientReactId: Text(64), reactKey: z.nullable(Text(64)), op: z.enum(['add', 'clear']), effect: z.optional(z.literal('big')), serverId: Id,
+});
+// What the Worker's engine tells the page's reaction lane (see ReactEvent in the domain); the same shapes as the desktop's.
+const ReactEventMsg = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('ack'), convId: Id, status: z.optional(z.enum(['rate_limited', 'retry'])), retryAfterMs: z.optional(Rev),
+    items: z.array(z.object({ clientReactId: Text(64), status: z.enum(['ok', 'rejected']), code: z.optional(z.string().check(z.maxLength(64))), rev: z.optional(Id) })).check(z.maxLength(REACT_BATCH_MAX)),
+  }),
+  z.object({
+    type: z.literal('saved'), convId: Id, serverId: Id, rev: Id,
+    ops: z.array(z.object({
+      user: z.string().check(z.maxLength(64)), device: z.string().check(z.maxLength(64)), clientReactId: Text(64), reactKey: z.nullable(z.string().check(z.maxLength(64))),
+      op: z.enum(['add', 'clear']), effect: z.optional(z.literal('big')), rev: Rev,
+    })).check(z.maxLength(1000)),
+  }),
+  z.object({ type: z.literal('caughtUp') }),
+  z.object({ type: z.literal('messageAcked'), clientMsgId: Text(64), serverId: Id }),
+]);
 
 /** A chat list row as the account service names it; the page keeps the last answer in the chat runtime's store. */
 export interface ConversationTitleRow { convId: number; kind: 'direct' | 'group'; title: string | null; peer: string | null; memberCount: number }
@@ -28,8 +49,7 @@ const WorkerAction = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('discard'), clientMsgId: Text(64) }),
-  z.object({ type: z.literal('react'), convId: Id, seq: Id, reactId: Text(64), effect: z.optional(z.literal('big')) }),
-  z.object({ type: z.literal('clearReacts'), convId: Id, seq: Id }),
+  z.object({ type: z.literal('reactBatch'), convId: Id, items: z.array(ReactTapMsg).check(z.minLength(1), z.maxLength(REACT_BATCH_MAX)) }),
   z.object({ type: z.literal('markReactionPlayed'), convId: Id, seq: Id, rev: Id }),
   z.object({ type: z.literal('signOut') }),
 ]);
@@ -81,8 +101,8 @@ export type FromWorker =
   | { type: 'reply'; id: number; ok: boolean; error?: string }
   /** Chunks of an attachment's upload the media service has so far, out of `total`; one post per chunk. */
   | { type: 'progress'; clientMsgId: string; done: number; total: number }
-  // What a message's reacts show changed (multi-react): the page merges it into the message it shows.
-  | { type: 'messageReacts'; convId: number; seq: number; reacts: ChatViewReacts }
+  // v1/4: what the Worker's engine tells the page's reaction lane (ACK of a REACT batch, a saved set, caught up, my message ACKed).
+  | { type: 'reactEvent'; event: ReactEvent }
   // The chat list rows kept from the account service's last answer, sent once the store is open.
   | { type: 'titles'; items: ConversationTitleRow[] }
   // The stored react catalogue, sent once the store is open and again whenever the server's REACTS_RESULT is saved.
@@ -110,16 +130,7 @@ export const FromWorker = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('reply'), id: z.number().check(z.int(), z.minimum(0)), ok: z.boolean(), error: z.optional(z.string()) }),
   z.object({ type: z.literal('progress'), clientMsgId: Text(64), done: z.number().check(z.int(), z.minimum(0)), total: z.number().check(z.int(), z.minimum(0)) }),
-  z.object({
-    type: z.literal('messageReacts'), convId: Id, seq: Id,
-    reacts: z.object({
-      rows: z.array(z.object({
-        userId: z.string().check(z.maxLength(64)), reactKey: z.string().check(z.maxLength(64)), count: z.number().check(z.int(), z.minimum(1)),
-      })).check(z.maxLength(5000)),
-      pending: z.boolean(), failed: z.boolean(),
-      unplayed: z.optional(z.nullable(z.object({ reactKey: z.string().check(z.minLength(1), z.maxLength(64)), rev: Id, effect: z.optional(z.literal('big')) }))),
-    }),
-  }),
+  z.object({ type: z.literal('reactEvent'), event: ReactEventMsg }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('reacts'), items: WebReacts }),
   z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
@@ -135,4 +146,6 @@ export const FromWorker = z.discriminatedUnion('type', [
   }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
+const reactTapConforms: z.ZodMiniType<ReactTap> = ReactTapMsg;
+void reactTapConforms;
 void fromWorkerConforms;
