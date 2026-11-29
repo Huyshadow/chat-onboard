@@ -279,3 +279,22 @@
     height: 44px;
   }
 }
+
+/* "Mark all read" for the reactions of my messages in the open chat (spec 6.6). */
+.chat-react-markall {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: 4px 12px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary, inherit);
+}
+.chat-react-markall button {
+  font: inherit;
+  background: none;
+  border: 0;
+  color: var(--link, var(--selected));
+  cursor: pointer;
+  text-decoration: underline;
+}

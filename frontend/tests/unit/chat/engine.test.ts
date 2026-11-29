@@ -1001,3 +1001,42 @@ describe('engine: receiver state and REACT_READ (v1/5, spec 6.6)', () => {
     expect(t.frames()).toEqual([{ type: 'reactRead', items: [{ convId: 1, serverId: 2, rev: 4 }, { convId: 1, serverId: 5, rev: 9 }] }]);
   });
 });
+
+// Spec 6.6 receiver table, C0 NOT LOADED / OFFLINE: "open / reconnect / idle 15 min / back to front → getDifference(pts)". The
+// triggers are v1/1's; one test each, so the receiver's first edge is covered where its reaction state starts.
+describe('receiver C0: getDifference(pts) on each trigger (spec 6.6)', () => {
+  const caughtUp = async (t: ReturnType<typeof setup>) => { t.pendingAsks.shift()!(page([], 0)); await flush(); };
+
+  it('C0 → getDifference on open (login)', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    expect(t.asked).toEqual([0]);
+  });
+
+  it('C0 → getDifference on reconnect', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    await caughtUp(t);
+    t.engine.onDisconnected();
+    t.engine.onConnected({ serverTs: 0 });
+    expect(t.asked).toEqual([0, 0]);
+  });
+
+  it('C0 → getDifference on idle 15 min', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    await caughtUp(t);
+    t.clock.advance(IDLE_DIFFERENCE_MS - 1);
+    expect(t.asked).toEqual([0]);
+    t.clock.advance(1);
+    expect(t.asked).toEqual([0, 0]);
+  });
+
+  it('C0 → getDifference on back to front', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    await caughtUp(t);
+    t.engine.front();
+    expect(t.asked).toEqual([0, 0]);
+  });
+});

@@ -1,5 +1,6 @@
 import type { BrowserChatAccess } from '@renderer/features/chat/application/chat-access';
-import { createPageReacts } from '@renderer/features/chat/application/page-reacts';
+import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/page-reacts';
+import { createReactNotify, type NotificationApi } from '../notify/web-notify';
 import type { WebChatApi } from './api';
 
 /** The page's localStorage, or null when the browser blocks it (pending_reacts then lives in memory). */
@@ -14,8 +15,16 @@ function pageStorage(): Storage | null {
 /** Composition root for the browser page: the HTTP bridge is the only capability it owns. */
 export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
   // v1/4: the page owns the reaction lane and pending_reacts (§8.5); the Worker relays its REACT batches and says what came back.
-  const reacts = createPageReacts({
+  // The notification's tap reaches the lane being created here (it runs later, never during the call).
+  const reacts: PageReacts = createPageReacts({
     storage: pageStorage(),
+    // C3 (spec 6.6, §8.7): the window's own Notification, only when the platform already granted it. A tap shows that chat.
+    notify: createReactNotify({
+      Notification: typeof Notification === 'undefined' ? undefined : (Notification as unknown as NotificationApi),
+      focus: () => window.focus(),
+      open: (convId, serverId) => reacts.attention.tapNotification(convId, serverId),
+    }),
+    windowActive: () => document.visibilityState === 'visible' && document.hasFocus(),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, items) => { void api.action({ type: 'reactBatch', convId, items }).catch(() => undefined); },
     read: (convId, items) => { void api.action({ type: 'reactRead', convId, ...(items && { items }) }).catch(() => undefined); },
