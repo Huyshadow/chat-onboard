@@ -5,223 +5,176 @@ import (
 	"strings"
 )
 
-// Multi-react (MR-1, Notion "Multi-react redesign", 15 Nov 2026). Every member can react to a
-// message, many times: each tap adds 1 to that member's count for that react, with no limit
-// (PO, 16 Nov 2026).
-// Nobody can block anyone else, so there is no owner and no compare-and-set. Two rules keep the
-// counts from drifting:
+// Reactions in v1 (spec §6.5, §8.8). A tap is an Item in a REACT batch: add 1 to my count of one
+// react on one message, or clear all of mine. Every member can react many times; nobody can block
+// anybody, so there is no owner and no compare-and-set. Three rules keep the counts from drifting:
 //
-//   - Client to server, a delta with an id: REACT_ADD(op_id, +N). A resend with the same op_id gets
-//     the first answer and never adds twice.
-//   - Server to clients, always the absolute count: "alice heart = 7". A duplicated or replayed
-//     event sets the same value again.
-//
-// messages.reaction_revision is +1 per accepted add or clear (not per tap). Clients compare it per
-// row (the member's count of one react), never per message: see the client store.
+//   - Client to server, one tap with an id: a resend of the same client_react_id gets the first
+//     answer and never counts twice (the id → rev is kept in react_ops).
+//   - messages.reaction_revision is +1 per applied tap, under the message row's lock. That rev
+//     orders a message's reactions: a `react` update carries the message's FULL set at its rev, and
+//     a client replaces its rows only when the rev is newer.
+//   - A refused tap writes no count and no update; it is a REJECTED answer that is also kept, so a
+//     resend of it gets the same answer.
 
-// OpKind is what a react op asks for.
+// OpKind is what a tap asks for.
 type OpKind uint8
 
 const (
-	OpAdd   OpKind = iota + 1 // add Delta taps of ReactID for the actor
-	OpClear                   // remove all of the actor's reacts on the message
+	OpAdd   OpKind = iota + 1 // add one tap of ReactKey for the actor
+	OpClear                   // remove all of the actor's reacts on the message (Zalo's remove, R6)
 )
 
-// MaxCount is the most one member's count of one react can hold: the ceiling of the int column,
-// not a product limit (taps are unlimited). Taps past it are not counted, so a client spamming
-// one message for weeks cannot overflow the write.
-const MaxCount = math.MaxInt32
-
-// MaxDelta bounds one op. A client sums taps made while a request is in flight; more than this in
-// one request is a broken or hostile client.
-const MaxDelta = 1000
-
-// maxOpID caps an op id like chat caps client_msg_id: it is indexed, so a huge value or a NUL
-// would fail inside the INSERT and come back as "retry" forever.
-const maxOpID = 64
-
-// Actor is the member's device that sent the op. Dedupe is per (user, device, op id).
-type Actor struct {
-	User   string
-	Device string
+// String is the op's name in react_ops and on the wire.
+func (o OpKind) String() string {
+	switch o {
+	case OpAdd:
+		return "add"
+	case OpClear:
+		return "clear"
+	}
+	return ""
 }
 
-// ReactOp is one react change as the client sent it. OpID is drawn by the client and reused on
-// every resend of the same op: it is the idempotency key.
-type ReactOp struct {
-	Kind    OpKind
-	OpID    string
-	Conv    int64
-	Seq     int64
-	ReactID string // the catalogue id of the react; empty for a clear
-	Delta   int64  // taps to add; 0 for a clear
-	// Effect is how the taps were made: EffectTap or EffectBig. It only picks the animation the
-	// message author's pill plays, so it is not part of the op's identity (see Decide).
-	Effect string
-}
+// TapCap is the most one member's count of one react can hold: the ceiling of the int column, not a
+// product limit (taps are otherwise unlimited). A tap past it is REJECTED `limit`, so a client
+// spamming one message for weeks cannot overflow the write.
+const TapCap = math.MaxInt32
 
-// Effects of an add: a click, or a long press (the big play).
+// MaxBatch is how many taps one REACT batch holds (proto.ReactBatchMax, REACT_BATCH_MAX).
+const MaxBatch = 12
+
+// maxID caps a client_react_id like chat caps client_msg_id: it is indexed, so a huge value or a
+// NUL would fail inside the INSERT and come back as "retry" forever.
+const maxID = 64
+
+// Effects of an add: a click, or a long press (the big play). It only picks the animation the
+// message author's pill plays, so it is not part of an op's identity.
 const (
 	EffectTap = ""
 	EffectBig = "big"
 )
 
-// Valid reports whether the op is well formed. Anything else is a bad request, never retried.
-func (o ReactOp) Valid() bool {
-	if o.OpID == "" || len(o.OpID) > maxOpID || strings.ContainsRune(o.OpID, 0) || o.Conv <= 0 || o.Seq <= 0 {
+// Actor is the member's device that sent the batch. Dedupe is per (user, device, client_react_id).
+type Actor struct {
+	User   string
+	Device string
+}
+
+// Item is one tap of a REACT batch as the client sent it. ClientReactID is drawn by the client and
+// reused on every resend of the same tap: it is the idempotency key.
+type Item struct {
+	ClientReactID string
+	ServerID      int64
+	ReactKey      string // the react's key; empty for a clear
+	Op            OpKind
+	Effect        string // EffectTap or EffectBig
+}
+
+// Valid reports whether the item is well formed. Anything else is a bad request for the whole
+// batch, never retried.
+func (i Item) Valid() bool {
+	if i.ClientReactID == "" || len(i.ClientReactID) > maxID || strings.ContainsRune(i.ClientReactID, 0) || i.ServerID <= 0 {
 		return false
 	}
-	switch o.Kind {
+	switch i.Op {
 	case OpAdd:
-		return o.ReactID != "" && len(o.ReactID) <= maxOpID && o.Delta >= 1 && o.Delta <= MaxDelta &&
-			(o.Effect == EffectTap || o.Effect == EffectBig)
+		return i.ReactKey != "" && len(i.ReactKey) <= maxID && !strings.ContainsRune(i.ReactKey, 0) &&
+			(i.Effect == EffectTap || i.Effect == EffectBig)
 	case OpClear:
-		return o.ReactID == "" && o.Delta == 0 && o.Effect == EffectTap
+		return i.ReactKey == "" && i.Effect == EffectTap
 	}
 	return false
 }
 
-// Prior is the answer an earlier op with the same (user, device, op id) got. Only committed ops
-// are remembered (APPLIED or NOOP): a refused op wrote nothing, so its resend is decided again.
+// Status of an item's answer.
+type Status string
+
+const (
+	StatusOK       Status = "ok"
+	StatusRejected Status = "rejected"
+)
+
+// Codes of a rejected item.
+const (
+	CodeForbidden      = "forbidden"        // not an active member, or a disabled user / revoked device
+	CodeUnknownMessage = "unknown_message"  // no such server_id, a recall row, or recalled
+	CodeUnknownReact   = "unknown_react"    // the react key is not in the published catalogue
+	CodeIDReused       = "id_reused"        // this id was used for other content (not stored: the id is taken)
+	CodeLimit          = "limit"            // the member's count of this react is at TapCap
+	CodeNothingToClear = "nothing_to_clear" // a clear with none of the actor's reacts on the message
+)
+
+// Prior is the answer an earlier tap with the same (user, device, client_react_id) got: its react_ops
+// row. Both applied and rejected taps are remembered.
 type Prior struct {
-	Op       ReactOp
-	Code     Code
-	EventSeq int64
-	ReactKey string
-	Count    int64
-	Revision int64
+	Item   Item
+	Conv   int64
+	Status Status
+	Code   string
+	Rev    int64
+	Count  int64
 }
 
-// ReactState is everything Decide needs, read under the message row's lock.
-type ReactState struct {
+// ItemState is everything Decide needs for one item, read under the message row's lock.
+type ItemState struct {
 	Prior    *Prior
-	Member   bool // the actor is an active member of the conversation
-	Exists   bool // the message exists
+	Conv     int64 // the batch's conversation
+	Member   bool  // the actor is an active member of the conversation
+	Exists   bool  // the message exists and is a normal message
 	Recalled bool
-	Revision int64
-	// Count is the actor's count of the op's react on the message now (an add).
+	Revision int64 // the message's reaction_revision now
+	// KnownReact: the item's react key is published (an add).
+	KnownReact bool
+	// Count is the actor's count of the item's react on the message now (an add).
 	Count int64
 	// HasReacts: the actor has any react on the message (a clear).
 	HasReacts bool
-	// Reacts maps each published react id to its key. A retired or unknown id is not in it.
-	Reacts map[string]string
 }
 
-// Code is the outcome of an op, as the client sees it.
-type Code string
-
-const (
-	Applied        Code = "APPLIED"
-	Noop           Code = "NOOP"
-	IDReuse        Code = "ID_REUSE"
-	Forbidden      Code = "FORBIDDEN"
-	UnknownMessage Code = "UNKNOWN_MESSAGE"
-	UnknownFrame   Code = "UNKNOWN_FRAME" // the react is not in the published catalogue
-)
-
-// Decision is what to do with an op. Write means: store Count (an add) or delete the actor's rows
-// (a clear) at Revision and append the event, no-op included (a no-op still takes an event_seq, so
-// the log has no holes). Replay means: answer with the prior result and write nothing.
+// Decision is what to do with an item. Write means: store Count (an add) or delete the actor's rows
+// (a clear) at Rev. Replay means: answer with the prior result and write nothing.
 type Decision struct {
-	Code     Code
-	Write    bool
-	Replay   bool
-	EventSeq int64
-	ReactKey string
-	Count    int64 // the actor's absolute count of the react after the op (0 for a clear)
-	Revision int64
+	Status Status
+	Code   string
+	Write  bool
+	Replay bool
+	Rev    int64
+	Count  int64 // the actor's absolute count of the react after the tap (0 for a clear)
 }
 
-// Decide runs the server checks in order: dedupe (ID_REUSE), membership (FORBIDDEN), message
-// (UNKNOWN_MESSAGE), react (UNKNOWN_FRAME), then no-op (nothing to clear, or the count at MaxCount), then apply. Dedupe comes first so
-// a retry always gets its first answer, even after the sender lost access.
-func Decide(s ReactState, op ReactOp) Decision {
+// Decide runs the server checks in order: dedupe (a seen id replays its answer, other content is
+// id_reused), membership (forbidden), message (unknown_message), then per op: the react (unknown_react)
+// and the cap (limit) for an add, "nothing to clear" for a clear, then apply at the next rev. Dedupe
+// comes first so a retry always gets its first answer, even after the sender lost access.
+func Decide(s ItemState, it Item) Decision {
 	if p := s.Prior; p != nil {
-		// Effect is left out: a row written before it was stored answers a resend the same way.
-		if !sameOp(op, p.Op) {
-			return Decision{Code: IDReuse}
+		// Effect is left out: it only picks an animation.
+		same := p.Conv == s.Conv && p.Item.ServerID == it.ServerID && p.Item.ReactKey == it.ReactKey && p.Item.Op == it.Op
+		if !same {
+			return reject(CodeIDReused)
 		}
-		return Decision{Code: p.Code, Replay: true, EventSeq: p.EventSeq, ReactKey: p.ReactKey, Count: p.Count, Revision: p.Revision}
+		return Decision{Status: p.Status, Code: p.Code, Replay: true, Rev: p.Rev, Count: p.Count}
 	}
 	if !s.Member {
-		return Decision{Code: Forbidden}
+		return reject(CodeForbidden)
 	}
 	if !s.Exists || s.Recalled {
-		return Decision{Code: UnknownMessage}
+		return reject(CodeUnknownMessage)
 	}
-	if op.Kind == OpClear {
+	if it.Op == OpClear {
 		if !s.HasReacts {
-			return Decision{Code: Noop, Write: true, Revision: s.Revision}
+			return reject(CodeNothingToClear)
 		}
-		return Decision{Code: Applied, Write: true, Revision: s.Revision + 1}
+		return Decision{Status: StatusOK, Write: true, Rev: s.Revision + 1}
 	}
-	key, ok := s.Reacts[op.ReactID]
-	if !ok {
-		return Decision{Code: UnknownFrame}
+	if !s.KnownReact {
+		return reject(CodeUnknownReact)
 	}
-	accepted := min(op.Delta, max(MaxCount-s.Count, 0))
-	if accepted == 0 {
-		return Decision{Code: Noop, Write: true, ReactKey: key, Count: s.Count, Revision: s.Revision}
+	if s.Count >= TapCap {
+		return reject(CodeLimit)
 	}
-	return Decision{Code: Applied, Write: true, ReactKey: key, Count: s.Count + accepted, Revision: s.Revision + 1}
+	return Decision{Status: StatusOK, Write: true, Rev: s.Revision + 1, Count: s.Count + 1}
 }
 
-// sameOp reports whether two ops ask for the same change, whatever their Effect.
-func sameOp(a, b ReactOp) bool {
-	a.Effect, b.Effect = "", ""
-	return a == b
-}
-
-// Event kinds of a conversation's observation log.
-const (
-	EventMessageCreated   = "message_created"
-	EventReactionAdded    = "reaction_added"
-	EventReactionsCleared = "reactions_cleared"
-)
-
-// IsReaction reports whether kind is a react event (anything but message_created).
-func IsReaction(kind string) bool { return kind == EventReactionAdded || kind == EventReactionsCleared }
-
-// Event is one row of a conversation's observation log, in EventSeq order with no holes. A react
-// event carries the actor's absolute count after the op and the message's revision; a no-op is an
-// event too, and is never fanned out.
-type Event struct {
-	Conv        int64
-	EventSeq    int64
-	Kind        string
-	MessageSeq  int64
-	ActorUser   string
-	ActorDevice string
-	OpID        string
-	ReactID     string
-	ReactKey    string
-	Count       int64
-	Delta       int64
-	Revision    int64
-	Noop        bool
-	Effect      string // EffectBig for a long press; empty otherwise
-}
-
-// EventFor is the event a committed op writes: Decide's count and revision, numbered eventSeq.
-func EventFor(op ReactOp, a Actor, d Decision, eventSeq int64) Event {
-	e := Event{Conv: op.Conv, EventSeq: eventSeq, Kind: EventReactionAdded, MessageSeq: op.Seq,
-		ActorUser: a.User, ActorDevice: a.Device, OpID: op.OpID, ReactID: op.ReactID, ReactKey: d.ReactKey,
-		Count: d.Count, Delta: op.Delta, Revision: d.Revision, Noop: d.Code == Noop, Effect: op.Effect}
-	if op.Kind == OpClear {
-		e.Kind, e.ReactID, e.ReactKey, e.Count = EventReactionsCleared, "", "", 0
-	}
-	return e
-}
-
-// PriorOf rebuilds the first answer to an op from its event row: everything an ACK replays.
-func PriorOf(e Event) Prior {
-	p := Prior{Op: ReactOp{Kind: OpAdd, OpID: e.OpID, Conv: e.Conv, Seq: e.MessageSeq, ReactID: e.ReactID, Delta: e.Delta, Effect: e.Effect},
-		Code: Applied, EventSeq: e.EventSeq, ReactKey: e.ReactKey, Count: e.Count, Revision: e.Revision}
-	if e.Kind == EventReactionsCleared {
-		p.Op = ReactOp{Kind: OpClear, OpID: e.OpID, Conv: e.Conv, Seq: e.MessageSeq}
-	}
-	if e.Noop {
-		p.Code = Noop
-	}
-	return p
-}
+func reject(code string) Decision { return Decision{Status: StatusRejected, Code: code} }

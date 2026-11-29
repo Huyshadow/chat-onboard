@@ -4,11 +4,21 @@
 // commit.
 package reaction
 
-import "context"
+import (
+	"context"
+
+	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
+)
 
 // FrameStore keeps each member's react counts and the log of ops. Postgres satisfies it
 // (core/adapters/postgres frames.go). (The name is from the shared-frame design it replaced.)
 type FrameStore interface {
+	// ApplyBatch decides and writes a REACT batch in ONE transaction: it locks the batch's messages
+	// (by server_id), decides every item in order, writes the counts, the revisions, one react_ops
+	// row per item and one outbox row per applied item, and last one `react` update per applied
+	// item per member. A failure rolls everything back. The results are in the batch's order.
+	ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, items []reaction.Item) ([]reaction.ItemResult, error)
 	// IsMember: is user an active member of conv?
 	IsMember(ctx context.Context, conv int64, user string) (bool, error)
 	// Reacts returns the published catalogue, ordered by react id: what a client may put on a message.
@@ -24,4 +34,11 @@ type React struct {
 	StaticPath    string
 	AnimationPath string
 	SHA256        string
+}
+
+// ReactScheduler starts fan-out of the react updates a committed batch wrote, to every device of
+// every member. Like chat's DeliveryScheduler it must not tie delivery to the caller's context,
+// and it is the fast path only: the outbox rows written with the batch make delivery certain.
+type ReactScheduler interface {
+	ScheduleReact(ctx context.Context, rs ...chat.ReactPush)
 }

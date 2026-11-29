@@ -14,6 +14,7 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
+	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -418,6 +419,7 @@ func TestNoDeadlockMixedTx(t *testing.T) {
 	for c, ms := range members {
 		addMembers(t, st, c, ms...)
 	}
+	frames := NewFrames(st.Pool)
 	next := map[int64]*atomic.Int64{}
 	for _, c := range convs {
 		next[c] = &atomic.Int64{}
@@ -452,8 +454,15 @@ func TestNoDeadlockMixedTx(t *testing.T) {
 					if _, _, err := st.Append(ctx, rc); err != nil && !errors.Is(err, chat.ErrNotAllowed) {
 						errs <- fmt.Errorf("recall w%d r%d: %w", w, r, err)
 					}
-				case 1: // my own READ (conv_members row, then user_pts): the mix gets react batches in Task 1
-					if _, _, err := st.AppendRead(ctx, ms[(w+r+1)%len(ms)], conv, sid, time.Now()); err != nil {
+				case 1: // a react batch (message row lock, react rows, react_ops, outbox, then user_pts) and my own READ
+					who := ms[(w+r+1)%len(ms)]
+					if _, err := frames.ApplyBatch(ctx, reaction.Actor{User: who, Device: "pc"}, conv, []reaction.Item{
+						{ClientReactID: fmt.Sprintf("dl-op-%d-%d", w, r), ServerID: sid, ReactKey: "like", Op: reaction.OpAdd},
+						{ClientReactID: fmt.Sprintf("dl-op2-%d-%d", w, r), ServerID: sid, ReactKey: "heart", Op: reaction.OpAdd},
+					}); err != nil {
+						errs <- fmt.Errorf("react w%d r%d: %w", w, r, err)
+					}
+					if _, _, err := st.AppendRead(ctx, who, conv, sid, time.Now()); err != nil {
 						errs <- fmt.Errorf("read w%d r%d: %w", w, r, err)
 					}
 				case 2: // a membership change touching another overlap set

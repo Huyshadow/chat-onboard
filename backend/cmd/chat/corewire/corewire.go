@@ -124,7 +124,7 @@ func New(cfg Config) *Core {
 	if cfg.Frames == nil {
 		cfg.Frames = postgres.NewFrames(cfg.Store)
 	}
-	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames})
+	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames, Fanout: sched})
 	return &Core{
 		h: httpchat.New(httpchat.Config{Send: send, Receipts: receipts, Frames: frames, Devices: appchat.NewDeviceService(cfg.Messages),
 			Background: sched, AuthSecret: cfg.AuthSecret}),

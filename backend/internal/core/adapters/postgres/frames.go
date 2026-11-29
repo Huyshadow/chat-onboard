@@ -13,7 +13,13 @@ var _ appreaction.FrameStore = (*Frames)(nil)
 // revision in messages.reaction_revision, every decided op a row of react_ops. Schema: the MR-1
 // and v1/4 sections of migrations/001_init.sql. (The name is from the shared-frame design it
 // replaced.)
-type Frames struct{ p *Pool }
+type Frames struct {
+	p *Pool
+
+	// beforeCommit, when set (tests only), runs after the pts updates and before COMMIT; an error
+	// from it rolls the whole batch back (TestReactBatchOneTx).
+	beforeCommit func(context.Context, pgx.Tx) error
+}
 
 // NewFrames returns the react store over p.
 func NewFrames(p *Pool) *Frames { return &Frames{p: p} }
