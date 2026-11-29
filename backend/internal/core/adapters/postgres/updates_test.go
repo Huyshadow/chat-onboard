@@ -20,7 +20,7 @@ import (
 )
 
 // addMembers makes users active members of conv with raw SQL (the trigger registers them).
-func addMembers(t *testing.T, st fixture, conv int64, users ...string) {
+func addMembers(t testing.TB, st fixture, conv int64, users ...string) {
 	t.Helper()
 	for _, u := range users {
 		if _, err := st.pgx.Exec(context.Background(),
@@ -623,6 +623,67 @@ func TestRemoveMemberDuringSend(t *testing.T) {
 	}
 	if mAt > removedAt {
 		t.Fatalf("pts-carol got M at pts %d, after their member_remove at pts %d", mAt, removedAt)
+	}
+}
+
+// TestRemovedMemberGetsNoPushAfterRemove (spec §10 G1): once pts-carol is removed, nothing a
+// member does in the conversation (send, react, recall, read) writes to her log or lists her as
+// a recipient (so the core pushes her nothing), and her getDifference ends at the member_remove.
+func TestRemovedMemberGetsNoPushAfterRemove(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7013)
+	addMembers(t, st, 7013, "alice", "pts-bob", "pts-carol")
+	m1, _, err := st.Append(ctx, ptsMsg(7013, 1, "g1-m1"))
+	must(t, err)
+	before, err := st.RemoveMember(ctx, 7013, "pts-carol")
+	must(t, err)
+	carolPts := before["pts-carol"].Pts
+
+	m2, _, err := st.Append(ctx, ptsMsg(7013, 2, "g1-m2"))
+	must(t, err)
+	if _, ok := m2.Pts["pts-carol"]; ok {
+		t.Fatalf("message after remove lists pts-carol as a recipient: %v", m2.Pts)
+	}
+	rc := ptsMsg(7013, 3, "g1-rc")
+	rc.Body, rc.Kind, rc.RefSeq = "", proto.KindRecall, m1.ServerID
+	if got, _, err := st.Append(ctx, rc); err != nil {
+		t.Fatal(err)
+	} else if _, ok := got.Pts["pts-carol"]; ok {
+		t.Fatalf("recall after remove lists pts-carol as a recipient: %v", got.Pts)
+	}
+	res, err := NewFrames(st.Pool).ApplyBatch(ctx, reaction.Actor{User: "pts-bob", Device: "pc"}, 7013,
+		[]reaction.Item{{ClientReactID: "g1-op", ServerID: m2.ServerID, ReactKey: "like", Op: reaction.OpAdd}})
+	must(t, err)
+	if res[0].Status != reaction.StatusOK {
+		t.Fatalf("react after remove = %+v, want ok", res[0])
+	}
+	if _, _, err := st.AppendRead(ctx, "alice", 7013, m2.ServerID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Her own READ is refused too: a removed member changes nothing.
+	if moved, _, err := st.AppendRead(ctx, "pts-carol", 7013, m2.ServerID, time.Now()); err != nil || moved {
+		t.Fatalf("READ by the removed member: moved=%v err=%v, want no change", moved, err)
+	}
+	if members, err := st.Members(ctx, 7013); err != nil || slices.Contains(members, "pts-carol") {
+		t.Fatalf("Members = %v err=%v, want no pts-carol", members, err)
+	}
+
+	for _, r := range updatesOf(t, st, 7013) {
+		if r.User == "pts-carol" && r.Pts > carolPts {
+			t.Errorf("pts-carol has %+v after her member_remove (pts %d)", r, carolPts)
+		}
+	}
+	if p := ptsOf(t, st, "pts-carol"); p != carolPts {
+		t.Fatalf("pts-carol pts = %d, want %d (her member_remove)", p, carolPts)
+	}
+	page, err := st.Difference(ctx, "pts-carol", carolPts, 100)
+	must(t, err)
+	if len(page.Updates) != 0 || page.TooFar != nil {
+		t.Fatalf("getDifference after her member_remove = %+v, want nothing", page)
+	}
+	if bob, err := st.Difference(ctx, "pts-bob", 0, 100); err != nil || bob.TooFar == nil {
+		t.Fatalf("pts-bob snapshot err=%v page=%+v", err, bob)
 	}
 }
 

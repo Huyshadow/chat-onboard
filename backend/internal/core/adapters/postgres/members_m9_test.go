@@ -16,7 +16,7 @@ import (
 // alice/bob/carol must survive), so a test that inserts members or relies on a conversation row
 // being absent starts from a known state and leaves nothing behind: no full (50-member) conversation
 // for the next test or package to trip over, and -count=N reruns see the same state.
-func resetConvs(t *testing.T, st fixture, convs ...int64) {
+func resetConvs(t testing.TB, st fixture, convs ...int64) {
 	t.Helper()
 	wipe := wipeConvs(t, st, convs...)
 	wipe()
@@ -31,7 +31,7 @@ func cleanupConvs(t *testing.T, st fixture, convs ...int64) {
 }
 
 // wipeConvs returns the delete that resetConvs and cleanupConvs run.
-func wipeConvs(t *testing.T, st fixture, convs ...int64) func() {
+func wipeConvs(t testing.TB, st fixture, convs ...int64) func() {
 	return func() {
 		ctx := context.Background()
 		for _, c := range convs {

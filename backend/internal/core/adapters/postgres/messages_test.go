@@ -122,6 +122,37 @@ func TestDedupeRejectsIDReuseWithOtherContent(t *testing.T) {
 	}
 }
 
+// TestDupSameConvDifferentBodyIsIDReused (spec §10 F3, "conv_id or body hash differs"): through
+// SEND_BATCH, a client_msg_id seen again in the SAME conversation with another body is rejected
+// (id_reused) on its own: the item is never answered "dup", nothing new is stored, the original
+// row keeps its body, and the batch's other items still commit. The same body is a plain dup.
+func TestDupSameConvDifferentBodyIsIDReused(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7108)
+	addMembers(t, st, 7108, "alice", "pts-bob")
+	first, err := st.AppendBatch(ctx, batchOf(7108, 1, "f3-a"))
+	must(t, err)
+	wantItem(t, "f3-a", first[0], chat.ItemOK, 1)
+	other := batchOf(7108, 2, "f3-a", "f3-b")
+	other[0].Body = "another body"
+	items, err := st.AppendBatch(ctx, other)
+	must(t, err)
+	wantItem(t, "f3-a (other body)", items[0], chat.ItemRejected, 0)
+	if items[0].Code != chat.RejectIDReused {
+		t.Fatalf("rejected code = %q, want %q", items[0].Code, chat.RejectIDReused)
+	}
+	wantItem(t, "f3-b", items[1], chat.ItemOK, 2)
+	var body string
+	must(t, st.pgx.QueryRow(ctx, `SELECT body FROM messages WHERE conv_id = 7108 AND client_msg_id = 'f3-a'`).Scan(&body))
+	if body != "body f3-a" || count(t, st, `SELECT count(*) FROM messages WHERE conv_id = 7108`) != 2 {
+		t.Fatalf("stored body %q: the reused id must change nothing", body)
+	}
+	again, err := st.AppendBatch(ctx, batchOf(7108, 3, "f3-a"))
+	must(t, err)
+	wantItem(t, "f3-a (same body)", again[0], chat.ItemDup, 1)
+}
+
 // TestNoNotificationWithoutCommit: a refused append (fenced) rolls back, and Postgres drops
 // notifications of rolled-back transactions, so nobody is woken for a message that doesn't exist.
 func TestNoNotificationWithoutCommit(t *testing.T) {
