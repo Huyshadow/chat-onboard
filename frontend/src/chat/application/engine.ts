@@ -267,6 +267,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     for (const [convId, readId] of readIds) {
       view(convId).readSeq = Math.max(view(convId).readSeq, readId);
       receipts.myRead(convId, readId);
+      // G6: the transaction recounted unread, so the page must read the list again, whichever device did the READ.
+      touched.add(convId);
     }
     if (retired) void deps.persistState();
     for (const { convId } of recalls) touched.add(convId);

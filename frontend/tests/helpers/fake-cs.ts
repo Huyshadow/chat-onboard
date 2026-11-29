@@ -62,7 +62,9 @@ export function fakeServer(
   const liveTs = (seq: number) => (opts.clock ? opts.clock() : seq);
   const failNext = new Set<'difference' | 'send'>();
   const sockets = new Set<net.Socket>();
-  const received: { type: number; payload: Record<string, unknown> }[] = [];
+  /** Every frame a client sent. `user`: who the socket said it was in HELLO (absent for the HELLO itself); `asks`: how many
+   * GET /difference calls that user had made by then, so a test can order a frame against the user's getDifference. */
+  const received: { type: number; payload: Record<string, unknown>; user?: string; asks?: number }[] = [];
   const asked: number[] = [];
   const historyAsked: [number, number | undefined][] = [];
   /** GET /difference over HTTP, by who asked (X-Chat-User / X-Chat-Device) and from which pts. */
@@ -245,7 +247,8 @@ export function fakeServer(
     sock.on('data', (chunk) => {
       for (const f of decoder.push(chunk)) {
         const p = f.payload as Record<string, unknown>;
-        received.push({ type: f.type, payload: p });
+        const speaker = who.get(sock)?.user;
+        received.push({ type: f.type, payload: p, ...(speaker !== undefined && { user: speaker, asks: httpAsked.filter((a) => a.user === speaker).length }) });
         const reply = (t: FrameType, body: unknown) => sock.write(encodeFrame(t, body));
         if (f.type === FrameType.Hello) {
           // An offline user's connection drops before HELLO_OK, as a dead network would.
