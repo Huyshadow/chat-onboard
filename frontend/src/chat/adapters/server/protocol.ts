@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BATCH_MAX, MAX_CHAT_BODY } from '@shared/limits';
+import { BATCH_MAX, MAX_CHAT_BODY, MAX_REACT_ROWS } from '@shared/limits';
 import { ConvId, Sha256Hex } from '@shared/ipc/primitives';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import { FrameType } from './frame';
@@ -115,11 +115,28 @@ const Pts = z.number().int().nonnegative();
 export const WireConvInfo = z.object({
   conv_id: ConvId, kind: z.string().max(32), title: z.string().max(1024).nullable(), members: z.array(z.string().max(128)).max(1000).nullable(),
 });
+// kind react (v8, spec §8.8): the message's FULL reaction set at `rev` (every member's count per react; `rows` is [] after
+// the last react was cleared), and `op`, the tap that wrote it (left out when its react_ops row is gone): the tapping device
+// matches its +1 overlay by client_react_id (D1). A `react` update without `rev` is refused: the set could not be ordered.
+export const WireReactRow = z.object({
+  user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,9}$/),
+});
+export const WireReactOp = z.object({
+  user: z.string().max(64), device: z.string().max(64), client_react_id: z.string().min(1).max(64), react_key: z.string().max(64).optional(),
+  op: z.enum(['add', 'clear']),
+  // A long press (the author's pill plays big). Anything else a newer server sends reads as a click.
+  effect: z.literal('big').optional().catch(undefined),
+  rev: Seq,
+});
+export const WireReactUpdate = z.object({
+  server_id: Seq.min(1), rev: Seq.min(1), rows: z.array(WireReactRow).max(MAX_REACT_ROWS).nullable(), op: WireReactOp.optional(),
+});
 export const WireUpdate = z.object({
   pts: Pts.min(1), pts_count: Pts.min(1), kind: z.string().max(32), conv_id: ConvId, server_id: Seq.optional(),
   message: WireMessage.optional(), conv: WireConvInfo.optional(),
   // kind read (v7): my read_id in the chat now, and when it moved.
   read: z.object({ up_to: Seq, read_at: Ts }).optional(),
+  react: WireReactUpdate.optional(),
 }).refine((u) => u.pts_count <= u.pts, { message: 'pts_count past pts' });
 export type WireUpdate = z.infer<typeof WireUpdate>;
 // A MSG_BATCH is bounded by MAX_FRAME (the CS splits a batch that would pass it), not by a count.

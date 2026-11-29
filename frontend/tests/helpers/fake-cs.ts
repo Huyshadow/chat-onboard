@@ -151,7 +151,7 @@ export function fakeServer(
   const historyPage = (conv: number, before?: number): HistoryPageIn => {
     historyAsked.push([conv, before]);
     const rows = [...(history.get(conv) ?? [])].sort((a, b) => a.seq - b.seq).filter((m) => before === undefined || m.seq < before).slice(-50);
-    return { messages: rows.map((m) => messageFromWire(wire(conv, m), conv)), reactions: [], receipts: [] };
+    return { messages: rows.map((m) => messageFromWire(wire(conv, m), conv)), receipts: [] };
   };
 
   /** One getDifference page in the wire shape (GET /difference). */

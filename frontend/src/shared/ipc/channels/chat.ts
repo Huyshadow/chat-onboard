@@ -96,6 +96,8 @@ export const ChatMessage = z
     attachment: ChatAttachment.nullable(),
     // Sent messages only, and only when someone reacted: the counts the database has from the server.
     reacts: ChatMessageReacts.optional(),
+    // The revision of that set (`reaction_rev`), when above 0: the Page's +1 overlay goes once it is saved (D1).
+    reactionRev: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict();
 export type ChatMessage = z.infer<typeof ChatMessage>;

@@ -1,4 +1,4 @@
-import { SEEDED_REACTS, type ReactChange, type ReactRecord, type ReactSnapshot } from '../shared/domain/chat-domain';
+import { SEEDED_REACTS, type ConversationRecord, type MemberRecord, type ReactRecord } from '../shared/domain/chat-domain';
 import type { Engine } from './adapters/server/engine';
 import { FrameType } from './adapters/server/frame';
 import { createFrameLink } from './adapters/server/frames-link';
@@ -7,8 +7,21 @@ import type { ReactsChange } from './application/frame-contract';
 import type { Update } from './application/inbound-queue';
 import { createFrameStore, type FrameStore } from './application/frame-store';
 import { createFrameEngine, type FrameEngine } from './application/frames';
-import { rowKey } from './application/react-rows';
-import type { ReactionStorage } from './application/reaction-storage';
+import { rowKey, type ReactChange, type ReactSnapshot } from './application/react-rows';
+import type { ReactionCache } from './application/reaction-cache';
+
+/**
+ * The MR-1 durable port. The v1/4 stores (schema v10) no longer implement it, so the react engine runs in memory only
+ * until the op engine is removed (Task 6); the catalogue part below is `ReactionCache`.
+ */
+interface ReactionStorage extends Omit<ReactionCache, 'messageReacts'> {
+  eventCursor(convId: number): Promise<number>;
+  advanceEventCursor(convId: number, eventSeq: number): Promise<number>;
+  applyReactChanges(convId: number, changes: ReactChange[], eventCursor: number): Promise<number>;
+  applyReactSnapshots(convId: number, snapshots: ReactSnapshot[]): Promise<void>;
+  messageReacts(convId: number, seq: number): Promise<{ rows: { userId: string; reactKey: string; count: number; rev: number }[]; reactionRev: number; baseRev: number; playedRev?: number } | null>;
+}
+export type { ReactionStorage };
 
 type Durable = Pick<ReactionStorage, 'applyReactChanges' | 'applyReactSnapshots'>;
 
@@ -90,7 +103,7 @@ export function writeThrough(mem: FrameStore, durable: Durable, log: { warn(even
   };
 }
 
-function keepsReacts(x: unknown): x is Pick<ReactionStorage, 'upsertReacts' | 'reacts'> {
+function keepsReacts(x: unknown): x is Pick<ReactionCache, 'upsertReacts' | 'reacts'> {
   return typeof x === 'object' && x !== null && 'upsertReacts' in x && 'reacts' in x;
 }
 
@@ -260,7 +273,7 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
       for (const u of updates) {
         addConversation(u.convId);
         const m = u.message;
-        if (m?.reactionRev !== undefined) engine.observeMessage(String(u.convId), m.serverId, u.reactions ?? [], m.reactionRev);
+        if (m?.reactionRev !== undefined) engine.observeMessage(String(u.convId), m.serverId, m.reactions ?? [], m.reactionRev);
       }
     },
     observeHistory(convId, list) {

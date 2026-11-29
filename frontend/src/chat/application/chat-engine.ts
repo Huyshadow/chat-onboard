@@ -1,8 +1,9 @@
-import type { ConvState, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ConvState, ReactSaved, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
 import type { SendQueueRow, SendState } from './send-queue';
+import type { ReactsSaved } from './react-apply';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
@@ -116,7 +117,7 @@ export interface ChatEngineDeps {
   random?: () => number;
   now?(): number;
   /** One inbound page in ONE transaction: messages, synced_id, pts, the view columns and my read id. Must be idempotent. */
-  applyUpdates(page: SyncPage): Promise<void>;
+  applyUpdates(page: SyncPage): Promise<ReactSaved[] | void>;
   /** The getDifference client of the current connection; null while no HELLO_OK has named the HTTP base. */
   difference(): DifferencePort | null;
   /** HELLO_OK's server clock minus the device clock (F3), into account_store. */
@@ -129,6 +130,8 @@ export interface ChatEngineDeps {
   sessionEnded?(): void;
   /** The updates of a page that was just saved (the react path learns conversations and counts from them). */
   received?(updates: Update[]): void;
+  /** A page committed new reaction sets (§8.8): the Page removes the +1 of the taps in them (D1). After the commit, before `changed`. */
+  reactsSaved?(saved: ReactsSaved[]): void;
   /** too_far (F6, D2) was saved and a new getDifference loop runs from its pts: the cleared chats reload 50 per page. */
   tooFar?(applied: TooFarApplied): void;
 }

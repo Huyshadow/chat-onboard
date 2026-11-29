@@ -1,5 +1,4 @@
-import type { ReactChange, ReactSnapshot } from '@shared/domain/chat-domain';
-import { applyChange, applySnapshot, cloneReacts, emptyReacts, type MessageReacts } from './react-rows';
+import { applyChange, applySnapshot, cloneReacts, emptyReacts, type MessageReacts, type ReactChange, type ReactSnapshot } from './react-rows';
 
 export interface StoreSnapshot {
   // convId -> event cursor

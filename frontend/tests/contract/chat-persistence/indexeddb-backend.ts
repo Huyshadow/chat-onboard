@@ -107,6 +107,32 @@ export function createIndexedDbBackend(env: { idb: IDBFactory; keyRange: typeof 
         return row?.unread ?? 0;
       } finally { db.close(); }
     },
+    async reacts(convId, serverId) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = env.idb.open(dbName);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      try {
+        const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
+        const message = await new Promise<{ reactionRev?: number } | undefined>((resolve, reject) => {
+          const req = tx.objectStore('messages').index('byServer').get([convId, serverId]);
+          req.onsuccess = () => resolve(req.result as { reactionRev?: number } | undefined);
+          req.onerror = () => reject(req.error);
+        });
+        if (!message) return null;
+        const rows = await new Promise<{ userId: string; reactKey: string; count: number }[]>((resolve, reject) => {
+          const req = tx.objectStore('messageReacts').getAll(env.keyRange.bound([convId, serverId], [convId, serverId, []]));
+          req.onsuccess = () => resolve(req.result as { userId: string; reactKey: string; count: number }[]);
+          req.onerror = () => reject(req.error);
+        });
+        const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+        return {
+          rev: message.reactionRev ?? 0,
+          rows: rows.map(({ userId, reactKey, count }) => ({ userId, reactKey, count })).sort((a, b) => order(a.userId, b.userId) || order(a.reactKey, b.reactKey)),
+        };
+      } finally { db.close(); }
+    },
     breakNextWrite() {
       armed.on = true;
     },

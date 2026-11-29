@@ -1,5 +1,15 @@
-import type { ReactChange, ReactSnapshot } from '@shared/domain/chat-domain';
 import type { ReactRow } from './frame-contract';
+
+// MR-1 (removed with the op engine in v1/4 Task 6): the per-row change and history set this engine merged. The v1 stores
+// no longer take them: they replace a message's whole set at a newer rev (react-apply.ts).
+export type ReactChange =
+  | { kind: 'set'; seq: number; userId: string; reactKey: string; count: number; rev: number }
+  | { kind: 'clear'; seq: number; userId: string; rev: number };
+export interface ReactSnapshot {
+  seq: number;
+  rev: number;
+  rows: { userId: string; reactKey: string; count: number }[];
+}
 
 /**
  * One message's reacts as a device keeps them (multi-react, MR-1): every member's count per react with the

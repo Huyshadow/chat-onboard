@@ -100,27 +100,33 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
 const viewAttachment = (a: StoredAttachment): ChatAttachment => ({ mediaId: a.mediaId, name: a.name, size: a.size, kind: attachmentKind(a.mime) });
 
 /**
- * Multi-react: the counts the server confirmed, read in one range over the page's seqs. A cleared member keeps a
- * marker row (react_key '', count 0) that is not shown. My taps still on their way are not here: the chat process
- * sends what it shows, pending ones included, as they change.
+ * The counts the server confirmed, read in one range over the page's server_ids, and each message's `reaction_rev`
+ * (what the Page's +1 overlay is measured against, D1). My taps still on their way are not here: the Page adds them as an
+ * overlay (§6.5).
  */
 function attachReacts(q: QueryContext, convId: number, messages: ChatMessage[]) {
   const first = messages[0]?.seq;
   const last = messages.at(-1)?.seq;
   if (first == null || last == null) return;
   const rows = q.db
-    .prepare("SELECT seq, user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND seq BETWEEN ? AND ? AND react_key <> '' ORDER BY seq, user_id, react_key")
-    .all(convId, first, last) as unknown as { seq: number; user_id: string; react_key: string; count: number }[];
-  if (rows.length === 0) return;
+    .prepare('SELECT server_id, user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND server_id BETWEEN ? AND ? ORDER BY server_id, user_id, react_key')
+    .all(convId, first, last) as unknown as { server_id: number; user_id: string; react_key: string; count: number }[];
+  const revs = new Map(
+    (q.db
+      .prepare('SELECT server_id, reaction_rev FROM messages WHERE conv_id = ? AND server_id BETWEEN ? AND ? AND reaction_rev > 0')
+      .all(convId, first, last) as unknown as { server_id: number; reaction_rev: number }[]).map((r) => [r.server_id, r.reaction_rev]),
+  );
   const bySeq = new Map<number, ChatMessageReacts['rows']>();
   for (const r of rows) {
-    const list = bySeq.get(r.seq) ?? [];
+    const list = bySeq.get(r.server_id) ?? [];
     list.push({ userId: r.user_id, reactKey: r.react_key, count: r.count });
-    bySeq.set(r.seq, list);
+    bySeq.set(r.server_id, list);
   }
   for (const m of messages) {
     const list = m.seq !== null ? bySeq.get(m.seq) : undefined;
     if (list) m.reacts = { rows: list, pending: false, failed: false };
+    const rev = m.seq !== null ? revs.get(m.seq) : undefined;
+    if (rev !== undefined) m.reactionRev = rev;
   }
 }
 

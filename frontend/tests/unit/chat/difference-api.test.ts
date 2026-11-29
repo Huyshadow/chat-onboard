@@ -92,8 +92,7 @@ describe('getDifference over HTTP', () => {
       updates: [
         {
           pts: 5, ptsCount: 1, kind: 'message', convId: 3, serverId: 9,
-          message: { convId: 3, serverId: 9, serverMsgId: 'm-9', sender: 'alice', senderDeviceId: 'pc', body: 'hi 9', ts: 1_700_000_000_009, reactionRev: 4 },
-          reactions: [{ userId: 'carol', reactKey: 'heart', count: 2 }],
+          message: { convId: 3, serverId: 9, serverMsgId: 'm-9', sender: 'alice', senderDeviceId: 'pc', body: 'hi 9', ts: 1_700_000_000_009, reactionRev: 4, reactions: [{ userId: 'carol', reactKey: 'heart', count: 2 }] },
         },
         { pts: 6, ptsCount: 1, kind: 'member_add', convId: 4, serverId: 0, conv: { convId: 4, kind: 'group', title: null, members: ['bob', 'alice'] } },
       ],
@@ -220,7 +219,7 @@ describe('getDifference over HTTP', () => {
 });
 
 describe('history over HTTP', () => {
-  it('loads the newest page with reactions and reaction_rev, and the receipts', async () => {
+  it('loads the newest page, each row with its reactions and reaction_rev, and the receipts', async () => {
     const t = client([json({
       conv_id: 3,
       messages: [wireMessage(3, 1), wireMessage(3, 2, { reactions: [{ user_id: 'bob', react_key: 'like', count: '1' }], reaction_revision: '7' })],
@@ -231,9 +230,8 @@ describe('history over HTTP', () => {
     expect(page).toEqual({
       messages: [
         { convId: 3, serverId: 1, serverMsgId: 'm-1', sender: 'alice', senderDeviceId: 'pc', body: 'hi 1', ts: 1_700_000_000_001 },
-        { convId: 3, serverId: 2, serverMsgId: 'm-2', sender: 'alice', senderDeviceId: 'pc', body: 'hi 2', ts: 1_700_000_000_002, reactionRev: 7 },
+        { convId: 3, serverId: 2, serverMsgId: 'm-2', sender: 'alice', senderDeviceId: 'pc', body: 'hi 2', ts: 1_700_000_000_002, reactionRev: 7, reactions: [{ userId: 'bob', reactKey: 'like', count: 1 }] },
       ],
-      reactions: [{ convId: 3, serverId: 2, rows: [{ userId: 'bob', reactKey: 'like', count: 1 }], reactionRev: 7 }],
       receipts: [{ user: 'alice', deliveredId: 2, readId: 1, readAt: null }],
     });
   });
@@ -247,7 +245,7 @@ describe('history over HTTP', () => {
 
   it('pages older messages with before', async () => {
     const t = client([json({ conv_id: 3, messages: [] })]);
-    await expect(t.api.history(3, 51)).resolves.toEqual({ messages: [], reactions: [], receipts: [] });
+    await expect(t.api.history(3, 51)).resolves.toEqual({ messages: [], receipts: [] });
     expect(t.calls[0]!.url).toBe('http://127.0.0.1:8001/history?conv_id=3&before=51');
   });
 

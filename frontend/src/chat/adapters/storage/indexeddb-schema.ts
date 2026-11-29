@@ -2,7 +2,7 @@
 
 import type { ConversationRecord, MemberRecord, ReactRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
 
-export const CHAT_DB_VERSION = 7;
+export const CHAT_DB_VERSION = 8;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -31,8 +31,9 @@ export interface MessageRow {
   /** An unsent row's file. */
   file?: UnsentFile;
   /**
-   * v3 reaction fields, absent read as 0: the newest revision seen and the last full set's revision. A stored row's
-   * `reactionRev` is NOT the wire baseline `StoredMessage.reactionRev`: the store moves that to `reactionPlayedRev`.
+   * Reaction fields, absent read as 0: the revision of the stored reaction set (v8: every set is a full one, so
+   * `reactsBaseRev` follows it). A stored row's `reactionRev` is NOT the wire baseline `StoredMessage.reactionRev`: the
+   * store moves that to `reactionPlayedRev`.
    */
   reactionRev?: number;
   reactsBaseRev?: number;
@@ -42,14 +43,13 @@ export interface MessageRow {
   recalled?: boolean;
 }
 
-/** v3. One member's count of one react; `reactKey` '' with `count` 0 marks "this member cleared at `rev`". */
+/** v8 (v1/4): one member's count (≥ 1) of one react; the message's rows are one full set at its `reactionRev` (§8.8). */
 export interface MessageReactRow {
   convId: number;
-  seq: number;
+  serverId: number;
   userId: string;
   reactKey: string;
   count: number;
-  rev: number;
 }
 
 export interface MemberRow extends MemberRecord {
@@ -60,8 +60,6 @@ export interface ConvRow {
   convId: number;
   cursor: number;
   lastSeq: number;
-  /** v2; absent reads as 0. */
-  eventCursor?: number;
   /** G6: the others' messages above my read id, my own `convReceipts` row (recalled ones not counted), recounted in every write that changes them. Absent reads as 0. */
   unread?: number;
 }
@@ -97,6 +95,7 @@ export interface ConvReceiptRow {
 export type MetaRow = { k: 'writerEpoch'; v: number };
 
 /**
+ * v8 (v1/4) keys `messageReacts` by [convId, serverId, userId, reactKey] with no rev per row, and drops `convs.eventCursor`.
  * v7 (v1/3) drops `convs.readSeq`: my read id is my own `convReceipts` row. v6 is the v1 ERD with one `messages` store for sent and unsent rows (no `outbox`, no client ids in `meta`). Any
  * older database is wiped (every store deleted, none migrated): the server is the source of truth and the client
  * reloads through getDifference. The legacy stores (`convs`, `meta`, `reacts`) stay until the engine moves to the new
@@ -112,7 +111,7 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   db.createObjectStore('meta', { keyPath: 'k' });
   db.createObjectStore('conversations', { keyPath: 'convId' });
   db.createObjectStore('reacts', { keyPath: 'reactId' });
-  db.createObjectStore('messageReacts', { keyPath: ['convId', 'seq', 'userId', 'reactKey'] });
+  db.createObjectStore('messageReacts', { keyPath: ['convId', 'serverId', 'userId', 'reactKey'] });
   db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
   db.createObjectStore('accountStore', { keyPath: 'userId' });
   db.createObjectStore('convState', { keyPath: 'convId' });

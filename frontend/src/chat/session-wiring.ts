@@ -255,7 +255,6 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId });
         }).catch(() => undefined);
       },
-      reactions: (convId, list) => frames?.observeHistory(convId, list),
       log: deps.log,
     });
     // Reaction Framing (RF-1): the frame path sits in front of the chat engine on the socket.

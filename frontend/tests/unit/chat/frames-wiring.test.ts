@@ -1,19 +1,11 @@
-import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { createFrameStore } from '../../../src/chat/application/frame-store';
-import type { ReactionStorage } from '../../../src/chat/application/reaction-storage';
-import { createSessionFrames, writeThrough } from '../../../src/chat/frames-wiring';
+import type { ReactChange } from '../../../src/chat/application/react-rows';
+import { createSessionFrames, writeThrough, type ReactionStorage } from '../../../src/chat/frames-wiring';
 import type { Engine } from '../../../src/chat/adapters/server/engine';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { parseInbound, type InboundFrame } from '../../../src/chat/adapters/server/protocol';
-import type { ReactChange, ReactRecord } from '../../../src/shared/domain/chat-domain';
-import { createLogger } from '../../../src/platform/logger';
-import { openDalLink } from '../../helpers/dal-link';
-import { batch, msg } from '../../contract/chat-persistence/cases';
+import type { ReactRecord } from '../../../src/shared/domain/chat-domain';
 
 const set = (seq: number, userId: string, reactKey: string, count: number, rev: number): ReactChange => ({ kind: 'set', seq, userId, reactKey, count, rev });
 
@@ -92,55 +84,6 @@ describe('writeThrough (KR3/KR4: one write per batch)', () => {
     store.applyChanges('7', [set(2, 'bob', 'heart', 1, 1)], 6);
     await store.settled();
     expect(calls).toEqual(['write 8 [1:bob:heart=1@1] cursor 1']);
-  });
-
-  it('desktop: counts and the cursor reach the SQLite file over the DAL and are there next session', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'reacts-dal-'));
-    const key = randomBytes(32);
-    const log = createLogger([]);
-    try {
-      let link = openDalLink(dir, key);
-      let dal = await openChatPersistence(link.client, log);
-      expect((await dal.append(batch(7, [msg(7, 1)], 1))).ok).toBe(true);
-      const store = writeThrough(createFrameStore(), dal, quiet);
-      store.applyChanges('7', [set(1, 'bob', 'heart', 3, 2)], 3);
-      await store.settled();
-      link.shutdown();
-
-      link = openDalLink(dir, key);
-      dal = await openChatPersistence(link.client, log);
-      expect(await dal.messageReacts(7, 1)).toEqual({ rows: [{ userId: 'bob', reactKey: 'heart', count: 3, rev: 2 }], reactionRev: 2, baseRev: 0, playedRev: 0 });
-      expect(await dal.eventCursor(7)).toBe(3);
-      link.shutdown();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe('receiver check 10: an event for a message this device has not stored', () => {
-  it('moves the cursor anyway; the counts come with the history page that brings the message', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'reacts-unstored-'));
-    const log = createLogger([]);
-    try {
-      const link = openDalLink(dir, randomBytes(32));
-      const dal = await openChatPersistence(link.client, log);
-      const store = writeThrough(createFrameStore(), dal, quiet);
-      expect((await dal.append(batch(7, [msg(7, 1)], 1))).ok).toBe(true);
-      store.applyChanges('7', [set(6, 'bob', 'heart', 1, 1)], 5);
-      await store.settled();
-      expect(await dal.eventCursor(7)).toBe(5); // message 6 is not stored, the cursor moved past its event
-      expect(await dal.messageReacts(7, 6)).toBeNull();
-
-      // The history page carries message 6 and its counts.
-      expect((await dal.append(batch(7, [msg(7, 6)], 6, 2))).ok).toBe(true);
-      store.applySnapshots('7', [{ seq: 6, rev: 1, rows: [{ userId: 'bob', reactKey: 'heart', count: 1 }] }]);
-      await store.settled();
-      expect((await dal.messageReacts(7, 6))?.rows).toEqual([{ userId: 'bob', reactKey: 'heart', count: 1, rev: 1 }]);
-      link.shutdown();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });
 
@@ -260,8 +203,7 @@ describe('RC-30: the events after the cursor were pruned', () => {
       user: 'bob', device: 'pc', persistence: {}, now: () => 0, schedule: () => () => undefined, log: quiet, send: () => true,
     });
     frames.observeUpdates([{ pts: 1, ptsCount: 1, kind: 'message', convId: 7, serverId: 1,
-      message: { convId: 7, serverId: 1, serverMsgId: 's1', sender: 'alice', body: 'hi', ts: 1, reactionRev: 2 },
-      reactions: [{ userId: 'alice', reactKey: 'heart', count: 3 }] }]);
+      message: { convId: 7, serverId: 1, serverMsgId: 's1', sender: 'alice', body: 'hi', ts: 1, reactionRev: 2, reactions: [{ userId: 'alice', reactKey: 'heart', count: 3 }] } }]);
     expect(frames.engine.reactsOf('7', 1)?.rows).toEqual([{ userId: 'alice', reactKey: 'heart', count: 3 }]);
   });
 });

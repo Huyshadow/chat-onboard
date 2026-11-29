@@ -3,7 +3,7 @@ import type { Receipt } from '@chat/application/chat-engine';
 import type { Update } from '@chat/application/inbound-queue';
 import type { StoredMessage } from '@shared/domain/chat-domain';
 import { deviceIdentity, readCapped } from '../media/media-api';
-import { messageFromWire, reactionsFromWire, updateFromWire } from './engine';
+import { messageFromWire, updateFromWire } from './engine';
 import { DifferenceResult, HistoryResult } from './protocol';
 
 // getDifference and history over HTTP (v5, spec §6.1, F5, F6, F8), on the core's public base next to /media
@@ -55,14 +55,9 @@ export interface DifferencePage {
   receipts: ({ convId: number } & Receipt)[];
 }
 
-/** One message's reacts from a history page (F8): what `observeMessage` takes, so nothing already there replays. */
-export interface HistoryReactions { convId: number; serverId: number; rows: { userId: string; reactKey: string; count: number }[]; reactionRev: number }
-
 export interface HistoryPage {
   /** Oldest first. */
   messages: StoredMessage[];
-  /** One entry per message that carried a reaction_revision. */
-  reactions: HistoryReactions[];
   /** The other members' cursors: on the first page (no `before`) only. */
   receipts: Receipt[];
 }
@@ -180,14 +175,9 @@ export function createDifferenceClient(opts: DifferenceClientOptions): Differenc
       // An answer for another conversation is a broken server, not a page of this one.
       if (page.conv_id !== convId) throw new DifferenceError('unavailable', res.status);
       const wire = page.messages ?? [];
-      const reactions: HistoryReactions[] = [];
-      for (const m of wire) {
-        if (m.reaction_revision === undefined) continue;
-        reactions.push({ convId, serverId: m.server_id, rows: reactionsFromWire(m) ?? [], reactionRev: Number(m.reaction_revision) });
-      }
       return {
+        // F8: each row carries its reactions and reaction_revision (messageFromWire).
         messages: wire.map((m) => messageFromWire(m, convId)),
-        reactions,
         receipts: (page.receipts ?? []).map((r) => ({ user: r.user, deliveredId: r.delivered_id, readId: r.read_id, readAt: r.read_at > 0 ? r.read_at : null })),
       };
     },

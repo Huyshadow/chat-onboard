@@ -1,5 +1,6 @@
-import type { ConvState, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConvState, ReactSaved, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatEvent, ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, Receipt } from './chat-engine';
+import { reactSetsOf, reactsSavedOf } from './react-apply';
 import { createReceipts } from './receipts';
 import { createInboundQueue, type InboundQueue, type Update } from './inbound-queue';
 import { isStorageFull, StorageFull, toUnsentRow, type OutboxEntry } from './persistence';
@@ -233,20 +234,25 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         continue;
       }
       if (u.kind !== 'message' || !u.message) continue;
-      const m = u.message;
+      // The reaction set rides in `reactSets` (once per message), not twice inside the row.
+      const { reactions: _set, ...m } = u.message;
       messages.push(m);
       if (u.recalled) recalls.push({ convId: m.convId, serverId: m.serverId });
       // G6: my own message (from any of my devices) is read; the server counts it so too.
       if (m.sender === deps.user) readIds.set(m.convId, Math.max(readIds.get(m.convId) ?? 0, m.serverId));
       else fromOthers.set(m.convId, Math.max(fromOthers.get(m.convId) ?? 0, m.serverId));
     }
+    // §8.8: the page's reaction sets (react updates, and message updates that carry reactions) go in its one transaction.
+    const reactSets = reactSetsOf(updates);
     const page = {
       messages, syncedIds: raised, pts: newPts,
       ...(readIds.size > 0 && { readIds }),
       ...(recalls.length > 0 && { recalls }),
+      ...(reactSets.length > 0 && { reactSets }),
     };
+    let stored: ReactSaved[] = [];
     try {
-      await deps.applyUpdates(page);
+      stored = (await deps.applyUpdates(page)) ?? [];
     } catch (err) {
       if (isStorageFull(err)) stop('storage_full');
       return false;
@@ -282,6 +288,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     // An ACKed row whose own save failed, brought back without its client_msg_id: synced_id now covers it.
     if (settleAcked()) void deps.persistState();
     deps.received?.(updates);
+    // After the commit: the Page learns which sets were stored (and the taps behind them) and re-reads the chat.
+    const reacts = reactsSavedOf(updates, stored);
+    for (const r of reacts) touched.add(r.convId);
+    if (reacts.length > 0) deps.reactsSaved?.(reacts);
     for (const convId of touched) deps.changed(convId);
     return true;
   }

@@ -1,11 +1,10 @@
 import type { StoredMessage } from '@shared/domain/chat-domain';
 import { backoffDelay } from './backoff';
+import type { ReactOp } from './react-apply';
 
 /** One row of my update log, from a MSG_BATCH push, a getDifference page or an ACK. It covers (pts − ptsCount, pts]. */
 export interface Update {
   pts: number; ptsCount: number; kind: string; convId: number; serverId?: number; message?: StoredMessage;
-  /** The message's current reacts, every member's count (F8); `message.reactionRev` is their revision. */
-  reactions?: { userId: string; reactKey: string; count: number }[];
   /** conv, member_add, member_remove: the conversation as it is now. Not in `members` after a member_remove: I left. */
   conv?: { convId: number; kind: string; title: string | null; members: string[] };
   /** kind recall: the server_id it withdrew (G5). */
@@ -14,6 +13,8 @@ export interface Update {
   recalled?: boolean;
   /** kind read (v1/3): my read id in the chat now and when it moved (ms; 0 when never said). */
   read?: { upTo: number; readAt: number };
+  /** kind react (v1/4, §8.8): the message's full reaction set at `rev`, and the tap that wrote it (see react-apply.ts). */
+  react?: { serverId: number; rev: number; rows: { userId: string; reactKey: string; count: number }[]; op?: ReactOp };
 }
 
 export type Check = 'dup' | 'next' | 'gap';

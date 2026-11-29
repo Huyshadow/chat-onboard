@@ -14,13 +14,13 @@ import {
   type WriteOp,
 } from '@shared/ipc/dal';
 import { IpcError } from '@shared/ipc/errors';
-import type { ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ReactSaved, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import { MAX_DAL_CONVS, MAX_DAL_UNSENT } from '@shared/limits';
 import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
 import { listConversations, listMessages } from './queries';
-import { createReactionStore, type SqliteReactionStore } from './reactions';
+import { createReactionStore, createReactSetWriter, type SqliteReactionStore } from './reactions';
 import { applySchema } from './schema';
 
 export interface ChatDatabase {
@@ -36,8 +36,11 @@ export interface ChatDatabase {
   loadDraft(convId: number): { text: string };
   saveDraft(convId: number, text: string): { saved: true };
   clearDrafts(): void;
-  /** v1 ERD: messages, `synced_id` and `pts` of one inbound page in ONE transaction; none of the three changes if any write throws. */
-  applyUpdates(page: SyncPage): void;
+  /**
+   * v1 ERD: messages, `synced_id`, `pts` and the page's reaction sets in ONE transaction; none changes if any write throws.
+   * Returns the reaction sets that were stored (a newer rev for a stored message), for the engine's `reactsSaved`.
+   */
+  applyUpdates(page: SyncPage): ReactSaved[];
   /** conv_state.history_from: null when no history was loaded, 0 when nothing older is left on the server. */
   loadHistoryFrom(convId: number): number | null;
   /** One history page (G7): rows, history_from, the view head and unread in one transaction; never synced_id or pts. */
@@ -212,6 +215,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
        history_from = CASE WHEN history_from IS NULL THEN excluded.history_from ELSE MIN(history_from, excluded.history_from) END`,
   );
   const selectHistoryFrom = db.prepare('SELECT history_from FROM conv_state WHERE conv_id = ?');
+  const replaceReactSet = createReactSetWriter(db);
   const selectConvs = db.prepare(
     `SELECT c.conv_id, c.cursor, c.last_seq, COALESCE(r.read_id, 0) AS read_seq FROM conv_state c
      LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ? ORDER BY c.conv_id LIMIT ?`,
@@ -381,9 +385,9 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     }
   }
 
-  function applyUpdates(page: SyncPage): void {
+  function applyUpdates(page: SyncPage): ReactSaved[] {
     // pts and synced_id go first: a throw from any later write must roll all of it back, and the tests rely on that order.
-    transaction(() => {
+    return transaction(() => {
       (page.snapshot ? setPts : upsertPts).run(account.userId, account.deviceId, page.pts);
       const touched = new Set<number>();
       if (page.snapshot && page.heads) takeHeads(page.heads, touched);
@@ -400,8 +404,12 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       for (const { convId, serverId } of page.recalls ?? []) {
         if (blank(convId, serverId)) touched.add(convId);
       }
+      // §8.8: after the messages, so a set for a message of this very page finds its row.
+      const saved: ReactSaved[] = [];
+      for (const set of page.reactSets ?? []) if (replaceReactSet(set)) saved.push({ convId: set.convId, serverId: set.serverId, rev: set.rev });
       // G6: in the same transaction as every apply.
       for (const convId of touched) recount(convId);
+      return saved;
     });
   }
 
@@ -421,6 +429,8 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         storeMessage(m);
         // Recalled on the server already: a new row is stored blank and marked, a stored one loses its body now.
         if (m.recalled) blank(convId, m.serverId);
+        // F8: the row's full reaction set at its revision replaces the stored one when newer.
+        if (m.reactions && m.reactionRev) replaceReactSet({ convId, serverId: m.serverId, rev: m.reactionRev, rows: m.reactions });
         top = Math.max(top, m.serverId);
       }
       lowerHistoryFrom.run(convId, historyFrom);

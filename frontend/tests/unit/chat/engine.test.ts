@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
 import type { ChatCommand, ChatEngineDeps, ChatEngineState, DifferencePageIn, DifferencePort } from '../../../src/chat/application/chat-engine';
 import type { Update } from '../../../src/chat/application/inbound-queue';
-import type { StoredMessage, SyncPage } from '../../../src/shared/domain/chat-domain';
+import type { ReactSaved, StoredMessage, SyncPage } from '../../../src/shared/domain/chat-domain';
+import type { ReactsSaved } from '../../../src/chat/application/react-apply';
 import type { OutboxEntry } from '../../../src/chat/application/persistence';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
@@ -28,7 +29,7 @@ class FakeDifferenceError extends Error {
 
 type Answer = DifferencePageIn | { retryAfterMs: number } | Error;
 
-function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Promise<void>; now?: number; persist?: () => Promise<boolean> } = {}) {
+function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Promise<ReactSaved[] | void>; now?: number; persist?: () => Promise<boolean> } = {}) {
   const clock = createFakeScheduler();
   const sent: ChatCommand[] = [];
   const applied: SyncPage[] = [];
@@ -39,6 +40,7 @@ function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Pr
   const pendingAsks: ((a: Answer) => void)[] = [];
   const offsets: number[] = [];
   const tooFar: unknown[] = [];
+  const reacts: ReactsSaved[][] = [];
   let ended = 0;
   let resets = 0;
   const api: DifferencePort = {
@@ -68,10 +70,11 @@ function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Pr
     saveServerOffset: (ms) => { offsets.push(ms); return Promise.resolve(); },
     sessionEnded: () => { ended++; },
     tooFar: (s) => { tooFar.push(s); },
+    reactsSaved: (r) => { reacts.push(r); },
   };
   const engine = createChatEngine(deps, opts.initial);
   return {
-    engine, clock, sent, applied, changed, phases, asked, answers, pendingAsks, offsets, tooFar,
+    engine, clock, sent, applied, changed, phases, asked, answers, pendingAsks, offsets, tooFar, reacts,
     ended: () => ended, resets: () => resets,
     sends: () => sent.flatMap((c) => c.type === 'sendBatch' ? c.items.map((item) => item.clientMsgId) : []),
   };
@@ -771,5 +774,81 @@ describe('engine: clock offset (F3)', () => {
     t.engine.onConnected({ serverTs: 0 });
     t.engine.onConnected();
     expect(t.offsets).toEqual([]);
+  });
+});
+
+describe('engine: react updates (spec §6.5, §8.8, F8)', () => {
+  const rows = (...r: [string, string, number][]) => r.map(([userId, reactKey, count]) => ({ userId, reactKey, count }));
+  const op = (clientReactId: string, rev: number, user = 'bob') => ({ user, device: 'pc', clientReactId, reactKey: 'heart', op: 'add' as const, rev });
+  const react = (pts: number, serverId: number, rev: number, set: ReturnType<typeof rows>, o?: ReturnType<typeof op>): Update => ({
+    pts, ptsCount: 1, kind: 'react', convId: 1, serverId, react: { serverId, rev, rows: set, ...(o && { op: o }) },
+  });
+
+  it('a react update goes into its page\'s one applyUpdates as a set, and reactsSaved follows the commit with the tap behind it', async () => {
+    let commit!: (saved: ReactSaved[]) => void;
+    const t = setup({ apply: () => new Promise<ReactSaved[]>((resolve) => { commit = resolve; }) });
+    t.engine.onConnected();
+    t.engine.handle({ type: 'msgBatch', updates: [react(1, 4, 7, rows(['alice', 'heart', 2]), op('r1', 7, 'alice'))] });
+    await flush();
+    expect(t.applied).toHaveLength(1);
+    expect(t.applied[0]!.reactSets).toEqual([{ convId: 1, serverId: 4, rev: 7, rows: rows(['alice', 'heart', 2]) }]);
+    expect(t.applied[0]!.syncedIds.size).toBe(0);
+    expect(t.reacts).toEqual([]);
+    commit([{ convId: 1, serverId: 4, rev: 7 }]);
+    await flush();
+    expect(t.reacts).toEqual([[{ convId: 1, serverId: 4, rev: 7, ops: [op('r1', 7, 'alice')] }]]);
+    expect(t.changed).toContain(1);
+    expect(t.engine.pts).toBe(1);
+  });
+
+  it('several updates of one message in a page apply its newest set once; every tap in the page is reported', async () => {
+    const t = setup({ apply: async () => [{ convId: 1, serverId: 4, rev: 9 }] });
+    t.engine.onConnected();
+    t.engine.handle({ type: 'msgBatch', updates: [
+      react(1, 4, 8, rows(['bob', 'heart', 1]), op('r1', 8)),
+      react(2, 4, 9, rows(['bob', 'heart', 2]), op('r2', 9)),
+    ] });
+    await flush();
+    expect(t.applied[0]!.reactSets).toEqual([{ convId: 1, serverId: 4, rev: 9, rows: rows(['bob', 'heart', 2]) }]);
+    expect(t.reacts[0]).toEqual([{ convId: 1, serverId: 4, rev: 9, ops: [op('r1', 8), op('r2', 9)] }]);
+    expect(t.engine.pts).toBe(2);
+  });
+
+  it('a message update that carries reactions is a set too, and its stored copy does not carry them twice', async () => {
+    const t = setup({ apply: async () => [{ convId: 1, serverId: 4, rev: 3 }] });
+    t.engine.onConnected();
+    const message = msg(1, 4, 'bob', { reactionRev: 3, reactions: rows(['alice', 'like', 1]) });
+    t.engine.handle({ type: 'msgBatch', updates: [{ pts: 1, ptsCount: 1, kind: 'message', convId: 1, serverId: 4, message }] });
+    await flush();
+    expect(t.applied[0]!.reactSets).toEqual([{ convId: 1, serverId: 4, rev: 3, rows: rows(['alice', 'like', 1]) }]);
+    expect(t.applied[0]!.messages[0]).not.toHaveProperty('reactions');
+    expect(t.applied[0]!.messages[0]).toMatchObject({ serverId: 4, reactionRev: 3 });
+    expect(t.reacts[0]).toEqual([{ convId: 1, serverId: 4, rev: 3, ops: [] }]);
+  });
+
+  it('a set the store skipped (not newer, or a message it does not hold) is not reported', async () => {
+    const t = setup({ apply: async () => [] });
+    t.engine.onConnected();
+    t.engine.handle({ type: 'msgBatch', updates: [react(1, 4, 2, rows(['alice', 'heart', 1]), op('r1', 2, 'alice'))] });
+    await flush();
+    expect(t.applied).toHaveLength(1);
+    expect(t.reacts).toEqual([]);
+    expect(t.engine.pts).toBe(1);
+  });
+
+  it('a page whose save fails reports nothing and the same page is handed again', async () => {
+    let fail = true;
+    const t = setup({ apply: () => (fail ? Promise.reject(new Error('disk')) : Promise.resolve([{ convId: 1, serverId: 4, rev: 2 }])) });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([react(1, 4, 2, rows(['alice', 'heart', 1]), op('r1', 2, 'alice'))], 1));
+    await flush();
+    expect(t.reacts).toEqual([]);
+    expect(t.engine.pts).toBe(0);
+    fail = false;
+    t.answers.push(page([react(1, 4, 2, rows(['alice', 'heart', 1]), op('r1', 2, 'alice'))], 1));
+    t.clock.advance(20_000);
+    await flush();
+    expect(t.reacts).toHaveLength(1);
+    expect(t.engine.pts).toBe(1);
   });
 });

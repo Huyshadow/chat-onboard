@@ -1,4 +1,3 @@
-import type { ReactChange, ReactSnapshot } from '@shared/domain/chat-domain';
 import {
   KR1,
   type Actor,
@@ -13,7 +12,7 @@ import {
   type WireOp,
 } from './frame-contract';
 import { messageKey, type FrameStore } from './frame-store';
-import { applyChange as applyChangeTo, applySnapshot as applySnapshotTo, emptyReacts, mergeStored, rowsOf, unplayedOf, type MessageReacts } from './react-rows';
+import { applyChange as applyChangeTo, applySnapshot as applySnapshotTo, emptyReacts, mergeStored, rowsOf, unplayedOf, type MessageReacts, type ReactChange, type ReactSnapshot } from './react-rows';
 
 /** Runs fn once after ms; the returned function cancels it. */
 export type FrameScheduler = (fn: () => void, ms: number) => () => void;

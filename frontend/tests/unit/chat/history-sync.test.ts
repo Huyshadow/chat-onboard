@@ -16,7 +16,7 @@ function setup(initial: Record<number, number | null> = {}) {
   const answers: (HistoryPageIn | Error)[] = [];
   const saved: { convId: number; ids: number[]; historyFrom: number }[] = [];
   const changed: number[] = [];
-  const reactions: unknown[] = [];
+  const savedRows: StoredMessage[][] = [];
   let online = true;
   const order: string[] = [];
   const sync = createHistorySync({
@@ -25,6 +25,7 @@ function setup(initial: Record<number, number | null> = {}) {
       saveHistory: async (convId, messages, from) => {
         order.push('save');
         saved.push({ convId, ids: messages.map((m) => m.serverId), historyFrom: from });
+        savedRows.push(messages);
         const old = historyFrom.get(convId) ?? null;
         historyFrom.set(convId, old === null ? from : Math.min(old, from));
       },
@@ -32,18 +33,17 @@ function setup(initial: Record<number, number | null> = {}) {
     api: () => (online ? {
       history: async (convId, before) => {
         asked.push([convId, before]);
-        const next = answers.shift() ?? { messages: [], reactions: [], receipts: [] };
+        const next = answers.shift() ?? { messages: [], receipts: [] };
         if (next instanceof Error) throw next;
         return next;
       },
     } : null),
     changed: (convId) => changed.push(convId),
-    reactions: (convId, list) => { order.push('reactions'); reactions.push([convId, list]); },
   });
-  return { sync, historyFrom, asked, answers, saved, changed, reactions, order, offline: () => { online = false; }, online: () => { online = true; } };
+  return { sync, historyFrom, asked, answers, saved, savedRows, changed, order, offline: () => { online = false; }, online: () => { online = true; } };
 }
 
-const pageOf = (messages: StoredMessage[], reactions: HistoryPageIn['reactions'] = []): HistoryPageIn => ({ messages, reactions, receipts: [] });
+const pageOf = (messages: StoredMessage[]): HistoryPageIn => ({ messages, receipts: [] });
 
 describe('history paging', () => {
   it('history_from NULL asks server newest 50', async () => {
@@ -85,13 +85,13 @@ describe('history paging', () => {
     expect(t.saved).toHaveLength(1);
   });
 
-  it('a page\'s reactions go to the react path after the rows are saved (F8)', async () => {
+  it('a row\'s reactions and reaction_rev go into the one history save (F8, §8.8)', async () => {
     const t = setup();
-    const r = [{ convId: 1, serverId: 2, rows: [{ userId: 'carol', reactKey: 'like', count: 2 }], reactionRev: 7 }];
-    t.answers.push(pageOf(range(1, 1, 2), r));
+    const reactions = [{ userId: 'carol', reactKey: 'like', count: 2 }];
+    t.answers.push(pageOf([msg(1, 1), msg(1, 2, { reactionRev: 7, reactions })]));
     await t.sync.open(1);
-    expect(t.order).toEqual(['save', 'reactions']);
-    expect(t.reactions).toEqual([[1, r]]);
+    expect(t.order).toEqual(['save']);
+    expect(t.savedRows[0]!.map((m) => [m.serverId, m.reactionRev, m.reactions])).toEqual([[1, undefined, undefined], [2, 7, reactions]]);
   });
 
   it('offline or a failed request saves nothing and keeps history_from', async () => {

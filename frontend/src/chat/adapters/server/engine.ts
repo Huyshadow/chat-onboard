@@ -32,8 +32,9 @@ export function messageFromWire(message: WireMessage, convId = message.conv_id):
     body: message.sealed && message.body === '' ? SEALED_PLACEHOLDER : message.body,
     ts: message.ts,
     ...(attachment && { attachment: { mediaId: attachment.media_id, name: attachment.name, size: attachment.size, mime: attachment.mime, sha256: attachment.sha256 } }),
-    // The baseline of the stored played revision: reactions the message already had when it arrived never play.
-    ...(message.reaction_revision !== undefined && { reactionRev: Number(message.reaction_revision) }),
+    // The baseline of the stored played revision: reactions the message already had when it arrived never play. A
+    // history row stores its whole set with it (F8, §8.8).
+    ...(message.reaction_revision !== undefined && { reactionRev: Number(message.reaction_revision), reactions: reactionsFromWire(message) ?? [] }),
     // G5: already recalled on the server (a history page): stored blank and marked, so it is never counted unread.
     ...(message.recalled && { recalled: true }),
   };
@@ -46,17 +47,27 @@ export function reactionsFromWire(message: WireMessage): { userId: string; react
 
 /** One update of my log (MSG_BATCH or a getDifference page) in the inbound queue's shape. */
 export function updateFromWire(update: WireUpdate): Update {
-  const reactions = update.message && reactionsFromWire(update.message);
   const conv = update.conv;
   return {
     pts: update.pts, ptsCount: update.pts_count, kind: update.kind, convId: update.conv_id,
     ...(update.server_id !== undefined && { serverId: update.server_id }),
     ...(update.message && { message: messageFromWire(update.message, update.conv_id) }),
-    ...(reactions && { reactions }),
     ...(conv && { conv: { convId: conv.conv_id, kind: conv.kind, title: conv.title, members: conv.members ?? [] } }),
     ...(update.message?.ref_seq !== undefined && { refSeq: update.message.ref_seq }),
     ...(update.message?.recalled && { recalled: true }),
     ...(update.read && { read: { upTo: update.read.up_to, readAt: update.read.read_at } }),
+    ...(update.react && {
+      react: {
+        serverId: update.react.server_id, rev: update.react.rev,
+        rows: (update.react.rows ?? []).map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: Number(r.count) })),
+        ...(update.react.op && {
+          op: {
+            user: update.react.op.user, device: update.react.op.device, clientReactId: update.react.op.client_react_id,
+            reactKey: update.react.op.react_key ?? null, op: update.react.op.op, ...(update.react.op.effect && { effect: update.react.op.effect }), rev: update.react.op.rev,
+          },
+        }),
+      },
+    }),
   };
 }
 

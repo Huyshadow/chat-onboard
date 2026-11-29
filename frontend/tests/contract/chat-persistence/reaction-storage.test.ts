@@ -1,4 +1,6 @@
-// The reaction storage port (schema v6 / v4): the same cases run against SQLite and IndexedDB.
+// The device's reaction cache (v10): what each message stores beside its set, member names, the chat list and the react
+// catalogue. The same cases run against SQLite, IndexedDB and the desktop DAL. The reaction rows themselves are written by
+// applyUpdates / saveHistory (cases C42-C47).
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,22 +10,22 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { RunnerTestSuite } from 'vitest';
 import { recordCheck } from '../../helpers/reaction/report';
-import type { ReactionStorage } from '../../../src/chat/application/reaction-storage';
+import type { ReactionCache } from '../../../src/chat/application/reaction-cache';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { openIndexedDbStore, type IndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
-import type { ConversationRecord, ReactChange, ReactRecord, StoredMessage } from '../../../src/shared/domain/chat-domain';
+import type { ConversationRecord, ReactRecord, ReactSet, StoredMessage } from '../../../src/shared/domain/chat-domain';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import { batch, msg } from './cases';
 
 interface Harness {
-  store: ReactionStorage;
+  store: ReactionCache;
   /** Stores messages and the conv's cursor through the existing append path. */
   append(convId: number, messages: StoredMessage[], cursor: number): Promise<void>;
-  /** Saves the conv's cursor state through the existing save path. */
-  save(convId: number, cursor: number): Promise<void>;
+  /** Stores full reaction sets through applyUpdates (the one writer, §8.8). */
+  applySets(sets: ReactSet[]): Promise<void>;
   reopen(): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -35,12 +37,8 @@ function sqlite(): Harness & { file: string } {
   const file = join(dir, 'chat.db');
   const key = randomBytes(32);
   let db: ChatDatabase = openChatDatabase({ file, key, log });
-  const store: ReactionStorage = {
-    eventCursor: async (c) => db.reactions.eventCursor(c),
-    advanceEventCursor: async (c, n) => db.reactions.advanceEventCursor(c, n),
+  const store: ReactionCache = {
     messageReacts: async (c, s) => db.reactions.messageReacts(c, s),
-    applyReactChanges: async (c, changes, cursor) => db.reactions.applyReactChanges(c, changes, cursor),
-    applyReactSnapshots: async (c, snaps) => db.reactions.applyReactSnapshots(c, snaps),
     upsertMembers: async (c, rows) => db.reactions.upsertMembers(c, rows),
     members: async (c) => db.reactions.members(c),
     upsertConversations: async (rows) => db.reactions.upsertConversations(rows),
@@ -55,8 +53,8 @@ function sqlite(): Harness & { file: string } {
     async append(convId, messages, cursor) {
       db.appendPage({ convId, messages, meta: { convId, cursor, lastSeq: Math.max(cursor, ...messages.map((m) => m.serverId)), readSeq: 0 } });
     },
-    async save(convId, cursor) {
-      db.saveState({ convs: [{ convId, cursor, lastSeq: cursor, readSeq: 0 }] });
+    async applySets(sets) {
+      db.applyUpdates({ messages: [], syncedIds: new Map(), pts: 1, reactSets: sets });
     },
     async reopen() {
       db.close();
@@ -73,12 +71,8 @@ async function indexeddb(): Promise<Harness> {
   const idb = new IDBFactory();
   const open = () => openIndexedDbStore({ idb, keyRange: IDBKeyRange, dbName: 'chat-reactions', sources: createBlobSourceRegistry(), log });
   let current: IndexedDbStore = await open();
-  const store: ReactionStorage = {
-    eventCursor: (c) => current.eventCursor(c),
-    advanceEventCursor: (c, n) => current.advanceEventCursor(c, n),
+  const store: ReactionCache = {
     messageReacts: (c, s) => current.messageReacts(c, s),
-    applyReactChanges: (c, changes, cursor) => current.applyReactChanges(c, changes, cursor),
-    applyReactSnapshots: (c, snaps) => current.applyReactSnapshots(c, snaps),
     upsertMembers: (c, rows) => current.upsertMembers(c, rows),
     members: (c) => current.members(c),
     upsertConversations: (rows) => current.upsertConversations(rows),
@@ -92,10 +86,8 @@ async function indexeddb(): Promise<Harness> {
     async append(convId, messages, cursor) {
       expect((await current.append(batch(convId, messages, cursor))).ok).toBe(true);
     },
-    async save(convId, cursor) {
-      const snapshot = await current.load();
-      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0 });
-      expect(await current.save(snapshot)).toEqual({ ok: true });
+    async applySets(sets) {
+      await current.applyUpdates({ messages: [], syncedIds: new Map(), pts: 1, reactSets: sets });
     },
     async reopen() {
       current.close();
@@ -113,16 +105,12 @@ async function dal(): Promise<Harness> {
   const key = randomBytes(32);
   let link: DalLink = openDalLink(dir, key);
   let current = await openChatPersistence(link.client, log);
-  const reaction = (): ReactionStorage => {
-    expect(isReactionStorage(current)).toBe(true);
-    return current as unknown as ReactionStorage;
+  const reaction = (): ReactionCache => {
+    expect(isReactionCache(current)).toBe(true);
+    return current as unknown as ReactionCache;
   };
-  const store: ReactionStorage = {
-    eventCursor: (c) => reaction().eventCursor(c),
-    advanceEventCursor: (c, n) => reaction().advanceEventCursor(c, n),
+  const store: ReactionCache = {
     messageReacts: (c, s) => reaction().messageReacts(c, s),
-    applyReactChanges: (c, changes, cursor) => reaction().applyReactChanges(c, changes, cursor),
-    applyReactSnapshots: (c, snaps) => reaction().applyReactSnapshots(c, snaps),
     upsertMembers: (c, rows) => reaction().upsertMembers(c, rows),
     members: (c) => reaction().members(c),
     upsertConversations: (rows) => reaction().upsertConversations(rows),
@@ -136,10 +124,8 @@ async function dal(): Promise<Harness> {
     async append(convId, messages, cursor) {
       expect((await current.append(batch(convId, messages, cursor))).ok).toBe(true);
     },
-    async save(convId, cursor) {
-      const snapshot = await current.load();
-      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0 });
-      expect(await current.save(snapshot)).toEqual({ ok: true });
+    async applySets(sets) {
+      await current.applyUpdates({ messages: [], syncedIds: new Map(), pts: 1, reactSets: sets });
     },
     async reopen() {
       await current.flush();
@@ -153,8 +139,8 @@ async function dal(): Promise<Harness> {
   };
 }
 
-function isReactionStorage(x: object): boolean {
-  return 'messageReacts' in x && 'applyReactChanges' in x && 'eventCursor' in x && 'advanceEventCursor' in x && 'conversations' in x && 'reacts' in x && 'markReactionPlayed' in x;
+function isReactionCache(x: object): boolean {
+  return 'messageReacts' in x && 'conversations' in x && 'reacts' in x && 'markReactionPlayed' in x;
 }
 
 const conv = (convId: number, over: Partial<ConversationRecord> = {}): ConversationRecord => ({
@@ -192,139 +178,21 @@ describe.each([
     return h;
   };
 
-  it('the event cursor only moves forward and survives reopen', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 1)], 1);
-    expect(await h.store.eventCursor(1)).toBe(0);
-    expect(await h.store.advanceEventCursor(1, 5)).toBe(5);
-    expect(await h.store.advanceEventCursor(1, 3)).toBe(5);
-    await h.reopen();
-    expect(await h.store.eventCursor(1)).toBe(5);
-  });
+  const heart = (count: number) => [{ userId: 'tom', reactKey: 'heart', count }];
 
-  it('advancing the event cursor of an unknown conversation stores nothing', async () => {
-    const h = await setup();
-    expect(await h.store.advanceEventCursor(7, 4)).toBe(0);
-    expect(await h.store.eventCursor(7)).toBe(0);
-  });
-
-  it('the event cursor survives later appends and saves of the message cursor', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 1)], 1);
-    await h.store.advanceEventCursor(1, 6);
-    await h.append(1, [msg(1, 2)], 2);
-    await h.save(1, 2);
-    await h.reopen();
-    expect(await h.store.eventCursor(1)).toBe(6);
-  });
-
-  const add = (seq: number, userId: string, reactKey: string, count: number, rev: number): ReactChange => ({ kind: 'set', seq, userId, reactKey, count, rev });
-  const clear = (seq: number, userId: string, rev: number): ReactChange => ({ kind: 'clear', seq, userId, rev });
-  const counts = async (h: Harness, seq: number) => (await h.store.messageReacts(1, seq))?.rows.map((r) => `${r.userId} ${r.reactKey} ${r.count}`);
-
-  it('stores each member\'s count per react, and the counts survive reopen and the message arriving again', async () => {
+  it('a stored message starts with no reactions; its set and rev come from applyUpdates and survive reopen and the message arriving again', async () => {
     const h = await setup();
     await h.append(1, [msg(1, 42)], 42);
-    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, baseRev: 0, playedRev: 0 });
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 2, 1), add(42, 'tom', 'laugh', 1, 2), add(42, 'huy', 'heart', 1, 3)], 0);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 7, 4)], 0);
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, playedRev: 0 });
+    await h.applySets([{ convId: 1, serverId: 42, rev: 4, rows: [{ userId: 'tom', reactKey: 'heart', count: 7 }, { userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'laugh', count: 1 }] }]);
     await h.append(1, [msg(1, 42)], 42);
     await h.reopen();
     expect(await h.store.messageReacts(1, 42)).toEqual({
-      rows: [
-        { userId: 'huy', reactKey: 'heart', count: 1, rev: 3 },
-        { userId: 'tom', reactKey: 'heart', count: 7, rev: 4 },
-        { userId: 'tom', reactKey: 'laugh', count: 1, rev: 2 },
-      ],
+      rows: [{ userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'heart', count: 7 }, { userId: 'tom', reactKey: 'laugh', count: 1 }],
       reactionRev: 4,
-      baseRev: 0,
       playedRev: 0,
     });
-  });
-
-  it('compares revisions per row: another member\'s older change arriving after my newer ACK still lands', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 42)], 42);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 7, 9)], 0);
-    await h.store.applyReactChanges(1, [add(42, 'huy', 'heart', 1, 8)], 0);
-    expect(await counts(h, 42)).toEqual(['huy heart 1', 'tom heart 7']);
-    expect((await h.store.messageReacts(1, 42))?.reactionRev).toBe(9);
-  });
-
-  it('an older or equal revision for the same row is ignored', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 42)], 42);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 7, 9), add(42, 'tom', 'heart', 5, 8), add(42, 'tom', 'heart', 6, 9)], 0);
-    expect(await counts(h, 42)).toEqual(['tom heart 7']);
-  });
-
-  it('a clear removes only that member\'s reacts, and an older add arriving after it does not come back', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 42)], 42);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 2, 1), add(42, 'huy', 'heart', 1, 2), clear(42, 'tom', 5)], 0);
-    expect(await counts(h, 42)).toEqual(['huy heart 1']);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'laugh', 1, 4)], 0);
-    expect(await counts(h, 42)).toEqual(['huy heart 1']);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'laugh', 1, 6)], 0);
-    await h.reopen();
-    expect(await counts(h, 42)).toEqual(['huy heart 1', 'tom laugh 1']);
-  });
-
-  it('a clear keeps that member\'s rows that are newer than it', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 42)], 42);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 2, 1), add(42, 'tom', 'laugh', 1, 6), clear(42, 'tom', 5)], 0);
-    expect(await counts(h, 42)).toEqual(['tom laugh 1']);
-  });
-
-  it('changes to a message that is not stored are skipped, and the cursor moves only when asked', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 42)], 42);
-    expect(await h.store.applyReactChanges(1, [add(9, 'tom', 'heart', 1, 1)], 120)).toBe(120);
-    expect(await h.store.messageReacts(1, 9)).toBeNull();
-    expect(await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 1, 2)], 0)).toBe(120);
-    expect(await h.store.applyReactChanges(1, [], 100)).toBe(120); // the cursor never moves back
-    await h.reopen();
-    expect(await h.store.eventCursor(1)).toBe(120);
-  });
-
-  it('a history set replaces older rows, keeps newer ones, and later changes at or below it are ignored', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 42), msg(1, 43)], 43);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 1, 3), add(42, 'huy', 'wow', 1, 12)], 0);
-    await h.store.applyReactSnapshots(1, [
-      { seq: 42, rev: 10, rows: [{ userId: 'tom', reactKey: 'heart', count: 4 }, { userId: 'an', reactKey: 'laugh', count: 2 }] },
-      { seq: 99, rev: 10, rows: [{ userId: 'tom', reactKey: 'heart', count: 4 }] },
-    ]);
-    expect(await h.store.messageReacts(1, 42)).toEqual({
-      rows: [
-        { userId: 'an', reactKey: 'laugh', count: 2, rev: 10 },
-        { userId: 'huy', reactKey: 'wow', count: 1, rev: 12 },
-        { userId: 'tom', reactKey: 'heart', count: 4, rev: 10 },
-      ],
-      reactionRev: 12,
-      baseRev: 10,
-      playedRev: 0,
-    });
-    await h.store.applyReactChanges(1, [add(42, 'an', 'heart', 1, 9)], 0);
-    await h.store.applyReactSnapshots(1, [{ seq: 42, rev: 8, rows: [] }]);
-    expect(await counts(h, 42)).toEqual(['an laugh 2', 'huy wow 1', 'tom heart 4']);
     expect(await h.store.messageReacts(1, 99)).toBeNull();
-  });
-
-  it('a history set does not bring back a member who cleared after it', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 42)], 42);
-    await h.store.applyReactChanges(1, [clear(42, 'tom', 11)], 0);
-    await h.store.applyReactSnapshots(1, [{ seq: 42, rev: 10, rows: [{ userId: 'tom', reactKey: 'heart', count: 4 }] }]);
-    expect(await counts(h, 42)).toEqual([]);
-  });
-
-  it('rejects a set with no taps or an empty react key', async () => {
-    const h = await setup();
-    await h.append(1, [msg(1, 42)], 42);
-    await expect(h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 0, 1)], 0)).rejects.toThrow();
-    await expect(h.store.applyReactChanges(1, [add(42, 'tom', '', 1, 1)], 0)).rejects.toThrow();
   });
 
   // reaction_played_rev: the revision the receiver has already played. A message's first copy sets it to the
@@ -334,7 +202,7 @@ describe.each([
   it('first insert sets playedRev to its reactionRev', async () => {
     const h = await setup();
     await h.append(1, [wire(42, 4), msg(1, 43)], 43);
-    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, baseRev: 0, playedRev: 4 });
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, playedRev: 4 });
     expect((await h.store.messageReacts(1, 43))?.playedRev).toBe(0); // a message I sent starts at 0
     await h.reopen();
     expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(4);
@@ -370,18 +238,13 @@ describe.each([
     expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(0);
   });
 
-  it('messageReacts returns playedRev alongside the counts, untouched by reaction changes', async () => {
+  it('messageReacts returns playedRev alongside the set, untouched by a newer set', async () => {
     const h = await setup();
     await h.append(1, [wire(42, 3)], 42);
-    await h.store.applyReactChanges(1, [add(42, 'tom', 'heart', 1, 5)], 0);
-    await h.store.applyReactSnapshots(1, [{ seq: 42, rev: 6, rows: [{ userId: 'tom', reactKey: 'heart', count: 2 }] }]);
+    await h.applySets([{ convId: 1, serverId: 42, rev: 5, rows: heart(1) }]);
+    await h.applySets([{ convId: 1, serverId: 42, rev: 6, rows: heart(2) }]);
     await h.store.markReactionPlayed(1, 42, 5);
-    expect(await h.store.messageReacts(1, 42)).toEqual({
-      rows: [{ userId: 'tom', reactKey: 'heart', count: 2, rev: 6 }],
-      reactionRev: 6,
-      baseRev: 6,
-      playedRev: 5,
-    });
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: heart(2), reactionRev: 6, playedRev: 5 });
   });
 
   it('rejects an invalid played revision', async () => {

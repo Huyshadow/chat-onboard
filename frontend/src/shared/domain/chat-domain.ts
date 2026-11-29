@@ -35,10 +35,13 @@ export interface StoredMessage {
    */
   senderDeviceId?: string;
   /**
-   * The wire message's `reaction_revision` when it arrived; absent (0) for a message this device sent. Only the first
-   * stored copy uses it, as the baseline of `MessageReacts.playedRev`: reactions already there never play.
+   * The wire message's `reaction_revision` when it arrived; absent (0) for a message this device sent. The first stored
+   * copy uses it as the baseline of `MessageReacts.playedRev` (reactions already there never play). With `reactions` (a
+   * history page, F8) it is also the revision of that set.
    */
   reactionRev?: number;
+  /** A history row's full reaction set at `reactionRev` (F8, §8.8); it replaces the stored set when newer. */
+  reactions?: ReactCount[];
   /** G5: the server had already recalled it (a history page): stored blank and marked recalled, never unread. */
   recalled?: boolean;
 }
@@ -74,6 +77,19 @@ export interface SyncPage {
   readIds?: Map<number, number>;
   /** Messages recalled (G5): their stored copy loses its body and attachment in the same transaction. */
   recalls?: { convId: number; serverId: number }[];
+  /**
+   * Reaction sets (F8, §8.8) of `react` updates and of message updates that carry reactions: each replaces its message's
+   * rows as a whole when `rev` is newer than the stored `reaction_rev`, and is skipped when it is not or when the message
+   * is not stored here (history brings it later). Written after the page's messages, in the same transaction.
+   */
+  reactSets?: ReactSet[];
+}
+
+/** A reaction set the store kept: the engine tells the Page about it after the commit (`reactsSaved`). */
+export interface ReactSaved {
+  convId: number;
+  serverId: number;
+  rev: number;
 }
 
 /** One member's `conv_receipts` row. My own row holds my `readId`. `delivered` and `read` only go up. */
@@ -142,37 +158,27 @@ export type WriteOp<A = OutboxAttachment> =
   | { op: 'deleteUnsent'; clientMsgId: string }
   | { op: 'receipts'; rows: ReceiptRow[] };
 
-/** One member's count of one react on a message; `rev` is the message revision that last set it. */
+/** One member's count (≥ 1) of one react on a message; `message_reacts` (ERD) has no per-row rev. */
 export interface ReactCount {
   userId: string;
   reactKey: string;
   count: number;
-  rev: number;
 }
 
-/** A message's reactions as stored: counts without the clear markers, the newest revision seen, the last full set's revision. */
+/** A message's whole reaction set at `rev`, as a `react` update, a message update or a history row carries it (§8.8). */
+export interface ReactSet {
+  convId: number;
+  serverId: number;
+  rev: number;
+  rows: ReactCount[];
+}
+
+/** A message's reactions as stored: every member's counts and the revision of that set (`messages.reaction_rev`). */
 export interface MessageReacts {
   rows: ReactCount[];
   reactionRev: number;
-  baseRev: number;
   /** The newest revision the receiver has played (or that was already there when the message arrived); absent reads as 0. */
   playedRev?: number;
-}
-
-/**
- * One reaction change from an ACK or an EVENT. `set` stores a member's absolute count for a react; `clear` removes all of
- * that member's reacts. Applied only when `rev` is newer than the row it changes, that member's last clear on the message,
- * and the last full set loaded from a history page.
- */
-export type ReactChange =
-  | { kind: 'set'; seq: number; userId: string; reactKey: string; count: number; rev: number }
-  | { kind: 'clear'; seq: number; userId: string; rev: number };
-
-/** A message's whole reaction set at `rev`, as a history page carries it. */
-export interface ReactSnapshot {
-  seq: number;
-  rev: number;
-  rows: { userId: string; reactKey: string; count: number }[];
 }
 
 /** A member's display name, kept for the reactions dialog offline. */

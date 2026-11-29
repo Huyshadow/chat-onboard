@@ -127,7 +127,8 @@ export async function startReactionHarness(boot: E2EBootstrap): Promise<void> {
   const engine = createFrameEngine({
     actor: { userId: boot.userId, deviceId: boot.deviceId },
     server,
-    store: writeThrough(createFrameStore(), durable, log),
+    // v10: the IndexedDB store no longer keeps MR-1 event cursors or changes; this seam goes with the op engine (v1/4 Task 6).
+    store: createFrameStore(),
     clock: { now: () => performance.now(), schedule: realScheduler },
     random: Math.random,
     convIds: boot.conversations.map(toLocal),

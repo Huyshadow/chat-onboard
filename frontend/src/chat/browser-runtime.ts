@@ -1,5 +1,5 @@
 import type { Logger } from '../platform/logger';
-import { conversationRecordOf, conversationTitleOf, type ReactRecord, type StoredMessage } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type MessageReacts, type ReactRecord, type StoredMessage } from '../shared/domain/chat-domain';
 import type { OutboxEntry } from './application/persistence';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE } from '../shared/limits';
@@ -16,7 +16,7 @@ import { createBlobSourceRegistry, type BlobSourceRegistry } from './adapters/st
 import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
 import { openIndexedDbStore, type IndexedDbStore } from './adapters/storage/indexeddb-store';
 import type { FromChat } from './adapters/port/port-protocol';
-import { rowsOf, type MessageReacts } from './application/react-rows';
+import { rowKey, type MessageReacts as EngineReacts } from './application/react-rows';
 import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
@@ -116,9 +116,15 @@ const reactViewOf = (r: ReactRecord) => ({ id: r.reactId, key: r.reactKey });
 const byClientMsgId = (a: OutboxEntry, b: OutboxEntry) =>
   a.clientMsgId.length - b.clientMsgId.length || (a.clientMsgId < b.clientMsgId ? -1 : a.clientMsgId > b.clientMsgId ? 1 : 0);
 
+/** The stored set in the MR-1 engine's shape (it goes with the op engine, v1/4 Task 6): every row at the set's revision. */
+const toEngineReacts = (r: MessageReacts): EngineReacts => ({
+  rows: new Map(r.rows.map((x) => [rowKey(x.userId, x.reactKey), { ...x, rev: r.reactionRev }])),
+  cleared: new Map(), baseRev: r.reactionRev, reactionRev: r.reactionRev, playedRev: r.playedRev ?? 0, bigRev: 0,
+});
+
 function mapSent(m: StoredMessage, stored?: MessageReacts): ChatViewMessage {
   const a = m.attachment;
-  const rows = stored ? rowsOf(stored) : [];
+  const rows = stored?.rows ?? [];
   return {
     key: m.clientMsgId ?? `${m.convId}:${m.serverId}`, convId: m.convId, seq: m.serverId, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
     attachment: a ? { mediaId: a.mediaId, name: a.name, size: a.size, kind: attachmentKind(a.mime) } : null,
@@ -183,7 +189,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     if (!reacts || reacts.size === 0) return;
     const frames = h.resources?.frames;
     if (frames) {
-      for (const [seq, r] of reacts) frames.restore(String(convId), seq, r);
+      for (const [seq, r] of reacts) frames.restore(String(convId), seq, toEngineReacts(r));
       return;
     }
     const held = h.heldReacts.get(convId) ?? new Map<number, MessageReacts>();
