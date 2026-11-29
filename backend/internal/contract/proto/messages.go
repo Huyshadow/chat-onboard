@@ -120,7 +120,7 @@ type SendBatchMsg struct {
 
 // AckItem is the verdict on one message of a batch, in the batch's order.
 //   - ok: saved now. dup: saved before (a resend); the fields are the ORIGINAL's. Both carry the
-//     server_id, the message's server_msg_id/ts/event_seq, and where it landed in the SENDER's
+//     server_id, the message's server_msg_id/ts, and where it landed in the SENDER's
 //     update log (pts, pts_count 1; 0 when those log rows were pruned).
 //   - rejected: refused on its own, final; Code says why (id_reused, not_allowed,
 //     attachment_unusable, forbidden, bad_request, user_disabled, device_revoked).
@@ -131,7 +131,6 @@ type AckItem struct {
 	ServerMsgID string `json:"server_msg_id,omitempty"`
 	ServerID    int64  `json:"server_id,omitempty"`
 	TS          int64  `json:"ts,omitempty"`
-	EventSeq    int64  `json:"event_seq,omitempty"`
 	Pts         int64  `json:"pts,omitempty"`
 	PtsCount    int64  `json:"pts_count,omitempty"`
 }
@@ -198,15 +197,9 @@ type Message struct {
 	// base64 in JSON.
 	Sealed []byte `json:"sealed,omitempty"`
 
-	// EventSeq (ZL-M9) is the number of this message's message_created row in the conversation's
-	// observation_events log. store.Append sets it so fan-out can key the outbox row by event.
-	// Since v4 (RF-1) it is on the wire too: a client advances its event cursor past every
-	// event_seq it applies, message or frame, so a plain message never looks like a gap.
-	EventSeq int64 `json:"event_seq,omitempty"`
-
-	// The message's reacts (MR-1, v4): every member's count per react and the revision they are
-	// at. History pages carry them so a client that missed the events still shows the right
-	// counts; a client replaces its copy only when ReactionRevision is newer.
+	// The message's reacts: every member's count per react and the revision they are at. History
+	// and too_far rows carry them (F8); a client replaces its copy only when ReactionRevision is
+	// newer.
 	Reactions        []MessageReactMsg `json:"reactions,omitempty"`
 	ReactionRevision int64             `json:"reaction_revision,string,omitempty"`
 }

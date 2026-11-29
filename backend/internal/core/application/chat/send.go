@@ -31,7 +31,6 @@ type AckItem struct {
 	ServerMsgID string
 	ServerID    int64
 	TS          int64
-	EventSeq    int64
 	Pts         int64
 	PtsCount    int64
 }
@@ -197,7 +196,7 @@ func (s *SendBatchService) Execute(ctx context.Context, cmd SendBatchCommand) (S
 			continue
 		}
 		own := it.Msg.Pts[cmd.Caller.User]
-		ack.ServerMsgID, ack.ServerID, ack.TS, ack.EventSeq = it.Msg.ServerMsgID, it.Msg.ServerID, it.Msg.TS, it.Msg.EventSeq
+		ack.ServerMsgID, ack.ServerID, ack.TS = it.Msg.ServerMsgID, it.Msg.ServerID, it.Msg.TS
 		ack.Pts, ack.PtsCount = own.Pts, own.PtsCount
 		deliver = append(deliver, it.Msg)
 	}

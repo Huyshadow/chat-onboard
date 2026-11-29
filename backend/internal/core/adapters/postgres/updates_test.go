@@ -12,10 +12,8 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
-	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -228,7 +226,7 @@ func TestAppendUpdatesRangePerUser(t *testing.T) {
 	tx, err := st.pgx.Begin(ctx)
 	must(t, err)
 	defer tx.Rollback(ctx)
-	got, err := appendUpdates(ctx, tx, UpdateMessage, 7006, 5, []string{"pts-zed", "pts-amy", "pts-zed"}, 3)
+	got, err := appendUpdates(ctx, tx, UpdateMessage, 7006, 5, []string{"pts-zed", "pts-amy", "pts-zed"}, 3, 0)
 	must(t, err)
 	must(t, tx.Commit(ctx))
 	if len(got) != 2 || got["pts-amy"] != (chat.UserPts{Pts: 3, PtsCount: 3}) || got["pts-zed"] != (chat.UserPts{Pts: 3, PtsCount: 3}) {
@@ -420,7 +418,6 @@ func TestNoDeadlockMixedTx(t *testing.T) {
 	for c, ms := range members {
 		addMembers(t, st, c, ms...)
 	}
-	reacts := appreaction.NewService(appreaction.Deps{Store: NewFrames(st.Pool)})
 	next := map[int64]*atomic.Int64{}
 	for _, c := range convs {
 		next[c] = &atomic.Int64{}
@@ -455,11 +452,9 @@ func TestNoDeadlockMixedTx(t *testing.T) {
 					if _, _, err := st.Append(ctx, rc); err != nil && !errors.Is(err, chat.ErrNotAllowed) {
 						errs <- fmt.Errorf("recall w%d r%d: %w", w, r, err)
 					}
-				case 1: // react to it (message row lock + event counter)
-					if _, err := reacts.Apply(ctx, reaction.Actor{User: ms[(w+r+1)%len(ms)], Device: "pc"},
-						reaction.ReactOp{Kind: reaction.OpAdd, OpID: fmt.Sprintf("dl-op-%d-%d", w, r), Conv: conv, Seq: sid,
-							ReactID: appreaction.ReactLike, Delta: 1}); err != nil {
-						errs <- fmt.Errorf("react w%d r%d: %w", w, r, err)
+				case 1: // my own READ (conv_members row, then user_pts): the mix gets react batches in Task 1
+					if _, _, err := st.AppendRead(ctx, ms[(w+r+1)%len(ms)], conv, sid, time.Now()); err != nil {
+						errs <- fmt.Errorf("read w%d r%d: %w", w, r, err)
 					}
 				case 2: // a membership change touching another overlap set
 					extra := users[(w+r)%len(users)]

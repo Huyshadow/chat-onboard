@@ -27,7 +27,7 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		// v6 (v1/2): SEND_BATCH (27) and ACK_BATCH (28) replace SEND and ACK; no dev_seq/inc.
 		{"send batch", 27, &proto.SendBatchMsg{}, `{"conv_id":7,"items":[{"client_msg_id":"c-1","body":"hello"},{"client_msg_id":"c-2","body":"file","attachment":{"media_id":"m-1","name":"a.txt","size":3,"mime":"text/plain","sha256":"abc"}},{"client_msg_id":"c-4","body":"","sealed":"AAH/"}]}`},
 		{"send batch recall", 27, &proto.SendBatchMsg{}, `{"conv_id":7,"items":[{"client_msg_id":"c-3","body":"","kind":"recall","ref_seq":1}]}`},
-		{"ack batch", 28, &proto.AckBatchMsg{}, `{"conv_id":7,"items":[{"client_msg_id":"c-1","status":"ok","server_msg_id":"s-1","server_id":1,"ts":1762230000123,"event_seq":9,"pts":41,"pts_count":1},{"client_msg_id":"c-2","status":"dup","server_msg_id":"s-0","ts":1762230000100,"pts":40,"pts_count":1},{"client_msg_id":"c-4","status":"rejected","code":"id_reused"}]}`},
+		{"ack batch", 28, &proto.AckBatchMsg{}, `{"conv_id":7,"items":[{"client_msg_id":"c-1","status":"ok","server_msg_id":"s-1","server_id":1,"ts":1762230000123,"pts":41,"pts_count":1},{"client_msg_id":"c-2","status":"dup","server_msg_id":"s-0","ts":1762230000100,"pts":40,"pts_count":1},{"client_msg_id":"c-4","status":"rejected","code":"id_reused"}]}`},
 		{"ack batch rate limited", 28, &proto.AckBatchMsg{}, `{"conv_id":7,"status":"rate_limited","retry_after_ms":50}`},
 		{"ack batch retry", 28, &proto.AckBatchMsg{}, `{"conv_id":7,"status":"retry"}`},
 		{"timestamp", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
@@ -55,7 +55,7 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"event sync", 21, &proto.EventSyncMsg{}, `{"conversation_id":"7","after_event_seq":"4","through_event_seq":"40","limit":50}`},
 		{"event sync result", 22, &proto.EventSyncResultMsg{}, `{"conversation_id":"7","events":[{"conversation_id":"7","event_seq":"5","kind":"message_created","message_seq":"5","actor_user_id":"bob","actor_device_id":"laptop","op_id":"c-5","react_key":null,"count":"0","revision":"0","is_noop":false}],"high_water":"40","has_more":true}`},
 		{"event sync result pruned", 22, &proto.EventSyncResultMsg{}, `{"conversation_id":"7","events":[],"high_water":"40","pruned_through":"39"}`},
-		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123,"event_seq":12,"reactions":[{"user_id":"alice","react_key":"heart","count":"2"}],"reaction_revision":"9"}`},
+		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123,"reactions":[{"user_id":"alice","react_key":"heart","count":"2"}],"reaction_revision":"9"}`},
 		// v5 (v1/1): pushes are MSG_BATCH; SYNC_NEEDED.
 		{"msg batch", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":41,"pts_count":1,"kind":"message","conv_id":7,"server_id":3,"message":{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123}},{"pts":42,"pts_count":1,"kind":"recall","conv_id":7,"server_id":4,"message":{"conv_id":7,"server_id":4,"server_msg_id":"s-4","sender":"alice","sender_device":"phone","body":"","ts":1762230000124,"kind":"recall","ref_seq":3}}]}`},
 		{"sync needed", 26, &proto.SyncNeededMsg{}, `{"pts":45}`},

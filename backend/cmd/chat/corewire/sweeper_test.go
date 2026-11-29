@@ -15,10 +15,8 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
-	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/domain/conversation"
-	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -271,38 +269,78 @@ func TestPollingRecoversWithoutCommitNotifications(t *testing.T) {
 	testenv.Eventually(t, time.Second, "orphan removed", func() bool { return outboxCount(t, pg) == 0 })
 }
 
-// TestSweeperDeliversReactEventAsEvent (MR-1): when a react op's fast path never ran, the sweeper
-// finds its outbox row and publishes it as an EVENT, not as the message it is about.
-func TestSweeperDeliversReactEventAsEvent(t *testing.T) {
-	st, sw, pg, ch := relayFixture(t, 1, 0)
+// TestSweeperRedeliversMessageAfterCoreKill (G8, v1/4: the outbox is keyed by server_id, kind,
+// rev): a core killed between COMMIT and fan-out leaves the message row; the sweeper delivers it
+// once, to every member but the sender, at the pts the commit wrote for that member.
+func TestSweeperRedeliversMessageAfterCoreKill(t *testing.T) {
+	_, sw, pg, ch := relayFixture(t, 1, 0)
 	ctx := context.Background()
-	// Message 1's own row goes first, so only the frame row is left.
-	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
-		t.Fatalf("first sweep = %d, %v", n, err)
-	}
-	<-ch
-	svc := appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(st)}) // no fast path
-	if d, err := svc.Apply(ctx, reaction.Actor{User: "alice", Device: "phone"}, reaction.ReactOp{Kind: reaction.OpAdd,
-		OpID: "f1", Conv: 2, Seq: 1, ReactID: appreaction.ReactLike, Delta: 1}); err != nil || d.Code != reaction.Applied {
-		t.Fatalf("react op = %+v, %v", d, err)
+	var bobPts int64
+	if err := pg.QueryRow(ctx, `SELECT pts FROM user_updates WHERE user_id = 'bob' AND conv_id = 2 AND kind = 'message'`).Scan(&bobPts); err != nil {
+		t.Fatal(err)
 	}
 	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
-		t.Fatalf("frame sweep = %d, %v", n, err)
+		t.Fatalf("sweep = %d, %v; want 1", n, err)
 	}
-	var env proto.Envelope
 	select {
 	case m := <-ch:
+		var env proto.Envelope
 		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil {
 			t.Fatal(err)
 		}
+		if env.Msg.ServerID != 1 || env.Kind != proto.UpdateMessage || len(env.Targets) != 1 ||
+			env.Targets[0].User != "bob" || env.Targets[0].Pts != bobPts {
+			t.Fatalf("envelope = %+v, want message 1 for bob at pts %d", env, bobPts)
+		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("the sweeper published nothing for the frame row")
+		t.Fatal("the sweeper published nothing for the message row")
 	}
-	if env.Event == nil || env.Event.OpID != "f1" || env.Event.EventSeq != 2 || env.Event.Kind != proto.EventReactionAdded || env.Event.Count != 1 ||
-		env.Msg.ServerID != 0 || len(env.Targets) != 1 || env.Targets[0].User != "bob" {
-		t.Fatalf("envelope = %+v (event %+v), want the frame event for bob only", env, env.Event)
+	if n, _ := sw.SweepOnce(ctx); n != 0 || outboxCount(t, pg) != 0 {
+		t.Fatalf("a delivered row stayed: swept again %d, outbox %d", n, outboxCount(t, pg))
+	}
+}
+
+// TestSweeperRedeliversReactAfterCoreKill (G8): the same for a react row. The react batch's
+// commit wrote one `react` update per member at rev 1 and an outbox row keyed by that rev; the
+// sweeper reads each member's pts from user_updates (conv_id, server_id, kind, rev) and pushes the
+// update to every member device, the tapping member's other devices included.
+func TestSweeperRedeliversReactAfterCoreKill(t *testing.T) {
+	_, sw, pg, ch := relayFixture(t, 1, 0)
+	ctx := context.Background()
+	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("message sweep = %d, %v", n, err)
+	}
+	<-ch
+	// What a react batch's tx leaves behind, written by hand: this task has no ApplyBatch yet.
+	for i, u := range []string{"alice", "bob", "carol"} {
+		if _, err := pg.Exec(ctx, `INSERT INTO user_updates (user_id, pts, pts_count, kind, conv_id, server_id, rev)
+		                           VALUES ($1, $2, 1, 'react', 2, 1, 1)`, u, 500+i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pg.Exec(ctx, `INSERT INTO outbox (conv_id, server_id, kind, rev) VALUES (2, 1, 'react', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("react sweep = %d, %v; want 1", n, err)
+	}
+	select {
+	case m := <-ch:
+		var env proto.Envelope
+		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Update == nil || env.Update.Kind != proto.UpdateReact || env.Update.ServerID != 1 || env.Update.ConvID != 2 ||
+			env.Msg.ServerID != 0 || len(env.Targets) != 1 || env.Targets[0].User != "bob" || env.Targets[0].Pts != 501 {
+			t.Fatalf("envelope = %+v (update %+v), want the react update for bob at pts 501", env, env.Update)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the sweeper published nothing for the react row")
 	}
 	if outboxCount(t, pg) != 0 {
-		t.Fatal("frame row left in the outbox")
+		t.Fatal("react row left in the outbox")
+	}
+	if n, _ := sw.SweepOnce(ctx); n != 0 {
+		t.Fatalf("a delivered react row was swept again (%d)", n)
 	}
 }

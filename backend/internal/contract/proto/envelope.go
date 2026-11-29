@@ -20,7 +20,7 @@ const (
 
 // Target is one device that should receive a message. Pts and PtsCount (v5) are where the
 // message landed in THIS target's user's log: the CS pushes it to the device as an Update at that
-// pts. They are 0 for a receipt or a react event, which are not in the log.
+// pts. They are 0 for a receipt, which is not in the log.
 type Target struct {
 	User     string `json:"user"`
 	Device   string `json:"device"`
@@ -38,7 +38,6 @@ type Envelope struct {
 	Msg     Message     `json:"msg"`
 	Kind    string      `json:"kind,omitempty"`
 	Receipt *ReceiptMsg `json:"receipt,omitempty"` // ZL-M4: set instead of Msg for a RECEIPT
-	Event   *EventMsg   `json:"event,omitempty"`   // MR-1: set instead of Msg for a react EVENT (v4 sockets)
 	Update  *Update     `json:"update,omitempty"`  // v1/3: set instead of Msg for a log update with no message (my READ); each target's pts is its own
 	Trace   string      `json:"trace,omitempty"`   // ZL-M7 A19: the SEND's traceparent, so the delivering CS can log it
 }

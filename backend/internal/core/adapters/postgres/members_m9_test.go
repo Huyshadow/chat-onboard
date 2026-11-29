@@ -38,11 +38,10 @@ func wipeConvs(t *testing.T, st fixture, convs ...int64) func() {
 			for _, q := range []string{
 				`DELETE FROM outbox WHERE conv_id = $1`,
 				`DELETE FROM user_updates WHERE conv_id = $1`,
-				`DELETE FROM observation_events WHERE conv_id = $1`, // references messages
-				`DELETE FROM message_reactions WHERE conv_id = $1`,  // references messages
+				`DELETE FROM react_ops WHERE conv_id = $1`,
+				`DELETE FROM message_reactions WHERE conv_id = $1`, // references messages
 				`DELETE FROM messages WHERE conv_id = $1`,
 				`DELETE FROM conv_members WHERE conv_id = $1`,
-				`DELETE FROM conv_event_counter WHERE conv_id = $1`,
 				`DELETE FROM conversations WHERE conv_id = $1`,
 			} {
 				if _, err := st.pgx.Exec(ctx, q, c); err != nil {
@@ -75,7 +74,7 @@ func wantGroupFull(t *testing.T, err error) {
 }
 
 // TestAppendRegistersConversation: the first message of a conversation that nobody registered
-// creates its conversations row and its event counter, so the messages foreign key holds.
+// creates its conversations row, so the messages foreign key holds.
 func TestAppendRegistersConversation(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
@@ -88,12 +87,7 @@ func TestAppendRegistersConversation(t *testing.T) {
 	if n := count(t, st, `SELECT count(*) FROM conversations WHERE conv_id = 4242 AND kind = 'group'`); n != 1 {
 		t.Fatalf("conversations rows for 4242 = %d, want 1", n)
 	}
-	// The counter row exists (register made it at 1) and the send's message_created event took
-	// number 1, so it now reads 2.
-	if n := count(t, st, `SELECT count(*) FROM conv_event_counter WHERE conv_id = 4242 AND next_event_seq = 2`); n != 1 {
-		t.Fatalf("conv_event_counter rows for 4242 with next_event_seq 2 = %d, want 1", n)
-	}
-	// A second message must find both rows and not fail on them.
+	// A second message must find the row and not fail on it.
 	m2 := sendAs(m.SenderUser, "phone", "c-2", 2)
 	m2.ConvID, m2.Partition = 4242, int(4242%16)
 	if _, _, err := st.Append(ctx, m2); err != nil {
@@ -105,7 +99,7 @@ func TestAppendRegistersConversation(t *testing.T) {
 }
 
 // TestMemberInsertRegisters: members come from raw SQL (load, sim, tests), so the insert itself
-// registers the user and the conversation (with its counter).
+// registers the user and the conversation.
 func TestMemberInsertRegisters(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
@@ -119,9 +113,6 @@ func TestMemberInsertRegisters(t *testing.T) {
 	}
 	if n := count(t, st, `SELECT count(*) FROM conversations WHERE conv_id = 4343`); n != 1 {
 		t.Fatalf("conversations rows for 4343 = %d, want 1", n)
-	}
-	if n := count(t, st, `SELECT count(*) FROM conv_event_counter WHERE conv_id = 4343 AND next_event_seq = 1`); n != 1 {
-		t.Fatalf("conv_event_counter rows for 4343 = %d, want 1", n)
 	}
 }
 

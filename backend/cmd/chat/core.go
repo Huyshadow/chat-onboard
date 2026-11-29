@@ -196,7 +196,6 @@ func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, me
 		wg.Go(func() { corewire.ListenOutbox(ctx, st, sweeper, nil) })
 	}
 	wg.Go(func() { sweeper.Run(ctx) })
-	wg.Go(func() { corewire.NewEventPruner(st).Run(ctx) })
 	wg.Go(func() { corewire.NewUpdatePruner(st).Run(ctx) }) // v1 update-log retention, hourly (F6)
 	return &wg
 }

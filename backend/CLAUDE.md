@@ -53,11 +53,11 @@ deploy/, scripts/, migrations/ local infrastructure and operations
 - `postgres.Messages.AppendBatch` (and `Append`, a batch of one) is one transaction, in this order:
   register (user/device rows; refuses a disabled user or revoked device) → per-item dedupe (dup /
   rejected id_reused) → recall lock (a recall is alone in its batch) → epoch fencing → per message:
-  insert at contiguous server_ids, recall blank/audit, `message_created` event, outbox insert
-  (keyed by `event_seq`), optional notify → conversations row FOR SHARE + active members → ONE pts
+  insert at contiguous server_ids, recall blank/audit, outbox insert (keyed
+  `(conv_id, server_id, kind, rev 0)`; no event row since v1/4), optional notify → conversations row FOR SHARE + active members → ONE pts
   range per member (`appendUpdates(count = n)`: `user_pts` rows locked sorted, LAST before COMMIT).
   No dev_seq (v1/2). ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
-- The outbox is keyed `(conv_id, event_seq)` and swept with a lease: `ClaimStale` stamps
+- The outbox is keyed `(conv_id, server_id, kind, rev)` (message, recall or react rows) and swept with a lease: `ClaimStale` stamps
   `locked_until` and `lock_token`, runs fan-out with no transaction open, and deletes or backs off
   only `WHERE lock_token = $token`. An expired lease is claimed again, so delivery stays at-least-once.
 - Postgres is the source of truth. Fast fan-out may duplicate or fail; the durable outbox must

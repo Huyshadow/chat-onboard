@@ -126,8 +126,8 @@ func TestDoneOutboxDeletesOnlyThatRow(t *testing.T) {
 	if count() != 2 {
 		t.Fatalf("outbox has %d rows after two appends, want 2", count())
 	}
-	must(t, st.DoneOutbox(ctx, 1, 1))
-	must(t, st.DoneOutbox(ctx, 1, 1))
+	must(t, st.DoneOutbox(ctx, 1, 1, "message", 0))
+	must(t, st.DoneOutbox(ctx, 1, 1, "message", 0))
 	if count() != 1 {
 		t.Fatalf("outbox has %d rows after DoneOutbox(1,1), want 1", count())
 	}
@@ -164,7 +164,7 @@ func TestDeleteOutbox(t *testing.T) {
 	put(t, st, 1, 1)
 	put(t, st, 1, 2)
 	put(t, st, 17, 1)
-	del := []OutboxKey{{1, 1}, {17, 1}}
+	del := []OutboxRow{{1, 1, "message", 0}, {17, 1, "message", 0}}
 	if err := st.DeleteOutbox(ctx, del); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestDeleteOutbox(t *testing.T) {
 		t.Fatalf("empty delete: %v", err)
 	}
 	got, _ := outboxPartition(st, 1, 10)
-	if fmt.Sprint(got) != fmt.Sprint([]OutboxKey{{1, 2}}) {
+	if fmt.Sprint(got) != fmt.Sprint([]OutboxRow{{1, 2, "message", 0}}) {
 		t.Fatalf("left = %v, want [{1 2}]", got)
 	}
 	if n, err := st.OutboxSize(ctx); err != nil || n != 1 {
@@ -201,7 +201,7 @@ func TestOutboxCompletionBatchesWrites(t *testing.T) {
 	before := st.pgx.Stat().AcquireCount()
 	b := NewOutboxBatcher(st.Pool)
 	for i := int64(1); i <= 100; i++ {
-		if err := b.Enqueue(context.Background(), 1, i); err != nil {
+		if err := b.Enqueue(context.Background(), 1, i, "message", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +210,7 @@ func TestOutboxCompletionBatchesWrites(t *testing.T) {
 		t.Fatalf("cleanup used %d separate acquisitions for 100 messages", acquired)
 	}
 	rows, err := outboxPartition(st, 1, 200)
-	if err != nil || len(rows) != 1 || rows[0].EventSeq != 101 {
+	if err != nil || len(rows) != 1 || rows[0].ServerID != 101 {
 		t.Fatalf("uncompleted outbox row lost: %+v %v", rows, err)
 	}
 	otherRows, err := outboxPartition(st, 2, 10)
@@ -231,12 +231,12 @@ func TestOutboxCompletionCancellationAndClose(t *testing.T) {
 	b := NewOutboxBatcher(st.Pool)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := b.Enqueue(ctx, 1, 1); err == nil {
+	if err := b.Enqueue(ctx, 1, 1, "message", 0); err == nil {
 		t.Fatal("cancelled cleanup accepted")
 	}
 	b.Close()
 	b.Close()
-	if err := b.Enqueue(context.Background(), 1, 1); err == nil {
+	if err := b.Enqueue(context.Background(), 1, 1, "message", 0); err == nil {
 		t.Fatal("closed worker accepted cleanup")
 	}
 	rows, err := outboxPartition(st, 1, 10)
@@ -260,7 +260,7 @@ func TestOutboxCompletionFailureKeepsDurableRows(t *testing.T) {
 	defer pg.Close(context.Background())
 	st.Close()
 	b := NewOutboxBatcher(st.Pool)
-	if err := b.Enqueue(context.Background(), 1, 1); err != nil {
+	if err := b.Enqueue(context.Background(), 1, 1, "message", 0); err != nil {
 		t.Fatal(err)
 	}
 	b.Close()
@@ -287,7 +287,7 @@ func TestOutboxCompletionConcurrentClose(t *testing.T) {
 	accepted := map[int64]bool{}
 	for i := 1; i <= total; i++ {
 		wg.Go(func() {
-			if b.Enqueue(context.Background(), 1, int64(i)) == nil {
+			if b.Enqueue(context.Background(), 1, int64(i), "message", 0) == nil {
 				mu.Lock()
 				accepted[int64(i)] = true
 				mu.Unlock()
@@ -304,8 +304,8 @@ func TestOutboxCompletionConcurrentClose(t *testing.T) {
 		t.Fatalf("remaining %d accepted %d", len(rows), len(accepted))
 	}
 	for _, row := range rows {
-		if accepted[row.EventSeq] {
-			t.Fatalf("accepted hint %d was not drained", row.EventSeq)
+		if accepted[row.ServerID] {
+			t.Fatalf("accepted hint %d was not drained", row.ServerID)
 		}
 	}
 }
@@ -320,15 +320,15 @@ func TestOutboxCompletionOverflowFallsBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b := &OutboxBatcher{p: st.Pool, queue: make(chan OutboxKey, 1)}
-	if err := b.Enqueue(context.Background(), 1, 1); err != nil {
+	b := &OutboxBatcher{p: st.Pool, queue: make(chan OutboxRow, 1)}
+	if err := b.Enqueue(context.Background(), 1, 1, "message", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Enqueue(context.Background(), 1, 2); err != nil {
+	if err := b.Enqueue(context.Background(), 1, 2, "message", 0); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := outboxPartition(st, 1, 10)
-	if err != nil || len(rows) != 1 || rows[0].EventSeq != 1 {
+	if err != nil || len(rows) != 1 || rows[0].ServerID != 1 {
 		t.Fatalf("overflow fallback lost queued work: %+v %v", rows, err)
 	}
 }
@@ -345,7 +345,7 @@ func TestOutboxCompletionTimerFlushesWhileOpen(t *testing.T) {
 	}
 	b := NewOutboxBatcher(st.Pool)
 	t.Cleanup(b.Close)
-	if err := b.Enqueue(context.Background(), 1, 1); err != nil {
+	if err := b.Enqueue(context.Background(), 1, 1, "message", 0); err != nil {
 		t.Fatal(err)
 	}
 	testenv.Eventually(t, 5*time.Second, "timer cleanup before Close", func() bool {
@@ -353,7 +353,7 @@ func TestOutboxCompletionTimerFlushesWhileOpen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(rows) == 1 && rows[0].EventSeq == 2
+		return len(rows) == 1 && rows[0].ServerID == 2
 	})
 }
 
@@ -367,11 +367,11 @@ func TestOutboxCompletionThresholdFlushesWithoutTick(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b := &OutboxBatcher{p: st.Pool, queue: make(chan OutboxKey, 1024), stop: make(chan struct{}), done: make(chan struct{})}
+	b := &OutboxBatcher{p: st.Pool, queue: make(chan OutboxRow, 1024), stop: make(chan struct{}), done: make(chan struct{})}
 	go b.run(nil)
 	t.Cleanup(b.Close)
 	for i := int64(1); i <= 128; i++ {
-		if err := b.Enqueue(context.Background(), 1, i); err != nil {
+		if err := b.Enqueue(context.Background(), 1, i, "message", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -380,7 +380,7 @@ func TestOutboxCompletionThresholdFlushesWithoutTick(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(rows) == 1 && rows[0].EventSeq == 129
+		return len(rows) == 1 && rows[0].ServerID == 129
 	})
 }
 
@@ -511,34 +511,35 @@ func TestHotQueriesUseTheirIndex(t *testing.T) {
 	}
 }
 
-// TestEnqueueClearsByEventSeq: a completion names the outbox row by its event_seq. Row (1, seq 1)
-// is re-keyed to event_seq 9, so Enqueue(1, 9) clears it while Enqueue(1, 1), which names the
-// message's seq, clears nothing.
-func TestEnqueueClearsByEventSeq(t *testing.T) {
+// TestEnqueueClearsByKindAndRev: a completion names the outbox row by its whole key. The react
+// row (1, 1, react, rev 2) is cleared by Enqueue(1, 1, "react", 2) only: the same message and kind
+// at another rev, or the message's own row (kind message), clear nothing.
+func TestEnqueueClearsByKindAndRev(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	st.SkipNotify = true
 	if _, _, err := st.Append(ctx, msg(1, 1, "evkey-1")); err != nil {
 		t.Fatal(err)
 	}
-	exec(t, `UPDATE outbox SET event_seq = 9`)
+	exec(t, `INSERT INTO outbox (conv_id, server_id, kind, rev) VALUES (1, 1, 'react', 2)`)
 
 	b := NewOutboxBatcher(st.Pool)
-	if err := b.Enqueue(ctx, 1, 1); err != nil {
+	if err := b.Enqueue(ctx, 1, 1, "react", 3); err != nil {
 		t.Fatal(err)
 	}
 	b.Close()
-	if n, err := st.OutboxSize(ctx); err != nil || n != 1 {
-		t.Fatalf("OutboxSize after a completion for the wrong event_seq = %d (err %v), want 1", n, err)
+	if n, err := st.OutboxSize(ctx); err != nil || n != 2 {
+		t.Fatalf("OutboxSize after a completion for the wrong rev = %d (err %v), want 2", n, err)
 	}
 
 	b = NewOutboxBatcher(st.Pool)
-	if err := b.Enqueue(ctx, 1, 9); err != nil {
+	if err := b.Enqueue(ctx, 1, 1, "react", 2); err != nil {
 		t.Fatal(err)
 	}
 	b.Close()
-	if n, err := st.OutboxSize(ctx); err != nil || n != 0 {
-		t.Fatalf("OutboxSize after Enqueue(1, 9) = %d (err %v), want 0", n, err)
+	left, err := outboxPartition(st, 1, 10)
+	if err != nil || fmt.Sprint(left) != fmt.Sprint([]OutboxRow{{1, 1, "message", 0}}) {
+		t.Fatalf("outbox after Enqueue(1, 1, react, 2) = %v (err %v), want only the message row", left, err)
 	}
 }
 

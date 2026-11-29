@@ -80,19 +80,19 @@ func exec(t *testing.T, sql string) {
 	}
 }
 
-// outboxPartition lists up to limit outbox rows of partition p ordered by (conv_id, seq), without
+// outboxPartition lists up to limit outbox rows of partition p ordered by their key, without
 // row locks and ignoring attempts/next_try (they belong to the sweeper). It is what the legacy
 // store.OutboxPartition showed these tests; no production code calls that any more, so the query
 // lives with the tests.
-func outboxPartition(st fixture, p, limit int) ([]OutboxKey, error) {
+func outboxPartition(st fixture, p, limit int) ([]OutboxRow, error) {
 	rows, err := st.pgx.Query(context.Background(),
-		`SELECT conv_id, event_seq FROM outbox WHERE part = $1 ORDER BY conv_id, event_seq LIMIT $2`, p, limit)
+		`SELECT conv_id, server_id, kind, rev FROM outbox WHERE part = $1 ORDER BY conv_id, server_id, kind, rev LIMIT $2`, p, limit)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (OutboxKey, error) {
-		var k OutboxKey
-		err := r.Scan(&k.ConvID, &k.EventSeq)
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (OutboxRow, error) {
+		var k OutboxRow
+		err := r.Scan(&k.ConvID, &k.ServerID, &k.Kind, &k.Rev)
 		return k, err
 	})
 }

@@ -124,7 +124,7 @@ func AckBatchToContract(res appchat.SendBatchResult) proto.AckBatchMsg {
 	out := proto.AckBatchMsg{ConvID: res.ConvID, Items: make([]proto.AckItem, len(res.Items))}
 	for i, it := range res.Items {
 		out.Items[i] = proto.AckItem{ClientMsgID: it.ClientMsgID, Status: string(it.Status), Code: it.Code,
-			ServerMsgID: it.ServerMsgID, ServerID: it.ServerID, TS: it.TS, EventSeq: it.EventSeq, Pts: it.Pts, PtsCount: it.PtsCount}
+			ServerMsgID: it.ServerMsgID, ServerID: it.ServerID, TS: it.TS, Pts: it.Pts, PtsCount: it.PtsCount}
 	}
 	return out
 }
@@ -134,7 +134,7 @@ func ackBatchToDomain(a proto.AckBatchMsg) appchat.SendBatchResult {
 	out := appchat.SendBatchResult{ConvID: a.ConvID, Items: make([]appchat.AckItem, len(a.Items))}
 	for i, it := range a.Items {
 		out.Items[i] = appchat.AckItem{ClientMsgID: it.ClientMsgID, Status: chat.ItemStatus(it.Status), Code: it.Code,
-			ServerMsgID: it.ServerMsgID, ServerID: it.ServerID, TS: it.TS, EventSeq: it.EventSeq, Pts: it.Pts, PtsCount: it.PtsCount}
+			ServerMsgID: it.ServerMsgID, ServerID: it.ServerID, TS: it.TS, Pts: it.Pts, PtsCount: it.PtsCount}
 	}
 	return out
 }

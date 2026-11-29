@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/reaction"
 )
 
 type fakeMembers []string
@@ -41,9 +40,6 @@ func (f *fakePublisher) PublishMessage(_ context.Context, _ chat.Message, byNode
 	return nil
 }
 func (f *fakePublisher) PublishReceipt(context.Context, chat.ReceiptState, map[string][]Target) error {
-	return nil
-}
-func (f *fakePublisher) PublishEvent(context.Context, reaction.Event, map[string][]Target) error {
 	return nil
 }
 func (f *fakePublisher) PublishUpdate(_ context.Context, byNode map[string][]Target) error {
@@ -126,5 +122,41 @@ func TestFanoutRecallKindAndLogMembers(t *testing.T) {
 				t.Fatalf("%s/%s kind = %q, want recall", tg.User, tg.Device, tg.Update.Kind)
 			}
 		}
+	}
+}
+
+// TestDeliverReactPushesEveryDeviceAtItsOwnPts (v1/4, R5): a react update goes to every device of
+// every member in the update's pts map, the tapping member's devices included, each at its own
+// user's pts. A user with no pts (not in the log) gets nothing, and no read cursor moves.
+func TestDeliverReactPushesEveryDeviceAtItsOwnPts(t *testing.T) {
+	r := chat.ReactPush{ConvID: 7, React: chat.ReactUpdate{ServerID: 3, Rev: 5,
+		Rows: []chat.Reaction{{User: "alice", ReactKey: "like", Count: 2}},
+		Op:   &chat.ReactOpInfo{User: "alice", Device: "phone", ClientReactID: "r-1", ReactKey: "like", Op: "add", Rev: 5}},
+		Pts: map[string]chat.UserPts{"alice": {Pts: 40, PtsCount: 1}, "bob": {Pts: 5, PtsCount: 1}}}
+	rc := &fakeRecipients{}
+	pub := &fakePublisher{}
+	f := NewFanout(fakeMembers{"alice", "bob", "carol"}, rc, pub)
+	if err := f.DeliverReact(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]chat.Update{}
+	for _, ts := range pub.byNode {
+		for _, tg := range ts {
+			got[tg.User+"/"+tg.Device] = tg.Update
+		}
+	}
+	want := map[string]int64{"alice/phone": 40, "alice/laptop": 40, "bob/pc": 5}
+	if len(got) != len(want) {
+		t.Fatalf("targets = %v, want %v", got, want)
+	}
+	for dev, pts := range want {
+		u := got[dev]
+		if u.Pts != pts || u.PtsCount != 1 || u.Kind != chat.UpdateReact || u.ConvID != 7 || u.ServerID != 3 || u.Rev != 5 ||
+			u.React == nil || u.React.Op == nil || u.React.Op.ClientReactID != "r-1" || len(u.React.Rows) != 1 {
+			t.Fatalf("%s update = %+v, want the react update at pts %d", dev, u, pts)
+		}
+	}
+	if len(rc.asked) != 0 {
+		t.Fatalf("BumpAndLocate asked about %v; a react moves no read cursor", rc.asked)
 	}
 }

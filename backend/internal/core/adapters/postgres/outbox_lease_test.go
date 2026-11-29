@@ -205,22 +205,3 @@ func TestFailedPublishRecordsUnicodeError(t *testing.T) {
 		t.Fatalf("Unicode retry: attempts=%d last_error=%q unlocked=%v later=%v", attempts, lastErr, unlocked, later)
 	}
 }
-
-// TestClaimStaleSetsEventSeq: the messages ClaimStale builds carry the outbox row's event_seq, so
-// fan-out can clear the row by it. Here the row is re-keyed to event_seq 9 to prove the value
-// comes from the outbox, not from the message's seq.
-func TestClaimStaleSetsEventSeq(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	if _, _, err := st.Append(ctx, msg(1, 1, "evseq-1")); err != nil {
-		t.Fatal(err)
-	}
-	age(t, 5*time.Second)
-	exec(t, `UPDATE outbox SET event_seq = 9`)
-
-	var got []chat.Message
-	n, err := st.ClaimStale(ctx, 2*time.Second, 10, func(m chat.Message) error { got = append(got, m); return nil })
-	if err != nil || n != 1 || got[0].ServerID != 1 || got[0].EventSeq != 9 {
-		t.Fatalf("claim: n=%d err=%v got=%+v, want Seq 1 and EventSeq 9", n, err, got)
-	}
-}

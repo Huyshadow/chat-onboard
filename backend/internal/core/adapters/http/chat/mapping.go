@@ -10,14 +10,14 @@ func MessageToDomain(m proto.Message) chat.Message {
 	if m.Attachment != nil {
 		a = &chat.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}
 	}
-	return chat.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice, Body: m.Body, ClientMsgID: m.ClientMsgID, TS: m.TS, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed, EventSeq: m.EventSeq, Reactions: reactionsToDomain(m.Reactions), ReactionRevision: m.ReactionRevision}
+	return chat.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice, Body: m.Body, ClientMsgID: m.ClientMsgID, TS: m.TS, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed, Reactions: reactionsToDomain(m.Reactions), ReactionRevision: m.ReactionRevision}
 }
 func MessageToContract(m chat.Message) proto.Message {
 	var a *proto.Attachment
 	if m.Attachment != nil {
 		a = &proto.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}
 	}
-	return proto.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice, Body: m.Body, ClientMsgID: m.ClientMsgID, TS: m.TS, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed, EventSeq: m.EventSeq, Reactions: reactionsToContract(m.Reactions), ReactionRevision: m.ReactionRevision}
+	return proto.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice, Body: m.Body, ClientMsgID: m.ClientMsgID, TS: m.TS, Attachment: a, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed, Reactions: reactionsToContract(m.Reactions), ReactionRevision: m.ReactionRevision}
 }
 
 // ReceiptToContract maps one receipt cursor pair.

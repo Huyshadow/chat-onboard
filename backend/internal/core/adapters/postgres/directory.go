@@ -195,9 +195,6 @@ func (p *Pool) CreateConversation(ctx context.Context, n NewConversation) (Creat
 			return CreatedConversation{}, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO conv_event_counter (conv_id) VALUES ($1) ON CONFLICT DO NOTHING`, id); err != nil {
-		return CreatedConversation{}, err
-	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO conv_members (conv_id, user_id, role)
 		SELECT $1, u, CASE WHEN u = $2 AND $3 = 'group' THEN 'owner' ELSE 'member' END
@@ -206,7 +203,7 @@ func (p *Pool) CreateConversation(ctx context.Context, n NewConversation) (Creat
 	}
 	// v1 (spec §10 G1): every member's log gets a 'conv' update, so their other devices learn about
 	// the new conversation. Last, as appendUpdates' lock order asks (user_pts after content rows).
-	pts, err := appendUpdates(ctx, tx, UpdateConv, id, 0, everyone, 1)
+	pts, err := appendUpdates(ctx, tx, UpdateConv, id, 0, everyone, 1, 0)
 	if err != nil {
 		return CreatedConversation{}, err
 	}

@@ -344,7 +344,7 @@ func TestCoreKilledAfterCommitDeliveredOnce(t *testing.T) {
 	cl := startCluster(t,
 		func(c *corewire.Config) { c.SkipFanout = true },
 		func(c *corewire.Config) {
-			c.DoneOutbox = func(context.Context, int64, int64) error { return nil }
+			c.DoneOutbox = func(context.Context, int64, int64, string, int64) error { return nil }
 		})
 	if _, ok, err := cl.own[0].TryAcquire(ctx, conversation.PartitionOf(1)); err != nil || !ok {
 		t.Fatal("core-1 takes conv 1's partition")

@@ -184,16 +184,8 @@ func (s *Server) deliver(env proto.Envelope) {
 		}
 		return
 	}
-	if env.Event != nil {
-		for _, t := range env.Targets {
-			if sess := s.lookup(t.User, t.Device); sess != nil {
-				sess.enqueue(proto.Event, env.Event)
-			}
-		}
-		return
-	}
 	if env.Update != nil {
-		// A log update with no message (v1/3: my READ), at each target's own pts.
+		// A log update with no message (v1/3: my READ; v1/4: a react update), at each target's own pts.
 		for _, t := range env.Targets {
 			if t.Pts <= 0 {
 				continue
@@ -426,10 +418,9 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 	case proto.Send, proto.Ack:
 		// Reserved numbers since v6: messages go in SEND_BATCH, answered by ACK_BATCH.
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v6"})
-	case proto.ReactAdd, proto.ReactClear:
-		s.frameOp(ctx, sess, typ == proto.ReactClear, body)
-	case proto.EventSync:
-		s.relay(ctx, sess, "/events", &proto.EventSyncMsg{}, body, proto.EventSyncResult, &proto.EventSyncResultMsg{})
+	case proto.ReactAdd, proto.ReactClear, proto.ReactAck, proto.ReactReject, proto.Event, proto.EventSync, proto.EventSyncResult:
+		// Reserved numbers since v8 (v1/4): taps go in REACT batches, the state comes as `react` updates.
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v8"})
 	case proto.Reacts:
 		s.relay(ctx, sess, "/reacts", &struct{}{}, body, proto.ReactsResult, &proto.ReactsResultMsg{})
 	default:
@@ -614,9 +605,6 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 	}
 	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, path, req, reply); err != nil {
 		e := proto.ErrorMsg{Code: proto.CodeRetry}
-		if m, ok := req.(*proto.EventSyncMsg); ok {
-			e.ConvID = m.ConvID
-		}
 		var ce *corehttp.CallError
 		if errors.As(err, &ce) {
 			e.Code = ce.Code
@@ -626,44 +614,6 @@ func (s *Server) relay(ctx context.Context, sess *session, path string, req any,
 	}
 	if replyType != 0 {
 		sess.enqueue(replyType, reply)
-	}
-}
-
-// frameOp relays a REACT_ADD or REACT_CLEAR (MR-1) to a core and answers with the
-// core's REACT_ACK or REACT_REJECT. Like a SEND it runs on the reader goroutine, so one device's ops
-// reach the core in the order it sent them. A failure that decided nothing is an ERROR with the
-// op_id as ref: the client resends the same op, and the core's dedupe makes that safe.
-func (s *Server) frameOp(ctx context.Context, sess *session, clearAll bool, body []byte) {
-	ctx = trace.With(ctx, trace.New())
-	var in proto.ReactOpMsg
-	if err := json.Unmarshal(body, &in); err != nil {
-		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
-		return
-	}
-	if sess.frames != nil {
-		if ok, wait := sess.frames.Take(); !ok {
-			metrics.RateLimited.Add(1)
-			sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeRateLimited, Ref: in.OpID, RetryAfterMs: max(1, wait.Milliseconds())})
-			return
-		}
-	}
-	var reply proto.ReactOpReply
-	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/frames", &proto.ReactOpRequest{Clear: clearAll, Op: in}, &reply); err != nil {
-		e := proto.ErrorMsg{Code: proto.CodeRetry, Ref: in.OpID}
-		var ce *corehttp.CallError
-		if errors.As(err, &ce) {
-			e.Code = ce.Code
-		}
-		sess.enqueue(proto.Error, e)
-		return
-	}
-	switch {
-	case reply.Ack != nil:
-		sess.enqueue(proto.ReactAck, reply.Ack)
-	case reply.Reject != nil:
-		sess.enqueue(proto.ReactReject, reply.Reject)
-	default:
-		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeRetry, Ref: in.OpID})
 	}
 }
 

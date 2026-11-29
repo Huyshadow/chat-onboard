@@ -63,7 +63,7 @@ const msgColumns = `conv_id, server_id, server_msg_id, sender_user, sender_devic
 func scanMessage(row pgx.Row) (chat.Message, error) { return scanMessageWith(row) }
 
 // scanMessageWith is scanMessage for a query that selects extra columns after msgColumns (the
-// outbox queries add event_seq and the lease token); extra are the Scan destinations for them.
+// outbox queries add the lease token); extra are the Scan destinations for them.
 func scanMessageWith(row pgx.Row, extra ...any) (chat.Message, error) {
 	var r messageRow
 	dest := append([]any{&r.ConvID, &r.Seq, &r.ServerMsgID, &r.Sender, &r.SenderDevice, &r.Body, &r.CreatedAt,
@@ -108,7 +108,7 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 //     refused, not handed the old ACK. It also has to precede the inserts, whose foreign key needs
 //     the device row.
 //  1. Dedupe, per item. If (user, device, client_msg_id) already exists the item is a retry: it
-//     is answered dup with the ORIGINAL row, server_id, event_seq and per-user pts, so a resent
+//     is answered dup with the ORIGINAL row, server_id and per-user pts, so a resent
 //     batch whose ACK was lost gets exactly the first answer. The same key in another conversation
 //     or with other content (spec §10 F3) is rejected/id_reused, alone: the rest still commit
 //     (Ruling R3). The same id twice in one batch: the second is a dup of the first (same
@@ -125,8 +125,9 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 //     ms[0].ServerID (the Sequencer's next free id) in batch order; dup and rejected items take
 //     none, so the range below covers exactly the written messages. A recall then blanks its
 //     target and writes its audit record (ZL-M4, ZL-M7).
-//  4. Per message: its message_created event (ZL-M9, the number becomes Message.EventSeq), its
-//     outbox row (ZL-M2, keyed by event_seq) and the optional pg_notify (delivered only on COMMIT).
+//  4. Per message: its outbox row (ZL-M2, keyed by (conv_id, server_id, kind, rev 0): v1/4 removed
+//     the MR-1 event log, so a send writes no event row and takes no counter lock) and the
+//     optional pg_notify (delivered only on COMMIT).
 //  5. Per-user pts (spec §6.1, §10 F2b): the conversation row FOR SHARE (a membership change can't
 //     land between "who gets it" and COMMIT), the active members, then ONE range of n pts per
 //     member (appendUpdates, count = n, at the LAST server_id). It is last because it locks the
@@ -254,7 +255,7 @@ func (s *Messages) AppendBatch(ctx context.Context, ms []chat.NewMessage) ([]cha
 	}
 	n := len(write)
 	last := first.ServerID + int64(n-1)
-	ends, err := appendUpdates(ctx, tx, updateKindOf(first.Kind), first.ConvID, last, members, n)
+	ends, err := appendUpdates(ctx, tx, updateKindOf(first.Kind), first.ConvID, last, members, n, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +278,7 @@ func (s *Messages) AppendBatch(ctx context.Context, ms []chat.NewMessage) ([]cha
 }
 
 // insertMessage writes one message of a batch at m.ServerID (steps 3-4 of AppendBatch): the row,
-// a recall's blank + audit, its message_created event, its outbox row and the optional notify.
+// a recall's blank + audit, its outbox row and the optional notify.
 func (s *Messages) insertMessage(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Message, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -323,19 +324,16 @@ func (s *Messages) insertMessage(ctx context.Context, tx pgx.Tx, m chat.NewMessa
 			return chat.Message{}, err
 		}
 	}
-	if out.EventSeq, err = appendCreatedEvent(ctx, tx, m); err != nil {
-		return chat.Message{}, err
-	}
-	// The outbox row is keyed by the event, not the message (ZL-M9): a later reaction on this
-	// message gets its own row instead of colliding with this one.
-	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, server_id, event_seq) VALUES ($1, $2, $3)`,
-		m.ConvID, m.ServerID, out.EventSeq); err != nil {
+	// The outbox row is keyed by (conv_id, server_id, kind, rev): a later react row about this
+	// message has its own key instead of colliding with this one. A message or recall is rev 0.
+	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, server_id, kind) VALUES ($1, $2, $3)`,
+		m.ConvID, m.ServerID, updateKindOf(m.Kind)); err != nil {
 		return chat.Message{}, err
 	}
 	// Wake every core's sweeper (ZL-M2b). Postgres queues the notification inside the
 	// transaction and delivers it only on COMMIT, so a rolled-back batch wakes nobody.
 	if !s.SkipNotify {
-		payload := strconv.FormatInt(m.ConvID, 10) + ":" + strconv.FormatInt(out.EventSeq, 10)
+		payload := strconv.FormatInt(m.ConvID, 10) + ":" + strconv.FormatInt(m.ServerID, 10)
 		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, OutboxChannel, payload); err != nil {
 			return chat.Message{}, err
 		}
@@ -375,8 +373,8 @@ func sameContent(stored chat.Message, m chat.NewMessage) bool {
 
 // findDuplicate looks up an earlier message with the same (sender_user, sender_device,
 // client_msg_id) inside tx, so a retry gets the original back. The same key already used in a
-// different conversation, or with other content (sameContent), is ErrIDReused. The original's EventSeq is read back from its event row,
-// and its per-user pts from user_updates.
+// different conversation, or with other content (sameContent), is ErrIDReused. The original's
+// per-user pts are read back from user_updates.
 // Append calls it twice for recalls: up front, and again after a refused lock, because a concurrent
 // copy may have committed in between.
 func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Message, bool, error) {
@@ -393,18 +391,8 @@ func findDuplicate(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Mess
 	if existing.ConvID != m.ConvID || !sameContent(existing, m) {
 		return chat.Message{}, false, chat.ErrIDReused
 	}
-	// The retry must see the same event_seq as the first ACK. A message with no event (written
-	// by a binary that predates ZL-M9 and not yet backfilled) keeps EventSeq 0 rather than failing
-	// the retry forever; `chat migrate` gives it one.
-	err = tx.QueryRow(ctx,
-		`SELECT event_seq FROM observation_events
-		 WHERE conv_id = $1 AND message_seq = $2 AND kind = 'message_created'`,
-		existing.ConvID, existing.ServerID).Scan(&existing.EventSeq)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return chat.Message{}, false, err
-	}
-	// ... and the same per-user pts (v1).
-	if existing.Pts, err = writtenUpdates(ctx, tx, updateKindOf(existing.Kind), existing.ConvID, existing.ServerID); err != nil {
+	// The retry must see the same per-user pts as the first ACK (v1).
+	if existing.Pts, err = writtenUpdates(ctx, tx, updateKindOf(existing.Kind), existing.ConvID, existing.ServerID, 0); err != nil {
 		return chat.Message{}, false, err
 	}
 	return existing, true, nil

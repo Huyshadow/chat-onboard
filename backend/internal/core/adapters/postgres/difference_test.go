@@ -7,9 +7,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/reaction"
 )
 
 // sendN appends n messages from alice to conv, at server_id from+1 .. from+n.
@@ -104,11 +102,11 @@ func TestDifferenceLogKinds(t *testing.T) {
 	resetConvs(t, st, 7202)
 	addMembers(t, st, 7202, "alice", "df-bob")
 	sendN(t, st, 7202, 0, 2) // df-bob pts 1, 2
-	reacts := appreaction.NewService(appreaction.Deps{Store: NewFrames(st.Pool)})
-	if _, err := reacts.Apply(ctx, reaction.Actor{User: "df-bob", Device: "pc"},
-		reaction.ReactOp{Kind: reaction.OpAdd, OpID: "df-op", Conv: 7202, Seq: 2, ReactID: appreaction.ReactLike, Delta: 1}); err != nil {
-		t.Fatal(err)
-	}
+	// df-bob's react on message 2, as a react batch leaves it in message_reactions (no log row here).
+	exec(t, `INSERT INTO users (user_id, display_name) VALUES ('df-bob', 'df-bob') ON CONFLICT DO NOTHING`)
+	exec(t, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
+	         VALUES (7202, 2, 'df-bob', 'like', '00000000-0000-7000-8000-000000000001', 1)`)
+	exec(t, `UPDATE messages SET reaction_revision = 1 WHERE conv_id = 7202 AND server_id = 2`)
 	rc := ptsMsg(7202, 3, "df-rc")
 	rc.Body, rc.Kind, rc.RefSeq = "", proto.KindRecall, 1
 	_, _, err := st.Append(ctx, rc) // pts 3

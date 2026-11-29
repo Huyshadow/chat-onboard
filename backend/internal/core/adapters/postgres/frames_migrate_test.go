@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	_ "embed"
-	"strings"
 	"testing"
 
 	"github.com/huydang/backend/internal/testenv"
@@ -34,14 +33,6 @@ func expectFail(t *testing.T, conn *pgx.Conn, why, sql string, args ...any) {
 	}
 }
 
-// reactEvent inserts one observation event about message (5, 1) by alice/phone.
-func reactEvent(kind string, eventSeq int64, opID string, reactKey, reactID any, count, delta, rev int64, noop bool) (string, []any) {
-	return `INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device,
-		client_event_id, react_key, react_id, count, delta, reaction_revision, is_noop)
-		VALUES (5, $1, $2, 1, 'alice', 'phone', $3, $4, $5, $6, $7, $8, $9)`,
-		[]any{eventSeq, kind, opID, reactKey, reactID, count, delta, rev, noop}
-}
-
 // seedMessage5 adds alice/phone, conversation 5 and its message 1.
 func seedMessage5(t *testing.T, conn *pgx.Conn, rev int64) {
 	t.Helper()
@@ -68,38 +59,27 @@ func setupReactsDB(t *testing.T) *pgx.Conn {
 	return conn
 }
 
-// requireReactsSchema checks the MR-1 objects the react store relies on, and that no RF-1 object
-// is left.
+// requireReactsSchema checks the objects the react store relies on, and that no RF-1 or MR-1 log
+// object is left.
 func requireReactsSchema(t *testing.T, conn *pgx.Conn) {
 	t.Helper()
 	requireConstraints(t, conn, map[string]string{
-		"observation_events_kind_check":        "observation_events",
-		"observation_events_cleared_check":     "observation_events",
-		"observation_events_added_count_check": "observation_events",
-		"message_reactions_count_check":        "message_reactions",
+		"message_reactions_count_check": "message_reactions",
 	})
-	ctx := context.Background()
-	var frames, frameChecks int
-	var dedupe string
-	if err := conn.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'message_frames'),
-		(SELECT count(*) FROM pg_constraint WHERE conrelid = 'observation_events'::regclass
-		    AND (conname LIKE '%frame%' OR pg_get_constraintdef(oid) LIKE '%frame%')),
-		pg_get_indexdef('observation_events_dedupe'::regclass)`).Scan(&frames, &frameChecks, &dedupe); err != nil {
-		t.Fatal(err)
+	for _, gone := range []string{"message_frames", "observation_events", "conv_event_counter"} {
+		if regclass(t, conn, gone) {
+			t.Errorf("%s is left over", gone)
+		}
 	}
-	if frames != 0 || frameChecks != 0 {
-		t.Errorf("RF-1 left over: %d message_frames tables, %d frame constraints", frames, frameChecks)
-	}
-	for _, kind := range []string{"reaction_added", "reactions_cleared"} {
-		if !strings.Contains(dedupe, kind) {
-			t.Errorf("dedupe index %q does not cover %s", dedupe, kind)
+	for _, there := range []string{"react_ops", "conv_events"} {
+		if !regclass(t, conn, there) {
+			t.Errorf("%s is missing", there)
 		}
 	}
 }
 
-// TestReactsSchemaRules: counts and the reaction_added / reactions_cleared events follow the MR-1
-// rules, and an op id is one dedupe namespace across both kinds.
+// TestReactsSchemaRules: a member's count of a react is one row of at least one tap. (The rules of
+// the ops log are in TestReactOpsKeepsRejectedWithCode.)
 func TestReactsSchemaRules(t *testing.T) {
 	conn := setupReactsDB(t)
 	requireReactsSchema(t, conn)
@@ -114,60 +94,32 @@ func TestReactsSchemaRules(t *testing.T) {
 		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count) VALUES (5, 1, 'alice', 'like', $1, 1)`, likeID)
 	expectFail(t, conn, "a row with no taps",
 		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count) VALUES (5, 1, 'bob', 'like', $1, 0)`, likeID)
-
-	q, args := reactEvent("reaction_added", 2, "op-1", "like", likeID, 7, 5, 1, false)
-	mustExec(t, conn, q, args...)
-	q, args = reactEvent("reaction_added", 3, "op-2", "like", likeID, 10, 3, 1, true)
-	mustExec(t, conn, q, args...)
-	q, args = reactEvent("reactions_cleared", 4, "op-3", nil, nil, 0, 0, 2, false)
-	mustExec(t, conn, q, args...)
-	q, args = reactEvent("reactions_cleared", 5, "op-4", nil, nil, 0, 0, 2, true)
-	mustExec(t, conn, q, args...)
-
-	q, args = reactEvent("reaction_added", 6, "op-5", "like", likeID, 0, 1, 3, false)
-	expectFail(t, conn, "an add with no count", q, args...)
-	q, args = reactEvent("reaction_added", 6, "op-5", "like", likeID, 1, 0, 3, false)
-	expectFail(t, conn, "an add with no taps asked for", q, args...)
-	q, args = reactEvent("reactions_cleared", 6, "op-5", "like", likeID, 0, 0, 3, false)
-	expectFail(t, conn, "a clear naming a react", q, args...)
-	q, args = reactEvent("reactions_cleared", 6, "op-5", nil, nil, 3, 0, 3, false)
-	expectFail(t, conn, "a clear with a count", q, args...)
-	q, args = reactEvent("reactions_cleared", 6, "op-1", nil, nil, 0, 0, 3, false)
-	expectFail(t, conn, "an add's op id reused by a clear", q, args...)
-	q, args = reactEvent("reaction_added", 6, "op-3", "like", likeID, 1, 1, 3, false)
-	expectFail(t, conn, "a clear's op id reused by an add", q, args...)
-	q, args = reactEvent("frame_selected", 6, "op-6", "like", likeID, 1, 1, 3, false)
-	expectFail(t, conn, "an RF-1 kind", q, args...)
 }
 
 // TestUpgradeFromPreFramesCountsExistingReactions: a database from before RF-1 keeps its per-user
-// reaction (counted as one tap) and its event.
+// reaction (counted as one tap). Its event log is dropped with the MR-1 log.
 func TestUpgradeFromPreFramesCountsExistingReactions(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), preFrames)
 	seedMessage5As(t, conn, 1, "seq")
 	mustExec(t, conn, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id)
 		VALUES (5, 1, 'alice', 'like', $1)`, likeID)
-	mustExec(t, conn, `INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device,
-		client_event_id, react_key, react_id, reaction_revision) VALUES (5, 2, 'reaction_added', 1, 'alice', 'phone', 'r-1', 'like', $1, 1)`, likeID)
 
 	mustExec(t, conn, migrations.SQL)
 	mustExec(t, conn, migrations.SQL)
 	requireReactsSchema(t, conn)
-	requireEventsTable(t, conn)
 
-	var count, events int64
-	if err := conn.QueryRow(context.Background(), `SELECT
-		(SELECT count FROM message_reactions WHERE user_id = 'alice' AND react_key = 'like'),
-		(SELECT count(*) FROM observation_events WHERE kind = 'reaction_added' AND client_event_id = 'r-1')`).Scan(&count, &events); err != nil {
+	var count int64
+	if err := conn.QueryRow(context.Background(),
+		`SELECT count FROM message_reactions WHERE user_id = 'alice' AND react_key = 'like'`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 || events != 1 {
-		t.Fatalf("after upgrade: count=%d reaction_added events=%d, want 1 1", count, events)
+	if count != 1 {
+		t.Fatalf("after upgrade: count=%d, want 1", count)
 	}
 }
 
-// TestUpgradeFromRF1DraftDropsFrames: a database that ran the RF-1 draft loses its frame table,
-// its frame events and their outbox rows, and keeps everything else.
+// TestUpgradeFromRF1DraftDropsFrames: a database that ran the RF-1 draft loses its frame table and
+// the outbox rows of its frame events, and keeps its messages.
 func TestUpgradeFromRF1DraftDropsFrames(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), rf1Draft)
 	seedMessage5As(t, conn, 1, "seq")
@@ -181,18 +133,15 @@ func TestUpgradeFromRF1DraftDropsFrames(t *testing.T) {
 	mustExec(t, conn, migrations.SQL)
 	requireReactsSchema(t, conn)
 
-	var frameEvents, created, outbox int64
+	var messages, outbox int64
 	if err := conn.QueryRow(context.Background(), `SELECT
-		(SELECT count(*) FROM observation_events WHERE kind LIKE 'frame%'),
-		(SELECT count(*) FROM observation_events WHERE kind = 'message_created'),
-		(SELECT count(*) FROM outbox WHERE event_seq = 2)`).Scan(&frameEvents, &created, &outbox); err != nil {
+		(SELECT count(*) FROM messages WHERE conv_id = 5),
+		(SELECT count(*) FROM outbox WHERE conv_id = 5)`).Scan(&messages, &outbox); err != nil {
 		t.Fatal(err)
 	}
-	if frameEvents != 0 || created != 1 || outbox != 0 {
-		t.Fatalf("after upgrade: %d frame events, %d message_created, %d frame outbox rows; want 0 1 0", frameEvents, created, outbox)
+	if messages != 1 || outbox != 0 {
+		t.Fatalf("after upgrade: %d messages, %d frame outbox rows; want 1 0", messages, outbox)
 	}
-	q, args := reactEvent("reaction_added", 10, "r-1", "heart", heartID, 2, 2, 2, false)
-	mustExec(t, conn, q, args...)
 }
 
 // TestTestenvResetClearsReactions: the shared test reset must wipe message_reactions with the
