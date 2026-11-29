@@ -439,8 +439,11 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 	case proto.ReactAdd, proto.ReactClear, proto.ReactAck, proto.ReactReject, proto.Event, proto.EventSync, proto.EventSyncResult:
 		// Reserved numbers since v8 (v1/4): taps go in REACT batches, the state comes as `react` updates.
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v8"})
-	case proto.Reacts:
-		s.relay(ctx, sess, "/reacts", &struct{}{}, body, proto.ReactsResult, &proto.ReactsResultMsg{})
+	case proto.ReactRead:
+		s.reactRead(ctx, sess, body)
+	case proto.Reacts, proto.ReactsResult:
+		// Reserved numbers since v9 (v1/5): the catalogue is HTTP only.
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v9"})
 	default:
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "unknown frame " + typ.String()})
 	}
@@ -641,6 +644,31 @@ func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
 	}
 	reply.ConvID = in.ConvID
 	sess.enqueue(proto.ReactAckBatch, reply)
+}
+
+// reactRead relays one REACT_READ (v9, spec §6.5) to a core and answers with a READ_ACK carrying
+// `react`: where each item's `react_read` update landed in MY log. Like REACT it runs on the reader
+// goroutine (a client sends at most one per 100 ms, 50 items). An empty or bigger-than-50 frame is
+// bad_request and never reaches a core; a core failure is a ref-less ERROR and the client resends
+// what it has no answer for (each item is a cursor, so a resend is harmless).
+func (s *Server) reactRead(ctx context.Context, sess *session, body []byte) {
+	ctx = trace.With(ctx, trace.New())
+	var in proto.ReactReadMsg
+	if err := json.Unmarshal(body, &in); err != nil || len(in.Items) == 0 || len(in.Items) > proto.ReactReadMax {
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
+		return
+	}
+	var ack proto.ReactReadAck
+	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/react_read", &in, &ack); err != nil {
+		e := proto.ErrorMsg{Code: proto.CodeRetry}
+		var ce *corehttp.CallError
+		if errors.As(err, &ce) {
+			e.Code = ce.Code
+		}
+		sess.enqueue(proto.Error, e)
+		return
+	}
+	sess.enqueueReactReadAck(ack)
 }
 
 // reactRateLimited answers a whole REACT rate_limited.

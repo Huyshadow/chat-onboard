@@ -4,8 +4,9 @@ package chat
 // names (the log stores no payload, spec §10 F2d). Message is set for the message and recall
 // kinds, Conv for conv / member_add / member_remove, Read for read (v1/3); either is nil when that
 // row is gone. ServerID is the message's server_id, the join/leave point of a membership update,
-// or the up_to of my READ. Rev is the reaction_revision a `react` update was written at (0 for
-// every other kind); React is its payload (v1/4, F2d, §8.8).
+// or the up_to of my READ. Rev is the reaction_revision a `react` update was written at, or the
+// rev a `react_read` update says I had seen (0 for every other kind); React is the react payload
+// (v1/4, F2d, §8.8), ReactRead the react_read one (v1/5).
 type Update struct {
 	Pts, PtsCount int64
 	Kind          string
@@ -16,7 +17,12 @@ type Update struct {
 	Conv          *ConvInfo
 	Read          *ReadInfo
 	React         *ReactUpdate
+	ReactRead     *ReactReadInfo
 }
+
+// ReactReadInfo is a react_read update's payload (v1/5): the message and the reaction_rev the
+// reader had seen. It is stored in the log row itself (server_id, rev), so a join adds nothing.
+type ReactReadInfo struct{ ServerID, Rev int64 }
 
 // ReactUpdate is a react update's payload (v1/4, spec §8.8): the message's FULL reaction set (every
 // member's count per react) at Rev, so a client replaces its rows as a whole when Rev is newer.
@@ -103,6 +109,8 @@ const (
 	UpdateRecall  = "recall"
 	UpdateRead    = "read"  // my own READ (v1/3), in my log only
 	UpdateReact   = "react" // one applied tap (v1/4): the message's full reaction set at its rev
+	// UpdateReactRead is my own REACT_READ (v1/5), in my log only: the rev I have seen of a message.
+	UpdateReactRead = "react_read"
 )
 
 // UpdateKindOf is the log kind of a message of the given message kind.

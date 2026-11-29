@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
@@ -13,9 +14,13 @@ import (
 var ErrBadRequest = errors.New("bad request")
 
 // Deps are the ports the Service runs on. Fanout may be nil (no fast fan-out, the outbox only).
+// Pusher may be nil (a react_read reaches my other devices by getDifference only); Runner may be
+// nil (the push then runs in the request).
 type Deps struct {
 	Store  FrameStore
 	Fanout ReactScheduler
+	Pusher UpdatePusher
+	Runner Runner
 }
 
 // Service is the react use case.
@@ -52,6 +57,54 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 		if len(pushes) > 0 {
 			s.d.Fanout.ScheduleReact(ctx, pushes...)
 		}
+	}
+	return res, nil
+}
+
+// ReactRead writes my REACT_READ (v1/5, spec §6.5): one `react_read` update per item in MY log, and
+// nothing else (no count, no revision, no one else's log). The answer has one result per item, in
+// order. Then every item that wrote a row is pushed to my OTHER devices, never the one that sent it
+// (its answer carries the pts), after the commit and best-effort: the row is in my log, so a device
+// that misses the push gets it from getDifference. No items, more than reaction.MaxReadItems, or a
+// malformed item is ErrBadRequest and nothing is written.
+func (s *Service) ReactRead(ctx context.Context, a reaction.Actor, items []reaction.ReadItem) ([]reaction.ReadResult, error) {
+	if a.User == "" || a.Device == "" || len(items) == 0 || len(items) > reaction.MaxReadItems {
+		return nil, ErrBadRequest
+	}
+	for _, it := range items {
+		if !it.Valid() {
+			return nil, ErrBadRequest
+		}
+	}
+	res, err := s.d.Store.AppendReactReads(ctx, a.User, items)
+	if err != nil {
+		return nil, fmt.Errorf("append react reads: %w", err)
+	}
+	if s.d.Pusher == nil {
+		return res, nil
+	}
+	var ups []chat.Update
+	for _, r := range res {
+		if r.Pts.Pts > 0 {
+			ups = append(ups, chat.Update{Pts: r.Pts.Pts, PtsCount: max(r.Pts.PtsCount, 1), Kind: chat.UpdateReactRead,
+				ConvID: r.Item.ConvID, ServerID: r.Item.ServerID, Rev: r.Item.Rev,
+				ReactRead: &chat.ReactReadInfo{ServerID: r.Item.ServerID, Rev: r.Item.Rev}})
+		}
+	}
+	if len(ups) == 0 {
+		return res, nil
+	}
+	push := func(ctx context.Context) {
+		for _, u := range ups {
+			if err := s.d.Pusher.PushUpdate(ctx, a.User, a.Device, u); err != nil {
+				slog.Warn("react_read: push to my other devices incomplete; getDifference repairs it", "conv", u.ConvID, "err", err)
+			}
+		}
+	}
+	if s.d.Runner == nil {
+		push(ctx)
+	} else if !s.d.Runner.Run(push) {
+		slog.Warn("react_read: push shed; getDifference repairs it", "user", a.User)
 	}
 	return res, nil
 }

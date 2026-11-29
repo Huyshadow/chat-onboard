@@ -110,6 +110,7 @@ func (rt *Handler) Handler() http.Handler {
 	}
 	if rt.cfg.Frames != nil {
 		mux.HandleFunc("POST /react_batch", rt.handleReactBatch)
+		mux.HandleFunc("POST /react_read", rt.handleReactRead)
 		mux.HandleFunc("POST /reacts", rt.handleReacts)
 	}
 	if rt.cfg.AuthSecret == nil {

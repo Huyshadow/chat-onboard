@@ -171,6 +171,9 @@ func UpdateToContract(u chat.Update) proto.Update {
 	if u.React != nil {
 		out.React = ReactUpdateToContract(*u.React)
 	}
+	if u.ReactRead != nil {
+		out.ReactRead = &proto.ReactReadInfo{ServerID: u.ReactRead.ServerID, Rev: u.ReactRead.Rev}
+	}
 	return out
 }
 

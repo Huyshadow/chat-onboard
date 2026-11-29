@@ -17,11 +17,14 @@ package proto
 // v8 (v1/4, spec §6.5): REACT {conv_id, items} → REACT_ACK_BATCH {items: {client_react_id, rev, pts}}
 // replace REACT_ADD / REACT_CLEAR / REACT_ACK / REACT_REJECT; EVENT and EVENT_SYNC are gone (the
 // seven numbers are reserved); a `react` update carries the message's full reaction set at its rev.
-const ProtocolVersion = 8
+// v9 (v1/5, spec §6.5): REACT_READ {items: {conv_id, server_id, rev}} is answered by READ_ACK's
+// `react` field and writes a `react_read` update to MY log only; REACTS and REACTS_RESULT are
+// reserved (the catalogue is HTTP).
+const ProtocolVersion = 9
 
 // MinProtocolVersion is the oldest version the CS still accepts. v8 removed the react op frames
-// (no compat, v1/4), so the CS speaks v8 only.
-const MinProtocolVersion = 8
+// and v9 the catalogue frames (no compat, v1/4 and v1/5), so the CS speaks v9 only.
+const MinProtocolVersion = 9
 
 // Receipt limits (v1/3; shared/limits.ts has the same numbers). A client debounces READ 300 ms
 // per chat and batches DELIVERED every 150 ms (Zalo's delivered queue), at most 50 chats per
@@ -225,9 +228,50 @@ type ReadMsg struct {
 // pts_count 1), so the reading device takes it into its inbound queue like an ACK. Pts and
 // PtsCount are 0 when the READ moved nothing (up_to at or below my stored read_id). UpTo is the
 // READ's up_to after the server clamped it to the last server_id.
+//
+// React (v9, Ruling R6) is set instead when this answers a REACT_READ: the conv_id / up_to / pts
+// fields are then 0 and each item carries its own pts. A client tells the two answers apart by it.
 type ReadAckMsg struct {
+	ConvID   int64         `json:"conv_id"`
+	UpTo     int64         `json:"up_to"`
+	Pts      int64         `json:"pts"`
+	PtsCount int64         `json:"pts_count"`
+	React    *ReactReadAck `json:"react,omitempty"`
+}
+
+// ReactReadMax is how many reactions one REACT_READ holds, ReactReadMs how often a client flushes
+// its pending ones (Zalo's react_seen queue). shared/limits.ts has the same numbers.
+const (
+	ReactReadMax = 50
+	ReactReadMs  = 100
+)
+
+// ReactReadMsg (REACT_READ, v9) says "I have seen the reactions of these messages up to rev": the
+// author's devices clear their unread reaction (C6) and do not replay the animation. A cursor per
+// message, like READ, so a resend is harmless. Items on a chat I am not in, or on a message that
+// does not exist, are dropped without an error. Answered by READ_ACK with `react`.
+type ReactReadMsg struct {
+	Items []ReactReadItem `json:"items"`
+}
+
+// ReactReadItem is one message of a REACT_READ: Rev is the message's reaction_rev I had seen.
+type ReactReadItem struct {
 	ConvID   int64 `json:"conv_id"`
-	UpTo     int64 `json:"up_to"`
+	ServerID int64 `json:"server_id"`
+	Rev      int64 `json:"rev"`
+}
+
+// ReactReadAck is READ_ACK's `react` payload: one item per REACT_READ item, in its order, with
+// where its `react_read` update landed in MY log (pts, pts_count 1), or pts 0 / pts_count 0 for an
+// item the server dropped. The reading device takes it into its inbound queue like an ACK.
+type ReactReadAck struct {
+	Items []ReactReadAckItem `json:"items"`
+}
+
+// ReactReadAckItem is the answer to one ReactReadItem.
+type ReactReadAckItem struct {
+	ConvID   int64 `json:"conv_id"`
+	ServerID int64 `json:"server_id"`
 	Pts      int64 `json:"pts"`
 	PtsCount int64 `json:"pts_count"`
 }
@@ -322,7 +366,9 @@ const HeaderDifferenceContinue = "X-Difference-Continue"
 //     Conv.Members no longer lists me means I was removed: the chat turns read-only.
 //   - read (v1/3): Read, my current read_id in the conversation (it only goes up) and read_at;
 //     ServerID is that READ's up_to. Only in my own log, so my other devices see it.
-//   - react, react_read: kinds only for now; later PRs give them a payload.
+//   - react (v8): React, the message's full reaction set at its rev.
+//   - react_read (v9): ReactRead, the message and the rev I have seen. Only in my own log, so my
+//     other devices clear their unread reaction without an animation.
 //
 // Message or Conv may be missing when the row it names is gone (a log entry outlives nothing:
 // user_updates has no payload, F2d, so getDifference joins the current state).
@@ -337,6 +383,15 @@ type Update struct {
 	Read     *ReadInfo `json:"read,omitempty"`
 	// React (v8) is a `react` update's payload: the message's FULL reaction set at Rev.
 	React *ReactUpdate `json:"react,omitempty"`
+	// ReactRead (v9) is a `react_read` update's payload.
+	ReactRead *ReactReadInfo `json:"react_read,omitempty"`
+}
+
+// ReactReadInfo is a react_read update's payload (v9): the message and the reaction_rev my REACT_READ
+// said I had seen. A device applies it as "seen up to Rev" (max-merge), so an older one is a no-op.
+type ReactReadInfo struct {
+	ServerID int64 `json:"server_id"`
+	Rev      int64 `json:"rev"`
 }
 
 // ReactUpdate is a react update's payload (v8, spec §8.8). Rows is every member's count per react

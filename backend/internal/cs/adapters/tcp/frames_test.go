@@ -6,21 +6,22 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 )
 
-// TestReactsCatalogue: a socket gets the published catalogue (the seeded defaults).
-func TestReactsCatalogue(t *testing.T) {
+// TestOldReactsFrameRejected (v9, v1/5): the catalogue frames REACTS and REACTS_RESULT keep their
+// numbers (23, 24) but are reserved: the catalogue is HTTP only. Each is answered bad_request, it
+// never reaches a core, and the socket stays open.
+func TestOldReactsFrameRejected(t *testing.T) {
 	st := startStack(t)
 	alice := dial(t, st, "alice", "phone")
-	alice.write(proto.Reacts, struct{}{})
-	var res proto.ReactsResultMsg
-	alice.expect(proto.ReactsResult, &res)
-	keys := map[string]proto.ReactMsg{}
-	for _, r := range res.Reacts {
-		keys[r.ReactKey] = r
+	for _, typ := range []proto.Type{proto.Reacts, proto.ReactsResult} {
+		alice.write(typ, struct{}{})
+		var e proto.ErrorMsg
+		alice.expect(proto.Error, &e)
+		if e.Code != proto.CodeBadRequest {
+			t.Fatalf("%s: ERROR %+v, want bad_request", typ, e)
+		}
 	}
-	if len(res.Reacts) < 2 || keys["like"].ReactID == "" || keys["heart"].ReactID == "" ||
-		keys["like"].StaticPath == "" || len(keys["like"].SHA256) != 64 {
-		t.Fatalf("REACTS_RESULT = %+v", res)
-	}
+	alice.write(proto.Ping, struct{}{})
+	alice.expect(proto.Pong, &struct{}{})
 }
 
 // TestOldReactFramesRejected (v8): the MR-1 op and event frames keep their numbers but are

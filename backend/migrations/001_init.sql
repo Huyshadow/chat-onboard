@@ -642,7 +642,8 @@ END $$;
 --   - (conv_id, server_id, kind, rev) finds a write's rows again: a duplicate SEND returns its pts,
 --     and the outbox sweeper re-reads per-message pts for a redelivery (both range-aware). rev is
 --     the reaction_revision a `react` update was written at (v1/4, one row per applied tap per
---     member, pts_count 1); it is NULL for every other kind.
+--     member, pts_count 1), or the rev a `react_read` update says its owner had seen (v1/5, one row
+--     per item in the reader's OWN log only); it is NULL for every other kind.
 --   - Retention prunes by pts (F6), which the primary key serves; there is no created_at index.
 -- Lock order for every writer: sequencer mutex -> content rows -> conversations row (FOR SHARE by
 -- a send, FOR UPDATE by a member change, so membership can't change mid-send) -> user_pts rows

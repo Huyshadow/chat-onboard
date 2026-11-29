@@ -44,6 +44,9 @@ const TapCap = math.MaxInt32
 // MaxBatch is how many taps one REACT batch holds (proto.ReactBatchMax, REACT_BATCH_MAX).
 const MaxBatch = 12
 
+// MaxReadItems is how many reactions one REACT_READ holds (proto.ReactReadMax, Zalo's react_seen).
+const MaxReadItems = 50
+
 // maxID caps a client_react_id like chat caps client_msg_id: it is indexed, so a huge value or a
 // NUL would fail inside the INSERT and come back as "retry" forever.
 const maxID = 64

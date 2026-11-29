@@ -109,8 +109,13 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if React != 30 || ReactAckBatch != 31 || React.String() != "REACT" || ReactAckBatch.String() != "REACT_ACK_BATCH" {
 		t.Fatalf("v8 react types moved or misnamed: %d %d %s %s", React, ReactAckBatch, React, ReactAckBatch)
 	}
-	if ProtocolVersion != 8 || MinProtocolVersion != 8 {
-		t.Fatalf("protocol %d..%d, want 8..8 (v1/4: no compat)", MinProtocolVersion, ProtocolVersion)
+	// v9 (v1/5): REACT_READ appends after REACT_ACK_BATCH; REACTS (23) and REACTS_RESULT (24) keep
+	// their numbers, reserved (the catalogue is HTTP).
+	if ReactRead != 32 || ReactRead.String() != "REACT_READ" {
+		t.Fatalf("v9 react read type moved or misnamed: %d %s", ReactRead, ReactRead)
+	}
+	if ProtocolVersion != 9 || MinProtocolVersion != 9 {
+		t.Fatalf("protocol %d..%d, want 9..9 (v1/5: no compat)", MinProtocolVersion, ProtocolVersion)
 	}
 	if got := Type(200).String(); got != "Type(200)" {
 		t.Fatalf("unknown type = %q", got)
