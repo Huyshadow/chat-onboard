@@ -64,9 +64,9 @@ deploy/, scripts/, migrations/ local infrastructure and operations
   remain recoverable by the outbox sweeper (core/application/delivery).
 - `migrations/001_init.sql` is the single idempotent schema file. Append guarded statements with a
   milestone header; do not create a second migration system.
-- The CS speaks protocol v8 only (v1/4): there is no compatibility rewriting any more. Frame
+- The CS speaks protocol v9 only (v1/5; v8 was v1/4): there is no compatibility rewriting any more. Frame
   numbers are append-only; removed frames (DELIVER, SYNC, SYNC_RESULT, INBOX, INBOX_RESULT, SEND,
-  ACK, REACT_ADD, REACT_CLEAR, REACT_ACK, REACT_REJECT, EVENT, EVENT_SYNC, EVENT_SYNC_RESULT) keep
+  ACK, REACT_ADD, REACT_CLEAR, REACT_ACK, REACT_REJECT, EVENT, EVENT_SYNC, EVENT_SYNC_RESULT, REACTS, REACTS_RESULT) keep
   their numbers, answered with bad_request. Taps go in REACT, answered by REACT_ACK_BATCH (decided in
   one tx by `Frames.ApplyBatch`; each applied tap is a `react` update in every member's pts log with
   the message's full reaction set; the CS react limits are the device bucket and Redis
