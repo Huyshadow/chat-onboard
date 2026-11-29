@@ -1,6 +1,5 @@
 /* What the send path says above a chat's composer: a banner for the connection and the stopped engine, and a toast. */
-.chat-netbanner,
-.chat-toast {
+.chat-netbanner {
   margin: 0;
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-sm);
@@ -18,8 +17,44 @@
 .chat-toasts {
   display: flex;
   justify-content: center;
+  padding: var(--space-1) var(--space-3);
 }
 .chat-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-width: 420px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-busy);
+  border-radius: var(--radius-sm);
   background: var(--surface-highlight);
   color: var(--text-primary);
+  box-shadow: var(--shadow-card);
+  animation: chat-toast-in 160ms ease-out;
+}
+.chat-toast-icon {
+  font-size: 16px;
+  line-height: 20px;
+}
+.chat-toast-title,
+.chat-toast-detail {
+  margin: 0;
+}
+.chat-toast-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.chat-toast-detail {
+  font-size: 12px;
+  line-height: 16px;
+  opacity: 0.8;
+}
+@keyframes chat-toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-toast { animation: none; }
 }

@@ -124,7 +124,8 @@ for (const platform of ['desktop', 'web'] as const) {
         await composer(bob.page).fill('one too many');
         await composer(bob.page).press('Enter');
         const toast = bob.page.getByTestId('chat-toast');
-        await expect(toast).toHaveText('Sending too fast');
+        await expect(toast).toContainText('Slow down');
+        await expect(toast).toContainText('50 messages are still sending');
         await expect(composer(bob.page)).toHaveValue('one too many');
         await expect(message(bob.page, 'one too many')).toHaveCount(0);
         // The toast goes by itself after 4 s.

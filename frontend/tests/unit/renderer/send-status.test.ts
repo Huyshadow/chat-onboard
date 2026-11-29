@@ -8,6 +8,7 @@ import {
   pendingCount,
   RATE_LIMIT_TOAST_MS,
   TOAST_COPY,
+  toastDetail,
   toastFor,
 } from '../../../src/renderer/features/chat/presentation/utils/send-status';
 
@@ -84,8 +85,11 @@ describe('chatBanner', () => {
     expect(BANNER_COPY.waiting_network).toBe('Waiting for network');
     expect(BANNER_COPY.storage_full).toBe('Storage full');
     expect(BANNER_COPY.sync_failed).toBe('Chat could not catch up with the server. Sign out and in again.');
-    expect(TOAST_COPY.too_fast).toBe('Sending too fast');
+    expect(TOAST_COPY.too_fast).toBe('Slow down');
     expect(TOAST_COPY.rate_limited).toBe('Sending too fast');
+    expect(toastDetail({ kind: 'too_fast', convId: 1 })).toBe('50 messages are still sending. Your text is kept, send again in a moment.');
+    expect(toastDetail({ kind: 'rate_limited', convId: 1, retryAfterMs: 4_200 })).toBe('You can send again in 5 s.');
+    expect(toastDetail({ kind: 'rate_limited', convId: 1, retryAfterMs: 0 })).toBe('You can send again in 1 s.');
   });
 });
 
@@ -99,7 +103,7 @@ describe('toastFor', () => {
     expect(toastFor({ type: 'sendState', convId: 7, state: 'rate_limited' })).toBeNull();
   });
 
-  it('rate_limited ≥ 3 s → toast "Sending too fast" (R3)', () => {
+  it('rate_limited ≥ 3 s → toast "Sending too fast" with the wait (R3)', () => {
     expect(RATE_LIMIT_TOAST_MS).toBe(3_000);
     expect(toastFor({ type: 'sendState', convId: 7, state: 'rate_limited', retryAfterMs: 3_000 })).toEqual({ kind: 'rate_limited', convId: 7, retryAfterMs: 3_000 });
   });

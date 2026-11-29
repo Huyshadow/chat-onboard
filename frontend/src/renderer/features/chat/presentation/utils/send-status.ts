@@ -1,3 +1,5 @@
+import { MAX_PENDING_PER_CHAT } from '../../application/message-submission';
+
 /** What my last message shows once sent (v1/3): how far the others got. */
 export type ReceiptLabel = 'Sent' | 'Delivered' | 'Seen';
 
@@ -76,7 +78,14 @@ export const RATE_LIMIT_TOAST_MS = 3_000;
 
 export type Toast = { kind: 'too_fast'; convId: number } | { kind: 'rate_limited'; convId: number; retryAfterMs: number };
 
-export const TOAST_COPY: Record<Toast['kind'], string> = { too_fast: 'Sending too fast', rate_limited: 'Sending too fast' };
+/** The toast's headline: the two kinds say different things, so the sender knows what to do next. */
+export const TOAST_COPY: Record<Toast['kind'], string> = { too_fast: 'Slow down', rate_limited: 'Sending too fast' };
+
+/** The toast's second line. too_fast = the per-chat pending cap (R5); rate_limited = the server's wait, in whole seconds. */
+export function toastDetail(toast: Toast): string {
+  if (toast.kind === 'too_fast') return `${MAX_PENDING_PER_CHAT} messages are still sending. Your text is kept, send again in a moment.`;
+  return `You can send again in ${Math.max(1, Math.ceil(toast.retryAfterMs / 1000))} s.`;
+}
 
 export function toastFor(
   ev: { type: 'sendRefused'; convId: number; reason: 'too_fast' } | { type: 'sendState'; convId: number; state: SendState; retryAfterMs?: number },

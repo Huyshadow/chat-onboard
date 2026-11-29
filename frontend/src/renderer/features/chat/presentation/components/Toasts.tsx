@@ -1,4 +1,4 @@
-import { TOAST_COPY, type Toast } from '../utils/send-status';
+import { TOAST_COPY, toastDetail, type Toast } from '../utils/send-status';
 
 /** The toast of the open chat, if there is one (the hook keeps at most one per chat). */
 export function Toasts({ toasts, convId }: { toasts: readonly Toast[]; convId: number }) {
@@ -7,9 +7,13 @@ export function Toasts({ toasts, convId }: { toasts: readonly Toast[]; convId: n
   return (
     <div className="chat-toasts">
       {shown.map((t) => (
-        <p key={t.kind} className="chat-toast" role="alert" data-testid="chat-toast" data-kind={t.kind}>
-          {TOAST_COPY[t.kind]}
-        </p>
+        <div key={t.kind} className="chat-toast" role="alert" data-testid="chat-toast" data-kind={t.kind}>
+          <span className="chat-toast-icon" aria-hidden="true">⏱</span>
+          <div className="chat-toast-body">
+            <p className="chat-toast-title">{TOAST_COPY[t.kind]}</p>
+            <p className="chat-toast-detail">{toastDetail(t)}</p>
+          </div>
+        </div>
       ))}
     </div>
   );

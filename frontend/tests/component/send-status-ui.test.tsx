@@ -88,11 +88,11 @@ describe('toasts', () => {
   }
   beforeEach(() => vi.useFakeTimers());
 
-  it('"Sending too fast" auto-hides after 4 s', () => {
+  it('the toast auto-hides after 4 s', () => {
     expect(TOAST_MS).toBe(4_000);
     render(<Harness shown={1} />);
     fireEvent.click(screen.getByText('one'));
-    expect(screen.getByRole('alert').textContent).toBe('Sending too fast');
+    expect(screen.getByRole('alert').textContent).toContain('Slow down');
     act(() => { vi.advanceTimersByTime(TOAST_MS - 1); });
     expect(screen.queryByRole('alert')).not.toBeNull();
     act(() => { vi.advanceTimersByTime(1); });
@@ -157,20 +157,22 @@ describe('desktop: the chat panel', () => {
     expect(rows()[0]!.querySelector('.chat-tick')!.textContent).toBe('sending…');
     act(() => fakeDesktop.emit('chatStatus', ONLINE));
     act(() => fakeDesktop.emit('chatStatus', limited(5_000)));
-    expect((await screen.findByTestId('chat-toast')).textContent).toBe('Sending too fast');
+    const limitedToast = (await screen.findByTestId('chat-toast')).textContent;
+    expect(limitedToast).toContain('Sending too fast');
+    expect(limitedToast).toContain('You can send again in 5 s.');
     // Another chat's limit is not this chat's toast.
     act(() => fakeDesktop.emit('chatStatus', { ...ONLINE, sends: [{ convId: 2, pending: 1, sendState: 'rate_limited' as const, retryAfterMs: 9_000 }] }));
     expect(screen.getAllByTestId('chat-toast')).toHaveLength(1);
   });
 
-  it('the 51st send shows the "Sending too fast" toast, no bubble, and the text stays in the composer', async () => {
+  it('the 51st send shows the "Slow down" toast, no bubble, and the text stays in the composer', async () => {
     signedIn();
     desktopApi.chat.status.mockResolvedValue(ok({ ...ONLINE, sends: [{ convId: 1, pending: 50, sendState: 'waiting_network' }] }));
     render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: 'one too many' } });
     fireEvent.keyDown(composer(), { key: 'Enter' });
-    expect((await screen.findByTestId('chat-toast')).textContent).toBe('Sending too fast');
+    expect((await screen.findByTestId('chat-toast')).textContent).toContain('Slow down');
     expect(composer().value).toBe('one too many');
     expect(desktopApi.chat.send).not.toHaveBeenCalled();
     await flush();
@@ -214,14 +216,14 @@ describe('web: the chat page', () => {
     await waitFor(() => expect(screen.queryByTestId('network-banner')).toBeNull());
   });
 
-  it('the 51st send shows the "Sending too fast" toast, and the text stays in the composer', async () => {
+  it('the 51st send shows the "Slow down" toast, and the text stays in the composer', async () => {
     const page = mount('online', []);
     fireEvent.click(await screen.findByRole('button', { name: /Conversation 1\b/ }));
     await screen.findByRole('log', { name: 'Messages' });
     page.engine({ type: 'sendState', convId: 1, pending: 50 });
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'one too many' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect((await screen.findByTestId('chat-toast')).textContent).toBe('Sending too fast');
+    expect((await screen.findByTestId('chat-toast')).textContent).toContain('Slow down');
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('one too many');
     expect(screen.queryAllByTestId('chat-message')).toHaveLength(0);
   });
