@@ -14,11 +14,14 @@ package proto
 // dev_seq/inc and no out_of_order; every Message carries its client_msg_id.
 // v7 (v1/3, spec §6.4): READ {conv_id, up_to} is answered by READ_ACK {pts}; DELIVERED carries
 // every chat in one frame (items); RECEIPT is {delivered_id, read_id, read_at}; read updates.
-const ProtocolVersion = 7
+// v8 (v1/4, spec §6.5): REACT {conv_id, items} → REACT_ACK_BATCH {items: {client_react_id, rev, pts}}
+// replace REACT_ADD / REACT_CLEAR / REACT_ACK / REACT_REJECT; EVENT and EVENT_SYNC are gone (the
+// seven numbers are reserved); a `react` update carries the message's full reaction set at its rev.
+const ProtocolVersion = 8
 
-// MinProtocolVersion is the oldest version the CS still accepts. v7 changed the READ, DELIVERED
-// and RECEIPT payloads in place (no compat, v1/3), so the CS speaks v7 only.
-const MinProtocolVersion = 7
+// MinProtocolVersion is the oldest version the CS still accepts. v8 removed the react op frames
+// (no compat, v1/4), so the CS speaks v8 only.
+const MinProtocolVersion = 8
 
 // Receipt limits (v1/3; shared/limits.ts has the same numbers). A client debounces READ 300 ms
 // per chat and batches DELIVERED every 150 ms (Zalo's delivered queue), at most 50 chats per
@@ -332,6 +335,32 @@ type Update struct {
 	Message  *Message  `json:"message,omitempty"`
 	Conv     *ConvInfo `json:"conv,omitempty"`
 	Read     *ReadInfo `json:"read,omitempty"`
+	// React (v8) is a `react` update's payload: the message's FULL reaction set at Rev.
+	React *ReactUpdate `json:"react,omitempty"`
+}
+
+// ReactUpdate is a react update's payload (v8, spec §8.8). Rows is every member's count per react
+// on the message at Rev (empty after the last react was cleared, so it is never omitted): a client
+// replaces its rows as a whole when Rev is newer than its saved reaction_rev, and skips it
+// otherwise. A getDifference page joins the CURRENT set with the update's own Rev; a push carries
+// the set at that Rev. Op is the tap that wrote it, so the tapping client matches its own +1 overlay
+// by ClientReactID (D1); it is left out when its react_ops row is gone.
+type ReactUpdate struct {
+	ServerID int64             `json:"server_id"`
+	Rev      int64             `json:"rev"`
+	Rows     []MessageReactMsg `json:"rows"`
+	Op       *ReactOpInfo      `json:"op,omitempty"`
+}
+
+// ReactOpInfo is who tapped what: Op is "add" or "clear", Effect "" (a click) or "big".
+type ReactOpInfo struct {
+	User          string `json:"user"`
+	Device        string `json:"device"`
+	ClientReactID string `json:"client_react_id"`
+	ReactKey      string `json:"react_key,omitempty"`
+	Op            string `json:"op"`
+	Effect        string `json:"effect,omitempty"`
+	Rev           int64  `json:"rev"`
 }
 
 // ReadInfo is a read update's payload (v1/3): my read_id now and when it moved (ms).

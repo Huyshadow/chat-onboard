@@ -78,8 +78,7 @@ type Config struct {
 	// Devices answers the CS's POST /hello (v5, spec §10 F3): what HELLO_OK tells a device about
 	// itself. nil: /hello is not routed and the CS sends HELLO_OK without it.
 	Devices *appchat.DeviceService
-	// Frames serves the react catalogue (and, from v1/4 Task 1, POST /react_batch). nil: /reacts
-	// is not routed.
+	// Frames serves POST /react_batch and the react catalogue (/reacts). nil: neither is routed.
 	Frames *appreaction.Service
 
 	// Background is the scheduler the use cases run their delivery in; the Handler only waits for
@@ -110,6 +109,7 @@ func (rt *Handler) Handler() http.Handler {
 		mux.HandleFunc("POST /hello", rt.handleHello)
 	}
 	if rt.cfg.Frames != nil {
+		mux.HandleFunc("POST /react_batch", rt.handleReactBatch)
 		mux.HandleFunc("POST /reacts", rt.handleReacts)
 	}
 	if rt.cfg.AuthSecret == nil {

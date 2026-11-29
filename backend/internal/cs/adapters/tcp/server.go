@@ -78,6 +78,14 @@ type Config struct {
 	// the device's own bucket. nil: no account limit.
 	Accounts AccountLimiter
 
+	// ReactRate and ReactBurst are each device's REACT budget in taps (v1/4, Ruling R3), apart from
+	// SEND so taps never starve messages: 0 means DefaultReactRate / DefaultReactBurst, a negative
+	// ReactRate turns the limit off. ReactAccounts is the per-account window (Redis
+	// rl:react:acct:{user}), checked after the device's bucket. nil: no account limit.
+	ReactRate     float64
+	ReactBurst    int
+	ReactAccounts AccountLimiter
+
 	// AuthSecret (ZL-M7 A9): when set, HELLO must carry a device token that verifies and names
 	// the same user and device. The corehttp client is given the same secret and signs every core
 	// call, so the core can tell it came from a CS. nil keeps the trusting demo.
@@ -114,6 +122,12 @@ func New(cfg Config) *Server {
 	}
 	if cfg.SendBurst <= 0 {
 		cfg.SendBurst = appsession.DefaultSendBurst
+	}
+	if cfg.ReactRate == 0 {
+		cfg.ReactRate = appsession.DefaultReactRate
+	}
+	if cfg.ReactBurst <= 0 {
+		cfg.ReactBurst = appsession.DefaultReactBurst
 	}
 	return &Server{cfg: cfg, sessions: map[sessionKey]*session{}}
 }
@@ -300,7 +314,9 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 	if s.cfg.SendRate > 0 {
 		sess.sends = appsession.NewBucket(s.cfg.SendRate, s.cfg.SendBurst, time.Now)
-		sess.frames = appsession.NewBucket(s.cfg.SendRate, s.cfg.SendBurst, time.Now)
+	}
+	if s.cfg.ReactRate > 0 {
+		sess.reacts = appsession.NewBucket(s.cfg.ReactRate, s.cfg.ReactBurst, time.Now)
 	}
 	sess.enqueue(proto.HelloOK, helloOK)
 	go sess.writeLoop()
@@ -418,6 +434,8 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 	case proto.Send, proto.Ack:
 		// Reserved numbers since v6: messages go in SEND_BATCH, answered by ACK_BATCH.
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v6"})
+	case proto.React:
+		s.reactBatch(ctx, sess, body)
 	case proto.ReactAdd, proto.ReactClear, proto.ReactAck, proto.ReactReject, proto.Event, proto.EventSync, proto.EventSyncResult:
 		// Reserved numbers since v8 (v1/4): taps go in REACT batches, the state comes as `react` updates.
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v8"})
@@ -578,6 +596,66 @@ func (s *Server) sendBatch(ctx context.Context, sess *session, body []byte) {
 	reply.ConvID = in.ConvID
 	sess.enqueueAckBatch(reply)
 	metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `chat slo` reads
+}
+
+// reactBatch relays one REACT (v8, spec §6.5) to a core and answers with a REACT_ACK_BATCH, always.
+// Before any core call it spends the batch's taps from the device's react bucket, then from the
+// account's react window (Ruling R3): over either → the whole batch is answered rate_limited with
+// retry_after_ms and nothing reaches a core; the client resends the same batch, same ids. Like a
+// SEND it runs on the reader goroutine, so one device's batches reach the core in order. The ACK is
+// a control frame (never dropped for SYNC_NEEDED) and its pts is NOT recorded as the device's own:
+// the `react` update is pushed to the tapping device too (R5), and that push is how it saves it.
+func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
+	ctx = trace.With(ctx, trace.New())
+	var in proto.ReactBatchMsg
+	if err := json.Unmarshal(body, &in); err != nil {
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
+		return
+	}
+	n := len(in.Items)
+	if n == 0 || n > proto.ReactBatchMax {
+		sess.enqueue(proto.ReactAckBatch, rejectAllReacts(in, proto.CodeBadRequest))
+		return
+	}
+	if sess.reacts != nil {
+		if ok, wait := sess.reacts.TakeN(n); !ok {
+			s.reactRateLimited(sess, in.ConvID, wait)
+			return
+		}
+	}
+	if s.cfg.ReactAccounts != nil {
+		if ok, wait := s.cfg.ReactAccounts.Take(ctx, sess.user, n); !ok {
+			s.reactRateLimited(sess, in.ConvID, wait)
+			return
+		}
+	}
+	var reply proto.ReactAckBatchMsg
+	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/react_batch", &in, &reply); err != nil {
+		var ce *corehttp.CallError
+		if errors.As(err, &ce) && finalBatchCodes[ce.Code] {
+			sess.enqueue(proto.ReactAckBatch, rejectAllReacts(in, ce.Code))
+		} else {
+			sess.enqueue(proto.ReactAckBatch, proto.ReactAckBatchMsg{ConvID: in.ConvID, Status: proto.BatchRetry})
+		}
+		return
+	}
+	reply.ConvID = in.ConvID
+	sess.enqueue(proto.ReactAckBatch, reply)
+}
+
+// reactRateLimited answers a whole REACT rate_limited.
+func (s *Server) reactRateLimited(sess *session, conv int64, wait time.Duration) {
+	metrics.RateLimited.Add(1)
+	sess.enqueue(proto.ReactAckBatch, proto.ReactAckBatchMsg{ConvID: conv, Status: proto.BatchRateLimit, RetryAfterMs: max(1, wait.Milliseconds())})
+}
+
+// rejectAllReacts answers every item of a batch rejected with code: a final whole-batch refusal.
+func rejectAllReacts(in proto.ReactBatchMsg, code string) proto.ReactAckBatchMsg {
+	out := proto.ReactAckBatchMsg{ConvID: in.ConvID, Items: make([]proto.ReactAckItem, len(in.Items))}
+	for i, it := range in.Items {
+		out.Items[i] = proto.ReactAckItem{ClientReactID: it.ClientReactID, Status: proto.AckRejected, Code: code}
+	}
+	return out
 }
 
 // rateLimited answers a whole SEND_BATCH rate_limited (ZL-M6 WP10, v1/2 Ruling R4).

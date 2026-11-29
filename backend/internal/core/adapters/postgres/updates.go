@@ -437,13 +437,17 @@ func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, er
 }
 
 // joinUpdates fills each update's Message (message, recall), Conv (conv, member_add,
-// member_remove) or Read (read: user's current read_id and read_at in that conversation, F2d) from
-// the current rows, three queries at most for the whole page. A row that is gone leaves the field
-// nil; the kinds with no payload yet (react, react_read) are left as they are.
+// member_remove), Read (read: user's current read_id and read_at in that conversation, F2d) or React
+// (the message's full reaction set and the op that wrote it, see reactPayloads) from the current
+// rows, a few queries at most for the whole page. A row that is gone leaves the field nil; react_read
+// has no payload yet and is left as it is.
 func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update) error {
 	var mConvs, mIDs, cIDs, rIDs []int64
+	var reacts []reactRef
 	for _, u := range ups {
 		switch u.Kind {
+		case UpdateReact:
+			reacts = append(reacts, reactRef{u.ConvID, u.ServerID, u.Rev})
 		case UpdateMessage, UpdateRecall:
 			mConvs, mIDs = append(mConvs, u.ConvID), append(mIDs, u.ServerID)
 		case UpdateConv, UpdateMemberAdd, UpdateMemberRemove:
@@ -478,6 +482,10 @@ func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update)
 	if err != nil {
 		return err
 	}
+	payloads, err := reactPayloads(ctx, tx, reacts)
+	if err != nil {
+		return err
+	}
 	for i := range ups {
 		switch ups[i].Kind {
 		case UpdateMessage, UpdateRecall:
@@ -486,6 +494,10 @@ func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update)
 			ups[i].Conv = convs[ups[i].ConvID]
 		case UpdateRead:
 			ups[i].Read = reads[ups[i].ConvID]
+		case UpdateReact:
+			if p, ok := payloads[reactRef{ups[i].ConvID, ups[i].ServerID, ups[i].Rev}]; ok {
+				ups[i].React = &p
+			}
 		}
 	}
 	return nil

@@ -15,8 +15,10 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
 	"github.com/huydang/backend/internal/domain/conversation"
+	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -300,27 +302,25 @@ func TestSweeperRedeliversMessageAfterCoreKill(t *testing.T) {
 	}
 }
 
-// TestSweeperRedeliversReactAfterCoreKill (G8): the same for a react row. The react batch's
-// commit wrote one `react` update per member at rev 1 and an outbox row keyed by that rev; the
-// sweeper reads each member's pts from user_updates (conv_id, server_id, kind, rev) and pushes the
-// update to every member device, the tapping member's other devices included.
+// TestSweeperRedeliversReactAfterCoreKill (G8): the same for a react row. A react batch was
+// committed with no fast path, so it left one `react` update per member at rev 1 and an outbox row
+// keyed by that rev. The sweeper reads each member's pts from user_updates (conv_id, server_id,
+// kind, rev), joins the message's full reaction set and the tap, and pushes the update to every
+// member device, the tapping member's other devices included.
 func TestSweeperRedeliversReactAfterCoreKill(t *testing.T) {
-	_, sw, pg, ch := relayFixture(t, 1, 0)
+	st, sw, pg, ch := relayFixture(t, 1, 0)
 	ctx := context.Background()
 	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
 		t.Fatalf("message sweep = %d, %v", n, err)
 	}
 	<-ch
-	// What a react batch's tx leaves behind, written by hand: this task has no ApplyBatch yet.
-	for i, u := range []string{"alice", "bob", "carol"} {
-		if _, err := pg.Exec(ctx, `INSERT INTO user_updates (user_id, pts, pts_count, kind, conv_id, server_id, rev)
-		                           VALUES ($1, $2, 1, 'react', 2, 1, 1)`, u, 500+i); err != nil {
-			t.Fatal(err)
-		}
+	svc := appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(st)}) // no fast path
+	res, err := svc.ApplyBatch(ctx, reaction.Actor{User: "alice", Device: "phone"}, 2, []reaction.Item{
+		{ClientReactID: "k-1", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd, Effect: reaction.EffectBig}})
+	if err != nil || res[0].Status != reaction.StatusOK {
+		t.Fatalf("react batch = %+v, %v", res, err)
 	}
-	if _, err := pg.Exec(ctx, `INSERT INTO outbox (conv_id, server_id, kind, rev) VALUES (2, 1, 'react', 1)`); err != nil {
-		t.Fatal(err)
-	}
+	bobPts := res[0].Pts["bob"].Pts
 	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
 		t.Fatalf("react sweep = %d, %v; want 1", n, err)
 	}
@@ -330,9 +330,14 @@ func TestSweeperRedeliversReactAfterCoreKill(t *testing.T) {
 		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Update == nil || env.Update.Kind != proto.UpdateReact || env.Update.ServerID != 1 || env.Update.ConvID != 2 ||
-			env.Msg.ServerID != 0 || len(env.Targets) != 1 || env.Targets[0].User != "bob" || env.Targets[0].Pts != 501 {
-			t.Fatalf("envelope = %+v (update %+v), want the react update for bob at pts 501", env, env.Update)
+		u := env.Update
+		if u == nil || u.Kind != proto.UpdateReact || u.ServerID != 1 || u.ConvID != 2 || env.Msg.ServerID != 0 ||
+			len(env.Targets) != 1 || env.Targets[0].User != "bob" || env.Targets[0].Pts != bobPts {
+			t.Fatalf("envelope = %+v (update %+v), want the react update for bob at pts %d", env, u, bobPts)
+		}
+		if u.React == nil || u.React.Rev != 1 || len(u.React.Rows) != 1 || u.React.Rows[0] != (proto.MessageReactMsg{User: "alice", ReactKey: "like", Count: 1}) ||
+			u.React.Op == nil || u.React.Op.ClientReactID != "k-1" || u.React.Op.Effect != "big" || u.React.Op.Device != "phone" {
+			t.Fatalf("react payload = %+v, want the full set at rev 1 and the tap k-1", u.React)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the sweeper published nothing for the react row")

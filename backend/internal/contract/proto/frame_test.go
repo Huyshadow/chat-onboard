@@ -104,8 +104,13 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if Read != 8 || Delivered != 14 || Receipt != 15 || ReadAck != 29 || ReadAck.String() != "READ_ACK" {
 		t.Fatalf("v7 receipt types moved or misnamed: %d %d %d %d %s", Read, Delivered, Receipt, ReadAck, ReadAck)
 	}
-	if ProtocolVersion != 7 || MinProtocolVersion != 7 {
-		t.Fatalf("protocol %d..%d, want 7..7 (v1/3: no compat)", MinProtocolVersion, ProtocolVersion)
+	// v8 (v1/4): REACT and REACT_ACK_BATCH append after READ_ACK; the seven MR-1 react frames keep
+	// their numbers (reserved).
+	if React != 30 || ReactAckBatch != 31 || React.String() != "REACT" || ReactAckBatch.String() != "REACT_ACK_BATCH" {
+		t.Fatalf("v8 react types moved or misnamed: %d %d %s %s", React, ReactAckBatch, React, ReactAckBatch)
+	}
+	if ProtocolVersion != 8 || MinProtocolVersion != 8 {
+		t.Fatalf("protocol %d..%d, want 8..8 (v1/4: no compat)", MinProtocolVersion, ProtocolVersion)
 	}
 	if got := Type(200).String(); got != "Type(200)" {
 		t.Fatalf("unknown type = %q", got)

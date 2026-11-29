@@ -9,6 +9,14 @@ const (
 	DefaultSendBurst = 40
 )
 
+// React rate limit defaults (v1/4, Ruling R3): a person taps far below 20 times a second, and a
+// burst of 40 lets a flush of pending taps after a reconnect through at once. A tap costs one token,
+// so a REACT batch of n costs n.
+const (
+	DefaultReactRate  = 20
+	DefaultReactBurst = 40
+)
+
 // Bucket is a token bucket: it holds up to burst tokens, refills at rate per second, and each
 // message of a SEND_BATCH (or each react frame) takes one. Owned by one session's reader goroutine, so it needs no lock.
 type Bucket struct {

@@ -27,6 +27,9 @@ func runCS(ctx context.Context, args []string) error {
 	sendRate := fs.Float64("send-rate", 0, "per-device messages per second (0: cs.DefaultSendRate; negative turns both send limits off)")
 	sendBurst := fs.Int("send-burst", 0, "per-device burst above --send-rate (0: cs.DefaultSendBurst)")
 	acctLimit := fs.Int("account-send-limit", 0, "per-account messages per second over all devices, in Redis rl:send:acct:{user} (0: 60; negative turns it off)")
+	reactRate := fs.Float64("react-rate", 0, "per-device taps per second (0: 20; negative turns both react limits off)")
+	reactBurst := fs.Int("react-burst", 0, "per-device tap burst above --react-rate (0: 40)")
+	acctReact := fs.Int("account-react-limit", 0, "per-account taps per second over all devices, in Redis rl:react:acct:{user} (0: 60; negative turns it off)")
 	drainDelay := fs.Duration("drain-delay", defaultDrainDelay, "after SIGTERM, fail /readyz and keep serving this long before closing sockets (ZL-M7)")
 	tlsCert := fs.String("tls-cert", "", "serve clients over TLS 1.3 with this certificate (ZL-M8; see `chat cert`)")
 	tlsKey := fs.String("tls-key", "", "the key for --tls-cert")
@@ -65,7 +68,14 @@ func runCS(ctx context.Context, args []string) error {
 	if *acctLimit > 0 && *sendRate >= 0 {
 		accounts = csredis.NewSendLimiter(rdb, *acctLimit, time.Second)
 	}
-	srv := tcp.New(tcp.Config{Node: *node,
+	var reactAccounts tcp.AccountLimiter // Ruling R3: separate from the SEND window
+	if *acctReact == 0 {
+		*acctReact = csredis.DefaultAccountReactLimit
+	}
+	if *acctReact > 0 && *reactRate >= 0 {
+		reactAccounts = csredis.NewReactLimiter(rdb, *acctReact, time.Second)
+	}
+	srv := tcp.New(tcp.Config{Node: *node, ReactRate: *reactRate, ReactBurst: *reactBurst, ReactAccounts: reactAccounts,
 		Core:     corehttp.New(corehttp.Config{Cores: coreList, AuthSecret: secret}),
 		Presence: csredis.NewPresence(rdb), Subscriber: csredis.NewSubscriber(rdb, *node), Revocations: csredis.NewRevocations(rdb),
 		MediaURL: *mediaURL, SendRate: *sendRate, SendBurst: *sendBurst, Accounts: accounts, AuthSecret: secret})

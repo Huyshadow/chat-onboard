@@ -76,9 +76,9 @@ func (p *Pool) ClaimStale(ctx context.Context, olderThan time.Duration, limit in
 var errNotAMessage = errors.New("outbox row is a react update; ClaimOutbox delivers it")
 
 // ClaimOutbox is ClaimStale for every kind of row: each claimed row comes back as the message or
-// recall it stands for or, for a react row, as the react update at its rev (Task 2 fills its
-// payload). Each carries the members' ORIGINAL pts. The lease, token and back-off rules are
-// ClaimStale's.
+// recall it stands for or, for a react row, as the react update at its rev with the message's full
+// reaction set and the tap. Each carries the members' ORIGINAL pts. The lease, token and back-off
+// rules are ClaimStale's.
 func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit int, fn func(appdelivery.Outboxed) error) (int, error) {
 	rows, err := p.pgx.Query(ctx,
 		`WITH claimed AS (
@@ -122,12 +122,22 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 	if err != nil {
 		return 0, err
 	}
+	var refs []reactRef
+	for _, c := range batch {
+		if c.kind == UpdateReact {
+			refs = append(refs, reactRef{c.msg.ConvID, c.msg.ServerID, c.rev})
+		}
+	}
+	payloads, err := reactPayloads(ctx, p.pgx, refs)
+	if err != nil {
+		return 0, err
+	}
 	for i := range batch {
 		c := &batch[i]
 		got := pts[updateKey{c.msg.ConvID, c.msg.ServerID, c.kind, c.rev}]
 		if c.kind == UpdateReact {
 			c.react = &chat.ReactPush{ConvID: c.msg.ConvID, Pts: got,
-				React: chat.ReactUpdate{ServerID: c.msg.ServerID, Rev: c.rev}}
+				React: payloads[reactRef{c.msg.ConvID, c.msg.ServerID, c.rev}]}
 		} else {
 			c.msg.Pts = got
 		}
