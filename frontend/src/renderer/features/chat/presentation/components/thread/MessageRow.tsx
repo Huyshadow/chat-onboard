@@ -5,6 +5,7 @@ import type { UploadProgress } from '../../utils/attachment-display';
 import type { MessageRef } from '@renderer/features/chat/application/page-reacts';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, clockTime, hueOf } from '../../utils/model';
+import { bubbleStatus } from '../../utils/send-status';
 import type { ReceiptLabel } from './MessageList';
 
 export interface RowActions {
@@ -51,10 +52,10 @@ export interface MessageRowProps {
 const noop = () => {};
 
 type TickState = 'Sending' | ReceiptLabel;
-const TICK_TEXT: Record<TickState, string> = { Sending: 'Sending…', Sent: 'Sent', Delivered: 'Delivered', Seen: 'Seen' };
+const TICK_TEXT: Record<TickState, string> = { Sending: 'sending…', Sent: 'Sent', Delivered: 'Delivered', Seen: 'Seen' };
 
 /**
- * Messenger's column beside my bubbles: a spinner while sending, a ringed check once sent, a filled one once
+ * Messenger's column beside my bubbles: a clock while sending, a ringed check once sent, a filled one once
  * delivered, and the reader's tiny avatar once seen. Every row of mine keeps the column so the bubbles line up.
  */
 function MessageTick({ state, seenBy, readers }: { state: TickState | undefined; seenBy: string | null | undefined; readers?: readonly string[] | undefined }) {
@@ -67,7 +68,7 @@ function MessageTick({ state, seenBy, readers }: { state: TickState | undefined;
       ) : state === 'Seen' ? (
         <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="7" /><circle className="chat-tick-person" cx="7" cy="5.2" r="2.2" /><path className="chat-tick-person" d="M2.8 11.6a4.6 4.6 0 0 1 8.4 0Z" /></svg>
       ) : state === 'Sending' ? (
-        <svg className="chat-tick-spinner" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.5" /></svg>
+        <svg className="chat-tick-clock" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6.25" /><path d="M7 3.8V7l2.2 1.4" /></svg>
       ) : state ? (
         <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6.25" /><path d="M4.3 7.2l1.9 1.9 3.6-3.8" /></svg>
       ) : null}
@@ -79,6 +80,7 @@ function MessageTick({ state, seenBy, readers }: { state: TickState | undefined;
 export const MessageRow = memo(function MessageRow({ message: m, first, last, onlineEpoch, progress, actions, busy = false, showSender = true, receipt, seenBy, readers }: MessageRowProps) {
   // Screen readers still get the name when it is not drawn: yours, a direct chat's, and the later bubbles of a run.
   const named = !m.mine && showSender && first;
+  const status = bubbleStatus({ status: m.state }, receipt ?? null);
   // My last tap from the picker, played on the pill; a new nonce is a new play.
   const [flash, setFlash] = useState<ReactFlash | null>(null);
   // Another member long-pressed my message and its big play started: the bubble pops and glows until the glow ends.
@@ -121,12 +123,10 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
               onPlayed={(reactKey, size) => setFlash((f) => ({ reactKey, size, nonce: (f?.nonce ?? 0) + 1 }))} />
           )}
         </div>
-        {m.state === 'failed' && m.clientMsgId && (
+        {status === 'failed' && m.clientMsgId && (
           <span className="chat-actions">
-            <span className="chat-failed">Not sent</span>
-            <span aria-hidden="true">·</span>
-            <button type="button" className="chat-link" disabled={busy} onClick={() => actions.retry(m.clientMsgId!)}>
-              Retry
+            <button type="button" className="chat-link chat-retry" disabled={busy} onClick={() => actions.retry(m.clientMsgId!)}>
+              Failed · tap to retry
             </button>
             {actions.discard && (
               <button type="button" className="chat-link chat-discard" disabled={busy} onClick={() => actions.discard!(m.clientMsgId!)}>
@@ -136,7 +136,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
         )}
       </div>
-      {m.mine && <MessageTick state={m.state === 'pending' ? 'Sending' : receipt} seenBy={seenBy} readers={readers} />}
+      {m.mine && <MessageTick state={status === 'sending' ? 'Sending' : status === 'failed' ? undefined : receipt} seenBy={seenBy} readers={readers} />}
     </li>
   );
 });

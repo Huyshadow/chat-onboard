@@ -17,11 +17,15 @@ import { LoadOlder } from './thread/LoadOlder';
 import type { RowActions } from './thread/MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
 import { fromViewMessage } from '../utils/thread-message';
+import { chatBanner, connectionOf, pendingCount, toastFor } from '../utils/send-status';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
 import { useReactAttention } from '../hooks/useReactAttention';
 import { useReactEpoch } from '../hooks/useReactView';
 import { createReactMerge } from '../utils/react-merge';
+import { useToasts } from '../hooks/useToasts';
+import { NetworkBanner } from './NetworkBanner';
+import { Toasts } from './Toasts';
 
 export interface ConversationViewProps {
   access: DesktopRendererAccess;
@@ -42,10 +46,13 @@ export interface ConversationViewProps {
   backUnread?: number | undefined;
   /** v1/5 (R8): my messages of this chat with a reaction not read yet, from the list (the store's badge). */
   reactUnread?: number | undefined;
+  /** The chat process's state (`ChatStatus.state`): "Waiting for network" and the stopped-engine banner read it. */
+  connection?: ChatStatus['state'] | undefined;
 }
 
-export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence, backUnread, reactUnread = 0 }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence, backUnread, reactUnread = 0, connection = 'online' }: ConversationViewProps) {
   const [error, setError] = useState<string | null>(null);
+  const { toasts, show } = useToasts();
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
   // Bumped each time chat comes back online: an image that failed while offline gets another try.
   const [onlineEpoch, setOnlineEpoch] = useState(0);
@@ -70,6 +77,9 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
     [messages, reacts, identity, epoch],
   );
 
+  const { conn, phase } = connectionOf(connection);
+  const banner = chatBanner(conn, phase, pendingCount(threadMessages));
+
   // Runs after React wrote the DOM but before the browser paints, so neither correction is visible.
   useLayoutEffect(() => scroll.settle(), [messages, scroll]);
 
@@ -88,11 +98,20 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
 
   useEffect(() => {
     let last: ChatStatus['state'] | null = null;
+    let limited = false;
     return access.chat.onStatus((status) => {
       if (status.state === 'online' && last !== 'online') setOnlineEpoch((n) => n + 1);
       last = status.state;
+      // R3: a RATE_LIMITED that lasts is announced once, when this chat enters it; a short one only keeps its bubbles 🕒.
+      const send = status.sends?.find((s) => s.convId === convId);
+      const nowLimited = send?.sendState === 'rate_limited';
+      if (send && nowLimited && !limited) {
+        const toast = toastFor({ type: 'sendState', convId, state: 'rate_limited', ...(send.retryAfterMs !== undefined && { retryAfterMs: send.retryAfterMs }) });
+        if (toast) show(toast);
+      }
+      limited = nowLimited;
     });
-  }, [access]);
+  }, [access, convId, show]);
 
   const [reactLibrary, setReactLibrary] = useState<{ catalogue: ChatViewReact[]; uploads: ChatViewReactUpload[] }>();
   useEffect(() => {
@@ -178,8 +197,10 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
         />
       </CustomReactControls>
       <div className="chat-dock">
+        <NetworkBanner banner={banner} />
+        <Toasts toasts={toasts} convId={convId} />
         {error && <p role="alert">{error}</p>}
-        <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} local={local} onError={setError} />
+        <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} local={local} onError={setError} onToast={show} />
       </div>
     </section>
   );

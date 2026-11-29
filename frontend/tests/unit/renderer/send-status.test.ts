@@ -4,6 +4,8 @@ import {
   bubbleStatus,
   BANNER_COPY,
   chatBanner,
+  connectionOf,
+  pendingCount,
   RATE_LIMIT_TOAST_MS,
   TOAST_COPY,
   toastFor,
@@ -106,5 +108,26 @@ describe('toastFor', () => {
     for (const state of ['idle', 'sending', 'waiting_network', 'retrying'] as const) {
       expect(toastFor({ type: 'sendState', convId: 7, state, retryAfterMs: 60_000 })).toBeNull();
     }
+  });
+});
+
+describe('pendingCount', () => {
+  it('counts my rows that are pending or uploading, nobody else\'s and no failed or sent one', () => {
+    const row = (mine: boolean, state: 'uploading' | 'pending' | 'failed' | 'sent') => ({ mine, state });
+    expect(pendingCount([row(true, 'pending'), row(true, 'uploading'), row(true, 'failed'), row(true, 'sent'), row(false, 'pending')])).toBe(2);
+    expect(pendingCount([])).toBe(0);
+  });
+});
+
+describe('connectionOf', () => {
+  it('reads the connection and the engine phase out of the one state string both clients publish', () => {
+    expect(connectionOf('online')).toEqual({ conn: 'online', phase: 'online' });
+    expect(connectionOf('syncing')).toEqual({ conn: 'syncing', phase: 'syncing' });
+    expect(connectionOf('offline')).toEqual({ conn: 'offline', phase: 'online' });
+    expect(connectionOf('connecting')).toEqual({ conn: 'connecting', phase: 'online' });
+    expect(connectionOf('storage_full')).toEqual({ conn: 'online', phase: 'storage_full' });
+    expect(connectionOf('sync_failed')).toEqual({ conn: 'online', phase: 'sync_failed' });
+    expect(connectionOf('unavailable')).toEqual({ conn: 'offline', phase: 'online' });
+    expect(connectionOf('off')).toEqual({ conn: 'off', phase: 'online' });
   });
 });

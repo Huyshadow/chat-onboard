@@ -43,6 +43,7 @@ export const ChatStatus = z
     sends: z.array(z.object({
       convId: ConvId, pending: z.number().int().nonnegative(),
       sendState: z.enum(['idle', 'sending', 'waiting_network', 'rate_limited', 'retrying']),
+      retryAfterMs: z.number().int().nonnegative().optional(),
     }).strict()).max(MAX_DAL_UNSENT).optional(),
   })
   .strict();

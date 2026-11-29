@@ -29,6 +29,31 @@ export type ConnState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online';
 export type EnginePhase = 'syncing' | 'online' | 'storage_full' | 'sync_failed';
 export type SendState = 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying';
 
+/** My rows still on their way: what "Waiting for network" counts (R2). Read off the rows, so both clients agree. */
+export function pendingCount(messages: readonly { mine: boolean; state: 'uploading' | 'pending' | 'failed' | 'sent' }[]): number {
+  return messages.filter((m) => m.mine && (m.state === 'pending' || m.state === 'uploading')).length;
+}
+
+/**
+ * The one state string both clients publish (`ChatStatus.state` on the desktop, the snapshot's `state` on the web), read as
+ * the connection and the engine's phase. A stopped engine (storage full, sync failed) still has its socket.
+ */
+export function connectionOf(state: string): { conn: ConnState; phase: EnginePhase } {
+  switch (state) {
+    case 'online':
+    case 'syncing':
+      return { conn: state, phase: state };
+    case 'storage_full':
+    case 'sync_failed':
+      return { conn: 'online', phase: state };
+    case 'connecting':
+    case 'off':
+      return { conn: state, phase: 'online' };
+    default:
+      return { conn: 'offline', phase: 'online' };
+  }
+}
+
 export type ChatBanner = null | 'waiting_network' | 'storage_full' | 'sync_failed';
 
 /**

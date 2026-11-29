@@ -134,7 +134,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
       onThemeChange={(next) => void changeTheme(next)}
       themeError={themeError}
     >
-      {identity && <ChatBody access={access} identity={identity} cache={cache} visible={visible} onUnreadChange={setUnread} />}
+      {identity && <ChatBody access={access} identity={identity} cache={cache} visible={visible} connection={status.state} onUnreadChange={setUnread} />}
     </ChatShell>
   );
 }

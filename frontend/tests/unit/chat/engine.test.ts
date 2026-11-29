@@ -41,6 +41,7 @@ function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Pr
   const offsets: number[] = [];
   const tooFar: unknown[] = [];
   const reacts: ReactsSaved[][] = [];
+  const states: unknown[] = [];
   let ended = 0;
   let resets = 0;
   const api: DifferencePort = {
@@ -71,10 +72,11 @@ function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Pr
     sessionEnded: () => { ended++; },
     tooFar: (s) => { tooFar.push(s); },
     reactsSaved: (r) => { reacts.push(r); },
+    sendState: (convId, status) => { states.push({ convId, ...status }); },
   };
   const engine = createChatEngine(deps, opts.initial);
   return {
-    engine, clock, sent, applied, changed, phases, asked, answers, pendingAsks, offsets, tooFar, reacts,
+    engine, clock, sent, applied, changed, phases, asked, answers, pendingAsks, offsets, tooFar, reacts, states,
     ended: () => ended, resets: () => resets,
     sends: () => sent.flatMap((c) => c.type === 'sendBatch' ? c.items.map((item) => item.clientMsgId) : []),
   };
@@ -141,6 +143,17 @@ describe('engine: SEND_BATCH', () => {
     expect(t.sent).toEqual([batch, batch]);
   });
 
+  it('rate_limited publishes retry_after with the state (v1/6 toast, R3)', async () => {
+    const t = setup();
+    t.engine.onConnected();
+    await t.engine.submit(entry('a'));
+    t.clock.advance(0);
+    t.engine.handle({ type: 'ackBatch', convId: 1, status: 'rate_limited', retryAfterMs: 4_000, items: [] });
+    expect(t.states.at(-1)).toEqual({ convId: 1, pending: 1, sendState: 'rate_limited', retryAfterMs: 4_000 });
+    // The pull-style status stays what it was: pending and state.
+    expect(t.engine.sendStatus(1)).toEqual({ pending: 1, sendState: 'rate_limited' });
+  });
+
   it('rejected/id_reused → failed', async () => {
     const t = setup();
     t.engine.onConnected();
@@ -197,6 +210,59 @@ describe('engine: SEND_BATCH', () => {
     expect(t.sends()).toEqual(['a']);
     expect(t.engine.pts).toBe(1);
     expect(t.engine.outbox.has('a')).toBe(false);
+  });
+});
+
+// v1/6 Task 2 (spec §6.3, Ruling R1): tap to retry resends the SAME client_msg_id with attempts reset; a failed row is
+// never sent again by the engine on its own.
+async function failAfterFiveRetries(t: ReturnType<typeof setup>, id: string) {
+  t.engine.onConnected();
+  await t.engine.submit(entry(id));
+  t.clock.advance(0);
+  for (let n = 0; n < 5; n++) {
+    t.engine.handle({ type: 'ackBatch', convId: 1, status: 'retry', items: [] });
+    t.clock.advance(60_000);
+  }
+}
+
+describe('engine: tap to retry (v1/6)', () => {
+  it('retry keeps the client_msg_id and resets attempts', async () => {
+    const t = setup();
+    await failAfterFiveRetries(t, 'a');
+    expect(t.engine.outbox.get('a')).toMatchObject({ state: 'failed', attempts: 5 });
+    const before = t.sends().length;
+    expect(t.engine.retry('a')).toBe(true);
+    const row = t.engine.outbox.get('a')!;
+    expect(row.state).toBe('pending');
+    expect(row.attempts).toBeUndefined();
+    expect(row.clientMsgId).toBe('a');
+    t.clock.advance(0);
+    expect(t.sends().slice(before)).toEqual(['a']);
+    expect(t.engine.sendStatus(1).pending).toBe(1);
+    // The next failure ladder starts from the first rung again, not from where the last one ended.
+    t.engine.handle({ type: 'ackBatch', convId: 1, status: 'retry', items: [] });
+    expect(t.engine.outbox.get('a')?.attempts).toBe(1);
+  });
+
+  it('failed rows are never auto-resent on reconnect', async () => {
+    const t = setup();
+    await failAfterFiveRetries(t, 'a');
+    const before = t.sends().length;
+    t.engine.onDisconnected();
+    t.engine.onConnected();
+    t.clock.advance(120_000);
+    await flush();
+    expect(t.sends()).toHaveLength(before);
+    expect(t.engine.outbox.get('a')?.state).toBe('failed');
+    expect(t.engine.sendStatus(1).pending).toBe(0);
+  });
+
+  it('a pending or sent row is not retried (nothing to tap)', async () => {
+    const t = setup();
+    t.engine.onConnected();
+    await t.engine.submit(entry('a'));
+    expect(t.engine.retry('a')).toBe(false);
+    expect(t.engine.retry('nope')).toBe(false);
   });
 });
 

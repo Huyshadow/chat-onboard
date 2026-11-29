@@ -267,7 +267,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         persistState: saveApplicationState,
         hello: (h) => firstHello.resolve(h),
         // Per chat, for the Page's ≥ 50 rule (R5) and the v1/6 send state.
-        sendState: (convId, { pending, sendState }) => deps.post({ type: 'sendState', convId, pending, sendState }),
+        sendState: (convId, { pending, sendState, retryAfterMs }) => deps.post({ type: 'sendState', convId, pending, sendState, ...(retryAfterMs !== undefined && { retryAfterMs }) }),
         stage: (entry, stage, fields) => deps.log.info('chat.send_stage', { clientMsgId: entry.clientMsgId, stage, ...fields }),
         schedule,
         now,

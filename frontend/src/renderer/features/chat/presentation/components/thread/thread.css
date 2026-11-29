@@ -278,7 +278,7 @@
   font-size: var(--text-xs);
   line-height: 14px;
 }
-/* Messenger's status column beside my bubbles: sending spins, sent ✓ in a ring, delivered ✓ filled, seen their avatar. */
+/* Messenger's status column beside my bubbles: sending is a clock, sent ✓ in a ring, delivered ✓ filled, seen their avatar. */
 .chat-message[data-mine='true'] {
   gap: var(--space-1);
 }
@@ -300,13 +300,9 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* A quarter-gap arc turning once a second. */
-.chat-tick-spinner {
-  stroke-dasharray: 26 9;
-  animation: chat-tick-spin 1s linear infinite;
-}
-@keyframes chat-tick-spin {
-  to { transform: rotate(360deg); }
+/* 🕒: the face and its two hands, still. */
+.chat-tick-clock path {
+  stroke-width: 1.4;
 }
 .chat-tick[data-tick='Delivered'] circle,
 .chat-tick[data-tick='Seen'] circle:not(.chat-tick-person) {
@@ -337,7 +333,7 @@
   line-height: 1;
 }
 
-/* Not sent · Retry · Discard, under the bubble, on the thread's own ground. */
+/* Failed · tap to retry, and Discard, under the bubble, on the thread's own ground. */
 .chat-actions {
   display: flex;
   align-items: center;
@@ -361,6 +357,10 @@
   background: none;
   color: var(--link-pressed);
   text-decoration: underline;
+}
+.chat-actions .chat-retry,
+.chat-actions .chat-retry:hover:not(:disabled) {
+  color: var(--danger-text);
 }
 .chat-actions .chat-discard,
 .chat-actions .chat-discard:hover:not(:disabled) {
@@ -409,7 +409,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-tick-spinner { animation: none; }
   .chat-back svg { transition: none; }
   .chat-back:hover:not(:disabled) svg { transform: none; }
 }

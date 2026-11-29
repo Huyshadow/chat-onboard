@@ -120,10 +120,10 @@ describe('browser attachments', () => {
     expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
   });
 
-  it('a failed upload offers Retry and Discard, and Discard reaches the Worker', async () => {
+  it('a failed upload offers tap to retry and Discard, and Discard reaches the Worker', async () => {
     const failed = row({ key: 'f1', seq: null, sender: 'alice', state: 'failed', attachment: { mediaId: null, name: 'cat.png', size: 5, kind: 'image' } });
     const { actions } = await open([failed]);
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Failed · tap to retry' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(actions).toContainEqual({ type: 'discard', clientMsgId: 'f1' }));
   });

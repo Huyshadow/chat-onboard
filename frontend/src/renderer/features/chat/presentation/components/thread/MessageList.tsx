@@ -41,7 +41,7 @@ export function receiptTick(serverId: number, members: readonly ChatViewMember[]
 
 /**
  * Like Zalo PC: only the conversation's last message says how far it got, and only when it is mine and sent (a
- * pending row of mine already shows Sending, a failed one Not sent). A reply from someone else answers it anyway.
+ * pending row of mine already shows sending…, a failed one Failed · tap to retry). A reply from someone else answers it anyway.
  */
 export function receiptLabel(messages: readonly ThreadMessage[], receipts: ChatViewReceipts | null | undefined): { key: string; label: ReceiptLabel; readers: string[] } | null {
   const last = messages.at(-1);

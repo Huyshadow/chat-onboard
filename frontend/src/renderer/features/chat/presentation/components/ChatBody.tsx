@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { Conversation, ConversationTitle } from '@shared/ipc/channels/chat';
+import type { ChatStatus, Conversation, ConversationTitle } from '@shared/ipc/channels/chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { trailing } from '@renderer/lib/trailing';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
@@ -74,11 +74,13 @@ export interface ChatBodyProps {
   cache: ChatCachePort | null;
   visible: boolean;
   sendBlockedBy?: string | undefined;
+  /** The chat process's state: each open chat says "Waiting for network" and the like from it. */
+  connection?: ChatStatus['state'] | undefined;
   /** Told the unread total of the list whenever it changes, for the rail's Messages indicator. */
   onUnreadChange?(unread: number): void;
 }
 
-export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy, onUnreadChange }: ChatBodyProps) {
+export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy, connection, onUnreadChange }: ChatBodyProps) {
   const conversations = useConversations(access, identity);
   const [selected, setSelected] = useState<number | null>(null);
   // C3 → C4 (spec 6.6): a tapped reaction notification shows its chat.
@@ -127,7 +129,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} reactUnread={rows?.find((r) => r.convId === selected)?.reactUnread ?? 0} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} reactUnread={rows?.find((r) => r.convId === selected)?.reactUnread ?? 0} />
       )}
       {creating && (
         <NewConversationDialog

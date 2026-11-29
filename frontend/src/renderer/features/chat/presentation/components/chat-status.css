@@ -1,0 +1,25 @@
+/* What the send path says above a chat's composer: a banner for the connection and the stopped engine, and a toast. */
+.chat-netbanner,
+.chat-toast {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-netbanner {
+  background: var(--surface-highlight);
+  color: var(--text-primary);
+}
+.chat-netbanner[data-banner='storage_full'],
+.chat-netbanner[data-banner='sync_failed'] {
+  color: var(--danger-text);
+}
+.chat-toasts {
+  display: flex;
+  justify-content: center;
+}
+.chat-toast {
+  background: var(--surface-highlight);
+  color: var(--text-primary);
+}

@@ -16,7 +16,8 @@ export interface SendQueueDeps {
   transmit(convId: number, batch: SendQueueRow[]): void;
   failed(clientMsgIds: string[]): void;
   attempts(clientMsgId: string, count: number): void;
-  state(convId: number, state: SendState): void;
+  /** `retryAfterMs` comes with `rate_limited`: how long this chat is paused. */
+  state(convId: number, state: SendState, retryAfterMs?: number): void;
   schedule(fn: () => void, ms: number): () => void;
 }
 
@@ -56,10 +57,11 @@ export function createSendQueue(deps: SendQueueDeps) {
   const held = new Set<string>();
   let connected = false;
 
-  function state(chat: ChatQueue, next: SendState) {
+  function state(chat: ChatQueue, next: SendState, retryAfterMs?: number) {
     if (chat.state === next) return;
     chat.state = next;
-    deps.state(chat.convId, next);
+    if (retryAfterMs === undefined) deps.state(chat.convId, next);
+    else deps.state(chat.convId, next, retryAfterMs);
   }
 
   function cancelWait(chat: ChatQueue) {
@@ -223,7 +225,7 @@ export function createSendQueue(deps: SendQueueDeps) {
         if (outcome.kind === 'retry') retry(chat);
         else {
           wait(chat, 'rate_limit', Math.max(0, outcome.retryAfterMs), () => pump(chat));
-          state(chat, 'rate_limited');
+          state(chat, 'rate_limited', Math.max(0, outcome.retryAfterMs));
         }
       }
     },
