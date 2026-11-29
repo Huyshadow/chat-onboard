@@ -126,7 +126,7 @@ test.describe('Chat UI v2 (browser)', () => {
     await expect(tab(page, 'Unread')).toHaveAttribute('aria-selected', 'true');
     await expect(tab(page, 'Groups')).toHaveAttribute('aria-selected', 'false');
     await expect(rows(page)).toHaveCount(0);
-    await expect(list(page).getByText('No unread conversations')).toBeVisible();
+    await expect(list(page).getByText("You're all caught up")).toBeVisible();
 
     await tab(page, 'All').click();
     await expect(tabs.and(page.locator('[aria-selected="true"]'))).toHaveCount(1);

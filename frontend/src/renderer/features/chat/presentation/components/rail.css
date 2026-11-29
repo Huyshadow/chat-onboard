@@ -226,15 +226,50 @@
   font-size: var(--text-md);
   text-align: center;
 }
+.chat-convs .chat-empty {
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-5);
+}
+.chat-convs .chat-empty .chat-empty-art {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--accent-subtle);
+  color: var(--brand);
+}
+.chat-convs .chat-empty p {
+  margin: 0;
+}
+.chat-convs .chat-empty .chat-empty-title {
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.chat-convs .chat-empty .chat-empty-hint {
+  max-width: 220px;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  line-height: 1.4;
+}
+/* Beats the list-row grid on .chat-convs button (48px first column), which squeezed the label onto two lines. */
 .chat-convs .chat-empty .chat-empty-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
   width: auto;
   min-height: 40px;
-  padding: 0 var(--space-4);
+  margin-top: var(--space-3);
+  padding: 0 var(--space-5);
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--brand);
   color: var(--text-on-color);
   font-weight: 500;
+  white-space: nowrap;
 }
 .chat-convs .chat-empty .chat-empty-action:hover:not(:disabled) {
   background: var(--accent-hover);
