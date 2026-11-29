@@ -198,6 +198,8 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   const selectMyRead = db.prepare('SELECT read_id FROM conv_receipts WHERE conv_id = ? AND user_id = ?');
   // too_far (D2): a conversation whose head moved past my synced_id loses its sent rows and their reactions.
   const selectSyncedOf = db.prepare('SELECT synced_id FROM conv_state WHERE conv_id = ?');
+  // A head with no messages (a chat made, nothing said yet) is still a chat of mine, so its row exists whatever its head.
+  const ensureConv = db.prepare('INSERT OR IGNORE INTO conv_state (conv_id) VALUES (?)');
   const deleteMessagesOf = db.prepare("DELETE FROM messages WHERE conv_id = ? AND status = 'sent'");
   const deleteReactsOf = db.prepare('DELETE FROM message_reacts WHERE conv_id = ?');
   const resetToHead = db.prepare(
@@ -367,6 +369,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   /** too_far (D2): clears only the conversations whose head moved past my synced_id; my read id for all of them. */
   function takeHeads(heads: NonNullable<SyncPage['heads']>, touched: Set<number>): void {
     for (const h of heads) {
+      ensureConv.run(h.convId);
       const synced = (selectSyncedOf.get(h.convId) as { synced_id: number } | undefined)?.synced_id ?? 0;
       if (h.lastServerId > synced) {
         deleteMessagesOf.run(h.convId);

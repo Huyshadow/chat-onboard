@@ -731,4 +731,13 @@ export const CASES: Case[] = [
       check.equal((await (await backend.reopen()).load()).convs.get(1)?.readSeq, 4, 'the engine view reads it from there');
     },
   },
+  {
+    name: 'C41 a snapshot head with no messages still lists its chat (created, nothing said yet)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [], syncedIds: new Map(), pts: 3, snapshot: true, heads: [{ convId: 1, lastServerId: 0, readId: 0 }] });
+      const loaded = plain(await (await backend.reopen()).load());
+      check.equal(loaded.convs, [[1, { cursor: 0, lastSeq: 0, readSeq: 0 }]], 'the empty chat is listed with a head of 0');
+    },
+  },
 ];
