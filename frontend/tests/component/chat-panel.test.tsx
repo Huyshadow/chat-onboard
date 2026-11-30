@@ -302,7 +302,7 @@ describe('ChatPanel composer', () => {
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: 'one too many' } });
     fireEvent.keyDown(composer(), { key: 'Enter' });
-    expect((await screen.findByRole('alert')).textContent).toMatch(/too fast/);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Slow down.*50 messages are still sending/);
     expect(composer().value).toBe('one too many');
     expect(api.chat.send).not.toHaveBeenCalled();
     api.chat.status.mockResolvedValue(ok(ONLINE));
