@@ -297,7 +297,7 @@ for (const platform of ['desktop', 'web'] as const) {
         await wait(1_000);
         await composer(bob.page).fill('one too many');
         await composer(bob.page).press('Enter');
-        await expect(bob.page.getByText(/sending too fast/i)).toBeVisible();
+        await expect(bob.page.getByText(/Slow down/)).toBeVisible();
         await expect(composer(bob.page)).toHaveValue('one too many');
         await expect(message(bob.page, 'one too many')).toHaveCount(0);
         expect(s.fake.sentItems.filter((i) => i.body === 'one too many')).toHaveLength(0);
