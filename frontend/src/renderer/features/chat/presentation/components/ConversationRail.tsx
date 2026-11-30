@@ -98,17 +98,24 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
                 <span className="chat-conv-title">{c.title ?? `Conversation ${c.convId}`}</span>
                 <span className="chat-conv-time" aria-hidden="true">{listTime(c.lastTs)}</span>
                 {c.preview && <span className="chat-conv-preview">{c.preview}</span>}
-                {c.unread > 0 && (
-                  <>
-                    <span className="chat-unread" aria-hidden="true">{unreadText(c.unread)}</span>
-                    <span className="sr-only">{c.unread} unread</span>
-                  </>
-                )}
-                {c.reactUnread !== undefined && c.reactUnread > 0 && (
-                  <>
-                    <span className="chat-react-badge" aria-hidden="true" data-testid="react-badge">{unreadText(c.reactUnread)}</span>
-                    <span className="sr-only">{c.reactUnread} unread {c.reactUnread === 1 ? 'reaction' : 'reactions'}</span>
-                  </>
+                {(c.unread > 0 || (c.reactUnread !== undefined && c.reactUnread > 0)) && (
+                  <span className="chat-conv-badges">
+                    {c.unread > 0 && (
+                      <>
+                        <span className="chat-unread" aria-hidden="true">{unreadText(c.unread)}</span>
+                        <span className="sr-only">{c.unread} unread</span>
+                      </>
+                    )}
+                    {c.reactUnread !== undefined && c.reactUnread > 0 && (
+                      <>
+                        <span className="chat-react-badge" aria-hidden="true" data-testid="react-badge">
+                          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-8-5.4-8-11a4.6 4.6 0 0 1 8-3 4.6 4.6 0 0 1 8 3c0 5.6-8 11-8 11z" /></svg>
+                          {unreadText(c.reactUnread)}
+                        </span>
+                        <span className="sr-only">{c.reactUnread} unread {c.reactUnread === 1 ? 'reaction' : 'reactions'}</span>
+                      </>
+                    )}
+                  </span>
                 )}
                 {c.kind === 'direct' && c.peer !== null && presence?.has(c.peer) && (
                   <span className="chat-presence-dot" role="img" aria-label={presence.get(c.peer) ? 'Online' : 'Offline'} data-online={presence.get(c.peer)} />

@@ -278,6 +278,8 @@ const CLOSE_MS = 220;
  */
 /** Fired on `document` with the opener's id when a picker opens; every other open picker closes. */
 const PICKER_OPENED = 'chat-frame-picker-opened';
+/** True while a full panel is open: hovering another message then leaves it be (the way to it can cross the next bubble), and a press outside closes it. */
+let widePanelOpen = false;
 
 export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, openSignal = 0 }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
@@ -325,7 +327,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   useEffect(() => {
     if (openSignal === asked.current) return;
     asked.current = openSignal;
-    if (disabled || open) return;
+    if (disabled || open || widePanelOpen) return;
     cancelClosing();
     setIntro(new Set(list.map((r) => r.id)));
     setOpen(true);
@@ -375,6 +377,29 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
       {wide && 'Remove my reactions'}
     </button>
   );
+  useEffect(() => {
+    if (!open || !wide) return;
+    widePanelOpen = true;
+    return () => { widePanelOpen = false; };
+  }, [open, wide]);
+  // The full panel opens upward, where the bar was, so the pointer that pressed the chevron is already on it (below, reaching it would
+  // cross the next message, whose hover opens its own bar and closes this one). With less room above than the panel is tall, and more
+  // below, it opens downward instead; the thread's scroll box clips it at the composer, so room below counts only up to there.
+  const menu = useRef<HTMLSpanElement>(null);
+  const [flip, setFlip] = useState(false);
+  useLayoutEffect(() => {
+    const panel = menu.current;
+    const bubble = panel?.offsetParent;
+    if (!open || !wide || !panel || !(bubble instanceof HTMLElement)) { setFlip(false); return; }
+    let box: HTMLElement | null = panel.parentElement;
+    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    if (!box) return;
+    const room = box.getBoundingClientRect();
+    const at = bubble.getBoundingClientRect();
+    const above = at.top + 8 - room.top;
+    const below = room.bottom - (at.bottom + 22);
+    setFlip(above < panel.offsetHeight && below > above);
+  }, [open, wide]);
   return (
     // Zalo PC: a small round react button just outside the bubble's bottom corner, shown while the message is hovered or focused.
     <span ref={root} className="chat-frame-picker" data-open={open || undefined}>
@@ -390,7 +415,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
         </svg>}
       </button>
       {open && (
-        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
+        <span ref={menu} role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-flip={flip || undefined} data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
           data-wide={wide || undefined} data-manage={(wide && manage) || undefined}>
           {wide && (
             <span className="chat-frame-head">
@@ -398,7 +423,10 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
               <span className="chat-frame-head-actions">
                 {clearButton}
                 {tab === 'mine' && custom?.onDelete && (
-                  <button type="button" className="chat-frame-manage" aria-pressed={manage} onClick={() => setManage((m) => !m)}>Manage…</button>
+                  <button type="button" className="chat-frame-manage" aria-pressed={manage} onClick={() => setManage((m) => !m)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true">{manage ? <path d="M3 8.5l3.2 3.2L13 4.8" /> : <path d="M2.5 13.5l.7-3L10.8 3a1.4 1.4 0 0 1 2 0l.2.2a1.4 1.4 0 0 1 0 2L5.5 12.8z" />}</svg>
+                    Manage
+                  </button>
                 )}
               </span>
             </span>

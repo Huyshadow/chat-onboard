@@ -187,10 +187,13 @@
   font-size: var(--text-md);
   line-height: 18px;
 }
-.chat-convs .chat-unread {
+/* The unread count and the reaction badge share the row's second line, right-aligned under the time. */
+.chat-convs .chat-conv-badges {
   grid-column: 3;
   grid-row: 2;
   justify-self: end;
+  display: flex;
+  gap: var(--space-1);
 }
 /* An unread row's time is blue; the colour steps darker where its ground does (the hover and light selected grounds). */
 .chat-convs li[data-unread='true'] .chat-conv-time {
@@ -202,24 +205,24 @@
 .chat-convs li[data-unread='true'] button[aria-current='true'] .chat-conv-time {
   color: var(--time-unread-selected);
 }
-.chat-convs .chat-react-badge {
-  grid-column: 3;
-  grid-row: 1;
-  justify-self: end;
-}
 /* The reaction badge: my messages with a reaction not seen yet. A softer chip than the unread count. */
 .chat-react-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  box-sizing: border-box;
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
+  border: 1px solid var(--border-selected);
   border-radius: var(--radius-full);
-  background: var(--selected);
-  color: var(--badge-fg);
+  background: var(--surface-highlight);
+  color: var(--chip-fg);
   font-size: var(--text-sm);
-  font-weight: 500;
-  line-height: 20px;
-  text-align: center;
+  font-weight: 600;
+  line-height: 18px;
 }
+.chat-react-badge svg { width: 11px; height: 11px; flex: none; }
 .chat-unread {
   min-width: 20px;
   height: 20px;
@@ -284,17 +287,52 @@
 .chat-react-markall {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2, 8px);
-  padding: 4px 12px;
-  font-size: var(--text-sm);
-  color: var(--text-secondary, inherit);
+  gap: var(--space-3);
+  padding: 10px var(--space-4);
+  background: var(--surface-highlight);
+  border-bottom: 1px solid var(--border);
+  box-shadow: inset 3px 0 0 var(--brand);
+  font-size: var(--text-md);
+  color: var(--text-primary);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-react-markall { animation: chat-markall-in 180ms var(--ease) both; }
+}
+@keyframes chat-markall-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: none; }
+}
+/* The heart sits on --surface so it reads in both themes; --link is the blue that holds 4.5:1 on it in light and dark. */
+.chat-react-markall-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-selected);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--link);
+}
+.chat-react-markall-icon svg { width: 16px; height: 16px; }
+.chat-react-markall-text { flex: 1; min-width: 0; font-weight: 500; }
 .chat-react-markall button {
-  font: inherit;
-  background: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--space-4);
   border: 0;
-  color: var(--link, var(--selected));
+  border-radius: var(--radius-full);
+  background: var(--brand);
+  box-shadow: none;
+  color: var(--text-on-color);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
   cursor: pointer;
-  text-decoration: underline;
 }
+.chat-react-markall button:hover:not(:disabled) { filter: brightness(0.92); }
+.chat-react-markall button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.chat-react-markall button svg { width: 14px; height: 14px; }
