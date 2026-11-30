@@ -52,7 +52,7 @@ export interface MessageRowProps {
 const noop = () => {};
 
 type TickState = 'Sending' | ReceiptLabel;
-const TICK_TEXT: Record<TickState, string> = { Sending: 'sending…', Sent: 'Sent', Delivered: 'Delivered', Seen: 'Seen' };
+const TICK_TEXT: Record<TickState, string> = { Sending: 'Sending…', Sent: 'Sent', Delivered: 'Delivered', Seen: 'Seen' };
 
 /**
  * Messenger's column beside my bubbles: a clock while sending, a ringed check once sent, a filled one once

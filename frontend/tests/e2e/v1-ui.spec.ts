@@ -5,7 +5,7 @@ import { fakeServer } from '../helpers/fake-cs';
 import { signInWeb, webOptions } from '../helpers/web-accounts';
 import { launchApp, signInDesktop } from './helpers';
 
-// v1/6 send status UI (spec §6.3, R1–R3, G10): 🕒 "sending…", "Waiting for network", the "Sending too fast" toast, failed
+// v1/6 send status UI (spec §6.3, R1–R3, G10): 🕒 "Sending…", "Waiting for network", the "Sending too fast" toast, failed
 // (tap to retry), Storage full and an engine that died with handed-but-unsaved messages. Every flow runs on the desktop
 // (Electron chat process + SQLite) and on the web (the page's Worker + IndexedDB, behind the bridge).
 //
@@ -97,7 +97,7 @@ for (const platform of ['desktop', 'web'] as const) {
         await goOffline(s, platform, bob.page);
         await expect(banner(bob.page)).toHaveCount(0);
         for (const body of ['ui one', 'ui two', 'ui three']) await send(bob.page, body);
-        for (const body of ['ui one', 'ui two', 'ui three']) await expect(tick(bob.page, body)).toHaveText('sending…');
+        for (const body of ['ui one', 'ui two', 'ui three']) await expect(tick(bob.page, body)).toHaveText('Sending…');
         await expect(banner(bob.page)).toHaveCount(0);
         // Nothing turns failed while offline.
         await wait(1_500);
@@ -105,7 +105,7 @@ for (const platform of ['desktop', 'web'] as const) {
         s.fake.online('bob');
         await expect(banner(bob.page)).toHaveCount(0, { timeout: 30_000 });
         for (const body of ['ui one', 'ui two', 'ui three']) await expect(message(bob.page, body)).toHaveAttribute('data-state', 'sent', { timeout: 30_000 });
-        await expect(tick(bob.page, 'ui three')).not.toHaveText('sending…');
+        await expect(tick(bob.page, 'ui three')).not.toHaveText('Sending…');
         expect(storedBodies(s, /^ui /)).toEqual(['ui one', 'ui two', 'ui three']);
       } finally {
         await s.dispose();
@@ -145,7 +145,7 @@ for (const platform of ['desktop', 'web'] as const) {
         const all = Array.from({ length: 8 }, (_, i) => `limited ${i + 1}`);
         for (const body of all) await send(bob.page, body);
         // While the limiter holds the later ones they stay 🕒, never failed.
-        await expect(tick(bob.page, 'limited 8')).toHaveText('sending…');
+        await expect(tick(bob.page, 'limited 8')).toHaveText('Sending…');
         await expect(message(bob.page, 'limited 8')).toHaveAttribute('data-state', 'sent', { timeout: 60_000 });
         expect(s.fake.rateLimited).toBeGreaterThan(0);
         expect(storedBodies(s, /^limited \d+$/)).toEqual(all);

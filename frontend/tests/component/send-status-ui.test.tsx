@@ -25,26 +25,26 @@ const mine = (key: string, state: ThreadMessage['state'], over: Partial<ThreadMe
   key, clientMsgId: key, mine: true, sender: 'bob', body: key, ts: 0, state, attachment: null, ...over,
 });
 
-describe('🕒 sending… and failed (tap to retry)', () => {
-  it('a pending bubble shows 🕒 sending… beside it, outside the bubble', () => {
+describe('🕒 Sending… and failed (tap to retry)', () => {
+  it('a pending bubble shows 🕒 Sending… beside it, outside the bubble', () => {
     const { container } = render(<MessageList messages={[mine('p', 'pending')]} actions={{ retry: vi.fn() }} showSenders />);
     const tick = container.querySelector<HTMLElement>('.chat-tick')!;
     expect(tick.dataset.tick).toBe('Sending');
-    expect(tick.textContent).toBe('sending…');
-    expect(tick.title).toBe('sending…');
+    expect(tick.textContent).toBe('Sending…');
+    expect(tick.title).toBe('Sending…');
     expect(tick.querySelector('.chat-tick-clock')).not.toBeNull();
     expect(container.querySelector('.chat-bubble')!.textContent).not.toContain('sending');
   });
 
   it('an uploading attachment is 🕒 too', () => {
     const { container } = render(<MessageList messages={[mine('u', 'uploading')]} actions={{ retry: vi.fn() }} showSenders />);
-    expect(container.querySelector('.chat-tick')!.textContent).toBe('sending…');
+    expect(container.querySelector('.chat-tick')!.textContent).toBe('Sending…');
   });
 
   it('a sent bubble is not 🕒, and a failed one has no tick', () => {
     const { container } = render(<MessageList messages={[mine('s', 'sent', { seq: 1 }), mine('f', 'failed')]} actions={{ retry: vi.fn() }} showSenders />);
     const ticks = [...container.querySelectorAll<HTMLElement>('.chat-tick')];
-    expect(ticks.map((t) => t.textContent)).not.toContain('sending…');
+    expect(ticks.map((t) => t.textContent)).not.toContain('Sending…');
     expect(ticks[1]!.textContent).toBe('');
   });
 
@@ -130,7 +130,7 @@ describe('desktop: the chat panel', () => {
     await openConversation(1);
     const mineRows = () => rows().filter((r) => r.getAttribute('data-mine') === 'true');
     expect(mineRows()).toHaveLength(3);
-    for (const row of mineRows()) expect(row.querySelector('.chat-tick')!.textContent).toBe('sending…');
+    for (const row of mineRows()) expect(row.querySelector('.chat-tick')!.textContent).toBe('Sending…');
     expect(screen.queryByTestId('network-banner')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Failed · tap to retry' })).toBeNull();
     act(() => fakeDesktop.emit('chatStatus', ONLINE));
@@ -154,7 +154,7 @@ describe('desktop: the chat panel', () => {
     const limited = (retryAfterMs: number) => ({ ...ONLINE, sends: [{ convId: 1, pending: 1, sendState: 'rate_limited' as const, retryAfterMs }] });
     act(() => fakeDesktop.emit('chatStatus', limited(1_000)));
     expect(screen.queryByTestId('chat-toast')).toBeNull();
-    expect(rows()[0]!.querySelector('.chat-tick')!.textContent).toBe('sending…');
+    expect(rows()[0]!.querySelector('.chat-tick')!.textContent).toBe('Sending…');
     act(() => fakeDesktop.emit('chatStatus', ONLINE));
     act(() => fakeDesktop.emit('chatStatus', limited(5_000)));
     const limitedToast = (await screen.findByTestId('chat-toast')).textContent;
@@ -210,7 +210,7 @@ describe('web: the chat page', () => {
     const page = mount('offline', [pendingRow('a'), pendingRow('b')]);
     fireEvent.click(await screen.findByRole('button', { name: /Conversation 1\b/ }));
     await screen.findByRole('log', { name: 'Messages' });
-    await waitFor(() => expect(screen.getAllByTestId('chat-message').every((r) => r.querySelector('.chat-tick')!.textContent === 'sending…')).toBe(true));
+    await waitFor(() => expect(screen.getAllByTestId('chat-message').every((r) => r.querySelector('.chat-tick')!.textContent === 'Sending…')).toBe(true));
     expect(screen.queryByTestId('network-banner')).toBeNull();
     page.set(snapshotOf('online', [pendingRow('a'), pendingRow('b')]));
     await waitFor(() => expect(screen.queryByTestId('network-banner')).toBeNull());

@@ -60,7 +60,7 @@ export type ChatBanner = null | 'storage_full' | 'sync_failed';
 
 /**
  * Only a stopped engine (storage full, sync failed) gets a banner above the composer. Offline is not one: the account's
- * status badge shows the connection, and each unsent bubble shows 🕒 "sending…" (the old "Waiting for network" banner
+ * status badge shows the connection, and each unsent bubble shows 🕒 "Sending…" (the old "Waiting for network" banner
  * said the same a third time).
  */
 export function chatBanner(phase: EnginePhase): ChatBanner {

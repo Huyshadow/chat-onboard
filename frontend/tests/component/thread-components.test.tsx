@@ -136,11 +136,11 @@ describe('MessageList: days, runs and the bubble', () => {
     expect(tick.title).toBe('Seen by 2: alice, dave');
   });
 
-  it('shows 🕒 sending… beside each pending message of mine, outside the bubble', () => {
+  it('shows 🕒 Sending… beside each pending message of mine, outside the bubble', () => {
     const { container } = render(<MessageList messages={[mk('p', 'bob', now, { mine: true, state: 'pending', clientMsgId: 'p' })]} actions={{ retry: vi.fn() }} showSenders />);
     const tick = container.querySelector<HTMLElement>('.chat-tick')!;
     expect(tick.dataset.tick).toBe('Sending');
-    expect(tick.textContent).toBe('sending…');
+    expect(tick.textContent).toBe('Sending…');
     expect(container.querySelector('.chat-bubble')!.textContent).not.toContain('sending');
   });
 
