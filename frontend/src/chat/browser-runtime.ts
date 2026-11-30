@@ -1,5 +1,5 @@
 import type { Logger } from '../platform/logger';
-import { conversationRecordOf, conversationTitleOf, reactUploadViewOf, reactViewOf, type MessageReacts, type StoredMessage } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, reactUploadViewOf, reactViewOf, type MessageReacts, type ReactRecord, type StoredMessage } from '../shared/domain/chat-domain';
 import type { OutboxEntry } from './application/persistence';
 import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
 import { CHAT_PAGE, MAX_REACT_BYTES, MAX_REACT_STILL_BYTES } from '../shared/limits';
@@ -47,6 +47,8 @@ export interface BrowserRuntimeDeps {
   createMediaClient?(opts: BrowserMediaClientOptions): MediaApi;
   /** The getDifference client; tests hand theirs. Default: the page origin's /api (see createSessionResources below). */
   createDifference?(who: { user: string; device: string }): DifferencePort;
+  /** The fetch of the react catalogue client (its stills too); tests hand theirs. Default: the global one. */
+  reactsFetch?: typeof fetch;
 }
 
 /** Bursts of `changed` collapse into one read of the store: one delta per interval, not one per message. */
@@ -110,7 +112,14 @@ interface Holding {
   reactUnread: Map<number, number>;
   /** G6: the stored unread count per conversation (IndexedDB `convs.unread`), read again after every change. */
   unread: Map<number, number>;
+  /** The custom react stills the page has the bytes of (v1/5): a still goes once, before the catalogue row that names it. */
+  readonly stills: Set<string>;
+  /** The catalogue posts in order: each waits for the bytes of its new stills. */
+  reactPosts: Promise<void>;
 }
+
+/** Where a downloaded custom react still is kept (IndexedDB `reactUploadBlobs`, next to the upload blobs). */
+export const reactStillKey = (mediaId: string): string => `still-${mediaId}`;
 
 const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
 
@@ -525,6 +534,28 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     void teardown(h, { flush: false }).then(() => status('elsewhere'));
   }
 
+  /**
+   * The catalogue goes to the page after the bytes of each still it has not got yet (kept by `saveStill`): the page makes
+   * a blob URL of them for the pill. A still the page no longer needs (a replaced react's) is forgotten here too.
+   */
+  function postReacts(h: Holding, rows: ReactRecord[]) {
+    h.reactPosts = h.reactPosts.then(async () => {
+      if (holding !== h) return;
+      const items = rows.map(reactViewOf);
+      const wanted = new Set(items.flatMap((r) => (r.stillMediaId ? [r.stillMediaId] : [])));
+      for (const mediaId of h.stills) if (!wanted.has(mediaId)) h.stills.delete(mediaId);
+      const fresh: { mediaId: string; still: Blob }[] = [];
+      for (const mediaId of wanted) {
+        const still = h.stills.has(mediaId) ? undefined : await h.store?.reactBlob(reactStillKey(mediaId));
+        if (still) fresh.push({ mediaId, still });
+      }
+      if (holding !== h) return;
+      for (const { mediaId } of fresh) h.stills.add(mediaId);
+      if (fresh.length > 0) post({ type: 'reactStills', items: fresh });
+      post({ type: 'reacts', items });
+    }).catch((err: unknown) => log.warn('chat.reacts_post_failed', { err }));
+  }
+
   async function become(h: Holding) {
     const { user, server } = h;
     let record: ChatSessionRecord;
@@ -557,11 +588,16 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       // The react catalogue kept from the last connect, so the picker lists it before (or without) a new one.
       void store.reacts().then(
         (rows) => {
-          if (holding === h && rows.length > 0) post({ type: 'reacts', items: rows.map(reactViewOf) });
+          if (rows.length > 0) postReacts(h, rows);
         },
         (err: unknown) => log.warn('chat.reacts_read_failed', { err }),
       );
       status('connecting');
+      // A downloaded still is kept by its media id: the pill draws a blob URL made from it, so it is fetched once per rev.
+      const keepStill = async (mediaId: string, bytes: Uint8Array) => {
+        if (!h.store) throw new Error('react still: no store');
+        await h.store.putReactBlob(reactStillKey(mediaId), new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+      };
       const attachments: AttachmentWiring<BlobSourceRegistry> = {
         sources: () => h.sources,
         inspect: (sources, isCurrent) => async (file) => {
@@ -590,10 +626,11 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // cookie and calls the core with that session's Bearer token. No token is handled here.
         createDifference: (_raw, who) => (deps.createDifference ?? ((w) => createDifferenceClient({ base: '/api', ...w })))(who),
         // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
-        createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who }),
+        createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who, saveStill: keepStill, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         createCustomReacts: (_raw, who) => createCustomReactClient({ base: '/api', ...who }),
         // Custom react files are kept in IndexedDB until ready (Ruling R5: file_path = the blob key).
         reactFiles: {
+          saveStill: (_identity, mediaId, bytes) => keepStill(mediaId, bytes),
           upload: async (row, base, _identity, signal) => {
             const blobs = h.store;
             if (!blobs || row.filePath === null) throw new Error('react upload: no kept file');
@@ -625,9 +662,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         attachments,
         log,
         post: (message) => onChat(h, message),
-        reactsChanged: (rows) => {
-          if (holding === h) post({ type: 'reacts', items: rows.map(reactViewOf) });
-        },
+        reactsChanged: (rows) => postReacts(h, rows),
         schedule,
         now,
       });
@@ -686,6 +721,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
       resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, reactDirty: new Map(), reactUnread: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
+      stills: new Set(), reactPosts: Promise.resolve(),
       receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };
     const request = locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {

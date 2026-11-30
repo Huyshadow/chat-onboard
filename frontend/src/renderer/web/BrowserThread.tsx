@@ -15,6 +15,7 @@ import type { RowActions } from '../features/chat/presentation/components/thread
 import { ThreadHeader } from '../features/chat/presentation/components/thread/ThreadHeader';
 import { useReactEpoch } from '../features/chat/presentation/hooks/useReactView';
 import { useScrollAnchor } from '../features/chat/presentation/hooks/useScrollAnchor';
+import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';
 import { webMediaUrl } from '../features/chat/presentation/utils/attachment-display';
 import { fromChatViewMessage, keepUnchanged, type ThreadMessage } from '../features/chat/presentation/utils/thread-message';
 import { chatMessageFor } from '../features/chat/presentation/utils/ui-copy';
@@ -135,7 +136,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
       {reacts && Math.max(reactUnread, reacts.attention.count(selected)) > 0 && (
         <MarkReactionsRead count={Math.max(reactUnread, reacts.attention.count(selected))} onClick={() => reacts.attention.markAllRead(selected)} />
       )}
-      <ReactStillUrl.Provider value={webMediaUrl}>
+      <ReactStillUrl.Provider value={reactStillUrls.url}>
         <CustomReactControls key={snapshot.user} me={snapshot.user} catalogue={snapshot.reacts} uploads={snapshot.reactUploads}
           submit={submitReact} dismiss={dismissReact} remove={deleteReact}>
           <MessageList

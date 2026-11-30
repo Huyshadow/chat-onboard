@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
 import type { ReactEvent, ReactTap } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_BATCH_MAX, REACT_READ_MAX } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_BYTES, REACT_BATCH_MAX, REACT_READ_MAX } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -119,6 +119,8 @@ export type FromWorker =
   | { type: 'titles'; items: ConversationTitleRow[] }
   // The stored react catalogue, sent once the store is open and again whenever it changes (GET /reacts, a lookup, a still).
   | { type: 'reacts'; items: ChatViewReact[] }
+  // v1/5 (web): the downloaded stills of custom reacts, posted before the `reacts` that names them; the page draws a blob URL of them.
+  | { type: 'reactStills'; items: { mediaId: string; still: Blob }[] }
   // v1/5: my custom react uploads (newest first), whenever one is added, moves on, is rejected or becomes ready.
   | { type: 'reactUploads'; items: ChatViewReactUpload[] }
   // The shown conversation's receipts changed (or were first known).
@@ -147,6 +149,10 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reactEvent'), event: ReactEventMsg }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('reacts'), items: WebReacts }),
+  z.object({
+    type: z.literal('reactStills'),
+    items: z.array(z.object({ mediaId: Text(64), still: z.custom<Blob>((v) => v instanceof Blob && v.size <= MAX_REACT_BYTES) })).check(z.maxLength(MAX_DAL_REACTS)),
+  }),
   z.object({
     type: z.literal('reactUploads'),
     items: z.array(z.object({

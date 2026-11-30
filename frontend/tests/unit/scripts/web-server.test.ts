@@ -55,7 +55,9 @@ describe('loopback web server', () => {
     const csp = (await fetch(server.url)).headers.get('content-security-policy') ?? '';
     expect(csp.split('; ').find((d) => d.startsWith('script-src '))).toBe("script-src 'self' 'wasm-unsafe-eval'");
     expect(csp).toContain("worker-src 'self'");
-    expect(csp).not.toMatch(/blob:|'unsafe-eval'/);
+    expect(csp).not.toContain("'unsafe-eval'");
+    // blob: is for the custom react stills the Worker kept (drawn from their bytes, so each is fetched once); only images may load from it.
+    expect(csp.split('; ').filter((d) => d.includes('blob:'))).toEqual(["img-src 'self' blob:"]);
     expect((await fetch(`${server.url}/assets/dotlottie-player-abc.wasm`)).headers.get('content-type')).toBe('application/wasm');
   });
 

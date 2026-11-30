@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { MAX_REACT_BYTES } from '@shared/limits';
 import { renderLottieStill } from '@renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
 
@@ -15,6 +15,8 @@ export function customReactKind(file: { name: string; type: string }): CustomRea
   if (file.type === 'application/json' || name.endsWith('.json')) return 'lottie';
   return null;
 }
+
+const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 export interface CustomReactSubmit {
   file: File;
@@ -33,9 +35,24 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
   const renderJob = useRef<AbortController | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
   const titleId = useId();
   const kind = file ? customReactKind(file) : null;
   useEffect(() => () => renderJob.current?.abort(), []);
+  // A PNG or GIF shows itself in the zone; a Lottie has no still until upload, so it gets an icon.
+  useEffect(() => {
+    if (!file || kind === 'lottie' || typeof URL.createObjectURL !== 'function') { setPreview(null); return; }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file, kind]);
+
+  function drop(e: DragEvent) {
+    e.preventDefault();
+    setOver(false);
+    if (!rendering) pick(e.dataTransfer.files[0]);
+  }
 
   function pick(f: File | undefined) {
     setError(null);
@@ -81,19 +98,35 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
   return (
     <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="chat-custom-react">
       <form onSubmit={submit}>
-        <h2 id={titleId}>{replacesKey ? 'Replace react' : 'New custom react'}</h2>
-        <label>
-          File (PNG, GIF or Lottie JSON, up to 10 MB)
-          <input type="file" accept={CUSTOM_REACT_ACCEPT} disabled={rendering} onChange={(e) => pick(e.target.files?.[0])} />
+        <header className="chat-custom-react-head">
+          <h2 id={titleId}>{replacesKey ? 'Replace react' : 'New custom react'}</h2>
+          <p>{replacesKey ? 'Pick a new file for this react. Its name stays editable.' : 'It shows up under My reacts, and everyone sees it when you use it.'}</p>
+        </header>
+        <label className="chat-custom-react-field">
+          <span className="chat-custom-react-caption">File (PNG, GIF or Lottie JSON, up to 10 MB)</span>
+          <input type="file" className="chat-custom-react-input" accept={CUSTOM_REACT_ACCEPT} disabled={rendering} onChange={(e) => pick(e.target.files?.[0])} />
+          <span className="chat-custom-react-drop" data-testid="react-drop" data-over={over || undefined} data-has-file={file !== null || undefined}
+            onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
+            <span className="chat-custom-react-thumb" aria-hidden="true">
+              {preview
+                ? <img src={preview} alt="" />
+                : <svg viewBox="0 0 24 24"><path d={file ? 'M5 12.5l4.5 4.5L19 7.5' : 'M12 16V5m0 0l-4 4m4-4l4 4M5 19h14'} /></svg>}
+            </span>
+            <span className="chat-custom-react-picked">
+              {file
+                ? <><b>{file.name}</b><small>{sizeOf(file.size)} · {kind === 'lottie' ? 'Lottie' : kind?.toUpperCase()} · click to change</small></>
+                : <><b>Choose a file or drop it here</b><small>PNG, GIF or Lottie JSON</small></>}
+            </span>
+          </span>
         </label>
-        <label>
-          Name
-          <input type="text" value={name} maxLength={64} disabled={rendering} onChange={(e) => { setName(e.target.value); setError(null); }} />
+        <label className="chat-custom-react-field">
+          <span className="chat-custom-react-caption">Name</span>
+          <input type="text" value={name} maxLength={64} placeholder="e.g. Party parrot" autoComplete="off" disabled={rendering} onChange={(e) => { setName(e.target.value); setError(null); }} />
         </label>
         {error && <p role="alert" className="chat-failed">{error}</p>}
         <span className="chat-custom-react-actions">
           <button type="button" onClick={() => { renderJob.current?.abort(); onClose(); }}>Cancel</button>
-          <button type="submit" disabled={rendering || !file || !name.trim()}>{rendering ? 'Rendering preview…' : 'Upload'}</button>
+          <button type="submit" className="chat-custom-react-submit" disabled={rendering || !file || !name.trim()}>{rendering ? 'Rendering preview…' : 'Upload'}</button>
         </span>
       </form>
     </div>

@@ -6,6 +6,7 @@ import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-ch
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
 import type { TitleCache } from '@renderer/features/chat/application/offline-directory';
 import type { WebChatApi } from './api';
+import { reactStillUrls, type ReactStillUrls } from './react-still-urls';
 
 type StatusMessage = Extract<FromWorker, { type: 'status' }>;
 type ProgressMessage = Extract<FromWorker, { type: 'progress' }>;
@@ -26,7 +27,7 @@ export interface WorkerChatApi extends WebChatApi {
 }
 
 /** The page's copy of the Worker's view: it answers `snapshot` locally and mirrors the Worker's snapshots and deltas. */
-export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>): WorkerChatApi {
+export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>, stills: ReactStillUrls = reactStillUrls): WorkerChatApi {
   let head: Omit<WebChatSnapshot, 'messages'> = SIGNED_OUT;
   let messages = new Map<string, ChatViewMessage>();
   let titles: ConversationTitleRow[] = [];
@@ -139,6 +140,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
           watched = undefined;
           titles = [];
           loadedList = null;
+          stills.clear();
         } else {
           head = { ...head, state: message.state, ...(message.node !== undefined && { node: message.node }) };
         }
@@ -147,8 +149,12 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       case 'titles':
         titles = message.items;
         return;
+      case 'reactStills':
+        for (const { mediaId, still } of message.items) stills.add(mediaId, still);
+        return;
       case 'reacts':
         head = { ...head, reacts: message.items };
+        stills.keep(message.items.flatMap((r) => (r.stillMediaId ? [r.stillMediaId] : [])));
         return;
       case 'reactUploads':
         head = { ...head, reactUploads: message.items };

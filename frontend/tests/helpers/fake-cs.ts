@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/server/frame';
@@ -7,6 +8,7 @@ import type { HistoryPageIn } from '../../src/chat/application/history-sync';
 import { PROTOCOL_VERSION, type AckItem, type ReactAckBatch, type WireUpdate } from '../../src/chat/adapters/server/protocol';
 import { BATCH_MAX, REACT_BATCH_MAX } from '../../src/shared/limits';
 import { listen } from './listen';
+import { noisePng } from './noise-png';
 import { sendItemsOf, type SendItem } from './send-batch';
 
 /**
@@ -31,6 +33,12 @@ import { sendItemsOf, type SendItem } from './send-batch';
  * senders of the newly covered messages (lo, hi], never the reader (with `fanout`, which is what relays to peers).
  * GET /difference carries the other members' cursors in the conversations its updates touch, GET /history's first
  * page (no `before`) those of its conversation; a too_far snapshot carries none, as in difference.go.
+ *
+ * v9 (v1/5): REACT_READ ({items: [{conv_id, server_id, rev}]}) writes one `react_read` update per stored message into the
+ * reader's own log and answers READ_ACK {react: {items: [{conv_id, server_id, pts, pts_count}]}}; the reader's other sockets
+ * get the update (with `fanout`), everyone else sees it emptied like a `read`. The react catalogue answers over HTTP as the core
+ * does (GET /reacts, GET /reacts/{key}, POST /reacts/custom with per-owner sha256 dedupe and `replaces_key`, DELETE /reacts/{key});
+ * a custom react's still is a PNG the fake serves itself at `/media/<still id>`, `stillDelayMs` slows it so a spec can see the placeholder.
  */
 type WireAttachment = { media_id: string; name: string; size: number; mime: string; sha256: string };
 /** ts: the message's server time (epoch ms); without it ts = seq. */
@@ -66,7 +74,7 @@ export function fakeServer(
   const sockets = new Set<net.Socket>();
   /** Every frame a client sent. `user`: who the socket said it was in HELLO (absent for the HELLO itself); `asks`: how many
    * GET /difference calls that user had made by then, so a test can order a frame against the user's getDifference. */
-  const received: { type: number; payload: Record<string, unknown>; user?: string; asks?: number }[] = [];
+  const received: { type: number; payload: Record<string, unknown>; user?: string; device?: string; asks?: number }[] = [];
   const asked: number[] = [];
   const historyAsked: [number, number | undefined][] = [];
   /** GET /difference over HTTP, by who asked (X-Chat-User / X-Chat-Device) and from which pts. */
@@ -127,8 +135,13 @@ export function fakeServer(
   const receiptWire = (conv: number, user: string, c: Cursor) => ({ conv_id: conv, user, delivered_id: c.delivered, read_id: c.read, read_at: c.readAt });
   // Whose log a `read` update belongs to: the log is shared, so everyone else sees it emptied.
   const readOwner = new Map<number, string>();
-  const forUser = (u: WireUpdate, user: string): WireUpdate =>
-    u.kind === 'read' && user && readOwner.get(u.pts) !== user ? { ...u, read: { up_to: 0, read_at: 0 } } : u;
+  const forUser = (u: WireUpdate, user: string): WireUpdate => {
+    // A `react_read` is only the reader's: everyone else's copy is an empty read (the log is shared, so its pts must stay).
+    if (u.kind === 'react_read' && user && readOwner.get(u.pts) !== user) {
+      return { pts: u.pts, pts_count: u.pts_count, kind: 'read', conv_id: u.conv_id, read: { up_to: 0, read_at: 0 } };
+    }
+    return u.kind === 'read' && user && readOwner.get(u.pts) !== user ? { ...u, read: { up_to: 0, read_at: 0 } } : u;
+  };
   /** The other members' cursors in convs (receiptsOf in difference.go), without the caller's own. */
   const receiptsOf = (convs: Iterable<number>, caller: string) =>
     [...new Set(convs)].sort((a, b) => a - b).flatMap((conv) =>
@@ -210,10 +223,84 @@ export function fakeServer(
     res.end(JSON.stringify(body));
   };
 
+  // The react catalogue: custom reacts by key, one global rev counter (a create or a replace or a delete bumps it).
+  interface FakeReact { key: string; id: string; name: string; owner: string; rev: number; deleted: boolean; renderer: string; media: string; still: string; sha256: string; changedAt: number }
+  const reacts = new Map<string, FakeReact>();
+  let reactsRev = 0;
+  const stillGets: { user: string; id: string }[] = [];
+  const customPosts: { user: string; mediaId: string; name: string; replacesKey?: string }[] = [];
+  const catalogue = { stillDelayMs: 0 };
+  const stills = new Set<string>();
+  const stillBytes = noisePng(8, 8, 7);
+  const wireReact = (r: FakeReact) => ({
+    react_key: r.key, react_id: r.id, name: r.name, owner_id: r.owner, rev: r.rev, deleted: r.deleted, renderer: r.renderer,
+    static_path: `media/${r.still}`, animation_path: r.renderer === 'png' ? null : `media/${r.media}`, sha256: r.sha256,
+  });
+  const readBody = async (req: http.IncomingMessage) => {
+    const parts: Buffer[] = [];
+    for await (const part of req) parts.push(part as Buffer);
+    return Buffer.concat(parts).toString();
+  };
+  /** POST /reacts/custom (CustomService.Create): per-owner sha256 dedupe, `replaces_key` keeps the key and bumps the rev. */
+  const createCustom = (user: string, body: { media_id?: string; name?: string; replaces_key?: string }, res: http.ServerResponse) => {
+    const name = (body.name ?? '').trim();
+    const rec = body.media_id ? opts.record?.(body.media_id) : null;
+    customPosts.push({ user, mediaId: body.media_id ?? '', name, ...(body.replaces_key !== undefined && { replacesKey: body.replaces_key }) });
+    if (!name || !rec) return json(res, 400, { error: 'bad_request' });
+    if (rec.size > 10 << 20) return json(res, 422, { status: 'rejected', error: 'too_big' });
+    const head = rec.mime === 'application/json' ? 'lottie' : rec.mime === 'image/gif' ? 'gif' : rec.mime === 'image/png' ? 'png' : null;
+    if (!head) return json(res, 422, { status: 'rejected', error: 'bad_format' });
+    const same = [...reacts.values()].find((r) => r.owner === user && !r.deleted && r.sha256 === rec.sha256);
+    if (same) return json(res, 200, { status: 'ready', react_key: same.key, rev: same.rev, react: wireReact(same) });
+    let react = body.replaces_key ? reacts.get(body.replaces_key) : undefined;
+    if (body.replaces_key && (!react || react.owner !== user || react.deleted)) return json(res, 404, { error: 'not_found' });
+    const still = randomUUID();
+    stills.add(still);
+    if (react) Object.assign(react, { name, rev: ++reactsRev, renderer: head, media: body.media_id!, still, sha256: rec.sha256, changedAt: Date.now() });
+    else {
+      const n = reacts.size + 1;
+      react = { key: `c${n}-${randomUUID().slice(0, 8)}`, id: `rid-${n}`, name, owner: user, rev: ++reactsRev, deleted: false, renderer: head, media: body.media_id!, still, sha256: rec.sha256, changedAt: Date.now() };
+      reacts.set(react.key, react);
+    }
+    return json(res, 200, { status: 'ready', react_key: react.key, rev: react.rev, react: wireReact(react) });
+  };
+
   const httpServer = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://fake');
     const user = String(req.headers['x-chat-user'] ?? '');
     const device = String(req.headers['x-chat-device'] ?? '');
+    const asStill = req.method === 'GET' ? /^\/media\/([0-9a-f-]{36})$/.exec(url.pathname) : null;
+    if (asStill && stills.has(asStill[1]!)) {
+      if (!user || !device) return json(res, 401, { error: 'no identity' });
+      stillGets.push({ user, id: asStill[1]! });
+      setTimeout(() => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(stillBytes); }, catalogue.stillDelayMs);
+      return;
+    }
+    if (url.pathname === '/reacts' || url.pathname.startsWith('/reacts/')) {
+      if (!user || !device) return json(res, 401, { error: 'no identity' });
+      if (req.method === 'GET' && url.pathname === '/reacts') {
+        const since = Number(url.searchParams.get('since_rev'));
+        const keys = new Set((url.searchParams.get('keys') ?? '').split(',').filter(Boolean));
+        const rows = [...reacts.values()].filter((r) => r.rev > since && (r.owner === user || keys.has(r.key)));
+        return json(res, 200, { reacts: rows.map(wireReact), rev: reactsRev });
+      }
+      if (req.method === 'POST' && url.pathname === '/reacts/custom') {
+        void readBody(req).then((raw) => createCustom(user, JSON.parse(raw) as Parameters<typeof createCustom>[1], res));
+        return;
+      }
+      const key = decodeURIComponent(url.pathname.slice('/reacts/'.length));
+      const react = reacts.get(key);
+      if (req.method === 'GET') return react ? json(res, 200, wireReact(react)) : json(res, 404, { error: 'not_found' });
+      if (req.method === 'DELETE') {
+        if (!react || react.owner !== user) return json(res, 404, { error: 'not_found' });
+        react.deleted = true;
+        react.rev = ++reactsRev;
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      return json(res, 404, { error: 'not_found' });
+    }
     if (req.method === 'GET' && url.pathname === '/difference') {
       if (!user || !device) return json(res, 401, { error: 'no identity' });
       const pts = Number(url.searchParams.get('pts'));
@@ -261,7 +348,7 @@ export function fakeServer(
       for (const f of decoder.push(chunk)) {
         const p = f.payload as Record<string, unknown>;
         const speaker = who.get(sock)?.user;
-        received.push({ type: f.type, payload: p, ...(speaker !== undefined && { user: speaker, asks: httpAsked.filter((a) => a.user === speaker).length }) });
+        received.push({ type: f.type, payload: p, ...(speaker !== undefined && { user: speaker, device: who.get(sock)?.device, asks: httpAsked.filter((a) => a.user === speaker).length }) });
         const reply = (t: FrameType, body: unknown) => sock.write(encodeFrame(t, body));
         if (f.type === FrameType.Hello) {
           // An offline user's connection drops before HELLO_OK, as a dead network would.
@@ -301,6 +388,34 @@ export function fakeServer(
               }
             }
           }
+        }
+        if (f.type === FrameType.ReactRead) {
+          const items = p.items as { conv_id: number; server_id: number; rev: number }[];
+          if (!Array.isArray(items) || items.length < 1 || items.length > 50) {
+            reply(FrameType.Error, { code: 'bad_request', message: 'bad REACT_READ' });
+            continue;
+          }
+          const updates: WireUpdate[] = [];
+          const answers = items.map((item) => {
+            const stored = (history.get(item.conv_id) ?? []).some((m) => m.seq === item.server_id);
+            if (!stored) return { conv_id: item.conv_id, server_id: item.server_id, pts: 0, pts_count: 0 };
+            const update: WireUpdate = {
+              pts: log.length + 1, pts_count: 1, kind: 'react_read', conv_id: item.conv_id, server_id: item.server_id,
+              react_read: { server_id: item.server_id, rev: item.rev },
+            };
+            log.push(update);
+            readOwner.set(update.pts, actor.user);
+            updates.push(update);
+            return { conv_id: item.conv_id, server_id: item.server_id, pts: update.pts, pts_count: 1 };
+          });
+          if (!swallowFor.has(actor.user)) reply(FrameType.ReadAck, { conv_id: 0, up_to: 0, pts: 0, pts_count: 0, react: { items: answers } });
+          if (opts.fanout) {
+            for (const peer of sockets) {
+              if (peer === sock || !who.has(peer)) continue;
+              pushTo(peer, encodeFrame(FrameType.MsgBatch, { updates: updates.map((u) => forUser(u, who.get(peer)!.user)) }));
+            }
+          }
+          continue;
         }
         if (f.type === FrameType.Send || f.type === FrameType.Ack) {
           reply(FrameType.Error, { code: 'bad_request', message: 'frame removed in protocol v6' });
@@ -460,6 +575,18 @@ export function fakeServer(
     get reactBatches() {
       return received.filter((f) => f.type === FrameType.React).map((f) => (f.payload.items as { client_react_id: string }[]).map((i) => i.client_react_id));
     },
+    /** The REACT_READ frames: who sent them (user, device) and the items, in arrival order. */
+    get reactReadFrames() {
+      return received.filter((f) => f.type === FrameType.ReactRead).map((f) => ({
+        user: f.user ?? '', device: f.device ?? '', items: f.payload.items as { conv_id: number; server_id: number; rev: number }[],
+      }));
+    },
+    /** The react catalogue as the server holds it (custom reacts only), the still downloads (who, which), and the custom POSTs. */
+    get reactCatalogue() { return [...reacts.values()].map((r) => ({ ...r })); },
+    get stillGets() { return stillGets; },
+    get customPosts() { return customPosts; },
+    /** Test hook: every still download answers this many ms late (the pill shows its placeholder meanwhile). */
+    set stillDelayMs(ms: number) { catalogue.stillDelayMs = ms; },
     /** The REACT frames with who sent them and how many GET /difference calls that user had made by then. */
     get reactFrames() {
       return received.filter((f) => f.type === FrameType.React)

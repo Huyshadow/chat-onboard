@@ -69,6 +69,19 @@ describe('REACT_READ queue (spec 6.6 C5 → C6)', () => {
     expect(t.armed()).toBe(false);
   });
 
+  it('a rev already on the wire is not queued again before its answer; a newer rev is', () => {
+    const t = rig();
+    t.q.online();
+    t.q.add(item(1, 4));
+    t.tick();
+    t.q.add(item(1, 4));
+    t.q.add(item(1, 3));
+    expect(t.armed()).toBe(false);
+    t.q.add(item(1, 5));
+    t.tick();
+    expect(t.frames).toEqual([[item(1, 4)], [item(1, 5)]]);
+  });
+
   it('a frame the socket refuses stays queued', () => {
     const t = rig(false);
     t.q.online();

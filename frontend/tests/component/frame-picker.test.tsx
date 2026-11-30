@@ -97,6 +97,18 @@ describe('react picker on a message', () => {
     expect(screen.getByRole('button', { name: 'React to message' }).getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('opening one message\'s picker closes the picker of another message (Zalo: one bar at a time)', () => {
+    renderThread([message(), message({ key: 's-2', seq: 2, body: 'yo' })]);
+    const [first, second] = screen.getAllByRole('button', { name: 'React to message' });
+    fireEvent.click(first!);
+    expect(screen.getAllByRole('menu')).toHaveLength(1);
+    expect(first!.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(second!);
+    expect(screen.getAllByRole('menu')).toHaveLength(1);
+    expect(first!.getAttribute('aria-expanded')).toBe('false');
+    expect(second!.getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('closes on Escape and gives focus back to the like button', () => {
     renderThread([message()]);
     const trigger = screen.getByRole('button', { name: 'React to message' });
@@ -104,6 +116,14 @@ describe('react picker on a message', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('in the panel, "Remove my reactions" is a labelled button, not a bare ✕ that reads as Close', () => {
+    renderThread([message({ reacts: reacts([{ userId: 'alice', reactKey: 'heart', count: 1 }]) })]);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    expect(screen.getByRole('menuitem', { name: 'Remove my reactions' }).textContent).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    expect(screen.getByRole('menuitem', { name: 'Remove my reactions' }).textContent).toBe('Remove my reactions');
   });
 
   it('offers "Remove my reactions" only when I have some, and sends a clear', () => {
@@ -203,9 +223,9 @@ describe('reactions dialog', () => {
     expect(within(dialog).getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 4', '❤️ 3', '😆 1']);
     // Each row: the avatar's initial, the name, then the taps.
     const rows = () => within(dialog).getAllByTestId('reaction-row').map((r) => r.textContent);
-    expect(rows()).toEqual(['Ttom❤️2😆1', 'AYou❤️1']);
+    expect(rows()).toEqual(['Ttom❤️×2😆×1', 'AYou❤️×1']);
     fireEvent.click(within(dialog).getByRole('tab', { name: 'Haha 1' }));
-    expect(rows()).toEqual(['Ttom😆1']);
+    expect(rows()).toEqual(['Ttom😆×1']);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -297,7 +317,7 @@ describe('sender plays: hover loop, click small, long press big', () => {
   it('each time the bar opens, every choice plays its hover clip once', async () => {
     const { act, heart } = openPicker();
     // Only the heart has files in this test.
-    expect(renderer.plays.map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: false, size: 'small', width: 24 }]);
+    expect(renderer.plays.map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: false, size: 'small', width: 32 }]);
     expect(heart.contains(renderer.plays[0]!.req.host)).toBe(true);
     await actReact(async () => { renderer.plays[0]!.finish('ended'); });
     expect(renderer.plays).toHaveLength(1);
@@ -313,7 +333,7 @@ describe('sender plays: hover loop, click small, long press big', () => {
     const opening = renderer.plays[0]!;
     fireEvent.pointerEnter(heart);
     expect(opening.stop).toHaveBeenCalledTimes(1);
-    expect(renderer.plays.slice(1).map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: true, size: 'small', width: 24 }]);
+    expect(renderer.plays.slice(1).map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: true, size: 'small', width: 32 }]);
     // Left again: still, the opening play is not resumed.
     fireEvent.pointerLeave(heart);
     expect(renderer.plays[1]!.stop).toHaveBeenCalledTimes(1);

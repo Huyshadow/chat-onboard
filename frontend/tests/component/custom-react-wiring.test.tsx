@@ -25,6 +25,7 @@ function thread(next: ChatViewSnapshot, act = vi.fn(async () => true)) {
 
 function openMine() {
   fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+  fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
   fireEvent.click(screen.getByRole('tab', { name: 'My reacts' }));
 }
 
@@ -41,6 +42,20 @@ it('lets a signed-in browser thread submit a custom react and dismiss a rejected
   fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
   await waitFor(() => expect(act).toHaveBeenCalledWith({ type: 'reactUpload', name: 'wave', file }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('shows the chosen file with its size and takes a file dropped on the zone', () => {
+  render(thread(snapshot));
+  openMine();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Add custom react' }));
+  const zone = screen.getByTestId('react-drop');
+  expect(zone.textContent).toContain('Choose a file or drop it here');
+  const file = new File(['GIF89a'], 'wave.gif', { type: 'image/gif' });
+  fireEvent.drop(zone, { dataTransfer: { files: [file] } });
+  expect(screen.getByTestId('react-drop').textContent).toContain('wave.gif');
+  expect(screen.getByTestId('react-drop').textContent).toContain('6 B');
+  expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('wave');
+  expect((screen.getByRole('button', { name: 'Upload' }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 it('leaves an open custom react dialog behind when another account becomes current', () => {

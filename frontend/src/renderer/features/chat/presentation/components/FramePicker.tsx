@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, Fragment, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import { REACT_LONG_PRESS_MS } from '@shared/limits';
@@ -49,7 +49,7 @@ function totalsOf(reacts: ChatViewReacts): { key: string; count: number }[] {
 
 const CHIP_ICONS = 3;
 /** CSS px of a react icon on the pill. */
-const CHIP_ICON_PX = 14;
+const CHIP_ICON_PX = 16;
 
 /**
  * A play my own tap asked for on the pill (spec §5.5): `small` plays Telegram Web's tap (`around` + `center`) on that key's icon, `big` a 112 px play
@@ -64,11 +64,11 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * at most once per mount even before the view drops it. Its nonce is the negative revision, so it never meets one of
  * my own taps' nonces.
  */
-function useUnplayedPlay(pill: RefObject<Element | null>, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined, onUnread: ((rev: number) => void) | undefined) {
+function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined, onUnread: ((rev: number) => void) | undefined) {
   const unplayed = onSeen ? (reacts.unplayed ?? null) : null;
   // v1/5 (spec 6.6): an unread reaction is seen when its pill is (C4); the READ goes out once per rev, after the play above started.
   const unreadRev = onUnread ? (reacts.unread?.rev ?? null) : null;
-  const seen = usePillSeen(pill, unplayed !== null || unreadRev !== null);
+  const seen = usePillSeen(pill, drawn && (unplayed !== null || unreadRev !== null));
   const [play, setPlay] = useState<ReactFlash | null>(null);
   const markedRev = useRef(0);
   const report = useRef(onSeen);
@@ -118,7 +118,9 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnr
   const [ended, setEnded] = useState<number | null>(null);
   const [burstAt, setBurstAt] = useState<{ nonce: number; x: number; y: number } | null>(null);
   const authorsPill = viewer !== null && sender === viewer;
-  const playing = useUnplayedPlay(chip, reacts, authorsPill ? onUnplayedSeen : undefined, authorsPill ? onUnreadSeen : undefined);
+  // The pill's button exists only while something is counted: the seen-observer must wait for it, not attach to nothing.
+  const hasTaps = reacts.rows.some((r) => r.count > 0);
+  const playing = useUnplayedPlay(chip, hasTaps, reacts, authorsPill ? onUnplayedSeen : undefined, authorsPill ? onUnreadSeen : undefined);
   const spotlight = useRef(onSpotlight);
   spotlight.current = onSpotlight;
   const receivedBig = playing.play?.size === 'big' ? playing.play.nonce : null;
@@ -166,8 +168,9 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnr
 }
 
 /**
- * Who reacted, laid out like Zalo PC's "Biểu cảm": a modal with the tabs down the left ("All" and one per react, each
- * with its taps) and the people on the right, each with an avatar, a name and their taps. Names only (I am "You").
+ * Who reacted, in Zalo PC's "Biểu cảm" modal: tabs along the top ("All" and one per react, each with its taps, the active
+ * one underlined in blue) and the people below, each with an avatar, a name and, on the right, each react they used with
+ * ×taps. Names only (I am "You"): the view keeps no time per tap and the dialog has no removal, so no time-ago line and no "Tap to remove".
  * Reads what the device keeps, so it works offline. Closes on ✕, Escape or a press outside it.
  */
 export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewReacts; viewer: string | null; onClose(): void }) {
@@ -205,13 +208,13 @@ export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewR
           </button>
         </header>
         <div className="chat-reactions-body">
-          <div role="tablist" aria-orientation="vertical" className="chat-reactions-tabs">
+          <div role="tablist" className="chat-reactions-tabs">
             <button type="button" role="tab" aria-selected={tab === null} onClick={() => setTab(null)}>
               <span>All</span> <span className="chat-reactions-count">{all}</span>
             </button>
             {totals.map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} aria-label={`${labelOf(t.key)} ${t.count}`} onClick={() => setTab(t.key)}>
-                <ReactIcon reactKey={t.key} size={20} className="chat-reactions-glyph" /> <span className="chat-reactions-count">{t.count}</span>
+                <ReactIcon reactKey={t.key} size={16} className="chat-reactions-glyph" /> <span className="chat-reactions-count">{t.count}</span>
               </button>
             ))}
           </div>
@@ -221,13 +224,15 @@ export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewR
               return (
                 <li key={userId} data-testid="reaction-row" data-hue={hueOf(userId)}>
                   <span className="chat-avatar" aria-hidden="true">{avatarInitial(userId)}</span>
-                  <span className="chat-reactions-name">{name}</span>
-                  <span className="chat-reactions-taps">
-                    {list.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
-                      <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}>
-                        <ReactIcon reactKey={x.key} size={16} />{x.count}
-                      </span>
-                    ))}
+                  <span className="chat-reactions-who">
+                    <span className="chat-reactions-name">{name}</span>
+                    <span className="chat-reactions-taps">
+                      {list.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
+                        <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}>
+                          <ReactIcon reactKey={x.key} size={18} />×{x.count}
+                        </span>
+                      ))}
+                    </span>
                   </span>
                 </li>
               );
@@ -271,6 +276,9 @@ const CLOSE_MS = 220;
  * and the bar fades out.
  * Leaving the choice (or a cancelled press) before then sends nothing. A press anywhere outside it, or Escape, closes it.
  */
+/** Fired on `document` with the opener's id when a picker opens; every other open picker closes. */
+const PICKER_OPENED = 'chat-frame-picker-opened';
+
 export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, openSignal = 0 }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -285,6 +293,11 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   const custom = useContext(CustomReacts);
   const mineList = useMyReacts(custom?.me ?? null);
   const [tab, setTab] = useState<'all' | 'mine'>('all');
+  // The bar (six reacts and a chevron) is the way in; the chevron opens the full panel (header, grid, tabs). My reacts only exist there.
+  const [expanded, setExpanded] = useState(false);
+  // "Manage…": the Replace and Delete badges stay on every tile instead of showing on hover alone.
+  const [manage, setManage] = useState(false);
+  const wide = !!custom && (expanded || tab === 'mine');
   const list = tab === 'mine' ? mineList : builtins;
   const endIntro = (id: string) => setIntro((s) => {
     if (!s.has(id)) return s;
@@ -318,6 +331,21 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
     setOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openSignal]);
+  // Each opening starts from the bar.
+  useEffect(() => {
+    if (open) return;
+    setExpanded(false);
+    setManage(false);
+  }, [open]);
+  // One bar at a time (Zalo): opening this picker closes any other message's.
+  const me = useId();
+  useEffect(() => {
+    if (!open) return;
+    document.dispatchEvent(new CustomEvent(PICKER_OPENED, { detail: me }));
+    const other = (e: Event) => { if ((e as CustomEvent<string>).detail !== me) setOpen(false); };
+    document.addEventListener(PICKER_OPENED, other);
+    return () => document.removeEventListener(PICKER_OPENED, other);
+  }, [open, me]);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
@@ -335,8 +363,20 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
       document.removeEventListener('keydown', escape);
     };
   }, [open]);
+  // Zalo PC: a small round ✕ at the end of the bar, named by its tooltip. In the panel it moves to the header line as a
+  // labelled button: a bare ✕ there reads as Close, but this removes my reactions.
+  const clearButton = mine && (
+    <button type="button" role="menuitem" className="chat-react-clear" aria-label="Remove my reactions" title="Remove my reactions"
+      onClick={() => {
+        setOpen(false);
+        onClear();
+      }}>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+      {wide && 'Remove my reactions'}
+    </button>
+  );
   return (
-    // Zalo PC: a round like button on the bubble's bottom corner, shown while the message is hovered or focused.
+    // Zalo PC: a small round react button just outside the bubble's bottom corner, shown while the message is hovered or focused.
     <span ref={root} className="chat-frame-picker" data-open={open || undefined}>
       <button ref={trigger} type="button" className="chat-frame-trigger" aria-label="React to message" aria-haspopup="menu" aria-expanded={open}
         disabled={disabled} onClick={() => {
@@ -345,25 +385,31 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
           if (!open) setIntro(new Set(list.map((r) => r.id)));
           setOpen(!open);
         }}>
-        {myKey ? <ReactIcon reactKey={myKey} size={14} /> : <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M5 7.2 7.6 2.3c.9 0 1.6.8 1.4 1.7L8.6 6.2h3.6c.9 0 1.6.9 1.4 1.8l-1 4.6c-.2.7-.8 1.2-1.5 1.2H5Z" />
-          <path d="M2.4 7.2H5v6.6H2.4Z" />
+        {myKey ? <ReactIcon reactKey={myKey} size={18} /> : <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 14C3 10.5 2 7 3.5 5 5 3.2 7.2 3.5 8 5.2 8.8 3.5 11 3.2 12.5 5 14 7 13 10.5 8 14z" />
         </svg>}
       </button>
       {open && (
-        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}>
-          {custom && (
-            <span role="tablist" aria-label="Reaction sets" className="chat-frame-tabs">
-              <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')}>All</button>
-              <button type="button" role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>My reacts</button>
+        <span role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
+          data-wide={wide || undefined} data-manage={(wide && manage) || undefined}>
+          {wide && (
+            <span className="chat-frame-head">
+              <b>{tab === 'mine' ? 'MY REACTS' : 'REACTS'}</b>
+              <span className="chat-frame-head-actions">
+                {clearButton}
+                {tab === 'mine' && custom?.onDelete && (
+                  <button type="button" className="chat-frame-manage" aria-pressed={manage} onClick={() => setManage((m) => !m)}>Manage…</button>
+                )}
+              </span>
             </span>
           )}
           {list.map((r) => (
-            <Fragment key={r.id}>
+            <span key={r.id} className="chat-frame-cell" data-label={r.label}>
               <button type="button" role="menuitem" aria-label={r.label}
                 data-playing={playing === r.id || undefined}
                 data-holding={holding === r.id || undefined}
                 data-launch={launch === r.id || undefined}
+                data-mine={r.key === myKey || undefined}
                 onPointerEnter={() => { endIntro(r.id); setPlaying(r.id); }}
                 onPointerLeave={() => { cancelPress(); setPlaying(null); }}
                 onFocus={() => { endIntro(r.id); setPlaying(r.id); }} onBlur={() => setPlaying(null)}
@@ -394,32 +440,42 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                   onPlayed?.(r.key, 'small');
                 }}>
                 {r.custom
-                  ? <ReactIcon reactKey={r.key} size={24} />
-                  : <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
+                  ? <ReactIcon reactKey={r.key} size={32} />
+                  : <ReactionLottie reactKey={r.key} size={32} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
                     loop={playing === r.id} onDone={playing === r.id ? undefined : () => endIntro(r.id)} />}
               </button>
               {tab === 'mine' && custom?.onDelete && (
+                // Small round badges on the tile's top corners: Replace on the left, Delete on the right.
                 <span className="chat-react-item-actions">
-                  <button type="button" aria-label={`Replace ${r.label}`} onClick={() => { setOpen(false); custom.onAdd(r.key); }}>Replace</button>
-                  <button type="button" aria-label={`Delete ${r.label}`} onClick={() => custom.onDelete?.(r.key)}>Delete</button>
+                  <button type="button" aria-label={`Replace ${r.label}`} title="Replace" onClick={() => { setOpen(false); custom.onAdd(r.key); }}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14l1-4 8-8 3 3-8 8z" /></svg>
+                  </button>
+                  <button type="button" aria-label={`Delete ${r.label}`} title="Delete" onClick={() => custom.onDelete?.(r.key)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" /></svg>
+                  </button>
                 </span>
               )}
-            </Fragment>
+            </span>
           ))}
           {custom && tab === 'mine' && (
             <button type="button" role="menuitem" className="chat-react-add" aria-label="Add custom react" title="Add custom react"
               onClick={() => {
                 setOpen(false);
                 custom.onAdd();
-              }}>+</button>
+              }}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" /></svg>
+            </button>
           )}
           {tab === 'mine' && !!custom?.uploads?.length && (
             <span className="chat-react-upload-status" role="status">
               {custom.uploads.map((upload) => (
-                <span key={upload.uploadId}>
-                  {upload.name} · {upload.status === 'uploading' ? 'Uploading' : upload.status === 'processing' ? 'Processing' : (
-                    upload.error === 'too_big' ? 'Larger than 10 MB' : upload.error === 'bad_format' ? 'Unsupported file format' : 'Upload rejected'
-                  )}
+                <span key={upload.uploadId} data-status={upload.status}>
+                  <span>
+                    {upload.name} · {upload.status === 'uploading' ? 'Uploading' : upload.status === 'processing' ? 'Processing' : (
+                      upload.error === 'too_big' ? 'Larger than 10 MB' : upload.error === 'bad_format' ? 'Unsupported file format' : 'Upload rejected'
+                    )}
+                  </span>
+                  {upload.status !== 'rejected' && <i className="chat-react-upload-bar" aria-hidden="true" />}
                   {upload.status === 'rejected' && custom.onDismiss && (
                     <button type="button" aria-label={`Dismiss ${upload.name}`} onClick={() => custom.onDismiss?.(upload.uploadId)}>Dismiss</button>
                   )}
@@ -427,15 +483,28 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
               ))}
             </span>
           )}
-          {mine && (
-            // Zalo PC: a small round ✕ at the end of the bar, named by its tooltip.
-            <button type="button" role="menuitem" className="chat-react-clear" aria-label="Remove my reactions" title="Remove my reactions"
-              onClick={() => {
-                setOpen(false);
-                onClear();
-              }}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
-            </button>
+          {tab === 'mine' && <small className="chat-react-hint">PNG, GIF or Lottie JSON, up to 10 MB</small>}
+          {!wide && clearButton}
+          {custom && (
+            // The bar's chevron opens the panel; in the panel it sits in the tab row (All, My reacts) and folds it back.
+            <span className="chat-frame-foot">
+              {wide && (
+                <span role="tablist" aria-label="Reaction sets" className="chat-frame-tabs">
+                  <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.5" /><rect x="9" y="2" width="5" height="5" rx="1.5" /><rect x="2" y="9" width="5" height="5" rx="1.5" /><rect x="9" y="9" width="5" height="5" rx="1.5" /></svg>
+                    All
+                  </button>
+                  <button type="button" role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="3" /><path d="M2.5 14c.5-3 2.8-4.5 5.5-4.5s5 1.5 5.5 4.5z" /></svg>
+                    My reacts
+                  </button>
+                </span>
+              )}
+              <button type="button" className="chat-frame-more" aria-label={wide ? 'Fewer reacts' : 'More reacts'} aria-expanded={wide}
+                onClick={() => { if (wide) setTab('all'); setExpanded(!wide); setManage(false); }}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d={wide ? 'M3 10l5-5 5 5' : 'M3 6l5 5 5-5'} /></svg>
+              </button>
+            </span>
           )}
         </span>
       )}
