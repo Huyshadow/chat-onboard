@@ -3,6 +3,7 @@
 /* --- Composer ------------------------------------------------------------------------------------ */
 
 .chat-dock {
+  position: relative;
   display: grid;
   gap: var(--space-1);
   flex-shrink: 0;
