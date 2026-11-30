@@ -61,11 +61,11 @@ describe('🕒 sending… and failed (tap to retry)', () => {
 });
 
 describe('NetworkBanner', () => {
-  it('shows Waiting for network', () => {
-    render(<NetworkBanner banner="waiting_network" />);
+  it('shows Storage full', () => {
+    render(<NetworkBanner banner="storage_full" />);
     const banner = screen.getByRole('status');
-    expect(banner.textContent).toBe('Waiting for network');
-    expect(banner.getAttribute('data-banner')).toBe('waiting_network');
+    expect(banner.textContent).toBe('Storage full');
+    expect(banner.getAttribute('data-banner')).toBe('storage_full');
   });
 
   it('says nothing without a banner', () => {
@@ -122,7 +122,7 @@ describe('toasts', () => {
 describe('desktop: the chat panel', () => {
   beforeEach(() => fakeDesktop.reset());
 
-  it('offline with 3 pending: each bubble is 🕒 and the chat says Waiting for network; nothing is failed; back online the banner goes', async () => {
+  it('offline with 3 pending: each bubble is 🕒, nothing is failed and there is no banner on the composer', async () => {
     signedIn();
     desktopApi.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'offline' }));
     desktopApi.chat.messages.mockResolvedValue(page([msg(1), ...[1, 2, 3].map((n) => msg(0, { seq: null, clientMsgId: `p${n}`, sender: 'bob', mine: true, state: 'pending', body: `typed ${n}` }))]));
@@ -131,13 +131,13 @@ describe('desktop: the chat panel', () => {
     const mineRows = () => rows().filter((r) => r.getAttribute('data-mine') === 'true');
     expect(mineRows()).toHaveLength(3);
     for (const row of mineRows()) expect(row.querySelector('.chat-tick')!.textContent).toBe('sending…');
-    expect(screen.getAllByTestId('network-banner').map((b) => b.textContent)).toEqual(['Waiting for network']);
+    expect(screen.queryByTestId('network-banner')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Failed · tap to retry' })).toBeNull();
     act(() => fakeDesktop.emit('chatStatus', ONLINE));
-    await waitFor(() => expect(screen.queryByTestId('network-banner')).toBeNull());
+    await waitFor(() => mineRows().forEach((row) => expect(row.querySelector('.chat-tick')!.textContent).not.toBe('')));
   });
 
-  it('offline with nothing pending shows no Waiting for network (R2)', async () => {
+  it('offline with nothing pending shows no banner either', async () => {
     signedIn();
     desktopApi.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'offline' }));
     desktopApi.chat.messages.mockResolvedValue(page([msg(1)]));
@@ -206,12 +206,12 @@ describe('web: the chat page', () => {
     return { engine: (e: ChatViewEngineEvent) => act(() => hear!(e)), set: (next: WebChatSnapshot) => { current = next; } };
   }
 
-  it('offline with pending rows: 🕒 on each and "Waiting for network"; online again: the banner goes', async () => {
+  it('offline with pending rows: 🕒 on each and no banner on the composer', async () => {
     const page = mount('offline', [pendingRow('a'), pendingRow('b')]);
     fireEvent.click(await screen.findByRole('button', { name: /Conversation 1\b/ }));
     await screen.findByRole('log', { name: 'Messages' });
-    await waitFor(() => expect(screen.getAllByTestId('network-banner').map((b) => b.textContent)).toEqual(['Waiting for network']));
-    expect(screen.getAllByTestId('chat-message').every((r) => r.querySelector('.chat-tick')!.textContent === 'sending…')).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId('chat-message').every((r) => r.querySelector('.chat-tick')!.textContent === 'sending…')).toBe(true));
+    expect(screen.queryByTestId('network-banner')).toBeNull();
     page.set(snapshotOf('online', [pendingRow('a'), pendingRow('b')]));
     await waitFor(() => expect(screen.queryByTestId('network-banner')).toBeNull());
   });

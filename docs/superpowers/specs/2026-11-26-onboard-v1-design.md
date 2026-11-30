@@ -135,7 +135,7 @@ Reaction-play bookkeeping that main already needs and the ERD doesn't list
   - A batch is ≤ 12 msgs or 64 KB. The next batch goes right after the ACK.
   - The send doesn't wait for the save.
   - No ACK in 10 s → resend the **same** batch after 1, 2, 5, 10, 30 s. 5 fails while online → `failed` (tap to retry).
-  - Offline → "Waiting for network", with no limit.
+  - Offline → "Waiting for network" with no limit: the send state, drawn as 🕒 on each unsent bubble and in the status badge (no banner on the composer).
   - `RATE_LIMITED` → pause this chat for `retry_after`, then send in order with the same ids. Never drop a message.
   - ≥ 50 pending → toast "Sending too fast", and the text stays in the input.
   - Status only moves forward (pending → sent).

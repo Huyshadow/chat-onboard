@@ -88,17 +88,17 @@ async function goOffline(s: Stack, platform: Platform, page: Page) {
 
 for (const platform of ['desktop', 'web'] as const) {
   test.describe(`v1 send status UI on the ${platform}`, () => {
-    test('offline send → 🕒 + Waiting for network → online → ✓', async () => {
+    test('offline send → 🕒 and no banner on the composer → online → ✓', async () => {
       test.setTimeout(90_000);
       const s = await stack();
       try {
         const bob = await s.open(platform);
-        // R2: offline with nothing pending says nothing in the chat.
+        // Offline is the status badge and the 🕒 on each unsent bubble; the composer has no banner.
         await goOffline(s, platform, bob.page);
         await expect(banner(bob.page)).toHaveCount(0);
         for (const body of ['ui one', 'ui two', 'ui three']) await send(bob.page, body);
         for (const body of ['ui one', 'ui two', 'ui three']) await expect(tick(bob.page, body)).toHaveText('sending…');
-        await expect(banner(bob.page)).toHaveText('Waiting for network');
+        await expect(banner(bob.page)).toHaveCount(0);
         // Nothing turns failed while offline.
         await wait(1_500);
         await expect(bob.page.locator('[data-state="failed"]')).toHaveCount(0);

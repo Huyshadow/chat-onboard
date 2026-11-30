@@ -57,32 +57,20 @@ describe('advanceStatus: status never goes back on screen', () => {
 });
 
 describe('chatBanner', () => {
-  it('offline with pending → waiting_network', () => {
-    expect(chatBanner('offline', 'online', 3)).toBe('waiting_network');
-    expect(chatBanner('connecting', 'syncing', 1)).toBe('waiting_network');
+  it('a running engine has no banner: offline is the status badge and the 🕒 on each unsent bubble, not a banner on the composer', () => {
+    expect(chatBanner('online')).toBeNull();
+    expect(chatBanner('syncing')).toBeNull();
   });
 
-  it('offline with nothing pending → no banner (R2: only the connection status shows)', () => {
-    expect(chatBanner('offline', 'online', 0)).toBeNull();
-  });
-
-  it('back online → no banner', () => {
-    expect(chatBanner('online', 'online', 3)).toBeNull();
-    expect(chatBanner('syncing', 'syncing', 3)).toBeNull();
-  });
-
-  it('storage_full phase wins over offline, with or without pending', () => {
-    expect(chatBanner('offline', 'storage_full', 3)).toBe('storage_full');
-    expect(chatBanner('online', 'storage_full', 0)).toBe('storage_full');
+  it('storage_full banner', () => {
+    expect(chatBanner('storage_full')).toBe('storage_full');
   });
 
   it('sync_failed banner', () => {
-    expect(chatBanner('online', 'sync_failed', 0)).toBe('sync_failed');
-    expect(chatBanner('offline', 'sync_failed', 2)).toBe('sync_failed');
+    expect(chatBanner('sync_failed')).toBe('sync_failed');
   });
 
   it('the copy is the diagram\'s', () => {
-    expect(BANNER_COPY.waiting_network).toBe('Waiting for network');
     expect(BANNER_COPY.storage_full).toBe('Storage full');
     expect(BANNER_COPY.sync_failed).toBe('Chat could not catch up with the server. Sign out and in again.');
     expect(TOAST_COPY.too_fast).toBe('Slow down');

@@ -17,7 +17,7 @@ import { LoadOlder } from './thread/LoadOlder';
 import type { RowActions } from './thread/MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
 import { fromViewMessage } from '../utils/thread-message';
-import { chatBanner, connectionOf, pendingCount, toastFor } from '../utils/send-status';
+import { chatBanner, connectionOf, toastFor } from '../utils/send-status';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
 import { useReactAttention } from '../hooks/useReactAttention';
@@ -77,8 +77,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
     [messages, reacts, identity, epoch],
   );
 
-  const { conn, phase } = connectionOf(connection);
-  const banner = chatBanner(conn, phase, pendingCount(threadMessages));
+  const banner = chatBanner(connectionOf(connection).phase);
 
   // Runs after React wrote the DOM but before the browser paints, so neither correction is visible.
   useLayoutEffect(() => scroll.settle(), [messages, scroll]);

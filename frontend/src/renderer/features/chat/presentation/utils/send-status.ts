@@ -56,19 +56,18 @@ export function connectionOf(state: string): { conn: ConnState; phase: EnginePha
   }
 }
 
-export type ChatBanner = null | 'waiting_network' | 'storage_full' | 'sync_failed';
+export type ChatBanner = null | 'storage_full' | 'sync_failed';
 
 /**
- * R2: "Waiting for network" is per chat and shows only while that chat has unsent rows and no connection; with nothing
- * pending only the connection status shows. A stopped engine (storage full, sync failed) says so before anything else.
+ * Only a stopped engine (storage full, sync failed) gets a banner above the composer. Offline is not one: the account's
+ * status badge shows the connection, and each unsent bubble shows 🕒 "sending…" (the old "Waiting for network" banner
+ * said the same a third time).
  */
-export function chatBanner(conn: ConnState, phase: EnginePhase, pending: number): ChatBanner {
-  if (phase === 'storage_full' || phase === 'sync_failed') return phase;
-  return pending > 0 && (conn === 'offline' || conn === 'connecting') ? 'waiting_network' : null;
+export function chatBanner(phase: EnginePhase): ChatBanner {
+  return phase === 'storage_full' || phase === 'sync_failed' ? phase : null;
 }
 
 export const BANNER_COPY: Record<NonNullable<ChatBanner>, string> = {
-  waiting_network: 'Waiting for network',
   storage_full: 'Storage full',
   sync_failed: 'Chat could not catch up with the server. Sign out and in again.',
 };
