@@ -16,7 +16,7 @@ import { MessageList } from './thread/MessageList';
 import { LoadOlder } from './thread/LoadOlder';
 import type { RowActions } from './thread/MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
-import { fromViewMessage } from '../utils/thread-message';
+import { fromViewMessage, keepSame } from '../utils/thread-message';
 import { chatBanner, connectionOf, toastFor } from '../utils/send-status';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
@@ -118,7 +118,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
     const load = () => {
       const requested = ++version;
       void access.chat.reactUploads().then((result) => {
-        if (requested === version && result.ok) setReactLibrary(result.data);
+        if (requested === version && result.ok) setReactLibrary((held) => keepSame(held, result.data));
       }, () => undefined);
     };
     const stopLibrary = access.chat.onReactLibraryChanged(load);

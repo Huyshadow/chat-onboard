@@ -65,7 +65,30 @@ export function mergeLatest(current: readonly ViewMessage[], latest: readonly Vi
   const newestShown = shownSent.at(-1)?.seq ?? null;
   if (newestShown !== null && Number.isFinite(floor) && newestShown < floor - 1) return { messages: [...sent, ...pending], gap: true };
   const older = shownSent.filter((m) => m.seq! < floor);
-  return { messages: [...older, ...sent, ...pending], gap: false };
+  return { messages: [...older, ...reuse(current, sent), ...reuse(current, pending)], gap: false };
+}
+
+const rowId = (m: ViewMessage) => (m.seq !== null ? `s${m.seq}` : `c${m.clientMsgId ?? m.localKey ?? ''}`);
+
+function sameMessage(a: ViewMessage, b: ViewMessage): boolean {
+  return a.convId === b.convId && a.seq === b.seq && a.clientMsgId === b.clientMsgId && a.sender === b.sender && a.body === b.body
+    && a.ts === b.ts && a.mine === b.mine && a.state === b.state && a.localKey === b.localKey && a.reactionRev === b.reactionRev
+    && (a.attachment === b.attachment || (a.attachment !== null && b.attachment !== null
+      && a.attachment.mediaId === b.attachment.mediaId && a.attachment.name === b.attachment.name && a.attachment.size === b.attachment.size && a.attachment.kind === b.attachment.kind))
+    && (a.reacts === b.reacts || (a.reacts !== undefined && b.reacts !== undefined && JSON.stringify(a.reacts) === JSON.stringify(b.reacts)));
+}
+
+/**
+ * Every page from the chat process is a set of new objects, equal or not. A memoized MessageRow and the caches that
+ * hang off a message (`createReactMerge`, `fromViewMessage`) go by identity, so a row whose data did not change keeps
+ * the object it had: a reaction on one message re-renders that row, not the thread.
+ */
+function reuse(current: readonly ViewMessage[], fresh: readonly ViewMessage[]): ViewMessage[] {
+  const shown = new Map(current.map((m) => [rowId(m), m]));
+  return fresh.map((m) => {
+    const old = shown.get(rowId(m));
+    return old && sameMessage(old, m) ? old : m;
+  });
 }
 
 /** "Load older": a page strictly before the oldest seq we show, prepended without duplicates. */

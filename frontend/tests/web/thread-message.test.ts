@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatViewMessage } from '../../src/shared/domain/chat-view';
 import type { ViewMessage } from '../../src/renderer/features/chat/application/history-model';
 import { continuesGroup, GROUP_GAP_MS, rowKey } from '../../src/renderer/features/chat/presentation/utils/model';
-import { fromChatViewMessage, fromViewMessage, keepUnchanged, type ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
+import { fromChatViewMessage, fromViewMessage, keepSame, keepUnchanged, type ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
 
 const view = (over: Partial<ViewMessage>): ViewMessage => ({
   convId: 1, seq: null, clientMsgId: null, sender: 'alice', body: 'hi', ts: 0, mine: false, state: 'sent', attachment: null, ...over,
@@ -119,5 +119,17 @@ describe('keepUnchanged', () => {
     expect(reacted).not.toBe(plain);
     const [back] = keepUnchanged(new Map([['a', reacted!]]), [fromChatViewMessage(chat({ key: 'a', seq: 1 }), 'bob')]);
     expect(back).not.toBe(reacted);
+  });
+});
+
+describe('keepSame', () => {
+  // Every online status event reads the react library again: equal data in a new object would re-render every row that
+  // reads it through a context (the picker, the icons), whatever its memo says.
+  it('hands back the held value while the data is the same, and the new one when it changed', () => {
+    const held = { catalogue: [{ key: 'like' }], uploads: [] as { id: string }[] };
+    expect(keepSame(held, { catalogue: [{ key: 'like' }], uploads: [] })).toBe(held);
+    const next = { catalogue: [{ key: 'like' }, { key: 'heart' }], uploads: [] };
+    expect(keepSame(held, next)).toBe(next);
+    expect(keepSame(undefined, next)).toBe(next);
   });
 });

@@ -29,6 +29,27 @@ describe('chat view model', () => {
     expect(gap).toBe(true);
   });
 
+  // A memoized MessageRow compares its message by identity: a reload that hands back equal data as new objects re-renders
+  // every row of the thread (the 130 ms long task under a reaction burst).
+  it('a reload keeps the object of every row whose data is the same, and takes the new one for a row that changed', () => {
+    const reacted = (seq: number, count: number): ViewMessage => ({ ...sent(seq), reacts: { rows: [{ userId: 'a', reactKey: 'like', count }], pending: false, failed: false }, reactionRev: count });
+    const current = [sent(1), reacted(2, 1), sent(3), pending('p')];
+    // The page as the chat process answers it: every row a new object.
+    const latest = [reacted(2, 1), reacted(3, 1), pending('p')];
+    const { messages } = mergeLatest(current, latest);
+    expect(messages).toHaveLength(4);
+    expect(messages[0]).toBe(current[0]);
+    expect(messages[1]).toBe(current[1]);
+    expect(messages[2]).not.toBe(current[2]);
+    expect(messages[2]).toEqual(reacted(3, 1));
+    expect(messages[3]).toBe(current[3]);
+    // The same row with another set of reactions is a different row.
+    const before = reacted(2, 1);
+    const after = mergeLatest([before], [reacted(2, 2)]).messages[0];
+    expect(after).toEqual(reacted(2, 2));
+    expect(after).not.toBe(before);
+  });
+
   it('a current view with nothing sent, or a fresh page with nothing sent, is not a gap', () => {
     expect(mergeLatest([pending('a')], [sent(9)]).gap).toBe(false);
     expect(ids(mergeLatest([sent(1)], [pending('a')]).messages)).toEqual([1, 'a']);
