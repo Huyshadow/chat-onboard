@@ -4,8 +4,17 @@ package migrations
 
 import _ "embed"
 
-// SQL is the whole schema plus seed data. It is idempotent (IF NOT EXISTS, ON CONFLICT),
-// so running migrate twice is harmless.
+// Init is the first schema file: the whole schema as of protocol v9, plus seed data.
 //
 //go:embed 001_init.sql
-var SQL string
+var Init string
+
+// ReactPull takes reactions off the pts log (protocol v10): no react / react_read kinds in
+// user_updates, no react_ops.effect, one index for "latest reaction on my messages".
+//
+//go:embed 002_react_pull.sql
+var ReactPull string
+
+// SQL is the whole schema plus seed data. Every file is idempotent (IF NOT EXISTS, ON CONFLICT,
+// guarded DO blocks), so running migrate twice is harmless.
+var SQL = Init + "\n" + ReactPull
