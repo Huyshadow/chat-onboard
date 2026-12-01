@@ -244,6 +244,7 @@ func MountReacts(mux *http.ServeMux, cfg ReactsConfig) {
 	h := httpchat.NewReacts(httpchat.ReactsConfig{
 		Catalogue:  appreaction.NewCatalogueService(cfg.Store),
 		Custom:     appreaction.NewCustomService(cfg.Store, media),
+		Pull:       appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(cfg.Store)}),
 		AuthSecret: cfg.AuthSecret,
 	}).Handler()
 	for _, pattern := range httpchat.ReactsRoutes {

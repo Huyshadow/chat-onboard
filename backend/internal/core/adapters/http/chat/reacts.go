@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -19,6 +20,8 @@ type ReactsConfig struct {
 	Catalogue *appreaction.CatalogueService
 	// Custom serves POST /reacts/custom and DELETE /reacts/{key}; nil leaves them unrouted.
 	Custom *appreaction.CustomService
+	// Pull serves POST /reacts/pull; nil leaves it unrouted.
+	Pull *appreaction.Service
 	// AuthSecret, when set, makes identity come from a Bearer device token only, like /difference.
 	AuthSecret []byte
 }
@@ -33,7 +36,7 @@ func NewReacts(cfg ReactsConfig) *ReactsHandler { return &ReactsHandler{cfg: cfg
 
 // Routes are the method patterns the handler serves; the core's mux mounts each of them, so the
 // CS-facing "POST /reacts" (the REACTS frame relay) still reaches the chat Handler.
-var ReactsRoutes = []string{"GET /reacts", "GET /reacts/{key}", "POST /reacts/custom", "DELETE /reacts/{key}"}
+var ReactsRoutes = []string{"GET /reacts", "GET /reacts/{key}", "POST /reacts/custom", "DELETE /reacts/{key}", "POST /reacts/pull"}
 
 // Handler routes the endpoints.
 func (h *ReactsHandler) Handler() http.Handler {
@@ -43,6 +46,9 @@ func (h *ReactsHandler) Handler() http.Handler {
 	if h.cfg.Custom != nil {
 		mux.HandleFunc("POST /reacts/custom", h.handleCustom)
 		mux.HandleFunc("DELETE /reacts/{key}", h.handleDelete)
+	}
+	if h.cfg.Pull != nil {
+		mux.HandleFunc("POST /reacts/pull", h.handlePull)
 	}
 	return withTrace(mux)
 }
@@ -95,6 +101,72 @@ func (h *ReactsHandler) handleByKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, CatalogueReactToContract(x))
+}
+
+// maxPullBody bounds a pull request: 20 chats of 200 (msg, rev) pairs is about 150 KB.
+const maxPullBody = 1 << 20
+
+// handlePull serves POST /reacts/pull (spec §3, proto/reacts.go). 400 for a malformed body or a request
+// over a limit (chats, snapshot chats, msgs, max); 503 retry when a read fails. Otherwise 200 with the
+// one response shape: per chat its msgs, or a LOG_EXPIRED / FORBIDDEN status.
+func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
+	a, ok := h.caller(w, r)
+	if !ok {
+		return
+	}
+	var in proto.ReactPullRequest
+	if json.NewDecoder(io.LimitReader(r.Body, maxPullBody)).Decode(&in) != nil {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	}
+	res, err := h.cfg.Pull.Pull(r.Context(), a, pullToDomain(in))
+	if err != nil {
+		if !errors.Is(err, appreaction.ErrBadRequest) {
+			slog.Error("react pull failed", "user", a.User, "err", err)
+		}
+		writeReactErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, pullToContract(res))
+}
+
+// pullToDomain maps the wire request to the use case's.
+func pullToDomain(in proto.ReactPullRequest) reaction.PullRequest {
+	out := reaction.PullRequest{Queue: in.Queue, Mode: in.Mode, Chats: make([]reaction.PullChat, len(in.Chats))}
+	for i, c := range in.Chats {
+		out.Chats[i] = reaction.PullChat{Conv: c.Conv, Active: c.Active, Since: c.Since, Max: c.Max,
+			Msgs: make([]reaction.PullKnown, len(c.Msgs))}
+		for j, k := range c.Msgs {
+			out.Chats[i].Msgs[j] = reaction.PullKnown{Msg: k.Msg, Rev: k.Rev}
+		}
+	}
+	return out
+}
+
+// pullToContract maps the use case's answer to the wire's: counts and mine are never null.
+func pullToContract(res reaction.PullResult) proto.ReactPullResponse {
+	out := proto.ReactPullResponse{Status: proto.ReactPullOK, SyncedAt: res.SyncedAt, Chats: make([]proto.PulledChat, len(res.Chats))}
+	for i, c := range res.Chats {
+		pc := proto.PulledChat{Conv: c.Conv, Status: c.Status}
+		for _, m := range c.Msgs {
+			pm := proto.PulledMsg{Msg: m.Msg, Rev: m.Rev, Counts: m.Counts, Mine: m.Mine}
+			if pm.Counts == nil {
+				pm.Counts = map[string]int{}
+			}
+			if pm.Mine == nil {
+				pm.Mine = []string{}
+			}
+			for _, w := range m.Who {
+				pm.Who = append(pm.Who, proto.WhoEntry{User: w.User, Emoji: w.Emoji, ReactedAt: w.ReactedAt})
+			}
+			pc.Msgs = append(pc.Msgs, pm)
+		}
+		if l := c.LatestOnMine; l != nil {
+			pc.LatestOnMine = &proto.LatestOnMine{Msg: l.Msg, User: l.User, Emoji: l.Emoji, ReactedAt: l.ReactedAt}
+		}
+		out.Chats[i] = pc
+	}
+	return out
 }
 
 func (h *ReactsHandler) handleCustom(w http.ResponseWriter, r *http.Request) {

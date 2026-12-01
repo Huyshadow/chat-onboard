@@ -19,6 +19,8 @@ var ErrBadRequest = errors.New("bad request")
 type Deps struct {
 	Store  FrameStore
 	Fanout ReactScheduler
+	// Now is the clock of a pull's synced_at; nil is time.Now.
+	Now func() time.Time
 }
 
 // Service is the react use case.

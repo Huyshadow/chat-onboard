@@ -1,5 +1,7 @@
 package proto
 
+import "time"
+
 // The v1 react catalogue and custom reacts over HTTP (spec §6.5, §8.14), on the core's public mux
 // beside /difference and /media, with the same Bearer device token:
 //
@@ -71,4 +73,98 @@ type CustomReactResult struct {
 	Rev      int             `json:"rev,omitempty"`
 	React    *CatalogueReact `json:"react,omitempty"`
 	Error    string          `json:"error,omitempty"`
+}
+
+// POST /reacts/pull (protocol v10, spec §3): the receiver's and the scheduled sync's way to learn the
+// reactions of messages by reaction_rev, on the core's public mux with the same Bearer device token.
+// One request shape for every variant (plan P1); one response shape.
+//
+//	dirty ids   {chats:[{conv, msgs:[{msg, rev}]}]}
+//	priority    {queue:"priority",   chats:[{conv, active?, msgs}]}
+//	background  {queue:"background", chats:[{conv, since, msgs}]}
+//	delta       {queue:"scheduled",  chats:[{conv, since, msgs}]}
+//	snapshot    {queue:"scheduled", mode:"snapshot", chats:[{conv, max}]}
+//
+// Only messages with a newer rev than the one sent come back. A delta (since) also returns the
+// messages changed since that are not in msgs.
+
+// Pull queues (ReactPullRequest.Queue) and the snapshot mode.
+const (
+	PullQueuePriority   = "priority"
+	PullQueueBackground = "background"
+	PullQueueScheduled  = "scheduled"
+	PullModeSnapshot    = "snapshot"
+)
+
+// Statuses of the pull answer: the call's (OK) and a chat's (PulledChat.Status).
+const (
+	ReactPullOK        = "OK"
+	PullChatLogExpired = "LOG_EXPIRED" // since is older than the react log keeps: take a snapshot
+	PullChatForbidden  = "FORBIDDEN"   // the caller is not an active member of the chat
+)
+
+// PullKnown is a message the client holds and the reaction_rev it holds it at (0: no reactions yet).
+type PullKnown struct {
+	Msg int64 `json:"msg"`
+	Rev int64 `json:"rev"`
+}
+
+// PullChat asks for one chat. Since (a delta) is the synced_at of the client's last sync of the chat;
+// Max (a snapshot) is how many of the newest messages to look at, SnapshotMax when 0. Active marks the
+// chat on screen (the server treats it like any other).
+type PullChat struct {
+	Conv   int64       `json:"conv"`
+	Active bool        `json:"active,omitempty"`
+	Since  *time.Time  `json:"since,omitempty"`
+	Max    int         `json:"max,omitempty"`
+	Msgs   []PullKnown `json:"msgs"`
+}
+
+// ReactPullRequest is the body of POST /reacts/pull.
+type ReactPullRequest struct {
+	Queue string     `json:"queue,omitempty"` // priority | background | scheduled
+	Mode  string     `json:"mode,omitempty"`  // snapshot
+	Chats []PullChat `json:"chats"`
+}
+
+// WhoEntry is one reaction row of a message of the caller: who reacted with which emoji, and when.
+type WhoEntry struct {
+	User      string    `json:"user"`
+	Emoji     string    `json:"emoji"`
+	ReactedAt time.Time `json:"reacted_at"`
+}
+
+// PulledMsg is one message's current reactions: rev, the total count per emoji, the emojis the caller
+// has, and (on the caller's own messages only) the full who list.
+type PulledMsg struct {
+	Msg    int64          `json:"msg"`
+	Rev    int64          `json:"rev"`
+	Counts map[string]int `json:"counts"`
+	Mine   []string       `json:"mine"`
+	Who    []WhoEntry     `json:"who,omitempty"`
+}
+
+// LatestOnMine is the newest reaction by somebody else on a message of the caller's (the chat list's
+// "reacted at").
+type LatestOnMine struct {
+	Msg       int64     `json:"msg"`
+	User      string    `json:"user"`
+	Emoji     string    `json:"emoji"`
+	ReactedAt time.Time `json:"reacted_at"`
+}
+
+// PulledChat is the answer for one chat: msgs (and latest_on_mine), or only a status.
+type PulledChat struct {
+	Conv         int64         `json:"conv"`
+	Status       string        `json:"status,omitempty"` // LOG_EXPIRED | FORBIDDEN
+	Msgs         []PulledMsg   `json:"msgs,omitempty"`
+	LatestOnMine *LatestOnMine `json:"latest_on_mine,omitempty"`
+}
+
+// ReactPullResponse answers POST /reacts/pull. SyncedAt is the server's time read before the data:
+// the client stores it as the chat's last sync and sends it as `since` next time.
+type ReactPullResponse struct {
+	Status   string       `json:"status"` // OK
+	SyncedAt time.Time    `json:"synced_at"`
+	Chats    []PulledChat `json:"chats"`
 }

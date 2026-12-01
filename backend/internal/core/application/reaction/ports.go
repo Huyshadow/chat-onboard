@@ -6,6 +6,7 @@ package reaction
 
 import (
 	"context"
+	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
@@ -25,6 +26,9 @@ type FrameStore interface {
 	// MsgStates returns the current state (rev, counts, mine) of conv's messages ids for user, in one
 	// read. A message user cannot see (user not an active member, no such message, recalled) is left out.
 	MsgStates(ctx context.Context, user string, conv int64, ids []int64) ([]reaction.MsgState, error)
+	// Pull answers POST /reacts/pull for user, all chats in one read-only transaction (see postgres
+	// Frames.Pull). now is the server time of the call (synced_at); it bounds how old a delta may be.
+	Pull(ctx context.Context, user string, now time.Time, req reaction.PullRequest) ([]reaction.PulledChat, error)
 	// IsMember: is user an active member of conv?
 	IsMember(ctx context.Context, conv int64, user string) (bool, error)
 	// MemberCount is how many active members conv has (the CS throttles a big group's signals).
