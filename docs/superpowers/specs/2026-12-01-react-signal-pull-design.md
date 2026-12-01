@@ -1,6 +1,6 @@
 # Reactions: SIGNAL + pull (diagram 1 Dec) — design
 
-Source of truth: `Sequence-Chat Diagram for Onboard .drawio (3).xml`, pages **Reaction Sequence Diagram**,
+Source of truth: `Sequence-Chat Diagram for Onboard test v2 .drawio.xml`, pages **Reaction Sequence Diagram**,
 **State machines**, **Client DB (ERD)**. Follow them strictly; where this doc and the diagram disagree,
 the diagram wins, except for the decisions listed in §2.
 
@@ -43,7 +43,7 @@ Anti-goals (a failure even if it works)
 ## 3. Protocol (diagram payloads, verbatim names)
 
 **REACT** (C→S, 1 batch per chat, flush 300 ms):
-`{conv, ops:[{client_react_id, msg, op: add|clear, emoji?}]}` — `clear`+emoji = that emoji only,
+`{conv, ops:[{client_react_id, msg, op: add|clear, emoji?, effect?}]}` — `clear`+emoji = that emoji only,
 `clear` without emoji = clear all of mine on the message. Resend = byte-for-byte the same body.
 
 **ACK** (S→C, 1 per batch, 1 result per msg):
@@ -51,7 +51,7 @@ Anti-goals (a failure even if it works)
 `{conv, ids, status:"RATE_LIMITED", retry_after_ms}`. Empty clear → same rev, no SIGNAL.
 Dedupe runs before the rate limit, so a resend of an applied batch gets its first ACK.
 
-**REACT_SIGNAL** (S→C push, no counts): `{type, conv, msgs:[{msg, rev, by}]}`.
+**REACT_SIGNAL** (S→C push, no counts): `{type, conv, msgs:[{msg, rev, by, effect?}]}`.
 Sent on every commit for DMs / small chats; groups > 20 members (tbd): first at once, then ≤ 1 per 500 ms
 covering everything since the last one.
 
@@ -81,6 +81,7 @@ Delta with `since` also returns msgs changed since that are not in `msgs` (from 
    exists already. Dedupe beyond 7 d is not needed (client gives up after 1 day).
 2. `user_updates.kind`: drop `react`, `react_read` from the CHECK.
 3. Index for `latest_on_mine` if the query needs one (proposal in PR 1).
+4. `react_ops.effect`: stop writing it, drop the column (D4: effect is not stored).
 
 ## 5. Client
 
@@ -146,11 +147,12 @@ existing reaction e2e on a clean build (`rm -rf .vite out .run`; reaction/* fail
   migration drops `reaction_seen_rev`, `reaction_other_rev`, `conv_state.react_unread`, and sets
   `last_react_sync_at = NULL` so the first scheduled sync snapshots.
 - **C6 Recalled messages** are omitted from pulls (recall reaches the client through message sync).
-- **D4 (user, 1 Dec) Long press stays big on other devices.** REACT op keeps `effect?` ("big" = long
-  press, omitted = click), stored in `react_ops.effect` (existing column). Each pull item carries
-  `effect?` = the effect of the op that produced that `rev` (react_ops is unique on (conv, server_id, rev)).
-  R5 plays big when `effect = "big"`; a device that jumps several revs plays once, using the newest rev's effect.
-  SIGNAL is unchanged (the animation happens after the pull).
+- **D4 (user, 1 Dec, diagram "test v2") Long press stays big on live devices.** REACT op keeps optional
+  `effect: "big"` (long press; omitted = click). The server does **not store** it and it is **not pulled**: it is
+  only copied into the REACT_SIGNAL item `{msg, rev, by, effect?}`. A merged SIGNAL (big groups) keeps the last
+  effect per msg. The receiver keeps the SIGNAL's effect with the dirty id and plays big after the pull applies
+  that rev; offline / pulled devices play normal. `react_ops.effect` is no longer written (dropping the
+  column joins the DB change request in §4).
 - **C7 Diagram copy** committed next to this doc: `2026-12-01-react-signal-pull-diagram.drawio.xml`.
 
 ## 8. Left to the builder
