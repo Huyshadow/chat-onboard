@@ -108,32 +108,6 @@ func (s *Scheduler) Schedule(ctx context.Context, ms ...chat.Message) {
 	}
 }
 
-// ScheduleReact runs the fan-out of react updates (v1/4) in the same bulkhead as messages and
-// clears each one's outbox row (conv, server_id, "react", rev) when it succeeds. One call is one
-// REACT batch, delivered by ONE job in the given order, so a member's pushes leave in pts order;
-// the first failure stops the job and the rest wait for the sweeper (as Schedule does). Spilled or
-// failed, the rows stay for the sweeper.
-func (s *Scheduler) ScheduleReact(ctx context.Context, rs ...chat.ReactPush) {
-	if s.skip || len(rs) == 0 {
-		return
-	}
-	tp := s.tr.From(ctx)
-	if !s.Background(func(ctx context.Context) {
-		ctx = s.tr.With(ctx, tp)
-		for _, r := range rs {
-			if err := s.fan.DeliverReact(ctx, r); err != nil {
-				slog.Warn("react fan-out incomplete; the outbox sweeper will retry", "conv", r.ConvID, "server_id", r.React.ServerID, "rev", r.React.Rev, "err", err)
-				return
-			}
-			if err := s.done.DoneOutbox(ctx, r.ConvID, r.React.ServerID, chat.UpdateReact, r.React.Rev); err != nil {
-				slog.Warn("could not clear outbox row; the sweeper will deliver it again (harmless)", "err", err)
-			}
-		}
-	}) {
-		s.m.Spilled()
-	}
-}
-
 // Wait blocks until background fan-outs finish, so a graceful shutdown doesn't cut a
 // delivery halfway (it would be recovered by SYNC anyway, but clean is nicer). After Wait no new
 // background job starts: a handler that outlived the HTTP drain timeout can no longer call

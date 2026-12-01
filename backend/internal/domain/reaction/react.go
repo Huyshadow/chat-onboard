@@ -12,10 +12,10 @@ import (
 //   - Client to server, one tap with an id: a resend of the same client_react_id gets the first
 //     answer and never counts twice (the id → rev is kept in react_ops).
 //   - messages.reaction_revision is +1 per applied tap, under the message row's lock. That rev
-//     orders a message's reactions: a `react` update carries the message's FULL set at its rev, and
-//     a client replaces its rows only when the rev is newer.
-//   - A refused tap writes no count and no update; it is a REJECTED answer that is also kept, so a
-//     resend of it gets the same answer.
+//     orders a message's reactions: a client replaces its counts only when the rev is newer.
+//     (v10: reactions are not in the pts log; the sender's ACK and a pull carry the counts.)
+//   - A refused tap writes no count; it is a REJECTED answer that is also kept, so a resend of it
+//     gets the same answer.
 
 // OpKind is what a tap asks for.
 type OpKind uint8
@@ -43,9 +43,6 @@ const TapCap = math.MaxInt32
 
 // A REACT batch has no item cap (v10): the frame size limit and the client's 300 ms flush are the
 // only bounds.
-
-// MaxReadItems is how many reactions one REACT_READ holds (proto.ReactReadMax, Zalo's react_seen).
-const MaxReadItems = 50
 
 // maxID caps a client_react_id like chat caps client_msg_id: it is indexed, so a huge value or a
 // NUL would fail inside the INSERT and come back as "retry" forever.

@@ -39,7 +39,12 @@ type Envelope struct {
 	Kind    string      `json:"kind,omitempty"`
 	Receipt *ReceiptMsg `json:"receipt,omitempty"` // ZL-M4: set instead of Msg for a RECEIPT
 	Update  *Update     `json:"update,omitempty"`  // v1/3: set instead of Msg for a log update with no message (my READ); each target's pts is its own
-	Trace   string      `json:"trace,omitempty"`   // ZL-M7 A19: the SEND's traceparent, so the delivering CS can log it
+	// Signal (v10) is set instead of Msg for a REACT_SIGNAL: the CS writes it to every target (they
+	// carry no pts, a signal is not in the log). Members is the conversation's active member count, so
+	// the CS can throttle a big group's signals without asking anyone.
+	Signal  *ReactSignalMsg `json:"signal,omitempty"`
+	Members int             `json:"members,omitempty"`
+	Trace   string          `json:"trace,omitempty"` // ZL-M7 A19: the SEND's traceparent, so the delivering CS can log it
 }
 
 // Channel names the pub/sub channel a CS node listens on in Redis DB 0 (the demo's).

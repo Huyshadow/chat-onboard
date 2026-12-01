@@ -340,42 +340,32 @@ func TestDifferenceClientAhead(t *testing.T) {
 	}
 }
 
-// TestDifferenceReactCarriesFullSetAndOp (§8.8, F2d): a `react` row of the log is joined with the
-// message's CURRENT full reaction set (every member's count per react) and with the op that wrote it,
-// read from react_ops by (conv_id, server_id, rev = user_updates.rev), so a client can match its own
-// tap by client_react_id.
-func TestDifferenceReactCarriesFullSetAndOp(t *testing.T) {
+// TestSignalNotStoredNotInDifference (v10): a react is not in the pts log. After bob reacts, alice's
+// getDifference has no update and her pts did not move: the message rows alone carry the reaction
+// (history's reactions and reaction_revision), and other devices learn from the REACT_SIGNAL.
+func TestSignalNotStoredNotInDifference(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetConvs(t, st, 7203)
 	addMembers(t, st, 7203, "alice", "df-bob")
 	sendN(t, st, 7203, 0, 2) // alice's pts 1, 2
 	bob := reaction.Actor{User: "df-bob", Device: "pc"}
-	res, err := NewFrames(st.Pool).ApplyBatch(ctx, bob, 7203, []reaction.Item{
+	out, err := NewFrames(st.Pool).ApplyMessage(ctx, bob, 7203, 2, []reaction.Item{
 		{ClientReactID: "df-r1", ServerID: 2, ReactKey: "like", Op: reaction.OpAdd},
 		{ClientReactID: "df-r2", ServerID: 2, ReactKey: "heart", Op: reaction.OpAdd, Effect: reaction.EffectBig}})
 	must(t, err)
+	if !out.Changed || out.State == nil || out.State.Rev != 2 {
+		t.Fatalf("outcome = %+v, want two changes at rev 2", out)
+	}
 
 	page, err := st.Difference(ctx, "alice", 2, 10)
 	must(t, err)
-	if len(page.Updates) != 2 || page.More {
-		t.Fatalf("page = %+v, want the two react updates", page)
+	if len(page.Updates) != 0 || page.More || page.Pts != 2 {
+		t.Fatalf("page = %+v, want nothing: reactions are off the pts log", page)
 	}
-	wantSet := []chat.Reaction{{User: "df-bob", ReactKey: "heart", Count: 1}, {User: "df-bob", ReactKey: "like", Count: 1}}
-	for i, u := range page.Updates {
-		want := int64(i + 1)
-		if u.Kind != UpdateReact || u.Pts != 2+want || u.PtsCount != 1 || u.ServerID != 2 || u.Rev != want || u.React == nil ||
-			u.React.Rev != want || u.React.ServerID != 2 || fmt.Sprint(u.React.Rows) != fmt.Sprint(wantSet) {
-			t.Fatalf("update %d = %+v (react %+v), want pts %d rev %d and the full set %v", i, u, u.React, 2+want, want, wantSet)
-		}
-		op := u.React.Op
-		if op == nil || op.ClientReactID != fmt.Sprintf("df-r%d", want) || op.User != "df-bob" || op.Device != "pc" ||
-			op.Op != "add" || op.Rev != want || op.ReactKey != []string{"like", "heart"}[i] || op.Effect != []string{"", "big"}[i] {
-			t.Fatalf("update %d op = %+v", i, op)
-		}
-	}
-	if res[0].Pts["alice"].Pts != 3 || res[1].Pts["alice"].Pts != 4 {
-		t.Fatalf("the batch's pts for alice = %v %v, want 3 and 4", res[0].Pts["alice"], res[1].Pts["alice"])
+	var n int
+	if err := st.pgx.QueryRow(ctx, `SELECT count(*) FROM user_updates WHERE conv_id = 7203 AND kind NOT IN ('message', 'recall', 'read', 'conv', 'member_add', 'member_remove')`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("odd user_updates rows = %d (err %v)", n, err)
 	}
 }
 
@@ -388,7 +378,7 @@ func TestTooFarHistoryCarriesReactions(t *testing.T) {
 	resetConvs(t, st, 7204)
 	addMembers(t, st, 7204, "alice", "df-bob")
 	sendN(t, st, 7204, 0, 2)
-	_, err := NewFrames(st.Pool).ApplyBatch(ctx, reaction.Actor{User: "df-bob", Device: "pc"}, 7204, []reaction.Item{
+	_, err := NewFrames(st.Pool).ApplyMessage(ctx, reaction.Actor{User: "df-bob", Device: "pc"}, 7204, 1, []reaction.Item{
 		{ClientReactID: "tf-1", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd},
 		{ClientReactID: "tf-2", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd}})
 	must(t, err)

@@ -4,9 +4,7 @@ package chat
 // names (the log stores no payload, spec §10 F2d). Message is set for the message and recall
 // kinds, Conv for conv / member_add / member_remove, Read for read (v1/3); either is nil when that
 // row is gone. ServerID is the message's server_id, the join/leave point of a membership update,
-// or the up_to of my READ. Rev is the reaction_revision a `react` update was written at, or the
-// rev a `react_read` update says I had seen (0 for every other kind); React is the react payload
-// (v1/4, F2d, §8.8), ReactRead the react_read one (v1/5).
+// or the up_to of my READ. Rev is 0 for every kind now: reactions are off the log (v10).
 type Update struct {
 	Pts, PtsCount int64
 	Kind          string
@@ -16,36 +14,15 @@ type Update struct {
 	Message       *Message
 	Conv          *ConvInfo
 	Read          *ReadInfo
-	React         *ReactUpdate
-	ReactRead     *ReactReadInfo
 }
 
-// ReactReadInfo is a react_read update's payload (v1/5): the message and the reaction_rev the
-// reader had seen. It is stored in the log row itself (server_id, rev), so a join adds nothing.
-type ReactReadInfo struct{ ServerID, Rev int64 }
-
-// ReactUpdate is a react update's payload (v1/4, spec §8.8): the message's FULL reaction set (every
-// member's count per react) at Rev, so a client replaces its rows as a whole when Rev is newer.
-// Op is the tap that wrote it, which lets the tapping client match its own overlay by
-// client_react_id (D1); it is nil when the react_ops row is gone.
-type ReactUpdate struct {
-	ServerID, Rev int64
-	Rows          []Reaction
-	Op            *ReactOpInfo
-}
-
-// ReactOpInfo is who tapped what, as react_ops recorded it.
-type ReactOpInfo struct {
-	User, Device, ClientReactID, ReactKey, Op, Effect string
-	Rev                                               int64
-}
-
-// ReactPush is one react update on its way to every device of every member: the update, and each
-// member's own pts for it (a react update is one row per member in their log, pts_count 1).
-type ReactPush struct {
-	ConvID int64
-	React  ReactUpdate
-	Pts    map[string]UserPts
+// ReactSignalItem is one message of a REACT_SIGNAL (v10): its reaction_rev now, who changed it and,
+// for a long press, the effect the receivers play once their pull applies that rev. A signal is
+// pushed, never stored: it is not in the pts log.
+type ReactSignalItem struct {
+	Msg, Rev int64
+	By       string
+	Effect   string
 }
 
 // ReadInfo is a read update's payload (v1/3, F2d): my read_id in the conversation now (it only
@@ -107,10 +84,7 @@ type History struct {
 const (
 	UpdateMessage = "message"
 	UpdateRecall  = "recall"
-	UpdateRead    = "read"  // my own READ (v1/3), in my log only
-	UpdateReact   = "react" // one applied tap (v1/4): the message's full reaction set at its rev
-	// UpdateReactRead is my own REACT_READ (v1/5), in my log only: the rev I have seen of a message.
-	UpdateReactRead = "react_read"
+	UpdateRead    = "read" // my own READ (v1/3), in my log only
 )
 
 // UpdateKindOf is the log kind of a message of the given message kind.

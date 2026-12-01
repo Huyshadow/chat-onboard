@@ -33,6 +33,14 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"timestamp", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
 		{"v6 message client id", 7, &proto.Message{}, `{"conv_id":7,"client_msg_id":"c-1","server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
 		{"recalled original", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"","ts":1762230000123,"recalled":true}`},
+		// v10 (react SIGNAL + pull): REACT (30) and REACT_ACK_BATCH (31) with the diagram's names, and
+		// the new REACT_SIGNAL (33). Counts and mine are never null.
+		{"react batch", 30, &proto.ReactBatchMsg{}, `{"conv":7,"ops":[{"client_react_id":"t-1","msg":3,"op":"add","emoji":"heart"},{"client_react_id":"t-2","msg":3,"op":"clear"},{"client_react_id":"t-3","msg":4,"op":"add","emoji":"like","effect":"big"},{"client_react_id":"t-4","msg":4,"op":"clear","emoji":"like"}]}`},
+		{"react batch over budget", 30, &proto.ReactBatchMsg{}, `{"conv":7,"ops":[{"client_react_id":"t-1","msg":3,"op":"add","emoji":"heart"}],"over_budget_ms":1500}`},
+		{"react ack batch", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1","t-2","t-3"],"status":"OK","msgs":[{"msg":3,"rev":5,"counts":{"heart":2,"like":1},"mine":["heart"]},{"msg":4,"rev":1,"counts":{},"mine":[]}],"rejected":[{"client_react_id":"t-3","code":"limit"}]}`},
+		{"react ack batch rate limited", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"RATE_LIMITED","retry_after_ms":250}`},
+		{"react ack batch retry", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"RETRY"}`},
+		{"react signal", 33, &proto.ReactSignalMsg{}, `{"type":"REACT_SIGNAL","conv":7,"msgs":[{"msg":3,"rev":5,"by":"bob","effect":"big"},{"msg":4,"rev":1,"by":"carol"}]}`},
 		{"react op error ref", 13, &proto.ErrorMsg{}, `{"code":"rate_limited","ref":"d1:a","message":"slow down","conv_id":7,"retry_after_ms":50}`},
 		{"event sync error no ref", 13, &proto.ErrorMsg{}, `{"code":"retry","conv_id":7}`},
 		{"id reused", 13, &proto.ErrorMsg{}, `{"code":"id_reused","ref":"c-4"}`},
@@ -48,18 +56,6 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		// v5 (v1/1): pushes are MSG_BATCH; SYNC_NEEDED.
 		{"msg batch", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":41,"pts_count":1,"kind":"message","conv_id":7,"server_id":3,"message":{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123}},{"pts":42,"pts_count":1,"kind":"recall","conv_id":7,"server_id":4,"message":{"conv_id":7,"server_id":4,"server_msg_id":"s-4","sender":"alice","sender_device":"phone","body":"","ts":1762230000124,"kind":"recall","ref_seq":3}}]}`},
 		{"sync needed", 26, &proto.SyncNeededMsg{}, `{"pts":45}`},
-		// v8 (v1/4): REACT (30) and REACT_ACK_BATCH (31), and the `react` update in MSG_BATCH and
-		// getDifference: the message's full reaction set at its rev, and the tap that wrote it.
-		{"react batch", 30, &proto.ReactBatchMsg{}, `{"conv_id":7,"items":[{"client_react_id":"t-1","react_key":"heart","op":"add","server_id":3},{"client_react_id":"t-2","op":"clear","server_id":3},{"client_react_id":"t-3","react_key":"like","op":"add","effect":"big","server_id":4}]}`},
-		{"react ack batch", 31, &proto.ReactAckBatchMsg{}, `{"conv_id":7,"items":[{"client_react_id":"t-1","status":"ok","rev":5,"pts":41,"pts_count":1},{"client_react_id":"t-2","status":"rejected","code":"limit"}]}`},
-		{"react ack batch rate limited", 31, &proto.ReactAckBatchMsg{}, `{"conv_id":7,"status":"rate_limited","retry_after_ms":250}`},
-		{"msg batch react", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":43,"pts_count":1,"kind":"react","conv_id":7,"server_id":3,"react":{"server_id":3,"rev":5,"rows":[{"user_id":"alice","react_key":"heart","count":"2"}],"op":{"user":"bob","device":"pc","client_react_id":"t-1","react_key":"heart","op":"add","rev":5}}}]}`},
-		{"msg batch react cleared set", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":44,"pts_count":1,"kind":"react","conv_id":7,"server_id":3,"react":{"server_id":3,"rev":6,"rows":[]}}]}`},
-		// v9 (v1/5): REACT_READ (32) answered by READ_ACK's `react` field (R6), and the `react_read`
-		// update (my own log only): the message and the rev I have seen.
-		{"react read", 32, &proto.ReactReadMsg{}, `{"items":[{"conv_id":7,"server_id":3,"rev":5},{"conv_id":9,"server_id":12,"rev":1}]}`},
-		{"read ack react", 29, &proto.ReadAckMsg{}, `{"conv_id":0,"up_to":0,"pts":0,"pts_count":0,"react":{"items":[{"conv_id":7,"server_id":3,"pts":105,"pts_count":1},{"conv_id":9,"server_id":12,"pts":0,"pts_count":0}]}}`},
-		{"msg batch react read", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":105,"pts_count":1,"kind":"react_read","conv_id":7,"server_id":3,"react_read":{"server_id":3,"rev":5}}]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

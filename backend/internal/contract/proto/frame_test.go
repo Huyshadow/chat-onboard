@@ -109,13 +109,17 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if React != 30 || ReactAckBatch != 31 || React.String() != "REACT" || ReactAckBatch.String() != "REACT_ACK_BATCH" {
 		t.Fatalf("v8 react types moved or misnamed: %d %d %s %s", React, ReactAckBatch, React, ReactAckBatch)
 	}
-	// v9 (v1/5): REACT_READ appends after REACT_ACK_BATCH; REACTS (23) and REACTS_RESULT (24) keep
-	// their numbers, reserved (the catalogue is HTTP).
+	// v9 (v1/5): REACT_READ appends after REACT_ACK_BATCH (reserved since v10); REACTS (23) and
+	// REACTS_RESULT (24) keep their numbers, reserved (the catalogue is HTTP).
 	if ReactRead != 32 || ReactRead.String() != "REACT_READ" {
-		t.Fatalf("v9 react read type moved or misnamed: %d %s", ReactRead, ReactRead)
+		t.Fatalf("react read type moved or misnamed: %d %s", ReactRead, ReactRead)
 	}
-	if ProtocolVersion != 9 || MinProtocolVersion != 9 {
-		t.Fatalf("protocol %d..%d, want 9..9 (v1/5: no compat)", MinProtocolVersion, ProtocolVersion)
+	// v10: REACT_SIGNAL appends after REACT_READ.
+	if ReactSignal != 33 || ReactSignal.String() != "REACT_SIGNAL" {
+		t.Fatalf("v10 react signal type moved or misnamed: %d %s", ReactSignal, ReactSignal)
+	}
+	if ProtocolVersion != 10 || MinProtocolVersion != 10 {
+		t.Fatalf("protocol %d..%d, want 10..10 (v10: no compat)", MinProtocolVersion, ProtocolVersion)
 	}
 	if got := Type(200).String(); got != "Type(200)" {
 		t.Fatalf("unknown type = %q", got)

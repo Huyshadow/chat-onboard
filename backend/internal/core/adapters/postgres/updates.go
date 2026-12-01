@@ -17,9 +17,7 @@ import (
 const (
 	UpdateMessage      = chat.UpdateMessage
 	UpdateRecall       = chat.UpdateRecall
-	UpdateRead         = chat.UpdateRead      // my own READ, so my other devices see it (v1/3)
-	UpdateReact        = "react"              // v1/4: one per applied tap per member, at its rev
-	UpdateReactRead    = chat.UpdateReactRead // v1/5: my own REACT_READ, in my log only, at the rev I saw
+	UpdateRead         = chat.UpdateRead // my own READ, so my other devices see it (v1/3)
 	UpdateConv         = "conv"
 	UpdateMemberAdd    = "member_add"
 	UpdateMemberRemove = "member_remove"
@@ -437,17 +435,13 @@ func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, er
 }
 
 // joinUpdates fills each update's Message (message, recall), Conv (conv, member_add,
-// member_remove), Read (read: user's current read_id and read_at in that conversation, F2d) or React
-// (the message's full reaction set and the op that wrote it, see reactPayloads) from the current
-// rows, a few queries at most for the whole page. A row that is gone leaves the field nil. A
-// react_read (v1/5) needs no query: its server_id and rev are in the log row.
+// member_remove) or Read (read: user's current read_id and read_at in that conversation, F2d) from
+// the current rows, a few queries at most for the whole page. A row that is gone leaves the field
+// nil. Reactions are not in the log since v10.
 func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update) error {
 	var mConvs, mIDs, cIDs, rIDs []int64
-	var reacts []reactRef
 	for _, u := range ups {
 		switch u.Kind {
-		case UpdateReact:
-			reacts = append(reacts, reactRef{u.ConvID, u.ServerID, u.Rev})
 		case UpdateMessage, UpdateRecall:
 			mConvs, mIDs = append(mConvs, u.ConvID), append(mIDs, u.ServerID)
 		case UpdateConv, UpdateMemberAdd, UpdateMemberRemove:
@@ -482,10 +476,6 @@ func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update)
 	if err != nil {
 		return err
 	}
-	payloads, err := reactPayloads(ctx, tx, reacts)
-	if err != nil {
-		return err
-	}
 	for i := range ups {
 		switch ups[i].Kind {
 		case UpdateMessage, UpdateRecall:
@@ -494,12 +484,6 @@ func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update)
 			ups[i].Conv = convs[ups[i].ConvID]
 		case UpdateRead:
 			ups[i].Read = reads[ups[i].ConvID]
-		case UpdateReact:
-			if p, ok := payloads[reactRef{ups[i].ConvID, ups[i].ServerID, ups[i].Rev}]; ok {
-				ups[i].React = &p
-			}
-		case UpdateReactRead:
-			ups[i].ReactRead = &chat.ReactReadInfo{ServerID: ups[i].ServerID, Rev: ups[i].Rev}
 		}
 	}
 	return nil

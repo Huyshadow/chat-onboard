@@ -151,25 +151,3 @@ func TestScheduleBatchInOrder(t *testing.T) {
 		t.Fatalf("outbox rows cleared = %v, want %v", done.rows, want)
 	}
 }
-
-// TestScheduleReactInOrderAndClearsRows (v1/4): the updates of one REACT batch go out in ONE job in
-// the batch's order and each clears its outbox row (conv, server_id, "react", rev).
-func TestScheduleReactInOrderAndClearsRows(t *testing.T) {
-	rc := &orderRecipients{}
-	done := &recordDone{}
-	sched := appdelivery.NewScheduler(appdelivery.NewFanout(fakeMembers{}, rc, fakePublisher{}), done, fakeTracing{},
-		appdelivery.SchedulerConfig{MaxFanouts: 1}, nopMetrics{})
-	var rs []chat.ReactPush
-	for rev := int64(1); rev <= 3; rev++ {
-		rs = append(rs, chat.ReactPush{ConvID: 7, React: chat.ReactUpdate{ServerID: 2, Rev: rev},
-			Pts: map[string]chat.UserPts{"bob": {Pts: 10 + rev, PtsCount: 1}}})
-	}
-	sched.ScheduleReact(context.Background(), rs...)
-	sched.Wait()
-	if want := []int64{7002, 7002, 7002}; !slices.Equal(done.rows, want) {
-		t.Fatalf("outbox rows cleared = %v, want %v", done.rows, want)
-	}
-	if want := []int64{1, 2, 3}; !slices.Equal(done.revs, want) || done.kinds[0] != "react" {
-		t.Fatalf("cleared revs %v kinds %v, want revs %v of kind react", done.revs, done.kinds, want)
-	}
-}

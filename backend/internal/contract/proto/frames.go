@@ -1,70 +1,112 @@
 package proto
 
-// React payloads (v1/4, protocol v8; spec §6.5). The old MR-1 op and event frames are reserved
-// numbers now (frame.go). The published catalogue (REACTS) is unchanged.
+// React payloads (protocol v10; spec docs/superpowers/specs/2026-12-01-react-signal-pull-design.md §3).
+// Reactions are off the pts log: REACT is answered by REACT_ACK_BATCH with the counts, and everyone
+// else gets a small REACT_SIGNAL and pulls the counts over HTTP. REACT_READ (32) is reserved. The
+// published catalogue (REACTS) is unchanged.
 
-// ReactBatchMax is how many taps one REACT holds, ReactFlushMs how often a client flushes its
-// pending taps (one batch in flight per chat). shared/limits.ts has the same numbers.
+// ReactFlushMs is how often a client flushes its pending ops (one batch in flight per chat). There
+// is no cap on a batch's ops: the frame size limit (MaxFrame) is the only bound.
+// shared/limits.ts has the same number.
+const ReactFlushMs = 300
+
+// Statuses of a REACT_ACK_BATCH. OK: the batch was decided (Msgs, Rejected). RateLimited: nothing was
+// decided, resend the SAME batch after RetryAfterMs. Retry: the server could not decide it, resend.
 const (
-	ReactBatchMax = 12
-	ReactFlushMs  = 300
+	ReactStatusOK          = "OK"
+	ReactStatusRateLimited = "RATE_LIMITED"
+	ReactStatusRetry       = "RETRY"
 )
 
-// Rejection codes of a REACT_ACK_BATCH item (ReactAckItem.Code), after AckRejected.
+// Ops of a ReactOp.
 const (
-	ReactForbidden      = "forbidden"        // not an active member
-	ReactUnknownMessage = "unknown_message"  // no such server_id, a recall row, or recalled
-	ReactUnknownReact   = "unknown_react"    // the react key is not in the published catalogue
-	ReactIDReused       = "id_reused"        // this client_react_id already named other content
-	ReactLimit          = "limit"            // my count of this react is at the cap
-	ReactNothingToClear = "nothing_to_clear" // a clear with none of my reacts on the message
+	ReactOpAdd   = "add"
+	ReactOpClear = "clear"
 )
 
-// ReactItem is one tap of a REACT batch. ClientReactID is drawn by the client and reused on every
-// resend of the same tap: the server answers a resend with the first answer and never counts it
-// twice. Op is "add" (ReactKey names the react) or "clear" (all of my reacts on the message, no
-// key). Effect is how the sender tapped: omitted for a click, "big" for a long press; only the
-// message author's pill reads it, to play what the sender saw. ServerID is the message: a tap on
-// a message with no server_id yet is held back by the client until its ACK (F7).
-type ReactItem struct {
+// Rejection codes of a ReactRejected.
+const (
+	ReactForbidden      = "forbidden"       // not an active member
+	ReactUnknownMessage = "unknown_message" // no such server_id, a recall row, or recalled
+	ReactUnknownReact   = "unknown_react"   // the react key is not in the published catalogue
+	ReactIDReused       = "id_reused"       // this client_react_id already named other content
+	ReactLimit          = "limit"           // my count of this react is at the cap
+)
+
+// ReactOp is one op of a REACT batch. ClientReactID is drawn by the client and reused on every
+// resend of the same op: the server answers a resend with the message's current state and never
+// counts it twice. Op is "add" (Emoji names the react, its react_key) or "clear" (that emoji only
+// when Emoji is set, all of mine on the message when it is not). Effect is how the sender tapped:
+// omitted for a click, "big" for a long press; the server does not store it, it only copies it into
+// the REACT_SIGNAL. Msg is the message's server_id: an op on a message with no server_id yet is held
+// back by the client until its ACK.
+type ReactOp struct {
 	ClientReactID string `json:"client_react_id"`
-	ReactKey      string `json:"react_key,omitempty"`
+	Msg           int64  `json:"msg"`
 	Op            string `json:"op"`
+	Emoji         string `json:"emoji,omitempty"`
 	Effect        string `json:"effect,omitempty"`
-	ServerID      int64  `json:"server_id"`
 }
 
-// ReactBatchMsg is a REACT: up to ReactBatchMax taps of one conversation, in tap order. The server
-// decides them in one transaction and answers one REACT_ACK_BATCH.
+// ReactBatchMsg is a REACT: all pending ops of one conversation, in tap order. The server decides
+// them one transaction per message and answers one REACT_ACK_BATCH. OverBudgetMs is set only on the
+// CS to core call (never by a client): the CS found the device over its REACT budget and asks the core
+// to answer from react_ops when every op is already known (a resend of an applied batch), and
+// RATE_LIMITED otherwise, so "dedupe before the rate limit" holds with the bucket at the CS.
 type ReactBatchMsg struct {
-	ConvID int64       `json:"conv_id"`
-	Items  []ReactItem `json:"items"`
+	Conv         int64     `json:"conv"`
+	Ops          []ReactOp `json:"ops"`
+	OverBudgetMs int64     `json:"over_budget_ms,omitempty"`
 }
 
-// ReactAckItem is the verdict on one tap, in the batch's order. ok: counted now, or counted before
-// (a resend): Rev is the message's reaction_revision after that tap (the ORIGINAL rev for a resend)
-// and Pts the tap's `react` update in MY log (pts_count 1). The ACK saves nothing on the client:
-// only the react update does, and the +1 overlay goes when the saved rev reaches Rev. rejected:
-// refused on its own, final; Code says why.
-type ReactAckItem struct {
+// ReactMsgState is one message's reaction state after a batch: Rev is its reaction_rev, Counts the
+// total per emoji, Mine the emojis I have on it. Counts and Mine are never null on the wire.
+type ReactMsgState struct {
+	Msg    int64          `json:"msg"`
+	Rev    int64          `json:"rev"`
+	Counts map[string]int `json:"counts"`
+	Mine   []string       `json:"mine"`
+}
+
+// ReactRejected is an op that cannot apply (final, never retried): Code says why.
+type ReactRejected struct {
 	ClientReactID string `json:"client_react_id"`
-	Status        string `json:"status"`
-	Code          string `json:"code,omitempty"`
-	Rev           int64  `json:"rev,omitempty"`
-	Pts           int64  `json:"pts,omitempty"`
-	PtsCount      int64  `json:"pts_count,omitempty"`
+	Code          string `json:"code"`
 }
 
-// ReactAckBatchMsg answers a REACT. Status "" means Items holds one verdict per tap. Otherwise the
-// whole batch got one answer and nothing of it was decided (as for ACK_BATCH): rate_limited (resend
-// the SAME batch after RetryAfterMs) or retry (the server could not decide it; resend the same
-// batch). It is never dropped by SYNC_NEEDED.
+// ReactAckBatchMsg answers a REACT, one per batch. IDs are the batch's client_react_ids in op order.
+// With Status OK, Msgs holds one state per message of the batch (first appearance order) and
+// Rejected the ops that could not apply. RATE_LIMITED and RETRY decided nothing: resend the same
+// batch (RetryAfterMs for RATE_LIMITED). It is never dropped by SYNC_NEEDED.
 type ReactAckBatchMsg struct {
-	ConvID       int64          `json:"conv_id"`
-	Status       string         `json:"status,omitempty"`
-	RetryAfterMs int64          `json:"retry_after_ms,omitempty"`
-	Items        []ReactAckItem `json:"items,omitempty"`
+	Conv         int64           `json:"conv"`
+	IDs          []string        `json:"ids"`
+	Status       string          `json:"status"`
+	RetryAfterMs int64           `json:"retry_after_ms,omitempty"`
+	Msgs         []ReactMsgState `json:"msgs,omitempty"`
+	Rejected     []ReactRejected `json:"rejected,omitempty"`
 }
+
+// ReactSignalItem is one message of a REACT_SIGNAL: its reaction_rev now, who changed it and, for a
+// long press, the effect the receiver plays once its pull applies that rev.
+type ReactSignalItem struct {
+	Msg    int64  `json:"msg"`
+	Rev    int64  `json:"rev"`
+	By     string `json:"by"`
+	Effect string `json:"effect,omitempty"`
+}
+
+// ReactSignalMsg (REACT_SIGNAL, S to C push, v10) says "these messages' reactions changed": no
+// counts, the receiver pulls them by rev over HTTP. It is not in the pts log and not stored: a
+// device that misses it learns the change from the next pull.
+type ReactSignalMsg struct {
+	Type string            `json:"type"`
+	Conv int64             `json:"conv"`
+	Msgs []ReactSignalItem `json:"msgs"`
+}
+
+// ReactSignalType is ReactSignalMsg.Type.
+const ReactSignalType = "REACT_SIGNAL"
 
 // ReactMsg is one published react as a client caches it. Paths are relative to the client's asset
 // root; AnimationPath is left out for a react with no animation.

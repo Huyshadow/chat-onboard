@@ -1,20 +1,24 @@
 package reaction
 
-import "github.com/huydang/backend/internal/domain/chat"
+// MsgState is one message's reaction state as the ACK and a pull show it: its reaction_rev, the total
+// count per emoji (every member's taps added up) and the emojis the asker has on it, sorted. Counts
+// and Mine are never nil.
+type MsgState struct {
+	Msg, Rev int64
+	Counts   map[string]int
+	Mine     []string
+}
 
-// ItemResult is the answer to one item of a REACT batch, in the batch's order. For an ok item Rev
-// is the message's reaction_revision after the tap (the ORIGINAL rev for a replayed id) and Pts is
-// every member's pts for the `react` update at that rev (the actor's is what the ACK carries); Set
-// is the message's full reaction set at that rev, which the push carries. A replayed item has no
-// Set (nothing is pushed again). A rejected item has a Code and no Rev.
-type ItemResult struct {
-	ClientReactID string
-	Item          Item
-	Status        Status
-	Code          string
-	Rev           int64
-	Count         int64
-	Replay        bool
-	Pts           map[string]chat.UserPts
-	Set           []chat.Reaction
+// Rejected is an op that could not apply, with the code of the refusal.
+type Rejected struct{ ClientReactID, Code string }
+
+// MsgOutcome is what applying one message's ops committed. State is nil when the actor has no view of
+// the message (not a member, no such message, recalled): its ops are all in Rejected. Changed means
+// at least one op really changed the counts (the rev moved); Effect is the last applied add's effect
+// (EffectTap or EffectBig), what the REACT_SIGNAL carries.
+type MsgOutcome struct {
+	State    *MsgState
+	Changed  bool
+	Effect   string
+	Rejected []Rejected
 }

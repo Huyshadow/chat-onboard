@@ -4,92 +4,60 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	appreaction "github.com/huydang/backend/internal/core/application/reaction"
-	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/httpx"
 )
 
-// handleReactBatch implements REACT → REACT_ACK_BATCH (v8, spec §6.5). Any core may take it: the
-// batch is decided under the messages' row locks, so it needs no partition owner. Answers:
-//   - 400 bad_request: a malformed batch (no items, more than proto.ReactBatchMax, a malformed
-//     item, an unknown op). Final; nothing decided.
-//   - 200 REACT_ACK_BATCH{status: retry}: the transaction failed, nothing was saved and resending
-//     the same batch is safe.
-//   - 200 REACT_ACK_BATCH with one item per tap (ok with rev and the actor's pts, or rejected with
-//     a code). A resend of an ok tap returns its ORIGINAL rev and pts.
+// handleReactBatch implements REACT → REACT_ACK_BATCH (v10, spec §3). Any core may take it: each message
+// is decided under its row lock, so it needs no partition owner. Answers:
+//   - 400 bad_request: a malformed batch (no ops, a malformed op, an unknown op). Final; nothing decided.
+//     There is no cap on the number of ops.
+//   - 200 REACT_ACK_BATCH{status: RETRY}: a transaction failed. The messages decided before it are
+//     committed and safe to resend (their ids dedupe), the batch is not answered as a whole.
+//   - 200 REACT_ACK_BATCH{status: RATE_LIMITED, retry_after_ms}: the CS found the device over budget
+//     (over_budget_ms) and some op is new. Nothing was written.
+//   - 200 REACT_ACK_BATCH{status: OK}: one state per message (rev, counts, mine) and the rejected ops.
+//     A resend of an applied batch gets the messages' current state, also when over budget.
 func (rt *Handler) handleReactBatch(w http.ResponseWriter, r *http.Request) {
 	user, device, ok := identity(r)
 	var in proto.ReactBatchMsg
-	if !ok || httpx.DecodeBody(r, &in) != nil || in.ConvID <= 0 {
+	if !ok || httpx.DecodeBody(r, &in) != nil || in.Conv <= 0 || in.OverBudgetMs < 0 {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	items, ok := reactItemsToDomain(in.Items)
+	items, ok := reactOpsToDomain(in.Ops)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
 	actor := reaction.Actor{User: user, Device: device}
-	res, err := rt.cfg.Frames.ApplyBatch(r.Context(), actor, in.ConvID, items)
+	res, err := rt.cfg.Frames.ApplyBatch(r.Context(), actor, in.Conv, items, time.Duration(in.OverBudgetMs)*time.Millisecond)
 	switch {
 	case errors.Is(err, appreaction.ErrBadRequest):
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	case err != nil:
-		slog.Error("react batch failed", "conv", in.ConvID, "err", err)
-		writeJSON(w, http.StatusOK, proto.ReactAckBatchMsg{ConvID: in.ConvID, Status: proto.BatchRetry})
+		slog.Error("react batch failed", "conv", in.Conv, "err", err)
+		writeJSON(w, http.StatusOK, proto.ReactAckBatchMsg{Conv: in.Conv, IDs: reactIDs(in.Ops), Status: proto.ReactStatusRetry})
 		return
 	}
-	writeJSON(w, http.StatusOK, ReactAckBatchToContract(in.ConvID, user, res))
+	writeJSON(w, http.StatusOK, ReactAckBatchToContract(in.Conv, in.Ops, res))
 }
 
-// handleReactRead implements REACT_READ → READ_ACK's `react` payload (v9, spec §6.5, Ruling R6): one
-// `react_read` update per item in the caller's own log. Answers:
-//   - 400 bad_request: no items, more than proto.ReactReadMax, or a conv_id / server_id / rev at or
-//     below 0. Final; nothing written.
-//   - 503 retry: the transaction failed, nothing was written; resending is safe (a cursor).
-//   - 200 ReactReadAck with one item per request item: its pts in my log, or 0 / 0 when it was
-//     dropped (not a member of the chat, or no such message).
-func (rt *Handler) handleReactRead(w http.ResponseWriter, r *http.Request) {
-	user, device, ok := identity(r)
-	var in proto.ReactReadMsg
-	if !ok || httpx.DecodeBody(r, &in) != nil {
-		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
-		return
-	}
-	items := make([]reaction.ReadItem, len(in.Items))
-	for i, it := range in.Items {
-		items[i] = reaction.ReadItem{ConvID: it.ConvID, ServerID: it.ServerID, Rev: it.Rev}
-	}
-	res, err := rt.cfg.Frames.ReactRead(r.Context(), reaction.Actor{User: user, Device: device}, items)
-	switch {
-	case errors.Is(err, appreaction.ErrBadRequest):
-		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
-		return
-	case err != nil:
-		slog.Error("react read failed", "err", err)
-		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
-		return
-	}
-	out := proto.ReactReadAck{Items: make([]proto.ReactReadAckItem, len(res))}
-	for i, x := range res {
-		out.Items[i] = proto.ReactReadAckItem{ConvID: x.Item.ConvID, ServerID: x.Item.ServerID, Pts: x.Pts.Pts, PtsCount: x.Pts.PtsCount}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// reactItemsToDomain maps the wire items to domain items; false when an op is neither add nor clear.
-func reactItemsToDomain(in []proto.ReactItem) ([]reaction.Item, bool) {
+// reactOpsToDomain maps the wire ops to domain items; false when an op is neither add nor clear.
+// The wire's emoji is the react_key.
+func reactOpsToDomain(in []proto.ReactOp) ([]reaction.Item, bool) {
 	out := make([]reaction.Item, len(in))
-	for i, it := range in {
-		out[i] = reaction.Item{ClientReactID: it.ClientReactID, ServerID: it.ServerID, ReactKey: it.ReactKey, Effect: it.Effect}
-		switch it.Op {
-		case "add":
+	for i, op := range in {
+		out[i] = reaction.Item{ClientReactID: op.ClientReactID, ServerID: op.Msg, ReactKey: op.Emoji, Effect: op.Effect}
+		switch op.Op {
+		case proto.ReactOpAdd:
 			out[i].Op = reaction.OpAdd
-		case "clear":
+		case proto.ReactOpClear:
 			out[i].Op = reaction.OpClear
 		default:
 			return nil, false
@@ -98,34 +66,34 @@ func reactItemsToDomain(in []proto.ReactItem) ([]reaction.Item, bool) {
 	return out, true
 }
 
-// ReactAckBatchToContract maps a batch's results to its REACT_ACK_BATCH: each ok item carries its
-// rev and the ACTOR's pts for it (a hint: the update itself reaches the device by push or
-// getDifference), each rejected item its code.
-func ReactAckBatchToContract(conv int64, actor string, res []reaction.ItemResult) proto.ReactAckBatchMsg {
-	out := proto.ReactAckBatchMsg{ConvID: conv, Items: make([]proto.ReactAckItem, len(res))}
-	for i, r := range res {
-		it := proto.ReactAckItem{ClientReactID: r.ClientReactID, Status: proto.AckOK}
-		if r.Status == reaction.StatusRejected {
-			it.Status, it.Code = proto.AckRejected, r.Code
-		} else {
-			p := r.Pts[actor]
-			it.Rev, it.Pts, it.PtsCount = r.Rev, p.Pts, p.PtsCount
-		}
-		out.Items[i] = it
+func reactIDs(ops []proto.ReactOp) []string {
+	ids := make([]string, len(ops))
+	for i, op := range ops {
+		ids[i] = op.ClientReactID
 	}
-	return out
+	return ids
 }
 
-// ReactUpdateToContract maps a react update's payload to its wire form. Rows is never nil: an
-// emptied set travels as [].
-func ReactUpdateToContract(u chat.ReactUpdate) *proto.ReactUpdate {
-	out := &proto.ReactUpdate{ServerID: u.ServerID, Rev: u.Rev, Rows: reactionsToContract(u.Rows)}
-	if out.Rows == nil {
-		out.Rows = []proto.MessageReactMsg{}
+// ReactAckBatchToContract maps a batch's result to its REACT_ACK_BATCH: ids in op order, one state per
+// message, the rejected ops. Counts and mine are never null.
+func ReactAckBatchToContract(conv int64, ops []proto.ReactOp, res appreaction.BatchResult) proto.ReactAckBatchMsg {
+	out := proto.ReactAckBatchMsg{Conv: conv, IDs: reactIDs(ops), Status: res.Status}
+	if res.Status == appreaction.StatusRateLimited {
+		out.RetryAfterMs = max(1, res.RetryAfter.Milliseconds())
+		return out
 	}
-	if u.Op != nil {
-		out.Op = &proto.ReactOpInfo{User: u.Op.User, Device: u.Op.Device, ClientReactID: u.Op.ClientReactID,
-			ReactKey: u.Op.ReactKey, Op: u.Op.Op, Effect: u.Op.Effect, Rev: u.Op.Rev}
+	for _, m := range res.Msgs {
+		st := proto.ReactMsgState{Msg: m.Msg, Rev: m.Rev, Counts: m.Counts, Mine: m.Mine}
+		if st.Counts == nil {
+			st.Counts = map[string]int{}
+		}
+		if st.Mine == nil {
+			st.Mine = []string{}
+		}
+		out.Msgs = append(out.Msgs, st)
+	}
+	for _, r := range res.Rejected {
+		out.Rejected = append(out.Rejected, proto.ReactRejected{ClientReactID: r.ClientReactID, Code: r.Code})
 	}
 	return out
 }

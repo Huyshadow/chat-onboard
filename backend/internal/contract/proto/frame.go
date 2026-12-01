@@ -66,12 +66,17 @@ const (
 	ReadAck // S→C ReadAckMsg: where my READ landed in my log
 	// v8 (v1/4, spec §6.5). Payloads in frames.go. The seven MR-1 frames (REACT_ADD .. EVENT_SYNC_RESULT,
 	// 16-22) keep their numbers, reserved: the CS answers them with bad_request.
-	React         // C→S ReactBatchMsg: up to 12 taps of one conversation
-	ReactAckBatch // S→C ReactAckBatchMsg: one verdict per tap, or the whole batch rate_limited / retry
+	React         // C→S ReactBatchMsg: the ops of one conversation (v10: no cap)
+	ReactAckBatch // S→C ReactAckBatchMsg: counts per message, or the whole batch RATE_LIMITED / RETRY
 	// v9 (v1/5, spec §6.5). REACTS (23) and REACTS_RESULT (24) keep their numbers, reserved: the
 	// catalogue is HTTP only and the CS answers them with bad_request. REACT_READ is answered by
 	// READ_ACK with its `react` field (Ruling R6).
-	ReactRead // C→S ReactReadMsg: up to 50 reactions I have seen
+	// REACT_READ (32) is reserved since v10: the cross-device "reaction read" is gone and the CS
+	// answers it with bad_request.
+	ReactRead // reserved since v10
+	// v10 (spec 2026-12-01 react SIGNAL + pull). REACT (30) and REACT_ACK_BATCH (31) keep their numbers
+	// with new payloads (frames.go).
+	ReactSignal // S→C ReactSignalMsg: these messages' reactions changed, pull by rev
 )
 
 // MaxFrame caps a frame at 1 MiB. Without a cap, a client that sends the header
@@ -86,7 +91,7 @@ var ErrBadFrame = errors.New("proto: bad frame length")
 var typeNames = [...]string{"?", "HELLO", "HELLO_OK", "PING", "PONG", "SEND", "ACK", "DELIVER",
 	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT",
 	"REACT_ADD", "REACT_CLEAR", "REACT_ACK", "REACT_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT",
-	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED", "SEND_BATCH", "ACK_BATCH", "READ_ACK", "REACT", "REACT_ACK_BATCH", "REACT_READ"}
+	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED", "SEND_BATCH", "ACK_BATCH", "READ_ACK", "REACT", "REACT_ACK_BATCH", "REACT_READ", "REACT_SIGNAL"}
 
 // String prints the frame type the way the spec names it, so logs read "SEND" not "5".
 func (t Type) String() string {

@@ -243,15 +243,18 @@ func TestAppendUpdatesRangePerUser(t *testing.T) {
 func TestUpdateKindCheck(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
-	for _, k := range []string{"message", "recall", "read", "react", "react_read", "conv", "member_add", "member_remove"} {
+	for _, k := range []string{"message", "recall", "read", "conv", "member_add", "member_remove"} {
 		_, err := st.pgx.Exec(ctx, `INSERT INTO user_updates (user_id, pts, pts_count, kind, conv_id) VALUES ('kind-check', $1, 1, $2, 1)`,
 			len(k)*100+int(k[0]), k)
 		if err != nil {
 			t.Errorf("kind %q refused: %v", k, err)
 		}
 	}
-	_, err := st.pgx.Exec(ctx, `INSERT INTO user_updates (user_id, pts, pts_count, kind, conv_id) VALUES ('kind-check', 1, 1, 'receipt', 1)`)
-	wantPgCode(t, err, "23514")
+	// receipts are not in the log (F2a), and since v10 neither are reactions.
+	for _, k := range []string{"receipt", "react", "react_read"} {
+		_, err := st.pgx.Exec(ctx, `INSERT INTO user_updates (user_id, pts, pts_count, kind, conv_id) VALUES ('kind-check', 1, 1, $1, 1)`, k)
+		wantPgCode(t, err, "23514")
+	}
 }
 
 // TestUserPtsPrunedUpto: user_pts tracks how far its log was pruned (F6), starting at 0.
@@ -456,7 +459,7 @@ func TestNoDeadlockMixedTx(t *testing.T) {
 					}
 				case 1: // a react batch (message row lock, react rows, react_ops, outbox, then user_pts) and my own READ
 					who := ms[(w+r+1)%len(ms)]
-					if _, err := frames.ApplyBatch(ctx, reaction.Actor{User: who, Device: "pc"}, conv, []reaction.Item{
+					if _, err := frames.ApplyMessage(ctx, reaction.Actor{User: who, Device: "pc"}, conv, sid, []reaction.Item{
 						{ClientReactID: fmt.Sprintf("dl-op-%d-%d", w, r), ServerID: sid, ReactKey: "like", Op: reaction.OpAdd},
 						{ClientReactID: fmt.Sprintf("dl-op2-%d-%d", w, r), ServerID: sid, ReactKey: "heart", Op: reaction.OpAdd},
 					}); err != nil {
@@ -652,11 +655,11 @@ func TestRemovedMemberGetsNoPushAfterRemove(t *testing.T) {
 	} else if _, ok := got.Pts["pts-carol"]; ok {
 		t.Fatalf("recall after remove lists pts-carol as a recipient: %v", got.Pts)
 	}
-	res, err := NewFrames(st.Pool).ApplyBatch(ctx, reaction.Actor{User: "pts-bob", Device: "pc"}, 7013,
+	res, err := NewFrames(st.Pool).ApplyMessage(ctx, reaction.Actor{User: "pts-bob", Device: "pc"}, 7013, m2.ServerID,
 		[]reaction.Item{{ClientReactID: "g1-op", ServerID: m2.ServerID, ReactKey: "like", Op: reaction.OpAdd}})
 	must(t, err)
-	if res[0].Status != reaction.StatusOK {
-		t.Fatalf("react after remove = %+v, want ok", res[0])
+	if len(res.Rejected) != 0 || !res.Changed {
+		t.Fatalf("react after remove = %+v, want ok", res)
 	}
 	if _, _, err := st.AppendRead(ctx, "alice", 7013, m2.ServerID, time.Now()); err != nil {
 		t.Fatal(err)

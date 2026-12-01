@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,114 +14,192 @@ import (
 	"github.com/huydang/backend/internal/testenv"
 )
 
-// reactItems builds n add taps of a heart on message 1, ids prefix-0..prefix-(n-1).
-func reactItems(prefix string, n int) []proto.ReactItem {
-	out := make([]proto.ReactItem, n)
+// reactOps builds n add ops of a heart on message 1, ids prefix-0..prefix-(n-1).
+func reactOps(prefix string, n int) []proto.ReactOp {
+	out := make([]proto.ReactOp, n)
 	for i := range out {
-		out[i] = proto.ReactItem{ClientReactID: fmt.Sprintf("%s-%d", prefix, i), ReactKey: "heart", Op: "add", ServerID: 1}
+		out[i] = proto.ReactOp{ClientReactID: fmt.Sprintf("%s-%d", prefix, i), Msg: 1, Op: proto.ReactOpAdd, Emoji: "heart"}
 	}
 	return out
 }
 
 // reactBatch writes one REACT and reads its REACT_ACK_BATCH.
-func (c *client) reactBatch(conv int64, its []proto.ReactItem) proto.ReactAckBatchMsg {
+func (c *client) reactBatch(conv int64, ops []proto.ReactOp) proto.ReactAckBatchMsg {
 	c.t.Helper()
-	c.write(proto.React, proto.ReactBatchMsg{ConvID: conv, Items: its})
+	c.write(proto.React, proto.ReactBatchMsg{Conv: conv, Ops: ops})
 	var a proto.ReactAckBatchMsg
 	c.expect(proto.ReactAckBatch, &a)
 	return a
 }
 
-// stubReactCore is a core that answers every /react_batch with ok for each item and counts them.
-func stubReactCore(t *testing.T, batches *atomic.Int64) *httptest.Server {
-	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// reactCore is a stub core for /react_batch. It records every batch it sees; a batch with
+// over_budget_ms > 0 is answered RATE_LIMITED unless knownOverBudget says the core already knows it.
+type reactCore struct {
+	srv *httptest.Server
+
+	mu              sync.Mutex
+	batches         []proto.ReactBatchMsg
+	knownOverBudget bool
+}
+
+func newReactCore(t *testing.T) *reactCore {
+	rc := &reactCore{}
+	rc.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/react_batch" {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		batches.Add(1)
 		var in proto.ReactBatchMsg
 		json.NewDecoder(r.Body).Decode(&in)
-		out := proto.ReactAckBatchMsg{ConvID: in.ConvID}
-		for _, it := range in.Items {
-			out.Items = append(out.Items, proto.ReactAckItem{ClientReactID: it.ClientReactID, Status: proto.AckOK, Rev: 1})
+		rc.mu.Lock()
+		rc.batches = append(rc.batches, in)
+		known := rc.knownOverBudget
+		rc.mu.Unlock()
+		out := proto.ReactAckBatchMsg{Conv: in.Conv, Status: proto.ReactStatusOK}
+		for _, op := range in.Ops {
+			out.IDs = append(out.IDs, op.ClientReactID)
+		}
+		if in.OverBudgetMs > 0 && !known {
+			out.Status, out.RetryAfterMs = proto.ReactStatusRateLimited, in.OverBudgetMs
+		} else {
+			out.Msgs = []proto.ReactMsgState{{Msg: 1, Rev: 1, Counts: map[string]int{"heart": 1}, Mine: []string{"heart"}}}
 		}
 		json.NewEncoder(w).Encode(out)
 	}))
-	t.Cleanup(core.Close)
-	return core
+	t.Cleanup(rc.srv.Close)
+	return rc
 }
 
-// TestReactUpdatePushedToTappingDevice (R5, diagram 2b): a REACT is answered with REACT_ACK_BATCH
-// {rev, pts}, and the `react` update goes to EVERY device of every member, the tapping device
-// included, carrying the message's full set at its rev and the tap's client_react_id.
-func TestReactUpdatePushedToTappingDevice(t *testing.T) {
-	s := startStackFull(t)
-	phone, laptop, bob := dial(t, s.addr, "alice", "phone"), dial(t, s.addr, "alice", "laptop"), dial(t, s.addr, "bob", "pc")
-	msg := phone.sendOne(1, proto.SendItem{ClientMsgID: "c-1", Body: "hi"})
-	if got := bob.readUpdates(1, 3*time.Second); len(got) != 1 {
-		t.Fatalf("bob got %+v, want the message", got)
-	}
-	if got := laptop.readUpdates(1, 3*time.Second); len(got) != 1 {
-		t.Fatalf("laptop got %+v, want the message", got)
-	}
-
-	ack := phone.reactBatch(1, []proto.ReactItem{{ClientReactID: "t-1", ReactKey: "like", Op: "add", ServerID: msg.ServerID}})
-	if ack.Status != "" || len(ack.Items) != 1 || ack.Items[0].Status != proto.AckOK || ack.Items[0].Rev != 1 ||
-		ack.Items[0].Pts == 0 || ack.Items[0].PtsCount != 1 {
-		t.Fatalf("REACT_ACK_BATCH = %+v, want ok at rev 1 with a pts", ack)
-	}
-	for who, c := range map[string]*client{"alice/phone": phone, "alice/laptop": laptop, "bob/pc": bob} {
-		got := c.readUpdates(1, 3*time.Second)
-		if len(got) != 1 {
-			t.Fatalf("%s got %+v, want the react update", who, got)
-		}
-		u := got[0]
-		if u.Kind != proto.UpdateReact || u.ServerID != msg.ServerID || u.React == nil || u.React.Rev != 1 ||
-			len(u.React.Rows) != 1 || u.React.Rows[0] != (proto.MessageReactMsg{User: "alice", ReactKey: "like", Count: 1}) ||
-			u.React.Op == nil || u.React.Op.ClientReactID != "t-1" || u.React.Op.User != "alice" || u.React.Op.Device != "phone" {
-			t.Fatalf("%s update = %+v (react %+v)", who, u, u.React)
-		}
-		if who == "alice/phone" && u.Pts != ack.Items[0].Pts {
-			t.Fatalf("the tapping device's pushed pts = %d, the ACK says %d", u.Pts, ack.Items[0].Pts)
-		}
-	}
+func (rc *reactCore) seen() []proto.ReactBatchMsg {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	return append([]proto.ReactBatchMsg(nil), rc.batches...)
 }
 
-// TestReactRateLimitedWhole (R3): the device bucket counts taps, not frames. With a burst of 40, 36
-// taps pass in three batches; a batch of 12 after them does not fit and is answered whole with
-// REACT_ACK_BATCH rate_limited and a retry_after, and never reaches the core. A react flood does
-// not spend the device's SEND budget.
-func TestReactRateLimitedWhole(t *testing.T) {
-	var batches atomic.Int64
-	core := stubReactCore(t, &batches)
-	addr := startStubCS(t, core.URL, func(c *Config) { c.ReactRate, c.ReactBurst = 0.01, 40 })
+// TestReactBatchNoCap (D1): a batch of 40 ops is relayed whole; there is no item cap any more, and
+// the ACK lists every id in order.
+func TestReactBatchNoCap(t *testing.T) {
+	rc := newReactCore(t)
+	addr := startStubCS(t, rc.srv.URL, func(c *Config) { c.ReactRate = -1 })
 	c := dial(t, addr, "alice", "phone")
-	for i := range 3 {
-		if a := c.reactBatch(1, reactItems(fmt.Sprint("b", i), 12)); a.Status != "" || len(a.Items) != 12 {
-			t.Fatalf("batch %d: %+v, want 12 verdicts", i, a)
-		}
+	a := c.reactBatch(1, reactOps("n", 40))
+	if a.Status != proto.ReactStatusOK || len(a.IDs) != 40 || a.IDs[0] != "n-0" || a.IDs[39] != "n-39" || a.Conv != 1 ||
+		len(a.Msgs) != 1 || a.Msgs[0].Counts["heart"] != 1 {
+		t.Fatalf("ACK = %+v, want OK for 40 ids with the message's state", a)
 	}
-	a := c.reactBatch(1, reactItems("over", 12))
-	if a.Status != proto.BatchRateLimit || a.RetryAfterMs < 1 || len(a.Items) != 0 || a.ConvID != 1 {
-		t.Fatalf("4th batch: %+v, want rate_limited for conv 1 with retry_after_ms >= 1", a)
+	if got := rc.seen(); len(got) != 1 || len(got[0].Ops) != 40 || got[0].OverBudgetMs != 0 {
+		t.Fatalf("core saw %+v, want one batch of 40 ops, not over budget", got)
 	}
-	if n := batches.Load(); n != 3 {
-		t.Fatalf("core saw %d react batches, want 3: a limited batch must not reach the core", n)
+}
+
+// TestReactBatchOverBucketForwardsOverBudget (P3): the device bucket counts ops (burst 40). A batch
+// over it is NOT answered by the CS: it reaches the core with over_budget_ms > 0, and the core's
+// RATE_LIMITED comes back with its retry_after_ms. A client cannot set over_budget_ms itself.
+func TestReactBatchOverBucketForwardsOverBudget(t *testing.T) {
+	rc := newReactCore(t)
+	addr := startStubCS(t, rc.srv.URL, func(c *Config) { c.ReactRate, c.ReactBurst = 0.01, 40 })
+	c := dial(t, addr, "alice", "phone")
+	if a := c.reactBatch(1, reactOps("ok", 40)); a.Status != proto.ReactStatusOK {
+		t.Fatalf("40 ops within the burst: %+v", a)
 	}
+	over := reactOps("over", 12)
+	c.write(proto.React, proto.ReactBatchMsg{Conv: 1, Ops: over, OverBudgetMs: 1}) // a client's own value is ignored
+	var a proto.ReactAckBatchMsg
+	c.expect(proto.ReactAckBatch, &a)
+	if a.Status != proto.ReactStatusRateLimited || a.RetryAfterMs < 1 || a.Conv != 1 || len(a.IDs) != 12 || len(a.Msgs) != 0 {
+		t.Fatalf("over the bucket: %+v, want RATE_LIMITED for conv 1 with retry_after_ms >= 1", a)
+	}
+	got := rc.seen()
+	if len(got) != 2 || got[0].OverBudgetMs != 0 || got[1].OverBudgetMs < 1000 {
+		t.Fatalf("core saw %+v, want the second batch forwarded with the bucket's wait (>= 1 s at 0.01/s)", got)
+	}
+	// A react flood does not spend the device's SEND budget.
 	if a := c.sendBatch(1, items("m", 1)); a.Status != "" {
 		t.Fatalf("a SEND after a react flood: %+v, want a verdict (separate budgets)", a)
 	}
 }
 
+// TestReactBatchOverBucketKnownBatchGetsAnswer: over the bucket, a resend the core already knows is
+// answered OK by the core: the CS relays the core's answer, it never turns it into RATE_LIMITED.
+func TestReactBatchOverBucketKnownBatchGetsAnswer(t *testing.T) {
+	rc := newReactCore(t)
+	rc.knownOverBudget = true
+	addr := startStubCS(t, rc.srv.URL, func(c *Config) { c.ReactRate, c.ReactBurst = 0.01, 1 })
+	c := dial(t, addr, "alice", "phone")
+	c.reactBatch(1, reactOps("a", 1))
+	a := c.reactBatch(1, reactOps("a", 1)) // bucket empty now
+	if a.Status != proto.ReactStatusOK || len(a.Msgs) != 1 {
+		t.Fatalf("resend over the bucket = %+v, want the core's OK", a)
+	}
+}
+
+// TestReactBatchOverBudgetCoreDownIsRateLimited: when the core cannot be asked and the device is over
+// budget, the CS answers RATE_LIMITED itself (nothing was decided; resend the same batch). Within
+// budget the same failure is RETRY.
+func TestReactBatchOverBudgetCoreDownIsRateLimited(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/react_batch" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent) // /hello and the rest answer
+	}))
+	t.Cleanup(down.Close)
+	addr := startStubCS(t, down.URL, func(c *Config) { c.ReactRate, c.ReactBurst = 0.01, 1 })
+	c := dial(t, addr, "alice", "phone")
+	if a := c.reactBatch(1, reactOps("w", 1)); a.Status != proto.ReactStatusRetry || len(a.IDs) != 1 {
+		t.Fatalf("within budget, core down: %+v, want RETRY", a)
+	}
+	if a := c.reactBatch(1, reactOps("x", 2)); a.Status != proto.ReactStatusRateLimited || a.RetryAfterMs < 1 {
+		t.Fatalf("over budget, core down: %+v, want RATE_LIMITED", a)
+	}
+}
+
+// TestReactReadIsReserved (v10): REACT_READ (32) is a reserved number; the CS answers bad_request and
+// never calls a core. REACT_SIGNAL (33) is server to client only.
+func TestReactReadIsReserved(t *testing.T) {
+	rc := newReactCore(t)
+	addr := startStubCS(t, rc.srv.URL, func(c *Config) {})
+	c := dial(t, addr, "alice", "phone")
+	for _, typ := range []proto.Type{proto.ReactRead, proto.ReactSignal} {
+		c.write(typ, struct{}{})
+		var e proto.ErrorMsg
+		c.expect(proto.Error, &e)
+		if e.Code != proto.CodeBadRequest {
+			t.Fatalf("%s: error = %+v, want bad_request", typ, e)
+		}
+	}
+	if got := rc.seen(); len(got) != 0 {
+		t.Fatalf("core saw %+v for reserved frames", got)
+	}
+}
+
+// TestReactAckCarriesCountsAndPushesNoUpdate (real stack, diagram 2b): a REACT is answered with REACT_ACK_BATCH carrying
+// the message's counts and mine at its rev. Nothing is pushed to anyone as a pts-log update.
+func TestReactAckCarriesCountsAndPushesNoUpdate(t *testing.T) {
+	s := startStackFull(t)
+	phone, bob := dial(t, s.addr, "alice", "phone"), dial(t, s.addr, "bob", "pc")
+	msg := phone.sendOne(1, proto.SendItem{ClientMsgID: "c-1", Body: "hi"})
+	if got := bob.readUpdates(1, 3*time.Second); len(got) != 1 {
+		t.Fatalf("bob got %+v, want the message", got)
+	}
+	a := phone.reactBatch(1, []proto.ReactOp{{ClientReactID: "t-1", Msg: msg.ServerID, Op: proto.ReactOpAdd, Emoji: "like"}})
+	if a.Status != proto.ReactStatusOK || len(a.IDs) != 1 || len(a.Msgs) != 1 || a.Msgs[0].Msg != msg.ServerID || a.Msgs[0].Rev != 1 ||
+		a.Msgs[0].Counts["like"] != 1 || len(a.Msgs[0].Mine) != 1 || a.Msgs[0].Mine[0] != "like" {
+		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with like at rev 1, mine [like]", a)
+	}
+	if got := bob.readUpdates(1, 500*time.Millisecond); len(got) != 0 {
+		t.Fatalf("bob got %+v, a react is not a pts-log update", got)
+	}
+}
+
 // TestReactAccountLimitAcrossDevices (R3): two devices of one user share the account's react window
-// (60 taps a second, in Redis rl:react:acct:{user}), separate from the SEND window. Another user is
-// not affected.
+// (60 ops in Redis rl:react:acct:{user}), separate from the SEND window; a batch over it is forwarded
+// to the core as over budget and answered RATE_LIMITED. Another user is not affected.
 func TestReactAccountLimitAcrossDevices(t *testing.T) {
-	var batches atomic.Int64
-	core := stubReactCore(t, &batches)
+	rc := newReactCore(t)
 	rdb := testenv.Redis(t)
-	addr := startStubCS(t, core.URL, func(c *Config) {
+	addr := startStubCS(t, rc.srv.URL, func(c *Config) {
 		c.ReactRate, c.ReactBurst = 1000, 1000 // the device buckets never bind here
 		c.ReactAccounts = csredis.NewReactLimiter(rdb, 60, 10*time.Second)
 	})
@@ -131,18 +209,18 @@ func TestReactAccountLimitAcrossDevices(t *testing.T) {
 		if i%2 == 1 {
 			dev = laptop
 		}
-		if a := dev.reactBatch(1, reactItems(fmt.Sprint("a", i), 12)); a.Status != "" {
-			t.Fatalf("batch %d (60 in all): %+v, want verdicts", i, a)
+		if a := dev.reactBatch(1, reactOps(fmt.Sprint("a", i), 12)); a.Status != proto.ReactStatusOK {
+			t.Fatalf("batch %d (60 in all): %+v, want OK", i, a)
 		}
 	}
-	if a := laptop.reactBatch(1, reactItems("over", 1)); a.Status != proto.BatchRateLimit || a.RetryAfterMs < 1 {
-		t.Fatalf("61st tap of alice: %+v, want rate_limited", a)
+	if a := laptop.reactBatch(1, reactOps("over", 1)); a.Status != proto.ReactStatusRateLimited || a.RetryAfterMs < 1 {
+		t.Fatalf("61st op of alice: %+v, want RATE_LIMITED", a)
 	}
 	if n, _ := rdb.Get(t.Context(), "rl:react:acct:alice").Int(); n != 60 {
 		t.Fatalf("rl:react:acct:alice = %d, want 60", n)
 	}
 	bob := dial(t, addr, "bob", "pc")
-	if a := bob.reactBatch(1, reactItems("bob", 12)); a.Status != "" {
-		t.Fatalf("bob: %+v, want verdicts (his own window)", a)
+	if a := bob.reactBatch(1, reactOps("bob", 12)); a.Status != proto.ReactStatusOK {
+		t.Fatalf("bob: %+v, want OK (his own window)", a)
 	}
 }

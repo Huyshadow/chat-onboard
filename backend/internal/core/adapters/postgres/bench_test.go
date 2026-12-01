@@ -97,8 +97,9 @@ func BenchmarkAppendP99_10GroupsOf50(b *testing.B) {
 					}
 				case "react":
 					key := [...]string{"like", "heart", "haha"}[rng.IntN(3)]
-					_, err := frames.ApplyBatch(ctx, reaction.Actor{User: who, Device: "pc"}, conv, []reaction.Item{
-						{ClientReactID: fmt.Sprintf("bp-r-%d-%d", w, n), ServerID: 1 + rng.Int64N(top), ReactKey: key, Op: reaction.OpAdd}})
+					sid := 1 + rng.Int64N(top)
+					_, err := frames.ApplyMessage(ctx, reaction.Actor{User: who, Device: "pc"}, conv, sid, []reaction.Item{
+						{ClientReactID: fmt.Sprintf("bp-r-%d-%d", w, n), ServerID: sid, ReactKey: key, Op: reaction.OpAdd}})
 					if err != nil {
 						fail("react", err)
 						continue

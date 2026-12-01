@@ -179,16 +179,6 @@ func (s *session) enqueueReadAck(a proto.ReadAckMsg) {
 	s.own(a.Pts, a.PtsCount)
 }
 
-// enqueueReactReadAck queues the READ_ACK of a REACT_READ (v9, R6) and then records the pts of each
-// item as the device's own, like enqueueReadAck: the reading device gets its react_read updates in
-// this frame, never as pushes. A control frame: never dropped for SYNC_NEEDED (F5).
-func (s *session) enqueueReactReadAck(a proto.ReactReadAck) {
-	s.enqueue(proto.ReadAck, proto.ReadAckMsg{React: &a})
-	for _, it := range a.Items {
-		s.own(it.Pts, it.PtsCount)
-	}
-}
-
 // own records that the device got the update at pts through its own ACK (the sending device gets
 // no push of its own message), so the reorder buffer does not wait for a push that never comes.
 func (s *session) own(pts, count int64) {

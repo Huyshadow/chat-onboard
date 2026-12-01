@@ -57,20 +57,21 @@ deploy/, scripts/, migrations/ local infrastructure and operations
   `(conv_id, server_id, kind, rev 0)`; no event row since v1/4), optional notify → conversations row FOR SHARE + active members → ONE pts
   range per member (`appendUpdates(count = n)`: `user_pts` rows locked sorted, LAST before COMMIT).
   No dev_seq (v1/2). ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
-- The outbox is keyed `(conv_id, server_id, kind, rev)` (message, recall or react rows) and swept with a lease: `ClaimStale` stamps
+- The outbox is keyed `(conv_id, server_id, kind, rev)` (message or recall rows) and swept with a lease: `ClaimStale` stamps
   `locked_until` and `lock_token`, runs fan-out with no transaction open, and deletes or backs off
   only `WHERE lock_token = $token`. An expired lease is claimed again, so delivery stays at-least-once.
 - Postgres is the source of truth. Fast fan-out may duplicate or fail; the durable outbox must
   remain recoverable by the outbox sweeper (core/application/delivery).
 - `migrations/001_init.sql` is the single idempotent schema file. Append guarded statements with a
   milestone header; do not create a second migration system.
-- The CS speaks protocol v9 only (v1/5; v8 was v1/4): there is no compatibility rewriting any more. Frame
-  numbers are append-only; removed frames (DELIVER, SYNC, SYNC_RESULT, INBOX, INBOX_RESULT, SEND,
-  ACK, REACT_ADD, REACT_CLEAR, REACT_ACK, REACT_REJECT, EVENT, EVENT_SYNC, EVENT_SYNC_RESULT, REACTS, REACTS_RESULT) keep
-  their numbers, answered with bad_request. Taps go in REACT, answered by REACT_ACK_BATCH (decided in
-  one tx by `Frames.ApplyBatch`; each applied tap is a `react` update in every member's pts log with
-  the message's full reaction set; the CS react limits are the device bucket and Redis
-  `rl:react:acct:{user}`).
+- The CS speaks protocol v10 only (v10: reactions off the pts log; there is no compatibility rewriting).
+  Frame numbers are append-only; removed frames (DELIVER, SYNC, SYNC_RESULT, INBOX, INBOX_RESULT, SEND,
+  ACK, REACT_ADD, REACT_CLEAR, REACT_ACK, REACT_REJECT, EVENT, EVENT_SYNC, EVENT_SYNC_RESULT, REACTS,
+  REACTS_RESULT, REACT_READ) keep their numbers, answered with bad_request. Ops go in REACT, answered by
+  REACT_ACK_BATCH with each message's rev, counts and mine (decided one tx per message by
+  `Frames.ApplyMessage` via `reaction.Service.ApplyBatch`; no `user_updates` and no outbox row). The CS
+  react limits are the device bucket and Redis `rl:react:acct:{user}`; a batch over either is forwarded
+  to the core with `over_budget_ms` so a resend of an applied batch still gets its ACK.
 - Auth, E2EE and TLS are opt-in. Server code (`internal/core`, `internal/cs`) must not import `internal/client/adapters/e2ee` or `cryptosession`; `internal/architecture` enforces it.
 - Encrypted messages remain opaque (the CS pushes the ciphertext as is). Client state
   persists before SEND; retries reuse stored ciphertext. Core shutdown drains HTTP/workers/fan-outs
