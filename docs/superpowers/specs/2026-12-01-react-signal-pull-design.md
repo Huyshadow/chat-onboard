@@ -16,7 +16,7 @@ counts per message, so one per-message version (`reaction_rev`) is enough.
 Goals
 - Reactions stop writing to `user_updates`; getDifference no longer carries them.
 - One rule everywhere (ACK, pull, snapshot): `rev ≤ local reactionRev → skip`, else replace counts + my emojis.
-- Pull only what is visible or changed; background work never blocks the active chat.
+- Pull only what changed (the SIGNAL dirty set); background work never blocks the active chat.
 
 Non-goals
 - No per-chat or per-device reaction queue / counter (rejected 30 Nov: too heavy on the server).
@@ -107,7 +107,11 @@ rev ≤ local skip (R3), else replace (R4); animate only if rev > `reactionPlaye
 (small anim, +1); ≥ 400 ms = long press (big anim, +1); move off / scroll / Esc = cancelled, nothing sent;
 tap on existing chip = +1; chip hover shows who reacted (99+ cap).
 
-**Queues**: ① priority (active chat first, then open chats' visible range) runs first and blocks resend;
+**Pull set = the dirty set.** There is no "visible range": every pull sends the chat's dirty msg ids
+(from SIGNALs) with known revs, plus its `react_stale` msgs when the chat is opened. Changes missed while
+offline (no SIGNAL arrived) are caught by §6 scheduled sync.
+
+**Queues**: ① priority (active chat first, then open chats; each = dirty set + stale msgs) runs first and blocks resend;
 ② background (other chats, batched ≤ 20 chats per call, throttled) runs after resend and pauses while
 priority has work; a chat that gets opened jumps to priority. App start: load pending → priority pull →
 resend → flush.
