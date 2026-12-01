@@ -139,6 +139,8 @@ func runCore(ctx context.Context, args []string) error {
 	dh := corewire.NewDifference(corewire.DifferenceConfig{Store: st, Redis: rdb, Members: mem, AuthSecret: authSecret()})
 	mux.Handle("/difference", dh)
 	mux.Handle("/history", dh)
+	// v1 react catalogue (spec §6.5): GET /reacts, GET /reacts/{key}, same device token.
+	corewire.MountReacts(mux, corewire.ReactsConfig{Store: st, Dir: *mediaDir, AuthSecret: authSecret()})
 	mux.Handle("/keys/", corewire.NewKeys(corewire.KeysConfig{Store: st, AuthSecret: authSecret()})) // E2EE key directory + mailbox (ZL-M7)
 	addOps(mux, checks)
 	srv := newServer(*listen, mux)

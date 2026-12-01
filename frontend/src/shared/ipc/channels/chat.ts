@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_ROWS, REACT_BATCH_MAX } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, REACT_BATCH_MAX } from '@shared/limits';
 import type { ReactEvent } from '@shared/domain/chat-domain';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
@@ -377,6 +377,66 @@ export const chatMarkReactionPlayed = defineChannel({
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
   log: ['convId'],
+});
+
+const ReactKey = z.string().min(1).max(64);
+const ReactUploadId = z.uuid();
+const ReactBytes = (max: number) => z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= max);
+export const ReactFilePick = z.object({
+  name: z.string().trim().min(1).max(64),
+  size: z.number().int().nonnegative(),
+  bytes: ReactBytes(MAX_REACT_BYTES),
+  still: ReactBytes(MAX_REACT_STILL_BYTES).optional(),
+  replacesKey: ReactKey.optional(),
+}).strict().refine(({ size, bytes }) => bytes.byteLength === (size > MAX_REACT_BYTES ? 0 : size));
+
+const ReactUploadView = z.object({
+  uploadId: ReactUploadId,
+  name: z.string().min(1).max(64),
+  status: z.enum(['uploading', 'processing', 'rejected']),
+  error: z.string().max(64).nullable(),
+}).strict();
+const ReactView = z.object({
+  id: ReactKey, key: ReactKey, name: z.string().max(64), ownerId: ReactKey.nullable(),
+  rev: z.number().int().positive(), deleted: z.boolean(), stillMediaId: z.uuid().nullable(),
+}).strict();
+
+const reactLibraryErrors = ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'] as const;
+
+export const chatReactUpload = defineChannel({
+  name: CHANNELS.chatReactUpload,
+  request: ReactFilePick,
+  response: z.object({ uploadId: ReactUploadId }).strict(),
+  errors: reactLibraryErrors,
+  timeoutMs: 10_000,
+  log: [],
+});
+
+export const chatReactUploads = defineChannel({
+  name: CHANNELS.chatReactUploads,
+  request: z.undefined(),
+  response: z.object({ catalogue: z.array(ReactView), uploads: z.array(ReactUploadView) }).strict(),
+  errors: reactLibraryErrors,
+  timeoutMs: 3_000,
+  log: [],
+});
+
+export const chatReactDismiss = defineChannel({
+  name: CHANNELS.chatReactDismiss,
+  request: z.object({ uploadId: ReactUploadId }).strict(),
+  response: z.object({ accepted: z.literal(true) }).strict(),
+  errors: reactLibraryErrors,
+  timeoutMs: 3_000,
+  log: [],
+});
+
+export const chatReactDelete = defineChannel({
+  name: CHANNELS.chatReactDelete,
+  request: z.object({ reactKey: ReactKey }).strict(),
+  response: z.object({ accepted: z.literal(true) }).strict(),
+  errors: reactLibraryErrors,
+  timeoutMs: 12_000,
+  log: [],
 });
 
 // false means that process is not running yet; main remembers the window and hands it a port when one starts.

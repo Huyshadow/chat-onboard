@@ -1,10 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
+import { MAX_REACT_BYTES } from '@shared/limits';
+import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import type { ViewMessage } from '@renderer/features/chat/application/history-model';
 import type { IpcResult } from '@shared/ipc/errors';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import type { UploadProgress } from '../utils/attachment-display';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
+import { CustomReactControls } from './CustomReactControls';
+import type { CustomReactSubmit } from './CustomReactDialog';
 import { Composer } from './Composer';
 import { ThreadHeader } from './thread/ThreadHeader';
 import { MessageList } from './thread/MessageList';
@@ -84,6 +88,49 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
     });
   }, [access]);
 
+  const [reactLibrary, setReactLibrary] = useState<{ catalogue: ChatViewReact[]; uploads: ChatViewReactUpload[] }>();
+  useEffect(() => {
+    let version = 0;
+    const load = () => {
+      const requested = ++version;
+      void access.chat.reactUploads().then((result) => {
+        if (requested === version && result.ok) setReactLibrary(result.data);
+      }, () => undefined);
+    };
+    const stopLibrary = access.chat.onReactLibraryChanged(load);
+    const stopStatus = access.chat.onStatus((status) => {
+      if (status.state === 'online') load();
+    });
+    load();
+    return () => { version++; stopLibrary(); stopStatus(); };
+  }, [access]);
+
+  const submitReact = useCallback(async ({ file, still, name, replacesKey }: CustomReactSubmit) => {
+    setError(null);
+    try {
+      const bytes = file.size <= MAX_REACT_BYTES ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array();
+      const result = await access.chat.reactUpload({
+        name, size: file.size, bytes,
+        ...(still && { still: new Uint8Array(await still.arrayBuffer()) }),
+        ...(replacesKey !== undefined && { replacesKey }),
+      });
+      if (!result.ok) setError(chatMessageFor(result.error.code));
+      return result.ok;
+    } catch {
+      setError('Could not read the custom react file.');
+      return false;
+    }
+  }, [access]);
+
+  const changeReactLibrary = useCallback((call: Promise<IpcResult<unknown, string>>) => {
+    setError(null);
+    void call.then((result) => {
+      if (!result.ok) setError(chatMessageFor(result.error.code));
+    }, () => setError(chatMessageFor('E_CHAT_UNAVAILABLE')));
+  }, []);
+  const dismissReact = useCallback((uploadId: string) => changeReactLibrary(access.chat.reactDismiss({ uploadId })), [access, changeReactLibrary]);
+  const deleteReact = useCallback((reactKey: string) => changeReactLibrary(access.chat.reactDelete({ reactKey })), [access, changeReactLibrary]);
+
   const actions = useMemo<RowActions>(() => {
     const report = async (call: Promise<IpcResult<unknown, string>>) => {
       setError(null);
@@ -107,18 +154,21 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   return (
     <section aria-label={title ?? `Conversation ${convId}`} className="chat-conv">
       <ThreadHeader convId={convId} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
-      <MessageList
-        messages={threadMessages}
-        receipts={receipts}
-        seenBy={kind === 'direct' ? title : null}
-        actions={actions}
-        showSenders={kind !== 'direct'}
-        onlineEpoch={onlineEpoch}
-        progress={progress}
-        listRef={list}
-        onScroll={scroll.onScroll}
-        extra={hasMore === true && <LoadOlder root={list} onLoad={loadOlder} />}
-      />
+      <CustomReactControls me={identity} catalogue={reactLibrary?.catalogue} uploads={reactLibrary?.uploads}
+        submit={submitReact} dismiss={dismissReact} remove={deleteReact}>
+        <MessageList
+          messages={threadMessages}
+          receipts={receipts}
+          seenBy={kind === 'direct' ? title : null}
+          actions={actions}
+          showSenders={kind !== 'direct'}
+          onlineEpoch={onlineEpoch}
+          progress={progress}
+          listRef={list}
+          onScroll={scroll.onScroll}
+          extra={hasMore === true && <LoadOlder root={list} onLoad={loadOlder} />}
+        />
+      </CustomReactControls>
       <div className="chat-dock">
         {error && <p role="alert">{error}</p>}
         <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} local={local} onError={setError} />

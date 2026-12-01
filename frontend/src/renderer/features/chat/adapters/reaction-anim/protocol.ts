@@ -7,11 +7,13 @@ import { z } from 'zod/mini';
 export type PlayMsg = { type: 'play'; id: number; canvas: OffscreenCanvas; src: string; width: number; height: number; dpr: number; loop: boolean };
 /** Drop play `id`; the worker answers nothing more for it. */
 export type StopMsg = { type: 'stop'; id: number };
-export type WorkerRequest = PlayMsg | StopMsg;
+export type StillMsg = { type: 'still'; id: number; data: string };
+export type WorkerRequest = PlayMsg | StopMsg | StillMsg;
 
 // ended: played through (loop false) or stopped; frames/ms = frames drawn and time since the first frame.
 export const WorkerReply = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ended'), id: z.number(), frames: z.number(), ms: z.number() }),
   z.object({ type: z.literal('failed'), id: z.number(), reason: z.string() }),
+  z.object({ type: z.literal('still'), id: z.number(), png: z.instanceof(Blob) }),
 ]);
 export type WorkerReply = z.infer<typeof WorkerReply>;

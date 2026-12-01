@@ -11,6 +11,7 @@ type Listeners = {
   chatStatus: DesktopApi['chat']['onStatus'];
   chatChanged: DesktopApi['chat']['onChanged'];
   chatReactEvent: DesktopApi['chat']['onReactEvent'];
+  chatReactLibraryChanged: DesktopApi['chat']['onReactLibraryChanged'];
 };
 type Listener<K extends keyof Listeners> = Parameters<Listeners[K]>[0];
 
@@ -37,6 +38,7 @@ function createFake() {
     chatStatus: new Set(),
     chatChanged: new Set(),
     chatReactEvent: new Set(),
+    chatReactLibraryChanged: new Set(),
   };
   const subscribe =
     <K extends keyof Listeners>(kind: K) =>
@@ -79,6 +81,11 @@ function createFake() {
       history: unavailable,
       reactBatch: unavailable,
       markReactionPlayed: unavailable,
+      reactUpload: unavailable,
+      reactUploads: unavailable,
+      reactDismiss: unavailable,
+      reactDelete: unavailable,
+      onReactLibraryChanged: subscribe('chatReactLibraryChanged'),
       attach: unavailable,
       saveAttachment: unavailable,
       discard: unavailable,

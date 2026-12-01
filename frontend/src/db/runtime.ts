@@ -2,7 +2,7 @@ import type { Logger } from '../platform/logger';
 import { createPortRouter, type PortRouter, type ServedPort } from '../platform/port-router';
 import { IpcError } from '../shared/ipc/errors';
 import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConversationRecord, type ConvMeta, type ReactRecord, type StoredMessage, type WriteOp } from '../shared/ipc/dal';
-import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type MemberRecord, type ReceiptRow, type SyncPage } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type MemberRecord, type ReactUploadRecord, type ReceiptRow, type SyncPage } from '../shared/domain/chat-domain';
 import { ToDb, type FromDb } from './adapters/control/control-protocol';
 import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase, type DbAccount } from './adapters/sqlite/database';
 import { SchemaError } from './adapters/sqlite/schema';
@@ -164,10 +164,30 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         reactions.upsertConversations(req as ConversationRecord[]);
         return { saved: true };
       case 'dal:conversations': return reactions.conversations();
-      case 'dal:upsertReacts':
-        reactions.upsertReacts(req as ReactRecord[]);
+      case 'dal:upsertReacts': {
+        const { rows, catalogueRev } = req as { rows: ReactRecord[]; catalogueRev?: number };
+        reactions.upsertReacts(rows, catalogueRev);
         return { saved: true };
+      }
       case 'dal:reacts': return reactions.reacts();
+      case 'dal:myReacts': return reactions.myReacts((req as { ownerId: string }).ownerId);
+      case 'dal:reactsRev': return { rev: reactions.reactsRev() };
+      case 'dal:reactUploads': return reactions.reactUploads();
+      case 'dal:saveReactUpload':
+        reactions.saveReactUpload(req as ReactUploadRecord);
+        return { saved: true };
+      case 'dal:deleteReactUpload':
+        reactions.deleteReactUpload((req as { uploadId: string }).uploadId);
+        return { saved: true };
+      case 'dal:finishReactUpload': {
+        const { uploadId, react } = req as { uploadId: string; react: ReactRecord };
+        reactions.finishReactUpload(uploadId, react);
+        return { saved: true };
+      }
+      case 'dal:setReactStill': {
+        const { reactKey, rev, staticPath } = req as { reactKey: string; rev: number; staticPath: string };
+        return { saved: reactions.setReactStill(reactKey, rev, staticPath) };
+      }
       default: throw new Error('unhandled chat channel');
     }
   }

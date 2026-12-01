@@ -1,10 +1,22 @@
+import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
+import type { ReactUploads } from './react-uploads';
+import type { ReactCatalogue } from './react-catalogue';
 import type { OutboxAttachment, ReactTap } from '@shared/domain/chat-domain';
 import type { ChatEngine, PeerReceipts } from './chat-engine';
 
 export interface SessionIdentity {
   user: string;
   device: string;
+  reactUploadDir?: string;
   servers: { host: string; port: number }[];
+}
+
+export interface SelectedReact {
+  name: string;
+  size: number;
+  bytes: Uint8Array;
+  still?: Uint8Array | undefined;
+  replacesKey?: string | undefined;
 }
 
 export type SelectedAttachment = Pick<OutboxAttachment, 'source' | 'name' | 'size' | 'mime'>;
@@ -24,9 +36,14 @@ export type SessionCommand =
   | { op: 'retry'; clientMsgId: string }
   /** v1/4: the Page's REACT batch (≤ 12 taps of one chat, tap order); the engine relays it as it is. */
   | { op: 'reactBatch'; convId: number; items: ReactTap[] }
+  | { op: 'reactUpload'; pick: SelectedReact }
+  | { op: 'reactUploads' }
+  | { op: 'reactDismiss'; uploadId: string }
+  | { op: 'reactDelete'; reactKey: string }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { played: boolean } | { loaded: number; more: boolean };
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { played: boolean } | { loaded: number; more: boolean }
+  | { uploadId: string } | { catalogue: ChatViewReact[]; uploads: ChatViewReactUpload[] } | { accepted: true };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
@@ -45,6 +62,10 @@ export interface SessionResources {
   front(): void;
   /** History paging (G7): the newest page when history_from is NULL, or (`older`) the page before it, 50 per page. */
   history?(convId: number, older: boolean, beforeSeq?: number): Promise<{ loaded: number; more: boolean }>;
+  /** v1/5 custom reacts: my uploads (react_uploads) and the catalogue they land in. */
+  reactUploads?: ReactUploads;
+  reactCatalogue?: Pick<ReactCatalogue, 'load' | 'rows' | 'sync'>;
+  stageReact?(pick: SelectedReact): Promise<{ uploadId: string }>;
   /** Settles after prior writes and their outcomes; false explicitly reports undurable work. */
   flush(): Promise<boolean>;
   dispose(): void;

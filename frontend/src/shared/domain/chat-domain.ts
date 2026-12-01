@@ -267,12 +267,52 @@ export const SEEDED_REACTS = [
   { id: '00000000-0000-7000-8000-000000000006', key: 'angry', label: 'Angry', glyph: '😠' },
 ] as const;
 
-/** A cached reaction asset from the react catalog. */
+/**
+ * One react of the device's catalogue (v1 ERD `reacts`, spec §6.5), keyed by `reactKey`: `message_reacts.react_key`
+ * joins it. Builtins have `ownerId` null; custom reacts are their owner's. `rev` is +1 on every replace (re-download);
+ * `deleted` hides it in the picker while old messages still draw it. `staticPath` is the downloaded still (for a
+ * custom react `media/<id>`, for a builtin its bundled asset path); null = not downloaded yet, drawn as a placeholder.
+ * `reactId` (extra column, like `renderer` and `sha256`) is the server id of the newest version, which a REACT op
+ * still names until v1/4 moves the ops to react_key.
+ */
 export interface ReactRecord {
-  reactId: string;
   reactKey: string;
+  reactId: string;
+  name: string;
+  ownerId: string | null;
+  rev: number;
+  deleted: boolean;
   renderer: string;
-  staticPath: string;
+  staticPath: string | null;
   animationPath: string | null;
   sha256: string;
+}
+
+/** The catalogue row as the view shows it: a custom react's downloaded still (`media/<id>`) becomes its media id. */
+export function reactViewOf(r: ReactRecord): { id: string; key: string; name: string; ownerId: string | null; rev: number; deleted: boolean; stillMediaId: string | null } {
+  const still = r.ownerId !== null && r.staticPath?.startsWith('media/') ? r.staticPath.slice('media/'.length) : null;
+  return { id: r.reactId, key: r.reactKey, name: r.name, ownerId: r.ownerId, rev: r.rev, deleted: r.deleted, stillMediaId: still };
+}
+
+export const MAX_REACT_BYTES = 10 * 1024 * 1024;
+
+/**
+ * One custom react upload of mine (v1 ERD `react_uploads`, spec §6.5): uploading → processing → rejected; ready moves it
+ * into `reacts` and deletes this row in one transaction. `filePath` is the kept file until ready (desktop: a path; web:
+ * a blob key, Ruling R5). `replacesKey` set = replace that react of mine (rev + 1).
+ */
+export interface ReactUploadRecord {
+  uploadId: string;
+  name: string;
+  filePath: string | null;
+  sha256: string;
+  replacesKey: string | null;
+  status: 'uploading' | 'processing' | 'rejected';
+  error: string | null;
+  createdAt: number;
+}
+
+export function reactUploadViewOf(row: ReactUploadRecord) {
+  const { uploadId, name, status, error } = row;
+  return { uploadId, name, status, error };
 }

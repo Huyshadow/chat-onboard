@@ -1,8 +1,9 @@
 // The browser chat store's IndexedDB layout. A version bump wipes the old database, no migration.
 
-import type { ConversationRecord, MemberRecord, ReactRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, ReactRecord, ReactUploadRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
 
-export const CHAT_DB_VERSION = 8;
+/** v9 (v1/5a): `reacts` keyed by reactKey with the `ownerId` index ("My reacts"); v8 (v1/4) re-keyed `messageReacts`; v7 (v1/3) dropped `convs.readSeq`. */
+export const CHAT_DB_VERSION = 9;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -68,6 +69,8 @@ export type ConversationRow = ConversationRecord;
 
 export type ReactRow = ReactRecord;
 
+export type ReactUploadRow = ReactUploadRecord;
+
 /** v5 `account_store`: one row per database. `pts` only goes up; `serverOffset` is the server clock minus the device clock, in ms. */
 export interface AccountRow {
   userId: string;
@@ -92,7 +95,10 @@ export interface ConvReceiptRow {
   readAt: number | null;
 }
 
-export type MetaRow = { k: 'writerEpoch'; v: number };
+export type MetaRow =
+  | { k: 'writerEpoch'; v: number }
+  /** v8: the react catalogue cursor (GET /reacts?since_rev=). */
+  | { k: 'reactsRev'; v: number };
 
 /**
  * v8 (v1/4) keys `messageReacts` by [convId, serverId, userId, reactKey] with no rev per row, and drops `convs.eventCursor`.
@@ -110,7 +116,10 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   db.createObjectStore('convs', { keyPath: 'convId' });
   db.createObjectStore('meta', { keyPath: 'k' });
   db.createObjectStore('conversations', { keyPath: 'convId' });
-  db.createObjectStore('reacts', { keyPath: 'reactId' });
+  db.createObjectStore('reacts', { keyPath: 'reactKey' }).createIndex('ownerId', 'ownerId');
+  // v9: custom react uploads (ERD react_uploads) and their kept files until ready (Ruling R5: file_path = a blob key).
+  db.createObjectStore('reactUploads', { keyPath: 'uploadId' });
+  db.createObjectStore('reactUploadBlobs');
   db.createObjectStore('messageReacts', { keyPath: ['convId', 'serverId', 'userId', 'reactKey'] });
   db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
   db.createObjectStore('accountStore', { keyPath: 'userId' });

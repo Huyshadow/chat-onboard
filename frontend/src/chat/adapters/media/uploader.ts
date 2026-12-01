@@ -4,7 +4,8 @@ import { MediaError } from './media-api';
 
 export interface MediaApi {
   /** Same sha256 as an earlier upload → the same mediaId (content addressing: a re-upload is free). */
-  start(meta: { size: number; sha256: string; mime: string; name: string }): Promise<{ mediaId: string; chunkSize: number }>;
+  /** `purpose: 'react'` (v1/5) makes the service cap the size at 10 MB before any byte is sent. */
+  start(meta: { size: number; sha256: string; mime: string; name: string; purpose?: 'react' }): Promise<{ mediaId: string; chunkSize: number }>;
   status(mediaId: string): Promise<{ stored: string }>;
   /** Idempotent per index: sending chunk 3 twice stores it once. */
   putChunk(mediaId: string, index: number, bytes: Uint8Array, sha256: string): Promise<void>;
@@ -12,7 +13,7 @@ export interface MediaApi {
 }
 
 export interface UploadOptions {
-  file: { size: number; sha256: string; mime: string; name: string };
+  file: { size: number; sha256: string; mime: string; name: string; purpose?: 'react' };
   api: MediaApi;
   read(range: ChunkRange): Promise<{ bytes: Uint8Array; sha256: string }>;
   onProgress?(done: number, total: number): void;

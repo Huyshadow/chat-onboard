@@ -68,7 +68,7 @@ describe('worker chat api', () => {
 
   it('adds the stored react catalogue to the snapshot, keeps it across snapshots, and drops it on sign-out', async () => {
     const { worker, api } = setup();
-    const reacts = [{ id: '00000000-0000-7000-8000-000000000001', key: 'like' }];
+    const reacts = [{ id: '00000000-0000-7000-8000-000000000001', key: 'like', name: 'Like', ownerId: null, rev: 1, deleted: false, stillMediaId: null }];
     worker.emit({ type: 'reacts', items: reacts });
     worker.emit(snapshotMessage([view(stored(1))]));
     expect((await api.snapshot()).reacts).toEqual(reacts);

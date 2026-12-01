@@ -23,6 +23,10 @@ export const CHANNELS = {
   chatHistory: 'chat:history',
   chatReactBatch: 'chat:reactBatch',
   chatMarkReactionPlayed: 'chat:markReactionPlayed',
+  chatReactUpload: 'chat:reactUpload',
+  chatReactUploads: 'chat:reactUploads',
+  chatReactDismiss: 'chat:reactDismiss',
+  chatReactDelete: 'chat:reactDelete',
   chatAttach: 'chat:attach',
   chatSaveAttachment: 'chat:saveAttachment',
   chatDiscard: 'chat:discard',
@@ -40,6 +44,7 @@ export const EVENTS = {
   chatChanged: 'chat:changed',
   chatUploadProgress: 'chat:uploadProgress',
   chatReactEvent: 'chat:reactEvent',
+  chatReactLibraryChanged: 'chat:reactLibraryChanged',
   chatPort: 'chat:port',
   dalPort: 'dal:port',
 } as const;

@@ -1,6 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 /**
+ * v11 (v1/5a) keys `reacts` by react_key with the ERD's owner_id / name / rev / deleted and the `reacts_owner` index
+ * ("My reacts"), and adds `react_uploads` (custom react uploads: uploading -> processing -> rejected; ready moves the
+ * row into `reacts` in one transaction).
  * v10 (v1/4) keys `message_reacts` by server_id with no per-row rev: a message's reactions are one full set at
  * `messages.reaction_rev` (spec §8.8), replaced as a whole by a newer `react` update. `conv_state.event_cursor` is gone
  * (the MR-1 event log left with EVENT_SYNC).
@@ -9,7 +12,7 @@ import type { DatabaseSync } from 'node:sqlite';
  * and rebuilt (no migration): the server is the source of truth and the client reloads through getDifference. Unsent
  * rows of an older file are lost (dev builds only).
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export class SchemaError extends Error {
   override name = 'SchemaError';
@@ -28,7 +31,7 @@ export class SchemaError extends Error {
 // `messages` (v8, spec §6.2) holds sent rows and my unsent ones: server_id and server_msg_id are NULL until the row is
 // sent; the key is (sender, sender_device_id, client_msg_id), so my ACKed row is updated in place, never stored twice.
 // A row from a sender whose client_msg_id the wire did not carry is keyed '~conv:server_id' (see database.ts).
-// `file_meta` keeps the key canary and the interrupted-import marker; it is not part of the ERD.
+// `file_meta` keeps the key canary, the interrupted-import marker and the react catalogue cursor (`reacts_rev`); it is not part of the ERD.
 const DDL = `
 CREATE TABLE account_store (user_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, pts INTEGER NOT NULL, server_offset INTEGER NOT NULL DEFAULT 0, writer_epoch INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NULL, server_msg_id TEXT NULL, sender TEXT NOT NULL,
@@ -49,8 +52,11 @@ CREATE TABLE file_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE drafts (conv_id INTEGER PRIMARY KEY, text_enc BLOB NOT NULL);
 CREATE TABLE conversations (conv_id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('direct', 'group')),
   title_enc BLOB, peer_user TEXT, peer_name_enc BLOB, member_count INTEGER NOT NULL, updated_at REAL NOT NULL);
-CREATE TABLE reacts (react_id TEXT PRIMARY KEY, react_key TEXT NOT NULL, renderer TEXT NOT NULL,
-  static_path TEXT NOT NULL, animation_path TEXT, sha256 TEXT NOT NULL);
+CREATE TABLE reacts (react_key TEXT PRIMARY KEY, static_path TEXT, animation_path TEXT, owner_id TEXT, name TEXT NOT NULL,
+  rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, renderer TEXT NOT NULL, sha256 TEXT NOT NULL, react_id TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX reacts_owner ON reacts (owner_id);
+CREATE TABLE react_uploads (upload_id TEXT PRIMARY KEY, name TEXT NOT NULL, file_path TEXT, sha256 TEXT NOT NULL, replaces_key TEXT,
+  status TEXT NOT NULL CHECK (status IN ('uploading', 'processing', 'rejected')), error TEXT, created_at REAL NOT NULL) WITHOUT ROWID;
 -- One row per member per react, counted by taps (ERD: no per-row rev, no "cleared" marker). The rows of a message are
 -- replaced as a whole when a newer set arrives; the set's revision is messages.reaction_rev.
 CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, user_id TEXT NOT NULL, react_key TEXT NOT NULL,

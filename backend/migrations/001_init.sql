@@ -726,3 +726,37 @@ SELECT r.conv_id, r.created_at, 'react', r.server_id, r.rev, r.user_id, r.device
        r.client_react_id, r.react_key, r.op, r.status, r.code
   FROM react_ops r
  ORDER BY 1, 2;
+
+
+-- v1/5 custom reacts and the HTTP catalogue (spec §6.5 catalogue, §8.14). A custom react is a
+-- reacts row with an owner; its bytes are media rows (owner = uploader), so no new table:
+--   - owner_id NULL = builtin. media_id is the uploaded file, still_media_id the still image (the
+--     PNG itself, a GIF's first frame, or a client-rendered Lottie frame 0). No FK to media: the
+--     tests TRUNCATE media.
+--   - asset_version is the react's rev: replace adds version + 1 and retires the old one.
+--   - status 'deleted' on the newest version = the owner deleted the react: hidden in the picker,
+--     still served by key so old messages keep drawing it. Delete adds that version (rev + 1), so
+--     every catalogue change is a new row and created_at is the GET /reacts?since_rev= cursor.
+--   - renderer gains png / gif / lottie, the custom react formats.
+--   - reacts_owner serves the "My reacts" tab; reacts_owner_sha is the per-owner sha256 dedupe
+--     (Ruling R10: never global, so a hash can't reveal what someone else uploaded).
+ALTER TABLE reacts ADD COLUMN IF NOT EXISTS owner_id text REFERENCES users (user_id);
+ALTER TABLE reacts ADD COLUMN IF NOT EXISTS media_id uuid;
+ALTER TABLE reacts ADD COLUMN IF NOT EXISTS still_media_id uuid;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'reacts_status_v1_check' AND conrelid = 'reacts'::regclass) THEN
+        ALTER TABLE reacts DROP CONSTRAINT IF EXISTS reacts_status_check;
+        ALTER TABLE reacts ADD CONSTRAINT reacts_status_v1_check
+            CHECK (status IN ('published', 'retired', 'deleted'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'reacts_renderer_v1_check' AND conrelid = 'reacts'::regclass) THEN
+        ALTER TABLE reacts DROP CONSTRAINT IF EXISTS reacts_renderer_check;
+        ALTER TABLE reacts ADD CONSTRAINT reacts_renderer_v1_check
+            CHECK (renderer IN ('svg', 'dotlottie', 'png', 'gif', 'lottie'));
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS reacts_owner ON reacts (owner_id) WHERE owner_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS reacts_owner_sha ON reacts (owner_id, content_sha256) WHERE status = 'published';

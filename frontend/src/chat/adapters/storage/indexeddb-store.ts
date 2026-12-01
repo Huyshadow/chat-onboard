@@ -25,6 +25,7 @@ import {
   type MetaRow,
   type ReactRow,
   type UnsentFile,
+  type ReactUploadRow,
 } from './indexeddb-schema';
 
 export interface IndexedDbStoreDeps {
@@ -47,6 +48,10 @@ const isQuota = (err: unknown) => err instanceof DOMException && err.name === 'Q
 export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionCache & SyncStorage & UnsentStorage & {
   /** G6: the stored unread count of every conversation that has a view row. */
   unreadCounts(): Promise<Map<number, number>>;
+  /** v1/5 (Ruling R5): a custom react upload's file (and a Lottie still) kept by blob key until ready or dismissed. */
+  putReactBlob(key: string, blob: Blob): Promise<void>;
+  reactBlob(key: string): Promise<Blob | undefined>;
+  deleteReactBlobs(keys: string[]): Promise<void>;
   close(): void;
   /** Fires once when another connection (a newer tab, `deleteDatabase`) forces this one closed; never for our own `close()`. */
   onClosed(cb: () => void): () => void;
@@ -685,15 +690,94 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     conversations() {
       return read('conversations', (s) => s.getAll() as IDBRequest<ConversationRow[]>);
     },
-    async upsertReacts(rows) {
-      await writeTx(['reacts'], (tx) => {
+    async upsertReacts(rows, catalogueRev) {
+      await writeTx(catalogueRev === undefined ? ['reacts'] : ['reacts', 'meta'], (tx) => {
         const store = tx.objectStore('reacts');
-        for (const row of rows) store.put({ ...row } satisfies ReactRow);
+        for (const row of rows) {
+          const get = store.get(row.reactKey) as IDBRequest<ReactRow | undefined>;
+          get.onsuccess = () => {
+            const old = get.result;
+            // Only a version at least as new replaces a row; its still stays unless the bytes changed (§6.5).
+            if (old && row.rev < old.rev) return;
+            const staticPath = old && old.sha256 === row.sha256 ? (old.staticPath ?? row.staticPath) : row.staticPath;
+            store.put({ ...row, staticPath } satisfies ReactRow);
+          };
+        }
+        if (catalogueRev !== undefined) tx.objectStore('meta').put({ k: 'reactsRev', v: catalogueRev } satisfies MetaRow);
         return () => undefined;
       });
     },
-    reacts() {
-      return read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
+    async reacts() {
+      const rows = await read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
+      return rows.sort((a, b) => (a.reactId < b.reactId ? -1 : a.reactId > b.reactId ? 1 : 0));
+    },
+    async myReacts(ownerId) {
+      const rows = await read('reacts', (s) => s.index('ownerId').getAll(ownerId) as IDBRequest<ReactRow[]>);
+      return rows.filter((r) => !r.deleted).sort((a, b) => (a.reactId < b.reactId ? -1 : a.reactId > b.reactId ? 1 : 0));
+    },
+    async reactsRev() {
+      const row = await read('meta', (s) => s.get('reactsRev') as IDBRequest<MetaRow | undefined>);
+      return row?.k === 'reactsRev' ? row.v : 0;
+    },
+    async reactUploads() {
+      const rows = await read('reactUploads', (s) => s.getAll() as IDBRequest<ReactUploadRow[]>);
+      return rows.sort((a, b) => b.createdAt - a.createdAt || (a.uploadId < b.uploadId ? -1 : 1));
+    },
+    async saveReactUpload(row) {
+      await writeTx(['reactUploads'], (tx) => {
+        tx.objectStore('reactUploads').put({ ...row } satisfies ReactUploadRow);
+        return () => undefined;
+      });
+    },
+    async deleteReactUpload(uploadId) {
+      await writeTx(['reactUploads', 'reactUploadBlobs'], (tx) => {
+        tx.objectStore('reactUploads').delete(uploadId);
+        return () => undefined;
+      });
+    },
+    async finishReactUpload(uploadId, react) {
+      // Ready (§6.5): the react and the upload row's removal are ONE transaction.
+      await writeTx(['reacts', 'reactUploads'], (tx) => {
+        const store = tx.objectStore('reacts');
+        const get = store.get(react.reactKey) as IDBRequest<ReactRow | undefined>;
+        get.onsuccess = () => {
+          const old = get.result;
+          if (old && react.rev < old.rev) return;
+          store.put({ ...react, staticPath: old && old.sha256 === react.sha256 ? (old.staticPath ?? react.staticPath) : react.staticPath } satisfies ReactRow);
+        };
+        tx.objectStore('reactUploads').delete(uploadId);
+        return () => undefined;
+      });
+    },
+    /** Web (Ruling R5): the picked file (and a Lottie still) kept until the upload is ready, by blob key. */
+    async putReactBlob(key, blob) {
+      await writeTx(['reactUploadBlobs'], (tx) => {
+        tx.objectStore('reactUploadBlobs').put(blob, key);
+        return () => undefined;
+      });
+    },
+    reactBlob(key) {
+      return read('reactUploadBlobs', (s) => s.get(key) as IDBRequest<Blob | undefined>);
+    },
+    async deleteReactBlobs(keys) {
+      await writeTx(['reactUploadBlobs'], (tx) => {
+        for (const k of keys) tx.objectStore('reactUploadBlobs').delete(k);
+        return () => undefined;
+      });
+    },
+    async setReactStill(reactKey, rev, staticPath) {
+      return writeTx(['reacts'], (tx) => {
+        const store = tx.objectStore('reacts');
+        let saved = false;
+        const get = store.get(reactKey) as IDBRequest<ReactRow | undefined>;
+        get.onsuccess = () => {
+          const row = get.result;
+          if (!row || row.rev !== rev) return;
+          store.put({ ...row, staticPath } satisfies ReactRow);
+          saved = true;
+        };
+        return () => saved;
+      });
     },
     async applyUpdates(page) {
       await writeQueue.flush().catch(() => undefined);

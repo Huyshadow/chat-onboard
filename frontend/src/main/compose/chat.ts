@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, type BrowserWindow, MessageChannelMain, powerMonitor, protocol, safeStorage, webContents } from 'electron';
 import { chatAttach, chatConversationTitles, chatPresence, chatCreateConversation, chatLogin, chatLogout, chatOpenPort, chatSearchUsers, chatTryAgain, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
-import { chatChanged, chatReactEvent, chatStatusChanged, chatUploadProgress } from '@shared/ipc/events';
+import { chatChanged, chatReactEvent, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress } from '@shared/ipc/events';
 import type { Logger } from '@platform/logger';
 import { createAuthClient } from '@chat/adapters/auth/auth-client';
 import { createDirectoryClient } from '@chat/adapters/directory/directory-client';
@@ -96,7 +96,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
       return saved ? { chatDir: chatDirFor(userDataDir, saved), user: saved.user, device: saved.device } : null;
     },
   });
-  registerMediaProtocol({ protocol, resolve: media.resolve, log });
+  registerMediaProtocol({ protocol, resolve: media.resolve, resolveReactStill: media.resolveReactStill, log });
   // A window that closed leaves the tracker, so the broker drops it the next time it looks.
   const ports = createPortBroker({
     hosts: { chat: host, db },
@@ -136,6 +136,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
   host.onStatus(announce);
   host.onUploadProgress((progress) => broadcast(chatUploadProgress, progress));
   host.onReactEvent((event) => broadcast(chatReactEvent, event));
+  host.onReactLibraryChanged(() => broadcast(chatReactLibraryChanged, {}));
 
   return {
     handlers: {

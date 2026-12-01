@@ -34,6 +34,14 @@ type React struct {
 	StaticPath    string
 	AnimationPath string
 	SHA256        string
+	// v1/5 catalogue fields (spec §6.5, ERD reacts): OwnerID "" = builtin; Name is the picker
+	// label; Rev is the asset version (+1 on replace); Deleted = no published version left (the
+	// owner deleted it); Change is the catalogue cursor value of the row (GET /reacts?since_rev=).
+	OwnerID string
+	Name    string
+	Rev     int
+	Deleted bool
+	Change  int64
 }
 
 // ReactScheduler starts fan-out of the react updates a committed batch wrote, to every device of

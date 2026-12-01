@@ -1,9 +1,9 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatMarkReactionPlayed, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
-import type { chatChanged, chatReactEvent, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
+import type { chatChanged, chatReactEvent, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
 
 export type Unsubscribe = () => void;
 
@@ -45,6 +45,11 @@ export interface DesktopApi {
     reactBatch(req: RequestIn<typeof chatReactBatch>): Promise<ResultOf<typeof chatReactBatch>>;
     /** My message's pill was seen and its unplayed tap played (spec 5.6). */
     markReactionPlayed(req: RequestIn<typeof chatMarkReactionPlayed>): Promise<ResultOf<typeof chatMarkReactionPlayed>>;
+    reactUpload(req: RequestIn<typeof chatReactUpload>): Promise<ResultOf<typeof chatReactUpload>>;
+    reactUploads(): Promise<ResultOf<typeof chatReactUploads>>;
+    reactDismiss(req: RequestIn<typeof chatReactDismiss>): Promise<ResultOf<typeof chatReactDismiss>>;
+    reactDelete(req: RequestIn<typeof chatReactDelete>): Promise<ResultOf<typeof chatReactDelete>>;
+    onReactLibraryChanged(listener: (event: PayloadOf<typeof chatReactLibraryChanged>) => void): Unsubscribe;
     attach(req: RequestIn<typeof chatAttach>): Promise<ResultOf<typeof chatAttach>>;
     saveAttachment(mediaId: string): Promise<ResultOf<typeof chatSaveAttachment>>;
     discard(clientMsgId: string): Promise<ResultOf<typeof chatDiscard>>;

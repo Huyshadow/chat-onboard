@@ -143,7 +143,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
       clearDrafts: () => deps.db.clearDrafts(),
     },
     worker: {
-      start: (endpoint) => deps.host.configure({ identity: endpoint }),
+      start: (endpoint) => deps.host.configure({ identity: { ...endpoint, reactUploadDir: path.join(chatDirFor(deps.userDataDir, endpoint), 'react-uploads') } }),
       stop: () => deps.host.configure(null),
       status: () => deps.host.status(),
     },

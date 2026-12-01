@@ -16,6 +16,7 @@ import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from '.
 import { createUploadManager } from './adapters/media/upload-manager';
 import type { ServedPort } from '../platform/port-router';
 import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/port-client';
+import { createDesktopReactFiles } from './adapters/media/desktop-react-files';
 import { openChatPersistence } from './adapters/storage/dal-store';
 
 export { STORE_RETRY_MS } from './application/session';
@@ -79,6 +80,9 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     getToken,
     ...(deps.createClient && { createClient: deps.createClient }),
     ...(deps.createDifference && { createDifference: deps.createDifference }),
+    reactFiles: createDesktopReactFiles({ makeMedia, upload, hash, getToken }),
+    reactUploadsChanged: () => deps.post({ type: 'reactLibraryChanged' }),
+    reactsChanged: () => deps.post({ type: 'reactLibraryChanged' }),
     attachments: {
       sources: createAttachmentSourceRegistry,
       inspect: (sources, isCurrent) => async (file) => {

@@ -69,7 +69,7 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, proto.CodeBadRequest)
 		return
 	}
-	m, err := h.cfg.Upload.Init(r.Context(), c, appmedia.InitInput{Size: in.Size, SHA256: in.SHA256, Mime: in.Mime, Name: in.Name})
+	m, err := h.cfg.Upload.Init(r.Context(), c, appmedia.InitInput{Size: in.Size, SHA256: in.SHA256, Mime: in.Mime, Name: in.Name, Purpose: in.Purpose})
 	if err != nil {
 		answer(w, err)
 		return

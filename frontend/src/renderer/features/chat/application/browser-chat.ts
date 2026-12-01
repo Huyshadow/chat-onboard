@@ -9,6 +9,7 @@ export type BrowserAction =
   | { type: 'sendFile'; file: File; body: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'retry'; clientMsgId: string }
+  | Extract<ChatViewAction, { type: 'reactUpload' | 'reactDismiss' | 'reactDelete' }>
   | { type: 'signOut' };
 
 /** How much of an upload the Worker has sent; the same shape the thread draws a bar from. */

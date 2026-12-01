@@ -120,7 +120,8 @@ describe('react picker on a message', () => {
 
   it('lists the stored catalogue once the device keeps one; a key without a glyph is a neutral frame', () => {
     const CLAP = '00000000-0000-7000-8000-000000000009';
-    const { tap } = renderThread([message()], [{ id: HEART, key: 'heart' }, { id: CLAP, key: 'clap' }]);
+    const builtin = (id: string, key: string) => ({ id, key, name: key, ownerId: null, rev: 1, deleted: false, stillMediaId: null });
+    const { tap } = renderThread([message()], [builtin(HEART, 'heart'), builtin(CLAP, 'clap')]);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
     const items = within(screen.getByRole('menu', { name: 'Pick a reaction' })).getAllByRole('menuitem');
     expect(items.map((i) => [i.getAttribute('aria-label'), i.textContent])).toEqual([['Heart', '❤️'], ['Clap', '◻️']]);

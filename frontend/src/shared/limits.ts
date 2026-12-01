@@ -52,3 +52,8 @@ export const REACT_BATCH_MAX = 12;
 export const PENDING_REACT_TTL_MS = 86_400_000;
 /** Holding a react choice this long sends one tap with the big play (spec 5.5, 6.6 A1 → A2 + A3). */
 export const REACT_LONG_PRESS_MS = 400;
+
+/** v1/5: one custom react file (the user decided 10 MB on 26 Nov); SRC/backend proto.MaxReactBytes. */
+export { MAX_REACT_BYTES } from './domain/chat-domain';
+/** v1/5: a Lottie react's client-rendered still (Ruling R4); SRC/backend proto.MaxReactStillBytes. */
+export const MAX_REACT_STILL_BYTES = 1024 * 1024;

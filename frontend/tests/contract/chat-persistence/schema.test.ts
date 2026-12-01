@@ -111,6 +111,34 @@ async function v7Profile(factory: IDBFactory, name: string): Promise<void> {
   db.close();
 }
 
+// Literal shipped v8 layout (v1/4): messageReacts is keyed by [convId, serverId, userId, reactKey], but `reacts` is keyed by
+// reactId with no owner index. v9 wipes it: the ERD's reacts is keyed by reactKey with an ownerId index ("My reacts").
+async function v8Profile(factory: IDBFactory, name: string): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = factory.open(name, 8);
+    req.onupgradeneeded = () => {
+      const messages = req.result.createObjectStore('messages', { keyPath: ['sender', 'senderDeviceId', 'clientMsgId'] });
+      messages.createIndex('byServer', ['convId', 'serverId'], { unique: true });
+      messages.createIndex('unsent', ['status', 'clientMsgId']);
+      for (const [store, keyPath] of [
+        ['convs', 'convId'], ['meta', 'k'], ['conversations', 'convId'], ['reacts', 'reactId'], ['messageReacts', ['convId', 'serverId', 'userId', 'reactKey']],
+        ['members', ['convId', 'userId']], ['accountStore', 'userId'], ['convState', 'convId'], ['convReceipts', ['convId', 'userId']],
+      ] as const) req.result.createObjectStore(store, { keyPath: keyPath as string | string[] });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const tx = db.transaction(['messages', 'convs', 'messageReacts', 'reacts', 'accountStore', 'convState'], 'readwrite');
+  tx.objectStore('messages').put({ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'alice', senderDeviceId: '', clientMsgId: '~1:1', status: 'sent', body: 'history', ts: 100, reactionRev: 4 });
+  tx.objectStore('convs').put({ convId: 1, cursor: 1, lastSeq: 1 });
+  tx.objectStore('messageReacts').put({ convId: 1, serverId: 1, userId: 'tom', reactKey: 'heart', count: 2 });
+  tx.objectStore('reacts').put({ reactId: 'r1', reactKey: 'heart', renderer: 'svg', staticPath: 'reacts/heart/1.svg', animationPath: null, sha256: 'a' });
+  tx.objectStore('accountStore').put({ userId: 'bob', deviceId: 'd1', pts: 5, serverOffset: 0 });
+  tx.objectStore('convState').put({ convId: 1, syncedId: 1, historyFrom: null });
+  await committed(tx);
+  db.close();
+}
+
 function openDb(factory: IDBFactory, name = 'x'): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = factory.open(name, CHAT_DB_VERSION);
@@ -125,15 +153,17 @@ describe('chat IndexedDB schema', () => {
     expect(chatDbName('alice', 'web-1')).toBe('chat-alice-web-1');
   });
 
-  it('creates the ten stores with their key paths', async () => {
+  it('creates the twelve stores with their key paths', async () => {
     const db = await openDb(new IDBFactory());
-    expect(CHAT_DB_VERSION).toBe(8);
-    expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'reacts']);
+    expect(CHAT_DB_VERSION).toBe(9);
+    expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'reactUploadBlobs', 'reactUploads', 'reacts']);
+    expect(db.transaction('reactUploads').objectStore('reactUploads').keyPath).toBe('uploadId');
     const tx = db.transaction(['messages', 'convs', 'meta', 'conversations', 'reacts', 'messageReacts', 'members', 'accountStore', 'convState', 'convReceipts']);
     expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'serverId', 'userId', 'reactKey']);
     expect(tx.objectStore('members').keyPath).toEqual(['convId', 'userId']);
     expect(tx.objectStore('conversations').keyPath).toBe('convId');
-    expect(tx.objectStore('reacts').keyPath).toBe('reactId');
+    expect(tx.objectStore('reacts').keyPath).toBe('reactKey');
+    expect(tx.objectStore('reacts').index('ownerId').keyPath).toBe('ownerId');
     // v6 (spec §6.2, Ruling R9): one store for sent and unsent rows, keyed like the SQLite table.
     const messages = tx.objectStore('messages');
     expect(messages.keyPath).toEqual(['sender', 'senderDeviceId', 'clientMsgId']);
@@ -169,7 +199,7 @@ describe('chat IndexedDB schema', () => {
     db.close();
   });
 
-  it.each([['v1', v1Profile, 1], ['v3', v3Profile, 3], ['v5', v5Profile, 5], ['v7', v7Profile, 7]] as const)('wipes a real %s profile: every store is recreated empty at the current version', async (_name, make, version) => {
+  it.each([['v1', v1Profile, 1], ['v3', v3Profile, 3], ['v5', v5Profile, 5], ['v7', v7Profile, 7], ['v8', v8Profile, 8]] as const)('wipes a real %s profile: every store is recreated empty at the current version', async (_name, make, version) => {
     const factory = new IDBFactory();
     await make(factory, 'chat-old');
     // The old data really is there before the open.
