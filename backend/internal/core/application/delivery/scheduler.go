@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
+	"github.com/huydang/backend/internal/domain/reaction"
 )
 
 // DefaultMaxFanouts is the bulkhead size: enough for bursts, small enough that a slow Redis
@@ -105,6 +106,26 @@ func (s *Scheduler) Schedule(ctx context.Context, ms ...chat.Message) {
 		// bulkhead only trades a little latency for bounded memory.
 		s.m.Spilled()
 		slog.Warn("fan-out bulkhead full; leaving these messages to the outbox sweeper", "conv", first.ConvID, "server_id", first.ServerID, "count", len(ms))
+	}
+}
+
+// ScheduleReactSignal runs the REACT_SIGNAL fan-out of one committed REACT batch (v10) in the message
+// bulkhead. It is best-effort and has no outbox row: a device that misses the signal (a full
+// bulkhead, a failed publish, a socket that was down) learns the change from its next pull, so a
+// shed or failed job is only logged. except is the batch's own device, which has the counts in its ACK.
+func (s *Scheduler) ScheduleReactSignal(ctx context.Context, conv int64, members int, except reaction.Actor, items []chat.ReactSignalItem) {
+	if s.skip || len(items) == 0 {
+		return
+	}
+	tp := s.tr.From(ctx)
+	if !s.Background(func(ctx context.Context) {
+		ctx = s.tr.With(ctx, tp)
+		if err := s.fan.DeliverReactSignal(ctx, conv, members, except, items); err != nil {
+			slog.Warn("react signal incomplete; devices catch up on their next pull", "conv", conv, "err", err)
+		}
+	}) {
+		s.m.Spilled()
+		slog.Warn("fan-out bulkhead full; react signal dropped (devices catch up on their next pull)", "conv", conv)
 	}
 }
 

@@ -42,6 +42,9 @@ type fakePublisher struct{}
 func (fakePublisher) PublishMessage(context.Context, chat.Message, map[string][]appdelivery.Target) error {
 	return nil
 }
+func (fakePublisher) PublishSignal(context.Context, int64, int, []chat.ReactSignalItem, map[string][]appdelivery.Target) error {
+	return nil
+}
 func (fakePublisher) PublishReceipt(context.Context, chat.ReceiptState, map[string][]appdelivery.Target) error {
 	return nil
 }

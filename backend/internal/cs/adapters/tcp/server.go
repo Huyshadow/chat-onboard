@@ -107,6 +107,8 @@ type Server struct {
 
 	subscribed atomic.Bool // the delivery channel is being read (readiness, ZL-M6)
 
+	signals *signalThrottle // REACT_SIGNAL pacing for big groups (react_signal.go)
+
 	mu       sync.Mutex
 	sessions map[sessionKey]*session
 	conns    sync.WaitGroup // one per handle goroutine, so Serve can wait for every cleanup
@@ -129,7 +131,7 @@ func New(cfg Config) *Server {
 	if cfg.ReactBurst <= 0 {
 		cfg.ReactBurst = appsession.DefaultReactBurst
 	}
-	return &Server{cfg: cfg, sessions: map[sessionKey]*session{}}
+	return &Server{cfg: cfg, sessions: map[sessionKey]*session{}, signals: newSignalThrottle(signalWindow, signalBigGroup, time.Now)}
 }
 
 // Serve subscribes to this node's delivery channel, then accepts sockets until ctx ends.
@@ -194,6 +196,15 @@ func (s *Server) deliver(env proto.Envelope) {
 		for _, t := range env.Targets {
 			if sess := s.lookup(t.User, t.Device); sess != nil {
 				sess.enqueue(proto.Receipt, env.Receipt)
+			}
+		}
+		return
+	}
+	if env.Signal != nil {
+		// A REACT_SIGNAL (v10): no pts, not in the log. The throttle decides when it leaves.
+		for _, t := range env.Targets {
+			if sess := s.lookup(t.User, t.Device); sess != nil {
+				s.signals.offer(sess, *env.Signal, env.Members)
 			}
 		}
 		return

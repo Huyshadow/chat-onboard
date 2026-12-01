@@ -1,0 +1,114 @@
+package tcp
+
+import (
+	"testing"
+	"time"
+
+	"github.com/huydang/backend/internal/contract/proto"
+)
+
+func testSession() *session {
+	return &session{out: make(chan outFrame, 32), done: make(chan struct{})}
+}
+
+func sig(conv int64, items ...proto.ReactSignalItem) proto.ReactSignalMsg {
+	return proto.ReactSignalMsg{Type: proto.ReactSignalType, Conv: conv, Msgs: items}
+}
+
+// frames drains what the session has queued so far.
+func frames(s *session) []proto.ReactSignalMsg {
+	var out []proto.ReactSignalMsg
+	for {
+		select {
+		case f := <-s.out:
+			if f.typ != proto.ReactSignal {
+				panic("not a REACT_SIGNAL: " + f.typ.String())
+			}
+			out = append(out, f.v.(proto.ReactSignalMsg))
+		default:
+			return out
+		}
+	}
+}
+
+// TestSignalSmallChatEveryCommit: at most 20 members, every signal goes out at once, none merged.
+func TestSignalSmallChatEveryCommit(t *testing.T) {
+	th := newSignalThrottle(500*time.Millisecond, 20, time.Now)
+	s := testSession()
+	for rev := int64(1); rev <= 3; rev++ {
+		th.offer(s, sig(7, proto.ReactSignalItem{Msg: 1, Rev: rev, By: "u1"}), 5)
+		time.Sleep(30 * time.Millisecond)
+	}
+	if got := frames(s); len(got) != 3 || got[2].Msgs[0].Rev != 3 {
+		t.Fatalf("frames = %+v, want 3 frames", got)
+	}
+}
+
+// TestSignalBigGroupThrottled: 21 members. The first signal leaves at once; the next two inside the
+// window are merged (newest rev per message, the long press kept) into ONE frame at the window's end.
+// Times are the diagram's 0 / 100 / 200 / 500 ms scaled by 1/5.
+func TestSignalBigGroupThrottled(t *testing.T) {
+	th := newSignalThrottle(100*time.Millisecond, 20, time.Now)
+	s := testSession()
+	th.offer(s, sig(7, proto.ReactSignalItem{Msg: 1, Rev: 15, By: "u3"}), 21)
+	if got := frames(s); len(got) != 1 || len(got[0].Msgs) != 1 || got[0].Msgs[0] != (proto.ReactSignalItem{Msg: 1, Rev: 15, By: "u3"}) {
+		t.Fatalf("t=0 frames = %+v, want [m1/15] at once", got)
+	}
+	time.Sleep(20 * time.Millisecond)
+	th.offer(s, sig(7, proto.ReactSignalItem{Msg: 1, Rev: 16, By: "u7", Effect: "big"}), 21)
+	time.Sleep(20 * time.Millisecond)
+	th.offer(s, sig(7, proto.ReactSignalItem{Msg: 5, Rev: 4, By: "u2"}), 21)
+	if got := frames(s); len(got) != 0 {
+		t.Fatalf("inside the window frames = %+v, want none yet", got)
+	}
+	time.Sleep(120 * time.Millisecond)
+	got := frames(s)
+	want := []proto.ReactSignalItem{{Msg: 1, Rev: 16, By: "u7", Effect: "big"}, {Msg: 5, Rev: 4, By: "u2"}}
+	if len(got) != 1 || got[0].Conv != 7 || got[0].Type != proto.ReactSignalType || len(got[0].Msgs) != 2 || got[0].Msgs[0] != want[0] || got[0].Msgs[1] != want[1] {
+		t.Fatalf("frames = %+v, want one frame %+v", got, want)
+	}
+	// Quiet for a window: the next one goes out at once again.
+	time.Sleep(120 * time.Millisecond)
+	th.offer(s, sig(7, proto.ReactSignalItem{Msg: 1, Rev: 17, By: "u1"}), 21)
+	if got := frames(s); len(got) != 1 {
+		t.Fatalf("after a quiet window frames = %+v, want an immediate frame", got)
+	}
+}
+
+// TestSignalMergeKeepsLongPressAndNewestRev: a later click does not erase the effect; a stale rev
+// does not overwrite a newer one.
+func TestSignalMergeKeepsLongPressAndNewestRev(t *testing.T) {
+	p := mergeSignals(nil, []proto.ReactSignalItem{{Msg: 1, Rev: 5, By: "a", Effect: "big"}})
+	p = mergeSignals(p, []proto.ReactSignalItem{{Msg: 1, Rev: 6, By: "b"}, {Msg: 1, Rev: 4, By: "c"}})
+	if len(p) != 1 || p[0] != (proto.ReactSignalItem{Msg: 1, Rev: 6, By: "b", Effect: "big"}) {
+		t.Fatalf("merged = %+v", p)
+	}
+}
+
+// TestSignalThrottlePerSocketAndConv: big groups are paced per (conv, socket): another socket and
+// another conversation each get their own first signal at once.
+func TestSignalThrottlePerSocketAndConv(t *testing.T) {
+	th := newSignalThrottle(time.Second, 20, time.Now)
+	a, b := testSession(), testSession()
+	th.offer(a, sig(7, proto.ReactSignalItem{Msg: 1, Rev: 1}), 30)
+	th.offer(b, sig(7, proto.ReactSignalItem{Msg: 1, Rev: 1}), 30)
+	th.offer(a, sig(8, proto.ReactSignalItem{Msg: 1, Rev: 1}), 30)
+	if len(frames(a)) != 2 || len(frames(b)) != 1 {
+		t.Fatal("each (conv, socket) gets its first signal at once")
+	}
+	a.stopSignals()
+}
+
+// TestSignalFullOutboxDropsNotCuts: a signal for a socket whose outbox is full is dropped; the
+// session is not cut (a pull catches the change up).
+func TestSignalFullOutboxDropsNotCuts(t *testing.T) {
+	th := newSignalThrottle(time.Second, 20, time.Now)
+	s := &session{out: make(chan outFrame, 1), done: make(chan struct{})}
+	s.out <- outFrame{typ: proto.Pong}
+	th.offer(s, sig(7, proto.ReactSignalItem{Msg: 1, Rev: 1}), 3)
+	select {
+	case <-s.done:
+		t.Fatal("the session was cut for a dropped signal")
+	default:
+	}
+}

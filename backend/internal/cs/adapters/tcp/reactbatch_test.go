@@ -174,23 +174,33 @@ func TestReactReadIsReserved(t *testing.T) {
 	}
 }
 
-// TestReactAckCarriesCountsAndPushesNoUpdate (real stack, diagram 2b): a REACT is answered with REACT_ACK_BATCH carrying
-// the message's counts and mine at its rev. Nothing is pushed to anyone as a pts-log update.
-func TestReactAckCarriesCountsAndPushesNoUpdate(t *testing.T) {
+// TestReactAckCarriesCountsAndSignalsOthers (real stack, diagram 2b): a REACT is answered with
+// REACT_ACK_BATCH carrying the message's counts and mine at its rev. The other devices (the sender's
+// laptop and bob) get a REACT_SIGNAL {msg, rev, by, effect} and no pts-log update; the sending phone
+// gets no signal (its ACK has the counts).
+func TestReactAckCarriesCountsAndSignalsOthers(t *testing.T) {
 	s := startStackFull(t)
-	phone, bob := dial(t, s.addr, "alice", "phone"), dial(t, s.addr, "bob", "pc")
+	phone, laptop, bob := dial(t, s.addr, "alice", "phone"), dial(t, s.addr, "alice", "laptop"), dial(t, s.addr, "bob", "pc")
 	msg := phone.sendOne(1, proto.SendItem{ClientMsgID: "c-1", Body: "hi"})
-	if got := bob.readUpdates(1, 3*time.Second); len(got) != 1 {
-		t.Fatalf("bob got %+v, want the message", got)
+	for who, c := range map[string]*client{"bob": bob, "laptop": laptop} {
+		if got := c.readUpdates(1, 3*time.Second); len(got) != 1 {
+			t.Fatalf("%s got %+v, want the message", who, got)
+		}
 	}
-	a := phone.reactBatch(1, []proto.ReactOp{{ClientReactID: "t-1", Msg: msg.ServerID, Op: proto.ReactOpAdd, Emoji: "like"}})
+	a := phone.reactBatch(1, []proto.ReactOp{{ClientReactID: "t-1", Msg: msg.ServerID, Op: proto.ReactOpAdd, Emoji: "like", Effect: "big"}})
 	if a.Status != proto.ReactStatusOK || len(a.IDs) != 1 || len(a.Msgs) != 1 || a.Msgs[0].Msg != msg.ServerID || a.Msgs[0].Rev != 1 ||
 		a.Msgs[0].Counts["like"] != 1 || len(a.Msgs[0].Mine) != 1 || a.Msgs[0].Mine[0] != "like" {
 		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with like at rev 1, mine [like]", a)
 	}
-	if got := bob.readUpdates(1, 500*time.Millisecond); len(got) != 0 {
-		t.Fatalf("bob got %+v, a react is not a pts-log update", got)
+	want := proto.ReactSignalItem{Msg: msg.ServerID, Rev: 1, By: "alice", Effect: "big"}
+	for who, c := range map[string]*client{"bob": bob, "laptop": laptop} {
+		var got proto.ReactSignalMsg
+		c.expect(proto.ReactSignal, &got)
+		if got.Type != proto.ReactSignalType || got.Conv != 1 || len(got.Msgs) != 1 || got.Msgs[0] != want {
+			t.Fatalf("%s signal = %+v, want %+v", who, got, want)
+		}
 	}
+	phone.none(500 * time.Millisecond)
 }
 
 // TestReactAccountLimitAcrossDevices (R3): two devices of one user share the account's react window

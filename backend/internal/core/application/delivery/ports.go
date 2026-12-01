@@ -52,7 +52,10 @@ type Recipients interface {
 type Publisher interface {
 	PublishMessage(ctx context.Context, m chat.Message, byNode map[string][]Target) error
 	PublishReceipt(ctx context.Context, rc chat.ReceiptState, byNode map[string][]Target) error
-	PublishUpdate(ctx context.Context, byNode map[string][]Target) error // each target's own log update (my READ, a react update)
+	PublishUpdate(ctx context.Context, byNode map[string][]Target) error // each target's own log update (my READ)
+	// PublishSignal sends one REACT_SIGNAL (v10) of conversation conv to every target: no pts, not in
+	// the log. members is the conversation's active member count, for the CS's throttle.
+	PublishSignal(ctx context.Context, conv int64, members int, items []chat.ReactSignalItem, byNode map[string][]Target) error
 }
 
 // OutboxCompletion deletes the outbox row of a write whose fast-path delivery succeeded. The row is

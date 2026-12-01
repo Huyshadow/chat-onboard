@@ -1,0 +1,127 @@
+package tcp
+
+import (
+	"time"
+
+	"github.com/huydang/backend/internal/contract/proto"
+)
+
+// Signal throttle defaults (v10, spec §7 C3): a chat of more than signalBigGroup members gets its
+// REACT_SIGNALs at most once per signalWindow per socket.
+const (
+	signalBigGroup = 20
+	signalWindow   = 500 * time.Millisecond
+)
+
+// signalState is one (conversation, socket) pair of a big group: when the last signal left, and what
+// has come in since, merged.
+type signalState struct {
+	lastSent time.Time
+	pending  []proto.ReactSignalItem // first-appearance order, one per message
+	timer    *time.Timer
+}
+
+// signalThrottle decides when a REACT_SIGNAL reaches a socket. It lives on the connection server,
+// per (conv, socket), because the CS already holds the receiver's socket: no cross-core state.
+//
+//   - A chat of at most bigGroup members: every signal goes out at once.
+//   - A bigger one: the first goes at once, then at most one frame per window covering everything
+//     since the last. A merged frame keeps the newest rev per message and the last effect per message.
+//
+// A signal is best-effort: if the socket's outbox is full the frame is dropped, never cutting the
+// client for it (the next pull catches the change up).
+type signalThrottle struct {
+	window   time.Duration
+	bigGroup int
+	now      func() time.Time
+}
+
+func newSignalThrottle(window time.Duration, bigGroup int, now func() time.Time) *signalThrottle {
+	return &signalThrottle{window: window, bigGroup: bigGroup, now: now}
+}
+
+// offer hands one signal for sess; members is the conversation's active member count.
+func (t *signalThrottle) offer(sess *session, sig proto.ReactSignalMsg, members int) {
+	if members <= t.bigGroup {
+		sess.enqueueDroppable(proto.ReactSignal, sig)
+		return
+	}
+	sess.sigMu.Lock()
+	defer sess.sigMu.Unlock()
+	if sess.sigs == nil {
+		sess.sigs = map[int64]*signalState{}
+	}
+	st := sess.sigs[sig.Conv]
+	if st == nil {
+		st = &signalState{}
+		sess.sigs[sig.Conv] = st
+	}
+	now := t.now()
+	if st.timer == nil && (st.lastSent.IsZero() || now.Sub(st.lastSent) >= t.window) {
+		st.lastSent = now
+		sess.enqueueDroppable(proto.ReactSignal, sig)
+		return
+	}
+	st.pending = mergeSignals(st.pending, sig.Msgs)
+	if st.timer != nil {
+		return
+	}
+	conv := sig.Conv
+	st.timer = time.AfterFunc(max(st.lastSent.Add(t.window).Sub(now), time.Millisecond), func() { t.flush(sess, conv) })
+}
+
+// flush sends what was merged since the last frame.
+func (t *signalThrottle) flush(sess *session, conv int64) {
+	sess.sigMu.Lock()
+	defer sess.sigMu.Unlock()
+	st := sess.sigs[conv]
+	if st == nil {
+		return
+	}
+	st.timer = nil
+	if len(st.pending) == 0 {
+		return
+	}
+	msgs := st.pending
+	st.pending, st.lastSent = nil, t.now()
+	sess.enqueueDroppable(proto.ReactSignal, proto.ReactSignalMsg{Type: proto.ReactSignalType, Conv: conv, Msgs: msgs})
+}
+
+// stopSignals drops a closed socket's pending signals and timers.
+func (s *session) stopSignals() {
+	s.sigMu.Lock()
+	defer s.sigMu.Unlock()
+	for _, st := range s.sigs {
+		if st.timer != nil {
+			st.timer.Stop()
+		}
+	}
+	s.sigs = nil
+}
+
+// mergeSignals folds in into pending: one item per message, the newest rev wins, and a long press
+// (effect) is kept when a later click on the same message carries none.
+func mergeSignals(pending, in []proto.ReactSignalItem) []proto.ReactSignalItem {
+	for _, it := range in {
+		i := indexOfMsg(pending, it.Msg)
+		switch {
+		case i < 0:
+			pending = append(pending, it)
+		case it.Rev >= pending[i].Rev:
+			if it.Effect == "" {
+				it.Effect = pending[i].Effect
+			}
+			pending[i] = it
+		}
+	}
+	return pending
+}
+
+func indexOfMsg(items []proto.ReactSignalItem, msg int64) int {
+	for i := range items {
+		if items[i].Msg == msg {
+			return i
+		}
+	}
+	return -1
+}

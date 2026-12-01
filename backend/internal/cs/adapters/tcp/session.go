@@ -102,6 +102,10 @@ type session struct {
 	syncPts   int64 // highest pts dropped for the pending SYNC_NEEDED
 	closed    bool  // set by close: nothing is queued and no timer is armed after it
 
+	// REACT_SIGNAL throttle state of the big groups this socket is in (react_signal.go).
+	sigMu sync.Mutex
+	sigs  map[int64]*signalState
+
 	// beforeTake is a test hook: flushUpdates calls it between the writer's wake-up and take, so a
 	// test can park the writer exactly there. nil in production.
 	beforeTake func()
@@ -125,6 +129,22 @@ func newSession(conn net.Conn, user, device string, v int, pts int64) *session {
 // cut the socket: the client reconnects and calls getDifference, and the messages are safe in the
 // Log. Dropping the connection is cheaper and more honest than buffering without limit.
 func (s *session) enqueue(typ proto.Type, v any) bool { return s.put(outFrame{typ: typ, v: v}) }
+
+// enqueueDroppable queues a best-effort frame (REACT_SIGNAL): when the outbox is full it is dropped
+// instead of cutting the client, because the next pull makes the same change known.
+func (s *session) enqueueDroppable(typ proto.Type, v any) bool {
+	select {
+	case <-s.done:
+		return false
+	default:
+	}
+	select {
+	case s.out <- outFrame{typ: typ, v: v}:
+		return true
+	default:
+		return false
+	}
+}
 
 // finish queues a last ERROR and closes the socket once it has been written. A plain enqueue then
 // close would race the writer and drop the frame the client needs to know why it was cut.
@@ -533,6 +553,7 @@ func (s *session) close() {
 		s.queue = nil
 		s.umu.Unlock()
 		s.cursors.Clear()
+		s.stopSignals()
 		s.conn.Close()
 	})
 }

@@ -33,7 +33,19 @@ func (f *fakeRecipients) Locate(_ context.Context, users []string) ([]Session, e
 	return out, nil
 }
 
-type fakePublisher struct{ byNode map[string][]Target }
+type fakePublisher struct {
+	byNode map[string][]Target
+
+	// the last PublishSignal
+	signalConv    int64
+	signalMembers int
+	signalItems   []chat.ReactSignalItem
+}
+
+func (f *fakePublisher) PublishSignal(_ context.Context, conv int64, members int, items []chat.ReactSignalItem, byNode map[string][]Target) error {
+	f.signalConv, f.signalMembers, f.signalItems, f.byNode = conv, members, items, byNode
+	return nil
+}
 
 func (f *fakePublisher) PublishMessage(_ context.Context, _ chat.Message, byNode map[string][]Target) error {
 	f.byNode = byNode
