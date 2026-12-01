@@ -97,7 +97,7 @@ afterEach(async () => {
 /** One request the page's media routes would forward; `before` may hold it (or never settle, honouring the abort). */
 type MediaRequest = { method: string; path: string; signal: AbortSignal };
 
-async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<string>; deviceId?: () => Promise<string>; history?: Parameters<typeof fakeServer>[1] } = {}) {
+async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<string>; deviceId?: () => Promise<string>; history?: Parameters<typeof fakeServer>[1]; reactsFetch?: typeof fetch } = {}) {
   const base = new IDBFactory();
   const opened: string[] = [];
   // Counts opens by name; everything else is the real fake-indexeddb.
@@ -169,6 +169,7 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
       createMediaClient: (mediaOpts) => createBrowserMediaClient({ ...mediaOpts, fetch: mediaFetch }),
       // In the page this is GET /api/difference through the web server; here it reads the fake CS's log.
       createDifference: () => server.difference,
+      ...(opts.reactsFetch && { reactsFetch: opts.reactsFetch }),
     });
     cleanups.push(() => { runtime.handle({ type: 'signOut', clearLocal: false }); });
     return {
@@ -227,6 +228,41 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
 }
 
 describe('browser runtime', () => {
+  it('keeps a downloaded react still and posts its bytes before the catalogue row that names it, fetching it once', async () => {
+    const still = '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b';
+    const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3);
+    const gets: string[] = [];
+    const reactsFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/media/')) {
+        gets.push(url);
+        return new Response(png);
+      }
+      if (url.startsWith('/api/reacts?')) {
+        return Response.json({
+          reacts: [{ react_key: 'wave', react_id: 'r1', name: 'wave', owner_id: 'bob', rev: 1, deleted: false, renderer: 'gif', static_path: `media/${still}`, animation_path: null, sha256: 'a'.repeat(64) }],
+          rev: 1,
+        });
+      }
+      return new Response(null, { status: 404 });
+    };
+    const t = await setup({ reactsFetch });
+    const p = t.peer();
+    t.attach(p);
+    const named = () => p.posted.findIndex((m) => m.type === 'reacts' && m.items.some((r) => r.stillMediaId === still));
+    await waitFor(() => named() >= 0, 'the catalogue row with its still');
+    const kept = p.posted.findIndex((m) => m.type === 'reactStills');
+    expect(kept).toBeGreaterThanOrEqual(0);
+    expect(kept).toBeLessThan(named());
+    const posted = p.posted[kept];
+    if (posted?.type !== 'reactStills') throw new Error('unreachable');
+    expect(posted.items.map((i) => i.mediaId)).toEqual([still]);
+    expect(new Uint8Array(await posted.items[0]!.still.arrayBuffer())).toEqual(png);
+    // The same still is not posted again with the next catalogue post, and it was downloaded once.
+    expect(p.posted.filter((m) => m.type === 'reactStills')).toHaveLength(1);
+    expect(gets).toEqual([`/api/media/${still}`]);
+  });
+
   it('aborts an in-flight custom react upload on sign-out', async () => {
     const t = await setup();
     const p = t.peer();

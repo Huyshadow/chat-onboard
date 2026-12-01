@@ -57,6 +57,8 @@ export function createReactReadQueue(deps: ReactReadQueueDeps): ReactReadQueue {
       const k = keyOf(item.convId, item.serverId);
       const held = waiting.get(k);
       if (held && held.rev >= item.rev) return;
+      // Already on the wire for this rev (not answered yet): it goes again only after a reconnect, never twice for one rev.
+      if ((sent.get(k)?.rev ?? 0) >= item.rev) return;
       waiting.set(k, item);
       arm();
     },

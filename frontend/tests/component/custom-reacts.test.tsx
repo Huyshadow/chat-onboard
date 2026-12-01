@@ -45,6 +45,7 @@ describe('custom reacts in the picker', () => {
     const { menu, onTap } = renderPicker();
     const items = () => within(menu()).getAllByRole('menuitem').map((i) => i.getAttribute('aria-label'));
     expect(items()).toEqual(['Like', 'Heart']); // All = the builtins
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
     fireEvent.click(screen.getByRole('tab', { name: 'My reacts' }));
     expect(items()).toEqual(['Party', 'Add custom react']);
     // Mine draws its downloaded still; a tap names its react key like any other (v1/4).
@@ -55,6 +56,7 @@ describe('custom reacts in the picker', () => {
 
   it('+ opens dialog', () => {
     const { onAdd } = renderPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
     fireEvent.click(screen.getByRole('tab', { name: 'My reacts' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add custom react' }));
     expect(onAdd).toHaveBeenCalledTimes(1);

@@ -414,28 +414,62 @@
   .chat-back:hover:not(:disabled) svg { transform: none; }
 }
 
-/* Reaction Framing: one shared frame per message, and the picker that sets it. */
-/* Zalo PC: once a message has reacts, the pill and the like button (showing my react) sit side by side, half outside
-   the bubble's bottom-right edge, on theirs and mine alike, and the button stays visible. The bubble makes room below
-   its text and the row below it, so they cover neither. */
-.chat-frame { position: absolute; right: 38px; bottom: -10px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.chat-bubble:has(> .chat-frame) { padding-bottom: 12px; margin-bottom: 12px; }
-.chat-message .chat-bubble:has(> .chat-frame) > .chat-frame-picker { left: auto; right: 8px; opacity: 1; }
-/* A tap in flight is not dimmed (Zalo, Telegram): it is best effort, and dimming blinked the pill on every tap. */
-/* The menu hangs off the bubble, not the button: from its left edge for theirs, its right edge for mine, so it stays on screen. */
-/* Zalo PC: the like button sits half outside the bubble's bottom corner (the far side from the status column on mine),
-   seen while the message is hovered or focused, or its menu is open; a touch screen has no hover, so it always shows. */
-.chat-frame-picker {
-  position: absolute;
-  right: -10px;
-  bottom: -12px;
-  z-index: 2;
-  opacity: 0;
+/* Reaction Framing: one shared frame per message, and the picker that sets it. Zalo PC's flow in Telegram's look: a small
+   round react button outside the bubble's bottom corner, a translucent bar above the bubble, and a summary pill that
+   overlaps the bubble's bottom-right edge. */
+/* Tokens of the picker, the pill and the reactions dialog. The accent is Zalo blue (#0068FF, #4C9AFF in dark); the rest
+   follow the theme's own tokens, so the theme switch (and the OS setting) reaches them. */
+.chat-frame-picker,
+.chat-frame,
+.chat-reactions-dialog,
+.chat-custom-react {
+  --rx-accent: var(--brand);
+  --rx-accent-ink: #ffffff;
+  --rx-tint: rgba(0, 104, 255, 0.12);
+  --rx-hover: rgba(0, 104, 255, 0.1);
+  --rx-glass: rgba(255, 255, 255, 0.84);
+  --rx-shadow: 0 12px 36px rgba(23, 33, 43, 0.2), 0 2px 8px rgba(23, 33, 43, 0.1);
+  --rx-card: var(--popover-bg);
+  --rx-line: var(--border);
+  --rx-ink: var(--text-primary);
+  --rx-sub: var(--text-tertiary);
+  --rx-danger: var(--danger-text);
+  --rx-tile-bd: var(--border-strong);
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) :is(.chat-frame-picker, .chat-frame, .chat-reactions-dialog, .chat-custom-react) {
+    --rx-accent: #4c9aff;
+    --rx-accent-ink: #0b1220;
+    --rx-tint: rgba(76, 154, 255, 0.18);
+    --rx-hover: rgba(76, 154, 255, 0.16);
+    --rx-glass: rgba(33, 45, 59, 0.86);
+    --rx-shadow: 0 14px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+  }
+}
+:root[data-theme='dark'] :is(.chat-frame-picker, .chat-frame, .chat-reactions-dialog, .chat-custom-react) {
+  --rx-accent: #4c9aff;
+  --rx-accent-ink: #0b1220;
+  --rx-tint: rgba(76, 154, 255, 0.18);
+  --rx-hover: rgba(76, 154, 255, 0.16);
+  --rx-glass: rgba(33, 45, 59, 0.86);
+  --rx-shadow: 0 14px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+/* The summary pill: half outside the bubble's bottom-right edge, on theirs and mine alike. The bubble makes room below
+   its text and the row below it, so the pill covers neither. */
+.chat-frame { position: absolute; right: 26px; bottom: -14px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.chat-bubble:has(> .chat-frame) { padding-bottom: 12px; margin-bottom: 16px; }
+/* Mine: the react button is on the left corner, so the pill keeps the right one. */
+.chat-message[data-mine='true'] .chat-frame { right: 12px; }
+/* A tap in flight is not dimmed (Zalo, Telegram): it is best effort, and dimming blinked the pill on every tap. */
+/* The react button sits just outside the bubble's bottom corner (the far side from the status column on mine), seen
+   while the message is hovered or focused, or its menu is open; a touch screen has no hover, so it always shows. The
+   picker itself is not positioned: the bar hangs off the bubble, from its left edge for theirs, its right edge for mine,
+   so it stays on screen. */
+.chat-frame-picker { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .chat-frame-picker { transition: opacity 120ms ease; }
 }
-.chat-message[data-mine='true'] .chat-frame-picker { right: auto; left: -10px; }
 .chat-message:hover .chat-frame-picker,
 .chat-frame-picker:focus-within,
 .chat-frame-picker[data-open] { opacity: 1; }
@@ -443,56 +477,91 @@
   .chat-frame-picker { opacity: 1; }
 }
 .chat-frame-trigger {
+  position: absolute;
+  right: -12px;
+  bottom: -14px;
+  z-index: 2;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   min-height: 0;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--rx-line);
   border-radius: 50%;
-  background: var(--popover-bg);
-  color: var(--text-secondary);
+  background: var(--rx-card);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  color: var(--rx-accent);
   cursor: pointer;
 }
-.chat-frame-trigger:hover:not(:disabled) { color: var(--brand); background: var(--popover-bg); }
-.chat-frame-trigger > span { font-size: 14px; line-height: 1; }
+.chat-message[data-mine='true'] .chat-frame-trigger { right: auto; left: -12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-frame-trigger { transition: transform 140ms var(--ease), border-color 140ms var(--ease); }
+}
+.chat-frame-trigger:hover:not(:disabled) { background: var(--rx-card); border-color: var(--rx-accent); transform: scale(1.1); }
+.chat-frame-trigger:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 2px; }
 .chat-frame-trigger svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.3;
+  stroke-width: 1.6;
   stroke-linejoin: round;
 }
-/* Zalo PC: one floating pill above the like button, plain emojis (no per-item circles), a round ✕ at the end. */
+
+/* The bar: a translucent blurred pill just above the react button on the bubble corner (Zalo), six reacts at 32 px on 44 px round hit areas (no layout shift:
+   the pill is out of flow), a tinted circle on my own react, a round chevron at the end that opens the panel. */
 .chat-frame-menu {
-  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 5; display: flex; align-items: center; gap: 2px;
-  padding: 4px 6px; width: max-content; max-width: calc(100vw - 32px);
-  background: var(--popover-bg); border-radius: 999px; box-shadow: var(--shadow-popover);
+  position: absolute; bottom: 22px; left: 0; z-index: 5; display: flex; align-items: center; gap: 0;
+  padding: 5px 8px; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box;
+  background: var(--rx-glass); -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6);
+  border: 1px solid var(--rx-line); border-radius: 999px; box-shadow: var(--rx-shadow);
+  color: var(--rx-ink); transform-origin: 0 100%;
 }
-.chat-message[data-mine='true'] .chat-frame-menu { left: auto; right: 0; }
-.chat-frame-menu button {
-  width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 50%; box-shadow: none;
-  background: transparent; font-size: 22px; line-height: 1;
+.chat-message[data-mine='true'] .chat-frame-menu { left: auto; right: 0; transform-origin: 100% 100%; }
+@keyframes chat-frame-pop {
+  from { opacity: 0; transform: translateY(6px) scale(0.92); }
+  to { opacity: 1; transform: none; }
 }
-.chat-frame-menu button:hover:not(:disabled) { background: transparent; }
-.chat-frame-menu button > span { display: inline-block; transform-origin: 50% 80%; }
 @media (prefers-reduced-motion: no-preference) {
-  .chat-frame-menu button > span { transition: transform 150ms var(--ease); }
+  .chat-frame-menu { animation: chat-frame-pop 160ms var(--ease) both; }
 }
-.chat-frame-menu button:hover > span,
-.chat-frame-menu button:focus-visible > span { transform: translateY(-4px) scale(1.3); }
-.chat-frame-menu button[aria-checked='true'] { background: var(--surface-selected); }
+.chat-frame-menu button {
+  min-height: 0; padding: 0; border: 0; box-shadow: none; background: transparent; color: inherit; font: inherit; line-height: 1; cursor: pointer;
+}
+.chat-frame-menu button:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: -2px; }
+.chat-frame-cell { position: relative; display: flex; flex: none; }
+.chat-frame-cell > button { width: 44px; height: 44px; border-radius: 50%; flex: none; font-size: 28px; }
+.chat-frame-cell > button:hover:not(:disabled) { background: var(--rx-hover); }
+.chat-frame-cell > button > span { display: inline-block; transform-origin: 50% 80%; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-frame-cell > button { transition: background-color 120ms var(--ease); }
+  .chat-frame-cell > button > span { transition: transform 150ms var(--ease); }
+}
+/* The hovered react lifts and grows, and its name shows above it. */
+.chat-frame-cell > button:hover > span,
+.chat-frame-cell > button:focus-visible > span { transform: translateY(-4px) scale(1.28); }
+.chat-frame-menu:not([data-wide]) .chat-frame-cell::after {
+  content: attr(data-label); position: absolute; top: -34px; left: 50%; z-index: 1; transform: translateX(-50%);
+  padding: 4px 9px; border-radius: 9px; background: var(--rx-ink); color: var(--surface);
+  font-size: 11px; font-weight: 500; line-height: 1.3; white-space: nowrap; pointer-events: none; opacity: 0;
+}
+.chat-frame-menu:not([data-wide]) .chat-frame-cell:hover::after,
+.chat-frame-menu:not([data-wide]) .chat-frame-cell:focus-within::after { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-frame-menu:not([data-wide]) .chat-frame-cell::after { transition: opacity 120ms var(--ease); }
+}
+/* My current react on this message (data-mine): a tinted circle. */
+.chat-frame-cell > button[data-mine],
+.chat-frame-cell > button[aria-checked='true'] { background: var(--rx-tint); }
 /* Hover preview: the choice under the pointer plays here only; a frame on a message never plays by itself. */
 @keyframes chat-frame-play {
-  0%, 100% { transform: scale(1); }
-  40% { transform: scale(1.35) rotate(-8deg); }
-  70% { transform: scale(0.95) rotate(4deg); }
+  0%, 100% { transform: translateY(-4px) scale(1.28); }
+  50% { transform: translateY(-4px) scale(1.34); }
 }
-.chat-frame-menu [data-playing] > span { display: inline-block; animation: chat-frame-play 700ms ease-in-out infinite; }
+.chat-frame-menu [data-playing] > span { display: inline-block; animation: chat-frame-play 900ms ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .chat-frame-menu [data-playing] > span { animation: none; transform: scale(1.2); }
+  .chat-frame-menu [data-playing] > span { animation: none; transform: scale(1.28); }
 }
 /* Long press: the held choice grows over the 400 ms (LONG_PRESS_MS), then plays out below. */
 .chat-frame-menu [data-holding] > span { animation: none; transform: translateY(-6px) scale(1.7); }
@@ -501,8 +570,9 @@
 }
 /* Then the bar plays out (CLOSE_MS in FramePicker): the pressed choice keeps growing and fades, the rest fade with
    the bar's pill. It takes no pointer meanwhile. */
-.chat-frame-menu[data-closing] { pointer-events: none; background: transparent; box-shadow: none; }
-.chat-frame-menu[data-closing] > :not([data-launch]) { opacity: 0; }
+.chat-frame-menu[data-closing] { pointer-events: none; background: transparent; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.chat-frame-menu[data-closing] > :not(.chat-frame-cell:has([data-launch])) { opacity: 0; }
+.chat-frame-menu[data-closing] .chat-frame-cell::after { display: none; }
 .chat-frame-menu [data-launch] > span { animation: chat-frame-out 220ms var(--ease) forwards; }
 @keyframes chat-frame-out {
   from { transform: translateY(-6px) scale(1.7); opacity: 1; }
@@ -515,6 +585,117 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-frame-menu [data-launch] > span { animation: none; opacity: 0; }
 }
+/* The round buttons at the bar's end: the chevron that opens the panel, and Zalo PC's small ✕ (remove my reactions). */
+.chat-frame-menu .chat-frame-more {
+  display: grid; place-items: center; width: 30px; height: 30px; margin: 0 4px 0 8px; border-radius: 50%; flex: none;
+  background: var(--rx-hover); color: var(--rx-accent);
+}
+.chat-frame-menu:not([data-wide]) .chat-frame-more { position: relative; }
+.chat-frame-menu:not([data-wide]) .chat-frame-more::before {
+  content: ''; position: absolute; left: -5px; top: 3px; bottom: 3px; width: 1px; background: var(--rx-line);
+}
+.chat-frame-menu .chat-frame-more:hover:not(:disabled) { background: var(--rx-tint); }
+.chat-frame-more svg, .chat-frame-tabs svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.chat-frame-foot { display: contents; }
+.chat-frame-menu .chat-react-clear {
+  display: grid; place-items: center; width: 28px; height: 28px; margin: 0 2px 0 6px; border-radius: 50%; flex: none;
+  color: var(--rx-sub); background: var(--rx-hover);
+}
+.chat-frame-menu .chat-react-clear:hover:not(:disabled) { color: var(--rx-ink); background: var(--rx-tint); }
+.chat-react-clear svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.chat-frame-head, .chat-react-hint { display: none; }
+
+/* The full panel (the chevron, or the My reacts tab): the header, a grid of tiles, the upload row, the tabs at the bottom. */
+.chat-frame-menu[data-wide] {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: center; justify-items: center;
+  width: min(372px, calc(100vw - 32px)); padding: 0; overflow: hidden; border-radius: 22px;
+  background: var(--rx-card); -webkit-backdrop-filter: none; backdrop-filter: none;
+  /* The panel opens downward from the button: upward it would run under the thread header on the first messages. */
+  bottom: auto; top: calc(100% + 22px); transform-origin: 0 0;
+}
+.chat-message[data-mine='true'] .chat-frame-menu[data-wide] { transform-origin: 100% 0; }
+.chat-frame-menu[data-wide] > .chat-frame-head,
+.chat-frame-menu[data-wide] > .chat-react-hint { display: flex; }
+.chat-frame-head { grid-column: 1 / -1; justify-self: stretch; align-items: center; justify-content: space-between; padding: 10px 10px 4px 16px; }
+.chat-frame-head b { font-size: 13px; font-weight: 600; letter-spacing: 0.2px; color: var(--rx-sub); }
+.chat-frame-menu .chat-frame-manage { padding: 4px 8px; border-radius: 8px; font-size: 13px; font-weight: 500; line-height: 1.2; color: var(--rx-accent); }
+.chat-frame-menu .chat-frame-manage:hover:not(:disabled), .chat-frame-menu .chat-frame-manage[aria-pressed='true'] { background: var(--rx-hover); }
+.chat-react-hint { grid-column: 1 / -1; justify-self: stretch; padding: 4px 16px 0; font-size: 12px; color: var(--rx-sub); }
+.chat-frame-menu[data-wide] .chat-frame-cell { width: calc(100% - 8px); aspect-ratio: 1; margin: 2px 0; align-items: center; justify-content: center; border-radius: 14px; }
+.chat-frame-menu[data-wide] .chat-frame-cell:hover { background: var(--rx-hover); }
+.chat-frame-menu[data-wide] .chat-frame-cell > button { width: 100%; height: 100%; border-radius: 14px; }
+.chat-frame-menu[data-wide] .chat-frame-cell > button:hover:not(:disabled) { background: transparent; }
+.chat-frame-menu[data-wide] .chat-frame-cell > button[data-mine] { background: var(--rx-tint); }
+/* My tiles: the react's own picture on a soft tile. */
+.chat-frame-menu[data-custom-tab='mine'] .chat-frame-cell > button { width: 46px; height: 46px; background: var(--rx-hover); }
+/* Replace and Delete: small round badges on the tile's top corners, on hover or focus, or all the time under "Manage…". */
+.chat-react-item-actions { position: absolute; inset: 0; pointer-events: none; }
+.chat-frame-menu .chat-react-item-actions button {
+  position: absolute; top: -1px; display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%;
+  background: var(--rx-card); border: 1px solid var(--rx-tile-bd); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  color: var(--rx-sub); opacity: 0; pointer-events: auto;
+}
+.chat-frame-menu .chat-react-item-actions button:first-child { left: -1px; }
+.chat-frame-menu .chat-react-item-actions button:last-child { right: -1px; color: var(--rx-danger); }
+.chat-react-item-actions svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.chat-frame-cell:hover .chat-react-item-actions button,
+.chat-frame-cell:focus-within .chat-react-item-actions button,
+.chat-frame-menu[data-manage] .chat-react-item-actions button { opacity: 1; }
+@media (hover: none) {
+  .chat-frame-menu .chat-react-item-actions button { opacity: 1; }
+}
+.chat-frame-menu .chat-react-add {
+  width: 46px; height: 46px; border: 2px dashed var(--rx-tile-bd); border-radius: 14px; color: var(--rx-accent);
+  display: grid; place-items: center;
+}
+.chat-frame-menu .chat-react-add:hover:not(:disabled) { border-color: var(--rx-accent); background: var(--rx-hover); }
+.chat-react-add svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+/* In the panel it is a labelled button on the header line (a lone round ✕ reads as Close): the danger colour says it deletes. */
+.chat-frame-menu[data-wide] .chat-react-clear {
+  display: inline-flex; align-items: center; gap: 5px; width: auto; height: auto; margin: 0; padding: 4px 8px; border-radius: 8px; background: transparent;
+  color: var(--rx-danger); font-size: 13px; font-weight: 500; line-height: 1.2;
+}
+.chat-frame-menu[data-wide] .chat-react-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--rx-danger) 12%, transparent); color: var(--rx-danger); }
+.chat-frame-head-actions { display: inline-flex; align-items: center; gap: 4px; }
+/* The header's two buttons read as one family: same height, the hover tint, a press, a ring for the keyboard. */
+.chat-frame-head-actions button { min-height: 28px; cursor: pointer; }
+.chat-frame-head-actions button:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-frame-head-actions button { transition: background 140ms var(--ease), transform 120ms var(--ease); }
+  .chat-frame-head-actions button:active:not(:disabled) { transform: scale(0.96); }
+}
+/* Upload progress: one row per upload; the bar has no percentage to show, so it runs on its own while the file goes up. */
+.chat-react-upload-status {
+  grid-column: 1 / -1; justify-self: stretch; display: flex; flex-direction: column; gap: 6px; margin: 4px 12px 0;
+  padding: 8px 12px; border-radius: 14px; background: var(--rx-hover); color: var(--rx-sub); font-size: 12px;
+}
+.chat-react-upload-status > span { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+.chat-react-upload-status > span > span { flex: 1 1 auto; min-width: 0; }
+.chat-frame-menu .chat-react-upload-status button { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; color: var(--rx-accent); }
+.chat-frame-menu .chat-react-upload-status button:hover:not(:disabled) { background: var(--rx-tint); }
+.chat-react-upload-bar { position: relative; flex: 0 0 72px; height: 5px; border-radius: 3px; background: var(--rx-line); overflow: hidden; }
+.chat-react-upload-bar::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 62%; border-radius: 3px; background: var(--rx-accent); }
+@keyframes chat-react-upload-run {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(170%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-react-upload-bar::before { animation: chat-react-upload-run 1.2s ease-in-out infinite; }
+}
+/* The tab row: All / My reacts, and the chevron that folds the panel back to the bar. */
+.chat-frame-menu[data-wide] .chat-frame-foot {
+  grid-column: 1 / -1; justify-self: stretch; display: flex; align-items: center; gap: 4px; margin-top: 10px; padding: 6px 8px; border-top: 1px solid var(--rx-line);
+}
+.chat-frame-tabs { flex: 1 1 auto; display: flex; gap: 4px; }
+.chat-frame-menu[data-wide] .chat-frame-tabs button {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border-radius: 12px;
+  font-size: 13px; font-weight: 500; color: var(--rx-sub);
+}
+.chat-frame-menu[data-wide] .chat-frame-tabs button:hover:not(:disabled) { color: var(--rx-ink); }
+.chat-frame-tabs svg { fill: currentColor; stroke: none; }
+.chat-frame-menu[data-wide] .chat-frame-tabs button[aria-selected='true'] { background: var(--rx-hover); color: var(--rx-accent); }
+.chat-frame-menu[data-wide] .chat-frame-more { width: 44px; height: 38px; margin: 0; border-radius: 12px; background: transparent; color: var(--rx-sub); }
+.chat-frame-menu[data-wide] .chat-frame-more:hover:not(:disabled) { background: var(--rx-hover); color: var(--rx-accent); }
 
 /* Receiver (spec 5.6): another member's long press on my message puts it in the spotlight while its big play
    runs: the bubble springs (up, a small dip, settle), a soft brand halo glows out under it, and a sheen of light
@@ -566,13 +747,17 @@
   to { background-position: -30% 0; opacity: 0; }
 }
 
-/* Multi-react: the chip on the bubble (top icons + total taps) and the reactions dialog. */
+/* Multi-react: the summary pill on the bubble (up to three overlapping icons + total taps) and the reactions dialog. */
 .chat-react-chip {
-  gap: 1px; height: 20px; min-height: 0; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px;
-  background: var(--popover-bg); box-shadow: var(--shadow-card); font-size: 13px; line-height: 1;
+  display: inline-flex; align-items: center; gap: 0; height: 26px; min-height: 0; padding: 0 9px 0 5px; box-sizing: border-box;
+  border: 1px solid var(--rx-line); border-radius: 999px; background: var(--rx-card); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  color: var(--rx-sub); font-size: 12px; font-weight: 600; line-height: 1; cursor: pointer;
 }
-.chat-react-chip:hover:not(:disabled) { background: var(--popover-bg); border-color: var(--border-selected); }
-.chat-react-total { margin-left: 3px; font-size: 12px; color: var(--text-secondary); }
+.chat-react-chip:hover:not(:disabled) { background: var(--rx-card); border-color: var(--rx-accent); }
+.chat-react-chip:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 2px; }
+.chat-react-chip > * + * { margin-left: 4px; }
+.chat-react-chip > [data-react-key], .chat-react-chip > .chat-react-lottie { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; font-size: 14px; line-height: 16px; }
+.chat-react-chip > .chat-react-total { margin-left: 6px; font-size: 12px; color: var(--rx-sub); }
 /* <ReactionLottie>: the renderer's surfaces stack in one host centred on the still icon (a big play spills over). */
 .chat-react-lottie { position: relative; display: inline-block; }
 .chat-react-lottie-host { position: absolute; top: 50%; left: 50%; z-index: 2; display: grid; place-items: center; transform: translate(-50%, -50%); pointer-events: none; }
@@ -582,64 +767,42 @@
 .chat-react-lottie-host > * { grid-area: 1 / 1; }
 /* A long press: the big play centred on the pill, on the page's body so the thread's scroll box does not clip it. */
 .chat-react-burst { position: fixed; z-index: 30; display: block; line-height: 0; transform: translate(-50%, -50%); pointer-events: none; }
-.chat-frame-menu .chat-react-clear {
-  width: 24px; height: 24px; margin-left: 4px; color: var(--text-secondary); background: var(--surface-hover);
+/* Zalo PC's "Biểu cảm" in Telegram's look: a modal (the New conversation dialog's frame) with the tabs along the top, the
+   active one underlined in blue, and the people below, each with the reacts they used and ×taps. */
+.chat-dialog.chat-reactions-dialog {
+  width: min(372px, 100%); height: auto; max-height: min(480px, 100%); border-radius: 22px;
+  background: var(--rx-card); border: 1px solid var(--rx-line); box-shadow: var(--rx-shadow); color: var(--rx-ink);
 }
-.chat-frame-menu .chat-react-clear:hover:not(:disabled) { color: var(--text-primary, inherit); background: var(--surface-selected); }
-.chat-react-clear svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-/* Zalo PC's "Biểu cảm": a modal (the New conversation dialog's frame) with the tabs down the left, people on the right. */
-.chat-dialog.chat-reactions-dialog { width: min(560px, 100%); height: min(440px, 100%); }
 .chat-reactions-dialog:focus { outline: none; }
-.chat-dialog > .chat-reactions-body { flex: 1 1 auto; display: grid; grid-template-columns: 168px minmax(0, 1fr); min-height: 0; padding: 0; border-top: 1px solid var(--divider); }
-.chat-reactions-tabs { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--divider); }
-.chat-reactions-tabs button { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-.chat-reactions-tabs button:hover { background: var(--surface-pressed); }
-.chat-reactions-tabs button[aria-selected='true'] { background: var(--surface-selected); font-weight: 500; }
-.chat-reactions-glyph { font-size: 1.25rem; line-height: 1; }
+.chat-dialog.chat-reactions-dialog > .chat-dialog-head { padding: 14px 12px 8px 16px; background: var(--rx-card); }
+.chat-reactions-dialog .chat-dialog-head h2 { font-size: 16px; font-weight: 600; line-height: 22px; }
+.chat-reactions-dialog .chat-dialog-close { color: var(--rx-sub); }
+.chat-dialog > .chat-reactions-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding: 0; border-top: 0; }
+/* One row that scrolls sideways when there are many reacts (it used to wrap onto a second line), over a hairline. */
+.chat-reactions-tabs { flex: none; display: flex; flex-wrap: nowrap; gap: 2px; padding: 0 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rx-line); }
+.chat-reactions-tabs::-webkit-scrollbar { display: none; }
+.chat-reactions-tabs button {
+  flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; height: 40px; min-height: 0; padding: 0 12px; border: 0; border-radius: 0;
+  box-shadow: none; background: transparent; color: var(--rx-sub); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+}
+.chat-reactions-tabs button:hover:not(:disabled) { background: transparent; color: var(--rx-ink); }
+.chat-reactions-tabs button:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: -2px; }
+.chat-reactions-tabs button[aria-selected='true'] { border-radius: 0; color: var(--rx-accent); box-shadow: inset 0 -2px 0 var(--rx-accent); }
+.chat-reactions-glyph { display: inline-flex; font-size: 16px; line-height: 1; }
 .chat-reactions-count { font-variant-numeric: tabular-nums; }
-.chat-reactions-rows { list-style: none; margin: 0; padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-.chat-reactions-rows li { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 0 8px; border-radius: 6px; }
-.chat-reactions-rows .chat-avatar { width: 40px; height: 40px; font-size: 15px; background: var(--hue-bg); color: var(--hue-fg); }
-.chat-reactions-taps { display: flex; gap: 10px; font-variant-numeric: tabular-nums; }
-.chat-reactions-taps > span { display: inline-flex; align-items: center; gap: 4px; }
-@media (max-width: 480px) { .chat-dialog > .chat-reactions-body { grid-template-columns: 96px minmax(0, 1fr); } }
-.chat-reactions-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-reactions-rows { flex: 1 1 auto; list-style: none; margin: 0; padding: 6px 0 8px; overflow-y: auto; display: flex; flex-direction: column; }
+.chat-reactions-rows li { display: flex; gap: 12px; align-items: flex-start; min-height: 56px; padding: 8px 16px; }
+.chat-reactions-rows .chat-avatar { flex: none; width: 40px; height: 40px; font-size: 14px; background: var(--hue-bg); color: var(--hue-fg); }
+/* A person: the name, and their reacts as small chips beside it, or wrapped under it when they do not fit (never squeezing the name). */
+.chat-reactions-who { flex: 1 1 auto; min-width: 0; min-height: 40px; display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 6px 10px; }
+.chat-reactions-name { flex: 1 1 96px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 500; }
+.chat-reactions-taps { flex: 0 1 auto; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--rx-sub); font-variant-numeric: tabular-nums; }
+.chat-reactions-taps > span { display: inline-flex; align-items: center; gap: 3px; padding: 2px 9px 2px 6px; border-radius: 999px; background: var(--rx-hover); }
 
-.chat-frame-menu[data-custom-tab] {
-  flex-wrap: wrap;
-  border-radius: 16px;
-}
-.chat-frame-tabs, .chat-react-upload-status {
-  width: 100%;
-  display: flex;
-  gap: 4px;
-}
-.chat-frame-menu .chat-frame-tabs button,
-.chat-frame-menu .chat-react-item-actions button,
-.chat-frame-menu .chat-react-upload-status button {
-  width: auto;
-  height: auto;
-  padding: 5px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-.chat-frame-menu .chat-frame-tabs button[aria-selected='true'],
-.chat-frame-menu .chat-react-item-actions button:hover:not(:disabled),
-.chat-frame-menu .chat-react-upload-status button:hover:not(:disabled) {
-  background: var(--surface-selected);
-}
-.chat-react-upload-status {
-  flex-direction: column;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.chat-react-upload-status > span {
-  overflow-wrap: anywhere;
-}
 .chat-custom-react {
   width: min(400px, 100%);
-  padding: 20px;
-  border-radius: 16px;
+  padding: 24px;
+  border-radius: 20px;
   background: var(--popover-bg);
   box-shadow: var(--shadow-popover);
 }
@@ -647,10 +810,47 @@
   display: grid;
   gap: 8px;
 }
-.chat-custom-react form { gap: 16px; }
-.chat-custom-react h2 { margin: 0; }
+.chat-custom-react form { gap: 18px; }
+.chat-custom-react-head { display: grid; gap: 2px; }
+.chat-custom-react h2 { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.3; letter-spacing: 0; color: var(--rx-ink); }
+.chat-custom-react-head p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--rx-sub); }
+.chat-custom-react-field { position: relative; }
+.chat-custom-react-caption { font-size: 13px; font-weight: 600; color: var(--rx-sub); }
+.chat-custom-react input[type='text'] {
+  box-sizing: border-box; height: 44px; padding: 0 14px; border: 1px solid var(--rx-line); border-radius: 12px;
+  background: transparent; color: inherit; font: inherit; font-size: 15px;
+}
+.chat-custom-react input[type='text']::placeholder { color: var(--rx-sub); opacity: 0.7; }
+.chat-custom-react input[type='text']:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 0; border-color: var(--rx-accent); }
+/* The native file input stays the labelled control (keyboard, screen readers) but is not drawn: the zone below is. */
+.chat-custom-react-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.chat-custom-react-drop {
+  display: flex; align-items: center; gap: 14px; min-height: 72px; padding: 12px 14px; box-sizing: border-box; cursor: pointer;
+  border: 1.5px dashed var(--rx-tile-bd); border-radius: 14px; background: color-mix(in srgb, var(--rx-accent) 4%, transparent);
+}
+.chat-custom-react-drop:hover, .chat-custom-react-drop[data-over] { border-color: var(--rx-accent); background: var(--rx-hover); }
+.chat-custom-react-drop[data-has-file] { border-style: solid; border-color: var(--rx-line); background: transparent; }
+.chat-custom-react-field:has(.chat-custom-react-input:focus-visible) .chat-custom-react-drop { outline: 2px solid var(--rx-accent); outline-offset: 2px; }
+.chat-custom-react-input:disabled + .chat-custom-react-drop { cursor: default; opacity: 0.6; }
+.chat-custom-react-thumb {
+  flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: var(--rx-tint); color: var(--rx-accent); overflow: hidden;
+}
+.chat-custom-react-thumb svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.chat-custom-react-thumb img { width: 40px; height: 40px; object-fit: contain; }
+.chat-custom-react-picked { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chat-custom-react-picked b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.chat-custom-react-picked small { font-size: 12px; color: var(--rx-sub); }
 .chat-custom-react-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
 }
+.chat-custom-react-actions button {
+  min-height: 0; height: 40px; padding: 0 18px; border: 1px solid var(--rx-line); border-radius: 12px; box-shadow: none;
+  background: transparent; color: inherit; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.chat-custom-react-actions button:hover:not(:disabled) { background: var(--rx-hover); }
+.chat-custom-react-actions .chat-custom-react-submit { border-color: transparent; background: var(--rx-accent); color: var(--rx-accent-ink); }
+.chat-custom-react-actions .chat-custom-react-submit:hover:not(:disabled) { background: var(--rx-accent); filter: brightness(1.08); }
+.chat-custom-react-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
+.chat-custom-react-actions button:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 2px; }
