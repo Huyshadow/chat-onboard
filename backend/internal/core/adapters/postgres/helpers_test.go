@@ -32,7 +32,7 @@ func open(t *testing.T) fixture {
 
 // msg builds a NewMessage for conv 1 / partition 1 from alice's phone.
 func msg(seq, epoch int64, clientID string) chat.NewMessage {
-	return chat.NewMessage{ConvID: 1, Seq: seq, Epoch: epoch, Partition: 1,
+	return chat.NewMessage{ConvID: 1, ServerID: seq, Epoch: epoch, Partition: 1,
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: clientID, Body: "hi"}
 }
 
@@ -107,7 +107,7 @@ func outboxPartition(st fixture, p, limit int) ([]OutboxKey, error) {
 // put appends one message for conv (partition conv%16) from alice's phone.
 func put(t *testing.T, st fixture, conv, seq int64) {
 	t.Helper()
-	_, _, err := st.Append(context.Background(), chat.NewMessage{ConvID: conv, Seq: seq, Epoch: 1, Partition: int(conv % 16),
+	_, _, err := st.Append(context.Background(), chat.NewMessage{ConvID: conv, ServerID: seq, Epoch: 1, Partition: int(conv % 16),
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprintf("p-%d-%d", conv, seq), Body: "hi"})
 	if err != nil {
 		t.Fatal(err)

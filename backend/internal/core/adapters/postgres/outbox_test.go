@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestOutboxSkipLocked(t *testing.T) {
 	slow := func(m chat.Message) error {
 		time.Sleep(10 * time.Millisecond)
 		mu.Lock()
-		seen[m.Seq]++
+		seen[m.ServerID]++
 		mu.Unlock()
 		return nil
 	}
@@ -76,7 +77,7 @@ func TestFailingOutboxRowBacksOff(t *testing.T) {
 	age(t, 5*time.Second)
 	st.ClaimStale(ctx, 2*time.Second, 1, func(chat.Message) error { return errors.New("boom") })
 	var got []int64
-	st.ClaimStale(ctx, 2*time.Second, 1, func(m chat.Message) error { got = append(got, m.Seq); return nil })
+	st.ClaimStale(ctx, 2*time.Second, 1, func(m chat.Message) error { got = append(got, m.ServerID); return nil })
 	if len(got) != 1 || got[0] != 2 {
 		t.Fatalf("second sweep claimed %v, want the healthy row (seq 2)", got)
 	}
@@ -145,7 +146,7 @@ func TestClaimStaleCarriesRecall(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := map[int64]chat.Message{}
-	if _, err := st.ClaimStale(ctx, 0, 10, func(m chat.Message) error { got[m.Seq] = m; return nil }); err != nil {
+	if _, err := st.ClaimStale(ctx, 0, 10, func(m chat.Message) error { got[m.ServerID] = m; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if ev := got[2]; ev.Kind != proto.KindRecall || ev.RefSeq != 1 {
@@ -490,7 +491,7 @@ func TestHotQueriesUseTheirIndex(t *testing.T) {
 		args               []any
 	}{
 		{"SYNC page (Range): keyset, no OFFSET, no sort", "messages_pkey",
-			`SELECT ` + msgColumns + ` FROM messages WHERE conv_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`,
+			`SELECT ` + msgColumns + ` FROM messages WHERE conv_id = $1 AND server_id > $2 ORDER BY server_id LIMIT $3`,
 			[]any{int64(1), int64(0), 50}},
 		{"dedupe (findDuplicate)", "messages_dedupe",
 			`SELECT ` + msgColumns + ` FROM messages WHERE sender_user = $1 AND sender_device = $2 AND client_msg_id = $3`,
@@ -500,7 +501,7 @@ func TestHotQueriesUseTheirIndex(t *testing.T) {
 			 WHERE sender_user = $1 AND sender_device = $2 AND inc = $3 AND conv_id = $4 AND dev_seq > 0`,
 			[]any{"alice", "phone", "i", int64(1)}},
 		{"sweeper claim (ClaimStale)", "outbox_next_try",
-			`SELECT conv_id, seq FROM outbox WHERE next_try <= now() ORDER BY next_try LIMIT 10`, nil},
+			`SELECT conv_id, server_id FROM outbox WHERE next_try <= now() ORDER BY next_try LIMIT 10`, nil},
 	}
 	for _, c := range cases {
 		plan := explain(t, st, c.query, c.args...)
@@ -541,5 +542,48 @@ func TestEnqueueClearsByEventSeq(t *testing.T) {
 	b.Close()
 	if n, err := st.OutboxSize(ctx); err != nil || n != 0 {
 		t.Fatalf("OutboxSize after Enqueue(1, 9) = %d (err %v), want 0", n, err)
+	}
+}
+
+// TestClaimOutboxCarriesPts (v1, spec §10 G8): rows the sweeper claims come back with each
+// member's ORIGINAL pts, read from user_updates for the whole batch in ONE query (a message and a
+// recall in two conversations here), so a redelivery is dropped by pts where it was already seen.
+func TestClaimOutboxCarriesPts(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	want := map[int64]chat.Message{}
+	for _, m := range []chat.NewMessage{msg(1, 1, "p-1"), recall(2, 1, "p-2")} {
+		got, _, err := st.Append(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[got.ServerID] = got
+	}
+	other := msg(1, 1, "p-3")
+	other.ConvID, other.Partition = 2, 2
+	got3, _, err := st.Append(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queries atomic.Int64
+	countUpdates = func() { queries.Add(1) }
+	t.Cleanup(func() { countUpdates = nil })
+	claimed := map[[2]int64]chat.Message{}
+	if _, err := st.ClaimStale(ctx, 0, 10, func(m chat.Message) error { claimed[[2]int64{m.ConvID, m.ServerID}] = m; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if n := queries.Load(); n != 1 {
+		t.Fatalf("user_updates reads for one claimed batch = %d, want 1", n)
+	}
+	for key, w := range map[[2]int64]chat.Message{{1, 1}: want[1], {1, 2}: want[2], {2, got3.ServerID}: got3} {
+		c := claimed[key]
+		if len(c.Pts) == 0 || len(c.Pts) != len(w.Pts) {
+			t.Fatalf("claimed %v pts = %v, want %v", key, c.Pts, w.Pts)
+		}
+		for u, p := range w.Pts {
+			if c.Pts[u] != p {
+				t.Fatalf("claimed %v pts of %s = %+v, want the commit's %+v", key, u, c.Pts[u], p)
+			}
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -32,13 +33,18 @@ func startStack(t *testing.T) string {
 	leases.Tick(ctx)
 	rt := corewire.New(corewire.Config{Node: "core-1", Addr: "http://unused", Store: st, Seq: seq,
 		Leases: leases, Redis: rdb})
-	core := httptest.NewServer(rt.Handler())
+	mux := http.NewServeMux()
+	mux.Handle("/", rt.Handler())
+	dh := corewire.NewDifference(corewire.DifferenceConfig{Store: st, Redis: rdb})
+	mux.Handle("/difference", dh) // the core's public mux: v5 catch-up is HTTP
+	mux.Handle("/history", dh)
+	core := httptest.NewServer(mux)
 	t.Cleanup(core.Close)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	go tcp.New(tcp.Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{core.URL}}),
+	go tcp.New(tcp.Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{core.URL}}), MediaURL: core.URL,
 		Presence: csredis.NewPresence(rdb), Subscriber: csredis.NewSubscriber(rdb, "cs-1")}).Serve(ctx, ln)
 	return ln.Addr().String()
 }

@@ -53,3 +53,47 @@ func (p *Pool) Receipts(ctx context.Context, conv int64) ([]chat.ReceiptState, e
 		return r, err
 	})
 }
+
+// ReceiptsMany is Receipts for several conversations in one query, keyed by conversation (absent:
+// no stored cursors): the durable fallback of a getDifference page's receipt state.
+func (p *Pool) ReceiptsMany(ctx context.Context, convs []int64) (map[int64][]chat.ReceiptState, error) {
+	out := map[int64][]chat.ReceiptState{}
+	if len(convs) == 0 {
+		return out, nil
+	}
+	rows, err := p.pgx.Query(ctx, `
+		SELECT conv_id, user_id, delivered_seq, read_seq FROM conv_members
+		 WHERE conv_id = ANY ($1) AND left_at IS NULL AND (delivered_seq > 0 OR read_seq > 0)
+		 ORDER BY conv_id, user_id`, convs)
+	if err != nil {
+		return nil, err
+	}
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (chat.ReceiptState, error) {
+		var r chat.ReceiptState
+		err := row.Scan(&r.ConvID, &r.User, &r.DeliveredSeq, &r.ReadSeq)
+		return r, err
+	})
+	for _, r := range all {
+		out[r.ConvID] = append(out[r.ConvID], r)
+	}
+	return out, err
+}
+
+// ActiveIn reports which of convs user is an active member of, in one query: the membership
+// check a getDifference page makes for every conversation it touches.
+func (p *Pool) ActiveIn(ctx context.Context, user string, convs []int64) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if len(convs) == 0 {
+		return out, nil
+	}
+	rows, err := p.pgx.Query(ctx,
+		`SELECT conv_id FROM conv_members WHERE user_id = $1 AND conv_id = ANY ($2) AND left_at IS NULL`, user, convs)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	for _, c := range ids {
+		out[c] = true
+	}
+	return out, err
+}

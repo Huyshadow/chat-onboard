@@ -13,6 +13,8 @@ export interface DbTarget {
   file: string;
   key: Buffer;
   user: string;
+  /** This file's device: account_store is keyed by user and filled with it. */
+  device?: string;
 }
 
 export interface DbHostOptions {
@@ -184,7 +186,7 @@ export function createDbHost(opts: DbHostOptions): DbHost {
 
   function postOpen(t: DbTarget) {
     const l = link ?? spawn();
-    l.post({ type: 'open', file: t.file, key: t.key.toString('base64'), user: t.user });
+    l.post({ type: 'open', file: t.file, key: t.key.toString('base64'), user: t.user, ...(t.device !== undefined && { device: t.device }) });
   }
 
   async function shutdown(): Promise<void> {

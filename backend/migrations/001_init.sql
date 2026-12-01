@@ -1,10 +1,10 @@
 -- Conversation Log (artifact §2 node "Conversation Log", §2b.5).
 -- One row per message, stored ONCE no matter how many members the group has.
--- PRIMARY KEY (conv_id, seq) is the same shape as Scylla's ((conv_id, bucket), seq):
--- every read is "messages of one conversation in seq order", a single index range scan.
+-- PRIMARY KEY (conv_id, server_id) is the same shape as Scylla's ((conv_id, bucket), server_id):
+-- every read is "messages of one conversation in server_id order", a single index range scan.
 CREATE TABLE IF NOT EXISTS messages (
     conv_id       bigint      NOT NULL,
-    seq           bigint      NOT NULL,
+    server_id     bigint      NOT NULL,
     server_msg_id uuid        NOT NULL,
     sender_user   text        NOT NULL,
     sender_device text        NOT NULL,
@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS messages (
     body          text        NOT NULL,
     epoch         bigint      NOT NULL,  -- which Sequencer lease wrote this row (audit for fencing)
     created_at    timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (conv_id, seq)
+    PRIMARY KEY (conv_id, server_id)
 );
 
 -- The durable dedupe window (artifact node "Dedupe window"). A retry with the same
@@ -55,10 +55,24 @@ ON CONFLICT DO NOTHING;
 -- core died first. This plays the role of the artifact's Kafka topic msg.committed.
 CREATE TABLE IF NOT EXISTS outbox (
     conv_id    bigint      NOT NULL,
-    seq        bigint      NOT NULL,
+    server_id  bigint      NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (conv_id, seq)
+    PRIMARY KEY (conv_id, server_id)
 );
+
+-- Only for the old-schema upgrade test fixtures (testdata/001_init_pre_*.sql): v1 dev DBs are
+-- recreated, not migrated. Delete this block together with those fixtures.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'messages' AND column_name = 'seq') THEN
+        ALTER TABLE messages RENAME COLUMN seq TO server_id;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'outbox' AND column_name = 'seq') THEN
+        ALTER TABLE outbox RENAME COLUMN seq TO server_id;
+    END IF;
+END $$;
 
 -- Per-device sequence (ZL-M2). Lets the server refuse a message whose predecessor from the same
 -- device hasn't committed yet, so clients can pipeline sends without reordering. 0 = legacy.
@@ -113,8 +127,8 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id uuid;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment jsonb;
 CREATE INDEX IF NOT EXISTS messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
 
--- Recall (ZL-M4). A recall is a row of its own (kind 'recall', ref_seq = the recalled seq), so
--- it is ordered, deduped and fanned out like any message. The original keeps its seq and
+-- Recall (ZL-M4). A recall is a row of its own (kind 'recall', ref_seq = the recalled server_id), so
+-- it is ordered, deduped and fanned out like any message. The original keeps its server_id and
 -- server_msg_id but loses body and attachment; recalled_at says it happened.
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS kind        text        NOT NULL DEFAULT 'msg';
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS ref_seq     bigint;
@@ -130,7 +144,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS messages_recall_once
 -- whole outbox. GENERATED: nothing can write a part that disagrees with conv_id.
 ALTER TABLE outbox ADD COLUMN IF NOT EXISTS part smallint
     GENERATED ALWAYS AS ((conv_id % 16)::smallint) STORED;
-CREATE INDEX IF NOT EXISTS outbox_part ON outbox (part, conv_id, seq);
+CREATE INDEX IF NOT EXISTS outbox_part ON outbox (part, conv_id, server_id);
 
 -- Sweeper index (ZL-M6, audit P7). ClaimStale filters and orders by next_try every second on
 -- every core; without an index that is a full scan of outbox, cheap while it is tiny but not
@@ -420,7 +434,7 @@ DO $$ BEGIN
     END IF;
 END $$;
 
--- The membership half of registration and the 1,000-member cap. Membership rows come from raw
+-- The membership half of registration and the member cap (50 since v1, spec §8.13; was 1,000). Membership rows come from raw
 -- SQL (internal/load, internal/sim, tests), not from one Go path, so the rule lives where every
 -- insert passes. A BEFORE row trigger registers the user, the conversation and its counter (which
 -- is what lets the FKs above hold), then enforces the cap:
@@ -429,7 +443,7 @@ END $$;
 --     (store.register does the same), so the two can't deadlock on each other.
 --   - active members OTHER than this row are counted, so re-saving an active member, or the seed
 --     INSERT ... ON CONFLICT DO NOTHING that reruns on every migrate, never trips the cap.
---   - at 1,000 the insert (or the un-leave UPDATE) fails with check_violation / 'group_full'.
+--   - at 50 the insert (or the un-leave UPDATE) fails with check_violation / 'group_full'.
 -- One function and one trigger, not two: Postgres fires same-event triggers in name order, and the
 -- cap needs the conversation row to exist, so registration and the cap must be in one body.
 -- On UPDATE the three inserts are no-ops (the rows exist) and only a re-activation is counted.
@@ -446,7 +460,7 @@ BEGIN
     IF NEW.left_at IS NULL THEN
         PERFORM 1 FROM conversations WHERE conv_id = NEW.conv_id FOR UPDATE;
         IF (SELECT count(*) FROM conv_members
-            WHERE conv_id = NEW.conv_id AND user_id <> NEW.user_id AND left_at IS NULL) >= 1000 THEN
+            WHERE conv_id = NEW.conv_id AND user_id <> NEW.user_id AND left_at IS NULL) >= 50 THEN
             RAISE EXCEPTION 'group_full' USING ERRCODE = 'check_violation';
         END IF;
     END IF;
@@ -509,7 +523,7 @@ CREATE TABLE IF NOT EXISTS message_reactions (
     react_id    uuid        NOT NULL,
     created_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (conv_id, message_seq, user_id, react_key),
-    FOREIGN KEY (conv_id, message_seq) REFERENCES messages (conv_id, seq),
+    FOREIGN KEY (conv_id, message_seq) REFERENCES messages (conv_id, server_id),
     FOREIGN KEY (react_id, react_key)  REFERENCES reacts (react_id, react_key)
 );
 -- Serves "count per react" for a message and "who reacted with this, oldest first" pages; the
@@ -553,7 +567,7 @@ CREATE TABLE IF NOT EXISTS observation_events (
     is_noop           boolean     NOT NULL DEFAULT false,
     created_at        timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (conv_id, event_seq),
-    FOREIGN KEY (conv_id, message_seq)     REFERENCES messages (conv_id, seq),
+    FOREIGN KEY (conv_id, message_seq)     REFERENCES messages (conv_id, server_id),
     FOREIGN KEY (actor_user, actor_device) REFERENCES devices (user_id, device_id),
     FOREIGN KEY (react_id, react_key)      REFERENCES reacts (react_id, react_key),
     CHECK (kind <> 'message_created'
@@ -581,7 +595,7 @@ CREATE INDEX IF NOT EXISTS observation_events_usage
     ON observation_events (actor_user, react_key) WHERE kind = 'reaction_added' AND NOT is_noop;
 
 -- Backfill: every message (recall rows included) without a message_created event gets one,
--- numbered AFTER the conversation's current highest event_seq (0 if it has none), in seq order.
+-- numbered AFTER the conversation's current highest event_seq (0 if it has none), in server_id order.
 -- Numbering from the current max, not from 1, is what makes a rerun safe: an old binary may have
 -- written event-less messages into a conversation that already has events, and numbering from 1
 -- would collide with them. The max subquery sees the statement's snapshot, so all rows of one
@@ -589,11 +603,11 @@ CREATE INDEX IF NOT EXISTS observation_events_usage
 INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device, client_event_id)
 SELECT m.conv_id,
        COALESCE((SELECT max(e.event_seq) FROM observation_events e WHERE e.conv_id = m.conv_id), 0)
-           + row_number() OVER (PARTITION BY m.conv_id ORDER BY m.seq),
-       'message_created', m.seq, m.sender_user, m.sender_device, m.client_msg_id
+           + row_number() OVER (PARTITION BY m.conv_id ORDER BY m.server_id),
+       'message_created', m.server_id, m.sender_user, m.sender_device, m.client_msg_id
 FROM messages m
 WHERE NOT EXISTS (SELECT 1 FROM observation_events e
-                  WHERE e.conv_id = m.conv_id AND e.message_seq = m.seq AND e.kind = 'message_created')
+                  WHERE e.conv_id = m.conv_id AND e.message_seq = m.server_id AND e.kind = 'message_created')
 ON CONFLICT DO NOTHING;
 
 -- Then raise each counter to one past its conversation's highest event_seq. It only ever moves
@@ -606,7 +620,7 @@ ON CONFLICT (conv_id) DO UPDATE
     WHERE conv_event_counter.next_event_seq < EXCLUDED.next_event_seq;
 
 -- Outbox re-key and lease (ZL-M9, RC-7). A reaction on message 5 must not collide with message 5's
--- own pending row, so the outbox is keyed by the EVENT, not the message. `seq` stays NOT NULL and
+-- own pending row, so the outbox is keyed by the EVENT, not the message. `server_id` stays NOT NULL and
 -- still names the message the event is about (ClaimStale joins messages on it).
 ALTER TABLE outbox ADD COLUMN IF NOT EXISTS event_seq    bigint;
 -- A lease replaces the old long claim transaction: locked_until says "a sweeper owns this row until
@@ -620,7 +634,7 @@ ALTER TABLE outbox ADD COLUMN IF NOT EXISTS last_error   text NOT NULL DEFAULT '
 UPDATE outbox o SET event_seq = e.event_seq
   FROM observation_events e
  WHERE o.event_seq IS NULL
-   AND e.conv_id = o.conv_id AND e.message_seq = o.seq AND e.kind = 'message_created';
+   AND e.conv_id = o.conv_id AND e.message_seq = o.server_id AND e.kind = 'message_created';
 
 -- Switch the key once. The guard reads the CURRENT primary key columns, so a rerun (key already
 -- (conv_id, event_seq)) does nothing. The constraint is dropped by looked-up name, not by a
@@ -628,7 +642,7 @@ UPDATE outbox o SET event_seq = e.event_seq
 DO $$
 DECLARE pk text;
 BEGIN
-    IF (SELECT array_agg(a.attname ORDER BY a.attname) = ARRAY['conv_id', 'seq']::name[]
+    IF (SELECT array_agg(a.attname ORDER BY a.attname) = ARRAY['conv_id', 'server_id']::name[]
           FROM pg_index i
           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
          WHERE i.indrelid = 'outbox'::regclass AND i.indisprimary) THEN
@@ -798,3 +812,40 @@ DO $$ BEGIN
             CHECK (effect IS NULL OR (effect = 'big' AND kind = 'reaction_added'));
     END IF;
 END $$;
+
+-- v1 per-user update log (spec §6.1, §10 F2/F6/G1; Telegram-style pts). Every write a user must
+-- see (a message or recall in one of their conversations, their own READ, a membership change)
+-- takes the next pts in THAT USER's log, in the same transaction as the write, so a client that
+-- knows its pts can ask "what happened since?" (getDifference) and spot a gap in a push.
+--   - user_pts holds each user's last pts. pruned_upto is the highest pts deleted by retention
+--     (F6): a client below it is "too far behind"; a quiet account is never wiped.
+--   - user_updates is the log: one row per (user, write). A write of n items takes ONE range per
+--     user (pts_count = n, pts = the range end, F2b). No payload (F2d): getDifference joins the
+--     current state by (conv_id, server_id). server_id is NULL where there is no message (conv).
+--   - kinds: message, recall, read (my own READ, for my other devices), react, react_read,
+--     conv, member_add, member_remove (G1). Others' DELIVERED/READ receipts are not in the log
+--     (F2a): they are best-effort watermarks.
+--   - (conv_id, server_id, kind) finds a write's rows again: a duplicate SEND returns its pts, and
+--     (v1/1 Task 4, not yet) the outbox sweeper re-reads per-user pts for a redelivery.
+--   - Retention prunes by pts (F6), which the primary key serves; there is no created_at index.
+-- Lock order for every writer: sequencer mutex -> content rows -> conversations row (FOR SHARE by
+-- a send, FOR UPDATE by a member change, so membership can't change mid-send) -> user_pts rows
+-- sorted by user_id, LAST, just before COMMIT (postgres.appendUpdates).
+CREATE TABLE IF NOT EXISTS user_pts (
+    user_id     text   PRIMARY KEY,
+    pts         bigint NOT NULL DEFAULT 0,
+    pruned_upto bigint NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS user_updates (
+    user_id    text        NOT NULL,
+    pts        bigint      NOT NULL,
+    pts_count  int         NOT NULL CHECK (pts_count > 0),
+    kind       text        NOT NULL CHECK (kind IN ('message', 'recall', 'read', 'react', 'react_read',
+                                                    'conv', 'member_add', 'member_remove')),
+    conv_id    bigint      NOT NULL,
+    server_id  bigint,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, pts)
+);
+CREATE INDEX IF NOT EXISTS user_updates_write ON user_updates (conv_id, server_id, kind);

@@ -23,6 +23,9 @@ type SendResult struct {
 	ClientMsgID, ServerMsgID string
 	ConvID, Seq, TS          int64
 	EventSeq                 int64 // the message_created event (RF-1: a v4 client's cursor passes it)
+	// Pts and PtsCount (v5): where the message landed in the CALLER's update log; the sending
+	// device gets no push of its own message, so its ACK carries this. 0 if the log rows are gone.
+	Pts, PtsCount int64
 }
 
 // SendDeps are the collaborators of the SEND use case; every field is a port or the Sequencer.
@@ -129,8 +132,10 @@ func (s *SendService) Execute(ctx context.Context, cmd SendCommand) (SendResult,
 	}
 	// Fan out now, even for a duplicate: if the first attempt committed but its fan-out never ran
 	// (core crashed right after COMMIT), this retry is the only thing that will bump the
-	// receivers' inbox pointers (repeats are harmless: Bump is a max-merge, clients drop known seqs).
+	// receivers' inbox pointers and pushes their updates (repeats are harmless: Bump is a max-merge,
+	// the CS and the client drop a pts they already have).
 	s.d.Deliver.Schedule(ctx, msg)
+	own := msg.Pts[cmd.Caller.User]
 	return SendResult{ClientMsgID: m.ClientMsgID, ServerMsgID: msg.ServerMsgID,
-		ConvID: msg.ConvID, Seq: msg.Seq, TS: msg.TS, EventSeq: msg.EventSeq}, nil
+		ConvID: msg.ConvID, Seq: msg.ServerID, TS: msg.TS, EventSeq: msg.EventSeq, Pts: own.Pts, PtsCount: own.PtsCount}, nil
 }

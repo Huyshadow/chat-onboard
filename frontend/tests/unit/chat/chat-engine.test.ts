@@ -1,19 +1,21 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createEngine } from '../../../src/chat/adapters/server/engine';
 import type { SendStageFields } from '../../../src/chat/application/chat-engine';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
-import { parseInbound } from '../../../src/chat/adapters/server/protocol';
-import { DELIVERED_BATCH_MS } from '../../../src/chat/application/engine';
+import { IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
+import { fakeDifference, pushOf } from '../../helpers/memory-sync';
 
 const msg = (conv_id: number, seq: number, sender = 'alice') => ({
   conv_id,
-  seq,
+  server_id: seq,
   server_msg_id: `s-${conv_id}-${seq}`,
   sender,
   body: `m${seq}`,
   ts: 1_700_000_000_000 + seq,
 });
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
 function setup() {
   const sent: { type: number; payload: Record<string, unknown> }[] = [];
@@ -22,20 +24,24 @@ function setup() {
   const changed: number[] = [];
   const timers: { fn: () => void; ms: number; cancelled: boolean }[] = [];
   const stages: [string, string, SendStageFields][] = [];
+  const difference = fakeDifference();
   const engine = createEngine({
     stage: (entry, stage, fields) => stages.push([entry.clientMsgId, stage, fields]),
     user: 'bob',
     schedule: (fn, ms) => {
+      // The idle getDifference timer belongs to the receive side (engine.test.ts); these tests watch the send timers.
+      if (ms === IDLE_DIFFERENCE_MS) return () => undefined;
       const t = { fn, ms, cancelled: false };
       timers.push(t);
       return () => (t.cancelled = true);
     },
     random: () => 0.5,
     send: (type, payload) => sent.push({ type, payload: payload as Record<string, unknown> }),
-    persistMessage: (m) => persisted.push(m),
     persistState: () => undefined,
     changed: (c) => changed.push(c),
     phase: (p) => phases.push(p),
+    applyUpdates: async (page) => { persisted.push(...page.messages); },
+    difference: () => difference,
   });
   const types = () => sent.map((s) => s.type);
   const fire = () => {
@@ -44,144 +50,53 @@ function setup() {
   return { engine, sent, persisted, phases, changed, types, timers, fire, stages };
 }
 
+/** Connected: new messages go at once (D3); catch-up runs beside them. */
 function online(t: ReturnType<typeof setup>) {
   t.engine.onConnected();
-  t.engine.handle(FrameType.InboxResult, { items: [] });
   t.sent.length = 0;
 }
 
-describe('chat engine: connect and catch up', () => {
-  it('asks for the inbox, SYNCs only conversations behind, and goes online when all answers are in', () => {
-    const t = setup();
-    t.engine.onConnected();
-    expect(t.types()).toEqual([FrameType.Inbox]);
-    t.engine.handle(FrameType.InboxResult, {
-      items: [
-        { conv_id: 1, last_seq: 2, read_seq: 0, unread: 2 },
-        { conv_id: 2, last_seq: 0, read_seq: 0, unread: 0 },
-      ],
-    });
-    expect(t.sent.slice(1)).toEqual([{ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } }]);
-    expect(t.phases).toEqual(['syncing']);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: [msg(1, 1), msg(1, 2)] });
-    expect(t.engine.convs.get(1)!.cursor).toBe(2);
-    expect(t.phases).toEqual(['syncing', 'online']);
-  });
-
-  it('pages a long history 200 at a time, from the new cursor', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 250, read_seq: 0, unread: 250 }] });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: Array.from({ length: 200 }, (_, i) => msg(1, i + 1)) });
-    expect(t.sent.at(-1)).toEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 200 } });
-    expect(t.phases.at(-1)).toBe('syncing');
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: Array.from({ length: 50 }, (_, i) => msg(1, i + 201)) });
-    expect(t.engine.convs.get(1)!.cursor).toBe(250);
-    expect(t.phases.at(-1)).toBe('online');
-  });
-});
-
-describe('chat engine: DELIVER', () => {
-  it('stores the next message and advances the cursor', () => {
-    const t = setup();
-    online(t);
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    expect(t.engine.convs.get(1)!.cursor).toBe(1);
-    expect(t.sent).toEqual([]);
-    expect(t.changed).toContain(1);
-  });
-
-  it('keeps a message after a gap, holds the cursor, and SYNCs from the cursor once', () => {
-    const t = setup();
-    online(t);
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    t.engine.handle(FrameType.Deliver, msg(1, 4));
-    t.engine.handle(FrameType.Deliver, msg(1, 5));
-    expect(t.engine.convs.get(1)!.cursor).toBe(1);
-    expect(t.sent).toEqual([{ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 1 } }]);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: [msg(1, 2), msg(1, 3), msg(1, 4), msg(1, 5)] });
-    expect(t.engine.convs.get(1)!.cursor).toBe(5);
-    expect(t.persisted.map((m) => m.seq)).toEqual([1, 4, 5, 2, 3]);
-  });
-
-  it('drops a duplicate delivery without persisting or announcing it', () => {
-    const t = setup();
-    online(t);
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    t.changed.length = 0;
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    expect(t.persisted).toHaveLength(1);
-    expect(t.changed).toEqual([]);
-  });
-});
-
 describe('chat engine: reaction baseline', () => {
-  it('a delivered or synced message carries its reaction_revision as reactionRev; one without it has none', () => {
+  it('a pushed message carries its reaction_revision as reactionRev; one without it has none', async () => {
     const t = setup();
     online(t);
-    t.engine.handle(FrameType.Deliver, { ...msg(1, 1), reaction_revision: '4' });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: [{ ...msg(1, 2), reaction_revision: '9' }, msg(1, 3)] });
-    expect(t.persisted.map((m) => [m.seq, m.reactionRev])).toEqual([[1, 4], [2, 9], [3, undefined]]);
+    t.engine.handle(FrameType.MsgBatch, pushOf({ ...msg(1, 1), reaction_revision: '4' }));
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 2)));
+    await flush();
+    expect(t.persisted.map((m) => [m.serverId, m.reactionRev])).toEqual([[1, 4], [2, undefined]]);
   });
 
-  it('my own sent message, stored at its ACK, has no reactionRev (its played revision starts at 0)', () => {
+  it('my own sent message, stored at its ACK, has no reactionRev (its played revision starts at 0)', async () => {
     const t = setup();
     online(t);
     void t.engine.queueSend({ clientMsgId: 'c-1', convId: 1, body: 'hi', ts: 1 });
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'c-1', server_msg_id: 's', conv_id: 1, seq: 1, ts: 5 });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'c-1', server_msg_id: 's', conv_id: 1, server_id: 1, ts: 5, pts: 1, pts_count: 1 });
+    await flush();
     expect(t.persisted).toHaveLength(1);
     expect(t.persisted[0]).not.toHaveProperty('reactionRev');
-  });
-});
-
-describe('chat engine: memory above a hole', () => {
-  it('holds at most the seqs above a hole in memory and drops them once the cursor passes', () => {
-    const t = setup();
-    t.engine.handle(FrameType.Deliver, msg(1, 3));
-    t.engine.handle(FrameType.Deliver, msg(1, 4));
-    const beforeSync = t.engine.convs.get(1)!;
-    expect(beforeSync.cursor).toBe(0);
-    expect([...beforeSync.above].sort()).toEqual([3, 4]);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 1), msg(1, 2)] });
-    expect(beforeSync.cursor).toBe(0);
-    const afterSync = t.engine.convs.get(1)!;
-    expect(afterSync.cursor).toBe(4);
-    expect(afterSync.above.size).toBe(0);
-    expect(t.persisted.map((m) => m.seq)).toEqual([3, 4, 1, 2]);
   });
 });
 
 describe('chat engine: sending', () => {
   const entry = { clientMsgId: 'c-1', convId: 1, body: 'hi', ts: 1 };
 
-  it('sends at once when online and stores its own message at the ACKed seq', () => {
+  it('sends at once when online and stores its own message at the ACKed seq', async () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(entry);
     expect(t.sent).toEqual([{ type: FrameType.Send, payload: { conv_id: 1, client_msg_id: 'c-1', body: 'hi', dev_seq: 1, inc: expect.any(String) } }]);
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'c-1', server_msg_id: 's', conv_id: 1, seq: 1, ts: 5 });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'c-1', server_msg_id: 's', conv_id: 1, server_id: 1, ts: 5, pts: 1, pts_count: 1 });
+    await flush();
     expect(t.engine.outbox.size).toBe(0);
-    expect(t.persisted).toMatchObject([{ seq: 1, sender: 'bob', body: 'hi', clientMsgId: 'c-1' }]);
+    expect(t.persisted).toMatchObject([{ serverId: 1, sender: 'bob', body: 'hi', clientMsgId: 'c-1' }]);
   });
 
-  it('an ACK beyond the cursor triggers a SYNC for what it skipped', () => {
-    const t = setup();
-    online(t);
-    void t.engine.queueSend(entry);
-    t.sent.length = 0;
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'c-1', server_msg_id: 's', conv_id: 1, seq: 3, ts: 5 });
-    expect(t.sent).toEqual([{ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 0 } }]);
-  });
-
-  it('holds a message queued offline and resends it only after catching up', () => {
+  it('holds a message queued offline and sends it on connect, beside catch-up (D3)', () => {
     const t = setup();
     void t.engine.queueSend(entry);
     expect(t.sent).toEqual([]);
     t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 1, read_seq: 0, unread: 1 }] });
-    expect(t.types()).toEqual([FrameType.Inbox, FrameType.Sync]);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: [msg(1, 1)] });
-    expect(t.types()).toEqual([FrameType.Inbox, FrameType.Sync, FrameType.Send]);
+    expect(t.types()).toEqual([FrameType.Send]);
   });
 
   it('marks an entry failed on forbidden', () => {
@@ -199,17 +114,17 @@ describe('chat engine: sending', () => {
     t.engine.onDisconnected();
     t.sent.length = 0;
     t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [] });
     expect(t.sent.filter((s) => s.type === FrameType.Send).map((s) => s.payload.client_msg_id)).toEqual(['c-1']);
   });
 });
 
 describe('chat engine: read', () => {
-  it('moves the read seq up to the cursor, sends READ once, never moves it down', () => {
+  it('moves the read seq up to the committed synced_id, sends READ once, never moves it down', async () => {
     const t = setup();
     online(t);
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    t.engine.handle(FrameType.Deliver, msg(1, 2));
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 1)));
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 2)));
+    await flush();
     t.sent.length = 0;
     expect(t.engine.markRead(1)).toBe(2);
     expect(t.engine.markRead(1)).toBe(2);
@@ -224,10 +139,11 @@ describe('chat engine: parallel send (dev_seq within one incarnation)', () => {
   const other = { clientMsgId: 'o', convId: 2, body: 'O', ts: 4 };
   const sendFrames = (t: ReturnType<typeof setup>) => t.sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload);
   const sends = (t: ReturnType<typeof setup>) => sendFrames(t).map((p) => `${String(p.client_msg_id)}#${String(p.dev_seq)}`);
+  // pts = seq: one conversation, so my log and its server_ids count together here.
   const ack = (t: ReturnType<typeof setup>, id: string, conv: number, seq: number) =>
-    t.engine.handle(FrameType.Ack, { client_msg_id: id, server_msg_id: `s${seq}`, conv_id: conv, seq, ts: seq });
+    t.engine.handle(FrameType.Ack, { client_msg_id: id, server_msg_id: `s${seq}`, conv_id: conv, server_id: seq, ts: seq, pts: seq, pts_count: 1 });
 
-  it('sends every queued message of a conversation at once, numbered 1, 2, 3 within one incarnation', () => {
+  it('sends every queued message of a conversation at once, numbered 1, 2, 3 within one incarnation', async () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(a);
@@ -240,6 +156,7 @@ describe('chat engine: parallel send (dev_seq within one incarnation)', () => {
     ack(t, 'a', 1, 1);
     ack(t, 'b', 1, 2);
     ack(t, 'c', 1, 3);
+    await flush();
     expect(t.persisted.map((m) => m.body)).toEqual(['A', 'B', 'C']);
   });
 
@@ -252,7 +169,7 @@ describe('chat engine: parallel send (dev_seq within one incarnation)', () => {
     expect(sends(t)).toEqual(['a#1', 'b#2', 'o#1']);
   });
 
-  it('on ERROR retry resends the whole window in order after one jittered delay, same ids and numbers (go-back-N)', () => {
+  it('on ERROR retry resends the whole window in order after one jittered delay, same ids and numbers (go-back-N)', async () => {
     const t = setup();
     online(t);
     void t.engine.queueSend(a);
@@ -265,6 +182,8 @@ describe('chat engine: parallel send (dev_seq within one incarnation)', () => {
     expect(sends(t)).toEqual(['a#1', 'b#2', 'a#1', 'b#2']);
     ack(t, 'a', 1, 1);
     ack(t, 'b', 1, 2);
+    // Each row leaves the outbox once its own update (the ACK's pts) is saved.
+    await flush();
     expect(t.engine.outbox.size).toBe(0);
   });
 
@@ -315,7 +234,6 @@ describe('chat engine: parallel send (dev_seq within one incarnation)', () => {
     expect(sends(t)).toEqual(['a#1', 'b#2']);
     t.sent.length = 0;
     t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [] });
     expect(sends(t)).toEqual(['a#1', 'b#2']);
   });
 
@@ -344,15 +262,16 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
         sent.push({ type, payload: payload as Record<string, unknown> });
         if (type === FrameType.Send) log.push(`send ${String((payload as { client_msg_id: string }).client_msg_id)}`);
       },
-      persistMessage: () => undefined, phase: () => undefined,
+      phase: () => undefined,
       changed: (c) => log.push(`draw ${c}`),
       persistState: () => { log.push('save'); return new Promise<boolean>((resolve) => saves.push(resolve)); },
+      applyUpdates: async () => undefined,
+      difference: () => null,
     });
     const sendIds = () => sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload.client_msg_id);
     // Going online saves too; those saves are not the ones a test finishes.
     const goOnline = () => {
       engine.onConnected();
-      engine.handle(FrameType.InboxResult, { items: [] });
       for (const save of saves.splice(0)) save(true);
       log.length = 0;
     };
@@ -380,7 +299,8 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
     expect(t.sendIds()).toEqual(['a']);
     expect(t.engine.outbox.get('a')?.state).toBe('pending');
     expect(t.engine.notSaved('a')).toBe(true);
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'a', server_msg_id: 's1', conv_id: 1, seq: 1, ts: 1 });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'a', server_msg_id: 's1', conv_id: 1, server_id: 1, ts: 1, pts: 1, pts_count: 1 });
+    await flush();
     expect(t.engine.outbox.has('a')).toBe(false);
     expect(t.engine.notSaved('a')).toBe(false);
     expect(t.engine.convs.get(1)?.cursor).toBe(1);
@@ -445,110 +365,23 @@ describe('chat engine: send before the outbox save (proposal, send flow and case
 describe('chat engine: review fixes', () => {
   const sends = (t: ReturnType<typeof setup>) => t.sent.filter((f) => f.type === FrameType.Send).map((f) => f.payload.client_msg_id);
 
-  it('a ref-less ERROR during catch-up (a failed SYNC or INBOX) restarts catch-up after a backoff', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 2, read_seq: 0, unread: 2 }] });
-    t.sent.length = 0;
-    t.engine.handle(FrameType.Error, { code: 'retry' });
-    expect(t.sent).toEqual([]);
-    expect(t.timers).toHaveLength(1);
-    t.fire();
-    expect(t.types()).toEqual([FrameType.Inbox]);
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 2, read_seq: 0, unread: 2 }] });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: [msg(1, 1), msg(1, 2)] });
-    expect(t.phases.at(-1)).toBe('online');
-  });
-
-  it('a forbidden SYNC (ERROR with conv_id, no ref) ends that conversation\'s catch-up instead of restarting it for ever', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, {
-      items: [
-        { conv_id: 1, last_seq: 3, read_seq: 0, unread: 3 },
-        { conv_id: 2, last_seq: 1, read_seq: 0, unread: 1 },
-      ],
-    });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 2, from_seq: 0, messages: [msg(2, 1)] });
-    t.sent.length = 0;
-    const frame = parseInbound(FrameType.Error, { code: 'forbidden', message: '', conv_id: 1 });
-    if (frame === null || frame === 'invalid') throw new Error('the real ERROR frame must parse');
-    t.engine.handle(...frame);
-    // No catch-up retry: the one timer is the DELIVERED batch for conversation 2's message.
-    expect(t.timers.map((x) => x.ms)).toEqual([DELIVERED_BATCH_MS]);
-    expect(t.sent).toEqual([]);
-    expect(t.phases.at(-1)).toBe('online');
-  });
-
-  it('a forbidden SYNC leaves the outbox alone: B resends once caught up, A\'s refused SEND fails for good', () => {
-    const t = setup();
-    t.engine.onConnected();
-    void t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'A', ts: 1 });
-    void t.engine.queueSend({ clientMsgId: 'b', convId: 2, body: 'B', ts: 2 });
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 3, read_seq: 0, unread: 3 }] });
-    expect(sends(t)).toEqual([]);
-    t.engine.handle(FrameType.Error, { code: 'forbidden', conv_id: 1 });
-    expect(t.timers).toEqual([]);
-    expect(t.phases.at(-1)).toBe('online');
-    expect(sends(t).sort()).toEqual(['a', 'b']);
-    t.engine.handle(FrameType.Error, { code: 'forbidden', ref: 'a' });
-    expect(t.engine.outbox.get('a')?.state).toBe('failed');
-    expect(t.timers).toEqual([]);
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'b', server_msg_id: 's', conv_id: 2, seq: 1, ts: 5 });
-    expect(sends(t).sort()).toEqual(['a', 'b']);
-    expect(t.engine.outbox.has('b')).toBe(false);
-  });
-
-  it('a retry SYNC error that names its conversation still restarts catch-up', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 2, read_seq: 0, unread: 2 }] });
-    t.engine.handle(FrameType.Error, { code: 'retry', conv_id: 1 });
-    expect(t.timers).toHaveLength(1);
-    expect(t.phases.at(-1)).toBe('syncing');
-  });
-
-  it('coalesces simultaneous catch-up failures into one retry round', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: Array.from({ length: 8 }, (_, i) => ({ conv_id: i + 1, last_seq: 1, read_seq: 0, unread: 1 })) });
-    for (let i = 0; i < 8; i++) t.engine.handle(FrameType.Error, { code: 'retry', conv_id: i + 1 });
-    expect(t.timers.filter((x) => !x.cancelled).map((x) => x.ms)).toEqual([500]);
-    t.sent.length = 0;
-    t.fire();
-    expect(t.types()).toEqual([FrameType.Inbox]);
-  });
-
-  it('starts the catch-up retry budget over after a page makes progress', () => {
-    const t = setup();
-    t.engine.onConnected();
-    const items = [{ conv_id: 1, last_seq: 2, read_seq: 0, unread: 2 }];
-    for (let i = 0; i < 4; i++) {
-      t.engine.handle(FrameType.InboxResult, { items });
-      t.engine.handle(FrameType.Error, { code: 'retry', conv_id: 1 });
-      t.fire();
-    }
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 1)] });
-    t.engine.handle(FrameType.Error, { code: 'retry', conv_id: 1 });
-    expect(t.timers.at(-1)?.ms).toBe(500);
-  });
-
-  it('a ref-less ERROR while online (a failed READ) does not disturb anything', () => {
+  it('a ref-less ERROR while online (a failed READ) does not disturb anything', async () => {
     const t = setup();
     online(t);
+    await flush();
     t.engine.handle(FrameType.Error, { code: 'retry' });
     expect(t.timers).toEqual([]);
     expect(t.phases.at(-1)).toBe('online');
   });
 
-  it('a retry timer that fires during a gap resync does not wedge the conversation', () => {
+  it('a send retry timer that fires while a pushed gap waits does not wedge the conversation', async () => {
     const t = setup();
     online(t);
     void t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'A', ts: 1 });
     t.engine.handle(FrameType.Error, { code: 'retry', ref: 'a' });
-    t.engine.handle(FrameType.Deliver, msg(1, 3));
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 3)));
+    await flush();
     t.fire();
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: [msg(1, 1), msg(1, 2), msg(1, 3)] });
     expect(sends(t)).toEqual(['a', 'a']);
   });
 
@@ -562,15 +395,18 @@ describe('chat engine: review fixes', () => {
     expect(t.engine.outbox.size).toBe(1);
   });
 
-  it('its own messages are read: an ACK and a DELIVER from its other device move readSeq up', () => {
+  it('its own messages are read: an ACK and a push from its other device move readSeq up', async () => {
     const t = setup();
     online(t);
     void t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'A', ts: 1 });
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'a', server_msg_id: 's1', conv_id: 1, seq: 1, ts: 1 });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'a', server_msg_id: 's1', conv_id: 1, server_id: 1, ts: 1, pts: 1, pts_count: 1 });
+    await flush();
     expect(t.engine.convs.get(1)!.readSeq).toBe(1);
-    t.engine.handle(FrameType.Deliver, { ...msg(1, 2), sender: 'bob' });
+    t.engine.handle(FrameType.MsgBatch, pushOf({ ...msg(1, 2), sender: 'bob' }));
+    await flush();
     expect(t.engine.convs.get(1)!.readSeq).toBe(2);
-    t.engine.handle(FrameType.Deliver, msg(1, 3));
+    t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 3)));
+    await flush();
     expect(t.engine.convs.get(1)!.readSeq).toBe(2);
   });
 });
@@ -580,7 +416,7 @@ describe('send stages', () => {
     const t = setup();
     online(t);
     await t.engine.queueSend({ clientMsgId: 'a', convId: 1, body: 'hi', ts: 1 });
-    t.engine.handle(FrameType.Ack, { client_msg_id: 'a', server_msg_id: 's', conv_id: 1, seq: 7, ts: 2 });
+    t.engine.handle(FrameType.Ack, { client_msg_id: 'a', server_msg_id: 's', conv_id: 1, server_id: 7, ts: 2 });
     expect(t.stages).toEqual([
       ['a', 'transmit', { convId: 1, attempt: 0 }],
       ['a', 'saved', { convId: 1 }],
@@ -613,225 +449,5 @@ describe('send stages', () => {
       ['a', 'failed', { convId: 1, code: 'forbidden' }],
       ['b', 'transmit', { convId: 1, attempt: 0 }],
     ]);
-  });
-});
-
-describe('chat engine: holes in the server Log (C1)', () => {
-  const page = (conv: number, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => msg(conv, from + i));
-
-  it('skips a hole when a SYNC page answering the current cursor starts past cursor+1', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 300, read_seq: 0, unread: 300 }] });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: page(1, 1, 10) });
-    expect(t.engine.convs.get(1)!.cursor).toBe(10);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 10, messages: page(1, 12, 211) });
-    expect(t.engine.convs.get(1)!.cursor).toBe(211);
-    expect(t.sent.at(-1)).toEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 211 } });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 211, messages: page(1, 212, 300) });
-    expect(t.engine.convs.get(1)!.cursor).toBe(300);
-    expect(t.phases.at(-1)).toBe('online');
-  });
-
-  it('a SyncResult that skips a proven-absent hole persists state, so a reload lists the rows above it', () => {
-    const persistState = vi.fn();
-    const engine = createEngine({
-      user: 'bob',
-      send: () => undefined,
-      persistMessage: () => undefined,
-      persistState,
-      changed: () => undefined,
-      phase: () => undefined,
-    });
-    engine.onConnected();
-    engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 5, read_seq: 0, unread: 5 }] });
-    persistState.mockClear();
-    engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 4), msg(1, 5)] });
-    expect(persistState).toHaveBeenCalled();
-  });
-
-  it('a contiguous SyncResult page adds no persistState call', () => {
-    const persistState = vi.fn();
-    const engine = createEngine({
-      user: 'bob',
-      send: () => undefined,
-      persistMessage: () => undefined,
-      persistState,
-      changed: () => undefined,
-      phase: () => undefined,
-    });
-    engine.onConnected();
-    engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 5, read_seq: 0, unread: 5 }] });
-    persistState.mockClear();
-    engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 1), msg(1, 2)] });
-    expect(persistState).not.toHaveBeenCalled();
-  });
-
-  it('reports the skipped range', () => {
-    const skipped: [number, number, number][] = [];
-    const engine = createEngine({
-      user: 'bob',
-      send: () => undefined,
-      persistMessage: () => undefined,
-      persistState: () => undefined,
-      changed: () => undefined,
-      phase: () => undefined,
-      skipped: (convId, from, to) => skipped.push([convId, from, to]),
-    });
-    engine.onConnected();
-    engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 5, read_seq: 0, unread: 5 }] });
-    engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 4), msg(1, 5)] });
-    expect(skipped).toEqual([[1, 1, 3]]);
-  });
-
-  it('a page answering the current cursor is a contiguous slice of the Log, so holes inside it are skipped too', () => {
-    const skipped: [number, number, number][] = [];
-    const sent: number[] = [];
-    const engine = createEngine({
-      user: 'bob',
-      send: (type) => void sent.push(type),
-      persistMessage: () => undefined,
-      persistState: () => undefined,
-      changed: () => undefined,
-      phase: () => undefined,
-      skipped: (convId, from, to) => skipped.push([convId, from, to]),
-    });
-    engine.onConnected();
-    engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 9, read_seq: 0, unread: 9 }] });
-    engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 1), msg(1, 2), msg(1, 5), msg(1, 9)] });
-    expect(engine.convs.get(1)!.cursor).toBe(9);
-    expect(skipped).toEqual([
-      [1, 3, 4],
-      [1, 6, 8],
-    ]);
-    expect(sent.filter((t) => t === FrameType.Sync)).toHaveLength(1);
-  });
-
-  it('sweeps messages already held above the hole once it is skipped', () => {
-    const t = setup();
-    online(t);
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    t.engine.handle(FrameType.Deliver, msg(1, 3));
-    t.engine.handle(FrameType.Deliver, msg(1, 4));
-    expect(t.engine.convs.get(1)!.cursor).toBe(1);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 1, messages: [msg(1, 3), msg(1, 4)] });
-    expect(t.engine.convs.get(1)!.cursor).toBe(4);
-    expect(t.persisted.map((m) => m.seq)).toEqual([1, 3, 4]);
-  });
-
-  it('does not skip on a stale answer to an older cursor', () => {
-    const t = setup();
-    online(t);
-    t.engine.handle(FrameType.Deliver, msg(1, 1));
-    t.engine.handle(FrameType.Deliver, msg(1, 5));
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [msg(1, 3)] });
-    expect(t.engine.convs.get(1)!.cursor).toBe(1);
-  });
-
-  it('does not skip when the server does not echo from_seq', () => {
-    const t = setup();
-    online(t);
-    t.engine.handle(FrameType.Deliver, msg(1, 3));
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: [msg(1, 3)] });
-    expect(t.engine.convs.get(1)!.cursor).toBe(0);
-  });
-
-  it('a full page that moves nothing is not asked for again', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 500, read_seq: 0, unread: 500 }] });
-    const syncs = () => t.sent.filter((s) => s.type === FrameType.Sync).length;
-    const before = syncs();
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, messages: page(1, 2, 201) });
-    expect(t.engine.convs.get(1)!.cursor).toBe(0);
-    expect(syncs()).toBe(before);
-    expect(t.phases.at(-1)).toBe('online');
-  });
-
-  it('asks again after a short page that made progress while newer seqs are known', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 20, read_seq: 0, unread: 20 }] });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: page(1, 1, 5) });
-    expect(t.sent.at(-1)).toEqual({ type: FrameType.Sync, payload: { conv_id: 1, from_seq: 5 } });
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 5, messages: [] });
-    expect(t.sent.filter((s) => s.type === FrameType.Sync)).toHaveLength(2);
-    expect(t.phases.at(-1)).toBe('online');
-  });
-
-  it('terminates on a server that keeps answering with a hole it never fills', () => {
-    const t = setup();
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 1000, read_seq: 0, unread: 1000 }] });
-    let rounds = 0;
-    while (rounds < 50) {
-      const last = t.sent.at(-1);
-      if (last?.type !== FrameType.Sync) break;
-      const from = last.payload.from_seq as number;
-      t.sent.length = 0;
-      rounds += 1;
-      const start = from + 3;
-      t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: from, messages: start > 1000 ? [] : page(1, start, Math.min(1000, start + 199)) });
-    }
-    expect(rounds).toBeLessThan(50);
-    expect(t.engine.convs.get(1)!.cursor).toBe(1000);
-  });
-});
-
-describe('chat engine: read receipts made offline (C3)', () => {
-  it('sends READ after reconnecting for a conversation read past what the server knows', () => {
-    const t = setup();
-    online(t);
-    for (let s = 1; s <= 40; s++) t.engine.handle(FrameType.Deliver, msg(1, s));
-    t.engine.onDisconnected();
-    t.sent.length = 0;
-    expect(t.engine.markRead(1)).toBe(40);
-    expect(t.sent).toEqual([]);
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 40, read_seq: 30, unread: 10 }] });
-    expect(t.sent).toContainEqual({ type: FrameType.Read, payload: { conv_id: 1, up_to_seq: 40 } });
-  });
-
-  it('holds those READs until catch-up is done, so a refused READ cannot restart it (final review #4)', () => {
-    const t = setup();
-    online(t);
-    for (let s = 1; s <= 5; s++) t.engine.handle(FrameType.Deliver, msg(1, s));
-    t.engine.onDisconnected();
-    t.engine.markRead(1);
-    t.sent.length = 0;
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 7, read_seq: 2, unread: 5 }] });
-    expect(t.types()).toEqual([FrameType.Inbox, FrameType.Sync]);
-    t.engine.handle(FrameType.SyncResult, { conv_id: 1, from_seq: 5, messages: [msg(1, 6), msg(1, 7)] });
-    expect(t.sent.at(-1)).toEqual({ type: FrameType.Read, payload: { conv_id: 1, up_to_seq: 5 } });
-    expect(t.phases.at(-1)).toBe('online');
-  });
-
-  it('sends no READ when the server is already as far', () => {
-    const t = setup();
-    online(t);
-    for (let s = 1; s <= 3; s++) t.engine.handle(FrameType.Deliver, msg(1, s));
-    t.engine.markRead(1);
-    t.engine.onDisconnected();
-    t.sent.length = 0;
-    t.engine.onConnected();
-    t.engine.handle(FrameType.InboxResult, { items: [{ conv_id: 1, last_seq: 3, read_seq: 3, unread: 0 }] });
-    expect(t.types()).not.toContain(FrameType.Read);
-  });
-});
-
-describe('chat engine: event amplification (P3)', () => {
-  it('a reconnect announces only conversations that are new or whose INBOX row moved something', () => {
-    const t = setup();
-    t.engine.onConnected();
-    const items = Array.from({ length: 200 }, (_, i) => ({ conv_id: i + 1, last_seq: 0, read_seq: 0, unread: 0 }));
-    t.engine.handle(FrameType.InboxResult, { items });
-    expect(t.changed).toHaveLength(200);
-    t.engine.onDisconnected();
-    t.changed.length = 0;
-    t.engine.onConnected();
-    items[4] = { conv_id: 5, last_seq: 3, read_seq: 0, unread: 3 };
-    t.engine.handle(FrameType.InboxResult, { items: [...items, { conv_id: 201, last_seq: 0, read_seq: 0, unread: 0 }] });
-    expect(t.changed).toEqual([5, 201]);
   });
 });

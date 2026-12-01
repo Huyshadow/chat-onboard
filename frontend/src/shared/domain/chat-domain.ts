@@ -6,10 +6,11 @@ export interface ConvMeta {
   readSeq: number;
 }
 
-export interface ConvState extends Omit<ConvMeta, 'convId'> {
-  /** Highest contiguous stored seq; messages above a gap wait for history. */
-  above: Set<number>;
-}
+/**
+ * The window's view of a conversation (the pre-v1 `conv_state` columns the list and history queries read): `cursor` and
+ * `lastSeq` are the highest stored server_id, `readSeq` my read id. Sync progress is `synced_id` (SyncPage), not this.
+ */
+export type ConvState = Omit<ConvMeta, 'convId'>;
 
 export interface StoredAttachment {
   mediaId: string;
@@ -21,7 +22,7 @@ export interface StoredAttachment {
 
 export interface StoredMessage {
   convId: number;
-  seq: number;
+  serverId: number;
   serverMsgId: string;
   sender: string;
   body: string;
@@ -33,6 +34,50 @@ export interface StoredMessage {
    * stored copy uses it, as the baseline of `MessageReacts.playedRev`: reactions already there never play.
    */
   reactionRev?: number;
+  /** G5: the server had already recalled it (a history page): stored blank and marked recalled, never unread. */
+  recalled?: boolean;
+}
+
+/** One conversation of a too_far snapshot (F6): its head and my read id on the server. */
+export interface ConvHead {
+  convId: number;
+  lastServerId: number;
+  readId: number;
+  /** The last message's time (Unix ms, 0 when empty). */
+  lastTs?: number;
+}
+
+/**
+ * What one inbound page (a push, a getDifference page or an ACK) writes. Messages, `synced_id` per conversation and
+ * `pts` are saved in ONE transaction: if any write fails none of the three changes (spec F4).
+ */
+export interface SyncPage {
+  messages: StoredMessage[];
+  /** conv_id -> synced_id: the highest server_id with no gap below it. Never lowered by the store. */
+  syncedIds: Map<number, number>;
+  /** The stored pts is max(stored, page.pts), unless `snapshot` is set. */
+  pts: number;
+  /** A too_far snapshot after a server wipe: `pts` is written exactly as given, even lower. `synced_id` stays monotonic. */
+  snapshot?: boolean;
+  /**
+   * too_far (spec D2), with `snapshot`: every conversation the server lists. One whose head is past my synced_id loses its
+   * sent rows (and their reactions); its history_from goes back to NULL, its synced_id and view head become the head.
+   * Every listed conversation gets my read id and its unread count. Others, the outbox and drafts are kept.
+   */
+  heads?: ConvHead[];
+  /** conv_id -> my read id, raised (never lowered) in the same transaction: my own message is read (spec G6). */
+  readIds?: Map<number, number>;
+  /** Messages recalled (G5): their stored copy loses its body and attachment in the same transaction. */
+  recalls?: { convId: number; serverId: number }[];
+}
+
+/** One member's `conv_receipts` row. My own row holds my `readId`. `delivered` and `read` only go up. */
+export interface ReceiptRow {
+  convId: number;
+  userId: string;
+  deliveredId: number;
+  readId: number;
+  readAt: number | null;
 }
 
 export interface OutboxAttachment {

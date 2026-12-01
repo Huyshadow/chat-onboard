@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEngine } from '../../../src/chat/adapters/server/engine';
-import { FrameType } from '../../../src/chat/adapters/server/frame';
 import type { FromChat } from '../../../src/chat/adapters/port/port-protocol';
 import { createChatRuntime, STORE_RETRY_MS } from '../../../src/chat/runtime';
 import { createLogger } from '../../../src/platform/logger';
@@ -36,41 +35,41 @@ describe('realScheduler', () => {
 });
 
 describe('default timers', () => {
-  it('the engine restarts catch-up on a real timer when no scheduler is injected', () => {
-    const sent: number[] = [];
-    const engine = createEngine({
-      user: 'bob',
-      random: () => 0,
-      send: (type) => sent.push(type),
-      persistMessage: () => undefined,
-      persistState: () => undefined,
-      changed: () => undefined,
-      phase: () => undefined,
-    });
-    engine.onConnected();
-    expect(sent).toEqual([FrameType.Inbox]);
-    engine.handle(FrameType.Error, { code: 'retry' });
-    expect(sent).toEqual([FrameType.Inbox]);
-    vi.advanceTimersByTime(60_000);
-    expect(sent).toEqual([FrameType.Inbox, FrameType.Inbox]);
+  // The engine's getDifference retry: a retryable failure (503, timeout) waits a backoff on the real clock.
+  const unavailable = Object.assign(new Error('unavailable'), { kind: 'unavailable', retryable: true });
+  const engineWith = (asked: number[]) => createEngine({
+    user: 'bob',
+    // The first backoff is then 500 ms.
+    random: () => 0.5,
+    send: () => undefined,
+    persistState: () => undefined,
+    changed: () => undefined,
+    phase: () => undefined,
+    applyUpdates: async () => undefined,
+    difference: () => ({
+      getDifference: (pts) => { asked.push(pts); return Promise.reject(unavailable); },
+      reset: () => undefined,
+    }),
   });
 
-  it('the engine cancels a pending catch-up restart on a real timer when the connection drops', () => {
-    const sent: number[] = [];
-    const engine = createEngine({
-      user: 'bob',
-      random: () => 0,
-      send: (type) => sent.push(type),
-      persistMessage: () => undefined,
-      persistState: () => undefined,
-      changed: () => undefined,
-      phase: () => undefined,
-    });
+  it('the engine retries getDifference on a real timer when no scheduler is injected', async () => {
+    const asked: number[] = [];
+    const engine = engineWith(asked);
     engine.onConnected();
-    engine.handle(FrameType.Error, { code: 'retry' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked.length).toBeGreaterThan(1);
+  });
+
+  it('a getDifference retry that comes due after the connection dropped asks nothing', async () => {
+    const asked: number[] = [];
+    const engine = engineWith(asked);
+    engine.onConnected();
+    await vi.advanceTimersByTimeAsync(0);
     engine.onDisconnected();
-    vi.advanceTimersByTime(60_000);
-    expect(sent).toEqual([FrameType.Inbox]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toEqual([0]);
   });
 
   it('the chat runtime retries a store that will not open on a real timer when no scheduler is injected', async () => {

@@ -130,7 +130,7 @@ describe('indexeddb only', () => {
 
       const again = await openIndexedDbStore(deps(idb, 'chat-fence-append'));
       expect((await again.load()).convs.get(1)?.cursor).toBe(2);
-      expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.seq)).toEqual([1, 2]);
+      expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.serverId)).toEqual([1, 2]);
       again.close();
       holder.close();
       stale.close();
@@ -191,8 +191,46 @@ describe('indexeddb only', () => {
 
     // Nothing from the closed store reached the database.
     const again = await openIndexedDbStore(deps(idb, 'chat-closed'));
-    expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.seq)).toEqual([1]);
+    expect((await again.readHistory(1, { limit: 50 })).messages.map((m) => m.serverId)).toEqual([1]);
     expect([...(await again.load()).outbox.keys()]).toEqual(['401']);
     again.close();
+  });
+  it('applyUpdates: a throw inside the transaction leaves messages, synced_id and pts as they were', async () => {
+    const idb = new IDBFactory();
+    const store = await openIndexedDbStore(deps(idb, 'chat-apply-atomic'));
+    await store.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 3 });
+    // A function cannot be cloned into the store, so this put throws after every other write of the page was queued.
+    const poisoned = { ...msg(1, 3), body: () => 'x' } as unknown as ReturnType<typeof msg>;
+    await expect(store.applyUpdates({ messages: [msg(1, 2), poisoned], syncedIds: new Map([[1, 2], [2, 9]]), pts: 9 })).rejects.toBeDefined();
+    expect(await store.loadPts()).toBe(3);
+    expect([...(await store.loadSyncedIds())]).toEqual([[1, 1]]);
+    const raw = await openRaw(idb, 'chat-apply-atomic', CHAT_DB_VERSION);
+    const rows = await new Promise<{ serverId: number }[]>((resolve, reject) => {
+      const req = raw.transaction('messages').objectStore('messages').getAll();
+      req.onsuccess = () => resolve(req.result as { serverId: number }[]);
+      req.onerror = () => reject(req.error);
+    });
+    expect(rows.map((r) => r.serverId)).toEqual([1]);
+    raw.close();
+    // The store still works.
+    await store.applyUpdates({ messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 9 });
+    expect(await store.loadPts()).toBe(9);
+    store.close();
+  });
+
+  it('applyUpdates, saveServerOffset and the account row use the identity the store was opened with', async () => {
+    const idb = new IDBFactory();
+    const store = await openIndexedDbStore({ ...deps(idb, 'chat-account'), account: { userId: 'alice', deviceId: 'web-1' } });
+    await store.saveServerOffset(-30);
+    await store.applyUpdates({ messages: [], syncedIds: new Map(), pts: 2 });
+    const raw = await openRaw(idb, 'chat-account', CHAT_DB_VERSION);
+    const rows = await new Promise<unknown[]>((resolve, reject) => {
+      const req = raw.transaction('accountStore').objectStore('accountStore').getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    expect(rows).toEqual([{ userId: 'alice', deviceId: 'web-1', pts: 2, serverOffset: -30 }]);
+    raw.close();
+    store.close();
   });
 });

@@ -19,22 +19,26 @@ import (
 // Session is one connected device of a user and the CS node holding its socket.
 type Session struct{ User, Device, Node string }
 
-// Target is one device a CS node should write a frame to.
-type Target struct{ User, Device string }
+// Target is one device a CS node should write a frame to. For a message, Update is the message as
+// an entry of THAT user's log (spec §6.1: each member has their own pts), which the CS pushes in a
+// MSG_BATCH. It is zero for a receipt or a react event.
+type Target struct {
+	User, Device string
+	Update       chat.Update
+}
 
 // Members answers "who is in this conversation?". The membership cache implements it.
 type Members interface {
 	Members(ctx context.Context, conv int64) ([]string, error)
 }
 
-// Recipients is the user-keyed state fan-out touches: inbox pointers, the sender's read cursor
-// and the session registry.
+// Recipients is the user-keyed state fan-out touches: the sender's read cursor and the session
+// registry. (Per-user inbox pointers were dropped in v1/1, review M3: nothing read them.)
 //
-// BumpAndLocate does three things in ONE round trip: it bumps every user's inbox pointer for m
-// (conversation m.ConvID, seq m.Seq, time m.TS), moves the sender's read cursor to m.Seq (you
-// have read your own message; without this your sends count as unread on your other devices),
-// and looks up every user's sessions. Splitting it into three calls would turn two round trips
-// into four, which is the audit P1 regression this shape exists to prevent.
+// BumpAndLocate does both in ONE round trip: it moves the sender's read cursor to m.Seq (you
+// have read your own message; without this your sends count as unread on your other devices)
+// and looks up every user's sessions. Splitting it would add a round trip, which is the audit
+// P1 regression this shape exists to prevent.
 //
 // Both methods return what they found AND the joined errors of the commands that failed: one
 // broken member must not stop delivery to the other 199, so a caller delivers to the sessions

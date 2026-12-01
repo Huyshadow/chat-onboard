@@ -10,7 +10,7 @@
 //   - Real clients. Every simulated user is a v2 socket on a CS, with HELLO, PINGs, resends on
 //     "retry"/"rate_limited" and reconnects, so the load takes the same path as zcli's.
 //   - Correctness under load. Every ACKed message must reach every other member of its
-//     conversation (live DELIVER, or a SYNC afterwards) and be in Postgres. Speed that loses
+//     conversation (a live MSG_BATCH push, or GET /history afterwards) and be in Postgres. Speed that loses
 //     messages is not a pass.
 package load
 
@@ -39,7 +39,7 @@ type Config struct {
 	BodySize int           // bytes per message body
 
 	SLOP99       time.Duration // a step fails if its ACK p99 is above this
-	DeliverP99   time.Duration // ... or its DELIVER p99 is above this
+	DeliverP99   time.Duration // ... or its push (MSG_BATCH) delivery p99 is above this
 	MaxErrorRate float64       // ... or more than this fraction of its sends got an ERROR
 	KeepGoing    bool          // run every step even after one fails
 
@@ -136,10 +136,10 @@ type StepReport struct {
 type Check struct {
 	Acked       int64 `json:"acked"`       // distinct messages the cluster ACKed
 	Owed        int64 `json:"owed"`        // deliveries those owe: one per other member
-	Live        int64 `json:"live"`        // arrived as a live DELIVER
-	ViaSync     int64 `json:"via_sync"`    // missed live, returned by SYNC afterwards (the client's normal repair)
-	Lost        int64 `json:"lost"`        // not even SYNC returns it: a real bug
-	Duplicates  int64 `json:"duplicates"`  // one device got the same seq twice (clients dedupe; informational)
+	Live        int64 `json:"live"`        // arrived as a live MSG_BATCH push
+	ViaSync     int64 `json:"via_sync"`    // missed live, returned by GET /history afterwards (the client's repair)
+	Lost        int64 `json:"lost"`        // not even GET /history returns it: a real bug
+	Duplicates  int64 `json:"duplicates"`  // one device got the same server_id twice (clients dedupe; informational)
 	Unacked     int64 `json:"unacked"`     // sends that never got an ACK, even after the drain
 	Failed      int64 `json:"failed"`      // sends refused for good (forbidden, bad_request)
 	LogRows     int64 `json:"log_rows"`    // rows the Postgres Log holds for the load conversations
@@ -389,7 +389,7 @@ func verdict(cfg Config, sr StepReport, errs int64) (bool, string) {
 	return true, ""
 }
 
-// drain waits until every send is ACKed and every owed DELIVER arrived, or until nothing has
+// drain waits until every send is ACKed and every owed push (MSG_BATCH) arrived, or until nothing has
 // moved for 3s, or until Drain runs out.
 func (r *runner) drain(ctx context.Context) {
 	deadline := time.Now().Add(r.cfg.Drain)

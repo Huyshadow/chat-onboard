@@ -11,7 +11,7 @@ export interface ChatLink {
   kill(): void;
 }
 
-export type HostState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online' | 'unavailable';
+export type HostState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online' | 'unavailable' | 'storage_full' | 'sync_failed';
 export interface HostStatus {
   state: HostState;
   node: string | null;
@@ -55,6 +55,8 @@ export interface ChatHost {
   /** The worker has no port into the DB process and wants one brokered. */
   onNeedDal(listener: () => void): () => void;
   reconnectNow(): void;
+  /** A window got focus: the worker's engine asks getDifference. */
+  front(): void;
   /** Hands a channel end to the running worker: a window's (peerId is its id) or the DB process's; false when there is none. */
   attachPort(port: unknown, role: 'renderer' | 'dal', portId: string, peerId: number): boolean;
   /** up: a new worker has its start and can take ports. down: the worker is gone, and so is every port into it. */
@@ -295,6 +297,10 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
 
     reconnectNow() {
       link?.post({ type: 'reconnectNow' });
+    },
+
+    front() {
+      link?.post({ type: 'front' });
     },
 
     attachPort(port, role, portId, peerId) {

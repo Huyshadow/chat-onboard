@@ -24,6 +24,8 @@ export interface ClientOptions {
   getToken(): Promise<string>;
   user: string;
   device: string;
+  /** How far this device applied its update log (v5), read at every dial and sent in HELLO. Default 0. */
+  pts?: () => number;
   engine: Engine;
   /** media: HELLO_OK's raw media base URL, unvalidated (the runtime applies the loopback policy). */
   onState(state: ConnState, node: string | null, media?: string): void;
@@ -141,7 +143,7 @@ export function createChatClientCore(opts: ClientOptions): ChatClient {
 
     s.on('connect', () => {
       lastFrameAt = Date.now();
-      write(FrameType.Hello, { v: PROTOCOL_VERSION, user: opts.user, device: opts.device, token });
+      write(FrameType.Hello, { v: PROTOCOL_VERSION, user: opts.user, device: opts.device, token, pts: opts.pts?.() ?? 0 });
       helloTimer = setTimeout(() => drop('hello timeout'), helloTimeoutMs);
     });
 
@@ -199,12 +201,13 @@ export function createChatClientCore(opts: ClientOptions): ChatClient {
             if (Date.now() - lastFrameAt > deadMs) drop('no frames from server');
             else write(FrameType.Ping, {});
           }, pingMs);
-          opts.engine.onConnected();
+          const { server_ts: serverTs, last_client_msg_id: lastClientMsgId } = parsed[1];
+          opts.engine.onConnected({ serverTs, ...(lastClientMsgId !== undefined && { lastClientMsgId }) });
           continue;
         }
-        // The CS registers the session before it queues HELLO_OK, so a DELIVER can overtake it; SYNC
-        // after HELLO_OK refills anything ignored here.
-        if (!ready && frame.type === FrameType.Deliver) continue;
+        // The CS registers the session before it queues HELLO_OK, so a push (MSG_BATCH, SYNC_NEEDED) can overtake
+        // it; the getDifference after HELLO_OK refills anything ignored here.
+        if (!ready && (frame.type === FrameType.MsgBatch || frame.type === FrameType.SyncNeeded)) continue;
         if (!ready) {
           // Anything else before HELLO_OK (e.g. ERROR bad_request) means this session never started.
           drop(`frame type ${frame.type} before HELLO_OK`);

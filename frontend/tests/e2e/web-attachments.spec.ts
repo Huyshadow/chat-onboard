@@ -24,10 +24,11 @@ async function harness(node: string) {
   const media = fakeZlM3();
   await new Promise<void>((resolve) => media.server.listen(0, '127.0.0.1', resolve));
   const mediaUrl = `http://127.0.0.1:${(media.server.address() as AddressInfo).port}`;
-  const fixture = fakeServer(node, history, { fanout: true, media: mediaUrl, record: media.record, onAttachment: (id) => media.shared.add(id) });
+  const fixture = fakeServer(node, history, { http: true, fanout: true, media: mediaUrl, record: media.record, onAttachment: (id) => media.shared.add(id) });
   const port = await fixture.listen();
   const server = `127.0.0.1:${port}`;
-  const bridge = await startWebServer({ ...webOptions(server, assetsDir), mediaUrl });
+  // The fake's HTTP API answers /difference and /history and passes media on to the media service.
+  const bridge = await startWebServer(webOptions(server, assetsDir, fixture.httpUrl));
   const browser: Browser = await chromium.launch({ headless: true });
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   return {

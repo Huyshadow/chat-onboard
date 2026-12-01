@@ -11,7 +11,7 @@ import { chatConversations, chatMessages } from '../../../src/shared/ipc/channel
 import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
 
 function msg(convId: number, seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
-  return { convId, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
+  return { convId, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
 }
 
 describe('chat database queries', () => {
@@ -42,7 +42,8 @@ describe('chat database queries', () => {
   });
 
   it('lists conversations newest first with an 80-char preview and unread from the state', () => {
-    seed(1, [1], { cursor: 1, lastSeq: 4, readSeq: 1 }, (s) => msg(1, s, { ts: 10, body: 'x'.repeat(200) }));
+    // G6: unread is the count of stored messages from others above my read id (2, 3 and 4), not last_seq - read_seq.
+    seed(1, [1, 2, 3, 4], { cursor: 4, lastSeq: 4, readSeq: 1 }, (s) => msg(1, s, { ts: 10, body: 'x'.repeat(200) }));
     seed(
       2,
       [1],
@@ -101,10 +102,26 @@ describe('chat database queries', () => {
     expect(db.messages('me', { convId: 1, beforeSeq: 5, limit: 10 }).messages.every((m) => m.seq !== null)).toBe(true);
   });
 
+  it('G11: sent rows by server_id, then unsent rows by client_msg_id (NULLS LAST)', () => {
+    seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 });
+    // Saved out of id order (a retried row kept its old place): the list still orders unsent rows by client_msg_id.
+    const outbox: OutboxEntry[] = ['1700000000300', '1700000000100', '1700000000200'].map((id) => ({ clientMsgId: id, convId: 1, body: id, ts: 1, state: 'pending' }));
+    db.saveState({ convs: [{ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 }], outbox, lastClientId: 0, recentRequests: [] });
+    const page = db.messages('me', { convId: 1, limit: 10 });
+    expect(page.messages.map((m) => m.seq ?? m.clientMsgId)).toEqual([1, 2, '1700000000100', '1700000000200', '1700000000300']);
+  });
+
+  it('a stored page says more is older on the server until history reaches the start (G7)', () => {
+    db.applyUpdates({ messages: [msg(1, 40), msg(1, 41)], syncedIds: new Map([[1, 41]]), pts: 2 });
+    expect(db.messages('me', { convId: 1, limit: 50 }).hasMore).toBe(true);
+    db.saveHistory(1, [msg(1, 39)], 0);
+    expect(db.messages('me', { convId: 1, limit: 50 })).toMatchObject({ hasMore: false });
+  });
+
   it('skips a tampered row and logs db.row_unreadable once', () => {
     seed(1, [1, 2, 3], { cursor: 9, lastSeq: 9, readSeq: 0 });
     const raw = new DatabaseSync(file);
-    raw.exec('UPDATE messages SET seq = 9 WHERE seq = 2');
+    raw.exec('UPDATE messages SET server_id = 9 WHERE server_id = 2');
     raw.close();
     const page = db.messages('me', { convId: 1, limit: 10 });
     expect(page.messages.map((m) => m.seq)).toEqual([1, 3]);
@@ -135,9 +152,9 @@ describe('chat database queries', () => {
       recentRequests: [],
     });
     const raw = new DatabaseSync(file);
-    raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 1 AND seq = 1");
-    raw.exec(`UPDATE messages SET sender = '${'s'.repeat(70)}' WHERE conv_id = 1 AND seq = 2`);
-    raw.exec(`UPDATE messages SET client_msg_id = '${'c'.repeat(300)}' WHERE conv_id = 1 AND seq = 3`);
+    raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 1 AND server_id = 1");
+    raw.exec(`UPDATE messages SET sender = '${'s'.repeat(70)}' WHERE conv_id = 1 AND server_id = 2`);
+    raw.exec(`UPDATE messages SET client_msg_id = '${'c'.repeat(300)}' WHERE conv_id = 1 AND server_id = 3`);
     raw.exec("UPDATE outbox SET state = 'bogus' WHERE client_msg_id = 'o1'");
     raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 2");
     raw.exec('UPDATE conv_state SET cursor = -1 WHERE conv_id = 3');

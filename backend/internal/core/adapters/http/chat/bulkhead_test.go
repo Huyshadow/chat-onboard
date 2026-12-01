@@ -39,11 +39,11 @@ func TestFanoutSpillsWhenFull(t *testing.T) {
 	}
 	defer pg.Close(ctx)
 	var rows []int64
-	res, err := pg.Query(ctx, `SELECT seq FROM outbox WHERE part = 1 ORDER BY conv_id, seq`)
+	res, err := pg.Query(ctx, `SELECT server_id FROM outbox WHERE part = 1 ORDER BY conv_id, server_id`)
 	if err == nil {
 		rows, err = pgx.CollectRows(res, pgx.RowTo[int64])
 	}
-	if err != nil || len(rows) != 1 || rows[0] != ack.Seq {
+	if err != nil || len(rows) != 1 || rows[0] != ack.ServerID {
 		t.Fatalf("outbox = %+v (%v), want the spilled message for the sweeper", rows, err)
 	}
 }
@@ -73,7 +73,9 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 	must(t, e.reg.Register(ctx, "alice", "pc", "cs-a"))
 	toAlice := subscribe(t, e, "cs-a")
 	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "rb-1", Body: "hi"}, nil)
-	time.Sleep(200 * time.Millisecond) // let that send's fan-out finish and free the slot
+	// The send took the only fan-out slot before its ACK; wait for that fan-out to end and free it.
+	// (A fixed sleep was not enough on a loaded run: v1 fan-out also reads every target's pts.)
+	testenv.Eventually(t, 3*time.Second, "the first send's fan-out to end", func() bool { return rt.Scheduler().FanoutsRunning() == 0 })
 
 	release, releaseFanout := make(chan struct{}), make(chan struct{})
 	defer close(release)
@@ -86,6 +88,9 @@ func TestReceiptsHaveTheirOwnBulkhead(t *testing.T) {
 		t.Fatalf("alice got %+v: a full fan-out bulkhead silenced carol's receipt", rc)
 	}
 
+	// carol's READ job can still hold its slot after alice has her receipt: the job frees it only once
+	// DeliverReceipt returns, and alice's subscriber may read the PUBLISH before that.
+	testenv.Eventually(t, 3*time.Second, "carol's receipt job to end", func() bool { return rt.Scheduler().ReceiptsRunning() == 0 })
 	if !rt.Scheduler().ReceiptJob(func(context.Context) { <-release }) {
 		t.Fatal("the only receipt slot was not free")
 	}

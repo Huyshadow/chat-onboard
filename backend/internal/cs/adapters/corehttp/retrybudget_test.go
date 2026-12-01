@@ -29,7 +29,7 @@ func TestRetryBudgetCapsAStorm(t *testing.T) {
 	c2 := New(Config{Cores: []string{a.URL, b.URL, c.URL}})
 	const requests = 1000
 	for range requests {
-		if err := c2.Call(context.Background(), "bob", "pc", "/inbox", struct{}{}, nil); err == nil {
+		if err := c2.Call(context.Background(), "bob", "pc", "/hello", struct{}{}, nil); err == nil {
 			t.Fatal("a call to all-busy cores succeeded")
 		}
 	}
@@ -48,12 +48,12 @@ func TestRetryBudgetStillFailsOver(t *testing.T) {
 	}))
 	defer bad.Close()
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"items":[]}`))
+		w.Write([]byte(`{}`))
 	}))
 	defer good.Close()
 	c := New(Config{Cores: []string{bad.URL, good.URL}})
 	for i := range 20 {
-		if err := c.Call(context.Background(), "bob", "pc", "/inbox", struct{}{}, nil); err != nil {
+		if err := c.Call(context.Background(), "bob", "pc", "/hello", struct{}{}, nil); err != nil {
 			t.Fatalf("call %d: %v (failover to the healthy core should still work)", i, err)
 		}
 	}

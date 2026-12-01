@@ -41,7 +41,7 @@ func (t *Terminal) Receipt(rc chat.ReceiptState) {
 // render prints one message line. A recall event names what it withdrew; a recalled original
 // (seen in a SYNC after the fact) shows a placeholder, never its old text.
 func render(m chat.Message, text string) string {
-	head := fmt.Sprintf("[conv %d #%d] %s@%s: ", m.ConvID, m.Seq, m.Sender, m.SenderDevice)
+	head := fmt.Sprintf("[conv %d #%d] %s@%s: ", m.ConvID, m.ServerID, m.Sender, m.SenderDevice)
 	switch {
 	case m.Kind == application.KindRecall:
 		return head + fmt.Sprintf("↩ recalled #%d", m.RefSeq)

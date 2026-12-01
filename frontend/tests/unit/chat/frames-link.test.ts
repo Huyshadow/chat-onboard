@@ -29,8 +29,8 @@ const add: WireOp = { schema_version: 1, type: 'REACT_ADD', op_id: 'phone:1', co
 const clear: WireOp = { schema_version: 1, type: 'REACT_CLEAR', op_id: 'phone:2', conversation_id: '7', message_seq: '3' };
 
 describe('react link over the chat protocol', () => {
-  it('speaks protocol v4', () => {
-    expect(PROTOCOL_VERSION).toBe(4);
+  it('speaks protocol v5 (the react frames are v4\'s, unchanged)', () => {
+    expect(PROTOCOL_VERSION).toBe(5);
   });
 
   it('sends ops as REACT_ADD / REACT_CLEAR with the wire fields only', () => {
@@ -70,7 +70,7 @@ describe('react link over the chat protocol', () => {
 
   it('leaves chat frames to the chat engine', () => {
     const { link } = setup();
-    expect(link.handle(...inbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 7, seq: 1, ts: 1 }))).toBe(false);
+    expect(link.handle(...inbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 7, server_id: 1, ts: 1 }))).toBe(false);
     expect(link.handle(...inbound(FrameType.Error, { code: 'retry', ref: 'c-1' }))).toBe(false);
     expect(link.handle(...inbound(FrameType.Error, { code: 'retry', conv_id: 7 }))).toBe(false);
   });
@@ -117,11 +117,13 @@ describe('react link over the chat protocol', () => {
   });
 
   it('reads v4 message fields and keeps v2 messages valid', () => {
-    const m = { conv_id: 7, seq: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1, event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' };
-    const [, parsed] = inbound(FrameType.Deliver, m) as [number, Record<string, unknown>];
-    expect(parsed).toMatchObject({ event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' });
-    expect(parseInbound(FrameType.Deliver, { conv_id: 7, seq: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1 })).not.toBe('invalid');
-    expect(parseInbound(FrameType.Deliver, { ...m, reactions: [{ user_id: 'bob', react_key: 'heart', count: '0' }] })).toBe('invalid');
+    const m = { conv_id: 7, server_id: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1, event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' };
+    // v5: messages come inside MSG_BATCH updates; the message schema is the same.
+    const batch = (message: Record<string, unknown>) => ({ updates: [{ pts: 1, pts_count: 1, kind: 'message', conv_id: 7, server_id: 3, message }] });
+    const [, parsed] = inbound(FrameType.MsgBatch, batch(m)) as [number, { updates: { message: Record<string, unknown> }[] }];
+    expect(parsed.updates[0]!.message).toMatchObject({ event_seq: 12, reactions: [{ user_id: 'bob', react_key: 'heart', count: '2' }], reaction_revision: '4' });
+    expect(parseInbound(FrameType.MsgBatch, batch({ conv_id: 7, server_id: 3, server_msg_id: 's', sender: 'bob', body: 'hi', ts: 1 }))).not.toBe('invalid');
+    expect(parseInbound(FrameType.MsgBatch, batch({ ...m, reactions: [{ user_id: 'bob', react_key: 'heart', count: '0' }] }))).toBe('invalid');
   });
 });
 

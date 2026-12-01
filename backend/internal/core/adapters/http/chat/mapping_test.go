@@ -12,17 +12,17 @@ import (
 // absent fields. A missing mapped field must not silently become its zero value.
 func TestMessageMappingPreservesLegacyFields(t *testing.T) {
 	for _, fixture := range []string{
-		`{"conv_id":7,"seq":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`,
-		`{"conv_id":7,"seq":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"","ts":1762230000123,"recalled":true}`,
-		`{"conv_id":7,"seq":2,"server_msg_id":"s-2","sender":"alice","sender_device":"phone","body":"","ts":1762230000124,"kind":"recall","ref_seq":1}`,
-		`{"conv_id":7,"seq":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"","ts":1762230000125,"attachment":{"media_id":"m-1","name":"a.txt","size":3,"mime":"text/plain","sha256":"abc"},"sealed":"AAH/"}`,
+		`{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`,
+		`{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"","ts":1762230000123,"recalled":true}`,
+		`{"conv_id":7,"server_id":2,"server_msg_id":"s-2","sender":"alice","sender_device":"phone","body":"","ts":1762230000124,"kind":"recall","ref_seq":1}`,
+		`{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"","ts":1762230000125,"attachment":{"media_id":"m-1","name":"a.txt","size":3,"mime":"text/plain","sha256":"abc"},"sealed":"AAH/"}`,
 	} {
 		var wire proto.Message
 		if err := json.Unmarshal([]byte(fixture), &wire); err != nil {
 			t.Fatal(err)
 		}
 		domain := MessageToDomain(wire)
-		if domain.ConvID != wire.ConvID || domain.Seq != wire.Seq || domain.TS != wire.TS || !reflect.DeepEqual(domain.Sealed, wire.Sealed) || (domain.Attachment == nil) != (wire.Attachment == nil) {
+		if domain.ConvID != wire.ConvID || domain.ServerID != wire.ServerID || domain.TS != wire.TS || !reflect.DeepEqual(domain.Sealed, wire.Sealed) || (domain.Attachment == nil) != (wire.Attachment == nil) {
 			t.Fatalf("mapping lost fields: %+v", domain)
 		}
 		back := MessageToContract(domain)
@@ -53,12 +53,12 @@ func TestSendMappingPreservesLegacyFields(t *testing.T) {
 func TestMessageMappingRoundTrip(t *testing.T) {
 	att := &proto.Attachment{MediaID: "m-1", Name: "a.txt", Size: 3, Mime: "text/plain", SHA256: "abc"}
 	for name, in := range map[string]proto.Message{
-		"plain, no attachment, nil sealed": {ConvID: 7, Seq: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", Body: "hi", TS: 1762230000123},
-		"attachment set":                   {ConvID: 7, Seq: 2, ServerMsgID: "s-2", Sender: "alice", SenderDevice: "phone", TS: 1762230000124, Attachment: att},
-		"sealed empty, not nil":            {ConvID: 7, Seq: 3, ServerMsgID: "s-3", Sender: "alice", SenderDevice: "phone", TS: 1762230000125, Sealed: []byte{}},
-		"sealed bytes":                     {ConvID: 7, Seq: 4, ServerMsgID: "s-4", Sender: "alice", SenderDevice: "phone", TS: 1762230000126, Sealed: []byte{0, 1, 255}},
-		"recall":                           {ConvID: 7, Seq: 5, ServerMsgID: "s-5", Sender: "alice", SenderDevice: "phone", TS: 1762230000127, Kind: "recall", RefSeq: 1},
-		"recalled original":                {ConvID: 7, Seq: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", TS: 1762230000123, Recalled: true},
+		"plain, no attachment, nil sealed": {ConvID: 7, ServerID: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", Body: "hi", TS: 1762230000123},
+		"attachment set":                   {ConvID: 7, ServerID: 2, ServerMsgID: "s-2", Sender: "alice", SenderDevice: "phone", TS: 1762230000124, Attachment: att},
+		"sealed empty, not nil":            {ConvID: 7, ServerID: 3, ServerMsgID: "s-3", Sender: "alice", SenderDevice: "phone", TS: 1762230000125, Sealed: []byte{}},
+		"sealed bytes":                     {ConvID: 7, ServerID: 4, ServerMsgID: "s-4", Sender: "alice", SenderDevice: "phone", TS: 1762230000126, Sealed: []byte{0, 1, 255}},
+		"recall":                           {ConvID: 7, ServerID: 5, ServerMsgID: "s-5", Sender: "alice", SenderDevice: "phone", TS: 1762230000127, Kind: "recall", RefSeq: 1},
+		"recalled original":                {ConvID: 7, ServerID: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", TS: 1762230000123, Recalled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if out := MessageToContract(MessageToDomain(in)); !reflect.DeepEqual(in, out) {
@@ -66,7 +66,7 @@ func TestMessageMappingRoundTrip(t *testing.T) {
 			}
 		})
 	}
-	dom := chat.Message{ConvID: 7, Seq: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", Body: "x", TS: 1762230000123,
+	dom := chat.Message{ConvID: 7, ServerID: 1, ServerMsgID: "s-1", Sender: "alice", SenderDevice: "phone", Body: "x", TS: 1762230000123,
 		Attachment: &chat.Attachment{MediaID: "m", Name: "n", Size: 1, Mime: "x", SHA256: "h"}, Sealed: []byte{}}
 	if out := MessageToDomain(MessageToContract(dom)); !reflect.DeepEqual(dom, out) {
 		t.Fatalf("domain→wire→domain = %#v, want %#v", out, dom)

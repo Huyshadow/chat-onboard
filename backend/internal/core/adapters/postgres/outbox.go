@@ -89,13 +89,13 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 		             ORDER BY next_try
 		             LIMIT $2
 		               FOR UPDATE SKIP LOCKED)
-		  RETURNING conv_id, seq, event_seq, lock_token, next_try)
+		  RETURNING conv_id, server_id, event_seq, lock_token, next_try)
 		 SELECT `+msgColumns+`, c.event_seq, c.lock_token,
 		        COALESCE(e.ev_kind, ''), COALESCE(e.ev_user, ''), COALESCE(e.ev_device, ''),
 		        COALESCE(e.ev_op, ''), COALESCE(e.ev_react, ''), COALESCE(e.ev_key, ''), COALESCE(e.ev_count, 0),
 		        COALESCE(e.ev_delta, 0), COALESCE(e.ev_rev, 0), COALESCE(e.ev_noop, false), COALESCE(e.ev_effect, '')
 		   FROM claimed c
-		   JOIN messages USING (conv_id, seq)
+		   JOIN messages USING (conv_id, server_id)
 		   -- The row's own event (RF-1): a frame change is delivered as it, not as the message. Its
 		   -- columns are renamed so they can't collide with the unqualified msgColumns.
 		   LEFT JOIN LATERAL (SELECT o.kind AS ev_kind, o.actor_user AS ev_user, o.actor_device AS ev_device,
@@ -119,13 +119,33 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 		// event_seq, not one derived from its seq.
 		c.msg.EventSeq = c.eventSeq
 		if reaction.IsReaction(e.Kind) {
-			e.Conv, e.EventSeq, e.MessageSeq = c.msg.ConvID, c.eventSeq, c.msg.Seq
+			e.Conv, e.EventSeq, e.MessageSeq = c.msg.ConvID, c.eventSeq, c.msg.ServerID
 			c.event = &e
 		}
 		return c, err
 	})
 	if err != nil {
 		return 0, err
+	}
+	// The messages' per-user pts (v1, spec §6.1): user_updates by (conv_id, server_id, kind), the
+	// same rows the commits wrote, so a redelivery carries each member's ORIGINAL pts and the CS and
+	// the client can drop it as already seen. One read for the whole batch. A frame event has none:
+	// it is not in the log.
+	var keys []updateKey
+	for _, c := range batch {
+		if c.event == nil {
+			keys = append(keys, updateKey{c.msg.ConvID, c.msg.ServerID, updateKindOf(c.msg.Kind)})
+		}
+	}
+	pts, err := writtenUpdatesMany(ctx, p.pgx, keys)
+	if err != nil {
+		return 0, err
+	}
+	for i := range batch {
+		if batch[i].event == nil {
+			m := &batch[i].msg
+			m.Pts = pts[updateKey{m.ConvID, m.ServerID, updateKindOf(m.Kind)}]
+		}
 	}
 	return p.deliverClaimed(ctx, batch, fn)
 }

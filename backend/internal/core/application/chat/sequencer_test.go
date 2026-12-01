@@ -37,17 +37,17 @@ func (f *fakeAppender) MaxSeq(_ context.Context, convID int64) (int64, error) {
 func (f *fakeAppender) Append(_ context.Context, m chat.NewMessage) (chat.Message, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.attempts = append(f.attempts, m.Seq)
+	f.attempts = append(f.attempts, m.ServerID)
 	if f.failNext {
 		f.failNext = false
 		return chat.Message{}, false, errors.New("boom")
 	}
 	if f.dupNext {
 		f.dupNext = false
-		return chat.Message{ConvID: m.ConvID, Seq: f.log[m.ConvID]}, true, nil
+		return chat.Message{ConvID: m.ConvID, ServerID: f.log[m.ConvID]}, true, nil
 	}
-	f.log[m.ConvID] = m.Seq
-	return chat.Message{ConvID: m.ConvID, Seq: m.Seq}, false, nil
+	f.log[m.ConvID] = m.ServerID
+	return chat.Message{ConvID: m.ConvID, ServerID: m.ServerID}, false, nil
 }
 
 // TestSequencerUsesAppenderPort pins the Sequencer's rules through the port alone: one lazy
@@ -73,7 +73,7 @@ func TestSequencerUsesAppenderPort(t *testing.T) {
 					return
 				}
 				mu.Lock()
-				got = append(got, m.Seq)
+				got = append(got, m.ServerID)
 				mu.Unlock()
 			})
 		}
@@ -98,8 +98,8 @@ func TestSequencerUsesAppenderPort(t *testing.T) {
 			t.Fatal("want the append error")
 		}
 		m, _, err := s.Append(ctx, 1, in("c"))
-		if err != nil || m.Seq != 2 {
-			t.Fatalf("after the error: seq %d (%v), want 2 from a fresh MaxSeq", m.Seq, err)
+		if err != nil || m.ServerID != 2 {
+			t.Fatalf("after the error: seq %d (%v), want 2 from a fresh MaxSeq", m.ServerID, err)
 		}
 		if f.maxCalls != 2 {
 			t.Fatalf("MaxSeq called %d times, want 2 (once more after the error)", f.maxCalls)
@@ -111,8 +111,8 @@ func TestSequencerUsesAppenderPort(t *testing.T) {
 		s := appchat.NewSequencer(f)
 		f.dupNext = true
 		m, dup, err := s.Append(ctx, 1, in("a"))
-		if err != nil || !dup || m.Seq != 1 {
-			t.Fatalf("duplicate: seq %d dup %v err %v, want the original seq 1 as dup", m.Seq, dup, err)
+		if err != nil || !dup || m.ServerID != 1 {
+			t.Fatalf("duplicate: seq %d dup %v err %v, want the original seq 1 as dup", m.ServerID, dup, err)
 		}
 		if _, _, err := s.Append(ctx, 1, in("b")); err != nil {
 			t.Fatal(err)
@@ -143,8 +143,8 @@ func TestSequencerResumesFromLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Seq != 2 {
-		t.Fatalf("new owner wrote seq %d, want 2", m.Seq)
+	if m.ServerID != 2 {
+		t.Fatalf("new owner wrote seq %d, want 2", m.ServerID)
 	}
 }
 
@@ -171,8 +171,8 @@ func TestEvictIdle(t *testing.T) {
 		t.Fatalf("evicted %d, %d left; want 1, 0", n, s.CachedCount())
 	}
 	m, _, err := s.Append(ctx, 1, in("e-2"))
-	if err != nil || m.Seq != 2 {
-		t.Fatalf("after eviction: seq %d (%v), want 2", m.Seq, err)
+	if err != nil || m.ServerID != 2 {
+		t.Fatalf("after eviction: seq %d (%v), want 2", m.ServerID, err)
 	}
 }
 

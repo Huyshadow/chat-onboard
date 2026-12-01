@@ -19,11 +19,13 @@ function fixture(directoryIds: number[] = []) {
   const held: ChatViewMessage[] = [];
   const snapshots: { convId: number | undefined; reply: ReturnType<typeof deferred<ChatViewSnapshot>> }[] = [];
   const actions: { action: ChatViewAction; convId: number | undefined; reply: ReturnType<typeof deferred<ChatViewSnapshot>> }[] = [];
+  const olders: { convId: number; beforeSeq: number; reply: ReturnType<typeof deferred<{ more: boolean }>> }[] = [];
   const access: BrowserChatAccess = {
     kind: 'browser',
     snapshot: (convId) => { const reply = deferred<ChatViewSnapshot>(); snapshots.push({ convId, reply }); return reply.promise; },
     action: (action, convId) => { const reply = deferred<ChatViewSnapshot>(); actions.push({ action, convId, reply }); return reply.promise; },
     loaded: () => held,
+    older: (convId, beforeSeq) => { const reply = deferred<{ more: boolean }>(); olders.push({ convId, beforeSeq, reply }); return reply.promise; },
     onProgress: (cb) => { progressListeners.add(cb); return () => { progressListeners.delete(cb); }; },
   };
   const emitProgress = (clientMsgId: string, done: number, total: number) => { for (const cb of progressListeners) cb({ clientMsgId, done, total }); };
@@ -31,7 +33,7 @@ function fixture(directoryIds: number[] = []) {
   let key = 0;
   const coordinator = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: (v) => views.push(v), newRequestKey: () => `key-${++key}`, directoryIds: () => known, errorText: (code) => `copy:${code}` });
   const last = () => views.at(-1)!;
-  return { coordinator, snapshots, actions, views, last, known, held, emitProgress, progressListeners };
+  return { coordinator, snapshots, actions, olders, views, last, known, held, emitProgress, progressListeners };
 }
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -409,7 +411,7 @@ describe('browser chat coordinator', () => {
     const p = f.coordinator.poll();
     f.snapshots[0]!.reply.resolve(online([1]));
     await p;
-    expect(Object.keys(f.coordinator).sort()).toEqual(['act', 'dispose', 'poll', 'selectConversation']);
+    expect(Object.keys(f.coordinator).sort()).toEqual(['act', 'dispose', 'loadOlder', 'poll', 'selectConversation']);
   });
 
   describe('attachments', () => {
@@ -508,4 +510,38 @@ describe('browser chat coordinator', () => {
       expect(f.progressListeners.size).toBe(0);
     });
   });
+
+  it('load older asks before the oldest row shown in the open chat, then reads the page again', async () => {
+    const f = fixture([1]);
+    const rows = (from: number, to: number): ChatViewMessage[] => Array.from({ length: to - from + 1 }, (_, i) => ({ key: `1:${from + i}`, convId: 1, seq: from + i, sender: 'bob', body: `m${from + i}`, ts: from + i, state: 'sent', attachment: null }));
+    f.coordinator.selectConversation(1);
+    const polling = f.coordinator.poll();
+    f.snapshots[0]!.reply.resolve({ ...online([1]), messages: [...rows(51, 100), { key: 'other', convId: 2, seq: 3, sender: 'bob', body: 'x', ts: 1, state: 'sent', attachment: null }] });
+    await polling;
+    expect(f.last().hasOlder).toBe(true);
+    const loading = f.coordinator.loadOlder();
+    expect(f.olders.map(({ convId, beforeSeq }) => [convId, beforeSeq])).toEqual([[1, 51]]);
+    // A second ask while one runs is the same one.
+    void f.coordinator.loadOlder();
+    expect(f.olders).toHaveLength(1);
+    f.olders[0]!.reply.resolve({ more: false });
+    await tick();
+    f.snapshots[1]!.reply.resolve({ ...online([1]), messages: rows(31, 100) });
+    await loading;
+    expect(f.last().snapshot.messages[0]!.seq).toBe(31);
+    // Nothing older is left on the server: no more asks for this chat.
+    expect(f.last().hasOlder).toBe(false);
+    await f.coordinator.loadOlder();
+    expect(f.olders).toHaveLength(1);
+  });
+
+  it('a chat whose oldest row is the first one has nothing older', async () => {
+    const f = fixture([1]);
+    f.coordinator.selectConversation(1);
+    const polling = f.coordinator.poll();
+    f.snapshots[0]!.reply.resolve({ ...online([1]), messages: [{ key: '1:1', convId: 1, seq: 1, sender: 'bob', body: 'first', ts: 1, state: 'sent', attachment: null }] });
+    await polling;
+    expect(f.last().hasOlder).toBe(false);
+  });
 });
+

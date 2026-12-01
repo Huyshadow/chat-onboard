@@ -15,7 +15,7 @@ function fixture() {
   let handshakes = 0;
   const client = createChatClient({
     servers: [{ host: '127.0.0.1', port: 7001 }], getToken: async () => 'tok', user: 'bob', device: 'phone',
-    engine: createEngine({ user: 'bob', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined }),
+    engine: createEngine({ user: 'bob', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: () => undefined, changed: () => undefined, phase: () => undefined }),
     random: () => 0.999,
     pingMs: 1_000_000,
     connect: () => {
@@ -29,7 +29,7 @@ function fixture() {
   });
   function hello(socket: net.Socket) {
     socket.emit('connect');
-    socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+    socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
   }
   client.start();
   const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -92,7 +92,7 @@ function listFixture(o: Opts = {}) {
   const client = createChatClient({
     servers, user: 'bob', device: o.device ?? 'phone',
     getToken: o.getToken ?? (async () => `tok-${++tokens}`),
-    engine: createEngine({ user: 'bob', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined }),
+    engine: createEngine({ user: 'bob', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: () => undefined, changed: () => undefined, phase: () => undefined }),
     random: () => 0.999,
     pingMs: 1_000_000,
     connect: (port) => {
@@ -111,7 +111,7 @@ function listFixture(o: Opts = {}) {
   const settle = () => vi.advanceTimersByTimeAsync(0);
   const hello = (i: number) => {
     dials[i]!.socket.emit('connect');
-    dials[i]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+    dials[i]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
   };
   const error = (i: number, code: string) => dials[i]!.socket.emit('data', encodeFrame(FrameType.Error, { code }));
   client.start();
@@ -170,7 +170,7 @@ it('sends token in HELLO and asks for a fresh one per dial', async () => {
   try {
     await t.settle();
     t.dials[0]!.socket.emit('connect');
-    expect(t.dials[0]!.sent[0]).toEqual({ type: FrameType.Hello, payload: { v: 4, user: 'bob', device: 'phone', token: 'tok-1' } });
+    expect(t.dials[0]!.sent[0]).toEqual({ type: FrameType.Hello, payload: { v: 5, user: 'bob', device: 'phone', token: 'tok-1', pts: 0 } });
     t.dials[0]!.socket.emit('close');
     await t.settle();
     t.dials[1]!.socket.emit('connect');

@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { createLogger } from '../../../src/platform/logger';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { createAttachmentSourceRegistry } from '../../../src/chat/adapters/media/attachment-source-registry';
-import { dalAppendPage, dalSaveState } from '../../../src/shared/ipc/dal';
+import { DatabaseSync } from 'node:sqlite';
+import { aad } from '../../../src/db/adapters/crypto/aad';
+import { open } from '../../../src/db/adapters/crypto/crypto';
+import { dalAppendPage, dalApplyUpdates, dalSaveState } from '../../../src/shared/ipc/dal';
 import type { PortClient } from '../../../src/shared/ipc/port-client';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import type { Backend, Store } from './cases';
@@ -24,7 +27,7 @@ export function createSqliteBackend(): Backend {
     detach: () => client.detach(),
     close: () => client.close(),
     call: async (channel, payload, id) => {
-      if (broken && (channel.name === dalAppendPage.name || channel.name === dalSaveState.name)) {
+      if (broken && (channel.name === dalAppendPage.name || channel.name === dalSaveState.name || channel.name === dalApplyUpdates.name)) {
         broken = false;
         return { ok: false, error: { code: 'E_DB_UNAVAILABLE', message: 'broken by test', retryable: true }, correlationId: id } as never;
       }
@@ -43,7 +46,7 @@ export function createSqliteBackend(): Backend {
         return {
           hasMore: page.hasMore,
           messages: page.messages.flatMap((m) =>
-            m.seq === null ? [] : [{ convId: m.convId, seq: m.seq, serverMsgId: '', sender: m.sender, body: m.body, ts: m.ts, ...(m.clientMsgId && { clientMsgId: m.clientMsgId }) }],
+            m.seq === null ? [] : [{ convId: m.convId, serverId: m.seq, serverMsgId: '', sender: m.sender, body: m.body, ts: m.ts, ...(m.clientMsgId && { clientMsgId: m.clientMsgId }) }],
           ),
         };
       },
@@ -56,6 +59,20 @@ export function createSqliteBackend(): Backend {
     async reopen() {
       link?.shutdown();
       return connect();
+    },
+    async stored(convId) {
+      const raw = new DatabaseSync(join(dir, 'chat.db'));
+      try {
+        const rows = raw.prepare('SELECT conv_id, server_id, server_msg_id, sender, ts, body_enc FROM messages WHERE conv_id = ? ORDER BY server_id').all(convId) as
+          { conv_id: number; server_id: number; server_msg_id: string; sender: string; ts: number; body_enc: Uint8Array }[];
+        return rows.map((r) => ({ serverId: r.server_id, body: open(key, r.body_enc, aad.message({ convId: r.conv_id, serverId: r.server_id, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id })) }));
+      } finally { raw.close(); }
+    },
+    async unread(convId) {
+      const raw = new DatabaseSync(join(dir, 'chat.db'));
+      try {
+        return (raw.prepare('SELECT unread FROM conv_state WHERE conv_id = ?').get(convId) as { unread: number } | undefined)?.unread ?? 0;
+      } finally { raw.close(); }
     },
     breakNextWrite() {
       broken = true;

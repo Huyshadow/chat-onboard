@@ -25,11 +25,11 @@ This repository is a small Go learning sandbox that models a distributed chat ba
 ```text
 cmd/chat/       single binary and role wiring
 internal/contract/proto  wire frames and message schemas
-internal/cs/adapters/tcp client TCP sessions, protocol compatibility (compat.go), delivery to sockets
+internal/cs/adapters/tcp client TCP sessions, push queue (MSG_BATCH in pts order, reorder buffer, SYNC_NEEDED), delivery to sockets
 internal/cs/adapters/{corehttp,redis} calls to the cores (breakers, failover); presence and delivery channel
 internal/cs/application/session CS policies: retry budget, SEND rate limit, core order, cursor coalescing
-internal/core/adapters/http/chat HTTP handlers of the core (SEND, SYNC, INBOX, receipts)
-internal/core/application/chat use cases: sequencing, send, sync, receipts
+internal/core/adapters/http/chat HTTP handlers of the core (SEND, receipts, /hello; getDifference and history on the public mux)
+internal/core/application/chat use cases: sequencing, send, getDifference/history, receipts
 cmd/chat/corewire wiring of the chat plane
 internal/core/adapters/redis lease, peer-directory and fan-out backends (ownership policy lives in core/application/chat)
 internal/core/application/conversation membership cache
@@ -53,7 +53,8 @@ deploy/, scripts/, migrations/ local infrastructure and operations
 - `postgres.Messages.Append` is one transaction, in this order: register (user/device rows; refuses a
   disabled user or revoked device) → dedupe → dev_seq → recall lock → epoch fencing → message insert →
   recall blank/audit → `message_created` event → outbox insert (keyed by `event_seq`) → optional
-  notify. ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
+  notify → conversations row FOR SHARE + active members → per-user pts updates (`appendUpdates`:
+  `user_pts` rows locked sorted, LAST before COMMIT). ACK only follows commit. Running cores disable outbox NOTIFY and use polling/pumps.
 - The outbox is keyed `(conv_id, event_seq)` and swept with a lease: `ClaimStale` stamps
   `locked_until` and `lock_token`, runs fan-out with no transaction open, and deletes or backs off
   only `WHERE lock_token = $token`. An expired lease is claimed again, so delivery stays at-least-once.
@@ -61,10 +62,11 @@ deploy/, scripts/, migrations/ local infrastructure and operations
   remain recoverable by the outbox sweeper (core/application/delivery).
 - `migrations/001_init.sql` is the single idempotent schema file. Append guarded statements with a
   milestone header; do not create a second migration system.
-- DeskFlow is a v1 client: `ERROR.ref` is only for a failed SEND, and new error codes must be
-  rewritten in `internal/cs/adapters/tcp/compat.go`.
+- The CS speaks protocol v5 only (v1/1): there is no compatibility rewriting any more. `ERROR.ref`
+  is only for a failed SEND (or a react op's op_id). Frame numbers are append-only; removed frames
+  (DELIVER, SYNC, SYNC_RESULT, INBOX, INBOX_RESULT) keep their numbers, answered with bad_request.
 - Auth, E2EE and TLS are opt-in. Server code (`internal/core`, `internal/cs`) must not import `internal/client/adapters/e2ee` or `cryptosession`; `internal/architecture` enforces it.
-- Encrypted messages remain opaque; v1/v2 placeholders preserve sequence numbers. Client state
+- Encrypted messages remain opaque (the CS pushes the ciphertext as is). Client state
   persists before SEND; retries reuse stored ciphertext. Core shutdown drains HTTP/workers/fan-outs
   before stopping renewal and releasing leases; see `cmd/chat/core.go`.
 - This is teaching material: preserve explanatory comments and update the relevant README/spec

@@ -48,10 +48,10 @@ type offline struct{}
 
 func (offline) Send(appclient.PendingMessage) error               { return fmt.Errorf("offline") }
 func (offline) SendBatch(int64, []appclient.PendingMessage) error { return fmt.Errorf("offline") }
-func (offline) Sync(int64, int64) error                           { return fmt.Errorf("offline") }
+func (offline) Difference(int64, bool) error                      { return fmt.Errorf("offline") }
+func (offline) History(int64) error                               { return fmt.Errorf("offline") }
 func (offline) Delivered(int64, int64) error                      { return fmt.Errorf("offline") }
 func (offline) Read(int64, int64) error                           { return fmt.Errorf("offline") }
-func (offline) Inbox() error                                      { return fmt.Errorf("offline") }
 
 // startCrypto loads the keys the way the composition root does.
 func (r *rig) startCrypto(t *testing.T, base string) {
@@ -75,7 +75,7 @@ func TestPrintReceiptFormat(t *testing.T) {
 
 // TestRender: a recall names what it withdrew; a recalled original never shows old text.
 func TestRender(t *testing.T) {
-	base := chat.Message{ConvID: 1, Seq: 3, Sender: "alice", SenderDevice: "phone"}
+	base := chat.Message{ConvID: 1, ServerID: 3, Sender: "alice", SenderDevice: "phone"}
 	ev, orig, plain := base, base, base
 	ev.Kind, ev.RefSeq = proto.KindRecall, 1
 	orig.Recalled = true
@@ -209,7 +209,7 @@ func TestSendSealedFileHidesNameAndBytes(t *testing.T) {
 	if code := s.Post(t, "/send", "alice", "phone", wire, nil); code != 200 {
 		t.Fatalf("send = %d", code)
 	}
-	pt, err := bobKeys.Open(ctx, e2estack.AsChat(s.Sync(t, "bob", 1)[0]))
+	pt, err := bobKeys.Open(ctx, e2estack.AsChat(s.History(t, "bob", 1)[0]))
 	if err != nil {
 		t.Fatal(err)
 	}

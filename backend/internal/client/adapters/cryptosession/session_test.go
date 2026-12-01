@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,9 @@ func startE2E(t *testing.T) e2eStack {
 	mux := http.NewServeMux()
 	mux.Handle("/", rt.Handler())
 	mux.Handle("/keys/", corewire.NewKeys(corewire.KeysConfig{Store: st}))
+	dh := corewire.NewDifference(corewire.DifferenceConfig{Store: st, Redis: rdb})
+	mux.Handle("/difference", dh)
+	mux.Handle("/history", dh)
 	dir := t.TempDir()
 	mh := corewire.NewMedia(corewire.MediaConfig{Store: st, Dir: dir})
 	mux.Handle("/media", mh)
@@ -87,14 +91,24 @@ func (s e2eStack) send(t *testing.T, c *Crypto, conv int64, id, text string) int
 	if code := s.post(t, "/send", c.user, c.device, proto.SendMsg{ConvID: conv, ClientMsgID: id, Sealed: sealed}, &ack); code != http.StatusOK {
 		t.Fatalf("send %s = %d", id, code)
 	}
-	return ack.Seq
+	return ack.ServerID
 }
 
-// sync returns every message of conv as user sees it.
+// sync returns the newest page (up to 50) of conv as user sees it, from GET /history.
 func (s e2eStack) sync(t *testing.T, user string, conv int64) []proto.Message {
 	t.Helper()
-	var page proto.SyncResultMsg
-	s.post(t, "/sync", user, "any", proto.SyncMsg{ConvID: conv}, &page)
+	req, _ := http.NewRequest(http.MethodGet, s.url+"/history?conv_id="+strconv.FormatInt(conv, 10), nil)
+	req.Header.Set(proto.HeaderUser, user)
+	req.Header.Set(proto.HeaderDevice, "any")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var page proto.HistoryResult
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&page) != nil {
+		t.Fatalf("history of conv %d for %s: HTTP %d", conv, user, resp.StatusCode)
+	}
 	return page.Messages
 }
 
@@ -118,7 +132,7 @@ func (s e2eStack) post(t *testing.T, path, user, device string, in, out any) int
 
 // asChat maps a message as the core serves it to the domain message the adapter opens.
 func asChat(m proto.Message) chat.Message {
-	out := chat.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
+	out := chat.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
 		Body: m.Body, TS: m.TS, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed}
 	if m.Attachment != nil {
 		out.Attachment = &chat.Attachment{MediaID: m.Attachment.MediaID, Name: m.Attachment.Name, Size: m.Attachment.Size, Mime: m.Attachment.Mime, SHA256: m.Attachment.SHA256}
@@ -131,7 +145,7 @@ func open(t *testing.T, c *Crypto, m proto.Message) string {
 	t.Helper()
 	pt, err := c.Open(context.Background(), asChat(m))
 	if err != nil {
-		t.Fatalf("%s/%s can't open #%d: %v", c.user, c.device, m.Seq, err)
+		t.Fatalf("%s/%s can't open #%d: %v", c.user, c.device, m.ServerID, err)
 	}
 	return string(pt)
 }

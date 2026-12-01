@@ -16,13 +16,15 @@ export type SessionCommand =
   | { op: 'attach'; convId: number; body: string; requestKey: string; file: SelectedAttachment }
   | { op: 'markRead'; convId: number }
   | { op: 'receipts'; convId: number }
+  /** G7: opening a chat (`older` false) or scrolling to its top (`older`, before the oldest shown). */
+  | { op: 'history'; convId: number; older: boolean; beforeSeq?: number }
   | { op: 'discard'; clientMsgId: string }
   | { op: 'retry'; clientMsgId: string }
   | { op: 'react'; convId: number; seq: number; reactId: string; effect?: 'big' }
   | { op: 'clearReacts'; convId: number; seq: number }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { reacted: boolean } | { played: boolean };
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { reacted: boolean } | { played: boolean } | { loaded: number; more: boolean };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
@@ -41,6 +43,10 @@ export interface SessionResources {
   start(): void;
   halt(): void;
   reconnect(): void;
+  /** The app came back to the front: getDifference (spec §6.3 triggers). */
+  front(): void;
+  /** History paging (G7): the newest page when history_from is NULL, or (`older`) the page before it, 50 per page. */
+  history?(convId: number, older: boolean, beforeSeq?: number): Promise<{ loaded: number; more: boolean }>;
   /** Settles after prior writes and their outcomes; false explicitly reports undurable work. */
   flush(): Promise<boolean>;
   dispose(): void;

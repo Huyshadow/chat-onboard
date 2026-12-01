@@ -20,7 +20,7 @@ export const ChatServer = z
     return LOOPBACK.has(match[1]!.toLowerCase()) && port >= 1 && port <= 65_535;
   }, 'must be localhost:<port>, 127.0.0.1:<port> or [::1]:<port>');
 
-export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed', 'signedOut']);
+export const ChatState = z.enum(['off', 'offline', 'connecting', 'syncing', 'online', 'unavailable', 'storage_full', 'sync_failed', 'keystore_unavailable', 'key_lost', 'db_newer', 'db_failed', 'signedOut']);
 export const ChatStatus = z
   .object({
     state: ChatState,
@@ -279,6 +279,21 @@ export const chatReceipts = defineChannel({
   response: z.object({ receipts: z.object({ deliveredSeq: z.number().int().nonnegative(), readSeq: z.number().int().nonnegative() }).strict().nullable() }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
+  log: ['convId'],
+});
+
+/**
+ * History paging (G7): opening a chat (`older` false) loads its newest 50 from the server when none are stored yet
+ * (history_from NULL); scrolling to the top (`older`) loads the 50 before history_from, or before `beforeSeq` when lower.
+ * The rows land in the local database; the page reads them from there. `more`: the server may hold older ones.
+ */
+export const chatHistory = defineChannel({
+  name: CHANNELS.chatHistory,
+  request: z.object({ convId: ConvId, older: z.boolean(), beforeSeq: z.number().int().positive().optional() }).strict(),
+  response: z.object({ loaded: z.number().int().nonnegative(), more: z.boolean() }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  // One HTTP page (10 s timeout) plus its save.
+  timeoutMs: 15_000,
   log: ['convId'],
 });
 

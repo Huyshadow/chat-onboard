@@ -184,7 +184,7 @@ func (p *Pool) AckMail(ctx context.Context, user, device string, ids []int64) er
 func (p *Pool) EnableE2EE(ctx context.Context, conv int64) (since int64, err error) {
 	err = p.pgx.QueryRow(ctx,
 		`INSERT INTO e2e_convs (conv_id, since_seq)
-		 VALUES ($1, (SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conv_id = $1))
+		 VALUES ($1, (SELECT COALESCE(MAX(server_id), 0) FROM messages WHERE conv_id = $1))
 		 ON CONFLICT (conv_id) DO UPDATE SET conv_id = EXCLUDED.conv_id
 		 RETURNING since_seq`, conv).Scan(&since)
 	return since, err

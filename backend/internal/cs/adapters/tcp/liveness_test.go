@@ -15,12 +15,12 @@ import (
 	"github.com/huydang/backend/internal/testenv"
 )
 
-// TestSyncErrorHasConvNoRef (ZL-M6, audit C1): a failed SYNC must name its conversation, so
-// zcli can clear its one-SYNC-in-flight flag, and must NOT carry a ref: DeskFlow reads a ref'd
-// ERROR as "this SEND failed" and a ref-less one as "restart the catch-up".
-func TestSyncErrorHasConvNoRef(t *testing.T) {
+// TestCatchupErrorHasConvNoRef (ZL-M6, audit C1): a failed EVENT_SYNC must name its conversation,
+// so the client can clear its one-catch-up-in-flight flag, and must NOT carry a ref: a client
+// reads a ref'd ERROR as "this SEND failed".
+func TestCatchupErrorHasConvNoRef(t *testing.T) {
 	bob := dial(t, startStack(t), "bob", "pc")
-	bob.write(proto.Sync, proto.SyncMsg{ConvID: 3})
+	bob.write(proto.EventSync, proto.EventSyncMsg{ConvID: 3})
 	var e proto.ErrorMsg
 	bob.expect(proto.Error, &e)
 	if e.Code != proto.CodeForbidden || e.ConvID != 3 || e.Ref != "" {
@@ -28,7 +28,7 @@ func TestSyncErrorHasConvNoRef(t *testing.T) {
 	}
 }
 
-// TestHelloOKIsFirstFrame (ZL-M6, audit C3): a DELIVER for this device may be published the
+// TestHelloOKIsFirstFrame (ZL-M6, audit C3): a push for this device may be published the
 // instant the session is added, before the CS answered HELLO. It must still reach the client
 // AFTER HELLO_OK, or a strict client drops the connection. A publisher hammers bob/pc's channel
 // while bob dials again and again.
@@ -36,8 +36,8 @@ func TestHelloOKIsFirstFrame(t *testing.T) {
 	s := startStackFull(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	env, _ := json.Marshal(proto.Envelope{Targets: []proto.Target{{User: "bob", Device: "pc"}},
-		Msg: proto.Message{ConvID: 1, Seq: 1, Body: "early"}})
+	env, _ := json.Marshal(proto.Envelope{Targets: []proto.Target{{User: "bob", Device: "pc", Pts: 1, PtsCount: 1}},
+		Msg: proto.Message{ConvID: 1, ServerID: 1, Body: "early"}})
 	go func() {
 		for ctx.Err() == nil {
 			s.rdb.Publish(ctx, presence.DeliveryChannel(s.rdb.Options().DB, "cs-1"), env)
@@ -60,7 +60,7 @@ func TestHelloOKIsFirstFrame(t *testing.T) {
 
 // TestResubscribeClosesSessions (ZL-M6, audit C2): Redis drops the CS's pub/sub connection and
 // go-redis quietly subscribes again. Whatever was published in between is gone and nobody knows,
-// so the CS hangs up every socket; clients reconnect and SYNC what they missed.
+// so the CS hangs up every socket; clients reconnect and getDifference what they missed.
 func TestResubscribeClosesSessions(t *testing.T) {
 	s := startStackFull(t)
 	bob := dial(t, s.addr, "bob", "pc")
@@ -91,7 +91,7 @@ func TestCSShutdownCleansRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{"http://unused"}}), Presence: s.reg,
+	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{helloCore(t)}}), Presence: s.reg,
 		Subscriber: csredis.NewSubscriber(s.rdb, "cs-1"), MediaURL: "http://media.test"})
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(srvCtx, ln) }()
@@ -119,7 +119,7 @@ func TestShutdownWithHelloInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{"http://unused"}}), Presence: s.reg,
+	srv := New(Config{Node: "cs-1", Core: corehttp.New(corehttp.Config{Cores: []string{helloCore(t)}}), Presence: s.reg,
 		Subscriber: csredis.NewSubscriber(s.rdb, "cs-1")})
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(srvCtx, ln) }()

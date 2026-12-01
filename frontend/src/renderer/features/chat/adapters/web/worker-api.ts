@@ -36,6 +36,10 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   const listeners = new Set<(s: StatusMessage) => void>();
   const progressListeners = new Set<(p: ProgressMessage) => void>();
   const waiting = new Map<number, { resolve: (s: WebChatSnapshot) => void; reject: (e: Error) => void; convId: number | undefined }>();
+  const olderWaiting = new Map<number, { resolve: (r: { more: boolean }) => void; reject: (e: Error) => void }>();
+  // Per conversation, the oldest seq "Load older" brought in: the view keeps every sent row from there up, past the
+  // snapshot limit, so a second "Load older" pages on from it instead of asking for rows the view has cut.
+  const olderFloor = new Map<number, number>();
   let nextId = 0;
 
   const post = (message: ToWorker) => worker.postMessage(message);
@@ -51,8 +55,11 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     const own = [...messages.values()].filter((m) => convId === undefined || m.convId === convId);
     const pending = own.filter((m) => m.state !== 'sent');
     const sent = own.filter((m) => m.state === 'sent').sort((a, b) => a.convId - b.convId || a.seq! - b.seq!);
+    const floor = convId === undefined ? undefined : olderFloor.get(convId);
+    const cut = Math.max(0, sent.length - (MAX_SNAPSHOT_MESSAGES - pending.length));
+    const from = floor === undefined ? cut : Math.min(cut, Math.max(0, sent.findIndex((m) => m.seq! >= floor)));
     return {
-      ...head, messages: [...sent.slice(-(MAX_SNAPSHOT_MESSAGES - pending.length)), ...pending].map(withFrame),
+      ...head, messages: [...sent.slice(from), ...pending].map(withFrame),
       ...(convId !== undefined && receipts.get(convId) && { receipts: receipts.get(convId) }),
     };
   }
@@ -68,12 +75,17 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       waiting.delete(id);
       entry.reject(new Error(message));
     }
+    for (const [id, entry] of olderWaiting) {
+      olderWaiting.delete(id);
+      entry.reject(new Error(message));
+    }
   }
 
   function receive(message: FromWorker) {
     switch (message.type) {
       case 'snapshot': {
         const replaced = new Set(Object.keys(message.byConv).map(Number));
+        for (const convId of replaced) olderFloor.delete(convId);
         const next = new Map([...messages].filter(([, m]) => !replaced.has(m.convId)));
         for (const list of Object.values(message.byConv)) for (const m of list) next.set(m.key, m);
         messages = next;
@@ -96,6 +108,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
           // Sign-out sends no snapshot, so `off` is the page's cue to forget the session; `signedOut` adds why.
           head = message.state === 'signedOut' ? { ...SIGNED_OUT, notice: SESSION_ENDED } : SIGNED_OUT;
           messages = new Map();
+          olderFloor.clear();
           frames = new Map();
           receipts.clear();
           watched = undefined;
@@ -122,7 +135,26 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         frames.set(`${message.convId}:${message.seq}`, message.reacts);
         loadedList = null;
         return;
+      case 'older': {
+        const entry = olderWaiting.get(message.id);
+        if (!entry) return;
+        olderWaiting.delete(message.id);
+        const oldest = message.messages.find((m) => m.seq !== null)?.seq;
+        if (oldest !== undefined && oldest !== null) {
+          olderFloor.set(message.convId, Math.min(olderFloor.get(message.convId) ?? Number.POSITIVE_INFINITY, oldest));
+          for (const m of message.messages) messages.set(m.key, m);
+          loadedList = null;
+        }
+        entry.resolve({ more: message.more });
+        return;
+      }
       case 'reply': {
+        const older = olderWaiting.get(message.id);
+        if (older) {
+          olderWaiting.delete(message.id);
+          older.reject(new Error(message.error ?? 'Chat request failed.'));
+          return;
+        }
         const entry = waiting.get(message.id);
         if (!entry) return;
         waiting.delete(message.id);
@@ -160,8 +192,16 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         post({ type: 'action', id, action, ...(convId !== undefined && { convId }) });
       });
     },
+    older(convId, beforeSeq) {
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        olderWaiting.set(id, { resolve, reject });
+        post({ type: 'older', id, convId, beforeSeq });
+      });
+    },
     useHere: () => post({ type: 'useHere' }),
     markRead: (convId) => post({ type: 'read', convId }),
+    front: () => post({ type: 'front' }),
     titleCache: () => ({
       save(items) {
         titles = items;

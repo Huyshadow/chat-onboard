@@ -3,17 +3,13 @@ package chat_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"github.com/huydang/backend/internal/contract/presence"
-	"github.com/huydang/backend/internal/core/adapters/postgres"
-	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/conversation"
 	"net/http"
 	"testing"
 	"time"
 
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/cmd/chat/corewire"
+	"github.com/huydang/backend/internal/contract/proto"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/testenv"
@@ -53,7 +49,7 @@ func nextReceipt(t *testing.T, sub *redis.PubSub, wait time.Duration) *proto.Rec
 
 // TestReceiptGoesOnlyToSenders (decision 16, Review Focus #5): in group conv 2 only alice has
 // sent. carol reading tells alice and not bob; bob's DELIVERED tells alice; alice reading her
-// own message tells nobody, not even herself. The SYNC snapshot lists the others' cursors.
+// own message tells nobody, not even herself. The history snapshot lists the others' cursors.
 func TestReceiptGoesOnlyToSenders(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
@@ -83,8 +79,7 @@ func TestReceiptGoesOnlyToSenders(t *testing.T) {
 		t.Fatalf("alice was sent her own receipt: %+v", rc)
 	}
 
-	var page proto.SyncResultMsg
-	post(t, srv.URL, "/sync", "alice", "pc", proto.SyncMsg{ConvID: 2}, &page)
+	_, page := e.history(t, "alice", 2)
 	want := []proto.ReceiptMsg{{ConvID: 2, User: "bob", DeliveredSeq: 1}, {ConvID: 2, User: "carol", DeliveredSeq: 1, ReadSeq: 1}}
 	if len(page.Receipts) != 2 || page.Receipts[0] != want[0] || page.Receipts[1] != want[1] {
 		t.Fatalf("snapshot = %+v, want %+v (alice's own cursor left out)", page.Receipts, want)
@@ -98,34 +93,9 @@ func TestReceiptCursorClamped(t *testing.T) {
 	srv, _ := e.startCore(t, "core-1")
 	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "a-1", Body: "hi"}, nil)
 	post(t, srv.URL, "/delivered", "bob", "pc", proto.DeliveredMsg{ConvID: 1, UpToSeq: 1e18}, nil)
-	var page proto.SyncResultMsg
-	post(t, srv.URL, "/sync", "alice", "phone", proto.SyncMsg{ConvID: 1}, &page)
+	_, page := e.history(t, "alice", 1)
 	if len(page.Receipts) != 1 || page.Receipts[0].DeliveredSeq != 1 {
 		t.Fatalf("snapshot = %+v, want bob delivered clamped to 1", page.Receipts)
-	}
-}
-
-// TestSnapshotOnFinalPageOnly (decision 19): a full page means "ask again", so it carries no
-// snapshot; the page that catches the client up does.
-func TestSnapshotOnFinalPageOnly(t *testing.T) {
-	ctx := context.Background()
-	e := newEnv(t)
-	srv, _ := e.startCore(t, "core-1")
-	for i := int64(1); i <= proto.SyncPageSize; i++ {
-		if _, _, err := postgres.NewMessages(e.st).Append(ctx, chat.NewMessage{ConvID: 1, Seq: i, Epoch: 1, Partition: conversation.PartitionOf(1),
-			SenderUser: "alice", SenderDevice: "phone", ClientMsgID: fmt.Sprint("p-", i), Body: "x"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	post(t, srv.URL, "/delivered", "bob", "pc", proto.DeliveredMsg{ConvID: 1, UpToSeq: proto.SyncPageSize}, nil)
-	var full, last proto.SyncResultMsg
-	post(t, srv.URL, "/sync", "alice", "phone", proto.SyncMsg{ConvID: 1}, &full)
-	post(t, srv.URL, "/sync", "alice", "phone", proto.SyncMsg{ConvID: 1, FromSeq: proto.SyncPageSize}, &last)
-	if len(full.Messages) != proto.SyncPageSize || full.Receipts != nil {
-		t.Fatalf("full page: %d msgs, receipts %+v, want 200 and none", len(full.Messages), full.Receipts)
-	}
-	if len(last.Receipts) != 1 {
-		t.Fatalf("final page receipts = %+v, want bob's", last.Receipts)
 	}
 }
 
@@ -181,7 +151,7 @@ func resetBobCursors(t *testing.T, e *env) {
 }
 
 // TestSyncReceiptsFallBackToPostgres (ZL-M9 RC-15): Redis holds the receipt cursors, and Redis can
-// be flushed or replaced. A READ is flushed to Postgres, Redis loses everything, and the SYNC
+// be flushed or replaced. A READ is flushed to Postgres, Redis loses everything, and the history
 // snapshot still lists the cursor, read from conv_members.
 func TestSyncReceiptsFallBackToPostgres(t *testing.T) {
 	ctx := context.Background()
@@ -196,8 +166,7 @@ func TestSyncReceiptsFallBackToPostgres(t *testing.T) {
 	must(t, flusher.Flush(ctx))
 	must(t, e.rdb.FlushDB(ctx).Err())
 
-	var page proto.SyncResultMsg
-	post(t, srv.URL, "/sync", "alice", "phone", proto.SyncMsg{ConvID: 1}, &page)
+	_, page := e.history(t, "alice", 1)
 	want := proto.ReceiptMsg{ConvID: 1, User: "bob", DeliveredSeq: 1, ReadSeq: 1}
 	if len(page.Receipts) != 1 || page.Receipts[0] != want {
 		t.Fatalf("snapshot after FLUSHDB = %+v, want [%+v] from Postgres", page.Receipts, want)

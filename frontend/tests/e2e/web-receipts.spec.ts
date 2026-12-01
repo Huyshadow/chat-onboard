@@ -10,13 +10,13 @@ test.describe.serial('receipts between two users', () => {
   test('Delivered while the chat is closed, Seen once it is opened, and Seen again after a reload', async ({ browserName: _browserName }, info) => {
     test.setTimeout(90_000);
     const actualServer = process.env.DESKFLOW_WEB_E2E_SERVER;
-    const fixture = actualServer ? undefined : fakeServer('cs-web-receipts', new Map([[1, []]]), { fanout: true });
+    const fixture = actualServer ? undefined : fakeServer('cs-web-receipts', new Map([[1, []]]), { http: true, fanout: true });
     let bridge: Awaited<ReturnType<typeof startWebServer>> | undefined;
     let browser: Browser | undefined;
     let app: ElectronApplication | undefined;
     try {
       const server = actualServer ?? `localhost:${await fixture!.listen()}`;
-      bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client')));
+      bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client'), fixture?.httpUrl));
       browser = await chromium.launch({ headless: true });
       const web = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
       await web.goto(bridge.url);

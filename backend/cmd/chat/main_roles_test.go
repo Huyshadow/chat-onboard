@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,12 +57,33 @@ func TestRunMigrateUnreachable(t *testing.T) {
 	}
 }
 
+// helloCore is a stub core for CS-only tests: it answers just the CS's POST /hello (a device that
+// never sent anything, at pts 0), which HELLO_OK needs since v5 (spec §10 F3; a CS with no core
+// refuses HELLO with retry). One per test process, never closed.
+var (
+	helloCoreOnce sync.Once
+	helloCore     *httptest.Server
+)
+
+func helloCoreURL() string {
+	helloCoreOnce.Do(func() {
+		helloCore = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/hello" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write([]byte(`{"pts":0}`))
+		}))
+	})
+	return helloCore.URL
+}
+
 // csArgs returns runCS arguments for a node on free loopback ports, and its client and admin
 // addresses.
 func csArgs(node string, extra ...string) (args []string, addr, admin string) {
 	addr = "127.0.0.1:" + freePortStr()
 	admin = "127.0.0.1:" + freePortStr()
-	args = append([]string{"--node", node, "--listen", addr, "--admin", admin, "--core", "http://127.0.0.1:1",
+	args = append([]string{"--node", node, "--listen", addr, "--admin", admin, "--core", helloCoreURL(),
 		"--drain-delay", "100ms"}, extra...)
 	return
 }

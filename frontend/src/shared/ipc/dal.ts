@@ -1,9 +1,9 @@
-import type { ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactRecord as DomainReactRecord, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../domain/chat-domain';
+import type { ReceiptRow as DomainReceiptRow, ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactRecord as DomainReactRecord, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../domain/chat-domain';
 import { z } from 'zod';
 import { chatConversations, chatMessages, chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
 import { defineChannel } from './contract';
 import { ClientMsgId, ConvId, Sha256Hex } from './primitives';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_OUTBOX, MAX_DAL_MEMBERS, MAX_DAL_REACTS, MAX_REACT_ROWS, RECENT_REQUESTS } from '../limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_OUTBOX, MAX_DAL_MEMBERS, MAX_DAL_RECEIPTS, MAX_DAL_REACTS, MAX_REACT_ROWS, RECENT_REQUESTS } from '../limits';
 import { MAX_UPLOAD_BYTES } from '../media';
 
 const Count = z.number().int().nonnegative();
@@ -19,7 +19,7 @@ export type StoredAttachment = DomainStoredAttachment;
 export const StoredMessage = z
   .object({
     convId: ConvId,
-    seq: z.number().int().positive(),
+    serverId: z.number().int().positive(),
     serverMsgId: z.string().max(64),
     sender: z.string().max(64),
     body: z.string().max(MAX_CHAT_BODY),
@@ -27,6 +27,7 @@ export const StoredMessage = z
     attachment: StoredAttachment.optional(),
     clientMsgId: ClientMsgId.optional(),
     reactionRev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    recalled: z.boolean().optional(),
   })
   .strict() satisfies z.ZodType<StoredMessage>;
 export type StoredMessage = DomainStoredMessage;
@@ -164,8 +165,37 @@ export const dalConversations = dalChannel('dal:conversations', z.undefined(), z
 export const dalUpsertReacts = dalChannel('dal:upsertReacts', z.array(ReactRecord).max(MAX_DAL_REACTS), z.object({ saved: z.literal(true) }).strict());
 export const dalReacts = dalChannel('dal:reacts', z.undefined(), z.array(ReactRecord).max(MAX_DAL_REACTS));
 
+// v1 ERD: account_store, conv_state.synced_id and conv_receipts. A getDifference page holds up to 1000 updates (spec F5).
+const MAX_SYNC_MESSAGES = 1000;
+const Pts = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const ServerId = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const ReceiptRow = z
+  .object({ convId: ConvId, userId: UserId, deliveredId: ServerId, readId: ServerId, readAt: z.number().finite().nullable() })
+  .strict() satisfies z.ZodType<DomainReceiptRow>;
+
+export const dalApplyUpdates = dalChannel('dal:applyUpdates',
+  z.object({
+    messages: z.array(StoredMessage).max(MAX_SYNC_MESSAGES), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS), pts: Pts, snapshot: z.boolean().optional(),
+    readIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS).optional(),
+    recalls: z.array(z.object({ convId: ConvId, serverId: ServerId }).strict()).max(MAX_SYNC_MESSAGES).optional(),
+    // too_far (D2): the snapshot's conversation heads, with `snapshot`.
+    heads: z.array(z.object({ convId: ConvId, lastServerId: ServerId, readId: ServerId, lastTs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict()).max(MAX_DAL_CONVS).optional(),
+  }).strict(),
+  z.object({ saved: z.literal(true) }).strict());
+// History paging (G7): 50 per page from the server; history_from null = none loaded yet, 0 = nothing older is left.
+export const dalHistoryFrom = dalChannel('dal:historyFrom', z.object({ convId: ConvId }).strict(), z.object({ historyFrom: ServerId.nullable() }).strict());
+export const dalSaveHistory = dalChannel('dal:saveHistory',
+  z.object({ convId: ConvId, messages: z.array(StoredMessage).max(CHAT_PAGE), historyFrom: ServerId }).strict(), z.object({ saved: z.literal(true) }).strict());
+export const dalSyncState = dalChannel('dal:syncState', z.undefined(),
+  z.object({ pts: Pts, serverOffset: z.number().int(), syncedIds: z.array(z.tuple([ConvId, ServerId])).max(MAX_DAL_CONVS) }).strict());
+export const dalSaveServerOffset = dalChannel('dal:saveServerOffset', z.object({ offsetMs: z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) }).strict(), z.object({ saved: z.literal(true) }).strict());
+export const dalSaveReceipts = dalChannel('dal:saveReceipts', z.array(ReceiptRow).max(MAX_DAL_RECEIPTS), z.object({ saved: z.literal(true) }).strict());
+export const dalReceipts = dalChannel('dal:receipts', z.undefined(), z.array(ReceiptRow).max(MAX_DAL_RECEIPTS));
+export const dalClearCache = dalChannel('dal:clearCache', z.undefined(), z.object({ saved: z.literal(true) }).strict());
+
 export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
+  dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
   dalEventCursor, dalAdvanceEventCursor,
   dalMessageReacts, dalMarkReactionPlayed, dalApplyReactChanges, dalApplyReactSnapshots, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
 ] as const;

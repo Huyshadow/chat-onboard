@@ -45,9 +45,16 @@ func reactEvent(kind string, eventSeq int64, opID string, reactKey, reactID any,
 // seedMessage5 adds alice/phone, conversation 5 and its message 1.
 func seedMessage5(t *testing.T, conn *pgx.Conn, rev int64) {
 	t.Helper()
+	seedMessage5As(t, conn, rev, "server_id")
+}
+
+// seedMessage5As is seedMessage5 for a database still on an older schema, where the message's
+// ordering column has an older name (before the v1 rename: seq).
+func seedMessage5As(t *testing.T, conn *pgx.Conn, rev int64, idCol string) {
+	t.Helper()
 	mustExec(t, conn, `INSERT INTO devices (user_id, device_id) VALUES ('alice', 'phone') ON CONFLICT DO NOTHING`)
 	mustExec(t, conn, `INSERT INTO conversations (conv_id) VALUES (5) ON CONFLICT DO NOTHING`)
-	mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
+	mustExec(t, conn, `INSERT INTO messages (conv_id, `+idCol+`, server_msg_id, sender_user, sender_device,
 		client_msg_id, body, epoch, reaction_revision) VALUES (5, 1, gen_random_uuid(), 'alice', 'phone', 'm-1', 'hi', 0, $1)`, rev)
 }
 
@@ -137,7 +144,7 @@ func TestReactsSchemaRules(t *testing.T) {
 // reaction (counted as one tap) and its event.
 func TestUpgradeFromPreFramesCountsExistingReactions(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), preFrames)
-	seedMessage5(t, conn, 1)
+	seedMessage5As(t, conn, 1, "seq")
 	mustExec(t, conn, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id)
 		VALUES (5, 1, 'alice', 'like', $1)`, likeID)
 	mustExec(t, conn, `INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device,
@@ -163,7 +170,7 @@ func TestUpgradeFromPreFramesCountsExistingReactions(t *testing.T) {
 // its frame events and their outbox rows, and keeps everything else.
 func TestUpgradeFromRF1DraftDropsFrames(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), rf1Draft)
-	seedMessage5(t, conn, 1)
+	seedMessage5As(t, conn, 1, "seq")
 	mustExec(t, conn, `INSERT INTO message_frames (conv_id, message_seq, react_id, react_key, updated_by)
 		VALUES (5, 1, $1, 'like', 'alice')`, likeID)
 	mustExec(t, conn, `INSERT INTO observation_events (conv_id, event_seq, kind, message_seq, actor_user, actor_device,

@@ -5,6 +5,7 @@ import (
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -45,7 +46,7 @@ func TestGraphIsDeterministicAndEveryoneTalks(t *testing.T) {
 		}
 	}
 	s := a.stats()
-	if s.BigGroup != 200 || s.OneToOne != 3000 || s.Groups != 100+10+1 {
+	if s.BigGroup != 50 || s.OneToOne != 3000 || s.Groups != 100+10+1 {
 		t.Fatalf("graph shape: %+v", s)
 	}
 	if a.convOf(100+int64(len(a.convs))) != nil || a.convOf(99) != nil || a.convOf(100) == nil {
@@ -178,20 +179,20 @@ func TestUserCursorAndDedupe(t *testing.T) {
 	u := newUser(r, 0)
 	conv := u.convs[0]
 	now := time.Now()
-	u.apply(proto.Message{ConvID: conv, Seq: 1, Sender: "x"}, true, now)
-	u.apply(proto.Message{ConvID: conv, Seq: 3, Sender: "x"}, true, now)
+	u.apply(proto.Message{ConvID: conv, ServerID: 1, Sender: "x"}, true, now)
+	u.apply(proto.Message{ConvID: conv, ServerID: 3, Sender: "x"}, true, now)
 	if u.cursor[conv] != 1 || u.maxSeen[conv] != 3 {
 		t.Fatalf("cursor %d maxSeen %d: a seq above a hole moved the cursor", u.cursor[conv], u.maxSeen[conv])
 	}
-	u.apply(proto.Message{ConvID: conv, Seq: 3, Sender: "x"}, true, now)
+	u.apply(proto.Message{ConvID: conv, ServerID: 3, Sender: "x"}, true, now)
 	if r.counts["duplicates"] != 1 {
 		t.Fatal("a re-delivered seq must count as a duplicate and be dropped")
 	}
-	u.apply(proto.Message{ConvID: conv, Seq: 2, Sender: "x"}, true, now)
+	u.apply(proto.Message{ConvID: conv, ServerID: 2, Sender: "x"}, true, now)
 	if u.cursor[conv] != 3 {
 		t.Fatalf("cursor %d: filling the hole must advance over everything above it", u.cursor[conv])
 	}
-	u.apply(proto.Message{ConvID: 999_999, Seq: 1}, true, now)
+	u.apply(proto.Message{ConvID: 999_999, ServerID: 1}, true, now)
 	if _, ok := u.got[999_999]; ok {
 		t.Fatal("a conversation the user isn't in must be ignored, not adopted")
 	}
@@ -236,7 +237,12 @@ func startStack(t *testing.T) (string, string) {
 	leases.Tick(ctx)
 	rt := corewire.New(corewire.Config{Node: "core-sim", Addr: "http://unused", Store: st, Seq: seq,
 		Leases: leases, Redis: rdb})
-	core := httptest.NewServer(rt.Handler())
+	mux := http.NewServeMux()
+	mux.Handle("/", rt.Handler())
+	dh := corewire.NewDifference(corewire.DifferenceConfig{Store: st, Redis: rdb})
+	mux.Handle("/difference", dh) // the core's public mux: v5 catch-up is HTTP
+	mux.Handle("/history", dh)
+	core := httptest.NewServer(mux)
 	t.Cleanup(core.Close)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

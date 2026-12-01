@@ -14,39 +14,29 @@ func (c *Conn) onFrame(typ proto.Type, body []byte) {
 	case proto.Ack:
 		var a proto.AckMsg
 		json.Unmarshal(body, &a)
-		c.h.Handle(application.Accepted{ClientMsgID: a.ClientMsgID, ServerMsgID: a.ServerMsgID, ConvID: a.ConvID, Seq: a.Seq, TS: a.TS})
-	case proto.Deliver:
-		var m proto.Message
-		json.Unmarshal(body, &m)
-		c.h.Handle(application.Delivered{Message: toMessage(m)})
+		c.h.Handle(application.Accepted{ClientMsgID: a.ClientMsgID, ServerMsgID: a.ServerMsgID, ConvID: a.ConvID, Seq: a.ServerID, TS: a.TS,
+			Pts: a.Pts, PtsCount: a.PtsCount})
+	case proto.MsgBatch:
+		var b proto.MsgBatchMsg
+		json.Unmarshal(body, &b)
+		ev := application.Pushed{Updates: make([]chat.Update, len(b.Updates))}
+		for i, u := range b.Updates {
+			ev.Updates[i] = toUpdate(u)
+		}
+		c.h.Handle(ev)
+	case proto.SyncNeeded:
+		var s proto.SyncNeededMsg
+		json.Unmarshal(body, &s)
+		c.h.Handle(application.SyncNeeded{Pts: s.Pts})
 	case proto.Receipt:
 		var rc proto.ReceiptMsg
 		json.Unmarshal(body, &rc)
 		c.h.Handle(application.ReceiptEvent{Receipt: toReceipt(rc)})
-	case proto.SyncResult:
-		var r proto.SyncResultMsg
-		json.Unmarshal(body, &r)
-		ev := application.SyncResult{ConvID: r.ConvID, FromSeq: r.FromSeq, More: r.More}
-		for _, m := range r.Messages {
-			ev.Messages = append(ev.Messages, toMessage(m))
-		}
-		for _, rc := range r.Receipts {
-			ev.Receipts = append(ev.Receipts, toReceipt(rc))
-		}
-		c.h.Handle(ev)
-	case proto.InboxResult:
-		var r proto.InboxResultMsg
-		json.Unmarshal(body, &r)
-		ev := application.InboxResult{}
-		for _, it := range r.Items {
-			ev.Items = append(ev.Items, chat.InboxItem{ConvID: it.ConvID, LastSeq: it.LastSeq, ReadSeq: it.ReadSeq, Unread: it.Unread})
-		}
-		c.h.Handle(ev)
 	case proto.Error:
 		var e proto.ErrorMsg
 		json.Unmarshal(body, &e)
 		if e.Ref == "" {
-			c.h.Handle(application.SyncFailed{Code: e.Code, Message: e.Message, ConvID: e.ConvID})
+			c.h.Handle(application.RequestFailed{Code: e.Code, Message: e.Message, ConvID: e.ConvID})
 			return
 		}
 		c.h.Handle(application.SendFailed{Ref: e.Ref, Code: e.Code, Message: e.Message, Expect: e.Expect, RetryAfterMs: e.RetryAfterMs})
@@ -67,11 +57,6 @@ func (c *Conn) SendBatch(_ int64, ms []application.PendingMessage) error {
 	return nil
 }
 
-// Sync writes SYNC(from).
-func (c *Conn) Sync(conv, from int64) error {
-	return c.write(proto.Sync, proto.SyncMsg{ConvID: conv, FromSeq: from})
-}
-
 // Delivered writes DELIVERED: this device has stored conv up to upTo.
 func (c *Conn) Delivered(conv, upTo int64) error {
 	return c.write(proto.Delivered, proto.DeliveredMsg{ConvID: conv, UpToSeq: upTo})
@@ -81,9 +66,6 @@ func (c *Conn) Delivered(conv, upTo int64) error {
 func (c *Conn) Read(conv, upTo int64) error {
 	return c.write(proto.Read, proto.ReadMsg{ConvID: conv, UpToSeq: upTo})
 }
-
-// Inbox writes INBOX.
-func (c *Conn) Inbox() error { return c.write(proto.Inbox, struct{}{}) }
 
 func toSendMsg(m application.PendingMessage) proto.SendMsg {
 	out := proto.SendMsg{ConvID: m.ConvID, ClientMsgID: m.ClientMsgID, Body: m.Body, DevSeq: m.DevSeq, Inc: m.Inc,
@@ -95,10 +77,22 @@ func toSendMsg(m application.PendingMessage) proto.SendMsg {
 }
 
 func toMessage(m proto.Message) chat.Message {
-	out := chat.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
+	out := chat.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
 		Body: m.Body, TS: m.TS, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed}
 	if a := m.Attachment; a != nil {
 		out.Attachment = &chat.Attachment{MediaID: a.MediaID, Name: a.Name, Size: a.Size, Mime: a.Mime, SHA256: a.SHA256}
+	}
+	return out
+}
+
+func toUpdate(u proto.Update) chat.Update {
+	out := chat.Update{Pts: u.Pts, PtsCount: u.PtsCount, Kind: u.Kind, ConvID: u.ConvID, ServerID: u.ServerID}
+	if u.Message != nil {
+		m := toMessage(*u.Message)
+		out.Message = &m
+	}
+	if u.Conv != nil {
+		out.Conv = &chat.ConvInfo{ConvID: u.Conv.ConvID, Kind: u.Conv.Kind, Title: u.Conv.Title, Members: u.Conv.Members}
 	}
 	return out
 }

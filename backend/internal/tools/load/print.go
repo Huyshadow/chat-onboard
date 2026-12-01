@@ -50,7 +50,7 @@ func (rep *Report) Print(w io.Writer) {
 		}
 	}
 	c := rep.Check
-	fmt.Fprintf(w, "\ncorrectness: acked %d · owed deliveries %d · live %d · via SYNC %d · LOST %d · duplicates %d\n",
+	fmt.Fprintf(w, "\ncorrectness: acked %d · owed deliveries %d · live %d · via history %d · LOST %d · duplicates %d\n",
 		c.Acked, c.Owed, c.Live, c.ViaSync, c.Lost, c.Duplicates)
 	fmt.Fprintf(w, "             unacked %d · failed %d · Log rows %d · outbox left %d · reconnects %d  →  %s\n",
 		c.Unacked, c.Failed, c.LogRows, c.OutboxLeft, c.Disconnects, okText(c.OK))

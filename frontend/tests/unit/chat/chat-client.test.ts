@@ -6,6 +6,7 @@ import { createEngine } from '../../../src/chat/adapters/server/engine';
 import { encodeFrame, FrameType } from '../../../src/chat/adapters/server/frame';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 import { fakeServer as socketServer } from '../../helpers/fake-cs';
+import type { DifferencePort, EnginePhase } from '../../../src/chat/application/chat-engine';
 import { createTestNet } from '../../helpers/test-net';
 
 const transport = createTestNet();
@@ -26,13 +27,15 @@ afterEach(async () => {
   cleanup = [];
 });
 
-function startClient(port: number) {
-  const states: [ConnState, string | null][] = [];
+/** `server()` is the fake CS the client talks to now: getDifference goes to its log (over HTTP in the app). */
+function startClient(port: number, server: () => { difference: DifferencePort }) {
+  const states: [ConnState | EnginePhase, string | null][] = [];
   const persisted: StoredMessage[] = [];
   const engine = createEngine({
     user: 'bob',
     send: (type, payload) => client.send(type, payload),
-    persistMessage: (m) => persisted.push(m),
+    applyUpdates: async (page) => { persisted.push(...page.messages); },
+    difference: () => server().difference,
     persistState: () => undefined,
     changed: () => undefined,
     phase: (p) => states.push([p, null]),
@@ -53,22 +56,23 @@ function startClient(port: number) {
 }
 
 describe('chat client against a fake CS', () => {
-  it('says HELLO with protocol v4 (v2+ gets session_revoked and token_expired; v4 brings Reaction Framing), syncs history, and goes online on the node it landed on', async () => {
+  it('says HELLO with protocol v5 and pts (v2+ gets session_revoked and token_expired; v4 brings Reaction Framing), syncs history, and goes online on the node it landed on', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'hi' }, { seq: 2, body: 'there' }]]]));
     const port = await server.listen();
     cleanup.push(() => server.close());
-    const { engine, states } = startClient(port);
+    const { engine, states } = startClient(port, () => server);
     await until(() => states.some(([s]) => s === 'online'));
-    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 4, user: 'bob', device: 'deskflow-test', token: 'tok' } });
+    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 5, user: 'bob', device: 'deskflow-test', token: 'tok', pts: 0 } });
     expect(states).toContainEqual(['syncing', 'cs-1']);
     expect(engine.convs.get(1)!.cursor).toBe(2);
   });
 
-  it('reconnects after the server dies, gap-fills with SYNC, and resends what was queued offline', async () => {
+  it('reconnects after the server dies, catches up with getDifference, and resends what was queued offline', async () => {
     const history = new Map([[1, [{ seq: 1, body: 'hi' }]]]);
     const first = fakeServer('cs-1', history);
+    let current = first;
     const port = await first.listen();
-    const { engine, states, persisted } = startClient(port);
+    const { engine, states, persisted } = startClient(port, () => current);
     await until(() => states.some(([s]) => s === 'online'));
 
     await first.close();
@@ -77,26 +81,15 @@ describe('chat client against a fake CS', () => {
     void engine.queueSend({ clientMsgId: 'c-1', convId: 1, body: 'queued offline', ts: 1 });
 
     const second = fakeServer('cs-2', history);
+    current = second;
     await second.listen(port);
     cleanup.push(() => second.close());
     await until(() => engine.outbox.size === 0 && engine.convs.get(1)!.cursor === 3);
     expect(states).toContainEqual(['syncing', 'cs-2']);
-    expect(persisted.map((m) => m.body)).toEqual(['hi', 'while you were away', 'queued offline']);
-  });
-
-  it('moves past a hole in the server Log, so later messages and its own sends are not stuck behind it (C1)', async () => {
-    const holey = [...Array.from({ length: 10 }, (_, i) => i + 1), ...Array.from({ length: 289 }, (_, i) => i + 12)];
-    const history = new Map([[1, holey.map((seq) => ({ seq, body: `m${seq}` }))]]);
-    const server = fakeServer('cs-1', history);
-    const port = await server.listen();
-    cleanup.push(() => server.close());
-    const { engine, states } = startClient(port);
-    await until(() => states.some(([s]) => s === 'online'));
-    expect(engine.convs.get(1)!.cursor).toBe(300);
-    void engine.queueSend({ clientMsgId: 'c-1', convId: 1, body: 'after the hole', ts: 1 });
-    await until(() => engine.outbox.size === 0 && engine.convs.get(1)!.cursor === 301);
-    const syncs = server.received.filter((f) => f.type === FrameType.Sync).map((f) => f.payload.from_seq);
-    expect(syncs).toEqual([0, 201]);
+    expect(second.asked).toEqual([1]);
+    // The queued message goes at once on connect (D3), beside the catch-up; each row lands at its own pts.
+    expect(persisted.map((m) => m.body).sort()).toEqual(['hi', 'queued offline', 'while you were away']);
+    expect(engine.pts).toBe(3);
   });
 
   it('drops a connection whose server says HELLO_OK twice, so no second ping timer is armed (C13)', async () => {
@@ -105,8 +98,8 @@ describe('chat client against a fake CS', () => {
       open.add(sock);
       sock.on('error', () => undefined);
       sock.once('data', () => {
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       });
     });
     await listen(server);
@@ -115,7 +108,7 @@ describe('chat client against a fake CS', () => {
       return new Promise<void>((r) => server.close(() => r()));
     });
     const reasons: string[] = [];
-    const engine = createEngine({ user: 'b', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
+    const engine = createEngine({ user: 'b', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
     const client = createChatClient({
       servers: [{ host: '127.0.0.1', port: (server.address() as net.AddressInfo).port }],
       getToken: async () => 'tok',
@@ -139,7 +132,7 @@ describe('chat client against a fake CS', () => {
       open.add(sock);
       sock.on('error', () => undefined);
       sock.once('data', () => {
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
         const header = Buffer.alloc(5);
         header.writeUInt32BE(1_000);
         header[4] = FrameType.Deliver;
@@ -154,7 +147,7 @@ describe('chat client against a fake CS', () => {
       return new Promise<void>((r) => server.close(() => r()));
     });
     const reasons: string[] = [];
-    const engine = createEngine({ user: 'b', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
+    const engine = createEngine({ user: 'b', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
     const client = createChatClient({
       servers: [{ host: '127.0.0.1', port: (server.address() as net.AddressInfo).port }],
       getToken: async () => 'tok',
@@ -188,7 +181,7 @@ describe('chat client against a fake CS', () => {
       return new Promise<void>((r) => server.close(() => r()));
     });
     const reasons: string[] = [];
-    const engine = createEngine({ user: 'b', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
+    const engine = createEngine({ user: 'b', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
     const client = createChatClient({
       servers: [{ host: '127.0.0.1', port: (server.address() as net.AddressInfo).port }],
       getToken: async () => 'tok',
@@ -207,29 +200,29 @@ describe('chat client against a fake CS', () => {
 });
 
 describe('chat client against the fake CS: failures the real CS produces', () => {
-  it('recovers when a SYNC during catch-up is answered with a ref-less ERROR', async () => {
+  it('recovers when getDifference during catch-up fails with a retryable error', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'hi' }]]]));
-    server.failNext.add('sync');
+    server.failNext.add('difference');
     const port = await server.listen();
     cleanup.push(() => server.close());
-    const { engine, states } = startClient(port);
+    const { engine, states } = startClient(port, () => server);
     await until(() => states.some(([s]) => s === 'online'), 5_000);
     expect(engine.convs.get(1)!.cursor).toBe(1);
   });
 
-  it('ignores a DELIVER that arrives before HELLO_OK instead of dropping the connection', async () => {
+  it('ignores a MSG_BATCH that arrives before HELLO_OK instead of dropping the connection', async () => {
     const reasons: string[] = [];
     const server = transport.createServer((sock) => {
       sock.on('error', () => undefined);
       sock.once('data', () => {
-        sock.write(encodeFrame(FrameType.Deliver, { conv_id: 1, seq: 1, server_msg_id: 's', sender: 'alice', body: 'early', ts: 1 }));
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+        sock.write(encodeFrame(FrameType.MsgBatch, { updates: [{ pts: 1, pts_count: 1, kind: 'message', conv_id: 1, server_id: 1, message: { conv_id: 1, server_id: 1, server_msg_id: 's', sender: 'alice', body: 'early', ts: 1 } }] }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       });
     });
     await listen(server);
     cleanup.push(() => new Promise<void>((r) => server.close(() => r())));
     const states: string[] = [];
-    const engine = (await import('../../../src/chat/adapters/server/engine')).createEngine({ user: 'b', send: () => undefined, persistMessage: () => undefined, persistState: async () => true, changed: () => undefined, phase: () => undefined });
+    const engine = (await import('../../../src/chat/adapters/server/engine')).createEngine({ user: 'b', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: async () => true, changed: () => undefined, phase: () => undefined });
     const client = createChatClient({
       servers: [{ host: '127.0.0.1', port: (server.address() as net.AddressInfo).port }],
       getToken: async () => 'tok',
@@ -246,7 +239,7 @@ describe('chat client against the fake CS: failures the real CS produces', () =>
   });
 });
 
-const quietEngine = () => createEngine({ user: 'b', send: () => undefined, persistMessage: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
+const quietEngine = () => createEngine({ user: 'b', send: () => undefined, applyUpdates: async () => undefined, difference: () => null, persistState: () => undefined, changed: () => undefined, phase: () => undefined });
 
 async function rawServer(onConnection: (sock: net.Socket, n: number) => void) {
   const open = new Set<net.Socket>();
@@ -280,7 +273,7 @@ describe('chat client timers', () => {
     const server = await rawServer((sock, n) => {
       sock.once('data', () => {
         if (n === 1) return sock.destroy();
-        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1' }));
+        sock.write(encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
         setTimeout(() => sock.destroy(), 120);
       });
     });
@@ -304,7 +297,7 @@ describe('chat client reconnectNow', () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'hi' }]]]));
     const port = await server.listen();
     cleanup.push(() => server.close());
-    const { client, states } = startClient(port);
+    const { client, states } = startClient(port, () => server);
     await until(() => states.some(([s]) => s === 'online'));
     const before = server.received.filter((r) => r.type === FrameType.Hello).length;
     client.reconnectNow();
@@ -331,7 +324,7 @@ describe('chat client reconnectNow', () => {
     const server = fakeServer('cs-1', new Map());
     const port = await server.listen();
     cleanup.push(() => server.close());
-    const { client, states } = startClient(port);
+    const { client, states } = startClient(port, () => server);
     await until(() => states.some(([s]) => s === 'online'));
     client.stop();
     await until(() => states.at(-1)?.[0] === 'offline');

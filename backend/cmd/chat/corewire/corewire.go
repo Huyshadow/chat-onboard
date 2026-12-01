@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/core/adapters/filesystem"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	httpkeys "github.com/huydang/backend/internal/core/adapters/http/keys"
@@ -118,11 +117,6 @@ func New(cfg Config) *Core {
 		Forward: httpchat.NewForwarder(cfg.Node, cfg.AuthSecret),
 		Deliver: sched,
 	})
-	sync := appchat.NewSyncService(appchat.SyncDeps{
-		Members: cfg.Members, Primary: cfg.Messages,
-		Inbox: inbox, Stored: cfg.Store, PageSize: proto.SyncPageSize,
-	})
-	sidebar := appchat.NewInboxService(inbox)
 	receipts := appchat.NewReceiptService(appchat.ReceiptDeps{
 		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
 		Persist: cfg.Cursors, Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
@@ -132,7 +126,7 @@ func New(cfg Config) *Core {
 	}
 	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames, Events: sched})
 	return &Core{
-		h: httpchat.New(httpchat.Config{Send: send, Sync: sync, Inbox: sidebar, Receipts: receipts, Frames: frames,
+		h: httpchat.New(httpchat.Config{Send: send, Receipts: receipts, Frames: frames, Devices: appchat.NewDeviceService(cfg.Messages),
 			Background: sched, AuthSecret: cfg.AuthSecret}),
 		sched: sched, fan: fan,
 	}
@@ -197,6 +191,43 @@ func NewKeys(cfg KeysConfig) http.Handler {
 		Mail:       appidentity.NewMailService(cfg.Store),
 		AuthSecret: cfg.AuthSecret,
 	}).Handler()
+}
+
+// DifferenceConfig is the wiring of the client-facing catch-up API (v1 getDifference and
+// history): the update log, messages and durable cursors in Store, the live receipt cursors in
+// Redis, membership from Members (nil: Store), identity from the device token when AuthSecret is
+// set. PageUpdates, PageBytes, Rate, Burst and Now are test knobs; 0 / nil take the defaults.
+type DifferenceConfig struct {
+	Store       *postgres.Pool
+	Redis       *goredis.Client
+	Members     appchat.Membership
+	AuthSecret  []byte
+	PageUpdates int
+	PageBytes   int
+	Rate        float64
+	Burst       int
+	Now         func() time.Time
+}
+
+// NewDifference wires getDifference and history behind the HTTP adapter: GET /difference and
+// GET /history on the core's public mux, next to /media.
+func NewDifference(cfg DifferenceConfig) http.Handler {
+	if cfg.Members == nil {
+		cfg.Members = cfg.Store
+	}
+	svc := appchat.NewDifferenceService(appchat.DifferenceDeps{
+		Log: cfg.Store, History: postgres.NewMessages(cfg.Store), Members: cfg.Members, Convs: cfg.Store,
+		Live: redisadapter.NewInbox(cfg.Redis), Stored: cfg.Store,
+		PageUpdates: cfg.PageUpdates, PageBytes: cfg.PageBytes,
+		SizeOf: httpchat.UpdateSize, ReceiptSizeOf: httpchat.ReceiptSize,
+	})
+	return httpchat.NewDifference(httpchat.DifferenceConfig{Service: svc, AuthSecret: cfg.AuthSecret,
+		Rate: cfg.Rate, Burst: cfg.Burst, Now: cfg.Now}).Handler()
+}
+
+// NewUpdatePruner builds the update-log retention job (v1, spec §10 F6) over the Postgres store.
+func NewUpdatePruner(st *postgres.Pool) *appchat.UpdatePruner {
+	return appchat.NewUpdatePruner(st, time.Now)
 }
 
 // receiptMetrics counts receipt events under the metric names the dashboards know.

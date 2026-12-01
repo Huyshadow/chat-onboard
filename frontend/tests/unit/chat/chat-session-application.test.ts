@@ -37,8 +37,8 @@ function rig() {
       if (failOpen) throw new SessionOpenUnavailable(new Error('locked'));
       const ids = { last: 0, recent: new Map<string, string>() };
       const engine = createChatEngine({
-        user: 'bob', historyPageSize: 100, send: () => undefined,
-        persistMessage: () => undefined, persistState: () => saving,
+        user: 'bob', send: () => undefined, persistState: () => saving,
+        applyUpdates: async () => undefined, difference: () => null,
         changed: () => undefined, phase: () => undefined,
       });
       const resource: SessionResources = {
@@ -49,6 +49,7 @@ function rig() {
         kickAttachments: () => events.push('upload'), resetAttachment: () => undefined,
         start: () => events.push('start'), halt: () => events.push('halt'),
         reconnect: () => events.push('reconnect'),
+        front: () => events.push('front'),
         flush: async () => { events.push('flush'); const result = await flushing; events.push('drained'); return result; },
         dispose: () => events.push('dispose'),
       };

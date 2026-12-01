@@ -33,7 +33,7 @@ interface Device {
 let counter = 0;
 
 async function openDevice(user: string, device: string): Promise<Device> {
-  const acks = new Map<string, (a: { seq: number; event_seq?: number }) => void>();
+  const acks = new Map<string, (a: { server_id: number; event_seq?: number }) => void>();
   const resend = new Map<string, () => void>();
   const events: ((f: InboundFrame) => void)[] = [];
   let connected = false;
@@ -91,7 +91,7 @@ async function openDevice(user: string, device: string): Promise<Device> {
         acks.set(id, (a) => {
           acks.delete(id);
           resend.delete(id);
-          resolve({ seq: a.seq, eventSeq: a.event_seq ?? 0 });
+          resolve({ seq: a.server_id, eventSeq: a.event_seq ?? 0 });
         });
         resend.set(id, write);
         write();

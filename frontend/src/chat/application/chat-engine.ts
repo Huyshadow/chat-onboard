@@ -1,9 +1,9 @@
-import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConvState, OutboxEntry, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { Update } from './inbound-queue';
+import type { HistoryPort } from './history-sync';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
-  | { type: 'inbox' }
-  | { type: 'sync'; convId: number; fromSeq: number }
   | { type: 'send'; convId: number; clientMsgId: string; body: string; attachment?: { mediaId: string; name: string }; devSeq: number; inc: string }
   | { type: 'read'; convId: number; upToSeq: number }
   | { type: 'delivered'; convId: number; upToSeq: number };
@@ -23,18 +23,55 @@ export interface PeerReceipts {
 
 /** Input port: values already validated and normalized by an outer adapter. */
 export type ChatEvent =
-  | { type: 'inbox'; items: { convId: number; lastSeq: number; readSeq: number }[] }
-  | { type: 'history'; convId: number; fromSeq?: number; messages: StoredMessage[]; receipts?: Receipt[] }
   | ({ type: 'receipt'; convId: number } & Receipt)
-  | { type: 'message'; message: StoredMessage }
-  | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number }
-  | { type: 'sendRejected'; clientMsgId: string; retryable: boolean; retryAfterMs?: number }
-  | { type: 'catchUpRejected'; convId?: number; retryable: boolean };
+  // pts/ptsCount (v5): where the message landed in my own update log; the sending device gets no push of it.
+  | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number; pts?: number; ptsCount?: number }
+  // v5: pushed updates of my log, in pts order (MSG_BATCH).
+  | { type: 'msgBatch'; updates: Update[] }
+  // v5: the server dropped pushes up to pts that it could not write; call getDifference from my own pts.
+  | { type: 'syncNeeded'; pts: number }
+  | { type: 'sendRejected'; clientMsgId: string; retryable: boolean; retryAfterMs?: number };
 
 export interface ChatEngineState {
   convs?: Map<number, ConvState>;
+  /** Unsent rows. Those restored at start are crash-recovered: they wait for the first catch-up (spec §11 D3). */
   outbox?: Map<string, OutboxEntry>;
+  /** The committed pts (account_store). */
+  pts?: number;
+  /** conv_id -> committed synced_id. */
+  syncedIds?: Map<number, number>;
+  /** The stored conv_receipts rows. */
+  receipts?: ReceiptRow[];
 }
+
+/** One conversation of a too_far snapshot: its head and my read cursor (F6). */
+/** `lastTs`: the last message's time (Unix ms); the prefetch ranks chats by it. */
+export interface ConvHeadIn { convId: number; lastServerId: number; readId: number; lastTs?: number }
+
+/** A getDifference page as the HTTP adapter hands it over (adapters/server/difference-api.ts). */
+export interface DifferencePageIn {
+  updates: Update[];
+  pts: number;
+  more: boolean;
+  tooFar?: { pts: number; convs: ConvHeadIn[] };
+  receipts: ({ convId: number } & Receipt)[];
+}
+
+/**
+ * getDifference over HTTP. Rejections carry `kind` and `retryable` (the adapter's DifferenceError): `session_ended` ends
+ * the session (G3), any other final kind stops catch-up.
+ */
+export interface DifferencePort extends Partial<HistoryPort> {
+  getDifference(pts: number): Promise<DifferencePageIn | { retryAfterMs: number }>;
+  /** Forgets a more=true page: for the fresh inbound queue a too_far snapshot starts. */
+  reset(): void;
+}
+
+/** A too_far snapshot once it is saved (spec F6, D2): `cleared` lists the chats whose sent rows were dropped. */
+export interface TooFarApplied { pts: number; convs: ConvHeadIn[]; cleared: number[] }
+
+/** syncing until the first catch-up of a connection ends; storage_full (G10) and sync_failed stop catch-up for good. */
+export type EnginePhase = 'syncing' | 'online' | 'storage_full' | 'sync_failed';
 
 export type SendStage = 'saved' | 'transmit' | 'acked' | 'retry' | 'failed';
 export interface SendStageFields {
@@ -44,34 +81,53 @@ export interface SendStageFields {
 }
 
 export interface ChatEngineDeps {
-  historyPageSize: number;
   /** Messages of one conversation in flight at once (parallel send, ordered by dev_seq). Default 8; 1 is one at a time. */
   sendWindow?: number;
   user: string;
   send(command: ChatCommand): void;
-  /** Durable append of one message, queued in order; SYNC from the rebuilt cursor repairs a lost append. */
-  persistMessage(message: StoredMessage): void;
-  /** Persist outbox + per-conv read/last seqs (coalesced by the caller). A new text message is transmitted beside
+  /** Persist outbox + per-conv view (coalesced by the caller). A new text message is transmitted beside
    * this save, not after it; an attachment waits for it. A returned promise reports the outcome. */
   persistState(hash?: { clientMsgId: string; sha256: string }): unknown;
+  /** Only once what it reports is saved: a received message is announced after its applyUpdates resolves. */
   changed(convId: number): void;
-  phase(phase: 'syncing' | 'online'): void;
+  phase(phase: EnginePhase): void;
   /** Retired sessions may drain accepted writes, but cannot apply their late outcomes. */
   isCurrent?(): boolean;
-  /** Called with the server's clock from live frames only: SYNC pages carry old timestamps. */
+  /** Called with the server's clock from live frames only (HELLO_OK, ACK, MSG_BATCH): getDifference pages carry old timestamps. */
   observeServerTs?(ts: number): void;
   /** One call per step of a send, so a stuck message shows which step it is stuck in. */
   stage?(entry: OutboxEntry, stage: SendStage, fields: SendStageFields): void;
-  /** The server's Log has no fromSeq..toSeq: the cursor moved past them. */
-  skipped?(convId: number, fromSeq: number, toSeq: number): void;
   schedule?(fn: () => void, ms: number): () => void;
   random?: () => number;
+  now?(): number;
+  /** One inbound page in ONE transaction: messages, synced_id, pts, the view columns and my read id. Must be idempotent. */
+  applyUpdates(page: SyncPage): Promise<void>;
+  /** The getDifference client of the current connection; null while no HELLO_OK has named the HTTP base. */
+  difference(): DifferencePort | null;
+  /** HELLO_OK's server clock minus the device clock (F3), into account_store. */
+  saveServerOffset?(offsetMs: number): Promise<void>;
+  /** Other members' cursors (F2a), into conv_receipts. */
+  saveReceipts?(rows: ReceiptRow[]): Promise<void>;
+  /** G3: getDifference said the device session ended (HTTP 401). Queues are stopped, rows kept. */
+  sessionEnded?(): void;
+  /** The updates of a page that was just saved (the react path learns conversations and counts from them). */
+  received?(updates: Update[]): void;
+  /** too_far (F6, D2) was saved and a new getDifference loop runs from its pts: the cleared chats reload 50 per page. */
+  tooFar?(applied: TooFarApplied): void;
+}
+
+/** What HELLO_OK tells a device about itself (v5, spec F3). */
+export interface HelloInfo {
+  /** The server's clock, unix ms: the offset the Page mints client_msg_ids with. */
+  serverTs: number;
+  /** The highest client_msg_id the server accepted from this device; absent if it never sent anything. */
+  lastClientMsgId?: string;
 }
 
 export interface ChatEngine {
   convs: Map<number, ConvState>;
   outbox: Map<string, OutboxEntry>;
-  onConnected(): void;
+  onConnected(hello?: HelloInfo): void;
   onDisconnected(): void;
   handle(event: ChatEvent): void;
   /**
@@ -91,11 +147,11 @@ export interface ChatEngine {
   retry(clientMsgId: string): boolean;
   recordAttachmentHash(clientMsgId: string, sha256: string): Promise<boolean>;
   markRead(convId: number): number;
-  /**
-   * The others' receipts in this conversation, null until the server has said. Receipts live in memory only: the
-   * first call asks for them, and each reconnect asks again for every conversation asked about before.
-   */
+  /** The others' receipts in this conversation, null until the server has said (getDifference pages, RECEIPT frames). */
   receipts(convId: number): PeerReceipts | null;
   snapshot(): ChatEngineState;
-  recoverCursor(convId: number, cursor: number): void;
+  /** The committed pts: HELLO carries it. */
+  readonly pts: number;
+  /** The app came back to the front (window focus, tab visible): getDifference. */
+  front(): void;
 }

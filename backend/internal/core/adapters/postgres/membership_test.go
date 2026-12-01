@@ -18,7 +18,7 @@ func TestRangeAndMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Seq != 2 || got[1].Seq != 3 {
+	if len(got) != 2 || got[0].ServerID != 2 || got[1].ServerID != 3 {
 		t.Fatalf("range from 1 = %+v, want seq 2,3", got)
 	}
 	ok, _ := st.IsMember(ctx, 1, "bob")

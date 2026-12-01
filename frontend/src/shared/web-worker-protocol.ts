@@ -1,6 +1,6 @@
 import { z } from 'zod/mini';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReacts, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, MAX_CHAT_BODY } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -41,7 +41,11 @@ export type ToWorker =
   // The page shows this conversation: the Worker keeps posting its receipts.
   | { type: 'receipts'; convId: number }
   // The person sees this conversation (shown, tab visible): the Worker marks it read up to what it has.
-  | { type: 'read'; convId: number };
+  | { type: 'read'; convId: number }
+  // The tab became visible: the Worker's engine asks getDifference.
+  | { type: 'front' }
+  // "Load older" (G7): the page before `beforeSeq` from the store, and from the server once the store runs out.
+  | { type: 'older'; id: number; convId: number; beforeSeq: number };
 
 export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)) }),
@@ -51,6 +55,9 @@ export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('receipts'), convId: Id }),
   z.object({ type: z.literal('read'), convId: Id }),
+  // The tab became visible: getDifference (spec §6.3 "app back to front").
+  z.object({ type: z.literal('front') }),
+  z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, beforeSeq: Id }),
 ]);
 const toWorkerConforms: z.ZodMiniType<ToWorker> = ToWorker;
 void toWorkerConforms;
@@ -80,7 +87,10 @@ export type FromWorker =
   // The shown conversation's receipts changed (or were first known).
   | { type: 'receipts'; convId: number; receipts: ChatViewReceipts | null }
   // Unread counts changed (a message came, or a device read up to it); the whole map, only conversations above zero.
-  | { type: 'unread'; counts: Record<string, number> };
+  | { type: 'unread'; counts: Record<string, number> }
+  // The answer to `older` (a failure is a `reply` with ok false): rows below what the page shows, oldest first, and
+  // whether the server may still hold older ones.
+  | { type: 'older'; id: number; convId: number; messages: ChatViewMessage[]; more: boolean };
 
 export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
@@ -107,6 +117,7 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reacts'), items: WebReacts }),
   z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
   z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))) }),
+  z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, messages: z.array(WebMessage).check(z.maxLength(CHAT_PAGE)), more: z.boolean() }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
 void fromWorkerConforms;

@@ -281,10 +281,10 @@ func TestUpgradeAddsReactionRevision(t *testing.T) {
 	var recalled1 *time.Time
 	var recalled2 *time.Time
 	ctx := context.Background()
-	if err := conn.QueryRow(ctx, `SELECT reaction_revision, recalled_at FROM messages WHERE seq = 1`).Scan(&rev1, &recalled1); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT reaction_revision, recalled_at FROM messages WHERE server_id = 1`).Scan(&rev1, &recalled1); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.QueryRow(ctx, `SELECT reaction_revision, recalled_at FROM messages WHERE seq = 2`).Scan(&rev2, &recalled2); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT reaction_revision, recalled_at FROM messages WHERE server_id = 2`).Scan(&rev2, &recalled2); err != nil {
 		t.Fatal(err)
 	}
 	if rev1 != 0 || rev2 != 0 {
@@ -317,7 +317,7 @@ func TestUpgradeKeepsPendingOutbox(t *testing.T) {
 
 	ctx := context.Background()
 	var seq, eventSeq int64
-	if err := conn.QueryRow(ctx, `SELECT seq, event_seq FROM outbox WHERE conv_id = 5`).Scan(&seq, &eventSeq); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT server_id, event_seq FROM outbox WHERE conv_id = 5`).Scan(&seq, &eventSeq); err != nil {
 		t.Fatalf("pending outbox row lost by the migration: %v", err)
 	}
 	if seq != 2 || eventSeq != 2 {
@@ -344,5 +344,5 @@ func TestUpgradeKeepsPendingOutbox(t *testing.T) {
 	}
 
 	// The point of the new key: a second row for message 2 (a later reaction event).
-	mustExec(t, conn, `INSERT INTO outbox (conv_id, seq, event_seq) VALUES (5, 2, 3)`)
+	mustExec(t, conn, `INSERT INTO outbox (conv_id, server_id, event_seq) VALUES (5, 2, 3)`)
 }

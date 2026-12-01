@@ -30,7 +30,7 @@ func TestAppendDedupes(t *testing.T) {
 	if err != nil || !dup {
 		t.Fatalf("retry: dup=%v err=%v, want dup", dup, err)
 	}
-	if again.Seq != 1 || again.ServerMsgID != first.ServerMsgID {
+	if again.ServerID != 1 || again.ServerMsgID != first.ServerMsgID {
 		t.Fatalf("retry returned %+v, want the original %+v", again, first)
 	}
 	if max, _ := st.MaxSeq(ctx, 1); max != 1 {
@@ -62,7 +62,7 @@ func TestDedupeIsPerUser(t *testing.T) {
 	if _, _, err := st.Append(ctx, msg(1, 1, "1")); err != nil {
 		t.Fatal(err)
 	}
-	bob := chat.NewMessage{ConvID: 2, Seq: 1, Epoch: 1, Partition: 2,
+	bob := chat.NewMessage{ConvID: 2, ServerID: 1, Epoch: 1, Partition: 2,
 		SenderUser: "bob", SenderDevice: "phone", ClientMsgID: "1", Body: "hey"}
 	got, dup, err := st.Append(ctx, bob)
 	if err != nil || dup || got.ConvID != 2 || got.Sender != "bob" {
@@ -83,6 +83,40 @@ func TestDedupeRejectsIDReuseAcrossConvs(t *testing.T) {
 	other.ConvID, other.Partition = 2, 2
 	if _, _, err := st.Append(ctx, other); !errors.Is(err, chat.ErrIDReused) {
 		t.Fatalf("err = %v, want ErrIDReused", err)
+	}
+}
+
+// TestDedupeRejectsIDReuseWithOtherContent (spec §10 F3): the same client id in the SAME
+// conversation but with other content (another body, sealed bytes, a recall target) is a reused
+// id too, never a retry: ACKing it as "sent" would show the user a message the server never
+// stored. An identical retry still dedupes, and so does a retry of a message recalled since (its
+// stored content is blank, so it cannot be compared).
+func TestDedupeRejectsIDReuseWithOtherContent(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	first := msg(1, 1, "x")
+	if _, _, err := st.Append(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*chat.NewMessage){
+		"body":   func(m *chat.NewMessage) { m.Body = first.Body + "!" },
+		"sealed": func(m *chat.NewMessage) { m.Body, m.Sealed = "", []byte("c") },
+		"recall": func(m *chat.NewMessage) { m.Body, m.Kind, m.RefSeq = "", "recall", 1 },
+	} {
+		other := first
+		change(&other)
+		if _, _, err := st.Append(ctx, other); !errors.Is(err, chat.ErrIDReused) {
+			t.Fatalf("%s differs: err = %v, want ErrIDReused", name, err)
+		}
+	}
+	if _, dup, err := st.Append(ctx, first); err != nil || !dup {
+		t.Fatalf("identical retry: dup=%v err=%v, want a duplicate", dup, err)
+	}
+	if _, _, err := st.Append(ctx, recall(2, 1, "r")); err != nil {
+		t.Fatal(err)
+	}
+	if _, dup, err := st.Append(ctx, first); err != nil || !dup {
+		t.Fatalf("retry of a recalled message: dup=%v err=%v, want a duplicate", dup, err)
 	}
 }
 
@@ -176,7 +210,7 @@ func TestDevSeqUniqueBackstop(t *testing.T) {
 		INSERT INTO devices (user_id, device_id) VALUES ('alice', 'phone') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	_, err = conn.Exec(ctx, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
+	_, err = conn.Exec(ctx, `INSERT INTO messages (conv_id, server_id, server_msg_id, sender_user, sender_device,
 		client_msg_id, body, epoch, dev_seq, inc) VALUES (1, 2, gen_random_uuid(), 'alice', 'phone', 'x-2', 'b', 1, 1, 'A')`)
 	if err == nil {
 		t.Fatal("a second message with the same dev_seq was accepted")
@@ -216,7 +250,7 @@ func TestSkipNotify(t *testing.T) {
 	go st.Listen(ctx, OutboxChannel, func() { close(ready) }, func(p string) { got <- p })
 	<-ready
 	msg := func(seq int64) chat.NewMessage {
-		return chat.NewMessage{ConvID: 1, Seq: seq, Epoch: 1, Partition: 1, SenderUser: "alice", SenderDevice: "phone",
+		return chat.NewMessage{ConvID: 1, ServerID: seq, Epoch: 1, Partition: 1, SenderUser: "alice", SenderDevice: "phone",
 			ClientMsgID: fmt.Sprint("n-", seq), Body: "x"}
 	}
 	st.SkipNotify = true
@@ -267,7 +301,7 @@ func TestConcurrentAppendsGetDenseSeq(t *testing.T) {
 				return
 			}
 			mu.Lock()
-			got = append(got, m.Seq)
+			got = append(got, m.ServerID)
 			mu.Unlock()
 		})
 	}

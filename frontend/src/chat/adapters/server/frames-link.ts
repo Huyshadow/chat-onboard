@@ -11,7 +11,7 @@ export interface FrameLink {
   /** The socket is gone: no reply will come. Open fetches fail and the engine's link closes. */
   disconnected(): void;
   /**
-   * A message's creation, seen as DELIVER, its own ACK or a history row: handed to the engine as its
+   * A message's creation, seen in a MSG_BATCH push, its own ACK or a history row: handed to the engine as its
    * message_created event, so the event cursor moves past messages too and a plain message is never a gap.
    */
   messageCreated(m: { convId: number; seq: number; eventSeq: number; sender: string; senderDevice: string; opId: string }): void;

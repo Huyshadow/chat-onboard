@@ -35,6 +35,7 @@ export function createDesktopChatAccess(api: DesktopApi): DesktopRendererAccess 
     history: {
       messages: (query) => api.chat.messages(query),
       onChanged: (listener) => api.chat.onChanged(listener),
+      fromServer: (query) => api.chat.history(query),
     },
     read: { markRead: (convId) => api.chat.markRead(convId), receipts: (convId) => api.chat.receipts(convId) },
     cache: { open: () => openChatCache() },

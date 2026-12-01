@@ -3,10 +3,12 @@ package tcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/huydang/backend/internal/core/adapters/postgres"
 	redisadapter "github.com/huydang/backend/internal/core/adapters/redis"
 	appchat "github.com/huydang/backend/internal/core/application/chat"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -36,6 +38,7 @@ func startStackWithRegistry(t *testing.T) (string, *csredis.Presence) {
 // stack is one core + one CS with the handles tests poke at directly.
 type stack struct {
 	addr string
+	core string // the core's base URL; GET /history and /difference are served there too
 	reg  *csredis.Presence
 	st   *postgres.Pool
 	rdb  *redis.Client
@@ -74,7 +77,12 @@ func startStackCore(t *testing.T, tweak func(*Config), coreTweak func(*corewire.
 		Leases: leases, Redis: rdb, AuthSecret: cfg.AuthSecret}
 	coreTweak(&coreCfg)
 	rt := corewire.New(coreCfg)
-	core := httptest.NewServer(rt.Handler())
+	mux := http.NewServeMux()
+	mux.Handle("/", rt.Handler())
+	dh := corewire.NewDifference(corewire.DifferenceConfig{Store: st, Redis: rdb, AuthSecret: cfg.AuthSecret})
+	mux.Handle("/difference", dh)
+	mux.Handle("/history", dh)
+	core := httptest.NewServer(mux)
 	t.Cleanup(core.Close)
 	cfg.Core = corehttp.New(corehttp.Config{Cores: []string{core.URL}, AuthSecret: cfg.AuthSecret})
 	cfg.Subscriber = csredis.NewSubscriber(rdb, cfg.Node)
@@ -88,7 +96,7 @@ func startStackCore(t *testing.T, tweak func(*Config), coreTweak func(*corewire.
 	}
 	srv := New(cfg)
 	go srv.Serve(ctx, ln)
-	return stack{addr: ln.Addr().String(), reg: reg, st: st, rdb: rdb}
+	return stack{addr: ln.Addr().String(), core: core.URL, reg: reg, st: st, rdb: rdb}
 }
 
 // wrapListener, when a test sets it, wraps the CS listener (the TLS test puts TLS around it).
@@ -157,7 +165,7 @@ func (c *client) expect(want proto.Type, out any) {
 }
 
 // TestSendAckDeliver is the whole artifact §4 sequence over real sockets: alice SENDs, gets
-// an ACK with seq 1, and bob (another socket on the same CS) gets a DELIVER for seq 1.
+// an ACK with seq 1, and bob (another socket on the same CS) gets it pushed in a MSG_BATCH.
 func TestSendAckDeliver(t *testing.T) {
 	addr := startStack(t)
 	alice := dial(t, addr, "alice", "phone")
@@ -166,13 +174,12 @@ func TestSendAckDeliver(t *testing.T) {
 	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi bob"})
 	var ack proto.AckMsg
 	alice.expect(proto.Ack, &ack)
-	if ack.Seq != 1 || ack.ClientMsgID != "c-1" {
+	if ack.ServerID != 1 || ack.ClientMsgID != "c-1" {
 		t.Fatalf("ack = %+v", ack)
 	}
-	var msg proto.Message
-	bob.expect(proto.Deliver, &msg)
-	if msg.Seq != 1 || msg.Body != "hi bob" || msg.Sender != "alice" {
-		t.Fatalf("deliver = %+v", msg)
+	got := bob.readUpdates(1, 3*time.Second)
+	if len(got) != 1 || got[0].Message == nil || got[0].Message.ServerID != 1 || got[0].Message.Body != "hi bob" || got[0].Message.Sender != "alice" {
+		t.Fatalf("pushed = %+v", got)
 	}
 
 	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-2", Body: ""})
@@ -214,4 +221,22 @@ func TestReconnectKeepsRegistryEntry(t *testing.T) {
 			t.Fatalf("round %d: registry = %+v, want bob/pc present", i, got)
 		}
 	}
+}
+
+// history reads GET /history?conv_id= on the stack's core as user (newest page, oldest first).
+func (s stack) history(t *testing.T, user string, conv int64) proto.HistoryResult {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/history?conv_id=%d", s.core, conv), nil)
+	req.Header.Set(proto.HeaderUser, user)
+	req.Header.Set(proto.HeaderDevice, "any")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var page proto.HistoryResult
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&page) != nil {
+		t.Fatalf("history: HTTP %d", resp.StatusCode)
+	}
+	return page
 }

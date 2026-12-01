@@ -57,7 +57,7 @@ func TestRateLimitedKeepsOrder(t *testing.T) {
 	if metrics.RateLimited.Value() == limited {
 		t.Fatal("no SEND was rate limited: the test did not exercise the limit")
 	}
-	rows, err := pg.Query(ctx, `SELECT dev_seq, body FROM messages WHERE sender_user = 'alice' ORDER BY seq`)
+	rows, err := pg.Query(ctx, `SELECT dev_seq, body FROM messages WHERE sender_user = 'alice' ORDER BY server_id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,29 +77,18 @@ func TestRateLimitedKeepsOrder(t *testing.T) {
 	}
 }
 
-// TestV1RateLimitedIsRetry (ZL-M6 WP10): DeskFlow speaks v1 and treats every SEND error but
-// "retry" as final. A rate-limited SEND on a v1 socket must therefore say "retry", with its ref
-// and no retry_after_ms; on v2 it says rate_limited with the wait.
-func TestV1RateLimitedIsRetry(t *testing.T) {
+// TestRateLimitedCarriesWait (ZL-M6 WP10): a rate-limited SEND says rate_limited with its ref
+// and the wait in retry_after_ms. (The v1 rewrite to plain "retry" is gone with compat.go.)
+func TestRateLimitedCarriesWait(t *testing.T) {
 	s := startStackWith(t, func(c *Config) { c.SendRate, c.SendBurst = 0.1, 1 })
-	for _, v := range []int{1, 2} {
-		c := dialV(t, s.addr, "alice", "phone", v)
-		id := func(n int) string { return string(rune('a'+v)) + "-" + string(rune('0'+n)) }
-		c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: id(1), Body: "x"})
-		c.expect(proto.Ack, &proto.AckMsg{})
-		c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: id(2), Body: "y"})
-		var e proto.ErrorMsg
-		c.expect(proto.Error, &e)
-		want := proto.ErrorMsg{Code: proto.CodeRetry, Ref: id(2)}
-		if v == 2 {
-			want = proto.ErrorMsg{Code: proto.CodeRateLimited, Ref: id(2), RetryAfterMs: e.RetryAfterMs}
-			if e.RetryAfterMs <= 0 {
-				t.Fatalf("v2 rate_limited without retry_after_ms: %+v", e)
-			}
-		}
-		if e != want {
-			t.Fatalf("v%d: ERROR %+v, want %+v", v, e, want)
-		}
+	c := dial(t, s.addr, "alice", "phone")
+	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "a-1", Body: "x"})
+	c.expect(proto.Ack, &proto.AckMsg{})
+	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "a-2", Body: "y"})
+	var e proto.ErrorMsg
+	c.expect(proto.Error, &e)
+	if e.Code != proto.CodeRateLimited || e.Ref != "a-2" || e.RetryAfterMs <= 0 {
+		t.Fatalf("ERROR %+v, want rate_limited ref a-2 with retry_after_ms", e)
 	}
 }
 

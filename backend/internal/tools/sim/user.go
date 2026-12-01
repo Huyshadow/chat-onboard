@@ -26,9 +26,10 @@ import (
 )
 
 // user is one simulated person with one device: a socket that comes and goes, and the client
-// state a real chat app keeps per conversation (cursor, what arrived above a gap, a SYNC in
-// flight). It behaves like zcli and DeskFlow do, so the cluster sees the traffic real apps make:
-// INBOX then SYNC on every connect, SYNC on a gap, DELIVERED and READ, resends after "retry".
+// state a real chat app keeps per conversation (cursor, what arrived above a gap, a catch-up in
+// flight). It makes the traffic real apps make (v5): on every connect a getDifference snapshot
+// (the conversation heads) then history for the conversations that moved, history on a gap that
+// does not close, DELIVERED and READ, resends after "retry".
 type user struct {
 	r     *runner
 	idx   int
@@ -69,10 +70,10 @@ type receiptKey struct {
 	user string
 }
 
-// catchup is one reconnect's promise: everything INBOX said was waiting is on screen.
+// catchup is one reconnect's promise: everything the snapshot's heads said was waiting is on screen.
 type catchup struct {
 	start   time.Time
-	targets map[int64]int64 // conv → last_seq from INBOX
+	targets map[int64]int64 // conv → last server_id from the too_far snapshot
 	login   bool            // the first connect of the run (not a reconnect)
 	storm   bool            // the reconnect after the storm dropped this socket
 }
@@ -204,7 +205,7 @@ func (u *user) dial(ctx context.Context, addr string) (net.Conn, string, error) 
 		return nil, "", err
 	}
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := proto.WriteFrame(conn, proto.Hello, proto.HelloMsg{V: 2, User: u.name, Device: "sim", Token: u.token()}); err != nil {
+	if err := proto.WriteFrame(conn, proto.Hello, proto.HelloMsg{V: proto.ProtocolVersion, User: u.name, Device: "sim", Token: u.token()}); err != nil {
 		conn.Close()
 		return nil, "", err
 	}
@@ -223,7 +224,7 @@ func (u *user) dial(ctx context.Context, addr string) (net.Conn, string, error) 
 }
 
 // attach makes conn the session: resend every unACKed message (same client_msg_id: the server's
-// dedupe makes that safe) and ask INBOX what changed while away.
+// dedupe makes that safe) and ask the conversation heads what changed while away.
 func (u *user) attach(conn net.Conn, hello time.Time) {
 	u.wmu.Lock()
 	u.conn = conn
@@ -243,7 +244,7 @@ func (u *user) attach(conn net.Conn, hello time.Time) {
 	for _, m := range again {
 		u.write(proto.Send, m.msg)
 	}
-	u.write(proto.Inbox, struct{}{})
+	go u.heads(hello)
 }
 
 func (u *user) detach(conn net.Conn) {
@@ -303,21 +304,18 @@ func (u *user) read(ctx context.Context, conn net.Conn) {
 			if json.Unmarshal(body, &a) == nil {
 				u.onAck(a, now)
 			}
-		case proto.Deliver:
-			var m proto.Message
-			if json.Unmarshal(body, &m) == nil {
-				u.apply(m, true, now)
+		case proto.MsgBatch:
+			var b proto.MsgBatchMsg
+			if json.Unmarshal(body, &b) == nil {
+				for _, up := range b.Updates {
+					if up.Message != nil {
+						u.apply(*up.Message, true, now)
+					}
+				}
 			}
-		case proto.SyncResult:
-			var s proto.SyncResultMsg
-			if json.Unmarshal(body, &s) == nil {
-				u.onSync(s, now)
-			}
-		case proto.InboxResult:
-			var in proto.InboxResultMsg
-			if json.Unmarshal(body, &in) == nil {
-				u.onInbox(in, now)
-			}
+		case proto.SyncNeeded:
+			u.r.count("sync_needed", 1)
+			go u.heads(now)
 		case proto.Receipt:
 			var rc proto.ReceiptMsg
 			if json.Unmarshal(body, &rc) == nil {
@@ -458,7 +456,7 @@ func (u *user) onAck(a proto.AckMsg, now time.Time) {
 	m := u.pending[a.ClientMsgID]
 	delete(u.pending, a.ClientMsgID)
 	if m != nil {
-		u.mine[a.ConvID] = append(u.mine[a.ConvID], a.Seq)
+		u.mine[a.ConvID] = append(u.mine[a.ConvID], a.ServerID)
 		if len(u.mine[a.ConvID]) > 20 {
 			u.mine[a.ConvID] = u.mine[a.ConvID][1:]
 		}
@@ -469,7 +467,7 @@ func (u *user) onAck(a proto.AckMsg, now time.Time) {
 	}
 	if !m.recall {
 		u.mu.Lock()
-		u.own[a.ConvID] = append(u.own[a.ConvID], a.Seq)
+		u.own[a.ConvID] = append(u.own[a.ConvID], a.ServerID)
 		u.mu.Unlock()
 	}
 	if m.recall {
@@ -479,22 +477,16 @@ func (u *user) onAck(a proto.AckMsg, now time.Time) {
 		u.mu.Unlock()
 	}
 	u.r.rec.add("ack", m.phase, now.Sub(m.due))
-	u.r.recordAck(a.ConvID, a.Seq, u.idx)
-	u.see(a.ConvID, a.Seq, now)
+	u.r.recordAck(a.ConvID, a.ServerID, u.idx)
+	u.see(a.ConvID, a.ServerID, now)
 }
 
 // onError: "retry" and "rate_limited" committed nothing; resend after zcli's backoff or the
-// server's retry_after_ms. Anything else is final for a send. A ref-less ERROR is a failed SYNC
-// (conv_id names it): unstick that conversation and ask again shortly.
+// server's retry_after_ms. Anything else is final for a send. A ref-less ERROR (a failed READ or
+// DELIVERED) is only counted.
 func (u *user) onError(e proto.ErrorMsg) {
 	if e.Ref == "" {
-		u.r.count("sync_errors", 1)
-		if e.ConvID != 0 {
-			u.mu.Lock()
-			u.syncing[e.ConvID] = false
-			u.mu.Unlock()
-			time.AfterFunc(500*time.Millisecond, func() { u.requestSync(e.ConvID) })
-		}
+		u.r.count("request_errors", 1)
 		return
 	}
 	u.mu.Lock()
@@ -531,7 +523,7 @@ func (u *user) onError(e proto.ErrorMsg) {
 
 // --- receiving -----------------------------------------------------------------------------
 
-// apply takes one message, live or from a SYNC page: dedupe, measure, advance the cursor, and
+// apply takes one message, live (MSG_BATCH) or from a history page: dedupe, measure, advance the cursor, and
 // react like a person (DELIVERED soon, READ sometimes, open the photo sometimes).
 func (u *user) apply(m proto.Message, live bool, now time.Time) {
 	u.mu.Lock()
@@ -540,7 +532,7 @@ func (u *user) apply(m proto.Message, live bool, now time.Time) {
 		u.mu.Unlock()
 		return
 	}
-	if seen[m.Seq] {
+	if seen[m.ServerID] {
 		u.mu.Unlock()
 		if live {
 			u.r.count("duplicates", 1)
@@ -563,14 +555,14 @@ func (u *user) apply(m proto.Message, live bool, now time.Time) {
 	if !live {
 		u.r.count("via_sync", 1)
 	}
-	u.see(m.ConvID, m.Seq, now)
+	u.see(m.ConvID, m.ServerID, now)
 	if m.Sender != u.name {
 		u.markDirty(m.ConvID)
 	}
 }
 
 // see records seq as present and advances the cursor; a seq beyond cursor+1 is a gap, which a
-// short wait usually closes (two fan-outs racing); if not, SYNC repairs it.
+// short wait usually closes (two fan-outs racing); if not, history repairs it.
 func (u *user) see(conv, seq int64, now time.Time) {
 	u.mu.Lock()
 	u.got[conv][seq] = true
@@ -593,8 +585,9 @@ func (u *user) see(conv, seq int64, now time.Time) {
 	u.checkCatchup(now)
 }
 
-// requestSync sends one SYNC from the cursor unless one is already in flight for conv: the
-// one-in-flight rule is what stops a SYNC storm (see cli.requestSync).
+// requestSync reads conv's history from the newest message back to the cursor, unless a read is
+// already in flight for conv (the one-in-flight rule stops a catch-up storm). It runs the HTTP
+// calls on its own goroutine and applies the result there.
 func (u *user) requestSync(conv int64) bool {
 	u.mu.Lock()
 	if u.syncing[conv] || u.session.IsZero() {
@@ -604,65 +597,141 @@ func (u *user) requestSync(conv int64) bool {
 	u.syncing[conv] = true
 	from := u.cursor[conv]
 	u.mu.Unlock()
-	if !u.write(proto.Sync, proto.SyncMsg{ConvID: conv, FromSeq: from}) {
-		u.mu.Lock()
-		u.syncing[conv] = false
-		u.mu.Unlock()
-		return false
-	}
 	u.r.count("syncs", 1)
+	go func() {
+		msgs, complete, err := u.history(conv, from)
+		if err != nil {
+			u.r.count("sync_errors", 1)
+			u.mu.Lock()
+			u.syncing[conv] = false
+			u.mu.Unlock()
+			time.AfterFunc(500*time.Millisecond, func() { u.requestSync(conv) })
+			return
+		}
+		u.onHistory(conv, from, msgs, complete, time.Now())
+	}()
 	return true
 }
 
-// onSync applies a page and decides whether to ask again. A page that answers the current
-// cursor but starts beyond cursor+1 proves a hole in the Log: skip it (zcli's rule) and count it.
-func (u *user) onSync(s proto.SyncResultMsg, now time.Time) {
+// historyPages bounds one catch-up read: 40 pages of 50.
+const historyPages = 40
+
+// history reads conv's messages after from, oldest first, page by page from the newest (GET
+// /history). complete says the read reached from (or the conversation's start); false means it
+// stopped at historyPages.
+func (u *user) history(conv, from int64) ([]proto.Message, bool, error) {
+	var out []proto.Message
+	var before int64
+	for range historyPages {
+		u2 := fmt.Sprintf("%s/history?conv_id=%d", u.core(), conv)
+		if before > 0 {
+			u2 += fmt.Sprintf("&before=%d", before)
+		}
+		var page proto.HistoryResult
+		if err := u.getJSON(u2, &page); err != nil {
+			return nil, false, err
+		}
+		keep := page.Messages[:0:0]
+		for _, m := range page.Messages {
+			if m.ServerID > from {
+				keep = append(keep, m)
+			}
+		}
+		out = append(keep, out...)
+		if len(page.Messages) == 0 || len(keep) < len(page.Messages) || len(page.Messages) < 50 {
+			return out, true, nil
+		}
+		before = page.Messages[0].ServerID
+	}
+	return out, false, nil
+}
+
+// onHistory applies a history read and decides whether to read again. A complete read that starts
+// beyond from+1 proves a hole in the Log: skip it (zcli's rule) and count it.
+func (u *user) onHistory(conv, from int64, msgs []proto.Message, complete bool, now time.Time) {
 	u.mu.Lock()
-	if len(s.Messages) > 0 && s.FromSeq == u.cursor[s.ConvID] && s.Messages[0].Seq > s.FromSeq+1 {
-		u.r.count("log_holes", s.Messages[0].Seq-s.FromSeq-1)
-		u.cursor[s.ConvID] = s.Messages[0].Seq - 1
+	if len(msgs) > 0 && complete && from == u.cursor[conv] && msgs[0].ServerID > from+1 {
+		u.r.count("log_holes", msgs[0].ServerID-from-1)
+		u.cursor[conv] = msgs[0].ServerID - 1
 	}
 	u.mu.Unlock()
-	for _, m := range s.Messages {
+	for _, m := range msgs {
 		u.apply(m, false, now)
 	}
 	u.mu.Lock()
-	u.syncing[s.ConvID] = false
-	again := s.More || len(s.Messages) >= proto.SyncPageSize || u.cursor[s.ConvID] < u.maxSeen[s.ConvID]
-	if c := u.catchup; c != nil && u.cursor[s.ConvID] < c.targets[s.ConvID] {
-		again = again || len(s.Messages) > 0
-		if len(s.Messages) == 0 {
-			// INBOX promised more than the Log returns: the pointer ran ahead of a hole.
-			u.cursor[s.ConvID] = c.targets[s.ConvID]
+	u.syncing[conv] = false
+	again := !complete || u.cursor[conv] < u.maxSeen[conv]
+	if c := u.catchup; c != nil && u.cursor[conv] < c.targets[conv] {
+		again = again || len(msgs) > 0
+		if len(msgs) == 0 {
+			// The heads promised more than the Log returns: the head ran ahead of a hole.
+			u.cursor[conv] = c.targets[conv]
 			u.r.count("inbox_ahead_of_log", 1)
 		}
 	}
 	u.mu.Unlock()
 	if again {
-		u.requestSync(s.ConvID)
+		u.requestSync(conv)
 	}
 	u.checkCatchup(now)
 }
 
-// onInbox starts the catch-up: SYNC every conversation whose last seq is past the cursor.
-func (u *user) onInbox(in proto.InboxResultMsg, now time.Time) {
+// heads starts the catch-up of a connect (or a SYNC_NEEDED): GET /difference?pts=0, whose too_far
+// snapshot lists every conversation's head (the sim keeps no pts; it reads history per
+// conversation), then history for each that moved past the cursor.
+func (u *user) heads(start time.Time) {
+	var d proto.DifferenceResult
+	if err := u.getJSON(u.core()+"/difference?pts=0", &d); err != nil || d.TooFar == nil {
+		u.r.count("sync_errors", 1)
+		return
+	}
 	u.mu.Lock()
 	c := u.catchup
 	var todo []int64
 	if c != nil {
 		c.targets = map[int64]int64{}
-		for _, it := range in.Items {
-			if _, mine := u.got[it.ConvID]; mine && it.LastSeq > u.cursor[it.ConvID] {
-				c.targets[it.ConvID] = it.LastSeq
-				todo = append(todo, it.ConvID)
+	}
+	for _, h := range d.TooFar.Convs {
+		if _, mine := u.got[h.ConvID]; mine && h.LastServerID > u.cursor[h.ConvID] {
+			if c != nil {
+				c.targets[h.ConvID] = h.LastServerID
 			}
+			u.maxSeen[h.ConvID] = max(u.maxSeen[h.ConvID], h.LastServerID)
+			todo = append(todo, h.ConvID)
 		}
 	}
 	u.mu.Unlock()
 	for _, conv := range todo {
 		u.requestSync(conv)
 	}
-	u.checkCatchup(now)
+	u.checkCatchup(start)
+}
+
+// core is this user's core HTTP base (the same one its uploads use first).
+func (u *user) core() string { return u.r.cfg.Cores[u.idx%len(u.r.cfg.Cores)] }
+
+// getJSON GETs one catch-up endpoint as this user's device and decodes the answer.
+func (u *user) getJSON(url string, out any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(proto.HeaderUser, u.name)
+	req.Header.Set(proto.HeaderDevice, "sim")
+	if tok := u.token(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }
 
 func (u *user) checkCatchup(now time.Time) {

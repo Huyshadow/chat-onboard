@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
 import { FrameCatalogue } from '../features/chat/presentation/components/FramePicker';
 import { ComposerView } from '../features/chat/presentation/components/thread/ComposerView';
+import { LoadOlder } from '../features/chat/presentation/components/thread/LoadOlder';
 import { MessageList } from '../features/chat/presentation/components/thread/MessageList';
 import type { RowActions } from '../features/chat/presentation/components/thread/MessageRow';
 import { ThreadHeader } from '../features/chat/presentation/components/thread/ThreadHeader';
@@ -32,6 +33,8 @@ interface BrowserThreadProps {
   onBack(): void;
   /** Unread messages in the other conversations, badged on Back. */
   backUnread?: number | undefined;
+  /** "Load older" (G7), as on the desktop: shown while the chat may have older rows. */
+  older?: { has: boolean; load(beforeShow: () => void): Promise<void> } | undefined;
 }
 
 /** The server decides what is served inline; `?download=1` asks for the bytes as a file under the name the sender gave. */
@@ -44,7 +47,7 @@ function download(mediaId: string, name: string) {
   link.click();
 }
 
-export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread }: BrowserThreadProps) {
+export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older }: BrowserThreadProps) {
   const { title, kind, memberCount, presence } = conversation;
   const { draft, setDraft, act, sendFile } = controls;
   const input = useRef<HTMLInputElement>(null);
@@ -63,6 +66,9 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   const scroll = useScrollAnchor(list);
   // The receipt line under my last message adds height too, without the messages changing.
   useLayoutEffect(() => scroll.settle(), [messages, snapshot.receipts, scroll]);
+  // The older rows are prepended with the reader's line kept in place, as on the desktop.
+  const loadOlder = older?.load;
+  const onLoadOlder = useCallback(() => loadOlder?.(() => scroll.captureAnchor()) ?? Promise.resolve(), [loadOlder, scroll]);
 
   // Rows are memoized on their actions, so these must keep one identity; `act` itself is new on every render.
   const latestAct = useRef(act);
@@ -107,6 +113,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
           emptyText="No messages yet. Say hello!"
           listRef={list}
           onScroll={scroll.onScroll}
+          extra={older?.has === true && <LoadOlder root={list} onLoad={onLoadOlder} />}
         />
       </FrameCatalogue.Provider>
       <div className="chat-dock">

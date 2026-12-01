@@ -14,10 +14,11 @@ const conv1 = (history: FakeHistory) => history.get(1) ?? [];
 /** A fake chat server plus the bridge that relays to it, and one Chromium context to browse it with. */
 async function harness(node: string, seed: FakeMessage[] = []) {
   const history: FakeHistory = new Map([[1, seed]]);
-  let fixture: FakeServer = fakeServer(node, history, { fanout: true });
+  let fixture: FakeServer = fakeServer(node, history, { http: true, fanout: true });
   const port = await fixture.listen();
   const server = `127.0.0.1:${port}`;
-  const bridge = await startWebServer(webOptions(server, assetsDir));
+  const httpPort = Number(new URL(fixture.httpUrl!).port);
+  const bridge = await startWebServer(webOptions(server, assetsDir, fixture.httpUrl));
   const browser: Browser = await chromium.launch({ headless: true });
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   return {
@@ -30,7 +31,7 @@ async function harness(node: string, seed: FakeMessage[] = []) {
     async restart() {
       const deadline = Date.now() + 2000;
       for (;;) {
-        const next = fakeServer(node, history, { fanout: true });
+        const next = fakeServer(node, history, { http: true, httpPort, fanout: true });
         try {
           await next.listen(port);
           fixture = next;
@@ -225,8 +226,9 @@ test.describe('browser engine Worker', () => {
 
   test('catching up on 1,000 stored messages shows the newest page with no long task', async ({ browserName: _browserName }, info) => {
     test.setTimeout(120_000);
-    const seed = Array.from({ length: 1000 }, (_, i) => ({ seq: i + 1, body: `bulk ${i + 1}`, sender: 'bob' }));
-    const h = await harness('cs-worker-bulk', seed);
+    // v1: a new device takes the too_far snapshot (newest 50), so the 1,000 arrive as a catch-up: the device is synced,
+    // goes offline while they are sent, and reconnects to one getDifference page of 1,000.
+    const h = await harness('cs-worker-bulk', [{ seq: 1, body: 'bulk 0', sender: 'bob' }]);
     try {
       const page = await h.context.newPage();
       await page.goto(h.bridge.url);
@@ -234,6 +236,11 @@ test.describe('browser engine Worker', () => {
       await signIn(page, h.server);
       await online(page);
       await open(page);
+      await expect(message(page, 'bulk 0')).toHaveCount(1);
+      h.fixture.offline('alice');
+      await expect(page.getByTestId('web-status')).not.toHaveAttribute('data-state', 'online');
+      for (let n = 1; n <= 1000; n++) h.fixture.hold(1, n + 1, `bulk ${n}`);
+      h.fixture.online('alice');
       await expect(message(page, 'bulk 1000')).toHaveCount(1, { timeout: 60_000 });
       await expect(message(page, 'bulk 801')).toHaveCount(1);
       const long = await longTasks(page);

@@ -143,12 +143,20 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
         }),
       );
       await fetchLatest();
+      // G7: a chat with no history yet (history_from NULL, a new device or a too_far reload) gets its newest page from
+      // the server in the chat process; the change that follows the save reloads this page.
+      void deps.history.fromServer?.({ convId, older: false }).catch(() => undefined);
     },
     async loadOlder() {
       const before = oldestSeq(messages);
       if (disposed || before === null || loadingOlder) return;
       loadingOlder = true;
-      const res = await deps.history.messages({ convId, beforeSeq: before, limit: PAGE });
+      let res = await deps.history.messages({ convId, beforeSeq: before, limit: PAGE });
+      // The stored rows ran out: the chat process loads the page before them from the server (G7), then it is read here.
+      if (res.ok && res.data.messages.length < PAGE && deps.history.fromServer && !disposed) {
+        const got = await deps.history.fromServer({ convId, older: true, beforeSeq: before }).catch(() => null);
+        if (got?.ok && got.data.loaded > 0 && !disposed) res = await deps.history.messages({ convId, beforeSeq: before, limit: PAGE });
+      }
       loadingOlder = false;
       if (disposed) return;
       if (!res.ok) {

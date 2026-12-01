@@ -9,7 +9,19 @@ import type { AuthBridge, BridgeReply, BridgeRequest } from './auth-bridge';
 export interface MediaBridge {
   /** `target` is the page's URL and `cookies` what the server already parsed from it; the reply is written to `res`. */
   handle(req: http.IncomingMessage, res: http.ServerResponse, target: URL, cookies: BridgeRequest): Promise<void>;
+  /**
+   * GET /api/difference?pts= and /api/history?conv_id=&before= (v1/1 catch-up, spec §8.3): the same public core base and
+   * the same cookie-to-Bearer identity as media. The answer passes through as it is, a 429 with its Retry-After.
+   */
+  handleSync(req: http.IncomingMessage, res: http.ServerResponse, target: URL, cookies: BridgeRequest): Promise<void>;
 }
+
+/** The difference client caps a page at 4 MiB; the bridge passes up to that much on. */
+const MAX_SYNC_REPLY = 4 * 1024 * 1024;
+/** Ids and pts of at most 15 digits: all below Number.MAX_SAFE_INTEGER, so Number() never rounds one. */
+const DIGITS = /^\d{1,15}$/;
+/** What the difference client reads from a status; anything else the core says is "unavailable" (503). */
+const SYNC_STATUS = new Set([400, 401, 403, 404]);
 
 /** The chunk size ceiling the media client accepts from the service (`chunk_size`); no chunk the page sends is bigger. */
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
@@ -198,6 +210,46 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
       if (action === 'status') return relay(res, await call(res, `/media/${id}/status`, { method: 'GET', headers: who.headers }, MEDIA_TIMEOUT_MS), who.cookies);
       if (action === 'complete') return relay(res, await call(res, `/media/${id}/complete`, { method: 'POST', headers: who.headers }, COMPLETE_TIMEOUT_MS), who.cookies);
       return getFile(req, res, `/media/${id}`, target.searchParams.get('download') === '1', who);
+    },
+
+    async handleSync(req, res, target, cookies) {
+      const route = target.pathname;
+      let path: string | null = null;
+      if (route === '/api/difference') {
+        const pts = target.searchParams.get('pts') ?? '';
+        if (DIGITS.test(pts)) path = `/difference?pts=${Number(pts)}`;
+      } else if (route === '/api/history') {
+        const conv = target.searchParams.get('conv_id') ?? '';
+        const before = target.searchParams.get('before');
+        if (DIGITS.test(conv) && (before === null || DIGITS.test(before))) path = `/history?conv_id=${Number(conv)}${before === null ? '' : `&before=${Number(before)}`}`;
+      } else {
+        return send(res, fail(404, 'not_found'));
+      }
+      if (req.method !== 'GET') return send(res, fail(405, 'bad_request'));
+      if (path === null) return send(res, fail(400, 'bad_request'));
+      if (deps.base === null) return send(res, unavailable());
+      const who = await identify(cookies);
+      if ('status' in who) return send(res, who);
+      const cont = req.headers['x-difference-continue'];
+      const up = await call(res, path, { method: 'GET', headers: { ...(cont === '1' ? { 'X-Difference-Continue': '1' } : {}), ...who.headers } }, MEDIA_TIMEOUT_MS);
+      if (up === null) return send(res, unavailable(who.cookies));
+      if (up.status === 429) {
+        await up.body?.cancel();
+        if (who.cookies.length > 0) res.setHeader('Set-Cookie', who.cookies);
+        res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': up.headers.get('Retry-After') ?? '1' });
+        res.end(JSON.stringify({ error: 'rate_limited' }));
+        return;
+      }
+      if (!up.ok) {
+        await up.body?.cancel();
+        if (up.status === 401) return send(res, fail(401, 'session_ended', who.cookies));
+        return send(res, SYNC_STATUS.has(up.status) ? fail(up.status, KIND[up.status] ?? 'bad_request', who.cookies) : unavailable(who.cookies));
+      }
+      const text = await readCapped(up, MAX_SYNC_REPLY).catch(() => null);
+      if (text === null) return send(res, unavailable(who.cookies));
+      if (who.cookies.length > 0) res.setHeader('Set-Cookie', who.cookies);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(text);
     },
   };
 }

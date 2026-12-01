@@ -23,6 +23,8 @@ export interface ChatSession {
   execute(command: SessionCommand, signal?: AbortSignal): Promise<SessionReply>;
   stop(): Promise<void>;
   reconnect(): Promise<void>;
+  /** Window focus / tab visible: the session's engine asks getDifference. */
+  front(): Promise<void>;
   /** Invalidates the old generation synchronously, before queued shutdown can begin. */
   storeChanged(available: boolean): Promise<void>;
 }
@@ -133,6 +135,9 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         return { readSeq: s.engine.markRead(command.convId) };
       case 'receipts':
         return { receipts: s.engine.receipts(command.convId) };
+      case 'history':
+        // A session without a history client (tests, an old wiring) has nothing more than what is stored.
+        return s.history ? s.history(command.convId, command.older, command.beforeSeq) : { loaded: 0, more: false };
       case 'discard':
         return { discarded: s.engine.discard(command.clientMsgId) };
       case 'react':
@@ -204,6 +209,7 @@ export function createChatSession(deps: SessionDeps): ChatSession {
       return enqueue(async () => { wanted = null; await retire(); });
     },
     reconnect: () => enqueue(async () => { if (active && activeGeneration === generation) active.reconnect(); }),
+    front: () => enqueue(async () => { if (active && activeGeneration === generation) active.front(); }),
     storeChanged(next) {
       available = next;
       invalidate();

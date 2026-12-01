@@ -7,7 +7,7 @@ import { StoredAttachment } from '@shared/ipc/dal';
 
 export const ToDb = z.discriminatedUnion('type', [
   z
-    .object({ type: z.literal('open'), file: z.string().min(1).max(4_096), key: z.string().length(44), user: ChatName })
+    .object({ type: z.literal('open'), file: z.string().min(1).max(4_096), key: z.string().length(44), user: ChatName, device: z.string().min(1).max(64).optional() })
     .strict(),
   z.object({ type: z.literal('close') }).strict(),
   z.object({ type: z.literal('clearDrafts'), requestId: z.string().max(64) }).strict(),

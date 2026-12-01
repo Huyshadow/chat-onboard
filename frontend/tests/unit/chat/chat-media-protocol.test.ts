@@ -8,11 +8,19 @@ import type { ChatPersistence } from '../../../src/chat/application/persistence'
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { MAX_UPLOAD_BYTES } from '../../../src/shared/media';
+import { fakeDifference, memorySync } from '../../helpers/memory-sync';
 
 const MEDIA_ID = '3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f';
 const SHA = 'a'.repeat(64);
 const attachment = { media_id: MEDIA_ID, name: 'cat.png', size: 1234, mime: 'image/png', sha256: SHA };
-const message = { conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', sender_device: 'phone', body: '', ts: 10 };
+const message = { conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', sender_device: 'phone', body: '', ts: 10 };
+
+/** v5: a message arrives inside a MSG_BATCH update (or a getDifference page, the same shape). */
+function pushed(m: Record<string, unknown>): Record<string, unknown> | null | 'invalid' {
+  const f = parseInbound(FrameType.MsgBatch, { updates: [{ pts: 1, pts_count: 1, kind: 'message', conv_id: 1, server_id: 1, message: m }] });
+  if (f === null || f === 'invalid') return f;
+  return (f[1] as { updates: { message: Record<string, unknown> }[] }).updates[0]!.message;
+}
 
 describe('media base URL policy', () => {
   it.each([
@@ -53,19 +61,17 @@ describe('media base URL policy', () => {
 
 describe('protocol: ZL-M3 fields', () => {
   it('reads HELLO_OK with and without a media URL', () => {
-    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1', media: 'http://127.0.0.1:8001' })).toEqual([FrameType.HelloOK, { node: 'cs-1', media: 'http://127.0.0.1:8001' }]);
-    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1' })).toEqual([FrameType.HelloOK, { node: 'cs-1' }]);
+    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1', media: 'http://127.0.0.1:8001', server_ts: 1 })).toEqual([FrameType.HelloOK, { node: 'cs-1', media: 'http://127.0.0.1:8001', server_ts: 1 }]);
+    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 })).toEqual([FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }]);
   });
 
-  it('reads an attachment on DELIVER and SYNC, with an empty body', () => {
-    expect(parseInbound(FrameType.Deliver, { ...message, attachment })).toEqual([FrameType.Deliver, { ...message, attachment }]);
-    const sync = parseInbound(FrameType.SyncResult, { conv_id: 1, from_seq: 0, messages: [{ ...message, attachment }, { ...message, seq: 2, body: 'hi' }] });
-    expect(sync).not.toBe('invalid');
-    expect(sync?.[1]).toMatchObject({ messages: [{ attachment }, { body: 'hi' }] });
+  it('reads an attachment on a pushed message, with an empty body', () => {
+    expect(pushed({ ...message, attachment })).toEqual({ ...message, attachment });
+    expect(pushed({ ...message, server_id: 2, body: 'hi' })).toMatchObject({ body: 'hi' });
   });
 
   it('treats a null attachment as none', () => {
-    expect(parseInbound(FrameType.Deliver, { ...message, body: 'hi', attachment: null })).not.toBe('invalid');
+    expect(pushed({ ...message, body: 'hi', attachment: null })).not.toBe('invalid');
   });
 
   it.each([
@@ -75,7 +81,7 @@ describe('protocol: ZL-M3 fields', () => {
     ['a zero size', { size: 0 }],
     ['a name over 255', { name: 'x'.repeat(256) }],
   ])('refuses %s', (_, patch) => {
-    expect(parseInbound(FrameType.Deliver, { ...message, attachment: { ...attachment, ...patch } })).toBe('invalid');
+    expect(pushed({ ...message, attachment: { ...attachment, ...patch } })).toBe('invalid');
   });
 });
 
@@ -91,7 +97,9 @@ describe('chat runtime: media base URL from HELLO_OK', () => {
         append: async (batch) => ({ ...batch, ok: true, committed: { ...batch.proposed } }),
         save: async () => ({ ok: true }),
         flush: async () => undefined,
+        ...memorySync(),
       }) satisfies ChatPersistence,
+      createDifference: () => fakeDifference(),
       createClient: (opts) => {
         client = opts;
         return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
@@ -121,17 +129,17 @@ describe('chat runtime: media base URL from HELLO_OK', () => {
 });
 
 describe('wire bounds (S2, S7)', () => {
-  const deliver = (over: Record<string, unknown>) => ({ conv_id: 1, seq: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 5, ...over });
+  const deliver = (over: Record<string, unknown>) => ({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'alice', body: 'hi', ts: 5, ...over });
 
   it('cuts a body past the server cap instead of refusing the frame', () => {
-    const parsed = parseInbound(FrameType.Deliver, deliver({ body: 'y'.repeat(5_000) }));
-    expect(parsed !== null && parsed !== 'invalid' && parsed[0] === FrameType.Deliver && parsed[1].body.length).toBe(4_000);
+    const parsed = pushed(deliver({ body: 'y'.repeat(5_000) }));
+    expect(parsed !== null && parsed !== 'invalid' && (parsed.body as string).length).toBe(4_000);
   });
 
   it.each([1e300, -1, 1.5, Number.MAX_SAFE_INTEGER + 2])('reads a timestamp of %d as unknown (0)', (ts) => {
-    const parsed = parseInbound(FrameType.Deliver, deliver({ ts }));
-    expect(parsed !== null && parsed !== 'invalid' && parsed[0] === FrameType.Deliver && parsed[1].ts).toBe(0);
-    const ack = parseInbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 1, seq: 1, ts });
+    const parsed = pushed(deliver({ ts }));
+    expect(parsed !== null && parsed !== 'invalid' && parsed.ts).toBe(0);
+    const ack = parseInbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 1, server_id: 1, ts });
     expect(ack !== null && ack !== 'invalid' && ack[0] === FrameType.Ack && ack[1].ts).toBe(0);
   });
 });

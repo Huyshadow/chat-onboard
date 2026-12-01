@@ -16,7 +16,7 @@ func TestSendersIn(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	in2 := func(seq int64, user, id string) chat.NewMessage {
-		return chat.NewMessage{ConvID: 2, Seq: seq, Epoch: 1, Partition: 2, SenderUser: user,
+		return chat.NewMessage{ConvID: 2, ServerID: seq, Epoch: 1, Partition: 2, SenderUser: user,
 			SenderDevice: "pc", ClientMsgID: id, Body: "x"}
 	}
 	carolRecalls4 := in2(5, "carol", "r-5")

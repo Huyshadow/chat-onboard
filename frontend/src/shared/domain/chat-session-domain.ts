@@ -24,7 +24,7 @@ export interface ChatEndpoint {
 export type KeyState = 'keystore_unavailable' | 'key_lost';
 export type DatabaseFailure = 'E_DB_OPEN_FAILED' | 'E_DB_NEWER';
 export type DatabaseOpenCode = DatabaseFailure | 'E_DB_KEY' | 'E_DB_IMPORT_INCOMPLETE';
-export type WorkerState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online' | 'unavailable';
+export type WorkerState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online' | 'unavailable' | 'storage_full' | 'sync_failed';
 /** The account session is over (the server ended it): the login screen shows with a notice. */
 export type SessionState = 'signedOut';
 export type BlockedState = KeyState | 'db_newer' | 'db_failed' | 'unavailable';

@@ -49,11 +49,11 @@ func TestAppendRollbackLeavesNoPartialRows(t *testing.T) {
 
 	m1, _, err := seq.Append(ctx, 1, chat.NewMessage{ConvID: 1, SenderUser: "alice", SenderDevice: "phone",
 		ClientMsgID: "m-1", Body: "hi"})
-	if err != nil || m1.Seq != 1 {
-		t.Fatalf("first append: seq=%d err=%v, want seq 1", m1.Seq, err)
+	if err != nil || m1.ServerID != 1 {
+		t.Fatalf("first append: seq=%d err=%v, want seq 1", m1.ServerID, err)
 	}
 	// Fan-out of M1 succeeded: the same statement the legacy DoneOutbox runs.
-	if _, err := conn.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND seq = $2`, 1, 1); err != nil {
+	if _, err := conn.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND server_id = $2`, 1, 1); err != nil {
 		t.Fatal(err)
 	}
 	count := func(query string) int {
@@ -86,7 +86,7 @@ func TestAppendRollbackLeavesNoPartialRows(t *testing.T) {
 	}
 	var body string
 	var recalled bool
-	if err := conn.QueryRow(ctx, `SELECT body, recalled_at IS NOT NULL FROM messages WHERE conv_id = 1 AND seq = 1`).Scan(&body, &recalled); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT body, recalled_at IS NOT NULL FROM messages WHERE conv_id = 1 AND server_id = 1`).Scan(&body, &recalled); err != nil {
 		t.Fatal(err)
 	}
 	if body != "hi" || recalled {
@@ -102,7 +102,7 @@ func TestAppendRollbackLeavesNoPartialRows(t *testing.T) {
 	execSQL(t, `DROP TRIGGER IF EXISTS chat_test_fail_outbox ON outbox`)
 	m2, _, err := seq.Append(ctx, 1, chat.NewMessage{ConvID: 1, SenderUser: "alice", SenderDevice: "phone",
 		ClientMsgID: "m-2", Body: "again"})
-	if err != nil || m2.Seq != 2 {
-		t.Fatalf("append after rollback: seq=%d err=%v, want seq 2 (no gap)", m2.Seq, err)
+	if err != nil || m2.ServerID != 2 {
+		t.Fatalf("append after rollback: seq=%d err=%v, want seq 2 (no gap)", m2.ServerID, err)
 	}
 }

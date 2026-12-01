@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -21,7 +22,7 @@ type conv struct {
 //
 // Shape (for N users): 1-1 chats with three neighbours at different distances (each user ends up in
 // about six of them, like a real contact list where a few people get most messages); N/10 small
-// groups of 3-8 (family, friends); N/100 work groups of 20-50; and one big group of up to 200, the
+// groups of 3-8 (family, friends); N/100 work groups of 20-50; and one big group of up to 50 (the member cap), the
 // fan-out stress every chat app has (a class, a company channel).
 type graph struct {
 	base   int64   // conv ids are base .. base+len(convs)-1
@@ -67,7 +68,7 @@ func buildGraph(n int, seed int64, base int64, run string) *graph {
 		add(pick(20+rng.IntN(31)), true)
 	}
 	if n >= 10 {
-		add(pick(200), true)
+		add(pick(chat.MaxGroupMembers), true) // the member cap (50, spec §8.13)
 	}
 	return g
 }

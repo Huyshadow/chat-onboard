@@ -2,15 +2,15 @@ import type { Logger } from '../platform/logger';
 import { createPortRouter, type PortRouter, type ServedPort } from '../platform/port-router';
 import { IpcError } from '../shared/ipc/errors';
 import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConversationRecord, type ConvMeta, type ReactRecord, type StoredMessage } from '../shared/ipc/dal';
-import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type MemberRecord, type ReactChange, type ReactSnapshot } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type MemberRecord, type ReactChange, type ReactSnapshot, type ReceiptRow, type SyncPage } from '../shared/domain/chat-domain';
 import { ToDb, type FromDb } from './adapters/control/control-protocol';
-import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase } from './adapters/sqlite/database';
+import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase, type DbAccount } from './adapters/sqlite/database';
 import { SchemaError } from './adapters/sqlite/schema';
 
 export interface DbRuntimeDeps {
   post(message: FromDb): void;
   log: Logger;
-  openDatabase?(opts: { file: string; key: Buffer; log: Logger }): ChatDatabase;
+  openDatabase?(opts: { file: string; key: Buffer; log: Logger; account?: DbAccount }): ChatDatabase;
   timeoutSignal?(ms: number): AbortSignal;
 }
 
@@ -76,6 +76,46 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         case 'dal:appendPage': return { stored: database.appendPage(req as { convId: number; messages: StoredMessage[]; meta: ConvMeta }) };
         case 'dal:saveState':
           database.saveState(req as ChatSnapshot);
+          return { saved: true };
+        case 'dal:applyUpdates': {
+          const { messages, syncedIds, pts, snapshot, readIds, recalls, heads } = req as {
+            messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
+            heads?: SyncPage['heads'];
+          };
+          const page: SyncPage = {
+            messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }),
+            ...(heads && { heads }),
+          };
+          try {
+            database.applyUpdates(page);
+          } catch (err) {
+            // G10: a full disk is not worth retrying; the engine stops catch-up and shows "Storage full".
+            if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
+            throw err;
+          }
+          return { saved: true };
+        }
+        case 'dal:syncState': return { pts: database.loadPts(), serverOffset: database.loadServerOffset(), syncedIds: [...database.loadSyncedIds()] };
+        case 'dal:saveServerOffset':
+          database.saveServerOffset((req as { offsetMs: number }).offsetMs);
+          return { saved: true };
+        case 'dal:saveReceipts':
+          database.saveReceipts(req as ReceiptRow[]);
+          return { saved: true };
+        case 'dal:receipts': return database.loadReceipts();
+        case 'dal:historyFrom': return { historyFrom: database.loadHistoryFrom((req as { convId: number }).convId) };
+        case 'dal:saveHistory': {
+          const { convId, messages, historyFrom } = req as { convId: number; messages: StoredMessage[]; historyFrom: number };
+          try {
+            database.saveHistory(convId, messages, historyFrom);
+          } catch (err) {
+            if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
+            throw err;
+          }
+          return { saved: true };
+        }
+        case 'dal:clearCache':
+          database.clearCacheKeepUnsent();
           return { saved: true };
         case 'dal:eventCursor': return { cursor: reactions.eventCursor((req as { convId: number }).convId) };
         case 'dal:advanceEventCursor': {
@@ -157,7 +197,7 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
       return;
     }
     try {
-      db = openDatabase({ file: msg.file, key, log });
+      db = openDatabase({ file: msg.file, key, log, account: { userId: msg.user, deviceId: msg.device ?? '' } });
       user = msg.user;
       post({ type: 'opened', ok: true });
     } catch (err) {

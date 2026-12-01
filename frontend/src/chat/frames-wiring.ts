@@ -4,6 +4,7 @@ import { FrameType } from './adapters/server/frame';
 import { createFrameLink } from './adapters/server/frames-link';
 import type { InboundFrame, WireMessage } from './adapters/server/protocol';
 import type { ReactsChange } from './application/frame-contract';
+import type { Update } from './application/inbound-queue';
 import { createFrameStore, type FrameStore } from './application/frame-store';
 import { createFrameEngine, type FrameEngine } from './application/frames';
 import { rowKey } from './application/react-rows';
@@ -119,13 +120,17 @@ export interface SessionFrames {
   attach(engine: Engine): Engine;
   /** A conversation the session knows of; its reacts sync from its stored event cursor. */
   addConversation(convId: number): void;
+  /** Saved getDifference updates: their conversations, and each message's counts at its revision (F8). */
+  observeUpdates(updates: Update[]): void;
+  /** A saved history page's counts (F8): each message's rows at its revision, so nothing already there replays. */
+  observeHistory(convId: number, list: { serverId: number; rows: { userId: string; reactKey: string; count: number }[]; reactionRev: number }[]): void;
 }
 
 /**
  * Multi-react in a chat session (MR-1). The react engine goes online with the socket and offline with it, so a
- * reconnect always runs its catch-up (per conversation, from the stored cursor, beside the chat engine's message
- * SYNC; both are independent). Conversations are learned from the restored state, INBOX and DELIVER; history
- * messages carry every member's counts, which the engine stores as a history set when it is newer.
+ * reconnect always runs its catch-up (per conversation, from the stored cursor, beside the chat engine's
+ * getDifference; both are independent). Conversations are learned from the restored state, MSG_BATCH and saved
+ * getDifference updates; messages carry every member's counts, which the engine stores as a history set when newer.
  */
 export async function createSessionFrames(deps: SessionFramesDeps): Promise<SessionFrames> {
   const durable = isReactionStorage(deps.persistence) ? deps.persistence : null;
@@ -139,9 +144,6 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
   };
   // Loaded in the background: a slow or restarting DB must not hold the session's start (the seeded six cover it).
   void catalogue?.reacts().then(learn, () => undefined);
-  // RC-30 reload state, used by reloadReacts below (declared before the engine that calls it).
-  const reloading = new Map<number, number>();
-  const owed = new Map<number, number>();
   // Messages whose stored state is read or being read (hydrate below); declared before the engine that asks for it.
   const hydrated = new Set<string>();
   const engine = createFrameEngine({
@@ -152,7 +154,9 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     random: deps.random ?? Math.random,
     convIds: [],
     reactKeyOf: (id) => keys.get(id) ?? null,
-    onEventsPruned: (convId) => reloadReacts(Number(convId), 0),
+    // RC-30 reloaded counts with message SYNC from seq 0; a v5 server has no SYNC. The counts now come with every
+    // message a getDifference page or a history page carries (F8). TODO(v1/4): reload through history.
+    onEventsPruned: (convId) => deps.log.warn('chat.react_events_pruned', { convId }),
     // Another member changed a message whose stored played revision is not merged in yet (spec 5.6 race guard).
     needStored: hydrate,
   });
@@ -175,54 +179,30 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
     );
   }
 
-  // RC-30 reload: the events after a conversation's cursor were pruned, so its counts are read again from message
-  // SYNC, page after page from seq 0 (every message carries its counts). The chat engine acts only on the answer to
-  // its own cursor, so these pages only refresh counts. `reloading` holds the from_seq asked for; `owed` the pages a
-  // closed socket could not send or lost the answer to, asked for again on the next connect.
-  function reloadReacts(convId: number, fromSeq: number) {
-    if (deps.send(FrameType.Sync, { conv_id: convId, from_seq: fromSeq })) {
-      reloading.set(convId, fromSeq);
-      owed.delete(convId);
-    } else {
-      owed.set(convId, fromSeq);
-    }
-  }
-  function reloadPage(convId: number, fromSeq: number | undefined, messages: WireMessage[]) {
-    if (reloading.get(convId) !== fromSeq) return;
-    reloading.delete(convId);
-    // A page may be cut by size before it is full, so only an empty page ends the reload.
-    const last = messages.at(-1)?.seq;
-    if (last !== undefined) reloadReacts(convId, last);
-  }
-
   function observe(m: WireMessage, convId = m.conv_id) {
     addConversation(convId);
     if (m.reaction_revision !== undefined) {
       const rows = (m.reactions ?? []).map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: Number(r.count) }));
-      engine.observeMessage(String(convId), m.seq, rows, Number(m.reaction_revision));
+      engine.observeMessage(String(convId), m.server_id, rows, Number(m.reaction_revision));
     }
     if (m.event_seq !== undefined) {
-      link.messageCreated({ convId, seq: m.seq, eventSeq: m.event_seq, sender: m.sender, senderDevice: m.sender_device ?? '', opId: m.server_msg_id });
+      link.messageCreated({ convId, seq: m.server_id, eventSeq: m.event_seq, sender: m.sender, senderDevice: m.sender_device ?? '', opId: m.server_msg_id });
     }
   }
 
   function see(...[type, payload]: InboundFrame) {
     switch (type) {
-      case FrameType.Deliver:
-        observe(payload);
-        return;
-      case FrameType.SyncResult:
-        for (const m of payload.messages ?? []) observe(m, payload.conv_id);
-        reloadPage(payload.conv_id, payload.from_seq, payload.messages ?? []);
+      case FrameType.MsgBatch:
+        for (const u of payload.updates) {
+          if (u.message) observe(u.message, u.conv_id);
+          else addConversation(u.conv_id);
+        }
         return;
       case FrameType.Ack:
         // This device's own message: the server delivers it to the user's other devices, not back here.
         if (payload.event_seq !== undefined) {
-          link.messageCreated({ convId: payload.conv_id, seq: payload.seq, eventSeq: payload.event_seq, sender: deps.user, senderDevice: deps.device, opId: payload.client_msg_id });
+          link.messageCreated({ convId: payload.conv_id, seq: payload.server_id, eventSeq: payload.event_seq, sender: deps.user, senderDevice: deps.device, opId: payload.client_msg_id });
         }
-        return;
-      case FrameType.InboxResult:
-        for (const item of payload.items ?? []) addConversation(item.conv_id);
         return;
     }
   }
@@ -272,6 +252,17 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
       },
     },
     addConversation,
+    observeUpdates(updates) {
+      for (const u of updates) {
+        addConversation(u.convId);
+        const m = u.message;
+        if (m?.reactionRev !== undefined) engine.observeMessage(String(u.convId), m.serverId, u.reactions ?? [], m.reactionRev);
+      }
+    },
+    observeHistory(convId, list) {
+      addConversation(convId);
+      for (const r of list) engine.observeMessage(String(convId), r.serverId, r.rows, r.reactionRev);
+    },
     attach(chat) {
       const { handle, onConnected, onDisconnected } = chat;
       chat.handle = (...frame) => {
@@ -293,17 +284,14 @@ export async function createSessionFrames(deps: SessionFramesDeps): Promise<Sess
         see(...frame);
         handle(...frame);
       };
-      chat.onConnected = () => {
-        onConnected();
+      chat.onConnected = (hello) => {
+        onConnected(hello);
         void engine.setOnline(true);
         // The react catalogue: asked for on every connect, kept for the picker and for drawing reacts.
         if (catalogue) deps.send(FrameType.Reacts, {});
-        for (const [convId, fromSeq] of [...owed]) reloadReacts(convId, fromSeq);
       };
       chat.onDisconnected = () => {
         void engine.setOnline(false);
-        for (const [convId, fromSeq] of reloading) owed.set(convId, fromSeq);
-        reloading.clear();
         link.disconnected();
         onDisconnected();
       };

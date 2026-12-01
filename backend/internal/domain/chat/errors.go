@@ -22,6 +22,10 @@ var (
 	ErrDeviceRevoked = errors.New("store: device revoked")
 )
 
+// ErrGroupFull (RF5): the conversation already has MaxGroupMembers active members, so one more
+// cannot join. Final: an add-member API answers it as a clear refusal, never as "retry".
+var ErrGroupFull = errors.New("store: group full")
+
 type OutOfOrderError struct{ Expect int64 }
 
 func (e *OutOfOrderError) Error() string {

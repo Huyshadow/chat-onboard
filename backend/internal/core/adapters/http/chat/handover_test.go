@@ -91,7 +91,7 @@ func TestHandoverUnderLoad(t *testing.T) {
 
 	for _, conv := range convs {
 		var n, maxSeq, ids int64
-		if err := conn.QueryRow(ctx, `SELECT count(*), COALESCE(max(seq),0), count(DISTINCT client_msg_id) FROM messages WHERE conv_id = $1`, conv).
+		if err := conn.QueryRow(ctx, `SELECT count(*), COALESCE(max(server_id),0), count(DISTINCT client_msg_id) FROM messages WHERE conv_id = $1`, conv).
 			Scan(&n, &maxSeq, &ids); err != nil {
 			t.Fatal(err)
 		}

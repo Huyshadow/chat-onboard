@@ -46,3 +46,25 @@ it('a react on one message re-renders that row only; no row remounts', () => {
   expect([...rowsSeen.renders]).toEqual([[5, 1]]);
   expect(rowsSeen.mounts.size).toBe(0);
 });
+
+it('web "Load older": the top of the list asks for older rows, as on the desktop', async () => {
+  let seen: IntersectionObserverCallback = () => undefined;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(cb: IntersectionObserverCallback) { seen = cb; }
+    observe() {}
+    disconnect() {}
+  });
+  const load = vi.fn(async () => undefined);
+  const withOlder = (has: boolean) => (
+    <BrowserThread snapshot={snapshot(0)} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
+      busy={false} progress={new Map()} controls={controls} onBack={() => undefined} older={{ has, load }} />
+  );
+  const view = render(withOlder(true));
+  act(() => view.getByRole('button', { name: 'Load older messages' }).click());
+  expect(load).toHaveBeenCalledTimes(1);
+  await act(async () => seen([{ isIntersecting: true }] as IntersectionObserverEntry[], {} as IntersectionObserver));
+  expect(load).toHaveBeenCalledTimes(2);
+  view.rerender(withOlder(false));
+  expect(view.queryByRole('button', { name: 'Load older messages' })).toBeNull();
+  vi.unstubAllGlobals();
+});

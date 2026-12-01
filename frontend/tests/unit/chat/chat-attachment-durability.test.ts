@@ -18,12 +18,12 @@ function rig() {
   let current = true;
   const sent: ChatCommand[] = [];
   const changed = vi.fn();
-  const engine = createChatEngine({ user: 'bob', historyPageSize: 100,
+  const engine = createChatEngine({ user: 'bob',
     // dev_seq/inc numbering is pinned in chat-engine.test.ts; this file is about when sends are released.
-    send: (command) => sent.push(command.type === 'send' ? ((({ devSeq: _d, inc: _i, ...rest }) => rest)(command) as ChatCommand) : command), persistMessage() {}, persistState: () => saving,
-    changed, phase() {}, isCurrent: () => current });
+    send: (command) => sent.push(command.type === 'send' ? ((({ devSeq: _d, inc: _i, ...rest }) => rest)(command) as ChatCommand) : command), persistState: () => saving,
+    changed, phase() {}, isCurrent: () => current,
+    applyUpdates: async () => undefined, difference: () => null, schedule: () => () => undefined });
   engine.onConnected();
-  engine.handle({ type: 'inbox', items: [] });
   return { engine, sent, changed, save: (value: unknown) => { saving = value; }, retire: () => { current = false; } };
 }
 
@@ -39,7 +39,6 @@ describe('attachment outcome durability', () => {
     // Reconnect must not bypass the in-progress save.
     t.engine.onDisconnected();
     t.engine.onConnected();
-    t.engine.handle({ type: 'inbox', items: [] });
     expect(t.sent.filter((command) => command.type === 'send')).toEqual([]);
     saving.resolve(true);
     await settle();

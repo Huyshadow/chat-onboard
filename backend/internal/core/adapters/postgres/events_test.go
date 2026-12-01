@@ -109,7 +109,7 @@ func TestEventSeqNoGapOnRollback(t *testing.T) {
 
 	// A leftover outbox row for event_seq 2 (the next event) makes the outbox insert collide,
 	// after the message and its event were already written in the same transaction.
-	if _, err := st.pgx.Exec(ctx, `INSERT INTO outbox (conv_id, seq, event_seq) VALUES (1, 2, 2)`); err != nil {
+	if _, err := st.pgx.Exec(ctx, `INSERT INTO outbox (conv_id, server_id, event_seq) VALUES (1, 2, 2)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.Append(ctx, msg(2, 2, "late-failure")); err == nil {
@@ -240,7 +240,7 @@ func TestBackfillAfterExistingEvents(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), migrations.SQL)
 	mustExec(t, conn, `INSERT INTO devices (user_id, device_id) VALUES ('alice', 'phone') ON CONFLICT DO NOTHING`)
 	rawMessage := func(seq int64, clientID string) {
-		mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
+		mustExec(t, conn, `INSERT INTO messages (conv_id, server_id, server_msg_id, sender_user, sender_device,
 			client_msg_id, body, epoch) VALUES (1, $1, gen_random_uuid(), 'alice', 'phone', $2, 'hi', 0)`, seq, clientID)
 	}
 	rawMessage(1, "b-1")

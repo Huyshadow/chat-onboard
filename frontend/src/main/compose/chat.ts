@@ -84,6 +84,8 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
   // After a sleep the socket may look open but be dead (the peer forgot it); don't wait for the
   // 25 s liveness check or the backoff timer.
   powerMonitor.on('resume', () => host.reconnectNow());
+  // Back to the front (spec §6.3 getDifference triggers): any DeskFlow window that gets focus.
+  app.on('browser-window-focus', () => host.front());
   const media = createChatMedia({
     log,
     db,

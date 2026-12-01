@@ -7,6 +7,7 @@ import (
 
 	"github.com/huydang/backend/internal/client/application"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/domain/chat"
 )
 
 // TestDialOrderRing (ZL-M7 A11): with --cs-pick ring every device has one stable home CS and
@@ -33,8 +34,8 @@ func TestDialOrderRing(t *testing.T) {
 // TestEngineConstantsMatchTheContract: the engine (an application package) cannot import the
 // contract, so it repeats a few wire values. They must not drift apart.
 func TestEngineConstantsMatchTheContract(t *testing.T) {
-	if application.SyncPageSize != proto.SyncPageSize {
-		t.Fatalf("SyncPageSize %d != contract %d", application.SyncPageSize, proto.SyncPageSize)
+	if chat.UpdateMessage != proto.UpdateMessage || chat.UpdateRecall != proto.UpdateRecall {
+		t.Fatalf("update kinds %q/%q != contract %q/%q", chat.UpdateMessage, chat.UpdateRecall, proto.UpdateMessage, proto.UpdateRecall)
 	}
 	if application.KindRecall != proto.KindRecall {
 		t.Fatalf("KindRecall %q != contract %q", application.KindRecall, proto.KindRecall)

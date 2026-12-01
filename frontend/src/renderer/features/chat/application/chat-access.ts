@@ -30,6 +30,11 @@ export interface DesktopChatAccess {
   history: {
     messages(query: HistoryQuery): Promise<AccessResult<HistoryPage>>;
     onChanged(listener: (event: { convId: number }) => void): () => void;
+    /**
+     * History paging (G7) in the chat process: opening a chat (`older` false) or scrolling past the stored rows. The rows
+     * land in the database; `messages` reads them.
+     */
+    fromServer?(query: { convId: number; older: boolean; beforeSeq?: number }): Promise<AccessResult<{ loaded: number; more: boolean }>>;
   };
   read: {
     markRead(convId: number): Promise<unknown>;
@@ -48,6 +53,10 @@ export interface BrowserChatAccess {
   loaded(): readonly ChatViewMessage[];
   /** Marks a conversation read up to what this device has, as the desktop does for the conversation on screen. */
   markRead?(convId: number): void;
+  /** The tab became visible again: catch up (getDifference). */
+  front?(): void;
+  /** "Load older" (G7), as the desktop's: rows before `beforeSeq` join the snapshot; `more`: older ones may remain. */
+  older?(convId: number, beforeSeq: number): Promise<{ more: boolean }>;
   /** Upload progress by clientMsgId, as the Worker posts it. */
   onProgress?(cb: (p: { clientMsgId: string; done: number; total: number }) => void): () => void;
 }

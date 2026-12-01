@@ -131,7 +131,7 @@ func TestTokenAuthenticatedSessionWorks(t *testing.T) {
 	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "t-1", Body: "hi"})
 	var ack proto.AckMsg
 	c.expect(proto.Ack, &ack)
-	if ack.Seq != 1 {
+	if ack.ServerID != 1 {
 		t.Fatalf("ack = %+v", ack)
 	}
 }

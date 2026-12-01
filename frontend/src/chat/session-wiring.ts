@@ -12,9 +12,17 @@ import { SessionOpenUnavailable } from './application/session';
 import type { SessionIdentity, SessionResources } from './application/session-ports';
 import { RECENT_REQUESTS } from '../shared/limits';
 import { createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
+import type { SyncStorage } from './application/sync-storage';
+import type { DifferencePort } from './application/chat-engine';
+import { createDifferenceClient } from './adapters/server/difference-api';
+import { mediaBaseUrl } from './adapters/media/base-url';
+import { createHistorySync } from './application/history-sync';
 import type { UploadCoordinationDeps, UploadManager } from './adapters/media/upload-coordination';
 
 /** The only thing the wiring does to a session's source registry; each composition root owns the rest. */
+/** After too_far, how many of the most recent chats (by snapshot head) get their newest page without being opened. */
+export const PREFETCH_CHATS = 20;
+
 export interface SourceRegistry {
   clear(): void;
 }
@@ -45,8 +53,17 @@ export interface AttachmentWiring<S extends SourceRegistry = SourceRegistry> {
   mediaBase(raw: string | undefined): string | null;
 }
 
+/** What a session's store must do: the outbox/view saves and the v1 sync tables (account_store, conv_state, conv_receipts). */
+export type SessionStore = ChatPersistence & SyncStorage;
+
 export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
-  openStore(sources: SourceRegistry): Promise<ChatPersistence>;
+  openStore(sources: SourceRegistry): Promise<SessionStore>;
+  /**
+   * HELLO_OK.media → this connection's getDifference client, or null (no catch-up until a connection names one).
+   * Default: the loopback core base with this device's Bearer token, like desktop media. The browser passes its own:
+   * the page origin's /api, where the web server adds the session's identity from its cookie.
+   */
+  createDifference?(raw: string | undefined, who: { user: string; device: string }): DifferencePort | null;
   /** A message's frame view changed (RF-1): a click's pending/confirmed/failed state, or someone else's frame. */
   frameChanged?(change: ReactsChange): void;
   /** The react catalogue was saved from the server's answer: the whole stored catalogue, for the picker. */
@@ -73,7 +90,7 @@ export interface SessionOpener {
 }
 
 interface Connection {
-  state: Exclude<ConnState, 'signedOut'>;
+  state: Exclude<ConnState, 'signedOut'> | 'storage_full' | 'sync_failed';
   node: string | null;
   /** Validated media base URL from the current HELLO_OK; null while offline or when the server's was refused. */
   mediaBase: string | null;
@@ -126,7 +143,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
   async function openSession(identity: SessionIdentity, isCurrent: () => boolean): Promise<SessionResources> {
     const media = attachments && { wiring: attachments, sources: attachments.sources() };
     const sources: SourceRegistry = media?.sources ?? { clear: () => undefined };
-    let persistence: ChatPersistence;
+    let persistence: SessionStore;
     try {
       persistence = await deps.openStore(sources);
     } catch (err) {
@@ -134,6 +151,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       throw new SessionOpenUnavailable(err);
     }
     const restored = await persistence.load();
+    const [pts, syncedIds, receipts] = await Promise.all([persistence.loadPts(), persistence.loadSyncedIds(), persistence.loadReceipts()]);
     const held = [...restored.outbox.keys(), ...restored.ids.recent.values()].map(Number).filter(Number.isSafeInteger);
     restored.ids.last = Math.max(restored.ids.last, ...held);
     const { ids } = restored;
@@ -151,21 +169,48 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       signedOut = true;
       deps.onSignedOut?.();
     };
-    const store = createPersistenceCoordinator({ persistence, initial: restored,
+    const store = createPersistenceCoordinator({ persistence,
       capture: () => ({ convs: applicationEngine?.convs ?? restored.convs, outbox: applicationEngine?.outbox ?? restored.outbox, ids }),
-      recover: (convId, cursor) => applicationEngine?.recoverCursor(convId, cursor),
     });
+    const makeDifference = deps.createDifference ?? ((raw: string | undefined, who: { user: string; device: string }) => {
+      const base = mediaBaseUrl(raw);
+      return base === null ? null : createDifferenceClient({ base, ...who, token: deps.getToken });
+    });
+    // Per connection: HELLO_OK names the HTTP base before the engine hears onConnected.
+    let difference: DifferencePort | null = null;
+    let frames: Awaited<ReturnType<typeof createSessionFrames>> | null = null;
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
+    // After a too_far snapshot: the chats whose newest page loads once catch-up is done.
+    let prefetchOwed: number[] | null = null;
     const engine = createEngine(
       {
         user,
         isCurrent,
         send: (type, payload) => client?.send(type, payload),
-        persistMessage: (m) => store.appendMessage(m),
         persistState: saveApplicationState,
         observeServerTs: (ts) => submission?.observeServerTs(ts),
         stage: (entry, stage, fields) => deps.log.info('chat.send_stage', { clientMsgId: entry.clientMsgId, stage, ...fields }),
-        skipped: (convId, fromSeq, toSeq) => deps.log.warn('chat.log_hole_skipped', { convId, fromSeq, toSeq }),
+        schedule,
+        now,
+        applyUpdates: (page) => persistence.applyUpdates(page),
+        difference: () => difference,
+        saveServerOffset: (offsetMs) => persistence.saveServerOffset(offsetMs),
+        saveReceipts: (rows) => persistence.saveReceipts(rows),
+        received: (updates) => frames?.observeUpdates(updates),
+        // G3: the device session ended (HTTP 401 on getDifference): queues stopped, rows kept, the host shows the login.
+        sessionEnded: () => signOut(),
+        // D2: the snapshot is saved and a new loop runs from its pts. The cleared chats reload 50 per page when opened
+        // (history_from is NULL); the react path learns every chat the snapshot lists.
+        tooFar: ({ pts: snapPts, convs, cleared }) => {
+          deps.log.info('chat.difference_too_far', { pts: snapPts, convs: convs.length, cleared: cleared.length });
+          for (const h of convs) frames?.addConversation(h.convId);
+          // Previews and unread counts for the most recent chats (Zalo shows them on a fresh login). They load once the
+          // new loop has caught up, never alongside it; the others load when opened.
+          // Recency is the last message's time: server_id only counts a chat's messages (a dead busy group is not recent).
+          prefetchOwed = [...convs].filter((h) => h.lastServerId > 0)
+            .sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0) || b.lastServerId - a.lastServerId)
+            .slice(0, PREFETCH_CHATS).map((h) => h.convId);
+        },
         changed: (convId) => {
           // Only once what it reports is written: the window re-reads the DB when it hears this.
           void store
@@ -179,13 +224,35 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         phase: (phase) => {
           conn.state = phase;
           if (current) postStatus(current);
+          // Chats opened before this connection could fetch their newest page (G7) ask again now.
+          if (phase === 'online') void history.retry().catch(() => undefined);
+          if (phase === 'online' && prefetchOwed) {
+            const convIds = prefetchOwed;
+            prefetchOwed = null;
+            void history.prefetch(convIds).catch(() => undefined);
+          }
         },
       },
-      { convs: restored.convs, outbox: restored.outbox },
+      { convs: restored.convs, outbox: restored.outbox, pts, syncedIds, receipts },
     );
     applicationEngine = engine;
+    // G7: history pages come over the same HTTP client as getDifference; they never move synced_id or pts.
+    const history = createHistorySync({
+      store: persistence,
+      api: () => {
+        const client = difference;
+        return client?.history ? { history: (convId, before) => client.history!(convId, before) } : null;
+      },
+      changed: (convId) => {
+        void store.flush().then((durable) => {
+          if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId });
+        }).catch(() => undefined);
+      },
+      reactions: (convId, list) => frames?.observeHistory(convId, list),
+      log: deps.log,
+    });
     // Reaction Framing (RF-1): the frame path sits in front of the chat engine on the socket.
-    const frames = await createSessionFrames({
+    frames = await createSessionFrames({
       user, device, persistence, now, schedule, log: deps.log,
       send: (type, payload) => client?.send(type, payload) ?? false,
       ...(deps.frameChanged && { onChange: deps.frameChanged }),
@@ -220,10 +287,14 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       user,
       device,
       engine,
+      // HELLO carries the committed pts, so the server knows where this device's pushes resume.
+      pts: () => engine.pts,
       connect: deps.connect,
       onState: (state, node, mediaUrl) => {
         if (!isCurrent()) return;
         if (state === 'signedOut') { signOut(); return; }
+        // Before onConnected: the engine's 'login'/'reconnect' getDifference uses this connection's base.
+        difference = state === 'syncing' ? makeDifference(mediaUrl, { user, device }) : null;
         // 'syncing' and 'online' come from the engine's phase; the client only knows the socket.
         if (state !== 'offline' && state !== 'connecting' && state !== 'syncing') return;
         conn.state = state;
@@ -254,6 +325,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       start: () => { lastStatus = ''; postStatus(s); s.client.start(); },
       halt: () => { uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
+      front: () => engine.front(),
+      history: (convId, older, beforeSeq) => (older ? history.older(convId, beforeSeq) : history.open(convId)),
       flush: () => store.flush(),
       dispose: () => { store.invalidate(); sources.clear(); },
     };

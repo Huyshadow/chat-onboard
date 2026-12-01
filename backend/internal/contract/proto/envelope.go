@@ -18,17 +18,25 @@ const (
 	HeaderSig = "X-Chat-Sig"
 )
 
-// Target is one device that should receive a message.
+// Target is one device that should receive a message. Pts and PtsCount (v5) are where the
+// message landed in THIS target's user's log: the CS pushes it to the device as an Update at that
+// pts. They are 0 for a receipt or a react event, which are not in the log.
 type Target struct {
-	User   string `json:"user"`
-	Device string `json:"device"`
+	User     string `json:"user"`
+	Device   string `json:"device"`
+	Pts      int64  `json:"pts,omitempty"`
+	PtsCount int64  `json:"pts_count,omitempty"`
 }
 
 // Envelope is the payload on a CS channel: one message plus every device on that CS that needs
 // it, the "batch per node" RPC of edge ⑪.
+//
+// Kind (v5) is the update kind of Msg ("message" or "recall"); with each target's pts it makes the
+// Update the CS pushes. The message itself travels once per node, not once per target.
 type Envelope struct {
 	Targets []Target    `json:"targets"`
 	Msg     Message     `json:"msg"`
+	Kind    string      `json:"kind,omitempty"`
 	Receipt *ReceiptMsg `json:"receipt,omitempty"` // ZL-M4: set instead of Msg for a RECEIPT
 	Event   *EventMsg   `json:"event,omitempty"`   // MR-1: set instead of Msg for a react EVENT (v4 sockets)
 	Trace   string      `json:"trace,omitempty"`   // ZL-M7 A19: the SEND's traceparent, so the delivering CS can log it

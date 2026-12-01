@@ -45,12 +45,12 @@ export async function startReactionHarness(boot: E2EBootstrap): Promise<void> {
       stored.add(`${e.conversation_id}:${e.message_seq}`);
       const convId = Number(toLocal(e.conversation_id));
       const list = byConv.get(convId) ?? [];
-      list.push({ convId, seq: Number(e.message_seq), serverMsgId: e.op_id, sender: e.actor_user_id, body: '', ts: Date.now() });
+      list.push({ convId, serverId: Number(e.message_seq), serverMsgId: e.op_id, sender: e.actor_user_id, body: '', ts: Date.now() });
       byConv.set(convId, list);
     }
     for (const [convId, messages] of byConv) {
       batchId += 1;
-      const top = Math.max(...messages.map((m) => m.seq));
+      const top = Math.max(...messages.map((m) => m.serverId));
       void durable.append({ batchId, generation: 1, observedConversationRevision: batchId, convId, messages, proposed: { cursor: top, lastSeq: top, readSeq: 0 } });
     }
   }

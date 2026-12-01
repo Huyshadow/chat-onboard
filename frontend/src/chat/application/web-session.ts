@@ -36,14 +36,14 @@ export function createWebSessionApplication(deps: WebSessionDeps): WebSessionApp
 
   return {
     recordMessage(message) {
-      memory.messages.set(`${message.convId}:${message.seq}`, message);
+      memory.messages.set(`${message.convId}:${message.serverId}`, message);
       if (memory.messages.size > WEB_SESSION_LIMITS.messages) memory.messages.delete(memory.messages.keys().next().value!);
     },
     snapshot(convId) {
       const sent: ChatViewMessage[] = [...memory.messages.values()]
         .filter((m) => convId === undefined || m.convId === convId)
         .map((m) => ({
-          key: m.clientMsgId ?? `${m.convId}:${m.seq}`, convId: m.convId, seq: m.seq, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
+          key: m.clientMsgId ?? `${m.convId}:${m.serverId}`, convId: m.convId, seq: m.serverId, sender: m.sender, body: m.body, ts: m.ts, state: 'sent',
           attachment: m.attachment ? { mediaId: m.attachment.mediaId, name: m.attachment.name, size: m.attachment.size, kind: kindOf(m.attachment.mime) } : null,
         }));
       const pending: ChatViewMessage[] = [...engine.outbox.values()]

@@ -1,5 +1,8 @@
 import { FrameType } from '../../src/chat/adapters/server/frame';
-import { parseInbound, SYNC_PAGE_SIZE, type WireMessage } from '../../src/chat/adapters/server/protocol';
+import { parseInbound, type WireMessage } from '../../src/chat/adapters/server/protocol';
+
+/** The pre-v5 SYNC page size this model server still answers with (the reaction sims use it as is). */
+const SYNC_PAGE_SIZE = 200;
 import type { Engine } from '../../src/chat/adapters/server/engine';
 
 // A model of backend's CS: a Log with holes, dedupe by client_msg_id, ERROR{retry} on SEND and SYNC, other users posting.
@@ -32,14 +35,14 @@ export function createServer(random: () => number, opts: { holeRate: number; sen
     let seq = (last.get(conv) ?? 0) + 1;
     if (random() < chaos.holeRate) seq += 1 + Math.floor(random() * 3);
     last.set(conv, seq);
-    const m: ServerMsg = { conv_id: conv, seq, server_msg_id: `s${conv}-${seq}`, sender, body, ts: ++ts, ...(clientMsgId && { clientMsgId }) };
+    const m: ServerMsg = { conv_id: conv, server_id: seq, server_msg_id: `s${conv}-${seq}`, sender, body, ts: ++ts, ...(clientMsgId && { clientMsgId }) };
     const list = logs.get(conv) ?? [];
     list.push(m);
     logs.set(conv, list);
     return m;
   }
 
-  const wire = (m: ServerMsg): WireMessage => ({ conv_id: m.conv_id, seq: m.seq, server_msg_id: m.server_msg_id, sender: m.sender, body: m.body, ts: m.ts });
+  const wire = (m: ServerMsg): WireMessage => ({ conv_id: m.conv_id, server_id: m.server_id, server_msg_id: m.server_msg_id, sender: m.sender, body: m.body, ts: m.ts });
 
   function receive(type: FrameType, payload: Record<string, unknown>) {
     if (!connected) return;
@@ -56,7 +59,7 @@ export function createServer(random: () => number, opts: { holeRate: number; sen
         }
         const conv = payload.conv_id as number;
         const from = payload.from_seq as number;
-        const page = (logs.get(conv) ?? []).filter((m) => m.seq > from).slice(0, SYNC_PAGE_SIZE);
+        const page = (logs.get(conv) ?? []).filter((m) => m.server_id > from).slice(0, SYNC_PAGE_SIZE);
         toClient.push([FrameType.SyncResult, { conv_id: conv, from_seq: from, messages: page.length ? page.map(wire) : null }]);
         return;
       }
@@ -69,7 +72,7 @@ export function createServer(random: () => number, opts: { holeRate: number; sen
         const conv = payload.conv_id as number;
         const m = dedupe.get(id) ?? append(conv, 'bob', payload.body as string, id);
         dedupe.set(id, m);
-        toClient.push([FrameType.Ack, { client_msg_id: id, server_msg_id: m.server_msg_id, conv_id: conv, seq: m.seq, ts: m.ts }]);
+        toClient.push([FrameType.Ack, { client_msg_id: id, server_msg_id: m.server_msg_id, conv_id: conv, server_id: m.server_id, ts: m.ts }]);
         return;
       }
       case FrameType.Read: {

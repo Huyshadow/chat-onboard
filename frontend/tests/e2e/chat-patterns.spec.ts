@@ -36,7 +36,7 @@ async function killChat(app: ElectronApplication) {
 test.describe('Chat PC patterns in DeskFlow', () => {
   test('#send cliMsgId: ids come from the server clock, never go backwards, and a resend with the same request key reuses its id', async () => {
     // The server runs an hour ahead of this machine: an id that follows the server clock is easy to tell apart.
-    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { clock: () => Date.now() + HOUR });
+    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { http: true, clock: () => Date.now() + HOUR });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     await signIn(page);
@@ -64,7 +64,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
   });
 
   test('#send stages: a send is logged stage by stage under its id, and its text never reaches the log', async () => {
-    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
+    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { http: true });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     const logs = collectLogs(app);
@@ -85,7 +85,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
 
   test('#send SAVE_TEMP_MSG: a message written offline survives a chat-process crash and reaches the server once', async () => {
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
-    const first = fakeServer('cs-1', history);
+    const first = fakeServer('cs-1', history, { http: true });
     const port = await first.listen();
     const { app, page } = await launchApp({ chatPort: port });
     await signIn(page);
@@ -100,7 +100,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
 
     // The outbox was saved before anything could be sent; the restarted process reads it back from disk.
     await killChat(app);
-    const second = fakeServer('cs-2', history);
+    const second = fakeServer('cs-2', history, { http: true });
     await second.listen(port);
     await expect(page.getByTestId('chat-status')).toContainText('cs-2', { timeout: 20_000 });
     await expect(page.getByTestId('chat-message').last()).toContainText('written offline', { timeout: 20_000 });
@@ -114,7 +114,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
   test('an offline message survives a full app restart and reuses its request key after delivery', async () => {
     test.setTimeout(60_000);
     const history = new Map([[1, [{ seq: 1, body: 'chào bob' }]]]);
-    let server: ReturnType<typeof fakeServer> | undefined = fakeServer('cs-1', history);
+    let server: ReturnType<typeof fakeServer> | undefined = fakeServer('cs-1', history, { http: true });
     let running: ElectronApplication | undefined;
     try {
       const port = await server.listen();
@@ -136,7 +136,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
       await expect(restored).toContainText('saved across app restart');
       await expect(restored).toHaveAttribute('data-state', 'pending');
 
-      server = fakeServer('cs-2', history);
+      server = fakeServer('cs-2', history, { http: true });
       await server.listen(port);
       await expect(second.page.getByTestId('chat-status')).toContainText('cs-2', { timeout: 20_000 });
       await expect(restored).toHaveAttribute('data-state', 'sent', { timeout: 20_000 });
@@ -153,7 +153,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
   });
 
   test('#ipc port broker: chat and DB reads run over brokered ports, and neither port ever enters the page, even when it is replaced', async () => {
-    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]));
+    const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'chào bob' }]]]), { http: true });
     const port = await server.listen();
     const { app, page } = await launchApp({ chatPort: port });
     const logs = collectLogs(app);
@@ -185,7 +185,7 @@ test.describe('Chat PC patterns in DeskFlow', () => {
     expect([...links].sort()).toEqual(['chatDal', 'chatPort', 'dalPort']);
     expect(page$.values.every((t) => t === 'function')).toBe(true);
     expect(page$.chatKeys).toEqual(
-      ['attach', 'conversationTitles', 'conversations', 'createConversation', 'discard', 'keepTitles', 'keptTitles', 'loadDraft', 'login', 'logout', 'markRead', 'messages', 'onChanged', 'onStatus', 'onUploadProgress', 'presence', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'searchUsers', 'send', 'status', 'tryAgain'].sort(),
+      ['attach', 'clearReacts', 'conversationTitles', 'conversations', 'createConversation', 'discard', 'history', 'keepTitles', 'keptTitles', 'loadDraft', 'login', 'logout', 'markReactionPlayed', 'markRead', 'messages', 'onChanged', 'onMessageReacts', 'onStatus', 'onUploadProgress', 'presence', 'react', 'receipts', 'resetData', 'retry', 'saveAttachment', 'saveDraft', 'search', 'searchUsers', 'send', 'status', 'tryAgain'].sort(),
     );
 
     await app.close();

@@ -72,7 +72,7 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
     }
     keyState = null;
     databaseConfiguration = generation;
-    const opened = await deps.database.open({ dir, key: loaded.key, user: chat.user });
+    const opened = await deps.database.open({ dir, key: loaded.key, user: chat.user, device: chat.device });
     if (!opened.ok) {
       deps.log.warn('db.open_failed', { code: opened.code ?? 'unknown' });
       if (opened.code === 'E_DB_KEY') keyState = 'key_lost';

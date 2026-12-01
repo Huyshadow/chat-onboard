@@ -1,0 +1,131 @@
+import net from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createChatClient } from '../../../src/chat/adapters/server/client';
+import { createEngine, eventFromFrame } from '../../../src/chat/adapters/server/engine';
+import { encodeFrame, FrameDecoder, FrameType } from '../../../src/chat/adapters/server/frame';
+import { parseInbound, PROTOCOL_VERSION, type InboundFrame } from '../../../src/chat/adapters/server/protocol';
+
+const update = (pts: number, extra: Record<string, unknown> = {}) => ({ pts, pts_count: 1, kind: 'message', conv_id: 1, server_id: pts, ...extra });
+const frame = (type: number, payload: unknown) => {
+  const parsed = parseInbound(type, payload);
+  if (!parsed || parsed === 'invalid') throw new Error(`frame ${type} did not parse`);
+  return parsed;
+};
+
+describe('protocol v5 frames', () => {
+  it('zod rejects a MSG_BATCH update missing pts', () => {
+    expect(parseInbound(FrameType.MsgBatch, { updates: [{ pts_count: 1, kind: 'message', conv_id: 1 }] })).toBe('invalid');
+    expect(parseInbound(FrameType.MsgBatch, { updates: [update(4)] })).not.toBe('invalid');
+  });
+
+  it('numbers MSG_BATCH 25 and SYNC_NEEDED 26, as the server does', () => {
+    expect(FrameType.MsgBatch).toBe(25);
+    expect(FrameType.SyncNeeded).toBe(26);
+    expect(PROTOCOL_VERSION).toBe(5);
+  });
+
+  it('MSG_BATCH → msgBatch with the queue\'s Update shape', () => {
+    const message = { conv_id: 1, server_id: 4, server_msg_id: 'm-4', sender: 'alice', sender_device: 'pc', body: 'hi', ts: 10 };
+    expect(eventFromFrame(...frame(FrameType.MsgBatch, { updates: [update(4, { message }), update(5, { kind: 'read', server_id: undefined })] }))).toEqual({
+      type: 'msgBatch',
+      updates: [
+        { pts: 4, ptsCount: 1, kind: 'message', convId: 1, serverId: 4, message: { convId: 1, serverId: 4, serverMsgId: 'm-4', sender: 'alice', body: 'hi', ts: 10 } },
+        { pts: 5, ptsCount: 1, kind: 'read', convId: 1 },
+      ],
+    });
+  });
+
+  it('SYNC_NEEDED → syncNeeded with its pts', () => {
+    expect(eventFromFrame(...frame(FrameType.SyncNeeded, { pts: 812 }))).toEqual({ type: 'syncNeeded', pts: 812 });
+    expect(parseInbound(FrameType.SyncNeeded, {})).toBe('invalid');
+  });
+
+  it('ACK → accepted carries pts and ptsCount; an ACK without them (pruned log) carries neither', () => {
+    const ack = { client_msg_id: 'c-1', server_msg_id: 's-1', conv_id: 2, server_id: 9, ts: 100 };
+    expect(eventFromFrame(...frame(FrameType.Ack, { ...ack, pts: 33, pts_count: 1 }))).toEqual({
+      type: 'accepted', convId: 2, clientMsgId: 'c-1', serverMsgId: 's-1', seq: 9, ts: 100, pts: 33, ptsCount: 1,
+    });
+    expect(eventFromFrame(...frame(FrameType.Ack, ack))).toEqual({ type: 'accepted', convId: 2, clientMsgId: 'c-1', serverMsgId: 's-1', seq: 9, ts: 100 });
+  });
+
+  it('reads HELLO_OK server_ts and last_client_msg_id (F3)', () => {
+    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1', server_ts: 1_700_000_000_000, last_client_msg_id: '1700000000123' }))
+      .toEqual([FrameType.HelloOK, { node: 'cs-1', server_ts: 1_700_000_000_000, last_client_msg_id: '1700000000123' }]);
+    // last_client_msg_id is omitted for a device that never sent; server_ts is always there.
+    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1', server_ts: 5 })).toEqual([FrameType.HelloOK, { node: 'cs-1', server_ts: 5 }]);
+    expect(parseInbound(FrameType.HelloOK, { node: 'cs-1' })).toBe('invalid');
+  });
+});
+
+describe('HELLO v5 handshake', () => {
+  afterEach(() => vi.useRealTimers());
+
+  function fixture(pts: () => number) {
+    vi.useFakeTimers();
+    const sockets: { socket: net.Socket; written: Uint8Array[] }[] = [];
+    const engine = createEngine({ user: 'bob', send: () => undefined, persistState: () => undefined, changed: () => undefined, phase: () => undefined, applyUpdates: async () => undefined, difference: () => null });
+    const onConnected = vi.spyOn(engine, 'onConnected');
+    const client = createChatClient({
+      servers: [{ host: '127.0.0.1', port: 7001 }], getToken: async () => 'tok', user: 'bob', device: 'pc', engine, pts,
+      pingMs: 1_000_000,
+      connect: () => {
+        const socket = new net.Socket();
+        const written: Uint8Array[] = [];
+        vi.spyOn(socket, 'write').mockImplementation((chunk: unknown) => { written.push(chunk as Uint8Array); return true; });
+        sockets.push({ socket, written });
+        return socket;
+      },
+      onState: () => undefined,
+    });
+    client.start();
+    return { client, sockets, onConnected, settle: () => vi.advanceTimersByTimeAsync(0) };
+  }
+
+  const hello = (written: Uint8Array[]) => new FrameDecoder().push(written[0]!)[0];
+
+  it('says HELLO with v5 and the client pts read at each dial', async () => {
+    let pts = 41;
+    const t = fixture(() => pts);
+    try {
+      await t.settle();
+      t.sockets[0]!.socket.emit('connect');
+      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 5, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
+      t.sockets[0]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
+      pts = 57;
+      t.sockets[0]!.socket.emit('close');
+      for (let i = 0; i < 100 && t.sockets.length < 2; i++) await vi.advanceTimersByTimeAsync(100);
+      t.sockets[1]!.socket.emit('connect');
+      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 5, pts: 57 });
+    } finally {
+      t.client.stop();
+    }
+  });
+
+  it('hands HELLO_OK server_ts and last_client_msg_id to the engine on connect', async () => {
+    const t = fixture(() => 0);
+    try {
+      await t.settle();
+      t.sockets[0]!.socket.emit('connect');
+      t.sockets[0]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1_700_000_000_000, last_client_msg_id: '1700000000999' }));
+      expect(t.onConnected).toHaveBeenCalledWith({ serverTs: 1_700_000_000_000, lastClientMsgId: '1700000000999' });
+    } finally {
+      t.client.stop();
+    }
+  });
+
+  it('omits lastClientMsgId for a device that never sent', async () => {
+    const t = fixture(() => 0);
+    try {
+      await t.settle();
+      t.sockets[0]!.socket.emit('connect');
+      t.sockets[0]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 7 }));
+      expect(t.onConnected).toHaveBeenCalledWith({ serverTs: 7 });
+    } finally {
+      t.client.stop();
+    }
+  });
+});
+
+// Keeps the InboundFrame import honest: MSG_BATCH and SYNC_NEEDED are part of the inbound union.
+const _typed: InboundFrame[] = [[FrameType.SyncNeeded, { pts: 1 }]];
+void _typed;

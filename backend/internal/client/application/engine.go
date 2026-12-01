@@ -11,8 +11,9 @@ import (
 )
 
 // The Engine is the reference client's logic, the same shape DeskFlow's chat process will have
-// (artifact §8): a local store (sync cursors + a persisted outbox + dev_seq counters), a pipelined
-// per-conversation send window with go-back-N, and SYNC to repair anything missed. It knows
+// (artifact §8): a local store (pts, per-conversation cursors, a persisted outbox, dev_seq
+// counters), a pipelined per-conversation send window with go-back-N, and an inbound queue that
+// applies the user's update log in pts order, calling getDifference for anything missed (v5). It knows
 // nothing about sockets, files or terminals: events come in through Handle, frames go out through
 // Commands, and what the user sees goes through Output.
 
@@ -26,13 +27,8 @@ const DefaultWindow = 8
 // freeze the conversation on a healthy socket that never reconnects (review 2, finding #3).
 const MaxSendRetries = 5
 
-// SyncPageSize is the server's SYNC page size. A full page means "ask again". It repeats
-// contract/proto.SyncPageSize (an application package cannot import the contract); a test in the
-// TCP adapter keeps the two equal.
-const SyncPageSize = 200
-
-// The error codes the Engine acts on, repeated from contract/proto for the same reason (and
-// pinned by the same test).
+// The error codes the Engine acts on, repeated from contract/proto (an application package cannot
+// import the contract); a test in the TCP adapter keeps them equal.
 const (
 	codeRetry       = "retry"
 	codeOutOfOrder  = "out_of_order"
@@ -77,6 +73,8 @@ type Engine struct {
 	gen     uint64                // connection generation; bumps on every Connected and Disconnected
 	last    *PendingMessage
 	crypto  Crypto // end-to-end encryption, once keys are loaded (ZL-M7); nil until then
+
+	in inbound // the receive side: updates in pts order (inbound.go)
 }
 
 // NewEngine builds an Engine over a loaded State. crypto may be nil (no E2EE yet; SetCrypto adds it
@@ -96,15 +94,13 @@ func NewEngine(st *State, cmds Commands, out Output, crypto Crypto, opt EngineOp
 
 // convFlight is everything the client tracks for one conversation besides what State saves (ZL-M6,
 // audit Q2: these were seven parallel maps keyed by conversation, each with its own lock dance).
-// The first four belong to one socket and are reset on every (re)connect; the last three
+// The first three belong to one socket and are reset on every (re)connect; the last two
 // survive reconnects on purpose.
 type convFlight struct {
 	inflight  []string // ids sent on this socket and not yet ACKed, oldest first
 	retries   int      // go-back rounds since the last ACK
 	goingBack bool     // a go-back is already scheduled (debounce)
-	syncing   bool     // a SYNC is outstanding (at most one per conversation)
 
-	maxSeen    int64       // highest seq known to exist (DELIVER, ACK, inbox): kept across reconnects
 	burst      *burst      // running `burst` measurement, nil if none
 	delivering *time.Timer // armed DELIVERED timer, nil if none
 }
@@ -139,48 +135,49 @@ func (e *Engine) Crypto() Crypto {
 	return e.crypto
 }
 
-// Handle runs one event. It is called from one goroutine at a time per socket (the read loop).
+// Handle runs one event. Socket events come from one goroutine (the read loop); the answers to
+// getDifference and history come from the HTTP call's goroutine, and the inbound queue serializes
+// them (inbound.go).
 func (e *Engine) Handle(ev Event) {
 	switch ev := ev.(type) {
 	case Accepted:
 		e.out.Printf("✓ sent  conv %d #%d", ev.ConvID, ev.Seq)
 		e.finish(ev.ConvID, ev.ClientMsgID)
-		e.accept(chat.Message{ConvID: ev.ConvID, Seq: ev.Seq, Sender: e.opt.User, SenderDevice: e.opt.Device}, false)
-	case Delivered:
-		e.accept(ev.Message, true)
+		if ev.Pts > 0 {
+			e.receive([]chat.Update{{Pts: ev.Pts, PtsCount: max(ev.PtsCount, 1), Kind: chat.UpdateMessage,
+				ConvID: ev.ConvID, ServerID: ev.Seq}}) // no Message: our own, already shown as sent
+		}
+	case Pushed:
+		e.receive(ev.Updates)
+	case SyncNeeded:
+		e.out.Printf("· the server dropped pushes up to pts %d → getDifference", ev.Pts)
+		e.Sync()
+	case DifferenceResult:
+		e.onDifference(ev)
+	case DifferenceFailed:
+		e.onDifferenceFailed(ev)
+	case HistoryResult:
+		e.onHistory(ev)
 	case ReceiptEvent:
 		e.out.Receipt(ev.Receipt)
-	case SyncResult:
-		e.onSyncResult(ev)
-	case InboxResult:
-		for _, it := range ev.Items {
-			e.out.Printf("  inbox conv %d: last #%d, read #%d, unread %d (this device has #%d)",
-				it.ConvID, it.LastSeq, it.ReadSeq, it.Unread, e.st.Cursor(it.ConvID))
-			if it.LastSeq > e.st.Cursor(it.ConvID) {
-				e.noteSeen(it.ConvID, it.LastSeq)
-				e.RequestSync(it.ConvID)
-			}
-		}
 	case SendFailed:
 		e.out.Printf("! error %s %s %s", ev.Code, ev.Ref, ev.Message)
 		if ev.Code == codeRetry || ev.Code == codeOutOfOrder || ev.Code == codeRateLimited {
 			e.onSendFailed(ev)
 			return
 		}
-		// forbidden / bad_request will never succeed. Drop the message so it doesn't block
-		// every later message in its conversation (head-of-line blocking forever).
+		// forbidden / bad_request / id_reused will never succeed. Drop the message so it doesn't
+		// block every later message in its conversation (head-of-line blocking forever).
 		if m, ok := e.st.Find(ev.Ref); ok {
-			e.out.Printf("· dropped %s: server refused it (%s)", ev.Ref[:8], ev.Code)
+			e.out.Printf("· dropped %s: server refused it (%s)", ev.Ref[:min(8, len(ev.Ref))], ev.Code)
 			e.finish(m.ConvID, ev.Ref)
 		}
-	case SyncFailed:
-		e.out.Printf("! error %s %s %s", ev.Code, "", ev.Message)
-		if ev.ConvID > 0 {
-			e.onSyncFailed(ev)
-		}
+	case RequestFailed:
+		e.out.Printf("! error %s %s", ev.Code, ev.Message)
 	case Connected:
 		e.setOnline(true)
 		e.pumpAll()
+		e.Sync() // what did I miss while away?
 	case Disconnected:
 		e.setOnline(false)
 	}
@@ -202,7 +199,7 @@ func (e *Engine) setOnline(on bool) {
 func (e *Engine) resetFlight() {
 	e.mu.Lock()
 	for _, f := range e.flights {
-		f.inflight, f.retries, f.goingBack, f.syncing = nil, 0, false, false
+		f.inflight, f.retries, f.goingBack = nil, 0, false
 	}
 	e.mu.Unlock()
 }
@@ -211,6 +208,7 @@ func (e *Engine) resetFlight() {
 // DELIVERED write can still race the caller's return; it finds the connection cleared and returns
 // an offline error, which is harmless.
 func (e *Engine) Stop() {
+	e.stopInbound()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, f := range e.flights {
@@ -396,117 +394,30 @@ func (e *Engine) scheduleDelivered(conv int64) {
 	})
 }
 
-// accept runs one message through the cursor rules. On a Gap it asks SYNC from the cursor,
-// which returns the missing range AND this message again; Duplicate then drops the copy.
+// accept stores one message of conv in the device's per-conversation cursor. Updates arrive in pts
+// order, so a message past cursor+1 is not a loss: the ones in between are simply not in this
+// device's log (before it joined, or older than the history it loaded). The cursor jumps to it.
 // show=false is used for our own ACK: we already printed "sent", only the cursor matters.
 func (e *Engine) accept(m chat.Message, show bool) {
-	e.noteSeen(m.ConvID, m.Seq)
-	switch e.st.Apply(m.ConvID, m.Seq) {
-	case Next:
-		text := m.Body
-		if show && len(m.Sealed) > 0 {
-			text, m.Attachment = e.openSealed(m), nil // decrypted once, when it is next in order
-		} else if show {
-			text = e.flagPlaintext(m)
-		}
+	v := e.st.Apply(m.ConvID, m.ServerID)
+	if v == Gap {
 		if show {
-			e.out.Message(m, text)
-			e.scheduleDelivered(m.ConvID)
+			e.out.Printf("· conv %d: #%d..#%d are not on this device (older history)", m.ConvID, e.st.Cursor(m.ConvID)+1, m.ServerID-1)
 		}
-		e.st.SaveLazy() // a lost cursor only means a re-SYNC
-	case Gap:
-		if e.RequestSync(m.ConvID) {
-			e.out.Printf("· gap in conv %d: have #%d, got #%d → SYNC", m.ConvID, e.st.Cursor(m.ConvID), m.Seq)
-		}
-	case Duplicate:
+		e.st.SkipTo(m.ConvID, m.ServerID-1)
+		v = e.st.Apply(m.ConvID, m.ServerID)
 	}
-}
-
-// noteSeen remembers the highest seq we know exists in conv (from a DELIVER, an ACK, or the
-// inbox), so after a SYNC page we can tell whether we're caught up.
-func (e *Engine) noteSeen(conv, seq int64) {
-	e.mu.Lock()
-	e.flight(conv).maxSeen = max(e.flight(conv).maxSeen, seq)
-	e.mu.Unlock()
-}
-
-// RequestSync sends SYNC(from = cursor) unless one is already outstanding for conv, and
-// reports whether it sent one. One-in-flight is what stops a storm: 50 DELIVERs arriving
-// during a gap would otherwise trigger 50 identical SYNCs, each answer re-triggering more.
-// The gaps aren't lost: onSyncResult checks maxSeen and asks again if still behind.
-func (e *Engine) RequestSync(conv int64) bool {
-	e.mu.Lock()
-	if e.flight(conv).syncing {
-		e.mu.Unlock()
-		return false
-	}
-	e.flight(conv).syncing = true
-	e.mu.Unlock()
-	if e.cmds.Sync(conv, e.st.Cursor(conv)) != nil {
-		e.mu.Lock()
-		e.flight(conv).syncing = false
-		e.mu.Unlock()
-		return false
-	}
-	return true
-}
-
-// onSyncResult applies one SYNC page.
-//
-// Hole rule: if this page answers our CURRENT cursor and its first message is beyond
-// cursor+1, the seqs in between are not in the Log. The Log is the source of truth, so they
-// don't exist (a bug, data loss, a manual delete). We move past them with a warning. Without
-// this rule the client asks for the hole forever; we hit exactly that in demo 5.
-//
-// Then we ask again only if the server said the page was cut (More, ZL-M6: pages are bounded by
-// bytes too, so a short page can still be cut), the page was full, or newer seqs are known to
-// exist AND this page moved the cursor. Every branch but More requires progress, which
-// guarantees the loop ends; More only comes with a non-empty page, which is progress too.
-func (e *Engine) onSyncResult(r SyncResult) {
-	e.mu.Lock()
-	e.flight(r.ConvID).syncing = false
-	e.mu.Unlock()
-	before := e.st.Cursor(r.ConvID)
-	if len(r.Messages) > 0 && r.FromSeq == before && r.Messages[0].Seq > before+1 {
-		e.out.Printf("! conv %d: the Log has no #%d..#%d; skipping the hole", r.ConvID, before+1, r.Messages[0].Seq-1)
-		e.st.SkipTo(r.ConvID, r.Messages[0].Seq-1)
-	}
-	for _, m := range r.Messages {
-		e.accept(m, true)
-	}
-	for _, rc := range r.Receipts {
-		e.out.Receipt(rc)
-	}
-	after := e.st.Cursor(r.ConvID)
-	e.mu.Lock()
-	behind := e.flight(r.ConvID).maxSeen > after
-	e.mu.Unlock()
-	if (r.More && after > before) || len(r.Messages) == SyncPageSize || (behind && after > before) {
-		e.RequestSync(r.ConvID)
-	}
-}
-
-// onSyncFailed handles an ERROR for a SYNC (ZL-M6, audit C1). The SYNC of that conversation is
-// no longer outstanding, so its flag is cleared; before this fix the flag stayed set after one
-// failed SYNC on a healthy socket, every later gap was silently ignored, and the conversation
-// froze until a reconnect. A "retry" asks again after a backoff; anything else (forbidden) is
-// final, and the next gap or INBOX will try again if it ever becomes possible.
-func (e *Engine) onSyncFailed(ev SyncFailed) {
-	e.mu.Lock()
-	e.flight(ev.ConvID).syncing = false
-	gen := e.gen
-	e.mu.Unlock()
-	if ev.Code != codeRetry {
+	if v != Next || !show {
 		return
 	}
-	time.AfterFunc(e.opt.RetryBackoff(0), func() {
-		e.mu.Lock()
-		stale := e.gen != gen
-		e.mu.Unlock()
-		if !stale {
-			e.RequestSync(ev.ConvID)
-		}
-	})
+	text := m.Body
+	if len(m.Sealed) > 0 {
+		text, m.Attachment = e.openSealed(m), nil // decrypted once, when it is next in order
+	} else {
+		text = e.flagPlaintext(m)
+	}
+	e.out.Message(m, text)
+	e.scheduleDelivered(m.ConvID)
 }
 
 // newPending starts a message for conv with a fresh client_msg_id: the idempotency key is minted
@@ -609,6 +520,3 @@ func (e *Engine) MarkRead(conv int64) {
 	e.cmds.Read(conv, e.st.Cursor(conv))
 	e.out.Printf("· marked conv %d read up to #%d", conv, e.st.Cursor(conv))
 }
-
-// RequestInbox asks the server for the conversation list.
-func (e *Engine) RequestInbox() { e.cmds.Inbox() }

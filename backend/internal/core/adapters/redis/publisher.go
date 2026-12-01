@@ -25,9 +25,11 @@ var _ appdelivery.Publisher = (*Publisher)(nil)
 // core on DB 12 never reaches the demo's CS on DB 0.
 func NewPublisher(rdb *goredis.Client) *Publisher { return &Publisher{rdb: rdb} }
 
-// PublishMessage sends m to each node with that node's targets.
+// PublishMessage sends m to each node with that node's targets. The message travels once per node;
+// each target carries its own user's pts (v5), from which the CS builds that device's Update.
 func (p *Publisher) PublishMessage(ctx context.Context, m chat.Message, byNode map[string][]appdelivery.Target) error {
-	return p.publish(ctx, byNode, proto.Envelope{Msg: httpchat.MessageToContract(m), Trace: trace.From(ctx)})
+	return p.publish(ctx, byNode, proto.Envelope{Msg: httpchat.MessageToContract(m), Kind: chat.UpdateKindOf(m.Kind),
+		Trace: trace.From(ctx)})
 }
 
 // PublishReceipt sends rc to each node with that node's targets.
@@ -36,7 +38,7 @@ func (p *Publisher) PublishReceipt(ctx context.Context, rc chat.ReceiptState, by
 	return p.publish(ctx, byNode, proto.Envelope{Receipt: &r})
 }
 
-// PublishEvent sends a frame event (RF-1); the CS writes it only to v4 sockets.
+// PublishEvent sends a frame event (RF-1).
 func (p *Publisher) PublishEvent(ctx context.Context, e reaction.Event, byNode map[string][]appdelivery.Target) error {
 	ev := httpchat.EventToContract(e)
 	return p.publish(ctx, byNode, proto.Envelope{Event: &ev, Trace: trace.From(ctx)})
@@ -51,7 +53,7 @@ func (p *Publisher) publish(ctx context.Context, byNode map[string][]appdelivery
 	for node, targets := range byNode {
 		env.Targets = make([]proto.Target, len(targets))
 		for i, t := range targets {
-			env.Targets[i] = proto.Target{User: t.User, Device: t.Device}
+			env.Targets[i] = proto.Target{User: t.User, Device: t.Device, Pts: t.Update.Pts, PtsCount: t.Update.PtsCount}
 		}
 		payload, err := json.Marshal(env)
 		if err != nil {

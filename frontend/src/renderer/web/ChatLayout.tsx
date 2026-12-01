@@ -10,16 +10,20 @@ import { BrowserThread, type ThreadControls } from './BrowserThread';
 
 interface ChatLayoutProps {
   user: string;
-  chat: Pick<BrowserChatView, 'snapshot' | 'loaded' | 'selected' | 'busy' | 'progress'>;
+  chat: Pick<BrowserChatView, 'snapshot' | 'loaded' | 'selected' | 'busy' | 'progress'> & Partial<Pick<BrowserChatView, 'hasOlder'>>;
   select(convId: number | undefined): void;
   setDirectoryIds(ids: ReadonlySet<number>): void;
   directory: DirectoryPort;
   controls: ThreadControls;
   /** Marks the open conversation read; absent where nothing keeps read state. */
   markRead?(convId: number): void;
+  /** The tab is visible again: catch up with the server (getDifference). */
+  front?(): void;
+  /** "Load older" for the open chat (G7). */
+  loadOlder?(beforeShow: () => void): Promise<void>;
 }
 
-export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead }: ChatLayoutProps) {
+export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder }: ChatLayoutProps) {
   const { snapshot, loaded, selected, busy, progress } = chat;
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
     directory, user, snapshot, loaded, setDirectoryIds,
@@ -42,6 +46,14 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
     document.addEventListener('visibilitychange', read);
     return () => document.removeEventListener('visibilitychange', read);
   }, [selected, openUnread, markRead]);
+
+  // Spec §6.3: the app back in front is a getDifference trigger, like window focus on the desktop.
+  useEffect(() => {
+    if (!front) return;
+    const visible = () => { if (document.visibilityState === 'visible') front(); };
+    document.addEventListener('visibilitychange', visible);
+    return () => document.removeEventListener('visibilitychange', visible);
+  }, [front]);
 
   return (
     <div className="chat-layout" data-pane={selected === undefined ? 'list' : 'thread'}>
@@ -68,6 +80,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
         </div>
       ) : (
         <BrowserThread key={selected} snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
+          older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }}
           conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}
       {creating && (

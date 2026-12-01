@@ -10,13 +10,13 @@ test.describe.serial('browser ↔ Electron chat', () => {
   test('exchanges a ping and pong once and restores refresh', async ({ browserName: _browserName }, info) => {
     test.setTimeout(90_000);
     const actualServer = process.env.DESKFLOW_WEB_E2E_SERVER;
-    const fixture = actualServer ? undefined : fakeServer('cs-web-test', new Map([[1, []]]), { fanout: true });
+    const fixture = actualServer ? undefined : fakeServer('cs-web-test', new Map([[1, []]]), { http: true, fanout: true });
     let bridge: Awaited<ReturnType<typeof startWebServer>> | undefined;
     let browser: Browser | undefined;
     let app: ElectronApplication | undefined;
     try {
       const server = actualServer ?? `localhost:${await fixture!.listen()}`;
-      bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client')));
+      bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client'), fixture?.httpUrl));
       browser = await chromium.launch({ headless: true });
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       await context.tracing.start({ screenshots: true, snapshots: true });

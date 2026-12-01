@@ -111,7 +111,7 @@ func TestUserAddClaimsAutoRegisteredUser(t *testing.T) {
 	ctx := context.Background()
 	st := userTestStore(t)
 	user := uniqLogin("auto")
-	m := chat.NewMessage{ConvID: 1, Seq: 1, Epoch: 1, Partition: 1, SenderUser: user, SenderDevice: "phone", ClientMsgID: "c-1", Body: "hi"}
+	m := chat.NewMessage{ConvID: 1, ServerID: 1, Epoch: 1, Partition: 1, SenderUser: user, SenderDevice: "phone", ClientMsgID: "c-1", Body: "hi"}
 	if _, _, err := postgres.NewMessages(st).Append(ctx, m); err != nil {
 		t.Fatal(err)
 	}

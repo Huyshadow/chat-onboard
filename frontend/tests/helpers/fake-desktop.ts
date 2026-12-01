@@ -76,6 +76,7 @@ function createFake() {
       send: unavailable,
       markRead: unavailable,
       receipts: unavailable,
+      history: unavailable,
       react: unavailable,
       clearReacts: unavailable,
       markReactionPlayed: unavailable,

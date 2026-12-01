@@ -36,7 +36,7 @@ function requireChange(c: ReactChange): void {
 const CLEARED = '';
 
 export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, transaction: <T>(work: () => T) => T) {
-  const selectReactState = db.prepare('SELECT reaction_rev, reacts_base_rev, reaction_played_rev FROM messages WHERE conv_id = ? AND seq = ?');
+  const selectReactState = db.prepare('SELECT reaction_rev, reacts_base_rev, reaction_played_rev FROM messages WHERE conv_id = ? AND server_id = ?');
   const selectReactRows = db.prepare(
     "SELECT user_id, react_key, count, rev FROM message_reacts WHERE conv_id = ? AND seq = ? AND react_key <> '' ORDER BY user_id, react_key",
   );
@@ -48,9 +48,9 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   const insertReactRowIfAbsent = db.prepare('INSERT OR IGNORE INTO message_reacts (conv_id, seq, user_id, react_key, count, rev) VALUES (?, ?, ?, ?, ?, ?)');
   const deleteClearedRows = db.prepare("DELETE FROM message_reacts WHERE conv_id = ? AND seq = ? AND user_id = ? AND react_key <> '' AND rev < ?");
   const deleteRowsUpTo = db.prepare('DELETE FROM message_reacts WHERE conv_id = ? AND seq = ? AND rev <= ?');
-  const bumpReactionRev = db.prepare('UPDATE messages SET reaction_rev = MAX(reaction_rev, ?) WHERE conv_id = ? AND seq = ?');
-  const raisePlayedRev = db.prepare('UPDATE messages SET reaction_played_rev = MAX(reaction_played_rev, ?) WHERE conv_id = ? AND seq = ?');
-  const setBaseRev = db.prepare('UPDATE messages SET reacts_base_rev = ?, reaction_rev = MAX(reaction_rev, ?) WHERE conv_id = ? AND seq = ?');
+  const bumpReactionRev = db.prepare('UPDATE messages SET reaction_rev = MAX(reaction_rev, ?) WHERE conv_id = ? AND server_id = ?');
+  const raisePlayedRev = db.prepare('UPDATE messages SET reaction_played_rev = MAX(reaction_played_rev, ?) WHERE conv_id = ? AND server_id = ?');
+  const setBaseRev = db.prepare('UPDATE messages SET reacts_base_rev = ?, reaction_rev = MAX(reaction_rev, ?) WHERE conv_id = ? AND server_id = ?');
   const upsertMember = db.prepare(
     'INSERT INTO members (conv_id, user_id, name_enc) VALUES (?, ?, ?) ON CONFLICT (conv_id, user_id) DO UPDATE SET name_enc = excluded.name_enc',
   );

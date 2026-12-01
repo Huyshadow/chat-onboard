@@ -86,7 +86,7 @@ func (f *Frames) Apply(ctx context.Context, a reaction.Actor, op reaction.ReactO
 			return reaction.Decision{}, nil, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, seq, event_seq) VALUES ($1, $2, $3)`,
+	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, server_id, event_seq) VALUES ($1, $2, $3)`,
 		op.Conv, op.Seq, seq); err != nil {
 		return reaction.Decision{}, nil, fmt.Errorf("react outbox: %w", err)
 	}
@@ -102,7 +102,7 @@ func reactState(ctx context.Context, tx pgx.Tx, a reaction.Actor, op reaction.Re
 	var kind string
 	var recalled *time.Time
 	err := tx.QueryRow(ctx,
-		`SELECT kind, recalled_at, reaction_revision FROM messages WHERE conv_id = $1 AND seq = $2 FOR UPDATE`,
+		`SELECT kind, recalled_at, reaction_revision FROM messages WHERE conv_id = $1 AND server_id = $2 FOR UPDATE`,
 		op.Conv, op.Seq).Scan(&kind, &recalled, &st.Revision)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -179,7 +179,7 @@ func writeReact(ctx context.Context, tx pgx.Tx, a reaction.Actor, op reaction.Re
 	if err != nil {
 		return fmt.Errorf("react row: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE messages SET reaction_revision = $3 WHERE conv_id = $1 AND seq = $2`,
+	if _, err := tx.Exec(ctx, `UPDATE messages SET reaction_revision = $3 WHERE conv_id = $1 AND server_id = $2`,
 		op.Conv, op.Seq, d.Revision); err != nil {
 		return fmt.Errorf("react revision: %w", err)
 	}

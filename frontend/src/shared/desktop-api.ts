@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatReact, chatClearReacts, chatMarkReactionPlayed, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReact, chatClearReacts, chatMarkReactionPlayed, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -39,6 +39,8 @@ export interface DesktopApi {
     send(req: RequestIn<typeof chatSend>): Promise<ResultOf<typeof chatSend>>;
     markRead(convId: number): Promise<ResultOf<typeof chatMarkRead>>;
     receipts(convId: number): Promise<ResultOf<typeof chatReceipts>>;
+    /** History paging (G7): the chat process loads a page from the server into the local database. */
+    history(req: RequestIn<typeof chatHistory>): Promise<ResultOf<typeof chatHistory>>;
     react(req: RequestIn<typeof chatReact>): Promise<ResultOf<typeof chatReact>>;
     clearReacts(req: RequestIn<typeof chatClearReacts>): Promise<ResultOf<typeof chatClearReacts>>;
     /** My message's pill was seen and its unplayed tap played (spec 5.6). */

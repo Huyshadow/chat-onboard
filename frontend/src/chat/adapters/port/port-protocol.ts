@@ -41,6 +41,7 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('send'), convId: ConvId, body: z.string().min(1).max(MAX_CHAT_BODY), requestKey: z.uuid() }).strict(),
   z.object({ op: z.literal('markRead'), convId: ConvId }).strict(),
   z.object({ op: z.literal('receipts'), convId: ConvId }).strict(),
+  z.object({ op: z.literal('history'), convId: ConvId, older: z.boolean(), beforeSeq: z.number().int().positive().optional() }).strict(),
   z.object({ op: z.literal('react'), convId: ConvId, seq: z.number().int().positive(), reactId: z.string().min(1).max(64), effect: z.literal('big').optional() }).strict(),
   z.object({ op: z.literal('clearReacts'), convId: ConvId, seq: z.number().int().positive() }).strict(),
   z.object({ op: z.literal('markReactionPlayed'), convId: ConvId, seq: z.number().int().positive(), rev: z.number().int().positive() }).strict(),
@@ -54,6 +55,8 @@ export const ToChat = z.discriminatedUnion('type', [
   z.object({ type: z.literal('start'), identity: ChatIdentity }).strict(),
   z.object({ type: z.literal('stop') }).strict(),
   z.object({ type: z.literal('reconnectNow') }).strict(),
+  // A DeskFlow window got focus: the app is back in front, so the engine asks getDifference (spec §6.3).
+  z.object({ type: z.literal('front') }).strict(),
   z.object({ type: z.literal('request'), correlationId: z.uuid(), requestId: z.string().max(64), op: AttachOp }).strict(),
   // Arrives with a renderer's end of a channel main brokered; that page then calls the chat process directly.
   z.object({ type: z.literal('rendererPort'), portId: z.uuid(), windowId: z.number().int().nonnegative() }).strict(),
@@ -65,7 +68,8 @@ export const ToChat = z.discriminatedUnion('type', [
 ]);
 export type ToChat = z.infer<typeof ToChat>;
 
-export const ConnState = z.enum(['offline', 'connecting', 'syncing', 'online', 'unavailable']);
+// storage_full (G10) and sync_failed (a final getDifference refusal) stop catch-up until the next session.
+export const ConnState = z.enum(['offline', 'connecting', 'syncing', 'online', 'unavailable', 'storage_full', 'sync_failed']);
 
 export const FromChat = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ready') }).strict(),

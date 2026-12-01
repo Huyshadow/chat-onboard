@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/presence"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
@@ -72,6 +74,35 @@ func (e *env) startCoreConf(t *testing.T, node string, tweak func(*corewire.Conf
 	return srv, leases, rt
 }
 
+// history reads GET /history?conv_id= (newest page, oldest first) as user, the way a client
+// catches up since v5, and returns the status and the page.
+func (e *env) history(t *testing.T, user string, conv int64) (int, proto.HistoryResult) {
+	t.Helper()
+	h := corewire.NewDifference(corewire.DifferenceConfig{Store: e.st, Redis: e.rdb})
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/history?conv_id=%d", conv), nil)
+	req.Header.Set(httpchat.HeaderUser, user)
+	req.Header.Set(httpchat.HeaderDevice, "any")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var page proto.HistoryResult
+	if rec.Code == http.StatusOK {
+		must(t, json.Unmarshal(rec.Body.Bytes(), &page))
+	}
+	return rec.Code, page
+}
+
+// readCursor is user's read cursor in conv as the core keeps it in Redis (read:{user}:conv;
+// 0 when never set). The inbox pointers are gone since v1/1 (review M3); this cursor is not.
+func (e *env) readCursor(t *testing.T, user string, conv int64) int64 {
+	t.Helper()
+	v, err := e.rdb.Get(context.Background(), fmt.Sprintf("read:{%s}:%d", user, conv)).Int64()
+	if errors.Is(err, redis.Nil) {
+		return 0
+	}
+	must(t, err)
+	return v
+}
+
 // post calls a core endpoint as (user, device) and decodes the JSON answer into out.
 func post(t *testing.T, base, path, user, device string, in, out any) int {
 	t.Helper()
@@ -97,13 +128,14 @@ func TestNonMemberIsForbidden(t *testing.T) {
 	if code := post(t, srv.URL, "/send", "carol", "pc", proto.SendMsg{ConvID: 1, ClientMsgID: "x", Body: "hi"}, nil); code != http.StatusForbidden {
 		t.Fatalf("send status = %d, want 403", code)
 	}
-	if code := post(t, srv.URL, "/sync", "carol", "pc", proto.SyncMsg{ConvID: 1}, nil); code != http.StatusForbidden {
-		t.Fatalf("sync status = %d, want 403", code)
+	if code, _ := e.history(t, "carol", 1); code != http.StatusForbidden {
+		t.Fatalf("history status = %d, want 403", code)
 	}
 }
 
-// TestSendDeliverSyncInbox walks one message through the whole core: ACK, exactly one
-// DELIVER envelope to bob's CS (even though alice retried), SYNC, and bob's unread count.
+// TestSendDeliverSyncInbox walks one message through the whole core: ACK (with alice's pts), one
+// envelope to bob's CS carrying bob's pts (and again for alice's retry), history, and bob's
+// unread count.
 func TestSendDeliverSyncInbox(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
@@ -121,8 +153,9 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 		t.Fatalf("send status = %d", code)
 	}
 	post(t, srv.URL, "/send", "alice", "phone", send, &ack2)
-	if ack1.Seq != 1 || ack2.Seq != 1 || ack1.ServerMsgID != ack2.ServerMsgID {
-		t.Fatalf("acks = %+v / %+v, want the same seq 1 twice", ack1, ack2)
+	if ack1.ServerID != 1 || ack2.ServerID != 1 || ack1.ServerMsgID != ack2.ServerMsgID ||
+		ack1.Pts != 1 || ack1.PtsCount != 1 || ack2.Pts != 1 {
+		t.Fatalf("acks = %+v / %+v, want the same seq 1 and alice's pts 1 twice", ack1, ack2)
 	}
 
 	var env proto.Envelope
@@ -132,8 +165,9 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no DELIVER envelope published to cs-9")
 	}
-	if len(env.Targets) != 1 || env.Targets[0].User != "bob" || env.Msg.Seq != 1 {
-		t.Fatalf("envelope = %+v, want one target bob, seq 1", env)
+	if len(env.Targets) != 1 || env.Targets[0].User != "bob" || env.Msg.ServerID != 1 ||
+		env.Targets[0].Pts != 1 || env.Targets[0].PtsCount != 1 || env.Kind != proto.UpdateMessage {
+		t.Fatalf("envelope = %+v, want one target bob at pts 1, seq 1, kind message", env)
 	}
 	// The retry re-runs fan-out on purpose (review finding #5): if the first fan-out died after
 	// COMMIT, the retry is the only thing that repairs bob's inbox pointer. It must carry the
@@ -142,26 +176,22 @@ func TestSendDeliverSyncInbox(t *testing.T) {
 	case m := <-sub.Channel():
 		var again proto.Envelope
 		must(t, json.Unmarshal([]byte(m.Payload), &again))
-		if again.Msg.ServerMsgID != env.Msg.ServerMsgID || again.Msg.Seq != 1 {
+		if again.Msg.ServerMsgID != env.Msg.ServerMsgID || again.Msg.ServerID != 1 {
 			t.Fatalf("re-fanout carried a different message: %+v", again.Msg)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("retried send did not re-run fan-out")
 	}
 
-	var sync proto.SyncResultMsg
-	post(t, srv.URL, "/sync", "bob", "pc", proto.SyncMsg{ConvID: 1}, &sync)
-	if len(sync.Messages) != 1 || sync.Messages[0].Body != "ok tối gặp" {
-		t.Fatalf("sync = %+v", sync)
+	if _, h := e.history(t, "bob", 1); len(h.Messages) != 1 || h.Messages[0].Body != "ok tối gặp" {
+		t.Fatalf("history = %+v", h)
 	}
-	var ib proto.InboxResultMsg
-	post(t, srv.URL, "/inbox", "bob", "pc", nil, &ib)
-	if len(ib.Items) != 1 || ib.Items[0].Unread != 1 {
-		t.Fatalf("bob inbox = %+v, want 1 unread", ib)
+	// The sender's own message is read (her cursor moves to it); bob has not read it.
+	if got := e.readCursor(t, "bob", 1); got != 0 {
+		t.Fatalf("bob's read cursor = %d, want 0 (1 unread)", got)
 	}
-	post(t, srv.URL, "/inbox", "alice", "phone", nil, &ib)
-	if len(ib.Items) != 1 || ib.Items[0].Unread != 0 {
-		t.Fatalf("alice inbox = %+v, want 0 unread (own message)", ib)
+	if got := e.readCursor(t, "alice", 1); got != 1 {
+		t.Fatalf("alice's read cursor = %d, want 1 (own message, 0 unread)", got)
 	}
 }
 
@@ -179,7 +209,7 @@ func TestForwardToOwner(t *testing.T) {
 	if code := post(t, srv2.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "f-1", Body: "hi"}, &ack); code != http.StatusOK {
 		t.Fatalf("status = %d", code)
 	}
-	if ack.Seq != 1 {
+	if ack.ServerID != 1 {
 		t.Fatalf("ack = %+v", ack)
 	}
 	if _, owns := leases2.Epoch(conversation.PartitionOf(1)); owns {
@@ -209,7 +239,7 @@ func TestFencedPartitionHeals(t *testing.T) {
 		t.Fatalf("first send status = %d, want 503 (fenced)", code)
 	}
 	var ack proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", m, &ack); code != http.StatusOK || ack.Seq != 1 {
+	if code := post(t, srv.URL, "/send", "alice", "phone", m, &ack); code != http.StatusOK || ack.ServerID != 1 {
 		t.Fatalf("retry status = %d ack = %+v, want 200 seq 1", code, ack)
 	}
 }
@@ -221,10 +251,8 @@ func TestReadIsClamped(t *testing.T) {
 	srv, _ := e.startCore(t, "core-1")
 	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "r-1", Body: "hi"}, nil)
 	post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1e18}, nil)
-	var ib proto.InboxResultMsg
-	post(t, srv.URL, "/inbox", "bob", "pc", nil, &ib)
-	if len(ib.Items) != 1 || ib.Items[0].ReadSeq != 1 {
-		t.Fatalf("bob inbox = %+v, want read_seq clamped to 1", ib)
+	if got := e.readCursor(t, "bob", 1); got != 1 {
+		t.Fatalf("bob's read cursor = %d, want clamped to 1", got)
 	}
 }
 
@@ -267,7 +295,7 @@ func TestSweeperDeliversWhenFastPathDies(t *testing.T) {
 	case m := <-sub.Channel():
 		var env proto.Envelope
 		must(t, json.Unmarshal([]byte(m.Payload), &env))
-		if env.Msg.Seq != ack.Seq {
+		if env.Msg.ServerID != ack.ServerID {
 			t.Fatalf("swept envelope = %+v", env)
 		}
 	case <-time.After(3 * time.Second):
@@ -294,8 +322,8 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 		case m := <-sub.Channel():
 			var env proto.Envelope
 			must(t, json.Unmarshal([]byte(m.Payload), &env))
-			if env.Msg.Seq != seq {
-				t.Fatalf("%s delivered seq %d, want %d", label, env.Msg.Seq, seq)
+			if env.Msg.ServerID != seq {
+				t.Fatalf("%s delivered seq %d, want %d", label, env.Msg.ServerID, seq)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatalf("no delivery after the %s SEND", label)
@@ -305,14 +333,14 @@ func TestDuplicateSendStillStartsFanout(t *testing.T) {
 	if code := post(t, srv.URL, "/send", "alice", "phone", in, &first); code != http.StatusOK {
 		t.Fatalf("first send status = %d", code)
 	}
-	delivered("first", first.Seq)
+	delivered("first", first.ServerID)
 	if code := post(t, srv.URL, "/send", "alice", "phone", in, &second); code != http.StatusOK {
 		t.Fatalf("duplicate send status = %d", code)
 	}
-	if second.ServerMsgID != first.ServerMsgID || second.Seq != first.Seq {
+	if second.ServerMsgID != first.ServerMsgID || second.ServerID != first.ServerID {
 		t.Fatalf("duplicate ack %+v differs from first %+v", second, first)
 	}
-	delivered("duplicate", second.Seq)
+	delivered("duplicate", second.ServerID)
 }
 
 // TestOutOfOrderIs409: the Router maps OutOfOrderError to 409 with the expected dev_seq, which

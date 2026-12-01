@@ -53,7 +53,7 @@ function sqlite(): Harness & { file: string } {
     file,
     store,
     async append(convId, messages, cursor) {
-      db.appendPage({ convId, messages, meta: { convId, cursor, lastSeq: Math.max(cursor, ...messages.map((m) => m.seq)), readSeq: 0 } });
+      db.appendPage({ convId, messages, meta: { convId, cursor, lastSeq: Math.max(cursor, ...messages.map((m) => m.serverId)), readSeq: 0 } });
     },
     async save(convId, cursor) {
       db.saveState({ convs: [{ convId, cursor, lastSeq: cursor, readSeq: 0 }], outbox: [], lastClientId: 0, recentRequests: [] });
@@ -94,7 +94,7 @@ async function indexeddb(): Promise<Harness> {
     },
     async save(convId, cursor) {
       const snapshot = await current.load();
-      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0, above: new Set() });
+      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0 });
       expect(await current.save(snapshot)).toEqual({ ok: true });
     },
     async reopen() {
@@ -138,7 +138,7 @@ async function dal(): Promise<Harness> {
     },
     async save(convId, cursor) {
       const snapshot = await current.load();
-      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0, above: new Set() });
+      snapshot.convs.set(convId, { cursor, lastSeq: cursor, readSeq: 0 });
       expect(await current.save(snapshot)).toEqual({ ok: true });
     },
     async reopen() {

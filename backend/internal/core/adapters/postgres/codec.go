@@ -33,7 +33,7 @@ func messageFromRow(r messageRow) (chat.Message, error) {
 		return chat.Message{}, err
 	}
 	m := chat.Message{
-		ConvID: r.ConvID, Seq: r.Seq, ServerMsgID: r.ServerMsgID.String(),
+		ConvID: r.ConvID, ServerID: r.Seq, ServerMsgID: r.ServerMsgID.String(),
 		Sender: r.Sender, SenderDevice: r.SenderDevice, Body: r.Body,
 		TS:         r.CreatedAt.UnixMilli(),
 		Attachment: a, RefSeq: r.RefSeq, Recalled: r.Recalled, Sealed: r.Sealed,

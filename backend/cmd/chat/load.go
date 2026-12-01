@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/tools/load"
 )
 
@@ -26,12 +27,15 @@ func runLoad(ctx context.Context, args []string) error {
 	convSize := fs.Int("conv-size", 2, "members per conversation (2 = 1-1 chats; more = groups, fan-out ×(n-1))")
 	body := fs.Int("body", 64, "bytes per message body")
 	slo := fs.Duration("slo", 500*time.Millisecond, "a step fails if its ACK p99 is above this")
-	dlv := fs.Duration("deliver-slo", time.Second, "a step fails if its DELIVER p99 is above this")
+	dlv := fs.Duration("deliver-slo", time.Second, "a step fails if its push (MSG_BATCH) delivery p99 is above this")
 	keep := fs.Bool("keep-going", false, "run every step even after one fails")
-	drain := fs.Duration("drain", 30*time.Second, "max wait for ACKs and DELIVERs after the last step")
+	drain := fs.Duration("drain", 30*time.Second, "max wait for ACKs and pushes after the last step")
 	res := fs.Bool("machine", true, "sample docker stats and the chat processes mid-step")
 	out := fs.String("out", "", "JSON report path (default .run/load-<time>.json)")
 	fs.Parse(args)
+	if *convSize > chat.MaxGroupMembers {
+		return fmt.Errorf("--conv-size %d is above the %d-member cap", *convSize, chat.MaxGroupMembers)
+	}
 
 	var rates []float64
 	for _, s := range strings.Split(*steps, ",") {

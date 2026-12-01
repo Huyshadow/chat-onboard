@@ -46,7 +46,7 @@ func TestCoreDrainKeepsLeases(t *testing.T) {
 	})
 
 	body, w := io.Pipe()
-	req, _ := http.NewRequest(http.MethodPost, base+"/sync", body)
+	req, _ := http.NewRequest(http.MethodPost, base+"/read", body)
 	req.Header.Set("X-Chat-User", "alice")
 	req.Header.Set("X-Chat-Device", "phone")
 	answered := make(chan int, 1)
@@ -67,10 +67,10 @@ func TestCoreDrainKeepsLeases(t *testing.T) {
 	if v := owner(); !strings.HasPrefix(v, "core-drain|") {
 		t.Fatalf("3.5s into the drain partition 0 is %q: the lease expired while a request was still being served", v)
 	}
-	io.WriteString(w, `"from_seq":0}`)
+	io.WriteString(w, `"up_to_seq":0}`)
 	w.Close()
-	if code := <-answered; code != http.StatusOK {
-		t.Fatalf("the in-flight request got %d, want 200", code)
+	if code := <-answered; code != http.StatusNoContent {
+		t.Fatalf("the in-flight READ got %d, want 204", code)
 	}
 	select {
 	case err := <-done:

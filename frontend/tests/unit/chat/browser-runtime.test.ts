@@ -164,6 +164,8 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
       now: Date.now,
       newId: () => `t${++ids}`,
       createMediaClient: (mediaOpts) => createBrowserMediaClient({ ...mediaOpts, fetch: mediaFetch }),
+      // In the page this is GET /api/difference through the web server; here it reads the fake CS's log.
+      createDifference: () => server.difference,
     });
     cleanups.push(() => { runtime.handle({ type: 'signOut', clearLocal: false }); });
     return {
@@ -394,7 +396,8 @@ describe('browser runtime', () => {
   /** Preloads the server so the whole burst is durable before the first delta run reads it. */
   async function burst(total: number) {
     const t = await setup({ gateDeltas: true });
-    t.history.set(1, Array.from({ length: total }, (_, i) => ({ seq: i + 1, body: `m${i + 1}` })));
+    // In the server's log, not pushed: the session's getDifference brings them.
+    for (let seq = 1; seq <= total; seq++) t.server.hold(1, seq, `m${seq}`);
     const p = t.peer();
     t.attach(p);
     await waitFor(() => t.dbNames().length === 1 && p.statuses().includes('online'), 'status online');
@@ -490,6 +493,21 @@ describe('browser runtime', () => {
     for (const m of rows) expect(m.requestKey).toBe('req-1');
   });
 
+  it('a hole filled later by getDifference reaches the page, below rows it already has', async () => {
+    const t = await setup();
+    const a = t.peer();
+    t.attach(a);
+    await waitFor(() => a.statuses().includes('online'), 'status online');
+    t.server.push(1, 1, 'one');
+    await waitFor(() => viewOf(a.posted).length === 1, 'the first message');
+    // 2 is lost on the way; 3 arrives and is shown at once, then the gap timer fetches 2.
+    t.server.hold(1, 2, 'two');
+    t.server.push(1, 3, 'three');
+    await waitFor(() => viewOf(a.posted).some((m) => m.body === 'three'), 'the message above the hole');
+    await waitFor(() => viewOf(a.posted).some((m) => m.body === 'two'), 'the filled hole', 3000);
+    expect(viewOf(a.posted).map((m) => m.seq).sort((x, y) => x! - y!)).toEqual([1, 2, 3]);
+  });
+
   it('a reload keeps history', async () => {
     const t = await setup();
     const a = t.peer();
@@ -504,6 +522,26 @@ describe('browser runtime', () => {
     await waitFor(() => b.posted.some((m) => m.type === 'snapshot'), 'a snapshot');
     expect(viewOf(b.posted).map((m) => m.body)).toEqual(['kept']);
   });
+  it('older posts the page before a seq from the store, and asks the server once the store runs out', async () => {
+    const history: Parameters<typeof fakeServer>[1] = new Map([[1, Array.from({ length: 120 }, (_, i) => ({ seq: i + 1, body: `m${i + 1}` }))]]);
+    const t = await setup({ history });
+    const a = t.peer();
+    t.attach(a);
+    await waitFor(() => viewOf(a.posted).length === 120, 'the catch-up');
+    a.send({ type: 'older', id: 7, convId: 1, beforeSeq: 71 });
+    await waitFor(() => a.posted.some((m) => m.type === 'older'), 'the older page');
+    const first = a.posted.find((m) => m.type === 'older')!;
+    expect(first).toMatchObject({ type: 'older', id: 7, convId: 1, more: true });
+    expect((first as Extract<FromWorker, { type: 'older' }>).messages.map((m) => m.seq)).toEqual(Array.from({ length: 50 }, (_, i) => i + 21));
+    // Only 20 are stored below 21: the server is asked for the page before them, and it says nothing older is left.
+    a.send({ type: 'older', id: 8, convId: 1, beforeSeq: 21 });
+    await waitFor(() => a.posted.filter((m) => m.type === 'older').length === 2, 'the second older page');
+    const second = a.posted.filter((m) => m.type === 'older')[1] as Extract<FromWorker, { type: 'older' }>;
+    expect(second.messages.map((m) => m.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(second.more).toBe(false);
+    expect(t.server.historyAsked).toContainEqual([1, 21]);
+  });
+
   it('a reload shows the reactions the device stored, with every member\'s counts', async () => {
     const t = await setup();
     const a = t.peer();

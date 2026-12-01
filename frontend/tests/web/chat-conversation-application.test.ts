@@ -15,7 +15,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function fixture(options: { visible?: boolean; cache?: boolean; initial?: ConversationState; atBottom?: boolean } = {}) {
+function fixture(options: { visible?: boolean; cache?: boolean; initial?: ConversationState; atBottom?: boolean; server?: boolean } = {}) {
   const clock = createFakeScheduler();
   const calls: HistoryQuery[] = [];
   const replies: Promise<AccessResult<HistoryPage>>[] = [];
@@ -27,6 +27,9 @@ function fixture(options: { visible?: boolean; cache?: boolean; initial?: Conver
   const anchors = { captured: 0 };
   const cached = { rows: [] as CachedRow[] };
   const puts: ViewMessage[][] = [];
+  // The chat process's history paging (G7): what the page asked, and what it answers.
+  const serverCalls: { convId: number; older: boolean; beforeSeq?: number }[] = [];
+  const serverReplies: AccessResult<{ loaded: number; more: boolean }>[] = [];
   const cache = options.cache ? {
     recent: vi.fn(async () => cached.rows),
     putMessages: vi.fn(async (_identity: string, messages: readonly ViewMessage[]) => { puts.push([...messages]); }),
@@ -36,6 +39,12 @@ function fixture(options: { visible?: boolean; cache?: boolean; initial?: Conver
     history: {
       messages: (query) => { calls.push(query); return replies.shift() ?? Promise.resolve(page([])); },
       onChanged: (listener) => { changed.add(listener); return () => void changed.delete(listener); },
+      ...(options.server && {
+        fromServer: async (query: { convId: number; older: boolean; beforeSeq?: number }) => {
+          serverCalls.push(query);
+          return serverReplies.shift() ?? { ok: true as const, data: { loaded: 0, more: false } };
+        },
+      }),
     },
     read: { markRead: async (convId) => { marked.push(convId); } },
     cache,
@@ -53,7 +62,7 @@ function fixture(options: { visible?: boolean; cache?: boolean; initial?: Conver
     onError: (code) => errors.push(code),
   });
   const emit = (convId = 1) => { for (const l of [...changed]) l({ convId }); };
-  return { coordinator, clock, calls, replies, emit, pageVisible, published, errors, marked, anchors, cached, puts, cache, changed };
+  return { coordinator, clock, calls, replies, emit, pageVisible, published, errors, marked, anchors, cached, puts, cache, changed, serverCalls, serverReplies };
 }
 
 describe('conversation coordinator', () => {
@@ -169,6 +178,37 @@ describe('conversation coordinator', () => {
     expect(f.anchors.captured).toBe(1);
     expect(f.published.at(-1)?.messages.map((m) => m.seq)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
     expect(f.published.at(-1)?.hasMore).toBe(false);
+  });
+
+  it('opening a chat asks the chat process for its newest page (history_from NULL is decided there)', async () => {
+    const f = fixture({ server: true });
+    f.replies.push(Promise.resolve(page([])));
+    await f.coordinator.load();
+    await flush();
+    expect(f.serverCalls).toEqual([{ convId: 1, older: false }]);
+  });
+
+  it('scroll-up past the stored rows asks the chat process for the page before them, then reads it', async () => {
+    const f = fixture({ server: true });
+    f.replies.push(Promise.resolve(page(range(11, 60), true)));
+    await f.coordinator.load();
+    // The DB has nothing below 11: the chat process loads 50 more from the server, then the page reads them.
+    f.replies.push(Promise.resolve(page([], true)), Promise.resolve(page(range(1, 10), false)));
+    f.serverReplies.push({ ok: true, data: { loaded: 10, more: false } });
+    await f.coordinator.loadOlder();
+    expect(f.serverCalls.at(-1)).toEqual({ convId: 1, older: true, beforeSeq: 11 });
+    expect(f.calls.filter((c) => c.beforeSeq !== undefined)).toEqual([{ convId: 1, beforeSeq: 11, limit: 50 }, { convId: 1, beforeSeq: 11, limit: 50 }]);
+    expect(f.published.at(-1)?.messages.map((m) => m.seq)).toEqual(Array.from({ length: 60 }, (_, i) => i + 1));
+    expect(f.published.at(-1)?.hasMore).toBe(false);
+  });
+
+  it('a full stored page needs no server page', async () => {
+    const f = fixture({ server: true });
+    f.replies.push(Promise.resolve(page(range(51, 100), true)));
+    await f.coordinator.load();
+    f.replies.push(Promise.resolve(page(range(1, 50), false)));
+    await f.coordinator.loadOlder();
+    expect(f.serverCalls.filter((c) => c.older)).toEqual([]);
   });
 
   it('a load-older answer that arrives after dispose publishes nothing', async () => {

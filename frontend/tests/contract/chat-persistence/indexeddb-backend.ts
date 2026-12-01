@@ -47,7 +47,7 @@ export function createIndexedDbBackend(env: { idb: IDBFactory; keyRange: typeof 
   let store: IndexedDbStore | undefined;
 
   async function connect(): Promise<Store> {
-    store = await openIndexedDbStore({ idb, keyRange: env.keyRange, dbName, sources, log: quiet });
+    store = await openIndexedDbStore({ idb, keyRange: env.keyRange, dbName, sources, log: quiet, account: { userId: 'bob', deviceId: 'd1' } });
     return store;
   }
 
@@ -57,6 +57,36 @@ export function createIndexedDbBackend(env: { idb: IDBFactory; keyRange: typeof 
     async reopen() {
       store?.close();
       return connect();
+    },
+    async stored(convId) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = env.idb.open(dbName);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      try {
+        const rows = await new Promise<{ serverId: number; body: string }[]>((resolve, reject) => {
+          const req = db.transaction('messages', 'readonly').objectStore('messages').getAll(env.keyRange.bound([convId, 0], [convId, Number.MAX_SAFE_INTEGER]));
+          req.onsuccess = () => resolve(req.result as { serverId: number; body: string }[]);
+          req.onerror = () => reject(req.error);
+        });
+        return rows.map((r) => ({ serverId: r.serverId, body: r.body }));
+      } finally { db.close(); }
+    },
+    async unread(convId) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = env.idb.open(dbName);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      try {
+        const row = await new Promise<{ unread?: number } | undefined>((resolve, reject) => {
+          const req = db.transaction('convs', 'readonly').objectStore('convs').get(convId);
+          req.onsuccess = () => resolve(req.result as { unread?: number } | undefined);
+          req.onerror = () => reject(req.error);
+        });
+        return row?.unread ?? 0;
+      } finally { db.close(); }
     },
     breakNextWrite() {
       armed.on = true;

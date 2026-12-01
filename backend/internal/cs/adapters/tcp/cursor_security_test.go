@@ -20,7 +20,7 @@ import (
 func TestCursorQueueIsBounded(t *testing.T) {
 	conn, peer := net.Pipe()
 	defer peer.Close()
-	sess := newSession(conn, "alice", "phone", 3)
+	sess := newSession(conn, "alice", "phone", proto.ProtocolVersion, 0)
 	defer sess.close()
 	busyFlusher(sess, "/read", 0) // The existing flusher is waiting on a core call.
 	srv := New(Config{})
@@ -44,7 +44,7 @@ func TestCursorQueueIsBounded(t *testing.T) {
 func TestCursorQueueCoalescesAtCapacity(t *testing.T) {
 	conn, peer := net.Pipe()
 	defer peer.Close()
-	sess := newSession(conn, "alice", "phone", 3)
+	sess := newSession(conn, "alice", "phone", proto.ProtocolVersion, 0)
 	defer sess.close()
 	busyFlusher(sess, "/read", 1) // The existing flusher is waiting on a core call.
 	for conv := int64(2); conv <= sessionQueue; conv++ {
@@ -80,7 +80,7 @@ func (f cursorSecurityTransport) RoundTrip(r *http.Request) (*http.Response, err
 func TestClosedSessionDoesNotFlushCursors(t *testing.T) {
 	conn, peer := net.Pipe()
 	defer peer.Close()
-	sess := newSession(conn, "alice", "phone", 3)
+	sess := newSession(conn, "alice", "phone", proto.ProtocolVersion, 0)
 	sess.cursors.Add(appsession.CursorKey{Path: "/read", Conv: 1}, 1, neverDead)
 	sess.close()
 	calls := 0
@@ -97,7 +97,7 @@ func TestClosedSessionDoesNotFlushCursors(t *testing.T) {
 func TestDisconnectCancelsInFlightCursor(t *testing.T) {
 	conn, peer := net.Pipe()
 	defer peer.Close()
-	sess := newSession(conn, "alice", "phone", 3)
+	sess := newSession(conn, "alice", "phone", proto.ProtocolVersion, 0)
 	defer sess.close()
 	started := make(chan struct{})
 	finished := make(chan struct{})

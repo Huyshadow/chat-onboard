@@ -24,7 +24,7 @@ func TestRecallRefused(t *testing.T) {
 		}
 	}
 	if _, err := st.pgx.Exec(ctx,
-		`UPDATE messages SET created_at = now() - interval '25 hours' WHERE conv_id = 1 AND seq = 2`); err != nil {
+		`UPDATE messages SET created_at = now() - interval '25 hours' WHERE conv_id = 1 AND server_id = 2`); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.Append(ctx, recall(4, 3, "r-4")); err != nil {
@@ -92,7 +92,7 @@ func TestRecallRaceIsDuplicate(t *testing.T) {
 	blocker, err := st.pgx.Begin(ctx)
 	must(t, err)
 	defer blocker.Rollback(ctx)
-	if _, err := blocker.Exec(ctx, `SELECT 1 FROM messages WHERE conv_id = 1 AND seq = 1 FOR UPDATE`); err != nil {
+	if _, err := blocker.Exec(ctx, `SELECT 1 FROM messages WHERE conv_id = 1 AND server_id = 1 FOR UPDATE`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -133,8 +133,8 @@ func TestRecallRaceIsDuplicate(t *testing.T) {
 		if r.err != nil {
 			t.Fatalf("append: %v, want no error from either side", r.err)
 		}
-		if r.m.Seq != 2 {
-			t.Fatalf("append returned seq %d, want 2", r.m.Seq)
+		if r.m.ServerID != 2 {
+			t.Fatalf("append returned seq %d, want 2", r.m.ServerID)
 		}
 		if r.dup {
 			dups++

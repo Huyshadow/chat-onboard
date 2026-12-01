@@ -89,7 +89,7 @@ func (f *sendFakes) Append(_ context.Context, m chat.NewMessage) (chat.Message, 
 	if f.appendErr != nil {
 		return chat.Message{}, false, f.appendErr
 	}
-	return chat.Message{ConvID: m.ConvID, Seq: m.Seq, ServerMsgID: "srv-1", TS: 1762230000123,
+	return chat.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: "srv-1", TS: 1762230000123,
 		Sender: m.SenderUser, Attachment: m.Attachment}, false, nil
 }
 
@@ -156,7 +156,7 @@ func TestCancelledRequestStillDelivers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.scheduled) != 1 || f.scheduled[0].Seq != res.Seq || f.scheduled[0].ServerMsgID != "srv-1" {
+	if len(f.scheduled) != 1 || f.scheduled[0].ServerID != res.Seq || f.scheduled[0].ServerMsgID != "srv-1" {
 		t.Fatalf("scheduled = %+v, want the committed message once", f.scheduled)
 	}
 	if res.ClientMsgID != "c-1" || res.ServerMsgID != "srv-1" || res.ConvID != 5 || res.Seq != 1 || res.TS != 1762230000123 {

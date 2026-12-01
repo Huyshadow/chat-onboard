@@ -13,7 +13,7 @@ import { fakePort } from '../../helpers/fake-port';
 const sha = 'a'.repeat(64);
 
 function msg(seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
-  return { convId: 1, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
+  return { convId: 1, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
 }
 
 describe('db runtime', () => {

@@ -16,7 +16,8 @@ import (
 type fakeCmds struct {
 	mu     sync.Mutex
 	sent   []PendingMessage
-	syncs  []int64
+	diffs  []int64 // getDifference pts asked
+	hist   []int64 // conversations whose history was asked
 	reads  []int64
 	nDeliv int
 }
@@ -33,11 +34,22 @@ func (f *fakeCmds) SendBatch(_ int64, ms []PendingMessage) error {
 	}
 	return nil
 }
-func (f *fakeCmds) Sync(conv, from int64) error {
+func (f *fakeCmds) Difference(pts int64, more bool) error {
 	f.mu.Lock()
-	f.syncs = append(f.syncs, conv)
+	f.diffs = append(f.diffs, pts)
 	f.mu.Unlock()
 	return nil
+}
+func (f *fakeCmds) History(conv int64) error {
+	f.mu.Lock()
+	f.hist = append(f.hist, conv)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeCmds) calls() (diffs, hist []int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.diffs...), append([]int64(nil), f.hist...)
 }
 func (f *fakeCmds) Delivered(conv, upTo int64) error {
 	f.mu.Lock()
@@ -51,7 +63,6 @@ func (f *fakeCmds) Read(conv, upTo int64) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeCmds) Inbox() error { return nil }
 
 func (f *fakeCmds) sends() []PendingMessage {
 	f.mu.Lock()
@@ -71,7 +82,7 @@ func (b *bufOut) Printf(format string, args ...any) {
 	b.mu.Unlock()
 }
 func (b *bufOut) Message(m chat.Message, text string) {
-	b.Printf("[conv %d #%d] %s", m.ConvID, m.Seq, text)
+	b.Printf("[conv %d #%d] %s", m.ConvID, m.ServerID, text)
 }
 func (b *bufOut) Receipt(rc chat.ReceiptState) {
 	b.Printf("✓✓ conv %d: %s has #%d, read #%d", rc.ConvID, rc.User, rc.DeliveredSeq, rc.ReadSeq)
@@ -221,7 +232,7 @@ func (f openFake) Open(context.Context, chat.Message) ([]byte, error) { return f
 // "can't decrypt" line (not a crash, not garbage) for a message sealed for someone else.
 func TestOpenSealedRendersTextFileAndFailures(t *testing.T) {
 	e, _, _ := newEngine(t, &memStore{}, EngineOptions{})
-	m := chat.Message{ConvID: 1, Seq: 1, Sender: "alice", SenderDevice: "phone", Sealed: []byte("x")}
+	m := chat.Message{ConvID: 1, ServerID: 1, Sender: "alice", SenderDevice: "phone", Sealed: []byte("x")}
 	if got := e.openSealed(m); !strings.Contains(got, "no keys yet") {
 		t.Fatalf("keyless device: %q", got)
 	}

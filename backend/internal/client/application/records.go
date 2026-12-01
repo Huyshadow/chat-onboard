@@ -25,4 +25,5 @@ type StateSnapshot struct {
 	Outbox  []PendingMessage
 	DevSeqs map[int64]int64
 	Inc     string
+	Pts     int64 // v5: the device's position in its user's update log
 }

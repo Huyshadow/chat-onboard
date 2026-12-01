@@ -12,7 +12,7 @@ type Verdict int
 const (
 	Next      Verdict = iota // seq == cursor+1: show it and advance
 	Duplicate                // seq <= cursor: already have it (redelivery, or our own ACK raced a SYNC)
-	Gap                      // seq > cursor+1: something is missing, ask SYNC(from = cursor)
+	Gap                      // seq > cursor+1: the messages in between are not in this device's log
 )
 
 // String names the verdict for test failures and logs.
@@ -38,16 +38,19 @@ type State struct {
 	Outbox  []PendingMessage
 	DevSeqs map[int64]int64 // conv → last dev_seq handed out in this incarnation
 	Inc     string          // this state file's incarnation (random, never reused)
+	// Pts (v5, spec §6.1) is how far this device has applied its user's update log: every update
+	// up to Pts is in Cursors. HELLO carries it, and getDifference starts from it.
+	Pts int64
 }
 
 // LoadState reads the stored state, or starts empty if this device has never run. A brand
-// new device has cursor 0 everywhere, so its first INBOX triggers a full SYNC.
+// new device has pts 0, so its first getDifference answers too_far and it loads history.
 func LoadState(s StateStore) (*State, error) {
 	snap, err := s.Load()
 	if err != nil {
 		return nil, err
 	}
-	st := &State{store: s, Cursors: snap.Cursors, Outbox: snap.Outbox, DevSeqs: snap.DevSeqs, Inc: snap.Inc}
+	st := &State{store: s, Cursors: snap.Cursors, Outbox: snap.Outbox, DevSeqs: snap.DevSeqs, Inc: snap.Inc, Pts: snap.Pts}
 	if st.Cursors == nil {
 		st.Cursors = map[int64]int64{}
 	}
@@ -80,6 +83,28 @@ func (s *State) startIncarnation() {
 		s.DevSeqs[m.ConvID]++
 		m.DevSeq, m.Inc = s.DevSeqs[m.ConvID], s.Inc
 	}
+}
+
+// GetPts returns how far the device has applied its update log.
+func (s *State) GetPts() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Pts
+}
+
+// SetPts moves the device's pts forward to pts; it never moves backward.
+func (s *State) SetPts(pts int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Pts = max(s.Pts, pts)
+}
+
+// ResetPts sets the device's pts to pts even when that is lower: the server's too_far snapshot is
+// the new truth (its pts may be below ours after the server lost state).
+func (s *State) ResetPts(pts int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Pts = pts
 }
 
 // Cursor returns the highest contiguous seq this device has for conv.
@@ -219,7 +244,7 @@ func (s *State) PendingConvs() []int64 {
 func (s *State) snapshot() StateSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snap := StateSnapshot{Inc: s.Inc, Cursors: make(map[int64]int64, len(s.Cursors)), DevSeqs: make(map[int64]int64, len(s.DevSeqs))}
+	snap := StateSnapshot{Inc: s.Inc, Pts: s.Pts, Cursors: make(map[int64]int64, len(s.Cursors)), DevSeqs: make(map[int64]int64, len(s.DevSeqs))}
 	for k, v := range s.Cursors {
 		snap.Cursors[k] = v
 	}

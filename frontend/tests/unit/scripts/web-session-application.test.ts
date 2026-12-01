@@ -6,11 +6,11 @@ import { WebChatSnapshot } from '../../../src/shared/web-chat';
 import type { ChatViewState } from '../../../src/shared/domain/chat-view';
 
 function conv(): ConvState {
-  return { cursor: 0, lastSeq: 0, readSeq: 0, above: new Set() };
+  return { cursor: 0, lastSeq: 0, readSeq: 0 };
 }
 
 function message(seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
-  return { convId: 1, seq, serverMsgId: `s${seq}`, sender: 'bob', body: `message ${seq}`, ts: seq, ...extra };
+  return { convId: 1, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `message ${seq}`, ts: seq, ...extra };
 }
 
 function fixture(options: { convs?: number[] } = {}) {

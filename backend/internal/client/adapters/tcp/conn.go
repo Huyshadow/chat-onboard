@@ -41,6 +41,8 @@ type Config struct {
 	Lag          time.Duration // simulated one-way network delay on outgoing frames (demo)
 	// OnMedia is called after every HELLO_OK that names a media/keys base URL.
 	OnMedia func(base string)
+	// Pts is the device's pts for HELLO (v5); nil sends 0.
+	Pts func() int64
 }
 
 // Handler receives the events the frames turn into. application.Engine implements it.
@@ -111,9 +113,8 @@ func (c *Conn) Run(ctx context.Context) {
 }
 
 // session runs one connection: dial, HELLO, then the read loop. It returns when the socket
-// dies. On connect it asks for INBOX (to discover what changed while away) and tells the engine,
-// which restarts every conversation's send queue from the saved outbox (safe because of
-// server-side dedupe).
+// dies. On connect it tells the engine, which restarts every conversation's send queue from the
+// saved outbox (safe because of server-side dedupe) and calls getDifference for what it missed.
 func (c *Conn) session(ctx context.Context, addr string) error {
 	d := net.Dialer{Timeout: 3 * time.Second}
 	var conn net.Conn
@@ -127,7 +128,11 @@ func (c *Conn) session(ctx context.Context, addr string) error {
 		return err
 	}
 	defer conn.Close()
-	if err := proto.WriteFrame(conn, proto.Hello, proto.HelloMsg{V: proto.ProtocolVersion, User: c.cfg.User, Device: c.cfg.Device, Token: c.cfg.Token}); err != nil {
+	var pts int64
+	if c.cfg.Pts != nil {
+		pts = c.cfg.Pts()
+	}
+	if err := proto.WriteFrame(conn, proto.Hello, proto.HelloMsg{V: proto.ProtocolVersion, User: c.cfg.User, Device: c.cfg.Device, Token: c.cfg.Token, Pts: pts}); err != nil {
 		return err
 	}
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -159,8 +164,7 @@ func (c *Conn) session(ctx context.Context, addr string) error {
 		c.setConn(nil, nil)
 		c.h.Handle(application.Disconnected{})
 	}()
-	c.write(proto.Inbox, struct{}{})
-	c.h.Handle(application.Connected{})
+	c.h.Handle(application.Connected{}) // the engine resends its outbox and calls getDifference
 
 	stop := make(chan struct{})
 	defer close(stop)
