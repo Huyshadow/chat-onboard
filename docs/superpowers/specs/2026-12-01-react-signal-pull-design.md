@@ -75,6 +75,7 @@ Delta with `since` also returns msgs changed since that are not in `msgs` (from 
 - Stop writing `react` / `react_read` rows to `user_updates`; remove those kinds from getDifference.
 - React log = `react_ops` (already has user, emoji, op, rev, created_at = reacted_at). Retention 7 d.
 - `latest_on_mine` per chat in the pull response (newest reacted_at on my messages).
+- Spam taps: 300 ms batch + rate limit · receivers get ≤ 1 SIGNAL per 1–2 s (diagram target).
 
 **DB change request (needs user approval before PR 1 merges — no-direct-DB-changes rule):**
 1. `react_ops` retention: delete rows older than 7 d (job or on-write prune) + index `(conv_id, created_at)`
@@ -89,38 +90,73 @@ Delta with `since` also returns msgs changed since that are not in `msgs` (from 
 `conv_state.last_react_sync_at` (+ index, server `synced_at`, set in the same tx as apply).
 Removed: `reaction_seen_rev`, `reaction_other_rev`, `conv_state.react_unread` (D2), `reacts_base_rev` if unused.
 `localStorage pending_reacts {client_react_id, conv, M.server_id, op, emoji?}`, tap order, removed on ACK;
-overlay in memory only.
+Page only (the worker can't reach localStorage). Overlay for pending ops in memory only.
 
 **Sender (A0–A10)**: tap → overlay + pending (A1); no server_id → wait (A2); merge before flush (A3:
-+❤️…clear ❤️ → drop the +; …clear all → drop all earlier unsent; clear with nothing mine → drop;
-clear then + → send both, in order) → dropped (A4) or queued (A5) → sending (A6) → retry same ids,
-backoff 1, 2, 4 … ≤ 30 s ± jitter or `retry_after` (A7) → ACK: rev > local → replace counts, remove from
-pending (A8) → overlay cleared (A9). Late ACK after a newer pull → skip. Socket drop → A10: pull first,
-then resend. Give up > 1 day or over cap → drop, clear overlay.
++❤️…clear ❤️ → drop the +; …clear all → drop all earlier unsent; clear with nothing to remove → drop,
+where mine = local DB + ACKed + in flight; clear then + → send both, in order) → dropped (A4) or
+queued (A5) → sending (A6) → no ACK in 5 s or RATE_LIMITED → retry the same batch, same ids, never
+re-merge, wait 1, 2, 4 … ≤ 30 s ± jitter or `retry_after` (A7) → ACK: rev > local → replace counts,
+remove from pending (A8) → overlay cleared (A9). Late ACK after a newer pull → rev ≤ local → skip.
+Pull already at rev ≥ my op (ACK lost) → A8. Socket drop → A10: pull first, then resend.
+Give up > 1 day or over cap → drop from pending, clear overlay.
 
-**Receiver (R0–R6)**: SIGNAL for a chat on screen → add ids to the chat's dirty set; first SIGNAL starts a
-300 ms timer → ONE pull for all dirty ids, clear set; 1 pull in flight per chat, SIGNALs during it →
-one more after. Chat not open → `react_stale`, my msg → save who + reacted_at, badge, no pull. Apply:
-rev ≤ local skip (R3), else replace (R4); animate only if rev > `reactionPlayedRev`, then played = rev (R5/R6).
+Send queue per chat (diagram pseudo-code; batch cap removed by D1):
+```
+flush()  every 300 ms
+  if inFlight: return              // 1 batch in flight
+  drop expired (> 1 day, over cap) → clear overlay
+  kept, dropped = merge(pending)
+  pending -= dropped
+  inFlight = kept (by seq)         // D1: no "first 12"
+  send()
+send()        REACT { conv, ops } (same ids every time); no ACK in 5 s → retry()
+retry(wait?)  wait = wait ?? 1, 2, 4 … ≤ 30 s ± jitter; RATE_LIMITED → server's retry_after; send()
+onAck(ids, rev)
+  ids ≠ inFlight → ignore          // late / duplicate
+  pending -= ops
+  acked += (op, rev)               // overlay until reaction_rev ≥ rev
+  inFlight = null → flush()
+onDisconnect  keep inFlight + pending, stop timers
+onReconnect   pull → send(inFlight) → flush()
+onAppStart    load pending → pull → resend → flush()
+```
 
-**Input (I0–I7)**: hover desktop only, never sends; press starts 400 ms timer; release < 400 ms = tap
-(small anim, +1); ≥ 400 ms = long press (big anim, +1); move off / scroll / Esc = cancelled, nothing sent;
-tap on existing chip = +1; chip hover shows who reacted (99+ cap).
+**Receiver (R0–R6)**: SIGNAL for a chat on screen → add ids to the chat's dirty set (no GET yet); first
+SIGNAL starts a 300 ms timer → ONE pull for all dirty ids, clear set; 1 pull in flight per chat, SIGNALs
+during it → one more after. Chat not open / in background → `react_stale`, my msg → save who + reacted_at,
+badge, no pull. Apply: rev ≤ local skip (R3), else replace counts, reactionRev = rev (R4); emojis added and
+rev > `reactionPlayedRev` → animate, then played = rev (R5); clear, or already played → no animation (R6).
 
-**Pull set = the dirty set.** There is no "visible range": every pull sends the chat's dirty msg ids
-(from SIGNALs) with known revs, plus its `react_stale` msgs when the chat is opened. Changes missed while
-offline (no SIGNAL arrived) are caught by §6 scheduled sync.
+**Input (I0–I7)**: I1 hover message (desktop only) → show reaction bar; I2 pointer on an emoji in the bar
+→ play hover preview once; I3 pointer on a chip → show who reacted (99+ cap). Hover never sends.
+I4 mouse down on emoji or chip → 400 ms timer; release < 400 ms = I5 tap
+(small anim, +1 → sender A0 "tap add"); held ≥ 400 ms = I6 long press (big anim, +1); move off / scroll /
+Esc = I7 cancelled, nothing sent. Tap on an existing chip = +1 (multi-react). No mobile client: the
+diagram's mobile rules (finger down, who-reacted list on open) are out of scope.
 
-**Queues**: ① priority (active chat first, then open chats; each = dirty set + stale msgs) runs first and blocks resend;
-② background (other chats, batched ≤ 20 chats per call, throttled) runs after resend and pauses while
-priority has work; a chat that gets opened jumps to priority. App start: load pending → priority pull →
-resend → flush.
+**Range pull triggers** (diagram "Range pull triggers" + R2 "GET reacts (visible range)"):
+- SIGNAL for a chat on screen → all dirty msg ids (not just the visible range).
+- Reconnect / app start → visible range of open chats + known revs, before resending.
+- Open chat / scroll → new visible range, stale msgs included.
+- Background → no pull, mark `react_stale`.
+
+**Queues**: ① priority (active chat first, then open chats; visible range + known revs) runs first and
+blocks resend; ② background (other chats + known revs + `since` = last_react_sync_at, ≤ 20 chats per
+call, throttled) runs after resend and pauses while priority has work; a chat that gets opened jumps
+to priority. App start: load pending → priority pull → resend → flush. ACK lost + socket dropped →
+reconnect pull gets the new rev, overlay clears; the resend is deduped.
 
 **§6 scheduled sync**: 30 s after app start (after priority + resend), then every 10 min while open, on
-the background queue. Pick chats with `last_react_sync_at` > 24 h (null first), oldest first, 20 per
-call, ≤ 3 calls per run. Last sync ≤ 7 d → delta with `since`; else / null / `LOG_EXPIRED` → snapshot of
-newest 200 (≤ 2 chats per call, replaces who list). Skip when app in background, low power, metered, or
-priority busy. Older msgs: range pull on scroll fixes them.
+the background queue. Target: each chat synced every 24 h, hard limit 2 d (log = 7 d). Pick chats with
+`last_react_sync_at` > 24 h (null first), oldest first, 20 per call, ≤ 3 calls per run. Last sync ≤ 7 d →
+delta with `since` (= last synced_at, no age limit on msgs; server returns every msg changed since, also
+ones not in `msgs`). Else / null / `LOG_EXPIRED` → snapshot of newest 200 (≤ 2 chats per call, no rev
+filter, response holds only msgs WITH reactions, replaces who list). On `LOG_EXPIRED` the client keeps that
+chat's `last_react_sync_at` and snapshots it. Skip when app in background, low power, metered, or priority
+busy. Client apply = 1 tx: apply if rev > local + `last_react_sync_at = synced_at`.
+No backfill: older msgs keep their last known reactions; scroll / open → range pull by known rev fixes
+them (rev lives on the msg row, so this never needs the log).
 
 **Chat list**: newer of last message ts or newest `reacted_at` on my msgs; reactions don't move the chat up.
 
@@ -129,13 +165,18 @@ priority busy. Older msgs: range pull on scroll fixes them.
 1. `react-pull/1-server` — ACK with counts/mine/rev, REACT_SIGNAL (+ group throttle), `POST /reacts/pull`
    (all variants, LOG_EXPIRED), no batch cap, reactions off `user_updates`, REACT_READ removed. DB checkpoint.
 2. `2-sender` — merge rules, A0–A10, ACK apply, retry/backoff, pending_reacts shape.
-3. `3-receiver` — dirty set + debounced pull, R0–R6, react_stale, reactionPlayedRev, reacted_at.
-4. `4-reconnect` — priority / background queues, app start order.
+3. `3-receiver` — dirty set + debounced pull, open chat / scroll visible-range pull, R0–R6, react_stale,
+   reactionPlayedRev, reacted_at.
+4. `4-reconnect` — priority (visible range of open chats) / background queues, app start order.
 5. `5-scheduled` — §6 schedule, delta / snapshot, last_react_sync_at, react log retention job.
 6. `6-ui` — input machine I0–I7, chat list latest_on_mine, remove reaction-read UI.
 
 Between 1 and 3 other devices do not see reactions live (drafts only). Each PR: TDD, then the
 existing reaction e2e on a clean build (`rm -rf .vite out .run`; reaction/* failures are baseline).
+
+Diagram test case "2 devices, same user (M at rev 5)": both lock M's row, one after the other, last one
+wins. add then clear → 6, 7 → none of mine; clear then add → 6, 7 → one ❤️; a device that jumps to 7
+never plays 6.
 
 ## 7. Calls made after the builder check (diagram silent; my calls, check them)
 
