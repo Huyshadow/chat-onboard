@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DalError, openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { openPersistenceHarness as openDalStore } from '../../helpers/persistence-harness';
 import { createLogger } from '../../../src/platform/logger';
-import { ChatSnapshot, type StoredMessage } from '../../../src/shared/ipc/dal';
+import { ChatSnapshot, WriteOp, type StoredMessage, type UnsentRow } from '../../../src/shared/ipc/dal';
 import { MAX_DAL_CONVS } from '../../../src/shared/limits';
 import { createPortClient, type PortClient, type PortEnd } from '../../../src/shared/ipc/port-client';
 import type { PortRequest } from '../../../src/shared/ipc/port-frame';
@@ -27,7 +27,7 @@ function logs() {
   return { lines, log: createLogger([(l) => lines.push(JSON.parse(l) as Record<string, unknown>)]) };
 }
 
-function scripted(answer: (channel: string, payload: unknown) => Record<string, unknown>, opts: { hold?: (channel: string, payload: unknown) => Promise<void> | undefined; failPost?: (channel: string) => boolean } = {}) {
+function scripted(answer: (channel: string, payload: unknown) => Record<string, unknown>, opts: { hold?: (channel: string, payload: unknown) => Promise<void> | undefined; failPost?: (channel: string) => boolean; unsent?: true } = {}) {
   const requests: PortRequest[] = [];
   let listener: (event: { data: unknown }) => void = () => undefined;
   const end: PortEnd = {
@@ -36,7 +36,11 @@ function scripted(answer: (channel: string, payload: unknown) => Record<string, 
       if (opts.failPost?.(req.channel)) throw new Error('port is closed');
       requests.push(req);
       const { correlationId, payload } = req.envelope as { correlationId: string; payload: unknown };
-      void Promise.resolve(opts.hold?.(req.channel, payload)).then(() => listener({ data: { id: req.id, result: { ...answer(req.channel, payload), correlationId } } }));
+      // Schema v8: the store also reads the unsent rows and the last id at open; unless `unsent` says the script answers
+      // those itself, there are none.
+      const none: Record<string, Record<string, unknown>> = { 'dal:loadUnsent': { ok: true, data: [] }, 'dal:maxClientMsgId': { ok: true, data: { clientMsgId: '' } } };
+      const reply = req.channel === 'dal:claimWriter' ? { ok: true, data: { epoch: 1 } } : (!opts.unsent && none[req.channel]) || answer(req.channel, payload);
+      void Promise.resolve(opts.hold?.(req.channel, payload)).then(() => listener({ data: { id: req.id, result: { ...reply, correlationId } } }));
     },
     addEventListener: (_t, l) => (listener = l),
     start: () => undefined,
@@ -48,7 +52,7 @@ function scripted(answer: (channel: string, payload: unknown) => Record<string, 
 }
 
 const refused = { ok: false, error: { code: 'E_DB_UNAVAILABLE', message: 'Database is not responding', retryable: true } };
-const empty: ChatSnapshot = { convs: [], outbox: [], lastClientId: 0, recentRequests: [] };
+const empty: ChatSnapshot = { convs: [] };
 
 describe('dal store', () => {
   it('returns detached load snapshots and commits append metadata from its captured batch', async () => {
@@ -96,8 +100,9 @@ describe('dal store', () => {
     );
     expect(pages[0]?.envelope).not.toHaveProperty('payload.meta.above');
   });
-  it('saveState sends at most MAX_DAL_CONVS conversations and warns, so a server that names more can never block the outbox and ids', async () => {
+  it('saveState sends at most MAX_DAL_CONVS conversations and warns, so a server that names more can never block the unsent rows', async () => {
     const t = scripted((channel, payload) => {
+      if (channel === 'dal:writeBatch') return WriteOp.array().safeParse(payload).success ? { ok: true, data: { saved: true } } : { ok: false, error: { code: 'E_VALIDATION', message: 'bad ops', retryable: false } };
       if (channel !== 'dal:saveState') return { ok: true, data: empty };
       return ChatSnapshot.safeParse(payload).success ? { ok: true, data: { saved: true } } : { ok: false, error: { code: 'E_VALIDATION', message: 'bad snapshot', retryable: false } };
     });
@@ -110,24 +115,22 @@ describe('dal store', () => {
     const sent = t.requests.find((r) => r.channel === 'dal:saveState')!.envelope as { payload: ChatSnapshot };
     expect(sent.payload.convs).toHaveLength(MAX_DAL_CONVS);
     expect(sent.payload.convs[0]).toEqual({ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 });
-    expect(sent.payload.outbox).toHaveLength(1);
-    expect(sent.payload.lastClientId).toBe(1_700_000_000_005);
+    const batch = t.requests.find((r) => r.channel === 'dal:writeBatch')!.envelope as { payload: WriteOp[] };
+    expect(batch.payload).toEqual([{ op: 'saveUnsent', row: { clientMsgId: '1700000000005', convId: 1, body: 'hi', ts: 1, status: 'pending', attempts: 0 } }]);
     expect(lines.filter((l) => l['event'] === 'chat.convs_capped')).toEqual([expect.objectContaining({ dropped: 5, cap: MAX_DAL_CONVS })]);
   });
 
-  it('loads convs, outbox and ids from dal:load', async () => {
-    const snapshot: ChatSnapshot = {
-      convs: [{ convId: 1, cursor: 4, lastSeq: 6, readSeq: 2 }],
-      outbox: [{ clientMsgId: '1700000000005', convId: 1, body: 'hi', ts: 1, state: 'pending' }],
-      lastClientId: 1_700_000_000_001,
-      recentRequests: [[REQ, '1700000000003']],
-    };
-    const t = scripted(() => ({ ok: true, data: snapshot }));
+  it('loads convs from dal:load, the unsent rows from dal:loadUnsent and the last id from dal:maxClientMsgId', async () => {
+    const snapshot: ChatSnapshot = { convs: [{ convId: 1, cursor: 4, lastSeq: 6, readSeq: 2 }] };
+    const unsent: UnsentRow[] = [{ clientMsgId: '1700000000005', convId: 1, body: 'hi', ts: 1, status: 'failed', attempts: 5 }];
+    const t = scripted((channel) => ({
+      ok: true, data: channel === 'dal:loadUnsent' ? unsent : channel === 'dal:maxClientMsgId' ? { clientMsgId: '1700000000009' } : snapshot,
+    }), { unsent: true });
     const store = await openDalStore(t.client, logs().log);
     expect(store.convs.get(1)).toEqual({ cursor: 4, lastSeq: 6, readSeq: 2 });
-    expect([...store.outbox.values()]).toEqual(snapshot.outbox);
-    expect(store.ids.recent).toEqual(new Map([[REQ, '1700000000003']]));
-    expect(store.ids.last).toBe(1_700_000_000_005);
+    expect([...store.outbox.values()]).toEqual([{ clientMsgId: '1700000000005', convId: 1, body: 'hi', ts: 1, state: 'failed', attempts: 5 }]);
+    expect(store.ids.recent).toEqual(new Map());
+    expect(store.ids.last).toBe(1_700_000_000_009);
   });
 
   it('saveState round-trips through dal:saveState and flush waits for the saves', async () => {
@@ -147,8 +150,9 @@ describe('dal store', () => {
     expect(restoredAttachment).not.toHaveProperty('path');
     expect(reopened.sources.resolve(restoredAttachment.source)).toBe('/a.png');
     expect(restoredAttachment).toMatchObject({ name: 'a.png', size: 5, mime: 'image/png' });
+    // Schema v8: the last id is the highest one used (the unsent row); request keys are not kept across a restart.
     expect(reopened.ids.last).toBe(1_700_000_000_007);
-    expect(reopened.ids.recent).toEqual(new Map([[REQ, '1700000000007']]));
+    expect(reopened.ids.recent).toEqual(new Map());
   });
 
   it('saveState resolves false and logs chat.state_save_failed when refused', async () => {
@@ -157,17 +161,6 @@ describe('dal store', () => {
     const store = await openDalStore(t.client, l.log);
     expect(await store.saveState()).toBe(false);
     expect(l.lines.some((x) => x.event === 'chat.state_save_failed' && x.code === 'E_DB_UNAVAILABLE')).toBe(true);
-  });
-
-  it('saveState sends only the last RECENT_REQUESTS request keys', async () => {
-    const t = scripted((channel) => (channel === 'dal:load' ? { ok: true, data: empty } : { ok: true, data: { saved: true } }));
-    const store = await openDalStore(t.client, logs().log);
-    for (let i = 0; i < 70; i++) store.ids.recent.set(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, String(i + 1));
-    expect(await store.saveState()).toBe(true);
-    const sent = t.requests.find((r) => r.channel === 'dal:saveState')!;
-    const keys = (sent.envelope as { payload: ChatSnapshot }).payload.recentRequests;
-    expect(keys).toHaveLength(64);
-    expect(keys[0]![1]).toBe('7');
   });
 
   it('openDalStore throws when load answers E_DB_UNAVAILABLE', async () => {

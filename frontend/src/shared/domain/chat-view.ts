@@ -77,11 +77,18 @@ export interface ChatViewSnapshot {
   reacts?: ChatViewReact[];
 }
 
+/** What the page's send path hears from the engine (v1/2): ENGINE_READY, its end, and each chat's unsent count. */
+export type ChatViewEngineEvent =
+  | { type: 'ready'; last: number; serverOffset: number; unsent: { clientMsgId: string; convId: number; status: 'pending' | 'uploading' | 'failed' }[] }
+  | { type: 'gone' }
+  | { type: 'sendState'; convId: number; pending: number };
+
 export type ChatViewAction =
   | { type: 'configure'; user: string }
-  | { type: 'send'; convId: number; body: string; requestKey: string }
+  /** v1/2: the Page minted `clientMsgId` (ts is its value); a retry carries the same one. `held`: drawn before ENGINE_READY. */
+  | { type: 'send'; convId: number; body: string; clientMsgId: string; ts: number; held?: boolean }
   /** `body` is the caption and may be empty. The `File` crosses to the Worker by structured clone. */
-  | { type: 'sendFile'; convId: number; body: string; requestKey: string; file: File }
+  | { type: 'sendFile'; convId: number; body: string; clientMsgId: string; ts: number; file: File }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
   /** `effect: 'big'`: a long press, so the message author's pill plays the big play too. */

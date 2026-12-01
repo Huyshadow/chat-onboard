@@ -5,6 +5,10 @@ import { openChatCache } from '../cache/cache-db';
 import { createChatSearch } from '../search/search-client';
 import { withOfflineTitles, type TitleCache } from '@renderer/features/chat/application/offline-directory';
 import { createDesktopDirectory } from './desktop-directory';
+import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/message-submission';
+import type { ChatStatus } from '@shared/ipc/channels/chat';
+
+export type DesktopSendResult = Awaited<ReturnType<DesktopApi['chat']['send']>>;
 
 /** Desktop access for the renderer: the application ports plus the operations the panel calls directly. */
 export interface DesktopRendererAccess extends DesktopChatAccess {
@@ -12,6 +16,36 @@ export interface DesktopRendererAccess extends DesktopChatAccess {
   settings: DesktopApi['settings'];
   directory: DirectoryPort;
   search: { create(): ReturnType<typeof createChatSearch> };
+  /** v1/2: the Page's client_msg_id clock and held queue (R13: one per window), armed by ENGINE_READY. */
+  sender: PageSubmission<DesktopSendResult>;
+}
+
+/** The window's Page sender: armed by each ENGINE_READY in the status main keeps, fed each chat's unsent count. */
+function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendResult>; feed(status: ChatStatus): void } {
+  const sender = createPageSubmission<DesktopSendResult>({
+    dispatch: (m) => api.chat.send({ convId: m.convId, body: m.body, clientMsgId: m.clientMsgId, ts: m.ts, ...(m.held && { held: true }) }),
+  });
+  let readyId: number | null = null;
+  let counted = new Set<number>();
+  const feed = (status: ChatStatus) => {
+    if (status.engine && status.engine.readyId !== readyId) {
+      readyId = status.engine.readyId;
+      sender.engineReady(status.engine);
+    } else if (!status.engine && readyId !== null) {
+      readyId = null;
+      sender.engineGone();
+    }
+    const next = new Set<number>();
+    for (const s of status.sends ?? []) {
+      sender.sendState(s.convId, s.pending);
+      next.add(s.convId);
+    }
+    for (const convId of counted) if (!next.has(convId)) sender.sendState(convId, 0);
+    counted = next;
+  };
+  api.chat.onStatus(feed);
+  void Promise.resolve().then(() => api.chat.status()).then((res) => { if (res?.ok) feed(res.data); }, () => undefined);
+  return { sender, feed };
 }
 
 /** The offline chat list on the desktop: the titles live in the SQLite `conversations` table, over the window DAL port. */
@@ -27,9 +61,20 @@ function desktopTitleCache(chat: Pick<DesktopApi['chat'], 'keptTitles' | 'keepTi
 
 /** Composition root for the Electron renderer: binds the preload API, IndexedDB cache and search worker. */
 export function createDesktopChatAccess(api: DesktopApi): DesktopRendererAccess {
+  // Wired on first use: the status it needs is read then (every later read and push feeds it too).
+  let sendPath: ReturnType<typeof desktopSender> | null = null;
+  const wired = () => (sendPath ??= desktopSender(api));
   return {
     kind: 'desktop',
-    chat: api.chat,
+    chat: {
+      ...api.chat,
+      // Every status the window reads also arms (or disarms) the Page sender, not only the pushed ones.
+      status: async () => {
+        const res = await api.chat.status();
+        if (res?.ok) wired().feed(res.data);
+        return res;
+      },
+    },
     settings: api.settings,
     directory: withOfflineTitles(createDesktopDirectory(api.chat), desktopTitleCache(api.chat)),
     history: {
@@ -40,5 +85,8 @@ export function createDesktopChatAccess(api: DesktopApi): DesktopRendererAccess 
     read: { markRead: (convId) => api.chat.markRead(convId), receipts: (convId) => api.chat.receipts(convId) },
     cache: { open: () => openChatCache() },
     search: { create: () => createChatSearch() },
+    get sender() {
+      return wired().sender;
+    },
   };
 }

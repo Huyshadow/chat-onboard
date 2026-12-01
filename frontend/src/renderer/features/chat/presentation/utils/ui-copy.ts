@@ -12,6 +12,8 @@ const MESSAGES = {
   E_ATTACHMENT_NOT_SAVED: 'The file could not be saved for sending. Free some browser storage and try again.',
   E_NOT_FOUND: 'That file is not available.',
   E_BUSY: 'A file dialog is already open.',
+  // R5: 50 of this chat's messages are still unsent; the text stays in the box.
+  E_SEND_TOO_FAST: 'You are sending too fast. Wait for your messages to go out, then send again.',
 } satisfies ErrorMessages;
 
 export const chatMessageFor = messagesFrom(MESSAGES);

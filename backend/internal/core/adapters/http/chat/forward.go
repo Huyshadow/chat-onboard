@@ -41,24 +41,24 @@ func NewForwarder(node string, secret []byte) *Forwarder {
 		breakers: breaker.NewSet(breaker.DefaultThreshold, breaker.DefaultCooldown, time.Now)}
 }
 
-// Send sends the SEND to the owner core and relays its answer. The identity headers go
+// SendBatch sends the SEND_BATCH to the owner core and relays its answer. The identity headers go
 // along unchanged, plus a marker so the owner never forwards a second time.
 //
 // The owner's breaker (ZL-M6 WP5) turns a frozen owner into an immediate "retry" instead of a
 // 5s wait per request; its lease expires within LeaseTTL anyway, and then a live core takes the
 // partition over.
-func (f *Forwarder) Send(ctx context.Context, owner conversation.Owner, cmd appchat.SendCommand) (appchat.SendResult, error) {
+func (f *Forwarder) SendBatch(ctx context.Context, owner conversation.Owner, cmd appchat.SendBatchCommand) (appchat.SendBatchResult, error) {
 	user, device := cmd.Caller.User, cmd.Caller.Device
-	in := SendToContract(cmd.Message)
+	in := proto.SendBatchMsg{ConvID: cmd.ConvID, Items: itemsToContract(cmd.Items)}
 	br := f.breakers.For(owner.Addr)
 	if !br.Allow() {
 		metrics.BreakerOpen.Add(1)
-		return appchat.SendResult{}, errRetry
+		return appchat.SendBatchResult{}, errRetry
 	}
 	body, _ := json.Marshal(in)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, owner.Addr+"/send", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, owner.Addr+"/send_batch", bytes.NewReader(body))
 	if err != nil {
-		return appchat.SendResult{}, err
+		return appchat.SendBatchResult{}, err
 	}
 	req.Header.Set(HeaderUser, user)
 	req.Header.Set(HeaderDevice, device)
@@ -73,19 +73,19 @@ func (f *Forwarder) Send(ctx context.Context, owner conversation.Owner, cmd appc
 		// Counted even when the request's context ended first: the CS gives up after its own
 		// timeout, usually before ours, precisely because this owner is hanging.
 		br.Failure()
-		return appchat.SendResult{}, errRetry
+		return appchat.SendBatchResult{}, errRetry
 	}
 	br.Success()
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		var e proto.ErrorMsg
-		json.NewDecoder(resp.Body).Decode(&e)
-		return appchat.SendResult{}, errorFromOwner(resp.StatusCode, e)
+	switch {
+	case resp.StatusCode == http.StatusBadRequest:
+		return appchat.SendBatchResult{}, errBadRequest
+	case resp.StatusCode != http.StatusOK:
+		return appchat.SendBatchResult{}, errRetry
 	}
-	var ack proto.AckMsg
-	if err := json.NewDecoder(resp.Body).Decode(&ack); err != nil {
-		return appchat.SendResult{}, errRetry
+	var ack proto.AckBatchMsg
+	if err := json.NewDecoder(resp.Body).Decode(&ack); err != nil || ack.Status != "" {
+		return appchat.SendBatchResult{}, errRetry // the owner's "retry": nothing was saved there
 	}
-	return appchat.SendResult{ClientMsgID: ack.ClientMsgID, ServerMsgID: ack.ServerMsgID,
-		ConvID: ack.ConvID, Seq: ack.ServerID, TS: ack.TS, EventSeq: ack.EventSeq, Pts: ack.Pts, PtsCount: ack.PtsCount}, nil
+	return ackBatchToDomain(ack), nil
 }

@@ -35,17 +35,27 @@ let counter = 0;
 async function openDevice(user: string, device: string): Promise<Device> {
   const acks = new Map<string, (a: { server_id: number; event_seq?: number }) => void>();
   const resend = new Map<string, () => void>();
+  const inFlight: string[] = [];
   const events: ((f: InboundFrame) => void)[] = [];
   let connected = false;
   let onReady: (() => void) | null = null;
   // The chat engine's place on the socket; this suite sends messages by hand and only needs their ACKs.
   const chat = {
     handle(...frame: InboundFrame) {
-      if (frame[0] === FrameType.Ack) acks.get(frame[1].client_msg_id)?.(frame[1]);
-      // A refused SEND (rate_limited, retry) is resent after the wait it names, as the chat engine does.
-      if (frame[0] === FrameType.Error && frame[1].ref !== undefined) {
-        const again = resend.get(frame[1].ref);
-        if (again) setTimeout(again, Math.max(50, (frame[1] as { retry_after_ms?: number }).retry_after_ms ?? 0));
+      if (frame[0] === FrameType.AckBatch) {
+        if (frame[1].status) {
+          const id = inFlight.shift();
+          const again = id === undefined ? undefined : resend.get(id);
+          if (again) setTimeout(again, Math.max(50, frame[1].retry_after_ms ?? 0));
+        } else {
+          for (const item of frame[1].items ?? []) {
+            const index = inFlight.indexOf(item.client_msg_id);
+            if (index >= 0) inFlight.splice(index, 1);
+            if (item.status !== 'rejected' && item.server_id !== undefined) {
+              acks.get(item.client_msg_id)?.({ server_id: item.server_id, ...(item.event_seq !== undefined && { event_seq: item.event_seq }) });
+            }
+          }
+        }
       }
       for (const l of events) l(frame);
     },
@@ -87,7 +97,9 @@ async function openDevice(user: string, device: string): Promise<Device> {
     send(body) {
       const id = `${device}-${++counter}-${Date.now()}`;
       return new Promise((resolve) => {
-        const write = () => c.send(FrameType.Send, { conv_id: CONV, client_msg_id: id, body });
+        const write = () => {
+          if (c.send(FrameType.SendBatch, { conv_id: CONV, items: [{ client_msg_id: id, body }] })) inFlight.push(id);
+        };
         acks.set(id, (a) => {
           acks.delete(id);
           resend.delete(id);

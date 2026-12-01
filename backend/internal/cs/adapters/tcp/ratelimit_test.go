@@ -3,6 +3,7 @@ package tcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -57,18 +58,18 @@ func TestRateLimitedKeepsOrder(t *testing.T) {
 	if metrics.RateLimited.Value() == limited {
 		t.Fatal("no SEND was rate limited: the test did not exercise the limit")
 	}
-	rows, err := pg.Query(ctx, `SELECT dev_seq, body FROM messages WHERE sender_user = 'alice' ORDER BY server_id`)
+	// v1 has no dev_seq column: the burst's bodies ("burst k/100") carry its order instead.
+	rows, err := pg.Query(ctx, `SELECT body FROM messages WHERE sender_user = 'alice' ORDER BY server_id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	want := int64(1)
 	for rows.Next() {
-		var dev int64
 		var body string
-		rows.Scan(&dev, &body)
-		if dev != want {
-			t.Fatalf("seq order has dev_seq %d (%q) where %d belongs: rate limiting reordered or duplicated", dev, body, want)
+		rows.Scan(&body)
+		if wantBody := fmt.Sprintf("burst %d/100", want); body != wantBody {
+			t.Fatalf("seq order has %q where %q belongs: rate limiting reordered or duplicated", body, wantBody)
 		}
 		want++
 	}
@@ -77,18 +78,15 @@ func TestRateLimitedKeepsOrder(t *testing.T) {
 	}
 }
 
-// TestRateLimitedCarriesWait (ZL-M6 WP10): a rate-limited SEND says rate_limited with its ref
-// and the wait in retry_after_ms. (The v1 rewrite to plain "retry" is gone with compat.go.)
+// TestRateLimitedCarriesWait (ZL-M6 WP10): a rate-limited SEND_BATCH is answered rate_limited for
+// its conversation with the wait in retry_after_ms. (The v1 rewrite to plain "retry" is gone with
+// compat.go.)
 func TestRateLimitedCarriesWait(t *testing.T) {
 	s := startStackWith(t, func(c *Config) { c.SendRate, c.SendBurst = 0.1, 1 })
 	c := dial(t, s.addr, "alice", "phone")
-	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "a-1", Body: "x"})
-	c.expect(proto.Ack, &proto.AckMsg{})
-	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "a-2", Body: "y"})
-	var e proto.ErrorMsg
-	c.expect(proto.Error, &e)
-	if e.Code != proto.CodeRateLimited || e.Ref != "a-2" || e.RetryAfterMs <= 0 {
-		t.Fatalf("ERROR %+v, want rate_limited ref a-2 with retry_after_ms", e)
+	c.sendOne(1, proto.SendItem{ClientMsgID: "a-1", Body: "x"})
+	if a := c.sendBatch(1, []proto.SendItem{{ClientMsgID: "a-2", Body: "y"}}); a.Status != proto.BatchRateLimit || a.ConvID != 1 || a.RetryAfterMs <= 0 {
+		t.Fatalf("ACK_BATCH %+v, want rate_limited for conv 1 with retry_after_ms", a)
 	}
 }
 
@@ -120,9 +118,11 @@ func TestReactOpsRateLimited(t *testing.T) {
 			var in proto.ReactOpRequest
 			json.NewDecoder(r.Body).Decode(&in)
 			json.NewEncoder(w).Encode(proto.ReactOpReply{Ack: &proto.ReactAckMsg{OpID: in.Op.OpID, Outcome: proto.ReactApplied}})
-		case "/send":
+		case "/send_batch":
 			sends.Add(1)
-			json.NewEncoder(w).Encode(proto.AckMsg{})
+			var in proto.SendBatchMsg
+			json.NewDecoder(r.Body).Decode(&in)
+			json.NewEncoder(w).Encode(proto.AckBatchMsg{ConvID: in.ConvID, Items: []proto.AckItem{{ClientMsgID: in.Items[0].ClientMsgID, Status: proto.AckOK}}})
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -160,8 +160,7 @@ func TestReactOpsRateLimited(t *testing.T) {
 		t.Fatal("rate_limited metric did not count the refused op")
 	}
 
-	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "m1", Body: "x"})
-	c.expect(proto.Ack, &proto.AckMsg{})
+	c.sendOne(1, proto.SendItem{ClientMsgID: "m1", Body: "x"})
 	if sends.Load() != 1 {
 		t.Fatal("a SEND after a react flood did not reach the core: reacts and SENDs must have separate budgets")
 	}

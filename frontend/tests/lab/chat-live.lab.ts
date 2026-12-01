@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { afterEach, expect, it } from 'vitest';
+import { PROTOCOL_VERSION, type AckBatch } from '../../src/chat/adapters/server/protocol';
 import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/server/frame';
 import type { FromChat } from '../../src/chat/adapters/port/port-protocol';
 import { openChatPersistence } from '../../src/chat/adapters/storage/dal-store';
@@ -14,7 +15,7 @@ import { openDalLink } from '../helpers/dal-link';
 import { DAL_PORT_ID, fakeDalPort } from '../helpers/fake-dal-port';
 import { createPortAsk } from '../helpers/port-ask';
 
-// Real protocol-v1 runtime + encrypted SQLite against the isolated backend E2E stack.
+// Real protocol-v6 runtime + encrypted SQLite against the isolated backend E2E stack.
 // Invoked by backend's TestDeskFlowLive with DESKFLOW_DIR pointing to this app.
 // Missing configuration is a failure, never a silent fixture fallback.
 function required(name: string): string {
@@ -116,19 +117,27 @@ async function boot(user = 'bob', existing?: LiveProfile) {
   };
   const statuses = () => posts.filter((p) => p.type === 'status').map((p) => (p as { state: string }).state);
   let stopped = false;
+  // The lab is the Page (v1/2): it mints client_msg_id, above the ENGINE_READY `last` and never backwards.
+  let last = 0;
+  const nextId = () => {
+    const ready = posts.filter((p) => p.type === 'engineReady').at(-1) as { last: number; serverOffset: number } | undefined;
+    last = Math.max(Date.now() + (ready?.serverOffset ?? 0), last + 1, (ready?.last ?? 0) + 1);
+    return String(last);
+  };
   const b = {
     device,
     profile,
     lines,
     statuses,
     online: () => waitFor('online', () => statuses().includes('online'), 30_000),
-    send: async (convId: number, body: string, requestKey = randomUUID()) => {
-      const reply = await request({ op: 'send', convId, body, requestKey });
+    send: async (convId: number, body: string, clientMsgId = nextId()) => {
+      const reply = await request({ op: 'send', convId, body, clientMsgId, ts: Number(clientMsgId) });
       expect(reply.ok).toBe(true);
       return (reply.data as { clientMsgId: string }).clientMsgId;
     },
     attach: async (convId: number, file: { path: string; name: string; size: number; mime: string }) => {
-      const reply = await request({ op: 'attach', convId, body: '', requestKey: randomUUID(), file });
+      const id = nextId();
+      const reply = await request({ op: 'attach', convId, body: '', clientMsgId: id, ts: Number(id), file });
       expect(reply.ok).toBe(true);
       return (reply.data as { clientMsgId: string }).clientMsgId;
     },
@@ -251,7 +260,7 @@ it('skips a forbidden stale inbox entry while syncing allowed history without ex
 
 // Catches broken length-prefix byte accounting, Go/TS framing incompatibility, or lost
 // boundaries when multiple frames are queued in one socket write. No TCP server is faked.
-it('accepts split UTF-8 frame writes and coalesced SENDs over a real TCP socket, dedupes a resend, and fans out once', async () => {
+it('accepts split UTF-8 frame writes and coalesced SEND_BATCH frames over a real TCP socket, dedupes a resend, and fans out once', async () => {
   const conv = freshConv();
   const bob = await boot();
   await bob.online();
@@ -265,7 +274,7 @@ it('accepts split UTF-8 frame writes and coalesced SENDs over a real TCP socket,
   socket.on('data', (bytes) => {
     try { received.push(...decoder.push(bytes)); } catch (err) { failure = err as Error; }
   });
-  const hello = encodeFrame(FrameType.Hello, { v: 1, user: 'alice', device: `raw-${run}` });
+  const hello = encodeFrame(FrameType.Hello, { v: PROTOCOL_VERSION, user: 'alice', device: `raw-${run}`, pts: 0 });
   socket.write(hello);
   await waitFor('raw HELLO_OK', () => {
     if (failure) throw failure;
@@ -273,7 +282,7 @@ it('accepts split UTF-8 frame writes and coalesced SENDs over a real TCP socket,
   });
   const bodies = ['Xin chào Bob 👋 你好', 'one coalesced message', 'another coalesced message'];
   const ids = bodies.map(() => randomUUID());
-  const frames = bodies.map((body, i) => encodeFrame(FrameType.Send, { conv_id: conv, client_msg_id: ids[i], body }));
+  const frames = bodies.map((body, i) => encodeFrame(FrameType.SendBatch, { conv_id: conv, items: [{ client_msg_id: ids[i], body }] }));
   // Deliberately split both the header and multi-byte UTF-8 payload across writes.
   for (const byte of frames[0]!) {
     socket.write(Buffer.from([byte]));
@@ -282,14 +291,14 @@ it('accepts split UTF-8 frame writes and coalesced SENDs over a real TCP socket,
   socket.write(Buffer.concat([frames[1]!, frames[2]!]));
   await waitFor('three raw ACKs', () => {
     if (failure) throw failure;
-    return received.filter((f) => f.type === FrameType.Ack).length === 3;
+    return received.filter((f) => f.type === FrameType.AckBatch).length === 3;
   });
-  const acks = received.filter((f) => f.type === FrameType.Ack).map((f) => f.payload as { server_id: number; server_msg_id: string });
+  const acks = received.filter((f) => f.type === FrameType.AckBatch).flatMap((f) => (f.payload as AckBatch).items ?? []);
   expect(acks.map((a) => a.server_id)).toEqual([1, 2, 3]);
   socket.write(frames[0]!);
-  await waitFor('duplicate ACK', () => received.filter((f) => f.type === FrameType.Ack).length === 4);
-  const duplicate = received.filter((f) => f.type === FrameType.Ack)[3]!.payload;
-  expect(duplicate).toMatchObject({ server_id: 1, server_msg_id: acks[0]!.server_msg_id });
+  await waitFor('duplicate ACK', () => received.filter((f) => f.type === FrameType.AckBatch).length === 4);
+  const duplicate = (received.filter((f) => f.type === FrameType.AckBatch)[3]!.payload as AckBatch).items?.[0];
+  expect(duplicate).toMatchObject({ status: 'dup', server_id: 1, server_msg_id: acks[0]!.server_msg_id });
   const delivered = await until('three local recipient rows', async () => {
     const messages = await bob.messages(conv);
     return messages.length === 3 ? messages : undefined;

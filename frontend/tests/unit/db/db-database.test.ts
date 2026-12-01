@@ -9,13 +9,18 @@ import { aad } from '../../../src/db/adapters/crypto/aad';
 import { seal } from '../../../src/db/adapters/crypto/crypto';
 import { applySchema, SchemaError } from '../../../src/db/adapters/sqlite/schema';
 import { createLogger } from '../../../src/platform/logger';
-import { MAX_DAL_CONVS, MAX_DAL_OUTBOX } from '../../../src/shared/limits';
-import { ChatSnapshot, type StoredMessage } from '../../../src/shared/ipc/dal';
+import { MAX_DAL_CONVS, MAX_DAL_UNSENT } from '../../../src/shared/limits';
+import { ChatSnapshot, type StoredMessage, type UnsentRow } from '../../../src/shared/ipc/dal';
 
 const sha = 'a'.repeat(64);
 
 function msg(convId: number, seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
   return { convId, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
+}
+
+/** One of my unsent rows (schema v8: a `messages` row with no server_id). */
+function unsent(clientMsgId: string, extra: Partial<UnsentRow> = {}): UnsentRow {
+  return { clientMsgId, convId: 1, body: `queued ${clientMsgId}`, ts: 1, status: 'pending', attempts: 0, ...extra };
 }
 
 // The original v1 DDL: this fixture must not acquire tables from the current migrator.
@@ -39,6 +44,7 @@ describe('chat database', () => {
   const log = createLogger([(line) => lines.push(line)]);
   const unreadable = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l['event'] === 'db.row_unreadable');
   const open = () => openChatDatabase({ file, key, log });
+  const saveUnsent = (db: ReturnType<typeof open>, rows: UnsentRow[]) => db.writeBatch(rows.map((row) => ({ op: 'saveUnsent' as const, row })));
 
   beforeEach(() => {
     lines = [];
@@ -55,7 +61,7 @@ describe('chat database', () => {
         .run(1, 1, 's1', 'bob', seal(key, 'v1 history', aad.message(msg(1, 1))), 1);
       raw.prepare('INSERT INTO conv_state VALUES (?, ?, ?, ?)').run(1, 1, 3, 1);
       raw.prepare('INSERT INTO outbox (client_msg_id, conv_id, body_enc, ts, state, position) VALUES (?, ?, ?, ?, ?, ?)')
-        .run('c1', 1, seal(key, 'v1 queued', aad.outbox('c1', 1)), 2, 'pending', 0);
+        .run('c1', 1, seal(key, 'v1 queued', JSON.stringify(['outbox', 'c1', 1])), 2, 'pending', 0);
       const putId = raw.prepare('INSERT INTO ids VALUES (?, ?)');
       putId.run('canary', seal(key, 'deskflow-db-canary-v1', 'deskflow:canary').toString('base64'));
       putId.run('lastClientId', '17');
@@ -64,29 +70,31 @@ describe('chat database', () => {
   }
 
   // v1 ERD: any older file is wiped, never migrated (the server is the source of truth).
-  it('wipes a real encrypted v1 file and rebuilds the v7 tables empty', () => {
+  it('wipes a real encrypted v1 file and rebuilds the v8 tables empty', () => {
     createV1();
     const wiped = new DatabaseSync(file);
     try {
       applySchema(wiped);
-      expect(wiped.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 });
-      for (const table of ['messages', 'conv_state', 'outbox', 'ids']) expect(wiped.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+      expect(wiped.prepare('PRAGMA user_version').get()).toEqual({ user_version: 8 });
+      for (const table of ['messages', 'conv_state', 'file_meta']) expect(wiped.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
     } finally { wiped.close(); }
     for (let n = 0; n < 2; n++) {
       const db = open();
       try {
-        expect(db.load()).toEqual({ convs: [], outbox: [], lastClientId: 0, recentRequests: [] });
+        expect(db.load()).toEqual({ convs: [] });
+        expect(db.loadUnsent()).toEqual([]);
+        expect(db.maxClientMsgId()).toBe('');
         expect(db.messages('alice', { convId: 1, limit: 10 }).messages).toEqual([]);
       } finally { db.close(); }
     }
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 8 });
       expect(raw.prepare("SELECT name FROM sqlite_master WHERE name = 'messages_search_order'").get()).toEqual({ name: 'messages_search_order' });
     } finally { raw.close(); }
   });
 
-  it('keeps a v7 file as it is on reopen: nothing is wiped', () => {
+  it('keeps a v8 file as it is on reopen: nothing is wiped', () => {
     const db = open();
     db.saveDraft(1, 'fresh');
     db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
@@ -97,14 +105,14 @@ describe('chat database', () => {
       expect(again.messages('alice', { convId: 1, limit: 10 }).messages).toMatchObject([{ seq: 1, body: 'body 1' }]);
     } finally { again.close(); }
     const raw = new DatabaseSync(file);
-    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 }); }
+    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 8 }); }
     finally { raw.close(); }
   });
 
   it('rolls back an interrupted wipe and keeps the old file as it was', () => {
     createV1();
     const raw = new DatabaseSync(file);
-    // A view with a v7 table name makes CREATE TABLE fail after the old tables were dropped.
+    // A view with a v8 table name makes CREATE TABLE fail after the old tables were dropped.
     raw.exec('CREATE VIEW account_store AS SELECT 1 AS x');
     expect(() => open()).toThrow();
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
@@ -113,13 +121,14 @@ describe('chat database', () => {
     raw.exec('DROP VIEW account_store');
     raw.close();
     const retry = open();
-    try { expect(retry.load().lastClientId).toBe(0); }
+    try { expect([retry.loadUnsent(), retry.maxClientMsgId()]).toEqual([[], '']); }
     finally { retry.close(); }
   });
 
   it('opens empty: load() is empty and the file is WAL mode', () => {
     const db = open();
-    expect(db.load()).toEqual({ convs: [], outbox: [], lastClientId: 0, recentRequests: [] });
+    expect(db.load()).toEqual({ convs: [] });
+    expect(db.loadUnsent()).toEqual([]);
     db.close();
     const raw = new DatabaseSync(file);
     expect(raw.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
@@ -154,25 +163,19 @@ describe('chat database', () => {
     again.close();
   });
 
-  it('saveState replaces the outbox in order and round-trips lastClientId and recentRequests', () => {
+  it('saveState writes the conv state only; writeBatch keeps unsent rows (with their attachment path) and loadUnsent lists them by id', () => {
     const db = open();
-    const snap: ChatSnapshot = {
-      convs: [{ convId: 2, cursor: 4, lastSeq: 4, readSeq: 3 }],
-      outbox: [
-        { clientMsgId: 'c-b', convId: 2, body: 'second-sent-first', ts: 1, state: 'pending' },
-        { clientMsgId: 'c-a', convId: 2, body: 'a', ts: 2, state: 'uploading', attachment: { path: '/p/f.png', name: 'f.png', size: 3, mime: 'image/png' } },
-      ],
-      lastClientId: 77,
-      recentRequests: [[randomUUID(), 'c-a']],
-    };
+    const snap: ChatSnapshot = { convs: [{ convId: 2, cursor: 4, lastSeq: 4, readSeq: 3 }] };
     db.saveState(snap);
+    const rows = [unsent('10', { convId: 2, ts: 2, status: 'uploading', attachment: { path: '/p/f.png', name: 'f.png', size: 3, mime: 'image/png' } }), unsent('9', { convId: 2 })];
+    saveUnsent(db, rows);
     expect(db.load()).toEqual(snap);
-    const next: ChatSnapshot = { ...snap, outbox: [snap.outbox[1]!], lastClientId: 78, recentRequests: [] };
-    db.saveState(next);
-    expect(db.load()).toEqual(next);
+    expect(db.loadUnsent()).toEqual([rows[1], rows[0]]);
+    db.writeBatch([{ op: 'deleteUnsent', clientMsgId: '9' }]);
     db.close();
     const reopened = open();
-    expect(reopened.load()).toEqual(next);
+    expect(reopened.load()).toEqual(snap);
+    expect(reopened.loadUnsent()).toEqual([rows[0]]);
     reopened.close();
   });
 
@@ -184,12 +187,7 @@ describe('chat database', () => {
       messages: [msg(1, 1, { body: 'secret-phrase-7', attachment: { mediaId, name: 'photo-name.png', size: 5, mime: 'image/png', sha256: sha } })],
       meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 },
     });
-    db.saveState({
-      convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }],
-      outbox: [{ clientMsgId: 'c1', convId: 1, body: 'x', ts: 1, state: 'pending', attachment: { path: '/Users/x/secret-dir/f.png', name: 'f.png', size: 1, mime: 'image/png' } }],
-      lastClientId: 1,
-      recentRequests: [],
-    });
+    saveUnsent(db, [unsent('1', { body: 'x', attachment: { path: '/Users/x/secret-dir/f.png', name: 'f.png', size: 1, mime: 'image/png' } })]);
     db.checkpoint();
     db.close();
     const bytes = readFileSync(file);
@@ -197,21 +195,16 @@ describe('chat database', () => {
     expect(bytes.includes(mediaId)).toBe(true);
   });
 
-  it('mediaInfo finds a stored attachment, then an outbox entry with mediaId and sha256, else null', () => {
+  it('mediaInfo finds a stored attachment, then an unsent row with mediaId and sha256, else null', () => {
     const db = open();
     const stored = { mediaId: randomUUID(), name: 'a.png', size: 5, mime: 'image/png', sha256: sha };
     const queued = { mediaId: randomUUID(), name: 'b.png', size: 6, mime: 'image/png', sha256: 'b'.repeat(64) };
     const unhashed = { mediaId: randomUUID(), name: 'c.png', size: 7, mime: 'image/png' };
     db.appendPage({ convId: 1, messages: [msg(1, 1, { attachment: stored })], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
-    db.saveState({
-      convs: [],
-      outbox: [
-        { clientMsgId: 'q1', convId: 1, body: '', ts: 1, state: 'pending', attachment: { path: '/p/b.png', ...queued } },
-        { clientMsgId: 'q2', convId: 1, body: '', ts: 2, state: 'uploading', attachment: { path: '/p/c.png', ...unhashed } },
-      ],
-      lastClientId: 0,
-      recentRequests: [],
-    });
+    saveUnsent(db, [
+      unsent('1', { body: '', attachment: { path: '/p/b.png', ...queued } }),
+      unsent('2', { body: '', ts: 2, status: 'uploading', attachment: { path: '/p/c.png', ...unhashed } }),
+    ]);
     expect(db.mediaInfo(stored.mediaId)).toEqual(stored);
     expect(db.mediaInfo(queued.mediaId)).toEqual(queued);
     expect(db.mediaInfo(unhashed.mediaId)).toBeNull();
@@ -225,60 +218,31 @@ describe('chat database', () => {
     raw.close();
   }
 
-  it('load skips an outbox row that will not open, logs once, and keeps the rest', () => {
+  it('loadUnsent skips a row that will not open, logs once, and keeps the rest; maxClientMsgId still counts its id', () => {
     const db = open();
-    db.saveState({
-      convs: [],
-      outbox: [
-        { clientMsgId: 'bad1', convId: 1, body: 'one', ts: 1, state: 'pending' },
-        { clientMsgId: 'good', convId: 1, body: 'two', ts: 2, state: 'pending' },
-        { clientMsgId: 'bad2', convId: 1, body: 'three', ts: 3, state: 'pending' },
-      ],
-      lastClientId: 5,
-      recentRequests: [],
-    });
+    saveUnsent(db, [unsent('1'), unsent('2'), unsent('3')]);
     db.close();
-    tamper('UPDATE outbox SET body_enc = zeroblob(40) WHERE client_msg_id = ?', 'bad1');
-    tamper('UPDATE outbox SET body_enc = zeroblob(40) WHERE client_msg_id = ?', 'bad2');
+    tamper('UPDATE messages SET body_enc = zeroblob(40) WHERE client_msg_id = ?', '1');
+    tamper('UPDATE messages SET body_enc = zeroblob(40) WHERE client_msg_id = ?', '3');
     const again = open();
-    const snap = again.load();
-    expect(snap.outbox.map((e) => e.clientMsgId)).toEqual(['good']);
-    expect(snap.lastClientId).toBe(5);
+    expect(again.loadUnsent().map((e) => e.clientMsgId)).toEqual(['2']);
+    expect(again.maxClientMsgId()).toBe('3');
     const events = unreadable();
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ table: 'outbox', skipped: 2 });
+    expect(events[0]).toMatchObject({ table: 'messages', skipped: 2 });
     again.close();
   });
 
-  it('load skips an outbox row whose attachment is moved to another entry', () => {
+  it('loadUnsent skips a row whose attachment is moved to another row', () => {
     const db = open();
     const att = { path: '/p/f.png', name: 'f.png', size: 3, mime: 'image/png' };
-    db.saveState({
-      convs: [],
-      outbox: [
-        { clientMsgId: 'a', convId: 1, body: 'a', ts: 1, state: 'pending', attachment: att },
-        { clientMsgId: 'b', convId: 1, body: 'b', ts: 2, state: 'pending' },
-      ],
-      lastClientId: 0,
-      recentRequests: [],
-    });
+    saveUnsent(db, [unsent('1', { attachment: att }), unsent('2')]);
     db.close();
     const raw = new DatabaseSync(file);
-    raw.exec("UPDATE outbox SET attachment_enc = (SELECT attachment_enc FROM outbox WHERE client_msg_id = 'a') WHERE client_msg_id = 'b'");
+    raw.exec("UPDATE messages SET attachment_enc = (SELECT attachment_enc FROM messages WHERE client_msg_id = '1') WHERE client_msg_id = '2'");
     raw.close();
     const again = open();
-    expect(again.load().outbox.map((e) => e.clientMsgId)).toEqual(['a']);
-    expect(unreadable()).toHaveLength(1);
-    again.close();
-  });
-
-  it('load falls back to no recent requests when that row is corrupt, and logs once', () => {
-    const db = open();
-    db.saveState({ convs: [], outbox: [], lastClientId: 9, recentRequests: [[randomUUID(), 'c1']] });
-    db.close();
-    tamper("UPDATE ids SET v = 'not json' WHERE k = 'recentRequests'");
-    const again = open();
-    expect(again.load()).toEqual({ convs: [], outbox: [], lastClientId: 9, recentRequests: [] });
+    expect(again.loadUnsent().map((e) => e.clientMsgId)).toEqual(['1']);
     expect(unreadable()).toHaveLength(1);
     again.close();
   });
@@ -288,12 +252,7 @@ describe('chat database', () => {
     const mediaId = randomUUID();
     const info = { mediaId, name: 'a.png', size: 5, mime: 'image/png', sha256: sha };
     db.appendPage({ convId: 1, messages: [msg(1, 1, { attachment: info })], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
-    db.saveState({
-      convs: [],
-      outbox: [{ clientMsgId: 'q', convId: 1, body: '', ts: 1, state: 'pending', attachment: { path: '/p/a.png', ...info } }],
-      lastClientId: 0,
-      recentRequests: [],
-    });
+    saveUnsent(db, [unsent('7', { body: '', attachment: { path: '/p/a.png', ...info } })]);
     db.close();
     tamper('UPDATE messages SET attachment_enc = zeroblob(40) WHERE conv_id = 1 AND server_id = ?', '1');
     const again = open();
@@ -301,7 +260,7 @@ describe('chat database', () => {
     expect(unreadable()).toHaveLength(1);
     again.close();
 
-    tamper('UPDATE outbox SET attachment_enc = zeroblob(40) WHERE client_msg_id = ?', 'q');
+    tamper('UPDATE messages SET attachment_enc = zeroblob(40) WHERE client_msg_id = ?', '7');
     lines = [];
     const last = open();
     expect(last.mediaInfo(mediaId)).toBeNull();
@@ -310,42 +269,25 @@ describe('chat database', () => {
     expect(lines.join('\n')).not.toMatch(/open failed|secret/);
   });
 
-  it('load skips an outbox row with a bad state or ts, and a conv_state row with bad numbers, one log line per table', () => {
+  it('load and loadUnsent skip an unsent row with bad attempts or ts, and a conv_state row with bad numbers, one log line per table', () => {
     const db = open();
     db.saveState({
       convs: [
         { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 },
         { convId: 2, cursor: 1, lastSeq: 1, readSeq: 0 },
       ],
-      outbox: [
-        { clientMsgId: 'bogus', convId: 1, body: 'a', ts: 1, state: 'pending' },
-        { clientMsgId: 'badts', convId: 1, body: 'b', ts: 2, state: 'pending' },
-        { clientMsgId: 'good', convId: 1, body: 'c', ts: 3, state: 'pending' },
-      ],
-      lastClientId: 4,
-      recentRequests: [],
     });
+    saveUnsent(db, [unsent('1'), unsent('2'), unsent('3')]);
     db.close();
-    tamper("UPDATE outbox SET state = 'bogus' WHERE client_msg_id = ?", 'bogus');
-    tamper("UPDATE outbox SET ts = 'x' WHERE client_msg_id = ?", 'badts');
+    tamper('UPDATE messages SET attempts = -1 WHERE client_msg_id = ?', '1');
+    tamper("UPDATE messages SET ts = 'x' WHERE client_msg_id = ?", '2');
     tamper('UPDATE conv_state SET cursor = -3 WHERE conv_id = 2');
     const again = open();
     const snap = again.load();
     expect(ChatSnapshot.safeParse(snap).success).toBe(true);
-    expect(snap.outbox.map((e) => e.clientMsgId)).toEqual(['good']);
+    expect(again.loadUnsent().map((e) => e.clientMsgId)).toEqual(['3']);
     expect(snap.convs.map((c) => c.convId)).toEqual([1]);
-    expect(unreadable().map((e) => e['table']).sort()).toEqual(['conv_state', 'outbox']);
-    again.close();
-  });
-
-  it('load falls back to 0 for a corrupt lastClientId and logs once', () => {
-    const db = open();
-    db.saveState({ convs: [], outbox: [], lastClientId: 9, recentRequests: [] });
-    db.close();
-    tamper("UPDATE ids SET v = 'NaN' WHERE k = 'lastClientId'");
-    const again = open();
-    expect(again.load().lastClientId).toBe(0);
-    expect(unreadable()).toHaveLength(1);
+    expect(unreadable().map((e) => e['table']).sort()).toEqual(['conv_state', 'messages']);
     again.close();
   });
 
@@ -363,23 +305,24 @@ describe('chat database', () => {
     again.close();
   });
 
-  it('a sealed body is bound to its row: an edited sender or time, or a body moved between rows or tables, is skipped and logged, never shown', () => {
-    const db = open();
+  it('a sealed body is bound to its row: an edited sender or time, or a body moved between sent and unsent rows, is skipped and logged, never shown', () => {
+    const mine = () => openChatDatabase({ file, key, log, account: { userId: 'bob', deviceId: 'd1' } });
+    const db = mine();
     db.appendPage({ convId: 1, messages: [msg(1, 1), msg(1, 2), msg(1, 3)], meta: { convId: 1, cursor: 3, lastSeq: 3, readSeq: 0 } });
-    db.saveState({ convs: [], outbox: [{ clientMsgId: '1:2', convId: 1, body: 'queued', ts: 5, state: 'pending' }], lastClientId: 0, recentRequests: [] });
+    db.writeBatch([{ op: 'saveUnsent', row: unsent('12', { body: 'queued', ts: 5 }) }]);
     db.close();
     const raw = new DatabaseSync(file);
     raw.prepare('UPDATE messages SET sender = ? WHERE server_id = 1').run('mallory');
     raw.prepare('UPDATE messages SET ts = ? WHERE server_id = 2').run(999);
     const stolen = raw.prepare('SELECT body_enc FROM messages WHERE server_id = 3').get() as { body_enc: Uint8Array };
-    raw.prepare('UPDATE outbox SET body_enc = ? WHERE client_msg_id = ?').run(stolen.body_enc, '1:2');
+    raw.prepare('UPDATE messages SET body_enc = ? WHERE client_msg_id = ?').run(stolen.body_enc, '12');
     raw.close();
-    const again = open();
+    const again = mine();
     expect(again.messages('bob', { convId: 1, limit: 10 }).messages.map((m) => m.seq)).toEqual([3]);
-    expect(again.load().outbox).toEqual([]);
+    expect(again.loadUnsent()).toEqual([]);
     expect(unreadable().map((l) => [l['table'], l['skipped']])).toEqual([
       ['messages', 3],
-      ['outbox', 1],
+      ['messages', 1],
     ]);
     again.close();
   });
@@ -394,36 +337,37 @@ describe('chat database', () => {
     const db = open();
     db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
     db.close();
-    tamper("DELETE FROM ids WHERE k = 'canary'");
+    tamper("DELETE FROM file_meta WHERE k = 'canary'");
     expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
     const raw = new DatabaseSync(file);
-    expect(raw.prepare("SELECT 1 FROM ids WHERE k = 'canary'").get()).toBeUndefined();
+    expect(raw.prepare("SELECT 1 FROM file_meta WHERE k = 'canary'").get()).toBeUndefined();
     raw.close();
     open().close();
   });
 
   it('a database with no rows and no canary gets a canary under the key that opened it', () => {
     open().close();
-    tamper("DELETE FROM ids WHERE k = 'canary'");
+    tamper("DELETE FROM file_meta WHERE k = 'canary'");
     open().close();
     expect(() => openChatDatabase({ file, key: randomBytes(32), log })).toThrow(KeyMismatchError);
   });
 
-  it('load() reads at most MAX_DAL_CONVS conversations and MAX_DAL_OUTBOX outbox rows and logs db.load_capped when it cut', () => {
+  it('load() reads at most MAX_DAL_CONVS conversations and loadUnsent MAX_DAL_UNSENT unsent rows, and each logs db.load_capped when it cut', () => {
     open().close();
     const raw = new DatabaseSync(file);
     raw.exec('BEGIN');
     const conv = raw.prepare('INSERT INTO conv_state (conv_id, cursor, last_seq, read_seq) VALUES (?, 0, 0, 0)');
     for (let i = 1; i <= MAX_DAL_CONVS + 3; i++) conv.run(i);
-    const ob = raw.prepare('INSERT INTO outbox (client_msg_id, conv_id, body_enc, ts, state, attachment_enc, media_id, position) VALUES (?, 1, zeroblob(40), 1, ?, NULL, NULL, ?)');
-    for (let i = 0; i < MAX_DAL_OUTBOX + 3; i++) ob.run(`c${i}`, 'pending', i);
+    const ob = raw.prepare("INSERT INTO messages (conv_id, sender, sender_device_id, client_msg_id, status, body_enc, ts) VALUES (1, '', '', ?, 'pending', zeroblob(40), 1)");
+    for (let i = 0; i < MAX_DAL_UNSENT + 3; i++) ob.run(String(i));
     raw.exec('COMMIT');
     raw.close();
     const db = open();
     const snap = db.load();
     expect(snap.convs).toHaveLength(MAX_DAL_CONVS);
+    expect(db.loadUnsent()).toEqual([]);
     const capped = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l['event'] === 'db.load_capped');
-    expect(capped.map((l) => l['table']).sort()).toEqual(['conv_state', 'outbox']);
+    expect(capped.map((l) => l['table']).sort()).toEqual(['conv_state', 'messages']);
     db.close();
   });
 

@@ -72,7 +72,7 @@ type session struct {
 	v      int                // protocol version from HELLO
 	sid    string             // account session id from the token; "" for a token without one or auth off
 	expiry *time.Timer        // fires token_expired at exp+leeway; nil when auth is off
-	sends  *appsession.Bucket // SEND rate limit (ZL-M6); nil = unlimited
+	sends  *appsession.Bucket // SEND_BATCH rate limit in messages (ZL-M6, v1/2); nil = unlimited
 	frames *appsession.Bucket // frame op rate limit (RF-1), its own budget so clicks never slow SENDs
 	out    chan outFrame
 	done   chan struct{}
@@ -158,12 +158,17 @@ func (s *session) push(u proto.Update) {
 	s.queueEntry(queued{u: u, at: time.Now()})
 }
 
-// enqueueAck queues an ACK and then records its pts as the device's own (own). In that order: the
-// fill can release a push held behind this pts, and the ACK must reach the client before that
-// batch (the writer writes control frames first, so a queued ACK always goes ahead of it).
-func (s *session) enqueueAck(a proto.AckMsg) {
-	s.enqueue(proto.Ack, a)
-	s.own(a.Pts, a.PtsCount)
+// enqueueAckBatch queues an ACK_BATCH and then records the pts of each saved message (ok or dup)
+// as the device's own (own). In that order: the fill can release a push held behind those pts, and
+// the ACK_BATCH must reach the client before that batch (the writer writes control frames first,
+// so a queued ACK_BATCH always goes ahead of it). Spec §10 F1, kept from the v1/1 ACK.
+func (s *session) enqueueAckBatch(a proto.AckBatchMsg) {
+	s.enqueue(proto.AckBatch, a)
+	for _, it := range a.Items {
+		if it.Status == proto.AckOK || it.Status == proto.AckDup {
+			s.own(it.Pts, it.PtsCount)
+		}
+	}
 }
 
 // own records that the device got the update at pts through its own ACK (the sending device gets

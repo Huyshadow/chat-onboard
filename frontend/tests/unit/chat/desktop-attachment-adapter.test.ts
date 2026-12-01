@@ -44,34 +44,34 @@ const code = async (p: Promise<unknown>) => p.then(() => 'resolved', (e: { code?
 describe('chat attachment handlers', () => {
   it('sends the picked file with its cleaned name, size and guessed type', async () => {
     const f = fixture();
-    expect(await f.handlers.attach({ convId: 3, requestKey: 'rk', caption: 'hello' }, ctx)).toEqual({ clientMsgId: '12345678-1234-4234-8234-123456789012', queued: true });
+    expect(await f.handlers.attach({ convId: 3, clientMsgId: 'rk', ts: 1, caption: 'hello' }, ctx)).toEqual({ clientMsgId: '12345678-1234-4234-8234-123456789012', queued: true });
     expect(f.events[0]).toBe('pick:Choose a file to send in conversation 3.');
-    expect(f.requests).toEqual([{ op: 'attach', convId: 3, body: 'hello', requestKey: 'rk', file: { path: '/Users/a/Pictures/photo.png', name: 'photo.png', size: 1200, mime: 'image/png' } }]);
+    expect(f.requests).toEqual([{ op: 'attach', convId: 3, body: 'hello', clientMsgId: 'rk', ts: 1, file: { path: '/Users/a/Pictures/photo.png', name: 'photo.png', size: 1200, mime: 'image/png' } }]);
   });
 
   it('maps application failures to the channel errors, before any dialog when unconfigured', async () => {
     const f = fixture();
     f.state.chat = null;
-    expect(await code(f.handlers.attach({ convId: 1, requestKey: 'k' }, ctx))).toBe('E_CHAT_NOT_CONFIGURED:Chat is not set up');
+    expect(await code(f.handlers.attach({ convId: 1, clientMsgId: 'k', ts: 1 }, ctx))).toBe('E_CHAT_NOT_CONFIGURED:Chat is not set up');
     expect(f.events).toEqual([]);
     f.state.chat = { user: 'alice', server: 'localhost:7001', device: 'd1' };
     f.state.stat = 'throws';
-    expect(await code(f.handlers.attach({ convId: 1, requestKey: 'k' }, ctx))).toBe('E_ATTACHMENT_UNREADABLE:The file could not be read');
+    expect(await code(f.handlers.attach({ convId: 1, clientMsgId: 'k', ts: 1 }, ctx))).toBe('E_ATTACHMENT_UNREADABLE:The file could not be read');
     f.state.stat = { isFile: () => true, size: 0 };
-    expect(await code(f.handlers.attach({ convId: 1, requestKey: 'k' }, ctx))).toBe('E_ATTACHMENT_UNREADABLE:The file could not be read');
+    expect(await code(f.handlers.attach({ convId: 1, clientMsgId: 'k', ts: 1 }, ctx))).toBe('E_ATTACHMENT_UNREADABLE:The file could not be read');
     f.state.stat = { isFile: () => false, size: 5 };
-    expect(await code(f.handlers.attach({ convId: 1, requestKey: 'k' }, ctx))).toBe('E_ATTACHMENT_UNREADABLE:The file could not be read');
+    expect(await code(f.handlers.attach({ convId: 1, clientMsgId: 'k', ts: 1 }, ctx))).toBe('E_ATTACHMENT_UNREADABLE:The file could not be read');
     f.state.stat = { isFile: () => true, size: 200 * 1024 * 1024 + 1 };
-    expect(await code(f.handlers.attach({ convId: 1, requestKey: 'k' }, ctx))).toBe('E_ATTACHMENT_TOO_LARGE:Files up to 200 MB can be sent');
+    expect(await code(f.handlers.attach({ convId: 1, clientMsgId: 'k', ts: 1 }, ctx))).toBe('E_ATTACHMENT_TOO_LARGE:Files up to 200 MB can be sent');
     expect(f.requests).toEqual([]);
     f.state.picked = null;
-    expect(await f.handlers.attach({ convId: 1, requestKey: 'k' }, ctx)).toEqual({ clientMsgId: null, queued: false });
+    expect(await f.handlers.attach({ convId: 1, clientMsgId: 'k', ts: 1 }, ctx)).toEqual({ clientMsgId: null, queued: false });
   });
 
   it('refuses a chat reply that does not match the schema', async () => {
     const f = fixture();
     f.state.reply = { ok: true, data: { clientMsgId: 42 } };
-    expect(await code(f.handlers.attach({ convId: 1, requestKey: 'k' }, ctx))).toBe('E_CHAT_UNAVAILABLE:Chat answered something unexpected');
+    expect(await code(f.handlers.attach({ convId: 1, clientMsgId: 'k', ts: 1 }, ctx))).toBe('E_CHAT_UNAVAILABLE:Chat answered something unexpected');
   });
 
   it('saves under a cleaned default name and copies while the cache holds the file', async () => {

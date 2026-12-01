@@ -1,11 +1,14 @@
+import { createWriteQueue } from '@chat/application/write-queue';
+import { realScheduler } from '@platform/scheduler';
+import { IpcError } from '@shared/ipc/errors';
 import type { Logger } from '@platform/logger';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
-import type { AppendBatch, AppendResult, ChatPersistence, PersistenceSnapshot, SaveResult } from '@chat/application/persistence';
+import { byClientMsgId, fromUnsentRow, outboxOps, type AppendBatch, type AppendResult, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type SaveResult, type UnsentStorage } from '@chat/application/persistence';
 import type { ReactionStorage } from '@chat/application/reaction-storage';
 import type { SyncStorage } from '@chat/application/sync-storage';
 import { rowKey, type MessageReacts as EngineReacts } from '@chat/application/react-rows';
-import type { ConvHead, MessageReacts, ReactChange, StoredMessage } from '@shared/domain/chat-domain';
-import { CHAT_PAGE, MAX_DAL_CONVS, RECENT_REQUESTS } from '@shared/limits';
+import type { ConvHead, MessageReacts, ReactChange, StoredMessage, UnsentRow, UnsentStatus, WriteOp } from '@shared/domain/chat-domain';
+import { CHAT_PAGE, MAX_DAL_CONVS } from '@shared/limits';
 import type { BlobSourceRegistry } from './blob-source-registry';
 import {
   CHAT_DB_VERSION,
@@ -21,8 +24,8 @@ import {
   type MessageReactRow,
   type MessageRow,
   type MetaRow,
-  type OutboxRow,
   type ReactRow,
+  type UnsentFile,
 } from './indexeddb-schema';
 
 export interface IndexedDbStoreDeps {
@@ -42,7 +45,7 @@ type WriteOutcome = 'ok' | 'fenced' | 'failed' | 'quota';
 /** The browser refuses a write it has no room for either at once (the put throws) or when the transaction aborts. */
 const isQuota = (err: unknown) => err instanceof DOMException && err.name === 'QuotaExceededError';
 
-export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionStorage & SyncStorage & {
+export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionStorage & SyncStorage & UnsentStorage & {
   /** G6: the stored unread count of every conversation that has a view row. */
   unreadCounts(): Promise<Map<number, number>>;
   close(): void;
@@ -82,19 +85,65 @@ const copy = (value: PersistenceSnapshot): PersistenceSnapshot => ({
   ids: { last: value.ids.last, recent: new Map(value.ids.recent) },
 });
 
-/** First write wins: a message already stored under [convId, serverId] is left as it is. */
-function addMessages(messages: IDBObjectStore, batch: StoredMessage[]): void {
-  for (const { reactionRev, ...message } of batch) {
+type Account = { userId: string; deviceId: string };
+/** A WriteOp with its file resolved to the Blob it is stored as. */
+type IdbOp = Exclude<WriteOp, { op: 'saveUnsent' }> | { op: 'saveUnsent'; row: Omit<UnsentRow, 'attachment'>; file?: UnsentFile };
+type Key = [string, string, string];
+
+/**
+ * The row's key (v1 ERD). Absent device: my message is this device's, another sender's ''. Absent client_msg_id (a
+ * wire message that did not carry it): '~conv:server_id', unique like [convId, serverId] and never a clock id.
+ */
+function keyOf(m: StoredMessage, me: Account): Key {
+  return [m.sender, m.senderDeviceId ?? (m.sender === me.userId ? me.deviceId : ''), m.clientMsgId ?? `~${m.convId}:${m.serverId}`];
+}
+
+/** Keeps the transaction alive when a write only hits a unique key (first write wins), and runs `onConflict`. */
+function onConstraint(request: IDBRequest, onConflict?: () => void): void {
+  request.onerror = (event) => {
+    if (request.error?.name !== 'ConstraintError') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onConflict?.();
+  };
+}
+
+/**
+ * Stores sent messages. First write wins: a row already stored under its key or its [convId, serverId] is left as it is.
+ * My own unsent row (same key) turns sent in place (never a second row); if another row already holds its
+ * [convId, serverId] (a copy whose client_msg_id the wire did not carry), the unsent row goes instead. `stored` runs for
+ * every row added or turned sent.
+ */
+function storeMessages(messages: IDBObjectStore, batch: StoredMessage[], me: Account, stored?: (m: StoredMessage) => void): void {
+  for (const m of batch) {
+    const key = keyOf(m, me);
+    const { reactionRev, senderDeviceId: _device, clientMsgId: _id, ...rest } = m;
     // The wire baseline becomes the played revision; the row's own reactionRev starts at 0, as in SQLite.
-    const request = messages.add({ ...message, reactionPlayedRev: reactionRev ?? 0 } satisfies MessageRow);
-    // A duplicate [convId, serverId] is the first-write-wins case, not a failure: keep the transaction alive.
-    request.onerror = (event) => {
-      if (request.error?.name !== 'ConstraintError') return;
-      event.preventDefault();
-      event.stopPropagation();
+    const row: MessageRow = { ...rest, senderDeviceId: key[1], clientMsgId: key[2], status: 'sent', reactionPlayedRev: reactionRev ?? 0 };
+    if (key[0] !== me.userId || key[1] !== me.deviceId) {
+      const add = messages.add(row);
+      onConstraint(add);
+      add.onsuccess = () => stored?.(m);
+      continue;
+    }
+    const existing = messages.get(key) as IDBRequest<MessageRow | undefined>;
+    existing.onsuccess = () => {
+      const old = existing.result;
+      if (old?.status === 'sent') return;
+      const write = old ? messages.put(row) : messages.add(row);
+      onConstraint(write, () => { if (old) messages.delete(key); });
+      write.onsuccess = () => stored?.(m);
     };
   }
 }
+
+/** A sent row as `readHistory` has always returned it: the StoredMessage fields only. */
+function storedOf(row: MessageRow): StoredMessage {
+  const { convId, serverId, serverMsgId, sender, clientMsgId, body, ts, attachment } = row;
+  return { convId, serverId: serverId!, serverMsgId: serverMsgId ?? '', sender, body, ts, ...(attachment && { attachment }), ...(!clientMsgId.startsWith('~') && { clientMsgId }) };
+}
+
+const UNSENT: UnsentStatus[] = ['failed', 'pending', 'uploading'];
 
 /** Where the unread count is kept and who "I" am: the others' messages are counted (G6). */
 interface UnreadScope {
@@ -109,7 +158,7 @@ interface UnreadScope {
  */
 function countUnread(scope: UnreadScope, convId: number, readSeq: number, done: (n: number) => void): void {
   let n = 0;
-  const request = scope.messages.openCursor(scope.keyRange.bound([convId, readSeq + 1], [convId, []]));
+  const request = scope.messages.index('byServer').openCursor(scope.keyRange.bound([convId, readSeq + 1], [convId, []]));
   request.onsuccess = () => {
     const cursor = request.result;
     if (!cursor) { done(n); return; }
@@ -182,30 +231,37 @@ function applyChangeTo(state: ReactState, convId: number, c: ReactChange): void 
   state.row = { ...row, reactionRev: Math.max(row.reactionRev ?? 0, c.rev) };
 }
 
-async function readAll(db: IDBDatabase, sources: BlobSourceRegistry): Promise<PersistenceSnapshot> {
-  const tx = db.transaction(['convs', 'outbox', 'meta'], 'readonly');
-  const [convs, outbox, meta] = await Promise.all([
-    done(tx.objectStore('convs').getAll() as IDBRequest<ConvRow[]>),
-    done(tx.objectStore('outbox').getAll() as IDBRequest<OutboxRow[]>),
-    done(tx.objectStore('meta').getAll() as IDBRequest<MetaRow[]>),
-  ]);
-  const lastClientId = meta.find((row) => row.k === 'lastClientId');
-  const recentRequests = meta.find((row) => row.k === 'recentRequests');
+/** My unsent rows, by client_msg_id (shorter first, then by text). */
+async function readUnsent(db: IDBDatabase, keyRange: typeof IDBKeyRange, sources: BlobSourceRegistry, me: Account): Promise<UnsentRow[]> {
+  const tx = db.transaction('messages', 'readonly');
+  const index = tx.objectStore('messages').index('unsent');
+  const found = (await Promise.all(UNSENT.map((status) => done(index.getAll(keyRange.bound([status], [status, []])) as IDBRequest<MessageRow[]>)))).flat();
+  return found
+    .filter((r) => r.sender === me.userId && r.senderDeviceId === me.deviceId)
+    .sort((a, b) => byClientMsgId(a.clientMsgId, b.clientMsgId))
+    .map((r) => ({
+      clientMsgId: r.clientMsgId, convId: r.convId, body: r.body, ts: r.ts, status: r.status as UnsentStatus, attempts: r.attempts ?? 0,
+      ...(r.file && { attachment: { source: sources.register(r.file.blob), name: r.file.name, size: r.file.size, mime: r.file.mime, ...(r.file.sha256 && { sha256: r.file.sha256 }), ...(r.file.mediaId && { mediaId: r.file.mediaId }) } }),
+    }));
+}
+
+/** The highest client_msg_id of my rows from `device`, sent or not; '' when none. */
+async function readMaxClientMsgId(db: IDBDatabase, keyRange: typeof IDBKeyRange, me: Account, device: string): Promise<string> {
+  const keys = await done(db.transaction('messages', 'readonly').objectStore('messages').getAllKeys(keyRange.bound([me.userId, device], [me.userId, device, []])));
+  let max = '';
+  for (const k of keys as Key[]) if (!k[2].startsWith('~') && byClientMsgId(k[2], max) > 0) max = k[2];
+  return max;
+}
+
+async function readAll(db: IDBDatabase, keyRange: typeof IDBKeyRange, sources: BlobSourceRegistry, me: Account): Promise<PersistenceSnapshot> {
+  const convs = await done(db.transaction('convs', 'readonly').objectStore('convs').getAll() as IDBRequest<ConvRow[]>);
+  const unsent = await readUnsent(db, keyRange, sources, me);
+  const last = Number(await readMaxClientMsgId(db, keyRange, me, me.deviceId));
   return {
     convs: new Map(convs.map(({ convId, cursor, lastSeq, readSeq }) => [convId, { cursor, lastSeq, readSeq }])),
-    outbox: new Map(
-      outbox
-        .sort((a, b) => a.position - b.position)
-        .map((row) => [row.clientMsgId, {
-          clientMsgId: row.clientMsgId,
-          convId: row.convId,
-          body: row.body,
-          ts: row.ts,
-          state: row.state,
-          ...(row.attachment && { attachment: { source: sources.register(row.attachment.blob), name: row.attachment.name, size: row.attachment.size, mime: row.attachment.mime, ...(row.attachment.sha256 && { sha256: row.attachment.sha256 }), ...(row.attachment.mediaId && { mediaId: row.attachment.mediaId }) } }),
-        }]),
-    ),
-    ids: { last: lastClientId?.k === 'lastClientId' ? lastClientId.v : 0, recent: new Map(recentRequests?.k === 'recentRequests' ? recentRequests.v : []) },
+    outbox: new Map(unsent.map((row) => [row.clientMsgId, fromUnsentRow(row)])),
+    // Schema v6: the last id is the highest one this device used (its rows); request keys are not kept across a restart.
+    ids: { last: Number.isSafeInteger(last) ? last : 0, recent: new Map() },
   };
 }
 
@@ -236,11 +292,13 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
   let epoch = 0;
   try {
     if (fenced) epoch = await claimWriterEpoch(db);
-    current = await readAll(db, sources);
+    current = await readAll(db, keyRange, sources, account);
   } catch (error) {
     db.close();
     throw error;
   }
+  /** What the last committed save wrote: the next save writes only what changed since (no full-outbox rewrite). */
+  let committedOutbox: Map<string, OutboxEntry> = new Map(current.outbox);
   let writes: Promise<unknown> = Promise.resolve();
   const serialize = <T>(work: () => Promise<T>): Promise<T> => {
     const result = writes.then(work, work);
@@ -273,7 +331,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       tx = db.transaction(fenced ? ['messages', 'convs', 'meta'] : ['messages', 'convs'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
-      addMessages(tx.objectStore('messages'), captured.messages);
+      storeMessages(tx.objectStore('messages'), captured.messages, account);
       putConvRow(tx.objectStore('convs'), scopeOf(tx), { convId: captured.convId, ...captured.proposed }, true);
       await finished;
       return 'ok';
@@ -284,52 +342,94 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     }
   }
 
-  /** Resolves every attachment before any transaction opens: nothing but IDB requests may be awaited inside one. */
-  function toRows(captured: PersistenceSnapshot): { convs: ConvRow[]; outbox: OutboxRow[]; recent: [string, string][] } | undefined {
-    const outbox: OutboxRow[] = [];
-    for (const entry of captured.outbox.values()) {
-      const { attachment, ...rest } = entry;
-      const row: OutboxRow = { ...rest, position: outbox.length };
-      if (attachment) {
-        const blob = sources.resolve(attachment.source);
-        if (!blob) {
-          log.error('chat.source_missing', { clientMsgId: entry.clientMsgId });
-          return undefined;
-        }
-        row.attachment = { blob, name: attachment.name, size: attachment.size, mime: attachment.mime, ...(attachment.sha256 && { sha256: attachment.sha256 }), ...(attachment.mediaId && { mediaId: attachment.mediaId }) };
+  /** Resolves every file before any transaction opens: nothing but IDB requests may be awaited inside one. */
+  function resolveOps(ops: WriteOp[]): IdbOp[] | undefined {
+    const out: IdbOp[] = [];
+    for (const o of ops) {
+      if (o.op !== 'saveUnsent') { out.push(o); continue; }
+      const { attachment, ...row } = o.row;
+      if (!attachment) { out.push({ op: 'saveUnsent', row }); continue; }
+      const blob = sources.resolve(attachment.source);
+      if (!blob) {
+        log.error('chat.source_missing', { clientMsgId: o.row.clientMsgId });
+        return undefined;
       }
-      outbox.push(row);
+      out.push({ op: 'saveUnsent', row, file: { blob, name: attachment.name, size: attachment.size, mime: attachment.mime, ...(attachment.sha256 && { sha256: attachment.sha256 }), ...(attachment.mediaId && { mediaId: attachment.mediaId }) } });
     }
-    return {
-      convs: [...captured.convs].slice(0, MAX_DAL_CONVS).map(([convId, c]) => ({ convId, cursor: c.cursor, lastSeq: c.lastSeq, readSeq: c.readSeq })),
-      outbox,
-      recent: [...captured.ids.recent].slice(-RECENT_REQUESTS),
-    };
+    return out;
   }
 
-  async function savePage(rows: { convs: ConvRow[]; outbox: OutboxRow[]; recent: [string, string][] }, last: number): Promise<WriteOutcome> {
+  /**
+   * Places the ops in `tx`, one after the other (each reads the row the previous one wrote). Only my unsent rows change;
+   * a sent row is never written back to another status. `markSent` raises the view head like applyUpdates. A write
+   * that throws (a browser out of room for a file) aborts the transaction; the returned reader gives that error.
+   */
+  function placeOps(tx: IDBTransaction, ops: IdbOp[]): () => unknown {
+    let thrown: unknown;
+    const messages = tx.objectStore('messages');
+    const myKey = (clientMsgId: string): Key => [account.userId, account.deviceId, clientMsgId];
+    const step = (i: number): void => {
+      const o = ops[i];
+      if (!o) return;
+      const next = () => step(i + 1);
+      if (o.op === 'markSent') {
+        const m = { ...o.message, sender: account.userId, senderDeviceId: o.message.senderDeviceId ?? account.deviceId };
+        storeMessages(messages, [m], account, () => putConvRow(tx.objectStore('convs'), scopeOf(tx), { convId: m.convId, cursor: m.serverId, lastSeq: m.serverId, readSeq: 0 }, true));
+        // The store's own requests are placed first; the next op reads after them.
+        const fence = messages.get(myKey(m.clientMsgId ?? ''));
+        fence.onsuccess = next;
+        return;
+      }
+      const id = o.op === 'saveUnsent' ? o.row.clientMsgId : o.clientMsgId;
+      const request = messages.get(myKey(id)) as IDBRequest<MessageRow | undefined>;
+      request.onsuccess = () => {
+        const old = request.result;
+        if (old?.status === 'sent' || (!old && o.op !== 'saveUnsent')) { next(); return; }
+        const place = (): IDBRequest => {
+          if (o.op === 'saveUnsent') {
+            return messages.put({
+              convId: o.row.convId, sender: account.userId, senderDeviceId: account.deviceId, clientMsgId: id, status: o.row.status,
+              attempts: old ? (old.attempts ?? 0) : o.row.attempts, body: o.row.body, ts: o.row.ts, ...(o.file && { file: o.file }),
+            } satisfies MessageRow);
+          }
+          if (o.op === 'setStatus') return messages.put({ ...old!, status: o.status } satisfies MessageRow);
+          if (o.op === 'setAttempts') return messages.put({ ...old!, attempts: o.attempts } satisfies MessageRow);
+          return messages.delete(myKey(id));
+        };
+        let write: IDBRequest;
+        try {
+          write = place();
+        } catch (err) {
+          thrown = err;
+          tx.abort();
+          return;
+        }
+        write.onsuccess = next;
+      };
+    };
+    step(0);
+    return () => thrown;
+  }
+
+  async function savePage(convRows: ConvRow[], ops: IdbOp[]): Promise<WriteOutcome> {
+    let thrown: () => unknown = () => undefined;
     let tx: IDBTransaction | undefined;
     let finished: Promise<void> | undefined;
     let wasFenced = () => false;
     try {
-      tx = db.transaction(['convs', 'outbox', 'meta', 'messages'], 'readwrite', { durability: 'strict' });
+      tx = db.transaction(['convs', 'meta', 'messages'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
       const convs = tx.objectStore('convs');
       const scope = scopeOf(tx);
-      for (const row of rows.convs) putConvRow(convs, scope, row);
-      const outbox = tx.objectStore('outbox');
-      outbox.clear();
-      for (const row of rows.outbox) outbox.put(row);
-      const meta = tx.objectStore('meta');
-      meta.put({ k: 'lastClientId', v: last } satisfies MetaRow);
-      meta.put({ k: 'recentRequests', v: rows.recent } satisfies MetaRow);
+      for (const row of convRows) putConvRow(convs, scope, row);
+      thrown = placeOps(tx, ops);
       await finished;
       return 'ok';
     } catch (err) {
       try { tx?.abort(); } catch { /* already finished */ }
       finished?.catch(() => undefined);
-      return wasFenced() ? 'fenced' : isQuota(err) || isQuota(tx?.error) ? 'quota' : 'failed';
+      return wasFenced() ? 'fenced' : isQuota(err) || isQuota(tx?.error) || isQuota(thrown()) ? 'quota' : 'failed';
     }
   }
 
@@ -351,12 +451,31 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       try {
         await finished;
       } catch (error) {
-        if (wasFenced()) log.warn('chat.writer_fenced', { epoch });
+        if (wasFenced()) {
+          log.warn('chat.writer_fenced', { epoch });
+          throw new IpcError('E_FENCED', 'This engine no longer owns database writes');
+        }
         throw error;
       }
       return result();
     });
   }
+
+  const writeQueue = createWriteQueue<IdbOp>({
+    schedule: realScheduler,
+    async commit(ops) {
+      let thrown: () => unknown = () => undefined;
+      try {
+        await writeTx(['messages', 'convs'], (tx) => {
+          thrown = placeOps(tx, ops);
+          return () => undefined;
+        });
+      } catch (err) {
+        // QuotaExceededError from a failed put carries the storage-full signal.
+        throw thrown() ?? err;
+      }
+    },
+  });
 
   const reactRange = (convId: number, seq: number): IDBKeyRange => keyRange.bound([convId, seq], [convId, seq, []]);
 
@@ -386,7 +505,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     for (const seq of seqs) {
       const state: ReactState = { row: undefined, reacts: new Map() };
       states.set(seq, state);
-      const m = messages.get([convId, seq]) as IDBRequest<MessageRow | undefined>;
+      const m = messages.index('byServer').get([convId, seq]) as IDBRequest<MessageRow | undefined>;
       m.onsuccess = () => { state.row = m.result; arrived(); };
       const r = reacts.getAll(reactRange(convId, seq)) as IDBRequest<MessageReactRow[]>;
       r.onsuccess = () => {
@@ -399,9 +518,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
   function read<T>(store: string, request: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     return done(request(db.transaction(store, 'readonly').objectStore(store)));
   }
-
-  /** The page's messages without the v3/v4 reaction fields, as `readHistory` has always returned them. */
-  const plainMessage = ({ reactionRev: _rev, reactsBaseRev: _base, reactionPlayedRev: _played, recalled: _recalled, ...m }: MessageRow): StoredMessage => m;
 
   function pageReacts(messages: MessageRow[], rows: MessageReactRow[]): Map<number, EngineReacts> {
     const out = new Map<number, EngineReacts>();
@@ -434,22 +550,22 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         if (!conv) { resolve(empty); return; }
         const top = Math.min(conv.cursor, (req.beforeSeq ?? Number.POSITIVE_INFINITY) - 1);
         if (top < 1 || limit < 1) { resolve(empty); return; }
-        const rows: StoredMessage[] = [];
-        const cursorRequest = tx.objectStore('messages').openCursor(keyRange.bound([convId, 1], [convId, top]), 'prev');
+        const rows: MessageRow[] = [];
+        const cursorRequest = tx.objectStore('messages').index('byServer').openCursor(keyRange.bound([convId, 1], [convId, top]), 'prev');
         cursorRequest.onsuccess = () => {
           const cursor = cursorRequest.result;
           if (cursor && rows.length < limit + 1) {
-            rows.push(cursor.value as StoredMessage);
+            rows.push(cursor.value as MessageRow);
             cursor.continue();
             return;
           }
-          const messages = (rows.slice(0, limit) as MessageRow[]).reverse();
+          const messages = rows.slice(0, limit).reverse();
           const hasMore = rows.length > limit;
-          if (messages.length === 0) { resolve({ messages, hasMore }); return; }
+          if (messages.length === 0) { resolve({ messages: [], hasMore }); return; }
           // The page's stored reactions in one range, like the desktop's history query (multi-react).
           const range = keyRange.bound([convId, messages[0]!.serverId], [convId, messages.at(-1)!.serverId, []]);
           const reactRequest = tx.objectStore('messageReacts').getAll(range) as IDBRequest<MessageReactRow[]>;
-          reactRequest.onsuccess = () => resolve({ messages: messages.map(plainMessage), hasMore, reacts: pageReacts(messages, reactRequest.result) });
+          reactRequest.onsuccess = () => resolve({ messages: messages.map(storedOf), hasMore, reacts: pageReacts(messages, reactRequest.result) });
         };
       };
     });
@@ -472,30 +588,32 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const captured = copy(snapshot);
       return serialize(async (): Promise<SaveResult> => {
         if (captured.convs.size > MAX_DAL_CONVS) log.warn('chat.convs_capped', { dropped: captured.convs.size - MAX_DAL_CONVS, cap: MAX_DAL_CONVS });
-        const rows = toRows(captured);
-        if (!rows) return { ok: false };
-        const outcome = await savePage(rows, captured.ids.last);
+        const ops = resolveOps(outboxOps(committedOutbox, captured.outbox));
+        if (!ops) return { ok: false };
+        const convRows = [...captured.convs].slice(0, MAX_DAL_CONVS).map(([convId, c]) => ({ convId, cursor: c.cursor, lastSeq: c.lastSeq, readSeq: c.readSeq }));
+        const outcome = await savePage(convRows, ops);
         if (outcome !== 'ok') {
           if (outcome === 'fenced') log.warn('chat.writer_fenced', { epoch });
           else log.error('chat.state_save_failed', { code: outcome === 'quota' ? 'E_QUOTA' : 'E_IDB' });
           return outcome === 'quota' ? { ok: false, quota: true } : { ok: false };
         }
         // Only a committed save changes what load() returns.
+        committedOutbox = captured.outbox;
         current = {
           convs: new Map([...captured.convs].slice(0, MAX_DAL_CONVS)),
           outbox: captured.outbox,
-          ids: { last: captured.ids.last, recent: new Map(rows.recent) },
+          ids: { last: captured.ids.last, recent: new Map(captured.ids.recent) },
         };
         return { ok: true };
       });
     },
-    async flush() { await writes; },
+    async flush() { await writeQueue.flush(); await writes; },
     readHistory: readPage,
     async messageReacts(convId, seq): Promise<MessageReacts | null> {
       const [row, rows] = await new Promise<[MessageRow | undefined, MessageReactRow[]]>((resolve, reject) => {
         const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
         tx.onerror = () => reject(tx.error);
-        const m = tx.objectStore('messages').get([convId, seq]) as IDBRequest<MessageRow | undefined>;
+        const m = tx.objectStore('messages').index('byServer').get([convId, seq]) as IDBRequest<MessageRow | undefined>;
         const r = tx.objectStore('messageReacts').getAll(reactRange(convId, seq)) as IDBRequest<MessageReactRow[]>;
         tx.oncomplete = () => resolve([m.result, r.result]);
       });
@@ -511,7 +629,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       requireRevision(rev);
       await writeTx(['messages'], (tx) => {
         const messages = tx.objectStore('messages');
-        const request = messages.get([convId, seq]) as IDBRequest<MessageRow | undefined>;
+        const request = messages.index('byServer').get([convId, seq]) as IDBRequest<MessageRow | undefined>;
         request.onsuccess = () => {
           const row = request.result;
           if (row && rev > (row.reactionPlayedRev ?? 0)) messages.put({ ...row, reactionPlayedRev: rev } satisfies MessageRow);
@@ -615,6 +733,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       return read('reacts', (s) => s.getAll() as IDBRequest<ReactRow[]>);
     },
     async applyUpdates(page) {
+      await writeQueue.flush().catch(() => undefined);
       await writeTx(['messages', 'messageReacts', 'accountStore', 'convState', 'convs', 'convReceipts'], (tx) => {
         // Messages, synced_id, pts, the view and unread are one transaction: if any request throws or fails, none is kept.
         // Requests run in the order they are placed; the view rows (and their unread counts) are placed last.
@@ -636,7 +755,14 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
               const synced = row?.syncedId ?? 0;
               if (h.lastServerId <= synced) return;
               cleared.add(h.convId);
-              messages.delete(keyRange.bound([h.convId], [h.convId, []]));
+              // Only sent rows are in byServer: my unsent rows of this chat stay (D2).
+              const sent = messages.index('byServer').openCursor(keyRange.bound([h.convId], [h.convId, []]));
+              sent.onsuccess = () => {
+                const cursor = sent.result;
+                if (!cursor) return;
+                cursor.delete();
+                cursor.continue();
+              };
               tx.objectStore('messageReacts').delete(keyRange.bound([h.convId], [h.convId, []]));
               states.put({ convId: h.convId, syncedId: h.lastServerId, historyFrom: null } satisfies ConvStateRow);
             };
@@ -649,7 +775,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
             };
           }
         }
-        addMessages(messages, page.messages);
+        storeMessages(messages, page.messages, account);
         const tops = new Map<number, number>();
         for (const m of page.messages) {
           tops.set(m.convId, Math.max(tops.get(m.convId) ?? 0, m.serverId));
@@ -659,7 +785,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         // G5: a recalled message keeps its row, without its body and attachment, and is no longer unread.
         for (const { convId, serverId } of page.recalls ?? []) {
           touched.add(convId);
-          const request = messages.get([convId, serverId]) as IDBRequest<MessageRow | undefined>;
+          const request = messages.index('byServer').get([convId, serverId]) as IDBRequest<MessageRow | undefined>;
           request.onsuccess = () => {
             const row = request.result;
             if (!row) return;
@@ -710,12 +836,12 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       await writeTx(['messages', 'convState', 'convs'], (tx) => {
         // G7: rows, history_from, the view head and unread; never synced_id or pts.
         const messages = tx.objectStore('messages');
-        addMessages(messages, rows);
+        storeMessages(messages, rows, account);
         // G5: a row the server already recalled. A new one was added marked; a stored one loses its body now. Placed
         // before the conv row, so the unread count below sees it.
         for (const m of rows) {
           if (!m.recalled) continue;
-          const request = messages.get([convId, m.serverId]) as IDBRequest<MessageRow | undefined>;
+          const request = messages.index('byServer').get([convId, m.serverId]) as IDBRequest<MessageRow | undefined>;
           request.onsuccess = () => {
             const row = request.result;
             if (!row || row.recalled) return;
@@ -785,10 +911,30 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     },
     async clearCacheKeepUnsent() {
       await writeTx(['messages', 'messageReacts', 'convs', 'convState', 'convReceipts'], (tx) => {
-        for (const name of ['messages', 'messageReacts', 'convs', 'convState', 'convReceipts']) tx.objectStore(name).clear();
-        // The outbox, meta (client ids), members, conversations and the account row stay.
+        for (const name of ['messageReacts', 'convs', 'convState', 'convReceipts']) tx.objectStore(name).clear();
+        // F9: every sent row goes (they are the ones in byServer); my unsent rows, meta, members, conversations and the
+        // account row stay.
+        const sent = tx.objectStore('messages').index('byServer').openCursor();
+        sent.onsuccess = () => {
+          const cursor = sent.result;
+          if (!cursor) return;
+          cursor.delete();
+          cursor.continue();
+        };
         return () => { current = { ...current, convs: new Map() }; };
       });
+    },
+    async writeBatch(ops) {
+      const resolved = resolveOps(ops);
+      if (!resolved) throw new Error('An attachment source is not known');
+      await Promise.all(resolved.map((op) => writeQueue.push(op)));
+    },
+    async loadUnsent() {
+      await writeQueue.flush().catch(() => undefined);
+      return serialize(() => readUnsent(db, keyRange, sources, account));
+    },
+    maxClientMsgId(device) {
+      return serialize(() => readMaxClientMsgId(db, keyRange, account, device));
     },
     close() { db.close(); },
     onClosed(cb) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -56,7 +57,7 @@ func (s *Messages) MaxSeq(ctx context.Context, convID int64) (int64, error) {
 // own), so these unqualified names stay unambiguous; a third, hand-qualified copy of this list
 // used to mean a new column was three edits and a runtime scan error if one was missed.
 const msgColumns = `conv_id, server_id, server_msg_id, sender_user, sender_device, body, created_at, attachment,
-	kind, COALESCE(ref_seq, 0), recalled_at IS NOT NULL, sealed`
+	kind, COALESCE(ref_seq, 0), recalled_at IS NOT NULL, sealed, client_msg_id`
 
 // scanMessage turns one row (in msgColumns order) into the domain Message.
 func scanMessage(row pgx.Row) (chat.Message, error) { return scanMessageWith(row) }
@@ -66,113 +67,221 @@ func scanMessage(row pgx.Row) (chat.Message, error) { return scanMessageWith(row
 func scanMessageWith(row pgx.Row, extra ...any) (chat.Message, error) {
 	var r messageRow
 	dest := append([]any{&r.ConvID, &r.Seq, &r.ServerMsgID, &r.Sender, &r.SenderDevice, &r.Body, &r.CreatedAt,
-		&r.Attachment, &r.Kind, &r.RefSeq, &r.Recalled, &r.Sealed}, extra...)
+		&r.Attachment, &r.Kind, &r.RefSeq, &r.Recalled, &r.Sealed, &r.ClientMsgID}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return chat.Message{}, err
 	}
 	return messageFromRow(r)
 }
 
-// Append persists one message in a single transaction, and returns (message, duplicate, error).
-// Order matters:
-//
-//  0. Register (ZL-M9). Make sure the sender's user and device rows exist, and refuse a disabled
-//     user or a revoked device (ErrUserDisabled / ErrDeviceRevoked). It comes before dedupe on
-//     purpose: a revoked device retrying a message that already committed must be refused, not
-//     handed the old ACK, or a revoked device would keep talking to the server. It also has to
-//     precede the insert, whose foreign key needs the device row.
-//  1. Dedupe. If (user, device, client_msg_id) already exists this is a retry: return
-//     the original row with dup=true, so the client gets the same seq and server id as the
-//     first time. If that row belongs to another conversation or carries other content
-//     (spec §10 F3), return ErrIDReused.
-//  2. Device order (ZL-M2). If DevSeq > 0 it must be last+1 for (user, device, inc, conv),
-//     else OutOfOrderError. This runs AFTER dedupe on purpose: a retry of a committed message
-//     has an old DevSeq and must get its original ACK back, not an "out of order" refusal.
-//     Within one core the Sequencer's per-conv mutex serializes this check with the insert.
-//     Across cores (an old and a new owner during a handover) that mutex doesn't exist, so the
-//     partial UNIQUE index on dev_seq is the real guarantee: a second message with the same
-//     number fails the INSERT.
-//     2b. Recall rules (ZL-M4): a recall locks its target and checks it (lockRecallable);
-//     after the insert, the target is blanked (blankRecalled).
-//  3. Fencing. UPDATE partition_epoch to our epoch only if no higher epoch was seen. Zero
-//     rows updated means a newer owner exists, so return ErrFenced. The UPDATE also takes a
-//     row lock, so an old and a new owner can't both pass the check in the same instant:
-//     the second waits, then sees the new epoch.
-//  4. Insert with a UUIDv7 server id (time-ordered, like a Snowflake id). A recall then blanks
-//     its target and writes its audit record (ZL-M4, ZL-M7).
-//  5. Event (ZL-M9). Write the message_created row of observation_events, numbered by the
-//     conversation's counter, and return that number as Message.EventSeq. It is taken here, inside
-//     the transaction, so a failure anywhere after it rolls the number back and the log has no gap.
-//  6. Outbox row (ZL-M2), so the commit also records "this still has to be fanned out".
-//  7. Optional pg_notify, which Postgres delivers only if the transaction commits.
-//  8. Per-user pts (v1, spec §6.1): one update (kind message or recall) in the log of every
-//     active member, read from conv_members inside this tx, returned as Message.Pts. The
-//     conversation row is held FOR SHARE from that read to COMMIT, so a concurrent AddMember /
-//     RemoveMember (FOR UPDATE) is ordered before or after this message, never across it. It is
-//     LAST because it locks user_pts rows; the lock order is content rows → conversation row →
-//     user_pts (appendUpdates). One message is one pts per member (count 1).
-//
-// A dedupe hit (step 1) returns the original message with its original EventSeq and Pts.
-//
-// Only after COMMIT returns does the caller ACK. That is "persist before ACK" (§4 detail 3).
+// errBatchShape: a batch is one conversation from one device, at most chat.MaxBatch messages,
+// and a recall travels alone (spec §10 R2), so one range in the log has one update kind. The
+// SEND_BATCH use case refuses other shapes before they get here; this is the backstop.
+var errBatchShape = errors.New("postgres: a batch is 1..MaxBatch messages of one conversation and device, a recall alone")
+
+// Append persists one message: AppendBatch of one, answered the pre-batch way (message,
+// duplicate, error), with a rejected item as its error (ErrIDReused, ErrNotAllowed).
 func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message, bool, error) {
-	tx, err := s.p.pgx.Begin(ctx)
+	items, err := s.AppendBatch(ctx, []chat.NewMessage{m})
 	if err != nil {
 		return chat.Message{}, false, err
 	}
+	switch it := items[0]; it.Status {
+	case chat.ItemDup:
+		return it.Msg, true, nil
+	case chat.ItemRejected:
+		if it.Code == chat.RejectIDReused {
+			return chat.Message{}, false, chat.ErrIDReused
+		}
+		return chat.Message{}, false, chat.ErrNotAllowed
+	default:
+		return it.Msg, false, nil
+	}
+}
+
+// AppendBatch persists a SEND_BATCH in ONE transaction (spec §6.1: if it fails nothing is saved)
+// and returns one BatchItem per message, in the batch's order. Order inside the tx:
+//
+//  0. Register (ZL-M9). Make sure the sender's user and device rows exist, and refuse a disabled
+//     user or a revoked device (ErrUserDisabled / ErrDeviceRevoked) for the whole batch. It comes
+//     before dedupe on purpose: a revoked device retrying a message that already committed must be
+//     refused, not handed the old ACK. It also has to precede the inserts, whose foreign key needs
+//     the device row.
+//  1. Dedupe, per item. If (user, device, client_msg_id) already exists the item is a retry: it
+//     is answered dup with the ORIGINAL row, server_id, event_seq and per-user pts, so a resent
+//     batch whose ACK was lost gets exactly the first answer. The same key in another conversation
+//     or with other content (spec §10 F3) is rejected/id_reused, alone: the rest still commit
+//     (Ruling R3). The same id twice in one batch: the second is a dup of the first (same
+//     content) or id_reused (other content).
+//     There is no per-device order check any more (v1 dropped dev_seq): the client sends one
+//     batch per chat at a time, and dedupe makes every resend safe.
+//     1b. Recall rules (ZL-M4): a recall (always alone) locks its target and checks it
+//     (lockRecallable); a refusal is rejected/not_allowed, unless a racing copy of this same
+//     recall committed meanwhile (then dup). After the insert, the target is blanked.
+//  2. Fencing. UPDATE partition_epoch to our epoch only if no higher epoch was seen. Zero rows
+//     updated means a newer owner exists: ErrFenced for the whole batch. The UPDATE also takes a
+//     row lock, so an old and a new owner can't both pass the check in the same instant.
+//  3. Inserts, with UUIDv7 server ids. The items to write get CONTIGUOUS server_ids from
+//     ms[0].ServerID (the Sequencer's next free id) in batch order; dup and rejected items take
+//     none, so the range below covers exactly the written messages. A recall then blanks its
+//     target and writes its audit record (ZL-M4, ZL-M7).
+//  4. Per message: its message_created event (ZL-M9, the number becomes Message.EventSeq), its
+//     outbox row (ZL-M2, keyed by event_seq) and the optional pg_notify (delivered only on COMMIT).
+//  5. Per-user pts (spec §6.1, §10 F2b): the conversation row FOR SHARE (a membership change can't
+//     land between "who gets it" and COMMIT), the active members, then ONE range of n pts per
+//     member (appendUpdates, count = n, at the LAST server_id). It is last because it locks the
+//     hot user_pts rows (lock order F2c). The message at server_id sid gets, for each member, pts
+//     end − (last − sid) with count 1: that is what the ACK, the push and getDifference carry
+//     (Ruling R1).
+//
+// A batch with nothing to write (every item dup or rejected) commits nothing. Only after COMMIT
+// returns does the caller ACK ("persist before ACK", §4 detail 3).
+func (s *Messages) AppendBatch(ctx context.Context, ms []chat.NewMessage) ([]chat.BatchItem, error) {
+	if len(ms) == 0 || len(ms) > chat.MaxBatch {
+		return nil, errBatchShape
+	}
+	first := ms[0]
+	for _, m := range ms {
+		if m.ConvID != first.ConvID || m.SenderUser != first.SenderUser || m.SenderDevice != first.SenderDevice ||
+			(m.Kind == proto.KindRecall && len(ms) > 1) {
+			return nil, errBatchShape
+		}
+	}
+	tx, err := s.p.pgx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
 	defer tx.Rollback(ctx)
 
-	if err := register(ctx, tx, m.SenderUser, m.SenderDevice, m.ConvID); err != nil {
-		return chat.Message{}, false, err
+	if err := register(ctx, tx, first.SenderUser, first.SenderDevice, first.ConvID); err != nil {
+		return nil, err
 	}
 
-	if existing, found, err := findDuplicate(ctx, tx, m); err != nil {
-		return chat.Message{}, false, err
-	} else if found {
-		return existing, true, nil
-	}
-
-	if m.DevSeq > 0 {
-		var last int64
-		if err := tx.QueryRow(ctx,
-			`SELECT COALESCE(MAX(dev_seq), 0) FROM messages
-			 WHERE sender_user = $1 AND sender_device = $2 AND inc = $3 AND conv_id = $4 AND dev_seq > 0`,
-			m.SenderUser, m.SenderDevice, m.Inc, m.ConvID).Scan(&last); err != nil {
-			return chat.Message{}, false, err
+	items := make([]chat.BatchItem, len(ms))
+	rejected := chat.BatchItem{Status: chat.ItemRejected, Code: chat.RejectIDReused}
+	var write []int             // indexes of the items to insert, in batch order
+	firstOf := map[string]int{} // client id -> index of the item written for it in this batch
+	dupOf := map[int]int{}      // an in-batch repeat -> the item it repeats
+	for i, m := range ms {
+		if j, seen := firstOf[m.ClientMsgID]; seen {
+			if sameNew(ms[j], m) {
+				dupOf[i] = j
+			} else {
+				items[i] = rejected
+			}
+			continue
 		}
-		if m.DevSeq != last+1 {
-			return chat.Message{}, false, &chat.OutOfOrderError{Expect: last + 1}
+		existing, found, err := findDuplicate(ctx, tx, m)
+		switch {
+		case errors.Is(err, chat.ErrIDReused):
+			items[i] = rejected
+		case err != nil:
+			return nil, err
+		case found:
+			items[i] = chat.BatchItem{Msg: existing, Status: chat.ItemDup}
+		default:
+			firstOf[m.ClientMsgID] = i
+			write = append(write, i)
 		}
 	}
 
-	if m.Kind == proto.KindRecall {
-		if err := lockRecallable(ctx, tx, m); errors.Is(err, chat.ErrNotAllowed) {
+	if len(write) == 1 && ms[write[0]].Kind == proto.KindRecall {
+		i := write[0]
+		if err := lockRecallable(ctx, tx, ms[i]); errors.Is(err, chat.ErrNotAllowed) {
 			// A racing copy of this same recall may have committed while we waited on the
 			// lock; this fresh statement sees it, and that is a duplicate ACK, not a refusal.
-			if existing, found, derr := findDuplicate(ctx, tx, m); derr != nil {
-				return chat.Message{}, false, derr
-			} else if found {
-				return existing, true, nil
+			existing, found, derr := findDuplicate(ctx, tx, ms[i])
+			switch {
+			case errors.Is(derr, chat.ErrIDReused):
+				items[i] = rejected
+			case derr != nil:
+				return nil, derr
+			case found:
+				items[i] = chat.BatchItem{Msg: existing, Status: chat.ItemDup}
+			default:
+				items[i] = chat.BatchItem{Status: chat.ItemRejected, Code: chat.RejectNotAllowed}
 			}
-			return chat.Message{}, false, err
+			return items, nil // nothing to write: roll back
 		} else if err != nil {
-			return chat.Message{}, false, err
+			return nil, err
 		}
+	}
+	if len(write) == 0 {
+		return items, nil
 	}
 
 	tag, err := tx.Exec(ctx,
 		`UPDATE partition_epoch SET epoch = $2 WHERE partition = $1 AND epoch <= $2`,
-		m.Partition, m.Epoch)
+		first.Partition, first.Epoch)
 	if err != nil {
-		return chat.Message{}, false, err
+		return nil, err
 	}
 	if tag.RowsAffected() == 0 {
-		return chat.Message{}, false, conversation.ErrFenced
+		return nil, conversation.ErrFenced
 	}
 
+	for k, i := range write {
+		m := ms[i]
+		m.ServerID = first.ServerID + int64(k)
+		out, err := s.insertMessage(ctx, tx, m)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "messages_recall_once" {
+			// Only a recall can hit it, and a recall is alone: refuse it and write nothing.
+			items[i] = chat.BatchItem{Status: chat.ItemRejected, Code: chat.RejectNotAllowed}
+			return items, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		items[i] = chat.BatchItem{Msg: out, Status: chat.ItemOK}
+	}
+
+	// Hold the conversation row (FOR SHARE) from the member read to COMMIT, so a membership change
+	// can't land in between: AddMember's admit trigger and RemoveMember take it FOR UPDATE, so they
+	// wait for this send (and the join point they record sees it) or this read waits for them.
+	// Sends share it, so they don't wait on each other.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM conversations WHERE conv_id = $1 FOR SHARE`, first.ConvID); err != nil {
+		return nil, err
+	}
+	members, err := activeMembers(ctx, tx, first.ConvID)
+	if err != nil {
+		return nil, err
+	}
+	if s.afterMembers != nil {
+		if err := s.afterMembers(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	n := len(write)
+	last := first.ServerID + int64(n-1)
+	ends, err := appendUpdates(ctx, tx, updateKindOf(first.Kind), first.ConvID, last, members, n)
+	if err != nil {
+		return nil, err
+	}
+	for k, i := range write {
+		items[i].Msg.Pts = make(map[string]chat.UserPts, len(ends))
+		for u, e := range ends {
+			items[i].Msg.Pts[u] = chat.UserPts{Pts: e.Pts - int64(n-1-k), PtsCount: 1}
+		}
+	}
+	for i, j := range dupOf {
+		items[i] = chat.BatchItem{Msg: items[j].Msg, Status: chat.ItemDup}
+		items[i].Msg.Pts = maps.Clone(items[j].Msg.Pts)
+	}
+	if s.beforeCommit != nil {
+		if err := s.beforeCommit(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	return items, tx.Commit(ctx)
+}
+
+// insertMessage writes one message of a batch at m.ServerID (steps 3-4 of AppendBatch): the row,
+// a recall's blank + audit, its message_created event, its outbox row and the optional notify.
+func (s *Messages) insertMessage(ctx context.Context, tx pgx.Tx, m chat.NewMessage) (chat.Message, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
-		return chat.Message{}, false, err
+		return chat.Message{}, err
 	}
 	// media_id is copied out of the attachment into its own column so CanReadMedia can find
 	// "messages that reference this file" through an index (ZL-M3).
@@ -186,7 +295,7 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 	}
 	encoded, err := attachmentJSON(m.Attachment)
 	if err != nil {
-		return chat.Message{}, false, err
+		return chat.Message{}, err
 	}
 	var attachment any // a nil interface is a NULL column
 	if encoded != nil {
@@ -194,73 +303,56 @@ func (s *Messages) Append(ctx context.Context, m chat.NewMessage) (chat.Message,
 	}
 	out, err := scanMessage(tx.QueryRow(ctx,
 		`INSERT INTO messages (conv_id, server_id, server_msg_id, sender_user, sender_device,
-		                       client_msg_id, body, epoch, dev_seq, inc, media_id, attachment, kind, ref_seq, sealed)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		                       client_msg_id, body, epoch, media_id, attachment, kind, ref_seq, sealed)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		 RETURNING `+msgColumns,
-		m.ConvID, m.ServerID, id, m.SenderUser, m.SenderDevice, m.ClientMsgID, m.Body, m.Epoch, m.DevSeq, m.Inc,
+		m.ConvID, m.ServerID, id, m.SenderUser, m.SenderDevice, m.ClientMsgID, m.Body, m.Epoch,
 		mediaID, attachment, storedKind(m.Kind), refSeq, m.Sealed))
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.ConstraintName == "messages_recall_once" {
-		return chat.Message{}, false, chat.ErrNotAllowed
-	}
 	if err != nil {
-		return chat.Message{}, false, err
+		return chat.Message{}, err
 	}
 	if m.Kind == proto.KindRecall {
 		if err := blankRecalled(ctx, tx, m); err != nil {
-			return chat.Message{}, false, err
+			return chat.Message{}, err
 		}
 		// ZL-M7 A8: the recall's audit record commits or rolls back with the recall. Lock order
 		// is partition row (above) then the audit lock, and nothing holding the audit lock ever
 		// waits for a partition row, so the two can't deadlock.
 		if err := appendAudit(ctx, tx, appaudit.Event{ActorUser: m.SenderUser, ActorDevice: m.SenderDevice,
 			Action: "message.recall", Object: recallObject(m.ConvID, m.RefSeq), Outcome: "allow"}); err != nil {
-			return chat.Message{}, false, err
+			return chat.Message{}, err
 		}
 	}
 	if out.EventSeq, err = appendCreatedEvent(ctx, tx, m); err != nil {
-		return chat.Message{}, false, err
+		return chat.Message{}, err
 	}
 	// The outbox row is keyed by the event, not the message (ZL-M9): a later reaction on this
 	// message gets its own row instead of colliding with this one.
 	if _, err := tx.Exec(ctx, `INSERT INTO outbox (conv_id, server_id, event_seq) VALUES ($1, $2, $3)`,
 		m.ConvID, m.ServerID, out.EventSeq); err != nil {
-		return chat.Message{}, false, err
+		return chat.Message{}, err
 	}
 	// Wake every core's sweeper (ZL-M2b). Postgres queues the notification inside the
-	// transaction and delivers it only on COMMIT, so a rolled-back message wakes nobody.
+	// transaction and delivers it only on COMMIT, so a rolled-back batch wakes nobody.
 	if !s.SkipNotify {
 		payload := strconv.FormatInt(m.ConvID, 10) + ":" + strconv.FormatInt(out.EventSeq, 10)
 		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, OutboxChannel, payload); err != nil {
-			return chat.Message{}, false, err
+			return chat.Message{}, err
 		}
 	}
-	// Hold the conversation row (FOR SHARE) from the member read to COMMIT, so a membership change
-	// can't land in between: AddMember's admit trigger and RemoveMember take it FOR UPDATE, so they
-	// wait for this send (and the join point they record sees it) or this read waits for them.
-	// Sends share it, so they don't wait on each other. (The message insert's FK check already
-	// holds a KEY SHARE on it; this makes the rule explicit rather than a side effect.)
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM conversations WHERE conv_id = $1 FOR SHARE`, m.ConvID); err != nil {
-		return chat.Message{}, false, err
+	return out, nil
+}
+
+// sameNew reports whether two messages of one batch carry the same content (the in-batch twin
+// of sameContent): a repeated id with it is a dup, with other content a reused id.
+func sameNew(a, b chat.NewMessage) bool {
+	if a.Body != b.Body || a.Kind != b.Kind || a.RefSeq != b.RefSeq || !bytes.Equal(a.Sealed, b.Sealed) {
+		return false
 	}
-	members, err := activeMembers(ctx, tx, m.ConvID)
-	if err != nil {
-		return chat.Message{}, false, err
+	if (a.Attachment == nil) != (b.Attachment == nil) {
+		return false
 	}
-	if s.afterMembers != nil {
-		if err := s.afterMembers(ctx, tx); err != nil {
-			return chat.Message{}, false, err
-		}
-	}
-	if out.Pts, err = appendUpdates(ctx, tx, updateKindOf(m.Kind), m.ConvID, m.ServerID, members, 1); err != nil {
-		return chat.Message{}, false, err
-	}
-	if s.beforeCommit != nil {
-		if err := s.beforeCommit(ctx, tx); err != nil {
-			return chat.Message{}, false, err
-		}
-	}
-	return out, false, tx.Commit(ctx)
+	return a.Attachment == nil || a.Attachment.MediaID == b.Attachment.MediaID
 }
 
 // sameContent reports whether a retry carries what the stored message was sent with (spec §10

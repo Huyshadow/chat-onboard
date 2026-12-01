@@ -94,12 +94,26 @@ func appendUpdates(ctx context.Context, tx pgx.Tx, kind string, conv, serverID i
 	return out, rows.Err()
 }
 
-// writtenUpdates (in a duplicate SEND's tx, or on the pool for the outbox sweeper) reads back the per-user pts one write left in the log, found by
-// (conv_id, server_id, kind). A duplicate SEND returns them, so the retry's ACK carries the same
-// pts as the first. Rows already pruned are simply missing.
+// rangeCovers is the SQL test "row u's range holds the message at server_id sid" (spec §10 F2b):
+// a row of pts_count n at server_id end covers the n messages (end − n, end], one pts each. The
+// extra `u.server_id < sid + MaxBatch` bound adds nothing to the answer (no range is longer than
+// a batch) but lets the (conv_id, server_id, kind) index scan a short span instead of every
+// later row of the conversation.
+const rangeCovers = `u.server_id >= %[1]s AND u.server_id < %[1]s + %[2]d AND u.server_id - u.pts_count < %[1]s`
+
+// ptsOfMessage is where the message at sid sits inside a range row: one pts, count 1.
+func ptsOfMessage(rowPts, rowServerID, sid int64) chat.UserPts {
+	return chat.UserPts{Pts: rowPts - (rowServerID - sid), PtsCount: 1}
+}
+
+// writtenUpdates (in a duplicate SEND's tx) reads back the per-user pts one message left in the
+// log: the row of (conv_id, kind) whose range covers its server_id, narrowed to this message's own
+// pts (count 1). A duplicate SEND returns them, so the retry's ACK carries the same pts as the
+// first, also for one message of a batch. Rows already pruned are simply missing.
 func writtenUpdates(ctx context.Context, tx querier, kind string, conv, serverID int64) (map[string]chat.UserPts, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT user_id, pts, pts_count FROM user_updates WHERE conv_id = $1 AND server_id = $2 AND kind = $3`,
+		`SELECT u.user_id, u.pts, u.server_id FROM user_updates u
+		  WHERE u.conv_id = $1 AND u.kind = $3 AND `+fmt.Sprintf(rangeCovers, "$2::bigint", chat.MaxBatch),
 		conv, serverID, kind)
 	if err != nil {
 		return nil, err
@@ -108,11 +122,11 @@ func writtenUpdates(ctx context.Context, tx querier, kind string, conv, serverID
 	out := map[string]chat.UserPts{}
 	for rows.Next() {
 		var u string
-		var p chat.UserPts
-		if err := rows.Scan(&u, &p.Pts, &p.PtsCount); err != nil {
+		var pts, end int64
+		if err := rows.Scan(&u, &pts, &end); err != nil {
 			return nil, err
 		}
-		out[u] = p
+		out[u] = ptsOfMessage(pts, end, serverID)
 	}
 	return out, rows.Err()
 }
@@ -141,9 +155,9 @@ func writtenUpdatesMany(ctx context.Context, q querier, keys []updateKey) (map[u
 		convs[i], ids[i], kinds[i] = k.conv, k.serverID, k.kind
 	}
 	rows, err := q.Query(ctx,
-		`SELECT u.conv_id, u.server_id, u.kind, u.user_id, u.pts, u.pts_count
+		`SELECT k.conv_id, k.server_id, k.kind, u.user_id, u.pts, u.server_id
 		   FROM unnest($1::bigint[], $2::bigint[], $3::text[]) AS k(conv_id, server_id, kind)
-		   JOIN user_updates u ON u.conv_id = k.conv_id AND u.server_id = k.server_id AND u.kind = k.kind`,
+		   JOIN user_updates u ON u.conv_id = k.conv_id AND u.kind = k.kind AND `+fmt.Sprintf(rangeCovers, "k.server_id", chat.MaxBatch),
 		convs, ids, kinds)
 	if err != nil {
 		return nil, err
@@ -152,14 +166,14 @@ func writtenUpdatesMany(ctx context.Context, q querier, keys []updateKey) (map[u
 	for rows.Next() {
 		var k updateKey
 		var user string
-		var p chat.UserPts
-		if err := rows.Scan(&k.conv, &k.serverID, &k.kind, &user, &p.Pts, &p.PtsCount); err != nil {
+		var pts, end int64
+		if err := rows.Scan(&k.conv, &k.serverID, &k.kind, &user, &pts, &end); err != nil {
 			return nil, err
 		}
 		if out[k] == nil {
 			out[k] = map[string]chat.UserPts{}
 		}
-		out[k][user] = p
+		out[k][user] = ptsOfMessage(pts, end, k.serverID)
 	}
 	return out, rows.Err()
 }
@@ -327,11 +341,37 @@ func (p *Pool) Difference(ctx context.Context, user string, pts int64, limit int
 	if len(ups) > limit {
 		ups, page.More = ups[:limit], true
 	}
+	// A SEND_BATCH range row becomes one update per message (Ruling R1), and the updates at or
+	// below pts go: a page that stopped inside a range resumes at its next message.
+	if ups = expandRanges(ups, pts); len(ups) > limit {
+		ups, page.More = ups[:limit], true
+	}
 	if err := joinUpdates(ctx, tx, ups); err != nil {
 		return chat.DifferencePage{}, err
 	}
 	page.Updates = ups
 	return page, tx.Commit(ctx)
+}
+
+// expandRanges turns each message/recall row of pts_count n (a SEND_BATCH, spec §10 F2b) into its
+// n messages: the one at server_id end − j has pts end − j, pts_count 1 (Ruling R1: the wire and
+// the client keep one update per message). Updates at or below after (already applied by the
+// caller) are dropped. Other kinds pass through as they are.
+func expandRanges(ups []chat.Update, after int64) []chat.Update {
+	out := make([]chat.Update, 0, len(ups))
+	for _, u := range ups {
+		if u.PtsCount <= 1 || (u.Kind != UpdateMessage && u.Kind != UpdateRecall) {
+			out = append(out, u)
+			continue
+		}
+		for j := u.PtsCount - 1; j >= 0; j-- {
+			if u.Pts-j <= after {
+				continue
+			}
+			out = append(out, chat.Update{Pts: u.Pts - j, PtsCount: 1, Kind: u.Kind, ConvID: u.ConvID, ServerID: u.ServerID - j})
+		}
+	}
+	return out
 }
 
 // convHeads lists user's active conversations with their last server_id, user's read cursor and

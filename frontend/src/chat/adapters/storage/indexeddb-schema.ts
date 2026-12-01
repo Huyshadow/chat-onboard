@@ -1,22 +1,35 @@
 // The browser chat store's IndexedDB layout. A version bump wipes the old database, no migration.
 
-import type { ConversationRecord, MemberRecord, ReactRecord, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, ReactRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
 
-export const CHAT_DB_VERSION = 5;
+export const CHAT_DB_VERSION = 6;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
-export interface OutboxRow {
-  clientMsgId: string;
+/** An unsent row's file, kept as the Blob itself until the upload is done and the row is sent. */
+export interface UnsentFile { blob: Blob; name: string; size: number; mime: string; sha256?: string; mediaId?: string }
+
+/**
+ * v6 (spec §6.2): one store for sent and unsent rows, keyed by [sender, senderDeviceId, clientMsgId] like the SQLite
+ * table. `serverId` and `serverMsgId` are absent until the row is sent, so an unsent row is not in the `byServer` index.
+ * A row whose client_msg_id the wire did not carry is keyed '~conv:server_id'.
+ */
+export interface MessageRow {
   convId: number;
+  serverId?: number;
+  serverMsgId?: string;
+  sender: string;
+  senderDeviceId: string;
+  clientMsgId: string;
+  status: UnsentStatus | 'sent';
+  /** Send fails counted so far (unsent rows). */
+  attempts?: number;
   body: string;
   ts: number;
-  state: 'uploading' | 'pending' | 'failed';
-  position: number;
-  attachment?: { blob: Blob; name: string; size: number; mime: string; sha256?: string; mediaId?: string };
-}
-
-export interface MessageRow extends StoredMessage {
+  /** A sent row's attachment. */
+  attachment?: StoredAttachment;
+  /** An unsent row's file. */
+  file?: UnsentFile;
   /**
    * v3 reaction fields, absent read as 0: the newest revision seen and the last full set's revision. A stored row's
    * `reactionRev` is NOT the wire baseline `StoredMessage.reactionRev`: the store moves that to `reactionPlayedRev`.
@@ -82,21 +95,21 @@ export interface ConvReceiptRow {
   readAt: number | null;
 }
 
-export type MetaRow =
-  | { k: 'lastClientId'; v: number }
-  | { k: 'recentRequests'; v: [string, string][] }
-  | { k: 'writerEpoch'; v: number };
+export type MetaRow = { k: 'writerEpoch'; v: number };
 
 /**
- * v5 is the v1 ERD. Any older database is wiped (every store deleted, none migrated): the server is the source of
- * truth and the client reloads through getDifference. The legacy stores (`convs`, `meta`, `reacts`) stay until the
- * engine moves to the new ones.
+ * v6 is the v1 ERD with one `messages` store for sent and unsent rows (no `outbox`, no client ids in `meta`). Any
+ * older database is wiped (every store deleted, none migrated): the server is the source of truth and the client
+ * reloads through getDifference. The legacy stores (`convs`, `meta`, `reacts`) stay until the engine moves to the new
+ * ones. IDB has no partial index: `unsent` indexes every row by [status, clientMsgId] and is read for the three unsent
+ * statuses (Ruling R9).
  */
 export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   if (oldVersion > 0) for (const name of Array.from(db.objectStoreNames)) db.deleteObjectStore(name);
-  db.createObjectStore('messages', { keyPath: ['convId', 'serverId'] });
+  const messages = db.createObjectStore('messages', { keyPath: ['sender', 'senderDeviceId', 'clientMsgId'] });
+  messages.createIndex('byServer', ['convId', 'serverId'], { unique: true });
+  messages.createIndex('unsent', ['status', 'clientMsgId']);
   db.createObjectStore('convs', { keyPath: 'convId' });
-  db.createObjectStore('outbox', { keyPath: 'clientMsgId' });
   db.createObjectStore('meta', { keyPath: 'k' });
   db.createObjectStore('conversations', { keyPath: 'convId' });
   db.createObjectStore('reacts', { keyPath: 'reactId' });

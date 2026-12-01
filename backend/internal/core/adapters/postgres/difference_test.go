@@ -54,6 +54,47 @@ func TestDifferenceLogPage(t *testing.T) {
 	}
 }
 
+// TestDifferenceExpandsRange (Ruling R1): a batch of 3 is ONE log row per member (pts_count 3), but
+// getDifference answers one update per message, pts end−2..end with pts_count 1, each with its
+// message and client_msg_id. A page that stops inside the range (limit 2) resumes at the next
+// message, never repeating one.
+func TestDifferenceExpandsRange(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7210)
+	addMembers(t, st, 7210, "alice", "df-bob")
+	sendN(t, st, 7210, 0, 1) // pts 1: a single message before the batch
+	_, err := st.AppendBatch(ctx, batchOf(7210, 2, "rg-1", "rg-2", "rg-3"))
+	must(t, err)
+	if rows := updatesOf(t, st, 7210); len(rows) != 4 || rows[3].PtsCount != 3 {
+		t.Fatalf("log rows = %+v, want one range row of 3 per member after the single message", rows)
+	}
+
+	page, err := st.Difference(ctx, "df-bob", 1, 10)
+	must(t, err)
+	if page.More || len(page.Updates) != 3 || page.Pts != 4 {
+		t.Fatalf("page = %+v, want 3 updates up to pts 4", page)
+	}
+	for i, u := range page.Updates {
+		pts, sid := int64(i+2), int64(i+2)
+		if u.Pts != pts || u.PtsCount != 1 || u.Kind != UpdateMessage || u.ServerID != sid ||
+			u.Message == nil || u.Message.ServerID != sid || u.Message.ClientMsgID != fmt.Sprint("rg-", i+1) {
+			t.Fatalf("update %d = %+v (message %+v), want pts %d, count 1, server_id %d, client id rg-%d", i, u, u.Message, pts, sid, i+1)
+		}
+	}
+
+	first, err := st.Difference(ctx, "df-bob", 0+1, 2)
+	must(t, err)
+	if !first.More || len(first.Updates) != 2 || first.Updates[1].Pts != 3 {
+		t.Fatalf("limited page = %+v, want pts 2, 3 and more", first)
+	}
+	rest, err := st.Difference(ctx, "df-bob", 3, 2)
+	must(t, err)
+	if rest.More || len(rest.Updates) != 1 || rest.Updates[0].Pts != 4 || rest.Updates[0].ServerID != 4 {
+		t.Fatalf("next page = %+v, want only pts 4 (server_id 4)", rest)
+	}
+}
+
 // TestDifferenceLogKinds: a message carries its reactions and reaction_revision (F8), a recall
 // carries its own row (kind recall, ref_seq), and a member update carries the conversation as it
 // is now with its active members and the join point (G1).

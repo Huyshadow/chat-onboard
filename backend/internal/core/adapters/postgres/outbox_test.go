@@ -384,7 +384,7 @@ func TestOutboxCompletionThresholdFlushesWithoutTick(t *testing.T) {
 	})
 }
 
-// writeSkew runs the dev_seq check-then-insert from Append in two concurrent transactions at
+// writeSkew runs a "next = MAX + 1" check-then-insert (the pre-v1 dev_seq check) in two concurrent transactions at
 // the given isolation level, on a table WITHOUT a unique index: both read MAX = 0, both insert
 // 1. It returns how many rows with n = 1 exist afterwards and the second commit's error.
 func writeSkew(t *testing.T, st fixture, iso pgx.TxIsoLevel) (int, error) {
@@ -430,11 +430,12 @@ func writeSkew(t *testing.T, st fixture, iso pgx.TxIsoLevel) (int, error) {
 }
 
 // TestWriteSkewNeedsAConstraintOrSerializable (handbook ch08 self-check 2, without the doctors):
-// "next dev_seq = MAX + 1" is check-then-act. At READ COMMITTED two devices' worth of retries
-// can both see MAX = 0 and both write 1, breaking "one message per dev_seq". Append is protected
-// twice: the partition row lock serialises Appends of one conversation, and the UNIQUE index
-// messages_dev_seq_u is the backstop. SERIALIZABLE would catch it too, by aborting one
-// transaction with SQLSTATE 40001, which the caller must then retry.
+// "next = MAX + 1" is check-then-act. At READ COMMITTED two devices' worth of retries can both
+// see MAX = 0 and both write 1. Append's own counter (server_id) is protected twice: the
+// partition row lock serialises Appends of one conversation, and the (conv_id, server_id) primary
+// key is the backstop. SERIALIZABLE would catch it too, by aborting one transaction with
+// SQLSTATE 40001, which the caller must then retry. (v1/2 dropped the per-device dev_seq that
+// this test was first written for; the anomaly it demonstrates is unchanged.)
 func TestWriteSkewNeedsAConstraintOrSerializable(t *testing.T) {
 	st := open(t)
 	if dup, err := writeSkew(t, st, pgx.ReadCommitted); err != nil || dup != 2 {
@@ -496,10 +497,6 @@ func TestHotQueriesUseTheirIndex(t *testing.T) {
 		{"dedupe (findDuplicate)", "messages_dedupe",
 			`SELECT ` + msgColumns + ` FROM messages WHERE sender_user = $1 AND sender_device = $2 AND client_msg_id = $3`,
 			[]any{"alice", "phone", "x"}},
-		{"dev_seq order check", "messages_dev_seq_u",
-			`SELECT COALESCE(MAX(dev_seq), 0) FROM messages
-			 WHERE sender_user = $1 AND sender_device = $2 AND inc = $3 AND conv_id = $4 AND dev_seq > 0`,
-			[]any{"alice", "phone", "i", int64(1)}},
 		{"sweeper claim (ClaimStale)", "outbox_next_try",
 			`SELECT conv_id, server_id FROM outbox WHERE next_try <= now() ORDER BY next_try LIMIT 10`, nil},
 	}

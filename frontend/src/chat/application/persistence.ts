@@ -1,4 +1,56 @@
-import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConvState, OutboxAttachment, StoredMessage, UnsentRow, UnsentStatus, WriteOp } from '@shared/domain/chat-domain';
+
+/**
+ * The engine's in-memory copy of one unsent row, until the engine moves to the send queue (v1/2 Task 7). The store keeps
+ * it in `messages` as an `UnsentRow` (`state` is the row's `status`); `toUnsentRow` / `fromUnsentRow` convert.
+ */
+export interface OutboxEntry {
+  clientMsgId: string;
+  convId: number;
+  body: string;
+  ts: number;
+  state: UnsentStatus;
+  attempts?: number;
+  attachment?: OutboxAttachment;
+}
+
+/**
+ * v1 ERD (schema v8): sent and unsent rows share the one `messages` table. `writeBatch` is one transaction;
+ * `loadUnsent` lists my rows that are not sent, by client_msg_id (numeric: same-length decimal ids);
+ * `maxClientMsgId` is the highest id a device used, sent or not ('' when none).
+ */
+export interface UnsentStorage {
+  writeBatch(ops: WriteOp[]): Promise<void>;
+  loadUnsent(): Promise<UnsentRow[]>;
+  maxClientMsgId(device: string): Promise<string>;
+}
+
+/** Ids from the clock are decimal and grow in length: shorter first, then by text. */
+export const byClientMsgId = (a: string, b: string): number => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+
+export const fromUnsentRow = ({ status, attempts, ...rest }: UnsentRow): OutboxEntry => ({
+  ...rest, state: status, ...(attempts > 0 && { attempts }), ...(rest.attachment && { attachment: { ...rest.attachment } }),
+});
+
+export const toUnsentRow = ({ state, attempts = 0, ...rest }: OutboxEntry): UnsentRow => ({
+  ...rest, status: state, attempts, ...(rest.attachment && { attachment: { ...rest.attachment } }),
+});
+
+/**
+ * Until the engine has its writer queue (Task 5/7) it saves whole snapshots: the ops that bring the stored unsent rows
+ * from `before` (what the last committed save wrote) to `after`. A row that left the outbox is deleted only while it is
+ * still unsent; one an ACK made sent stays.
+ */
+export function outboxOps(before: Map<string, OutboxEntry>, after: Map<string, OutboxEntry>): WriteOp[] {
+  const ops: WriteOp[] = [];
+  for (const [id, entry] of after) {
+    const old = before.get(id);
+    if (!old || JSON.stringify(old) !== JSON.stringify(entry)) ops.push({ op: 'saveUnsent', row: toUnsentRow(entry) });
+    if (old && (old.attempts ?? 0) !== (entry.attempts ?? 0)) ops.push({ op: 'setAttempts', clientMsgId: id, attempts: entry.attempts ?? 0 });
+  }
+  for (const id of before.keys()) if (!after.has(id)) ops.push({ op: 'deleteUnsent', clientMsgId: id });
+  return ops;
+}
 
 export interface PersistenceSnapshot {
   convs: Map<number, ConvState>;

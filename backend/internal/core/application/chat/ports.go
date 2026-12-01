@@ -12,7 +12,9 @@ import (
 // satisfies it; the Sequencer never sees a transaction, a pool or an SQL type.
 type MessageAppender interface {
 	MaxSeq(ctx context.Context, convID int64) (int64, error)
-	Append(ctx context.Context, m chat.NewMessage) (chat.Message, bool, error) // bool = duplicate
+	// AppendBatch saves a batch in one transaction: the items it writes get contiguous server_ids
+	// from ms[0].ServerID, and every member one pts range (spec §10 F2b). One BatchItem per message.
+	AppendBatch(ctx context.Context, ms []chat.NewMessage) ([]chat.BatchItem, error)
 }
 
 // Membership answers "may this user read and write this conversation?". The Postgres adapter and
@@ -45,15 +47,16 @@ type PartitionEpochs interface {
 	PartitionEpoch(ctx context.Context, p int) (int64, error)
 }
 
-// Forwarder sends a SEND to the core that owns the partition and returns that core's answer.
+// Forwarder sends a SEND_BATCH to the core that owns the partition and returns that core's answer.
 type Forwarder interface {
-	Send(ctx context.Context, owner conversation.Owner, cmd SendCommand) (SendResult, error)
+	SendBatch(ctx context.Context, owner conversation.Owner, cmd SendBatchCommand) (SendBatchResult, error)
 }
 
-// DeliveryScheduler starts delivery of a committed message. It must not tie delivery to the
-// caller's context: the caller may hang up the moment it has its ACK.
+// DeliveryScheduler starts delivery of committed messages. It must not tie delivery to the
+// caller's context: the caller may hang up the moment it has its ACK. The messages of one call
+// are delivered in the given order (a batch's pts order), one after another.
 type DeliveryScheduler interface {
-	Schedule(ctx context.Context, m chat.Message)
+	Schedule(ctx context.Context, ms ...chat.Message)
 }
 
 // MessageReader reads a page of the Conversation Log. The primary and the read replica both

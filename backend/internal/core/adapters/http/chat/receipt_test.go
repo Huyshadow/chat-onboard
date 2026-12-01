@@ -57,7 +57,7 @@ func TestReceiptGoesOnlyToSenders(t *testing.T) {
 	must(t, e.reg.Register(ctx, "alice", "pc", "cs-a"))
 	must(t, e.reg.Register(ctx, "bob", "pc", "cs-b"))
 	toAlice, toBob := subscribe(t, e, "cs-a"), subscribe(t, e, "cs-b")
-	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "a-1", Body: "hi all"}, nil)
+	postSend(t, srv.URL, "alice", "phone", 2, proto.SendItem{ClientMsgID: "a-1", Body: "hi all"}, nil)
 
 	if code := post(t, srv.URL, "/read", "carol", "pc", proto.ReadMsg{ConvID: 2, UpToSeq: 1}, nil); code != http.StatusNoContent {
 		t.Fatalf("read status %d", code)
@@ -91,7 +91,7 @@ func TestReceiptGoesOnlyToSenders(t *testing.T) {
 func TestReceiptCursorClamped(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
-	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "a-1", Body: "hi"}, nil)
+	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "a-1", Body: "hi"}, nil)
 	post(t, srv.URL, "/delivered", "bob", "pc", proto.DeliveredMsg{ConvID: 1, UpToSeq: 1e18}, nil)
 	_, page := e.history(t, "alice", 1)
 	if len(page.Receipts) != 1 || page.Receipts[0].DeliveredSeq != 1 {
@@ -110,7 +110,7 @@ func TestReceiptSendersLoadedOncePerRange(t *testing.T) {
 	srv, _ := e.startCore(t, "core-1")
 	must(t, e.reg.Register(ctx, "alice", "pc", "cs-a"))
 	toAlice := subscribe(t, e, "cs-a")
-	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 2, ClientMsgID: "once-1", Body: "hi all"}, nil)
+	postSend(t, srv.URL, "alice", "phone", 2, proto.SendItem{ClientMsgID: "once-1", Body: "hi all"}, nil)
 	before := metrics.ReceiptSenderLoads.Value()
 	for _, reader := range []string{"bob", "carol"} {
 		for _, dev := range []string{"pc", "phone", "tablet", "watch", "web"} {
@@ -159,7 +159,7 @@ func TestSyncReceiptsFallBackToPostgres(t *testing.T) {
 	resetBobCursors(t, e)
 	flusher := appchat.NewCursorFlusher(e.st, time.Hour) // only the explicit Flush below writes
 	srv, _, _ := e.startCoreConf(t, "core-1", func(c *corewire.Config) { c.Cursors = flusher })
-	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "fb-1", Body: "hi"}, nil)
+	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "fb-1", Body: "hi"}, nil)
 	if code := post(t, srv.URL, "/read", "bob", "pc", proto.ReadMsg{ConvID: 1, UpToSeq: 1}, nil); code != http.StatusNoContent {
 		t.Fatalf("read status %d", code)
 	}

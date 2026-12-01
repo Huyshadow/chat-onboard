@@ -1,5 +1,6 @@
 import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserChatAccess } from './chat-access';
+import { createPageSubmission, type PageMessage } from './message-submission';
 
 export type BrowserAction =
   | { type: 'configure'; user: string }
@@ -38,7 +39,6 @@ export interface BrowserChatDeps {
   access: BrowserChatAccess;
   signedOut: ChatViewSnapshot;
   publish(view: BrowserChatView): void;
-  newRequestKey(): string;
   /** The conversations the account directory lists: one the worker has not heard of yet (a new chat) is still real. */
   directoryIds(): ReadonlySet<number>;
   initialSelected?: number;
@@ -71,10 +71,30 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   // Bumped by every action and every selection: a poll that began earlier must not replace the newer state.
   let epoch = 0;
   let disposed = false;
-  // An uncertain send (a timeout) may still have gone through; retrying the same text reuses its key.
-  let sendKey: { convId: number; body: string; requestKey: string } | null = null;
-  // The same for a file: retrying the same pick (the same File object) reuses its key, so a retry after a timeout cannot queue it twice.
-  let fileKey: { convId: number; body: string; file: File; requestKey: string } | null = null;
+  // An uncertain send (a timeout) may still have gone through; retrying the same text reuses its client_msg_id.
+  let unconfirmed: PageMessage<never> | null = null;
+  // The same for a file: retrying the same pick (the same File object) reuses its id, so a retry after a timeout cannot queue it twice.
+  let fileKey: { convId: number; body: string; file: File; clientMsgId: string; ts: number } | null = null;
+  // v1/2: the page mints client_msg_id (R13: one clock per page), armed by the Worker's ENGINE_READY.
+  const sender = createPageSubmission<ChatViewSnapshot>({
+    dispatch: (m) => {
+      minted.set(m.clientMsgId, m.key);
+      handed.set(m.key, m);
+      return deps.access.action({ type: 'send', convId: m.convId, body: m.body, clientMsgId: m.clientMsgId, ts: m.ts, ...(m.held && { held: true }) }, selected);
+    },
+  });
+  // Page-minted id → the key of the bubble drawn for it, so the Worker's row takes that bubble's place.
+  const minted = new Map<string, string>();
+  // Bubble key → what was handed to the Worker under it, until the Worker answers (a failure keeps it for a retry).
+  const handed = new Map<string, PageMessage<never>>();
+  const stopEngine = deps.access.onEngine
+    ? deps.access.onEngine((e) => {
+      if (e.type === 'ready') sender.engineReady(e);
+      else if (e.type === 'gone') sender.engineGone();
+      else sender.sendState(e.convId, e.pending);
+    })
+    // A bridge without an engine to hear from (the scripts' HTTP session): the page's clock starts from 0.
+    : (sender.engineReady({ last: 0, serverOffset: 0, unsent: [] }), undefined);
   let progress: ReadonlyMap<string, BrowserUploadProgress> = new Map();
   // Text sends drawn the moment Send is pressed, while the Worker saves and sends them (proposal, send flow: draw, save
   // and SEND at once). Each stays until the page holds the Worker's row with its request key, which then takes its
@@ -82,11 +102,13 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   // and the row came back as a new node (the flicker on every send).
   let drawn: ChatViewMessage[] = [];
 
-  const arrived = () => new Set(snapshot.messages.map((m) => m.requestKey).filter((k) => k !== undefined));
+  const arrived = () => new Set(snapshot.messages.map((m) => minted.get(m.key)).filter((k) => k !== undefined));
   const shown = () => {
     const keys = arrived();
     const waiting = drawn.filter((d) => !keys.has(d.requestKey!));
-    return waiting.length > 0 ? { ...snapshot, messages: [...snapshot.messages, ...waiting] } : snapshot;
+    // A row the Worker holds for a bubble drawn here keeps that bubble's React key (no flicker on send).
+    const messages = keys.size > 0 ? snapshot.messages.map((m) => { const k = minted.get(m.key); return k === undefined ? m : { ...m, requestKey: k }; }) : snapshot.messages;
+    return waiting.length > 0 || messages !== snapshot.messages ? { ...snapshot, messages: [...messages, ...waiting] } : snapshot;
   };
   // Chats whose server said nothing older is left; and the "Load older" in flight.
   const olderDone = new Set<number>();
@@ -130,6 +152,53 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     progress = next;
     publish();
   });
+
+  /** Not serialized behind other actions: the page mints ids in the order Send is pressed (v1/2), so a burst queues in order. */
+  async function send(body: string): Promise<boolean> {
+    if (selected === undefined || disposed) return false;
+    const convId = selected;
+    const again = unconfirmed?.convId === convId && unconfirmed.body === body ? unconfirmed : null;
+    unconfirmed = null;
+    let key: string;
+    let done: Promise<{ message: PageMessage<never>; result: ChatViewSnapshot }>;
+    if (again) {
+      key = again.key;
+      done = sender.resend(again).then((result) => ({ message: again, result }));
+    } else {
+      const submitted = sender.submit({ convId, body });
+      // R5: refused before an id is minted. No bubble; the caller puts the text back.
+      if (!submitted.ok) {
+        error = message(new Error('E_SEND_TOO_FAST'), 'Chat request failed.');
+        publish();
+        return false;
+      }
+      key = submitted.key;
+      done = submitted.done;
+    }
+    error = null;
+    // Drawn the moment Send is pressed, before ENGINE_READY too (then held without an id).
+    drawn = [...drawn.filter((d) => d.requestKey !== key), { key: `l:${key}`, requestKey: key, convId, seq: null, sender: snapshot.user ?? '', body, ts: Date.now(), state: 'pending', attachment: null }];
+    epoch++;
+    publish();
+    try {
+      const { result } = await done;
+      handed.delete(key);
+      if (disposed) return false;
+      apply(result);
+      outage = null;
+      return true;
+    } catch (err) {
+      if (disposed) return false;
+      error = message(err, 'Chat request failed.');
+      // Not admitted: its bubble goes; Send again with the same text reuses the id it was handed under.
+      drawn = drawn.filter((d) => d.requestKey !== key);
+      unconfirmed = handed.get(key) ?? null;
+      handed.delete(key);
+      return false;
+    } finally {
+      if (!disposed) publish();
+    }
+  }
 
   return {
     async poll() {
@@ -178,20 +247,21 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
           return false;
         }
       }
+      if (action.type === 'send') return send(action.body);
       if (working) return false;
       let wire: ChatViewAction;
-      if (action.type === 'send') {
-        if (selected === undefined) return false;
-        if (!sendKey || sendKey.convId !== selected || sendKey.body !== action.body) sendKey = { convId: selected, body: action.body, requestKey: deps.newRequestKey() };
-        wire = { type: 'send', ...sendKey };
-        const { requestKey } = sendKey;
-        drawn = [...drawn.filter((d) => d.requestKey !== requestKey), { key: `l:${requestKey}`, requestKey, convId: selected, seq: null, sender: snapshot.user ?? '', body: action.body, ts: Date.now(), state: 'pending', attachment: null }];
-      } else if (action.type === 'sendFile') {
+      if (action.type === 'sendFile') {
         if (selected === undefined) return false;
         if (!fileKey || fileKey.convId !== selected || fileKey.body !== action.body || fileKey.file !== action.file) {
-          fileKey = { convId: selected, body: action.body, file: action.file, requestKey: deps.newRequestKey() };
+          const reserved = sender.reserve(selected);
+          if (!reserved.ok) {
+            error = message(new Error(reserved.reason === 'too_fast' ? 'E_SEND_TOO_FAST' : 'E_CHAT_UNAVAILABLE'), 'Chat request failed.');
+            publish();
+            return false;
+          }
+          fileKey = { convId: selected, body: action.body, file: action.file, clientMsgId: reserved.clientMsgId, ts: reserved.ts };
         }
-        wire = { type: 'sendFile', convId: fileKey.convId, body: fileKey.body, requestKey: fileKey.requestKey, file: fileKey.file };
+        wire = { type: 'sendFile', convId: fileKey.convId, body: fileKey.body, clientMsgId: fileKey.clientMsgId, ts: fileKey.ts, file: fileKey.file };
       } else wire = action;
       working = true;
       epoch++;
@@ -203,17 +273,11 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         if (disposed) return false;
         apply(next);
         outage = null;
-        if (action.type === 'signOut' || action.type === 'configure' || action.type === 'send') sendKey = null;
-        if (action.type === 'signOut' || action.type === 'configure') { drawn = []; olderDone.clear(); }
+        if (action.type === 'signOut' || action.type === 'configure') { unconfirmed = null; drawn = []; minted.clear(); olderDone.clear(); }
         if (action.type === 'signOut' || action.type === 'configure' || action.type === 'sendFile') fileKey = null;
         return true;
       } catch (err) {
         if (!disposed) error = message(err, 'Chat request failed.');
-        // A refused send was not saved: its bubble goes.
-        if (wire.type === 'send') {
-          const { requestKey } = wire;
-          drawn = drawn.filter((d) => d.requestKey !== requestKey);
-        }
         return false;
       } finally {
         working = false;
@@ -248,7 +312,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     },
     selectConversation(convId) {
       selected = convId;
-      sendKey = null;
+      unconfirmed = null;
       fileKey = null;
       // A poll already in flight asked for the previous conversation; its answer must not replace this one.
       epoch++;
@@ -257,6 +321,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
     dispose() {
       disposed = true;
       stopProgress?.();
+      stopEngine?.();
     },
   };
 }

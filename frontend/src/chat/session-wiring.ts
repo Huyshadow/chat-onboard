@@ -1,8 +1,6 @@
 import type { Logger } from '../platform/logger';
 import { createChatClientCore, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
-import { createClientIdClock } from './application/client-id';
-import { createMessageSubmission, type MessageSubmission } from './application/message-submission';
 import { createEngine, type Engine } from './adapters/server/engine';
 import type { ReactsChange } from './application/frame-contract';
 import type { ReactRecord } from '../shared/domain/chat-domain';
@@ -10,8 +8,8 @@ import { createSessionFrames } from './frames-wiring';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionOpenUnavailable } from './application/session';
 import type { SessionIdentity, SessionResources } from './application/session-ports';
-import { RECENT_REQUESTS } from '../shared/limits';
-import { createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
+import { MAX_DAL_UNSENT } from '../shared/limits';
+import { byClientMsgId, createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
 import type { SyncStorage } from './application/sync-storage';
 import type { DifferencePort } from './application/chat-engine';
 import { createDifferenceClient } from './adapters/server/difference-api';
@@ -22,6 +20,8 @@ import type { UploadCoordinationDeps, UploadManager } from './adapters/media/upl
 /** The only thing the wiring does to a session's source registry; each composition root owns the rest. */
 /** After too_far, how many of the most recent chats (by snapshot head) get their newest page without being opened. */
 export const PREFETCH_CHATS = 20;
+/** Ruling R11: ENGINE_READY waits this long for HELLO_OK, then goes with the DB's `last` and the saved offset. */
+export const READY_WAIT_MS = 2_000;
 
 export interface SourceRegistry {
   clear(): void;
@@ -152,16 +152,14 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     }
     const restored = await persistence.load();
     const [pts, syncedIds, receipts] = await Promise.all([persistence.loadPts(), persistence.loadSyncedIds(), persistence.loadReceipts()]);
-    const held = [...restored.outbox.keys(), ...restored.ids.recent.values()].map(Number).filter(Number.isSafeInteger);
+    const held = [...restored.outbox.keys()].map(Number).filter(Number.isSafeInteger);
     restored.ids.last = Math.max(restored.ids.last, ...held);
     const { ids } = restored;
     const { user, device, servers } = identity;
     const conn: Connection = { state: 'offline', node: null, mediaBase: null };
-    const clock = createClientIdClock({ now, last: ids.last });
     let current: Session | null = null;
     let client: ChatClient | null = null;
     let applicationEngine: Engine | null = null;
-    let submission: MessageSubmission | null = null;
     let signedOut = false;
     // The client and an upload refused with 401 can both report the end of the session; the host hears it once.
     const signOut = () => {
@@ -182,13 +180,22 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
     // After a too_far snapshot: the chats whose newest page loads once catch-up is done.
     let prefetchOwed: number[] | null = null;
+    // ENGINE_READY waits for the first HELLO_OK of this engine, at most READY_WAIT_MS (R11).
+    const firstHello = (() => {
+      let resolve!: (h: { serverTs: number; lastClientMsgId?: string } | null) => void;
+      const promise = new Promise<{ serverTs: number; lastClientMsgId?: string } | null>((r) => { resolve = r; });
+      return { promise, resolve };
+    })();
     const engine = createEngine(
       {
         user,
+        device,
         isCurrent,
         send: (type, payload) => client?.send(type, payload),
         persistState: saveApplicationState,
-        observeServerTs: (ts) => submission?.observeServerTs(ts),
+        hello: (h) => firstHello.resolve(h),
+        // Per chat, for the Page's ≥ 50 rule (R5) and the v1/6 send state.
+        sendState: (convId, { pending, sendState }) => deps.post({ type: 'sendState', convId, pending, sendState }),
         stage: (entry, stage, fields) => deps.log.info('chat.send_stage', { clientMsgId: entry.clientMsgId, stage, ...fields }),
         schedule,
         now,
@@ -260,13 +267,6 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     });
     for (const convId of restored.convs.keys()) frames.addConversation(convId);
     frames.attach(engine);
-    const messageSubmission = createMessageSubmission({
-      clock,
-      ids,
-      recentLimit: RECENT_REQUESTS,
-      queue: (entry, refused) => engine.queueSend(entry, refused),
-    });
-    submission = messageSubmission;
     const uploads: Uploads = media
       ? media.wiring.createUploads({
           user,
@@ -308,21 +308,44 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       },
       onProtocolError: (reason) => deps.log.warn('chat.protocol_error', { reason }),
     });
+    /** ENGINE_READY (spec §6.3): the Page arms its id clock with it and sends what it held, after these rows. */
+    async function postEngineReady() {
+      const saved = await persistence.loadServerOffset().catch(() => 0);
+      const cancel = schedule(() => firstHello.resolve(null), READY_WAIT_MS);
+      const hello = await firstHello.promise;
+      cancel();
+      if (!isCurrent()) return;
+      const serverLast = Number(hello?.lastClientMsgId);
+      const serverOffset = hello && hello.serverTs > 0 ? hello.serverTs - now() : saved;
+      // F3: max(DB, HELLO_OK.last_client_msg_id). Offline (R11): max(DB, now + saved offset); ids are clock-based, so
+      // reuse needs the clock to go back, and a rare id_reused fails one bubble.
+      const last = hello
+        ? Math.max(ids.last, Number.isSafeInteger(serverLast) ? serverLast : 0)
+        : Math.max(ids.last, Math.floor(now() + saved));
+      const unsent = [...engine.outbox.values()].sort((a, b) => byClientMsgId(a.clientMsgId, b.clientMsgId))
+        .slice(0, MAX_DAL_UNSENT).map((e) => ({ clientMsgId: e.clientMsgId, convId: e.convId, status: e.state }));
+      deps.post({ type: 'engineReady', last, serverOffset: Math.round(serverOffset), unsent });
+      for (const convId of new Set(unsent.map((u) => u.convId))) {
+        const { pending, sendState } = engine.sendStatus(convId);
+        deps.post({ type: 'sendState', convId, pending, sendState });
+      }
+    }
     current = { engine, client, conn, isCurrent };
     const s = current;
     return {
       engine,
       frames: frames.engine,
-      submission: messageSubmission,
-      knownRequest: (key) => ids.recent.get(key),
-      // At most RECENT_REQUESTS entries; an older send loses its key and is keyed by its clientMsgId again.
-      requestOf: (clientMsgId) => [...ids.recent].find(([, id]) => id === clientMsgId)?.[0],
       connected: () => connected(conn),
       mediaAvailable: () => media !== undefined && conn.mediaBase !== null,
       inspectAttachment: media ? media.wiring.inspect(media.sources, isCurrent) : async () => null,
       kickAttachments: () => uploads.kick(conn.mediaBase),
       resetAttachment: (id) => uploads.resetAttempts(id),
-      start: () => { lastStatus = ''; postStatus(s); s.client.start(); },
+      start: () => {
+        lastStatus = '';
+        postStatus(s);
+        s.client.start();
+        void postEngineReady();
+      },
       halt: () => { uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
       front: () => engine.front(),

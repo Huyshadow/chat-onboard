@@ -34,15 +34,17 @@ interface MessageRow {
   body_enc: Uint8Array;
   ts: number;
   attachment_enc: Uint8Array | null;
-  client_msg_id: string | null;
+  client_msg_id: string;
 }
 
-interface OutboxListRow {
+interface UnsentListRow {
   client_msg_id: string;
   conv_id: number;
+  sender: string;
+  sender_device_id: string;
   body_enc: Uint8Array;
   ts: number;
-  state: ChatMessage['state'];
+  status: ChatMessage['state'];
   attachment_enc: Uint8Array | null;
 }
 
@@ -152,7 +154,8 @@ export function listMessages(
           ChatMessage.parse({
             convId: r.conv_id,
             seq: r.server_id,
-            clientMsgId: r.client_msg_id,
+            // '~conv:server_id' keys a row whose client_msg_id the wire did not carry: not an id the view can use.
+            clientMsgId: r.client_msg_id.startsWith('~') ? null : r.client_msg_id,
             sender: r.sender,
             body: open(q.key, r.body_enc, aad.message({ convId: r.conv_id, serverId: r.server_id, sender: r.sender, ts: r.ts, serverMsgId: r.server_msg_id })),
             ts: r.ts,
@@ -172,25 +175,27 @@ export function listMessages(
   if (req.beforeSeq === undefined) {
     const rows = q.db
       .prepare(
-        // G11: unsent rows sit below the sent ones (server_id NULLS LAST), in client_msg_id order: fixed-width decimal ids
-        // from the clock, so a longer id is a later one.
-        'SELECT client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM outbox WHERE conv_id = ? ORDER BY length(client_msg_id) DESC, client_msg_id DESC LIMIT ?',
+        // G11: unsent rows (server_id NULL) sit below the sent ones, in client_msg_id order: fixed-width decimal ids from
+        // the clock, so a longer id is a later one. They are always mine (this device's).
+        `SELECT client_msg_id, conv_id, sender, sender_device_id, body_enc, ts, status, attachment_enc FROM messages
+         WHERE conv_id = ? AND status <> 'sent' ORDER BY length(client_msg_id) DESC, client_msg_id DESC LIMIT ?`,
       )
-      .all(req.convId, MAX_UNSENT_LISTED) as unknown as OutboxListRow[];
+      .all(req.convId, MAX_UNSENT_LISTED) as unknown as UnsentListRow[];
     for (const r of rows.reverse()) {
       try {
-        const body = open(q.key, r.body_enc, aad.outbox(r.client_msg_id, r.conv_id));
+        const k = { sender: r.sender, senderDeviceId: r.sender_device_id, clientMsgId: r.client_msg_id };
+        const body = open(q.key, r.body_enc, aad.unsent({ ...k, convId: r.conv_id }));
         let attachment: ChatAttachment | null = null;
         if (r.attachment_enc) {
-          const a = OutboxAttachment.parse(JSON.parse(open(q.key, r.attachment_enc, aad.outboxAttachment(r.client_msg_id))));
+          const a = OutboxAttachment.parse(JSON.parse(open(q.key, r.attachment_enc, aad.unsentAttachment(k))));
           attachment = { mediaId: a.mediaId ?? null, name: a.name, size: a.size, kind: attachmentKind(a.mime) };
         }
         messages.push(
-          ChatMessage.parse({ convId: r.conv_id, seq: null, clientMsgId: r.client_msg_id, sender: user, body, ts: r.ts, mine: true, state: r.state, attachment }),
+          ChatMessage.parse({ convId: r.conv_id, seq: null, clientMsgId: r.client_msg_id, sender: user, body, ts: r.ts, mine: true, state: r.status, attachment }),
         );
       } catch {
         skipped += 1;
-        first ??= { table: 'outbox', convId: r.conv_id, clientMsgId: r.client_msg_id };
+        first ??= { table: 'messages', convId: r.conv_id, clientMsgId: r.client_msg_id };
       }
     }
   }

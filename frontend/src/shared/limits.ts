@@ -16,7 +16,7 @@ export const RECENT_REQUESTS = 64;
 export const PREVIEW_CHARS = 80;
 export const MAX_UNSENT_LISTED = 100;
 export const MAX_DAL_CONVS = 10_000;
-export const MAX_DAL_OUTBOX = 10_000;
+export const MAX_DAL_UNSENT = 10_000;
 export const MAX_DAL_REACTS = 1_000;
 export const MAX_DAL_MEMBERS = 10_000;
 /** conv_receipts rows one load returns (groups hold at most 50 members). */
@@ -27,3 +27,14 @@ export const MAX_REACT_ROWS = 5_000;
 export const CHAT_NAME_PATTERN = /^[a-z0-9._-]{1,64}$/;
 export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Collect message writes for one durable transaction. */
+export const DAL_WRITE_MAX_ITEMS = 50;
+export const DAL_WRITE_MAX_DELAY_MS = 5;
+
+/** SEND_BATCH limits and online retry policy. */
+export const BATCH_MAX = 12;
+export const BATCH_BYTES = 65_536;
+export const ACK_TIMEOUT_MS = 10_000;
+export const RESEND_LADDER = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+export const MAX_FAILS = 5;

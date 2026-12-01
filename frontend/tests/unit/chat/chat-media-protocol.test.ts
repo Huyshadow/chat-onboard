@@ -139,7 +139,7 @@ describe('wire bounds (S2, S7)', () => {
   it.each([1e300, -1, 1.5, Number.MAX_SAFE_INTEGER + 2])('reads a timestamp of %d as unknown (0)', (ts) => {
     const parsed = pushed(deliver({ ts }));
     expect(parsed !== null && parsed !== 'invalid' && parsed.ts).toBe(0);
-    const ack = parseInbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 1, server_id: 1, ts });
-    expect(ack !== null && ack !== 'invalid' && ack[0] === FrameType.Ack && ack[1].ts).toBe(0);
+    const ack = parseInbound(FrameType.AckBatch, { conv_id: 1, items: [{ client_msg_id: 'c', status: 'ok', server_msg_id: 's', server_id: 1, ts }] });
+    expect(ack !== null && ack !== 'invalid' && ack[0] === FrameType.AckBatch && ack[1].items?.[0]?.ts).toBe(0);
   });
 });

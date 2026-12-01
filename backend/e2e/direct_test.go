@@ -41,7 +41,7 @@ func TestDemo1IdempotentResend(t *testing.T) {
 func TestDirectCleanupSurvivesOwnerRestart(t *testing.T) {
 	c := newCluster(t)
 	c.up()
-	alice := c.cli("alice", "phone", []string{"cs-1"}, "--window", "8")
+	alice := c.cli("alice", "phone", []string{"cs-1"}, "--batch", "12")
 	bob := c.cli("bob", "pc", []string{"cs-2"})
 	const total = 140
 	alice.do("burst 1 %d", total)
@@ -159,33 +159,34 @@ func TestDemo5SweeperDeliversAfterSkippedFanout(t *testing.T) {
 	})
 }
 
-// TestDemo6Pipelining: with 60ms of lag a window of 8 beats a window of 1 by a wide margin,
-// and dev_seq rises by one with seq, even when the owner is killed mid-burst.
+// TestDemo6Pipelining (v6: batching): with 60ms of lag, batches of 12 beat batches of 1 by a wide
+// margin, and each device's messages commit in typing order, once each, even when the owner is
+// killed mid-burst (one SEND_BATCH in flight per conversation; there is no dev_seq any more).
 func TestDemo6Pipelining(t *testing.T) {
 	c := newCluster(t)
 	c.up()
-	burst := func(device, window string, n int) time.Duration {
-		z := c.cli("alice", device, []string{"cs-1"}, "--lag", "60ms", "--window", window)
+	burst := func(device, batch string, n int) time.Duration {
+		z := c.cli("alice", device, []string{"cs-1"}, "--lag", "60ms", "--batch", batch)
 		z.do("burst 1 %d", n)
 		m := z.expect(fmt.Sprintf(`⏱ burst of %d in conv 1: all ACKed in (\S+)`, n), 90*time.Second)
 		d, _ := time.ParseDuration(m[1])
 		return d
 	}
-	slow, fast := burst("w1", "1", 20), burst("w8", "8", 20)
-	t.Logf("burst of 20: window 1 %s, window 8 %s", slow, fast)
+	slow, fast := burst("w1", "1", 20), burst("w8", "12", 20)
+	t.Logf("burst of 20: batch 1 %s, batch 12 %s", slow, fast)
 	if fast*2 > slow {
-		t.Fatalf("window 8 (%s) is not clearly faster than window 1 (%s)", fast, slow)
+		t.Fatalf("batches of 12 (%s) are not clearly faster than batches of 1 (%s)", fast, slow)
 	}
 
-	z := c.cli("alice", "kill-mid", []string{"cs-1"}, "--lag", "20ms", "--window", "8")
+	z := c.cli("alice", "kill-mid", []string{"cs-1"}, "--lag", "20ms", "--batch", "12")
 	z.do("burst 1 60")
 	z.expect(`✓ sent  conv 1`, 20*time.Second)
 	victim, _ := ownerNode(t, 1)
 	c.nodes[victim].kill()
 	z.expect(`⏱ burst of 60 in conv 1`, 90*time.Second)
 	for _, dev := range []string{"w1", "w8", "kill-mid"} {
-		dense(t, "dev_seq of alice@"+dev, queryInts(t,
-			`SELECT dev_seq FROM messages WHERE sender_device = $1 ORDER BY server_id`, dev))
+		inBurstOrder(t, "alice@"+dev, queryStrings(t,
+			`SELECT body FROM messages WHERE sender_device = $1 ORDER BY server_id`, dev))
 	}
 }
 
@@ -321,8 +322,9 @@ func TestDemo12MembershipCache(t *testing.T) {
 	carol.never(`carol-gone`, 2*time.Second)
 }
 
-// TestDemo13RateLimit (ZL-M6): a burst of 30 runs into the per-device limit (5 at once, then
-// 5/s); every message still commits once, in order.
+// TestDemo13RateLimit (ZL-M6, v6): a burst of 30 runs into the per-device limit (5 at once, then
+// 5/s, counted in messages); the whole batch is answered rate_limited and resent; every message
+// still commits once, in order.
 //
 // cs-1 runs with 5/s, burst 5, not the default 20/s, burst 40. The CS takes a device's SENDs one at a
 // time, core call included, so a device can only outrun the limit if the cores answer faster than
@@ -338,10 +340,10 @@ func TestDemo13RateLimit(t *testing.T) {
 	alice := c.cli("alice", "phone", []string{"cs-1"})
 	alice.do("burst 1 30")
 	alice.expect(`⏱ burst of 30 in conv 1`, 60*time.Second)
-	if alice.count(`! error rate_limited`) == 0 || vars(t, adminURL(1), "rate_limited") == 0 {
+	if alice.count(`rate limited; resending`) == 0 || vars(t, adminURL(1), "rate_limited") == 0 {
 		t.Fatal("the burst was never rate limited")
 	}
-	dense(t, "dev_seq", queryInts(t, `SELECT dev_seq FROM messages WHERE conv_id = 1 ORDER BY server_id`))
+	inBurstOrder(t, "conv 1", queryStrings(t, `SELECT body FROM messages WHERE conv_id = 1 ORDER BY server_id`))
 }
 
 // TestQuoteHeavySync (ZL-M6, audit S1): 200 messages of 4000 '"' used to make one SYNC page of

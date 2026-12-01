@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,38 +46,70 @@ func (s *Sequencer) conv(convID int64) *convState {
 	return c
 }
 
-// Append assigns the next seq and persists the message, returning (message, duplicate, err).
-// The caller fills nm with the authorized SEND; Append sets the three fields that are the
-// Sequencer's to decide: Seq, and Epoch and Partition, its proof of ownership for fencing. (Until
-// ZL-M6 a separate Input type repeated every other field of NewMessage, copied field by field.)
+// AppendBatch assigns the next server_ids and persists a batch of one conversation, returning one
+// BatchItem per message (spec §6.1). The caller fills the messages with the authorized SEND_BATCH;
+// AppendBatch sets the fields that are the Sequencer's to decide: ServerID (the batch's items get
+// last+1, last+2, … in order; the store numbers only the ones it writes, contiguously from the
+// first, so dups and rejected items leave no hole), and Epoch and Partition, its proof of
+// ownership for fencing. All of it happens under the conversation's mutex, so no other write can
+// take a server_id inside the batch's range.
 //
 // The counter is loaded lazily from the Log (MaxSeq) the first time this core sees the conv,
 // which is how a new owner continues where the old one stopped. On ANY error the counter is
 // marked unloaded, because we no longer know if the failed write committed; re-reading the
-// Log is the only safe answer. A duplicate does not advance the counter: no new row exists.
-func (s *Sequencer) Append(ctx context.Context, epoch int64, nm chat.NewMessage) (chat.Message, bool, error) {
-	c := s.conv(nm.ConvID)
+// Log is the only safe answer. Dups and rejected items do not advance the counter: no new row exists.
+func (s *Sequencer) AppendBatch(ctx context.Context, epoch int64, ms []chat.NewMessage) ([]chat.BatchItem, error) {
+	if len(ms) == 0 {
+		return nil, nil
+	}
+	conv := ms[0].ConvID
+	c := s.conv(conv)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if !c.loaded {
-		last, err := s.appender.MaxSeq(ctx, nm.ConvID)
+		last, err := s.appender.MaxSeq(ctx, conv)
 		if err != nil {
-			return chat.Message{}, false, err
+			return nil, err
 		}
 		c.last, c.loaded = last, true
 	}
-	nm.ServerID, nm.Epoch, nm.Partition = c.last+1, epoch, conversation.PartitionOf(nm.ConvID)
-	msg, dup, err := s.appender.Append(ctx, nm)
+	ms = slices.Clone(ms)
+	for i := range ms {
+		ms[i].ServerID, ms[i].Epoch, ms[i].Partition = c.last+1+int64(i), epoch, conversation.PartitionOf(conv)
+	}
+	items, err := s.appender.AppendBatch(ctx, ms)
 	if err != nil {
 		c.loaded = false
-		return chat.Message{}, false, err
+		return nil, err
 	}
-	if !dup {
-		c.last = msg.ServerID
+	for _, it := range items {
+		if it.Status == chat.ItemOK && it.Msg.ServerID > c.last {
+			c.last = it.Msg.ServerID
+		}
 	}
 	c.used = time.Now()
-	return msg, dup, nil
+	return items, nil
+}
+
+// Append is AppendBatch of one message, answered the pre-batch way: (message, duplicate, err),
+// with a rejected item as chat.ErrIDReused or chat.ErrNotAllowed.
+func (s *Sequencer) Append(ctx context.Context, epoch int64, nm chat.NewMessage) (chat.Message, bool, error) {
+	items, err := s.AppendBatch(ctx, epoch, []chat.NewMessage{nm})
+	if err != nil {
+		return chat.Message{}, false, err
+	}
+	switch it := items[0]; it.Status {
+	case chat.ItemDup:
+		return it.Msg, true, nil
+	case chat.ItemRejected:
+		if it.Code == chat.RejectIDReused {
+			return chat.Message{}, false, chat.ErrIDReused
+		}
+		return chat.Message{}, false, chat.ErrNotAllowed
+	default:
+		return it.Msg, false, nil
+	}
 }
 
 // EvictIdle drops the counters of conversations nobody wrote to for idle, and returns how many

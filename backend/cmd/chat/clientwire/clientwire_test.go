@@ -121,7 +121,7 @@ func (f *fakeCS) noDiff(t *testing.T, wait time.Duration) {
 	}
 }
 
-// serve answers HELLO, then forwards SEND and DELIVERED frames to the test (PING ignored).
+// serve answers HELLO, then forwards SEND_BATCH and DELIVERED frames to the test (PING ignored).
 func (f *fakeCS) serve(conn net.Conn) {
 	_, body, err := proto.ReadFrame(conn)
 	if err != nil {
@@ -138,7 +138,7 @@ func (f *fakeCS) serve(conn net.Conn) {
 			return
 		}
 		switch typ {
-		case proto.Send:
+		case proto.SendBatch:
 			f.frames <- frame{typ, body}
 		case proto.Delivered:
 			var m proto.DeliveredMsg
@@ -148,32 +148,62 @@ func (f *fakeCS) serve(conn net.Conn) {
 	}
 }
 
-// nextSend waits for the next SEND the client writes.
-func (f *fakeCS) nextSend(t *testing.T) proto.SendMsg {
+// nextSend waits for the next SEND_BATCH the client writes.
+func (f *fakeCS) nextSend(t *testing.T) proto.SendBatchMsg {
 	t.Helper()
 	select {
 	case fr := <-f.frames:
-		var m proto.SendMsg
+		var m proto.SendBatchMsg
 		json.Unmarshal(fr.body, &m)
 		return m
 	case <-time.After(3 * time.Second):
 		t.Fatal("client sent nothing")
-		return proto.SendMsg{}
+		return proto.SendBatchMsg{}
 	}
 }
 
-// noSend asserts the client writes no SEND for a short while.
+// noSend asserts the client writes no SEND_BATCH for a short while.
 func (f *fakeCS) noSend(t *testing.T) {
 	t.Helper()
 	select {
 	case fr := <-f.frames:
-		t.Fatalf("unexpected SEND %s", fr.body)
+		t.Fatalf("unexpected SEND_BATCH %s", fr.body)
 	case <-time.After(300 * time.Millisecond):
 	}
 }
 
+// ackAll answers batch b with ok for every message, at server_ids from seq.
+func ackAll(conn net.Conn, b proto.SendBatchMsg, seq int64) {
+	a := proto.AckBatchMsg{ConvID: b.ConvID}
+	for i, it := range b.Items {
+		a.Items = append(a.Items, proto.AckItem{ClientMsgID: it.ClientMsgID, Status: proto.AckOK, ServerID: seq + int64(i)})
+	}
+	proto.WriteFrame(conn, proto.AckBatch, a)
+}
+
+// bodiesOf lists a batch's bodies.
+func bodiesOf(b proto.SendBatchMsg) []string {
+	var out []string
+	for _, it := range b.Items {
+		out = append(out, it.Body)
+	}
+	return out
+}
+
+// drain reads and ACKs batches until n messages went out, and returns their bodies in order.
+func (f *fakeCS) drain(t *testing.T, conn net.Conn, n int) []string {
+	t.Helper()
+	var out []string
+	for len(out) < n {
+		b := f.nextSend(t)
+		out = append(out, bodiesOf(b)...)
+		ackAll(conn, b, int64(len(out)))
+	}
+	return out
+}
+
 // startClient runs zcli against addr with a pipe for stdin, until the test ends. opts may
-// tweak the options (window, lag) before start.
+// tweak the options (batch size, lag) before start.
 func startClient(t *testing.T, addr, statePath string, opts ...func(*Options)) *io.PipeWriter {
 	t.Helper()
 	in, w := io.Pipe()
@@ -192,100 +222,80 @@ func startClient(t *testing.T, addr, statePath string, opts ...func(*Options)) *
 	return w
 }
 
-// window sets the client's in-flight window.
-func window(n int) func(*Options) { return func(o *Options) { o.Window = n } }
+// batchOf caps the client's batches at n messages.
+func batchOf(n int) func(*Options) { return func(o *Options) { o.Batch = n } }
 
-// TestWindowLimitsInFlight: with a window of 2, the third message of a conversation waits
-// until the first is ACKed. Another conversation has its own window.
-func TestWindowLimitsInFlight(t *testing.T) {
+// TestOneBatchInFlightPerConv (v6): one SEND_BATCH per conversation is in flight; the next one
+// waits for its ACK_BATCH. Another conversation has its own. (The commands may land before or after
+// the socket is up, so the first batch of conv 1 holds m1 and maybe m2.)
+func TestOneBatchInFlightPerConv(t *testing.T) {
 	f := startFakeCS(t)
-	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"), window(2))
+	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"), batchOf(2))
 	conn := <-f.conns
 
 	io.WriteString(stdin, "send 1 m1\nsend 1 m2\nsend 1 m3\nsend 2 other\n")
-	m1, m2, other := f.nextSend(t), f.nextSend(t), f.nextSend(t)
-	if m1.Body != "m1" || m2.Body != "m2" || other.Body != "other" {
-		t.Fatalf("first sends = %q %q %q, want m1 m2 (window 2) then other", m1.Body, m2.Body, other.Body)
+	byConv := map[int64]proto.SendBatchMsg{}
+	for range 2 {
+		b := f.nextSend(t)
+		byConv[b.ConvID] = b
+	}
+	first, other := byConv[1], byConv[2]
+	if len(first.Items) == 0 || first.Items[0].Body != "m1" || len(first.Items) > 2 || fmt.Sprint(bodiesOf(other)) != "[other]" {
+		t.Fatalf("first batches = %v / %v, want m1 (+m2) for conv 1 and other for conv 2", bodiesOf(first), bodiesOf(other))
 	}
 	f.noSend(t)
-	proto.WriteFrame(conn, proto.Ack, proto.AckMsg{ClientMsgID: m1.ClientMsgID, ConvID: 1, ServerID: 1})
-	if m3 := f.nextSend(t); m3.Body != "m3" {
-		t.Fatalf("after ACK of m1 got %q, want m3", m3.Body)
+	ackAll(conn, first, 1)
+	next := f.nextSend(t)
+	if got := fmt.Sprint(append(bodiesOf(first), bodiesOf(next)...)); next.ConvID != 1 || got != "[m1 m2 m3]" {
+		t.Fatalf("after the ACK_BATCH conv %d got %s, want the rest of m1 m2 m3 in order", next.ConvID, got)
 	}
 }
 
-// TestDevSeqNumbersPerConv: every queued message carries the next dev_seq of its conversation.
-func TestDevSeqNumbersPerConv(t *testing.T) {
+// TestRetryResendsSameBatch (Review Focus 6): a batch answered "retry" committed nothing. After the
+// backoff the client sends it again from its oldest message: same ids, same order.
+func TestRetryResendsSameBatch(t *testing.T) {
 	f := startFakeCS(t)
-	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
-	<-f.conns
-	io.WriteString(stdin, "send 1 a\nsend 2 x\nsend 1 b\n")
-	// Identify the sends by body: if the commands land before the socket is installed, the
-	// reconnect pump sends each conversation's queue in turn, so the order ACROSS conversations
-	// is not fixed (only within one, which is what dev_seq is about).
-	got := map[string]proto.SendMsg{}
-	for range 3 {
-		m := f.nextSend(t)
-		got[m.Body] = m
-	}
-	a, x, b := got["a"], got["x"], got["b"]
-	if a.DevSeq != 1 || x.DevSeq != 1 || b.DevSeq != 2 {
-		t.Fatalf("dev_seqs a=%d x=%d b=%d, want 1 1 2", a.DevSeq, x.DevSeq, b.DevSeq)
-	}
-}
-
-// TestGoBackN (Review Focus #4): A and B are both in flight. A gets "retry" (failover) and B,
-// arriving after it, gets "out_of_order". After the backoff the client resends from the
-// oldest unACKed message: A then B, same ids and dev_seqs.
-func TestGoBackN(t *testing.T) {
-	f := startFakeCS(t)
-	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
+	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"), func(o *Options) {
+		o.RetryBackoff = func(int) time.Duration { return 20 * time.Millisecond }
+	})
 	conn := <-f.conns
 
 	io.WriteString(stdin, "send 1 A\nsend 1 B\n")
-	a, b := f.nextSend(t), f.nextSend(t)
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeRetry, Ref: a.ClientMsgID})
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeOutOfOrder, Ref: b.ClientMsgID, Expect: 1})
-	a2, b2 := f.nextSend(t), f.nextSend(t)
-	if a2.ClientMsgID != a.ClientMsgID || b2.ClientMsgID != b.ClientMsgID || a2.DevSeq != 1 || b2.DevSeq != 2 {
-		t.Fatalf("resent %+v then %+v, want A(1) then B(2)", a2, b2)
+	b := f.nextSend(t)
+	proto.WriteFrame(conn, proto.AckBatch, proto.AckBatchMsg{ConvID: 1, Status: proto.BatchRetry})
+	again := f.nextSend(t)
+	if again.Items[0].ClientMsgID != b.Items[0].ClientMsgID || again.Items[0].Body != "A" {
+		t.Fatalf("resent %+v, want A first with its id", again)
 	}
+	if got := bodiesOf(again); fmt.Sprint(got) != "[A B]" {
+		t.Fatalf("resent %v, want [A B]", got)
+	}
+	ackAll(conn, again, 1)
 	f.noSend(t)
 }
 
-// TestRenumberAfterStateLoss (Review Focus #3): this device lost its state file, so it numbers
-// from 1 while the server expects 51. The head is refused with expect=51; the client must
-// renumber its queue from 51 and resend.
-func TestRenumberAfterStateLoss(t *testing.T) {
-	f := startFakeCS(t)
-	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
-	conn := <-f.conns
-
-	io.WriteString(stdin, "send 1 A\nsend 1 B\n")
-	a, b := f.nextSend(t), f.nextSend(t)
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeOutOfOrder, Ref: a.ClientMsgID, Expect: 51})
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeOutOfOrder, Ref: b.ClientMsgID, Expect: 51})
-	a2, b2 := f.nextSend(t), f.nextSend(t)
-	if a2.DevSeq != 51 || b2.DevSeq != 52 || a2.ClientMsgID != a.ClientMsgID {
-		t.Fatalf("after renumber got A=%d B=%d, want 51 52", a2.DevSeq, b2.DevSeq)
-	}
-}
-
-// TestRejectedHeadIsDropped: a message the server will never accept (forbidden) is dropped.
-// The message behind it was numbered after it, so the server says "out_of_order, expect 1";
-// the client renumbers it into the hole and the queue moves on.
+// TestRejectedHeadIsDropped: a message the server will never accept (forbidden) is dropped; the
+// one behind it is sent, and the refused one never goes again.
 func TestRejectedHeadIsDropped(t *testing.T) {
 	f := startFakeCS(t)
 	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	conn := <-f.conns
 
 	io.WriteString(stdin, "send 3 not mine\nsend 3 next\n")
-	bad, next := f.nextSend(t), f.nextSend(t)
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeForbidden, Ref: bad.ClientMsgID})
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeOutOfOrder, Ref: next.ClientMsgID, Expect: 1})
-	if again := f.nextSend(t); again.Body != "next" || again.DevSeq != 1 {
-		t.Fatalf("got %+v, want 'next' renumbered to dev_seq 1", again)
+	b := f.nextSend(t)
+	a := proto.AckBatchMsg{ConvID: 3, Items: []proto.AckItem{{ClientMsgID: b.Items[0].ClientMsgID, Status: proto.AckRejected, Code: proto.CodeForbidden}}}
+	for _, it := range b.Items[1:] {
+		a.Items = append(a.Items, proto.AckItem{ClientMsgID: it.ClientMsgID, Status: proto.AckOK, ServerID: 1})
 	}
+	proto.WriteFrame(conn, proto.AckBatch, a)
+	if len(b.Items) == 1 {
+		next := f.nextSend(t)
+		if fmt.Sprint(bodiesOf(next)) != "[next]" {
+			t.Fatalf("got %v, want [next]", bodiesOf(next))
+		}
+		ackAll(conn, next, 1)
+	}
+	f.noSend(t)
 }
 
 // TestLagKeepsOrder: --lag delays every outgoing frame but must never reorder them.
@@ -294,12 +304,10 @@ func TestLagKeepsOrder(t *testing.T) {
 	start := time.Now()
 	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"),
 		func(o *Options) { o.Lag = 80 * time.Millisecond })
-	<-f.conns
+	conn := <-f.conns
 	io.WriteString(stdin, "send 1 one\nsend 1 two\nsend 1 three\n")
-	for _, want := range []string{"one", "two", "three"} {
-		if got := f.nextSend(t).Body; got != want {
-			t.Fatalf("got %q, want %q", got, want)
-		}
+	if got := fmt.Sprint(f.drain(t, conn, 3)); got != "[one two three]" {
+		t.Fatalf("got %s, want [one two three]", got)
 	}
 	if time.Since(start) < 80*time.Millisecond {
 		t.Fatal("frames arrived without the configured lag")
@@ -307,7 +315,7 @@ func TestLagKeepsOrder(t *testing.T) {
 }
 
 // TestPendingSurvivesRestart: quit while a message is unacknowledged, start a new client on
-// the same state file, and it sends that message again with the same id and dev_seq.
+// the same state file, and it sends that message again with the same id.
 func TestPendingSurvivesRestart(t *testing.T) {
 	f := startFakeCS(t)
 	path := filepath.Join(t.TempDir(), "s.json")
@@ -321,14 +329,14 @@ func TestPendingSurvivesRestart(t *testing.T) {
 	}()
 	<-f.conns
 	io.WriteString(w, "send 1 survive me\n")
-	first := f.nextSend(t)
+	first := f.nextSend(t).Items[0]
 	cancel()
 	w.Close()
 	<-done
 
 	startClient(t, f.ln.Addr().String(), path)
 	<-f.conns
-	if again := f.nextSend(t); again.ClientMsgID != first.ClientMsgID || again.DevSeq != first.DevSeq || again.Body != "survive me" {
+	if again := f.nextSend(t).Items[0]; again.ClientMsgID != first.ClientMsgID || again.Body != "survive me" {
 		t.Fatalf("after restart got %+v, want the same pending message", again)
 	}
 }
@@ -425,24 +433,6 @@ func TestDifferenceErrorRetries(t *testing.T) {
 	f.answers <- &proto.DifferenceResult{Updates: []proto.Update{}, Pts: 30}
 }
 
-// TestIncarnationOnEverySend (finding #1): every SEND carries this state file's incarnation,
-// and a lost state file means a different one.
-func TestIncarnationOnEverySend(t *testing.T) {
-	f := startFakeCS(t)
-	dir := t.TempDir()
-	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(dir, "a.json"))
-	<-f.conns
-	io.WriteString(stdin, "send 1 a\n")
-	a := f.nextSend(t)
-	stdin2 := startClient(t, f.ln.Addr().String(), filepath.Join(dir, "b.json"))
-	<-f.conns
-	io.WriteString(stdin2, "send 1 b\n")
-	b := f.nextSend(t)
-	if a.Inc == "" || b.Inc == "" || a.Inc == b.Inc || b.DevSeq != 1 {
-		t.Fatalf("inc a=%q b=%q devseq b=%d, want two different non-empty incarnations, b starting at 1", a.Inc, b.Inc, b.DevSeq)
-	}
-}
-
 // TestNeverGivesUpForGood (finding #3): after appclient.MaxSendRetries fast rounds the client must keep
 // retrying slowly instead of freezing the conversation on a healthy socket.
 func TestNeverGivesUpForGood(t *testing.T) {
@@ -455,36 +445,46 @@ func TestNeverGivesUpForGood(t *testing.T) {
 	io.WriteString(stdin, "send 1 stubborn\n")
 	for i := range appclient.MaxSendRetries + 2 {
 		m := f.nextSend(t)
+		if m.Items[0].Body != "stubborn" {
+			t.Fatalf("round %d sent %v", i, bodiesOf(m))
+		}
 		if i < appclient.MaxSendRetries+1 {
-			proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeRetry, Ref: m.ClientMsgID})
+			proto.WriteFrame(conn, proto.AckBatch, proto.AckBatchMsg{ConvID: 1, Status: proto.BatchRetry})
 		}
 	}
 }
 
-// TestRecallCommand: `recall 1 7` queues a SEND with kind recall, ref 7, no body, numbered like
-// any message of conv 1.
+// TestRecallCommand: `recall 1 7` queues a message with kind recall, ref 7, no body, alone in its
+// SEND_BATCH (Ruling R2).
 func TestRecallCommand(t *testing.T) {
 	f := startFakeCS(t)
 	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	<-f.conns
 	io.WriteString(stdin, "recall 1 7\n")
-	m := f.nextSend(t)
-	if m.Kind != proto.KindRecall || m.RefSeq != 7 || m.Body != "" || m.DevSeq != 1 {
-		t.Fatalf("recall SEND = %+v", m)
+	b := f.nextSend(t)
+	if m := b.Items[0]; len(b.Items) != 1 || b.ConvID != 1 || m.Kind != proto.KindRecall || m.RefSeq != 7 || m.Body != "" {
+		t.Fatalf("recall SEND_BATCH = %+v", b)
 	}
 }
 
 // TestNotAllowedIsDropped (decision 5): not_allowed is final. The recall leaves the outbox and
-// is never resent. Against a real server the refused recall still consumed a dev_seq, so the
-// message queued behind it recovers through one out_of_order renumber round.
+// is never resent; the message queued behind it goes in the next batch.
 func TestNotAllowedIsDropped(t *testing.T) {
 	f := startFakeCS(t)
 	stdin := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"))
 	conn := <-f.conns
 	io.WriteString(stdin, "recall 1 7\nsend 1 after\n")
-	rc, after := f.nextSend(t), f.nextSend(t)
-	proto.WriteFrame(conn, proto.Error, proto.ErrorMsg{Code: proto.CodeNotAllowed, Ref: rc.ClientMsgID})
-	proto.WriteFrame(conn, proto.Ack, proto.AckMsg{ClientMsgID: after.ClientMsgID, ConvID: 1, ServerID: 1})
+	rc := f.nextSend(t)
+	if len(rc.Items) != 1 || rc.Items[0].Kind != proto.KindRecall {
+		t.Fatalf("first batch = %+v, want the recall alone", rc)
+	}
+	proto.WriteFrame(conn, proto.AckBatch, proto.AckBatchMsg{ConvID: 1, Items: []proto.AckItem{
+		{ClientMsgID: rc.Items[0].ClientMsgID, Status: proto.AckRejected, Code: proto.CodeNotAllowed}}})
+	after := f.nextSend(t)
+	if fmt.Sprint(bodiesOf(after)) != "[after]" {
+		t.Fatalf("then %v, want [after]", bodiesOf(after))
+	}
+	ackAll(conn, after, 1)
 	f.noSend(t)
 }
 
@@ -514,19 +514,21 @@ func TestDeliveredDebounced(t *testing.T) {
 	}
 }
 
-// TestBurstCommandWritesWholeWindow: online, `burst` goes through sendBatch and pump, so the CS
-// sees the first Window messages in dev_seq order; losing one of them would stall the sliding
-// window forever.
-func TestBurstCommandWritesWholeWindow(t *testing.T) {
+// TestBurstCommandSendsBatches: online, `burst` saves every message once and then sends them in
+// batches (of 3 here), one in flight: 5 messages go as 3 + 2 in order, the second only after the
+// first's ACK_BATCH.
+func TestBurstCommandSendsBatches(t *testing.T) {
 	f := startFakeCS(t)
-	w := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"), window(3))
-	<-f.conns
+	w := startClient(t, f.ln.Addr().String(), filepath.Join(t.TempDir(), "s.json"), batchOf(3))
+	conn := <-f.conns
 	fmt.Fprintln(w, "burst 9 5")
-	for i := int64(1); i <= 3; i++ {
-		m := f.nextSend(t)
-		if m.ConvID != 9 || m.DevSeq != i {
-			t.Fatalf("send %d = %+v, want conv 9 dev_seq %d", i, m, i)
-		}
+	b := f.nextSend(t)
+	if b.ConvID != 9 || fmt.Sprint(bodiesOf(b)) != "[burst 1/5 burst 2/5 burst 3/5]" {
+		t.Fatalf("first batch = conv %d %v", b.ConvID, bodiesOf(b))
 	}
-	f.noSend(t) // window of 3 holds the other two back
+	f.noSend(t) // one batch in flight holds the other two back
+	ackAll(conn, b, 1)
+	if b2 := f.nextSend(t); fmt.Sprint(bodiesOf(b2)) != "[burst 4/5 burst 5/5]" {
+		t.Fatalf("second batch = %v", bodiesOf(b2))
+	}
 }

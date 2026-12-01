@@ -8,7 +8,7 @@ import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sq
 import { createLogger } from '../../../src/platform/logger';
 import { MAX_UNSENT_LISTED, PREVIEW_CHARS } from '../../../src/shared/limits';
 import { chatConversations, chatMessages } from '../../../src/shared/ipc/channels/chat';
-import type { OutboxEntry, StoredMessage } from '../../../src/shared/ipc/dal';
+import type { StoredMessage, UnsentRow } from '../../../src/shared/ipc/dal';
 
 function msg(convId: number, seq: number, extra: Partial<StoredMessage> = {}): StoredMessage {
   return { convId, serverId: seq, serverMsgId: `s${seq}`, sender: 'bob', body: `body ${seq}`, ts: seq, ...extra };
@@ -84,19 +84,20 @@ describe('chat database queries', () => {
   it('the first page carries the newest 100 unsent entries after the history, marked by their state', () => {
     seed(1, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
     const lastIndex = MAX_UNSENT_LISTED + 4;
-    const outbox: OutboxEntry[] = Array.from({ length: MAX_UNSENT_LISTED + 5 }, (_, i) => ({
-      clientMsgId: `c-${i}`,
+    const rows: UnsentRow[] = Array.from({ length: MAX_UNSENT_LISTED + 5 }, (_, i) => ({
+      clientMsgId: String(1000 + i),
       convId: 1,
       body: `unsent ${i}`,
       ts: 100 + i,
-      state: i === lastIndex ? 'uploading' : 'pending',
+      status: i === lastIndex ? 'uploading' : 'pending',
+      attempts: 0,
       ...(i === lastIndex ? { attachment: { path: '/secret/file.png', name: 'f.png', size: 2, mime: 'image/png' } } : {}),
     }));
-    db.saveState({ convs: [{ convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 }], outbox, lastClientId: 0, recentRequests: [] });
+    db.writeBatch(rows.map((row) => ({ op: 'saveUnsent', row })));
     const page = db.messages('me', { convId: 1, limit: 10 });
     expect(page.messages).toHaveLength(1 + MAX_UNSENT_LISTED);
     const unsent = page.messages.slice(1);
-    expect(unsent[0]).toMatchObject({ seq: null, clientMsgId: 'c-5', mine: true, state: 'pending', sender: 'me' });
+    expect(unsent[0]).toMatchObject({ seq: null, clientMsgId: '1005', mine: true, state: 'pending', sender: 'me' });
     expect(unsent[unsent.length - 1]).toMatchObject({ state: 'uploading', attachment: { mediaId: null, name: 'f.png', size: 2, kind: 'image' } });
     expect(JSON.stringify(page)).not.toContain('/secret');
     expect(db.messages('me', { convId: 1, beforeSeq: 5, limit: 10 }).messages.every((m) => m.seq !== null)).toBe(true);
@@ -105,10 +106,14 @@ describe('chat database queries', () => {
   it('G11: sent rows by server_id, then unsent rows by client_msg_id (NULLS LAST)', () => {
     seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 });
     // Saved out of id order (a retried row kept its old place): the list still orders unsent rows by client_msg_id.
-    const outbox: OutboxEntry[] = ['1700000000300', '1700000000100', '1700000000200'].map((id) => ({ clientMsgId: id, convId: 1, body: id, ts: 1, state: 'pending' }));
-    db.saveState({ convs: [{ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 }], outbox, lastClientId: 0, recentRequests: [] });
+    // One of them with a later ts than the others: order is the id, never the time. '99' is a shorter, older id.
+    const rows: UnsentRow[] = ['1700000000300', '1700000000100', '99', '1700000000200'].map((id) => ({ clientMsgId: id, convId: 1, body: id, ts: id === '1700000000100' ? 9e12 : 1, status: 'pending', attempts: 0 }));
+    db.writeBatch(rows.map((row) => ({ op: 'saveUnsent', row })));
     const page = db.messages('me', { convId: 1, limit: 10 });
-    expect(page.messages.map((m) => m.seq ?? m.clientMsgId)).toEqual([1, 2, '1700000000100', '1700000000200', '1700000000300']);
+    expect(page.messages.map((m) => m.seq ?? m.clientMsgId)).toEqual([1, 2, '99', '1700000000100', '1700000000200', '1700000000300']);
+    // Sent later: it moves up among the sent rows by its server_id (an attachment sent after the texts gets a later one, G4).
+    db.applyUpdates({ messages: [msg(1, 3, { sender: '', senderDeviceId: '', clientMsgId: '1700000000100', body: '1700000000100' })], syncedIds: new Map([[1, 3]]), pts: 3 });
+    expect(db.messages('me', { convId: 1, limit: 10 }).messages.map((m) => m.seq ?? m.clientMsgId)).toEqual([1, 2, 3, '99', '1700000000200', '1700000000300']);
   });
 
   it('a stored page says more is older on the server until history reaches the start (G7)', () => {
@@ -142,20 +147,15 @@ describe('chat database queries', () => {
     seed(1, [1, 2, 3, 4], { cursor: 4, lastSeq: 4, readSeq: 0 });
     seed(2, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
     seed(3, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
-    db.saveState({
-      convs: [],
-      outbox: [
-        { clientMsgId: 'o1', convId: 1, body: 'x', ts: 1, state: 'pending' },
-        { clientMsgId: 'o2', convId: 1, body: 'y', ts: 2, state: 'pending' },
-      ],
-      lastClientId: 0,
-      recentRequests: [],
-    });
+    db.writeBatch([
+      { op: 'saveUnsent', row: { clientMsgId: '11', convId: 1, body: 'x', ts: 1, status: 'pending', attempts: 0 } },
+      { op: 'saveUnsent', row: { clientMsgId: '12', convId: 1, body: 'y', ts: 2, status: 'pending', attempts: 0 } },
+    ]);
     const raw = new DatabaseSync(file);
     raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 1 AND server_id = 1");
     raw.exec(`UPDATE messages SET sender = '${'s'.repeat(70)}' WHERE conv_id = 1 AND server_id = 2`);
     raw.exec(`UPDATE messages SET client_msg_id = '${'c'.repeat(300)}' WHERE conv_id = 1 AND server_id = 3`);
-    raw.exec("UPDATE outbox SET state = 'bogus' WHERE client_msg_id = 'o1'");
+    raw.exec("UPDATE messages SET ts = 'x' WHERE client_msg_id = '11'");
     raw.exec("UPDATE messages SET ts = 'x' WHERE conv_id = 2");
     raw.exec('UPDATE conv_state SET cursor = -1 WHERE conv_id = 3');
     raw.close();

@@ -40,9 +40,7 @@ func TestSendAckOverTLS(t *testing.T) {
 	c := &client{t: t, conn: conn}
 	c.write(proto.Hello, proto.HelloMsg{V: proto.ProtocolVersion, User: "alice", Device: "phone"})
 	c.expect(proto.HelloOK, &proto.HelloOKMsg{})
-	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "tls-1", Body: "over TLS"})
-	var ack proto.AckMsg
-	c.expect(proto.Ack, &ack)
+	ack := c.sendOne(1, proto.SendItem{ClientMsgID: "tls-1", Body: "over TLS"})
 	if ack.ServerID != 1 {
 		t.Fatalf("ack over TLS = %+v", ack)
 	}

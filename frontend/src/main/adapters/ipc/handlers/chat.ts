@@ -238,8 +238,8 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
       const name = uploadNameFor(path.basename(file));
       return { name, size: st.size, mime: mimeForName(name) };
     },
-    submit: ({ convId, caption, requestKey, source, file }, ctx) =>
-      ask({ op: 'attach', convId, body: caption, requestKey, file: { path: source, name: file.name, size: file.size, mime: file.mime } }, z.object({ clientMsgId: ClientMsgId }), ctx),
+    submit: ({ convId, caption, clientMsgId, ts, source, file }, ctx) =>
+      ask({ op: 'attach', convId, body: caption, clientMsgId, ts, file: { path: source, name: file.name, size: file.size, mime: file.mime } }, z.object({ clientMsgId: ClientMsgId }), ctx),
     resolveMedia: async (mediaId, ctx) => {
       const media = await deps.media.resolve(mediaId);
       if (!media) return null;

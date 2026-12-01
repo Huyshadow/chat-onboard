@@ -14,18 +14,18 @@ import (
 // exactly what the CS gets back, type byte included.
 func TestRoundTrip(t *testing.T) {
 	var buf bytes.Buffer
-	in := SendMsg{ConvID: 7, ClientMsgID: "c-1", Body: "ok tối gặp"}
-	if err := WriteFrame(&buf, Send, in); err != nil {
+	in := SendBatchMsg{ConvID: 7, Items: []SendItem{{ClientMsgID: "c-1", Body: "ok tối gặp"}}}
+	if err := WriteFrame(&buf, SendBatch, in); err != nil {
 		t.Fatal(err)
 	}
 	typ, body, err := ReadFrame(&buf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if typ != Send {
-		t.Fatalf("type = %v, want Send", typ)
+	if typ != SendBatch {
+		t.Fatalf("type = %v, want SendBatch", typ)
 	}
-	var out SendMsg
+	var out SendBatchMsg
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestReadRejectsBadLength(t *testing.T) {
 // would have to reject.
 func TestWriteRejectsOversized(t *testing.T) {
 	var buf bytes.Buffer
-	err := WriteFrame(&buf, Send, SendMsg{Body: strings.Repeat("x", MaxFrame)})
+	err := WriteFrame(&buf, SendBatch, SendBatchMsg{Items: []SendItem{{Body: strings.Repeat("x", MaxFrame)}}})
 	if !errors.Is(err, ErrBadFrame) {
 		t.Fatalf("err = %v, want ErrBadFrame", err)
 	}

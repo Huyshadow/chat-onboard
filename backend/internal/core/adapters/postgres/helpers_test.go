@@ -36,13 +36,6 @@ func msg(seq, epoch int64, clientID string) chat.NewMessage {
 		SenderUser: "alice", SenderDevice: "phone", ClientMsgID: clientID, Body: "hi"}
 }
 
-// dmsg is msg with a per-device sequence number.
-func dmsg(seq, devSeq int64, clientID string) chat.NewMessage {
-	m := msg(seq, 1, clientID)
-	m.DevSeq = devSeq
-	return m
-}
-
 // recall builds alice's (phone) recall of seq ref in conv 1, to be stored at seq.
 func recall(seq, ref int64, clientID string) chat.NewMessage {
 	m := msg(seq, 1, clientID)

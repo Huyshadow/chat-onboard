@@ -29,6 +29,21 @@ export type WorkerState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online
 export type SessionState = 'signedOut';
 export type BlockedState = KeyState | 'db_newer' | 'db_failed' | 'unavailable';
 
+/** ENGINE_READY as the windows see it (spec §6.3); `readyId` changes with every engine start, so a Page re-arms once. */
+export interface EngineReadyView {
+  readyId: number;
+  last: number;
+  serverOffset: number;
+  unsent: { clientMsgId: string; convId: number; status: 'pending' | 'uploading' | 'failed' }[];
+}
+
+/** Per chat: unsent rows and what its send queue is doing. */
+export interface ChatSendStateView {
+  convId: number;
+  pending: number;
+  sendState: 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying';
+}
+
 export interface DesktopChatStatus {
   state: WorkerState | BlockedState | SessionState;
   node: string | null;
@@ -36,6 +51,9 @@ export interface DesktopChatStatus {
   device: string | null;
   pending: number;
   storageWarning?: 'draft_cleanup_incomplete';
+  /** null until the engine posted ENGINE_READY, and again while it restarts. */
+  engine?: EngineReadyView | null;
+  sends?: ChatSendStateView[];
 }
 
 /** A lost or unavailable key outranks the database; a database that is down is read, never remembered. */

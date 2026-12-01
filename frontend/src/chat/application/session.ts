@@ -1,5 +1,4 @@
-import { MessageSubmissionUnavailable } from './message-submission';
-import { StorageFull } from './persistence';
+import { StorageFull, type OutboxEntry } from './persistence';
 import type { SessionCommand, SessionDeps, SessionIdentity, SessionReply, SessionResources } from './session-ports';
 
 export const STORE_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
@@ -9,6 +8,24 @@ export class SessionFailure extends Error {
   constructor(readonly reason: 'notConfigured' | 'unavailable' | 'mediaUnavailable' | 'attachmentUnreadable' | 'notSaved', readonly admission = false) {
     super(reason);
   }
+}
+
+/** The engine could not admit the message (its save failed and it is not kept in memory). */
+class MessageSubmissionUnavailable extends Error {}
+
+/**
+ * The hand-over of a Page-minted message. The same id again (an IPC retry) answers what the engine already has; the
+ * same id with other content is refused, so one id never carries two messages.
+ */
+async function admit(s: SessionResources, entry: Omit<OutboxEntry, 'state'>, held: boolean): Promise<{ clientMsgId: string }> {
+  const known = s.engine.outbox.get(entry.clientMsgId);
+  if (known) {
+    if (known.convId !== entry.convId || known.body !== entry.body) throw new SessionFailure('unavailable');
+    return { clientMsgId: entry.clientMsgId };
+  }
+  const saved = await s.engine.submit(entry, undefined, held);
+  if (!saved) throw new MessageSubmissionUnavailable();
+  return { clientMsgId: entry.clientMsgId };
 }
 
 /** Adapter reports an unavailable store separately from a composition/programming failure. */
@@ -130,7 +147,7 @@ export function createChatSession(deps: SessionDeps): ChatSession {
   async function dispatch(command: SessionCommand, s: SessionResources): Promise<SessionReply> {
     switch (command.op) {
       case 'send':
-        return s.submission.submit(command);
+        return admit(s, { clientMsgId: command.clientMsgId, convId: command.convId, body: command.body, ts: command.ts }, command.held === true);
       case 'markRead':
         return { readSeq: s.engine.markRead(command.convId) };
       case 'receipts':
@@ -165,19 +182,19 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         return { retried };
       }
       case 'attach': {
-        const known = s.knownRequest(command.requestKey);
         let result: { clientMsgId: string };
-        if (known !== undefined) {
-          const entry = s.engine.outbox.get(known);
-          result = await s.submission.submit({ requestKey: command.requestKey, convId: entry?.convId ?? command.convId,
-            body: entry?.body ?? command.body, ...(entry?.attachment && { attachment: entry.attachment }) });
+        const known = s.engine.outbox.get(command.clientMsgId);
+        if (known) {
+          // An IPC retry of an attach already admitted: the file is not inspected or queued twice.
+          if (known.convId !== command.convId || !known.attachment) throw new SessionFailure('unavailable');
+          result = { clientMsgId: command.clientMsgId };
         } else {
           if (s.connected() && !s.mediaAvailable()) throw new SessionFailure('mediaUnavailable');
           const attachment = await inspect(s, command.file);
           // DAL replacement may happen during inspection, outside this serial chain.
           if (active !== s || activeGeneration !== generation || !available) throw new SessionFailure('unavailable');
           if (!attachment) throw new SessionFailure('attachmentUnreadable');
-          result = await s.submission.submit({ requestKey: command.requestKey, convId: command.convId, body: command.body, attachment });
+          result = await admit(s, { clientMsgId: command.clientMsgId, convId: command.convId, body: command.body, ts: command.ts, attachment }, false);
         }
         if (active === s && activeGeneration === generation && s.engine.outbox.get(result.clientMsgId)?.state === 'uploading' && s.mediaAvailable()) s.kickAttachments();
         return result;

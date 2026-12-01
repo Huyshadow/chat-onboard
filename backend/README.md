@@ -37,7 +37,7 @@ scripts/demo.sh down      # keeps data; `docker compose down -v` wipes it
 
 Users and conversations are seeded: **conv 1** = alice, bob · **conv 2** = alice, bob, carol.
 CLI commands: `send <conv> <text>`, `file <conv> <path> [caption]`, `recall <conv> <seq>`, `burst <conv> <n>`, `resend`, `read <conv>`, `sync <conv>`, `inbox`, `e2ee <conv>`, `verify <user> [ok]`, `quit`.
-CLI flags: `--window N` (in-flight messages per conversation, default 8) and `--lag 60ms` (simulated mobile latency).
+CLI flags: `--batch N` (messages per SEND_BATCH, one batch in flight per conversation, default 12) and `--lag 60ms` (simulated mobile latency).
 Every role reads `CHAT_PG`, `CHAT_REDIS` and `CHAT_REDIS_DB` (default 0; tests use 1, the e2e suite 2).
 Each device's sync cursors **and unsent outbox** are saved in `~/.backend/<user>-<device>.json` (fsynced, mode 0600
 since ZL-M7), its E2EE keys in `<user>-<device>.keys.json`. Delete both to act as a brand-new device.
@@ -60,10 +60,11 @@ The optional LISTEN/NOTIFY lab remains, but running cores skip per-message notif
 Postgres serializes notifying commits on a global lock. `grep sweeper .run/core-*.log` shows it. Run `stop` then `start` on both cores to go
 back to normal.
 
-**Demo 6, pipelining:** `bin/chat cli --user alice --device phone --cs 127.0.0.1:7001 --lag 60ms --window 1`,
-then `burst 1 20`. Do the same with `--window 8`. On this machine: **1.44s vs 234ms**. To check
-the order, run `docker compose exec postgres psql -U chat -c "select seq, dev_seq from messages where conv_id=1 order by seq"`.
-`dev_seq` rises by 1 with `seq`, even if you `kill` the owner core mid-burst.
+**Demo 6, batching (v6):** `bin/chat cli --user alice --device phone --cs 127.0.0.1:7001 --lag 60ms --batch 1`,
+then `burst 1 20`. Do the same with `--batch 12`. To check the order, run
+`docker compose exec postgres psql -U chat -c "select server_id, body from messages where conv_id=1 order by server_id"`.
+The bodies read `burst 1/20`, `burst 2/20`, … in order, even if you `kill` the owner core mid-burst:
+one SEND_BATCH in flight per conversation keeps the order (there is no `dev_seq` since v6).
 
 **Demo 7, files go around the socket (ZL-M3):** in alice, `file 1 ~/some-video.mp4 look`. bob sees
 `📎 some-video.mp4 (… bytes, video/mp4) media_id=…`. The chat frame only carried that reference; the bytes
@@ -100,7 +101,7 @@ and she receives conv 1's next message at once. The cores cache membership, and 
 
 **Demo 13, rate limit (ZL-M6):** in alice, `burst 1 200`. The first 40 go at once, then the CS answers
 `! error rate_limited` and zcli goes back and resends after exactly the `retry_after_ms` it was given. All 200 commit,
-in order (check `dev_seq` with the psql query from demo 6), at about 20 per second. `rate_limited` on cs-1's
+in order (check the bodies with the psql query from demo 6), at about 20 per second. `rate_limited` on cs-1's
 `/debug/vars` counts the refusals. If nothing is refused, your cores are slower than 50ms per send: the CS takes a
 device's SENDs one at a time, core call included, so it can't take tokens faster than the core answers. Restart the CS
 with a lower limit (`--send-rate 5 --send-burst 5`) to see it.
@@ -391,7 +392,7 @@ comment explaining what it does, why, and which artifact node or edge (①–⑭
 | 9 | `internal/core/application/delivery/fanout.go` (`groupByNode`); `internal/core/adapters/redis/recipients.go`, `publisher.go` | members → one pipeline (every inbox pointer + every registry lookup + the sender's cursor) → group by CS node (`targetsByNode`) → one pipeline of PUBLISHes (ZL-M6) | 200 members on 3 CS nodes: how many PUBLISHes, and how many Redis round trips (before ZL-M6: ~600)? Why must a script inside a pipeline use EVAL, not EVALSHA? |
 | 9b | `internal/core/adapters/postgres/outbox.go` → `ClaimStale`, `listen.go` → `Listen`, then `internal/core/application/delivery/sweeper.go` | Transactional outbox + bounded polling; optional NOTIFY lab (ZL-M2/M2b) | Why must the outbox row be in the SAME transaction as the message? Why keep polling if NOTIFY works? |
 | 10 | `internal/core/adapters/redis/inbox.go` | Pointers and cursors; the Lua `max` that is the read-receipt "CRDT" | Why doesn't a late READ 5 undo READ 10? |
-| 11 | `internal/client/application/state.go`, `engine.go` | Next/Duplicate/Gap, saved outbox, `send` → `pump` → `finish` window, `onSendFailed` → `goBack`, `requestSync` / `onSyncResult` | Why is the outbox saved *before* the socket write? Why can the client pipeline only because the server checks `dev_seq`? |
+| 11 | `internal/client/application/state.go`, `engine.go` | Next/Duplicate/Gap, saved outbox, `send` → `pump` (one SEND_BATCH in flight per conversation) → `onAckBatch` → `resendLater`, `requestSync` / `onSyncResult` | Why is the outbox saved *before* the socket write? Why does one batch in flight per conversation keep the order without `dev_seq`? |
 | 11b | `internal/client/adapters/tcp/lag.go` | A latency simulator that keeps frame order | Why would a reordering simulator be useless? |
 | 12 | `cmd/chat/main.go`, `ops.go`; `internal/platform/observability/metrics` | Wiring and shutdown order; health, readiness and expvar counters (ZL-M6) | Why release leases *after* the HTTP server stops? Why must the lease loop NOT use the signal's context? Why are liveness and readiness two endpoints? |
 | 13 | `internal/core/adapters/postgres/media.go` | Media rows: `CreateMedia` (content addressing), `MarkChunk`, `CanReadMedia`, `AttachmentFor` (ZL-M3) | Why is the sha256 index per owner, not global? Why must the sender be able to READ a file to attach it? |
@@ -486,8 +487,7 @@ fail" problems. A few are classic code-level (GoF) patterns. Each row names the 
 | **Competing consumers (`SKIP LOCKED`)** | Several sweepers share one backlog without double work | `postgres.Pool.ClaimStale` `FOR UPDATE OF o SKIP LOCKED` |
 | **Rate limiting (token bucket)** | One device can't flood the cores; a burst still goes through | `cs/application/session/rate.go` per-session bucket checked before any core call; `rate_limited` + `retry_after_ms`, rewritten to `retry` for v1 (ZL-M6) |
 | **Sliding window + go-back-N** | Pipeline sends, recover from one failure in order | `Engine.pump` (window), `onSendFailed` → `goBack` |
-| **Sequence numbers / per-sender ordering** | The server can refuse a message whose predecessor hasn't landed | `dev_seq` check in `postgres.Messages.Append` → `OutOfOrderError{Expect}`; partial UNIQUE index as backstop |
-| **Epoch / incarnation id** | A client that lost its counter must not collide with its old numbers | `State.Inc` (`startIncarnation`); `dev_seq` counted per (user, device, inc, conv) |
+| **Per-sender ordering** | A device's messages commit in the order it typed them | One SEND_BATCH in flight per conversation (`application.Engine.pump`); the batch commits in one tx (`postgres.Messages.AppendBatch`) |
 | **Per-item retry backoff** | Poison rows can't starve a retry queue | `outbox.attempts` / `next_try` in `postgres.Pool.ClaimStale` |
 | **Request coalescing (one in flight)** | 50 gaps must not become 50 SYNCs | `Engine.RequestSync`; cleared by the answer **or** by an `ERROR{conv_id}` (`Engine.onSyncFailed`, ZL-M6) |
 | **Claim-check (reference, not payload)** | A 200 MiB video must not block the chat pipe | `proto.Attachment` in `SendMsg`/`Message`; bytes go to `/media/*` over HTTP (ZL-M3) |

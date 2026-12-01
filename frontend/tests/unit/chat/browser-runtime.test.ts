@@ -2,7 +2,10 @@ import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthError } from '../../../src/chat/adapters/auth/auth-client';
 import { createBrowserMediaClient } from '../../../src/chat/adapters/media/media-api';
-import type { OutboxRow } from '../../../src/chat/adapters/storage/indexeddb-schema';
+import type { MessageRow, UnsentFile } from '../../../src/chat/adapters/storage/indexeddb-schema';
+
+/** An unsent `messages` row as stored (schema v6), its file as `attachment`. */
+type OutboxRow = Omit<MessageRow, 'attachment' | 'file'> & { attachment?: UnsentFile };
 import { nodeConnect } from '../../../src/chat/adapters/server/node-socket';
 import type { ByteSocket } from '../../../src/chat/adapters/server/socket';
 import { createBrowserRuntime, DELTA_COALESCE_MS } from '../../../src/chat/browser-runtime';
@@ -206,13 +209,14 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
     return () => { released = true; setTimeout(() => db.close(), 0); };
   }
 
-  /** The outbox rows as stored, blobs included. */
+  /** The unsent rows as stored, blobs included. */
   async function outboxRows(dbName: string): Promise<OutboxRow[]> {
     const request = base.open(dbName);
     const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
     try {
-      const all = db.transaction('outbox', 'readonly').objectStore('outbox').getAll();
-      return await new Promise<OutboxRow[]>((resolve, reject) => { all.onsuccess = () => resolve(all.result as OutboxRow[]); all.onerror = () => reject(all.error); });
+      const all = db.transaction('messages', 'readonly').objectStore('messages').getAll();
+      const rows = await new Promise<MessageRow[]>((resolve, reject) => { all.onsuccess = () => resolve(all.result as MessageRow[]); all.onerror = () => reject(all.error); });
+      return rows.filter((r) => r.status !== 'sent').map(({ file, attachment: _sent, ...rest }) => ({ ...rest, ...(file && { attachment: file }) }));
     } finally { db.close(); }
   }
 
@@ -367,9 +371,9 @@ describe('browser runtime', () => {
     await waitFor(() => p.statuses().includes('online'), 'status online');
     const [name] = t.dbNames();
     // The send's save queues behind this transaction, so the session's command chain stays busy.
-    const unblock = await t.blockWrites(name!, 'outbox');
+    const unblock = await t.blockWrites(name!, 'messages');
     cleanups.push(unblock);
-    p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', requestKey: 'req-1' } });
+    p.send({ type: 'action', id: 1, action: { type: 'send', convId: 1, body: 'in flight', clientMsgId: '1700000000001', ts: 1700000000001 } });
     await sleep(50);
     expect(p.posted.some((m) => m.type === 'reply' && m.id === 1)).toBe(false);
     t.lock.steal(t.lockName);
@@ -471,7 +475,7 @@ describe('browser runtime', () => {
     const p = t.peer();
     t.attach(p);
     await waitFor(() => p.statuses().includes('online'), 'status online');
-    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', requestKey: 'req-1' } });
+    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', clientMsgId: '1700000000001', ts: 1700000000001 } });
     await waitFor(() => p.posted.some((m) => m.type === 'reply' && m.id === 7), 'the reply');
     expect(p.posted).toContainEqual({ type: 'reply', id: 7, ok: true });
     await waitFor(() => viewOf(p.posted).some((m) => m.body === 'hello' && m.state === 'sent'), 'the message to be sent');
@@ -480,17 +484,17 @@ describe('browser runtime', () => {
     expect(mine[0]).toMatchObject({ convId: 1, seq: 1, sender: USER, state: 'sent' });
   });
 
-  it('a send carries its request key on every row the page gets for it, so the page keeps one row', async () => {
+  it('every row the page gets for a send is keyed by the id the page minted, so the page keeps one row', async () => {
     const t = await setup();
     const p = t.peer();
     t.attach(p);
     await waitFor(() => p.statuses().includes('online'), 'status online');
-    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', requestKey: 'req-1' } });
+    p.send({ type: 'action', id: 7, action: { type: 'send', convId: 1, body: 'hello', clientMsgId: '1700000000001', ts: 1700000000001 } });
     await waitFor(() => viewOf(p.posted).some((m) => m.body === 'hello' && m.state === 'sent'), 'the message to be sent');
     const rows = p.posted.flatMap((m) => (m.type === 'delta' ? m.upsert : m.type === 'snapshot' ? Object.values(m.byConv).flat() : []))
       .filter((m) => m.body === 'hello');
     expect(rows).not.toHaveLength(0);
-    for (const m of rows) expect(m.requestKey).toBe('req-1');
+    for (const m of rows) expect(m.key).toBe('1700000000001');
   });
 
   it('a hole filled later by getDifference reaches the page, below rows it already has', async () => {
@@ -558,7 +562,7 @@ describe('browser runtime', () => {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(['messages', 'messageReacts'], 'readwrite');
       const messages = tx.objectStore('messages');
-      const got = messages.get([1, 1]);
+      const got = messages.index('byServer').get([1, 1]);
       got.onsuccess = () => messages.put({ ...got.result, reactionRev: 7 });
       const reacts = tx.objectStore('messageReacts');
       reacts.put({ convId: 1, seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 5 });
@@ -593,7 +597,7 @@ describe('browser runtime', () => {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(['messages', 'messageReacts'], 'readwrite');
       const messages = tx.objectStore('messages');
-      const got = messages.get([1, 1]);
+      const got = messages.index('byServer').get([1, 1]);
       got.onsuccess = () => messages.put({ ...got.result, reactionRev: 5, reactionPlayedRev: 0 });
       tx.objectStore('messageReacts').put({ convId: 1, seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 5 });
       tx.oncomplete = () => resolve();
@@ -617,7 +621,7 @@ describe('browser runtime', () => {
       const conn = await openDb();
       try {
         return await new Promise<number | undefined>((resolve, reject) => {
-          const got = conn.transaction('messages', 'readonly').objectStore('messages').get([1, 1]);
+          const got = conn.transaction('messages', 'readonly').objectStore('messages').index('byServer').get([1, 1]);
           got.onsuccess = () => resolve((got.result as { reactionPlayedRev?: number }).reactionPlayedRev);
           got.onerror = () => reject(got.error);
         });
@@ -632,8 +636,8 @@ describe('browser runtime', () => {
     const MEDIA_ID = '0b9e6a4e-6f1f-4d8e-9a3c-2f1d5b7c8e90';
     /** 5 KiB and a bit: six 1 KiB chunks at the fake service's chunk size. */
     const bytes = () => Uint8Array.from({ length: 5 * 1024 + 10 }, (_, i) => (i * 31) % 251);
-    const sendFile = (p: Peer, id: number, file: File, requestKey = `file-${id}`) =>
-      p.send({ type: 'action', id, action: { type: 'sendFile', convId: 1, body: '', requestKey, file } });
+    const sendFile = (p: Peer, id: number, file: File, clientMsgId = String(1_700_000_000_000 + id)) =>
+      p.send({ type: 'action', id, action: { type: 'sendFile', convId: 1, body: '', clientMsgId, ts: Number(clientMsgId), file } });
     const replyTo = async (p: Peer, id: number) => {
       await waitFor(() => p.posted.some((m) => m.type === 'reply' && m.id === id), `reply ${id}`);
       return p.posted.find((m) => m.type === 'reply' && m.id === id);
@@ -733,7 +737,7 @@ describe('browser runtime', () => {
       const { t, p, name } = await online();
       const put = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
-        if (this.name === 'outbox' && (value as OutboxRow).attachment) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        if (this.name === 'messages' && (value as MessageRow).file) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
         return put.call(this, value, key);
       };
       cleanups.push(() => { IDBObjectStore.prototype.put = put; });
@@ -741,7 +745,7 @@ describe('browser runtime', () => {
       expect(await replyTo(p, 1)).toEqual({ type: 'reply', id: 1, ok: false, error: 'E_ATTACHMENT_NOT_SAVED' });
       expect(await t.outboxRows(name)).toEqual([]);
       // The refused file must not ride along with the next save, nor show on the page.
-      p.send({ type: 'action', id: 2, action: { type: 'send', convId: 1, body: 'after', requestKey: 'text-2' } });
+      p.send({ type: 'action', id: 2, action: { type: 'send', convId: 1, body: 'after', clientMsgId: '1700000000002', ts: 1700000000002 } });
       expect(await replyTo(p, 2)).toEqual({ type: 'reply', id: 2, ok: true });
       await waitFor(() => viewOf(p.posted).some((m) => m.body === 'after' && m.state === 'sent'), 'the text to be sent');
       const rows = p.posted.flatMap((m) => (m.type === 'delta' ? m.upsert : m.type === 'snapshot' ? Object.values(m.byConv).flat() : []));

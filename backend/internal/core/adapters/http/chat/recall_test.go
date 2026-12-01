@@ -28,9 +28,9 @@ func postErr(t *testing.T, base, path, user, device string, in any) (int, proto.
 	return resp.StatusCode, e
 }
 
-// recallOf is alice's recall SEND for ref.
-func recallOf(id string, ref int64) proto.SendMsg {
-	return proto.SendMsg{ConvID: 1, ClientMsgID: id, Kind: proto.KindRecall, RefSeq: ref}
+// recallOf is a recall of ref (in conv 1).
+func recallOf(id string, ref int64) proto.SendItem {
+	return proto.SendItem{ClientMsgID: id, Kind: proto.KindRecall, RefSeq: ref}
 }
 
 // TestRecallOverHTTP: a recall is ACKed with its own seq, a SYNC shows the blanked original and
@@ -38,11 +38,11 @@ func recallOf(id string, ref int64) proto.SendMsg {
 func TestRecallOverHTTP(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
-	post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "a-1", Body: "oops"}, nil)
-	post(t, srv.URL, "/send", "bob", "pc", proto.SendMsg{ConvID: 1, ClientMsgID: "b-1", Body: "hi"}, nil)
+	postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "a-1", Body: "oops"}, nil)
+	postSend(t, srv.URL, "bob", "pc", 1, proto.SendItem{ClientMsgID: "b-1", Body: "hi"}, nil)
 
-	var ack proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", recallOf("r-1", 1), &ack); code != http.StatusOK || ack.ServerID != 3 {
+	var ack proto.AckItem
+	if code := postSend(t, srv.URL, "alice", "phone", 1, recallOf("r-1", 1), &ack); code != http.StatusOK || ack.ServerID != 3 {
 		t.Fatalf("recall: status %d ack %+v, want 200 seq 3", code, ack)
 	}
 	_, page := e.history(t, "bob", 1)
@@ -50,7 +50,7 @@ func TestRecallOverHTTP(t *testing.T) {
 		page.Messages[2].Kind != proto.KindRecall || page.Messages[2].RefSeq != 1 {
 		t.Fatalf("sync = %+v, want blank original, bob's msg, recall event", page.Messages)
 	}
-	if code, er := postErr(t, srv.URL, "/send", "alice", "phone", recallOf("r-2", 2)); code != http.StatusConflict ||
+	if code, er := postSendErr(t, srv.URL, "alice", "phone", 1, recallOf("r-2", 2), nil); code != http.StatusConflict ||
 		er.Code != proto.CodeNotAllowed || er.Ref != "r-2" {
 		t.Fatalf("recalling bob's msg: %d %+v, want 409 not_allowed ref r-2", code, er)
 	}
@@ -60,14 +60,14 @@ func TestRecallOverHTTP(t *testing.T) {
 func TestRecallMalformed(t *testing.T) {
 	e := newEnv(t)
 	srv, _ := e.startCore(t, "core-1")
-	bad := []proto.SendMsg{
-		{ConvID: 1, ClientMsgID: "m-1", Kind: proto.KindRecall},                       // no ref_seq
-		{ConvID: 1, ClientMsgID: "m-2", Kind: proto.KindRecall, RefSeq: 1, Body: "x"}, // text on a recall
-		{ConvID: 1, ClientMsgID: "m-3", Kind: "edit", RefSeq: 1},                      // unknown kind
-		{ConvID: 1, ClientMsgID: "m-4", Body: "hi", RefSeq: 1},                        // ref_seq without kind
+	bad := []proto.SendItem{
+		{ClientMsgID: "m-1", Kind: proto.KindRecall},                       // no ref_seq
+		{ClientMsgID: "m-2", Kind: proto.KindRecall, RefSeq: 1, Body: "x"}, // text on a recall
+		{ClientMsgID: "m-3", Kind: "edit", RefSeq: 1},                      // unknown kind
+		{ClientMsgID: "m-4", Body: "hi", RefSeq: 1},                        // ref_seq without kind
 	}
 	for _, m := range bad {
-		if code, _ := postErr(t, srv.URL, "/send", "alice", "phone", m); code != http.StatusBadRequest {
+		if code, _ := postSendErr(t, srv.URL, "alice", "phone", 1, m, nil); code != http.StatusBadRequest {
 			t.Errorf("%+v: status %d, want 400", m, code)
 		}
 	}
@@ -83,10 +83,10 @@ func TestRecallForwardedKeepsNotAllowed(t *testing.T) {
 	srv2, leases2 := e.startCore(t, "core-2")
 	leases1.Tick(ctx)
 	leases2.Tick(ctx)
-	post(t, srv2.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "a-1", Body: "hi"}, nil)
+	postSend(t, srv2.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "a-1", Body: "hi"}, nil)
 
-	if code, er := postErr(t, srv2.URL, "/send", "bob", "pc",
-		proto.SendMsg{ConvID: 1, ClientMsgID: "r-1", Kind: proto.KindRecall, RefSeq: 1}); code != http.StatusConflict ||
+	if code, er := postSendErr(t, srv2.URL, "bob", "pc", 1,
+		proto.SendItem{ClientMsgID: "r-1", Kind: proto.KindRecall, RefSeq: 1}, nil); code != http.StatusConflict ||
 		er.Code != proto.CodeNotAllowed || er.Ref != "r-1" {
 		t.Fatalf("forwarded refusal: %d %+v, want 409 not_allowed ref r-1", code, er)
 	}

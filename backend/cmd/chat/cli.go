@@ -19,7 +19,7 @@ func runCLI(ctx context.Context, args []string) error {
 	user := fs.String("user", "alice", "user id")
 	device := fs.String("device", "phone", "device id")
 	addrs := fs.String("cs", "127.0.0.1:7001,127.0.0.1:7002", "comma-separated CS addresses")
-	window := fs.Int("window", appclient.DefaultWindow, "max unACKed messages per conversation (1 = one at a time)")
+	batch := fs.Int("batch", appclient.MaxBatch, "max messages per SEND_BATCH, one batch in flight per conversation (1 = one at a time)")
 	lag := fs.Duration("lag", 0, "simulated one-way network delay on outgoing frames, e.g. 60ms")
 	csPick := fs.String("cs-pick", "list", "list = try --cs in the order given; ring = consistent-hash home CS per device (ZL-M7)")
 	tlsCA := fs.String("tls-ca", "", "dial the CS over TLS, trusting this certificate (ZL-M8)")
@@ -36,6 +36,6 @@ func runCLI(ctx context.Context, args []string) error {
 	return clientwire.Run(ctx, clientwire.Options{
 		User: *user, Device: *device, Addrs: strings.Split(*addrs, ","),
 		StatePath: filepath.Join(home, ".backend", *user+"-"+*device+".json"),
-		In:        os.Stdin, Out: os.Stdout, Window: *window, Lag: *lag, Token: *token, RingPick: *csPick == "ring", TLS: tlsConf,
+		In:        os.Stdin, Out: os.Stdout, Batch: *batch, Lag: *lag, Token: *token, RingPick: *csPick == "ring", TLS: tlsConf,
 	})
 }

@@ -11,13 +11,33 @@ import (
 // Commands. This is the same split as the frontend's chat/application/engine.ts.
 type Event interface{ isEvent() }
 
-// Accepted is the server's ACK: the message is durable, with this seq. Pts and PtsCount (v5) are
-// where it landed in this user's update log: the sending device gets no push of its own message,
-// so the ACK is its update.
-type Accepted struct {
-	ClientMsgID, ServerMsgID string
-	ConvID, Seq, TS          int64
-	Pts, PtsCount            int64
+// The answers to a SEND_BATCH (repeat contract/proto; an application package cannot import the
+// contract, and a test in the TCP adapter keeps them equal).
+const (
+	AckOK          = "ok"
+	AckDup         = "dup"
+	AckRejected    = "rejected"
+	BatchRateLimit = "rate_limited"
+	BatchRetry     = "retry"
+)
+
+// AckBatch is the server's ACK_BATCH (v6) for the batch of ConvID in flight. Status is empty when
+// Items carries one verdict per message, or rate_limited (wait RetryAfterMs) / retry for the whole
+// batch, which then committed nothing.
+type AckBatch struct {
+	ConvID       int64
+	Status       string
+	RetryAfterMs int64
+	Items        []AckItem
+}
+
+// AckItem is one message's verdict. ok and dup mean durable with this server_id (dup: an earlier
+// try already committed it; these are its original values). Pts and PtsCount are where it landed
+// in this user's update log: the sending device gets no push of its own message, so the ACK is
+// its update. rejected is final, with Code saying why.
+type AckItem struct {
+	ClientMsgID, Status, Code, ServerMsgID string
+	ServerID, TS, Pts, PtsCount            int64
 }
 
 // Pushed is a MSG_BATCH: updates of this user's log pushed live, in pts order.
@@ -51,17 +71,9 @@ type HistoryResult struct {
 	Receipts []chat.ReceiptState
 }
 
-// SendFailed is an ERROR that names a SEND (it carries the client_msg_id as Ref). Code decides
-// what happens: "retry", "out_of_order" and "rate_limited" resend from the oldest unACKed message;
-// anything else is final and the message is dropped from the outbox.
-type SendFailed struct {
-	Ref, Code, Message string
-	Expect             int64 // with out_of_order: the dev_seq the server will accept next
-	RetryAfterMs       int64 // with rate_limited: wait at least this long before resending
-}
-
-// RequestFailed is an ERROR without a Ref: a request that is not a SEND failed (READ, DELIVERED,
-// a frame the server does not take). The client only reports it.
+// RequestFailed is an ERROR: a request failed (READ, DELIVERED, a frame the server does not take).
+// Since v6 a SEND_BATCH is always answered by an ACK_BATCH, never an ERROR. The client only
+// reports it.
 type RequestFailed struct {
 	Code, Message string
 	ConvID        int64
@@ -71,35 +83,33 @@ type RequestFailed struct {
 type ReceiptEvent struct{ Receipt chat.ReceiptState }
 
 // Connected means a socket is up and the HELLO handshake is done. Every conversation's send queue
-// starts again from its oldest message (server-side dedupe makes that safe), and the device calls
+// starts again from its oldest message, one batch in flight per conversation (server-side dedupe makes that safe), and the device calls
 // getDifference for what it missed.
 type Connected struct{}
 
 // Disconnected means the socket is gone. Nothing is in flight any more.
 type Disconnected struct{}
 
-func (Accepted) isEvent()         {}
+func (AckBatch) isEvent()         {}
 func (Pushed) isEvent()           {}
 func (SyncNeeded) isEvent()       {}
 func (DifferenceResult) isEvent() {}
 func (DifferenceFailed) isEvent() {}
 func (HistoryResult) isEvent()    {}
-func (SendFailed) isEvent()       {}
 func (RequestFailed) isEvent()    {}
 func (ReceiptEvent) isEvent()     {}
 func (Connected) isEvent()        {}
 func (Disconnected) isEvent()     {}
 
-// Commands is what the Engine asks the network to do. Each call writes one or more frames (or
-// starts one HTTP call) and returns an error when that is impossible right now (no socket, no
+// Commands is what the Engine asks the network to do. Each call writes one frame (or starts one
+// HTTP call) and returns an error when that is impossible right now (no socket, no
 // server address yet): the Engine then relies on the reconnect to try again, because every
 // pending message is already in the saved outbox.
 //
 // Difference and History are asynchronous: they return at once and their answer comes back later
 // as a DifferenceResult / DifferenceFailed / HistoryResult event, on another goroutine.
 type Commands interface {
-	Send(m PendingMessage) error
-	SendBatch(conv int64, ms []PendingMessage) error // the frames in order; stops at the first error
+	SendBatch(conv int64, ms []PendingMessage) error // one SEND_BATCH of conv's messages, in order
 	Delivered(conv, upTo int64) error
 	Read(conv, upTo int64) error
 	Difference(pts int64, more bool) error // more: the next page of the same catch-up (not rate-limited)

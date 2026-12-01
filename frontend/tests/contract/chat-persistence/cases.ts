@@ -1,11 +1,11 @@
 // Framework-free conformance cases: they run under Vitest (SQLite and fake-indexeddb) and in a real browser page.
 // Where SQLite and IndexedDB disagree, SQLite is correct and the case or the adapter is wrong, never the DAL.
-import type { ConvState, OutboxEntry, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConvState, StoredMessage, UnsentRow } from '@shared/domain/chat-domain';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { SyncStorage } from '@chat/application/sync-storage';
-import { createPersistenceCoordinator, type AppendBatch, type ChatPersistence, type PersistenceSnapshot } from '@chat/application/persistence';
+import { createPersistenceCoordinator, type AppendBatch, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type UnsentStorage } from '@chat/application/persistence';
 
-export type Store = ChatPersistence & ChatHistory & SyncStorage;
+export type Store = ChatPersistence & ChatHistory & SyncStorage & UnsentStorage;
 
 export interface Check {
   equal(actual: unknown, expected: unknown, label: string): void;
@@ -20,6 +20,10 @@ export interface Backend {
   reopen(): Promise<Store>;
   /** Every stored message of one conversation, whatever the cursor says. */
   stored(convId: number): Promise<{ serverId: number; body: string }[]>;
+  /** This store's device: my rows are keyed (bob, device, client_msg_id). */
+  device: string;
+  /** Every `messages` row of one conversation, sent and unsent, in list order (server_id NULLS LAST, client_msg_id). */
+  rows(convId: number): Promise<{ serverId: number | null; clientMsgId: string; status: string }[]>;
   /** The stored unread count of one conversation (G6), as the chat list reads it; 0 without a row. */
   unread(convId: number): Promise<number>;
   /** The next append, save or applyUpdates fails inside the backend. */
@@ -89,6 +93,16 @@ export function snapshot(
     outbox: new Map(outbox.map((e) => [e.clientMsgId, e])),
     ids,
   };
+}
+
+/** One of my unsent rows in conversation 1 with a body of 'p'; override only what a case cares about. */
+export function unsent(clientMsgId: string, partial: Partial<UnsentRow> = {}): UnsentRow {
+  return { clientMsgId, convId: 1, body: 'p', ts: 1, status: 'pending', attempts: 0, ...partial };
+}
+
+/** My own message from this device as the server echoes it (ACK, push or getDifference). */
+export function mine(device: string, clientMsgId: string, convId: number, seq: number, body = 'p'): StoredMessage {
+  return { convId, serverId: seq, serverMsgId: `s-${convId}-${seq}`, sender: 'bob', senderDeviceId: device, clientMsgId, body, ts: 1_700_000_000_000 + seq };
 }
 
 /** Fields both backends store for a sent message (SQLite does not return serverMsgId). */
@@ -190,7 +204,8 @@ export const CASES: Case[] = [
         { last: 42, recent: new Map([[key(1), '101'], [key(2), '102']]) },
       );
       check.equal(await s.save(saved), { ok: true }, 'save reports success');
-      check.equal(plain(await (await backend.reopen()).load()), plain(saved), 'convs, outbox order, last id and recent keys survive a reopen');
+      // Schema v8: the last id is the highest one this device used (its rows); request keys live only in memory.
+      check.equal(plain(await (await backend.reopen()).load()), { ...plain(saved), last: 103, recent: [] }, 'convs and the unsent rows in id order survive a reopen; last is the highest id');
     },
   },
   {
@@ -204,19 +219,6 @@ export const CASES: Case[] = [
       check.equal(after.outbox.map((e) => e.clientMsgId), ['202'], 'the outbox is replaced, not merged');
       check.equal(after.convs.map(([id]) => id), [1, 2], 'a save never deletes a conversation');
       check.equal(after.convs.find(([id]) => id === 2)?.[1].cursor, 9, 'a saved conversation is updated');
-    },
-  },
-  {
-    name: 'C10 save caps recent',
-    async run(backend, check) {
-      const s = await backend.open();
-      const recent = new Map(Array.from({ length: 70 }, (_, i): [string, string] => [key(i + 1), String(i + 1)]));
-      await s.save(snapshot({}, [], { last: 0, recent }));
-      check.equal(
-        plain(await (await backend.reopen()).load()).recent.map(([k]) => k),
-        Array.from({ length: 64 }, (_, i) => key(i + 7)),
-        'only the last 64 request keys are kept, in order',
-      );
     },
   },
   {
@@ -471,7 +473,7 @@ export const CASES: Case[] = [
       check.equal(loaded.convs, [[1, { cursor: 7, lastSeq: 7, readSeq: 6 }], [2, { cursor: 2, lastSeq: 2, readSeq: 2 }], [3, { cursor: 5, lastSeq: 5, readSeq: 0 }]],
         'every chat of the snapshot is listed with its head and my read id');
       check.equal(loaded.outbox.map((e) => e.clientMsgId), ['701'], 'the unsent row stays');
-      check.equal(loaded.last, 8, 'the client ids stay');
+      check.equal(loaded.last, 701, 'the last client id is the unsent row\'s');
       check.equal((await again.loadReceipts()).filter((r) => r.userId === 'bob'),
         [{ convId: 1, userId: 'bob', deliveredId: 6, readId: 6, readAt: null }, { convId: 2, userId: 'bob', deliveredId: 2, readId: 2, readAt: null }, { convId: 3, userId: 'bob', deliveredId: 0, readId: 0, readAt: null }],
         'my conv_receipts.read_id comes from the snapshot');
@@ -558,10 +560,135 @@ export const CASES: Case[] = [
       check.equal(await again.loadReceipts(), [], 'conv_receipts stays empty after a reopen');
       const loaded = plain(await again.load());
       check.equal(loaded.outbox.map((e) => e.clientMsgId), ['701'], 'the outbox stays');
-      check.equal(loaded.last, 8, 'the last client id stays');
+      check.equal(loaded.last, 701, 'the last client id is the unsent row\'s');
       check.equal(loaded.convs, [], 'no conversation state is left');
       check.equal(await again.loadPts(), 12, 'the account row stays');
       check.equal(await again.loadServerOffset(), 77, 'the server offset stays');
+    },
+  },
+  {
+    name: 'C32 an unsent row has no server_id, lists after the sent ones and is not history (G11)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.writeBatch([{ op: 'saveUnsent', row: unsent('1764000000002', { body: 'second' }) }, { op: 'saveUnsent', row: unsent('1764000000001', { body: 'first', ts: 9e12 }) }]);
+      await s.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 2 });
+      check.equal(await backend.rows(1), [
+        { serverId: 1, clientMsgId: '~1:1', status: 'sent' },
+        { serverId: 2, clientMsgId: '~1:2', status: 'sent' },
+        { serverId: null, clientMsgId: '1764000000001', status: 'pending' },
+        { serverId: null, clientMsgId: '1764000000002', status: 'pending' },
+      ], 'unsent rows have a NULL server_id and sort last, by client_msg_id');
+      check.equal(seqs(await s.readHistory(1, { limit: 50 })), [1, 2], 'history lists only sent rows');
+      check.equal(await s.loadUnsent(), [unsent('1764000000001', { body: 'first', ts: 9e12 }), unsent('1764000000002', { body: 'second' })], 'loadUnsent gives the rows back');
+    },
+  },
+  {
+    name: 'C33 loadUnsent is ordered by client_msg_id as a number and keeps status and attempts',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.writeBatch([
+        { op: 'saveUnsent', row: unsent('100', { status: 'uploading' }) },
+        { op: 'saveUnsent', row: unsent('9', { convId: 2 }) },
+        { op: 'saveUnsent', row: unsent('10', { status: 'failed' }) },
+        { op: 'saveUnsent', row: unsent('11') },
+        { op: 'setAttempts', clientMsgId: '11', attempts: 3 },
+        { op: 'setStatus', clientMsgId: '9', status: 'failed' },
+      ]);
+      const expected = [unsent('9', { convId: 2, status: 'failed' }), unsent('10', { status: 'failed' }), unsent('11', { attempts: 3 }), unsent('100', { status: 'uploading' })];
+      check.equal(await s.loadUnsent(), expected, 'shorter ids first, then by text');
+      const again = await backend.reopen();
+      check.equal(await again.loadUnsent(), expected, 'the rows survive a reopen');
+      await again.writeBatch([{ op: 'saveUnsent', row: unsent('11', { body: 'edited', status: 'failed' }) }, { op: 'deleteUnsent', clientMsgId: '10' }]);
+      check.equal(await again.loadUnsent(), [unsent('9', { convId: 2, status: 'failed' }), unsent('11', { body: 'edited', status: 'failed', attempts: 3 }), unsent('100', { status: 'uploading' })],
+        'saveUnsent replaces the content and keeps the attempts; deleteUnsent removes an unsent row');
+    },
+  },
+  {
+    name: 'C34 applyUpdates turns my pending row sent, no second row',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.writeBatch([{ op: 'saveUnsent', row: unsent('1001', { body: 'hi' }) }, { op: 'saveUnsent', row: unsent('1002', { body: 'next' }) }]);
+      await s.applyUpdates({ messages: [msg(1, 4), mine(backend.device, '1001', 1, 5, 'hi')], syncedIds: new Map([[1, 5]]), pts: 5 });
+      check.equal(await backend.rows(1), [
+        { serverId: 4, clientMsgId: '~1:4', status: 'sent' },
+        { serverId: 5, clientMsgId: '1001', status: 'sent' },
+        { serverId: null, clientMsgId: '1002', status: 'pending' },
+      ], 'my row took its server_id; no second row');
+      check.equal((await s.loadUnsent()).map((r) => r.clientMsgId), ['1002'], 'only the other row is unsent');
+      await s.applyUpdates({ messages: [mine(backend.device, '1001', 1, 5, 'hi')], syncedIds: new Map([[1, 5]]), pts: 6 });
+      const again = await backend.reopen();
+      check.equal((await backend.rows(1)).length, 3, 'the same message again adds nothing');
+      check.equal(view(await again.readHistory(1, { limit: 50 })).map((m) => [m.seq, m.sender, m.body]), [[4, 'alice', 'm4'], [5, 'bob', 'hi']], 'my sent row is history');
+      check.equal(await backend.unread(1), 1, 'my own row is not unread');
+    },
+  },
+  {
+    name: 'C35 status never goes back from sent and server_id is never cleared',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.writeBatch([{ op: 'saveUnsent', row: unsent('1001', { body: 'hi' }) }]);
+      await s.applyUpdates({ messages: [mine(backend.device, '1001', 1, 5, 'hi')], syncedIds: new Map([[1, 5]]), pts: 5 });
+      await s.writeBatch([
+        { op: 'saveUnsent', row: unsent('1001', { body: 'rewritten' }) },
+        { op: 'setStatus', clientMsgId: '1001', status: 'failed' },
+        { op: 'setAttempts', clientMsgId: '1001', attempts: 4 },
+        { op: 'deleteUnsent', clientMsgId: '1001' },
+      ]);
+      check.equal(await backend.rows(1), [{ serverId: 5, clientMsgId: '1001', status: 'sent' }], 'a sent row ignores every unsent op');
+      check.equal(view(await s.readHistory(1, { limit: 50 })).map((m) => m.body), ['hi'], 'and keeps its body');
+      // markSent: the ACK came, the save of the row was lost (review focus 4): written as sent, never pending after.
+      await s.writeBatch([{ op: 'markSent', message: mine(backend.device, '1002', 1, 6, 'lost save') }, { op: 'saveUnsent', row: unsent('1002', { body: 'late' }) }]);
+      await s.writeBatch([{ op: 'saveUnsent', row: unsent('1003') }, { op: 'markSent', message: mine(backend.device, '1003', 1, 7) }, { op: 'markSent', message: mine(backend.device, '1003', 1, 8) }]);
+      const again = await backend.reopen();
+      check.equal(await backend.rows(1), [
+        { serverId: 5, clientMsgId: '1001', status: 'sent' },
+        { serverId: 6, clientMsgId: '1002', status: 'sent' },
+        { serverId: 7, clientMsgId: '1003', status: 'sent' },
+      ], 'markSent writes a lost row as sent; a later saveUnsent or markSent changes nothing');
+      check.equal(seqs(await again.readHistory(1, { limit: 50 })), [5, 6, 7], 'markSent rows are listed');
+      check.equal(await again.loadUnsent(), [], 'nothing is unsent');
+    },
+  },
+  {
+    name: 'C36 clearCacheKeepUnsent keeps pending, failed and uploading rows (F9)',
+    async run(backend, check) {
+      const s = await backend.open();
+      const kept = [unsent('1001'), unsent('1002', { status: 'failed', attempts: 5 }), unsent('1003', { status: 'uploading', convId: 2 })];
+      await s.writeBatch([...kept, unsent('1000')].map((row) => ({ op: 'saveUnsent' as const, row })));
+      await s.applyUpdates({ messages: [msg(1, 1), mine(backend.device, '1000', 1, 2)], syncedIds: new Map([[1, 2]]), pts: 2 });
+      await s.clearCacheKeepUnsent();
+      const again = await backend.reopen();
+      check.equal(await again.loadUnsent(), kept, 'the unsent rows stay');
+      check.equal(await backend.rows(1), [{ serverId: null, clientMsgId: '1001', status: 'pending' }, { serverId: null, clientMsgId: '1002', status: 'failed' }], 'every sent row is gone, mine too');
+      check.equal(await again.readHistory(1, { limit: 50 }), { messages: [], hasMore: false }, 'no history is left');
+      check.equal(await again.maxClientMsgId(backend.device), '1003', 'the highest id left is an unsent one');
+    },
+  },
+  {
+    name: 'C37 too far deletes only the sent rows of a changed chat; its unsent rows stay (D2)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.writeBatch([{ op: 'saveUnsent', row: unsent('1002') }]);
+      await s.applyUpdates({ messages: [msg(1, 1), mine(backend.device, '1001', 1, 2)], syncedIds: new Map([[1, 2]]), pts: 2 });
+      await s.applyUpdates({ messages: [], syncedIds: new Map(), pts: 9, snapshot: true, heads: [{ convId: 1, lastServerId: 9, readId: 2 }] });
+      check.equal(await backend.rows(1), [{ serverId: null, clientMsgId: '1002', status: 'pending' }], 'the sent rows are gone, the unsent one stays');
+      check.equal((await s.loadUnsent()).map((r) => r.clientMsgId), ['1002'], 'loadUnsent still lists it');
+    },
+  },
+  {
+    name: 'C38 maxClientMsgId is the highest id one device used, sent or unsent',
+    async run(backend, check) {
+      const s = await backend.open();
+      check.equal(await s.maxClientMsgId(backend.device), '', 'none yet');
+      await s.writeBatch([{ op: 'saveUnsent', row: unsent('99') }, { op: 'saveUnsent', row: unsent('1000') }]);
+      check.equal(await s.maxClientMsgId(backend.device), '1000', 'as a number: 1000 > 99');
+      await s.applyUpdates({
+        messages: [mine(backend.device, '1005', 1, 1), { ...msg(1, 2), clientMsgId: '99999', senderDeviceId: 'a1' }, { ...mine('d2', '2000', 1, 3), senderDeviceId: 'd2' }],
+        syncedIds: new Map([[1, 3]]), pts: 3,
+      });
+      check.equal(await s.maxClientMsgId(backend.device), '1005', 'a sent row counts; other senders and devices do not');
+      check.equal(await s.maxClientMsgId('d2'), '2000', 'my other device has its own');
+      check.equal(await (await backend.reopen()).maxClientMsgId(backend.device), '1005', 'it survives a reopen');
     },
   },
 ];

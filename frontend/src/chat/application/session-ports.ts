@@ -1,7 +1,6 @@
 import type { FrameEngine } from './frames';
 import type { OutboxAttachment } from '@shared/domain/chat-domain';
 import type { ChatEngine, PeerReceipts } from './chat-engine';
-import type { MessageSubmission } from './message-submission';
 
 export interface SessionIdentity {
   user: string;
@@ -12,8 +11,12 @@ export interface SessionIdentity {
 export type SelectedAttachment = Pick<OutboxAttachment, 'source' | 'name' | 'size' | 'mime'>;
 
 export type SessionCommand =
-  | { op: 'send'; convId: number; body: string; requestKey: string }
-  | { op: 'attach'; convId: number; body: string; requestKey: string; file: SelectedAttachment }
+  /**
+   * v1/2: the Page minted `clientMsgId` (and `ts`, its value); the engine never mints or rewrites one. A retry of the
+   * hand-over carries the same id. `held`: drawn before ENGINE_READY, so it goes after the crash-recovered rows.
+   */
+  | { op: 'send'; convId: number; body: string; clientMsgId: string; ts: number; held?: boolean }
+  | { op: 'attach'; convId: number; body: string; clientMsgId: string; ts: number; file: SelectedAttachment }
   | { op: 'markRead'; convId: number }
   | { op: 'receipts'; convId: number }
   /** G7: opening a chat (`older` false) or scrolling to its top (`older`, before the oldest shown). */
@@ -28,13 +31,9 @@ export type SessionReply = { clientMsgId: string } | { readSeq: number } | { rec
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
-  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry'>;
+  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit'>;
   /** Multi-react (MR-1): tap a react on a message, clear my reacts on it, read what each message shows. */
   frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf' | 'restore' | 'markPlayed'>;
-  submission: MessageSubmission;
-  knownRequest(requestKey: string): string | undefined;
-  /** The request key a recent send of mine was minted for: the reverse of `knownRequest`. */
-  requestOf?(clientMsgId: string): string | undefined;
   connected(): boolean;
   mediaAvailable(): boolean;
   inspectAttachment(file: SelectedAttachment): Promise<OutboxAttachment | null>;

@@ -4,20 +4,13 @@ import { clonePersistenceSnapshot, type PersistenceSnapshot } from '../../../src
 import type { ChatCommand, ChatEngineDeps } from '../../../src/chat/application/chat-engine';
 import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
 
-function withoutNumbers(command: ChatCommand): ChatCommand {
-  if (command.type !== 'send') return command;
-  const { devSeq: _devSeq, inc: _inc, ...rest } = command;
-  return rest as ChatCommand;
-}
-
 function setup(overrides: Partial<ChatEngineDeps> = {}) {
   const commands: ChatCommand[] = [];
   const messages: StoredMessage[] = [];
-  const timers: { run: () => void; cancelled: boolean }[] = [];
+  const timers: { run: () => void; ms: number; cancelled: boolean }[] = [];
   const engine = createChatEngine({
     user: 'bob',
-    // Queueing is this file's subject; dev_seq/inc numbering is pinned in chat-engine.test.ts, receiving in engine.test.ts.
-    send: (command) => { commands.push(withoutNumbers(command)); },
+    send: (command) => { commands.push(command); },
     persistState: () => undefined,
     changed: () => undefined,
     phase: () => undefined,
@@ -26,13 +19,19 @@ function setup(overrides: Partial<ChatEngineDeps> = {}) {
     difference: () => ({ getDifference: () => new Promise(() => undefined), reset: () => undefined }),
     schedule: (run, ms) => {
       if (ms === IDLE_DIFFERENCE_MS) return () => undefined;
-      const timer = { run, cancelled: false };
+      const timer = { run, ms, cancelled: false };
       timers.push(timer);
       return () => { timer.cancelled = true; };
     },
     ...overrides,
   });
-  return { engine, commands, messages, timers };
+  const fire = (ms: number) => {
+    const active = timers.findIndex((timer) => timer.ms === ms && !timer.cancelled);
+    if (active < 0) throw new Error(`No active ${ms} ms timer`);
+    timers.splice(active, 1)[0]!.run();
+  };
+  const sends = () => commands.flatMap((command) => command.type === 'sendBatch' ? [command.items.map((item) => item.clientMsgId)] : []);
+  return { engine, commands, messages, timers, fire, sends };
 }
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -42,7 +41,7 @@ describe('chat application without protocol or storage adapters', () => {
     let finish!: (ok: boolean) => void;
     let calls = 0;
     const { engine } = setup({ persistState: () => ++calls === 1 ? true : new Promise<boolean>((resolve) => { finish = resolve; }) });
-    await engine.queueSend({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
+    await engine.submit({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
     const saving = engine.recordAttachmentHash('hash', 'a'.repeat(64));
     expect(engine.outbox.get('hash')?.attachment?.sha256).toBeUndefined();
     finish(false);
@@ -53,7 +52,7 @@ describe('chat application without protocol or storage adapters', () => {
     let finish!: (ok: boolean) => void;
     let calls = 0;
     const { engine } = setup({ persistState: () => ++calls === 1 ? true : new Promise<boolean>((resolve) => { finish = resolve; }) });
-    await engine.queueSend({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
+    await engine.submit({ clientMsgId: 'hash', convId: 1, body: '', ts: 1, attachment: { source: 'token', name: 'a', size: 1, mime: 'image/png' } });
     const first = engine.recordAttachmentHash('hash', 'a'.repeat(64));
     expect(await engine.recordAttachmentHash('hash', 'b'.repeat(64))).toBe(false);
     finish(true);
@@ -94,135 +93,89 @@ describe('chat application without protocol or storage adapters', () => {
     expect(isolated.outbox.get('x')?.body).toBe('hello');
     expect(engine.convs.size).toBe(0);
   });
-  it('sends a new message beside its outbox save, not after it (proposal, send flow)', async () => {
+  it('sends a new message beside its outbox save (proposal, send flow)', async () => {
     let finishSave!: () => void;
     const saved = new Promise<void>((resolve) => { finishSave = resolve; });
-    const { engine, commands, messages } = setup({ persistState: () => saved });
-    engine.onConnected();
-    commands.length = 0;
-    const queued = engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
-    expect(engine.outbox.get('10')?.state).toBe('pending');
-    expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'hello' }]);
+    const t = setup({ persistState: () => saved });
+    t.engine.onConnected();
+    const queued = t.engine.submit({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
+    expect(t.engine.outbox.get('10')?.state).toBe('pending');
+    t.fire(0);
+    expect(t.commands).toEqual([{
+      type: 'sendBatch', convId: 1, items: [{ status: 'pending', convId: 1, clientMsgId: '10', body: 'hello', ts: 10, attempts: 0 }],
+    }]);
     finishSave();
     expect(await queued).toBe(true);
-    engine.handle({ type: 'accepted', convId: 1, clientMsgId: '10', serverMsgId: 's1', seq: 1, ts: 20, pts: 1, ptsCount: 1 });
+    t.engine.handle({ type: 'ackBatch', convId: 1, items: [ok('10', 1)] });
     await flush();
-    expect(engine.outbox.size).toBe(0);
-    expect(messages).toEqual([{ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'bob', body: 'hello', ts: 20, clientMsgId: '10' }]);
+    expect(t.engine.outbox.size).toBe(0);
+    expect(t.messages).toEqual([{ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'bob', body: 'hello', ts: 20, clientMsgId: '10' }]);
   });
 
-  it('a failed outbox save keeps the message in memory: sent once, and sent again after a reconnect (proposal case 1)', async () => {
-    const { engine, commands } = setup({ persistState: async () => ({ ok: false }) });
-    engine.onConnected();
-    expect(await engine.queueSend({ convId: 1, clientMsgId: 'same-id', body: 'hello', ts: 10 })).toBe(true);
-    expect(engine.notSaved('same-id')).toBe(true);
-    engine.onDisconnected();
-    engine.onConnected();
-    const sends = commands.filter((command) => command.type === 'send');
-    expect(sends.map((command) => (command as { clientMsgId: string }).clientMsgId)).toEqual(['same-id', 'same-id']);
+  it('a failed outbox save keeps the message in memory and reconnect sends it with the same id', async () => {
+    const t = setup({ persistState: async () => ({ ok: false }) });
+    t.engine.onConnected();
+    expect(await t.engine.submit({ convId: 1, clientMsgId: 'same-id', body: 'hello', ts: 10 })).toBe(true);
+    expect(t.engine.notSaved('same-id')).toBe(true);
+    t.fire(0);
+    t.engine.onDisconnected();
+    t.engine.onConnected();
+    expect(t.sends()).toEqual([['same-id'], ['same-id']]);
   });
 
-  it('holds an attachment queue until upload and preserves its metadata on acceptance', async () => {
-    const { engine, commands, messages } = setup();
-    engine.onConnected();
-    commands.length = 0;
-    await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'photo', ts: 10, attachment: { source: 'photo-source', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) } });
-    await engine.queueSend({ convId: 1, clientMsgId: '11', body: 'next', ts: 11 });
-    expect(commands).toEqual([]);
-    void engine.uploaded('10', 'media-1');
-    // The photo first, then the text held behind it: both in flight at once, in order.
-    expect(commands).toEqual([
-      { type: 'send', convId: 1, clientMsgId: '10', body: 'photo', attachment: { mediaId: 'media-1', name: 'photo.png' } },
-      { type: 'send', convId: 1, clientMsgId: '11', body: 'next' },
-    ]);
-    engine.handle({ type: 'accepted', convId: 1, clientMsgId: '10', serverMsgId: 's1', seq: 1, ts: 20, pts: 1, ptsCount: 1 });
+  it('allows text to pass an uploading attachment and preserves its metadata on acceptance', async () => {
+    const t = setup();
+    t.engine.onConnected();
+    await t.engine.submit({ convId: 1, clientMsgId: '10', body: 'photo', ts: 10, attachment: { source: 'photo-source', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) } });
+    await t.engine.submit({ convId: 1, clientMsgId: '11', body: 'next', ts: 11 });
+    t.fire(0);
+    expect(t.sends()).toEqual([['11']]);
+    expect(await t.engine.uploaded('10', 'media-1')).toBe(true);
+    expect(t.sends()).toEqual([['11']]);
+    t.engine.handle({ type: 'ackBatch', convId: 1, items: [ok('11', 1)] });
+    expect(t.sends()).toEqual([['11'], ['10']]);
+    t.engine.handle({ type: 'ackBatch', convId: 1, items: [ok('10', 2)] });
     await flush();
-    expect(messages[0]?.attachment).toEqual({ mediaId: 'media-1', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) });
-    expect(commands.at(-1)).toEqual({ type: 'send', convId: 1, clientMsgId: '11', body: 'next' });
+    expect(t.messages[1]?.attachment).toEqual({ mediaId: 'media-1', name: 'photo.png', size: 12, mime: 'image/png', sha256: 'a'.repeat(64) });
   });
 
-  it('cancels retries on disconnect and resends the same head on the next connect', async () => {
-    const { engine, commands, timers } = setup();
-    engine.onConnected();
-    await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
-    engine.handle({ type: 'sendRejected', retryable: true, clientMsgId: '10' });
-    engine.onDisconnected();
-    expect(timers[0]?.cancelled).toBe(true);
-    commands.length = 0;
-    engine.onConnected();
-    expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'hello' }]);
+  it('cancels retries on disconnect and resends the same batch on connect', async () => {
+    const t = setup();
+    t.engine.onConnected();
+    await t.engine.submit({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
+    t.fire(0);
+    t.engine.handle({ type: 'ackBatch', convId: 1, status: 'retry', items: [] });
+    const timer = t.timers.find((item) => item.ms === 1_000)!;
+    t.engine.onDisconnected();
+    expect(timer.cancelled).toBe(true);
+    t.engine.onConnected();
+    expect(t.sends()).toEqual([['10'], ['10']]);
+    timer.run();
+    expect(t.sends()).toEqual([['10'], ['10']]);
   });
-});
 
-describe('normalized application rejections', () => {
   it('copies attachment input when accepting an outbox entry', async () => {
     const { engine } = setup();
     const attachment = { source: 'photo-source', name: 'photo.jpg', size: 4, mime: 'image/jpeg', sha256: undefined as string | undefined };
     const input = { clientMsgId: 'p', convId: 1, body: '', ts: 1, attachment };
-    await engine.queueSend(input);
+    await engine.submit(input);
     attachment.source = 'changed-source';
     expect(engine.outbox.get('p')?.attachment?.source).toBe('photo-source');
   });
-  it('a retry resends the window in order; a final refusal of the head resends what followed it', async () => {
-    const { engine, commands, timers } = setup();
-    engine.onConnected();
-    await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'first', ts: 10 });
-    await engine.queueSend({ convId: 1, clientMsgId: '11', body: 'second', ts: 11 });
-    commands.length = 0;
-    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
-    expect(timers).toHaveLength(1);
-    expect(commands).toEqual([]);
-    timers[0]!.run();
-    expect(commands).toEqual([{ type: 'send', convId: 1, clientMsgId: '10', body: 'first' }, { type: 'send', convId: 1, clientMsgId: '11', body: 'second' }]);
-    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: false });
-    expect(engine.outbox.get('10')?.state).toBe('failed');
-    expect(commands.at(-1)).toEqual({ type: 'send', convId: 1, clientMsgId: '11', body: 'second' });
-  });
 
-});
-
-describe('rejection ownership', () => {
-  const entry = (clientMsgId: string) => ({ convId: 1, clientMsgId, body: clientMsgId, ts: 1 });
-  it('schedules one resend for repeated retryable errors', async () => {
-    const { engine, commands, timers } = setup();
-    engine.onConnected();
-    await engine.queueSend(entry('10'));
-    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
-    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
-    timers.filter((timer) => !timer.cancelled).forEach((timer) => timer.run());
-    expect(commands.filter((command) => command.type === 'send')).toHaveLength(2);
-  });
-  it('ignores a rejection for a queued message that has not been sent', async () => {
-    const { engine, commands, timers } = setup();
-    engine.onConnected();
-    // Nine queued: eight fill the window, the ninth waits and has not been sent.
-    for (let i = 10; i <= 18; i += 1) await engine.queueSend(entry(String(i)));
-    engine.handle({ type: 'sendRejected', clientMsgId: '18', retryable: false });
-    engine.handle({ type: 'sendRejected', clientMsgId: '18', retryable: true });
-    expect(engine.outbox.get('18')?.state).toBe('pending');
-    expect(timers).toHaveLength(0);
-    expect(commands.filter((command) => command.type === 'send')).toHaveLength(8);
-  });
-  it('ignores a late terminal error after a retryable error consumed that attempt', async () => {
-    const { engine } = setup();
-    engine.onConnected();
-    await engine.queueSend(entry('10'));
-    await engine.queueSend(entry('11'));
-    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
-    engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: false });
-    expect(engine.outbox.get('10')?.state).toBe('pending');
+  it('schedules one resend for repeated retry verdicts on the same attempt', async () => {
+    const t = setup();
+    t.engine.onConnected();
+    await t.engine.submit({ convId: 1, clientMsgId: '10', body: 'hello', ts: 10 });
+    t.fire(0);
+    t.engine.handle({ type: 'ackBatch', convId: 1, status: 'retry', items: [] });
+    t.engine.handle({ type: 'ackBatch', convId: 1, status: 'retry', items: [] });
+    t.fire(1_000);
+    expect(t.sends()).toEqual([['10'], ['10']]);
+    expect(t.engine.outbox.get('10')?.attempts).toBe(1);
   });
 });
 
-
-it('does not let a cancelled retry callback resend a newer connection attempt', async () => {
-  const { engine, commands, timers } = setup();
-  engine.onConnected();
-  await engine.queueSend({ convId: 1, clientMsgId: '10', body: 'hello', ts: 1 });
-  engine.handle({ type: 'sendRejected', clientMsgId: '10', retryable: true });
-  engine.onDisconnected();
-  engine.onConnected();
-  commands.length = 0;
-  timers[0]!.run();
-  expect(commands).toEqual([]);
-});
+function ok(clientMsgId: string, serverId: number) {
+  return { status: 'ok' as const, clientMsgId, serverId, serverMsgId: `s${serverId}`, ts: 20, pts: serverId, ptsCount: 1 };
+}

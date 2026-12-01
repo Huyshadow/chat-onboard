@@ -183,7 +183,7 @@ describe('browser chat screen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe(''));
     expect(sends).toHaveLength(2);
-    expect(sends[0]?.requestKey).toBe(sends[1]?.requestKey);
+    expect(sends[0]?.clientMsgId).toBe(sends[1]?.clientMsgId);
   });
 
   it('shows a bridge outage instead of a stale Online status', async () => {

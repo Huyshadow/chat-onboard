@@ -1,9 +1,6 @@
 package chat
 
-import (
-	"errors"
-	"fmt"
-)
+import "errors"
 
 // ErrIDReused means a device reused one client_msg_id for a different conversation. That is
 // a client bug; answering with the other conversation's ACK would corrupt the client's
@@ -25,12 +22,6 @@ var (
 // ErrGroupFull (RF5): the conversation already has MaxGroupMembers active members, so one more
 // cannot join. Final: an add-member API answers it as a clear refusal, never as "retry".
 var ErrGroupFull = errors.New("store: group full")
-
-type OutOfOrderError struct{ Expect int64 }
-
-func (e *OutOfOrderError) Error() string {
-	return fmt.Sprintf("store: out of order, expected dev_seq %d", e.Expect)
-}
 
 // ErrAttachmentUnusable: a claimed attachment is not the sender's to use: no such file, not
 // uploaded yet, quarantined, or not readable by the sender. One error for all of them, so a

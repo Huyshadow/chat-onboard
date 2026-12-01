@@ -30,11 +30,13 @@ function fixture(directoryIds: number[] = []) {
   };
   const emitProgress = (clientMsgId: string, done: number, total: number) => { for (const cb of progressListeners) cb({ clientMsgId, done, total }); };
   const views: BrowserChatView[] = [];
-  let key = 0;
-  const coordinator = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: (v) => views.push(v), newRequestKey: () => `key-${++key}`, directoryIds: () => known, errorText: (code) => `copy:${code}` });
+  const coordinator = createBrowserChatCoordinator({ access, signedOut: SIGNED_OUT, publish: (v) => views.push(v), directoryIds: () => known, errorText: (code) => `copy:${code}` });
   const last = () => views.at(-1)!;
-  return { coordinator, snapshots, actions, olders, views, last, known, held, emitProgress, progressListeners };
+  return { coordinator, access, snapshots, actions, olders, views, last, known, held, emitProgress, progressListeners };
 }
+/** The client_msg_id the page minted for each send or file action (v1/2), in order. */
+const idsOf = (f: { actions: { action: ChatViewAction }[] }) =>
+  f.actions.map(({ action }) => (action.type === 'send' || action.type === 'sendFile' ? action.clientMsgId : null));
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe('browser chat coordinator', () => {
@@ -135,18 +137,45 @@ describe('browser chat coordinator', () => {
     expect(f.last().snapshot.messages[0]?.body).toBe('reacted');
   });
 
-  it('a tap while a send runs is delivered, and the send stays busy', async () => {
+  it('a tap while a send runs is delivered; a send never makes the composer busy (v1/2: sends queue in id order)', async () => {
     const f = fixture();
     f.coordinator.selectConversation(1);
     const sending = f.coordinator.act({ type: 'send', body: 'hi' });
+    const second = f.coordinator.act({ type: 'send', body: 'there' });
     const tapping = f.coordinator.act({ type: 'react', convId: 1, seq: 1, reactId: 'r-1' });
-    expect(f.actions.map((a) => a.action.type)).toEqual(['send', 'react']);
-    f.actions[1]!.reply.resolve(online([1]));
+    expect(f.actions.map((a) => a.action.type)).toEqual(['send', 'send', 'react']);
+    const ids = idsOf(f);
+    expect(Number(ids[1])).toBeGreaterThan(Number(ids[0]));
+    f.actions[2]!.reply.resolve(online([1]));
     expect(await tapping).toBe(true);
-    expect(f.last().busy).toBe(true);
-    f.actions[0]!.reply.resolve(online([1]));
-    await sending;
     expect(f.last().busy).toBe(false);
+    f.actions[0]!.reply.resolve(online([1]));
+    f.actions[1]!.reply.resolve(online([1]));
+    expect(await sending).toBe(true);
+    expect(await second).toBe(true);
+    expect(f.last().busy).toBe(false);
+  });
+
+  it('no id before ENGINE_READY; held msgs get ids after last, in order (web)', async () => {
+    const f = fixture();
+    let hear: ((e: import('../../src/shared/domain/chat-view').ChatViewEngineEvent) => void) | undefined;
+    const coordinator = createBrowserChatCoordinator({
+      access: { ...f.access, onEngine: (cb) => { hear = cb; return () => { hear = undefined; }; } },
+      signedOut: SIGNED_OUT, publish: () => undefined, directoryIds: () => new Set(),
+    });
+    coordinator.selectConversation(1);
+    const a = coordinator.act({ type: 'send', body: 'a' });
+    const b = coordinator.act({ type: 'send', body: 'b' });
+    expect(f.actions).toHaveLength(0);
+    hear!({ type: 'ready', last: 9_000_000_000_000, serverOffset: 0, unsent: [] });
+    expect(f.actions.map(({ action }) => action)).toEqual([
+      { type: 'send', convId: 1, body: 'a', clientMsgId: '9000000000001', ts: 9000000000001, held: true },
+      { type: 'send', convId: 1, body: 'b', clientMsgId: '9000000000002', ts: 9000000000002, held: true },
+    ]);
+    f.actions[0]!.reply.resolve(online([1]));
+    f.actions[1]!.reply.resolve(online([1]));
+    expect(await a).toBe(true);
+    expect(await b).toBe(true);
   });
 
   it('a refused tap shows its error; the next tap clears it', async () => {
@@ -187,12 +216,13 @@ describe('browser chat coordinator', () => {
     const edited = f.coordinator.act({ type: 'send', body: 'hi!' });
     f.actions[2]!.reply.resolve(online([1]));
     await edited;
-    const keys = f.actions.map((a) => (a.action.type === 'send' ? a.action.requestKey : null));
-    expect(keys).toEqual(['key-1', 'key-1', 'key-2']);
+    const ids = idsOf(f);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[1]);
     const again = f.coordinator.act({ type: 'send', body: 'hi!' });
     f.actions[3]!.reply.resolve(online([1]));
     await again;
-    expect((f.actions[3]!.action as { requestKey: string }).requestKey).toBe('key-3');
+    expect(new Set(idsOf(f)).size).toBe(3);
   });
 
   it('draws a text send as sending before the Worker answers; the row it answers with replaces it', async () => {
@@ -204,11 +234,14 @@ describe('browser chat coordinator', () => {
     const sending = f.coordinator.act({ type: 'send', body: 'hi' });
     const drawn = f.last().snapshot.messages;
     expect(drawn.map((m) => m.body)).toEqual(['m1', 'hi']);
-    expect(drawn.at(-1)).toMatchObject({ key: 'l:key-1', requestKey: 'key-1', convId: 1, seq: null, sender: 'alice', state: 'pending' });
-    const saved: ChatViewMessage = { key: 'c1', requestKey: 'key-1', convId: 1, seq: null, sender: 'alice', body: 'hi', ts: 2, state: 'pending', attachment: null };
+    expect(drawn.at(-1)).toMatchObject({ key: 'l:p1', requestKey: 'p1', convId: 1, seq: null, sender: 'alice', state: 'pending' });
+    const id = idsOf(f)[0]!;
+    // The Worker's row is keyed by the id the page minted; it takes the bubble's place under the bubble's React key.
+    const saved: ChatViewMessage = { key: id, convId: 1, seq: null, sender: 'alice', body: 'hi', ts: 2, state: 'pending', attachment: null };
     f.actions[0]!.reply.resolve({ ...online([1], 'm1'), messages: [...online([1], 'm1').messages, saved] });
     expect(await sending).toBe(true);
-    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['k', 'c1']);
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['k', id]);
+    expect(f.last().snapshot.messages.at(-1)!.requestKey).toBe('p1');
   });
 
   it('keeps the bubble when the send is answered before its row arrives, so the row never leaves the thread', async () => {
@@ -218,18 +251,19 @@ describe('browser chat coordinator', () => {
     // The answer comes before the Worker's row: the bubble stays (dropping it here was the flicker on every send).
     f.actions[0]!.reply.resolve(online([1]));
     expect(await first).toBe(true);
-    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['l:key-1']);
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['l:p1']);
     // A second send while the first row is still on its way: both bubbles stay.
     const second = f.coordinator.act({ type: 'send', body: 'two' });
     f.actions[1]!.reply.resolve(online([1]));
     await second;
-    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['l:key-1', 'l:key-2']);
-    // The first row arrives (sent, under its request key): it takes that bubble's place, and only that one's.
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['l:p1', 'l:p2']);
+    // The first row arrives (sent, under its client_msg_id): it takes that bubble's place, and only that one's.
     const polling = f.coordinator.poll();
-    const row: ChatViewMessage = { key: 's1', requestKey: 'key-1', convId: 1, seq: 1, sender: 'alice', body: 'one', ts: 2, state: 'sent', attachment: null };
+    const id = idsOf(f)[0]!;
+    const row: ChatViewMessage = { key: id, convId: 1, seq: 1, sender: 'alice', body: 'one', ts: 2, state: 'sent', attachment: null };
     f.snapshots[0]!.reply.resolve({ ...online([1]), messages: [row] });
     await polling;
-    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual(['s1', 'l:key-2']);
+    expect(f.last().snapshot.messages.map((m) => m.key)).toEqual([id, 'l:p2']);
   });
 
   it('a refused send takes its bubble away', async () => {
@@ -252,7 +286,7 @@ describe('browser chat coordinator', () => {
     const b = f.coordinator.act({ type: 'send', body: 'hi' });
     f.actions[1]!.reply.reject(new Error('timeout'));
     await b;
-    expect(f.actions.map((x) => (x.action as { requestKey: string }).requestKey)).toEqual(['key-1', 'key-2']);
+    expect(new Set(idsOf(f)).size).toBe(2);
   });
 
   it('edited text after an uncertain send gets a new key', async () => {
@@ -264,7 +298,7 @@ describe('browser chat coordinator', () => {
     const b = f.coordinator.act({ type: 'send', body: 'hi there' });
     f.actions[1]!.reply.reject(new Error('timeout'));
     await b;
-    expect(f.actions.map((x) => (x.action as { requestKey: string }).requestKey)).toEqual(['key-1', 'key-2']);
+    expect(new Set(idsOf(f)).size).toBe(2);
   });
 
   it('will not send without a selected conversation', async () => {
@@ -389,7 +423,8 @@ describe('browser chat coordinator', () => {
     const next = f.coordinator.act({ type: 'send', body: 'hi' });
     f.actions[2]!.reply.resolve(online([1]));
     await next;
-    expect((f.actions[2]!.action as { requestKey: string }).requestKey).toBe('key-2');
+    // Signing out dropped the uncertain id: the same text is a new message.
+    expect(idsOf(f)[2]).not.toBe(idsOf(f)[0]);
   });
 
   it('after dispose a late poll or action publishes nothing', async () => {
@@ -426,7 +461,7 @@ describe('browser chat coordinator', () => {
       const f = fixture();
       await open(f);
       const acting = f.coordinator.act({ type: 'sendFile', file, body: 'look' });
-      expect(f.actions[0]!.action).toEqual({ type: 'sendFile', convId: 1, body: 'look', requestKey: 'key-1', file });
+      expect(f.actions[0]!.action).toEqual({ type: 'sendFile', convId: 1, body: 'look', clientMsgId: expect.stringMatching(/^\d+$/), ts: expect.any(Number), file });
       f.actions[0]!.reply.resolve(online([1]));
       expect(await acting).toBe(true);
     });
@@ -438,16 +473,16 @@ describe('browser chat coordinator', () => {
       f.actions[0]!.reply.reject(new Error('Chat request failed.'));
       expect(await first).toBe(false);
       const retry = f.coordinator.act({ type: 'sendFile', file, body: '' });
-      expect((f.actions[1]!.action as { requestKey: string }).requestKey).toBe('key-1');
+      expect(idsOf(f)[1]).toBe(idsOf(f)[0]);
       f.actions[1]!.reply.resolve(online([1]));
       await retry;
       const next = f.coordinator.act({ type: 'sendFile', file, body: '' });
-      expect((f.actions[2]!.action as { requestKey: string }).requestKey).toBe('key-2');
+      expect(idsOf(f)[2]).not.toBe(idsOf(f)[1]);
       f.actions[2]!.reply.resolve(online([1]));
       await next;
       // A different File is a different pick, even with the same name.
       const other = f.coordinator.act({ type: 'sendFile', file: new File([new Uint8Array([1])], 'a.png'), body: '' });
-      expect((f.actions[3]!.action as { requestKey: string }).requestKey).toBe('key-3');
+      expect(new Set(idsOf(f)).size).toBe(3);
       f.actions[3]!.reply.resolve(online([1]));
       await other;
     });

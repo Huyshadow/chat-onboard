@@ -1,11 +1,8 @@
-import { backoffDelay } from './backoff';
-import type { ConvState, OutboxEntry, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
-import type { ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, PeerReceipts, Receipt } from './chat-engine';
+import type { ConvState, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
+import type { ChatEvent, ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, PeerReceipts, Receipt } from './chat-engine';
 import { createInboundQueue, type InboundQueue, type Update } from './inbound-queue';
-import { isStorageFull, StorageFull } from './persistence';
-
-/** Messages of one conversation in flight at once, unless the deps say otherwise. */
-const WINDOW = 8;
+import { isStorageFull, StorageFull, toUnsentRow, type OutboxEntry } from './persistence';
+import { createSendQueue, MAX_FAILS, type SendState } from './send-queue';
 
 /** DELIVERED goes out batched, like Zalo PC's receipt queue (`queue_delay`, 150 ms): a burst sends one per conversation. */
 export const DELIVERED_BATCH_MS = 150;
@@ -39,34 +36,28 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   const syncedIds = new Map(initial?.syncedIds ?? []);
   // Crash-recovered unsent rows (D3): they wait until a getDifference loop ends caught up.
   const recovered = new Set([...outbox.values()].filter((e) => e.state !== 'failed').map((e) => e.clientMsgId));
-  // Parallel send (spec step 3): a window of up to WINDOW messages per conversation is in flight at once, sent in
-  // outbox order. Order is the server's: it commits a device's message only if its dev_seq is the previous one + 1
-  // within its incarnation (inc), so B can never land before A. A refusal resends the window in order (go-back-N);
-  // the server answers a duplicate with its first ACK.
-  const inFlight = new Map<number, string[]>();
-  const devSeqs = new Map<string, number>();
-  const nextDevSeq = new Map<number, number>();
-  // Per conversation: the server counts dev_seq per (user, device, inc, conv), so a renumbering touches only one.
-  const incs = new Map<number, string>();
-  let incDraws = 0;
-  const resendTimers = new Map<number, () => void>();
-  const window = Math.max(1, deps.sendWindow ?? WINDOW);
-  // A transmitted head owns one rejection; backoff does not create another attempt.
-  const awaitingSend = new Set<string>();
   // ACKed rows whose own update is on its way through the inbound queue: they stay in the outbox (so the bubble does
   // not vanish) until that save, but are never sent again.
   const acked = new Set<string>();
+  // Ids this engine saw confirmed and retired, newest last: a late retry of the Page's hand-over is a no-op, not a
+  // second SEND of the same id. Bounded; an older id the server answers `dup`.
+  const confirmed = new Set<string>();
+  const CONFIRMED_KEEP = 512;
   // Saves still running. A text message is sent beside its save; an attachment waits for it (its upload resumes
   // from the saved file path, and takes far longer than the save anyway).
   const unsaved = new Set<string>();
   // Text messages whose outbox save failed (proposal cases 1 and 3): kept in memory and still sent, until a later
   // save that succeeds writes them (every save writes the whole outbox) or the ACK takes them out.
-  const notSaved = new Set<string>();
-  // ACKed sends whose own update's save failed: kept in the outbox until a later save stores the message.
-  const ackedUnstored = new Map<string, { convId: number; serverId: number }>();
+  const undurable = new Set<string>();
+  // ACKed rows with their server_id: one whose own save failed leaves the outbox once synced_id passes it (a too_far
+  // snapshot jumps past it, so no later update brings it back).
+  const ackedAt = new Map<string, { convId: number; serverId: number }>();
   const hashSaves = new Map<string, { sha256: string; promise: Promise<boolean> }>();
-  const retryAttempts = new Map<string, number>();
-  const retryTimers = new Set<() => void>();
+  const unstampedAcks = new Map<string, Update>();
+  let ackTimer: (() => void) | undefined;
+  let ackRefreshNeeded = false;
+  const sendStates = new Map<number, SendState>();
+  const rejectionCodes = new Map<string, string>();
   // READs made while offline are sent on the next connect.
   const owedReads = new Map<number, number>();
   // Delivered (ZL-M4): per conversation, the newest saved server_id from someone else not yet told, and what was told.
@@ -90,8 +81,6 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   const now = () => deps.now?.() ?? Date.now();
   let connected = false;
   let everConnected = false;
-  // D3 gate: open once a getDifference loop has ended caught up (or when nothing was recovered).
-  let gateOpen = recovered.size === 0;
   let stopped: Stopped | null = null;
   let idleTimer: (() => void) | null = null;
   const isCurrent = () => deps.isCurrent?.() ?? true;
@@ -117,12 +106,14 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     return q;
   }
 
+  // D3 gate: open once a getDifference loop of this engine has ended caught up.
+  let gateOpen = false;
   /** A getDifference loop ended caught up (or nothing newer exists): the D3 gate opens and the phase is online. */
   function caughtUp(q: InboundQueue) {
     if (q !== queue || stopped || !isCurrent()) return;
     gateOpen = true;
+    sendQueue.release();
     if (connected) phase('online');
-    pumpAll();
   }
   let queue: InboundQueue = newQueue(initial?.pts ?? 0);
   // The queue a too_far snapshot is replacing: from before the snapshot transaction until it ends, it saves nothing, so
@@ -134,8 +125,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     stopped = reason;
     idleTimer?.();
     idleTimer = null;
-    cancelRetries();
-    inFlight.clear();
+    sendQueue.offline();
+    cancelAckTimer();
     if (reason === 'session_ended') deps.sessionEnded?.();
     else phase(reason);
   }
@@ -209,7 +200,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
       c.readSeq = Math.max(c.readSeq, h.readId);
     }
-    settleAcked([]);
+    if (settleAcked()) void deps.persistState();
     deps.difference()?.reset();
     queue = newQueue(snap.pts);
     for (const h of snap.convs) deps.changed(h.convId);
@@ -256,19 +247,25 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     if (!isCurrent()) return false;
     // Saved: mirror what the transaction wrote, then announce it.
     const touched = new Set<number>([...raised.keys()]);
+    let retired = false;
     for (const m of messages) {
       const c = view(m.convId);
       c.cursor = Math.max(c.cursor, m.serverId);
       c.lastSeq = Math.max(c.lastSeq, m.serverId);
+      if (m.sender === deps.user && (deps.device === undefined || m.senderDeviceId === deps.device) && m.clientMsgId) {
+        if (retireConfirmed(m.clientMsgId, m.convId)) retired = true;
+      }
       touched.add(m.convId);
     }
     for (const [convId, readId] of readIds) view(convId).readSeq = Math.max(view(convId).readSeq, readId);
+    if (retired) void deps.persistState();
     for (const { convId } of recalls) touched.add(convId);
     for (const [convId, syncedId] of raised) syncedIds.set(convId, Math.max(syncedIds.get(convId) ?? 0, syncedId));
     for (const [convId, top] of fromOthers) oweDelivered(convId, top);
     // synced_id rose past a row that was owed (saved earlier across a hole): tell it now.
     for (const convId of raised.keys()) if (owedDelivered.has(convId)) oweDelivered(convId, 0);
-    settleAcked(messages);
+    // An ACKed row whose own save failed, brought back without its client_msg_id: synced_id now covers it.
+    if (settleAcked()) void deps.persistState();
     deps.received?.(updates);
     for (const convId of touched) deps.changed(convId);
     return true;
@@ -328,138 +325,169 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
   // ---- send ----
 
-  /** A new incarnation for a conversation: a random id, unique within this engine even when random repeats. */
-  function newInc(convId: number): string {
-    const draw = Math.floor((deps.random ?? Math.random)() * 2 ** 32).toString(36);
-    const inc = `i${(++incDraws).toString(36)}${draw}`;
-    incs.set(convId, inc);
-    nextDevSeq.set(convId, 1);
-    return inc;
+  function sendStatus(convId: number) {
+    return { pending: sendQueue.pending(convId), sendState: sendStates.get(convId) ?? 'idle' as const };
   }
 
-  function transmit(entry: OutboxEntry): void {
-    // The transport needs only the completed attachment identity and display name.
-    const attachment = entry.attachment?.mediaId ? { mediaId: entry.attachment.mediaId, name: entry.attachment.name } : undefined;
-    awaitingSend.add(entry.clientMsgId);
-    deps.stage?.(entry, 'transmit', { convId: entry.convId, attempt: retryAttempts.get(entry.clientMsgId) ?? 0 });
-    const inc = incs.get(entry.convId) ?? newInc(entry.convId);
-    deps.send({ type: 'send', convId: entry.convId, clientMsgId: entry.clientMsgId, body: entry.body, ...(attachment && { attachment }),
-      devSeq: devSeqs.get(entry.clientMsgId)!, inc });
+  function sendStatusChanged(convId: number) {
+    if (isCurrent()) deps.sendState?.(convId, sendStatus(convId));
   }
 
-  /**
-   * Fills the conversation's window from the outbox, in order, without waiting for earlier ACKs, for the disk or for
-   * catch-up (D3: new messages go at once). An attachment not yet saved or still uploading holds everything behind
-   * it, so order holds. Crash-recovered rows wait for the first catch-up and are sent after it, with the same ids.
-   */
-  function pump(convId: number): void {
-    if (!isCurrent() || !connected || stopped || resendTimers.has(convId)) return;
-    const pending = inFlight.get(convId) ?? [];
-    inFlight.set(convId, pending);
-    for (const entry of outbox.values()) {
-      if (entry.convId !== convId || entry.state === 'failed' || acked.has(entry.clientMsgId) || pending.includes(entry.clientMsgId)) continue;
-      if (!gateOpen && recovered.has(entry.clientMsgId)) continue;
-      if ((entry.attachment && unsaved.has(entry.clientMsgId)) || entry.state === 'uploading' || pending.length >= window) return;
-      if (!devSeqs.has(entry.clientMsgId)) {
-        if (!incs.has(convId)) newInc(convId);
-        const n = nextDevSeq.get(convId) ?? 1;
-        devSeqs.set(entry.clientMsgId, n);
-        nextDevSeq.set(convId, n + 1);
+  const sendQueue = createSendQueue({
+    schedule,
+    transmit(convId, items) {
+      if (!isCurrent() || stopped) return;
+      for (const row of items) {
+        const entry = outbox.get(row.clientMsgId);
+        if (entry) deps.stage?.(entry, 'transmit', { convId, attempt: row.attempts });
       }
-      pending.push(entry.clientMsgId);
-      transmit(entry);
-    }
-  }
-
-  /** Go-back-N: after one backoff, the whole window goes out again in order, with the same ids and numbers. */
-  function resendWindow(convId: number, head: OutboxEntry, waitMs = 0): void {
-    if (resendTimers.has(convId)) return;
-    const attempt = retryAttempts.get(head.clientMsgId) ?? 0;
-    retryAttempts.set(head.clientMsgId, attempt + 1);
-    deps.stage?.(head, 'retry', { convId, attempt: attempt + 1 });
-    const cancel = schedule(() => {
-      resendTimers.delete(convId);
-      if (!retryTimers.delete(cancel)) return;
-      const window = inFlight.get(convId) ?? [];
-      if (!connected) {
-        inFlight.delete(convId);
-        return;
-      }
-      for (const id of window) {
+      deps.send({ type: 'sendBatch', convId, items });
+    },
+    state(convId, next) {
+      if (next === 'idle') sendStates.delete(convId);
+      else sendStates.set(convId, next);
+      sendStatusChanged(convId);
+    },
+    attempts(id, attempt) {
+      const entry = outbox.get(id);
+      if (!entry) return;
+      entry.attempts = attempt;
+      deps.stage?.(entry, 'retry', { convId: entry.convId, attempt });
+      if (attempt < MAX_FAILS) void deps.persistState();
+    },
+    failed(ids) {
+      const touched = new Set<number>();
+      for (const id of ids) {
         const entry = outbox.get(id);
-        if (entry && !acked.has(id)) transmit(entry);
+        if (!entry) continue;
+        entry.state = 'failed';
+        const code = rejectionCodes.get(id);
+        deps.stage?.(entry, 'failed', { convId: entry.convId, ...(code && { code }) });
+        touched.add(entry.convId);
       }
-      pump(convId);
-    }, Math.max(backoffDelay(attempt, deps.random), waitMs));
-    resendTimers.set(convId, cancel);
-    retryTimers.add(cancel);
+      if (touched.size === 0) return;
+      void deps.persistState();
+      for (const convId of touched) deps.changed(convId);
+    },
+  });
+  sendQueue.hold([...recovered]);
+  for (const entry of outbox.values()) sendQueue.add(toUnsentRow(entry));
+
+  function syncSendRow(entry: OutboxEntry) {
+    if (entry.state === 'failed') sendQueue.forget(entry.clientMsgId);
+    else sendQueue.add(toUnsentRow(entry));
+    sendStatusChanged(entry.convId);
   }
 
-  function pumpAll(): void {
-    for (const convId of new Set([...outbox.values()].map((e) => e.convId))) pump(convId);
+  function retireConfirmed(id: string, convId: number) {
+    if (outbox.get(id)?.convId !== convId) return false;
+    outbox.delete(id);
+    acked.delete(id);
+    ackedAt.delete(id);
+    confirmed.add(id);
+    if (confirmed.size > CONFIRMED_KEEP) confirmed.delete(confirmed.values().next().value!);
+    unstampedAcks.delete(id);
+    undurable.delete(id);
+    recovered.delete(id);
+    sendQueue.forget(id);
+    sendStatusChanged(convId);
+    return true;
   }
 
-  function release(convId: number, clientMsgId: string): void {
-    const window = inFlight.get(convId);
-    const at = window?.indexOf(clientMsgId) ?? -1;
-    if (window && at >= 0) window.splice(at, 1);
-    devSeqs.delete(clientMsgId);
-    awaitingSend.delete(clientMsgId);
-    retryAttempts.delete(clientMsgId);
-    pump(convId);
+  function cancelAckTimer() {
+    ackTimer?.();
+    ackTimer = undefined;
   }
 
-  function cancelRetries(): void {
-    for (const cancel of retryTimers) cancel();
-    retryTimers.clear();
-    resendTimers.clear();
-    awaitingSend.clear();
-  }
-
-  /**
-   * The ACK's own update (my log, pts) goes through the queue; the outbox row leaves once that save is done. A save that
-   * fails keeps the row (ACKed, so it is not sent again) until a later save stores the message: the queue's retry
-   * getDifference brings it back from my own log.
-   */
-  async function takeAck(entry: OutboxEntry, a: Extract<Parameters<ChatEngine['handle']>[0], { type: 'accepted' }>) {
-    const att = entry.attachment;
-    const attachment = att?.mediaId && att.sha256 ? { mediaId: att.mediaId, name: att.name, size: att.size, mime: att.mime, sha256: att.sha256 } : undefined;
-    const message: StoredMessage = { convId: a.convId, serverId: a.seq, serverMsgId: a.serverMsgId, sender: deps.user, body: entry.body, ts: a.ts, ...(attachment && { attachment }), clientMsgId: entry.clientMsgId };
-    let saved = true;
-    if (a.pts !== undefined && a.ptsCount !== undefined) {
-      saved = await queue.push([{ pts: a.pts, ptsCount: a.ptsCount, kind: 'message', convId: a.convId, serverId: a.seq, message }]);
-    } else {
-      // No pts (its log rows were pruned): getDifference brings the row after a short wait (spec §6.1).
-      const cancel = schedule(() => {
-        retryTimers.delete(cancel);
-        if (connected && !stopped) queue.trigger('sync_needed');
-      }, ACK_NO_PTS_MS);
-      retryTimers.add(cancel);
-    }
-    if (!isCurrent() || outbox.get(entry.clientMsgId) !== entry) return;
-    if (!saved) {
-      ackedUnstored.set(entry.clientMsgId, { convId: a.convId, serverId: a.seq });
+  function takeBatchAck(event: Extract<ChatEvent, { type: 'ackBatch' }>) {
+    if (!isCurrent() || stopped) return;
+    if (event.status === 'rate_limited') {
+      sendQueue.answer(event.convId, { kind: 'rate_limited', retryAfterMs: event.retryAfterMs ?? 0 });
       return;
     }
-    finishAck(entry.clientMsgId, a.convId);
-  }
-
-  function finishAck(clientMsgId: string, convId: number): void {
-    outbox.delete(clientMsgId);
-    acked.delete(clientMsgId);
-    notSaved.delete(clientMsgId);
-    ackedUnstored.delete(clientMsgId);
-    void deps.persistState();
-    deps.changed(convId);
-  }
-
-  /** ACKed rows whose own save failed leave the outbox once a save stored their message (or synced_id passed it). */
-  function settleAcked(stored: StoredMessage[]): void {
-    for (const [clientMsgId, at] of ackedUnstored) {
-      const done = (syncedIds.get(at.convId) ?? 0) >= at.serverId || stored.some((m) => m.convId === at.convId && m.serverId === at.serverId);
-      if (done && outbox.has(clientMsgId)) finishAck(clientMsgId, at.convId);
-      else if (!outbox.has(clientMsgId)) ackedUnstored.delete(clientMsgId);
+    if (event.status === 'retry') {
+      sendQueue.answer(event.convId, { kind: 'retry' });
+      return;
     }
+    const updates: Update[] = [];
+    for (const item of event.items) {
+      const entry = outbox.get(item.clientMsgId);
+      if (!entry || entry.convId !== event.convId) continue;
+      if (item.status === 'rejected') {
+        if (item.code) rejectionCodes.set(item.clientMsgId, item.code);
+        continue;
+      }
+      if (acked.has(item.clientMsgId)) continue;
+      const ts = item.ts ?? entry.ts;
+      if (item.ts !== undefined) deps.observeServerTs?.(item.ts);
+      if (!item.serverId || !item.serverMsgId) {
+        // The server confirmed acceptance but omitted the stored message identity. Catch-up supplies it.
+        acked.add(item.clientMsgId);
+        ackRefreshNeeded = true;
+        continue;
+      }
+      acked.add(item.clientMsgId);
+      ackedAt.set(item.clientMsgId, { convId: event.convId, serverId: item.serverId });
+      deps.stage?.(entry, 'acked', { convId: entry.convId, seq: item.serverId });
+      const att = entry.attachment;
+      const attachment = att?.mediaId && att.sha256
+        ? { mediaId: att.mediaId, name: att.name, size: att.size, mime: att.mime, sha256: att.sha256 }
+        : undefined;
+      const message: StoredMessage = {
+        convId: event.convId, serverId: item.serverId, serverMsgId: item.serverMsgId, sender: deps.user,
+        body: entry.body, ts, clientMsgId: item.clientMsgId,
+        ...(deps.device !== undefined && { senderDeviceId: deps.device }), ...(attachment && { attachment }),
+      };
+      const update: Update = {
+        pts: item.pts ?? 0, ptsCount: item.ptsCount ?? 0,
+        kind: 'message', convId: event.convId, serverId: item.serverId, message,
+      };
+      if (update.pts > queue.pts && update.ptsCount > 0) updates.push(update);
+      else {
+        unstampedAcks.set(item.clientMsgId, update);
+        ackRefreshNeeded = true;
+      }
+    }
+    try {
+      sendQueue.answer(event.convId, { kind: 'ack', items: event.items });
+    } finally {
+      rejectionCodes.clear();
+    }
+    sendStatusChanged(event.convId);
+    if (updates.length > 0) void queue.push(updates);
+    scheduleAckRefresh();
+  }
+
+  function scheduleAckRefresh() {
+    if (!ackRefreshNeeded || !connected || ackTimer) return;
+    const cancel = schedule(() => {
+      if (ackTimer !== cancel) return;
+      ackTimer = undefined;
+      if (!connected || stopped || !isCurrent()) return;
+      ackRefreshNeeded = false;
+      const unstamped = [...unstampedAcks.values()];
+      if (unstamped.length > 0) {
+        // A DUP can predate the retained pts log. The ACK still supplies its committed message identity.
+        void apply(unstamped, queue.pts, new Map()).then((saved) => {
+          if (!saved && !stopped && isCurrent()) {
+            ackRefreshNeeded = true;
+            scheduleAckRefresh();
+          }
+        });
+      }
+      queue.trigger('sync_needed');
+    }, ACK_NO_PTS_MS);
+    ackTimer = cancel;
+  }
+
+  /** ACKed rows that synced_id has passed (their own save failed, then a too_far snapshot moved past them) leave the outbox. */
+  function settleAcked(): boolean {
+    let retired = false;
+    for (const [id, at] of ackedAt) {
+      if (!outbox.has(id)) ackedAt.delete(id);
+      else if ((syncedIds.get(at.convId) ?? 0) >= at.serverId && retireConfirmed(id, at.convId)) retired = true;
+    }
+    return retired;
   }
 
   function persistAttachmentOutcome(entry: OutboxEntry, previous: OutboxEntry): boolean | Promise<boolean> {
@@ -474,7 +502,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
       unsaved.delete(entry.clientMsgId);
       deps.changed(entry.convId);
-      if (!failed) pump(entry.convId);
+      if (!failed) syncSendRow(entry);
       return !failed;
     };
     try {
@@ -494,13 +522,12 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
 
     onConnected(hello) {
       connected = true;
-      inFlight.clear();
-      cancelRetries();
       // F3: the offset the Page mints client_msg_ids with. A server_ts of 0 is "not said", never an offset.
       if (hello && hello.serverTs > 0) {
         void deps.saveServerOffset?.(hello.serverTs - now())?.catch(() => undefined);
         deps.observeServerTs?.(hello.serverTs);
       }
+      if (hello && isCurrent()) deps.hello?.(hello);
       if (stopped) return;
       phase('syncing');
       for (const [convId, upTo] of owedReads) deps.send({ type: 'read', convId, upToSeq: upTo });
@@ -509,13 +536,14 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       queue.trigger(everConnected ? 'reconnect' : 'login');
       everConnected = true;
       // New and already-caught-up rows go now (same ids: dedupe makes the resend safe); recovered ones wait (D3).
-      pumpAll();
+      sendQueue.online();
+      scheduleAckRefresh();
     },
 
     onDisconnected() {
       connected = false;
-      inFlight.clear();
-      cancelRetries();
+      sendQueue.offline();
+      cancelAckTimer();
       deliveredTimer?.();
       deliveredTimer = null;
       idleTimer?.();
@@ -547,49 +575,22 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           }
           return;
         }
-        case 'accepted': {
-          const a = event;
-          deps.observeServerTs?.(a.ts);
-          const entry = outbox.get(a.clientMsgId);
-          if (!entry || acked.has(a.clientMsgId)) return;
-          acked.add(a.clientMsgId);
-          deps.stage?.(entry, 'acked', { convId: entry.convId, seq: a.seq });
-          release(a.convId, a.clientMsgId);
-          void takeAck(entry, a);
+        case 'ackBatch':
+          takeBatchAck(event);
           return;
-        }
-        case 'sendRejected': {
-          const e = event;
-          const entry = outbox.get(e.clientMsgId);
-          if (!entry || !connected || !inFlight.get(entry.convId)?.includes(e.clientMsgId) || !awaitingSend.delete(e.clientMsgId)) return;
-          if (e.retryable) {
-            // The same window, same ids and numbers, after a jittered pause: dedupe makes the resend safe, and
-            // dev_seq keeps the order (a later one that arrives first is refused with out_of_order, not committed).
-            resendWindow(entry.convId, entry, e.retryAfterMs);
-            return;
-          }
-          entry.state = 'failed';
-          deps.stage?.(entry, 'failed', { convId: entry.convId });
-          deps.persistState();
-          deps.changed(entry.convId);
-          // Its number can never commit, so whatever followed it would wait on a gap for ever: renumber the rest of
-          // the window under a new incarnation and send it again, in order.
-          const rest = (inFlight.get(entry.convId) ?? []).filter((id) => id !== entry.clientMsgId);
-          inFlight.delete(entry.convId);
-          for (const id of rest) devSeqs.delete(id);
-          devSeqs.delete(entry.clientMsgId);
-          newInc(entry.convId);
-          release(entry.convId, entry.clientMsgId);
-          return;
-        }
         default:
           return;
       }
     },
 
-    async queueSend(e, refused) {
+    async submit(e, refused, held) {
       if (!isCurrent()) return false;
+      if (held && !gateOpen && !outbox.has(e.clientMsgId)) {
+        recovered.add(e.clientMsgId);
+        sendQueue.hold([e.clientMsgId]);
+      }
       // The page may retry a send it saw time out; the id makes that a no-op instead of a duplicate.
+      if (confirmed.has(e.clientMsgId)) return true;
       const existing = outbox.get(e.clientMsgId);
       if (existing && !unsaved.has(e.clientMsgId)) return true;
       if (!existing) {
@@ -597,10 +598,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         unsaved.add(e.clientMsgId);
       }
       // This save writes the whole outbox, so it also covers rows an earlier save lost.
-      const covers = [...notSaved];
+      const covers = [...undurable];
       const saved = deps.persistState();
       deps.changed(e.convId);
-      if (!e.attachment) pump(e.convId);
+      const admitted = outbox.get(e.clientMsgId);
+      if (admitted && !e.attachment) syncSendRow(admitted);
       let outcome: unknown = saved;
       if (saved instanceof Promise) {
         try { outcome = await saved; } catch { outcome = false; }
@@ -624,20 +626,22 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         if (e.attachment) return false;
         // Cases 1 and 3: the SEND is out (or goes out on the next connect); the row lives in memory until then.
         if (entry) {
-          notSaved.add(e.clientMsgId);
+          undurable.add(e.clientMsgId);
           deps.changed(e.convId);
         }
         return true;
       }
-      for (const id of covers) notSaved.delete(id);
-      if (notSaved.delete(e.clientMsgId)) deps.changed(e.convId);
+      for (const id of covers) undurable.delete(id);
+      if (undurable.delete(e.clientMsgId)) deps.changed(e.convId);
       // Sent beside its save (proposal cases 1-3): its ACK may have come first and taken it out of the outbox.
       deps.stage?.(entry ?? { ...e, state: 'pending' }, 'saved', { convId: e.convId });
-      pump(e.convId);
+      // An acked row stays in the outbox until its message is saved; the send queue has let it go, so adding it again would SEND it twice.
+      if (entry && !acked.has(e.clientMsgId)) syncSendRow(entry);
       return true;
     },
 
-    notSaved: (clientMsgId) => notSaved.has(clientMsgId),
+    notSaved: (clientMsgId) => undurable.has(clientMsgId),
+    sendStatus,
 
     uploaded(clientMsgId, mediaId) {
       const entry = outbox.get(clientMsgId);
@@ -660,7 +664,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       const entry = outbox.get(clientMsgId);
       if (entry?.state !== 'failed' || unsaved.has(clientMsgId)) return false;
       outbox.delete(clientMsgId);
-      notSaved.delete(clientMsgId);
+      undurable.delete(clientMsgId);
       recovered.delete(clientMsgId);
       deps.persistState();
       deps.changed(entry.convId);
@@ -671,10 +675,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       const entry = outbox.get(clientMsgId);
       if (entry?.state !== 'failed' || unsaved.has(clientMsgId)) return false;
       entry.state = entry.attachment && !entry.attachment.mediaId ? 'uploading' : 'pending';
-      retryAttempts.delete(clientMsgId);
+      delete entry.attempts;
       deps.persistState();
       deps.changed(entry.convId);
-      pump(entry.convId);
+      syncSendRow(entry);
       return true;
     },
 

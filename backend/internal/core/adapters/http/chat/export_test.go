@@ -4,9 +4,7 @@ import "time"
 
 // Private rules the external tests pin directly.
 var (
-	StatusFor      = statusFor
-	ErrorFromOwner = errorFromOwner
-	ValidSend      = validSend
+	ValidSend = validSend
 )
 
 // Limits of validSend, so a test can build the exact boundary value.

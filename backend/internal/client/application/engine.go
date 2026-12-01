@@ -1,6 +1,7 @@
 package application
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"sync"
@@ -11,29 +12,24 @@ import (
 )
 
 // The Engine is the reference client's logic, the same shape DeskFlow's chat process will have
-// (artifact §8): a local store (pts, per-conversation cursors, a persisted outbox, dev_seq
-// counters), a pipelined per-conversation send window with go-back-N, and an inbound queue that
-// applies the user's update log in pts order, calling getDifference for anything missed (v5). It knows
-// nothing about sockets, files or terminals: events come in through Handle, frames go out through
+// (artifact §8): a local store (pts, per-conversation cursors, a persisted outbox), a per-conversation
+// send queue with ONE SEND_BATCH in flight (v6, spec §6.1), and an inbound queue that applies the
+// user's update log in pts order, calling getDifference for anything missed (v5). It knows nothing
+// about sockets, files or terminals: events come in through Handle, frames go out through
 // Commands, and what the user sees goes through Output.
 
-// DefaultWindow is how many messages of one conversation may be in flight at once. 1 means
-// strict one-at-a-time (always correct, slow on a laggy network); larger windows pipeline,
-// and the server's dev_seq check keeps them in order.
-const DefaultWindow = 8
+// SEND_BATCH limits (repeat contract/proto.MaxBatchMsgs / MaxBatchBytes; a test in the TCP adapter
+// keeps them equal): a batch carries at most MaxBatch messages and MaxBatchBytes of items, each
+// measured as its JSON encoding.
+const (
+	MaxBatch      = 12
+	MaxBatchBytes = 64 << 10
+)
 
-// MaxSendRetries is how many fast go-back rounds (with growing backoff) a conversation gets
+// MaxSendRetries is how many fast resends (with growing backoff) a conversation's batch gets
 // without progress. After that it keeps retrying every SlowRetry: giving up for good would
 // freeze the conversation on a healthy socket that never reconnects (review 2, finding #3).
 const MaxSendRetries = 5
-
-// The error codes the Engine acts on, repeated from contract/proto (an application package cannot
-// import the contract); a test in the TCP adapter keeps them equal.
-const (
-	codeRetry       = "retry"
-	codeOutOfOrder  = "out_of_order"
-	codeRateLimited = "rate_limited"
-)
 
 // KindRecall is PendingMessage.Kind for a recall (repeats contract/proto.KindRecall).
 const KindRecall = "recall"
@@ -53,9 +49,9 @@ func Backoff(attempt int) time.Duration {
 // EngineOptions are the settings the logic reads.
 type EngineOptions struct {
 	User, Device string
-	Window       int           // max unACKed messages per conversation; 0 = DefaultWindow
+	Batch        int           // max messages per SEND_BATCH; 0 = MaxBatch (1 = one at a time)
 	Lag          time.Duration // simulated network delay; only shown in the burst timing line
-	// RetryBackoff and SlowRetry are the go-back waits; nil and 0 mean Backoff and 30s. Tests shrink them.
+	// RetryBackoff and SlowRetry are the resend waits; nil and 0 mean Backoff and 30s. Tests shrink them.
 	RetryBackoff func(attempt int) time.Duration
 	SlowRetry    time.Duration
 }
@@ -80,8 +76,8 @@ type Engine struct {
 // NewEngine builds an Engine over a loaded State. crypto may be nil (no E2EE yet; SetCrypto adds it
 // once the keys are loaded).
 func NewEngine(st *State, cmds Commands, out Output, crypto Crypto, opt EngineOptions) *Engine {
-	if opt.Window <= 0 {
-		opt.Window = DefaultWindow
+	if opt.Batch <= 0 || opt.Batch > MaxBatch {
+		opt.Batch = MaxBatch
 	}
 	if opt.RetryBackoff == nil {
 		opt.RetryBackoff = Backoff
@@ -93,13 +89,12 @@ func NewEngine(st *State, cmds Commands, out Output, crypto Crypto, opt EngineOp
 }
 
 // convFlight is everything the client tracks for one conversation besides what State saves (ZL-M6,
-// audit Q2: these were seven parallel maps keyed by conversation, each with its own lock dance).
-// The first three belong to one socket and are reset on every (re)connect; the last two
+// audit Q2). The first three belong to one socket and are reset on every (re)connect; the last two
 // survive reconnects on purpose.
 type convFlight struct {
-	inflight  []string // ids sent on this socket and not yet ACKed, oldest first
-	retries   int      // go-back rounds since the last ACK
-	goingBack bool     // a go-back is already scheduled (debounce)
+	inflight []string // ids of the one SEND_BATCH on this socket not yet answered, in order
+	retries  int      // resends since the last answered batch
+	waiting  bool     // a resend is scheduled (rate_limited / retry): send nothing until it fires
 
 	burst      *burst      // running `burst` measurement, nil if none
 	delivering *time.Timer // armed DELIVERED timer, nil if none
@@ -140,13 +135,8 @@ func (e *Engine) Crypto() Crypto {
 // them (inbound.go).
 func (e *Engine) Handle(ev Event) {
 	switch ev := ev.(type) {
-	case Accepted:
-		e.out.Printf("✓ sent  conv %d #%d", ev.ConvID, ev.Seq)
-		e.finish(ev.ConvID, ev.ClientMsgID)
-		if ev.Pts > 0 {
-			e.receive([]chat.Update{{Pts: ev.Pts, PtsCount: max(ev.PtsCount, 1), Kind: chat.UpdateMessage,
-				ConvID: ev.ConvID, ServerID: ev.Seq}}) // no Message: our own, already shown as sent
-		}
+	case AckBatch:
+		e.onAckBatch(ev)
 	case Pushed:
 		e.receive(ev.Updates)
 	case SyncNeeded:
@@ -160,18 +150,6 @@ func (e *Engine) Handle(ev Event) {
 		e.onHistory(ev)
 	case ReceiptEvent:
 		e.out.Receipt(ev.Receipt)
-	case SendFailed:
-		e.out.Printf("! error %s %s %s", ev.Code, ev.Ref, ev.Message)
-		if ev.Code == codeRetry || ev.Code == codeOutOfOrder || ev.Code == codeRateLimited {
-			e.onSendFailed(ev)
-			return
-		}
-		// forbidden / bad_request / id_reused will never succeed. Drop the message so it doesn't
-		// block every later message in its conversation (head-of-line blocking forever).
-		if m, ok := e.st.Find(ev.Ref); ok {
-			e.out.Printf("· dropped %s: server refused it (%s)", ev.Ref[:min(8, len(ev.Ref))], ev.Code)
-			e.finish(m.ConvID, ev.Ref)
-		}
 	case RequestFailed:
 		e.out.Printf("! error %s %s", ev.Code, ev.Message)
 	case Connected:
@@ -199,7 +177,7 @@ func (e *Engine) setOnline(on bool) {
 func (e *Engine) resetFlight() {
 	e.mu.Lock()
 	for _, f := range e.flights {
-		f.inflight, f.retries, f.goingBack = nil, 0, false
+		f.inflight, f.retries, f.waiting = nil, 0, false
 	}
 	e.mu.Unlock()
 }
@@ -219,67 +197,86 @@ func (e *Engine) Stop() {
 	}
 }
 
-// onSendFailed handles "retry" and "out_of_order" for a message in flight. Both mean "nothing
-// was committed for this one", and both are answered with go-back-N: after a backoff, resend
-// the conversation's queue from its oldest unACKed message. Messages behind the failed one
-// were probably refused too (out_of_order), so resending all of them in order is exactly
-// right; any that did commit are answered by dedupe.
-//
-// One special case: a message the server refused for good (forbidden) was dropped from the
-// queue, leaving a hole in our numbering. The next message, now the head, is refused with
-// expect = the dropped number. We renumber the queue from expect to close the hole.
-//
-// Why this renumber is safe, stated precisely (an earlier version overclaimed): every copy
-// sent with the OLD numbers went out on this socket before the renumbered copies, and the CS
-// handles one socket's frames in order, so all old copies are judged first. They can't
-// commit (their predecessor, the dropped message, never will), and once the renumbered ones
-// start committing, any stray old copy carries an id that dedupe recognises. Lost state is
-// NOT handled by renumbering: a lost state file means a new incarnation (State.Inc) that
-// starts its own count at 1, because guessing the old count while old copies are in flight
-// let one commit out of order (review 2, finding #1).
-func (e *Engine) onSendFailed(ev SendFailed) {
-	m, ok := e.st.Find(ev.Ref)
-	if !ok {
+// onAckBatch handles the ACK_BATCH of conv's batch in flight. rate_limited and retry committed
+// nothing: the same batch goes again, same ids, same order, after the server's retry_after (not
+// counted as a fail, Ruling R8) or the backoff. Otherwise each message has its verdict: ok and dup
+// leave the outbox and their pts fills the inbound queue, rejected is final and dropped so it does
+// not block the conversation; then the next batch goes.
+func (e *Engine) onAckBatch(ev AckBatch) {
+	conv := ev.ConvID
+	switch ev.Status {
+	case BatchRateLimit:
+		e.out.Printf("· conv %d: rate limited; resending the same batch in %dms", conv, ev.RetryAfterMs)
+		e.resendLater(conv, max(time.Duration(ev.RetryAfterMs)*time.Millisecond, time.Millisecond), false)
+		return
+	case BatchRetry:
+		e.out.Printf("! conv %d: the server could not save the batch; resending it", conv)
+		e.resendLater(conv, 0, true)
 		return
 	}
-	conv := m.ConvID
-	if ev.Code == codeOutOfOrder {
-		if head, _ := e.st.Head(conv); head.ClientMsgID == ev.Ref && head.DevSeq != ev.Expect {
-			e.out.Printf("· conv %d: server expects dev_seq %d, renumbering queue (was %d)", conv, ev.Expect, head.DevSeq)
-			e.st.Renumber(conv, ev.Expect)
-			e.st.SaveLazy()
+	var own []chat.Update
+	changed := false
+	for _, it := range ev.Items {
+		switch it.Status {
+		case AckOK, AckDup:
+			e.out.Printf("✓ sent  conv %d #%d", conv, it.ServerID)
+			if it.Pts > 0 { // no Message: our own, already shown as sent
+				own = append(own, chat.Update{Pts: it.Pts, PtsCount: max(it.PtsCount, 1), Kind: chat.UpdateMessage, ConvID: conv, ServerID: it.ServerID})
+			}
+		default:
+			e.out.Printf("· dropped %s: server refused it (%s)", it.ClientMsgID[:min(8, len(it.ClientMsgID))], it.Code)
 		}
+		changed = e.st.Ack(it.ClientMsgID) || changed
 	}
-	e.goBack(conv, time.Duration(ev.RetryAfterMs)*time.Millisecond)
+	if changed {
+		e.st.SaveLazy() // losing an ACK removal costs one resend, which dedupe answers
+	}
+	e.mu.Lock()
+	f := e.flight(conv)
+	f.inflight, f.retries = nil, 0
+	b := f.burst
+	e.mu.Unlock()
+	if _, more := e.st.Head(conv); b != nil && !more {
+		e.mu.Lock()
+		e.flight(conv).burst = nil
+		e.mu.Unlock()
+		e.out.Printf("⏱ burst of %d in conv %d: all ACKed in %s (batches of %d, lag %s)",
+			b.n, conv, time.Since(b.start).Round(time.Millisecond), e.opt.Batch, e.opt.Lag)
+	}
+	if len(own) > 0 {
+		e.receive(own)
+	}
+	e.pump(conv)
 }
 
-// goBack schedules one resend-from-the-oldest for conv, after at least minWait (the server's
-// retry_after_ms for rate_limited, ZL-M6). Debounced: a window of 8 refused messages produces 8
-// errors but only one go-back.
+// resendLater schedules the same batch of conv again after wait (0: the backoff of this round).
+// counted rounds grow the backoff; rate_limited is not a fail and does not count (Ruling R8).
 //
 // The timer remembers the connection generation it was scheduled on. If the socket was replaced
-// meanwhile, the new connection already resent everything (setOnline resets the window), so the
+// meanwhile, the new connection already resent everything (setOnline resets the queue), so the
 // old timer does nothing instead of clobbering the new connection's state (finding #4).
-func (e *Engine) goBack(conv int64, minWait time.Duration) {
+func (e *Engine) resendLater(conv int64, wait time.Duration, counted bool) {
 	e.mu.Lock()
-	if e.flight(conv).goingBack {
+	f := e.flight(conv)
+	if f.waiting {
 		e.mu.Unlock()
 		return
 	}
-	n := e.flight(conv).retries + 1
-	e.flight(conv).retries = n
+	if counted {
+		f.retries++
+	}
+	n := f.retries
 	gen := e.gen
-	e.flight(conv).goingBack = true
+	f.waiting = true
 	e.mu.Unlock()
-	wait := e.opt.SlowRetry
-	if n <= MaxSendRetries {
-		wait = e.opt.RetryBackoff(n - 1)
-		if minWait > 0 {
-			wait = minWait // the server said exactly when there will be room; no need to guess
+	if wait == 0 {
+		wait = e.opt.SlowRetry
+		if n <= MaxSendRetries {
+			wait = e.opt.RetryBackoff(max(n-1, 0))
+			e.out.Printf("· conv %d: resending the batch in %s (round %d/%d)", conv, wait.Round(100*time.Millisecond), n, MaxSendRetries)
+		} else {
+			e.out.Printf("· conv %d: still failing after %d rounds; retrying every %s", conv, MaxSendRetries, e.opt.SlowRetry)
 		}
-		e.out.Printf("· conv %d: resending from the oldest unACKed message in %s (round %d/%d)", conv, wait.Round(100*time.Millisecond), n, MaxSendRetries)
-	} else {
-		e.out.Printf("· conv %d: still failing after %d rounds; retrying every %s", conv, MaxSendRetries, e.opt.SlowRetry)
 	}
 	time.AfterFunc(wait, func() {
 		e.mu.Lock()
@@ -287,82 +284,79 @@ func (e *Engine) goBack(conv int64, minWait time.Duration) {
 			e.mu.Unlock()
 			return
 		}
-		e.flight(conv).goingBack = false
-		e.flight(conv).inflight = nil
+		f := e.flight(conv)
+		f.waiting, f.inflight = false, nil
 		e.mu.Unlock()
 		e.pump(conv)
 	})
 }
 
-// finish removes a message from the outbox (ACKed or refused for good), saves, and lets the
-// window slide: the next queued message of that conversation may go.
-func (e *Engine) finish(conv int64, id string) {
-	if e.st.Ack(id) {
-		e.st.SaveLazy() // losing an ACK removal costs one resend, which dedupe answers
-	}
-	e.mu.Lock()
-	e.flight(conv).inflight = remove(e.flight(conv).inflight, id)
-	e.flight(conv).retries = 0
-	b := e.flight(conv).burst
-	e.mu.Unlock()
-	if _, more := e.st.Head(conv); b != nil && !more {
-		e.mu.Lock()
-		e.flight(conv).burst = nil
-		e.mu.Unlock()
-		e.out.Printf("⏱ burst of %d in conv %d: all ACKed in %s (window %d, lag %s)",
-			b.n, conv, time.Since(b.start).Round(time.Millisecond), e.opt.Window, e.opt.Lag)
-	}
-	e.pump(conv)
-}
-
-// remove returns ids without id.
-func remove(ids []string, id string) []string {
-	out := ids[:0]
-	for _, x := range ids {
-		if x != id {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
-// pump fills the conversation's window: it sends queued messages, oldest first, until Window
-// of them are in flight. With Window = 1 this is the old one-at-a-time queue.
-//
-// Pipelining is safe only because of dev_seq: if message 3 reaches the server while 2 was
-// refused (failover), the server answers "out_of_order" for 3 instead of committing it, so
-// the conversation can never end up as 1, 3, 2. The client just goes back and resends 2, 3.
-// This is TCP's sliding window and go-back-N, at the message level.
+// pump sends conv's next batch if none is in flight: the oldest pending messages, at most
+// opt.Batch of them and MaxBatchBytes in all; a recall travels alone (Ruling R2). One batch in
+// flight per conversation is what keeps a device's messages in typing order without dev_seq: the
+// next batch leaves only after the server answered this one (spec §6.1, diagram "if nothing in
+// flight"). Conversations don't wait for each other.
 func (e *Engine) pump(conv int64) {
 	pending := e.st.Pending(conv)
 	e.mu.Lock()
-	if !e.online || e.flight(conv).goingBack {
+	f := e.flight(conv)
+	if !e.online || f.waiting || len(f.inflight) > 0 || len(pending) == 0 {
 		e.mu.Unlock()
 		return
 	}
-	sent := map[string]bool{}
-	for _, id := range e.flight(conv).inflight {
-		sent[id] = true
-	}
-	var toSend []PendingMessage
-	for _, m := range pending {
-		if len(e.flight(conv).inflight) >= e.opt.Window {
-			break
-		}
-		if sent[m.ClientMsgID] {
-			continue
-		}
-		e.flight(conv).inflight = append(e.flight(conv).inflight, m.ClientMsgID)
-		toSend = append(toSend, m)
+	batch := takeBatch(pending, e.opt.Batch)
+	for _, m := range batch {
+		f.inflight = append(f.inflight, m.ClientMsgID)
 	}
 	e.mu.Unlock()
-	switch len(toSend) {
-	case 0:
-	case 1:
-		e.cmds.Send(toSend[0]) // on an error the socket is gone; Disconnected resets the window, reconnect resends
-	default:
-		e.cmds.SendBatch(conv, toSend)
+	e.cmds.SendBatch(conv, batch) // on an error the socket is gone; Disconnected resets, reconnect resends
+}
+
+// takeBatch is the head of pending that fits one SEND_BATCH.
+func takeBatch(pending []PendingMessage, maxN int) []PendingMessage {
+	size := 0
+	for i, m := range pending {
+		if i == maxN || (m.Kind == KindRecall && i > 0) {
+			return pending[:i]
+		}
+		size += ItemBytes(m)
+		if i > 0 && size > MaxBatchBytes {
+			return pending[:i]
+		}
+		if m.Kind == KindRecall {
+			return pending[:1]
+		}
 	}
+	return pending
+}
+
+// wireItem has the JSON shape of a SEND_BATCH item (contract/proto.SendItem), so ItemBytes measures
+// what the server measures.
+type wireItem struct {
+	ClientMsgID string          `json:"client_msg_id"`
+	Body        string          `json:"body"`
+	Att         *wireAttachment `json:"attachment,omitempty"`
+	Kind        string          `json:"kind,omitempty"`
+	RefSeq      int64           `json:"ref_seq,omitempty"`
+	Sealed      []byte          `json:"sealed,omitempty"`
+}
+
+type wireAttachment struct {
+	MediaID string `json:"media_id"`
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+	Mime    string `json:"mime"`
+	SHA256  string `json:"sha256"`
+}
+
+// ItemBytes is the size of m as a SEND_BATCH item: the length of its JSON encoding.
+func ItemBytes(m PendingMessage) int {
+	w := wireItem{ClientMsgID: m.ClientMsgID, Body: m.Body, Kind: m.Kind, RefSeq: m.RefSeq, Sealed: m.Sealed}
+	if a := m.Attachment; a != nil {
+		w.Att = &wireAttachment{MediaID: a.MediaID, Name: a.Name, Size: a.Size, Mime: a.Mime, SHA256: a.SHA256}
+	}
+	b, _ := json.Marshal(w)
+	return len(b)
 }
 
 // pumpAll starts every conversation's queue, e.g. after (re)connecting or at startup with a
@@ -494,25 +488,35 @@ func (e *Engine) Burst(conv int64, n int) {
 	e.sendBatch(conv, msgs)
 }
 
-// Recall queues a recall of the sender's own message ref in conv. It is a SEND in every other way,
-// so it gets dedupe, dev_seq order and the outbox for free.
+// Recall queues a recall of the sender's own message ref in conv. It is a message in every other
+// way, so it gets dedupe, order and the outbox for free; it travels alone in its batch.
 func (e *Engine) Recall(conv, ref int64) {
 	m := newPending(conv)
 	m.Kind, m.RefSeq = KindRecall, ref
 	e.send(m)
 }
 
-// Resend writes the last queued message again with the SAME client_msg_id (a demo of dedupe).
+// Resend writes the last queued message again with the SAME client_msg_id (a demo of dedupe), as
+// a batch of one once nothing of its conversation is in flight.
 func (e *Engine) Resend() {
 	e.mu.Lock()
 	last := e.last
-	e.mu.Unlock()
 	if last == nil {
+		e.mu.Unlock()
 		e.out.Printf("nothing sent yet")
 		return
 	}
-	e.out.Printf("· resending %s with the SAME client_msg_id", last.ClientMsgID[:8])
-	e.cmds.Send(*last)
+	f := e.flight(last.ConvID)
+	if len(f.inflight) > 0 || f.waiting {
+		e.mu.Unlock()
+		e.out.Printf("· conv %d has a batch in flight; try again after its ACK_BATCH", last.ConvID)
+		return
+	}
+	f.inflight = []string{last.ClientMsgID}
+	m := *last
+	e.mu.Unlock()
+	e.out.Printf("· resending %s with the SAME client_msg_id", m.ClientMsgID[:min(8, len(m.ClientMsgID))])
+	e.cmds.SendBatch(m.ConvID, []PendingMessage{m})
 }
 
 // MarkRead tells the server this user has read conv up to the device's cursor.

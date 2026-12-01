@@ -10,7 +10,8 @@ const access = createDesktopChatAccess(api);
 /** One stable object, as the app has: a new one per render would re-wire every effect that depends on it. */
 export const desktopAccess = () => access;
 
-export const ONLINE: ChatStatus = { state: 'online', node: 'cs-1', user: 'bob', device: 'electron-abc', pending: 0 };
+// v1/2: the engine posted ENGINE_READY, so the window's Page sender mints ids.
+export const ONLINE: ChatStatus = { state: 'online', node: 'cs-1', user: 'bob', device: 'electron-abc', pending: 0, engine: { readyId: 1, last: 0, serverOffset: 0, unsent: [] } };
 export const IDENTITY = 'bob';
 
 export const msg = (seq: number, over: Partial<ChatMessage> = {}): ChatMessage => ({

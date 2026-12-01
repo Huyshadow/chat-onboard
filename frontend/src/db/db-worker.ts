@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { openReadClient } from './read-client';
 import { createPortLogger } from '../platform/port-logger';
 import { servedPort } from '../platform/port-router';
 import type { FromDb } from './adapters/control/control-protocol';
@@ -11,7 +13,10 @@ process.parentPort.once('message', (event) => {
   }
   const post = (message: FromDb) => port.postMessage(message);
   const log = createPortLogger(post);
-  const runtime = createDbRuntime({ post, log });
+  const runtime = createDbRuntime({
+    post, log,
+    openReader: (opts) => openReadClient(join(__dirname, 'read-worker.cjs'), opts),
+  });
   port.on('message', (message) => runtime.handle(message.data, message.ports.map(servedPort)));
   port.start();
   post({ type: 'ready' });

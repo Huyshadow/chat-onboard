@@ -40,9 +40,10 @@ func TestMessageMappingPreservesLegacyFields(t *testing.T) {
 	}
 }
 
-func TestSendMappingPreservesLegacyFields(t *testing.T) {
-	in := proto.SendMsg{ConvID: 7, ClientMsgID: "id", Body: "", DevSeq: 2, Inc: "life", Attachment: &proto.Attachment{MediaID: "m", Name: "n", Size: 3, Mime: "x", SHA256: "hash"}, Kind: "recall", RefSeq: 1, Sealed: []byte{0, 1, 255}}
-	if out := SendToContract(SendToDomain(in)); !reflect.DeepEqual(in, out) {
+func TestSendItemMappingRoundTrip(t *testing.T) {
+	in := []proto.SendItem{{ClientMsgID: "id", Body: "", Attachment: &proto.Attachment{MediaID: "m", Name: "n", Size: 3, Mime: "x", SHA256: "hash"}, Kind: "recall", RefSeq: 1, Sealed: []byte{0, 1, 255}},
+		{ClientMsgID: "plain", Body: "hi"}}
+	if out := itemsToContract(itemsToDomain(in)); !reflect.DeepEqual(in, out) {
 		t.Fatalf("roundtrip = %+v want %+v", out, in)
 	}
 }

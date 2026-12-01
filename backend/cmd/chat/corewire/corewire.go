@@ -111,7 +111,7 @@ func New(cfg Config) *Core {
 	sched := appdelivery.NewScheduler(fan, outboxDone(cfg.DoneOutbox), tracing{},
 		appdelivery.SchedulerConfig{MaxFanouts: cfg.MaxFanouts, MaxReceipts: cfg.MaxReceipts, Skip: cfg.SkipFanout},
 		schedulerMetrics{})
-	send := appchat.NewSendService(appchat.SendDeps{
+	send := appchat.NewSendBatchService(appchat.SendDeps{
 		Node: cfg.Node, Members: cfg.Members, Modes: cfg.Store, Attachments: appmedia.NewAttachmentService(cfg.Store),
 		Owners: cfg.Leases, Epochs: cfg.Store, Seq: cfg.Seq,
 		Forward: httpchat.NewForwarder(cfg.Node, cfg.AuthSecret),

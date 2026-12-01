@@ -34,8 +34,8 @@ func TestTraceFollowsTheMessage(t *testing.T) {
 	}
 
 	tp := trace.New()
-	body, _ := json.Marshal(proto.SendMsg{ConvID: 1, ClientMsgID: "t-1", Body: "follow me"})
-	req, _ := http.NewRequest(http.MethodPost, srv2.URL+"/send", bytes.NewReader(body))
+	body, _ := json.Marshal(proto.SendBatchMsg{ConvID: 1, Items: []proto.SendItem{{ClientMsgID: "t-1", Body: "follow me"}}})
+	req, _ := http.NewRequest(http.MethodPost, srv2.URL+"/send_batch", bytes.NewReader(body))
 	req.Header.Set(httpchat.HeaderUser, "alice")
 	req.Header.Set(httpchat.HeaderDevice, "phone")
 	req.Header.Set(trace.Header, tp)

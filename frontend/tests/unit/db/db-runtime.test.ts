@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -62,6 +64,53 @@ describe('db runtime', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('rejects the old engine’s write after a new port claims the writer epoch', async () => {
+    const rt = make();
+    open(rt);
+    const old = attach(rt, 'chat');
+    old.request('claim-old', 'dal:claimWriter', undefined);
+    expect((await answered(old))[0]!.result).toMatchObject({ ok: true, data: { epoch: 1 } });
+    const fresh = fakePort();
+    rt.handle({ type: 'port', role: 'chat', portId: randomUUID(), peerId: 2 }, [fresh.port]);
+    fresh.request('claim-new', 'dal:claimWriter', undefined);
+    expect((await answered(fresh))[0]!.result).toMatchObject({ ok: true, data: { epoch: 2 } });
+    const row = { clientMsgId: '100', convId: 1, body: 'queued', ts: 100, status: 'pending', attempts: 0 };
+    fresh.request('save-new', 'dal:writeBatch', [{ op: 'saveUnsent', row }]);
+    old.request('save-stale', 'dal:writeBatch', [{ op: 'setStatus', clientMsgId: '100', status: 'failed' }]);
+    expect((await answered(fresh, 2))[1]!.result).toMatchObject({ ok: true });
+    expect((await answered(old, 2))[1]!.result).toMatchObject({ ok: false, error: { code: 'E_FENCED' } });
+    expect(opened[0]!.loadUnsent()).toEqual([row]);
+  });
+
+  it.each([true, false])('waits for the external DB owner to leave (clean release: %s)', async (cleanRelease) => {
+    const lock = join(dir, 'chat.db.lock');
+    const child = spawn(process.execPath, ['-e', `
+      const fs = require('node:fs');
+      const lock = process.argv[1];
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      process.send('ready');
+      process.on('message', () => {
+        if (process.argv[2] === 'true') fs.unlinkSync(lock);
+        process.exit(0);
+      });
+    `, lock, String(cleanRelease)], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    const exited = once(child, 'exit');
+    const rt = make();
+    try {
+      await once(child, 'message');
+      open(rt);
+      await new Promise((resolve) => setTimeout(resolve, 70));
+      expect(posted).toEqual([]);
+      child.send('release');
+      await exited;
+      await vi.waitFor(() => expect(posted).toEqual([{ type: 'opened', ok: true }]));
+    } finally {
+      child.kill();
+      await exited;
+      rt.handle({ type: 'close' });
+    }
+  });
+
   it('retires the previous window port for the same peer when replacing it', async () => {
     const rt = make(); open(rt);
     const old = attach(rt, 'window');
@@ -95,10 +144,10 @@ describe('db runtime', () => {
     win.request('late', 'chat:saveDraft', { convId: 1, text: 'late' });
     const next = attach(rt, 'window');
     next.request('new', 'chat:saveDraft', { convId: 1, text: 'new' });
-    chat.request('chat', 'dal:saveState', { convs: [], outbox: [], lastClientId: 3, recentRequests: [] });
+    chat.request('chat', 'dal:saveState', { convs: [{ convId: 1, cursor: 3, lastSeq: 3, readSeq: 0 }] });
     expect((await answered(chat))[0]!.result).toMatchObject({ ok: true });
     expect(opened[0]!.loadDraft(1)).toEqual({ text: '' });
-    expect(opened[0]!.load().lastClientId).toBe(3);
+    expect(opened[0]!.load().convs[0]?.cursor).toBe(3);
     open(rt);
     const fresh = attach(rt, 'window');
     fresh.request('save', 'chat:saveDraft', { convId: 1, text: 'fresh' });
@@ -143,7 +192,7 @@ describe('db runtime', () => {
     expect(replies.find((r) => r.id === 'c1')!.result).toMatchObject({ ok: true, data: { stored: 2 } });
     expect(replies.find((r) => r.id === 'c2')!.result).toMatchObject({
       ok: true,
-      data: { convs: [{ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 }], outbox: [], lastClientId: 0, recentRequests: [] },
+      data: { convs: [{ convId: 1, cursor: 2, lastSeq: 2, readSeq: 0 }] },
     });
 
     const win = attach(rt, 'window');
@@ -152,14 +201,16 @@ describe('db runtime', () => {
     expect(reply!.result).toMatchObject({ ok: true, data: { hasMore: false, messages: [{ seq: 1 }, { seq: 2 }] } });
   });
 
-  it('a window port asking dal:saveState gets E_VALIDATION and the outbox is untouched', async () => {
+  it('a window port asking dal:saveState or dal:writeBatch gets E_VALIDATION and nothing is written', async () => {
     const rt = make();
     open(rt);
     const win = attach(rt, 'window');
-    win.request('w1', 'dal:saveState', { convs: [], outbox: [], lastClientId: 9, recentRequests: [] });
-    const [reply] = await answered(win);
-    expect(reply!.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
-    expect(opened[0]!.load()).toEqual({ convs: [], outbox: [], lastClientId: 0, recentRequests: [] });
+    win.request('w1', 'dal:saveState', { convs: [{ convId: 1, cursor: 9, lastSeq: 9, readSeq: 0 }] });
+    win.request('w2', 'dal:writeBatch', [{ op: 'saveUnsent', row: { clientMsgId: '1', convId: 1, body: 'x', ts: 1, status: 'pending', attempts: 0 } }]);
+    const replies = await answered(win, 2);
+    for (const reply of replies) expect(reply.result).toMatchObject({ ok: false, error: { code: 'E_VALIDATION' } });
+    expect(opened[0]!.load()).toEqual({ convs: [] });
+    expect(opened[0]!.loadUnsent()).toEqual([]);
   });
 
   it('a port attached before open answers busy, then works once opened', async () => {

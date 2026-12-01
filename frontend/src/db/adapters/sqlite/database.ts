@@ -4,16 +4,18 @@ import { aad } from '../crypto/aad';
 import type { Logger } from '@platform/logger';
 import type { ChatMessage, ChatSearchHit, Conversation } from '@shared/ipc/channels/chat';
 import {
-  ChatSnapshot,
+  type ChatSnapshot,
   ConvMeta,
   OutboxAttachment,
-  OutboxEntry as OutboxEntrySchema,
   StoredAttachment,
-  type OutboxEntry,
+  UnsentRow as UnsentRowSchema,
   type StoredMessage,
+  type UnsentRow,
+  type WriteOp,
 } from '@shared/ipc/dal';
+import { IpcError } from '@shared/ipc/errors';
 import type { ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
-import { MAX_DAL_CONVS, MAX_DAL_OUTBOX } from '@shared/limits';
+import { MAX_DAL_CONVS, MAX_DAL_UNSENT } from '@shared/limits';
 import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
@@ -22,6 +24,8 @@ import { createReactionStore, type SqliteReactionStore } from './reactions';
 import { applySchema } from './schema';
 
 export interface ChatDatabase {
+  claimWriter(): number;
+  withWriterEpoch<T>(epoch: number, work: () => T): T;
   load(): ChatSnapshot;
   appendPage(page: { convId: number; messages: StoredMessage[]; meta: ConvMeta }): number;
   saveState(snapshot: ChatSnapshot): void;
@@ -44,8 +48,14 @@ export interface ChatDatabase {
   loadSyncedIds(): Map<number, number>;
   saveReceipts(rows: ReceiptRow[]): void;
   loadReceipts(): ReceiptRow[];
-  /** Empties messages, conv_state, conv_receipts (and the reaction rows of the dropped messages); keeps the outbox, drafts and the account row. */
+  /** F9: deletes every sent row, conv_state, conv_receipts and the reaction rows; keeps my unsent rows, drafts and the account row. */
   clearCacheKeepUnsent(): void;
+  /** Schema v8 (spec §6.2): my unsent rows are `messages` rows. All ops in ONE transaction; a sent row never goes back. */
+  writeBatch(ops: WriteOp[]): void;
+  /** My rows that are not sent, ordered by client_msg_id (shorter first, then by text: decimal ids from the clock). */
+  loadUnsent(): UnsentRow[];
+  /** The highest client_msg_id of my rows from `device` (default: this file's device), sent or not; '' when none. */
+  maxClientMsgId(device?: string): string;
   /** Frames, event cursors and the offline caches (schema v4). */
   reactions: SqliteReactionStore;
   checkpoint(): void;
@@ -75,12 +85,13 @@ interface ConvRow {
   read_seq: number;
 }
 
-interface OutboxRow {
+interface UnsentDbRow {
   client_msg_id: string;
   conv_id: number;
   body_enc: Uint8Array;
   ts: number;
-  state: OutboxEntry['state'];
+  status: string;
+  attempts: number;
   attachment_enc: Uint8Array | null;
 }
 
@@ -91,23 +102,23 @@ interface AttachmentRow {
 }
 
 function verifyCanary(db: DatabaseSync, key: Buffer): void {
-  const row = db.prepare('SELECT v FROM ids WHERE k = ?').get(CANARY_KEY) as { v: string } | undefined;
+  const row = db.prepare('SELECT v FROM file_meta WHERE k = ?').get(CANARY_KEY) as { v: string } | undefined;
   if (!row) {
-    const sealed = db.prepare('SELECT conv_id, server_id, sender, ts, server_msg_id, body_enc FROM messages LIMIT 1').get() as
+    const sealed = db.prepare("SELECT conv_id, server_id, sender, ts, server_msg_id, body_enc FROM messages WHERE status = 'sent' LIMIT 1").get() as
       | { conv_id: number; server_id: number; sender: string; ts: number; server_msg_id: string; body_enc: Uint8Array }
       | undefined;
     const queued = sealed
       ? undefined
-      : (db.prepare('SELECT client_msg_id, conv_id, body_enc FROM outbox LIMIT 1').get() as
-          | { client_msg_id: string; conv_id: number; body_enc: Uint8Array }
+      : (db.prepare("SELECT sender, sender_device_id, client_msg_id, conv_id, body_enc FROM messages WHERE status <> 'sent' LIMIT 1").get() as
+          | { sender: string; sender_device_id: string; client_msg_id: string; conv_id: number; body_enc: Uint8Array }
           | undefined);
     try {
       if (sealed) open(key, sealed.body_enc, aad.message({ convId: sealed.conv_id, serverId: sealed.server_id, sender: sealed.sender, ts: sealed.ts, serverMsgId: sealed.server_msg_id }));
-      else if (queued) open(key, queued.body_enc, aad.outbox(queued.client_msg_id, queued.conv_id));
+      else if (queued) open(key, queued.body_enc, aad.unsent({ sender: queued.sender, senderDeviceId: queued.sender_device_id, clientMsgId: queued.client_msg_id, convId: queued.conv_id }));
     } catch {
       throw new KeyMismatchError();
     }
-    db.prepare('INSERT INTO ids (k, v) VALUES (?, ?)').run(CANARY_KEY, seal(key, CANARY_TEXT, CANARY_AAD).toString('base64'));
+    db.prepare('INSERT INTO file_meta (k, v) VALUES (?, ?)').run(CANARY_KEY, seal(key, CANARY_TEXT, CANARY_AAD).toString('base64'));
     return;
   }
   try {
@@ -135,15 +146,38 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     db.exec('PRAGMA foreign_keys = ON');
     applySchema(db);
     verifyCanary(db, key);
-    if (db.prepare("SELECT 1 FROM ids WHERE k = 'migrating'").get()) throw new InterruptedImportError();
+    if (db.prepare("SELECT 1 FROM file_meta WHERE k = 'migrating'").get()) throw new InterruptedImportError();
   } catch (err) {
     db.close();
     throw err;
   }
 
   const insertMessage = db.prepare(
-    // Only the first copy sets reaction_played_rev: a re-sent copy is ignored whole.
-    'INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, body_enc, ts, attachment_enc, media_id, client_msg_id, reaction_played_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    // Only the first copy sets reaction_played_rev: a re-sent copy is ignored whole (same key, or same conv_id/server_id).
+    `INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, sender_device_id, client_msg_id, status, body_enc, ts, attachment_enc, media_id, reaction_played_rev)
+     VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)`,
+  );
+  // v8: my unsent row (same key) is turned sent in place, sealed again as a sent message; a sent row is never touched.
+  const selectStatusByKey = db.prepare('SELECT status FROM messages WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ?');
+  const selectByServer = db.prepare('SELECT 1 FROM messages WHERE conv_id = ? AND server_id = ?');
+  const turnSent = db.prepare(
+    `UPDATE messages SET conv_id = ?, server_id = ?, server_msg_id = ?, status = 'sent', body_enc = ?, ts = ?, attachment_enc = ?, media_id = ?, reaction_played_rev = ?
+     WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ? AND status <> 'sent'`,
+  );
+  const upsertUnsent = db.prepare(
+    `INSERT INTO messages (conv_id, sender, sender_device_id, client_msg_id, status, attempts, body_enc, ts, attachment_enc, media_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (sender, sender_device_id, client_msg_id) DO UPDATE SET conv_id = excluded.conv_id, status = excluded.status, body_enc = excluded.body_enc,
+       ts = excluded.ts, attachment_enc = excluded.attachment_enc, media_id = excluded.media_id WHERE status <> 'sent'`,
+  );
+  const setUnsentStatus = db.prepare("UPDATE messages SET status = ? WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ? AND status <> 'sent'");
+  const setUnsentAttempts = db.prepare("UPDATE messages SET attempts = ? WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ? AND status <> 'sent'");
+  const deleteUnsent = db.prepare("DELETE FROM messages WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ? AND status <> 'sent'");
+  const selectUnsent = db.prepare(
+    `SELECT client_msg_id, conv_id, body_enc, ts, status, attempts, attachment_enc FROM messages
+     WHERE status <> 'sent' AND sender = ? AND sender_device_id = ? ORDER BY length(client_msg_id), client_msg_id LIMIT ?`,
+  );
+  const selectMaxClientMsgId = db.prepare(
+    "SELECT client_msg_id FROM messages WHERE sender = ? AND sender_device_id = ? AND client_msg_id NOT LIKE '~%' ORDER BY length(client_msg_id) DESC, client_msg_id DESC LIMIT 1",
   );
   // The window's view columns only go up: a snapshot captured before an applyUpdates landed must not undo it.
   const upsertConv = db.prepare(
@@ -169,7 +203,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   const selectReadSeq = db.prepare('SELECT read_seq FROM conv_state WHERE conv_id = ?');
   // too_far (D2): a conversation whose head moved past my synced_id loses its sent rows and their reactions.
   const selectSyncedOf = db.prepare('SELECT synced_id FROM conv_state WHERE conv_id = ?');
-  const deleteMessagesOf = db.prepare('DELETE FROM messages WHERE conv_id = ?');
+  const deleteMessagesOf = db.prepare("DELETE FROM messages WHERE conv_id = ? AND status = 'sent'");
   const deleteReactsOf = db.prepare('DELETE FROM message_reacts WHERE conv_id = ?');
   const resetToHead = db.prepare(
     `INSERT INTO conv_state (conv_id, synced_id, history_from, cursor, last_seq, read_seq) VALUES (?, ?, NULL, ?, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
@@ -182,16 +216,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
        history_from = CASE WHEN history_from IS NULL THEN excluded.history_from ELSE MIN(history_from, excluded.history_from) END`,
   );
   const selectHistoryFrom = db.prepare('SELECT history_from FROM conv_state WHERE conv_id = ?');
-  const clearOutbox = db.prepare('DELETE FROM outbox');
-  const insertOutbox = db.prepare(
-    'INSERT INTO outbox (client_msg_id, conv_id, body_enc, ts, state, attachment_enc, media_id, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  );
-  const upsertId = db.prepare('INSERT INTO ids (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v');
   const selectConvs = db.prepare('SELECT conv_id, cursor, last_seq, read_seq FROM conv_state ORDER BY conv_id LIMIT ?');
-  const selectOutbox = db.prepare(
-    'SELECT client_msg_id, conv_id, body_enc, ts, state, attachment_enc FROM outbox ORDER BY position LIMIT ?',
-  );
-  const selectId = db.prepare('SELECT v FROM ids WHERE k = ?');
   // account_store: one row per file. pts only goes up (spec F4); the server offset is replaced.
   const upsertPts = db.prepare(
     'INSERT INTO account_store (user_id, device_id, pts) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET pts = MAX(pts, excluded.pts)',
@@ -204,6 +229,11 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     'INSERT INTO account_store (user_id, device_id, pts, server_offset) VALUES (?, ?, 0, ?) ON CONFLICT (user_id) DO UPDATE SET server_offset = excluded.server_offset',
   );
   const selectAccount = db.prepare('SELECT pts, server_offset FROM account_store WHERE user_id = ?');
+  const selectEpoch = db.prepare('SELECT writer_epoch FROM account_store WHERE user_id = ?');
+  const incrementEpoch = db.prepare(
+    'INSERT INTO account_store (user_id, device_id, pts, writer_epoch) VALUES (?, ?, 0, 1) ON CONFLICT (user_id) DO UPDATE SET writer_epoch = writer_epoch + 1 RETURNING writer_epoch',
+  );
+  let writerEpoch: number | undefined;
   const raiseSynced = db.prepare(
     'INSERT INTO conv_state (conv_id, synced_id) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET synced_id = MAX(synced_id, excluded.synced_id)',
   );
@@ -217,15 +247,19 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   );
   const selectReceipts = db.prepare('SELECT conv_id, user_id, delivered_id, read_id, read_at FROM conv_receipts ORDER BY conv_id, user_id');
   const selectMessageMedia = db.prepare(
-    'SELECT conv_id, server_id, attachment_enc FROM messages WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
+    "SELECT conv_id, server_id, attachment_enc FROM messages WHERE media_id = ? AND status = 'sent' AND attachment_enc IS NOT NULL LIMIT 1",
   );
-  const selectOutboxMedia = db.prepare(
-    'SELECT client_msg_id, attachment_enc FROM outbox WHERE media_id = ? AND attachment_enc IS NOT NULL LIMIT 1',
+  const selectUnsentMedia = db.prepare(
+    "SELECT sender, sender_device_id, client_msg_id, attachment_enc FROM messages WHERE media_id = ? AND status <> 'sent' AND attachment_enc IS NOT NULL LIMIT 1",
   );
 
   function transaction<T>(work: () => T): T {
     db.exec('BEGIN IMMEDIATE');
     try {
+      if (writerEpoch !== undefined) {
+        const row = selectEpoch.get(account.userId) as { writer_epoch: number } | undefined;
+        if (row?.writer_epoch !== writerEpoch) throw new IpcError('E_FENCED', 'This engine no longer owns database writes');
+      }
       const result = work();
       db.exec('COMMIT');
       return result;
@@ -235,40 +269,79 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     }
   }
 
+  /**
+   * The row's key (v1 ERD). Absent device: my message is this device's, another sender's ''. Absent client_msg_id (a
+   * wire message that did not carry it): '~conv:server_id', unique like (conv_id, server_id) and never a clock id.
+   */
+  function keyOf(m: StoredMessage): [string, string, string] {
+    return [m.sender, m.senderDeviceId ?? (m.sender === account.userId ? account.deviceId : ''), m.clientMsgId ?? `~${m.convId}:${m.serverId}`];
+  }
+
+  /**
+   * Stores a sent message. My unsent row with the same key turns sent in place (server_id set, sealed again as a sent
+   * message): never a second row. A row already sent is kept as it is (first write wins, server_id never changes).
+   * Returns 1 when a row was stored or turned sent.
+   */
   function storeMessage(m: StoredMessage): number {
-    const params: SQLInputValue[] = [
-      m.convId,
-      m.serverId,
-      m.serverMsgId,
-      m.sender,
-      seal(key, m.body, aad.message(m)),
-      m.ts,
-      m.attachment ? seal(key, JSON.stringify(m.attachment), aad.messageAttachment(m.convId, m.serverId)) : null,
-      m.attachment?.mediaId ?? null,
-      m.clientMsgId ?? null,
-      m.reactionRev ?? 0,
-    ];
+    const k = keyOf(m);
+    const body = seal(key, m.body, aad.message(m));
+    const attachment = m.attachment ? seal(key, JSON.stringify(m.attachment), aad.messageAttachment(m.convId, m.serverId)) : null;
+    const status = (selectStatusByKey.get(...k) as { status: string } | undefined)?.status;
+    if (status === 'sent') return 0;
+    if (status !== undefined) {
+      // The message is stored already under another key (a copy whose client_msg_id the wire did not carry): the unsent
+      // row is that message, so it goes rather than becoming a second copy.
+      if (selectByServer.get(m.convId, m.serverId)) {
+        deleteUnsent.run(...k);
+        return 0;
+      }
+      turnSent.run(m.convId, m.serverId, m.serverMsgId, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.reactionRev ?? 0, ...k);
+      return 1;
+    }
+    const params: SQLInputValue[] = [m.convId, m.serverId, m.serverMsgId, ...k, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.reactionRev ?? 0];
     return Number(insertMessage.run(...params).changes);
   }
 
-  function writeState(snapshot: ChatSnapshot): void {
-    clearOutbox.run();
-    snapshot.outbox.forEach((e, position) => {
-      const params: SQLInputValue[] = [
-        e.clientMsgId,
-        e.convId,
-        seal(key, e.body, aad.outbox(e.clientMsgId, e.convId)),
-        e.ts,
-        e.state,
-        e.attachment ? seal(key, JSON.stringify(e.attachment), aad.outboxAttachment(e.clientMsgId)) : null,
-        e.attachment?.mediaId ?? null,
-        position,
-      ];
-      insertOutbox.run(...params);
+  /** My key for one of my unsent rows. */
+  const myKey = (clientMsgId: string): [string, string, string] => [account.userId, account.deviceId, clientMsgId];
+
+  function saveUnsent(row: UnsentRow): void {
+    const k = { sender: account.userId, senderDeviceId: account.deviceId, clientMsgId: row.clientMsgId };
+    const params: SQLInputValue[] = [
+      row.convId, ...myKey(row.clientMsgId), row.status, row.attempts,
+      seal(key, row.body, aad.unsent({ ...k, convId: row.convId })),
+      row.ts,
+      row.attachment ? seal(key, JSON.stringify(row.attachment), aad.unsentAttachment(k)) : null,
+      row.attachment?.mediaId ?? null,
+    ];
+    upsertUnsent.run(...params);
+  }
+
+  function writeBatch(ops: WriteOp[]): void {
+    transaction(() => {
+      const touched = new Set<number>();
+      for (const o of ops) {
+        switch (o.op) {
+          case 'saveUnsent': saveUnsent(o.row); break;
+          case 'setStatus': setUnsentStatus.run(o.status, ...myKey(o.clientMsgId)); break;
+          case 'setAttempts': setUnsentAttempts.run(o.attempts, ...myKey(o.clientMsgId)); break;
+          case 'deleteUnsent': deleteUnsent.run(...myKey(o.clientMsgId)); break;
+          case 'markSent': {
+            // The ACKed row is written sent even if its own save was lost; the view head covers it (as applyUpdates does).
+            const m = { ...o.message, sender: account.userId, senderDeviceId: o.message.senderDeviceId ?? account.deviceId };
+            if (storeMessage(m) === 0) break;
+            raiseHead.run(m.convId, m.serverId, m.serverId);
+            touched.add(m.convId);
+            break;
+          }
+        }
+      }
+      for (const convId of touched) recount(convId);
     });
+  }
+
+  function writeState(snapshot: ChatSnapshot): void {
     for (const meta of snapshot.convs) putConv(meta);
-    upsertId.run('lastClientId', String(snapshot.lastClientId));
-    upsertId.run('recentRequests', JSON.stringify(snapshot.recentRequests));
   }
 
   function putConv(meta: ConvMeta): void {
@@ -280,10 +353,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
 
   function recount(convId: number): void {
     recountUnread.run(account.userId, convId);
-  }
-
-  function readId(k: string): string | undefined {
-    return (selectId.get(k) as { v: string } | undefined)?.v;
   }
 
   /** too_far (D2): clears only the conversations whose head moved past my synced_id; my read id for all of them. */
@@ -354,6 +423,15 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   log.info('db.opened');
 
   return {
+    claimWriter() {
+      return transaction(() => (incrementEpoch.get(account.userId, account.deviceId) as { writer_epoch: number }).writer_epoch);
+    },
+    withWriterEpoch(epoch, work) {
+      const previous = writerEpoch;
+      writerEpoch = epoch;
+      try { return work(); }
+      finally { writerEpoch = previous; }
+    },
     ...createDraftStore(db, key, transaction),
     reactions: createReactionStore(db, key, log, transaction),
     load() {
@@ -367,45 +445,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         else badConvs += 1;
       }
       if (badConvs > 0) log.warn('db.row_unreadable', { table: 'conv_state', skipped: badConvs });
-      const outbox: OutboxEntry[] = [];
-      let skipped = 0;
-      let firstSkipped: string | undefined;
-      const outboxRows = selectOutbox.all(MAX_DAL_OUTBOX + 1) as unknown as OutboxRow[];
-      if (outboxRows.length > MAX_DAL_OUTBOX) log.warn('db.load_capped', { table: 'outbox', cap: MAX_DAL_OUTBOX });
-      for (const r of outboxRows.slice(0, MAX_DAL_OUTBOX)) {
-        try {
-          const candidate: Record<string, unknown> = {
-            clientMsgId: r.client_msg_id,
-            convId: r.conv_id,
-            body: open(key, r.body_enc, aad.outbox(r.client_msg_id, r.conv_id)),
-            ts: r.ts,
-            state: r.state,
-          };
-          if (r.attachment_enc) {
-            candidate['attachment'] = JSON.parse(open(key, r.attachment_enc, aad.outboxAttachment(r.client_msg_id)));
-          }
-          outbox.push(OutboxEntrySchema.parse(candidate));
-        } catch {
-          skipped += 1;
-          firstSkipped ??= r.client_msg_id;
-        }
-      }
-      if (skipped > 0) log.warn('db.row_unreadable', { table: 'outbox', clientMsgId: firstSkipped, skipped });
-      let lastClientId = 0;
-      const lastRaw = readId('lastClientId');
-      if (lastRaw !== undefined) {
-        const parsed = ChatSnapshot.shape.lastClientId.safeParse(Number(lastRaw));
-        if (parsed.success) lastClientId = parsed.data;
-        else log.warn('db.row_unreadable', { table: 'ids', key: 'lastClientId' });
-      }
-      let recentRequests: ChatSnapshot['recentRequests'] = [];
-      try {
-        const recentRaw = readId('recentRequests');
-        if (recentRaw !== undefined) recentRequests = ChatSnapshot.shape.recentRequests.parse(JSON.parse(recentRaw));
-      } catch {
-        log.warn('db.row_unreadable', { table: 'ids', key: 'recentRequests' });
-      }
-      return { convs, outbox, lastClientId, recentRequests };
+      return { convs };
     },
 
     appendPage({ convId, messages, meta }) {
@@ -438,7 +478,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     },
 
     saveServerOffset(offsetMs) {
-      upsertOffset.run(account.userId, account.deviceId, offsetMs);
+      transaction(() => upsertOffset.run(account.userId, account.deviceId, offsetMs));
     },
 
     loadSyncedIds() {
@@ -458,8 +498,38 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
 
     clearCacheKeepUnsent() {
       transaction(() => {
-        db.exec('DELETE FROM messages; DELETE FROM conv_state; DELETE FROM conv_receipts; DELETE FROM message_reacts');
+        // F9: only sent rows go; my unsent rows wait for the send queue.
+        db.exec("DELETE FROM messages WHERE status = 'sent'; DELETE FROM conv_state; DELETE FROM conv_receipts; DELETE FROM message_reacts");
       });
+    },
+
+    writeBatch,
+
+    loadUnsent() {
+      const rows: UnsentRow[] = [];
+      let skipped = 0;
+      let firstSkipped: string | undefined;
+      const found = selectUnsent.all(account.userId, account.deviceId, MAX_DAL_UNSENT + 1) as unknown as UnsentDbRow[];
+      if (found.length > MAX_DAL_UNSENT) log.warn('db.load_capped', { table: 'messages', cap: MAX_DAL_UNSENT });
+      for (const r of found.slice(0, MAX_DAL_UNSENT)) {
+        const k = { sender: account.userId, senderDeviceId: account.deviceId, clientMsgId: r.client_msg_id };
+        try {
+          const candidate: Record<string, unknown> = {
+            clientMsgId: r.client_msg_id, convId: r.conv_id, body: open(key, r.body_enc, aad.unsent({ ...k, convId: r.conv_id })), ts: r.ts, status: r.status, attempts: r.attempts,
+          };
+          if (r.attachment_enc) candidate['attachment'] = JSON.parse(open(key, r.attachment_enc, aad.unsentAttachment(k)));
+          rows.push(UnsentRowSchema.parse(candidate));
+        } catch {
+          skipped += 1;
+          firstSkipped ??= r.client_msg_id;
+        }
+      }
+      if (skipped > 0) log.warn('db.row_unreadable', { table: 'messages', clientMsgId: firstSkipped, skipped });
+      return rows;
+    },
+
+    maxClientMsgId(device = account.deviceId) {
+      return (selectMaxClientMsgId.get(account.userId, device) as { client_msg_id: string } | undefined)?.client_msg_id ?? '';
     },
 
     conversations() {
@@ -485,14 +555,15 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
           log.warn('db.row_unreadable', { table: 'messages', convId: stored.conv_id, serverId: stored.server_id });
         }
       }
-      const queued = selectOutboxMedia.get(mediaId) as { client_msg_id: string; attachment_enc: Uint8Array } | undefined;
+      const queued = selectUnsentMedia.get(mediaId) as { sender: string; sender_device_id: string; client_msg_id: string; attachment_enc: Uint8Array } | undefined;
       if (!queued) return null;
       try {
-        const att = OutboxAttachment.parse(JSON.parse(open(key, queued.attachment_enc, aad.outboxAttachment(queued.client_msg_id))));
+        const k = { sender: queued.sender, senderDeviceId: queued.sender_device_id, clientMsgId: queued.client_msg_id };
+        const att = OutboxAttachment.parse(JSON.parse(open(key, queued.attachment_enc, aad.unsentAttachment(k))));
         if (att.mediaId !== mediaId || !att.sha256) return null;
         return { mediaId: att.mediaId, name: att.name, size: att.size, mime: att.mime, sha256: att.sha256 };
       } catch {
-        log.warn('db.row_unreadable', { table: 'outbox', clientMsgId: queued.client_msg_id });
+        log.warn('db.row_unreadable', { table: 'messages', clientMsgId: queued.client_msg_id });
         return null;
       }
     },

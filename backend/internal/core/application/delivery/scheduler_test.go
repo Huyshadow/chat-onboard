@@ -2,6 +2,7 @@ package delivery_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -104,5 +105,47 @@ func TestScheduleDetachesFromCaller(t *testing.T) {
 	}
 	if len(done.rows) != 1 || done.rows[0] != 7003 {
 		t.Fatalf("outbox rows cleared = %v, want conv 7 event_seq 3 once", done.rows)
+	}
+}
+
+// orderRecipients records the server_ids it is asked to deliver, in order, and fails one.
+type orderRecipients struct {
+	mu     sync.Mutex
+	got    []int64
+	failAt int64
+}
+
+func (r *orderRecipients) BumpAndLocate(_ context.Context, _ []string, m chat.Message) ([]appdelivery.Session, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.got = append(r.got, m.ServerID)
+	if m.ServerID == r.failAt {
+		return nil, context.DeadlineExceeded
+	}
+	return []appdelivery.Session{{User: "bob", Device: "pc", Node: "cs-1"}}, nil
+}
+func (r *orderRecipients) Locate(context.Context, []string) ([]appdelivery.Session, error) {
+	return nil, nil
+}
+
+// TestScheduleBatchInOrder (v1/2): the messages of one SEND_BATCH are delivered by ONE job, in the
+// batch's order, so their pushes leave in pts order. A failed one stops the job: it and the ones
+// after it stay in the outbox for the sweeper (delivering later ones first would open a pts gap).
+func TestScheduleBatchInOrder(t *testing.T) {
+	rc := &orderRecipients{failAt: 3}
+	done := &recordDone{}
+	sched := appdelivery.NewScheduler(appdelivery.NewFanout(fakeMembers{}, rc, fakePublisher{}), done, fakeTracing{},
+		appdelivery.SchedulerConfig{MaxFanouts: 1}, nopMetrics{})
+	var ms []chat.Message
+	for sid := int64(1); sid <= 4; sid++ {
+		ms = append(ms, chat.Message{ConvID: 7, ServerID: sid, EventSeq: sid, Sender: "alice", SenderDevice: "phone"})
+	}
+	sched.Schedule(context.Background(), ms...)
+	sched.Wait()
+	if want := []int64{1, 2, 3}; !slices.Equal(rc.got, want) {
+		t.Fatalf("delivered %v, want %v (in order, stopping at the failed one)", rc.got, want)
+	}
+	if want := []int64{7001, 7002}; !slices.Equal(done.rows, want) {
+		t.Fatalf("outbox rows cleared = %v, want %v", done.rows, want)
 	}
 }

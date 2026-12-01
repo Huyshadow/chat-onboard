@@ -2,7 +2,7 @@
 // adapter that turns the CS's requests into calls on the use cases in core/application/chat. The
 // CS calls it for every request a client makes; it never holds a socket.
 //
-// For SEND the use case does three things, in this order:
+// For SEND_BATCH the use case does three things, in this order:
 //
 //  1. authorize: is the sender a member of the conversation?
 //  2. route: who owns this conversation's partition? If it's me, sequence locally. If it's
@@ -27,7 +27,6 @@ import (
 	identitydom "github.com/huydang/backend/internal/domain/identity"
 	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/platform/httpx"
-	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/platform/observability/trace"
 )
 
@@ -52,13 +51,13 @@ const maxSealed = 8 << 10
 // a Content-Disposition header, so it must stay short.
 const maxFileName = 255
 
-// maxClientID caps client_msg_id and inc (ZL-M6, audit S5). Both are indexed: a value past
+// maxClientID caps client_msg_id (ZL-M6, audit S5). It is indexed: a value past
 // Postgres' btree row limit, or one holding NUL, used to fail inside the INSERT and come back as
 // 500 "retry", so the client resent a message that could never commit. A UUID is 36 bytes;
 // DeskFlow caps its ids at 64 too.
 const maxClientID = 64
 
-// validID accepts a client_msg_id or inc of at most maxClientID bytes with no NUL.
+// validID accepts a client_msg_id of at most maxClientID bytes with no NUL.
 func validID(s string) bool {
 	return len(s) <= maxClientID && !strings.ContainsRune(s, 0)
 }
@@ -73,7 +72,8 @@ func ValidFileName(s string) bool {
 
 // Config holds what the Handler serves. Each use case arrives built, with its ports wired.
 type Config struct {
-	Send     *appchat.SendService
+	// Send is the SEND_BATCH use case (POST /send_batch).
+	Send     *appchat.SendBatchService
 	Receipts *appchat.ReceiptService
 	// Devices answers the CS's POST /hello (v5, spec §10 F3): what HELLO_OK tells a device about
 	// itself. nil: /hello is not routed and the CS sends HELLO_OK without it.
@@ -103,7 +103,7 @@ func New(cfg Config) *Handler { return &Handler{cfg: cfg} }
 // here: since v5 a client calls it over HTTP itself (difference.go, on the core's public mux).
 func (rt *Handler) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /send", rt.handleSend)
+	mux.HandleFunc("POST /send_batch", rt.handleSendBatch)
 	mux.HandleFunc("POST /read", rt.handleRead)
 	mux.HandleFunc("POST /delivered", rt.handleDelivered)
 	if rt.cfg.Devices != nil {
@@ -154,10 +154,11 @@ func identity(r *http.Request) (user, device string, ok bool) {
 	return user, device, user != "" && device != ""
 }
 
-// validSend reports whether a SEND is well-formed before any lookup. A recall carries only its
-// target: text or a file on a recall would be content that nothing could ever recall.
-func validSend(in proto.SendMsg) bool {
-	if in.ConvID <= 0 || in.ClientMsgID == "" || !validID(in.ClientMsgID) || !validID(in.Inc) ||
+// validSend reports whether one message of a SEND_BATCH is well-formed before any lookup. A
+// recall carries only its target: text or a file on a recall would be content that nothing could
+// ever recall.
+func validSend(in proto.SendItem) bool {
+	if in.ClientMsgID == "" || !validID(in.ClientMsgID) ||
 		len(in.Body) > maxBody || strings.ContainsRune(in.Body, 0) {
 		return false
 	}
@@ -170,67 +171,6 @@ func validSend(in proto.SendMsg) bool {
 		return in.RefSeq > 0 && in.Body == "" && in.Attachment == nil && len(in.Sealed) == 0
 	}
 	return false
-}
-
-// handleSend implements SEND → ACK. Every answer is counted by result (metrics "sends").
-func (rt *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
-	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-	start := time.Now()
-	defer func() {
-		metrics.Sends.Add(sendResult(rec.status), 1)
-		metrics.SendLatency.Observe(time.Since(start))
-	}()
-	w = rec
-	user, device, ok := identity(r)
-	var in proto.SendMsg
-	if !ok || httpx.DecodeBody(r, &in) != nil || !validSend(in) {
-		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, in.ClientMsgID)
-		return
-	}
-	res, err := rt.cfg.Send.Execute(r.Context(), appchat.SendCommand{
-		Caller:    identitydom.Caller{User: user, Device: device},
-		Message:   SendToDomain(in),
-		Forwarded: r.Header.Get(HeaderForwarded) != "",
-	})
-	if err != nil {
-		status, e := statusFor(err, in.ClientMsgID)
-		if status == http.StatusInternalServerError {
-			slog.Error("send failed", "conv", in.ConvID, "err", err)
-		}
-		httpx.WriteErr(w, status, e)
-		return
-	}
-	ack := proto.AckMsg{ClientMsgID: res.ClientMsgID, ServerMsgID: res.ServerMsgID,
-		ConvID: res.ConvID, ServerID: res.Seq, TS: res.TS, EventSeq: res.EventSeq, Pts: res.Pts, PtsCount: res.PtsCount}
-	writeJSON(w, http.StatusOK, ack)
-}
-
-// statusRecorder remembers the status a handler wrote, so handleSend can count its result in one
-// place instead of at each of its ten exits.
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-// WriteHeader records the status and passes it on.
-func (s *statusRecorder) WriteHeader(code int) {
-	s.status = code
-	s.ResponseWriter.WriteHeader(code)
-}
-
-// sendResult names a SEND answer for the "sends" counter: the RED metrics' rate and errors.
-func sendResult(status int) string {
-	switch status {
-	case http.StatusOK:
-		return "ok"
-	case http.StatusBadRequest:
-		return proto.CodeBadRequest
-	case http.StatusForbidden:
-		return proto.CodeForbidden
-	case http.StatusConflict:
-		return "conflict" // out_of_order or not_allowed: the client's state, not a server fault
-	}
-	return proto.CodeRetry
 }
 
 // cursorRequest decodes a READ or DELIVERED body and identifies the caller. ok=false means an

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	appclient "github.com/huydang/backend/internal/client/application"
@@ -92,11 +91,6 @@ func TestSaveLazySkipsFsync(t *testing.T) {
 
 const fixtures = "../../../../docs/qa/fixtures/clean-architecture"
 
-// legacyFixedInc replaces the freshly generated incarnation in the legacy-upgrade golden: the
-// golden was produced by the pre-extraction cli.State (see fixtures README), whose random
-// incarnation was rewritten to this value.
-const legacyFixedInc = "00000000-0000-4000-8000-000000000001"
-
 // TestClientStateFileRoundTrip pins the state file's bytes. Each golden is what the ORIGINAL
 // cli.State wrote for the same input (generated once from the untouched legacy code, never from
 // this package or a wrapper), so a field, a key order, a null-versus-empty outbox or the file mode
@@ -110,14 +104,11 @@ func TestClientStateFileRoundTrip(t *testing.T) {
 		}
 		return b
 	}
-	cases := []struct {
-		name, in, golden string
-		upgraded         bool // the input has no incarnation: Load starts one and renumbers the outbox
-	}{
-		{"existing incarnation", "client-state.json", "existing-incarnation.golden.json", false},
-		{"legacy file without an incarnation", "legacy-upgrade.in.json", "legacy-upgrade.golden.json", true},
-		{"null outbox stays null", "outbox-null.in.json", "outbox-null.golden.json", false},
-		{"empty outbox stays empty", "outbox-empty.in.json", "outbox-empty.golden.json", false},
+	cases := []struct{ name, in, golden string }{
+		{"v5 file: dev_seq and inc are dropped", "client-state.json", "v5-file.golden.json"},
+		{"M1 file without either loads unchanged", "m1-file.in.json", "m1-file.golden.json"},
+		{"null outbox stays null", "outbox-null.in.json", "outbox-null.golden.json"},
+		{"empty outbox stays empty", "outbox-empty.in.json", "outbox-empty.golden.json"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -132,20 +123,6 @@ func TestClientStateFileRoundTrip(t *testing.T) {
 					t.Fatal(err)
 				}
 				st := load(t, path)
-				inc := st.Inc
-				if c.upgraded {
-					if inc == "" || inc == legacyFixedInc {
-						t.Fatalf("upgraded incarnation = %q, want a fresh one", inc)
-					}
-					if other := load(t, path); other.Inc == inc {
-						t.Fatalf("a second load of the same legacy file reused incarnation %q", inc)
-					}
-					for _, m := range st.Pending(7) {
-						if m.Inc != inc {
-							t.Fatalf("pending %s has inc %q, want the new incarnation %q", m.ClientMsgID, m.Inc, inc)
-						}
-					}
-				}
 				save := st.Save
 				if !durable {
 					save = st.SaveLazy
@@ -156,9 +133,6 @@ func TestClientStateFileRoundTrip(t *testing.T) {
 				got, err := os.ReadFile(path)
 				if err != nil {
 					t.Fatal(err)
-				}
-				if c.upgraded {
-					got = []byte(strings.ReplaceAll(string(got), inc, legacyFixedInc))
 				}
 				if string(got) != string(want) {
 					t.Fatalf("durable=%v bytes changed:\ngot  %s\nwant %s", durable, got, want)
@@ -180,20 +154,19 @@ func TestClientStateFileRoundTrip(t *testing.T) {
 func TestSealedNilAndEmptyAreOmitted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	store := NewFileStateStore(path)
-	snap := appclient.StateSnapshot{Cursors: map[int64]int64{}, DevSeqs: map[int64]int64{1: 2}, Inc: "i",
+	snap := appclient.StateSnapshot{Cursors: map[int64]int64{},
 		Outbox: []appclient.PendingMessage{
-			{ConvID: 1, ClientMsgID: "nil", Inc: "i", DevSeq: 1},
-			{ConvID: 1, ClientMsgID: "empty", Inc: "i", DevSeq: 2, Sealed: []byte{}},
-			{ConvID: 1, ClientMsgID: "sealed", Inc: "i", DevSeq: 3, Sealed: []byte{0, 1}, Attachment: &chat.Attachment{MediaID: "m"}},
+			{ConvID: 1, ClientMsgID: "nil"},
+			{ConvID: 1, ClientMsgID: "empty", Sealed: []byte{}},
+			{ConvID: 1, ClientMsgID: "sealed", Sealed: []byte{0, 1}, Attachment: &chat.Attachment{MediaID: "m"}},
 		}}
 	if err := store.Save(snap); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
-	want := `{"cursors":{},"outbox":[{"conv_id":1,"client_msg_id":"nil","body":"","dev_seq":1,"inc":"i"},` +
-		`{"conv_id":1,"client_msg_id":"empty","body":"","dev_seq":2,"inc":"i"},` +
-		`{"conv_id":1,"client_msg_id":"sealed","body":"","dev_seq":3,"inc":"i","attachment":{"media_id":"m","name":"","size":0,"mime":"","sha256":""},"sealed":"AAE="}],` +
-		`"dev_seqs":{"1":2},"inc":"i"}`
+	want := `{"cursors":{},"outbox":[{"conv_id":1,"client_msg_id":"nil","body":""},` +
+		`{"conv_id":1,"client_msg_id":"empty","body":""},` +
+		`{"conv_id":1,"client_msg_id":"sealed","body":"","attachment":{"media_id":"m","name":"","size":0,"mime":"","sha256":""},"sealed":"AAE="}]}`
 	if string(b) != want {
 		t.Fatalf("got  %s\nwant %s", b, want)
 	}
@@ -222,9 +195,17 @@ func TestLegacyClientFileContracts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var want, got any
+		var want map[string]any
+		var got any
 		if err := json.Unmarshal(fixture, &want); err != nil {
 			t.Fatal(err)
+		}
+		// v6 drops exactly the dev_seq/incarnation fields; every other field must survive.
+		delete(want, "dev_seqs")
+		delete(want, "inc")
+		for _, m := range want["outbox"].([]any) {
+			delete(m.(map[string]any), "dev_seq")
+			delete(m.(map[string]any), "inc")
 		}
 		if err := json.Unmarshal(encoded, &got); err != nil {
 			t.Fatal(err)
@@ -233,22 +214,4 @@ func TestLegacyClientFileContracts(t *testing.T) {
 			t.Fatalf("file fields changed:\ngot %s\nwant %s", encoded, fixture)
 		}
 	})
-}
-
-// TestLegacyStateIsNumbered (finding #2): a state file written by the M1 client has outbox
-// entries with dev_seq 0 and no incarnation. Loading it must give them an incarnation and
-// number them 1, 2, … in order, so they can't be overtaken by newer numbered messages.
-func TestLegacyStateIsNumbered(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.json")
-	os.WriteFile(path, []byte(`{"cursors":{},"outbox":[
-		{"conv_id":1,"client_msg_id":"x","body":"first"},
-		{"conv_id":1,"client_msg_id":"y","body":"second"}]}`), 0o644)
-	st := load(t, path)
-	p := st.Pending(1)
-	if st.Inc == "" || p[0].DevSeq != 1 || p[1].DevSeq != 2 || p[0].Inc != st.Inc {
-		t.Fatalf("inc=%q pending=%+v, want numbered 1,2 under the new incarnation", st.Inc, p)
-	}
-	if m := st.Enqueue(appclient.PendingMessage{ConvID: 1, ClientMsgID: "z"}); m.DevSeq != 3 {
-		t.Fatalf("next dev_seq = %d, want 3", m.DevSeq)
-	}
 }

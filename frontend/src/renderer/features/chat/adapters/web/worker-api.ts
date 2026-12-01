@@ -1,6 +1,6 @@
 import { MAX_SNAPSHOT_MESSAGES } from '@shared/limits';
 import { SESSION_ENDED } from '@shared/domain/auth-copy';
-import type { ChatViewMessage, ChatViewReceipts } from '@shared/domain/chat-view';
+import type { ChatViewEngineEvent, ChatViewMessage, ChatViewReceipts } from '@shared/domain/chat-view';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
 import type { TitleCache } from '@renderer/features/chat/application/offline-directory';
@@ -15,6 +15,9 @@ export interface WorkerChatApi extends WebChatApi {
   useHere(): void;
   /** Every upload progress post from the Worker, as it comes. */
   onProgress(cb: (p: ProgressMessage) => void): () => void;
+  onEngine(cb: (e: ChatViewEngineEvent) => void): () => void;
+  /** A new Worker replaced a crashed one: attach the signed-in account to it again. */
+  reattach(): void;
   /** The chat list kept in the Worker's store, for the offline chat list. */
   titleCache(): TitleCache;
 }
@@ -35,12 +38,25 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   let latest: StatusMessage | null = null;
   const listeners = new Set<(s: StatusMessage) => void>();
   const progressListeners = new Set<(p: ProgressMessage) => void>();
+  const engineListeners = new Set<(e: ChatViewEngineEvent) => void>();
+  // The running engine's ENGINE_READY, replayed to a listener that comes later; null while none is ready.
+  let ready: Extract<ChatViewEngineEvent, { type: 'ready' }> | null = null;
+  const sendCounts = new Map<number, number>();
+  const engine = (e: ChatViewEngineEvent) => { for (const cb of engineListeners) cb(e); };
+  const engineGone = () => {
+    if (!ready) return;
+    ready = null;
+    sendCounts.clear();
+    engine({ type: 'gone' });
+  };
   const waiting = new Map<number, { resolve: (s: WebChatSnapshot) => void; reject: (e: Error) => void; convId: number | undefined }>();
   const olderWaiting = new Map<number, { resolve: (r: { more: boolean }) => void; reject: (e: Error) => void }>();
   // Per conversation, the oldest seq "Load older" brought in: the view keeps every sent row from there up, past the
   // snapshot limit, so a second "Load older" pages on from it instead of asking for rows the view has cut.
   const olderFloor = new Map<number, number>();
   let nextId = 0;
+  // The account the page attached the Worker to, so a replacement Worker (after a crash) gets it too.
+  let attached: string | null = null;
 
   const post = (message: ToWorker) => worker.postMessage(message);
   // The receipts of the conversation the page last asked a snapshot of: the one it shows.
@@ -101,7 +117,19 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         for (const m of message.upsert) messages.set(m.key, m);
         if (message.conversations) head = { ...head, conversations: message.conversations };
         return;
+      case 'engineReady':
+        ready = { type: 'ready', last: message.last, serverOffset: message.serverOffset, unsent: message.unsent };
+        sendCounts.clear();
+        engine(ready);
+        return;
+      case 'sendState':
+        if (message.pending > 0) sendCounts.set(message.convId, message.pending);
+        else sendCounts.delete(message.convId);
+        engine({ type: 'sendState', convId: message.convId, pending: message.pending });
+        return;
       case 'status':
+        // The engine is gone with its session: new messages are held until the next ENGINE_READY.
+        if (message.state === 'off' || message.state === 'signedOut' || message.state === 'elsewhere' || message.state === 'error') engineGone();
         if (message.state === 'elsewhere' || message.state === 'error') {
           // The Worker keeps its state; the gate decides what the page shows meanwhile.
         } else if (message.state === 'off' || message.state === 'signedOut') {
@@ -171,7 +199,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     const parsed = FromWorker.safeParse((event as MessageEvent<unknown>).data);
     if (parsed.success) receive(parsed.data);
   });
-  worker.addEventListener('error', () => fail('The chat worker stopped unexpectedly.'));
+  worker.addEventListener('error', () => { engineGone(); fail('The chat worker stopped unexpectedly.'); });
   worker.addEventListener('messageerror', () => fail('The chat worker sent a message the page could not read.'));
 
   return {
@@ -179,10 +207,12 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     loaded: () => (loadedList ??= [...messages.values()].map(withFrame)),
     action(action: WebAction, convId) {
       if (action.type === 'configure') {
+        attached = action.user;
         post({ type: 'attach', user: action.user });
         return Promise.resolve(view(convId));
       }
       if (action.type === 'signOut') {
+        attached = null;
         post({ type: 'signOut', clearLocal: false });
         return Promise.resolve(view(convId));
       }
@@ -200,6 +230,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       });
     },
     useHere: () => post({ type: 'useHere' }),
+    reattach: () => { if (attached !== null) post({ type: 'attach', user: attached }); },
     markRead: (convId) => post({ type: 'read', convId }),
     front: () => post({ type: 'front' }),
     titleCache: () => ({
@@ -217,6 +248,14 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     onProgress(cb) {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };
+    },
+    onEngine(cb) {
+      engineListeners.add(cb);
+      if (ready) {
+        cb(ready);
+        for (const [convId, pending] of sendCounts) cb({ type: 'sendState', convId, pending });
+      }
+      return () => { engineListeners.delete(cb); };
     },
   };
 }

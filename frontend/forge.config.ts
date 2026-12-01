@@ -28,6 +28,7 @@ const config: ForgeConfig = {
         { entry: 'src/preload/preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
         { entry: 'src/chat/chat-worker.ts', config: 'vite.main.config.ts', target: 'main' },
         { entry: 'src/db/db-worker.ts', config: 'vite.main.config.ts', target: 'main' },
+        { entry: 'src/db/read-worker.ts', config: 'vite.main.config.ts', target: 'main' },
       ],
       renderer: [{ name: 'main_window', config: 'vite.renderer.config.ts' }],
     }),

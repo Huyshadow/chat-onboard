@@ -22,6 +22,7 @@ type messageRow struct {
 	RefSeq       int64
 	Recalled     bool
 	Sealed       []byte
+	ClientMsgID  string
 }
 
 // messageFromRow turns one row into the domain Message. A NULL attachment leaves
@@ -34,7 +35,7 @@ func messageFromRow(r messageRow) (chat.Message, error) {
 	}
 	m := chat.Message{
 		ConvID: r.ConvID, ServerID: r.Seq, ServerMsgID: r.ServerMsgID.String(),
-		Sender: r.Sender, SenderDevice: r.SenderDevice, Body: r.Body,
+		Sender: r.Sender, SenderDevice: r.SenderDevice, Body: r.Body, ClientMsgID: r.ClientMsgID,
 		TS:         r.CreatedAt.UnixMilli(),
 		Attachment: a, RefSeq: r.RefSeq, Recalled: r.Recalled, Sealed: r.Sealed,
 	}

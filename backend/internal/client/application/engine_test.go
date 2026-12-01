@@ -14,25 +14,26 @@ import (
 
 // fakeCmds records what the Engine asks the network to do.
 type fakeCmds struct {
-	mu     sync.Mutex
-	sent   []PendingMessage
-	diffs  []int64 // getDifference pts asked
-	hist   []int64 // conversations whose history was asked
-	reads  []int64
-	nDeliv int
+	mu      sync.Mutex
+	sent    []PendingMessage
+	batches [][]PendingMessage
+	diffs   []int64 // getDifference pts asked
+	hist    []int64 // conversations whose history was asked
+	reads   []int64
+	nDeliv  int
 }
 
-func (f *fakeCmds) Send(m PendingMessage) error {
+func (f *fakeCmds) SendBatch(_ int64, ms []PendingMessage) error {
 	f.mu.Lock()
-	f.sent = append(f.sent, m)
+	f.sent = append(f.sent, ms...)
+	f.batches = append(f.batches, append([]PendingMessage(nil), ms...))
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeCmds) SendBatch(_ int64, ms []PendingMessage) error {
-	for _, m := range ms {
-		f.Send(m)
-	}
-	return nil
+func (f *fakeCmds) sentBatches() [][]PendingMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]PendingMessage(nil), f.batches...)
 }
 func (f *fakeCmds) Difference(pts int64, more bool) error {
 	f.mu.Lock()
@@ -113,40 +114,149 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// TestEngineRetriesOutOfOrderFromExpect: the server says it expects dev_seq 3 for the head. The
-// Engine renumbers the conversation's queue from 3 and resends it after the backoff.
-func TestEngineRetriesOutOfOrderFromExpect(t *testing.T) {
-	e, cmds, _ := newEngine(t, &memStore{}, EngineOptions{RetryBackoff: func(int) time.Duration { return time.Millisecond }})
-	e.Handle(Connected{})
-	e.SendText(1, "A")
-	e.SendText(1, "B")
-	first := cmds.sends()
-	if len(first) != 2 || first[0].DevSeq != 1 || first[1].DevSeq != 2 {
-		t.Fatalf("first sends = %+v, want A(1) B(2)", first)
+// okAck answers a batch with ok for every message, at server_ids from seq.
+func okAck(conv int64, batch []PendingMessage, seq int64) AckBatch {
+	a := AckBatch{ConvID: conv}
+	for i, m := range batch {
+		a.Items = append(a.Items, AckItem{ClientMsgID: m.ClientMsgID, Status: AckOK, ServerID: seq + int64(i)})
 	}
-	e.Handle(SendFailed{Ref: first[0].ClientMsgID, Code: "out_of_order", Expect: 3})
-	waitFor(t, "the resend", func() bool { return len(cmds.sends()) >= 4 })
-	again := cmds.sends()[2:]
-	if again[0].ClientMsgID != first[0].ClientMsgID || again[0].DevSeq != 3 || again[1].ClientMsgID != first[1].ClientMsgID || again[1].DevSeq != 4 {
-		t.Fatalf("resent %+v, want A and B again as dev_seq 3 and 4", again)
+	return a
+}
+
+func bodies(ms []PendingMessage) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = m.Body
+	}
+	return out
+}
+
+// TestEngineOneBatchInFlight (v6, spec §6.1): one SEND_BATCH per conversation is in flight. The
+// first message goes alone at once; the 15 typed while it is in flight wait, and its ACK_BATCH
+// lets the next batch go: 12 (the cap), then the last 3. Order is typing order.
+func TestEngineOneBatchInFlight(t *testing.T) {
+	e, cmds, _ := newEngine(t, &memStore{}, EngineOptions{})
+	e.Handle(Connected{})
+	for i := range 16 {
+		e.SendText(1, fmt.Sprint("m", i))
+	}
+	b := cmds.sentBatches()
+	if len(b) != 1 || len(b[0]) != 1 || b[0][0].Body != "m0" {
+		t.Fatalf("batches before any ACK = %v, want [m0] alone", b)
+	}
+	e.Handle(okAck(1, b[0], 1))
+	b = cmds.sentBatches()
+	if len(b) != 2 || len(b[1]) != MaxBatch || b[1][0].Body != "m1" || b[1][11].Body != "m12" {
+		t.Fatalf("second batch = %v, want m1..m12", bodies(b[len(b)-1]))
+	}
+	e.Handle(okAck(1, b[1], 2))
+	b = cmds.sentBatches()
+	if len(b) != 3 || fmt.Sprint(bodies(b[2])) != "[m13 m14 m15]" {
+		t.Fatalf("third batch = %v, want m13..m15", bodies(b[len(b)-1]))
+	}
+	e.Handle(okAck(1, b[2], 14))
+	if len(e.st.Pending(1)) != 0 || len(cmds.sentBatches()) != 3 {
+		t.Fatal("outbox not empty or an extra batch after the last ACK")
 	}
 }
 
-// TestEnginePumpsWithinWindow: no more than DefaultWindow messages of one conversation are in
-// flight; an ACK lets the next one go.
-func TestEnginePumpsWithinWindow(t *testing.T) {
+// TestEngineRetryResendsSameBatch: "retry" committed nothing; after the backoff the SAME batch goes
+// again: same ids, same order, nothing added in between.
+func TestEngineRetryResendsSameBatch(t *testing.T) {
+	e, cmds, _ := newEngine(t, &memStore{}, EngineOptions{RetryBackoff: func(int) time.Duration { return time.Millisecond }})
+	e.Handle(Connected{})
+	e.SendText(1, "A")
+	first := cmds.sentBatches()[0]
+	e.SendText(1, "B") // waits behind A's batch
+	e.Handle(AckBatch{ConvID: 1, Status: BatchRetry})
+	waitFor(t, "the resend", func() bool { return len(cmds.sentBatches()) >= 2 })
+	again := cmds.sentBatches()[1]
+	if len(again) != 2 || again[0].ClientMsgID != first[0].ClientMsgID || again[1].Body != "B" {
+		t.Fatalf("resent %v, want A (same id) then B", bodies(again))
+	}
+}
+
+// TestEngineRateLimitedPausesOnlyThatConv (Review Focus 3): rate_limited on conv 1 holds conv 1 for
+// retry_after and then resends the same batch; conv 2 keeps sending meanwhile; nothing is dropped.
+func TestEngineRateLimitedPausesOnlyThatConv(t *testing.T) {
+	e, cmds, out := newEngine(t, &memStore{}, EngineOptions{})
+	e.Handle(Connected{})
+	e.SendText(1, "one")
+	first := cmds.sentBatches()[0]
+	e.Handle(AckBatch{ConvID: 1, Status: BatchRateLimit, RetryAfterMs: 80})
+	e.SendText(2, "other chat")
+	if b := cmds.sentBatches(); len(b) != 2 || b[1][0].Body != "other chat" {
+		t.Fatalf("conv 2 blocked by conv 1's rate limit: %v", b)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if len(cmds.sentBatches()) != 2 {
+		t.Fatal("conv 1 resent before retry_after")
+	}
+	waitFor(t, "the resend after retry_after", func() bool { return len(cmds.sentBatches()) == 3 })
+	if again := cmds.sentBatches()[2]; len(again) != 1 || again[0].ClientMsgID != first[0].ClientMsgID {
+		t.Fatalf("resent %+v, want the same message", again)
+	}
+	if strings.Contains(out.String(), "round") {
+		t.Fatalf("rate_limited counted as a failed round: %q", out.String())
+	}
+}
+
+// TestEngineRejectedItemDropped: a rejected message is final: it leaves the outbox and does not
+// block the conversation; the others of the batch are sent and the next batch goes.
+func TestEngineRejectedItemDropped(t *testing.T) {
+	e, cmds, out := newEngine(t, &memStore{}, EngineOptions{})
+	e.Handle(Connected{})
+	e.SendText(1, "first")
+	e.SendText(1, "bad")
+	e.SendText(1, "good")
+	e.Handle(okAck(1, cmds.sentBatches()[0], 1))
+	b := cmds.sentBatches()[1]
+	e.SendText(1, "later")
+	e.Handle(AckBatch{ConvID: 1, Items: []AckItem{
+		{ClientMsgID: b[0].ClientMsgID, Status: AckRejected, Code: "id_reused"},
+		{ClientMsgID: b[1].ClientMsgID, Status: AckOK, ServerID: 2},
+	}})
+	if p := e.st.Pending(1); len(p) != 1 || p[0].Body != "later" {
+		t.Fatalf("outbox = %v, want only 'later'", bodies(p))
+	}
+	if last := cmds.sentBatches(); len(last) != 3 || last[2][0].Body != "later" {
+		t.Fatalf("the next batch did not go after a rejection: %v", last)
+	}
+	if !strings.Contains(out.String(), "refused it (id_reused)") {
+		t.Fatalf("rejection not shown: %q", out.String())
+	}
+}
+
+// TestEngineRecallAlone (Ruling R2): a recall travels alone in its batch, so the texts before and
+// after it go in other batches.
+func TestEngineRecallAlone(t *testing.T) {
 	e, cmds, _ := newEngine(t, &memStore{}, EngineOptions{})
 	e.Handle(Connected{})
-	for i := range DefaultWindow + 4 {
-		e.SendText(1, fmt.Sprint("m", i))
+	e.SendText(1, "head")
+	e.SendText(1, "a")
+	e.Recall(1, 1)
+	e.SendText(1, "b")
+	for i := 0; i < 3; i++ {
+		b := cmds.sentBatches()
+		e.Handle(okAck(1, b[len(b)-1], int64(10*i+1)))
 	}
-	sent := cmds.sends()
-	if len(sent) != DefaultWindow {
-		t.Fatalf("%d messages in flight, want the window of %d", len(sent), DefaultWindow)
+	b := cmds.sentBatches()
+	if len(b) != 4 || len(b[1]) != 1 || b[1][0].Body != "a" || len(b[2]) != 1 || b[2][0].Kind != KindRecall || b[3][0].Body != "b" {
+		t.Fatalf("batches = %+v, want [head] [a] [recall] [b]", b)
 	}
-	e.Handle(Accepted{ClientMsgID: sent[0].ClientMsgID, ConvID: 1, Seq: 1})
-	if got := cmds.sends(); len(got) != DefaultWindow+1 || got[DefaultWindow].Body != fmt.Sprint("m", DefaultWindow) {
-		t.Fatalf("after one ACK sends = %d, want the next queued message to go", len(got))
+}
+
+// TestTakeBatchBytes: a batch stops before the item that would take it over MaxBatchBytes; a single
+// item bigger than that still goes alone (the server answers it).
+func TestTakeBatchBytes(t *testing.T) {
+	big := strings.Repeat("x", 30_000)
+	p := []PendingMessage{{ClientMsgID: "1", Body: big}, {ClientMsgID: "2", Body: big}, {ClientMsgID: "3", Body: big}}
+	if got := takeBatch(p, MaxBatch); len(got) != 2 {
+		t.Fatalf("took %d items of 30 KB, want 2 (64 KB cap)", len(got))
+	}
+	huge := []PendingMessage{{ClientMsgID: "1", Body: strings.Repeat("x", 70_000)}, {ClientMsgID: "2", Body: "y"}}
+	if got := takeBatch(huge, MaxBatch); len(got) != 1 {
+		t.Fatalf("took %d, want the oversized item alone", len(got))
 	}
 }
 
@@ -184,7 +294,7 @@ func TestEngineDoesNotSendBeforeDurableEnqueue(t *testing.T) {
 }
 
 // TestSendBatchOfflineSavesAll: 3 messages typed while offline must all be in the saved outbox
-// file with consecutive dev_seq, so a restart still sends every one of them.
+// file in typing order, so a restart still sends every one of them.
 func TestSendBatchOfflineSavesAll(t *testing.T) {
 	store := &memStore{}
 	e, _, out := newEngine(t, store, EngineOptions{})
@@ -209,8 +319,8 @@ func TestSendBatchOfflineSavesAll(t *testing.T) {
 		t.Fatalf("reloaded outbox has %d messages, want 3", len(p))
 	}
 	for i, m := range p {
-		if m.Body != fmt.Sprintf("m%d", i) || m.DevSeq != int64(i+1) {
-			t.Fatalf("outbox[%d] = %+v, want body m%d dev_seq %d", i, m, i, i+1)
+		if m.Body != fmt.Sprintf("m%d", i) || m.ClientMsgID != msgs[i].ClientMsgID {
+			t.Fatalf("outbox[%d] = %+v, want body m%d with its id", i, m, i)
 		}
 	}
 	if e.last == nil || e.last.ClientMsgID != msgs[2].ClientMsgID {

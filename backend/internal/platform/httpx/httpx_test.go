@@ -28,11 +28,11 @@ func TestDecodeBodyIsCapped(t *testing.T) {
 // proto.ErrorMsg fields the CS parses back into a client ERROR.
 func TestWriteErrShape(t *testing.T) {
 	rec := httptest.NewRecorder()
-	WriteErr(rec, http.StatusConflict, proto.ErrorMsg{Code: proto.CodeOutOfOrder, Expect: 4})
+	WriteErr(rec, http.StatusConflict, proto.ErrorMsg{Code: proto.CodeIDReused, Ref: "c-4"})
 	if rec.Code != 409 || rec.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("status %d, content-type %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
-	if !strings.Contains(rec.Body.String(), `"out_of_order"`) || !strings.Contains(rec.Body.String(), "4") {
+	if !strings.Contains(rec.Body.String(), `"id_reused"`) || !strings.Contains(rec.Body.String(), `"c-4"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 	rec = httptest.NewRecorder()

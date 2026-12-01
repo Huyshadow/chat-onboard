@@ -32,6 +32,8 @@ export function createDesktopChatSession(deps: DesktopSessionDeps): DesktopChatS
       device: chat?.device ?? null,
       pending: worker.pending,
       ...(storageWarning && { storageWarning }),
+      ...(worker.engine !== undefined && { engine: worker.engine }),
+      ...(worker.sends !== undefined && { sends: worker.sends }),
     };
   }
 

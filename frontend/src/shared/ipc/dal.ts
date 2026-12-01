@@ -1,9 +1,9 @@
-import type { ReceiptRow as DomainReceiptRow, ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactRecord as DomainReactRecord, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedOutboxEntry } from '../domain/chat-domain';
+import type { ReceiptRow as DomainReceiptRow, ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactRecord as DomainReactRecord, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedUnsentRow, WriteOp as DomainWriteOp } from '../domain/chat-domain';
 import { z } from 'zod';
 import { chatConversations, chatMessages, chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
 import { defineChannel } from './contract';
 import { ClientMsgId, ConvId, Sha256Hex } from './primitives';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_OUTBOX, MAX_DAL_MEMBERS, MAX_DAL_RECEIPTS, MAX_DAL_REACTS, MAX_REACT_ROWS, RECENT_REQUESTS } from '../limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_UNSENT, MAX_DAL_MEMBERS, MAX_DAL_RECEIPTS, MAX_DAL_REACTS, MAX_REACT_ROWS } from '../limits';
 import { MAX_UPLOAD_BYTES } from '../media';
 
 const Count = z.number().int().nonnegative();
@@ -26,6 +26,7 @@ export const StoredMessage = z
     ts: z.number(),
     attachment: StoredAttachment.optional(),
     clientMsgId: ClientMsgId.optional(),
+    senderDeviceId: z.string().max(64).optional(),
     reactionRev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     recalled: z.boolean().optional(),
   })
@@ -44,24 +45,35 @@ export const OutboxAttachment = z
   .strict() satisfies z.ZodType<PersistedOutboxAttachment>;
 export type OutboxAttachment = PersistedOutboxAttachment;
 
-export const OutboxEntry = z
+export const UnsentStatus = z.enum(['uploading', 'pending', 'failed']);
+
+/** v1 ERD: one of my rows with no server_id yet, as the DAL carries it (the attachment by path). */
+export const UnsentRow = z
   .object({
-    clientMsgId: ClientMsgId,
+    clientMsgId: ClientMsgId.min(1),
     convId: ConvId,
     body: z.string().max(MAX_CHAT_BODY),
     ts: z.number(),
-    state: z.enum(['uploading', 'pending', 'failed']),
+    status: UnsentStatus,
+    attempts: z.number().int().min(0).max(1000),
     attachment: OutboxAttachment.optional(),
   })
-  .strict() satisfies z.ZodType<OutboxEntry>;
-export type OutboxEntry = PersistedOutboxEntry;
+  .strict() satisfies z.ZodType<PersistedUnsentRow>;
+export type UnsentRow = PersistedUnsentRow;
 
+export const WriteOp = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('saveUnsent'), row: UnsentRow }).strict(),
+  z.object({ op: z.literal('setStatus'), clientMsgId: ClientMsgId.min(1), status: UnsentStatus }).strict(),
+  z.object({ op: z.literal('setAttempts'), clientMsgId: ClientMsgId.min(1), attempts: z.number().int().min(0).max(1000) }).strict(),
+  z.object({ op: z.literal('markSent'), message: StoredMessage }).strict(),
+  z.object({ op: z.literal('deleteUnsent'), clientMsgId: ClientMsgId.min(1) }).strict(),
+]) satisfies z.ZodType<DomainWriteOp<PersistedOutboxAttachment>>;
+export type WriteOp = DomainWriteOp<PersistedOutboxAttachment>;
+
+/** The view state the engine saves (conv_state's view columns). Unsent rows go through `dal:writeBatch` (schema v8). */
 export const ChatSnapshot = z
   .object({
     convs: z.array(ConvMeta).max(MAX_DAL_CONVS),
-    outbox: z.array(OutboxEntry).max(MAX_DAL_OUTBOX),
-    lastClientId: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-    recentRequests: z.array(z.tuple([z.uuid(), ClientMsgId])).max(RECENT_REQUESTS),
   })
   .strict();
 export type ChatSnapshot = z.infer<typeof ChatSnapshot>;
@@ -70,7 +82,7 @@ export const dalLoad = defineChannel({
   name: 'dal:load',
   request: z.undefined(),
   response: ChatSnapshot,
-  errors: ['E_DB_UNAVAILABLE'],
+  errors: ['E_DB_UNAVAILABLE', 'E_FENCED'],
   timeoutMs: 5_000,
   log: [],
 });
@@ -79,7 +91,7 @@ export const dalAppendPage = defineChannel({
   name: 'dal:appendPage',
   request: z.object({ convId: ConvId, messages: z.array(StoredMessage).min(1).max(CHAT_PAGE), meta: ConvMeta }).strict(),
   response: z.object({ stored: Count }).strict(),
-  errors: ['E_DB_UNAVAILABLE'],
+  errors: ['E_DB_UNAVAILABLE', 'E_FENCED'],
   timeoutMs: 5_000,
   log: [],
 });
@@ -88,7 +100,7 @@ export const dalSaveState = defineChannel({
   name: 'dal:saveState',
   request: ChatSnapshot,
   response: z.object({ saved: z.literal(true) }).strict(),
-  errors: ['E_DB_UNAVAILABLE'],
+  errors: ['E_DB_UNAVAILABLE', 'E_FENCED'],
   timeoutMs: 5_000,
   log: [],
 });
@@ -146,7 +158,7 @@ const ReactSnapshotWire = z
 export const MemberRecord = z.object({ userId: UserId, name: z.string().max(255) }).strict() satisfies z.ZodType<DomainMemberRecord>;
 
 const dalChannel = <const Name extends `dal:${string}`, Req extends z.ZodType, Res extends z.ZodType>(name: Name, request: Req, response: Res) =>
-  defineChannel({ name, request, response, errors: ['E_DB_UNAVAILABLE'], timeoutMs: 5_000, log: [] });
+  defineChannel({ name, request, response, errors: ['E_DB_UNAVAILABLE', 'E_FENCED'], timeoutMs: 5_000, log: [] });
 
 export const dalEventCursor = dalChannel('dal:eventCursor', z.object({ convId: ConvId }).strict(), z.object({ cursor: Revision }).strict());
 export const dalAdvanceEventCursor = dalChannel('dal:advanceEventCursor', z.object({ convId: ConvId, eventSeq: Revision }).strict(), z.object({ cursor: Revision }).strict());
@@ -192,10 +204,17 @@ export const dalSaveServerOffset = dalChannel('dal:saveServerOffset', z.object({
 export const dalSaveReceipts = dalChannel('dal:saveReceipts', z.array(ReceiptRow).max(MAX_DAL_RECEIPTS), z.object({ saved: z.literal(true) }).strict());
 export const dalReceipts = dalChannel('dal:receipts', z.undefined(), z.array(ReceiptRow).max(MAX_DAL_RECEIPTS));
 export const dalClearCache = dalChannel('dal:clearCache', z.undefined(), z.object({ saved: z.literal(true) }).strict());
+// Schema v8: my unsent rows live in `messages` (spec §6.2). One writeBatch is one transaction.
+export const dalWriteBatch = dalChannel('dal:writeBatch', z.array(WriteOp).max(MAX_DAL_UNSENT), z.object({ saved: z.literal(true) }).strict());
+export const dalClaimWriter = dalChannel('dal:claimWriter', z.undefined(), z.object({ epoch: Revision }).strict());
+export const dalLoadUnsent = dalChannel('dal:loadUnsent', z.undefined(), z.array(UnsentRow).max(MAX_DAL_UNSENT));
+// No device: the device the database was opened for.
+export const dalMaxClientMsgId = dalChannel('dal:maxClientMsgId', z.object({ device: z.string().max(64).optional() }).strict(), z.object({ clientMsgId: z.string().max(64) }).strict());
 
 export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
   dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
+  dalClaimWriter, dalWriteBatch, dalLoadUnsent, dalMaxClientMsgId,
   dalEventCursor, dalAdvanceEventCursor,
   dalMessageReacts, dalMarkReactionPlayed, dalApplyReactChanges, dalApplyReactSnapshots, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
 ] as const;

@@ -35,10 +35,7 @@ func TestDisabledUserSeesFinalCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	cl := dial(t, s.addr, user, "phone")
-	cl.write(proto.Send, proto.SendMsg{ConvID: conv, ClientMsgID: "c-1", Body: "hi"})
-	var e proto.ErrorMsg
-	cl.expect(proto.Error, &e)
-	if e.Code != proto.CodeUserDisabled || e.Ref != "c-1" {
+	if e := cl.sendOne(conv, proto.SendItem{ClientMsgID: "c-1", Body: "hi"}); e.Status != proto.AckRejected || e.Code != proto.CodeUserDisabled || e.ClientMsgID != "c-1" {
 		t.Errorf("error = %+v, want user_disabled with ref c-1", e)
 	}
 }
@@ -50,8 +47,7 @@ func TestReceiptOverSocket(t *testing.T) {
 	alice := dial(t, addr, "alice", "phone")
 	bob := dial(t, addr, "bob", "pc")
 
-	alice.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "c-1", Body: "hi"})
-	alice.expect(proto.Ack, &proto.AckMsg{})
+	alice.sendOne(1, proto.SendItem{ClientMsgID: "c-1", Body: "hi"})
 	if got := bob.readUpdates(1, 3*time.Second); len(got) != 1 {
 		t.Fatalf("bob got %+v, want the message", got)
 	}

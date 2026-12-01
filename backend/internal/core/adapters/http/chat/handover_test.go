@@ -43,9 +43,9 @@ func TestHandoverUnderLoad(t *testing.T) {
 		base := srv1.URL // core-1 forwards to core-2 for the partitions core-2 owns
 		wg.Go(func() {
 			for n := range perConv {
-				in := proto.SendMsg{ConvID: conv, ClientMsgID: fmt.Sprintf("h-%d-%d", conv, n), Body: "x"}
+				in := proto.SendItem{ClientMsgID: fmt.Sprintf("h-%d-%d", conv, n), Body: "x"}
 				deadline := time.Now().Add(20 * time.Second)
-				for post(t, base, "/send", "alice", "phone", in, nil) != http.StatusOK {
+				for postSend(t, base, "alice", "phone", conv, in, nil) != http.StatusOK {
 					if time.Now().After(deadline) {
 						t.Errorf("conv %d message %d never committed", conv, n)
 						return

@@ -137,8 +137,8 @@ func TestAmbiguousAckRetryReusesCiphertext(t *testing.T) {
 	if string(head.Sealed) != string(sealed) || head.ClientMsgID != "sealed-1" {
 		t.Fatalf("retry head = %+v, want the same ciphertext %v and client_msg_id sealed-1", head, sealed)
 	}
-	if head.DevSeq != first.DevSeq || head.Inc != first.Inc || head.Inc != again.Inc {
-		t.Fatalf("retry dev_seq/inc = %d/%q, want %d/%q (same incarnation, same number)", head.DevSeq, head.Inc, first.DevSeq, first.Inc)
+	if head.ClientMsgID != first.ClientMsgID || head.ConvID != first.ConvID {
+		t.Fatalf("retry = %+v, want the same message as %+v", head, first)
 	}
 	if head.Attachment == nil || head.Attachment.MediaID != "m" {
 		t.Fatalf("attachment lost on reload: %+v", head.Attachment)

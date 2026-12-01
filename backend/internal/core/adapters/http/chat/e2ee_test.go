@@ -22,13 +22,13 @@ func TestE2EEConversationTakesOnlySealed(t *testing.T) {
 	if _, err := e.st.EnableE2EE(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	code, er := postErr(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "p-1", Body: "plaintext!"})
+	code, er := postSendErr(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "p-1", Body: "plaintext!"}, nil)
 	if code != http.StatusBadRequest || er.Code != proto.CodeBadRequest || er.Ref != "p-1" {
 		t.Fatalf("plaintext into an E2EE conv = %d %+v, want 400 bad_request ref p-1", code, er)
 	}
 	sealed := []byte("\x00opaque-ciphertext\xff")
-	var ack proto.AckMsg
-	if code := post(t, srv.URL, "/send", "alice", "phone", proto.SendMsg{ConvID: 1, ClientMsgID: "s-1", Sealed: sealed}, &ack); code != http.StatusOK || ack.ServerID != 1 {
+	var ack proto.AckItem
+	if code := postSend(t, srv.URL, "alice", "phone", 1, proto.SendItem{ClientMsgID: "s-1", Sealed: sealed}, &ack); code != http.StatusOK || ack.ServerID != 1 {
 		t.Fatalf("sealed send = %d %+v", code, ack)
 	}
 	_, page := e.history(t, "bob", 1)
@@ -41,16 +41,16 @@ func TestE2EEConversationTakesOnlySealed(t *testing.T) {
 // once, not on a recall, and bounded in size.
 func TestSealedShape(t *testing.T) {
 	big := make([]byte, httpchat.MaxSealed+1)
-	for name, in := range map[string]proto.SendMsg{
-		"body and sealed":  {ConvID: 1, ClientMsgID: "a", Body: "x", Sealed: []byte("y")},
-		"sealed recall":    {ConvID: 1, ClientMsgID: "b", Kind: proto.KindRecall, RefSeq: 1, Sealed: []byte("y")},
-		"oversized sealed": {ConvID: 1, ClientMsgID: "c", Sealed: big},
+	for name, in := range map[string]proto.SendItem{
+		"body and sealed":  {ClientMsgID: "a", Body: "x", Sealed: []byte("y")},
+		"sealed recall":    {ClientMsgID: "b", Kind: proto.KindRecall, RefSeq: 1, Sealed: []byte("y")},
+		"oversized sealed": {ClientMsgID: "c", Sealed: big},
 	} {
 		if httpchat.ValidSend(in) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if !httpchat.ValidSend(proto.SendMsg{ConvID: 1, ClientMsgID: "d", Sealed: []byte("y")}) {
+	if !httpchat.ValidSend(proto.SendItem{ClientMsgID: "d", Sealed: []byte("y")}) {
 		t.Error("a sealed-only message was refused")
 	}
 }

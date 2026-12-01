@@ -3,6 +3,7 @@ package tcp
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 )
@@ -23,6 +24,13 @@ type Presence interface {
 // disable). The error case means "could not tell": HELLO then refuses with retry.
 type Revocations interface {
 	Revoked(ctx context.Context, sid string) (bool, error)
+}
+
+// AccountLimiter is the per-account SEND budget (Ruling R4), shared by every device of a user on
+// every CS. Take spends n messages of user's budget, all or none; when they don't fit it reports
+// how long until they might.
+type AccountLimiter interface {
+	Take(ctx context.Context, user string, n int) (ok bool, wait time.Duration)
 }
 
 // Subscriber reads this node's delivery channel (edge ⑪, receiving side) and the shared revocation

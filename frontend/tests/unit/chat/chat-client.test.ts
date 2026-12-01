@@ -3,7 +3,7 @@ import type net from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createChatClient as realChatClient, type ClientOptions, type ConnState } from '../../../src/chat/adapters/server/client';
 import { createEngine } from '../../../src/chat/adapters/server/engine';
-import { encodeFrame, FrameType } from '../../../src/chat/adapters/server/frame';
+import { encodeFrame, FrameDecoder, FrameType, type Frame } from '../../../src/chat/adapters/server/frame';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 import { fakeServer as socketServer } from '../../helpers/fake-cs';
 import type { DifferencePort, EnginePhase } from '../../../src/chat/application/chat-engine';
@@ -56,15 +56,42 @@ function startClient(port: number, server: () => { difference: DifferencePort })
 }
 
 describe('chat client against a fake CS', () => {
-  it('says HELLO with protocol v5 and pts (v2+ gets session_revoked and token_expired; v4 brings Reaction Framing), syncs history, and goes online on the node it landed on', async () => {
+  it('says HELLO with protocol v6 and pts (v2+ gets session_revoked and token_expired; v4 brings Reaction Framing), syncs history, and goes online on the node it landed on', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'hi' }, { seq: 2, body: 'there' }]]]));
     const port = await server.listen();
     cleanup.push(() => server.close());
     const { engine, states } = startClient(port, () => server);
     await until(() => states.some(([s]) => s === 'online'));
-    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 5, user: 'bob', device: 'deskflow-test', token: 'tok', pts: 0 } });
+    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 6, user: 'bob', device: 'deskflow-test', token: 'tok', pts: 0 } });
     expect(states).toContainEqual(['syncing', 'cs-1']);
     expect(engine.convs.get(1)!.cursor).toBe(2);
+  });
+
+  it('accepts a v6 multi-item batch and returns the original disposition on resend', async () => {
+    const server = fakeServer('cs-1', new Map([[1, []]]));
+    const socket = transport.connect(await server.listen(), '127.0.0.1');
+    cleanup.push(() => server.close(), () => { socket.destroy(); });
+    const decoder = new FrameDecoder();
+    const received: Frame[] = [];
+    socket.on('data', (chunk) => { received.push(...decoder.push(chunk)); });
+    socket.on('connect', () => {
+      socket.write(encodeFrame(FrameType.Hello, { v: 6, user: 'bob', device: 'pc', token: 'tok', pts: 0 }));
+    });
+    await until(() => received.some((f) => f.type === FrameType.HelloOK));
+    const batch = { conv_id: 1, items: [{ client_msg_id: 'c-1', body: 'first' }, { client_msg_id: 'c-2', body: 'second' }] };
+    socket.write(encodeFrame(FrameType.SendBatch, batch));
+    await until(() => received.some((f) => f.type === FrameType.AckBatch));
+    const first = received.find((f) => f.type === FrameType.AckBatch)?.payload;
+    expect(first).toMatchObject({ conv_id: 1, items: [
+      { client_msg_id: 'c-1', status: 'ok', server_id: 1, pts: 1 },
+      { client_msg_id: 'c-2', status: 'ok', server_id: 2, pts: 2 },
+    ] });
+    socket.write(encodeFrame(FrameType.SendBatch, batch));
+    await until(() => received.filter((f) => f.type === FrameType.AckBatch).length === 2);
+    expect(received.at(-1)?.payload).toMatchObject({ conv_id: 1, items: [
+      { client_msg_id: 'c-1', status: 'dup', server_id: 1, pts: 1 },
+      { client_msg_id: 'c-2', status: 'dup', server_id: 2, pts: 2 },
+    ] });
   });
 
   it('reconnects after the server dies, catches up with getDifference, and resends what was queued offline', async () => {
@@ -78,7 +105,7 @@ describe('chat client against a fake CS', () => {
     await first.close();
     await until(() => states.at(-1)?.[0] === 'offline' || states.at(-1)?.[0] === 'connecting');
     history.get(1)!.push({ seq: 2, body: 'while you were away' });
-    void engine.queueSend({ clientMsgId: 'c-1', convId: 1, body: 'queued offline', ts: 1 });
+    void engine.submit({ clientMsgId: 'c-1', convId: 1, body: 'queued offline', ts: 1 });
 
     const second = fakeServer('cs-2', history);
     current = second;

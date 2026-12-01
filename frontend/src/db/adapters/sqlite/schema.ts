@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 /**
- * v7 is the v1 ERD. Any older file is wiped and rebuilt (no migration): the server is the source of truth and the
- * client reloads through getDifference; only the outbox and drafts are worth keeping, and a wiped file has none.
+ * v8 is the v1 ERD with one `messages` table for sent and unsent rows (no `outbox`, no `ids`). Any older file is wiped
+ * and rebuilt (no migration): the server is the source of truth and the client reloads through getDifference. Unsent
+ * rows of an older file are lost (dev builds only).
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export class SchemaError extends Error {
   override name = 'SchemaError';
@@ -19,14 +20,20 @@ export class SchemaError extends Error {
 // and the offset of the server clock from the device clock (HELLO_OK).
 // `conv_receipts` holds what other members have delivered and read; my own row holds my read_id.
 // `conv_state.unread` is G6's exact count (the others' messages above read_seq, recalled ones not counted), recounted in
-// every transaction that changes the rows or read_seq; `messages.recalled` marks a recalled row (G5). v7 is unreleased,
-// so they are in the v7 DDL without a version bump.
+// every transaction that changes the rows or read_seq; `messages.recalled` marks a recalled row (G5).
+// `messages` (v8, spec §6.2) holds sent rows and my unsent ones: server_id and server_msg_id are NULL until the row is
+// sent; the key is (sender, sender_device_id, client_msg_id), so my ACKed row is updated in place, never stored twice.
+// A row from a sender whose client_msg_id the wire did not carry is keyed '~conv:server_id' (see database.ts).
+// `file_meta` keeps the key canary and the interrupted-import marker; it is not part of the ERD.
 const DDL = `
-CREATE TABLE account_store (user_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, pts INTEGER NOT NULL, server_offset INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, server_msg_id TEXT NOT NULL, sender TEXT NOT NULL,
-  body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT, client_msg_id TEXT,
+CREATE TABLE account_store (user_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, pts INTEGER NOT NULL, server_offset INTEGER NOT NULL DEFAULT 0, writer_epoch INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NULL, server_msg_id TEXT NULL, sender TEXT NOT NULL,
+  sender_device_id TEXT NOT NULL, client_msg_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('uploading','pending','failed','sent')), attempts INTEGER NOT NULL DEFAULT 0,
+  body_enc BLOB NOT NULL, ts REAL NOT NULL, attachment_enc BLOB, media_id TEXT,
   reaction_rev INTEGER NOT NULL DEFAULT 0, reacts_base_rev INTEGER NOT NULL DEFAULT 0, reaction_played_rev INTEGER NOT NULL DEFAULT 0,
-  recalled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (conv_id, server_id)) WITHOUT ROWID;
+  recalled INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sender, sender_device_id, client_msg_id), UNIQUE (conv_id, server_id)) WITHOUT ROWID;
+CREATE INDEX messages_unsent ON messages (client_msg_id) WHERE status <> 'sent';
 CREATE INDEX messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
 CREATE INDEX messages_search_order ON messages (ts DESC, conv_id DESC, server_id DESC);
 CREATE TABLE conv_state (conv_id INTEGER PRIMARY KEY, synced_id INTEGER NOT NULL DEFAULT 0, history_from INTEGER,
@@ -34,9 +41,7 @@ CREATE TABLE conv_state (conv_id INTEGER PRIMARY KEY, synced_id INTEGER NOT NULL
   unread INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE conv_receipts (conv_id INTEGER NOT NULL, user_id TEXT NOT NULL, delivered_id INTEGER NOT NULL DEFAULT 0,
   read_id INTEGER NOT NULL DEFAULT 0, read_at REAL, PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
-CREATE TABLE outbox (client_msg_id TEXT PRIMARY KEY, conv_id INTEGER NOT NULL, body_enc BLOB NOT NULL, ts REAL NOT NULL,
-  state TEXT NOT NULL, attachment_enc BLOB, media_id TEXT, position INTEGER NOT NULL);
-CREATE TABLE ids (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE file_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE drafts (conv_id INTEGER PRIMARY KEY, text_enc BLOB NOT NULL);
 CREATE TABLE conversations (conv_id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('direct', 'group')),
   title_enc BLOB, peer_user TEXT, peer_name_enc BLOB, member_count INTEGER NOT NULL, updated_at REAL NOT NULL);
@@ -59,10 +64,16 @@ export function applySchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
   if (version > SCHEMA_VERSION) throw new SchemaError('newer');
-  if (version === SCHEMA_VERSION) return;
+  if (version === SCHEMA_VERSION) {
+    // Early v8 files already use the new message layout. Preserve their queued messages.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('account_store') WHERE name = 'writer_epoch'").get()) {
+      db.exec('ALTER TABLE account_store ADD COLUMN writer_epoch INTEGER NOT NULL DEFAULT 0');
+    }
+    return;
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
-    // Any older version (0 < version < 7) is dropped whole; version 0 is a new, empty file.
+    // Any older version (0 < version < 8) is dropped whole; version 0 is a new, empty file.
     if (version > 0) dropEverything(db);
     db.exec(DDL);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

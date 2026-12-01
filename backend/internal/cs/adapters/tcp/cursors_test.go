@@ -43,10 +43,11 @@ func startSlowCursorCS(t *testing.T) (string, *slowCursorCore) {
 	mux.HandleFunc("POST /hello", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"pts":0}`)) })
 	mux.HandleFunc("POST /delivered", cursor)
 	mux.HandleFunc("POST /read", cursor)
-	mux.HandleFunc("POST /send", func(w http.ResponseWriter, r *http.Request) {
-		var in proto.SendMsg
+	mux.HandleFunc("POST /send_batch", func(w http.ResponseWriter, r *http.Request) {
+		var in proto.SendBatchMsg
 		json.NewDecoder(r.Body).Decode(&in)
-		json.NewEncoder(w).Encode(proto.AckMsg{ClientMsgID: in.ClientMsgID, ConvID: in.ConvID, ServerID: 1})
+		json.NewEncoder(w).Encode(proto.AckBatchMsg{ConvID: in.ConvID,
+			Items: []proto.AckItem{{ClientMsgID: in.Items[0].ClientMsgID, Status: proto.AckOK, ServerID: 1}}})
 	})
 	core := httptest.NewServer(mux)
 	t.Cleanup(core.Close)
@@ -73,9 +74,7 @@ func TestSendIsNotQueuedBehindCursorUpdates(t *testing.T) {
 	c.write(proto.Delivered, proto.DeliveredMsg{ConvID: 1, UpToSeq: 5})
 	c.write(proto.Read, proto.ReadMsg{ConvID: 1, UpToSeq: 5})
 	start := time.Now()
-	c.write(proto.Send, proto.SendMsg{ConvID: 1, ClientMsgID: "hol-1", Body: "hi"})
-	var ack proto.AckMsg
-	c.expect(proto.Ack, &ack)
+	ack := c.sendOne(1, proto.SendItem{ClientMsgID: "hol-1", Body: "hi"})
 	if took := time.Since(start); ack.ClientMsgID != "hol-1" || took > 400*time.Millisecond {
 		t.Fatalf("ACK %+v after %s: the SEND waited behind the cursor updates", ack, took)
 	}

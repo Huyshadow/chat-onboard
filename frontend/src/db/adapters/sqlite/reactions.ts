@@ -105,7 +105,7 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
     /** Raises the played revision, never lowers it; a message that is not stored is a no-op. */
     markReactionPlayed(convId: number, seq: number, rev: number): void {
       requireRevision(rev);
-      raisePlayedRev.run(rev, convId, seq);
+      transaction(() => raisePlayedRev.run(rev, convId, seq));
     },
 
     /** One batch of reaction changes and the cursor after it, in one transaction; a cursor of 0 leaves it alone. */

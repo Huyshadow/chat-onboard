@@ -53,6 +53,7 @@ export function createIndexedDbBackend(env: { idb: IDBFactory; keyRange: typeof 
 
   return {
     name: 'indexeddb',
+    device: 'd1',
     open: connect,
     async reopen() {
       store?.close();
@@ -66,11 +67,29 @@ export function createIndexedDbBackend(env: { idb: IDBFactory; keyRange: typeof 
       });
       try {
         const rows = await new Promise<{ serverId: number; body: string }[]>((resolve, reject) => {
-          const req = db.transaction('messages', 'readonly').objectStore('messages').getAll(env.keyRange.bound([convId, 0], [convId, Number.MAX_SAFE_INTEGER]));
+          const req = db.transaction('messages', 'readonly').objectStore('messages').index('byServer').getAll(env.keyRange.bound([convId, 0], [convId, Number.MAX_SAFE_INTEGER]));
           req.onsuccess = () => resolve(req.result as { serverId: number; body: string }[]);
           req.onerror = () => reject(req.error);
         });
         return rows.map((r) => ({ serverId: r.serverId, body: r.body }));
+      } finally { db.close(); }
+    },
+    async rows(convId) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = env.idb.open(dbName);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      try {
+        const rows = await new Promise<{ convId: number; serverId?: number; clientMsgId: string; status: string }[]>((resolve, reject) => {
+          const req = db.transaction('messages', 'readonly').objectStore('messages').getAll();
+          req.onsuccess = () => resolve(req.result as { convId: number; serverId?: number; clientMsgId: string; status: string }[]);
+          req.onerror = () => reject(req.error);
+        });
+        // G11: (server_id NULLS LAST, client_msg_id), ids compared as numbers (shorter first).
+        const order = (a: { serverId?: number; clientMsgId: string }, b: { serverId?: number; clientMsgId: string }) =>
+          (a.serverId ?? Infinity) - (b.serverId ?? Infinity) || a.clientMsgId.length - b.clientMsgId.length || (a.clientMsgId < b.clientMsgId ? -1 : a.clientMsgId > b.clientMsgId ? 1 : 0);
+        return rows.filter((r) => r.convId === convId).sort(order).map((r) => ({ serverId: r.serverId ?? null, clientMsgId: r.clientMsgId, status: r.status }));
       } finally { db.close(); }
     },
     async unread(convId) {

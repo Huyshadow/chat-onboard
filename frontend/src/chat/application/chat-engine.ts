@@ -1,10 +1,12 @@
-import type { ConvState, OutboxEntry, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ConvState, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
+import type { SendQueueRow, SendState } from './send-queue';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
-  | { type: 'send'; convId: number; clientMsgId: string; body: string; attachment?: { mediaId: string; name: string }; devSeq: number; inc: string }
+  | { type: 'sendBatch'; convId: number; items: SendQueueRow[] }
   | { type: 'read'; convId: number; upToSeq: number }
   | { type: 'delivered'; convId: number; upToSeq: number };
 
@@ -22,15 +24,24 @@ export interface PeerReceipts {
 }
 
 /** Input port: values already validated and normalized by an outer adapter. */
+export type AckItem = {
+  clientMsgId: string;
+  status: 'ok' | 'dup' | 'rejected';
+  code?: string;
+  serverMsgId?: string;
+  serverId?: number;
+  ts?: number;
+  pts?: number;
+  ptsCount?: number;
+};
+
 export type ChatEvent =
   | ({ type: 'receipt'; convId: number } & Receipt)
-  // pts/ptsCount (v5): where the message landed in my own update log; the sending device gets no push of it.
-  | { type: 'accepted'; convId: number; clientMsgId: string; serverMsgId: string; seq: number; ts: number; pts?: number; ptsCount?: number }
+  | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
   // v5: pushed updates of my log, in pts order (MSG_BATCH).
   | { type: 'msgBatch'; updates: Update[] }
   // v5: the server dropped pushes up to pts that it could not write; call getDifference from my own pts.
-  | { type: 'syncNeeded'; pts: number }
-  | { type: 'sendRejected'; clientMsgId: string; retryable: boolean; retryAfterMs?: number };
+  | { type: 'syncNeeded'; pts: number };
 
 export interface ChatEngineState {
   convs?: Map<number, ConvState>;
@@ -78,12 +89,12 @@ export interface SendStageFields {
   convId: number;
   attempt?: number;
   seq?: number;
+  code?: string;
 }
 
 export interface ChatEngineDeps {
-  /** Messages of one conversation in flight at once (parallel send, ordered by dev_seq). Default 8; 1 is one at a time. */
-  sendWindow?: number;
   user: string;
+  device?: string;
   send(command: ChatCommand): void;
   /** Persist outbox + per-conv view (coalesced by the caller). A new text message is transmitted beside
    * this save, not after it; an attachment waits for it. A returned promise reports the outcome. */
@@ -97,6 +108,7 @@ export interface ChatEngineDeps {
   observeServerTs?(ts: number): void;
   /** One call per step of a send, so a stuck message shows which step it is stuck in. */
   stage?(entry: OutboxEntry, stage: SendStage, fields: SendStageFields): void;
+  sendState?(convId: number, status: { pending: number; sendState: SendState }): void;
   schedule?(fn: () => void, ms: number): () => void;
   random?: () => number;
   now?(): number;
@@ -106,6 +118,8 @@ export interface ChatEngineDeps {
   difference(): DifferencePort | null;
   /** HELLO_OK's server clock minus the device clock (F3), into account_store. */
   saveServerOffset?(offsetMs: number): Promise<void>;
+  /** Every HELLO_OK as the engine hears it (ENGINE_READY waits for the first one, R11). */
+  hello?(hello: { serverTs: number; lastClientMsgId?: string }): void;
   /** Other members' cursors (F2a), into conv_receipts. */
   saveReceipts?(rows: ReceiptRow[]): Promise<void>;
   /** G3: getDifference said the device session ended (HTTP 401). Queues are stopped, rows kept. */
@@ -135,7 +149,11 @@ export interface ChatEngine {
    * Rejects with `StorageFull` when the store had no room for a new attachment, which is then dropped. `refused` runs
    * before the save that records the drop, so whatever the caller tied to the entry is released in that same save.
    */
-  queueSend(entry: Omit<OutboxEntry, 'state'>, refused?: () => void): Promise<boolean>;
+  /**
+   * `held` (v1/2 Task 9): the Page drew it before ENGINE_READY. Until the first catch-up of this engine ends it waits
+   * with the crash-recovered rows and goes after them, in id order; new messages (not held) go at once (D3).
+   */
+  submit(entry: Omit<OutboxEntry, 'state'>, refused?: () => void, held?: boolean): Promise<boolean>;
   /** The message's outbox save failed and no later save has written it: it is only in memory (proposal cases 1, 3). */
   notSaved(clientMsgId: string): boolean;
   /** Uploading entries hold their conversation's queue, so a caption-less text sent after a photo lands after it. */
@@ -154,4 +172,5 @@ export interface ChatEngine {
   readonly pts: number;
   /** The app came back to the front (window focus, tab visible): getDifference. */
   front(): void;
+  sendStatus(convId: number): { pending: number; sendState: SendState };
 }

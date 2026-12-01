@@ -77,11 +77,12 @@ const readChatDb = (page: Page) => page.evaluate(async () => {
     req.onerror = () => reject(req.error);
   });
   try {
-    const tx = db.transaction(['meta', 'outbox'], 'readonly');
+    const tx = db.transaction(['meta', 'messages'], 'readonly');
     const get = <T>(r: IDBRequest<T>) => new Promise<T>((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
     const epoch = await get(tx.objectStore('meta').get('writerEpoch') as IDBRequest<{ v: number } | undefined>);
-    const outbox = await get(tx.objectStore('outbox').getAll() as IDBRequest<{ body: string }[]>);
-    return { epoch: epoch?.v ?? 0, outbox: outbox.map((e) => e.body) };
+    // v8: the outbox is the messages rows not yet sent (status pending, failed or uploading).
+    const rows = await get(tx.objectStore('messages').getAll() as IDBRequest<{ body: string; status: string }[]>);
+    return { epoch: epoch?.v ?? 0, outbox: rows.filter((r) => r.status !== 'sent').map((r) => r.body) };
   } finally {
     db.close();
   }
@@ -199,8 +200,8 @@ test.describe('multi-tab lock', () => {
       await expect(message(first, 'right before the new tab')).toHaveAttribute('data-state', 'sent', { timeout: 30_000 });
       await expect(message(first, 'right before the new tab')).toHaveCount(1);
       expect((h.history.get(1) ?? []).filter((m) => m.body === 'right before the new tab')).toHaveLength(1);
-      const sends = h.fixture.received.filter((r) => r.type === FrameType.Send && r.payload.body === 'right before the new tab');
-      expect(new Set(sends.map((r) => r.payload.client_msg_id)).size).toBe(1);
+      const sends = h.fixture.sentItems.filter((r) => r.body === 'right before the new tab');
+      expect(new Set(sends.map((r) => r.client_msg_id)).size).toBe(1);
     } finally {
       await h.dispose();
     }

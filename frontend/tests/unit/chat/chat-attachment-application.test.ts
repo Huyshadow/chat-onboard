@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { OutboxEntry } from '../../../src/shared/domain/chat-domain';
+import type { OutboxEntry } from '../../../src/chat/application/persistence';
 import { createAttachmentCoordinator, MAX_ATTACHMENT_RETRIES } from '../../../src/chat/application/attachments';
 import type { AttachmentDeps, AttachmentUpload } from '../../../src/chat/application/attachment-ports';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
@@ -80,13 +80,13 @@ describe('attachment application', () => {
     t.setOutcomePersistence(false);
     t.coordinator.kick(true);
     await t.settle();
-    for (let retry = 0; retry < 8; retry++) { t.schedule.runAll(); await t.settle(); }
-    expect(upload).toHaveBeenCalledTimes(9);
+    for (let retry = 0; retry < MAX_ATTACHMENT_RETRIES; retry++) { t.schedule.runAll(); await t.settle(); }
+    expect(upload).toHaveBeenCalledTimes(5);
     t.coordinator.kick(false);
     t.setOutcomePersistence(true);
     t.coordinator.kick(true);
     await t.settle();
-    expect(upload).toHaveBeenCalledTimes(9);
+    expect(upload).toHaveBeenCalledTimes(5);
     expect(t.failed).toEqual(['1']);
   });
 
@@ -132,7 +132,7 @@ describe('attachment application', () => {
     expect(t.done).toEqual([]);
   });
 
-  it('resumes an offline upload and retries an unavailable service eight times after the first attempt', async () => {
+  it('resumes an offline upload and retries an unavailable service four times after the first attempt', async () => {
     const t = setup({ upload: async () => ({ ok: false, retryable: true, reason: 'unavailable' }) });
     t.entries.set('1', entry('1'));
     t.coordinator.kick(false);

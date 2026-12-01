@@ -227,17 +227,28 @@ func getCore(t *testing.T, path, token string, out any) {
 	}
 }
 
-// send SENDs body to conv and returns the ACK's seq.
+// send SENDs body to conv (a SEND_BATCH of one) and returns the ACK_BATCH's seq for it.
 func (w *wire) send(conv int64, id, body string) int64 {
 	w.t.Helper()
-	if err := proto.WriteFrame(w.conn, proto.Send, proto.SendMsg{ConvID: conv, ClientMsgID: id, Body: body}); err != nil {
+	ack := w.sendBatch(conv, id, body)
+	if len(ack.Items) != 1 || ack.Items[0].Status != proto.AckOK {
+		w.t.Fatalf("send %s: %+v, want ok", id, ack)
+	}
+	return ack.Items[0].ServerID
+}
+
+// sendBatch writes a SEND_BATCH of one message and returns its ACK_BATCH.
+func (w *wire) sendBatch(conv int64, id, body string) proto.AckBatchMsg {
+	w.t.Helper()
+	in := proto.SendBatchMsg{ConvID: conv, Items: []proto.SendItem{{ClientMsgID: id, Body: body}}}
+	if err := proto.WriteFrame(w.conn, proto.SendBatch, in); err != nil {
 		w.t.Fatal(err)
 	}
-	var ack proto.AckMsg
-	if err := json.Unmarshal(w.readType(proto.Ack, 10*time.Second), &ack); err != nil {
+	var ack proto.AckBatchMsg
+	if err := json.Unmarshal(w.readType(proto.AckBatch, 10*time.Second), &ack); err != nil {
 		w.t.Fatal(err)
 	}
-	return ack.ServerID
+	return ack
 }
 
 // wantKicked requires ERROR code and then the end of the stream.

@@ -11,11 +11,15 @@ import (
 // onFrame handles every server → client frame by turning it into an application event.
 func (c *Conn) onFrame(typ proto.Type, body []byte) {
 	switch typ {
-	case proto.Ack:
-		var a proto.AckMsg
+	case proto.AckBatch:
+		var a proto.AckBatchMsg
 		json.Unmarshal(body, &a)
-		c.h.Handle(application.Accepted{ClientMsgID: a.ClientMsgID, ServerMsgID: a.ServerMsgID, ConvID: a.ConvID, Seq: a.ServerID, TS: a.TS,
-			Pts: a.Pts, PtsCount: a.PtsCount})
+		ev := application.AckBatch{ConvID: a.ConvID, Status: a.Status, RetryAfterMs: a.RetryAfterMs, Items: make([]application.AckItem, len(a.Items))}
+		for i, it := range a.Items {
+			ev.Items[i] = application.AckItem{ClientMsgID: it.ClientMsgID, Status: it.Status, Code: it.Code, ServerMsgID: it.ServerMsgID,
+				ServerID: it.ServerID, TS: it.TS, Pts: it.Pts, PtsCount: it.PtsCount}
+		}
+		c.h.Handle(ev)
 	case proto.MsgBatch:
 		var b proto.MsgBatchMsg
 		json.Unmarshal(body, &b)
@@ -35,26 +39,18 @@ func (c *Conn) onFrame(typ proto.Type, body []byte) {
 	case proto.Error:
 		var e proto.ErrorMsg
 		json.Unmarshal(body, &e)
-		if e.Ref == "" {
-			c.h.Handle(application.RequestFailed{Code: e.Code, Message: e.Message, ConvID: e.ConvID})
-			return
-		}
-		c.h.Handle(application.SendFailed{Ref: e.Ref, Code: e.Code, Message: e.Message, Expect: e.Expect, RetryAfterMs: e.RetryAfterMs})
+		c.h.Handle(application.RequestFailed{Code: e.Code, Message: e.Message, ConvID: e.ConvID})
 	}
 }
 
-// Send writes one SEND.
-func (c *Conn) Send(m application.PendingMessage) error { return c.write(proto.Send, toSendMsg(m)) }
-
-// SendBatch writes the SENDs in order and stops at the first failure: the socket is gone and the
-// reconnect resends the saved outbox.
-func (c *Conn) SendBatch(_ int64, ms []application.PendingMessage) error {
-	for _, m := range ms {
-		if err := c.Send(m); err != nil {
-			return err
-		}
+// SendBatch writes one SEND_BATCH of conv's messages, in order. On an error the socket is gone and
+// the reconnect resends the saved outbox.
+func (c *Conn) SendBatch(conv int64, ms []application.PendingMessage) error {
+	in := proto.SendBatchMsg{ConvID: conv, Items: make([]proto.SendItem, len(ms))}
+	for i, m := range ms {
+		in.Items[i] = ToSendItem(m)
 	}
-	return nil
+	return c.write(proto.SendBatch, in)
 }
 
 // Delivered writes DELIVERED: this device has stored conv up to upTo.
@@ -67,9 +63,9 @@ func (c *Conn) Read(conv, upTo int64) error {
 	return c.write(proto.Read, proto.ReadMsg{ConvID: conv, UpToSeq: upTo})
 }
 
-func toSendMsg(m application.PendingMessage) proto.SendMsg {
-	out := proto.SendMsg{ConvID: m.ConvID, ClientMsgID: m.ClientMsgID, Body: m.Body, DevSeq: m.DevSeq, Inc: m.Inc,
-		Kind: m.Kind, RefSeq: m.RefSeq, Sealed: m.Sealed}
+// ToSendItem is m as a SEND_BATCH item.
+func ToSendItem(m application.PendingMessage) proto.SendItem {
+	out := proto.SendItem{ClientMsgID: m.ClientMsgID, Body: m.Body, Kind: m.Kind, RefSeq: m.RefSeq, Sealed: m.Sealed}
 	if a := m.Attachment; a != nil {
 		out.Attachment = &proto.Attachment{MediaID: a.MediaID, Name: a.Name, Size: a.Size, Mime: a.Mime, SHA256: a.SHA256}
 	}
@@ -78,7 +74,7 @@ func toSendMsg(m application.PendingMessage) proto.SendMsg {
 
 func toMessage(m proto.Message) chat.Message {
 	out := chat.Message{ConvID: m.ConvID, ServerID: m.ServerID, ServerMsgID: m.ServerMsgID, Sender: m.Sender, SenderDevice: m.SenderDevice,
-		Body: m.Body, TS: m.TS, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed}
+		ClientMsgID: m.ClientMsgID, Body: m.Body, TS: m.TS, Kind: m.Kind, RefSeq: m.RefSeq, Recalled: m.Recalled, Sealed: m.Sealed}
 	if a := m.Attachment; a != nil {
 		out.Attachment = &chat.Attachment{MediaID: a.MediaID, Name: a.Name, Size: a.Size, Mime: a.Mime, SHA256: a.SHA256}
 	}

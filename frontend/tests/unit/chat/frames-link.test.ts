@@ -29,8 +29,8 @@ const add: WireOp = { schema_version: 1, type: 'REACT_ADD', op_id: 'phone:1', co
 const clear: WireOp = { schema_version: 1, type: 'REACT_CLEAR', op_id: 'phone:2', conversation_id: '7', message_seq: '3' };
 
 describe('react link over the chat protocol', () => {
-  it('speaks protocol v5 (the react frames are v4\'s, unchanged)', () => {
-    expect(PROTOCOL_VERSION).toBe(5);
+  it('speaks protocol v6 (the react frames are v4\'s, unchanged)', () => {
+    expect(PROTOCOL_VERSION).toBe(6);
   });
 
   it('sends ops as REACT_ADD / REACT_CLEAR with the wire fields only', () => {
@@ -70,7 +70,7 @@ describe('react link over the chat protocol', () => {
 
   it('leaves chat frames to the chat engine', () => {
     const { link } = setup();
-    expect(link.handle(...inbound(FrameType.Ack, { client_msg_id: 'c', server_msg_id: 's', conv_id: 7, server_id: 1, ts: 1 }))).toBe(false);
+    expect(link.handle(...inbound(FrameType.AckBatch, { conv_id: 7, items: [{ client_msg_id: 'c', status: 'ok', server_msg_id: 's', server_id: 1, ts: 1 }] }))).toBe(false);
     expect(link.handle(...inbound(FrameType.Error, { code: 'retry', ref: 'c-1' }))).toBe(false);
     expect(link.handle(...inbound(FrameType.Error, { code: 'retry', conv_id: 7 }))).toBe(false);
   });

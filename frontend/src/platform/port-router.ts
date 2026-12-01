@@ -37,7 +37,7 @@ export interface PortRouterDeps {
   log: Logger;
   channels: readonly AnyChannel[];
   /** Answers one channel's request; throw IpcError for a declared code, anything else becomes `busy`. */
-  handle(channel: AnyChannel, req: unknown, ctx: HandlerContext): Promise<unknown>;
+  handle(channel: AnyChannel, req: unknown, ctx: HandlerContext, portId: string): Promise<unknown>;
   /** Serialises work behind the owner's other work; default runs inline. */
   enqueue?<T>(work: () => Promise<T>): Promise<T>;
   /** The retryable answer a caller gets when the owner cannot respond. */
@@ -86,14 +86,14 @@ export function createPortRouter(deps: PortRouterDeps): PortRouter {
 
   // The cap counts work still queued, not calls still open: the router gives up at the channel timeout, but the
   // work it queued would still run, and a peer could keep adding more.
-  function viaQueue(channel: AnyChannel, q: PortQueue, lifetime?: AbortSignal): Handler<AnyChannel> {
+  function viaQueue(channel: AnyChannel, q: PortQueue, portId: string, lifetime?: AbortSignal): Handler<AnyChannel> {
     return (req, ctx) => {
       const context = lifetime ? { ...ctx, signal: AbortSignal.any([ctx.signal, lifetime]) } : ctx;
       q.queued += 1;
       return enqueue(async () => {
         try {
           if (context.signal.aborted) throw context.signal.reason;
-          return await deps.handle(channel, req, context);
+          return await deps.handle(channel, req, context, portId);
         } finally {
           q.queued -= 1;
         }
@@ -106,7 +106,7 @@ export function createPortRouter(deps: PortRouterDeps): PortRouter {
       const plog = deps.log.child({ portId, peerId });
       const q: PortQueue = { queued: 0 };
       const invokers = new Map<string, Invoke>(
-        deps.channels.map((channel) => [channel.name, createInvokeHandler(channel, viaQueue(channel, q, lifetime), routerDeps) as Invoke]),
+        deps.channels.map((channel) => [channel.name, createInvokeHandler(channel, viaQueue(channel, q, portId, lifetime), routerDeps) as Invoke]),
       );
       let open = true;
       let retired = false;

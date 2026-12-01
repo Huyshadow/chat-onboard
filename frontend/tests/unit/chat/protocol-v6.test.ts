@@ -12,7 +12,7 @@ const frame = (type: number, payload: unknown) => {
   return parsed;
 };
 
-describe('protocol v5 frames', () => {
+describe('protocol v6 frames', () => {
   it('zod rejects a MSG_BATCH update missing pts', () => {
     expect(parseInbound(FrameType.MsgBatch, { updates: [{ pts_count: 1, kind: 'message', conv_id: 1 }] })).toBe('invalid');
     expect(parseInbound(FrameType.MsgBatch, { updates: [update(4)] })).not.toBe('invalid');
@@ -21,7 +21,7 @@ describe('protocol v5 frames', () => {
   it('numbers MSG_BATCH 25 and SYNC_NEEDED 26, as the server does', () => {
     expect(FrameType.MsgBatch).toBe(25);
     expect(FrameType.SyncNeeded).toBe(26);
-    expect(PROTOCOL_VERSION).toBe(5);
+    expect(PROTOCOL_VERSION).toBe(6);
   });
 
   it('MSG_BATCH → msgBatch with the queue\'s Update shape', () => {
@@ -29,7 +29,7 @@ describe('protocol v5 frames', () => {
     expect(eventFromFrame(...frame(FrameType.MsgBatch, { updates: [update(4, { message }), update(5, { kind: 'read', server_id: undefined })] }))).toEqual({
       type: 'msgBatch',
       updates: [
-        { pts: 4, ptsCount: 1, kind: 'message', convId: 1, serverId: 4, message: { convId: 1, serverId: 4, serverMsgId: 'm-4', sender: 'alice', body: 'hi', ts: 10 } },
+        { pts: 4, ptsCount: 1, kind: 'message', convId: 1, serverId: 4, message: { convId: 1, serverId: 4, serverMsgId: 'm-4', sender: 'alice', senderDeviceId: 'pc', body: 'hi', ts: 10 } },
         { pts: 5, ptsCount: 1, kind: 'read', convId: 1 },
       ],
     });
@@ -40,12 +40,29 @@ describe('protocol v5 frames', () => {
     expect(parseInbound(FrameType.SyncNeeded, {})).toBe('invalid');
   });
 
-  it('ACK → accepted carries pts and ptsCount; an ACK without them (pruned log) carries neither', () => {
-    const ack = { client_msg_id: 'c-1', server_msg_id: 's-1', conv_id: 2, server_id: 9, ts: 100 };
-    expect(eventFromFrame(...frame(FrameType.Ack, { ...ack, pts: 33, pts_count: 1 }))).toEqual({
-      type: 'accepted', convId: 2, clientMsgId: 'c-1', serverMsgId: 's-1', seq: 9, ts: 100, pts: 33, ptsCount: 1,
-    });
-    expect(eventFromFrame(...frame(FrameType.Ack, ack))).toEqual({ type: 'accepted', convId: 2, clientMsgId: 'c-1', serverMsgId: 's-1', seq: 9, ts: 100 });
+  it('uses the Go frame IDs for batched sends and their acknowledgements', () => {
+    expect(FrameType.SendBatch).toBe(27);
+    expect(FrameType.AckBatch).toBe(28);
+  });
+
+  it('reads the Go ACK_BATCH fixture with ordered saved, duplicate, and rejected items', () => {
+    const ack = { conv_id: 7, items: [
+      { client_msg_id: 'c-1', status: 'ok', server_msg_id: 's-1', server_id: 1, ts: 1762230000123, event_seq: 9, pts: 41, pts_count: 1 },
+      { client_msg_id: 'c-2', status: 'dup', server_msg_id: 's-0', ts: 1762230000100, pts: 40, pts_count: 1 },
+      { client_msg_id: 'c-4', status: 'rejected', code: 'id_reused' },
+    ] };
+    expect(parseInbound(FrameType.AckBatch, ack)).toEqual([FrameType.AckBatch, ack]);
+  });
+
+  it('rejects ACK_BATCH items missing a client_msg_id or a recognized verdict', () => {
+    expect(parseInbound(FrameType.AckBatch, { conv_id: 7, items: [{ status: 'ok' }] })).toBe('invalid');
+    expect(parseInbound(FrameType.AckBatch, { conv_id: 7, items: [{ client_msg_id: 'c-1', status: 'maybe' }] })).toBe('invalid');
+  });
+
+  it('accepts batch-wide retry and rate limiting without item verdicts', () => {
+    for (const ack of [{ conv_id: 7, status: 'rate_limited', retry_after_ms: 50 }, { conv_id: 7, status: 'retry' }]) {
+      expect(parseInbound(FrameType.AckBatch, ack)).toEqual([FrameType.AckBatch, ack]);
+    }
   });
 
   it('reads HELLO_OK server_ts and last_client_msg_id (F3)', () => {
@@ -57,7 +74,7 @@ describe('protocol v5 frames', () => {
   });
 });
 
-describe('HELLO v5 handshake', () => {
+describe('HELLO v6 handshake', () => {
   afterEach(() => vi.useRealTimers());
 
   function fixture(pts: () => number) {
@@ -83,19 +100,19 @@ describe('HELLO v5 handshake', () => {
 
   const hello = (written: Uint8Array[]) => new FrameDecoder().push(written[0]!)[0];
 
-  it('says HELLO with v5 and the client pts read at each dial', async () => {
+  it('says HELLO with v6 and the client pts read at each dial', async () => {
     let pts = 41;
     const t = fixture(() => pts);
     try {
       await t.settle();
       t.sockets[0]!.socket.emit('connect');
-      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 5, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
+      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 6, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
       t.sockets[0]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       pts = 57;
       t.sockets[0]!.socket.emit('close');
       for (let i = 0; i < 100 && t.sockets.length < 2; i++) await vi.advanceTimersByTimeAsync(100);
       t.sockets[1]!.socket.emit('connect');
-      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 5, pts: 57 });
+      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 6, pts: 57 });
     } finally {
       t.client.stop();
     }

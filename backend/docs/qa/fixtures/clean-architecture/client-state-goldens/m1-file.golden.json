@@ -1,0 +1,1 @@
+{"cursors":{"7":2},"outbox":[{"conv_id":7,"client_msg_id":"old-1","body":"first"},{"conv_id":8,"client_msg_id":"old-2","body":"other"},{"conv_id":7,"client_msg_id":"old-3","body":"second"}]}

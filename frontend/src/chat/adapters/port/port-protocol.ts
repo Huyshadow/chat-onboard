@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
-import { MAX_CHAT_BODY } from '@shared/limits';
+import { MAX_CHAT_BODY, MAX_DAL_UNSENT } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '@shared/ipc/primitives';
 import { ChatMessageReacts } from '@shared/ipc/channels/chat';
 
@@ -23,7 +23,9 @@ export const AttachOp = z
     op: z.literal('attach'),
     convId: ConvId,
     body: z.string().max(MAX_CHAT_BODY),
-    requestKey: z.uuid(),
+    // The Page minted it (v1/2); a retry of the call carries the same one.
+    clientMsgId: ClientMsgId,
+    ts: z.number().int().nonnegative(),
     file: z
       .object({
         path: z.string().min(1).max(4_096),
@@ -37,8 +39,12 @@ export const AttachOp = z
 export type AttachOp = z.infer<typeof AttachOp>;
 
 export const ChatOp = z.discriminatedUnion('op', [
-  // requestKey is the renderer's idempotency key for the IPC call; the chat process mints client_msg_id.
-  z.object({ op: z.literal('send'), convId: ConvId, body: z.string().min(1).max(MAX_CHAT_BODY), requestKey: z.uuid() }).strict(),
+  // v1/2: the Page mints client_msg_id (ts is its value); a retry of the call carries the same one. `held`: drawn
+  // before ENGINE_READY, so it is sent after the crash-recovered rows.
+  z.object({
+    op: z.literal('send'), convId: ConvId, body: z.string().min(1).max(MAX_CHAT_BODY), clientMsgId: ClientMsgId,
+    ts: z.number().int().nonnegative(), held: z.boolean().optional(),
+  }).strict(),
   z.object({ op: z.literal('markRead'), convId: ConvId }).strict(),
   z.object({ op: z.literal('receipts'), convId: ConvId }).strict(),
   z.object({ op: z.literal('history'), convId: ConvId, older: z.boolean(), beforeSeq: z.number().int().positive().optional() }).strict(),
@@ -68,6 +74,17 @@ export const ToChat = z.discriminatedUnion('type', [
 ]);
 export type ToChat = z.infer<typeof ToChat>;
 
+export const UnsentRef = z.object({ clientMsgId: ClientMsgId, convId: ConvId, status: z.enum(['pending', 'uploading', 'failed']) }).strict();
+export const EngineReady = z.object({
+  type: z.literal('engineReady'),
+  /** max(DB's highest client_msg_id of this device, HELLO_OK.last_client_msg_id) (F3). */
+  last: z.number().int().nonnegative(),
+  serverOffset: z.number().int(),
+  unsent: z.array(UnsentRef).max(MAX_DAL_UNSENT),
+}).strict();
+export const SendState = z.enum(['idle', 'sending', 'waiting_network', 'rate_limited', 'retrying']);
+export const SendStateMsg = z.object({ type: z.literal('sendState'), convId: ConvId, pending: z.number().int().nonnegative(), sendState: SendState }).strict();
+
 // storage_full (G10) and sync_failed (a final getDifference refusal) stop catch-up until the next session.
 export const ConnState = z.enum(['offline', 'connecting', 'syncing', 'online', 'unavailable', 'storage_full', 'sync_failed']);
 
@@ -78,6 +95,10 @@ export const FromChat = z.discriminatedUnion('type', [
     .object({ type: z.literal('status'), state: ConnState, node: z.string().max(128).nullable(), pending: z.number().int().nonnegative(), mediaBase: z.string().max(2_048).nullable() })
     .strict(),
   z.object({ type: z.literal('changed'), convId: ConvId }).strict(),
+  // ENGINE_READY (spec §6.3): the DB is locked and read; the Page arms its id clock with it.
+  EngineReady,
+  // Per chat: unsent rows and what the send queue is doing (R5's count; v1/6 shows the state).
+  SendStateMsg,
   z.object({ type: z.literal('needDal') }).strict(),
   // The worker holds no credentials: it asks main for an access token whenever the client needs one.
   z.object({ type: z.literal('tokenRequest'), id: z.number().int().positive() }).strict(),
