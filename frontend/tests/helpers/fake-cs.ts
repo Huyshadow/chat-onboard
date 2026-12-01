@@ -5,8 +5,8 @@ import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/se
 import { messageFromWire, updateFromWire } from '../../src/chat/adapters/server/engine';
 import type { DifferencePort } from '../../src/chat/application/chat-engine';
 import type { HistoryPageIn } from '../../src/chat/application/history-sync';
-import { PROTOCOL_VERSION, type AckItem, type ReactAckBatch, type WireUpdate } from '../../src/chat/adapters/server/protocol';
-import { BATCH_MAX, REACT_BATCH_MAX } from '../../src/shared/limits';
+import { PROTOCOL_VERSION, type AckItem, type WireUpdate } from '../../src/chat/adapters/server/protocol';
+import { BATCH_MAX } from '../../src/shared/limits';
 import { listen } from './listen';
 import { noisePng } from './noise-png';
 import { sendItemsOf, type SendItem } from './send-batch';
@@ -34,9 +34,8 @@ import { sendItemsOf, type SendItem } from './send-batch';
  * GET /difference carries the other members' cursors in the conversations its updates touch, GET /history's first
  * page (no `before`) those of its conversation; a too_far snapshot carries none, as in difference.go.
  *
- * v9 (v1/5): REACT_READ ({items: [{conv_id, server_id, rev}]}) writes one `react_read` update per stored message into the
- * reader's own log and answers READ_ACK {react: {items: [{conv_id, server_id, pts, pts_count}]}}; the reader's other sockets
- * get the update (with `fanout`), everyone else sees it emptied like a `read`. The react catalogue answers over HTTP as the core
+ * v10: REACT {conv, ops} is answered with REACT_ACK_BATCH {conv, ids, status, msgs, rejected?}; with `fanout` the other sockets get a
+ * REACT_SIGNAL. Reactions are not in the log and REACT_READ is gone. The react catalogue answers over HTTP as the core
  * does (GET /reacts, GET /reacts/{key}, POST /reacts/custom with per-owner sha256 dedupe and `replaces_key`, DELETE /reacts/{key});
  * a custom react's still is a PNG the fake serves itself at `/media/<still id>`, `stillDelayMs` slows it so a spec can see the placeholder.
  */
@@ -44,7 +43,8 @@ type WireAttachment = { media_id: string; name: string; size: number; mime: stri
 /** ts: the message's server time (epoch ms); without it ts = seq. */
 type FakeMessage = { seq: number; body: string; id?: string; sender?: string; senderDevice?: string; ts?: number; attachment?: WireAttachment };
 
-type ReactAckItem = NonNullable<ReactAckBatch['items']>[number];
+/** One op's verdict as the fake keeps it for a resend: the same ids get the message's current state again. */
+type ReactVerdict = { rejected?: { client_react_id: string; code: string } };
 
 /** media: the HELLO_OK media URL. record: the media service's own record, which a SEND's attachment is filled from (ZL-M3 decision 9).
  * clock: the server's time for live ACK/MSG_BATCH ts, as backend stamps them (epoch ms); without it ts = seq. */
@@ -107,7 +107,7 @@ export function fakeServer(
   // and the recalled messages.
   type ReactSet = { rev: number; counts: Map<string, Map<string, number>> };
   const reactSets = new Map<string, ReactSet>();
-  const reactVerdicts = new Map<string, ReactAckItem>();
+  const reactVerdicts = new Map<string, ReactVerdict>();
   const recalled = new Set<string>();
   const reactRows = (set: ReactSet) =>
     [...set.counts].flatMap(([user_id, byKey]) => [...byKey].map(([react_key, count]) => ({ user_id, react_key, count: String(count) })));
@@ -389,92 +389,65 @@ export function fakeServer(
             }
           }
         }
-        if (f.type === FrameType.ReactRead) {
-          const items = p.items as { conv_id: number; server_id: number; rev: number }[];
-          if (!Array.isArray(items) || items.length < 1 || items.length > 50) {
-            reply(FrameType.Error, { code: 'bad_request', message: 'bad REACT_READ' });
-            continue;
-          }
-          const updates: WireUpdate[] = [];
-          const answers = items.map((item) => {
-            const stored = (history.get(item.conv_id) ?? []).some((m) => m.seq === item.server_id);
-            if (!stored) return { conv_id: item.conv_id, server_id: item.server_id, pts: 0, pts_count: 0 };
-            const update: WireUpdate = {
-              pts: log.length + 1, pts_count: 1, kind: 'react_read', conv_id: item.conv_id, server_id: item.server_id,
-              react_read: { server_id: item.server_id, rev: item.rev },
-            };
-            log.push(update);
-            readOwner.set(update.pts, actor.user);
-            updates.push(update);
-            return { conv_id: item.conv_id, server_id: item.server_id, pts: update.pts, pts_count: 1 };
-          });
-          if (!swallowFor.has(actor.user)) reply(FrameType.ReadAck, { conv_id: 0, up_to: 0, pts: 0, pts_count: 0, react: { items: answers } });
-          if (opts.fanout) {
-            for (const peer of sockets) {
-              if (peer === sock || !who.has(peer)) continue;
-              pushTo(peer, encodeFrame(FrameType.MsgBatch, { updates: updates.map((u) => forUser(u, who.get(peer)!.user)) }));
-            }
-          }
-          continue;
-        }
         if (f.type === FrameType.Send || f.type === FrameType.Ack) {
           reply(FrameType.Error, { code: 'bad_request', message: 'frame removed in protocol v6' });
         }
         if (f.type === FrameType.React) {
-          const conv = p.conv_id as number;
-          const items = p.items as { client_react_id: string; op: 'add' | 'clear'; server_id: number; react_key?: string; effect?: 'big' }[];
-          if (!Number.isSafeInteger(conv) || conv < 1 || !Array.isArray(items) || items.length < 1 || items.length > REACT_BATCH_MAX) {
+          // Protocol v10: one batch of ops per chat, answered with each message's counts; the others get a REACT_SIGNAL.
+          const conv = p.conv as number;
+          const ops = p.ops as { client_react_id: string; msg: number; op: 'add' | 'clear'; emoji?: string; effect?: 'big' }[];
+          if (!Number.isSafeInteger(conv) || conv < 1 || !Array.isArray(ops) || ops.length < 1) {
             reply(FrameType.Error, { code: 'bad_request', message: 'bad REACT' });
             continue;
           }
+          const ids = ops.map((o) => o.client_react_id);
           if (failNext.delete('react')) {
-            reply(FrameType.ReactAckBatch, { conv_id: conv, status: 'retry' });
+            reply(FrameType.ReactAckBatch, { conv, ids, status: 'RETRY' });
             continue;
           }
-          const updates: WireUpdate[] = [];
-          const verdicts: ReactAckItem[] = [];
-          for (const item of items) {
+          const rejected: { client_react_id: string; code: string }[] = [];
+          const touched = new Map<number, { rev: number; effect?: 'big' }>();
+          for (const item of ops) {
             const id = `${actor.user}/${actor.device}/${item.client_react_id}`;
             const seen = reactVerdicts.get(id);
             if (seen) {
-              verdicts.push(seen);
+              if (seen.rejected) rejected.push(seen.rejected);
               continue;
             }
-            const mk = `${conv}/${item.server_id}`;
-            const stored = (history.get(conv) ?? []).some((m) => m.seq === item.server_id);
+            const mk = `${conv}/${item.msg}`;
+            const stored = (history.get(conv) ?? []).some((m) => m.seq === item.msg);
             const set = reactSets.get(mk) ?? { rev: 0, counts: new Map() };
             const mine = set.counts.get(actor.user) ?? new Map<string, number>();
-            let verdict: ReactAckItem;
-            if (!stored || recalled.has(mk)) verdict = { client_react_id: item.client_react_id, status: 'rejected', code: 'unknown_message' };
-            else if (item.op === 'clear' && mine.size === 0) verdict = { client_react_id: item.client_react_id, status: 'rejected', code: 'nothing_to_clear' };
-            else if (item.op === 'add' && !item.react_key) verdict = { client_react_id: item.client_react_id, status: 'rejected', code: 'unknown_react' };
+            let verdict: ReactVerdict = {};
+            if (!stored || recalled.has(mk)) verdict = { rejected: { client_react_id: item.client_react_id, code: 'unknown_message' } };
+            else if (item.op === 'add' && !item.emoji) verdict = { rejected: { client_react_id: item.client_react_id, code: 'unknown_react' } };
             else {
-              if (item.op === 'add') mine.set(item.react_key!, (mine.get(item.react_key!) ?? 0) + 1);
+              const before = JSON.stringify([...mine]);
+              if (item.op === 'add') mine.set(item.emoji!, (mine.get(item.emoji!) ?? 0) + 1);
+              else if (item.emoji) mine.delete(item.emoji);
               else mine.clear();
-              if (mine.size > 0) set.counts.set(actor.user, mine);
-              else set.counts.delete(actor.user);
-              set.rev++;
-              reactSets.set(mk, set);
-              const update: WireUpdate = {
-                pts: log.length + 1, pts_count: 1, kind: 'react', conv_id: conv, server_id: item.server_id,
-                react: {
-                  server_id: item.server_id, rev: set.rev, rows: reactRows(set),
-                  op: {
-                    user: actor.user, device: actor.device, client_react_id: item.client_react_id, op: item.op, rev: set.rev,
-                    ...(item.react_key && { react_key: item.react_key }), ...(item.effect && { effect: item.effect }),
-                  },
-                },
-              };
-              log.push(update);
-              updates.push(update);
-              verdict = { client_react_id: item.client_react_id, status: 'ok', rev: set.rev, pts: update.pts, pts_count: 1 };
+              // An empty clear changes nothing: same rev, no SIGNAL.
+              if (item.op === 'add' || JSON.stringify([...mine]) !== before) {
+                if (mine.size > 0) set.counts.set(actor.user, mine);
+                else set.counts.delete(actor.user);
+                set.rev++;
+                reactSets.set(mk, set);
+                touched.set(item.msg, { rev: set.rev, ...(item.effect && { effect: item.effect }) });
+              }
             }
+            if (verdict.rejected) rejected.push(verdict.rejected);
             reactVerdicts.set(id, verdict);
-            verdicts.push(verdict);
           }
-          if (!swallowFor.has(actor.user)) reply(FrameType.ReactAckBatch, { conv_id: conv, items: verdicts });
-          if (opts.fanout && updates.length) {
-            for (const peer of sockets) if (who.has(peer)) pushTo(peer, encodeFrame(FrameType.MsgBatch, { updates }));
+          const msgs = [...new Set(ops.filter((o) => !rejected.some((r) => r.client_react_id === o.client_react_id)).map((o) => o.msg))].map((msg) => {
+            const set = reactSets.get(`${conv}/${msg}`);
+            const counts: Record<string, number> = {};
+            for (const byKey of set?.counts.values() ?? []) for (const [k, n] of byKey) counts[k] = (counts[k] ?? 0) + n;
+            return { msg, rev: set?.rev ?? 0, counts, mine: [...(set?.counts.get(actor.user)?.keys() ?? [])].sort() };
+          });
+          if (!swallowFor.has(actor.user)) reply(FrameType.ReactAckBatch, { conv, ids, status: 'OK', msgs, ...(rejected.length > 0 && { rejected }) });
+          if (opts.fanout && touched.size > 0) {
+            const signal = { type: 'REACT_SIGNAL', conv, msgs: [...touched].map(([msg, t]) => ({ msg, rev: t.rev, by: actor.user, ...(t.effect && { effect: t.effect }) })) };
+            for (const peer of sockets) if (peer !== sock && who.has(peer)) pushTo(peer, encodeFrame(FrameType.ReactSignal, signal));
           }
           continue;
         }
@@ -573,14 +546,10 @@ export function fakeServer(
     },
     /** The REACT frames as they arrived: each one's client_react_ids, in item order. */
     get reactBatches() {
-      return received.filter((f) => f.type === FrameType.React).map((f) => (f.payload.items as { client_react_id: string }[]).map((i) => i.client_react_id));
+      return received.filter((f) => f.type === FrameType.React).map((f) => (f.payload.ops as { client_react_id: string }[]).map((i) => i.client_react_id));
     },
-    /** The REACT_READ frames: who sent them (user, device) and the items, in arrival order. */
-    get reactReadFrames() {
-      return received.filter((f) => f.type === FrameType.ReactRead).map((f) => ({
-        user: f.user ?? '', device: f.device ?? '', items: f.payload.items as { conv_id: number; server_id: number; rev: number }[],
-      }));
-    },
+    /** REACT_READ is reserved since v10 and the fake never receives one: always empty (kept so older specs still read). */
+    get reactReadFrames(): { user: string; device: string; items: { conv_id: number; server_id: number; rev: number }[] }[] { return []; },
     /** The react catalogue as the server holds it (custom reacts only), the still downloads (who, which), and the custom POSTs. */
     get reactCatalogue() { return [...reacts.values()].map((r) => ({ ...r })); },
     get stillGets() { return stillGets; },
@@ -590,7 +559,7 @@ export function fakeServer(
     /** The REACT frames with who sent them and how many GET /difference calls that user had made by then. */
     get reactFrames() {
       return received.filter((f) => f.type === FrameType.React)
-        .map((f) => ({ user: f.user, asks: f.asks ?? 0, items: f.payload.items as { client_react_id: string; server_id: number; op: string; react_key?: string; effect?: string }[] }));
+        .map((f) => ({ user: f.user, asks: f.asks ?? 0, ops: f.payload.ops as { client_react_id: string; msg: number; op: string; emoji?: string; effect?: string }[] }));
     },
     /** The reaction set the server holds for a message: its rev and every member's count per react. */
     reactions(conv: number, seq: number) {

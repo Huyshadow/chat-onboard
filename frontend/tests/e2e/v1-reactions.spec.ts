@@ -284,7 +284,7 @@ for (const platform of ['desktop', 'web'] as const) {
         await expect.poll(() => s.fake.reactBatches.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
         const seq = s.fake.stored(1).find((m) => m.body === 'mine, not sent yet')!.seq;
         const [frame] = s.fake.reactFrames;
-        expect(frame!.items.map((i) => i.server_id)).toEqual([seq]);
+        expect(frame!.ops.map((i) => i.msg)).toEqual([seq]);
         // The SEND_BATCH was written before the REACT that names its server_id.
         const kinds = s.fake.received.map((f) => f.type);
         expect(kinds.lastIndexOf(FrameType.SendBatch)).toBeLessThan(kinds.indexOf(FrameType.React));

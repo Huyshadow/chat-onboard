@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
-import type { ReactEvent, ReactTap } from './domain/chat-domain';
+import type { ReactEvent, ReactOpWire } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_BYTES, REACT_BATCH_MAX, REACT_READ_MAX } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_BYTES, REACT_SEEN_MAX } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -12,15 +12,22 @@ const Text = (max: number) => z.string().check(z.minLength(1), z.maxLength(max))
 const Digits = z.string().check(z.regex(/^\d{1,20}$/));
 const Ts = z.number().check(z.int(), z.minimum(0));
 const Rev = z.number().check(z.int(), z.minimum(0));
-const ReactTapMsg = z.object({
-  clientReactId: Text(64), reactKey: z.nullable(Text(64)), op: z.enum(['add', 'clear']), effect: z.optional(z.literal('big')), serverId: Id,
-});
+const ReactOpMsg = z.object({
+  client_react_id: Text(64), msg: Id, op: z.enum(['add', 'clear']), emoji: z.optional(Text(64)), effect: z.optional(z.literal('big')),
+}).check(z.refine((o) => o.op === 'clear' || o.emoji !== undefined, 'an add names its react'));
+// The answer to a REACT batch as the Worker's engine relays it (the same shapes as the desktop's).
+const ReactAckMsg = z.discriminatedUnion('status', [
+  z.object({
+    conv: Id, ids: z.array(Text(64)), status: z.literal('OK'),
+    msgs: z.array(z.object({ msg: Id, rev: Rev, counts: z.record(z.string(), Id), mine: z.array(Text(64)) })),
+    rejected: z.optional(z.array(z.object({ client_react_id: Text(64), code: Text(64) }))),
+  }),
+  z.object({ conv: Id, ids: z.array(Text(64)), status: z.literal('RATE_LIMITED'), retry_after_ms: Rev }),
+  z.object({ conv: Id, ids: z.array(Text(64)), status: z.literal('RETRY') }),
+]);
 // What the Worker's engine tells the page's reaction lane (see ReactEvent in the domain); the same shapes as the desktop's.
 const ReactEventMsg = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('ack'), convId: Id, status: z.optional(z.enum(['rate_limited', 'retry'])), retryAfterMs: z.optional(Rev),
-    items: z.array(z.object({ clientReactId: Text(64), status: z.enum(['ok', 'rejected']), code: z.optional(z.string().check(z.maxLength(64))), rev: z.optional(Id) })).check(z.maxLength(REACT_BATCH_MAX)),
-  }),
+  z.object({ type: z.literal('ack'), ack: ReactAckMsg, applied: z.optional(z.array(z.object({ msg: Id, applied: z.boolean() }))) }),
   z.object({
     type: z.literal('saved'), convId: Id, serverId: Id, rev: Id,
     ops: z.array(z.object({
@@ -52,8 +59,8 @@ const WorkerAction = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('retry'), clientMsgId: Text(64) }),
   z.object({ type: z.literal('discard'), clientMsgId: Text(64) }),
-  z.object({ type: z.literal('reactBatch'), convId: Id, items: z.array(ReactTapMsg).check(z.minLength(1), z.maxLength(REACT_BATCH_MAX)) }),
-  z.object({ type: z.literal('reactRead'), convId: Id, items: z.optional(z.array(z.object({ serverId: Id, rev: Id })).check(z.minLength(1), z.maxLength(REACT_READ_MAX))) }),
+  z.object({ type: z.literal('reactBatch'), convId: Id, ops: z.array(ReactOpMsg).check(z.minLength(1)) }),
+  z.object({ type: z.literal('reactRead'), convId: Id, items: z.optional(z.array(z.object({ serverId: Id, rev: Id })).check(z.minLength(1), z.maxLength(REACT_SEEN_MAX))) }),
   z.object({ type: z.literal('markReactionPlayed'), convId: Id, seq: Id, rev: Id }),
   // v1/5 custom reacts: the size and type are the Worker's to check (and refuse with a reason row), like sendFile.
   z.object({
@@ -173,6 +180,6 @@ export const FromWorker = z.discriminatedUnion('type', [
   }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;
-const reactTapConforms: z.ZodMiniType<ReactTap> = ReactTapMsg;
-void reactTapConforms;
+const reactOpConforms: z.ZodMiniType<ReactOpWire> = ReactOpMsg;
+void reactOpConforms;
 void fromWorkerConforms;

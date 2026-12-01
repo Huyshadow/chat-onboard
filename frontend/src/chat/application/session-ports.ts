@@ -1,7 +1,7 @@
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import type { ReactUploads } from './react-uploads';
 import type { ReactCatalogue } from './react-catalogue';
-import type { OutboxAttachment, ReactTap } from '@shared/domain/chat-domain';
+import type { OutboxAttachment, ReactOpWire } from '@shared/domain/chat-domain';
 import type { ChatEngine, PeerReceipts } from './chat-engine';
 
 export interface SessionIdentity {
@@ -34,9 +34,9 @@ export type SessionCommand =
   | { op: 'history'; convId: number; older: boolean; beforeSeq?: number }
   | { op: 'discard'; clientMsgId: string }
   | { op: 'retry'; clientMsgId: string }
-  /** v1/4: the Page's REACT batch (≤ 12 taps of one chat, tap order); the engine relays it as it is. */
-  | { op: 'reactBatch'; convId: number; items: ReactTap[] }
-  /** v1/5: my READ of reactions (`items` absent: every unread one of the chat); the engine writes it at once and sends REACT_READ. */
+  /** v10: the Page's REACT batch (every merged op of one chat, tap order); the engine relays it as it is. */
+  | { op: 'reactBatch'; convId: number; ops: ReactOpWire[] }
+  /** My local seen marker of reactions (`items` absent: every unread one of the chat); the engine writes it at once, no frame goes out. */
   | { op: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   | { op: 'reactUpload'; pick: SelectedReact }
   | { op: 'reactUploads' }

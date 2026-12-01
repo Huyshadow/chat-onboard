@@ -1,12 +1,12 @@
-// The Page's side of reactions (§6.5, §8.5): it owns the sender lane and pending_reacts, hands REACT batches to the chat
-// process (which relays them), hears what the chat process tells it (ACKs, saved sets, caught up, my message ACKed) and
-// draws a message's reactions as the database set with the lane's overlay on top. The overlay is the only place a tap shows
-// before it is saved (A2); it goes by client_react_id or by rev (D1), never by a rollback.
+// The Page's side of reactions: it owns the sender lane and pending_reacts, hands REACT batches to the chat process (which
+// relays them), hears what the chat process tells it (ACKs, connection, my message ACKed) and draws a message's reactions as
+// the database set with the lane's overlay on top. The overlay is the only place a tap shows before the store has it; it goes
+// when the page has read the ACK's rev (or the ACK found a newer state), never by a rollback.
 
-import type { ChatViewReacts, ReactEvent, ReactTap } from '@shared/domain/chat-view';
-import { createPendingReacts, pendingReactsKey, type PendingReacts, type PendingReactsStorage, type PendingTap } from './pending-reacts';
+import type { ChatViewReacts, ReactEvent, ReactOpWire } from '@shared/domain/chat-view';
+import { createPendingReacts, pendingReactsKey, type PendingReacts, type PendingReactsStorage } from './pending-reacts';
 import { createReactAttention, type ReactAttention, type UnreadReaction } from './react-attention';
-import { createReactLane, reactMsgKey, type OverlayEntry, type ReactLane, type TapInput } from './react-lane';
+import { createReactLane, type OverlayEntry, type ReactLane } from './react-lane';
 
 /** Where a tap goes: a sent message by its server_id, my own by its client_msg_id too (it keeps it after the ACK). */
 export interface MessageRef {
@@ -21,10 +21,14 @@ export interface PageReactsDeps {
   /** The Page's localStorage; null when it is blocked or missing (pending_reacts then lives in memory only). */
   storage: PendingReactsStorage | null;
   /** One REACT batch for the chat process (fire and forget: the answer is an `ack` event). */
-  transmit(convId: number, items: ReactTap[]): void;
+  transmit(convId: number, ops: ReactOpWire[]): void;
+  /** The priority pull of the open chats, run before the lane resends after a reconnect or a start (the receiver's; absent: nothing to pull). */
+  pull?(): Promise<void>;
+  /** [0, 1) for the backoff jitter; absent: Math.random. */
+  random?(): number;
   /** The author's pill played an unplayed tap through `rev`: the device keeps it (spec 5.6). */
   markPlayed?(convId: number, serverId: number, rev: number): void;
-  /** My READ of the reactions of my messages (C5 → C6, Mark all read: `items` absent): the chat process writes it and sends REACT_READ. */
+  /** My local seen marker of the reactions of my messages (C5 → C6, Mark all read: `items` absent): the chat process writes it; no frame goes out. */
   read?(convId: number, items?: { serverId: number; rev: number }[]): void;
   /** C3 (spec 6.6): shows a notification when the platform allows it; false when not (the message stays unread, C2). Absent: never. */
   notify?(n: UnreadReaction): boolean;
@@ -35,6 +39,13 @@ export interface PageReactsDeps {
   newId(): string;
 }
 
+/** What a tap is: an `add` names its react; a `clear` with a react removes that one, without one all of mine on the message. */
+export interface PageTap {
+  reactKey: string | null;
+  op: 'add' | 'clear';
+  effect?: 'big';
+}
+
 export interface PageReacts {
   /** Who is signed in on this device (null: signed out). Signing out clears this user's pending_reacts (G2). */
   identity(who: { user: string; device: string } | null): void;
@@ -42,9 +53,9 @@ export interface PageReacts {
   connection(state: string): void;
   /** What the chat process told the lane. */
   event(e: ReactEvent): void;
-  /** A0/A1 → A2: +1 at once with a new client_react_id. False when there is nowhere to send it (no server_id and not my own message). */
-  tap(m: MessageRef, t: Pick<TapInput, 'reactKey' | 'op' | 'effect'>): boolean;
-  /** The messages the window holds: a tap kept for my message that was ACKed since leaves the F7 gate. */
+  /** +1 at once with a new client_react_id. False when there is nowhere to send it (no server_id and not my own message). */
+  tap(m: MessageRef, t: PageTap): boolean;
+  /** The messages the window holds: an op kept for my message that was ACKed since leaves the wait for its server_id. */
   observe(messages: readonly MessageRef[]): void;
   /** The database set (null: none stored) of a message, at `dbRev`, with the lane's overlay and marks on top. */
   view(m: MessageRef, db: ChatViewReacts | undefined, dbRev: number | undefined): ChatViewReacts | undefined;
@@ -60,19 +71,7 @@ export interface PageReacts {
 }
 
 const UP = new Set(['syncing', 'online']);
-/** A landed tap is drawn at most this long while the page waits to read its rev (the read normally follows in well under a second). */
-const HOLD_MS = 5_000;
 const revKey = (convId: number, serverId: number) => `${convId}:${serverId}`;
-/** The overlay of taps that are no longer in the lane, in the shape the lane gives (consecutive adds of one react sum). */
-function overlayOf(taps: readonly PendingTap[]): OverlayEntry[] {
-  const out: OverlayEntry[] = [];
-  for (const t of taps) {
-    const last = out.at(-1);
-    if (t.op === 'add' && last?.op === 'add' && last.reactKey === t.reactKey) last.delta += 1;
-    else out.push({ reactKey: t.reactKey, op: t.op, delta: t.op === 'add' ? 1 : 0 });
-  }
-  return out;
-}
 const sortRows = (a: { userId: string; reactKey: string }, b: { userId: string; reactKey: string }) =>
   a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : a.reactKey < b.reactKey ? -1 : a.reactKey > b.reactKey ? 1 : 0;
 
@@ -95,17 +94,19 @@ function withOverlay(rows: ChatViewReacts['rows'], me: string, entries: readonly
 export function createPageReacts(d: PageReactsDeps): PageReacts {
   const listeners = new Set<(convId: number) => void>();
   const notify = (convId: number) => { for (const l of listeners) l(convId); };
-  // What the Page knows of each message's saved rev: from the chat process's saved events and the rows it reads (D1).
-  const revs = new Map<string, number>();
-  const raise = (convId: number, serverId: number, rev: number) => {
+  // What I have on each message, for the merge ("clear with nothing to remove is dropped"): the rows the page read from the store
+  // and the `mine` of the ACKs, each at its rev, so an older answer never replaces a newer one.
+  const mineByMsg = new Map<string, { rev: number; emojis: Set<string> }>();
+  const setMine = (convId: number, serverId: number, rev: number, emojis: Iterable<string>) => {
     const k = revKey(convId, serverId);
-    if (rev > (revs.get(k) ?? 0)) revs.set(k, rev);
+    const held = mineByMsg.get(k);
+    if (held && held.rev > rev) return;
+    mineByMsg.set(k, { rev, emojis: new Set(emojis) });
   };
+  // view() reads the lane's overlay after telling it what the page read; the lane's own "changed" must not notify from inside a render.
+  let inView = 0;
   // The newest tap by another member not played yet, by message. Live only: a restart does not replay it.
   const unplayed = new Map<string, { reactKey: string; rev: number; effect?: 'big' }>();
-  // Taps whose event was saved, drawn until the page has read a set at their rev: by "conv|message key".
-  const held = new Map<string, { rev: number; tap: PendingTap; at: number }[]>();
-  const holdKey = (convId: number, msgKey: string) => `${convId}|${msgKey}`;
   const openers = new Set<(convId: number, serverId: number) => void>();
   // The receiver (spec 6.6): what the chat process says about the reactions of my messages, and what the Page does about it.
   const attention = createReactAttention({
@@ -124,26 +125,43 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
   let lane: ReactLane | null = null;
   let up = false;
 
+  // The store's verdict on an ACK's messages comes with the `ack` event; the lane asks for it in the same tick it is handed the ACK.
+  let appliedNow: Map<number, boolean> | undefined;
+  let started = false;
+
+  /** The connection is up (and, for a first time, so is this lane): app start, or a reconnect. */
+  const connectLane = () => {
+    if (!lane) return;
+    if (started) void lane.onReconnect();
+    else {
+      started = true;
+      void lane.onAppStart();
+    }
+  };
+
   const startLane = (me: { user: string; device: string }) => {
     const store = createPendingReacts(d.storage, pendingReactsKey(me.user, me.device));
     pending = store;
+    started = false;
     lane = createReactLane({
       pending: store,
-      transmit: (convId, items) => d.transmit(convId, items.map((t): ReactTap => ({
-        clientReactId: t.clientReactId, reactKey: t.reactKey, op: t.op, ...(t.effect && { effect: t.effect }), serverId: t.serverId!,
-      }))),
-      savedRev: (convId, serverId) => revs.get(revKey(convId, serverId)) ?? 0,
-      changed: (convId) => notify(convId),
-      landed: (tap, rev) => {
-        if (rev === undefined) return;
-        const k = holdKey(tap.convId, reactMsgKey(tap.serverId, tap.clientMsgId));
-        held.set(k, [...(held.get(k) ?? []), { rev, tap, at: d.now() }]);
+      now: d.now,
+      random: d.random ?? Math.random,
+      setTimer: d.schedule,
+      // A batch is only handed over while the connection is up; otherwise the lane retries on its backoff.
+      transmit: (convId, ops) => {
+        if (!up) return false;
+        d.transmit(convId, ops);
+        return true;
       },
-      schedule: d.schedule, now: d.now, newId: d.newId,
+      mine: (convId, serverId) => mineByMsg.get(revKey(convId, serverId))?.emojis ?? new Set<string>(),
+      applyAck: (_convId, msgs) => Promise.resolve(msgs.map((m) => ({ msg: m.msg, applied: appliedNow?.get(m.msg) ?? true }))),
+      pull: () => d.pull?.() ?? Promise.resolve(),
+      overlayChanged: (convId) => { if (inView === 0) notify(convId); },
+      newId: d.newId,
     });
-    // A8: the taps the last run left in pending_reacts: no +1, "sending…"; they go after the first caughtUp.
-    lane.restart();
-    if (up) lane.online();
+    if (up) connectLane();
+    else lane.onDisconnect();
   };
 
   const stopLane = () => {
@@ -152,7 +170,8 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
     pending = null;
   };
 
-  const keyOf = (m: MessageRef) => reactMsgKey(m.seq, m.mine && m.clientMsgId !== null ? m.clientMsgId : undefined);
+  /** My own message is found by its client_msg_id too (it keeps it after the ACK); somebody else's only by server_id. */
+  const clientIdOf = (m: MessageRef) => (m.mine && m.clientMsgId !== null ? m.clientMsgId : undefined);
 
   return {
     identity(next) {
@@ -160,13 +179,12 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       const old = who;
       who = next;
       if (old) {
-        // Signed out (or another account): this user's pending taps are not ours to keep (G2).
+        // Signed out (or another account): this user's pending ops are not ours to keep.
         pending?.clear();
         stopLane();
         unplayed.clear();
         attention.clear();
-        revs.clear();
-        held.clear();
+        mineByMsg.clear();
       }
       if (next) startLane(next);
       // Every overlay and mark of the old session goes: tell whoever draws.
@@ -175,29 +193,27 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
 
     connection(state) {
       const now = UP.has(state);
-      if (now === up) {
-        // A getDifference loop has ended before the lane existed here (a window opened late): `online` says so.
-        if (now && state === 'online') lane?.caughtUp();
-        return;
-      }
+      if (now === up) return;
       up = now;
       if (!lane) return;
-      if (now) {
-        lane.online();
-        if (state === 'online') lane.caughtUp();
-      } else lane.offline();
+      if (now) connectLane();
+      else lane.onDisconnect();
     },
 
     event(e) {
       switch (e.type) {
-        case 'ack':
-          lane?.ack(e.convId, {
-            ...(e.status && { status: e.status }), ...(e.retryAfterMs !== undefined && { retryAfterMs: e.retryAfterMs }),
-            items: e.items.map((i) => ({ clientReactId: i.clientReactId, status: i.status, ...(i.rev !== undefined && { rev: i.rev }) })),
-          });
+        case 'ack': {
+          if (!lane) return;
+          // What I have on each message after an OK answer, for the next merge (the rev rule keeps an older answer out).
+          if (e.ack.status === 'OK') for (const m of e.ack.msgs) setMine(e.ack.conv, m.msg, m.rev, m.mine);
+          appliedNow = e.applied ? new Map(e.applied.map((a) => [a.msg, a.applied])) : undefined;
+          // The lane asks the store's verdict (appliedNow) in the first tick of onAck: it is only valid for this call.
+          const done = lane.onAck(e.ack);
+          appliedNow = undefined;
+          void done;
           return;
+        }
         case 'saved': {
-          raise(e.convId, e.serverId, e.rev);
           // Another member's newest add is what my pill plays (spec 5.6); my own taps and clears are not played.
           const mineBy = who?.user;
           for (const op of e.ops) {
@@ -205,7 +221,6 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
             const k = revKey(e.convId, e.serverId);
             if (op.rev > (unplayed.get(k)?.rev ?? 0)) unplayed.set(k, { reactKey: op.reactKey, rev: op.rev, ...(op.effect && { effect: op.effect }) });
           }
-          if (lane) lane.saved(e.convId, e.serverId, e.rev, e.ops.map((o) => o.clientReactId));
           notify(e.convId);
           return;
         }
@@ -214,11 +229,11 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
           attention.state(e);
           return;
         case 'caughtUp':
+          // A getDifference loop ended: the engine is online. A window opened late learns it here.
           if (!up) {
             up = true;
-            lane?.online();
+            connectLane();
           }
-          lane?.caughtUp();
           return;
         case 'messageAcked':
           lane?.messageAcked(e.clientMsgId, e.serverId);
@@ -229,8 +244,8 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
     tap(m, t) {
       if (!lane || (m.seq === null && !(m.mine && m.clientMsgId !== null))) return false;
       lane.tap({
-        convId: m.convId, serverId: m.seq, ...(m.mine && m.clientMsgId !== null && { clientMsgId: m.clientMsgId }),
-        reactKey: t.reactKey, op: t.op, ...(t.effect && { effect: t.effect }),
+        conv: m.convId, serverId: m.seq, ...(clientIdOf(m) !== undefined && { clientMsgId: clientIdOf(m)! }),
+        op: t.op, ...(t.reactKey !== null && { emoji: t.reactKey }), ...(t.effect && { effect: t.effect }),
       });
       return true;
     },
@@ -241,15 +256,19 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
     },
 
     view(m, db, dbRev) {
-      if (m.seq !== null && dbRev !== undefined) raise(m.convId, m.seq, dbRev);
-      const key = keyOf(m);
-      // Taps whose event is saved stay drawn until this read has their rev (or HOLD_MS passed).
-      const hk = holdKey(m.convId, key);
-      const waiting = (held.get(hk) ?? []).filter((h) => h.rev > (dbRev ?? 0) && d.now() - h.at < HOLD_MS);
-      if (waiting.length > 0) held.set(hk, waiting);
-      else held.delete(hk);
-      const entries = [...overlayOf(waiting.map((h) => h.tap)), ...(lane?.overlay(m.convId, key) ?? [])];
-      const sending = lane?.sendingMark(m.convId, key) ?? false;
+      const clientId = clientIdOf(m);
+      if (m.seq !== null && dbRev !== undefined) {
+        // What the page read is what the store holds: it clears the ACKed overlay up to that rev and is what I have on the message.
+        if (who) setMine(m.convId, m.seq, dbRev, (db?.rows ?? []).filter((r) => r.userId === who!.user).map((r) => r.reactKey));
+        inView += 1;
+        try {
+          lane?.observed(m.convId, m.seq, dbRev);
+        } finally {
+          inView -= 1;
+        }
+      }
+      const entries = lane?.overlay(m.convId, m.seq, clientId) ?? [];
+      const sending = lane?.sendingMark(m.convId, m.seq, clientId) ?? false;
       const play = m.seq === null ? undefined : unplayed.get(revKey(m.convId, m.seq));
       const unreadRev = m.seq === null ? null : attention.unreadRev(m.convId, m.seq);
       if (!db && entries.length === 0 && !sending && !play) return undefined;

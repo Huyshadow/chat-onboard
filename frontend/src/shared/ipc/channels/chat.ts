@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, REACT_BATCH_MAX, REACT_READ_MAX } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, REACT_SEEN_MAX } from '@shared/limits';
 import type { ReactEvent } from '@shared/domain/chat-domain';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
@@ -327,26 +327,45 @@ export const chatHistory = defineChannel({
   log: ['convId'],
 });
 
-/** One tap of a REACT batch (spec 6.5): the Page's sender lane keeps the id for every resend (A5b). */
-export const ReactTapWire = z
+/**
+ * One op of a REACT batch (protocol v10, the wire's names): the Page's sender lane keeps the id and the content for every
+ * resend. `emoji` is the react_key: an add names it, a clear may (that emoji only) or may not (all of mine on the message).
+ */
+export const ReactOpWire = z
   .object({
-    clientReactId: z.string().min(1).max(64),
-    // null for `clear`: remove all my reacts on the message (R6).
-    reactKey: z.string().min(1).max(64).nullable(),
+    client_react_id: z.string().min(1).max(64),
+    msg: z.number().int().positive(),
     op: z.enum(['add', 'clear']),
+    emoji: z.string().min(1).max(64).optional(),
     effect: z.literal('big').optional(),
-    serverId: z.number().int().positive(),
   })
   .strict()
-  .refine((t) => (t.op === 'add') === (t.reactKey !== null), 'an add names its react; a clear does not');
+  .refine((o) => o.op === 'clear' || o.emoji !== undefined, 'an add names its react');
 
 /**
- * One REACT batch of one chat (≤ 12 taps, tap order): the chat process relays it to the server unchanged. `sent` says
- * whether the socket took it; the answer (REACT_ACK_BATCH) comes back as a `chat:reactEvent`, never in this reply.
+ * The answer to one REACT batch (REACT_ACK_BATCH), as the chat process relays it. OK: one state per message and the ops
+ * the server rejected; RATE_LIMITED / RETRY decided nothing.
+ */
+const ReactAckWire = z.discriminatedUnion('status', [
+  z.object({
+    conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('OK'),
+    msgs: z.array(z.object({
+      msg: z.number().int().positive(), rev: z.number().int().nonnegative(),
+      counts: z.record(z.string().min(1).max(64), z.number().int().positive()), mine: z.array(z.string().min(1).max(64)),
+    }).strict()),
+    rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) }).strict()).optional(),
+  }).strict(),
+  z.object({ conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('RATE_LIMITED'), retry_after_ms: z.number().int().nonnegative().max(60_000) }).strict(),
+  z.object({ conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('RETRY') }).strict(),
+]);
+
+/**
+ * One REACT batch of one chat (every merged op of the chat, tap order, no item cap): the chat process relays it to the server
+ * unchanged. `sent` says whether the socket took it; the answer (REACT_ACK_BATCH) comes back as a `chat:reactEvent`, never in this reply.
  */
 export const chatReactBatch = defineChannel({
   name: CHANNELS.chatReactBatch,
-  request: z.object({ convId: ConvId, items: z.array(ReactTapWire).min(1).max(REACT_BATCH_MAX) }).strict(),
+  request: z.object({ convId: ConvId, ops: z.array(ReactOpWire).min(1) }).strict(),
   response: z.object({ sent: z.boolean() }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
@@ -356,10 +375,9 @@ export const chatReactBatch = defineChannel({
 /** What the chat process tells the Page's reaction lane (see ReactEvent in the domain). */
 export const ReactEventWire = z.discriminatedUnion('type', [
   z.object({
-    type: z.literal('ack'), convId: ConvId, status: z.enum(['rate_limited', 'retry']).optional(), retryAfterMs: z.number().int().nonnegative().max(60_000).optional(),
-    items: z.array(z.object({
-      clientReactId: z.string().min(1).max(64), status: z.enum(['ok', 'rejected']), code: z.string().max(64).optional(), rev: z.number().int().positive().optional(),
-    }).strict()).max(REACT_BATCH_MAX),
+    type: z.literal('ack'), ack: ReactAckWire,
+    // Per message of an OK ack: its state was newer than the store's (false: a newer pull already held it).
+    applied: z.array(z.object({ msg: z.number().int().positive(), applied: z.boolean() }).strict()).optional(),
   }).strict(),
   z.object({
     type: z.literal('saved'), convId: ConvId, serverId: z.number().int().positive(), rev: z.number().int().positive(),
@@ -377,15 +395,15 @@ export const ReactEventWire = z.discriminatedUnion('type', [
 ]) satisfies z.ZodType<ReactEvent>;
 
 /**
- * My READ of the reactions of my messages (spec 6.6 C5 → C6, and Mark all read: C2 → C6): the chat process writes
- * `reaction_seen_rev` at once and sends REACT_READ (batched, at most 50 per 100 ms). `items` absent: every message of the chat
- * with a reaction not read yet. `read` is how many it took.
+ * My local "seen" marker of the reactions of my messages (spec 6.6 C5 → C6, and Mark all read: C2 → C6): the chat process
+ * writes `reaction_seen_rev` at once. Since v10 no frame goes out (REACT_READ is reserved). `items` absent: every message of the
+ * chat with a reaction not read yet. `read` is how many it took.
  */
 export const chatReactRead = defineChannel({
   name: CHANNELS.chatReactRead,
   request: z.object({
     convId: ConvId,
-    items: z.array(z.object({ serverId: z.number().int().positive(), rev: z.number().int().positive() }).strict()).min(1).max(REACT_READ_MAX).optional(),
+    items: z.array(z.object({ serverId: z.number().int().positive(), rev: z.number().int().positive() }).strict()).min(1).max(REACT_SEEN_MAX).optional(),
   }).strict(),
   response: z.object({ read: z.number().int().nonnegative() }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],

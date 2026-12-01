@@ -1,4 +1,4 @@
-import type { ReactCount, ReactEvent, ReactOp, ReactSaved, ReactSet } from '@shared/domain/chat-domain';
+import type { ReactAck, ReactCount, ReactEvent, ReactMsgState, ReactOp, ReactSaved, ReactSet } from '@shared/domain/chat-domain';
 
 export type { ReactOp };
 import type { Update } from './inbound-queue';
@@ -82,4 +82,27 @@ export function reactStatesOf(updates: readonly Update[], saved: readonly ReactS
     out.push({ ...base, reactKey: last.reactKey, from: last.userId, ...(tap?.effect && { effect: tap.effect }) });
   }
   return out;
+}
+
+/**
+ * The store's side of a reaction state (REACT_ACK_BATCH `msgs`; Part 3 adds the pull's, with `who`): one rule everywhere, a
+ * state whose `rev` is not newer than the stored one is skipped, an unknown message is skipped, and everything that is applied
+ * lands in one transaction. It answers the messages it kept (the others were not newer, or not stored here).
+ */
+export interface ReactStateStore {
+  applyReactState(conv: number, msgs: ReactMsgState[]): Promise<{ serverId: number }[]>;
+}
+
+/**
+ * An OK ACK on the store: for each of its messages, whether the ACK was newer than what this device already held (false: a newer
+ * pull or push got there first, which the sender lane reads as "late ACK, skip"). A write that throws is thrown on: the caller
+ * does not answer the lane then, so the lane resends the batch and the server replays the same state.
+ */
+export async function applyReactAck(
+  store: Pick<ReactStateStore, 'applyReactState'>,
+  ack: Extract<ReactAck, { status: 'OK' }>,
+): Promise<{ msg: number; applied: boolean }[]> {
+  if (ack.msgs.length === 0) return [];
+  const kept = new Set((await store.applyReactState(ack.conv, ack.msgs)).map((r) => r.serverId));
+  return ack.msgs.map((m) => ({ msg: m.msg, applied: kept.has(m.msg) }));
 }

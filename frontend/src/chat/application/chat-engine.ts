@@ -1,9 +1,9 @@
-import type { ConvState, ReactAckItem, ReactEvent, ReactSaved, ReactTap, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ConvState, ReactAck, ReactEvent, ReactOpWire, ReactSaved, ReactSignal, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
 import type { SendQueueRow, SendState } from './send-queue';
-import type { ReactsSaved } from './react-apply';
+import type { ReactsSaved, ReactStateStore } from './react-apply';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
@@ -11,10 +11,8 @@ export type ChatCommand =
   | { type: 'read'; convId: number; upTo: number }
   // One frame for many chats (at most DELIVERED_MAX_CHATS).
   | { type: 'delivered'; items: { convId: number; upTo: number }[] }
-  // v1/4: the Page's REACT batch, relayed unchanged (≤ 12 taps of one chat, tap order, the same ids on a resend).
-  | { type: 'react'; convId: number; items: ReactTap[] }
-  // v1/5: the reactions of my messages I have read (≤ 50 per frame, one frame per 100 ms).
-  | { type: 'reactRead'; items: { convId: number; serverId: number; rev: number }[] };
+  // v10: the Page's REACT batch, relayed unchanged (every merged op of one chat, tap order, the same ids and content on a resend).
+  | { type: 'react'; convId: number; ops: ReactOpWire[] };
 
 /** One member's progress in a conversation (ZL-M4): every message up to deliveredId is on a device of theirs, up to readId read at readAt (ms, null: never said). */
 export interface Receipt {
@@ -46,10 +44,10 @@ export type ChatEvent =
   // v7: where my READ landed in my own log; pts 0 means nothing moved.
   | { type: 'readAck'; convId: number; upTo: number; pts: number; ptsCount: number }
   | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
-  // v1/4: the answer to my REACT batch, relayed unchanged to the Page's lane. It saves nothing (D1, R5).
-  | { type: 'reactAck'; convId: number; items: ReactAckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
-  // v9: the answer to my REACT_READ: where each item's `react_read` landed in my log (pts 0: nothing was written).
-  | { type: 'reactReadAck'; items: { convId: number; serverId: number; pts: number; ptsCount: number }[] }
+  // v10: the answer to my REACT batch: the counts of its messages go into the store (rev rule), then the Page's lane hears it.
+  | { type: 'reactAck'; ack: ReactAck }
+  // v10: other devices' reaction changes (no counts): the receiver collects them and pulls by rev.
+  | { type: 'reactSignal'; signal: ReactSignal }
   // v5: pushed updates of my log, in pts order (MSG_BATCH).
   | { type: 'msgBatch'; updates: Update[] }
   // v5: the server dropped pushes up to pts that it could not write; call getDifference from my own pts.
@@ -143,6 +141,8 @@ export interface ChatEngineDeps {
   reactsSaved?(saved: ReactsSaved[]): void;
   /** v1/4: what else the Page's reaction lane hears: a REACT batch's ACK, a getDifference loop that ended caught up, my message's server_id. */
   react?(event: Extract<ReactEvent, { type: 'ack' | 'state' | 'caughtUp' | 'messageAcked' }>): void;
+  /** v10: writes a REACT_ACK_BATCH's message states (replace counts + mine when rev is newer, one tx); the messages it kept. A store with no reactions may omit it. */
+  applyReactState?: ReactStateStore['applyReactState'];
   /**
    * v1/5: my READ of a message's reactions, written at once (`reaction_seen_rev = max(old, rev)`, the badge recounted); the receiver
    * state after it, or null when the message is not stored. A store with no reactions may omit it.
@@ -189,17 +189,17 @@ export interface ChatEngine {
   retry(clientMsgId: string): boolean;
   recordAttachmentHash(clientMsgId: string, sha256: string): Promise<boolean>;
   /**
-   * v1/4: sends the Page's REACT batch as it is. False when the socket is not up: the lane's 10 s timer resends it with the
-   * same ids. The engine keeps nothing of it (pending_reacts is the Page's, §8.5).
+   * v10: sends the Page's REACT batch as it is. False when the socket is not up: the lane resends it with the same ids and
+   * content. The engine keeps nothing of it (pending_reacts is the Page's).
    */
-  sendReacts(convId: number, items: ReactTap[]): boolean;
+  sendReacts(convId: number, ops: ReactOpWire[]): boolean;
   markRead(convId: number): number;
   /**
-   * C5 → C6 (spec 6.6): my READ of this message's reactions up to `rev`. Written at once on this device (so a restart or a
-   * resend never replays it); REACT_READ goes out batched (100 ms, ≤ 50) and again after a reconnect until it is answered.
+   * C5 → C6 (spec 6.6): my READ of this message's reactions up to `rev`. Written at once on this device. Since v10 nothing
+   * goes to the server (REACT_READ is reserved): it stays a local marker until the read UI is removed.
    */
   reactRead(convId: number, serverId: number, rev: number): Promise<boolean>;
-  /** Mark all read: a READ for every message of the chat with a reaction not read yet. How many. */
+  /** Mark all read: the local marker for every message of the chat with a reaction not read yet. How many. */
   reactReadChat(convId: number): Promise<number>;
   /** The others' receipts in this conversation, null until the server has said (getDifference pages, RECEIPT frames). */
   receipts(convId: number): PeerReceipts | null;

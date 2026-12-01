@@ -770,7 +770,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         reply(true);
       } else if (action.type === 'reactBatch') {
         // Relayed as it is. A batch the socket could not take is not an error: the Page's lane resends the same ids.
-        await application.execute({ op: 'reactBatch', convId: action.convId, items: action.items });
+        await application.execute({ op: 'reactBatch', convId: action.convId, ops: action.ops });
         reply(true);
       } else if (action.type === 'reactRead') {
         await application.execute({ op: 'reactRead', convId: action.convId, ...(action.items && { items: action.items }) });

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createPageReacts, type MessageRef, type PageReacts } from '../../../src/renderer/features/chat/application/page-reacts';
 import { pendingReactsKey, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
-import type { ReactEvent, ReactTap } from '../../../src/shared/domain/chat-domain';
+import type { ReactAck, ReactEvent, ReactMsgState, ReactOpWire } from '../../../src/shared/domain/chat-domain';
 import type { ChatViewReacts } from '../../../src/shared/domain/chat-view';
 
-// v1/4 Task 6 (spec §6.5, §8.5, D1, F7, G2): the Page's side of reactions. It owns the sender lane and pending_reacts,
-// hands REACT batches to the chat process, and draws the message's DB set with the lane's overlay on top.
+// The Page's side of reactions (protocol v10): it owns the sender lane and pending_reacts, hands REACT batches to the chat
+// process, and draws the message's DB set with the lane's overlay on top.
 
 const START = 1_800_000_000_000;
 const KEY = pendingReactsKey('bob', 'dev-1');
@@ -42,26 +42,31 @@ function memoryStorage(): PendingReactsStorage & { data: Map<string, string> } {
 }
 
 function setup(storage: PendingReactsStorage | null = memoryStorage(), clock = fakeClock()) {
-  const sent: { convId: number; items: ReactTap[] }[] = [];
+  const sent: { convId: number; ops: ReactOpWire[] }[] = [];
+  const pulls: string[] = [];
   const played: [number, number, number][] = [];
   const changed: number[] = [];
   let n = 0;
   const reacts: PageReacts = createPageReacts({
     storage,
-    transmit: (convId, items) => sent.push({ convId, items }),
+    transmit: (convId, ops) => sent.push({ convId, ops }),
+    pull: async () => { pulls.push('pull'); },
     markPlayed: (c, s, r) => played.push([c, s, r]),
     schedule: clock.schedule, now: clock.now, newId: () => `r${++n}`,
   });
   reacts.subscribe((c) => changed.push(c));
-  return { reacts, sent, played, changed, clock, storage };
+  return { reacts, sent, played, changed, clock, storage, pulls };
 }
 
-/** Signed in, online and caught up: taps go out. */
-function ready(t: ReturnType<typeof setup>) {
+/** Signed in and connected: taps go out. */
+async function ready(t: ReturnType<typeof setup>) {
   t.reacts.identity({ user: 'bob', device: 'dev-1' });
-  t.reacts.connection('syncing');
-  t.reacts.event({ type: 'caughtUp' });
+  t.reacts.connection('online');
+  await tick();
 }
+const tick = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+const okAck = (ids: string[], msgs: ReactMsgState[], rejected?: { client_react_id: string; code: string }[]): ReactAck => ({ conv: 1, ids, status: 'OK', msgs, ...(rejected && { rejected }) });
+const heartState = (rev: number, count: number, mine = true): ReactMsgState => ({ msg: 3, rev, counts: { heart: count }, mine: mine ? ['heart'] : [] });
 
 const theirs = (seq: number, convId = 1): MessageRef => ({ convId, seq, clientMsgId: null, mine: false });
 const mine = (seq: number | null, clientMsgId = '1700000000001', convId = 1): MessageRef => ({ convId, seq, clientMsgId, mine: true });
@@ -69,18 +74,18 @@ const heart = { reactKey: 'heart', op: 'add' as const };
 const db = (...rows: [string, string, number][]): ChatViewReacts => ({ rows: rows.map(([userId, reactKey, count]) => ({ userId, reactKey, count })), pending: false, failed: false });
 const rowsOf = (v: ChatViewReacts | undefined) => v?.rows.map((r) => `${r.userId} ${r.reactKey} ${r.count}`);
 
-describe('page view = DB set + overlay (§6.5, D1)', () => {
-  it('shows the DB set as it is when no tap of mine is on its way', () => {
+describe('page view = DB set + overlay', () => {
+  it('shows the DB set as it is when no tap of mine is on its way', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     expect(rowsOf(t.reacts.view(theirs(3), db(['alice', 'heart', 2]), 4))).toEqual(['alice heart 2']);
     expect(t.reacts.view(theirs(3), db(['alice', 'heart', 2]), 4)).toMatchObject({ pending: false, failed: false });
     expect(t.reacts.view(theirs(9), undefined, undefined)).toBeUndefined();
   });
 
-  it('a tap adds +1 at once, per react, and every tap counts', () => {
+  it('a tap adds +1 at once, per react, and every tap counts', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.reacts.tap(theirs(3), heart);
     t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add' });
@@ -90,188 +95,211 @@ describe('page view = DB set + overlay (§6.5, D1)', () => {
     expect(t.changed).toContain(1);
   });
 
-  it('a clear hides all my reacts, and a tap after it starts over', () => {
+  it('a clear hides all my reacts, and a tap after it starts over', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.tap(theirs(3), { reactKey: null, op: 'clear' });
     expect(rowsOf(t.reacts.view(theirs(3), db(['alice', 'heart', 2], ['bob', 'heart', 5], ['bob', 'wow', 1]), 6))).toEqual(['alice heart 2']);
     t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add' });
     expect(rowsOf(t.reacts.view(theirs(3), db(['alice', 'heart', 2], ['bob', 'heart', 5], ['bob', 'wow', 1]), 6))).toEqual(['alice heart 2', 'bob wow 1']);
   });
 
-  it('my event saved removes the +1 by client_react_id: the screen is the DB set, no +2', () => {
+  it('the ACK keeps the +1 until the page has read its rev: no dip between "ACK" and "page read", no +2 after', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
-    const id = t.sent[0]!.items[0]!.clientReactId;
-    t.reacts.event({ type: 'saved', convId: 1, serverId: 3, rev: 5, ops: [{ user: 'bob', device: 'dev-1', clientReactId: id, reactKey: 'heart', op: 'add', rev: 5 }] });
-    const view = t.reacts.view(theirs(3), db(['bob', 'heart', 1]), 5);
-    expect(rowsOf(view)).toEqual(['bob heart 1']);
-    expect(view?.pending).toBe(false);
-    // The ACK after it finds nothing to do.
-    t.reacts.event({ type: 'ack', convId: 1, items: [{ clientReactId: id, status: 'ok', rev: 5 }] });
-    expect(rowsOf(t.reacts.view(theirs(3), db(['bob', 'heart', 1]), 5))).toEqual(['bob heart 1']);
-  });
-
-  it('the +1 stays drawn until the page has read the saved rev: no dip between "event saved" and "page read"', () => {
-    const t = setup();
-    ready(t);
-    t.reacts.tap(theirs(3), heart);
-    t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
-    const [first] = t.sent[0]!.items;
-    t.reacts.event({ type: 'saved', convId: 1, serverId: 3, rev: 6, ops: [{ user: 'bob', device: 'dev-1', clientReactId: first!.clientReactId, reactKey: 'heart', op: 'add', rev: 6 }] });
-    // The page still holds the set at rev 5: the saved tap stays drawn with the other one still on its way.
-    const before = t.reacts.view(theirs(3), db(['alice', 'heart', 1]), 5);
-    expect(rowsOf(before)).toEqual(['alice heart 1', 'bob heart 2']);
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 2)]), applied: [{ msg: 3, applied: true }] });
+    await tick();
+    // The page still holds rev 4: the ACKed tap is still drawn.
+    const before = t.reacts.view(theirs(3), db(['alice', 'heart', 1]), 4);
+    expect(rowsOf(before)).toEqual(['alice heart 1', 'bob heart 1']);
     expect(before?.pending).toBe(true);
-    // The page read rev 6 (alice 1 + my first): the saved tap is the database's now, the second is still the overlay.
-    const after = t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 6);
-    expect(rowsOf(after)).toEqual(['alice heart 1', 'bob heart 2']);
-    expect(rowsOf(t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 6))).toEqual(['alice heart 1', 'bob heart 2']);
+    // The page read rev 5 (alice 1 + my one): the overlay is gone, the DB is the screen.
+    const after = t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 5);
+    expect(rowsOf(after)).toEqual(['alice heart 1', 'bob heart 1']);
+    expect(after?.pending).toBe(false);
   });
 
-  it('a saved tap whose page read never comes is not drawn for ever', () => {
+  it('a late ACK (a newer pull is in the store) draws the DB set at once', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
-    const id = t.sent[0]!.items[0]!.clientReactId;
-    t.reacts.event({ type: 'saved', convId: 1, serverId: 3, rev: 6, ops: [{ user: 'bob', device: 'dev-1', clientReactId: id, reactKey: 'heart', op: 'add', rev: 6 }] });
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(3, 1)]), applied: [{ msg: 3, applied: false }] });
+    await tick();
+    expect(t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 6)?.pending).toBe(false);
+  });
+
+  it('an ACK read that never comes is not drawn for ever', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.tap(theirs(3), heart);
+    t.clock.advance(300);
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(6, 1)]) });
+    await tick();
     expect(t.reacts.view(theirs(3), db(), 5)?.pending).toBe(true);
     t.clock.advance(6_000);
     expect(t.reacts.view(theirs(3), db(), 5)?.pending).toBe(false);
   });
 
-  it('the ACK first keeps the +1 until the saved rev reaches its rev (D1), without the op list', () => {
+  it('a rejected op removes the +1: the screen is the DB set again, and it is never sent again', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
-    const id = t.sent[0]!.items[0]!.clientReactId;
-    t.reacts.event({ type: 'ack', convId: 1, items: [{ clientReactId: id, status: 'ok', rev: 7 }] });
-    expect(t.reacts.view(theirs(3), db(['alice', 'heart', 1]), 6)?.pending).toBe(true);
-    // A getDifference page brought the message's set at rev 7 (no op): the overlay goes by the rev.
-    t.reacts.event({ type: 'saved', convId: 1, serverId: 3, rev: 7, ops: [] });
-    expect(rowsOf(t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 7))).toEqual(['alice heart 1', 'bob heart 1']);
-    expect(t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 7)?.pending).toBe(false);
-  });
-
-  it('REJECTED removes the +1: the screen is the DB set again', () => {
-    const t = setup();
-    ready(t);
-    t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
-    const id = t.sent[0]!.items[0]!.clientReactId;
-    t.reacts.event({ type: 'ack', convId: 1, items: [{ clientReactId: id, status: 'rejected', code: 'unknown_message' }] });
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [], [{ client_react_id: 'r1', code: 'unknown_message' }]) });
+    await tick();
     expect(t.reacts.view(theirs(3), undefined, undefined)).toBeUndefined();
+    t.clock.advance(120_000);
+    expect(t.sent).toHaveLength(1);
   });
 
-  it('my own message is found by its client_msg_id, before and after its ACK (F7)', () => {
+  it('my own message is found by its client_msg_id, before and after its ACK', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.tap(mine(null), heart);
     expect(rowsOf(t.reacts.view(mine(null), undefined, undefined))).toEqual(['bob heart 1']);
     t.clock.advance(300);
     expect(t.sent).toEqual([]);
     t.reacts.event({ type: 'messageAcked', clientMsgId: '1700000000001', serverId: 12 });
     t.clock.advance(300);
-    expect(t.sent).toEqual([{ convId: 1, items: [{ clientReactId: 'r1', reactKey: 'heart', op: 'add', serverId: 12 }] }]);
+    expect(t.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r1', msg: 12, op: 'add', emoji: 'heart' }] }]);
     // The same bubble is a sent row now: the same overlay.
     expect(rowsOf(t.reacts.view(mine(12), undefined, undefined))).toEqual(['bob heart 1']);
   });
 
-  it('a tap needs a place to go: no server_id and no client_msg_id of mine is refused', () => {
+  it('a tap needs a place to go: no server_id and no client_msg_id of mine is refused', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     expect(t.reacts.tap({ convId: 1, seq: null, clientMsgId: null, mine: false }, heart)).toBe(false);
     expect(t.reacts.tap(theirs(3), heart)).toBe(true);
+  });
+
+  it('what the page read is what I have: a clear of a react I do not have is not sent', async () => {
+    const t = setup();
+    await ready(t);
+    // Read at rev 4: I have heart, not wow.
+    t.reacts.view(theirs(3), db(['bob', 'heart', 1]), 4);
+    t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'clear' });
+    t.reacts.tap(theirs(3), { reactKey: 'heart', op: 'clear' });
+    t.clock.advance(300);
+    expect(t.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart' }] }]);
+  });
+
+  it('an older read does not replace what a newer ACK said I have', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.tap(theirs(3), heart);
+    t.clock.advance(300);
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 1)]) });
+    await tick();
+    t.reacts.view(theirs(3), db(), 4); // the page still holds rev 4 (no reaction of mine)
+    t.reacts.tap(theirs(3), { reactKey: 'heart', op: 'clear' });
+    t.clock.advance(300);
+    expect(t.sent.at(-1)!.ops).toEqual([{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart' }]);
   });
 });
 
 describe('the lane on the Page: REACT batches, ACK order, connection', () => {
-  it('sends within 300 ms as one batch in tap order, with the wire fields', () => {
+  it('sends within 300 ms as one batch in tap order, with the wire fields', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
+    t.reacts.view(theirs(3), db(['bob', 'heart', 1]), 1);
     t.reacts.tap(theirs(3), heart);
     t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add', effect: 'big' });
-    t.reacts.tap(theirs(3), { reactKey: null, op: 'clear' });
+    t.reacts.tap(theirs(3), { reactKey: 'like', op: 'add' });
     t.clock.advance(299);
     expect(t.sent).toEqual([]);
     t.clock.advance(1);
-    expect(t.sent).toEqual([{ convId: 1, items: [
-      { clientReactId: 'r1', reactKey: 'heart', op: 'add', serverId: 3 },
-      { clientReactId: 'r2', reactKey: 'wow', op: 'add', effect: 'big', serverId: 3 },
-      { clientReactId: 'r3', reactKey: null, op: 'clear', serverId: 3 },
+    expect(t.sent).toEqual([{ convId: 1, ops: [
+      { client_react_id: 'r1', msg: 3, op: 'add', emoji: 'heart' },
+      { client_react_id: 'r2', msg: 3, op: 'add', emoji: 'wow', effect: 'big' },
+      { client_react_id: 'r3', msg: 3, op: 'add', emoji: 'like' },
     ] }]);
   });
 
-  it('waits for caughtUp: a tap while syncing is saved to pending_reacts and goes after it', () => {
+  it('a tap while offline is saved to pending_reacts and goes out after the reconnect: pull first, then the batch', async () => {
     const t = setup();
     t.reacts.identity({ user: 'bob', device: 'dev-1' });
-    t.reacts.connection('syncing');
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
     expect(t.sent).toEqual([]);
     expect(JSON.parse((t.storage as ReturnType<typeof memoryStorage>).data.get(KEY)!)).toHaveLength(1);
-    t.reacts.event({ type: 'caughtUp' });
+    t.reacts.connection('online');
+    await tick();
+    expect(t.pulls).toEqual(['pull']);
     expect(t.sent).toHaveLength(1);
   });
 
-  it('a window opened after the chat caught up (status online) sends without waiting for another caughtUp', () => {
+  it('a window opened after the chat caught up (status online) sends once its start pull is done', async () => {
     const t = setup();
     t.reacts.identity({ user: 'bob', device: 'dev-1' });
     t.reacts.connection('online');
+    await tick();
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
     expect(t.sent).toHaveLength(1);
   });
 
-  it('offline parks the tap with its id; the reconnect resends it after caughtUp', () => {
+  it('a batch in flight when the socket drops is resent with the same ids after the reconnect, after a pull', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
+    await tick();
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
     t.reacts.connection('offline');
-    t.reacts.connection('syncing');
     t.clock.advance(60_000);
     expect(t.sent).toHaveLength(1);
-    t.reacts.event({ type: 'caughtUp' });
-    expect(t.sent.map((s) => s.items.map((i) => i.clientReactId))).toEqual([['r1'], ['r1']]);
+    t.reacts.connection('syncing');
+    await tick();
+    expect(t.pulls).toHaveLength(2);
+    expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r1']]);
+    expect(t.sent[1]).toEqual(t.sent[0]);
   });
 
-  it('a repeated online status does not make the lane wait for another caughtUp', () => {
+  it('a repeated online status does not pull or resend again', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.connection('online');
     t.reacts.connection('online');
+    t.reacts.event({ type: 'caughtUp' });
+    await tick();
+    expect(t.pulls).toHaveLength(1);
+  });
+
+  it('a REACT batch has no cap: 30 taps go out as one', async () => {
+    const t = setup();
+    await ready(t);
+    for (let i = 0; i < 30; i++) t.reacts.tap(theirs(3), { reactKey: `e${i}`, op: 'add' });
+    t.clock.advance(300);
+    expect(t.sent.map((s) => s.ops.length)).toEqual([30]);
+  });
+
+  it('an ACK for the batch lets the next one go', async () => {
+    const t = setup();
+    await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
+    t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add' });
+    t.clock.advance(300);
     expect(t.sent).toHaveLength(1);
-  });
-
-  it('a REACT batch of 16 taps goes out as 12 and then 4', () => {
-    const t = setup();
-    ready(t);
-    for (let i = 0; i < 16; i++) t.reacts.tap(theirs(3), heart);
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 1)]) });
+    await tick();
     t.clock.advance(300);
-    expect(t.sent.map((s) => s.items.length)).toEqual([12]);
-    t.reacts.event({ type: 'ack', convId: 1, items: t.sent[0]!.items.map((i) => ({ clientReactId: i.clientReactId, status: 'ok' as const, rev: 5 })) });
-    t.clock.advance(300);
-    expect(t.sent.map((s) => s.items.length)).toEqual([12, 4]);
+    expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r2']]);
   });
 });
 
-describe('restart (A8) and logout (G2)', () => {
-  it('after a restart the kept taps show "sending…" and no +1, then resend with the same ids after caughtUp', () => {
+describe('restart and logout', () => {
+  it('after a restart the kept ops show "sending…" and no +1, then go out with the same ids after the pull', async () => {
     const storage = memoryStorage();
     const first = setup(storage);
-    ready(first);
+    await ready(first);
     first.reacts.tap(theirs(3), heart);
-    first.reacts.tap(theirs(3), heart);
+    first.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add', effect: 'big' });
     first.clock.advance(300);
-    expect(first.sent[0]!.items.map((i) => i.clientReactId)).toEqual(['r1', 'r2']);
+    expect(first.sent[0]!.ops.map((o) => o.client_react_id)).toEqual(['r1', 'r2']);
 
     const again = setup(storage);
     again.reacts.identity({ user: 'bob', device: 'dev-1' });
@@ -279,35 +307,34 @@ describe('restart (A8) and logout (G2)', () => {
     const view = again.reacts.view(theirs(3), db(['alice', 'heart', 1]), 4);
     expect(rowsOf(view)).toEqual(['alice heart 1']);
     expect(view).toMatchObject({ pending: false, sending: true });
-    again.clock.advance(60_000);
-    expect(again.sent).toEqual([]);
-    again.reacts.event({ type: 'caughtUp' });
-    expect(again.sent.map((s) => s.items.map((i) => i.clientReactId))).toEqual([['r1', 'r2']]);
+    await tick();
+    expect(again.pulls).toEqual(['pull']);
+    expect(again.sent).toEqual([{ convId: 1, ops: first.sent[0]!.ops }]);
   });
 
-  it('a kept tap on my own message that got its server_id meanwhile is found when the page holds the row (F7)', () => {
+  it('a kept op on my own message that got its server_id meanwhile goes out when the page holds the row', async () => {
     const storage = memoryStorage();
     const first = setup(storage);
-    ready(first);
+    await ready(first);
     first.reacts.tap(mine(null), heart);
     first.clock.advance(300);
     expect(first.sent).toEqual([]);
 
     const again = setup(storage);
     again.reacts.identity({ user: 'bob', device: 'dev-1' });
-    again.reacts.connection('syncing');
-    again.reacts.event({ type: 'caughtUp' });
+    again.reacts.connection('online');
+    await tick();
     again.clock.advance(300);
     expect(again.sent).toEqual([]);
     // The message list loads: my row is sent now, with its client_msg_id and server_id.
     again.reacts.observe([mine(12)]);
     again.clock.advance(300);
-    expect(again.sent).toEqual([{ convId: 1, items: [{ clientReactId: 'r1', reactKey: 'heart', op: 'add', serverId: 12 }] }]);
+    expect(again.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r1', msg: 12, op: 'add', emoji: 'heart' }] }]);
   });
 
-  it('logout clears pending_reacts and stops the lane (G2)', () => {
+  it('logout clears pending_reacts and stops the lane', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
     const data = (t.storage as ReturnType<typeof memoryStorage>).data;
@@ -320,7 +347,7 @@ describe('restart (A8) and logout (G2)', () => {
     expect(t.sent).toHaveLength(1);
   });
 
-  it('another account on the same browser has its own key, and signing in as it clears nothing of the first', () => {
+  it('another account on the same browser has its own key, and signing in as it clears nothing of the first', async () => {
     const storage = memoryStorage();
     const t = setup(storage);
     t.reacts.identity({ user: 'bob', device: 'dev-1' });
@@ -334,9 +361,9 @@ describe('restart (A8) and logout (G2)', () => {
     expect(storage.data.has(pendingReactsKey('carol', 'dev-2'))).toBe(false);
   });
 
-  it('works without localStorage: taps still send', () => {
+  it('works without localStorage: taps still send', async () => {
     const t = setup(null);
-    ready(t);
+    await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(300);
     expect(t.sent).toHaveLength(1);
@@ -349,9 +376,9 @@ describe('the author\'s pill (spec 5.6): unplayed comes from saved events, live 
     ops: [{ user, device: 'x', clientReactId: `c${rev}`, reactKey, op, rev, ...(effect && { effect }) }],
   });
 
-  it('another member\'s add is the unplayed tap, with its effect; markPlayed clears it and tells the device', () => {
+  it('another member\'s add is the unplayed tap, with its effect; markPlayed clears it and tells the device', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.event(saved(5, 'alice', 'heart', 'add', 'big'));
     expect(t.reacts.view(mine(3), db(['alice', 'heart', 1]), 5)?.unplayed).toEqual({ reactKey: 'heart', rev: 5, effect: 'big' });
     t.reacts.played(1, 3, 5);
@@ -359,9 +386,9 @@ describe('the author\'s pill (spec 5.6): unplayed comes from saved events, live 
     expect(t.played).toEqual([[1, 3, 5]]);
   });
 
-  it('my own taps (any device) and clears are never unplayed; the newest tap wins', () => {
+  it('my own taps (any device) and clears are never unplayed; the newest tap wins', async () => {
     const t = setup();
-    ready(t);
+    await ready(t);
     t.reacts.event(saved(5, 'bob', 'heart'));
     t.reacts.event(saved(6, 'alice', null, 'clear'));
     expect(t.reacts.view(mine(3), db(), 6)?.unplayed).toBeUndefined();
@@ -395,7 +422,7 @@ describe('the receiver on the Page (spec 6.6): state events, seen, read', () => 
     return { reacts, reads, played, notified, setActive: (v: boolean) => { active = v; } };
   }
 
-  it('an unread reaction draws with its rev; the pill seen is C4 → C5 → C6: the play is remembered and READ goes out once', () => {
+  it('an unread reaction draws with its rev; the pill seen is C4 → C5 → C6: the play is remembered and READ goes out once', async () => {
     const t = receiver();
     t.reacts.event(saved(5, 'alice'));
     t.reacts.event(state(true, 5));
@@ -410,7 +437,7 @@ describe('the receiver on the Page (spec 6.6): state events, seen, read', () => 
     expect(t.reads).toHaveLength(1);
   });
 
-  it('read on another device: state unread false drops the animation this Page held, and nothing is sent', () => {
+  it('read on another device: state unread false drops the animation this Page held, and nothing is sent', async () => {
     const t = receiver({ active: false });
     t.reacts.event(saved(5, 'alice'));
     t.reacts.event(state(true, 5));
@@ -421,7 +448,7 @@ describe('the receiver on the Page (spec 6.6): state events, seen, read', () => 
     expect(t.played).toEqual([]);
   });
 
-  it('a pill in view while the window is away stays unread until the window is back and the chat is shown', () => {
+  it('a pill in view while the window is away stays unread until the window is back and the chat is shown', async () => {
     const t = receiver({ active: false });
     t.reacts.event(state(true, 5));
     expect(t.reacts.attention.seen(1, 3)).toBe(false);
@@ -430,7 +457,7 @@ describe('the receiver on the Page (spec 6.6): state events, seen, read', () => 
     expect(t.reads).toEqual([[1, [{ serverId: 3, rev: 5 }]]]);
   });
 
-  it('Mark all read: READ for the chat, no animation; a tapped notification asks to show the chat', () => {
+  it('Mark all read: READ for the chat, no animation; a tapped notification asks to show the chat', async () => {
     const t = receiver({ active: false });
     t.reacts.event(saved(5, 'alice'));
     t.reacts.event(state(true, 5));
@@ -446,7 +473,7 @@ describe('the receiver on the Page (spec 6.6): state events, seen, read', () => 
     expect(t.reads.at(-1)).toEqual([1, [{ serverId: 3, rev: 6 }]]);
   });
 
-  it('signing out forgets what was unread', () => {
+  it('signing out forgets what was unread', async () => {
     const t = receiver();
     t.reacts.event(state(true, 5));
     t.reacts.identity(null);

@@ -919,11 +919,16 @@ describe('engine: react updates (spec §6.5, §8.8, F8)', () => {
   });
 });
 
-describe('engine: REACT relay (v1/4, §6.5)', () => {
-  it('engine relays REACT batch and its ACK unchanged', () => {
+describe('engine: REACT relay (v10)', () => {
+  const ops = [
+    { client_react_id: 'r1', msg: 3, op: 'add' as const, emoji: 'heart', effect: 'big' as const },
+    { client_react_id: 'r2', msg: 3, op: 'add' as const, emoji: 'heart' },
+  ];
+  const okAck = { conv: 1, ids: ['r1', 'r2'], status: 'OK' as const, msgs: [{ msg: 3, rev: 7, counts: { heart: 2 }, mine: ['heart'] }], rejected: [{ client_react_id: 'r2', code: 'limit' }] };
+
+  function rig(extra: { applyReactState?: (conv: number, msgs: { msg: number; rev: number; counts: Record<string, number>; mine: string[] }[]) => Promise<{ serverId: number }[]> } = {}) {
     const lane: unknown[] = [];
     const t = setup();
-    // setup() has no react sink: build one by hand with the same deps shape.
     const sent: ChatCommand[] = [];
     const engine = createChatEngine({
       user: 'bob', send: (c) => sent.push(c), persistState: () => Promise.resolve(true), changed: () => undefined, phase: () => undefined,
@@ -931,20 +936,61 @@ describe('engine: REACT relay (v1/4, §6.5)', () => {
       difference: () => ({ getDifference: () => new Promise(() => undefined), reset: () => undefined }),
       saveServerOffset: () => Promise.resolve(), sessionEnded: () => undefined, tooFar: () => undefined,
       react: (e) => lane.push(e),
+      ...extra,
     });
-    const items = [
-      { clientReactId: 'r1', reactKey: 'heart', op: 'add' as const, effect: 'big' as const, serverId: 3 },
-      { clientReactId: 'r2', reactKey: 'heart', op: 'add' as const, serverId: 3 },
-    ];
-    expect(engine.sendReacts(1, items)).toBe(false); // no socket: the lane's timer resends
-    engine.onConnected();
-    expect(engine.sendReacts(1, items)).toBe(true);
-    expect(sent).toEqual([{ type: 'react', convId: 1, items }]);
-    const ack = { type: 'reactAck' as const, convId: 1, items: [{ clientReactId: 'r1', status: 'ok' as const, rev: 7 }, { clientReactId: 'r2', status: 'rejected' as const, code: 'recalled' }] };
-    engine.handle(ack);
-    expect(lane).toEqual([{ type: 'ack', convId: 1, items: ack.items }]);
-    engine.handle({ type: 'reactAck', convId: 1, items: [], status: 'rate_limited', retryAfterMs: 500 });
-    expect(lane[1]).toEqual({ type: 'ack', convId: 1, items: [], status: 'rate_limited', retryAfterMs: 500 });
+    return { engine, sent, lane };
+  }
+
+  it('relays the REACT batch as it is, once the socket is up', () => {
+    const t = rig();
+    expect(t.engine.sendReacts(1, ops)).toBe(false); // no socket: the lane resends
+    t.engine.onConnected();
+    expect(t.engine.sendReacts(1, ops)).toBe(true);
+    expect(t.sent).toEqual([{ type: 'react', convId: 1, ops }]);
+  });
+
+  it('an OK ack puts the counts into the store first, then the lane hears it with what was applied', async () => {
+    const calls: unknown[] = [];
+    const t = rig({ applyReactState: async (conv, msgs) => { calls.push([conv, msgs]); return [{ serverId: 3 }]; } });
+    t.engine.handle({ type: 'reactAck', ack: okAck });
+    expect(t.lane).toEqual([]); // not before the store has it
+    await flush();
+    expect(calls).toEqual([[1, okAck.msgs]]);
+    expect(t.lane).toEqual([{ type: 'ack', ack: okAck, applied: [{ msg: 3, applied: true }] }]);
+  });
+
+  it('a message the store kept nothing for (an older rev) is reported as not applied', async () => {
+    const t = rig({ applyReactState: async () => [] });
+    t.engine.handle({ type: 'reactAck', ack: okAck });
+    await flush();
+    expect(t.lane).toEqual([{ type: 'ack', ack: okAck, applied: [{ msg: 3, applied: false }] }]);
+  });
+
+  it('a store write that fails is not relayed: the lane resends and the server answers again', async () => {
+    const t = rig({ applyReactState: async () => { throw new Error('disk'); } });
+    t.engine.handle({ type: 'reactAck', ack: okAck });
+    await flush();
+    expect(t.lane).toEqual([]);
+  });
+
+  it('RATE_LIMITED and RETRY are relayed as they came, with no store write', async () => {
+    const calls: unknown[] = [];
+    const t = rig({ applyReactState: async (...a) => { calls.push(a); return []; } });
+    t.engine.handle({ type: 'reactAck', ack: { conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 500 } });
+    t.engine.handle({ type: 'reactAck', ack: { conv: 1, ids: ['r1'], status: 'RETRY' } });
+    await flush();
+    expect(calls).toEqual([]);
+    expect(t.lane).toEqual([
+      { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 500 } },
+      { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'RETRY' } },
+    ]);
+  });
+
+  it('with no store hook an OK ack is relayed with no verdict (the lane reads that as applied)', async () => {
+    const t = rig();
+    t.engine.handle({ type: 'reactAck', ack: okAck });
+    await flush();
+    expect(t.lane).toEqual([{ type: 'ack', ack: okAck }]);
   });
 });
 
@@ -967,7 +1013,7 @@ describe('engine: receiver state and REACT_READ (v1/5, spec 6.6)', () => {
       markReactRead: async (c, s, r) => { reads.push([c, s, r]); order.push('write'); return { convId: c, serverId: s, rev: r, read: true, unread: false }; },
       unreadReacts: async () => opts.unread ?? [],
     });
-    return { engine, clock, sent, page, applied, reads, order, frames: () => sent.filter((c) => c.type === 'reactRead') };
+    return { engine, clock, sent, page, applied, reads, order };
   }
   const reactUpd = (pts: number, serverId: number, rev: number, user = 'alice', effect?: 'big'): Update => ({
     pts, ptsCount: 1, kind: 'react', convId: 1, serverId,
@@ -998,73 +1044,35 @@ describe('engine: receiver state and REACT_READ (v1/5, spec 6.6)', () => {
     expect(t.applied[0]!.reactReads).toEqual([{ convId: 1, serverId: 4, rev: 7 }]);
     expect(t.applied[0]!.pts).toBe(1);
     expect(t.page).toEqual([{ type: 'state', convId: 1, serverId: 4, unread: false, rev: 7 }]);
-    expect(t.frames()).toEqual([]); // never sent again from this device
+    expect(t.sent).toEqual([]); // nothing goes to the server
   });
 
-  it('REACT_READ is written locally at once, then batched: many reads inside 100 ms leave in one frame', async () => {
+  it('the seen marker is written locally at once and nothing goes to the server (v10: REACT_READ is reserved)', async () => {
     const t = rig();
     t.engine.onConnected();
     for (let s = 1; s <= 3; s++) await t.engine.reactRead(1, s, 5);
     expect(t.order).toEqual(['write', 'write', 'write']);
-    expect(t.frames()).toEqual([]);
-    t.clock.advance(100);
-    expect(t.frames()).toEqual([{ type: 'reactRead', items: [{ convId: 1, serverId: 1, rev: 5 }, { convId: 1, serverId: 2, rev: 5 }, { convId: 1, serverId: 3, rev: 5 }] }]);
+    t.clock.advance(1_000);
+    expect(t.sent).toEqual([]);
+    expect(t.reads).toEqual([[1, 1, 5], [1, 2, 5], [1, 3, 5]]);
     expect(t.page).toEqual([1, 2, 3].map((s) => ({ type: 'state', convId: 1, serverId: s, unread: false, rev: 5 })));
   });
 
-  it('REACT_READ is at most 50 per frame', async () => {
-    const t = rig();
-    t.engine.onConnected();
-    for (let s = 1; s <= 60; s++) await t.engine.reactRead(1, s, 1);
-    t.clock.advance(100);
-    t.clock.advance(100);
-    expect(t.frames().map((c) => (c as { items: unknown[] }).items.length)).toEqual([50, 10]);
-  });
-
-  it('READ sent once: an answered one is not sent again after a reconnect, an unanswered one is (and nothing is written twice)', async () => {
-    const t = rig();
-    t.engine.onConnected();
-    await t.engine.reactRead(1, 1, 5);
-    await t.engine.reactRead(1, 2, 5);
-    t.clock.advance(100);
-    expect(t.frames()).toHaveLength(1);
-    t.engine.handle({ type: 'reactReadAck', items: [{ convId: 1, serverId: 1, pts: 0, ptsCount: 0 }] });
-    t.engine.onDisconnected();
-    t.engine.onConnected();
-    t.clock.advance(100);
-    expect(t.frames().at(-1)).toEqual({ type: 'reactRead', items: [{ convId: 1, serverId: 2, rev: 5 }] });
-    expect(t.frames()).toHaveLength(2);
-    expect(t.reads).toEqual([[1, 1, 5], [1, 2, 5]]); // the retry only transmits: the seen rev is already saved
-  });
-
-  it('a READ made offline goes out on reconnect', async () => {
+  it('a marker made offline is written too', async () => {
     const t = rig();
     await t.engine.reactRead(1, 9, 3);
     expect(t.reads).toEqual([[1, 9, 3]]);
     t.engine.onConnected();
-    t.clock.advance(100);
-    expect(t.frames()).toEqual([{ type: 'reactRead', items: [{ convId: 1, serverId: 9, rev: 3 }] }]);
+    t.clock.advance(1_000);
+    expect(t.sent).toEqual([]);
   });
 
-  it('READ_ACK react: the item\'s react_read update enters the pts queue like an ACK (no hole)', async () => {
-    const t = rig({ apply: async () => [] });
-    t.engine.onConnected();
-    await t.engine.reactRead(1, 4, 7);
-    t.clock.advance(100);
-    t.engine.handle({ type: 'reactReadAck', items: [{ convId: 1, serverId: 4, pts: 1, ptsCount: 1 }] });
-    await flush();
-    expect(t.applied).toHaveLength(1);
-    expect(t.applied[0]!.pts).toBe(1);
-    expect(t.applied[0]!.reactReads).toEqual([{ convId: 1, serverId: 4, rev: 7 }]);
-  });
-
-  it('mark all read sends REACT_READ for each unread message in the chat, with the rev to read', async () => {
+  it('mark all read writes the marker for each unread message in the chat, with the rev to read', async () => {
     const t = rig({ unread: [{ serverId: 2, rev: 4 }, { serverId: 5, rev: 9 }] });
     t.engine.onConnected();
     expect(await t.engine.reactReadChat(1)).toBe(2);
-    t.clock.advance(100);
     expect(t.reads).toEqual([[1, 2, 4], [1, 5, 9]]);
-    expect(t.frames()).toEqual([{ type: 'reactRead', items: [{ convId: 1, serverId: 2, rev: 4 }, { convId: 1, serverId: 5, rev: 9 }] }]);
+    expect(t.sent).toEqual([]);
   });
 });
 

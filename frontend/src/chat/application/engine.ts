@@ -1,7 +1,6 @@
 import type { ConvState, ReactSaved, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatEvent, ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, Receipt } from './chat-engine';
-import { reactReadsOf, reactSetsOf, reactsSavedOf, reactStatesOf } from './react-apply';
-import { createReactReadQueue } from './react-read-queue';
+import { applyReactAck, reactReadsOf, reactSetsOf, reactsSavedOf, reactStatesOf } from './react-apply';
 import { createReceipts } from './receipts';
 import { createInboundQueue, type InboundQueue, type Update } from './inbound-queue';
 import { isStorageFull, StorageFull, toUnsentRow, type OutboxEntry } from './persistence';
@@ -78,17 +77,6 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     changed: (convId) => { if (isCurrent()) deps.changed(convId); },
     schedule,
   }, deps.user, initial?.receipts ?? []);
-  // v9 (R6): the reactions of my messages I have read, batched (100 ms, ≤ 50) and sent again after a reconnect until answered.
-  // `readRevs` remembers the rev of each, to tell the inbound queue what the READ_ACK's `react_read` update carries.
-  const readRevs = new Map<string, number>();
-  const reactReads = createReactReadQueue({
-    send: (items) => {
-      if (!connected || stopped || !isCurrent()) return false;
-      deps.send({ type: 'reactRead', items });
-      return true;
-    },
-    schedule,
-  });
   // Chats where a stored message from someone else sits above synced_id (a hole below it): DELIVERED waits for the fill.
   const waitingDelivered = new Map<number, number>();
   let connected = false;
@@ -481,19 +469,20 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   }
 
   /**
-   * READ_ACK `react` (v9): each item says where its `react_read` update landed in MY log. It is answered (never sent again) and its
-   * update enters the inbound queue like an ACK, so the pts has no hole. pts 0: the server wrote nothing (dropped item).
+   * REACT_ACK_BATCH (v10): an OK answer puts its message states into the store first (rev rule, one tx), then the Page's lane
+   * hears the ACK with what was applied. Nothing is relayed when the write fails: the lane gets no ACK, resends the same batch and
+   * the server answers it again with the current state. Everything else (RATE_LIMITED, RETRY) is relayed as it came.
    */
-  function takeReactReadAck(event: Extract<ChatEvent, { type: 'reactReadAck' }>) {
-    if (!isCurrent() || stopped) return;
-    reactReads.answered(event.items);
-    const updates: Update[] = [];
-    for (const i of event.items) {
-      const rev = readRevs.get(`${i.convId}:${i.serverId}`) ?? 0;
-      if (i.pts <= 0 || i.ptsCount <= 0 || i.pts <= queue.pts || rev <= 0) continue;
-      updates.push({ pts: i.pts, ptsCount: i.ptsCount, kind: 'react_read', convId: i.convId, serverId: i.serverId, reactRead: { serverId: i.serverId, rev } });
+  async function takeReactAck(ack: Extract<ChatEvent, { type: 'reactAck' }>['ack']) {
+    let applied: { msg: number; applied: boolean }[] | undefined;
+    if (ack.status === 'OK' && deps.applyReactState) {
+      try {
+        applied = await applyReactAck({ applyReactState: deps.applyReactState }, ack);
+      } catch {
+        return;
+      }
     }
-    if (updates.length > 0) void queue.push(updates);
+    if (isCurrent() && !stopped) deps.react?.({ type: 'ack', ack, ...(applied && { applied }) });
   }
 
   function scheduleAckRefresh() {
@@ -573,14 +562,12 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       everConnected = true;
       // New and already-caught-up rows go now (same ids: dedupe makes the resend safe); recovered ones wait (D3).
       sendQueue.online();
-      reactReads.online();
       scheduleAckRefresh();
     },
 
     onDisconnected() {
       connected = false;
       sendQueue.offline();
-      reactReads.offline();
       cancelAckTimer();
       receipts.offline();
       idleTimer?.();
@@ -610,15 +597,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         case 'readAck':
           takeReadAck(event);
           return;
-        case 'reactReadAck':
-          takeReactReadAck(event);
-          return;
         case 'ackBatch':
           takeBatchAck(event);
           return;
         case 'reactAck':
-          // Relayed as it came: the lane owns pending_reacts and the +1 overlay; nothing is saved here (§6.5).
-          if (isCurrent() && !stopped) deps.react?.({ type: 'ack', convId: event.convId, items: event.items, ...(event.status && { status: event.status }), ...(event.retryAfterMs !== undefined && { retryAfterMs: event.retryAfterMs }) });
+          void takeReactAck(event.ack);
           return;
         default:
           return;
@@ -745,9 +728,9 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       try { return await promise; } finally { hashSaves.delete(clientMsgId); }
     },
 
-    sendReacts(convId, items) {
+    sendReacts(convId, ops) {
       if (!connected || stopped || !isCurrent()) return false;
-      deps.send({ type: 'react', convId, items });
+      deps.send({ type: 'react', convId, ops });
       return true;
     },
 
@@ -761,10 +744,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         return false;
       }
       if (!isCurrent() || stopped) return false;
-      readRevs.set(`${convId}:${serverId}`, Math.max(rev, readRevs.get(`${convId}:${serverId}`) ?? 0));
       if (saved?.unread !== undefined) deps.react?.({ type: 'state', convId, serverId, unread: saved.unread, rev });
       deps.changed(convId);
-      reactReads.add({ convId, serverId, rev });
       return true;
     },
 

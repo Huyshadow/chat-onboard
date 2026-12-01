@@ -54,9 +54,13 @@ const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}
 /** Where a tap on `message()` goes: the page's lane takes the tap (what it does with it is page-reacts.test.ts). */
 const TARGET = { convId: 2, seq: 1, clientMsgId: null, mine: false };
 
-function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts']) {
+/** `live`: the lane's timers run (on the test's fake timers), so a tap is flushed into a batch in flight. */
+function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false) {
   const controlsAct = vi.fn(async () => true);
-  const lane = createPageReacts({ storage: null, transmit: () => undefined, schedule: () => () => undefined, now: () => 0, newId: () => 'r1' });
+  const lane = createPageReacts({
+    storage: null, transmit: () => undefined, now: () => 0, newId: () => 'r1',
+    schedule: live ? (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); } : () => () => undefined,
+  });
   lane.identity({ user: 'alice', device: 'd1' });
   lane.connection('online');
   const tap = vi.spyOn(lane, 'tap');
@@ -597,10 +601,12 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
     expect(smallOnPill()).toHaveLength(0);
   });
 
-  it('A3 not undone on REJECTED: the +1 goes, the play that was started keeps going', () => {
+  it('A3 not undone on REJECTED: the +1 goes, the play that was started keeps going', async () => {
     vi.useFakeTimers();
     withFiles();
-    const { lane, tap } = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })]);
+    const { lane, tap } = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })], undefined, true);
+    // The lane's start (its pull) is a few microtasks; the tap goes out in a batch after the 300 ms flush.
+    await vi.advanceTimersByTimeAsync(0);
     fireEvent.doubleClick(bubble());
     const heart = heartChoice();
     fireEvent.pointerDown(heart);
@@ -609,7 +615,11 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
     expect(tap).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('react-total').textContent).toBe('2');
     const play = smallOnPill()[0]!;
-    actReact(() => { lane.event({ type: 'ack', convId: 2, items: [{ clientReactId: 'r1', status: 'rejected', code: 'unknown_message' }] }); });
+    await vi.advanceTimersByTimeAsync(300);
+    await actReact(async () => {
+      lane.event({ type: 'ack', ack: { conv: 2, ids: ['r1'], status: 'OK', msgs: [], rejected: [{ client_react_id: 'r1', code: 'unknown_message' }] } });
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(screen.getByTestId('react-total').textContent).toBe('1');
     expect(play.stop).not.toHaveBeenCalled();
     expect(smallOnPill()).toHaveLength(1);
@@ -617,7 +627,7 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
 
   it('A8 shows sending… and no +1', () => {
     const storage = new Map<string, string>();
-    storage.set('pending_reacts:alice:d1', JSON.stringify([{ clientReactId: 'k1', convId: 2, serverId: 1, reactKey: 'heart', op: 'add', at: 0 }]));
+    storage.set('pending_reacts:alice:d1', JSON.stringify([{ clientReactId: 'k1', conv: 2, serverId: 1, emoji: 'heart', op: 'add', at: 0, seq: 1 }]));
     const lane = createPageReacts({
       storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v), removeItem: (k) => void storage.delete(k) },
       transmit: () => undefined, schedule: () => () => undefined, now: () => 0, newId: () => 'r1',

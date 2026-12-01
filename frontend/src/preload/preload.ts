@@ -163,7 +163,7 @@ const desktop: DesktopApi = {
     markRead: (convId) => chatCall(chatMarkRead, { convId }),
     receipts: (convId) => chatCall(chatReceipts, { convId }),
     history: ({ convId, older, beforeSeq }) => chatCall(chatHistory, { convId, older, ...(beforeSeq !== undefined && { beforeSeq }) }),
-    reactBatch: ({ convId, items }) => chatCall(chatReactBatch, { convId, items }),
+    reactBatch: ({ convId, ops }) => chatCall(chatReactBatch, { convId, ops }),
     reactRead: ({ convId, items }) => chatCall(chatReactRead, { convId, ...(items && { items }) }),
     markReactionPlayed: ({ convId, seq, rev }) => chatCall(chatMarkReactionPlayed, { convId, seq, rev }),
     reactUpload: (pick) => chatCall(chatReactUpload, pick),
