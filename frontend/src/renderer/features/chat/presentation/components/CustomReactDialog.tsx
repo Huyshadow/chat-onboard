@@ -1,17 +1,17 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { MAX_REACT_BYTES } from '@shared/limits';
 import { renderLottieStill } from '@renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
+import { renderSvgStill } from '@renderer/features/chat/adapters/reaction-anim/svg-still';
 
-/** What a custom react is made from: PNG, GIF or Lottie JSON (spec §6.5), at most 10 MB. */
-export const CUSTOM_REACT_ACCEPT = 'image/png,image/gif,application/json,.png,.gif,.json';
+/** What a custom react is made from: SVG or Lottie JSON (the user decided 1 Dec), at most 10 MB. */
+export const CUSTOM_REACT_ACCEPT = 'image/svg+xml,application/json,.svg,.json';
 
-export type CustomReactKind = 'png' | 'gif' | 'lottie';
+export type CustomReactKind = 'svg' | 'lottie';
 
 /** The kind by type or extension; anything else is not offered (the lane checks the bytes again). */
 export function customReactKind(file: { name: string; type: string }): CustomReactKind | null {
   const name = file.name.toLowerCase();
-  if (file.type === 'image/png' || name.endsWith('.png')) return 'png';
-  if (file.type === 'image/gif' || name.endsWith('.gif')) return 'gif';
+  if (file.type === 'image/svg+xml' || name.endsWith('.svg')) return 'svg';
   if (file.type === 'application/json' || name.endsWith('.json')) return 'lottie';
   return null;
 }
@@ -21,13 +21,13 @@ const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 
 export interface CustomReactSubmit {
   file: File;
   name: string;
-  /** Lottie only: its still (frame 0) as a PNG, which the server cannot render (Ruling R4). */
+  /** Its still as a PNG (an SVG's image, a Lottie's frame 0), which the server does not render (Ruling R4). */
   still?: File;
   replacesKey?: string;
 }
 
 /**
- * Pick and name a custom react. For Lottie, render frame zero before handing the files to the upload lane.
+ * Pick and name a custom react. Its still is rendered here before the files go to the upload lane.
  */
 export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replacesKey?: string; onSubmit(s: CustomReactSubmit): void; onClose(): void }) {
   const [file, setFile] = useState<File | null>(null);
@@ -40,7 +40,7 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
   const titleId = useId();
   const kind = file ? customReactKind(file) : null;
   useEffect(() => () => renderJob.current?.abort(), []);
-  // A PNG or GIF shows itself in the zone; a Lottie has no still until upload, so it gets an icon.
+  // An SVG shows itself in the zone (an <img> runs none of its scripts); a Lottie has no still until upload, so it gets an icon.
   useEffect(() => {
     if (!file || kind === 'lottie' || typeof URL.createObjectURL !== 'function') { setPreview(null); return; }
     const url = URL.createObjectURL(file);
@@ -58,7 +58,7 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
     setError(null);
     setFile(null);
     if (!f) return;
-    if (!customReactKind(f)) return setError('Pick a PNG, GIF or Lottie JSON file.');
+    if (!customReactKind(f)) return setError('Pick an SVG or Lottie JSON file.');
     if (f.size > MAX_REACT_BYTES) return setError('The file is larger than 10 MB.');
     setFile(f);
     if (!name) setName(f.name.replace(/\.[^.]+$/, '').slice(0, 64));
@@ -73,20 +73,15 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
       return;
     }
     const upload = { file, name: label, ...(replacesKey && { replacesKey }) };
-    if (kind !== 'lottie') {
-      onSubmit(upload);
-      return;
-    }
-
     const job = new AbortController();
     renderJob.current = job;
     setRendering(true);
     setError(null);
     let still: File;
     try {
-      still = await renderLottieStill(file, job.signal);
+      still = await (kind === 'lottie' ? renderLottieStill : renderSvgStill)(file, job.signal);
     } catch {
-      if (!job.signal.aborted) setError('Could not render a preview from this Lottie file.');
+      if (!job.signal.aborted) setError(`Could not render a preview from this ${kind === 'lottie' ? 'Lottie' : 'SVG'} file.`);
       return;
     } finally {
       renderJob.current = null;
@@ -103,7 +98,7 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
           <p>{replacesKey ? 'Pick a new file for this react. Its name stays editable.' : 'It shows up under My reacts, and everyone sees it when you use it.'}</p>
         </header>
         <label className="chat-custom-react-field">
-          <span className="chat-custom-react-caption">File (PNG, GIF or Lottie JSON, up to 10 MB)</span>
+          <span className="chat-custom-react-caption">File (SVG or Lottie JSON, up to 10 MB)</span>
           <input type="file" className="chat-custom-react-input" accept={CUSTOM_REACT_ACCEPT} disabled={rendering} onChange={(e) => pick(e.target.files?.[0])} />
           <span className="chat-custom-react-drop" data-testid="react-drop" data-over={over || undefined} data-has-file={file !== null || undefined}
             onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
@@ -115,7 +110,7 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
             <span className="chat-custom-react-picked">
               {file
                 ? <><b>{file.name}</b><small>{sizeOf(file.size)} · {kind === 'lottie' ? 'Lottie' : kind?.toUpperCase()} · click to change</small></>
-                : <><b>Choose a file or drop it here</b><small>PNG, GIF or Lottie JSON</small></>}
+                : <><b>Choose a file or drop it here</b><small>SVG or Lottie JSON</small></>}
             </span>
           </span>
         </label>

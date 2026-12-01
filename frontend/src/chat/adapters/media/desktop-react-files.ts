@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_REACT_STILL_BYTES } from '@shared/limits';
-import { checkReact, sniffReact, stillPathOf } from '@chat/application/react-uploads';
+import { checkReact, isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from '@chat/application/react-uploads';
 import { SessionFailure } from '@chat/application/session';
 import type { SessionWiringDeps } from '@chat/session-wiring';
 import type { MediaClient, MediaClientOptions } from './media-api';
@@ -30,7 +30,7 @@ export function createDesktopReactFiles(deps: Deps): NonNullable<SessionWiringDe
       const { name, size, bytes, still, replacesKey } = pick;
       let head = bytes.subarray(0, 16);
       const kind = sniffReact(head);
-      if (kind === 'lottie' && (!still || still.byteLength > MAX_REACT_STILL_BYTES || sniffReact(still.subarray(0, 16)) !== 'png')) {
+      if (kind !== null && (!still || still.byteLength > MAX_REACT_STILL_BYTES || !isPngHead(still))) {
         head = new Uint8Array();
       }
       const metadata = { name, size, head, ...(replacesKey !== undefined && { replacesKey }) };
@@ -41,7 +41,7 @@ export function createDesktopReactFiles(deps: Deps): NonNullable<SessionWiringDe
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       try {
         await fs.writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 });
-        if (kind === 'lottie' && still) await fs.writeFile(stillPathOf(filePath), still, { flag: 'wx', mode: 0o600 });
+        if (still) await fs.writeFile(stillPathOf(filePath), still, { flag: 'wx', mode: 0o600 });
       } catch (err) {
         await discard({ filePath }).catch(() => undefined);
         throw err;
@@ -55,22 +55,20 @@ export function createDesktopReactFiles(deps: Deps): NonNullable<SessionWiringDe
       const file = row.filePath;
       if (!file || !identity.reactUploadDir || path.dirname(file) !== identity.reactUploadDir) throw new Error('Invalid kept react file');
       const api = deps.makeMedia({ base, user: identity.user, device: identity.device, token: deps.getToken, signal });
-      const send = async (filename: string, sha256: string) => {
+      const send = async (filename: string, sha256: string, still: boolean) => {
         const size = (await fs.stat(filename)).size;
         const { bytes } = await readChunk(filename, { index: 0, start: 0, end: Math.min(16, size) });
         const kind = sniffReact(bytes);
-        if (!kind) throw new Error('Invalid kept react format');
-        const mime = kind === 'png' ? 'image/png' : kind === 'gif' ? 'image/gif' : 'application/json';
+        if (still ? !isPngHead(bytes) : !kind) throw new Error('Invalid kept react format');
         const { mediaId } = await deps.upload({
-          file: { size, sha256, mime, name: `react.${kind === 'lottie' ? 'json' : kind}`, purpose: 'react' },
+          file: { size, sha256, mime: kind && !still ? REACT_MIME[kind] : 'image/png', name: kind && !still ? `react.${REACT_EXT[kind]}` : 'still.png', purpose: 'react' },
           api, read: (range) => readChunk(filename, range), signal,
         });
-        return { mediaId, kind };
+        return mediaId;
       };
-      const { mediaId, kind } = await send(file, row.sha256);
-      if (kind !== 'lottie') return { mediaId };
+      const mediaId = await send(file, row.sha256, false);
       const still = stillPathOf(file);
-      return { mediaId, stillMediaId: (await send(still, await deps.hash(still))).mediaId };
+      return { mediaId, stillMediaId: await send(still, await deps.hash(still), true) };
     },
 
     async saveStill(identity, mediaId, bytes) {

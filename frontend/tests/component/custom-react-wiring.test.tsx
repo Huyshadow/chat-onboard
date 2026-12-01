@@ -3,7 +3,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import type { ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
+import { renderSvgStill } from '../../src/renderer/features/chat/adapters/reaction-anim/svg-still';
 
+vi.mock('../../src/renderer/features/chat/adapters/reaction-anim/svg-still', () => ({ renderSvgStill: vi.fn() }));
 afterEach(cleanup);
 
 const snapshot: ChatViewSnapshot = {
@@ -37,10 +39,12 @@ it('lets a signed-in browser thread submit a custom react and dismiss a rejected
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss Bad react' }));
   expect(act).toHaveBeenCalledWith({ type: 'reactDismiss', uploadId: 'rejected-1' });
   fireEvent.click(screen.getByRole('menuitem', { name: 'Add custom react' }));
-  const file = new File(['GIF89a'], 'wave.gif', { type: 'image/gif' });
-  fireEvent.change(screen.getByLabelText(/File \(PNG, GIF or Lottie JSON/), { target: { files: [file] } });
+  const file = new File(['<svg/>'], 'wave.svg', { type: 'image/svg+xml' });
+  const still = new File(['png'], 'wave.png', { type: 'image/png' });
+  vi.mocked(renderSvgStill).mockResolvedValueOnce(still);
+  fireEvent.change(screen.getByLabelText(/File \(SVG or Lottie JSON/), { target: { files: [file] } });
   fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-  await waitFor(() => expect(act).toHaveBeenCalledWith({ type: 'reactUpload', name: 'wave', file }));
+  await waitFor(() => expect(act).toHaveBeenCalledWith({ type: 'reactUpload', name: 'wave', file, still }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
@@ -50,9 +54,9 @@ it('shows the chosen file with its size and takes a file dropped on the zone', (
   fireEvent.click(screen.getByRole('menuitem', { name: 'Add custom react' }));
   const zone = screen.getByTestId('react-drop');
   expect(zone.textContent).toContain('Choose a file or drop it here');
-  const file = new File(['GIF89a'], 'wave.gif', { type: 'image/gif' });
+  const file = new File(['<svg/>'], 'wave.svg', { type: 'image/svg+xml' });
   fireEvent.drop(zone, { dataTransfer: { files: [file] } });
-  expect(screen.getByTestId('react-drop').textContent).toContain('wave.gif');
+  expect(screen.getByTestId('react-drop').textContent).toContain('wave.svg');
   expect(screen.getByTestId('react-drop').textContent).toContain('6 B');
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('wave');
   expect((screen.getByRole('button', { name: 'Upload' }) as HTMLButtonElement).disabled).toBe(false);

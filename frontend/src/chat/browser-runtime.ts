@@ -22,7 +22,7 @@ import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
 import { createCustomReactClient, createReactsClient } from './adapters/server/reacts-api';
 import { hashBlob, readBlobChunk } from './adapters/media/blob-chunks';
-import { sniffReact, stillPathOf } from './application/react-uploads';
+import { isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from './application/react-uploads';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import type { DifferencePort } from './application/chat-engine';
 import { HISTORY_PAGE } from './application/history-sync';
@@ -634,11 +634,10 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           upload: async (row, base, _identity, signal) => {
             const blobs = h.store;
             if (!blobs || row.filePath === null) throw new Error('react upload: no kept file');
-            const send = async (blob: Blob, sha256: string, name: string) => {
-              const kind = sniffReact(new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
-              const mime = kind === 'png' ? 'image/png' : kind === 'gif' ? 'image/gif' : 'application/json';
+            const send = async (blob: Blob, sha256: string, name: 'react' | 'still') => {
+              const kind = name === 'react' ? sniffReact(new Uint8Array(await blob.slice(0, 16).arrayBuffer())) : null;
               const { mediaId } = await uploadFile({
-                file: { size: blob.size, sha256, mime, name: `${name}.${kind === 'lottie' ? 'json' : kind ?? 'bin'}`, purpose: 'react' },
+                file: { size: blob.size, sha256, mime: kind ? REACT_MIME[kind] : 'image/png', name: `${name}.${kind ? REACT_EXT[kind] : 'png'}`, purpose: 'react' },
                 api: makeMedia({ base, signal }), read: (range) => readBlobChunk(blob, range), signal,
               });
               return mediaId;
@@ -787,8 +786,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         const { file, name, still, replacesKey } = action;
         let head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
         const kind = sniffReact(head);
-        if (kind === 'lottie' && (!still || still.size > MAX_REACT_STILL_BYTES ||
-          sniffReact(new Uint8Array(await still.slice(0, 16).arrayBuffer())) !== 'png')) {
+        if (kind !== null && (!still || still.size > MAX_REACT_STILL_BYTES ||
+          !isPngHead(new Uint8Array(await still.slice(0, 16).arrayBuffer())))) {
           head = new Uint8Array(0);
         }
         const metadata = { name, size: file.size, head, ...(replacesKey && { replacesKey }) };
@@ -799,7 +798,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           const sha256 = await hashBlob(file);
           try {
             await blobs.putReactBlob(key, file);
-            if (kind === 'lottie' && still) await blobs.putReactBlob(stillPathOf(key), still);
+            if (still) await blobs.putReactBlob(stillPathOf(key), still);
             await lane.add({ ...metadata, filePath: key, sha256 });
           } catch (err) {
             await blobs.deleteReactBlobs([key, stillPathOf(key)]).catch(() => undefined);

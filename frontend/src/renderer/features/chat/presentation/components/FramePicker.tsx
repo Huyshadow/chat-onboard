@@ -511,7 +511,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
               ))}
             </span>
           )}
-          {tab === 'mine' && <small className="chat-react-hint">PNG, GIF or Lottie JSON, up to 10 MB</small>}
+          {tab === 'mine' && <small className="chat-react-hint">SVG or Lottie JSON, up to 10 MB</small>}
           {!wide && clearButton}
           {custom && (
             // The bar's chevron opens the panel; in the panel it sits in the tab row (All, My reacts) and folds it back.

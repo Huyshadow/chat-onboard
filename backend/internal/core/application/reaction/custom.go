@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
-	"image/gif"
 	"image/png"
+	"io"
 	"strings"
 	"unicode/utf8"
 
@@ -19,7 +20,7 @@ import (
 const (
 	// MaxCustomBytes caps one custom react file: the user decided 10 MB on 26 Nov.
 	MaxCustomBytes = 10 << 20
-	// MaxStillBytes caps a client-rendered Lottie still (Ruling R4).
+	// MaxStillBytes caps a client-rendered still of an SVG or a Lottie (Ruling R4).
 	MaxStillBytes = 1 << 20
 	// MaxCustomName caps the picker label, in bytes.
 	MaxCustomName = 64
@@ -31,10 +32,10 @@ const (
 	RejectTooBig    = "too_big"
 )
 
-// Custom react renderers (reacts.renderer).
+// Custom react renderers (reacts.renderer). Rows made as "png" or "gif" before 1 Dec stay valid: the
+// client draws every custom react from its still.
 const (
-	RendererPNG    = "png"
-	RendererGIF    = "gif"
+	RendererSVG    = "svg"
 	RendererLottie = "lottie"
 )
 
@@ -55,15 +56,12 @@ type CustomMedia struct {
 	Rejected bool
 }
 
-// CustomMediaStore is the media side of a custom react: the uploads, their bytes, and a place for
-// a derived still image.
+// CustomMediaStore is the media side of a custom react: the uploads and their bytes.
 type CustomMediaStore interface {
 	// CustomMedia loads an upload by id (ErrNoUpload when there is none).
 	CustomMedia(ctx context.Context, id string) (CustomMedia, error)
 	// ReadMedia reads a finished upload's bytes, at most limit of them.
 	ReadMedia(ctx context.Context, id string, limit int64) ([]byte, error)
-	// PutStill stores png as a new finished upload of owner and returns its id.
-	PutStill(ctx context.Context, owner string, png []byte) (string, error)
 }
 
 // NewCustom is one custom react version to write.
@@ -141,41 +139,27 @@ func (s *CustomService) Create(ctx context.Context, a reaction.Actor, in CustomI
 		return CustomResult{}, fmt.Errorf("custom react: read: %w", err)
 	}
 	n := NewCustom{Owner: a.User, Name: name, SHA256: m.SHA256, MediaID: m.ID}
+	// SVG or Lottie JSON (decided 1 Dec). The server renders neither: the client sends a PNG still
+	// with the file (Ruling R4), and the react draws from that still.
 	switch {
-	case isPNG(data):
-		if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
-			return CustomResult{Rejected: RejectBadFormat}, nil
-		}
-		n.Renderer, n.StillMediaID = RendererPNG, m.ID
-	case isGIF(data):
-		frame, err := gif.Decode(bytes.NewReader(data)) // the first frame
-		if err != nil {
-			return CustomResult{Rejected: RejectBadFormat}, nil
-		}
-		var still bytes.Buffer
-		if err := png.Encode(&still, frame); err != nil {
-			return CustomResult{}, fmt.Errorf("custom react: still: %w", err)
-		}
-		id, err := s.media.PutStill(ctx, a.User, still.Bytes())
-		if err != nil {
-			return CustomResult{}, fmt.Errorf("custom react: still: %w", err)
-		}
-		n.Renderer, n.StillMediaID, n.AnimationPath = RendererGIF, id, mediaPath(m.ID)
+	case isSVG(data):
+		n.Renderer = RendererSVG
 	case isLottie(data):
-		if in.StillMediaID == "" {
-			return CustomResult{}, ErrBadRequest // the client renders frame 0 (Ruling R4)
-		}
-		ok, err := s.validStill(ctx, a.User, in.StillMediaID)
-		if err != nil {
-			return CustomResult{}, err
-		}
-		if !ok {
-			return CustomResult{Rejected: RejectBadFormat}, nil
-		}
-		n.Renderer, n.StillMediaID, n.AnimationPath = RendererLottie, in.StillMediaID, mediaPath(m.ID)
+		n.Renderer, n.AnimationPath = RendererLottie, mediaPath(m.ID)
 	default:
 		return CustomResult{Rejected: RejectBadFormat}, nil
 	}
+	if in.StillMediaID == "" {
+		return CustomResult{}, ErrBadRequest
+	}
+	ok, err := s.validStill(ctx, a.User, in.StillMediaID)
+	if err != nil {
+		return CustomResult{}, err
+	}
+	if !ok {
+		return CustomResult{Rejected: RejectBadFormat}, nil
+	}
+	n.StillMediaID = in.StillMediaID
 	n.StaticPath = mediaPath(n.StillMediaID)
 	var r React
 	if in.ReplacesKey != "" {
@@ -220,7 +204,7 @@ func (s *CustomService) ownUpload(ctx context.Context, user, id string) (CustomM
 	return m, nil
 }
 
-// validStill checks a Lottie still: a finished PNG upload of the caller's, at most 1 MB.
+// validStill checks a client-rendered still: a finished PNG upload of the caller's, at most 1 MB.
 func (s *CustomService) validStill(ctx context.Context, user, id string) (bool, error) {
 	m, err := s.ownUpload(ctx, user, id)
 	if err != nil {
@@ -245,8 +229,25 @@ func mediaPath(id string) string { return "media/" + id }
 
 func isPNG(b []byte) bool { return bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) }
 
-func isGIF(b []byte) bool {
-	return bytes.HasPrefix(b, []byte("GIF87a")) || bytes.HasPrefix(b, []byte("GIF89a"))
+// isSVG accepts well-formed XML whose root element is <svg>.
+func isSVG(b []byte) bool {
+	d := xml.NewDecoder(bytes.NewReader(b))
+	root := ""
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			return root == "svg"
+		}
+		if err != nil {
+			return false
+		}
+		if el, ok := tok.(xml.StartElement); ok && root == "" {
+			root = el.Name.Local
+			if root != "svg" {
+				return false
+			}
+		}
+	}
 }
 
 // isLottie accepts a JSON object with a version string "v", a frame rate "fr" and a "layers" array:

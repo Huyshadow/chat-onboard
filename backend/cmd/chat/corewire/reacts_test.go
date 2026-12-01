@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
-	"image/color/palette"
-	"image/gif"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -99,35 +97,30 @@ func pngOf(c color.Color, side int) []byte {
 	return b.Bytes()
 }
 
-// gifOf is a two-frame GIF: first red, then blue.
-func gifOf() []byte {
-	frame := func(c color.Color) *image.Paletted {
-		img := image.NewPaletted(image.Rect(0, 0, 4, 4), palette.Plan9)
-		for x := range 4 {
-			for y := range 4 {
-				img.Set(x, y, c)
-			}
-		}
-		return img
-	}
-	var b bytes.Buffer
-	gif.EncodeAll(&b, &gif.GIF{Image: []*image.Paletted{frame(color.RGBA{255, 0, 0, 255}), frame(color.RGBA{0, 0, 255, 255})},
-		Delay: []int{10, 10}})
-	return b.Bytes()
+// svgOf is an 8x8 square of fill.
+func svgOf(fill string) []byte {
+	return []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="` + fill + `"/></svg>`)
+}
+
+// svgReact uploads svg and a client-rendered still as user's: the request to post for it.
+func (e *mediaEnv) svgReact(user string, svg []byte, name string) proto.CustomReactRequest {
+	e.t.Helper()
+	return proto.CustomReactRequest{MediaID: e.uploadReact(user, svg, "image/svg+xml"), Name: name,
+		StillMediaID: e.uploadReact(user, pngOf(red, 4), "image/png")}
 }
 
 const lottieDoc = `{"v":"5.7.4","fr":30,"ip":0,"op":30,"w":8,"h":8,"layers":[]}`
 
 var red = color.RGBA{255, 0, 0, 255}
 
-// TestCustomPNGReady: a PNG becomes a ready react of the caller's at rev 1; its still is the file
-// itself, and it is in the caller's catalogue.
-func TestCustomPNGReady(t *testing.T) {
+// TestCustomSVGReady: an SVG becomes a ready react of the caller's at rev 1; it draws from the
+// client-rendered still, has no animation, and is in the caller's catalogue.
+func TestCustomSVGReady(t *testing.T) {
 	e := newReactsEnv(t)
-	id := e.uploadReact("alice", pngOf(red, 8), "image/png")
-	out := e.ready("alice", proto.CustomReactRequest{MediaID: id, Name: "Red"})
+	req := e.svgReact("alice", svgOf("red"), "Red")
+	out := e.ready("alice", req)
 	r := out.React
-	if out.Rev != 1 || r.Renderer != "png" || r.StaticPath != "media/"+id || r.AnimationPath != nil ||
+	if out.Rev != 1 || r.Renderer != "svg" || r.StaticPath != "media/"+req.StillMediaID || r.AnimationPath != nil ||
 		r.OwnerID == nil || *r.OwnerID != "alice" || r.Name != "Red" || r.Deleted {
 		t.Fatalf("react = %+v", r)
 	}
@@ -142,25 +135,12 @@ func TestCustomPNGReady(t *testing.T) {
 	}
 }
 
-// TestCustomGIFStillIsFirstFrame: a GIF animates from its own file, and its still is a new PNG
-// media of the first frame.
-func TestCustomGIFStillIsFirstFrame(t *testing.T) {
+// TestCustomSVGNeedsStill: like a Lottie, an SVG needs its client-rendered still.
+func TestCustomSVGNeedsStill(t *testing.T) {
 	e := newReactsEnv(t)
-	id := e.uploadReact("alice", gifOf(), "image/gif")
-	r := e.ready("alice", proto.CustomReactRequest{MediaID: id, Name: "Flash"}).React
-	if r.Renderer != "gif" || r.AnimationPath == nil || *r.AnimationPath != "media/"+id || r.StaticPath == "media/"+id {
-		t.Fatalf("react = %+v", r)
-	}
-	resp, body := e.do("alice", http.MethodGet, "/"+r.StaticPath, nil, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET still = %d", resp.StatusCode)
-	}
-	img, err := png.Decode(bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("still is not a PNG: %v", err)
-	}
-	if got := color.RGBAModel.Convert(img.At(1, 1)).(color.RGBA); got != red {
-		t.Fatalf("still pixel = %v, want the first frame's red", got)
+	id := e.uploadReact("alice", svgOf("red"), "image/svg+xml")
+	if code, _ := e.custom("alice", proto.CustomReactRequest{MediaID: id, Name: "Red"}); code != http.StatusBadRequest {
+		t.Fatalf("no still = %d, want 400", code)
 	}
 }
 
@@ -172,7 +152,7 @@ func TestCustomLottieNeedsStill(t *testing.T) {
 	if code, _ := e.custom("alice", proto.CustomReactRequest{MediaID: id, Name: "Dance"}); code != http.StatusBadRequest {
 		t.Fatalf("no still = %d, want 400", code)
 	}
-	notPNG := e.uploadReact("alice", []byte("GIF89a not really"), "image/gif")
+	notPNG := e.uploadReact("alice", svgOf("red"), "image/svg+xml")
 	if code, out := e.custom("alice", proto.CustomReactRequest{MediaID: id, Name: "Dance", StillMediaID: notPNG}); code != http.StatusUnprocessableEntity || out.Error != proto.ReactErrBadFormat {
 		t.Fatalf("bad still = %d %+v, want 422 bad_format", code, out)
 	}
@@ -183,18 +163,21 @@ func TestCustomLottieNeedsStill(t *testing.T) {
 	}
 }
 
-// TestCustomBadFormatRejected: anything that is not PNG, GIF or Lottie JSON is rejected with
-// bad_format and no react is written.
+// TestCustomBadFormatRejected: anything that is not SVG or Lottie JSON is rejected with
+// bad_format (PNG and GIF too, since 1 Dec) and no react is written.
 func TestCustomBadFormatRejected(t *testing.T) {
 	e := newReactsEnv(t)
 	for name, data := range map[string][]byte{
 		"text":       []byte("hello, not an image"),
 		"json":       []byte(`{"hello":"world"}`),
-		"broken png": append([]byte("\x89PNG\r\n\x1a\n"), 1, 2, 3),
-		"broken gif": []byte("GIF89a......"),
+		"png":        pngOf(red, 8),
+		"gif":        []byte("GIF89a......"),
+		"html":       []byte(`<html><svg/></html>`),
+		"broken svg": []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect>`),
 	} {
 		id := e.uploadReact("alice", data, "application/octet-stream")
-		if code, out := e.custom("alice", proto.CustomReactRequest{MediaID: id, Name: "X"}); code != http.StatusUnprocessableEntity ||
+		still := e.uploadReact("alice", pngOf(red, 4), "image/png")
+		if code, out := e.custom("alice", proto.CustomReactRequest{MediaID: id, Name: "X", StillMediaID: still}); code != http.StatusUnprocessableEntity ||
 			out.Status != proto.ReactStatusRejected || out.Error != proto.ReactErrBadFormat {
 			t.Errorf("%s: %d %+v, want 422 rejected bad_format", name, code, out)
 		}
@@ -242,9 +225,9 @@ func TestCustomOver10MBRefusedAtCreate(t *testing.T) {
 // react back, and no second row is written.
 func TestCustomSameShaSameOwnerDedupes(t *testing.T) {
 	e := newReactsEnv(t)
-	data := pngOf(red, 8)
-	first := e.ready("alice", proto.CustomReactRequest{MediaID: e.uploadReact("alice", data, "image/png"), Name: "Red"})
-	again := e.ready("alice", proto.CustomReactRequest{MediaID: e.uploadReact("alice", data, "image/png"), Name: "Red again"})
+	data := svgOf("red")
+	first := e.ready("alice", e.svgReact("alice", data, "Red"))
+	again := e.ready("alice", e.svgReact("alice", data, "Red again"))
 	if again.ReactKey != first.ReactKey || again.Rev != 1 || again.React.Name != "Red" {
 		t.Fatalf("again = %+v, want %s unchanged", again, first.ReactKey)
 	}
@@ -257,9 +240,9 @@ func TestCustomSameShaSameOwnerDedupes(t *testing.T) {
 // own react.
 func TestCustomSameShaOtherOwnerNewReact(t *testing.T) {
 	e := newReactsEnv(t)
-	data := pngOf(red, 8)
-	a := e.ready("alice", proto.CustomReactRequest{MediaID: e.uploadReact("alice", data, "image/png"), Name: "Red"})
-	b := e.ready("bob", proto.CustomReactRequest{MediaID: e.uploadReact("bob", data, "image/png"), Name: "Red"})
+	data := svgOf("red")
+	a := e.ready("alice", e.svgReact("alice", data, "Red"))
+	b := e.ready("bob", e.svgReact("bob", data, "Red"))
 	if a.ReactKey == b.ReactKey || b.React.OwnerID == nil || *b.React.OwnerID != "bob" {
 		t.Fatalf("alice %+v, bob %+v; want two reacts", a, b)
 	}
@@ -269,12 +252,14 @@ func TestCustomSameShaOtherOwnerNewReact(t *testing.T) {
 // catalogue delta reports it.
 func TestReplaceBumpsRev(t *testing.T) {
 	e := newReactsEnv(t)
-	first := e.ready("alice", proto.CustomReactRequest{MediaID: e.uploadReact("alice", pngOf(red, 8), "image/png"), Name: "Red"})
+	first := e.ready("alice", e.svgReact("alice", svgOf("red"), "Red"))
 	var cat proto.ReactCatalogue
 	e.getJSON("alice", "/reacts", &cat)
-	newID := e.uploadReact("alice", pngOf(color.RGBA{0, 255, 0, 255}, 8), "image/png")
-	out := e.ready("alice", proto.CustomReactRequest{MediaID: newID, Name: "Green", ReplacesKey: first.ReactKey})
-	if out.ReactKey != first.ReactKey || out.Rev != 2 || out.React.StaticPath != "media/"+newID || out.React.SHA256 == first.React.SHA256 {
+	req := e.svgReact("alice", svgOf("green"), "Green")
+	req.StillMediaID = e.uploadReact("alice", pngOf(color.RGBA{0, 255, 0, 255}, 4), "image/png")
+	req.ReplacesKey = first.ReactKey
+	out := e.ready("alice", req)
+	if out.ReactKey != first.ReactKey || out.Rev != 2 || out.React.StaticPath != "media/"+req.StillMediaID || out.React.SHA256 == first.React.SHA256 {
 		t.Fatalf("replace = %+v, want %s rev 2 with the new file", out, first.ReactKey)
 	}
 	var delta proto.ReactCatalogue
@@ -287,15 +272,18 @@ func TestReplaceBumpsRev(t *testing.T) {
 // TestReplaceNotOwnerForbidden: only the owner may replace a react; a builtin is no one's.
 func TestReplaceNotOwnerForbidden(t *testing.T) {
 	e := newReactsEnv(t)
-	first := e.ready("alice", proto.CustomReactRequest{MediaID: e.uploadReact("alice", pngOf(red, 8), "image/png"), Name: "Red"})
-	bobs := e.uploadReact("bob", pngOf(color.RGBA{0, 0, 255, 255}, 8), "image/png")
-	if code, _ := e.custom("bob", proto.CustomReactRequest{MediaID: bobs, Name: "Mine now", ReplacesKey: first.ReactKey}); code != http.StatusForbidden {
+	alices := e.svgReact("alice", svgOf("red"), "Red")
+	first := e.ready("alice", alices)
+	bobs := e.svgReact("bob", svgOf("blue"), "Mine now")
+	bobs.ReplacesKey = first.ReactKey
+	if code, _ := e.custom("bob", bobs); code != http.StatusForbidden {
 		t.Fatalf("bob replaces alice's = %d, want 403", code)
 	}
-	if code, _ := e.custom("bob", proto.CustomReactRequest{MediaID: bobs, Name: "Like", ReplacesKey: "like"}); code != http.StatusForbidden {
+	bobs.Name, bobs.ReplacesKey = "Like", "like"
+	if code, _ := e.custom("bob", bobs); code != http.StatusForbidden {
 		t.Fatalf("bob replaces a builtin = %d, want 403", code)
 	}
-	if code, _ := e.custom("bob", proto.CustomReactRequest{MediaID: first.React.StaticPath[len("media/"):], Name: "x"}); code != http.StatusNotFound {
+	if code, _ := e.custom("bob", proto.CustomReactRequest{MediaID: alices.MediaID, Name: "x", StillMediaID: bobs.StillMediaID}); code != http.StatusNotFound {
 		t.Fatalf("bob uses alice's upload = %d, want 404", code)
 	}
 	var one proto.CatalogueReact
@@ -309,7 +297,7 @@ func TestReplaceNotOwnerForbidden(t *testing.T) {
 // reports it deleted, and only the owner may delete.
 func TestDeleteHidesFromCatalogue(t *testing.T) {
 	e := newReactsEnv(t)
-	r := e.ready("alice", proto.CustomReactRequest{MediaID: e.uploadReact("alice", pngOf(red, 8), "image/png"), Name: "Red"})
+	r := e.ready("alice", e.svgReact("alice", svgOf("red"), "Red"))
 	var before proto.ReactCatalogue
 	e.getJSON("alice", "/reacts", &before)
 	if resp, _ := e.do("bob", http.MethodDelete, "/reacts/"+r.ReactKey, nil, nil); resp.StatusCode != http.StatusForbidden {
@@ -341,8 +329,9 @@ func TestDeleteHidesFromCatalogue(t *testing.T) {
 // a conversation where it is used, and by no one else.
 func TestMediaReadableByChatMemberOfReactUser(t *testing.T) {
 	e := newReactsEnv(t)
-	id := e.uploadReact("alice", gifOf(), "image/gif")
-	r := e.ready("alice", proto.CustomReactRequest{MediaID: id, Name: "Flash"})
+	req := e.svgReact("alice", svgOf("red"), "Flash")
+	id := req.MediaID
+	r := e.ready("alice", req)
 	still := r.React.StaticPath
 	for _, path := range []string{"/media/" + id, "/" + still} {
 		if resp, _ := e.do("bob", http.MethodGet, path, nil, nil); resp.StatusCode != http.StatusNotFound {
