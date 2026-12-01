@@ -338,8 +338,8 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     return { pending: sendQueue.pending(convId), sendState: sendStates.get(convId) ?? 'idle' as const };
   }
 
-  function sendStatusChanged(convId: number) {
-    if (isCurrent()) deps.sendState?.(convId, sendStatus(convId));
+  function sendStatusChanged(convId: number, retryAfterMs?: number) {
+    if (isCurrent()) deps.sendState?.(convId, { ...sendStatus(convId), ...(retryAfterMs !== undefined && { retryAfterMs }) });
   }
 
   const sendQueue = createSendQueue({
@@ -352,10 +352,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       }
       deps.send({ type: 'sendBatch', convId, items });
     },
-    state(convId, next) {
+    state(convId, next, retryAfterMs) {
       if (next === 'idle') sendStates.delete(convId);
       else sendStates.set(convId, next);
-      sendStatusChanged(convId);
+      sendStatusChanged(convId, retryAfterMs);
     },
     attempts(id, attempt) {
       const entry = outbox.get(id);

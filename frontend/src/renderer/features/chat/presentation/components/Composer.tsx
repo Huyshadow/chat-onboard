@@ -5,6 +5,7 @@ import { composerHint } from '../utils/attachment-display';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import type { LocalSends } from '@renderer/features/chat/application/conversation';
 import { chatMessageFor } from '../utils/ui-copy';
+import { toastFor, type Toast } from '../utils/send-status';
 import { useDraft } from '../hooks/useDraft';
 import { ComposerView } from './thread/ComposerView';
 
@@ -18,11 +19,13 @@ export interface ComposerProps {
   /** Draws a text send in the thread at once, before the chat process has saved it. */
   local?: LocalSends | undefined;
   onError(message: string | null): void;
+  /** The toast for a send the Page refused (R5): "Sending too fast". Without it the refusal shows as an error. */
+  onToast?: ((toast: Toast) => void) | undefined;
 }
 
 type Handed = PageMessage<never>;
 
-export function Composer({ access, identity, convId, cache, sendBlockedBy, placeholder, local, onError }: ComposerProps) {
+export function Composer({ access, identity, convId, cache, sendBlockedBy, placeholder, local, onError, onToast }: ComposerProps) {
   const [draft, setDraft] = useDraft(cache, identity, convId);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
@@ -33,6 +36,13 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, place
   // Same rule for Attach: an attach that timed out may still have been queued, so trying again reuses its id
   // and the chat process answers it as a duplicate instead of sending the file twice.
   const attachId = useRef<{ clientMsgId: string; ts: number } | null>(null);
+
+  // R5: the Page refused before minting an id. The text stays in the box; the chat shows the toast.
+  function refused() {
+    const toast = toastFor({ type: 'sendRefused', convId, reason: 'too_fast' });
+    if (toast && onToast) onToast(toast);
+    else onError(chatMessageFor('E_SEND_TOO_FAST'));
+  }
 
   // Not gated on an earlier send: the Page mints ids in the order Send is pressed (v1/2), so a burst queues in order.
   async function send() {
@@ -51,7 +61,7 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, place
       const submitted = access.sender.submit({ convId, body });
       // R5: refused before an id is minted. No bubble; the text stays in the box.
       if (!submitted.ok) {
-        onError(chatMessageFor('E_SEND_TOO_FAST'));
+        refused();
         return;
       }
       key = submitted.key;
@@ -82,7 +92,8 @@ export function Composer({ access, identity, convId, cache, sendBlockedBy, place
     if (!attachId.current) {
       const reserved = access.sender.reserve(convId);
       if (!reserved.ok) {
-        onError(chatMessageFor(reserved.reason === 'too_fast' ? 'E_SEND_TOO_FAST' : 'E_CHAT_UNAVAILABLE'));
+        if (reserved.reason === 'too_fast') refused();
+        else onError(chatMessageFor('E_CHAT_UNAVAILABLE'));
         return;
       }
       attachId.current = { clientMsgId: reserved.clientMsgId, ts: reserved.ts };

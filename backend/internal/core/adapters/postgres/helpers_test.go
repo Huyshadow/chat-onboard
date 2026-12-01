@@ -20,7 +20,7 @@ type fixture struct {
 }
 
 // open gives each test a Pool on a freshly reset database.
-func open(t *testing.T) fixture {
+func open(t testing.TB) fixture {
 	t.Helper()
 	pool, err := Open(context.Background(), testenv.PGURL(t))
 	if err != nil {

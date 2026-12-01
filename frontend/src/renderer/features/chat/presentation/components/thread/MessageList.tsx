@@ -3,6 +3,7 @@ import type { UploadProgress } from '../../utils/attachment-display';
 import type { ChatViewMember, ChatViewReceipts } from '@shared/domain/chat-view';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { threadItems } from '../../utils/thread-items';
+import type { ReceiptLabel } from '../../utils/send-status';
 import { MessageRow, type RowActions } from './MessageRow';
 
 export interface MessageListProps {
@@ -25,7 +26,7 @@ export interface MessageListProps {
   onScroll?: UIEventHandler<HTMLOListElement>;
 }
 
-export type ReceiptLabel = 'Sent' | 'Delivered' | 'Seen';
+export type { ReceiptLabel };
 
 /**
  * What one message of mine shows (G12, R6): Delivered once at least one member's delivered_id reaches it, Seen once
@@ -40,7 +41,7 @@ export function receiptTick(serverId: number, members: readonly ChatViewMember[]
 
 /**
  * Like Zalo PC: only the conversation's last message says how far it got, and only when it is mine and sent (a
- * pending row of mine already shows Sending, a failed one Not sent). A reply from someone else answers it anyway.
+ * pending row of mine already shows sending…, a failed one Failed · tap to retry). A reply from someone else answers it anyway.
  */
 export function receiptLabel(messages: readonly ThreadMessage[], receipts: ChatViewReceipts | null | undefined): { key: string; label: ReceiptLabel; readers: string[] } | null {
   const last = messages.at(-1);

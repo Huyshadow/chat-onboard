@@ -6,6 +6,7 @@
 @import './features/chat/presentation/components/thread/thread.css';
 @import './features/chat/presentation/components/attachment.css';
 @import './features/chat/presentation/components/thread/composer.css';
+@import './features/chat/presentation/components/chat-status.css';
 @import './features/chat/presentation/components/new-chat.css';
 @import './features/chat/presentation/components/loading.css';
 @import './features/chat/presentation/components/login.css';

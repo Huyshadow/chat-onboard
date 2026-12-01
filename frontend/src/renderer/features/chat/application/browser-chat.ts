@@ -42,6 +42,8 @@ export interface BrowserChatDeps {
   initialSelected?: number;
   /** The words for an error code the Worker answered with (`E_ATTACHMENT_TOO_LARGE`); a message that is not a code is shown as it is. */
   errorText?(code: string): string;
+  /** The page refused a send before minting its id (R5): the page shows a toast and the text stays in the box. */
+  sendRefused?(event: { convId: number; reason: 'too_fast' }): void;
 }
 
 export interface BrowserChatCoordinator {
@@ -75,6 +77,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   let fileKey: { convId: number; body: string; file: File; clientMsgId: string; ts: number } | null = null;
   // v1/2: the page mints client_msg_id (R13: one clock per page), armed by the Worker's ENGINE_READY.
   const sender = createPageSubmission<ChatViewSnapshot>({
+    ...(deps.sendRefused && { sendRefused: deps.sendRefused }),
     dispatch: (m) => {
       minted.set(m.clientMsgId, m.key);
       handed.set(m.key, m);
@@ -172,7 +175,7 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
       const submitted = sender.submit({ convId, body });
       // R5: refused before an id is minted. No bubble; the caller puts the text back.
       if (!submitted.ok) {
-        error = message(new Error('E_SEND_TOO_FAST'), 'Chat request failed.');
+        if (!deps.sendRefused) error = message(new Error('E_SEND_TOO_FAST'), 'Chat request failed.');
         publish();
         return false;
       }
@@ -229,7 +232,8 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
         if (!fileKey || fileKey.convId !== selected || fileKey.body !== action.body || fileKey.file !== action.file) {
           const reserved = sender.reserve(selected);
           if (!reserved.ok) {
-            error = message(new Error(reserved.reason === 'too_fast' ? 'E_SEND_TOO_FAST' : 'E_CHAT_UNAVAILABLE'), 'Chat request failed.');
+            // A too-fast pick was already announced to the page's toast.
+            if (reserved.reason !== 'too_fast' || !deps.sendRefused) error = message(new Error(reserved.reason === 'too_fast' ? 'E_SEND_TOO_FAST' : 'E_CHAT_UNAVAILABLE'), 'Chat request failed.');
             publish();
             return false;
           }

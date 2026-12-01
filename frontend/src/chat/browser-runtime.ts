@@ -485,7 +485,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     } else if (message.type === 'engineReady') {
       post({ type: 'engineReady', last: message.last, serverOffset: message.serverOffset, unsent: message.unsent });
     } else if (message.type === 'sendState') {
-      post({ type: 'sendState', convId: message.convId, pending: message.pending, sendState: message.sendState });
+      post({ type: 'sendState', convId: message.convId, pending: message.pending, sendState: message.sendState, ...(message.retryAfterMs !== undefined && { retryAfterMs: message.retryAfterMs }) });
     } else if (message.type === 'uploadProgress') {
       post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
     } else if (message.type === 'reactEvent') {

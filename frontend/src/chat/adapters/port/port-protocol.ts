@@ -89,7 +89,7 @@ export const EngineReady = z.object({
   unsent: z.array(UnsentRef).max(MAX_DAL_UNSENT),
 }).strict();
 export const SendState = z.enum(['idle', 'sending', 'waiting_network', 'rate_limited', 'retrying']);
-export const SendStateMsg = z.object({ type: z.literal('sendState'), convId: ConvId, pending: z.number().int().nonnegative(), sendState: SendState }).strict();
+export const SendStateMsg = z.object({ type: z.literal('sendState'), convId: ConvId, pending: z.number().int().nonnegative(), sendState: SendState, retryAfterMs: z.number().int().nonnegative().optional() }).strict();
 
 // storage_full (G10) and sync_failed (a final getDifference refusal) stop catch-up until the next session.
 export const ConnState = z.enum(['offline', 'connecting', 'syncing', 'online', 'unavailable', 'storage_full', 'sync_failed']);

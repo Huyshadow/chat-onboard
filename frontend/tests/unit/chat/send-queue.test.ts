@@ -77,6 +77,15 @@ describe('per-chat send queue', () => {
     expect(t.attempts).not.toHaveBeenCalled();
   });
 
+  it('reports retry_after with the rate_limited state, for the v1/6 toast (R3)', () => {
+    const t = setup();
+    t.queue.online();
+    t.queue.add(row(1));
+    vi.advanceTimersByTime(0);
+    t.queue.answer(1, { kind: 'rate_limited', retryAfterMs: 4_000 });
+    expect(t.state).toHaveBeenLastCalledWith(1, 'rate_limited', 4_000);
+  });
+
   it('reuses the batch on each ACK timeout and fails at five online failures', () => {
     const t = setup();
     t.queue.online();

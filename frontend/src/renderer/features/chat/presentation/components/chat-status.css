@@ -1,0 +1,74 @@
+/* What the send path says above a chat's composer: a banner for the connection and the stopped engine, and a toast. */
+.chat-netbanner {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 18px;
+}
+.chat-netbanner {
+  background: var(--surface-highlight);
+  color: var(--text-primary);
+}
+.chat-netbanner[data-banner='storage_full'],
+.chat-netbanner[data-banner='sync_failed'] {
+  color: var(--danger-text);
+}
+/* The toast rises out of the composer: out of the flow, on the dock's top edge, so it pushes nothing (no jump of the field or the thread). */
+.chat-toasts {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  /* The dock's own side padding, so the toast is as wide as the composer under it and follows the chat's size. */
+  padding: 0 var(--space-4) var(--space-2);
+  pointer-events: none;
+}
+@media (max-width: 760px) {
+  .chat-toasts { padding-inline: var(--space-2); }
+}
+.chat-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-busy);
+  border-radius: var(--radius-sm);
+  background: var(--surface-highlight);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-popover);
+  transform-origin: 50% 100%;
+  pointer-events: auto;
+  animation: chat-toast-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.chat-toast-icon {
+  font-size: 16px;
+  line-height: 20px;
+}
+.chat-toast-title,
+.chat-toast-detail {
+  margin: 0;
+}
+.chat-toast-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.chat-toast-detail {
+  font-size: 12px;
+  line-height: 16px;
+  opacity: 0.8;
+}
+@keyframes chat-toast-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-toast { animation: none; }
+}

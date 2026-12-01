@@ -136,7 +136,7 @@ export interface ChatViewSnapshot {
 export type ChatViewEngineEvent =
   | { type: 'ready'; last: number; serverOffset: number; unsent: { clientMsgId: string; convId: number; status: 'pending' | 'uploading' | 'failed' }[] }
   | { type: 'gone' }
-  | { type: 'sendState'; convId: number; pending: number };
+  | { type: 'sendState'; convId: number; pending: number; sendState?: 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying'; retryAfterMs?: number };
 
 export type ChatViewAction =
   | { type: 'configure'; user: string }

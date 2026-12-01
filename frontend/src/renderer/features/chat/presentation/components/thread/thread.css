@@ -278,7 +278,7 @@
   font-size: var(--text-xs);
   line-height: 14px;
 }
-/* Messenger's status column beside my bubbles: sending spins, sent ✓ in a ring, delivered ✓ filled, seen their avatar. */
+/* Messenger's status column beside my bubbles: sending is a clock, sent ✓ in a ring, delivered ✓ filled, seen their avatar. */
 .chat-message[data-mine='true'] {
   gap: var(--space-1);
 }
@@ -300,13 +300,9 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* A quarter-gap arc turning once a second. */
-.chat-tick-spinner {
-  stroke-dasharray: 26 9;
-  animation: chat-tick-spin 1s linear infinite;
-}
-@keyframes chat-tick-spin {
-  to { transform: rotate(360deg); }
+/* 🕒: the face and its two hands, still. */
+.chat-tick-clock path {
+  stroke-width: 1.4;
 }
 .chat-tick[data-tick='Delivered'] circle,
 .chat-tick[data-tick='Seen'] circle:not(.chat-tick-person) {
@@ -337,7 +333,7 @@
   line-height: 1;
 }
 
-/* Not sent · Retry · Discard, under the bubble, on the thread's own ground. */
+/* Failed · tap to retry, and Discard, under the bubble, on the thread's own ground. */
 .chat-actions {
   display: flex;
   align-items: center;
@@ -361,6 +357,10 @@
   background: none;
   color: var(--link-pressed);
   text-decoration: underline;
+}
+.chat-actions .chat-retry,
+.chat-actions .chat-retry:hover:not(:disabled) {
+  color: var(--danger-text);
 }
 .chat-actions .chat-discard,
 .chat-actions .chat-discard:hover:not(:disabled) {
@@ -409,7 +409,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-tick-spinner { animation: none; }
   .chat-back svg { transition: none; }
   .chat-back:hover:not(:disabled) svg { transform: none; }
 }
@@ -509,10 +508,10 @@
   stroke-linejoin: round;
 }
 
-/* The bar: a translucent blurred pill just above the react button on the bubble corner (Zalo), six reacts at 32 px on 44 px round hit areas (no layout shift:
+/* The bar: a translucent blurred pill just above the bubble, on its corner side, so it never covers the text it reacts to, six reacts at 32 px on 44 px round hit areas (no layout shift:
    the pill is out of flow), a tinted circle on my own react, a round chevron at the end that opens the panel. */
 .chat-frame-menu {
-  position: absolute; bottom: 22px; left: 0; z-index: 5; display: flex; align-items: center; gap: 0;
+  position: absolute; bottom: calc(100% - 8px); left: 0; z-index: 5; display: flex; align-items: center; gap: 0;
   padding: 5px 8px; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box;
   background: var(--rx-glass); -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6);
   border: 1px solid var(--rx-line); border-radius: 999px; box-shadow: var(--rx-shadow);
@@ -610,16 +609,25 @@
   display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: center; justify-items: center;
   width: min(372px, calc(100vw - 32px)); padding: 0; overflow: hidden; border-radius: 22px;
   background: var(--rx-card); -webkit-backdrop-filter: none; backdrop-filter: none;
-  /* The panel opens downward from the button: upward it would run under the thread header on the first messages. */
-  bottom: auto; top: calc(100% + 22px); transform-origin: 0 0;
+  /* The panel opens upward where the bar was, so the pointer is already on it; FramePicker flips it below (data-flip) on the first messages. */
+  bottom: calc(100% - 8px); transform-origin: 0 100%;
 }
-.chat-message[data-mine='true'] .chat-frame-menu[data-wide] { transform-origin: 100% 0; }
+.chat-message[data-mine='true'] .chat-frame-menu[data-wide] { transform-origin: 100% 100%; }
+/* Not enough room above (the first messages, under the thread header): the panel opens downward from the bubble instead. */
+.chat-frame-menu[data-wide][data-flip] { bottom: auto; top: calc(100% + 22px); transform-origin: 0 0; }
+.chat-message[data-mine='true'] .chat-frame-menu[data-wide][data-flip] { transform-origin: 100% 0; }
 .chat-frame-menu[data-wide] > .chat-frame-head,
 .chat-frame-menu[data-wide] > .chat-react-hint { display: flex; }
 .chat-frame-head { grid-column: 1 / -1; justify-self: stretch; align-items: center; justify-content: space-between; padding: 10px 10px 4px 16px; }
 .chat-frame-head b { font-size: 13px; font-weight: 600; letter-spacing: 0.2px; color: var(--rx-sub); }
-.chat-frame-menu .chat-frame-manage { padding: 4px 8px; border-radius: 8px; font-size: 13px; font-weight: 500; line-height: 1.2; color: var(--rx-accent); }
-.chat-frame-menu .chat-frame-manage:hover:not(:disabled), .chat-frame-menu .chat-frame-manage[aria-pressed='true'] { background: var(--rx-hover); }
+/* Manage: an outlined pill with a pencil, a check while the Replace and Delete badges are on; the ground is set here so the generic button fill never shows. */
+.chat-frame-menu .chat-frame-manage {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px 4px 9px; border: 1px solid var(--rx-line); border-radius: 999px;
+  background: transparent; box-shadow: none; font-size: 13px; font-weight: 500; line-height: 1.2; color: var(--rx-accent);
+}
+.chat-frame-manage svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.chat-frame-menu .chat-frame-manage:hover:not(:disabled) { background: var(--rx-hover); }
+.chat-frame-menu .chat-frame-manage[aria-pressed='true'] { background: var(--rx-tint); border-color: var(--rx-accent); }
 .chat-react-hint { grid-column: 1 / -1; justify-self: stretch; padding: 4px 16px 0; font-size: 12px; color: var(--rx-sub); }
 .chat-frame-menu[data-wide] .chat-frame-cell { width: calc(100% - 8px); aspect-ratio: 1; margin: 2px 0; align-items: center; justify-content: center; border-radius: 14px; }
 .chat-frame-menu[data-wide] .chat-frame-cell:hover { background: var(--rx-hover); }

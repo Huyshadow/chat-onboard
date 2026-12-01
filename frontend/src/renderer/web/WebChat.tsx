@@ -85,7 +85,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
       >
         <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory} markRead={access.markRead} front={access.front} reacts={access.reacts}
           loadOlder={chat.coordinator ? (beforeShow) => chat.coordinator!.loadOlder(beforeShow) : undefined}
-          controls={{ draft, setDraft, act, send, sendFile }} />
+          controls={{ draft, setDraft, act, send, sendFile, toasts: chat.toasts }} />
       </ChatShell>
     </main>
   );

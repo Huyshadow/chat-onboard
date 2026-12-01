@@ -19,6 +19,9 @@ import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';
 import { webMediaUrl } from '../features/chat/presentation/utils/attachment-display';
 import { fromChatViewMessage, keepUnchanged, type ThreadMessage } from '../features/chat/presentation/utils/thread-message';
 import { chatMessageFor } from '../features/chat/presentation/utils/ui-copy';
+import { chatBanner, connectionOf, type Toast } from '../features/chat/presentation/utils/send-status';
+import { NetworkBanner } from '../features/chat/presentation/components/NetworkBanner';
+import { Toasts } from '../features/chat/presentation/components/Toasts';
 
 export interface ThreadControls {
   draft: string;
@@ -27,6 +30,8 @@ export interface ThreadControls {
   send(event?: FormEvent): Promise<void>;
   /** Queues a picked file with the draft as its caption. */
   sendFile(file: File): Promise<void>;
+  /** The toasts on screen ("Sending too fast"); each chat shows its own. */
+  toasts?: readonly Toast[];
 }
 
 interface BrowserThreadProps {
@@ -85,6 +90,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
     if (!reacts) return;
     reacts.observe(snapshot.messages.flatMap((m) => (m.convId === selected && m.seq !== null && m.sender === snapshot.user ? [{ convId: m.convId, seq: m.seq, clientMsgId: m.key, mine: true }] : [])));
   }, [reacts, snapshot.messages, snapshot.user, selected]);
+  const banner = chatBanner(connectionOf(snapshot.state).phase);
   // Like the desktop: a reader at the bottom follows new messages; one scrolled up to read stays put.
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
@@ -155,6 +161,8 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
         </CustomReactControls>
       </ReactStillUrl.Provider>
       <div className="chat-dock">
+        <NetworkBanner banner={banner} />
+        <Toasts toasts={controls.toasts ?? []} convId={selected} />
         {pickError && <p role="alert">{pickError}</p>}
         <input ref={input} type="file" hidden onChange={onPick} />
         <ComposerView draft={draft} onDraftChange={setDraft} onSend={() => void controls.send()} onAttach={() => input.current?.click()} busy={busy} />

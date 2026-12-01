@@ -120,7 +120,8 @@ export interface ChatEngineDeps {
   observeServerTs?(ts: number): void;
   /** One call per step of a send, so a stuck message shows which step it is stuck in. */
   stage?(entry: OutboxEntry, stage: SendStage, fields: SendStageFields): void;
-  sendState?(convId: number, status: { pending: number; sendState: SendState }): void;
+  /** `retryAfterMs`: how long a rate-limited chat is paused (the page's toast for a long wait). */
+  sendState?(convId: number, status: { pending: number; sendState: SendState; retryAfterMs?: number }): void;
   schedule?(fn: () => void, ms: number): () => void;
   random?: () => number;
   now?(): number;

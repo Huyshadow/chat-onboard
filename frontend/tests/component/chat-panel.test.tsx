@@ -302,7 +302,7 @@ describe('ChatPanel composer', () => {
     await openConversation(1);
     fireEvent.change(composer(), { target: { value: 'one too many' } });
     fireEvent.keyDown(composer(), { key: 'Enter' });
-    expect((await screen.findByRole('alert')).textContent).toMatch(/too fast/);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Slow down.*50 messages are still sending/);
     expect(composer().value).toBe('one too many');
     expect(api.chat.send).not.toHaveBeenCalled();
     api.chat.status.mockResolvedValue(ok(ONLINE));
@@ -394,28 +394,28 @@ describe('ChatPanel under StrictMode', () => {
 });
 
 describe('ChatPanel message states', () => {
-  it('a failed message offers Retry and Discard by client id', async () => {
+  it('a failed message offers tap to retry and Discard by client id', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1), msg(0, { seq: null, clientMsgId: 'c9', sender: 'bob', mine: true, state: 'failed', body: 'oops' })]));
     api.chat.retry.mockResolvedValue(ok({ retried: true }));
     api.chat.discard.mockResolvedValue(fail('E_CHAT_UNAVAILABLE'));
     render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
-    expect(rows()[1]!.textContent).toContain('Not sent');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(rows()[1]!.textContent).toContain('Failed · tap to retry');
+    fireEvent.click(screen.getByRole('button', { name: 'Failed · tap to retry' }));
     await waitFor(() => expect(api.chat.retry).toHaveBeenCalledWith('c9'));
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(api.chat.discard).toHaveBeenCalledWith('c9'));
     expect((await screen.findByRole('alert')).textContent).toMatch(/not responding/);
   });
 
-  it('a sent message of mine has no Retry or Discard', async () => {
+  it('a sent message of mine has no tap to retry or Discard', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1, { clientMsgId: 'c1', sender: 'bob', mine: true })]));
     render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     expect(rows()).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Failed · tap to retry' })).toBeNull();
   });
 
   it('shows upload progress for an uploading attachment', async () => {

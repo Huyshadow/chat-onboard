@@ -47,7 +47,7 @@ func envIntOr(key string, def int) int {
 // PGURL returns a URL for the test database (created on first use, next to the database in
 // CHAT_PG), after resetting it to "schema + seed, no messages, every fencing epoch back to 0".
 // Each test starts from the same known state.
-func PGURL(t *testing.T) string {
+func PGURL(t testing.TB) string {
 	t.Helper()
 	base := os.Getenv("CHAT_PG")
 	if base == "" {
@@ -85,7 +85,7 @@ func PGURL(t *testing.T) string {
 
 // URL returns the test database URL WITHOUT resetting it, for helpers that must touch rows a
 // test just wrote (PGURL would erase them).
-func URL(t *testing.T) string {
+func URL(t testing.TB) string {
 	t.Helper()
 	u, err := testURL(os.Getenv("CHAT_PG"))
 	if err != nil {

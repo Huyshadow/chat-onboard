@@ -13,16 +13,16 @@ const theirs = (key: string, over: Partial<ThreadMessage> = {}): ThreadMessage =
 });
 
 describe('MessageList', () => {
-  it('disables Retry while busy and has no Discard without a discard action', () => {
+  it('disables tap to retry while busy and has no Discard without a discard action', () => {
     render(<MessageList messages={[failedMine]} actions={{ retry: vi.fn() }} showSenders busy />);
-    expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Failed · tap to retry' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
   });
 
   it('retries a failed row by its clientMsgId when not busy', () => {
     const retry = vi.fn();
     render(<MessageList messages={[failedMine]} actions={{ retry }} showSenders busy={false} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Failed · tap to retry' }));
     expect(retry).toHaveBeenCalledWith('k1');
   });
 
@@ -136,24 +136,24 @@ describe('MessageList: days, runs and the bubble', () => {
     expect(tick.title).toBe('Seen by 2: alice, dave');
   });
 
-  it('shows Sending beside each pending message of mine, outside the bubble', () => {
+  it('shows 🕒 Sending… beside each pending message of mine, outside the bubble', () => {
     const { container } = render(<MessageList messages={[mk('p', 'bob', now, { mine: true, state: 'pending', clientMsgId: 'p' })]} actions={{ retry: vi.fn() }} showSenders />);
     const tick = container.querySelector<HTMLElement>('.chat-tick')!;
     expect(tick.dataset.tick).toBe('Sending');
     expect(tick.textContent).toBe('Sending…');
-    expect(container.querySelector('.chat-bubble')!.textContent).not.toContain('Sending');
+    expect(container.querySelector('.chat-bubble')!.textContent).not.toContain('sending');
   });
 
-  it('keeps Not sent · Retry · Discard on a failed message, and Retry alone without a discard action', () => {
+  it('keeps Failed · tap to retry and Discard on a failed message, and tap to retry alone without a discard action', () => {
     const failed = mk('f', 'bob', now, { mine: true, state: 'failed', clientMsgId: 'f' });
     const { container } = render(<MessageList messages={[failed]} actions={{ retry: vi.fn(), discard: vi.fn() }} showSenders />);
-    expect(container.textContent).toContain('Not sent');
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(container.textContent).toContain('Failed · tap to retry');
+    expect(screen.getByRole('button', { name: 'Failed · tap to retry' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Discard' })).toBeTruthy();
     cleanup();
     const browser = render(<MessageList messages={[failed]} actions={{ retry: vi.fn() }} showSenders />);
-    expect(browser.container.textContent).toContain('Not sent');
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(browser.container.textContent).toContain('Failed · tap to retry');
+    expect(screen.getByRole('button', { name: 'Failed · tap to retry' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
   });
 });

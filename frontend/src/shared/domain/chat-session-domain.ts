@@ -42,6 +42,8 @@ export interface ChatSendStateView {
   convId: number;
   pending: number;
   sendState: 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying';
+  /** With `rate_limited`: how long the chat is paused. */
+  retryAfterMs?: number;
 }
 
 export interface DesktopChatStatus {

@@ -56,6 +56,9 @@ describe('chat host restart (v1/2 Task 9)', () => {
     delivered.at(-1)!({ type: 'engineReady', last: 7, serverOffset: 0, unsent: [] });
     delivered.at(-1)!({ type: 'sendState', convId: 3, pending: 2, sendState: 'sending' });
     expect(host.status()).toMatchObject({ engine: { readyId: 1, last: 7 }, sends: [{ convId: 3, pending: 2, sendState: 'sending' }] });
+    // A RATE_LIMITED carries its retry_after to the window (v1/6 toast, R3).
+    delivered.at(-1)!({ type: 'sendState', convId: 3, pending: 2, sendState: 'rate_limited', retryAfterMs: 4_000 });
+    expect(host.status()).toMatchObject({ sends: [{ convId: 3, pending: 2, sendState: 'rate_limited', retryAfterMs: 4_000 }] });
     exits.at(-1)!(1);
     expect(host.status()).toMatchObject({ engine: null, sends: [] });
     clock.advance(1_000);

@@ -98,6 +98,11 @@ function sameData(a: unknown, b: unknown): boolean {
   return ka.every((k) => Object.hasOwn(b, k) && sameData((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
+/** `held` while `next` carries the same data: what a context value or a memoized prop goes by is identity, not content. */
+export function keepSame<T>(held: T | undefined, next: T): T {
+  return held !== undefined && sameData(held, next) ? held : next;
+}
+
 /**
  * Every browser snapshot is a structured clone from the chat Worker, so every message is a new object even when only
  * one changed. A memoized MessageRow compares by identity: hand back the previous object where the data is the same,

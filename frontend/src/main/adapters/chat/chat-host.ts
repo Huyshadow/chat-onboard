@@ -187,7 +187,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
         return;
       case 'sendState':
         if (m.pending === 0 && m.sendState === 'idle') sends.delete(m.convId);
-        else sends.set(m.convId, { convId: m.convId, pending: m.pending, sendState: m.sendState });
+        else sends.set(m.convId, { convId: m.convId, pending: m.pending, sendState: m.sendState, ...(m.retryAfterMs !== undefined && { retryAfterMs: m.retryAfterMs }) });
         statusEvents.emit(view());
         return;
       case 'tokenRequest': {

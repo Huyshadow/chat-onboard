@@ -133,7 +133,7 @@ export type FromWorker =
   // ENGINE_READY (v1/2, spec §6.3): the page arms its client_msg_id clock with it and sends what it held.
   | { type: 'engineReady'; last: number; serverOffset: number; unsent: { clientMsgId: string; convId: number; status: 'pending' | 'uploading' | 'failed' }[] }
   // A chat's unsent count and send-queue state (R5's count; v1/6 shows the state).
-  | { type: 'sendState'; convId: number; pending: number; sendState: 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying' };
+  | { type: 'sendState'; convId: number; pending: number; sendState: 'idle' | 'sending' | 'waiting_network' | 'rate_limited' | 'retrying'; retryAfterMs?: number };
 
 export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: WebChatSnapshot, byConv: z.record(z.string(), z.array(WebMessage)) }),
@@ -169,6 +169,7 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('sendState'), convId: Id, pending: z.number().check(z.int(), z.minimum(0)),
     sendState: z.enum(['idle', 'sending', 'waiting_network', 'rate_limited', 'retrying']),
+    retryAfterMs: z.optional(z.number().check(z.int(), z.minimum(0))),
   }),
 ]);
 const fromWorkerConforms: z.ZodMiniType<FromWorker> = FromWorker;

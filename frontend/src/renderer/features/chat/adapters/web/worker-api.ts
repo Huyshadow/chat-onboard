@@ -124,7 +124,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       case 'sendState':
         if (message.pending > 0) sendCounts.set(message.convId, message.pending);
         else sendCounts.delete(message.convId);
-        engine({ type: 'sendState', convId: message.convId, pending: message.pending });
+        engine({ type: 'sendState', convId: message.convId, pending: message.pending, sendState: message.sendState, ...(message.retryAfterMs !== undefined && { retryAfterMs: message.retryAfterMs }) });
         return;
       case 'status':
         // The engine is gone with its session: new messages are held until the next ENGINE_READY.
