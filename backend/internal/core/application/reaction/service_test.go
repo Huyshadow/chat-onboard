@@ -68,18 +68,13 @@ func TestApplyBatchSchedulesFanOutOncePerAppliedItem(t *testing.T) {
 	}
 }
 
-// TestApplyBatchRefusesMalformed: an empty or oversized batch, a bad item or a missing identity is
+// TestApplyBatchRefusesMalformed: an empty batch, a bad item or a missing identity is
 // a bad request and never reaches the store.
 func TestApplyBatchRefusesMalformed(t *testing.T) {
 	st := &fakeStore{}
 	s := NewService(Deps{Store: st})
-	big := make([]reaction.Item, reaction.MaxBatch+1)
-	for i := range big {
-		big[i] = item(string(rune('a' + i)))
-	}
 	for name, run := range map[string]func() error{
 		"no items": func() error { _, err := s.ApplyBatch(context.Background(), alice, 7, nil); return err },
-		"13 items": func() error { _, err := s.ApplyBatch(context.Background(), alice, 7, big); return err },
 		"a bad item": func() error {
 			_, err := s.ApplyBatch(context.Background(), alice, 7, []reaction.Item{{ClientReactID: "x"}})
 			return err

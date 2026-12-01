@@ -104,7 +104,7 @@ func (f *Frames) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, i
 			if r.User == a.User {
 				st.HasReacts = true
 				if r.ReactKey == it.ReactKey {
-					st.Count = r.Count
+					st.Count, st.HasReactKey = r.Count, true
 				}
 			}
 		}
@@ -118,6 +118,10 @@ func (f *Frames) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, i
 			}
 		case d.Replay, d.Code == reaction.CodeIDReused:
 			// A repeated rejection is already a row; a reused id belongs to the first tap.
+		case d.Status == reaction.StatusOK && !d.Write:
+			// A clear with nothing to remove: OK at the same rev, no row, no update. It is
+			// reported like a replay (nothing to push).
+			res[i].Replay = true
 		case d.Write:
 			if sets[it.ServerID], err = writeTap(ctx, tx, a, conv, it, d, ids[it.ReactKey], sets[it.ServerID]); err != nil {
 				return nil, err
@@ -269,11 +273,16 @@ func seenReact(ctx context.Context, tx pgx.Tx, a reaction.Actor, it reaction.Ite
 func writeTap(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it reaction.Item, d reaction.Decision,
 	reactID string, set []chat.Reaction) ([]chat.Reaction, error) {
 	if it.Op == reaction.OpClear {
-		if _, err := tx.Exec(ctx, `DELETE FROM message_reactions WHERE conv_id = $1 AND message_seq = $2 AND user_id = $3`,
-			conv, it.ServerID, a.User); err != nil {
+		// ReactKey set: that emoji only; empty: everything of mine on the message.
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM message_reactions WHERE conv_id = $1 AND message_seq = $2 AND user_id = $3
+			    AND ($4 = '' OR react_key = $4)`,
+			conv, it.ServerID, a.User, it.ReactKey); err != nil {
 			return nil, fmt.Errorf("react row: %w", err)
 		}
-		return slices.DeleteFunc(set, func(r chat.Reaction) bool { return r.User == a.User }), nil
+		return slices.DeleteFunc(set, func(r chat.Reaction) bool {
+			return r.User == a.User && (it.ReactKey == "" || r.ReactKey == it.ReactKey)
+		}), nil
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)

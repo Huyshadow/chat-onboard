@@ -32,10 +32,10 @@ func NewService(d Deps) *Service { return &Service{d: d} }
 // ApplyBatch decides a REACT batch under the messages' locks and commits what the rules say. The
 // answer has one result per item. After the commit, the react updates of the applied items (not
 // the replayed or rejected ones) go to fan-out in the batch's order, never before, so no one sees
-// a count that could still roll back. A batch with no items, more than reaction.MaxBatch, or a
+// a count that could still roll back. A batch with no items or a
 // malformed item is ErrBadRequest and nothing is decided.
 func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, items []reaction.Item) ([]reaction.ItemResult, error) {
-	if a.User == "" || a.Device == "" || conv <= 0 || len(items) == 0 || len(items) > reaction.MaxBatch {
+	if a.User == "" || a.Device == "" || conv <= 0 || len(items) == 0 {
 		return nil, ErrBadRequest
 	}
 	for _, it := range items {

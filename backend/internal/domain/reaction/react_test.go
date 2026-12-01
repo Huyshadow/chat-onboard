@@ -22,7 +22,7 @@ func TestItemValid(t *testing.T) {
 		{"add", add("a"), true},
 		{"clear", Item{ClientReactID: "a", ServerID: 42, Op: OpClear}, true},
 		{"add without a key", Item{ClientReactID: "a", ServerID: 42, Op: OpAdd}, false},
-		{"clear with a key", Item{ClientReactID: "a", ServerID: 42, ReactKey: "heart", Op: OpClear}, false},
+		{"clear with a key", Item{ClientReactID: "a", ServerID: 42, ReactKey: "heart", Op: OpClear}, true},
 		{"no id", add(""), false},
 		{"NUL id", add("a\x00"), false},
 		{"long id", add(strings.Repeat("a", 65)), false},
@@ -59,7 +59,6 @@ func TestDecideRefusals(t *testing.T) {
 		{"recalled", ItemState{Member: true, Exists: true, Recalled: true, KnownReact: true}, add("a"), CodeUnknownMessage},
 		{"react not published", ItemState{Member: true, Exists: true}, add("a"), CodeUnknownReact},
 		{"at the cap", state(TapCap, 3), add("a"), CodeLimit},
-		{"nothing to clear", state(0, 3), Item{ClientReactID: "a", ServerID: 42, Op: OpClear}, CodeNothingToClear},
 	} {
 		d := Decide(tc.st, tc.it)
 		if d.Status != StatusRejected || d.Code != tc.code || d.Write {
@@ -110,5 +109,53 @@ func TestDecideReplaysTheFirstAnswer(t *testing.T) {
 	st.Prior, st.Conv = &rej, 7
 	if d := Decide(st, first); d.Status != StatusRejected || d.Code != CodeLimit || !d.Replay {
 		t.Fatalf("resend of a rejected id = %+v, want the same rejection", d)
+	}
+}
+
+func TestDecideClearEmojiWithNothingIsOKSameRev(t *testing.T) {
+	d := Decide(ItemState{Conv: 1, Member: true, Exists: true, Revision: 5}, Item{ClientReactID: "r", ServerID: 9, Op: OpClear, ReactKey: "heart"})
+	if d.Status != StatusOK || d.Write || d.Rev != 5 {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestDecideClearEmojiWrites(t *testing.T) {
+	d := Decide(ItemState{Conv: 1, Member: true, Exists: true, Revision: 5, HasReactKey: true}, Item{ClientReactID: "r", ServerID: 9, Op: OpClear, ReactKey: "heart"})
+	if !d.Write || d.Rev != 6 || d.Status != StatusOK || d.Count != 0 {
+		t.Fatalf("%+v", d)
+	}
+}
+
+// TestDecideClearEmojiIgnoresOtherEmojis: HasReacts (something else of mine) does not make a clear
+// of another emoji a change.
+func TestDecideClearEmojiIgnoresOtherEmojis(t *testing.T) {
+	d := Decide(ItemState{Conv: 1, Member: true, Exists: true, Revision: 5, HasReacts: true}, Item{ClientReactID: "r", ServerID: 9, Op: OpClear, ReactKey: "heart"})
+	if d.Status != StatusOK || d.Write || d.Rev != 5 {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestDecideClearAllWithNothingIsOKSameRev(t *testing.T) {
+	d := Decide(state(0, 3), Item{ClientReactID: "a", ServerID: 42, Op: OpClear})
+	if d.Status != StatusOK || d.Write || d.Rev != 3 {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestItemValidClearWithKey(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		it   Item
+		want bool
+	}{
+		{"clear one emoji", Item{ClientReactID: "a", ServerID: 42, Op: OpClear, ReactKey: "heart"}, true},
+		{"clear one emoji with big", Item{ClientReactID: "a", ServerID: 42, Op: OpClear, ReactKey: "heart", Effect: EffectBig}, false},
+		{"clear all with big", Item{ClientReactID: "a", ServerID: 42, Op: OpClear, Effect: EffectBig}, false},
+		{"clear NUL key", Item{ClientReactID: "a", ServerID: 42, Op: OpClear, ReactKey: "he\x00"}, false},
+		{"clear long key", Item{ClientReactID: "a", ServerID: 42, Op: OpClear, ReactKey: strings.Repeat("k", 65)}, false},
+	} {
+		if got := tc.it.Valid(); got != tc.want {
+			t.Errorf("%s: Valid() = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

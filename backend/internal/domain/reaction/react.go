@@ -22,7 +22,7 @@ type OpKind uint8
 
 const (
 	OpAdd   OpKind = iota + 1 // add one tap of ReactKey for the actor
-	OpClear                   // remove all of the actor's reacts on the message (Zalo's remove, R6)
+	OpClear                   // remove the actor's reacts on the message: one emoji (ReactKey set) or all
 )
 
 // String is the op's name in react_ops and on the wire.
@@ -41,8 +41,8 @@ func (o OpKind) String() string {
 // spamming one message for weeks cannot overflow the write.
 const TapCap = math.MaxInt32
 
-// MaxBatch is how many taps one REACT batch holds (proto.ReactBatchMax, REACT_BATCH_MAX).
-const MaxBatch = 12
+// A REACT batch has no item cap (v10): the frame size limit and the client's 300 ms flush are the
+// only bounds.
 
 // MaxReadItems is how many reactions one REACT_READ holds (proto.ReactReadMax, Zalo's react_seen).
 const MaxReadItems = 50
@@ -69,7 +69,7 @@ type Actor struct {
 type Item struct {
 	ClientReactID string
 	ServerID      int64
-	ReactKey      string // the react's key; empty for a clear
+	ReactKey      string // the react's key; on a clear: that emoji only, empty = all of mine
 	Op            OpKind
 	Effect        string // EffectTap or EffectBig
 }
@@ -85,7 +85,7 @@ func (i Item) Valid() bool {
 		return i.ReactKey != "" && len(i.ReactKey) <= maxID && !strings.ContainsRune(i.ReactKey, 0) &&
 			(i.Effect == EffectTap || i.Effect == EffectBig)
 	case OpClear:
-		return i.ReactKey == "" && i.Effect == EffectTap
+		return len(i.ReactKey) <= maxID && !strings.ContainsRune(i.ReactKey, 0) && i.Effect == EffectTap
 	}
 	return false
 }
@@ -100,12 +100,11 @@ const (
 
 // Codes of a rejected item.
 const (
-	CodeForbidden      = "forbidden"        // not an active member, or a disabled user / revoked device
-	CodeUnknownMessage = "unknown_message"  // no such server_id, a recall row, or recalled
-	CodeUnknownReact   = "unknown_react"    // the react key is not in the published catalogue
-	CodeIDReused       = "id_reused"        // this id was used for other content (not stored: the id is taken)
-	CodeLimit          = "limit"            // the member's count of this react is at TapCap
-	CodeNothingToClear = "nothing_to_clear" // a clear with none of the actor's reacts on the message
+	CodeForbidden      = "forbidden"       // not an active member, or a disabled user / revoked device
+	CodeUnknownMessage = "unknown_message" // no such server_id, a recall row, or recalled
+	CodeUnknownReact   = "unknown_react"   // the react key is not in the published catalogue
+	CodeIDReused       = "id_reused"       // this id was used for other content (not stored: the id is taken)
+	CodeLimit          = "limit"           // the member's count of this react is at TapCap
 )
 
 // Prior is the answer an earlier tap with the same (user, device, client_react_id) got: its react_ops
@@ -131,8 +130,10 @@ type ItemState struct {
 	KnownReact bool
 	// Count is the actor's count of the item's react on the message now (an add).
 	Count int64
-	// HasReacts: the actor has any react on the message (a clear).
+	// HasReacts: the actor has any react on the message (a clear of all).
 	HasReacts bool
+	// HasReactKey: the actor has the item's react on the message (a clear of one emoji).
+	HasReactKey bool
 }
 
 // Decision is what to do with an item. Write means: store Count (an add) or delete the actor's rows
@@ -148,8 +149,9 @@ type Decision struct {
 
 // Decide runs the server checks in order: dedupe (a seen id replays its answer, other content is
 // id_reused), membership (forbidden), message (unknown_message), then per op: the react (unknown_react)
-// and the cap (limit) for an add, "nothing to clear" for a clear, then apply at the next rev. Dedupe
-// comes first so a retry always gets its first answer, even after the sender lost access.
+// and the cap (limit) for an add, then apply at the next rev. A clear with nothing to remove (of that
+// emoji, or of anything) is OK at the SAME rev with nothing written: not an error, and no one is told.
+// Dedupe comes first so a retry always gets its first answer, even after the sender lost access.
 func Decide(s ItemState, it Item) Decision {
 	if p := s.Prior; p != nil {
 		// Effect is left out: it only picks an animation.
@@ -166,8 +168,12 @@ func Decide(s ItemState, it Item) Decision {
 		return reject(CodeUnknownMessage)
 	}
 	if it.Op == OpClear {
-		if !s.HasReacts {
-			return reject(CodeNothingToClear)
+		has := s.HasReacts
+		if it.ReactKey != "" {
+			has = s.HasReactKey
+		}
+		if !has {
+			return Decision{Status: StatusOK, Rev: s.Revision}
 		}
 		return Decision{Status: StatusOK, Write: true, Rev: s.Revision + 1}
 	}
