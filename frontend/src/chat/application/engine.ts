@@ -1,6 +1,7 @@
 import type { ConvState, ReactSaved, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatEvent, ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, Receipt } from './chat-engine';
-import { reactSetsOf, reactsSavedOf } from './react-apply';
+import { reactReadsOf, reactSetsOf, reactsSavedOf, reactStatesOf } from './react-apply';
+import { createReactReadQueue } from './react-read-queue';
 import { createReceipts } from './receipts';
 import { createInboundQueue, type InboundQueue, type Update } from './inbound-queue';
 import { isStorageFull, StorageFull, toUnsentRow, type OutboxEntry } from './persistence';
@@ -77,6 +78,17 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     changed: (convId) => { if (isCurrent()) deps.changed(convId); },
     schedule,
   }, deps.user, initial?.receipts ?? []);
+  // v9 (R6): the reactions of my messages I have read, batched (100 ms, ≤ 50) and sent again after a reconnect until answered.
+  // `readRevs` remembers the rev of each, to tell the inbound queue what the READ_ACK's `react_read` update carries.
+  const readRevs = new Map<string, number>();
+  const reactReads = createReactReadQueue({
+    send: (items) => {
+      if (!connected || stopped || !isCurrent()) return false;
+      deps.send({ type: 'reactRead', items });
+      return true;
+    },
+    schedule,
+  });
   // Chats where a stored message from someone else sits above synced_id (a hole below it): DELIVERED waits for the fill.
   const waitingDelivered = new Map<number, number>();
   let connected = false;
@@ -230,6 +242,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         if (u.read && u.read.upTo > 0) readIds.set(u.convId, Math.max(readIds.get(u.convId) ?? 0, u.read.upTo));
         continue;
       }
+      if (u.kind === 'react_read') continue; // v9: applied below as `reactReads` (the pts is still raised by the queue)
       if (u.kind === 'recall') {
         // G5: a recall is its own row pointing at its target; the target is blanked, the recall row is not drawn.
         if (u.refSeq !== undefined) recalls.push({ convId: u.convId, serverId: u.refSeq });
@@ -246,11 +259,14 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     }
     // §8.8: the page's reaction sets (react updates, and message updates that carry reactions) go in its one transaction.
     const reactSets = reactSetsOf(updates);
+    // v9: my READ of reactions from another device (or this one, via its READ_ACK): seen up to `rev`, no animation, in the same transaction.
+    const reactReadItems = reactReadsOf(updates);
     const page = {
       messages, syncedIds: raised, pts: newPts,
       ...(readIds.size > 0 && { readIds }),
       ...(recalls.length > 0 && { recalls }),
       ...(reactSets.length > 0 && { reactSets }),
+      ...(reactReadItems.length > 0 && { reactReads: reactReadItems }),
     };
     let stored: ReactSaved[];
     try {
@@ -294,6 +310,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     const reacts = reactsSavedOf(updates, stored);
     for (const r of reacts) touched.add(r.convId);
     if (reacts.length > 0) deps.reactsSaved?.(reacts);
+    // The receiver state of my messages (spec 6.6, G13): the badge and the C-states of the Page, after the commit.
+    for (const e of reactStatesOf(updates, stored)) {
+      touched.add(e.convId);
+      deps.react?.(e);
+    }
     for (const convId of touched) deps.changed(convId);
     return true;
   }
@@ -459,6 +480,22 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     void queue.push([{ pts: event.pts, ptsCount: event.ptsCount, kind: 'read', convId: event.convId, read: { upTo: event.upTo, readAt: 0 } }]);
   }
 
+  /**
+   * READ_ACK `react` (v9): each item says where its `react_read` update landed in MY log. It is answered (never sent again) and its
+   * update enters the inbound queue like an ACK, so the pts has no hole. pts 0: the server wrote nothing (dropped item).
+   */
+  function takeReactReadAck(event: Extract<ChatEvent, { type: 'reactReadAck' }>) {
+    if (!isCurrent() || stopped) return;
+    reactReads.answered(event.items);
+    const updates: Update[] = [];
+    for (const i of event.items) {
+      const rev = readRevs.get(`${i.convId}:${i.serverId}`) ?? 0;
+      if (i.pts <= 0 || i.ptsCount <= 0 || i.pts <= queue.pts || rev <= 0) continue;
+      updates.push({ pts: i.pts, ptsCount: i.ptsCount, kind: 'react_read', convId: i.convId, serverId: i.serverId, reactRead: { serverId: i.serverId, rev } });
+    }
+    if (updates.length > 0) void queue.push(updates);
+  }
+
   function scheduleAckRefresh() {
     if (!ackRefreshNeeded || !connected || ackTimer) return;
     const cancel = schedule(() => {
@@ -536,12 +573,14 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       everConnected = true;
       // New and already-caught-up rows go now (same ids: dedupe makes the resend safe); recovered ones wait (D3).
       sendQueue.online();
+      reactReads.online();
       scheduleAckRefresh();
     },
 
     onDisconnected() {
       connected = false;
       sendQueue.offline();
+      reactReads.offline();
       cancelAckTimer();
       receipts.offline();
       idleTimer?.();
@@ -570,6 +609,9 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           return;
         case 'readAck':
           takeReadAck(event);
+          return;
+        case 'reactReadAck':
+          takeReactReadAck(event);
           return;
         case 'ackBatch':
           takeBatchAck(event);
@@ -707,6 +749,30 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       if (!connected || stopped || !isCurrent()) return false;
       deps.send({ type: 'react', convId, items });
       return true;
+    },
+
+    async reactRead(convId, serverId, rev) {
+      if (!isCurrent() || stopped) return false;
+      // Written at once on this device: a restart or a resend can never replay it, and the badge is already right.
+      let saved: ReactSaved | null;
+      try {
+        saved = (await deps.markReactRead?.(convId, serverId, rev)) ?? null;
+      } catch {
+        return false;
+      }
+      if (!isCurrent() || stopped) return false;
+      readRevs.set(`${convId}:${serverId}`, Math.max(rev, readRevs.get(`${convId}:${serverId}`) ?? 0));
+      if (saved?.unread !== undefined) deps.react?.({ type: 'state', convId, serverId, unread: saved.unread, rev });
+      deps.changed(convId);
+      reactReads.add({ convId, serverId, rev });
+      return true;
+    },
+
+    async reactReadChat(convId) {
+      const rows = (await deps.unreadReacts?.(convId)) ?? [];
+      let n = 0;
+      for (const r of rows) if (await this.reactRead(convId, r.serverId, r.rev)) n += 1;
+      return n;
     },
 
     /** READ never goes past the committed synced_id (§6.4): a row above a hole is not read yet. */

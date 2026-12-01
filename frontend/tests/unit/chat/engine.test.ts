@@ -881,3 +881,162 @@ describe('engine: REACT relay (v1/4, §6.5)', () => {
     expect(lane[1]).toEqual({ type: 'ack', convId: 1, items: [], status: 'rate_limited', retryAfterMs: 500 });
   });
 });
+
+describe('engine: receiver state and REACT_READ (v1/5, spec 6.6)', () => {
+  /** An engine with the receiver hooks: what the store tells (`apply`), what is written locally (`reads`) and what the Page hears. */
+  function rig(opts: { apply?: (p: SyncPage) => Promise<ReactSaved[]>; unread?: { serverId: number; rev: number }[] } = {}) {
+    const clock = createFakeScheduler();
+    const sent: ChatCommand[] = [];
+    const page: unknown[] = [];
+    const applied: SyncPage[] = [];
+    const reads: [number, number, number][] = [];
+    const order: string[] = [];
+    const engine = createChatEngine({
+      user: 'bob', send: (c) => { sent.push(c); order.push(`send:${c.type}`); }, persistState: () => Promise.resolve(true), changed: () => undefined, phase: () => undefined,
+      schedule: clock.schedule, random: () => 0.5, now: () => 5_000,
+      applyUpdates: (p) => { applied.push(p); return opts.apply ? opts.apply(p) : Promise.resolve([]); },
+      difference: () => ({ getDifference: () => new Promise(() => undefined), reset: () => undefined }),
+      saveServerOffset: () => Promise.resolve(), sessionEnded: () => undefined, tooFar: () => undefined,
+      react: (e) => page.push(e), reactsSaved: (r) => page.push({ saved: r }),
+      markReactRead: async (c, s, r) => { reads.push([c, s, r]); order.push('write'); return { convId: c, serverId: s, rev: r, read: true, unread: false }; },
+      unreadReacts: async () => opts.unread ?? [],
+    });
+    return { engine, clock, sent, page, applied, reads, order, frames: () => sent.filter((c) => c.type === 'reactRead') };
+  }
+  const reactUpd = (pts: number, serverId: number, rev: number, user = 'alice', effect?: 'big'): Update => ({
+    pts, ptsCount: 1, kind: 'react', convId: 1, serverId,
+    react: { serverId, rev, rows: [{ userId: user, reactKey: 'heart', count: 2 }], op: { user, device: 'pc', clientReactId: `r${pts}`, reactKey: 'heart', op: 'add', rev, ...(effect && { effect }) } },
+  });
+
+  it('the Page hears one state event per message after the commit: unread, with who reacted with what (and the long press)', async () => {
+    const t = rig({ apply: async () => [{ convId: 1, serverId: 4, rev: 7, unread: true, added: [{ userId: 'alice', reactKey: 'heart', count: 2 }] }] });
+    t.engine.onConnected();
+    t.engine.handle({ type: 'msgBatch', updates: [reactUpd(1, 4, 7, 'alice', 'big')] });
+    await flush();
+    expect(t.page).toContainEqual({ type: 'state', convId: 1, serverId: 4, unread: true, rev: 7, reactKey: 'heart', from: 'alice', effect: 'big' });
+  });
+
+  it('a message the store tells no state for (not mine) gets no state event', async () => {
+    const t = rig({ apply: async () => [{ convId: 1, serverId: 4, rev: 7 }] });
+    t.engine.onConnected();
+    t.engine.handle({ type: 'msgBatch', updates: [reactUpd(1, 4, 7)] });
+    await flush();
+    expect(t.page.filter((e) => (e as { type?: string }).type === 'state')).toEqual([]);
+  });
+
+  it('react_read from another device: applied in the pts transaction as a read, state unread false, nothing replays', async () => {
+    const t = rig({ apply: async () => [{ convId: 1, serverId: 4, rev: 7, read: true, unread: false }] });
+    t.engine.onConnected();
+    t.engine.handle({ type: 'msgBatch', updates: [{ pts: 1, ptsCount: 1, kind: 'react_read', convId: 1, serverId: 4, reactRead: { serverId: 4, rev: 7 } }] });
+    await flush();
+    expect(t.applied[0]!.reactReads).toEqual([{ convId: 1, serverId: 4, rev: 7 }]);
+    expect(t.applied[0]!.pts).toBe(1);
+    expect(t.page).toEqual([{ type: 'state', convId: 1, serverId: 4, unread: false, rev: 7 }]);
+    expect(t.frames()).toEqual([]); // never sent again from this device
+  });
+
+  it('REACT_READ is written locally at once, then batched: many reads inside 100 ms leave in one frame', async () => {
+    const t = rig();
+    t.engine.onConnected();
+    for (let s = 1; s <= 3; s++) await t.engine.reactRead(1, s, 5);
+    expect(t.order).toEqual(['write', 'write', 'write']);
+    expect(t.frames()).toEqual([]);
+    t.clock.advance(100);
+    expect(t.frames()).toEqual([{ type: 'reactRead', items: [{ convId: 1, serverId: 1, rev: 5 }, { convId: 1, serverId: 2, rev: 5 }, { convId: 1, serverId: 3, rev: 5 }] }]);
+    expect(t.page).toEqual([1, 2, 3].map((s) => ({ type: 'state', convId: 1, serverId: s, unread: false, rev: 5 })));
+  });
+
+  it('REACT_READ is at most 50 per frame', async () => {
+    const t = rig();
+    t.engine.onConnected();
+    for (let s = 1; s <= 60; s++) await t.engine.reactRead(1, s, 1);
+    t.clock.advance(100);
+    t.clock.advance(100);
+    expect(t.frames().map((c) => (c as { items: unknown[] }).items.length)).toEqual([50, 10]);
+  });
+
+  it('READ sent once: an answered one is not sent again after a reconnect, an unanswered one is (and nothing is written twice)', async () => {
+    const t = rig();
+    t.engine.onConnected();
+    await t.engine.reactRead(1, 1, 5);
+    await t.engine.reactRead(1, 2, 5);
+    t.clock.advance(100);
+    expect(t.frames()).toHaveLength(1);
+    t.engine.handle({ type: 'reactReadAck', items: [{ convId: 1, serverId: 1, pts: 0, ptsCount: 0 }] });
+    t.engine.onDisconnected();
+    t.engine.onConnected();
+    t.clock.advance(100);
+    expect(t.frames().at(-1)).toEqual({ type: 'reactRead', items: [{ convId: 1, serverId: 2, rev: 5 }] });
+    expect(t.frames()).toHaveLength(2);
+    expect(t.reads).toEqual([[1, 1, 5], [1, 2, 5]]); // the retry only transmits: the seen rev is already saved
+  });
+
+  it('a READ made offline goes out on reconnect', async () => {
+    const t = rig();
+    await t.engine.reactRead(1, 9, 3);
+    expect(t.reads).toEqual([[1, 9, 3]]);
+    t.engine.onConnected();
+    t.clock.advance(100);
+    expect(t.frames()).toEqual([{ type: 'reactRead', items: [{ convId: 1, serverId: 9, rev: 3 }] }]);
+  });
+
+  it('READ_ACK react: the item\'s react_read update enters the pts queue like an ACK (no hole)', async () => {
+    const t = rig({ apply: async () => [] });
+    t.engine.onConnected();
+    await t.engine.reactRead(1, 4, 7);
+    t.clock.advance(100);
+    t.engine.handle({ type: 'reactReadAck', items: [{ convId: 1, serverId: 4, pts: 1, ptsCount: 1 }] });
+    await flush();
+    expect(t.applied).toHaveLength(1);
+    expect(t.applied[0]!.pts).toBe(1);
+    expect(t.applied[0]!.reactReads).toEqual([{ convId: 1, serverId: 4, rev: 7 }]);
+  });
+
+  it('mark all read sends REACT_READ for each unread message in the chat, with the rev to read', async () => {
+    const t = rig({ unread: [{ serverId: 2, rev: 4 }, { serverId: 5, rev: 9 }] });
+    t.engine.onConnected();
+    expect(await t.engine.reactReadChat(1)).toBe(2);
+    t.clock.advance(100);
+    expect(t.reads).toEqual([[1, 2, 4], [1, 5, 9]]);
+    expect(t.frames()).toEqual([{ type: 'reactRead', items: [{ convId: 1, serverId: 2, rev: 4 }, { convId: 1, serverId: 5, rev: 9 }] }]);
+  });
+});
+
+// Spec 6.6 receiver table, C0 NOT LOADED / OFFLINE: "open / reconnect / idle 15 min / back to front → getDifference(pts)". The
+// triggers are v1/1's; one test each, so the receiver's first edge is covered where its reaction state starts.
+describe('receiver C0: getDifference(pts) on each trigger (spec 6.6)', () => {
+  const caughtUp = async (t: ReturnType<typeof setup>) => { t.pendingAsks.shift()!(page([], 0)); await flush(); };
+
+  it('C0 → getDifference on open (login)', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    expect(t.asked).toEqual([0]);
+  });
+
+  it('C0 → getDifference on reconnect', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    await caughtUp(t);
+    t.engine.onDisconnected();
+    t.engine.onConnected({ serverTs: 0 });
+    expect(t.asked).toEqual([0, 0]);
+  });
+
+  it('C0 → getDifference on idle 15 min', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    await caughtUp(t);
+    t.clock.advance(IDLE_DIFFERENCE_MS - 1);
+    expect(t.asked).toEqual([0]);
+    t.clock.advance(1);
+    expect(t.asked).toEqual([0, 0]);
+  });
+
+  it('C0 → getDifference on back to front', async () => {
+    const t = setup();
+    t.engine.onConnected({ serverTs: 0 });
+    await caughtUp(t);
+    t.engine.front();
+    expect(t.asked).toEqual([0, 0]);
+  });
+});

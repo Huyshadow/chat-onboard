@@ -295,3 +295,65 @@ describe('receiver in the browser thread', () => {
     expect(act).not.toHaveBeenCalled();
   });
 });
+
+// Spec 6.6 C2 → C4 → C5 → C6 on the pill: an unread reaction is seen when the pill is in view AND the window is active; that
+// plays the unplayed tap once and reports the unread rev once (the Page then sends READ).
+describe('receiver: an unread reaction is reported when its pill is seen (C4)', () => {
+  const unread = (rev: number): ChatViewReacts => ({ ...reacts({ reactKey: 'heart', rev }), unread: { rev } });
+
+  function mountUnread(r: ChatViewReacts) {
+    const renderer = new FakeRenderer();
+    const onUnplayedSeen = vi.fn();
+    const onUnreadSeen = vi.fn();
+    const chip = (x: ChatViewReacts) => (
+      <ReactionRendererContext.Provider value={renderer}>
+        <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} onUnreadSeen={onUnreadSeen} />
+      </ReactionRendererContext.Provider>
+    );
+    const view = render(chip(r));
+    return { renderer, onUnplayedSeen, onUnreadSeen, update: (x: ChatViewReacts) => view.rerender(chip(x)) };
+  }
+
+  it('pill in view, window active: plays once and reports the unread rev once', () => {
+    const t = mountUnread(unread(7));
+    expect(t.onUnreadSeen).not.toHaveBeenCalled();
+    showPill(0.6);
+    expect(t.renderer.plays).toHaveLength(1);
+    expect(t.onUnplayedSeen).toHaveBeenCalledWith(7);
+    expect(t.onUnreadSeen).toHaveBeenCalledTimes(1);
+    expect(t.onUnreadSeen).toHaveBeenCalledWith(7);
+    showPill(0);
+    showPill(1);
+    expect(t.onUnreadSeen).toHaveBeenCalledTimes(1);
+  });
+
+  it('window inactive: stays unread (nothing reported) until the window is active again', () => {
+    win.focused = false;
+    const t = mountUnread(unread(7));
+    showPill(1);
+    expect(t.onUnreadSeen).not.toHaveBeenCalled();
+    expect(t.renderer.plays).toHaveLength(0);
+    setWindow({ focused: true });
+    expect(t.onUnreadSeen).toHaveBeenCalledWith(7);
+  });
+
+  it('an unread reaction with nothing to play (no unplayed tap) is still reported when seen, with no animation', () => {
+    const t = mountUnread({ ...reacts(undefined), unread: { rev: 4 } });
+    showPill(1);
+    expect(t.renderer.plays).toHaveLength(0);
+    expect(t.onUnreadSeen).toHaveBeenCalledWith(4);
+  });
+
+  it('a new reaction after the read (higher rev) is reported again, once', () => {
+    const t = mountUnread(unread(7));
+    showPill(1);
+    t.update(unread(9));
+    expect(t.onUnreadSeen.mock.calls.map(([r]) => r)).toEqual([7, 9]);
+  });
+
+  it('nothing unread: nothing reported', () => {
+    const t = mountUnread(reacts(undefined));
+    showPill(1);
+    expect(t.onUnreadSeen).not.toHaveBeenCalled();
+  });
+});

@@ -12,7 +12,9 @@ export type ChatCommand =
   // One frame for many chats (at most DELIVERED_MAX_CHATS).
   | { type: 'delivered'; items: { convId: number; upTo: number }[] }
   // v1/4: the Page's REACT batch, relayed unchanged (≤ 12 taps of one chat, tap order, the same ids on a resend).
-  | { type: 'react'; convId: number; items: ReactTap[] };
+  | { type: 'react'; convId: number; items: ReactTap[] }
+  // v1/5: the reactions of my messages I have read (≤ 50 per frame, one frame per 100 ms).
+  | { type: 'reactRead'; items: { convId: number; serverId: number; rev: number }[] };
 
 /** One member's progress in a conversation (ZL-M4): every message up to deliveredId is on a device of theirs, up to readId read at readAt (ms, null: never said). */
 export interface Receipt {
@@ -46,6 +48,8 @@ export type ChatEvent =
   | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
   // v1/4: the answer to my REACT batch, relayed unchanged to the Page's lane. It saves nothing (D1, R5).
   | { type: 'reactAck'; convId: number; items: ReactAckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
+  // v9: the answer to my REACT_READ: where each item's `react_read` landed in my log (pts 0: nothing was written).
+  | { type: 'reactReadAck'; items: { convId: number; serverId: number; pts: number; ptsCount: number }[] }
   // v5: pushed updates of my log, in pts order (MSG_BATCH).
   | { type: 'msgBatch'; updates: Update[] }
   // v5: the server dropped pushes up to pts that it could not write; call getDifference from my own pts.
@@ -137,7 +141,14 @@ export interface ChatEngineDeps {
   /** A page committed new reaction sets (§8.8): the Page removes the +1 of the taps in them (D1). After the commit, before `changed`. */
   reactsSaved?(saved: ReactsSaved[]): void;
   /** v1/4: what else the Page's reaction lane hears: a REACT batch's ACK, a getDifference loop that ended caught up, my message's server_id. */
-  react?(event: Extract<ReactEvent, { type: 'ack' | 'caughtUp' | 'messageAcked' }>): void;
+  react?(event: Extract<ReactEvent, { type: 'ack' | 'state' | 'caughtUp' | 'messageAcked' }>): void;
+  /**
+   * v1/5: my READ of a message's reactions, written at once (`reaction_seen_rev = max(old, rev)`, the badge recounted); the receiver
+   * state after it, or null when the message is not stored. A store with no reactions may omit it.
+   */
+  markReactRead?(convId: number, serverId: number, rev: number): Promise<ReactSaved | null>;
+  /** My messages of a chat with a reaction not read yet, with the rev to read (Mark all read). */
+  unreadReacts?(convId: number): Promise<{ serverId: number; rev: number }[]>;
   /** too_far (F6, D2) was saved and a new getDifference loop runs from its pts: the cleared chats reload 50 per page. */
   tooFar?(applied: TooFarApplied): void;
 }
@@ -182,6 +193,13 @@ export interface ChatEngine {
    */
   sendReacts(convId: number, items: ReactTap[]): boolean;
   markRead(convId: number): number;
+  /**
+   * C5 → C6 (spec 6.6): my READ of this message's reactions up to `rev`. Written at once on this device (so a restart or a
+   * resend never replays it); REACT_READ goes out batched (100 ms, ≤ 50) and again after a reconnect until it is answered.
+   */
+  reactRead(convId: number, serverId: number, rev: number): Promise<boolean>;
+  /** Mark all read: a READ for every message of the chat with a reaction not read yet. How many. */
+  reactReadChat(convId: number): Promise<number>;
   /** The others' receipts in this conversation, null until the server has said (getDifference pages, RECEIPT frames). */
   receipts(convId: number): PeerReceipts | null;
   snapshot(): ChatEngineState;

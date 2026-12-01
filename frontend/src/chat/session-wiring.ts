@@ -57,7 +57,7 @@ export interface AttachmentWiring<S extends SourceRegistry = SourceRegistry> {
   mediaBase(raw: string | undefined): string | null;
 }
 
-const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed'> => typeof x === 'object' && x !== null && 'markReactionPlayed' in x;
+const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed' | 'markReactRead' | 'unreadReacts'> => typeof x === 'object' && x !== null && 'markReactionPlayed' in x && 'markReactRead' in x && 'unreadReacts' in x;
 
 /** What a session's store must do: the outbox/view saves and the v1 sync tables (account_store, conv_state, conv_receipts). */
 export type SessionStore = ChatPersistence & SyncStorage;
@@ -277,6 +277,11 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         saveReceipts: (rows) => persistence.saveReceipts(rows),
         // v1/4: committed reaction sets (with the taps behind them), a REACT batch's ACK, caught up, my message ACKed: the Page's lane.
         received: (updates) => reactWiring?.updates(updates),
+        // v1/5: my READ of reactions is written at once (C5 → C6); a store with no reactions keeps nothing.
+        ...(isReactionCache(persistence) && {
+          markReactRead: (convId, serverId, rev) => persistence.markReactRead(convId, serverId, rev),
+          unreadReacts: (convId) => persistence.unreadReacts(convId),
+        }),
         reactsSaved: (saved) => { for (const r of saved) deps.post({ type: 'reactEvent', event: { type: 'saved', convId: r.convId, serverId: r.serverId, rev: r.rev, ops: r.ops } }); },
         react: (event) => deps.post({ type: 'reactEvent', event }),
         // G3: the device session ended (HTTP 401 on getDifference): queues stopped, rows kept, the host shows the login.

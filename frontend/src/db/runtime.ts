@@ -95,13 +95,13 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         database.saveState(req as ChatSnapshot);
         return { saved: true };
       case 'dal:applyUpdates': {
-        const { messages, syncedIds, pts, snapshot, readIds, recalls, heads, reactSets } = req as {
+        const { messages, syncedIds, pts, snapshot, readIds, recalls, heads, reactSets, reactReads } = req as {
           messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
-          heads?: SyncPage['heads']; reactSets?: SyncPage['reactSets'];
+          heads?: SyncPage['heads']; reactSets?: SyncPage['reactSets']; reactReads?: SyncPage['reactReads'];
         };
         const page: SyncPage = {
           messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }),
-          ...(heads && { heads }), ...(reactSets && { reactSets }),
+          ...(heads && { heads }), ...(reactSets && { reactSets }), ...(reactReads && { reactReads }),
         };
         let reacts;
         try {
@@ -149,6 +149,11 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         const { convId, seq } = req as { convId: number; seq: number };
         return reactions.messageReacts(convId, seq);
       }
+      case 'dal:markReactRead': {
+        const { convId, serverId, rev } = req as { convId: number; serverId: number; rev: number };
+        return { saved: database.markReactRead(convId, serverId, rev) };
+      }
+      case 'dal:unreadReacts': return database.unreadReacts((req as { convId: number }).convId);
       case 'dal:markReactionPlayed': {
         const { convId, seq, rev } = req as { convId: number; seq: number; rev: number };
         reactions.markReactionPlayed(convId, seq, rev);

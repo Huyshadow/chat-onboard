@@ -55,6 +55,11 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"react ack batch rate limited", 31, &proto.ReactAckBatchMsg{}, `{"conv_id":7,"status":"rate_limited","retry_after_ms":250}`},
 		{"msg batch react", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":43,"pts_count":1,"kind":"react","conv_id":7,"server_id":3,"react":{"server_id":3,"rev":5,"rows":[{"user_id":"alice","react_key":"heart","count":"2"}],"op":{"user":"bob","device":"pc","client_react_id":"t-1","react_key":"heart","op":"add","rev":5}}}]}`},
 		{"msg batch react cleared set", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":44,"pts_count":1,"kind":"react","conv_id":7,"server_id":3,"react":{"server_id":3,"rev":6,"rows":[]}}]}`},
+		// v9 (v1/5): REACT_READ (32) answered by READ_ACK's `react` field (R6), and the `react_read`
+		// update (my own log only): the message and the rev I have seen.
+		{"react read", 32, &proto.ReactReadMsg{}, `{"items":[{"conv_id":7,"server_id":3,"rev":5},{"conv_id":9,"server_id":12,"rev":1}]}`},
+		{"read ack react", 29, &proto.ReadAckMsg{}, `{"conv_id":0,"up_to":0,"pts":0,"pts_count":0,"react":{"items":[{"conv_id":7,"server_id":3,"pts":105,"pts_count":1},{"conv_id":9,"server_id":12,"pts":0,"pts_count":0}]}}`},
+		{"msg batch react read", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":105,"pts_count":1,"kind":"react_read","conv_id":7,"server_id":3,"react_read":{"server_id":3,"rev":5}}]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

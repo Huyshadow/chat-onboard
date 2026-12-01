@@ -21,7 +21,7 @@ describe('protocol v6 frames', () => {
   it('numbers MSG_BATCH 25 and SYNC_NEEDED 26, as the server does', () => {
     expect(FrameType.MsgBatch).toBe(25);
     expect(FrameType.SyncNeeded).toBe(26);
-    expect(PROTOCOL_VERSION).toBe(8);
+    expect(PROTOCOL_VERSION).toBe(9);
   });
 
   it('MSG_BATCH → msgBatch with the queue\'s Update shape', () => {
@@ -124,7 +124,7 @@ describe('v1/4 REACT frames', () => {
   });
 });
 
-describe('HELLO v8 handshake', () => {
+describe('HELLO v9 handshake', () => {
   afterEach(() => vi.useRealTimers());
 
   function fixture(pts: () => number) {
@@ -150,19 +150,19 @@ describe('HELLO v8 handshake', () => {
 
   const hello = (written: Uint8Array[]) => new FrameDecoder().push(written[0]!)[0];
 
-  it('says HELLO with v8 and the client pts read at each dial', async () => {
+  it('says HELLO with v9 and the client pts read at each dial', async () => {
     let pts = 41;
     const t = fixture(() => pts);
     try {
       await t.settle();
       t.sockets[0]!.socket.emit('connect');
-      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 8, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
+      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 9, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
       t.sockets[0]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       pts = 57;
       t.sockets[0]!.socket.emit('close');
       for (let i = 0; i < 100 && t.sockets.length < 2; i++) await vi.advanceTimersByTimeAsync(100);
       t.sockets[1]!.socket.emit('connect');
-      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 8, pts: 57 });
+      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 9, pts: 57 });
     } finally {
       t.client.stop();
     }
@@ -190,6 +190,46 @@ describe('HELLO v8 handshake', () => {
     } finally {
       t.client.stop();
     }
+  });
+});
+
+describe('protocol v9: REACT_READ (v1/5, spec 6.6)', () => {
+  it('REACT_READ is frame 32, appended after REACT_ACK_BATCH', () => {
+    expect(FrameType.ReactAckBatch).toBe(31);
+    expect(FrameType.ReactRead).toBe(32);
+  });
+
+  it('a ReactRead command is sent as REACT_READ {items: [{conv_id, server_id, rev}]}', () => {
+    const sent: [number, unknown][] = [];
+    const engine = createEngine({
+      user: 'bob', send: (type, payload) => { sent.push([type, payload]); }, persistState: () => Promise.resolve(true), changed: () => undefined, phase: () => undefined,
+      applyUpdates: () => Promise.resolve(), difference: () => null,
+    });
+    engine.onConnected();
+    void engine.reactRead(1, 4, 7);
+    return new Promise<void>((resolve) => setTimeout(() => {
+      expect(sent.filter(([t]) => t === FrameType.ReactRead)).toEqual([[FrameType.ReactRead, { items: [{ conv_id: 1, server_id: 4, rev: 7 }] }]]);
+      resolve();
+    }, 150));
+  });
+
+  it('READ_ACK with a react field is the answer to a REACT_READ: one item per message with its own pts', () => {
+    const payload = { conv_id: 0, up_to: 0, pts: 0, pts_count: 0, react: { items: [{ conv_id: 1, server_id: 4, pts: 9, pts_count: 1 }, { conv_id: 2, server_id: 8, pts: 0, pts_count: 0 }] } };
+    expect(eventFromFrame(...frame(FrameType.ReadAck, payload))).toEqual({
+      type: 'reactReadAck', items: [{ convId: 1, serverId: 4, pts: 9, ptsCount: 1 }, { convId: 2, serverId: 8, pts: 0, ptsCount: 0 }],
+    });
+  });
+
+  it('a plain READ_ACK is still my READ\'s answer', () => {
+    expect(eventFromFrame(...frame(FrameType.ReadAck, { conv_id: 1, up_to: 4, pts: 9, pts_count: 1 }))).toEqual({ type: 'readAck', convId: 1, upTo: 4, pts: 9, ptsCount: 1 });
+  });
+
+  it('a react_read update carries the message and the rev I had seen', () => {
+    const u = update(6, { kind: 'react_read', server_id: 4, react_read: { server_id: 4, rev: 7 } });
+    expect(eventFromFrame(...frame(FrameType.MsgBatch, { updates: [u] }))).toEqual({
+      type: 'msgBatch', updates: [{ pts: 6, ptsCount: 1, kind: 'react_read', convId: 1, serverId: 4, reactRead: { serverId: 4, rev: 7 } }],
+    });
+    expect(parseInbound(FrameType.MsgBatch, { updates: [update(6, { kind: 'react_read', react_read: { server_id: 0, rev: 7 } })] })).toBe('invalid');
   });
 });
 

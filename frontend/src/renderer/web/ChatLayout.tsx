@@ -33,6 +33,8 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
   });
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
+  // C3 → C4 (spec 6.6): a tapped reaction notification shows its chat.
+  useEffect(() => reacts?.subscribeOpen((convId) => select(convId)), [reacts, select]);
 
   // The search covers the messages this page holds, not all history, and says so when nothing matches.
   const hits = useMemo(() => (query.trim() === '' ? null : searchLoaded(loaded, query)), [loaded, query]);
@@ -82,7 +84,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
           </div>
         </div>
       ) : (
-        <BrowserThread key={selected} snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
+        <BrowserThread key={selected} snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)} reactUnread={rows?.find((r) => r.convId === selected)?.reactUnread ?? 0}
           older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }} reacts={reacts}
           conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}

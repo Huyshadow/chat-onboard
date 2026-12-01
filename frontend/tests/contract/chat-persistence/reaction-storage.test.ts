@@ -53,6 +53,8 @@ function sqlite(): Harness & { file: string } {
     deleteReactUpload: async (id) => db.reactions.deleteReactUpload(id),
     finishReactUpload: async (id, react) => db.reactions.finishReactUpload(id, react),
     markReactionPlayed: async (c, s, rev) => db.reactions.markReactionPlayed(c, s, rev),
+    markReactRead: async (c, s, rev) => db.markReactRead(c, s, rev),
+    unreadReacts: async (c) => db.unreadReacts(c),
   };
   return {
     file,
@@ -94,6 +96,8 @@ async function indexeddb(): Promise<Harness> {
     deleteReactUpload: (id) => current.deleteReactUpload(id),
     finishReactUpload: (id, react) => current.finishReactUpload(id, react),
     markReactionPlayed: (c, s, rev) => current.markReactionPlayed(c, s, rev),
+    markReactRead: (c, s, rev) => current.markReactRead(c, s, rev),
+    unreadReacts: (c) => current.unreadReacts(c),
   };
   return {
     store,
@@ -139,6 +143,8 @@ async function dal(): Promise<Harness> {
     deleteReactUpload: (id) => reaction().deleteReactUpload(id),
     finishReactUpload: (id, react) => reaction().finishReactUpload(id, react),
     markReactionPlayed: (c, s, rev) => reaction().markReactionPlayed(c, s, rev),
+    markReactRead: (c, s, rev) => reaction().markReactRead(c, s, rev),
+    unreadReacts: (c) => reaction().unreadReacts(c),
   };
   return {
     store,

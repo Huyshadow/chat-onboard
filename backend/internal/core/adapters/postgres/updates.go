@@ -17,9 +17,9 @@ import (
 const (
 	UpdateMessage      = chat.UpdateMessage
 	UpdateRecall       = chat.UpdateRecall
-	UpdateRead         = chat.UpdateRead // my own READ, so my other devices see it (v1/3)
-	UpdateReact        = "react"         // v1/4: one per applied tap per member, at its rev
-	UpdateReactRead    = "react_read"    // written from v1/5
+	UpdateRead         = chat.UpdateRead      // my own READ, so my other devices see it (v1/3)
+	UpdateReact        = "react"              // v1/4: one per applied tap per member, at its rev
+	UpdateReactRead    = chat.UpdateReactRead // v1/5: my own REACT_READ, in my log only, at the rev I saw
 	UpdateConv         = "conv"
 	UpdateMemberAdd    = "member_add"
 	UpdateMemberRemove = "member_remove"
@@ -439,8 +439,8 @@ func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, er
 // joinUpdates fills each update's Message (message, recall), Conv (conv, member_add,
 // member_remove), Read (read: user's current read_id and read_at in that conversation, F2d) or React
 // (the message's full reaction set and the op that wrote it, see reactPayloads) from the current
-// rows, a few queries at most for the whole page. A row that is gone leaves the field nil; react_read
-// has no payload yet and is left as it is.
+// rows, a few queries at most for the whole page. A row that is gone leaves the field nil. A
+// react_read (v1/5) needs no query: its server_id and rev are in the log row.
 func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update) error {
 	var mConvs, mIDs, cIDs, rIDs []int64
 	var reacts []reactRef
@@ -498,6 +498,8 @@ func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update)
 			if p, ok := payloads[reactRef{ups[i].ConvID, ups[i].ServerID, ups[i].Rev}]; ok {
 				ups[i].React = &p
 			}
+		case UpdateReactRead:
+			ups[i].ReactRead = &chat.ReactReadInfo{ServerID: ups[i].ServerID, Rev: ups[i].Rev}
 		}
 	}
 	return nil

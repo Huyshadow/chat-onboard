@@ -81,6 +81,8 @@ export interface ChatBodyProps {
 export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy, onUnreadChange }: ChatBodyProps) {
   const conversations = useConversations(access, identity);
   const [selected, setSelected] = useState<number | null>(null);
+  // C3 → C4 (spec 6.6): a tapped reaction notification shows its chat.
+  useEffect(() => access.reacts.subscribeOpen((convId) => setSelected(convId)), [access.reacts]);
   const [query, setQuery] = useState('');
   const hits = useMessageSearch(access, identity, query);
   const online = useDesktopOnline(access);
@@ -90,7 +92,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
   const titleOf = useMemo(() => new Map<number, ConversationTitle>(titles.map((t) => [t.convId, t])), [titles]);
   // A conversation the chat process has not heard a message of yet (a new one) is listed from the account service.
   const rows = useMemo(
-    () => mergeRows(conversations?.map((c) => ({ convId: c.convId, preview: c.preview, lastTs: c.lastTs, unread: c.unread })) ?? null, titles),
+    () => mergeRows(conversations?.map((c) => ({ convId: c.convId, preview: c.preview, lastTs: c.lastTs, unread: c.unread, ...(c.reactUnread && { reactUnread: c.reactUnread }) })) ?? null, titles),
     [conversations, titles],
   );
   const unread = totalUnread(rows);
@@ -125,7 +127,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} reactUnread={rows?.find((r) => r.convId === selected)?.reactUnread ?? 0} />
       )}
       {creating && (
         <NewConversationDialog

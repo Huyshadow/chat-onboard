@@ -202,6 +202,24 @@
 .chat-convs li[data-unread='true'] button[aria-current='true'] .chat-conv-time {
   color: var(--time-unread-selected);
 }
+.chat-convs .chat-react-badge {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+/* The reaction badge: my messages with a reaction not seen yet. A softer chip than the unread count. */
+.chat-react-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--selected);
+  color: var(--badge-fg);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 20px;
+  text-align: center;
+}
 .chat-unread {
   min-width: 20px;
   height: 20px;
@@ -260,4 +278,23 @@
     min-height: 44px;
     height: 44px;
   }
+}
+
+/* "Mark all read" for the reactions of my messages in the open chat (spec 6.6). */
+.chat-react-markall {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: 4px 12px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary, inherit);
+}
+.chat-react-markall button {
+  font: inherit;
+  background: none;
+  border: 0;
+  color: var(--link, var(--selected));
+  cursor: pointer;
+  text-decoration: underline;
 }

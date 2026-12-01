@@ -373,3 +373,83 @@ describe('the author\'s pill (spec 5.6): unplayed comes from saved events, live 
     expect(t.reacts.view(mine(3), db(['carol', 'like', 1]), 8)?.unplayed).toMatchObject({ rev: 8 });
   });
 });
+
+describe('the receiver on the Page (spec 6.6): state events, seen, read', () => {
+  const saved = (rev: number, user: string): ReactEvent => ({
+    type: 'saved', convId: 1, serverId: 3, rev, ops: [{ user, device: 'x', clientReactId: `c${rev}`, reactKey: 'heart', op: 'add', rev }],
+  });
+  const state = (unread: boolean, rev: number): ReactEvent => ({ type: 'state', convId: 1, serverId: 3, unread, rev, reactKey: 'heart', from: 'alice' });
+  function receiver(over: { active?: boolean } = {}) {
+    const clock = fakeClock();
+    const reads: [number, { serverId: number; rev: number }[] | undefined][] = [];
+    const played: [number, number, number][] = [];
+    const notified: number[] = [];
+    let active = over.active ?? true;
+    const reacts = createPageReacts({
+      storage: memoryStorage(), transmit: () => undefined, schedule: clock.schedule, now: clock.now, newId: () => 'r',
+      markPlayed: (c, s, r) => played.push([c, s, r]), read: (c, items) => reads.push([c, items]),
+      notify: (n) => { notified.push(n.serverId); return true; }, windowActive: () => active,
+    });
+    reacts.identity({ user: 'bob', device: 'dev-1' });
+    reacts.connection('online');
+    return { reacts, reads, played, notified, setActive: (v: boolean) => { active = v; } };
+  }
+
+  it('an unread reaction draws with its rev; the pill seen is C4 → C5 → C6: the play is remembered and READ goes out once', () => {
+    const t = receiver();
+    t.reacts.event(saved(5, 'alice'));
+    t.reacts.event(state(true, 5));
+    expect(t.reacts.view(mine(3), db(['alice', 'heart', 1]), 5)).toMatchObject({ unread: { rev: 5 }, unplayed: { reactKey: 'heart', rev: 5 } });
+    expect(t.reacts.attention.seen(1, 3)).toBe(true);
+    expect(t.played).toEqual([[1, 3, 5]]);
+    expect(t.reads).toEqual([[1, [{ serverId: 3, rev: 5 }]]]);
+    // The Engine's local write answers with state unread false: nothing unread any more, and no second READ.
+    t.reacts.event(state(false, 5));
+    expect(t.reacts.view(mine(3), db(['alice', 'heart', 1]), 5)?.unread).toBeUndefined();
+    expect(t.reacts.attention.seen(1, 3)).toBe(false);
+    expect(t.reads).toHaveLength(1);
+  });
+
+  it('read on another device: state unread false drops the animation this Page held, and nothing is sent', () => {
+    const t = receiver({ active: false });
+    t.reacts.event(saved(5, 'alice'));
+    t.reacts.event(state(true, 5));
+    expect(t.notified).toEqual([3]);
+    t.reacts.event(state(false, 5));
+    expect(t.reacts.view(mine(3), db(['alice', 'heart', 1]), 5)?.unplayed).toBeUndefined();
+    expect(t.reads).toEqual([]);
+    expect(t.played).toEqual([]);
+  });
+
+  it('a pill in view while the window is away stays unread until the window is back and the chat is shown', () => {
+    const t = receiver({ active: false });
+    t.reacts.event(state(true, 5));
+    expect(t.reacts.attention.seen(1, 3)).toBe(false);
+    t.setActive(true);
+    t.reacts.attention.openChat(1);
+    expect(t.reads).toEqual([[1, [{ serverId: 3, rev: 5 }]]]);
+  });
+
+  it('Mark all read: READ for the chat, no animation; a tapped notification asks to show the chat', () => {
+    const t = receiver({ active: false });
+    t.reacts.event(saved(5, 'alice'));
+    t.reacts.event(state(true, 5));
+    const opened: [number, number][] = [];
+    t.reacts.subscribeOpen((c, s) => opened.push([c, s]));
+    t.reacts.attention.markAllRead(1);
+    expect(t.reads).toEqual([[1, undefined]]);
+    expect(t.reacts.view(mine(3), db(['alice', 'heart', 1]), 5)?.unplayed).toBeUndefined();
+    t.reacts.event(state(true, 6));
+    t.setActive(true);
+    t.reacts.attention.tapNotification(1, 3);
+    expect(opened).toEqual([[1, 3]]);
+    expect(t.reads.at(-1)).toEqual([1, [{ serverId: 3, rev: 6 }]]);
+  });
+
+  it('signing out forgets what was unread', () => {
+    const t = receiver();
+    t.reacts.event(state(true, 5));
+    t.reacts.identity(null);
+    expect(t.reacts.attention.count(1)).toBe(0);
+  });
+});

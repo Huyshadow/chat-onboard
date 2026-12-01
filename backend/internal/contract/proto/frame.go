@@ -51,8 +51,8 @@ const (
 	Event           // reserved since v8
 	EventSync       // reserved since v8
 	EventSyncResult // reserved since v8
-	Reacts          // C→S {}: the published react catalogue
-	ReactsResult    // S→C ReactsResultMsg
+	Reacts          // reserved since v9 (v1/5): the catalogue is HTTP; bad_request
+	ReactsResult    // reserved since v9
 
 	// v5 (v1/1, spec §6.1). Payloads in messages.go.
 	MsgBatch   // S→C MsgBatchMsg: pushed updates of my log, in pts order
@@ -68,6 +68,10 @@ const (
 	// 16-22) keep their numbers, reserved: the CS answers them with bad_request.
 	React         // C→S ReactBatchMsg: up to 12 taps of one conversation
 	ReactAckBatch // S→C ReactAckBatchMsg: one verdict per tap, or the whole batch rate_limited / retry
+	// v9 (v1/5, spec §6.5). REACTS (23) and REACTS_RESULT (24) keep their numbers, reserved: the
+	// catalogue is HTTP only and the CS answers them with bad_request. REACT_READ is answered by
+	// READ_ACK with its `react` field (Ruling R6).
+	ReactRead // C→S ReactReadMsg: up to 50 reactions I have seen
 )
 
 // MaxFrame caps a frame at 1 MiB. Without a cap, a client that sends the header
@@ -82,7 +86,7 @@ var ErrBadFrame = errors.New("proto: bad frame length")
 var typeNames = [...]string{"?", "HELLO", "HELLO_OK", "PING", "PONG", "SEND", "ACK", "DELIVER",
 	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT",
 	"REACT_ADD", "REACT_CLEAR", "REACT_ACK", "REACT_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT",
-	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED", "SEND_BATCH", "ACK_BATCH", "READ_ACK", "REACT", "REACT_ACK_BATCH"}
+	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED", "SEND_BATCH", "ACK_BATCH", "READ_ACK", "REACT", "REACT_ACK_BATCH", "REACT_READ"}
 
 // String prints the frame type the way the spec names it, so logs read "SEND" not "5".
 func (t Type) String() string {

@@ -1,4 +1,4 @@
-import type { ConversationRecord, MemberRecord, MessageReacts, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
+import type { ConversationRecord, MemberRecord, MessageReacts, ReactRecord, ReactSaved, ReactUploadRecord } from '@shared/domain/chat-domain';
 
 /**
  * What a device keeps beside the v1 ERD tables: a message's stored reactions and played revision, member names and the
@@ -10,6 +10,13 @@ export interface ReactionCache {
   messageReacts(convId: number, seq: number): Promise<MessageReacts | null>;
   /** Raises the message's played revision to `rev` (never lowers it); a message that is not stored is a no-op. */
   markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
+  /**
+   * C4/C5 → C6 on this device (spec 6.6): my READ of a message's reactions (`reaction_seen_rev = max(old, rev)`) is written at
+   * once, the badge recounted, and the receiver state after it is returned (null when the message is not stored).
+   */
+  markReactRead(convId: number, serverId: number, rev: number): Promise<ReactSaved | null>;
+  /** My messages of a chat with a reaction not read yet, with the rev to read (Mark all read). */
+  unreadReacts(convId: number): Promise<{ serverId: number; rev: number }[]>;
   upsertMembers(convId: number, rows: MemberRecord[]): Promise<void>;
   /** Ordered by userId. */
   members(convId: number): Promise<MemberRecord[]>;

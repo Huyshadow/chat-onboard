@@ -104,6 +104,12 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
                     <span className="sr-only">{c.unread} unread</span>
                   </>
                 )}
+                {c.reactUnread !== undefined && c.reactUnread > 0 && (
+                  <>
+                    <span className="chat-react-badge" aria-hidden="true" data-testid="react-badge">{unreadText(c.reactUnread)}</span>
+                    <span className="sr-only">{c.reactUnread} unread {c.reactUnread === 1 ? 'reaction' : 'reactions'}</span>
+                  </>
+                )}
                 {c.kind === 'direct' && c.peer !== null && presence?.has(c.peer) && (
                   <span className="chat-presence-dot" role="img" aria-label={presence.get(c.peer) ? 'Online' : 'Offline'} data-online={presence.get(c.peer)} />
                 )}

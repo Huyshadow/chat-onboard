@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BATCH_MAX, MAX_CHAT_BODY, MAX_REACT_ROWS, REACT_BATCH_MAX } from '@shared/limits';
+import { BATCH_MAX, MAX_CHAT_BODY, MAX_REACT_ROWS, REACT_BATCH_MAX, REACT_READ_MAX } from '@shared/limits';
 import { ConvId, Sha256Hex } from '@shared/ipc/primitives';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import { FrameType } from './frame';
@@ -22,7 +22,10 @@ import { FrameType } from './frame';
 // v8 (v1/4): REACT (30) carries a chat's taps and REACT_ACK_BATCH (31) answers them; the state comes as `react` updates
 // that carry the message's FULL reaction set and its rev. The seven MR-1 frames (16-22) are reserved: the server answers
 // them with bad_request. Messages and ACK items carry no event_seq any more.
-export const PROTOCOL_VERSION = 8;
+// v9 (v1/5): REACTS (23) and REACTS_RESULT (24) are reserved (the catalogue is HTTP only, GET /reacts). REACT_READ (32) carries
+// {items: [{conv_id, server_id, rev}]} (≤ 50) and is answered by READ_ACK with a `react` field (one item per item with its pts);
+// my READ of reactions reaches my other devices as a `react_read` update in my log.
+export const PROTOCOL_VERSION = 9;
 
 const Seq = z.number().int().nonnegative();
 // Refusing a frame drops the connection, and SYNC would replay the same message on every reconnect, so
@@ -99,7 +102,11 @@ export type WireMessage = z.infer<typeof WireMessage>;
 // read_at (v7): the server time (Unix ms) read_id last moved; 0 when never.
 export const Receipt = z.object({ conv_id: ConvId, user: z.string().max(128), delivered_id: Seq, read_id: Seq, read_at: Ts });
 // READ_ACK (v7): where my READ landed in my own log. pts 0 / pts_count 0: nothing moved, so no update was written.
-export const ReadAck = z.object({ conv_id: ConvId, up_to: Seq, pts: Seq, pts_count: Seq });
+// v9: the answer to a REACT_READ sets `react` and leaves conv_id / up_to / pts at 0; each item then carries its own pts.
+export const ReadAck = z.object({
+  conv_id: Seq, up_to: Seq, pts: Seq, pts_count: Seq,
+  react: z.object({ items: z.array(z.object({ conv_id: ConvId, server_id: Seq.min(1), pts: Seq, pts_count: Seq })).max(REACT_READ_MAX).nullable() }).optional(),
+});
 export type ReadAck = z.infer<typeof ReadAck>;
 // ref only ever names a failed SEND.
 export const ServerError = z.object({
@@ -138,6 +145,8 @@ export const WireUpdate = z.object({
   // kind read (v7): my read_id in the chat now, and when it moved.
   read: z.object({ up_to: Seq, read_at: Ts }).optional(),
   react: WireReactUpdate.optional(),
+  // kind react_read (v9): the message and the reaction_rev my REACT_READ said I had seen (my other devices apply it as read).
+  react_read: z.object({ server_id: Seq.min(1), rev: Seq.min(1) }).optional(),
 }).refine((u) => u.pts_count <= u.pts, { message: 'pts_count past pts' });
 export type WireUpdate = z.infer<typeof WireUpdate>;
 // A MSG_BATCH is bounded by MAX_FRAME (the CS splits a batch that would pass it), not by a count.

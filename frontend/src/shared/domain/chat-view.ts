@@ -50,6 +50,11 @@ export interface ChatViewReacts {
    * the pill is seen, then sends `markReactionPlayed`. Absent or null: nothing to play (history, or already played).
    */
   unplayed?: { reactKey: string; rev: number; effect?: 'big' } | null;
+  /**
+   * v1/5 (spec 6.6 C2/C3): a reaction by someone else on my message that is not read yet, at `rev`. The pill reports when it is
+   * seen (in view, window active): that is C4, and the READ goes out once (C6). Absent or null: nothing unread.
+   */
+  unread?: { rev: number } | null;
 }
 
 /** One other member's progress (G12): every message up to `deliveredId` is on a device of theirs, up to `readId` read at `readAt` (ms; null: never said). */
@@ -119,6 +124,8 @@ export interface ChatViewSnapshot {
   /** Unread messages by conversation id (JSON object keys), only the ones above zero: last seq minus read seq, as the
    * desktop counts them. Absent where the runtime keeps no read state. */
   unread?: Record<string, number>;
+  /** v1/5 (R8): my messages with a reaction not read yet, by conversation id (only above zero): the reaction badge. */
+  reactUnread?: Record<string, number>;
   /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */
   reacts?: ChatViewReact[];
   /** v1/5: my custom react uploads still in flight or rejected; absent until the store has been read. */
@@ -141,6 +148,8 @@ export type ChatViewAction =
   | { type: 'discard'; clientMsgId: string }
   /** v1/4: one REACT batch of the Page's sender lane (≤ 12 taps of one chat, tap order, ids kept on a resend). */
   | { type: 'reactBatch'; convId: number; items: ReactTap[] }
+  /** v1/5: my READ of the reactions of my messages (`items` absent: every unread one of the chat, Mark all read). */
+  | { type: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */
   | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
   /** v1/5: a custom react from a picked file (PNG / GIF / Lottie JSON ≤ 10 MB); a Lottie brings its still PNG. */

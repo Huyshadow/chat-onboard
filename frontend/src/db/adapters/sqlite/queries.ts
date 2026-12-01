@@ -18,6 +18,7 @@ interface ConvListRow {
   last_seq: number;
   read_seq: number;
   unread: number;
+  react_unread: number;
   server_id: number | null;
   sender: string | null;
   server_msg_id: string | null;
@@ -54,7 +55,7 @@ const decodeStoredAttachment = (key: Buffer, enc: Uint8Array, aad: string): Stor
 export function listConversations(q: QueryContext, user: string): { items: Conversation[] } {
   const rows = q.db
     .prepare(
-      `SELECT c.conv_id, c.last_seq, COALESCE(r.read_id, 0) AS read_seq, c.unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
+      `SELECT c.conv_id, c.last_seq, COALESCE(r.read_id, 0) AS read_seq, c.unread, c.react_unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
        FROM conv_state c LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ?
        LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.server_id = c.cursor
        ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
@@ -86,6 +87,8 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
       readSeq: r.read_seq,
       // G6: the exact count kept in conv_state, recounted in every transaction that changes the rows or my read id.
       unread: r.unread,
+      // v1/5 (R8): kept in conv_state, recounted with every react apply and READ.
+      ...(r.react_unread > 0 && { reactUnread: r.react_unread }),
       preview,
       lastTs,
     });

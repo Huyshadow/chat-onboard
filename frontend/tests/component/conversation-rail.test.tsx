@@ -206,4 +206,14 @@ describe('ConversationRail', () => {
     render(<ConversationRail {...props()} />);
     expect(screen.getByRole('button', { name: 'New chat' }).querySelector('svg[aria-hidden="true"]')).toBeTruthy();
   });
+
+  it('shows the reaction badge (my messages with a reaction not read yet) beside, not instead of, the unread count', () => {
+    render(<ConversationRail {...props({ rows: [row(1, { title: 'Bob Tran', unread: 2, reactUnread: 3 }), row(2, { reactUnread: 1 }), row(3)] })} />);
+    const items = nav().getAllByRole('listitem');
+    expect(within(items[0]!).getByTestId('react-badge').textContent).toBe('3');
+    expect(within(items[0]!).getByText('3 unread reactions').className).toBe('sr-only');
+    expect(within(items[0]!).getByText('2').className).toBe('chat-unread');
+    expect(within(items[1]!).getByText('1 unread reaction').className).toBe('sr-only');
+    expect(within(items[2]!).queryByTestId('react-badge')).toBeNull();
+  });
 });

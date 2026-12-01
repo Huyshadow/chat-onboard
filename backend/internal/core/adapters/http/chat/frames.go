@@ -46,6 +46,41 @@ func (rt *Handler) handleReactBatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ReactAckBatchToContract(in.ConvID, user, res))
 }
 
+// handleReactRead implements REACT_READ → READ_ACK's `react` payload (v9, spec §6.5, Ruling R6): one
+// `react_read` update per item in the caller's own log. Answers:
+//   - 400 bad_request: no items, more than proto.ReactReadMax, or a conv_id / server_id / rev at or
+//     below 0. Final; nothing written.
+//   - 503 retry: the transaction failed, nothing was written; resending is safe (a cursor).
+//   - 200 ReactReadAck with one item per request item: its pts in my log, or 0 / 0 when it was
+//     dropped (not a member of the chat, or no such message).
+func (rt *Handler) handleReactRead(w http.ResponseWriter, r *http.Request) {
+	user, device, ok := identity(r)
+	var in proto.ReactReadMsg
+	if !ok || httpx.DecodeBody(r, &in) != nil {
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	}
+	items := make([]reaction.ReadItem, len(in.Items))
+	for i, it := range in.Items {
+		items[i] = reaction.ReadItem{ConvID: it.ConvID, ServerID: it.ServerID, Rev: it.Rev}
+	}
+	res, err := rt.cfg.Frames.ReactRead(r.Context(), reaction.Actor{User: user, Device: device}, items)
+	switch {
+	case errors.Is(err, appreaction.ErrBadRequest):
+		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		return
+	case err != nil:
+		slog.Error("react read failed", "err", err)
+		writeErr(w, http.StatusServiceUnavailable, proto.CodeRetry, "")
+		return
+	}
+	out := proto.ReactReadAck{Items: make([]proto.ReactReadAckItem, len(res))}
+	for i, x := range res {
+		out.Items[i] = proto.ReactReadAckItem{ConvID: x.Item.ConvID, ServerID: x.Item.ServerID, Pts: x.Pts.Pts, PtsCount: x.Pts.PtsCount}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // reactItemsToDomain maps the wire items to domain items; false when an op is neither add nor clear.
 func reactItemsToDomain(in []proto.ReactItem) ([]reaction.Item, bool) {
 	out := make([]reaction.Item, len(in))

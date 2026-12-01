@@ -14,6 +14,8 @@ export interface Update {
   /** kind read (v1/3): my read id in the chat now and when it moved (ms; 0 when never said). */
   read?: { upTo: number; readAt: number };
   /** kind react (v1/4, §8.8): the message's full reaction set at `rev`, and the tap that wrote it (see react-apply.ts). */
+  /** kind react_read (v1/5): the message and the rev my REACT_READ saw; my other devices apply it as "read" (no animation). */
+  reactRead?: { serverId: number; rev: number };
   react?: { serverId: number; rev: number; rows: { userId: string; reactKey: string; count: number }[]; op?: ReactOp };
 }
 

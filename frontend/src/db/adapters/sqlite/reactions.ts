@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Logger } from '@platform/logger';
-import type { ConversationRecord, MemberRecord, MessageReacts, ReactCount, ReactRecord, ReactSet, ReactUploadRecord } from '@shared/domain/chat-domain';
+import { applyReactRead, diffReactions, type ConversationRecord, type MemberRecord, type MessageReacts, type MsgReactState, type ReactCount, type ReactRecord, type ReactSaved, type ReactSet, type ReactUploadRecord } from '@shared/domain/chat-domain';
 import { aad } from '../crypto/aad';
 import { open, seal } from '../crypto/crypto';
 
@@ -53,22 +53,60 @@ function requireRevision(n: number): void {
  * The one writer of `message_reacts` (§8.8): a message's rows are replaced as a whole when the set's rev is newer than the
  * stored `reaction_rev`. It opens no transaction: applyUpdates and saveHistory call it inside theirs, so a page's sets,
  * messages and pts are written together or not at all.
+ *
+ * It also moves the receiver state of my message (spec 6.6, G13) in that same transaction: the stored rows are diffed with
+ * the new set per reactor, and `reaction_other_rev` / `reaction_seen_rev` follow. A history row (F8) is not a reaction I
+ * am told about: it sets both to its rev, so nothing is unread and nothing replays.
  */
-export function createReactSetWriter(db: DatabaseSync) {
-  const selectRev = db.prepare('SELECT reaction_rev FROM messages WHERE conv_id = ? AND server_id = ?');
+export function createReactSetWriter(db: DatabaseSync, me: string) {
+  const selectState = db.prepare('SELECT sender, reaction_rev, reaction_seen_rev, reaction_other_rev, reaction_played_rev FROM messages WHERE conv_id = ? AND server_id = ?');
+  const selectRows = db.prepare('SELECT user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND server_id = ?');
   const deleteRows = db.prepare('DELETE FROM message_reacts WHERE conv_id = ? AND server_id = ?');
   const insertRow = db.prepare('INSERT INTO message_reacts (conv_id, server_id, user_id, react_key, count) VALUES (?, ?, ?, ?, ?)');
-  const setRev = db.prepare('UPDATE messages SET reaction_rev = ?, reacts_base_rev = ? WHERE conv_id = ? AND server_id = ?');
+  const setRev = db.prepare('UPDATE messages SET reaction_rev = ?, reacts_base_rev = ?, reaction_seen_rev = ?, reaction_other_rev = ? WHERE conv_id = ? AND server_id = ?');
+  const setSeen = db.prepare('UPDATE messages SET reaction_seen_rev = ? WHERE conv_id = ? AND server_id = ?');
+  const stateOf = (convId: number, serverId: number): { sender: string; s: MsgReactState } | null => {
+    const r = selectState.get(convId, serverId) as { sender: string; reaction_rev: number; reaction_seen_rev: number; reaction_other_rev: number; reaction_played_rev: number } | undefined;
+    return r ? { sender: r.sender, s: { mine: r.sender === me, reactionRev: r.reaction_rev, seenRev: r.reaction_seen_rev, otherRev: r.reaction_other_rev, playedRev: r.reaction_played_rev } } : null;
+  };
+  /** The state tells the engine only for my own message; `unread` is C2. */
+  const savedOf = (set: ReactSet, mine: boolean, unread: boolean, added: ReactCount[]): ReactSaved => ({
+    convId: set.convId, serverId: set.serverId, rev: set.rev, ...(mine && { unread, ...(added.length > 0 && { added }) }),
+  });
   /** True when stored. A message not stored here (F8) and a rev that is not newer are skipped; a count below 1 is never stored. */
-  return function replaceReactSet(set: ReactSet): boolean {
+  function replace(set: ReactSet, history: boolean): ReactSaved | null {
     requireRevision(set.rev);
     for (const r of set.rows) if (!Number.isSafeInteger(r.count) || r.reactKey === '') throw new Error('invalid react count');
-    const state = selectRev.get(set.convId, set.serverId) as { reaction_rev: number } | undefined;
-    if (!state || set.rev <= state.reaction_rev) return false;
+    const st = stateOf(set.convId, set.serverId);
+    if (!st || set.rev <= st.s.reactionRev) return null;
+    const before = (selectRows.all(set.convId, set.serverId) as unknown as { user_id: string; react_key: string; count: number }[])
+      .map((r): ReactCount => ({ userId: r.user_id, reactKey: r.react_key, count: r.count }));
+    const after = set.rows.filter((r) => r.count >= 1);
     deleteRows.run(set.convId, set.serverId);
-    for (const r of set.rows) if (r.count >= 1) insertRow.run(set.convId, set.serverId, r.userId, r.reactKey, r.count);
-    setRev.run(set.rev, set.rev, set.convId, set.serverId);
-    return true;
+    for (const r of after) insertRow.run(set.convId, set.serverId, r.userId, r.reactKey, r.count);
+    if (history) {
+      // F8: what history brings was there before this device looked: read, nothing replays.
+      setRev.run(set.rev, set.rev, set.rev, set.rev, set.convId, set.serverId);
+      return savedOf(set, st.s.mine, false, []);
+    }
+    const d = diffReactions(me, st.s, before, after, set.rev);
+    setRev.run(set.rev, set.rev, d.next.seenRev, d.next.otherRev, set.convId, set.serverId);
+    return savedOf(set, st.s.mine, d.effect.unread, d.added);
+  }
+  return {
+    /** A `react` update (or a message update with reactions): the diff moves the unread state. */
+    replaceReactSet: (set: ReactSet): ReactSaved | null => replace(set, false),
+    /** A history row or a too_far snapshot row (F8): the stored set is replaced and counts as read. */
+    replaceHistorySet: (set: ReactSet): ReactSaved | null => replace(set, true),
+    /** `react_read` (mine, from another device or this one): seen up to `rev`, never lowered; null when nothing is stored for it. */
+    applyRead(convId: number, serverId: number, rev: number): ReactSaved | null {
+      requireRevision(rev);
+      const st = stateOf(convId, serverId);
+      if (!st) return null;
+      const r = applyReactRead(st.s, rev);
+      if (r.next.seenRev !== st.s.seenRev) setSeen.run(r.next.seenRev, convId, serverId);
+      return { convId, serverId, rev, read: true, unread: r.next.mine && r.next.otherRev > r.next.seenRev };
+    },
   };
 }
 
