@@ -31,8 +31,8 @@ type msgState struct {
 //  3. Per item, in order: look up its react_ops row (a seen id replays its answer), Decide
 //     (domain/reaction), and for an applied op write message_reactions (the actor's absolute count,
 //     or no rows for a clear) and a react_ops row (applied: rev and count; rejected: code, no rev).
-//     A replay writes nothing, an id_reused is not stored, a clear with nothing to remove writes
-//     nothing and does not move the rev.
+//     A replay writes nothing, an id_reused is not stored, a clear with nothing to remove
+//     writes only its react_ops row (so a resend replays) and does not move the rev.
 //  4. The message's reaction_revision, once.
 //
 // Nothing is written to user_updates or the outbox: reactions are off the pts log (v10). The caller
@@ -113,7 +113,12 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 		case d.Replay, d.Code == reaction.CodeIDReused:
 			// A repeated answer is already a row; a reused id belongs to the first op.
 		case d.Status == reaction.StatusOK && !d.Write:
-			// A clear with nothing to remove: OK at the same rev, no row, no signal.
+			// A clear with nothing to remove: OK at the same rev, no reaction row, no signal. The op is
+			// recorded all the same, so a lost-ACK resend replays and cannot clear what another device
+			// of the actor added in between.
+			if err := recordOp(ctx, tx, a, conv, it, d); err != nil {
+				return out, err
+			}
 		case d.Write:
 			if set, err = writeTap(ctx, tx, a, conv, it, d, ids[it.ReactKey], set); err != nil {
 				return out, err
@@ -389,7 +394,7 @@ func cmpString(a, b string) int {
 }
 
 // recordOp writes the item's react_ops row: an applied tap with its rev and the actor's count after
-// it, a rejected one with its code and no rev. react_key is NULL for a clear of everything. The
+// it, an empty clear OK at rev 0, a rejected one with its code and no rev. react_key is NULL for a clear of everything. The
 // effect is not stored (it only rides on the REACT_SIGNAL).
 func recordOp(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it reaction.Item, d reaction.Decision) error {
 	var key, code, rev, count any
@@ -398,6 +403,9 @@ func recordOp(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it r
 	}
 	if d.Status == reaction.StatusOK {
 		rev, count = d.Rev, d.Count
+		if !d.Write {
+			rev = int64(0) // an empty clear has no revision of its own (migration 003): a replay answers the current state
+		}
 	} else {
 		code = d.Code
 	}

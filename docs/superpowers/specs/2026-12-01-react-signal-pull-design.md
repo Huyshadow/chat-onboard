@@ -69,7 +69,7 @@ Delta with `since` also returns msgs changed since that are not in `msgs` (from 
 
 - Apply (any core, unchanged ownership): ① dedupe by `client_react_id` (react_ops PK) ② rate limit (whole
   batch, before any tx) ③ 1 tx per message: `FOR UPDATE`, ops in order; real change → `reaction_revision + 1`,
-  log row, SIGNAL after commit; empty clear → same rev, no row, no SIGNAL.
+  log row, SIGNAL after commit; empty clear → same rev, no reaction row, no SIGNAL, but the op is recorded in react_ops (rev 0) so a resend replays.
 - Ops: `add` = +1 of an emoji (can repeat); `clear emoji` = remove all my reactions of that emoji;
   `clear` = all mine. `nothing_to_clear` becomes "empty clear, OK, same rev" (the diagram drops it as an error).
 - Stop writing `react` / `react_read` rows to `user_updates`; remove those kinds from getDifference.

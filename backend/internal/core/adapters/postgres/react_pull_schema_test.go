@@ -62,3 +62,43 @@ func TestReactPullUpgradeDeletesOldRows(t *testing.T) {
 		t.Errorf("outbox kinds = %q (err %v), want message", kinds, err)
 	}
 }
+
+// TestReactEmptyClearSchema: migration 003 lets react_ops hold a clear that removed nothing (status ok,
+// rev 0) many times per message, while a real revision stays unique; a rerun changes nothing and a
+// database that stopped at 002 upgrades.
+func TestReactEmptyClearSchema(t *testing.T) {
+	conn := applyIn(t, schemaFor(t), migrations.Init, migrations.ReactPull)
+	mustExec(t, conn, `INSERT INTO users (user_id, display_name) VALUES ('u', 'u') ON CONFLICT DO NOTHING`)
+	mustExec(t, conn, `INSERT INTO devices (user_id, device_id) VALUES ('u', 'd') ON CONFLICT DO NOTHING`)
+	insert := func(id string, rev int) error {
+		_, err := conn.Exec(context.Background(),
+			`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, rev, op, status)
+			 VALUES ('u', 'd', $1, 1, 5, $2, 'clear', 'ok')`, id, rev)
+		return err
+	}
+	if err := insert("a", 0); err == nil {
+		t.Fatal("002 alone accepted rev 0")
+	}
+	mustExec(t, conn, migrations.ReactEmptyClear)
+	if err := insert("a", 0); err != nil {
+		t.Fatalf("rev 0 after 003: %v", err)
+	}
+	if err := insert("b", 0); err != nil {
+		t.Fatalf("a second rev 0 on the same message: %v", err)
+	}
+	if err := insert("c", 3); err != nil {
+		t.Fatal(err)
+	}
+	var pe *pgconn.PgError
+	if err := insert("d", 3); !errors.As(err, &pe) || pe.Code != "23505" {
+		t.Fatalf("a repeated real rev: err = %v, want a unique violation", err)
+	}
+	if err := insert("e", -1); !errors.As(err, &pe) || pe.Code != "23514" {
+		t.Fatalf("rev -1: err = %v, want a check violation", err)
+	}
+	before := constraintSnapshot(t, conn)
+	mustExec(t, conn, migrations.SQL)
+	if after := constraintSnapshot(t, conn); after != before {
+		t.Fatalf("second migration run changed the schema:\n--- before\n%s\n--- after\n%s", before, after)
+	}
+}

@@ -122,9 +122,10 @@ func TestApplyBatchOneResultPerMsg(t *testing.T) {
 	}
 }
 
-// TestApplyBatchEmptyClearNoRowNoSignal: a clear with none of mine is OK at the same rev, writes no
-// react_ops row and signals nothing; same for a clear of an emoji I do not have.
-func TestApplyBatchEmptyClearNoRowNoSignal(t *testing.T) {
+// TestApplyBatchEmptyClearRecordedNoSignal: a clear with none of mine is OK at the same rev, writes
+// no message_reactions row and signals nothing, but its op IS recorded in react_ops (so a resend is a
+// replay); same for a clear of an emoji I do not have.
+func TestApplyBatchEmptyClearRecordedNoSignal(t *testing.T) {
 	f, fx := reactSetup(t)
 	apply(t, f, reactBob, tap("b", 1, "like")) // rev 1, bob's
 	for _, it := range []reaction.Item{clearTaps("c1", 1), clearKey("c2", 1, "heart")} {
@@ -134,12 +135,30 @@ func TestApplyBatchEmptyClearNoRowNoSignal(t *testing.T) {
 		}
 		wantState(t, res.Msgs[0], 1, 1, map[string]int{"like": 1})
 	}
-	if got := fx.n(`SELECT count(*) FROM react_ops WHERE user_id = 'alice'`); got != 0 {
-		t.Fatalf("react_ops rows of alice = %d, want 0", got)
+	if got := fx.n(`SELECT count(*) FROM react_ops WHERE user_id = 'alice' AND status = 'ok' AND rev = 0`); got != 2 {
+		t.Fatalf("react_ops rows of alice = %d, want 2 (both empty clears recorded)", got)
+	}
+	if got := fx.n(`SELECT count(*) FROM message_reactions WHERE user_id = 'alice'`); got != 0 {
+		t.Fatalf("message_reactions rows of alice = %d, want 0", got)
 	}
 	if fx.reactionRev(1) != 1 {
 		t.Fatalf("rev moved to %d", fx.reactionRev(1))
 	}
+}
+
+// TestApplyBatchEmptyClearResendIsReplay: alice's phone clears an emoji it does not have; her laptop
+// then adds that emoji; a lost-ACK resend of the phone's clear is a replay (current state) and must not
+// clear what the laptop added.
+func TestApplyBatchEmptyClearResendIsReplay(t *testing.T) {
+	f, _ := reactSetup(t)
+	first := apply(t, f, reactAlice, clearKey("c", 1, "like"))
+	wantState(t, first.Msgs[0], 1, 0, map[string]int{})
+	apply(t, f, reactAlice2, tap("l", 1, "like"))
+	again := apply(t, f, reactAlice, clearKey("c", 1, "like"))
+	if again.Status != appreaction.StatusOK || len(again.Rejected) != 0 || len(again.Signals) != 0 {
+		t.Fatalf("resend = %+v", again)
+	}
+	wantState(t, again.Msgs[0], 1, 1, map[string]int{"like": 1}, "like")
 }
 
 // TestApplyBatchClearOneEmoji: clear + emoji removes that emoji only, clear without removes all of mine.

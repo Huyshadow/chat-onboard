@@ -15,6 +15,12 @@ var Init string
 //go:embed 002_react_pull.sql
 var ReactPull string
 
+// ReactEmptyClear lets react_ops record a clear that removed nothing (status ok, rev 0), so its
+// resend is a replay.
+//
+//go:embed 003_react_empty_clear.sql
+var ReactEmptyClear string
+
 // SQL is the whole schema plus seed data. Every file is idempotent (IF NOT EXISTS, ON CONFLICT,
 // guarded DO blocks), so running migrate twice is harmless.
-var SQL = Init + "\n" + ReactPull
+var SQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear

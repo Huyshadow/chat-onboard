@@ -67,4 +67,21 @@ DELETE FROM react_ops WHERE created_at < now() - interval '7 days';
 
 Until PR 5 lands nothing is pruned (as today).
 
-Not applied to the dev DB; waiting for approval.
+## 6. react_ops records an empty clear (migration 003)
+
+Why: an empty clear (clearing an emoji I do not have) used to write no `react_ops` row, so a lost-ACK
+resend was decided again and could clear the same emoji another device of mine added in between. It is
+recorded now (status `ok`, rev 0) so the resend is a replay: it answers the current state and changes
+nothing. That needs `rev = 0` to be legal and `(conv_id, server_id, rev)` unique for real revisions only.
+
+```sql
+ALTER TABLE react_ops DROP CONSTRAINT react_ops_rev_check;   -- looked up by definition in the migration
+ALTER TABLE react_ops ADD CONSTRAINT react_ops_rev_v10_check CHECK (rev >= 0);
+ALTER TABLE react_ops DROP CONSTRAINT react_ops_conv_id_server_id_rev_key;
+CREATE UNIQUE INDEX react_ops_rev_unique ON react_ops (conv_id, server_id, rev) WHERE rev > 0;
+```
+
+File: `backend/migrations/003_react_empty_clear.sql` (guarded by the index name, idempotent). No data
+changes. Written and tested on the test database only.
+
+Not applied to the dev DB; waiting for approval (002 is applied; 003 is new).
