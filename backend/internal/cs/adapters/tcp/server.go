@@ -192,6 +192,20 @@ func (s *Server) deliver(env proto.Envelope) {
 		}
 		return
 	}
+	if env.Update != nil {
+		// A log update with no message (v1/3: my READ), at each target's own pts.
+		for _, t := range env.Targets {
+			if t.Pts <= 0 {
+				continue
+			}
+			if sess := s.lookup(t.User, t.Device); sess != nil {
+				u := *env.Update
+				u.Pts, u.PtsCount = t.Pts, max(t.PtsCount, 1)
+				sess.push(u)
+			}
+		}
+		return
+	}
 	kind := env.Kind
 	if kind == "" {
 		kind = proto.UpdateMessage
@@ -401,9 +415,9 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 		s.cfg.Presence.Refresh(ctx, sess.user, sess.device, s.cfg.Node)
 		sess.enqueue(proto.Pong, struct{}{})
 	case proto.Read:
-		s.queueCursor(ctx, sess, "/read", body)
+		s.queueRead(ctx, sess, body)
 	case proto.Delivered:
-		s.queueCursor(ctx, sess, "/delivered", body)
+		s.queueDelivered(ctx, sess, body)
 	case proto.Deliver, proto.Sync, proto.SyncResult, proto.Inbox, proto.InboxResult:
 		// Reserved numbers since v5: catch-up is getDifference over HTTP, pushes are MSG_BATCH.
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v5"})
@@ -423,57 +437,102 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 	}
 }
 
-// queueCursor hands a DELIVERED or READ to the socket's cursor flusher instead of calling the
-// core on the reader goroutine. Found by `chat sim` at 1000 users: relayed in line, a busy group
-// member's DELIVERED (one per conversation every 300ms) and READ calls sat in front of its SENDs,
-// and "✓ sent" p99 reached 600ms while the core answered SENDs in 5ms. Both frames have no reply
-// and the core max-merges them, so neither their order nor the values in between matter: only
-// the highest seq per conversation is kept and sent. SENDs stay in order on the reader goroutine.
-// Distinct cursor keys have the same pending budget as the outbox; overflow closes the socket
-// so arbitrary conversation IDs cannot grow a queue while a core is slow.
-func (s *Server) queueCursor(ctx context.Context, sess *session, path string, body []byte) {
-	var in proto.ReadMsg // DeliveredMsg is the same type
+// queueRead and queueDelivered hand a READ or DELIVERED to the socket's cursor flusher instead of
+// calling the core on the reader goroutine. Found by `chat sim` at 1000 users: relayed in line, a
+// busy group member's DELIVERED and READ calls sat in front of its SENDs, and "✓ sent" p99 reached
+// 600ms while the core answered SENDs in 5ms. The core max-merges both, so only the highest up_to
+// per (kind, conversation) is kept and sent; SENDs stay in order on the reader goroutine. Distinct
+// cursor keys have the same pending budget as the outbox; overflow closes the socket so arbitrary
+// conversation IDs cannot grow a queue while a core is slow.
+func (s *Server) queueRead(ctx context.Context, sess *session, body []byte) {
+	var in proto.ReadMsg
 	if err := json.Unmarshal(body, &in); err != nil {
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
 		return
 	}
-	dead := func() bool { return ctx.Err() != nil || sess.ctx.Err() != nil }
-	switch sess.cursors.Add(appsession.CursorKey{Path: path, Conv: in.ConvID}, in.UpToSeq, dead) {
-	case appsession.CursorFull:
-		slog.Warn("session cursor queue full; cutting a client", "user", sess.user, "device", sess.device)
-		sess.close()
-	case appsession.CursorStart:
-		go s.flushCursors(ctx, sess)
+	s.queueCursor(ctx, sess, "/read", in.ConvID, in.UpTo)
+}
+
+// queueDelivered queues every chat of one DELIVERED (v1/3: all chats in one frame, at most
+// proto.MaxDeliveredItems; a bigger or empty one is bad_request and nothing is queued).
+func (s *Server) queueDelivered(ctx context.Context, sess *session, body []byte) {
+	var in proto.DeliveredMsg
+	if err := json.Unmarshal(body, &in); err != nil || len(in.Items) == 0 || len(in.Items) > proto.MaxDeliveredItems {
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: "bad payload"})
+		return
+	}
+	for _, it := range in.Items {
+		if !s.queueCursor(ctx, sess, "/delivered", it.ConvID, it.UpTo) {
+			return
+		}
 	}
 }
 
+// queueCursor adds one cursor to the flusher, starting it if idle. false: the socket was cut.
+func (s *Server) queueCursor(ctx context.Context, sess *session, path string, conv, upTo int64) bool {
+	dead := func() bool { return ctx.Err() != nil || sess.ctx.Err() != nil }
+	switch sess.cursors.Add(appsession.CursorKey{Path: path, Conv: conv}, upTo, dead) {
+	case appsession.CursorFull:
+		slog.Warn("session cursor queue full; cutting a client", "user", sess.user, "device", sess.device)
+		sess.close()
+		return false
+	case appsession.CursorStart:
+		go s.flushCursors(ctx, sess)
+	}
+	return true
+}
+
 // flushCursors sends the waiting cursor updates, one core call at a time per socket (so one
-// device can't fan out into many concurrent calls), until none is left. A failure answers with
-// the same ref-less "retry" ERROR the in-line relay used to send.
+// device can't fan out into many concurrent calls), until none is left. Every waiting DELIVERED
+// goes in one /delivered call per 50 chats (v1/3); each READ is its own /read call, answered to
+// the device with READ_ACK (never dropped, F5). A failure answers with a ref-less ERROR.
 func (s *Server) flushCursors(ctx context.Context, sess *session) {
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(sess.ctx, cancel)
 	defer stop()
 	defer cancel()
 	dead := func() bool { return ctx.Err() != nil || sess.ctx.Err() != nil }
+	fail := func(err error) {
+		e := proto.ErrorMsg{Code: proto.CodeRetry}
+		var ce *corehttp.CallError
+		if errors.As(err, &ce) {
+			e.Code = ce.Code
+		}
+		sess.enqueue(proto.Error, e)
+	}
 	for {
 		batch := sess.cursors.Take(dead)
 		if batch == nil {
 			return
 		}
+		var delivered []proto.DeliveredItem
+		var reads []proto.ReadMsg
 		for k, up := range batch {
+			if k.Path == "/read" {
+				reads = append(reads, proto.ReadMsg{ConvID: k.Conv, UpTo: up})
+			} else {
+				delivered = append(delivered, proto.DeliveredItem{ConvID: k.Conv, UpTo: up})
+			}
+		}
+		for len(delivered) > 0 && !dead() {
+			n := min(len(delivered), proto.MaxDeliveredItems)
+			msg := proto.DeliveredMsg{Items: delivered[:n]}
+			delivered = delivered[n:]
+			if err := s.cfg.Core.Call(trace.With(ctx, trace.New()), sess.user, sess.device, "/delivered", &msg, nil); err != nil {
+				fail(err)
+			}
+		}
+		for _, msg := range reads {
 			if dead() {
 				break
 			}
-			msg := proto.ReadMsg{ConvID: k.Conv, UpToSeq: up}
-			if err := s.cfg.Core.Call(trace.With(ctx, trace.New()), sess.user, sess.device, k.Path, &msg, nil); err != nil {
-				e := proto.ErrorMsg{Code: proto.CodeRetry}
-				var ce *corehttp.CallError
-				if errors.As(err, &ce) {
-					e.Code = ce.Code
-				}
-				sess.enqueue(proto.Error, e)
+			var ack proto.ReadAckMsg
+			if err := s.cfg.Core.Call(trace.With(ctx, trace.New()), sess.user, sess.device, "/read", &msg, &ack); err != nil {
+				fail(err)
+				continue
 			}
+			ack.ConvID = msg.ConvID
+			sess.enqueueReadAck(ack)
 		}
 	}
 }

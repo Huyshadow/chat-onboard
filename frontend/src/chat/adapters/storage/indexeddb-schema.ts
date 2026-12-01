@@ -2,7 +2,7 @@
 
 import type { ConversationRecord, MemberRecord, ReactRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
 
-export const CHAT_DB_VERSION = 6;
+export const CHAT_DB_VERSION = 7;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -60,10 +60,9 @@ export interface ConvRow {
   convId: number;
   cursor: number;
   lastSeq: number;
-  readSeq: number;
   /** v2; absent reads as 0. */
   eventCursor?: number;
-  /** G6: the others' messages above readSeq (recalled ones not counted), recounted in every write that changes them. Absent reads as 0. */
+  /** G6: the others' messages above my read id, my own `convReceipts` row (recalled ones not counted), recounted in every write that changes them. Absent reads as 0. */
   unread?: number;
 }
 
@@ -86,7 +85,7 @@ export interface ConvStateRow {
   historyFrom: number | null;
 }
 
-/** v5 `conv_receipts`; my own row holds my `readId`. */
+/** v5 `conv_receipts`, the only receipt store since v7; my own row holds my `readId`. */
 export interface ConvReceiptRow {
   convId: number;
   userId: string;
@@ -98,7 +97,7 @@ export interface ConvReceiptRow {
 export type MetaRow = { k: 'writerEpoch'; v: number };
 
 /**
- * v6 is the v1 ERD with one `messages` store for sent and unsent rows (no `outbox`, no client ids in `meta`). Any
+ * v7 (v1/3) drops `convs.readSeq`: my read id is my own `convReceipts` row. v6 is the v1 ERD with one `messages` store for sent and unsent rows (no `outbox`, no client ids in `meta`). Any
  * older database is wiped (every store deleted, none migrated): the server is the source of truth and the client
  * reloads through getDifference. The legacy stores (`convs`, `meta`, `reacts`) stay until the engine moves to the new
  * ones. IDB has no partial index: `unsent` indexes every row by [status, clientMsgId] and is read for the three unsent

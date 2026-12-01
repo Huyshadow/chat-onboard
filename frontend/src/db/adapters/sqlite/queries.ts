@@ -51,14 +51,15 @@ interface UnsentListRow {
 const decodeStoredAttachment = (key: Buffer, enc: Uint8Array, aad: string): StoredAttachment =>
   StoredAttachment.parse(JSON.parse(open(key, enc, aad)));
 
-export function listConversations(q: QueryContext): { items: Conversation[] } {
+export function listConversations(q: QueryContext, user: string): { items: Conversation[] } {
   const rows = q.db
     .prepare(
-      `SELECT c.conv_id, c.last_seq, c.read_seq, c.unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
-       FROM conv_state c LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.server_id = c.cursor
+      `SELECT c.conv_id, c.last_seq, COALESCE(r.read_id, 0) AS read_seq, c.unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
+       FROM conv_state c LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ?
+       LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.server_id = c.cursor
        ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
     )
-    .all(CHAT_PAGE) as unknown as ConvListRow[];
+    .all(user, CHAT_PAGE) as unknown as ConvListRow[];
   let skipped = 0;
   let first: { convId: number; serverId: number } | undefined;
   const items: Conversation[] = [];

@@ -21,7 +21,7 @@ describe('protocol v6 frames', () => {
   it('numbers MSG_BATCH 25 and SYNC_NEEDED 26, as the server does', () => {
     expect(FrameType.MsgBatch).toBe(25);
     expect(FrameType.SyncNeeded).toBe(26);
-    expect(PROTOCOL_VERSION).toBe(6);
+    expect(PROTOCOL_VERSION).toBe(7);
   });
 
   it('MSG_BATCH → msgBatch with the queue\'s Update shape', () => {
@@ -33,6 +33,23 @@ describe('protocol v6 frames', () => {
         { pts: 5, ptsCount: 1, kind: 'read', convId: 1 },
       ],
     });
+  });
+
+  it('READ_ACK is frame 29 and needs conv_id, up_to, pts and pts_count', () => {
+    expect(FrameType.ReadAck).toBe(29);
+    expect(parseInbound(FrameType.ReadAck, { conv_id: 1, up_to: 4, pts: 9, pts_count: 1 })).toEqual([FrameType.ReadAck, { conv_id: 1, up_to: 4, pts: 9, pts_count: 1 }]);
+    expect(parseInbound(FrameType.ReadAck, { conv_id: 1, up_to: 4 })).toBe('invalid');
+    expect(eventFromFrame(...frame(FrameType.ReadAck, { conv_id: 1, up_to: 4, pts: 9, pts_count: 1 }))).toEqual({ type: 'readAck', convId: 1, upTo: 4, pts: 9, ptsCount: 1 });
+  });
+
+  it('RECEIPT carries read_at (0 reads as never said); a read update carries up_to and read_at', () => {
+    expect(eventFromFrame(...frame(FrameType.Receipt, { conv_id: 1, user: 'bob', delivered_id: 5, read_id: 3, read_at: 1_700_000_000_123 })))
+      .toEqual({ type: 'receipt', convId: 1, user: 'bob', deliveredId: 5, readId: 3, readAt: 1_700_000_000_123 });
+    expect(eventFromFrame(...frame(FrameType.Receipt, { conv_id: 1, user: 'bob', delivered_id: 5, read_id: 0, read_at: 0 })))
+      .toMatchObject({ readAt: null });
+    expect(parseInbound(FrameType.Receipt, { conv_id: 1, user: 'bob', delivered_seq: 5, read_seq: 3 })).toBe('invalid');
+    expect(eventFromFrame(...frame(FrameType.MsgBatch, { updates: [update(5, { kind: 'read', server_id: undefined, read: { up_to: 4, read_at: 77 } })] })))
+      .toEqual({ type: 'msgBatch', updates: [{ pts: 5, ptsCount: 1, kind: 'read', convId: 1, read: { upTo: 4, readAt: 77 } }] });
   });
 
   it('SYNC_NEEDED → syncNeeded with its pts', () => {
@@ -74,7 +91,7 @@ describe('protocol v6 frames', () => {
   });
 });
 
-describe('HELLO v6 handshake', () => {
+describe('HELLO v7 handshake', () => {
   afterEach(() => vi.useRealTimers());
 
   function fixture(pts: () => number) {
@@ -100,19 +117,19 @@ describe('HELLO v6 handshake', () => {
 
   const hello = (written: Uint8Array[]) => new FrameDecoder().push(written[0]!)[0];
 
-  it('says HELLO with v6 and the client pts read at each dial', async () => {
+  it('says HELLO with v7 and the client pts read at each dial', async () => {
     let pts = 41;
     const t = fixture(() => pts);
     try {
       await t.settle();
       t.sockets[0]!.socket.emit('connect');
-      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 6, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
+      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 7, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
       t.sockets[0]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       pts = 57;
       t.sockets[0]!.socket.emit('close');
       for (let i = 0; i < 100 && t.sockets.length < 2; i++) await vi.advanceTimersByTimeAsync(100);
       t.sockets[1]!.socket.emit('connect');
-      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 6, pts: 57 });
+      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 7, pts: 57 });
     } finally {
       t.client.stop();
     }

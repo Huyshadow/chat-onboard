@@ -88,7 +88,7 @@ func sqlConn(t *testing.T) *pgx.Conn {
 // and SaveCursors only ever raises them.
 func resetCursors(t *testing.T) {
 	t.Helper()
-	if _, err := sqlConn(t).Exec(context.Background(), `UPDATE conv_members SET delivered_seq = 0, read_seq = 0 WHERE conv_id = 1`); err != nil {
+	if _, err := sqlConn(t).Exec(context.Background(), `UPDATE conv_members SET delivered_id = 0, read_id = 0 WHERE conv_id = 1`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -103,7 +103,7 @@ func TestDifferencePages(t *testing.T) {
 	e := newEnv(t)
 	sendConv1(t, e, 251)
 	resetCursors(t)
-	if err := e.st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "alice", DeliveredSeq: 251, ReadSeq: 200}}); err != nil {
+	if err := e.st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "alice", DeliveredID: 251, ReadID: 200}}); err != nil {
 		t.Fatal(err)
 	}
 	srv := e.startDifference(t, func(c *corewire.DifferenceConfig) { c.PageUpdates = 100 })
@@ -132,7 +132,7 @@ func TestDifferencePages(t *testing.T) {
 		if page.Pts != last {
 			t.Fatalf("page %d: pts %d, want the last update's %d", i, page.Pts, last)
 		}
-		if len(page.Receipts) != 1 || page.Receipts[0] != (proto.ReceiptMsg{ConvID: 1, User: "alice", DeliveredSeq: 251, ReadSeq: 200}) {
+		if len(page.Receipts) != 1 || page.Receipts[0] != (proto.ReceiptMsg{ConvID: 1, User: "alice", DeliveredID: 251, ReadID: 200}) {
 			t.Fatalf("page %d receipts = %+v, want alice's cursors in conv 1", i, page.Receipts)
 		}
 		sizes, mores, pts = append(sizes, len(page.Updates)), append(mores, page.More), page.Pts
@@ -158,7 +158,7 @@ func TestDifferenceTooFar(t *testing.T) {
 	e := newEnv(t)
 	sendConv1(t, e, 50)
 	resetCursors(t)
-	if err := e.st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredSeq: 9, ReadSeq: 7}}); err != nil {
+	if err := e.st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "bob", DeliveredID: 9, ReadID: 7}}); err != nil {
 		t.Fatal(err)
 	}
 	conn := sqlConn(t)
@@ -242,8 +242,8 @@ func TestHistoryNewest50(t *testing.T) {
 	e := newEnv(t)
 	sendConv1(t, e, 120)
 	resetCursors(t)
-	if err := e.st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "alice", DeliveredSeq: 120, ReadSeq: 100},
-		{ConvID: 1, User: "bob", DeliveredSeq: 5, ReadSeq: 5}}); err != nil {
+	if err := e.st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 1, User: "alice", DeliveredID: 120, ReadID: 100},
+		{ConvID: 1, User: "bob", DeliveredID: 5, ReadID: 5}}); err != nil {
 		t.Fatal(err)
 	}
 	srv := e.startDifference(t, nil)
@@ -253,7 +253,7 @@ func TestHistoryNewest50(t *testing.T) {
 		t.Fatalf("first page: status %d", code)
 	}
 	if first.ConvID != 1 || len(first.Messages) != 50 || first.Messages[0].ServerID != 71 || first.Messages[49].ServerID != 120 ||
-		len(first.Receipts) != 1 || first.Receipts[0] != (proto.ReceiptMsg{ConvID: 1, User: "alice", DeliveredSeq: 120, ReadSeq: 100}) {
+		len(first.Receipts) != 1 || first.Receipts[0] != (proto.ReceiptMsg{ConvID: 1, User: "alice", DeliveredID: 120, ReadID: 100}) {
 		t.Fatalf("first page = %d messages from %v, receipts %+v; want 71..120 and alice's receipt only",
 			len(first.Messages), first.Messages[0].ServerID, first.Receipts)
 	}
@@ -354,7 +354,7 @@ func TestUpdateSizeMatchesEncoding(t *testing.T) {
 		{Pts: 9223372036854775807, PtsCount: 1, Kind: proto.UpdateMemberAdd, ConvID: 2, ServerID: 4,
 			Conv: &chat.ConvInfo{ConvID: 2, Kind: "group", Title: &title, Members: []string{"alice", "bob"}}},
 	}
-	rcpts := []chat.ReceiptState{{ConvID: 1, User: "alice", DeliveredSeq: 9, ReadSeq: 8}, {ConvID: 2, User: "carol"}}
+	rcpts := []chat.ReceiptState{{ConvID: 1, User: "alice", DeliveredID: 9, ReadID: 8}, {ConvID: 2, User: "carol"}}
 	sum := appchat.DifferenceEnvelopeBytes
 	for _, u := range ups {
 		one, _ := json.Marshal(httpchat.UpdateToContract(u))
@@ -364,7 +364,7 @@ func TestUpdateSizeMatchesEncoding(t *testing.T) {
 		sum += httpchat.UpdateSize(u)
 	}
 	for _, r := range rcpts {
-		one, _ := json.Marshal(proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredSeq: r.DeliveredSeq, ReadSeq: r.ReadSeq})
+		one, _ := json.Marshal(proto.ReceiptMsg{ConvID: r.ConvID, User: r.User, DeliveredID: r.DeliveredID, ReadID: r.ReadID})
 		if httpchat.ReceiptSize(r) != len(one)+1 {
 			t.Fatalf("ReceiptSize = %d, encoded %d (+1 comma)", httpchat.ReceiptSize(r), len(one))
 		}

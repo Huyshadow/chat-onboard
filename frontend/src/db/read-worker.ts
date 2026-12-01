@@ -22,7 +22,7 @@ async function handle(request: ReadRequest) {
   }
   try {
     const { query } = request;
-    if (query.kind === 'conversations') post({ type: 'result', id, data: listConversations(context) });
+    if (query.kind === 'conversations') post({ type: 'result', id, data: listConversations(context, user) });
     else if (query.kind === 'messages') post({ type: 'result', id, data: listMessages(context, user, query.req) });
     else {
       const abort = new AbortController();

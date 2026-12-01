@@ -39,7 +39,7 @@ func TestFlusherCoalesces(t *testing.T) {
 	fs := &fakeSaver{}
 	f := NewCursorFlusher(fs, time.Hour)
 	for i := int64(1); i <= 100; i++ {
-		f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: i, ReadSeq: i / 2})
+		f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: i, ReadID: i / 2})
 	}
 	if err := f.Flush(context.Background()); err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestFlusherCoalesces(t *testing.T) {
 	if len(calls) != 1 || len(calls[0]) != 1 {
 		t.Fatalf("SaveCursors calls = %+v, want one call with one cursor", calls)
 	}
-	if want := (chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 100, ReadSeq: 50}); calls[0][0] != want {
+	if want := (chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 100, ReadID: 50}); calls[0][0] != want {
 		t.Fatalf("saved %+v, want the max of each field %+v", calls[0][0], want)
 	}
 	// Nothing new was marked: the next flush has nothing to write.
@@ -62,12 +62,12 @@ func TestFlusherCoalesces(t *testing.T) {
 func TestFlusherMarkKeepsMaxPerField(t *testing.T) {
 	fs := &fakeSaver{}
 	f := NewCursorFlusher(fs, time.Hour)
-	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 9, ReadSeq: 0})
-	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 4, ReadSeq: 3})
+	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 9, ReadID: 0})
+	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 4, ReadID: 3})
 	if err := f.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := fs.saved()[0][0]; got.DeliveredSeq != 9 || got.ReadSeq != 3 {
+	if got := fs.saved()[0][0]; got.DeliveredID != 9 || got.ReadID != 3 {
 		t.Fatalf("saved %+v, want delivered 9 read 3", got)
 	}
 }
@@ -77,11 +77,11 @@ func TestFlusherMarkKeepsMaxPerField(t *testing.T) {
 func TestFlusherRetriesAfterError(t *testing.T) {
 	fs := &fakeSaver{fail: errors.New("postgres down")}
 	f := NewCursorFlusher(fs, time.Hour)
-	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 5, ReadSeq: 2})
+	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 5, ReadID: 2})
 	if err := f.Flush(context.Background()); err == nil {
 		t.Fatal("flush error swallowed")
 	}
-	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 6, ReadSeq: 1})
+	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 6, ReadID: 1})
 	fs.mu.Lock()
 	fs.fail = nil
 	fs.mu.Unlock()
@@ -89,7 +89,7 @@ func TestFlusherRetriesAfterError(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := fs.saved()
-	if len(calls) != 1 || calls[0][0] != (chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 6, ReadSeq: 2}) {
+	if len(calls) != 1 || calls[0][0] != (chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 6, ReadID: 2}) {
 		t.Fatalf("calls = %+v, want one retry holding delivered 6 read 2", calls)
 	}
 }
@@ -102,7 +102,7 @@ func TestFlusherFinalFlushOnStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { f.Run(ctx); close(done) }()
-	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 8, ReadSeq: 8})
+	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 8, ReadID: 8})
 	cancel()
 	select {
 	case <-done:
@@ -110,7 +110,7 @@ func TestFlusherFinalFlushOnStop(t *testing.T) {
 		t.Fatal("Run did not return after cancel")
 	}
 	calls := fs.saved()
-	if len(calls) != 1 || calls[0][0] != (chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 8, ReadSeq: 8}) {
+	if len(calls) != 1 || calls[0][0] != (chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 8, ReadID: 8}) {
 		t.Fatalf("calls = %+v, want the final flush", calls)
 	}
 }
@@ -123,7 +123,7 @@ func TestFlusherTicks(t *testing.T) {
 	done := make(chan struct{})
 	go func() { f.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
-	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredSeq: 1})
+	f.Mark(chat.ReceiptState{ConvID: 1, User: "bob", DeliveredID: 1})
 	deadline := time.Now().Add(5 * time.Second)
 	for len(fs.saved()) == 0 {
 		if time.Now().After(deadline) {

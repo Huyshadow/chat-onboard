@@ -17,9 +17,9 @@ import (
 const (
 	UpdateMessage      = chat.UpdateMessage
 	UpdateRecall       = chat.UpdateRecall
-	UpdateRead         = "read"       // my own READ, so my other devices see it
-	UpdateReact        = "react"      // written from v1/4 (reactions keep EVENT_SYNC until then)
-	UpdateReactRead    = "react_read" // written from v1/4
+	UpdateRead         = chat.UpdateRead // my own READ, so my other devices see it (v1/3)
+	UpdateReact        = "react"         // written from v1/4 (reactions keep EVENT_SYNC until then)
+	UpdateReactRead    = "react_read"    // written from v1/4
 	UpdateConv         = "conv"
 	UpdateMemberAdd    = "member_add"
 	UpdateMemberRemove = "member_remove"
@@ -296,7 +296,7 @@ func membershipUpdates(ctx context.Context, tx pgx.Tx, kind string, conv int64, 
 //   - pts 0 (a new device), pts below pruned_upto, or pts ABOVE the current pts (the server lost
 //     state, e.g. a DB wipe: its log can't answer for pts it never had): the too-far snapshot. Its Pts is the current
 //     pts and Convs every conversation user is an active member of, with its last server_id and
-//     user's read cursor (conv_members.read_seq, the durable copy the cursor flusher writes).
+//     user's read cursor (conv_members.read_id, the durable copy the cursor flusher writes).
 //   - otherwise: at most limit rows with pts above it, in pts order, More when there are more.
 //     The log has no payload (F2d): message and recall rows are joined with their message row
 //     (reactions and reaction_revision included, F8), conv and member rows with the conversation
@@ -346,7 +346,7 @@ func (p *Pool) Difference(ctx context.Context, user string, pts int64, limit int
 	if ups = expandRanges(ups, pts); len(ups) > limit {
 		ups, page.More = ups[:limit], true
 	}
-	if err := joinUpdates(ctx, tx, ups); err != nil {
+	if err := joinUpdates(ctx, tx, user, ups); err != nil {
 		return chat.DifferencePage{}, err
 	}
 	page.Updates = ups
@@ -381,7 +381,7 @@ func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, er
 	rows, err := tx.Query(ctx, `
 		SELECT m.conv_id,
 		       COALESCE(h.server_id, 0),
-		       m.read_seq,
+		       m.read_id,
 		       COALESCE((extract(epoch FROM h.created_at) * 1000)::bigint, 0)
 		  FROM conv_members m
 		  LEFT JOIN LATERAL (
@@ -399,17 +399,20 @@ func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, er
 	})
 }
 
-// joinUpdates fills each update's Message (message, recall) or Conv (conv, member_add,
-// member_remove) from the current rows, two queries for the whole page. A row that is gone
-// leaves the field nil; the kinds with no payload yet (read, react, react_read) are left as they are.
-func joinUpdates(ctx context.Context, tx pgx.Tx, ups []chat.Update) error {
-	var mConvs, mIDs, cIDs []int64
+// joinUpdates fills each update's Message (message, recall), Conv (conv, member_add,
+// member_remove) or Read (read: user's current read_id and read_at in that conversation, F2d) from
+// the current rows, three queries at most for the whole page. A row that is gone leaves the field
+// nil; the kinds with no payload yet (react, react_read) are left as they are.
+func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update) error {
+	var mConvs, mIDs, cIDs, rIDs []int64
 	for _, u := range ups {
 		switch u.Kind {
 		case UpdateMessage, UpdateRecall:
 			mConvs, mIDs = append(mConvs, u.ConvID), append(mIDs, u.ServerID)
 		case UpdateConv, UpdateMemberAdd, UpdateMemberRemove:
 			cIDs = append(cIDs, u.ConvID)
+		case UpdateRead:
+			rIDs = append(rIDs, u.ConvID)
 		}
 	}
 	type key struct{ conv, sid int64 }
@@ -434,15 +437,83 @@ func joinUpdates(ctx context.Context, tx pgx.Tx, ups []chat.Update) error {
 			convs[got[i].ConvID] = &got[i]
 		}
 	}
+	reads, err := readInfos(ctx, tx, user, rIDs)
+	if err != nil {
+		return err
+	}
 	for i := range ups {
 		switch ups[i].Kind {
 		case UpdateMessage, UpdateRecall:
 			ups[i].Message = msgs[key{ups[i].ConvID, ups[i].ServerID}]
 		case UpdateConv, UpdateMemberAdd, UpdateMemberRemove:
 			ups[i].Conv = convs[ups[i].ConvID]
+		case UpdateRead:
+			ups[i].Read = reads[ups[i].ConvID]
 		}
 	}
 	return nil
+}
+
+// readInfos reads user's read_id and read_at (ms) in each of convs, keyed by conversation.
+func readInfos(ctx context.Context, tx pgx.Tx, user string, convs []int64) (map[int64]*chat.ReadInfo, error) {
+	out := map[int64]*chat.ReadInfo{}
+	if len(convs) == 0 {
+		return out, nil
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT conv_id, read_id, COALESCE(floor(extract(epoch FROM read_at) * 1000)::bigint, 0)
+		  FROM conv_members WHERE user_id = $1 AND conv_id = ANY ($2)`, user, convs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var conv int64
+		var r chat.ReadInfo
+		if err := rows.Scan(&conv, &r.UpTo, &r.ReadAt); err != nil {
+			return nil, err
+		}
+		out[conv] = &r
+	}
+	return out, rows.Err()
+}
+
+// AppendRead writes my READ (v1/3, spec §6.4, Ruling R3) in one transaction: user's
+// conv_members.read_id is max-merged to upTo (delivered_id raised with it: a read implies
+// delivered; read_at = at), and only if it moved, one `read` update at server_id upTo goes to
+// user's OWN log, last (F2c: the content row, then user_pts). Others' logs get nothing (F2a).
+// A READ at or below the stored read_id, or by someone who is not an active member, changes
+// nothing: moved false and no pts.
+func (p *Pool) AppendRead(ctx context.Context, user string, conv, upTo int64, at time.Time) (bool, chat.UserPts, error) {
+	tx, err := p.pgx.Begin(ctx)
+	if err != nil {
+		return false, chat.UserPts{}, err
+	}
+	defer tx.Rollback(ctx)
+	at = at.Truncate(time.Millisecond) // read_at travels in ms everywhere
+	tag, err := tx.Exec(ctx, `
+		UPDATE conv_members
+		   SET read_id = $3, delivered_id = GREATEST(delivered_id, $3), read_at = GREATEST(read_at, $4)
+		 WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL AND read_id < $3`, conv, user, upTo, at)
+	if err != nil {
+		return false, chat.UserPts{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, chat.UserPts{}, tx.Commit(ctx)
+	}
+	pts, err := appendUpdates(ctx, tx, UpdateRead, conv, upTo, []string{user}, 1)
+	if err != nil {
+		return false, chat.UserPts{}, err
+	}
+	if p.beforeReadCommit != nil {
+		if err := p.beforeReadCommit(ctx, tx); err != nil {
+			return false, chat.UserPts{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, chat.UserPts{}, err
+	}
+	return true, pts[user], nil
 }
 
 // convInfos reads conversations as they are now: kind, the group's own title, active members.

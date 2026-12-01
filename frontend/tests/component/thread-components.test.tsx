@@ -104,8 +104,9 @@ describe('MessageList: days, runs and the bubble', () => {
 
   it('Messenger: Sent, Delivered and Seen beside my last message, outside the bubble; Seen is their avatar', () => {
     const mine = [mk('b1', 'bob', now, { mine: true, seq: 1 }), mk('b2', 'bob', now, { mine: true, seq: 2 })];
-    const tick = (receipts: { deliveredSeq: number; readSeq: number }, seenBy: string | null = 'alice') => {
+    const tick = (r: { deliveredSeq: number; readSeq: number }, seenBy: string | null = 'alice') => {
       cleanup();
+      const receipts = { members: [{ userId: 'alice', deliveredId: r.deliveredSeq, readId: r.readSeq, readAt: null }] };
       const { container } = render(<MessageList messages={mine} receipts={receipts} seenBy={seenBy} actions={{ retry: vi.fn() }} showSenders={false} />);
       const ticks = [...container.querySelectorAll<HTMLElement>('.chat-tick')];
       expect(ticks).toHaveLength(2); // every row of mine keeps the column, so the bubbles line up
@@ -119,6 +120,20 @@ describe('MessageList: days, runs and the bubble', () => {
     expect(seen.dataset.receipt).toBe('Seen');
     expect(seen.querySelector('.chat-tick-avatar')!.textContent).toBe('A');
     expect(tick({ deliveredSeq: 2, readSeq: 2 }, null).querySelector('svg')).not.toBeNull(); // a group: a person icon
+  });
+
+  it('group: Seen by 2 of 4 names them in the title, from every member\'s own read id (G12)', () => {
+    cleanup();
+    const mine = [mk('b60', 'bob', now, { mine: true, seq: 60 })];
+    const members = [
+      { userId: 'alice', deliveredId: 60, readId: 60, readAt: 10 }, { userId: 'carol', deliveredId: 60, readId: 59, readAt: 9 },
+      { userId: 'dave', deliveredId: 60, readId: 60, readAt: 11 }, { userId: 'erin', deliveredId: 58, readId: 0, readAt: null },
+    ];
+    const { container } = render(<MessageList messages={mine} receipts={{ members }} seenBy={null} actions={{ retry: vi.fn() }} showSenders />);
+    const tick = container.querySelector<HTMLElement>('.chat-tick')!;
+    expect(tick.dataset.receipt).toBe('Seen');
+    expect(tick.dataset.seenCount).toBe('2');
+    expect(tick.title).toBe('Seen by 2: alice, dave');
   });
 
   it('shows Sending beside each pending message of mine, outside the bubble', () => {

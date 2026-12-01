@@ -38,8 +38,8 @@ const (
 	Inbox       // reserved since v5: the conversation list comes from getDifference; bad_request
 	InboxResult // reserved since v5; bad_request
 	Error
-	Delivered // ZL-M4, v2 only
-	Receipt   // ZL-M4, v2 only
+	Delivered // C→S DeliveredMsg (v7 payload)
+	Receipt   // S→C ReceiptMsg (v7 payload)
 
 	// Multi-react (MR-1), v4 only. Payloads in frames.go. Numbers 16-19 are the ones the RF-1
 	// draft used for its frame ops; that draft never shipped.
@@ -60,6 +60,9 @@ const (
 	// v6 (v1/2, spec §6.1). Payloads in messages.go.
 	SendBatch // C→S SendBatchMsg: up to 12 messages of one conversation
 	AckBatch  // S→C AckBatchMsg: one verdict per message, or the whole batch rate_limited / retry
+	// v7 (v1/3, spec §6.4). READ (8), DELIVERED (14) and RECEIPT (15) keep their numbers with new
+	// payloads (messages.go).
+	ReadAck // S→C ReadAckMsg: where my READ landed in my log
 )
 
 // MaxFrame caps a frame at 1 MiB. Without a cap, a client that sends the header
@@ -74,7 +77,7 @@ var ErrBadFrame = errors.New("proto: bad frame length")
 var typeNames = [...]string{"?", "HELLO", "HELLO_OK", "PING", "PONG", "SEND", "ACK", "DELIVER",
 	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT",
 	"REACT_ADD", "REACT_CLEAR", "REACT_ACK", "REACT_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT",
-	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED", "SEND_BATCH", "ACK_BATCH"}
+	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED", "SEND_BATCH", "ACK_BATCH", "READ_ACK"}
 
 // String prints the frame type the way the spec names it, so logs read "SEND" not "5".
 func (t Type) String() string {

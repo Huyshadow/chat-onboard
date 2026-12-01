@@ -86,7 +86,7 @@ describe('getDifference over HTTP', () => {
         { pts: 6, pts_count: 1, kind: 'member_add', conv_id: 4, server_id: 0, conv: { conv_id: 4, kind: 'group', title: null, members: ['bob', 'alice'] } },
       ],
       pts: 6, more: false,
-      receipts: [{ conv_id: 3, user: 'alice', delivered_seq: 9, read_seq: 8 }],
+      receipts: [{ conv_id: 3, user: 'alice', delivered_id: 9, read_id: 8, read_at: 1_700_000_000_500 }],
     })]);
     await expect(t.api.getDifference(4)).resolves.toEqual({
       updates: [
@@ -98,7 +98,7 @@ describe('getDifference over HTTP', () => {
         { pts: 6, ptsCount: 1, kind: 'member_add', convId: 4, serverId: 0, conv: { convId: 4, kind: 'group', title: null, members: ['bob', 'alice'] } },
       ],
       pts: 6, more: false,
-      receipts: [{ convId: 3, user: 'alice', deliveredSeq: 9, readSeq: 8 }],
+      receipts: [{ convId: 3, user: 'alice', deliveredId: 9, readId: 8, readAt: 1_700_000_000_500 }],
     });
   });
 
@@ -224,7 +224,7 @@ describe('history over HTTP', () => {
     const t = client([json({
       conv_id: 3,
       messages: [wireMessage(3, 1), wireMessage(3, 2, { reactions: [{ user_id: 'bob', react_key: 'like', count: '1' }], reaction_revision: '7' })],
-      receipts: [{ conv_id: 3, user: 'alice', delivered_seq: 2, read_seq: 1 }],
+      receipts: [{ conv_id: 3, user: 'alice', delivered_id: 2, read_id: 1, read_at: 0 }],
     })]);
     const page = await t.api.history(3);
     expect(t.calls[0]!.url).toBe('http://127.0.0.1:8001/history?conv_id=3');
@@ -234,7 +234,7 @@ describe('history over HTTP', () => {
         { convId: 3, serverId: 2, serverMsgId: 'm-2', sender: 'alice', senderDeviceId: 'pc', body: 'hi 2', ts: 1_700_000_000_002, reactionRev: 7 },
       ],
       reactions: [{ convId: 3, serverId: 2, rows: [{ userId: 'bob', reactKey: 'like', count: 1 }], reactionRev: 7 }],
-      receipts: [{ user: 'alice', deliveredSeq: 2, readSeq: 1 }],
+      receipts: [{ user: 'alice', deliveredId: 2, readId: 1, readAt: null }],
     });
   });
 

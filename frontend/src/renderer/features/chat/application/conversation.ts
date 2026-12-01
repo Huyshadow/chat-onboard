@@ -1,4 +1,4 @@
-import type { ChatViewReceipts } from '@shared/domain/chat-view';
+import { mergeReceipts, type ChatViewReceipts } from '@shared/domain/chat-view';
 import type { ChatCachePort, DesktopChatAccess } from './chat-access';
 import { fromCache, mergeLatest, oldestSeq, PAGE, prependOlder, trimOldest, type ViewMessage } from './history-model';
 
@@ -89,7 +89,7 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
     const res = await deps.history.messages({ convId, limit: PAGE });
     const got = await asked;
     if (disposed || gen !== generation) return;
-    if (got?.ok) receipts = got.data.receipts;
+    if (got?.ok) receipts = mergeReceipts(receipts, got.data.receipts);
     if (!res.ok) {
       deps.onError(res.error.code);
       return;

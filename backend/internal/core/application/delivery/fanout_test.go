@@ -46,6 +46,26 @@ func (f *fakePublisher) PublishReceipt(context.Context, chat.ReceiptState, map[s
 func (f *fakePublisher) PublishEvent(context.Context, reaction.Event, map[string][]Target) error {
 	return nil
 }
+func (f *fakePublisher) PublishUpdate(_ context.Context, byNode map[string][]Target) error {
+	f.byNode = byNode
+	return nil
+}
+
+// TestPushUpdateSkipsSendingDevice (v1/3): my READ's `read` update goes to my other devices at
+// its pts, never to the device that sent the READ (it gets READ_ACK) and never to anyone else.
+func TestPushUpdateSkipsSendingDevice(t *testing.T) {
+	pub := &fakePublisher{}
+	f := NewFanout(fakeMembers{"alice", "bob"}, &fakeRecipients{}, pub)
+	u := chat.Update{Pts: 104, PtsCount: 1, Kind: chat.UpdateRead, ConvID: 7, ServerID: 62, Read: &chat.ReadInfo{UpTo: 62, ReadAt: 9}}
+	if err := f.PushUpdate(context.Background(), "alice", "laptop", u); err != nil {
+		t.Fatal(err)
+	}
+	got := pub.byNode["cs-1"]
+	if len(pub.byNode) != 1 || len(got) != 1 || got[0].User != "alice" || got[0].Device != "phone" ||
+		got[0].Update.Pts != 104 || got[0].Update.Read == nil || got[0].Update.Read.UpTo != 62 {
+		t.Fatalf("targets = %+v, want only alice/phone with the read update", pub.byNode)
+	}
+}
 
 // TestFanoutPerUserPts (spec §6.1): one message in a 3-member conversation lands at a different pts
 // in each member's log. Every target's update carries ITS user's pts, kind and the message; the

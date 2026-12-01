@@ -41,6 +41,8 @@ export interface MessageRowProps {
   receipt?: ReceiptLabel | undefined;
   /** Whose avatar says Seen: the other person of a direct chat; a group has no one name, so it gets a person icon. */
   seenBy?: string | null;
+  /** The members whose read_id reaches my last message: a group says "Seen by N" with their names (G12). */
+  readers?: readonly string[] | undefined;
 }
 
 const noop = () => {};
@@ -52,9 +54,11 @@ const TICK_TEXT: Record<TickState, string> = { Sending: 'Sending…', Sent: 'Sen
  * Messenger's column beside my bubbles: a spinner while sending, a ringed check once sent, a filled one once
  * delivered, and the reader's tiny avatar once seen. Every row of mine keeps the column so the bubbles line up.
  */
-function MessageTick({ state, seenBy }: { state: TickState | undefined; seenBy: string | null | undefined }) {
+function MessageTick({ state, seenBy, readers }: { state: TickState | undefined; seenBy: string | null | undefined; readers?: readonly string[] | undefined }) {
+  // A group (no one name to show): who saw it. A direct chat keeps the plain word and the avatar.
+  const text = state === 'Seen' && !seenBy && readers && readers.length > 0 ? `Seen by ${readers.length}: ${readers.join(', ')}` : state && TICK_TEXT[state];
   return (
-    <span className="chat-tick" data-tick={state} data-receipt={state === 'Sending' ? undefined : state} title={state && TICK_TEXT[state]}>
+    <span className="chat-tick" data-tick={state} data-receipt={state === 'Sending' ? undefined : state} {...(state === 'Seen' && !seenBy && readers && readers.length > 0 && { 'data-seen-count': readers.length })} title={text}>
       {state === 'Seen' && seenBy ? (
         <span className="chat-tick-avatar" data-hue={hueOf(seenBy)} aria-hidden="true">{avatarInitial(seenBy)}</span>
       ) : state === 'Seen' ? (
@@ -64,12 +68,12 @@ function MessageTick({ state, seenBy }: { state: TickState | undefined; seenBy: 
       ) : state ? (
         <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6.25" /><path d="M4.3 7.2l1.9 1.9 3.6-3.8" /></svg>
       ) : null}
-      {state && <span className="sr-only">{TICK_TEXT[state]}</span>}
+      {state && <span className="sr-only">{text}</span>}
     </span>
   );
 }
 
-export const MessageRow = memo(function MessageRow({ message: m, first, last, onlineEpoch, progress, actions, busy = false, showSender = true, receipt, seenBy }: MessageRowProps) {
+export const MessageRow = memo(function MessageRow({ message: m, first, last, onlineEpoch, progress, actions, busy = false, showSender = true, receipt, seenBy, readers }: MessageRowProps) {
   // Screen readers still get the name when it is not drawn: yours, a direct chat's, and the later bubbles of a run.
   const named = !m.mine && showSender && first;
   // My last tap from the picker, played on the pill; a new nonce is a new play.
@@ -121,7 +125,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
         )}
       </div>
-      {m.mine && <MessageTick state={m.state === 'pending' ? 'Sending' : receipt} seenBy={seenBy} />}
+      {m.mine && <MessageTick state={m.state === 'pending' ? 'Sending' : receipt} seenBy={seenBy} readers={readers} />}
     </li>
   );
 });

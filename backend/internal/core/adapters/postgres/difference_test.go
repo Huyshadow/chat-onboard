@@ -232,7 +232,7 @@ func TestDifferenceTooFarSnapshot(t *testing.T) {
 	addMembers(t, st, 7207, "alice", "df-bob")
 	sendN(t, st, 7205, 0, 4)
 	sendN(t, st, 7207, 0, 1)
-	must(t, st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 7205, User: "df-bob", DeliveredSeq: 3, ReadSeq: 2}}))
+	must(t, st.SaveCursors(ctx, []chat.ReceiptState{{ConvID: 7205, User: "df-bob", DeliveredID: 3, ReadID: 2}}))
 	if _, err := st.RemoveMember(ctx, 7207, "df-bob"); err != nil {
 		t.Fatal(err)
 	}

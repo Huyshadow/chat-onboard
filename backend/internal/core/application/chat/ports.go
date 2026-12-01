@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"math"
+	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
@@ -75,6 +76,7 @@ type SeqReader interface {
 type CursorMove struct {
 	DeliveredFrom, DeliveredTo int64
 	ReadFrom, ReadTo           int64
+	ReadAt                     int64 // the stored read_at after the move (ms; 0 if never read)
 }
 
 // Moved reports whether either cursor went forward.
@@ -96,8 +98,22 @@ func (m CursorMove) Range() (lo, hi int64) {
 // Cursors stores a user's read and delivered cursors. Both are max-merges, so no partition owner
 // is needed.
 type Cursors interface {
-	MoveReceipts(ctx context.Context, user string, conv, delivered, read int64) (CursorMove, error)
+	// MoveReceipts max-merges both cursors (0 = leave it); readAt (ms) is stored as read_at only
+	// when read moves (v1/3, R4).
+	MoveReceipts(ctx context.Context, user string, conv, delivered, read, readAt int64) (CursorMove, error)
 	MarkRead(ctx context.Context, user string, convID, seq int64) error
+}
+
+// ReadLog writes my READ to my own update log (v1/3, Ruling R3): read_id max-merged and, only if
+// it moved, one `read` update in the same transaction. The Postgres pool implements it.
+type ReadLog interface {
+	AppendRead(ctx context.Context, user string, conv, upTo int64, at time.Time) (moved bool, pts chat.UserPts, err error)
+}
+
+// UpdatePusher pushes an update of user's own log to user's devices except exceptDevice
+// (v1/3: my READ reaches my other devices). Best-effort; the delivery Fanout implements it.
+type UpdatePusher interface {
+	PushUpdate(ctx context.Context, user, exceptDevice string, u chat.Update) error
 }
 
 // CursorSink is told about every cursor move so it can make the cursors durable out of band

@@ -11,14 +11,16 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// rcptKey holds one conversation's receipt cursors: field "d:<user>" (delivered) and
-// "r:<user>" (read). Sharded by {conv}, unlike the rest of this package, because every reader
+// rcptKey holds one conversation's receipt cursors: field "d:<user>" (delivered), "r:<user>"
+// (read) and, since v1/3, "t:<user>" (read_at, ms: when read last moved). Sharded by {conv}, unlike the rest of this package, because every reader
 // of it asks about one conversation: the SYNC snapshot is a single HGETALL.
 func rcptKey(conv int64) string { return "rcpt:{" + strconv.FormatInt(conv, 10) + "}" }
 
 // cursorsScript max-merges both cursors of one user and returns {d_old, d_new, r_old, r_new}.
 // Same CRDT as maxScript, but it reports the old values: the caller needs the range of seqs
 // that just became delivered or read to know whom to tell.
+// ARGV[5]/ARGV[6] are the read_at field and value: set (never lowered) only when read moved, and
+// returned as the 5th value.
 var cursorsScript = goredis.NewScript(`
 local out = {}
 for n = 1, 2 do
@@ -28,18 +30,25 @@ for n = 1, 2 do
   out[2*n-1] = cur
   out[2*n] = math.max(v, cur)
 end
+local t = tonumber(redis.call('HGET', KEYS[1], ARGV[5]) or '0')
+local at = tonumber(ARGV[6])
+if out[4] > out[3] and at > t then
+  redis.call('HSET', KEYS[1], ARGV[5], at)
+  t = at
+end
+out[5] = t
 return out`)
 
 // MoveReceipts merges user's delivered and read cursors for conv (0 = leave that cursor
 // alone). Reading a message implies having it, so delivered is raised to at least read.
-func (i *Inbox) MoveReceipts(ctx context.Context, user string, conv, delivered, read int64) (appchat.CursorMove, error) {
+func (i *Inbox) MoveReceipts(ctx context.Context, user string, conv, delivered, read, readAt int64) (appchat.CursorMove, error) {
 	delivered = max(delivered, read)
 	r, err := cursorsScript.Run(ctx, i.rdb, []string{rcptKey(conv)},
-		"d:"+user, delivered, "r:"+user, read).Int64Slice()
+		"d:"+user, delivered, "r:"+user, read, "t:"+user, readAt).Int64Slice()
 	if err != nil {
 		return appchat.CursorMove{}, err
 	}
-	return appchat.CursorMove{DeliveredFrom: r[0], DeliveredTo: r[1], ReadFrom: r[2], ReadTo: r[3]}, nil
+	return appchat.CursorMove{DeliveredFrom: r[0], DeliveredTo: r[1], ReadFrom: r[2], ReadTo: r[3], ReadAt: r[4]}, nil
 }
 
 // Receipts returns every user's cursors in conv, sorted by user: the snapshot a SYNC carries
@@ -90,10 +99,13 @@ func parseReceipts(conv int64, all map[string]string) []chat.ReceiptState {
 			by[user] = r
 		}
 		n := toInt(v)
-		if kind == "d" {
-			r.DeliveredSeq = n
-		} else {
-			r.ReadSeq = n
+		switch kind {
+		case "d":
+			r.DeliveredID = n
+		case "r":
+			r.ReadID = n
+		case "t":
+			r.ReadAt = n
 		}
 	}
 	out := make([]chat.ReceiptState, 0, len(by))

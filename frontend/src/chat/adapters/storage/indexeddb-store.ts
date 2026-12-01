@@ -150,6 +150,8 @@ interface UnreadScope {
   messages: IDBObjectStore;
   keyRange: typeof IDBKeyRange;
   me: string;
+  /** `convReceipts`: my row there is my read id (v7). */
+  receipts: IDBObjectStore;
 }
 
 /**
@@ -168,20 +170,59 @@ function countUnread(scope: UnreadScope, convId: number, readSeq: number, done: 
   };
 }
 
-/** Writes a conv row with its unread count, keeping the event cursor. */
+/** What a receipts row becomes: delivered, read and read_at only go up, a read implies delivered, a null read_at never replaces a real one. */
+function mergeReceiptRow(old: ConvReceiptRow | undefined, r: ConvReceiptRow): ConvReceiptRow {
+  const readId = Math.max(old?.readId ?? 0, r.readId);
+  return {
+    convId: r.convId,
+    userId: r.userId,
+    deliveredId: Math.max(old?.deliveredId ?? 0, r.deliveredId, readId),
+    readId,
+    readAt: old && r.readId <= old.readId ? old.readAt : (r.readAt ?? old?.readAt ?? null),
+  };
+}
+
+/** Raises one receipts row in the caller's transaction; `done` runs once the put is placed. */
+function putReceipt(scope: UnreadScope, r: ConvReceiptRow, done: (merged: ConvReceiptRow, rose: boolean) => void): void {
+  const request = scope.receipts.get([r.convId, r.userId]) as IDBRequest<ConvReceiptRow | undefined>;
+  request.onsuccess = () => {
+    const old = request.result;
+    const merged = mergeReceiptRow(old, r);
+    scope.receipts.put(merged satisfies ConvReceiptRow);
+    done(merged, !old || merged.readId > old.readId);
+  };
+}
+
+/** Writes a conv row with its unread count (above my read id), keeping the event cursor. */
 function putCounted(convs: IDBObjectStore, scope: UnreadScope, next: ConvRow, old: ConvRow | undefined, recount: boolean): void {
   const eventCursor = old?.eventCursor;
   const put = (unread: number) => convs.put({ ...next, ...(eventCursor && { eventCursor }), unread } satisfies ConvRow);
-  if (!recount && old && old.readSeq === next.readSeq) put(old.unread ?? 0);
-  else countUnread(scope, next.convId, next.readSeq, put);
+  if (!recount && old) { put(old.unread ?? 0); return; }
+  const mine = scope.receipts.get([next.convId, scope.me]) as IDBRequest<ConvReceiptRow | undefined>;
+  mine.onsuccess = () => countUnread(scope, next.convId, mine.result?.readId ?? 0, put);
+}
+
+/** Recounts unread of a conversation that has a row (SQLite: an UPDATE that touches nothing otherwise); `done` runs after the put. */
+function recountConv(convs: IDBObjectStore, scope: UnreadScope, convId: number, done: () => void): void {
+  const existing = convs.get(convId) as IDBRequest<ConvRow | undefined>;
+  existing.onsuccess = () => {
+    const old = existing.result;
+    if (!old) { done(); return; }
+    const eventCursor = old.eventCursor;
+    const mine = scope.receipts.get([convId, scope.me]) as IDBRequest<ConvReceiptRow | undefined>;
+    mine.onsuccess = () => countUnread(scope, convId, mine.result?.readId ?? 0, (unread) => {
+      const put = convs.put({ ...old, ...(eventCursor && { eventCursor }), unread } satisfies ConvRow);
+      put.onsuccess = done;
+    });
+  };
 }
 
 /**
- * Raises a conv row's view columns (cursor, lastSeq, readSeq) without losing its event cursor. They only go up, so a
- * snapshot captured before an applyUpdates landed cannot undo it. Unread is recounted when read rises or `recount` says
- * rows changed.
+ * Raises a conv row's view columns (cursor, lastSeq) without losing its event cursor, and my read id (my own
+ * `convReceipts` row) to `readSeq`. They only go up, so a snapshot captured before an applyUpdates landed cannot undo it.
+ * Unread is recounted when my read id rises or `recount` says rows changed.
  */
-function putConvRow(convs: IDBObjectStore, scope: UnreadScope, row: ConvRow, recount = false): void {
+function putConvRow(convs: IDBObjectStore, scope: UnreadScope, row: { convId: number; cursor: number; lastSeq: number; readSeq: number }, recount = false): void {
   const existing = convs.get(row.convId) as IDBRequest<ConvRow | undefined>;
   existing.onsuccess = () => {
     const old = existing.result;
@@ -189,9 +230,12 @@ function putConvRow(convs: IDBObjectStore, scope: UnreadScope, row: ConvRow, rec
       convId: row.convId,
       cursor: Math.max(old?.cursor ?? 0, row.cursor),
       lastSeq: Math.max(old?.lastSeq ?? 0, row.lastSeq),
-      readSeq: Math.max(old?.readSeq ?? 0, row.readSeq),
     };
-    putCounted(convs, scope, next, old, recount);
+    if (row.readSeq > 0) {
+      putReceipt(scope, { convId: row.convId, userId: scope.me, deliveredId: row.readSeq, readId: row.readSeq, readAt: null }, (_merged, rose) => putCounted(convs, scope, next, old, recount || rose));
+    } else {
+      putCounted(convs, scope, next, old, recount);
+    }
   };
 }
 
@@ -254,11 +298,14 @@ async function readMaxClientMsgId(db: IDBDatabase, keyRange: typeof IDBKeyRange,
 }
 
 async function readAll(db: IDBDatabase, keyRange: typeof IDBKeyRange, sources: BlobSourceRegistry, me: Account): Promise<PersistenceSnapshot> {
-  const convs = await done(db.transaction('convs', 'readonly').objectStore('convs').getAll() as IDBRequest<ConvRow[]>);
+  const readTx = db.transaction(['convs', 'convReceipts'], 'readonly');
+  const convs = await done(readTx.objectStore('convs').getAll() as IDBRequest<ConvRow[]>);
+  const mine = await done(readTx.objectStore('convReceipts').getAll() as IDBRequest<ConvReceiptRow[]>);
+  const readOf = new Map(mine.filter((r) => r.userId === me.userId).map((r) => [r.convId, r.readId]));
   const unsent = await readUnsent(db, keyRange, sources, me);
   const last = Number(await readMaxClientMsgId(db, keyRange, me, me.deviceId));
   return {
-    convs: new Map(convs.map(({ convId, cursor, lastSeq, readSeq }) => [convId, { cursor, lastSeq, readSeq }])),
+    convs: new Map(convs.map(({ convId, cursor, lastSeq }) => [convId, { cursor, lastSeq, readSeq: readOf.get(convId) ?? 0 }])),
     outbox: new Map(unsent.map((row) => [row.clientMsgId, fromUnsentRow(row)])),
     // Schema v6: the last id is the highest one this device used (its rows); request keys are not kept across a restart.
     ids: { last: Number.isSafeInteger(last) ? last : 0, recent: new Map() },
@@ -321,14 +368,14 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     return () => tripped;
   }
 
-  const scopeOf = (tx: IDBTransaction): UnreadScope => ({ messages: tx.objectStore('messages'), keyRange, me: account.userId });
+  const scopeOf = (tx: IDBTransaction): UnreadScope => ({ messages: tx.objectStore('messages'), keyRange, me: account.userId, receipts: tx.objectStore('convReceipts') });
 
   async function appendPage(captured: AppendBatch): Promise<WriteOutcome> {
     let tx: IDBTransaction | undefined;
     let finished: Promise<void> | undefined;
     let wasFenced = () => false;
     try {
-      tx = db.transaction(fenced ? ['messages', 'convs', 'meta'] : ['messages', 'convs'], 'readwrite', { durability: 'strict' });
+      tx = db.transaction(fenced ? ['messages', 'convs', 'convReceipts', 'meta'] : ['messages', 'convs', 'convReceipts'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
       storeMessages(tx.objectStore('messages'), captured.messages, account);
@@ -380,6 +427,18 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         fence.onsuccess = next;
         return;
       }
+      if (o.op === 'receipts') {
+        // Rows one after another, each with the recount of my chat (G6), so the next op sees the finished work.
+        const scope = scopeOf(tx);
+        const convs = tx.objectStore('convs');
+        const row = (n: number): void => {
+          const r = o.rows[n];
+          if (!r) { next(); return; }
+          putReceipt(scope, r, () => { if (r.userId === account.userId) recountConv(convs, scope, r.convId, () => row(n + 1)); else row(n + 1); });
+        };
+        row(0);
+        return;
+      }
       const id = o.op === 'saveUnsent' ? o.row.clientMsgId : o.clientMsgId;
       const request = messages.get(myKey(id)) as IDBRequest<MessageRow | undefined>;
       request.onsuccess = () => {
@@ -411,13 +470,13 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     return () => thrown;
   }
 
-  async function savePage(convRows: ConvRow[], ops: IdbOp[]): Promise<WriteOutcome> {
+  async function savePage(convRows: (ConvRow & { readSeq: number })[], ops: IdbOp[]): Promise<WriteOutcome> {
     let thrown: () => unknown = () => undefined;
     let tx: IDBTransaction | undefined;
     let finished: Promise<void> | undefined;
     let wasFenced = () => false;
     try {
-      tx = db.transaction(['convs', 'meta', 'messages'], 'readwrite', { durability: 'strict' });
+      tx = db.transaction(['convs', 'convReceipts', 'meta', 'messages'], 'readwrite', { durability: 'strict' });
       finished = committed(tx);
       wasFenced = guardEpoch(tx);
       const convs = tx.objectStore('convs');
@@ -466,7 +525,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     async commit(ops) {
       let thrown: () => unknown = () => undefined;
       try {
-        await writeTx(['messages', 'convs'], (tx) => {
+        await writeTx(['messages', 'convs', 'convReceipts'], (tx) => {
           thrown = placeOps(tx, ops);
           return () => undefined;
         });
@@ -745,7 +804,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         const heads = new Map<number, ConvHead>();
         const cleared = new Set<number>();
         if (page.snapshot) {
-          const receipts = tx.objectStore('convReceipts');
           for (const h of page.heads ?? []) {
             heads.set(h.convId, h);
             touched.add(h.convId);
@@ -766,13 +824,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
               tx.objectStore('messageReacts').delete(keyRange.bound([h.convId], [h.convId, []]));
               states.put({ convId: h.convId, syncedId: h.lastServerId, historyFrom: null } satisfies ConvStateRow);
             };
-            const mine = receipts.get([h.convId, account.userId]) as IDBRequest<ConvReceiptRow | undefined>;
-            mine.onsuccess = () => {
-              const old = mine.result;
-              receipts.put({
-                convId: h.convId, userId: account.userId, deliveredId: Math.max(old?.deliveredId ?? 0, h.readId), readId: Math.max(old?.readId ?? 0, h.readId), readAt: old?.readAt ?? null,
-              } satisfies ConvReceiptRow);
-            };
+            putReceipt(scopeOf(tx), { convId: h.convId, userId: account.userId, deliveredId: h.readId, readId: h.readId, readAt: null }, () => undefined);
           }
         }
         storeMessages(messages, page.messages, account);
@@ -781,7 +833,12 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
           tops.set(m.convId, Math.max(tops.get(m.convId) ?? 0, m.serverId));
           touched.add(m.convId);
         }
-        for (const convId of page.readIds?.keys() ?? []) touched.add(convId);
+        // A READ of mine from my other device: my own receipts row (the unread recount below sees it).
+        const scope = scopeOf(tx);
+        for (const [convId, readId] of page.readIds ?? []) {
+          touched.add(convId);
+          if (readId > 0) putReceipt(scope, { convId, userId: account.userId, deliveredId: readId, readId, readAt: null }, () => undefined);
+        }
         // G5: a recalled message keeps its row, without its body and attachment, and is no longer unread.
         for (const { convId, serverId } of page.recalls ?? []) {
           touched.add(convId);
@@ -808,7 +865,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         };
         // The view head, my read id and unread (G6: recounted with every apply), after everything above.
         const convs = tx.objectStore('convs');
-        const scope = scopeOf(tx);
         for (const convId of touched) {
           const existing = convs.get(convId) as IDBRequest<ConvRow | undefined>;
           existing.onsuccess = () => {
@@ -820,7 +876,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
               convId,
               cursor: head,
               lastSeq: cleared.has(convId) ? head : Math.max(old?.lastSeq ?? 0, top),
-              readSeq: Math.max(old?.readSeq ?? 0, page.readIds?.get(convId) ?? 0, h?.readId ?? 0),
             };
             putCounted(convs, scope, next, old, true);
           };
@@ -833,7 +888,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     },
     async saveHistory(convId, page, historyFrom) {
       const rows = page.filter((m) => m.convId === convId);
-      await writeTx(['messages', 'convState', 'convs'], (tx) => {
+      await writeTx(['messages', 'convState', 'convs', 'convReceipts'], (tx) => {
         // G7: rows, history_from, the view head and unread; never synced_id or pts.
         const messages = tx.objectStore('messages');
         storeMessages(messages, rows, account);
@@ -886,27 +941,12 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const rows = await read('convState', (s) => s.getAll() as IDBRequest<ConvStateRow[]>);
       return new Map(rows.filter((r) => r.syncedId > 0).sort((a, b) => a.convId - b.convId).slice(0, MAX_DAL_CONVS).map((r) => [r.convId, r.syncedId]));
     },
-    async saveReceipts(rows) {
-      await writeTx(['convReceipts'], (tx) => {
-        const store = tx.objectStore('convReceipts');
-        for (const r of rows) {
-          const request = store.get([r.convId, r.userId]) as IDBRequest<ConvReceiptRow | undefined>;
-          request.onsuccess = () => {
-            const old = request.result;
-            // delivered and read only go up; read_at follows read_id, and a null never replaces a real one.
-            store.put({
-              convId: r.convId,
-              userId: r.userId,
-              deliveredId: Math.max(old?.deliveredId ?? 0, r.deliveredId),
-              readId: Math.max(old?.readId ?? 0, r.readId),
-              readAt: old && r.readId <= old.readId ? old.readAt : (r.readAt ?? old?.readAt ?? null),
-            } satisfies ConvReceiptRow);
-          };
-        }
-        return () => undefined;
-      });
+    // Receipt rows ride the write queue with the other ops (one transaction per flush).
+    saveReceipts(rows) {
+      return writeQueue.push({ op: 'receipts', rows });
     },
-    loadReceipts() {
+    async loadReceipts() {
+      await writeQueue.flush().catch(() => undefined);
       return read('convReceipts', (s) => s.getAll() as IDBRequest<ConvReceiptRow[]>);
     },
     async clearCacheKeepUnsent() {

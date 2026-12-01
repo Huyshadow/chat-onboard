@@ -100,7 +100,7 @@ describe('chat IndexedDB schema', () => {
 
   it('creates the ten stores with their key paths', async () => {
     const db = await openDb(new IDBFactory());
-    expect(CHAT_DB_VERSION).toBe(6);
+    expect(CHAT_DB_VERSION).toBe(7);
     expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'reacts']);
     const tx = db.transaction(['messages', 'convs', 'meta', 'conversations', 'reacts', 'messageReacts', 'members', 'accountStore', 'convState', 'convReceipts']);
     expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'seq', 'userId', 'reactKey']);

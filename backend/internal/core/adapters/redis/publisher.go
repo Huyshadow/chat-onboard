@@ -44,6 +44,18 @@ func (p *Publisher) PublishEvent(ctx context.Context, e reaction.Event, byNode m
 	return p.publish(ctx, byNode, proto.Envelope{Event: &ev, Trace: trace.From(ctx)})
 }
 
+// PublishUpdate sends each node's targets with their own log update (v1/3: my READ). Every
+// target of one call carries the same update, at its own pts.
+func (p *Publisher) PublishUpdate(ctx context.Context, byNode map[string][]appdelivery.Target) error {
+	for _, ts := range byNode {
+		if len(ts) > 0 {
+			u := httpchat.UpdateToContract(ts[0].Update)
+			return p.publish(ctx, byNode, proto.Envelope{Update: &u, Trace: trace.From(ctx)})
+		}
+	}
+	return nil
+}
+
 func (p *Publisher) publish(ctx context.Context, byNode map[string][]appdelivery.Target, env proto.Envelope) error {
 	if len(byNode) == 0 {
 		return nil

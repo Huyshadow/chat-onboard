@@ -1,13 +1,13 @@
 import { useMemo, type ReactNode, type RefObject, type UIEventHandler } from 'react';
 import type { UploadProgress } from '../../utils/attachment-display';
-import type { ChatViewReceipts } from '@shared/domain/chat-view';
+import type { ChatViewMember, ChatViewReceipts } from '@shared/domain/chat-view';
 import type { ThreadMessage } from '../../utils/thread-message';
 import { threadItems } from '../../utils/thread-items';
 import { MessageRow, type RowActions } from './MessageRow';
 
 export interface MessageListProps {
   messages: readonly ThreadMessage[];
-  /** The others' receipts: Sent, Delivered or Seen beside my last message. Null until known: nothing is said. */
+  /** The other members' receipts: Sent, Delivered or Seen beside my last message. Null until known: nothing is said. */
   receipts?: ChatViewReceipts | null;
   /** The other person of a direct chat: their avatar says Seen. */
   seenBy?: string | null;
@@ -28,14 +28,24 @@ export interface MessageListProps {
 export type ReceiptLabel = 'Sent' | 'Delivered' | 'Seen';
 
 /**
+ * What one message of mine shows (G12, R6): Delivered once at least one member's delivered_id reaches it, Seen once
+ * at least one member's read_id does; `readers` are those members (a group lists them: "Seen by N"). Never going back is
+ * the receipts' own rule (every cursor only goes up), so a later snapshot can only raise the label.
+ */
+export function receiptTick(serverId: number, members: readonly ChatViewMember[]): { label: ReceiptLabel; readers: string[] } {
+  const readers = members.filter((m) => m.readId >= serverId).map((m) => m.userId);
+  if (readers.length > 0) return { label: 'Seen', readers };
+  return { label: members.some((m) => m.deliveredId >= serverId) ? 'Delivered' : 'Sent', readers };
+}
+
+/**
  * Like Zalo PC: only the conversation's last message says how far it got, and only when it is mine and sent (a
  * pending row of mine already shows Sending, a failed one Not sent). A reply from someone else answers it anyway.
  */
-export function receiptLabel(messages: readonly ThreadMessage[], receipts: ChatViewReceipts | null | undefined): { key: string; label: ReceiptLabel } | null {
+export function receiptLabel(messages: readonly ThreadMessage[], receipts: ChatViewReceipts | null | undefined): { key: string; label: ReceiptLabel; readers: string[] } | null {
   const last = messages.at(-1);
   if (!last?.mine || last.state !== 'sent' || last.seq == null || !receipts) return null;
-  const label = receipts.readSeq >= last.seq ? 'Seen' : receipts.deliveredSeq >= last.seq ? 'Delivered' : 'Sent';
-  return { key: last.key, label };
+  return { key: last.key, ...receiptTick(last.seq, receipts.members) };
 }
 
 export function MessageList({ messages, receipts, seenBy, actions, showSenders, busy = false, onlineEpoch = 0, progress, emptyText, extra, listRef, onScroll }: MessageListProps) {
@@ -68,6 +78,7 @@ export function MessageList({ messages, receipts, seenBy, actions, showSenders, 
             busy={busy}
             showSender={showSenders}
             receipt={status?.key === item.message.key ? status.label : undefined}
+            readers={status?.key === item.message.key ? status.readers : undefined}
             seenBy={seenBy}
           />
         ),

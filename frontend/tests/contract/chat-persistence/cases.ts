@@ -407,7 +407,7 @@ export const CASES: Case[] = [
       const s = await backend.open();
       await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 1, readId: 1, readAt: 100 }]);
       await s.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 2, readId: 4, readAt: null }]);
-      check.equal(await (await backend.reopen()).loadReceipts(), [{ convId: 1, userId: 'bob', deliveredId: 2, readId: 4, readAt: 100 }], 'read_id rose, the real read_at stays');
+      check.equal(await (await backend.reopen()).loadReceipts(), [{ convId: 1, userId: 'bob', deliveredId: 4, readId: 4, readAt: 100 }], 'read_id rose (a read implies delivered), the real read_at stays');
     },
   },
   {
@@ -689,6 +689,55 @@ export const CASES: Case[] = [
       check.equal(await s.maxClientMsgId(backend.device), '1005', 'a sent row counts; other senders and devices do not');
       check.equal(await s.maxClientMsgId('d2'), '2000', 'my other device has its own');
       check.equal(await (await backend.reopen()).maxClientMsgId(backend.device), '1005', 'it survives a reopen');
+    },
+  },
+  {
+    name: 'C39 the receipts op never goes back, a read implies delivered, and it rides one transaction with other ops',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.writeBatch([
+        { op: 'saveUnsent', row: unsent('2001', { body: 'with receipts' }) },
+        { op: 'receipts', rows: [{ convId: 1, userId: 'carol', deliveredId: 1, readId: 6, readAt: 500 }, { convId: 1, userId: 'dave', deliveredId: 9, readId: 2, readAt: 300 }] },
+      ]);
+      await s.writeBatch([{ op: 'receipts', rows: [{ convId: 1, userId: 'carol', deliveredId: 0, readId: 4, readAt: 900 }, { convId: 1, userId: 'dave', deliveredId: 7, readId: 3, readAt: null }] }]);
+      const again = await backend.reopen();
+      const others = (await again.loadReceipts()).filter((r) => r.userId !== 'bob');
+      check.equal(others, [
+        { convId: 1, userId: 'carol', deliveredId: 6, readId: 6, readAt: 500 },
+        { convId: 1, userId: 'dave', deliveredId: 9, readId: 3, readAt: 300 },
+      ], 'read implies delivered (carol 6/6); a lower or older row changes nothing; a later null read_at keeps the real one');
+      check.equal((await again.loadUnsent()).map((r) => r.clientMsgId), ['2001'], 'the other op of the same batch is stored too');
+    },
+  },
+  {
+    name: 'C40 my receipts row is my read id: the op and applyUpdates recount unread in the same transaction (G6)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1), msg(1, 2), msg(1, 3), msg(1, 4)], syncedIds: new Map([[1, 4]]), pts: 4 });
+      check.equal(await backend.unread(1), 4, 'nothing read yet');
+      await s.writeBatch([{ op: 'receipts', rows: [{ convId: 1, userId: 'bob', deliveredId: 2, readId: 2, readAt: 10 }] }]);
+      check.equal(await backend.unread(1), 2, 'my receipts row moved my read id: 3 and 4 are unread');
+      await s.writeBatch([{ op: 'receipts', rows: [{ convId: 1, userId: 'bob', deliveredId: 1, readId: 1, readAt: null }] }]);
+      check.equal(await backend.unread(1), 2, 'an older row of mine does not bring unread back');
+      backend.breakNextWrite();
+      let refused = false;
+      try { await s.applyUpdates({ messages: [msg(1, 5)], syncedIds: new Map([[1, 5]]), pts: 5, readIds: new Map([[1, 4]]) }); } catch { refused = true; }
+      check.ok(refused, 'the broken page is refused');
+      const again = await backend.reopen();
+      check.equal(await backend.unread(1), 2, 'a refused page changes neither unread nor my read id');
+      await again.applyUpdates({ messages: [msg(1, 5)], syncedIds: new Map([[1, 5]]), pts: 5, readIds: new Map([[1, 4]]) });
+      check.equal(await backend.unread(1), 1, 'my other device read up to 4: only 5 is unread');
+      check.equal((await again.loadReceipts()).filter((r) => r.userId === 'bob'), [{ convId: 1, userId: 'bob', deliveredId: 4, readId: 4, readAt: 10 }], 'my read id is my conv_receipts row; the null read_at of the page keeps the real one');
+      check.equal((await (await backend.reopen()).load()).convs.get(1)?.readSeq, 4, 'the engine view reads it from there');
+    },
+  },
+  {
+    name: 'C41 a snapshot head with no messages still lists its chat (created, nothing said yet)',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [], syncedIds: new Map(), pts: 3, snapshot: true, heads: [{ convId: 1, lastServerId: 0, readId: 0 }] });
+      const loaded = plain(await (await backend.reopen()).load());
+      check.equal(loaded.convs, [[1, { cursor: 0, lastSeq: 0, readSeq: 0 }]], 'the empty chat is listed with a head of 0');
     },
   },
 ];

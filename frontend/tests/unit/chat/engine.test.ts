@@ -1,3 +1,4 @@
+import { READ_DEBOUNCE_MS } from '../../../src/chat/application/receipts';
 import { describe, expect, it } from 'vitest';
 import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
 import type { ChatCommand, ChatEngineDeps, ChatEngineState, DifferencePageIn, DifferencePort } from '../../../src/chat/application/chat-engine';
@@ -538,7 +539,8 @@ describe('engine: getDifference outcomes', () => {
     expect(t.engine.convs.get(1)).toEqual({ cursor: 40, lastSeq: 40, readSeq: 38 });
     // READ may reach the head the snapshot named: it is this device's synced_id now.
     t.engine.markRead(1);
-    expect(t.sent).toContainEqual({ type: 'read', convId: 1, upToSeq: 40 });
+    t.clock.advance(READ_DEBOUNCE_MS);
+    expect(t.sent).toContainEqual({ type: 'read', convId: 1, upTo: 40 });
   });
 
   it('an account with an empty log (too_far at pts 0 for pts 0) is caught up at once, not asked again forever', async () => {
@@ -590,16 +592,16 @@ describe('engine: getDifference outcomes', () => {
     t.engine.onConnected({ serverTs: 0 });
     t.pendingAsks.shift()!(page([upd(1, 5, 1)], 1));
     await flush();
-    expect(t.engine.receipts(5)).toEqual({ deliveredSeq: 0, readSeq: 0 });
+    expect(t.engine.receipts(5)).toEqual({ members: [] });
     expect(t.engine.receipts(6)).toBeNull();
   });
 
   it('page receipts are kept and shown', async () => {
     const t = setup();
     t.engine.onConnected({ serverTs: 0 });
-    t.pendingAsks.shift()!({ ...page([], 0), receipts: [{ convId: 3, user: 'alice', deliveredSeq: 4, readSeq: 2 }] });
+    t.pendingAsks.shift()!({ ...page([], 0), receipts: [{ convId: 3, user: 'alice', deliveredId: 4, readId: 2, readAt: null }] });
     await flush();
-    expect(t.engine.receipts(3)).toEqual({ deliveredSeq: 4, readSeq: 2 });
+    expect(t.engine.receipts(3)).toEqual({ members: [{ userId: 'alice', deliveredId: 4, readId: 2, readAt: null }] });
   });
 });
 
@@ -636,7 +638,8 @@ describe('engine: unread, read and recall in the apply transaction', () => {
     t.engine.handle({ type: 'msgBatch', updates: [upd(4, 3, 4)] });
     await flush();
     expect(t.engine.markRead(3)).toBe(2);
-    expect(t.sent.filter((c) => c.type === 'read')).toEqual([{ type: 'read', convId: 3, upToSeq: 2 }]);
+    t.clock.advance(READ_DEBOUNCE_MS);
+    expect(t.sent.filter((c) => c.type === 'read')).toEqual([{ type: 'read', convId: 3, upTo: 2 }]);
   });
 });
 
@@ -646,7 +649,7 @@ describe('engine: READ made offline (C3)', () => {
     expect(t.engine.markRead(3)).toBe(4);
     expect(t.sent.filter((c) => c.type === 'read')).toEqual([]);
     t.engine.onConnected({ serverTs: 0 });
-    expect(t.sent.filter((c) => c.type === 'read')).toEqual([{ type: 'read', convId: 3, upToSeq: 4 }]);
+    expect(t.sent.filter((c) => c.type === 'read')).toEqual([{ type: 'read', convId: 3, upTo: 4 }]);
   });
 });
 
@@ -665,13 +668,13 @@ describe('engine: receipts', () => {
     await flush();
     t.clock.advance(1_000);
     // 4 is saved but sits above the hole at 3; 3's save has not committed.
-    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([{ type: 'delivered', convId: 3, upToSeq: 2 }]);
+    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([{ type: 'delivered', items: [{ convId: 3, upTo: 2 }] }]);
     release();
     await flush();
     t.clock.advance(1_000);
     expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([
-      { type: 'delivered', convId: 3, upToSeq: 2 },
-      { type: 'delivered', convId: 3, upToSeq: 4 },
+      { type: 'delivered', items: [{ convId: 3, upTo: 2 }] },
+      { type: 'delivered', items: [{ convId: 3, upTo: 4 }] },
     ]);
   });
 
@@ -683,7 +686,76 @@ describe('engine: receipts', () => {
     t.engine.onConnected({ serverTs: 0 });
     await flush();
     t.clock.advance(1_000);
-    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([{ type: 'delivered', convId: 1, upToSeq: 12 }]);
+    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([{ type: 'delivered', items: [{ convId: 1, upTo: 12 }] }]);
+  });
+});
+
+describe('engine: v1 receipts (v1/3)', () => {
+  it('engine sends DELIVERED after the pts commit, not on push', async () => {
+    let release!: () => void;
+    const t = setup({ apply: () => new Promise<void>((r) => { release = r; }) });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 0));
+    await flush();
+    t.engine.handle({ type: 'msgBatch', updates: [upd(1, 3, 1)] });
+    await flush();
+    t.clock.advance(5_000);
+    // The push arrived and its save is still running: nothing is delivered yet.
+    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([]);
+    release();
+    await flush();
+    t.clock.advance(5_000);
+    expect(t.sent.filter((c) => c.type === 'delivered')).toEqual([{ type: 'delivered', items: [{ convId: 3, upTo: 1 }] }]);
+  });
+
+  it('READ_ACK enters the inbound queue at its pts', async () => {
+    const t = setup({ initial: { pts: 3, syncedIds: new Map([[3, 4]]) } });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 3));
+    await flush();
+    t.engine.markRead(3);
+    t.clock.advance(READ_DEBOUNCE_MS);
+    t.applied.length = 0;
+    t.engine.handle({ type: 'readAck', convId: 3, upTo: 4, pts: 4, ptsCount: 1 });
+    await flush();
+    expect(t.applied.map((p) => p.pts)).toEqual([4]);
+    expect(t.engine.pts).toBe(4);
+    // nothing moved on the server (pts 0): no update, no refetch
+    t.applied.length = 0;
+    t.engine.handle({ type: 'readAck', convId: 3, upTo: 4, pts: 0, ptsCount: 0 });
+    await flush();
+    expect(t.applied).toEqual([]);
+  });
+
+  it('read update from MSG_BATCH sets my read_id and unread 0, and sends no READ of its own', async () => {
+    const t = setup({ initial: { pts: 3, syncedIds: new Map([[3, 4]]), convs: new Map([[3, { cursor: 4, lastSeq: 4, readSeq: 0 }]]) } });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 3));
+    await flush();
+    t.sent.length = 0;
+    t.engine.handle({ type: 'msgBatch', updates: [{ pts: 4, ptsCount: 1, kind: 'read', convId: 3, read: { upTo: 4, readAt: 900 } }] });
+    await flush();
+    expect(t.applied.at(-1)!.readIds).toEqual(new Map([[3, 4]]));
+    expect(t.engine.convs.get(3)!.readSeq).toBe(4);
+    expect(t.engine.markRead(3)).toBe(4);
+    t.clock.advance(READ_DEBOUNCE_MS * 2);
+    expect(t.sent.filter((c) => c.type === 'read')).toEqual([]);
+  });
+
+  it('receipts(conv) returns per member rows after restart', () => {
+    const initial: ChatEngineState = {
+      receipts: [
+        { convId: 3, userId: 'bob', deliveredId: 9, readId: 9, readAt: 5 },
+        { convId: 3, userId: 'alice', deliveredId: 9, readId: 7, readAt: 70 },
+        { convId: 3, userId: 'carol', deliveredId: 8, readId: 0, readAt: null },
+      ],
+      convs: new Map([[3, { cursor: 9, lastSeq: 9, readSeq: 9 }]]),
+    };
+    const t = setup({ initial });
+    expect(t.engine.receipts(3)).toEqual({ members: [
+      { userId: 'alice', deliveredId: 9, readId: 7, readAt: 70 },
+      { userId: 'carol', deliveredId: 8, readId: 0, readAt: null },
+    ] });
   });
 });
 

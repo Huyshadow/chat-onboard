@@ -501,7 +501,7 @@ func TestDeliveredDebounced(t *testing.T) {
 	batch(conn, 2, 3)
 	select {
 	case d := <-f.delivered:
-		if d != (proto.DeliveredMsg{ConvID: 1, UpToSeq: 3}) {
+		if len(d.Items) != 1 || d.Items[0] != (proto.DeliveredItem{ConvID: 1, UpTo: 3}) {
 			t.Fatalf("DELIVERED = %+v, want conv 1 up to 3", d)
 		}
 	case <-time.After(3 * time.Second):

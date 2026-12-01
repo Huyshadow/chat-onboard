@@ -120,6 +120,7 @@ func New(cfg Config) *Core {
 	receipts := appchat.NewReceiptService(appchat.ReceiptDeps{
 		Members: cfg.Members, Seqs: cfg.Messages, Cursors: inbox, Senders: cfg.Messages,
 		Persist: cfg.Cursors, Publisher: fan, Runner: sched, Metrics: receiptMetrics{},
+		Reads: cfg.Store, Pusher: fan,
 	})
 	if cfg.Frames == nil {
 		cfg.Frames = postgres.NewFrames(cfg.Store)

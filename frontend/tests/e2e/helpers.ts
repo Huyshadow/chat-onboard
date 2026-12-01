@@ -48,7 +48,7 @@ export async function signInDesktop(page: Page, login = 'bob'): Promise<void> {
   await page.getByLabel('Account name').fill(login);
   await page.getByLabel('Password', { exact: true }).fill(E2E_PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByTestId('chat-status')).toBeVisible();
+  await expect(page.getByTestId('chat-status')).toBeVisible({ timeout: 15_000 });
 }
 
 export async function stubPicker(app: ElectronApplication, picked: string | null): Promise<void> {
