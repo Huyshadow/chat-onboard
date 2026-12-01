@@ -478,3 +478,37 @@ describe('sender lane: overlay', () => {
     expect(t.changed).toEqual([1, 1, 1]);
   });
 });
+
+describe('sender lane: spam', () => {
+  /** 20 taps a second for 10 s on one message, every batch answered `rtt` ms after it was sent. */
+  async function spam(rtt: number) {
+    const t = setup();
+    const answers: { at: number; ids: string[] }[] = [];
+    let taps = 0;
+    for (let ms = 0; ms < 10_000; ms += 50) {
+      for (const a of answers.filter((x) => x.at <= t.clock.now() + 50)) {
+        answers.splice(answers.indexOf(a), 1);
+        t.clock.advance(Math.max(0, a.at - t.clock.now()));
+        await t.lane.onAck(ok(1, a.ids, [state(100, a.at, { '❤️': taps }, ['❤️'])]));
+      }
+      const before = t.sent.length;
+      t.lane.tap(add(1, 100, '❤️'));
+      taps += 1;
+      t.clock.advance(50);
+      for (const s of t.sent.slice(before)) answers.push({ at: s.at + rtt, ids: s.ops.map((o) => o.client_react_id) });
+      // Sends made by the clock steps above (flush timers) are recorded too.
+      for (const s of t.sent) if (!answers.some((a) => a.ids.join() === s.ops.map((o) => o.client_react_id).join())) answers.push({ at: s.at + rtt, ids: s.ops.map((o) => o.client_react_id) });
+    }
+    return { sent: t.sent, taps, seconds: (t.clock.now() - START) / 1000 };
+  }
+
+  it.each([20, 100, 400])('20 taps a second: never more than one batch per 300 ms step, and no tap is lost (ACK after %i ms)', async (rtt) => {
+    const { sent, taps, seconds } = await spam(rtt);
+    const gaps = sent.slice(1).map((s, i) => s.at - sent[i]!.at);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(300);
+    // Every tap is in some batch (the last ones may still wait for the next step).
+    expect(sent.flatMap((s) => s.ops).length).toBeGreaterThanOrEqual(taps - 20);
+    // At most one request per step: under 3.4 a second, and fewer the slower the answers are.
+    expect(sent.length / seconds).toBeLessThan(1000 / 300 + 0.1);
+  });
+});

@@ -279,8 +279,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
         f.ids = f.ops.map((o) => o.p.clientReactId);
         d.overlayChanged(c.conv);
         if (f.ops.length === 0) {
-          c.inFlight = undefined;
-          flush(c);
+          release(c);
           return;
         }
       }
@@ -288,10 +287,10 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     }, wait);
   };
 
-  /** The batch is answered (or given up): the chat is free for the next one. */
+  /** The batch is answered (or given up): the chat is free for the next one, which goes on the next 300 ms step (never on the ACK itself: a spam would then send one request per ACK). */
   const release = (c: Chat) => {
     c.inFlight = undefined;
-    if (unsent(c).some((o) => o.p.serverId !== null)) flush(c);
+    if (unsent(c).some((o) => o.p.serverId !== null)) scheduleFlush(c);
   };
 
   const holdAcked = (c: Chat, entries: Acked[]) => {
