@@ -99,7 +99,7 @@ pending (A8) → overlay cleared (A9). Late ACK after a newer pull → skip. Soc
 then resend. Give up > 1 day or over cap → drop, clear overlay.
 
 **Receiver (R0–R6)**: SIGNAL for a chat on screen → add ids to the chat's dirty set; first SIGNAL starts a
-300–500 ms timer → ONE pull for all dirty ids, clear set; 1 pull in flight per chat, SIGNALs during it →
+300 ms timer → ONE pull for all dirty ids, clear set; 1 pull in flight per chat, SIGNALs during it →
 one more after. Chat not open → `react_stale`, my msg → save who + reacted_at, badge, no pull. Apply:
 rev ≤ local skip (R3), else replace (R4); animate only if rev > `reactionPlayedRev`, then played = rev (R5/R6).
 
