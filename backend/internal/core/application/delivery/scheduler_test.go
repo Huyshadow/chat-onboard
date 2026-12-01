@@ -9,7 +9,6 @@ import (
 
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/reaction"
 )
 
 type ctxKey struct{}
@@ -46,9 +45,6 @@ func (fakePublisher) PublishMessage(context.Context, chat.Message, map[string][]
 func (fakePublisher) PublishReceipt(context.Context, chat.ReceiptState, map[string][]appdelivery.Target) error {
 	return nil
 }
-func (fakePublisher) PublishEvent(context.Context, reaction.Event, map[string][]appdelivery.Target) error {
-	return nil
-}
 func (fakePublisher) PublishUpdate(context.Context, map[string][]appdelivery.Target) error {
 	return nil
 }
@@ -63,14 +59,17 @@ func (fakeTracing) With(ctx context.Context, tp string) context.Context {
 func (fakeTracing) ID(tp string) string { return tp }
 
 type recordDone struct {
-	mu   sync.Mutex
-	rows []int64
+	mu    sync.Mutex
+	rows  []int64  // conv*1000 + server_id
+	kinds []string // the kind of each row, as DoneOutbox got it ("message", "recall", "react")
+	revs  []int64
 }
 
-func (d *recordDone) DoneOutbox(_ context.Context, conv, seq int64) error {
+func (d *recordDone) DoneOutbox(_ context.Context, conv, serverID int64, kind string, rev int64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.rows = append(d.rows, conv*1000+seq)
+	d.rows = append(d.rows, conv*1000+serverID)
+	d.kinds, d.revs = append(d.kinds, kind), append(d.revs, rev)
 	return nil
 }
 
@@ -91,7 +90,7 @@ func TestScheduleDetachesFromCaller(t *testing.T) {
 	sched := appdelivery.NewScheduler(fan, done, fakeTracing{}, appdelivery.SchedulerConfig{}, nopMetrics{})
 
 	caller, cancel := context.WithCancel(fakeTracing{}.With(context.Background(), "00-trace-parent-01"))
-	sched.Schedule(caller, chat.Message{ConvID: 7, ServerID: 2, EventSeq: 3, Sender: "alice", SenderDevice: "phone"})
+	sched.Schedule(caller, chat.Message{ConvID: 7, ServerID: 2, Sender: "alice", SenderDevice: "phone"})
 	cancel() // the request is over
 	sched.Wait()
 
@@ -106,8 +105,8 @@ func TestScheduleDetachesFromCaller(t *testing.T) {
 	default:
 		t.Fatal("the fan-out job never ran")
 	}
-	if len(done.rows) != 1 || done.rows[0] != 7003 {
-		t.Fatalf("outbox rows cleared = %v, want conv 7 event_seq 3 once", done.rows)
+	if len(done.rows) != 1 || done.rows[0] != 7002 || done.kinds[0] != "message" || done.revs[0] != 0 {
+		t.Fatalf("outbox rows cleared = %v %v %v, want (conv 7, server_id 2, message, rev 0) once", done.rows, done.kinds, done.revs)
 	}
 }
 
@@ -141,7 +140,7 @@ func TestScheduleBatchInOrder(t *testing.T) {
 		appdelivery.SchedulerConfig{MaxFanouts: 1}, nopMetrics{})
 	var ms []chat.Message
 	for sid := int64(1); sid <= 4; sid++ {
-		ms = append(ms, chat.Message{ConvID: 7, ServerID: sid, EventSeq: sid, Sender: "alice", SenderDevice: "phone"})
+		ms = append(ms, chat.Message{ConvID: 7, ServerID: sid, Sender: "alice", SenderDevice: "phone"})
 	}
 	sched.Schedule(context.Background(), ms...)
 	sched.Wait()
@@ -150,5 +149,27 @@ func TestScheduleBatchInOrder(t *testing.T) {
 	}
 	if want := []int64{7001, 7002}; !slices.Equal(done.rows, want) {
 		t.Fatalf("outbox rows cleared = %v, want %v", done.rows, want)
+	}
+}
+
+// TestScheduleReactInOrderAndClearsRows (v1/4): the updates of one REACT batch go out in ONE job in
+// the batch's order and each clears its outbox row (conv, server_id, "react", rev).
+func TestScheduleReactInOrderAndClearsRows(t *testing.T) {
+	rc := &orderRecipients{}
+	done := &recordDone{}
+	sched := appdelivery.NewScheduler(appdelivery.NewFanout(fakeMembers{}, rc, fakePublisher{}), done, fakeTracing{},
+		appdelivery.SchedulerConfig{MaxFanouts: 1}, nopMetrics{})
+	var rs []chat.ReactPush
+	for rev := int64(1); rev <= 3; rev++ {
+		rs = append(rs, chat.ReactPush{ConvID: 7, React: chat.ReactUpdate{ServerID: 2, Rev: rev},
+			Pts: map[string]chat.UserPts{"bob": {Pts: 10 + rev, PtsCount: 1}}})
+	}
+	sched.ScheduleReact(context.Background(), rs...)
+	sched.Wait()
+	if want := []int64{7002, 7002, 7002}; !slices.Equal(done.rows, want) {
+		t.Fatalf("outbox rows cleared = %v, want %v", done.rows, want)
+	}
+	if want := []int64{1, 2, 3}; !slices.Equal(done.revs, want) || done.kinds[0] != "react" {
+		t.Fatalf("cleared revs %v kinds %v, want revs %v of kind react", done.revs, done.kinds, want)
 	}
 }

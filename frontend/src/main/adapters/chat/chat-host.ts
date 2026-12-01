@@ -23,7 +23,7 @@ export interface HostStatus {
 }
 export type ChatReplyCode = 'E_CHAT_NOT_CONFIGURED' | 'E_CHAT_UNAVAILABLE' | 'E_MEDIA_UNAVAILABLE' | 'E_ATTACHMENT_UNREADABLE';
 export type ChatReply = { ok: true; data: unknown } | { ok: false; code: ChatReplyCode };
-export type MessageReactsChange = Omit<Extract<FromChat, { type: 'messageReacts' }>, 'type'>;
+export type ReactEventOut = Extract<FromChat, { type: 'reactEvent' }>['event'];
 
 export interface UploadProgress {
   clientMsgId: string;
@@ -57,8 +57,8 @@ export interface ChatHost {
   onStatus(listener: (status: HostStatus) => void): () => void;
   onChanged(listener: (convId: number) => void): () => void;
   onUploadProgress(listener: (progress: UploadProgress) => void): () => void;
-  /** Multi-react: what a message's reacts show changed. */
-  onMessageReacts(listener: (change: MessageReactsChange) => void): () => void;
+  /** v1/4: what the Engine tells the Page's reaction lane (a REACT batch's ACK, a saved set, caught up, my message ACKed). */
+  onReactEvent(listener: (event: ReactEventOut) => void): () => void;
   /** The worker has no port into the DB process and wants one brokered. */
   onNeedDal(listener: () => void): () => void;
   reconnectNow(): void;
@@ -104,7 +104,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
   const statusEvents = createEmitter<HostStatus>(listenerFailed);
   const changedEvents = createEmitter<number>(listenerFailed);
   const progressEvents = createEmitter<UploadProgress>(listenerFailed);
-  const reactsEvents = createEmitter<MessageReactsChange>(listenerFailed);
+  const reactEvents = createEmitter<ReactEventOut>(listenerFailed);
   const linkEvents = createEmitter<boolean>(listenerFailed);
   const needDalEvents = createEmitter<void>(listenerFailed);
   const announceLink = (up: boolean) => linkEvents.emit(up);
@@ -203,8 +203,8 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
       case 'uploadProgress':
         progressEvents.emit({ clientMsgId: m.clientMsgId, done: m.done, total: m.total });
         return;
-      case 'messageReacts':
-        reactsEvents.emit({ convId: m.convId, seq: m.seq, reacts: m.reacts });
+      case 'reactEvent':
+        reactEvents.emit(m.event);
         return;
       case 'reply':
         if (m.ok) settle(m.requestId, { ok: true, data: m.data });
@@ -325,7 +325,7 @@ export function createChatHost(opts: ChatHostOptions): ChatHost {
     onStatus: statusEvents.on,
     onChanged: changedEvents.on,
     onUploadProgress: progressEvents.on,
-    onMessageReacts: reactsEvents.on,
+    onReactEvent: reactEvents.on,
     onNeedDal: needDalEvents.on,
 
     reconnectNow() {

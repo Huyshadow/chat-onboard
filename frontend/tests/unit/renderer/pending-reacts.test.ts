@@ -1,0 +1,153 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createPendingReacts,
+  PENDING_REACT_TTL_MS,
+  pendingReactsKey,
+  type PendingTap,
+  type PendingReactsStorage,
+} from '../../../src/renderer/features/chat/application/pending-reacts';
+
+const KEY = pendingReactsKey('alice', 'dev-1');
+const NOW = 1_800_000_000_000;
+
+function memoryStorage(): PendingReactsStorage & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => void data.set(k, v),
+    removeItem: (k) => void data.delete(k),
+  };
+}
+
+// What a browser does when site data is blocked: every access throws (SecurityError / QuotaExceededError).
+function blockedStorage(): PendingReactsStorage {
+  const fail = () => {
+    throw new Error('SecurityError: access denied');
+  };
+  return { getItem: fail, setItem: fail, removeItem: fail };
+}
+
+const tap = (id: string, over: Partial<PendingTap> = {}): PendingTap => ({
+  clientReactId: id,
+  convId: 7,
+  serverId: 100,
+  reactKey: 'heart',
+  op: 'add',
+  at: NOW,
+  ...over,
+});
+
+describe('pending_reacts (Page localStorage, §6.5 / §8.5)', () => {
+  it('uses one key per user and device', () => {
+    expect(pendingReactsKey('alice', 'dev-1')).toBe('pending_reacts:alice:dev-1');
+    expect(pendingReactsKey('alice', 'dev-2')).not.toBe(pendingReactsKey('alice', 'dev-1'));
+    expect(pendingReactsKey('bob', 'dev-1')).not.toBe(pendingReactsKey('alice', 'dev-1'));
+  });
+
+  it('load keeps tap order', () => {
+    const storage = memoryStorage();
+    const a = createPendingReacts(storage, KEY);
+    a.put(tap('r3', { at: NOW }));
+    a.put(tap('r1', { at: NOW + 1, convId: 8 }));
+    a.put(tap('r2', { at: NOW + 2, op: 'clear', reactKey: null }));
+    // A fresh store (the Page after a restart) reads the same order back from localStorage.
+    const b = createPendingReacts(storage, KEY);
+    expect(b.load(NOW + 10).map((t) => t.clientReactId)).toEqual(['r3', 'r1', 'r2']);
+    expect(b.load(NOW + 10)[2]).toEqual(tap('r2', { at: NOW + 2, op: 'clear', reactKey: null }));
+  });
+
+  it('put of a known id replaces it in place (no duplicate, order kept)', () => {
+    const s = createPendingReacts(memoryStorage(), KEY);
+    s.put(tap('r1'));
+    s.put(tap('r2'));
+    s.put(tap('r1', { serverId: 555 }));
+    expect(s.load(NOW).map((t) => [t.clientReactId, t.serverId])).toEqual([
+      ['r1', 555],
+      ['r2', 100],
+    ]);
+  });
+
+  it('older than 1 day dropped on load, and the drop is saved', () => {
+    const storage = memoryStorage();
+    const s = createPendingReacts(storage, KEY);
+    s.put(tap('old', { at: NOW - PENDING_REACT_TTL_MS - 1 }));
+    s.put(tap('edge', { at: NOW - PENDING_REACT_TTL_MS }));
+    s.put(tap('new', { at: NOW }));
+    expect(s.load(NOW).map((t) => t.clientReactId)).toEqual(['edge', 'new']);
+    expect(createPendingReacts(storage, KEY).load(NOW).map((t) => t.clientReactId)).toEqual(['edge', 'new']);
+  });
+
+  it('remove drops only the given ids', () => {
+    const storage = memoryStorage();
+    const s = createPendingReacts(storage, KEY);
+    s.put(tap('r1'));
+    s.put(tap('r2'));
+    s.put(tap('r3'));
+    s.remove(['r1', 'r3', 'unknown']);
+    expect(createPendingReacts(storage, KEY).load(NOW).map((t) => t.clientReactId)).toEqual(['r2']);
+  });
+
+  it('blocked localStorage → works in memory', () => {
+    const s = createPendingReacts(blockedStorage(), KEY);
+    expect(s.load(NOW)).toEqual([]);
+    s.put(tap('r1'));
+    s.put(tap('r2'));
+    s.remove(['r1']);
+    expect(s.load(NOW).map((t) => t.clientReactId)).toEqual(['r2']);
+    expect(() => s.clear()).not.toThrow();
+    expect(s.load(NOW)).toEqual([]);
+  });
+
+  it('no localStorage at all (null) → works in memory', () => {
+    const s = createPendingReacts(null, KEY);
+    s.put(tap('r1'));
+    expect(s.load(NOW).map((t) => t.clientReactId)).toEqual(['r1']);
+  });
+
+  it('a corrupt or foreign value under the key is ignored, not thrown', () => {
+    const storage = memoryStorage();
+    storage.data.set(KEY, '{not json');
+    expect(createPendingReacts(storage, KEY).load(NOW)).toEqual([]);
+    storage.data.set(KEY, JSON.stringify([tap('ok'), { clientReactId: 5 }, null, 'x', tap('bad-op', { op: 'boom' as 'add' })]));
+    expect(createPendingReacts(storage, KEY).load(NOW).map((t) => t.clientReactId)).toEqual(['ok']);
+  });
+
+  it('a failing write keeps the tap in memory', () => {
+    const storage = memoryStorage();
+    const s = createPendingReacts(
+      { getItem: storage.getItem, removeItem: storage.removeItem, setItem: () => { throw new Error('QuotaExceededError'); } },
+      KEY,
+    );
+    s.put(tap('r1'));
+    expect(s.load(NOW).map((t) => t.clientReactId)).toEqual(['r1']);
+  });
+
+  it('mapMessage fills server_id for F7 taps', () => {
+    const storage = memoryStorage();
+    const s = createPendingReacts(storage, KEY);
+    s.put(tap('f7a', { serverId: null, clientMsgId: 'c-1' }));
+    s.put(tap('other', { serverId: null, clientMsgId: 'c-2' }));
+    s.put(tap('f7b', { serverId: null, clientMsgId: 'c-1', op: 'clear', reactKey: null }));
+    s.mapMessage('c-1', 901);
+    const after = createPendingReacts(storage, KEY).load(NOW);
+    expect(after.map((t) => [t.clientReactId, t.serverId])).toEqual([
+      ['f7a', 901],
+      ['other', null],
+      ['f7b', 901],
+    ]);
+  });
+
+  it('logout clears the key (G2)', () => {
+    const storage = memoryStorage();
+    storage.data.set('pending_reacts:bob:dev-9', '[]');
+    const s = createPendingReacts(storage, KEY);
+    s.put(tap('r1'));
+    expect(storage.data.has(KEY)).toBe(true);
+    s.clear();
+    expect(storage.data.has(KEY)).toBe(false);
+    expect(s.load(NOW)).toEqual([]);
+    // Only this user's and device's key goes.
+    expect(storage.data.has('pending_reacts:bob:dev-9')).toBe(true);
+  });
+});

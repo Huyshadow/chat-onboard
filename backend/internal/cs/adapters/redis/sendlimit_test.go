@@ -37,3 +37,28 @@ func TestAccountLimiterWindow(t *testing.T) {
 		t.Fatal("the next window did not start at zero")
 	}
 }
+
+// TestReactLimiterIsItsOwnWindow (v1/4, Ruling R3): the react window is the key rl:react:acct:{user},
+// apart from the SEND window, so a user who used all of their taps still sends messages and the
+// other way round.
+func TestReactLimiterIsItsOwnWindow(t *testing.T) {
+	ctx := context.Background()
+	rdb := testenv.Redis(t)
+	react := csredis.NewReactLimiter(rdb, 60, 10*time.Second)
+	send := csredis.NewSendLimiter(rdb, 60, 10*time.Second)
+	if ok, _ := react.Take(ctx, "alice", 60); !ok {
+		t.Fatal("60 taps refused under the limit of 60")
+	}
+	if ok, wait := react.Take(ctx, "alice", 1); ok || wait <= 0 {
+		t.Fatalf("61st tap: ok=%v wait=%s, want refused", ok, wait)
+	}
+	if ok, _ := send.Take(ctx, "alice", 12); !ok {
+		t.Fatal("spent taps took from the SEND window")
+	}
+	if n, _ := rdb.Get(ctx, "rl:react:acct:alice").Int(); n != 60 {
+		t.Fatalf("rl:react:acct:alice = %d, want 60", n)
+	}
+	if n, _ := rdb.Get(ctx, "rl:send:acct:alice").Int(); n != 12 {
+		t.Fatalf("rl:send:acct:alice = %d, want 12", n)
+	}
+}

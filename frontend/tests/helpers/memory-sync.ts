@@ -59,7 +59,7 @@ export function fakeDifference(pages: DifferencePageIn[] = []): DifferencePort &
     resets: 0,
     async history(convId, before) {
       historyAsked.push([convId, before]);
-      return historyPages.shift() ?? { messages: [], reactions: [], receipts: [] };
+      return historyPages.shift() ?? { messages: [], receipts: [] };
     },
     async getDifference(pts) {
       asked.push(pts);

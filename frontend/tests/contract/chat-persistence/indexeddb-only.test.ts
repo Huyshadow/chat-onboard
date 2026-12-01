@@ -5,6 +5,7 @@ import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blo
 import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { CHAT_DB_VERSION } from '../../../src/chat/adapters/storage/indexeddb-schema';
 import { createLogger } from '../../../src/platform/logger';
+import type { ReactSet } from '../../../src/shared/domain/chat-domain';
 import { batch, entry, msg, snapshot } from './cases';
 
 const deps = (idb: IDBFactory, dbName: string) => ({ idb, keyRange: IDBKeyRange, dbName, sources: createBlobSourceRegistry(), log: createLogger([]) });
@@ -232,6 +233,20 @@ describe('indexeddb only', () => {
     // The store still works.
     await store.applyUpdates({ messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 9 });
     expect(await store.loadPts()).toBe(9);
+    store.close();
+  });
+
+  it('applyUpdates: a react set that throws leaves the earlier sets, the messages and pts of the page unwritten', async () => {
+    const idb = new IDBFactory();
+    const store = await openIndexedDbStore(deps(idb, 'chat-apply-react-atomic'));
+    const heart = (count: number) => [{ userId: 'alice', reactKey: 'heart', count }];
+    await store.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 3, reactSets: [{ convId: 1, serverId: 1, rev: 1, rows: heart(1) }] });
+    // A function cannot be cloned into the store: the second set throws after the first one's writes were queued.
+    const poisoned = { convId: 1, serverId: 2, rev: 1, rows: [{ userId: 'bob', reactKey: () => 'x', count: 1 }] } as unknown as ReactSet;
+    await expect(store.applyUpdates({ messages: [msg(1, 3)], syncedIds: new Map([[1, 3]]), pts: 9, reactSets: [{ convId: 1, serverId: 1, rev: 2, rows: heart(2) }, poisoned] })).rejects.toBeDefined();
+    expect(await store.messageReacts(1, 1)).toMatchObject({ rows: heart(1), reactionRev: 1 });
+    expect(await store.messageReacts(1, 3)).toBeNull();
+    expect(await store.loadPts()).toBe(3);
     store.close();
   });
 

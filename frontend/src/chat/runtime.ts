@@ -95,11 +95,6 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     },
     log: deps.log,
     post: deps.post,
-    // Multi-react: each change of what a message's reacts show goes to the windows as it happens (as in the browser).
-    frameChanged: (c) => {
-      const { rows, pending, failed, unplayed } = c.view;
-      deps.post({ type: 'messageReacts', convId: Number(c.convId), seq: c.messageSeq, reacts: { rows, pending, failed, unplayed } });
-    },
     schedule,
     now,
   });

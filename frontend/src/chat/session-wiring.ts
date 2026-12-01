@@ -2,15 +2,15 @@ import type { Logger } from '../platform/logger';
 import { createChatClientCore, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createEngine, type Engine } from './adapters/server/engine';
-import type { ReactsChange } from './application/frame-contract';
 import type { ReactRecord } from '../shared/domain/chat-domain';
-import { createSessionFrames } from './frames-wiring';
+import { createReactCatalogue } from './react-catalogue';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionOpenUnavailable } from './application/session';
 import type { SessionIdentity, SessionResources } from './application/session-ports';
 import { MAX_DAL_UNSENT } from '../shared/limits';
 import { byClientMsgId, createPersistenceCoordinator, type ChatPersistence } from './application/persistence';
 import type { SyncStorage } from './application/sync-storage';
+import type { ReactionCache } from './application/reaction-cache';
 import type { DifferencePort } from './application/chat-engine';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import { mediaBaseUrl } from './adapters/media/base-url';
@@ -53,6 +53,8 @@ export interface AttachmentWiring<S extends SourceRegistry = SourceRegistry> {
   mediaBase(raw: string | undefined): string | null;
 }
 
+const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed'> => typeof x === 'object' && x !== null && 'markReactionPlayed' in x;
+
 /** What a session's store must do: the outbox/view saves and the v1 sync tables (account_store, conv_state, conv_receipts). */
 export type SessionStore = ChatPersistence & SyncStorage;
 
@@ -64,8 +66,6 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
    * the page origin's /api, where the web server adds the session's identity from its cookie.
    */
   createDifference?(raw: string | undefined, who: { user: string; device: string }): DifferencePort | null;
-  /** A message's frame view changed (RF-1): a click's pending/confirmed/failed state, or someone else's frame. */
-  frameChanged?(change: ReactsChange): void;
   /** The react catalogue was saved from the server's answer: the whole stored catalogue, for the picker. */
   reactsChanged?(rows: ReactRecord[]): void;
   connect: Connect;
@@ -176,7 +176,6 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     });
     // Per connection: HELLO_OK names the HTTP base before the engine hears onConnected.
     let difference: DifferencePort | null = null;
-    let frames: Awaited<ReturnType<typeof createSessionFrames>> | null = null;
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
     // After a too_far snapshot: the chats whose newest page loads once catch-up is done.
     let prefetchOwed: number[] | null = null;
@@ -203,14 +202,15 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         difference: () => difference,
         saveServerOffset: (offsetMs) => persistence.saveServerOffset(offsetMs),
         saveReceipts: (rows) => persistence.saveReceipts(rows),
-        received: (updates) => frames?.observeUpdates(updates),
+        // v1/4: committed reaction sets (with the taps behind them), a REACT batch's ACK, caught up, my message ACKed: the Page's lane.
+        reactsSaved: (saved) => { for (const r of saved) deps.post({ type: 'reactEvent', event: { type: 'saved', convId: r.convId, serverId: r.serverId, rev: r.rev, ops: r.ops } }); },
+        react: (event) => deps.post({ type: 'reactEvent', event }),
         // G3: the device session ended (HTTP 401 on getDifference): queues stopped, rows kept, the host shows the login.
         sessionEnded: () => signOut(),
         // D2: the snapshot is saved and a new loop runs from its pts. The cleared chats reload 50 per page when opened
-        // (history_from is NULL); the react path learns every chat the snapshot lists.
+        // (history_from is NULL).
         tooFar: ({ pts: snapPts, convs, cleared }) => {
           deps.log.info('chat.difference_too_far', { pts: snapPts, convs: convs.length, cleared: cleared.length });
-          for (const h of convs) frames?.addConversation(h.convId);
           // Previews and unread counts for the most recent chats (Zalo shows them on a fresh login). They load once the
           // new loop has caught up, never alongside it; the others load when opened.
           // Recency is the last message's time: server_id only counts a chat's messages (a dead busy group is not recent).
@@ -255,18 +255,14 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId });
         }).catch(() => undefined);
       },
-      reactions: (convId, list) => frames?.observeHistory(convId, list),
       log: deps.log,
     });
-    // Reaction Framing (RF-1): the frame path sits in front of the chat engine on the socket.
-    frames = await createSessionFrames({
-      user, device, persistence, now, schedule, log: deps.log,
+    // The react catalogue sits in front of the chat engine on the socket (REACTS / REACTS_RESULT).
+    createReactCatalogue({
+      cache: persistence, log: deps.log,
       send: (type, payload) => client?.send(type, payload) ?? false,
-      ...(deps.frameChanged && { onChange: deps.frameChanged }),
       ...(deps.reactsChanged && { onReacts: deps.reactsChanged }),
-    });
-    for (const convId of restored.convs.keys()) frames.addConversation(convId);
-    frames.attach(engine);
+    }).attach(engine);
     const uploads: Uploads = media
       ? media.wiring.createUploads({
           user,
@@ -334,7 +330,9 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const s = current;
     return {
       engine,
-      frames: frames.engine,
+      markReactionPlayed: async (convId, seq, rev) => {
+        if (isReactionCache(persistence)) await persistence.markReactionPlayed(convId, seq, rev);
+      },
       connected: () => connected(conn),
       mediaAvailable: () => media !== undefined && conn.mediaBase !== null,
       inspectAttachment: media ? media.wiring.inspect(media.sources, isCurrent) : async () => null,

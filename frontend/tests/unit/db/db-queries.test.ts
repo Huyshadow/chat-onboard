@@ -176,21 +176,23 @@ describe('chat database queries', () => {
     expect(db.messages('me', { convId: 1, limit: 10 }).messages.map((m) => m.mine)).toEqual([true, false]);
   });
 
-  it('a page carries the counts the server confirmed per message, without cleared markers or other conversations', () => {
+  it('a page carries the counts the server confirmed per message and the rev of each set, without other conversations', () => {
     seed(1, [1, 2, 3], { cursor: 3, lastSeq: 3, readSeq: 0 });
     seed(2, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
-    db.reactions.applyReactChanges(1, [
-      { kind: 'set', seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 1 },
-      { kind: 'set', seq: 1, userId: 'me', reactKey: 'like', count: 1, rev: 2 },
-      { kind: 'set', seq: 3, userId: 'carol', reactKey: 'haha', count: 2, rev: 3 },
-      { kind: 'clear', seq: 3, userId: 'carol', rev: 4 },
-    ], 4);
-    db.reactions.applyReactChanges(2, [{ kind: 'set', seq: 1, userId: 'bob', reactKey: 'wow', count: 1, rev: 1 }], 1);
+    db.applyUpdates({
+      messages: [], syncedIds: new Map(), pts: 5,
+      reactSets: [
+        { convId: 1, serverId: 1, rev: 2, rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }, { userId: 'me', reactKey: 'like', count: 1 }] },
+        // Set, then cleared: no rows but the rev is kept.
+        { convId: 1, serverId: 3, rev: 4, rows: [] },
+        { convId: 2, serverId: 1, rev: 1, rows: [{ userId: 'bob', reactKey: 'wow', count: 1 }] },
+      ],
+    });
     const page = db.messages('me', { convId: 1, limit: 10 });
-    expect(page.messages.map((m) => m.reacts)).toEqual([
-      { rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }, { userId: 'me', reactKey: 'like', count: 1 }], pending: false, failed: false },
-      undefined,
-      undefined,
+    expect(page.messages.map((m) => [m.reacts, m.reactionRev])).toEqual([
+      [{ rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }, { userId: 'me', reactKey: 'like', count: 1 }], pending: false, failed: false }, 2],
+      [undefined, undefined],
+      [undefined, 4],
     ]);
     expect(chatMessages.response.safeParse(page).success).toBe(true);
   });

@@ -120,31 +120,6 @@ func requireConstraints(t *testing.T, conn *pgx.Conn, want map[string]string) {
 	}
 }
 
-// requireEventsTable fails unless observation_events has the shape of spec 5.4 plus RF-1: its primary key,
-// three foreign keys, the kind CHECK plus seven table CHECKs (two for frames), and five indexes. Its
-// constraints are unnamed (Postgres names them), so they are counted by type on this table.
-func requireEventsTable(t *testing.T, conn *pgx.Conn) {
-	t.Helper()
-	ctx := context.Background()
-	for typ, want := range map[string]int{"p": 1, "f": 3, "c": 7} {
-		var n int
-		if err := conn.QueryRow(ctx,
-			`SELECT count(*) FROM pg_constraint WHERE conrelid = 'observation_events'::regclass AND contype = $1`,
-			typ).Scan(&n); err != nil || n != want {
-			t.Errorf("observation_events constraints of type %q = %d (err %v), want %d", typ, n, err, want)
-		}
-	}
-	for _, idx := range []string{"observation_events_dedupe", "observation_events_one_created",
-		"observation_events_revision", "observation_events_usage"} {
-		var n int
-		if err := conn.QueryRow(ctx,
-			`SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1`,
-			idx).Scan(&n); err != nil || n != 1 {
-			t.Errorf("index %s: count=%d err=%v, want 1 in this schema", idx, n, err)
-		}
-	}
-}
-
 // TestMigrateTwiceIsNoop: the single schema file is rerun on every `chat migrate` and every test
 // reset, so a second run must change nothing, constraints and indexes included.
 func TestMigrateTwiceIsNoop(t *testing.T) {
@@ -159,7 +134,6 @@ func TestMigrateTwiceIsNoop(t *testing.T) {
 		"conv_members_receipt_check":       "conv_members",
 		"messages_reaction_revision_check": "messages",
 	})
-	requireEventsTable(t, conn)
 	before := constraintSnapshot(t, conn)
 	mustExec(t, conn, migrations.SQL)
 	if after := constraintSnapshot(t, conn); after != before {
@@ -221,8 +195,8 @@ func TestUpgradeBackfillsIdentity(t *testing.T) {
 }
 
 // TestUpgradeBackfillsConversations: members and messages that predate the conversations table
-// get a row each: exactly two members is a direct chat, anything else a group, and every one gets
-// its event counter at 1 (one past its events: conv 5 has one message, so 2). The FKs are added after the backfill, or they would fail on this data.
+// get a row each: exactly two members is a direct chat, anything else a group. The FKs are added
+// after the backfill, or they would fail on this data.
 func TestUpgradeBackfillsConversations(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), preM9)
 	mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
@@ -233,25 +207,23 @@ func TestUpgradeBackfillsConversations(t *testing.T) {
 	mustExec(t, conn, migrations.SQL)
 
 	rows, err := conn.Query(context.Background(),
-		`SELECT c.conv_id, c.kind, e.next_event_seq FROM conversations c
-		 LEFT JOIN conv_event_counter e USING (conv_id) ORDER BY c.conv_id`)
+		`SELECT conv_id, kind FROM conversations ORDER BY conv_id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
 	for rows.Next() {
-		var id, next int64
+		var id int64
 		var kind string
-		if err := rows.Scan(&id, &kind, &next); err != nil {
+		if err := rows.Scan(&id, &kind); err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, fmt.Sprintf("%d/%s/next=%d", id, kind, next))
+		got = append(got, fmt.Sprintf("%d/%s", id, kind))
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	// conv 5 holds one message, whose backfilled message_created event moves its counter to 2.
-	want := "1/direct/next=1 2/group/next=1 5/group/next=2"
+	want := "1/direct 2/group 5/group"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("conversations = %v, want %s", got, want)
 	}
@@ -301,9 +273,9 @@ func TestUpgradeAddsReactionRevision(t *testing.T) {
 }
 
 // TestUpgradeKeepsPendingOutbox: an outbox row still pending when the migration runs must survive
-// the key change and be keyed by its message's creation event, not dropped. After the migration the
-// primary key is (conv_id, event_seq), so a second row for the same message (what a reaction will
-// add) no longer collides, and the partition index follows the key.
+// the key change, not be dropped. After the migration the primary key is
+// (conv_id, server_id, kind, rev), so a second row for the same message (a later react) no longer
+// collides, and the partition index is back on (part, conv_id, server_id).
 func TestUpgradeKeepsPendingOutbox(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), preM9)
 	mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
@@ -316,12 +288,13 @@ func TestUpgradeKeepsPendingOutbox(t *testing.T) {
 	mustExec(t, conn, migrations.SQL)
 
 	ctx := context.Background()
-	var seq, eventSeq int64
-	if err := conn.QueryRow(ctx, `SELECT server_id, event_seq FROM outbox WHERE conv_id = 5`).Scan(&seq, &eventSeq); err != nil {
+	var seq, rev int64
+	var kind string
+	if err := conn.QueryRow(ctx, `SELECT server_id, kind, rev FROM outbox WHERE conv_id = 5`).Scan(&seq, &kind, &rev); err != nil {
 		t.Fatalf("pending outbox row lost by the migration: %v", err)
 	}
-	if seq != 2 || eventSeq != 2 {
-		t.Fatalf("outbox row = (seq %d, event_seq %d), want (2, 2): its message's creation event", seq, eventSeq)
+	if seq != 2 || kind != "message" || rev != 0 {
+		t.Fatalf("outbox row = (server_id %d, %s, rev %d), want (2, message, 0)", seq, kind, rev)
 	}
 
 	var pk string
@@ -331,18 +304,18 @@ func TestUpgradeKeepsPendingOutbox(t *testing.T) {
 		  WHERE i.indrelid = 'outbox'::regclass AND i.indisprimary`).Scan(&pk); err != nil {
 		t.Fatal(err)
 	}
-	if pk != "conv_id,event_seq" {
-		t.Fatalf("outbox primary key = %s, want conv_id,event_seq", pk)
+	if pk != "conv_id,kind,rev,server_id" {
+		t.Fatalf("outbox primary key = %s, want conv_id,kind,rev,server_id", pk)
 	}
 
 	var def string
 	if err := conn.QueryRow(ctx, `SELECT pg_get_indexdef('outbox_part'::regclass)`).Scan(&def); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(def, "(part, conv_id, event_seq)") {
-		t.Fatalf("outbox_part = %s, want it to end in (part, conv_id, event_seq)", def)
+	if !strings.HasSuffix(def, "(part, conv_id, server_id)") {
+		t.Fatalf("outbox_part = %s, want it to end in (part, conv_id, server_id)", def)
 	}
 
-	// The point of the new key: a second row for message 2 (a later reaction event).
-	mustExec(t, conn, `INSERT INTO outbox (conv_id, server_id, event_seq) VALUES (5, 2, 3)`)
+	// The point of the key: a second row for message 2 (a later react row).
+	mustExec(t, conn, `INSERT INTO outbox (conv_id, server_id, kind, rev) VALUES (5, 2, 'react', 1)`)
 }

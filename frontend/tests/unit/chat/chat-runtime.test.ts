@@ -698,29 +698,6 @@ describe('chat runtime over a real DAL link', () => {
     expect(t.stops[1]).not.toHaveBeenCalled();
   });
 
-  it('markReactionPlayed from the page reaches the react engine and the stored played revision (spec 5.6)', async () => {
-    const t = rig();
-    await t.begin();
-    const page = fakePort();
-    t.runtime.handle({ type: 'rendererPort', portId: PORT_ID, windowId: 1 }, [page.port]);
-    // My message, then a getDifference page with alice's taps on it (the message as it is now, F8): the engine reads the
-    // stored played revision, then shows it unplayed.
-    t.client().engine.handle(FrameType.MsgBatch, pushOf({ conv_id: 1, server_id: 1, server_msg_id: 's1', sender: 'bob', body: 'mine', ts: 1_001 }));
-    await t.ticks();
-    t.difference.pages.push({ updates: [{ pts: 2, ptsCount: 1, kind: 'message', convId: 1, serverId: 1,
-      message: { convId: 1, serverId: 1, serverMsgId: 's1', sender: 'bob', body: 'mine', ts: 1_001, reactionRev: 3 },
-      reactions: [{ userId: 'alice', reactKey: 'heart', count: 2 }] }], pts: 2, more: false, receipts: [] });
-    t.client().engine.front();
-    const reactsOf = () => t.posts.filter((p): p is Extract<FromChat, { type: 'messageReacts' }> => p.type === 'messageReacts' && p.seq === 1).at(-1)?.reacts;
-    await vi.waitFor(() => expect(reactsOf()?.unplayed).toEqual({ reactKey: 'heart', rev: 3 }));
-
-    page.request('q1', 'chat:markReactionPlayed', { convId: 1, seq: 1, rev: 3 });
-    await t.ticks();
-    expect(page.replies).toEqual([{ id: 'q1', result: { ok: true, correlationId: expect.any(String), data: { played: true } } }]);
-    expect(reactsOf()?.unplayed).toBeNull();
-    await vi.waitFor(() => expect(t.link.databases.at(-1)!.reactions.messageReacts(1, 1)?.playedRev).toBe(3));
-  });
-
   it('between the DAL close and the stop job a port request is refused retryably', async () => {
     const t = rig();
     const port = await t.begin();

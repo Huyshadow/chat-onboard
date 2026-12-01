@@ -18,8 +18,8 @@ const (
 	UpdateMessage      = chat.UpdateMessage
 	UpdateRecall       = chat.UpdateRecall
 	UpdateRead         = chat.UpdateRead // my own READ, so my other devices see it (v1/3)
-	UpdateReact        = "react"         // written from v1/4 (reactions keep EVENT_SYNC until then)
-	UpdateReactRead    = "react_read"    // written from v1/4
+	UpdateReact        = "react"         // v1/4: one per applied tap per member, at its rev
+	UpdateReactRead    = "react_read"    // written from v1/5
 	UpdateConv         = "conv"
 	UpdateMemberAdd    = "member_add"
 	UpdateMemberRemove = "member_remove"
@@ -31,13 +31,15 @@ func updateKindOf(messageKind string) string { return chat.UpdateKindOf(messageK
 // appendUpdates writes one update of kind to the log of every user in users (deduplicated), in
 // tx, and returns where each landed. Each user takes ONE range of count pts (spec §10 F2b): a
 // batch of n messages passes count = n, so pts_count = n and the returned Pts is the range END.
-// serverID 0 is stored as NULL (a write with no message, like conv). No users: nothing happens.
+// serverID 0 is stored as NULL (a write with no message, like conv); rev 0 is stored as NULL too
+// (only a `react` update has a rev: the message's reaction_revision it was written at, v1/4).
+// No users: nothing happens.
 //
 // Lock order (spec §10 F2c), the same for every writer, so no two transactions wait on each other
 // in a cycle:
 //
 //	sequencer mutex (in memory, per conversation)
-//	  -> content rows (message / receipt / reaction rows, partition_epoch, event counter, ...)
+//	  -> content rows (message / receipt / reaction rows, partition_epoch, react_ops, outbox, ...)
 //	  -> the conversations row (FOR SHARE by a send, FOR UPDATE by a membership change), held from
 //	     the member read to COMMIT so membership can't change between "who gets it" and COMMIT
 //	  -> user_pts rows, sorted by user_id, taken LAST, just before COMMIT.
@@ -50,7 +52,7 @@ func updateKindOf(messageKind string) string { return chat.UpdateKindOf(messageK
 // concurrent insert of the same row makes the second writer wait for the first, in that same
 // order), then every row is locked with SELECT ... ORDER BY user_id FOR UPDATE, and only then
 // bumped. The UPDATE alone would lock rows in whatever order the plan visits them.
-func appendUpdates(ctx context.Context, tx pgx.Tx, kind string, conv, serverID int64, users []string, count int) (map[string]chat.UserPts, error) {
+func appendUpdates(ctx context.Context, tx pgx.Tx, kind string, conv, serverID int64, users []string, count int, rev int64) (map[string]chat.UserPts, error) {
 	users = slices.Clone(users)
 	slices.Sort(users)
 	users = slices.Compact(users)
@@ -71,14 +73,18 @@ func appendUpdates(ctx context.Context, tx pgx.Tx, kind string, conv, serverID i
 	if serverID > 0 {
 		sid = serverID
 	}
+	var revArg any // NULL unless this is a react update
+	if rev > 0 {
+		revArg = rev
+	}
 	rows, err := tx.Query(ctx, `
 		WITH bumped AS (
 		    UPDATE user_pts SET pts = pts + $2 WHERE user_id = ANY ($1) RETURNING user_id, pts
 		)
-		INSERT INTO user_updates (user_id, pts, pts_count, kind, conv_id, server_id)
-		SELECT user_id, pts, $2, $3, $4, $5 FROM bumped
+		INSERT INTO user_updates (user_id, pts, pts_count, kind, conv_id, server_id, rev)
+		SELECT user_id, pts, $2, $3, $4, $5, $6 FROM bumped
 		RETURNING user_id, pts`,
-		users, count, kind, conv, sid)
+		users, count, kind, conv, sid, revArg)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +116,29 @@ func ptsOfMessage(rowPts, rowServerID, sid int64) chat.UserPts {
 // log: the row of (conv_id, kind) whose range covers its server_id, narrowed to this message's own
 // pts (count 1). A duplicate SEND returns them, so the retry's ACK carries the same pts as the
 // first, also for one message of a batch. Rows already pruned are simply missing.
-func writtenUpdates(ctx context.Context, tx querier, kind string, conv, serverID int64) (map[string]chat.UserPts, error) {
+//
+// rev > 0 names one react update instead (v1/4): the rows of (conv_id, server_id, kind, rev), one
+// per member, pts_count 1 each. A resent react id gets its ORIGINAL pts back this way.
+func writtenUpdates(ctx context.Context, tx querier, kind string, conv, serverID, rev int64) (map[string]chat.UserPts, error) {
+	if rev > 0 {
+		rows, err := tx.Query(ctx,
+			`SELECT user_id, pts FROM user_updates WHERE conv_id = $1 AND server_id = $2 AND kind = $3 AND rev = $4`,
+			conv, serverID, kind, rev)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := map[string]chat.UserPts{}
+		for rows.Next() {
+			var u string
+			var pts int64
+			if err := rows.Scan(&u, &pts); err != nil {
+				return nil, err
+			}
+			out[u] = chat.UserPts{Pts: pts, PtsCount: 1}
+		}
+		return out, rows.Err()
+	}
 	rows, err := tx.Query(ctx,
 		`SELECT u.user_id, u.pts, u.server_id FROM user_updates u
 		  WHERE u.conv_id = $1 AND u.kind = $3 AND `+fmt.Sprintf(rangeCovers, "$2::bigint", chat.MaxBatch),
@@ -131,10 +159,13 @@ func writtenUpdates(ctx context.Context, tx querier, kind string, conv, serverID
 	return out, rows.Err()
 }
 
-// updateKey names one write in the log: every member's row of it shares (conv_id, server_id, kind).
+// updateKey names one write in the log: every member's row of it shares (conv_id, server_id, kind,
+// rev). rev is 0 for a message or recall (found through its range) and the reaction_revision for a
+// react update.
 type updateKey struct {
 	conv, serverID int64
 	kind           string
+	rev            int64
 }
 
 // countUpdates, when a test sets it, is called once per writtenUpdatesMany query.
@@ -150,15 +181,17 @@ func writtenUpdatesMany(ctx context.Context, q querier, keys []updateKey) (map[u
 	if countUpdates != nil {
 		countUpdates()
 	}
-	convs, ids, kinds := make([]int64, len(keys)), make([]int64, len(keys)), make([]string, len(keys))
+	convs, ids, kinds, revs := make([]int64, len(keys)), make([]int64, len(keys)), make([]string, len(keys)), make([]int64, len(keys))
 	for i, k := range keys {
-		convs[i], ids[i], kinds[i] = k.conv, k.serverID, k.kind
+		convs[i], ids[i], kinds[i], revs[i] = k.conv, k.serverID, k.kind, k.rev
 	}
 	rows, err := q.Query(ctx,
-		`SELECT k.conv_id, k.server_id, k.kind, u.user_id, u.pts, u.server_id
-		   FROM unnest($1::bigint[], $2::bigint[], $3::text[]) AS k(conv_id, server_id, kind)
-		   JOIN user_updates u ON u.conv_id = k.conv_id AND u.kind = k.kind AND `+fmt.Sprintf(rangeCovers, "k.server_id", chat.MaxBatch),
-		convs, ids, kinds)
+		`SELECT k.conv_id, k.server_id, k.kind, k.rev, u.user_id, u.pts, u.server_id
+		   FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::bigint[]) AS k(conv_id, server_id, kind, rev)
+		   JOIN user_updates u ON u.conv_id = k.conv_id AND u.kind = k.kind
+		        AND (CASE WHEN k.rev > 0 THEN u.server_id = k.server_id AND u.rev = k.rev
+		                  ELSE `+fmt.Sprintf(rangeCovers, "k.server_id", chat.MaxBatch)+` END)`,
+		convs, ids, kinds, revs)
 	if err != nil {
 		return nil, err
 	}
@@ -167,13 +200,17 @@ func writtenUpdatesMany(ctx context.Context, q querier, keys []updateKey) (map[u
 		var k updateKey
 		var user string
 		var pts, end int64
-		if err := rows.Scan(&k.conv, &k.serverID, &k.kind, &user, &pts, &end); err != nil {
+		if err := rows.Scan(&k.conv, &k.serverID, &k.kind, &k.rev, &user, &pts, &end); err != nil {
 			return nil, err
 		}
 		if out[k] == nil {
 			out[k] = map[string]chat.UserPts{}
 		}
-		out[k][user] = ptsOfMessage(pts, end, k.serverID)
+		if k.rev > 0 {
+			out[k][user] = chat.UserPts{Pts: pts, PtsCount: 1}
+		} else {
+			out[k][user] = ptsOfMessage(pts, end, k.serverID)
+		}
 	}
 	return out, rows.Err()
 }
@@ -285,7 +322,7 @@ func membershipUpdates(ctx context.Context, tx pgx.Tx, kind string, conv int64, 
 	if err != nil {
 		return nil, err
 	}
-	return appendUpdates(ctx, tx, kind, conv, at, users, 1)
+	return appendUpdates(ctx, tx, kind, conv, at, users, 1, 0)
 }
 
 // Difference reads one getDifference page of user's update log (v1, spec §6.1, §10 F5/F6), all
@@ -324,14 +361,14 @@ func (p *Pool) Difference(ctx context.Context, user string, pts int64, limit int
 		return chat.DifferencePage{Pts: cur, TooFar: &chat.TooFar{Pts: cur, Convs: heads}}, tx.Commit(ctx)
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT pts, pts_count, kind, conv_id, COALESCE(server_id, 0) FROM user_updates
+		SELECT pts, pts_count, kind, conv_id, COALESCE(server_id, 0), COALESCE(rev, 0) FROM user_updates
 		 WHERE user_id = $1 AND pts > $2 ORDER BY pts LIMIT $3`, user, pts, limit+1)
 	if err != nil {
 		return chat.DifferencePage{}, err
 	}
 	ups, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (chat.Update, error) {
 		var u chat.Update
-		err := r.Scan(&u.Pts, &u.PtsCount, &u.Kind, &u.ConvID, &u.ServerID)
+		err := r.Scan(&u.Pts, &u.PtsCount, &u.Kind, &u.ConvID, &u.ServerID, &u.Rev)
 		return u, err
 	})
 	if err != nil {
@@ -400,13 +437,17 @@ func convHeads(ctx context.Context, tx pgx.Tx, user string) ([]chat.ConvHead, er
 }
 
 // joinUpdates fills each update's Message (message, recall), Conv (conv, member_add,
-// member_remove) or Read (read: user's current read_id and read_at in that conversation, F2d) from
-// the current rows, three queries at most for the whole page. A row that is gone leaves the field
-// nil; the kinds with no payload yet (react, react_read) are left as they are.
+// member_remove), Read (read: user's current read_id and read_at in that conversation, F2d) or React
+// (the message's full reaction set and the op that wrote it, see reactPayloads) from the current
+// rows, a few queries at most for the whole page. A row that is gone leaves the field nil; react_read
+// has no payload yet and is left as it is.
 func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update) error {
 	var mConvs, mIDs, cIDs, rIDs []int64
+	var reacts []reactRef
 	for _, u := range ups {
 		switch u.Kind {
+		case UpdateReact:
+			reacts = append(reacts, reactRef{u.ConvID, u.ServerID, u.Rev})
 		case UpdateMessage, UpdateRecall:
 			mConvs, mIDs = append(mConvs, u.ConvID), append(mIDs, u.ServerID)
 		case UpdateConv, UpdateMemberAdd, UpdateMemberRemove:
@@ -441,6 +482,10 @@ func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update)
 	if err != nil {
 		return err
 	}
+	payloads, err := reactPayloads(ctx, tx, reacts)
+	if err != nil {
+		return err
+	}
 	for i := range ups {
 		switch ups[i].Kind {
 		case UpdateMessage, UpdateRecall:
@@ -449,6 +494,10 @@ func joinUpdates(ctx context.Context, tx pgx.Tx, user string, ups []chat.Update)
 			ups[i].Conv = convs[ups[i].ConvID]
 		case UpdateRead:
 			ups[i].Read = reads[ups[i].ConvID]
+		case UpdateReact:
+			if p, ok := payloads[reactRef{ups[i].ConvID, ups[i].ServerID, ups[i].Rev}]; ok {
+				ups[i].React = &p
+			}
 		}
 	}
 	return nil
@@ -501,7 +550,7 @@ func (p *Pool) AppendRead(ctx context.Context, user string, conv, upTo int64, at
 	if tag.RowsAffected() == 0 {
 		return false, chat.UserPts{}, tx.Commit(ctx)
 	}
-	pts, err := appendUpdates(ctx, tx, UpdateRead, conv, upTo, []string{user}, 1)
+	pts, err := appendUpdates(ctx, tx, UpdateRead, conv, upTo, []string{user}, 1, 0)
 	if err != nil {
 		return false, chat.UserPts{}, err
 	}

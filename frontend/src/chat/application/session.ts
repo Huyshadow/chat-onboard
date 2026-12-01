@@ -157,19 +157,12 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         return s.history ? s.history(command.convId, command.older, command.beforeSeq) : { loaded: 0, more: false };
       case 'discard':
         return { discarded: s.engine.discard(command.clientMsgId) };
-      case 'react':
-        // The engine shows the tap at once and sums fast taps; a session without reacts refuses it.
-        if (!s.frames) return { reacted: false };
-        s.frames.tap(String(command.convId), command.seq, command.reactId, command.effect);
-        return { reacted: true };
-      case 'clearReacts':
-        if (!s.frames) return { reacted: false };
-        s.frames.clear(String(command.convId), command.seq);
-        return { reacted: true };
+      case 'reactBatch':
+        // Relayed as it is; the lane resends the same ids when no ACK comes (a false here is the same as a lost frame).
+        return { sent: s.engine.sendReacts(command.convId, command.items) };
       case 'markReactionPlayed':
-        // The engine forgets the unplayed tap at once; the device keeps the revision (spec 5.6).
-        if (!s.frames) return { played: false };
-        s.frames.markPlayed(String(command.convId), command.seq, command.rev);
+        // The device keeps the revision so a restart does not play it again (spec 5.6).
+        await s.markReactionPlayed(command.convId, command.seq, command.rev);
         return { played: true };
       case 'retry': {
         const attachment = s.engine.outbox.get(command.clientMsgId)?.attachment;

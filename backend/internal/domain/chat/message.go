@@ -26,11 +26,8 @@ type Message struct {
 	RefSeq                                  int64
 	Recalled                                bool
 	Sealed                                  []byte
-	// EventSeq (ZL-M9) is the number of this message's message_created row in the conversation's
-	// observation_events log. The outbox is keyed by it, so delivery completion names it.
-	EventSeq int64
-	// The message's reacts (MR-1), read with history so a client that missed the events still
-	// shows them: every member's count per react, and the revision they are at.
+	// The message's reacts, read with history and getDifference (F8): every member's count per
+	// react, and the revision they are at.
 	Reactions        []Reaction
 	ReactionRevision int64
 	// Pts (v1, spec §6.1) is where this message landed in each member's update log, by user id:

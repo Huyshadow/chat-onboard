@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
+import type { ReactSet } from '../../../src/shared/domain/chat-domain';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 
 const msg = (convId: number, id: number): StoredMessage => ({ convId, serverId: id, serverMsgId: `s${convId}-${id}`, sender: 'bob', body: `body ${id}`, ts: id });
@@ -74,6 +75,20 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
       // The database is still usable and the same page applies once the bad row is gone.
       db.applyUpdates({ messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 9 });
       expect(state()).toEqual({ messages: [[1, 1], [1, 2]], synced: [[1, 2]], pts: [9] });
+    } finally { db.close(); }
+  });
+
+  it('applyUpdates: a react set that throws leaves the earlier sets, the messages and pts of the page unwritten', () => {
+    const db = open();
+    try {
+      const heart = (count: number) => [{ userId: 'alice', reactKey: 'heart', count }];
+      db.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 3, reactSets: [{ convId: 1, serverId: 1, rev: 1, rows: heart(1) }] });
+      const poisoned = { convId: 1, serverId: 2, rev: 1, rows: [{ userId: 'bob', reactKey: 'like', count: Symbol('x') }] } as unknown as ReactSet;
+      // The first set is valid and written before the second one throws.
+      expect(() => db.applyUpdates({ messages: [msg(1, 3)], syncedIds: new Map([[1, 3]]), pts: 9, reactSets: [{ convId: 1, serverId: 1, rev: 2, rows: heart(2) }, poisoned] })).toThrow();
+      expect(db.reactions.messageReacts(1, 1)).toMatchObject({ rows: heart(1), reactionRev: 1 });
+      expect(db.reactions.messageReacts(1, 3)).toBeNull();
+      expect(db.loadPts()).toBe(3);
     } finally { db.close(); }
   });
 

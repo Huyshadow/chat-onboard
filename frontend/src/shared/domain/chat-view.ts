@@ -1,3 +1,8 @@
+import type { ReactTap } from './chat-domain';
+
+// The plain values of the reaction lane's hand-over with the chat process: the renderer's application imports them from here.
+export type { ReactEvent, ReactTap } from './chat-domain';
+
 /** Plain view values shared by the browser bridge and its renderer; schemas conform to them, never the reverse. */
 export type ChatViewState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online';
 
@@ -19,8 +24,10 @@ export interface ChatViewMessage {
   state: 'sent' | 'uploading' | 'pending' | 'failed';
   /** `mediaId` is null while the file is still uploading. */
   attachment: ChatViewAttachment | null;
-  /** The message's reacts (multi-react): every member's taps per react, as this device shows them. */
+  /** The message's reacts (multi-react): every member's taps per react, as the database has them (the Page adds its overlay). */
   reacts?: ChatViewReacts;
+  /** The revision of that stored set (`reaction_rev`), when above 0: my +1 overlay goes once it is saved (D1). */
+  reactionRev?: number;
   /**
    * The composer's key for a send of mine, while the Worker still remembers it: the bubble drawn on Send, its saved
    * row and its sent row all carry it, so the page keeps one row for them instead of swapping it under the reader.
@@ -36,6 +43,8 @@ export interface ChatViewReacts {
   rows: { userId: string; reactKey: string; count: number }[];
   pending: boolean;
   failed: boolean;
+  /** A8: a tap of mine kept from before a restart is not in the database yet and is being resent: "sending…", no +1. */
+  sending?: boolean;
   /**
    * The newest tap by another member this device has not played yet (spec 5.6): the author's page plays it once when
    * the pill is seen, then sends `markReactionPlayed`. Absent or null: nothing to play (history, or already played).
@@ -119,9 +128,8 @@ export type ChatViewAction =
   | { type: 'sendFile'; convId: number; body: string; clientMsgId: string; ts: number; file: File }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
-  /** `effect: 'big'`: a long press, so the message author's pill plays the big play too. */
-  | { type: 'react'; convId: number; seq: number; reactId: string; effect?: 'big' }
-  | { type: 'clearReacts'; convId: number; seq: number }
+  /** v1/4: one REACT batch of the Page's sender lane (≤ 12 taps of one chat, tap order, ids kept on a resend). */
+  | { type: 'reactBatch'; convId: number; items: ReactTap[] }
   /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */
   | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
   | { type: 'signOut' };

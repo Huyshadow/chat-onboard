@@ -32,8 +32,9 @@ export function messageFromWire(message: WireMessage, convId = message.conv_id):
     body: message.sealed && message.body === '' ? SEALED_PLACEHOLDER : message.body,
     ts: message.ts,
     ...(attachment && { attachment: { mediaId: attachment.media_id, name: attachment.name, size: attachment.size, mime: attachment.mime, sha256: attachment.sha256 } }),
-    // The baseline of the stored played revision: reactions the message already had when it arrived never play.
-    ...(message.reaction_revision !== undefined && { reactionRev: Number(message.reaction_revision) }),
+    // The baseline of the stored played revision: reactions the message already had when it arrived never play. A
+    // history row stores its whole set with it (F8, §8.8).
+    ...(message.reaction_revision !== undefined && { reactionRev: Number(message.reaction_revision), reactions: reactionsFromWire(message) ?? [] }),
     // G5: already recalled on the server (a history page): stored blank and marked, so it is never counted unread.
     ...(message.recalled && { recalled: true }),
   };
@@ -46,17 +47,27 @@ export function reactionsFromWire(message: WireMessage): { userId: string; react
 
 /** One update of my log (MSG_BATCH or a getDifference page) in the inbound queue's shape. */
 export function updateFromWire(update: WireUpdate): Update {
-  const reactions = update.message && reactionsFromWire(update.message);
   const conv = update.conv;
   return {
     pts: update.pts, ptsCount: update.pts_count, kind: update.kind, convId: update.conv_id,
     ...(update.server_id !== undefined && { serverId: update.server_id }),
     ...(update.message && { message: messageFromWire(update.message, update.conv_id) }),
-    ...(reactions && { reactions }),
     ...(conv && { conv: { convId: conv.conv_id, kind: conv.kind, title: conv.title, members: conv.members ?? [] } }),
     ...(update.message?.ref_seq !== undefined && { refSeq: update.message.ref_seq }),
     ...(update.message?.recalled && { recalled: true }),
     ...(update.read && { read: { upTo: update.read.up_to, readAt: update.read.read_at } }),
+    ...(update.react && {
+      react: {
+        serverId: update.react.server_id, rev: update.react.rev,
+        rows: (update.react.rows ?? []).map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: Number(r.count) })),
+        ...(update.react.op && {
+          op: {
+            user: update.react.op.user, device: update.react.op.device, clientReactId: update.react.op.client_react_id,
+            reactKey: update.react.op.react_key ?? null, op: update.react.op.op, ...(update.react.op.effect && { effect: update.react.op.effect }), rev: update.react.op.rev,
+          },
+        }),
+      },
+    }),
   };
 }
 
@@ -90,12 +101,19 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
       return null; // SEND_BATCH refusals are returned in ACK_BATCH.
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
-    case FrameType.ReactAck:
-    case FrameType.ReactReject:
-    case FrameType.Event:
-    case FrameType.EventSyncResult:
+    case FrameType.ReactAckBatch:
+      return {
+        type: 'reactAck', convId: payload.conv_id,
+        ...(payload.status && { status: payload.status }),
+        ...(payload.retry_after_ms !== undefined && { retryAfterMs: payload.retry_after_ms }),
+        items: (payload.items ?? []).map((item) => ({
+          clientReactId: item.client_react_id, status: item.status,
+          ...(item.code && { code: item.code }),
+          ...(item.rev !== undefined && item.rev > 0 && { rev: item.rev }),
+        })),
+      };
     case FrameType.ReactsResult:
-      return null; // The react path's (frames-link.ts, frames-wiring.ts); never the chat engine's.
+      return null; // The catalogue's (react-catalogue.ts); never the chat engine's.
   }
 }
 
@@ -112,6 +130,15 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
           return;
         case 'delivered':
           deps.send(FrameType.Delivered, { items: command.items.map((i) => ({ conv_id: i.convId, up_to: i.upTo })) });
+          return;
+        case 'react':
+          deps.send(FrameType.React, {
+            conv_id: command.convId,
+            items: command.items.map((t) => ({
+              client_react_id: t.clientReactId, op: t.op, server_id: t.serverId,
+              ...(t.reactKey !== null && { react_key: t.reactKey }), ...(t.effect && { effect: t.effect }),
+            })),
+          });
           return;
       }
     },

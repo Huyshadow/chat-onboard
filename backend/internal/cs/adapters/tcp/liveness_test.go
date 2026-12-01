@@ -15,19 +15,6 @@ import (
 	"github.com/huydang/backend/internal/testenv"
 )
 
-// TestCatchupErrorHasConvNoRef (ZL-M6, audit C1): a failed EVENT_SYNC must name its conversation,
-// so the client can clear its one-catch-up-in-flight flag, and must NOT carry a ref: a client
-// reads a ref'd ERROR as "this SEND failed".
-func TestCatchupErrorHasConvNoRef(t *testing.T) {
-	bob := dial(t, startStack(t), "bob", "pc")
-	bob.write(proto.EventSync, proto.EventSyncMsg{ConvID: 3})
-	var e proto.ErrorMsg
-	bob.expect(proto.Error, &e)
-	if e.Code != proto.CodeForbidden || e.ConvID != 3 || e.Ref != "" {
-		t.Fatalf("ERROR = %+v, want forbidden, conv_id 3, no ref", e)
-	}
-}
-
 // TestHelloOKIsFirstFrame (ZL-M6, audit C3): a push for this device may be published the
 // instant the session is added, before the CS answered HELLO. It must still reach the client
 // AFTER HELLO_OK, or a strict client drops the connection. A publisher hammers bob/pc's channel

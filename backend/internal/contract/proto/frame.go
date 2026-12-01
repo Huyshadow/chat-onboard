@@ -41,15 +41,16 @@ const (
 	Delivered // C→S DeliveredMsg (v7 payload)
 	Receipt   // S→C ReceiptMsg (v7 payload)
 
-	// Multi-react (MR-1), v4 only. Payloads in frames.go. Numbers 16-19 are the ones the RF-1
-	// draft used for its frame ops; that draft never shipped.
-	ReactAdd        // C→S ReactOpMsg: add taps of a react to a message
-	ReactClear      // C→S ReactOpMsg: remove all of my reacts on a message
-	ReactAck        // S→C ReactAckMsg: the op committed (APPLIED or NOOP)
-	ReactReject     // S→C ReactRejectMsg: the op was refused, nothing written
-	Event           // S→C EventMsg: a react change by anyone in the conversation, pushed live
-	EventSync       // C→S EventSyncMsg: the events after a cursor
-	EventSyncResult // S→C EventSyncResultMsg
+	// Multi-react (MR-1), v4. Reserved since v8 (v1/4): taps go in REACT, the state comes as `react`
+	// updates, and the CS answers these with bad_request. Numbers 16-19 are the ones the RF-1 draft
+	// used for its frame ops; that draft never shipped.
+	ReactAdd        // reserved since v8
+	ReactClear      // reserved since v8
+	ReactAck        // reserved since v8
+	ReactReject     // reserved since v8
+	Event           // reserved since v8
+	EventSync       // reserved since v8
+	EventSyncResult // reserved since v8
 	Reacts          // C→S {}: the published react catalogue
 	ReactsResult    // S→C ReactsResultMsg
 
@@ -63,6 +64,10 @@ const (
 	// v7 (v1/3, spec §6.4). READ (8), DELIVERED (14) and RECEIPT (15) keep their numbers with new
 	// payloads (messages.go).
 	ReadAck // S→C ReadAckMsg: where my READ landed in my log
+	// v8 (v1/4, spec §6.5). Payloads in frames.go. The seven MR-1 frames (REACT_ADD .. EVENT_SYNC_RESULT,
+	// 16-22) keep their numbers, reserved: the CS answers them with bad_request.
+	React         // C→S ReactBatchMsg: up to 12 taps of one conversation
+	ReactAckBatch // S→C ReactAckBatchMsg: one verdict per tap, or the whole batch rate_limited / retry
 )
 
 // MaxFrame caps a frame at 1 MiB. Without a cap, a client that sends the header
@@ -77,7 +82,7 @@ var ErrBadFrame = errors.New("proto: bad frame length")
 var typeNames = [...]string{"?", "HELLO", "HELLO_OK", "PING", "PONG", "SEND", "ACK", "DELIVER",
 	"READ", "SYNC", "SYNC_RESULT", "INBOX", "INBOX_RESULT", "ERROR", "DELIVERED", "RECEIPT",
 	"REACT_ADD", "REACT_CLEAR", "REACT_ACK", "REACT_REJECT", "EVENT", "EVENT_SYNC", "EVENT_SYNC_RESULT",
-	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED", "SEND_BATCH", "ACK_BATCH", "READ_ACK"}
+	"REACTS", "REACTS_RESULT", "MSG_BATCH", "SYNC_NEEDED", "SEND_BATCH", "ACK_BATCH", "READ_ACK", "REACT", "REACT_ACK_BATCH"}
 
 // String prints the frame type the way the spec names it, so logs read "SEND" not "5".
 func (t Type) String() string {

@@ -67,10 +67,10 @@ func PGURL(t *testing.T) string {
 		migrations.SQL,
 		// audit_log refuses TRUNCATE (ZL-M7); the owner can switch that off, which is exactly the
 		// power its hash chain exists to expose. Tests need a clean log, so they use it.
-		// observation_events and conv_event_counter are wiped with the messages they describe; the
-		// next Append's register recreates a conversation's counter row at 1.
+		// react_ops is wiped with the messages it describes (it has no foreign key to them, so a
+		// stale row would answer the next test's reuse of an id).
 		"ALTER TABLE audit_log DISABLE TRIGGER USER",
-		"TRUNCATE observation_events, conv_event_counter, message_reactions, messages, outbox, user_updates, user_pts, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
+		"TRUNCATE react_ops, message_reactions, messages, outbox, user_updates, user_pts, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
 		"ALTER TABLE audit_log ENABLE TRIGGER USER",
 		"UPDATE partition_epoch SET epoch = 0",
 	} {

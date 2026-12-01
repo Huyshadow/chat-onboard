@@ -15,6 +15,7 @@ type SendLimiter struct {
 	rdb    *goredis.Client
 	limit  int
 	window time.Duration
+	key    func(user string) string
 }
 
 // DefaultAccountSendLimit is the per-account budget: 60 messages a second (Ruling R4), three
@@ -26,7 +27,20 @@ func SendLimitKey(user string) string { return "rl:send:acct:" + user }
 
 // NewSendLimiter builds the limiter: limit messages per window.
 func NewSendLimiter(rdb *goredis.Client, limit int, window time.Duration) *SendLimiter {
-	return &SendLimiter{rdb: rdb, limit: limit, window: window}
+	return &SendLimiter{rdb: rdb, limit: limit, window: window, key: SendLimitKey}
+}
+
+// DefaultAccountReactLimit is the per-account react budget: 60 taps a second (v1/4, Ruling R3).
+const DefaultAccountReactLimit = 60
+
+// ReactLimitKey names a user's react window, separate from the SEND window so taps never starve
+// messages.
+func ReactLimitKey(user string) string { return "rl:react:acct:" + user }
+
+// NewReactLimiter builds the per-account REACT limiter (Ruling R3): the same fixed window as the
+// SEND limiter, in its own key rl:react:acct:{user}, counting taps.
+func NewReactLimiter(rdb *goredis.Client, limit int, window time.Duration) *SendLimiter {
+	return &SendLimiter{rdb: rdb, limit: limit, window: window, key: ReactLimitKey}
 }
 
 // sendLimitScript adds n to the window only if the total stays within the limit (all or none,
@@ -47,7 +61,7 @@ return {1, 0}`)
 // left in the window. A Redis failure lets the batch through: the device bucket still bounds it,
 // and a limiter outage must not stop every send.
 func (l *SendLimiter) Take(ctx context.Context, user string, n int) (bool, time.Duration) {
-	res, err := sendLimitScript.Run(ctx, l.rdb, []string{SendLimitKey(user)}, n, l.limit, l.window.Milliseconds()).Int64Slice()
+	res, err := sendLimitScript.Run(ctx, l.rdb, []string{l.key(user)}, n, l.limit, l.window.Milliseconds()).Int64Slice()
 	if err != nil || len(res) != 2 {
 		return true, 0
 	}

@@ -149,16 +149,17 @@ describe('preload draft session boundaries', () => {
   });
 });
 
-describe('preload react', () => {
-  it('passes a long press on to the chat port, and leaves effect out for a click', async () => {
+describe('preload reactBatch', () => {
+  it('passes a REACT batch on to the chat port as it is: ids, order, effect only on a long press', async () => {
     const port = portEnd();
     emit(EVENTS.chatPort, { portId: 'p1' }, port);
-    void api.react({ convId: 7, seq: 3, reactId: 'heart@1', effect: 'big' });
-    void api.react({ convId: 7, seq: 3, reactId: 'heart@1' });
-    await vi.waitFor(() => expect(port.sent).toHaveLength(2));
-    expect(port.sent.map((r) => [r.channel, r.envelope.payload])).toEqual([
-      ['chat:react', { convId: 7, seq: 3, reactId: 'heart@1', effect: 'big' }],
-      ['chat:react', { convId: 7, seq: 3, reactId: 'heart@1' }],
-    ]);
+    const items = [
+      { clientReactId: 'r1', reactKey: 'heart', op: 'add' as const, effect: 'big' as const, serverId: 3 },
+      { clientReactId: 'r2', reactKey: 'heart', op: 'add' as const, serverId: 3 },
+      { clientReactId: 'r3', reactKey: null, op: 'clear' as const, serverId: 3 },
+    ];
+    void api.reactBatch({ convId: 7, items });
+    await vi.waitFor(() => expect(port.sent).toHaveLength(1));
+    expect(port.sent.map((r) => [r.channel, r.envelope.payload])).toEqual([['chat:reactBatch', { convId: 7, items }]]);
   });
 });

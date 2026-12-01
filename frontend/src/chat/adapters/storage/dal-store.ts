@@ -2,7 +2,7 @@ import { createWriteQueue } from '@chat/application/write-queue';
 import { realScheduler } from '@platform/scheduler';
 import type { Logger } from '@platform/logger';
 import {
-  dalAdvanceEventCursor, dalAppendPage, dalApplyReactChanges, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalApplyReactSnapshots, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalEventCursor, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
+  dalAppendPage, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalLoad, dalReacts, dalSaveState, dalUpsertConversations, dalUpsertReacts,
   type ChatSnapshot,
   type UnsentRow as PersistedUnsentRow,
   type WriteOp as PersistedWriteOp,
@@ -12,7 +12,7 @@ import type { PortClient } from '@shared/ipc/port-client';
 import type { UnsentRow, WriteOp } from '@shared/domain/chat-domain';
 import { MAX_DAL_CONVS } from '@shared/limits';
 import { fromUnsentRow, outboxOps, type AppendBatch, type AppendResult, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type SaveResult, type UnsentStorage } from '@chat/application/persistence';
-import type { ReactionStorage } from '@chat/application/reaction-storage';
+import type { ReactionCache } from '@chat/application/reaction-cache';
 import type { SyncStorage } from '@chat/application/sync-storage';
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from '../media/attachment-source-registry';
 
@@ -28,9 +28,9 @@ export class DalError extends Error {
 
 /**
  * Detached DAL adapter. Accepted writes share one queue so a later save cannot rewind an append; frame writes join
- * it too, so a frame lands after the append that stored its message. It is also the desktop's ReactionStorage.
+ * it too, so a frame lands after the append that stored its message. It is also the desktop's ReactionCache.
  */
-export async function openChatPersistence(dal: PortClient, log: Logger, sources: AttachmentSourceRegistry = createAttachmentSourceRegistry()): Promise<ChatPersistence & ReactionStorage & SyncStorage & UnsentStorage> {
+export async function openChatPersistence(dal: PortClient, log: Logger, sources: AttachmentSourceRegistry = createAttachmentSourceRegistry()): Promise<ChatPersistence & ReactionCache & SyncStorage & UnsentStorage> {
   const opening = async <C extends AnyChannel>(channel: C, payload: unknown): Promise<Extract<ResultOf<C>, { ok: true }>['data']> => {
     const reply = await dal.call(channel, payload, crypto.randomUUID());
     if (!reply.ok) throw new DalError(reply.error.code, reply.error.message);
@@ -68,8 +68,7 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     try { return await dal.call(channel, payload, crypto.randomUUID()); }
     catch { return { ok: false, error: { code: 'E_DB_UNAVAILABLE', message: 'Database is not responding', retryable: true }, correlationId: '' } as ResultOf<C>; }
   };
-  /** ReactionStorage rejects on failure (writeThrough stops that conversation's writes for the session). */
-  const ask = async <C extends AnyChannel>(channel: C, payload: unknown): Promise<Extract<ResultOf<C>, { ok: true }>['data']> => {
+    const ask = async <C extends AnyChannel>(channel: C, payload: unknown): Promise<Extract<ResultOf<C>, { ok: true }>['data']> => {
     const reply = await call(channel, payload);
     if (!reply.ok) throw new DalError(reply.error.code, reply.error.message);
     return reply.data;
@@ -128,10 +127,11 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
       });
     },
     async flush() { await writeQueue.flush(); await writes; },
-    applyUpdates: (page) => afterBatch(async () => void (await ask(dalApplyUpdates, {
+    applyUpdates: (page) => afterBatch(async () => (await ask(dalApplyUpdates, {
       messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}),
       ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }), ...(page.heads && { heads: page.heads }),
-    }))),
+      ...(page.reactSets && { reactSets: page.reactSets }),
+    })).reacts),
     loadHistoryFrom: (convId) => serialize(async () => (await ask(dalHistoryFrom, { convId })).historyFrom),
     saveHistory: (convId, messages, historyFrom) => serialize(async () => void (await ask(dalSaveHistory, { convId, messages, historyFrom }))),
     loadPts: () => serialize(async () => (await ask(dalSyncState, undefined)).pts),
@@ -153,12 +153,8 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
       // conv_state is gone, so the cursors this adapter loaded at open are too.
       current.convs = new Map();
     }),
-    eventCursor: (convId) => serialize(async () => (await ask(dalEventCursor, { convId })).cursor),
-    advanceEventCursor: (convId, eventSeq) => serialize(async () => (await ask(dalAdvanceEventCursor, { convId, eventSeq })).cursor),
     messageReacts: (convId, seq) => serialize(() => ask(dalMessageReacts, { convId, seq })),
     markReactionPlayed: (convId, seq, rev) => serialize(async () => void (await ask(dalMarkReactionPlayed, { convId, seq, rev }))),
-    applyReactChanges: (convId, changes, eventSeq) => serialize(async () => (await ask(dalApplyReactChanges, { convId, changes, eventSeq })).cursor),
-    applyReactSnapshots: (convId, snapshots) => serialize(async () => void (await ask(dalApplyReactSnapshots, { convId, snapshots }))),
     upsertMembers: (convId, rows) => serialize(async () => void (await ask(dalUpsertMembers, { convId, rows }))),
     members: (convId) => serialize(() => ask(dalMembers, { convId })),
     upsertConversations: (rows) => serialize(async () => void (await ask(dalUpsertConversations, rows))),

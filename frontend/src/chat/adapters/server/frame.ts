@@ -21,7 +21,8 @@ export const FrameType = {
   // Receipts (ZL-M4), protocol v2+.
   Delivered: 14,
   Receipt: 15,
-  // Multi-react (MR-1), protocol v4 (SRC/backend internal/contract/proto/frames.go).
+  // Multi-react (MR-1), protocol v4: 16-22 are reserved since v8 (the server answers them with bad_request; this client
+  // never sends or reads them), kept so the numbers are never reused. 23 and 24 are the react catalogue.
   ReactAdd: 16,
   ReactClear: 17,
   ReactAck: 18,
@@ -39,6 +40,9 @@ export const FrameType = {
   AckBatch: 28,
   // v7 (v1/3): where my READ landed in my own log (pts), like an ACK.
   ReadAck: 29,
+  // v8 (v1/4): one batch of taps of a chat, and one verdict per tap (or the whole batch rate_limited / retry).
+  React: 30,
+  ReactAckBatch: 31,
 } as const;
 export type FrameType = (typeof FrameType)[keyof typeof FrameType];
 

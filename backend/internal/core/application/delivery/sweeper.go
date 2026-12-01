@@ -122,8 +122,8 @@ func (s *Sweeper) SweepOnce(ctx context.Context) (int, error) {
 // notification-triggered sweep uses Grace.
 func (s *Sweeper) sweep(ctx context.Context, olderThan time.Duration) (int, error) {
 	n, err := s.outbox.ClaimOutbox(ctx, olderThan, BatchSize, func(o Outboxed) error {
-		if o.Event != nil {
-			return s.fan.DeliverEvent(ctx, *o.Event)
+		if o.React != nil {
+			return s.fan.DeliverReact(ctx, *o.React)
 		}
 		return s.fan.Deliver(ctx, o.Msg)
 	})

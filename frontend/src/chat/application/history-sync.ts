@@ -5,14 +5,13 @@ import type { SyncStorage } from './sync-storage';
 /** The server's history page (GET /history): at most 50, so a shorter page means nothing older is left. */
 export const HISTORY_PAGE = 50;
 
-/** One message's reacts on a history page (F8): every member's count at `reactionRev`. */
-export interface HistoryReactionsIn { convId: number; serverId: number; rows: { userId: string; reactKey: string; count: number }[]; reactionRev: number }
-
-/** A history page as the HTTP adapter hands it over (adapters/server/difference-api.ts). */
+/**
+ * A history page as the HTTP adapter hands it over (adapters/server/difference-api.ts). Each row carries its full reaction
+ * set and `reactionRev` (F8, §8.8); `saveHistory` replaces the stored set with it when newer.
+ */
 export interface HistoryPageIn {
   /** Oldest first. */
   messages: StoredMessage[];
-  reactions: HistoryReactionsIn[];
   receipts: Receipt[];
 }
 
@@ -27,8 +26,6 @@ export interface HistorySyncDeps {
   api(): HistoryPort | null;
   /** Only once the page is saved: the window re-reads the conversation. */
   changed(convId: number): void;
-  /** F8: the saved page's reactions, for the react path (stored with `reaction_seen_rev = reaction_rev`, so nothing replays). */
-  reactions?(convId: number, list: HistoryReactionsIn[]): void;
   log?: { warn(event: string, fields?: object): void };
 }
 
@@ -82,7 +79,6 @@ export function createHistorySync(deps: HistorySyncDeps): HistorySync {
     const short = page.messages.length < HISTORY_PAGE;
     const historyFrom = short || !Number.isFinite(oldest) ? 0 : oldest;
     await deps.store.saveHistory(convId, rows, historyFrom);
-    if (page.reactions.length > 0) deps.reactions?.(convId, page.reactions);
     deps.changed(convId);
     return { loaded: rows.length, more: historyFrom !== 0 };
   }

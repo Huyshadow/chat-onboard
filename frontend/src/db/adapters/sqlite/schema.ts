@@ -1,12 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 /**
+ * v10 (v1/4) keys `message_reacts` by server_id with no per-row rev: a message's reactions are one full set at
+ * `messages.reaction_rev` (spec §8.8), replaced as a whole by a newer `react` update. `conv_state.event_cursor` is gone
+ * (the MR-1 event log left with EVENT_SYNC).
  * v9 (v1/3) makes `conv_receipts` the only receipt store: `conv_state.read_seq` is gone, my read id is my own row there.
  * v8 was the v1 ERD with one `messages` table for sent and unsent rows (no `outbox`, no `ids`). Any older file is wiped
  * and rebuilt (no migration): the server is the source of truth and the client reloads through getDifference. Unsent
  * rows of an older file are lost (dev builds only).
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export class SchemaError extends Error {
   override name = 'SchemaError';
@@ -15,7 +18,7 @@ export class SchemaError extends Error {
   }
 }
 
-// `conv_state` keeps the view-head columns (cursor, last_seq, event_cursor) beside the new synced_id and
+// `conv_state` keeps the view-head columns (cursor, last_seq) beside the new synced_id and
 // history_from until the engine moves to them; all of them default to 0 so a row can start from either side.
 // `account_store` is file scope: one row, the user and device this file belongs to, the last pts the client committed
 // and the offset of the server clock from the device clock (HELLO_OK).
@@ -38,7 +41,7 @@ CREATE INDEX messages_unsent ON messages (client_msg_id) WHERE status <> 'sent';
 CREATE INDEX messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
 CREATE INDEX messages_search_order ON messages (ts DESC, conv_id DESC, server_id DESC);
 CREATE TABLE conv_state (conv_id INTEGER PRIMARY KEY, synced_id INTEGER NOT NULL DEFAULT 0, history_from INTEGER,
-  cursor INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0, event_cursor INTEGER NOT NULL DEFAULT 0,
+  cursor INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0,
   unread INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE conv_receipts (conv_id INTEGER NOT NULL, user_id TEXT NOT NULL, delivered_id INTEGER NOT NULL DEFAULT 0,
   read_id INTEGER NOT NULL DEFAULT 0, read_at REAL, PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
@@ -48,11 +51,10 @@ CREATE TABLE conversations (conv_id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHEC
   title_enc BLOB, peer_user TEXT, peer_name_enc BLOB, member_count INTEGER NOT NULL, updated_at REAL NOT NULL);
 CREATE TABLE reacts (react_id TEXT PRIMARY KEY, react_key TEXT NOT NULL, renderer TEXT NOT NULL,
   static_path TEXT NOT NULL, animation_path TEXT, sha256 TEXT NOT NULL);
--- Multi-react: one row per member per react, counted by taps. A row with an empty react_key and count 0 marks
--- "this member cleared at rev", so an older add that arrives late does not come back.
-CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, seq INTEGER NOT NULL, user_id TEXT NOT NULL, react_key TEXT NOT NULL,
-  count INTEGER NOT NULL, rev INTEGER NOT NULL, CHECK ((react_key = '') = (count = 0)), CHECK (count >= 0),
-  PRIMARY KEY (conv_id, seq, user_id, react_key)) WITHOUT ROWID;
+-- One row per member per react, counted by taps (ERD: no per-row rev, no "cleared" marker). The rows of a message are
+-- replaced as a whole when a newer set arrives; the set's revision is messages.reaction_rev.
+CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, user_id TEXT NOT NULL, react_key TEXT NOT NULL,
+  count INTEGER NOT NULL CHECK (count >= 1), PRIMARY KEY (conv_id, server_id, user_id, react_key)) WITHOUT ROWID;
 CREATE TABLE members (conv_id INTEGER NOT NULL, user_id TEXT NOT NULL, name_enc BLOB NOT NULL, PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
 `;
 
@@ -74,7 +76,7 @@ export function applySchema(db: DatabaseSync): void {
   }
   db.exec('BEGIN IMMEDIATE');
   try {
-    // Any older version (0 < version < 9) is dropped whole; version 0 is a new, empty file.
+    // Any older version (0 < version < 10) is dropped whole; version 0 is a new, empty file.
     if (version > 0) dropEverything(db);
     db.exec(DDL);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

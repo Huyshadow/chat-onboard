@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared/desktop-api';
 import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
-import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatHistory, chatReact, chatClearReacts, chatMarkReactionPlayed, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
+import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatMarkReactionPlayed, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
 import type { PortChannel } from '../shared/ipc/chat-port';
 import type { ResultOf } from '../shared/ipc/contract';
 import type { RequestEnvelopeShape } from '../shared/ipc/errors';
@@ -163,8 +163,7 @@ const desktop: DesktopApi = {
     markRead: (convId) => chatCall(chatMarkRead, { convId }),
     receipts: (convId) => chatCall(chatReceipts, { convId }),
     history: ({ convId, older, beforeSeq }) => chatCall(chatHistory, { convId, older, ...(beforeSeq !== undefined && { beforeSeq }) }),
-    react: ({ convId, seq, reactId, effect }) => chatCall(chatReact, { convId, seq, reactId, ...(effect && { effect }) }),
-    clearReacts: ({ convId, seq }) => chatCall(chatClearReacts, { convId, seq }),
+    reactBatch: ({ convId, items }) => chatCall(chatReactBatch, { convId, items }),
     markReactionPlayed: ({ convId, seq, rev }) => chatCall(chatMarkReactionPlayed, { convId, seq, rev }),
     attach: ({ convId, clientMsgId, ts, caption }) => invoke(CHANNELS.chatAttach, { convId, clientMsgId, ts, caption }),
     saveAttachment: (mediaId) => invoke(CHANNELS.chatSaveAttachment, { mediaId }),
@@ -174,7 +173,7 @@ const desktop: DesktopApi = {
     onUploadProgress: (listener) => subscribe(EVENTS.chatUploadProgress, listener),
     onStatus: (listener) => subscribe(EVENTS.chatStatusChanged, listener),
     onChanged: (listener) => subscribe(EVENTS.chatChanged, listener),
-    onMessageReacts: (listener) => subscribe(EVENTS.chatMessageReacts, listener),
+    onReactEvent: (listener) => subscribe(EVENTS.chatReactEvent, listener),
   },
 };
 

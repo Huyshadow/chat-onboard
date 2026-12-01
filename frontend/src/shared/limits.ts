@@ -44,3 +44,11 @@ export const BATCH_BYTES = 65_536;
 export const ACK_TIMEOUT_MS = 10_000;
 export const RESEND_LADDER = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 export const MAX_FAILS = 5;
+
+/** Reactions (v1/4, spec 6.5): a chat's taps go out in one REACT batch on this step, at most this many per batch. */
+export const REACT_FLUSH_MS = 300;
+export const REACT_BATCH_MAX = 12;
+/** A tap the server has not ACKed is dropped after a day, sent or not. */
+export const PENDING_REACT_TTL_MS = 86_400_000;
+/** Holding a react choice this long sends one tap with the big play (spec 5.5, 6.6 A1 → A2 + A3). */
+export const REACT_LONG_PRESS_MS = 400;

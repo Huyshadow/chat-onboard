@@ -1,4 +1,5 @@
 import type { ChatViewMessage } from '@shared/domain/chat-view';
+import type { MessageRef } from '@renderer/features/chat/application/page-reacts';
 import type { ViewAttachment, ViewMessage } from '@renderer/features/chat/application/history-model';
 import { rowKey } from './model';
 
@@ -22,8 +23,19 @@ export interface ThreadMessage {
   /** The message's reacts (multi-react) as this device shows them, and who is looking. */
   reacts?: ChatViewMessage['reacts'];
   viewer?: string | null;
-  /** Where a react tap goes: a sent message with a server seq. Absent: no picker on this row. */
-  frameTarget?: { convId: number; seq: number };
+  /**
+   * Where a react tap goes: a sent message by its server seq, my own by its client_msg_id as well, and my own pending one by
+   * that alone (F7: the tap waits for the message's ACK). Absent: no picker on this row.
+   */
+  frameTarget?: MessageRef;
+}
+
+/** A sent row, or my own pending one with an id, takes reacts (a failed or uploading one has nothing to react to yet). */
+function targetOf(convId: number, seq: number | null, clientMsgId: string | null, mine: boolean, state: ThreadMessage['state']): MessageRef | undefined {
+  if (seq !== null && state === 'sent') return { convId, seq, clientMsgId, mine };
+  // A client_msg_id is decimal milliseconds: the bubble drawn on Send, before the Worker has a row for it, has none.
+  if (seq === null && mine && clientMsgId !== null && /^\d{1,20}$/.test(clientMsgId) && state === 'pending') return { convId, seq: null, clientMsgId, mine };
+  return undefined;
 }
 
 // A memoized MessageRow compares its message by identity, so the same ViewMessage must give back the same object, or
@@ -34,6 +46,7 @@ const converted = new WeakMap<ViewMessage, ThreadMessage>();
 export function fromViewMessage(m: ViewMessage, viewer: string | null = null): ThreadMessage {
   let t = converted.get(m);
   if (!t) {
+    const frameTarget = targetOf(m.convId, m.seq, m.clientMsgId, m.mine, m.state);
     t = {
       key: rowKey(m),
       clientMsgId: m.clientMsgId,
@@ -45,7 +58,7 @@ export function fromViewMessage(m: ViewMessage, viewer: string | null = null): T
       state: m.state,
       attachment: m.attachment ? { kind: 'media', attachment: m.attachment } : null,
       ...(m.reacts && { reacts: m.reacts, viewer }),
-      ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
+      ...(frameTarget && { frameTarget }),
     };
     converted.set(m, t);
   }
@@ -59,6 +72,7 @@ export function fromViewMessage(m: ViewMessage, viewer: string | null = null): T
  */
 export function fromChatViewMessage(m: ChatViewMessage, user: string | null): ThreadMessage {
   const mine = user !== null && m.sender === user;
+  const frameTarget = targetOf(m.convId, m.seq, mine || m.state === 'failed' ? m.key : null, mine, m.state);
   return {
     key: m.requestKey ?? m.key,
     clientMsgId: mine || m.state === 'failed' ? m.key : null,
@@ -70,7 +84,7 @@ export function fromChatViewMessage(m: ChatViewMessage, user: string | null): Th
     state: m.state,
     attachment: m.attachment !== null ? { kind: 'media', attachment: m.attachment } : null,
     ...(m.reacts && { reacts: m.reacts, viewer: user }),
-    ...(m.seq !== null && m.state === 'sent' && { frameTarget: { convId: m.convId, seq: m.seq } }),
+    ...(frameTarget && { frameTarget }),
   };
 }
 

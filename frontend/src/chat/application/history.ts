@@ -1,5 +1,4 @@
-import type { StoredMessage } from '@shared/domain/chat-domain';
-import type { MessageReacts } from './react-rows';
+import type { MessageReacts, StoredMessage } from '@shared/domain/chat-domain';
 
 export interface HistoryPage {
   messages: StoredMessage[];

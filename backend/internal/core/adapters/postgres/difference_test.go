@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
-	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
 )
@@ -104,11 +103,11 @@ func TestDifferenceLogKinds(t *testing.T) {
 	resetConvs(t, st, 7202)
 	addMembers(t, st, 7202, "alice", "df-bob")
 	sendN(t, st, 7202, 0, 2) // df-bob pts 1, 2
-	reacts := appreaction.NewService(appreaction.Deps{Store: NewFrames(st.Pool)})
-	if _, err := reacts.Apply(ctx, reaction.Actor{User: "df-bob", Device: "pc"},
-		reaction.ReactOp{Kind: reaction.OpAdd, OpID: "df-op", Conv: 7202, Seq: 2, ReactID: appreaction.ReactLike, Delta: 1}); err != nil {
-		t.Fatal(err)
-	}
+	// df-bob's react on message 2, as a react batch leaves it in message_reactions (no log row here).
+	exec(t, `INSERT INTO users (user_id, display_name) VALUES ('df-bob', 'df-bob') ON CONFLICT DO NOTHING`)
+	exec(t, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
+	         VALUES (7202, 2, 'df-bob', 'like', '00000000-0000-7000-8000-000000000001', 1)`)
+	exec(t, `UPDATE messages SET reaction_revision = 1 WHERE conv_id = 7202 AND server_id = 2`)
 	rc := ptsMsg(7202, 3, "df-rc")
 	rc.Body, rc.Kind, rc.RefSeq = "", proto.KindRecall, 1
 	_, _, err := st.Append(ctx, rc) // pts 3
@@ -338,5 +337,79 @@ func TestDifferenceClientAhead(t *testing.T) {
 	}
 	if page, err := st.Difference(ctx, "df-ahead", 40, 100); err != nil || page.TooFar != nil {
 		t.Fatalf("pts 40 (equal) = %+v (err %v), want an empty page, not too far", page, err)
+	}
+}
+
+// TestDifferenceReactCarriesFullSetAndOp (§8.8, F2d): a `react` row of the log is joined with the
+// message's CURRENT full reaction set (every member's count per react) and with the op that wrote it,
+// read from react_ops by (conv_id, server_id, rev = user_updates.rev), so a client can match its own
+// tap by client_react_id.
+func TestDifferenceReactCarriesFullSetAndOp(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7203)
+	addMembers(t, st, 7203, "alice", "df-bob")
+	sendN(t, st, 7203, 0, 2) // alice's pts 1, 2
+	bob := reaction.Actor{User: "df-bob", Device: "pc"}
+	res, err := NewFrames(st.Pool).ApplyBatch(ctx, bob, 7203, []reaction.Item{
+		{ClientReactID: "df-r1", ServerID: 2, ReactKey: "like", Op: reaction.OpAdd},
+		{ClientReactID: "df-r2", ServerID: 2, ReactKey: "heart", Op: reaction.OpAdd, Effect: reaction.EffectBig}})
+	must(t, err)
+
+	page, err := st.Difference(ctx, "alice", 2, 10)
+	must(t, err)
+	if len(page.Updates) != 2 || page.More {
+		t.Fatalf("page = %+v, want the two react updates", page)
+	}
+	wantSet := []chat.Reaction{{User: "df-bob", ReactKey: "heart", Count: 1}, {User: "df-bob", ReactKey: "like", Count: 1}}
+	for i, u := range page.Updates {
+		want := int64(i + 1)
+		if u.Kind != UpdateReact || u.Pts != 2+want || u.PtsCount != 1 || u.ServerID != 2 || u.Rev != want || u.React == nil ||
+			u.React.Rev != want || u.React.ServerID != 2 || fmt.Sprint(u.React.Rows) != fmt.Sprint(wantSet) {
+			t.Fatalf("update %d = %+v (react %+v), want pts %d rev %d and the full set %v", i, u, u.React, 2+want, want, wantSet)
+		}
+		op := u.React.Op
+		if op == nil || op.ClientReactID != fmt.Sprintf("df-r%d", want) || op.User != "df-bob" || op.Device != "pc" ||
+			op.Op != "add" || op.Rev != want || op.ReactKey != []string{"like", "heart"}[i] || op.Effect != []string{"", "big"}[i] {
+			t.Fatalf("update %d op = %+v", i, op)
+		}
+	}
+	if res[0].Pts["alice"].Pts != 3 || res[1].Pts["alice"].Pts != 4 {
+		t.Fatalf("the batch's pts for alice = %v %v, want 3 and 4", res[0].Pts["alice"], res[1].Pts["alice"])
+	}
+}
+
+// TestTooFarHistoryCarriesReactions (F8): a device that is too far behind rebuilds from the snapshot
+// and history, and each history row carries the message's reaction rows and its reaction_rev, so it
+// shows the right counts without the react updates it missed.
+func TestTooFarHistoryCarriesReactions(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	resetConvs(t, st, 7204)
+	addMembers(t, st, 7204, "alice", "df-bob")
+	sendN(t, st, 7204, 0, 2)
+	_, err := NewFrames(st.Pool).ApplyBatch(ctx, reaction.Actor{User: "df-bob", Device: "pc"}, 7204, []reaction.Item{
+		{ClientReactID: "tf-1", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd},
+		{ClientReactID: "tf-2", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd}})
+	must(t, err)
+
+	page, err := st.Difference(ctx, "alice", 0, 10)
+	must(t, err)
+	var head int64
+	if page.TooFar != nil {
+		for _, c := range page.TooFar.Convs {
+			if c.ConvID == 7204 {
+				head = c.LastServerID
+			}
+		}
+	}
+	if head != 2 {
+		t.Fatalf("page = %+v, want the too_far snapshot with conv 7204 at head 2", page)
+	}
+	rows, err := st.History(ctx, 7204, 0, 50)
+	must(t, err)
+	if len(rows) != 2 || rows[0].ReactionRevision != 2 || fmt.Sprint(rows[0].Reactions) != fmt.Sprint([]chat.Reaction{{User: "df-bob", ReactKey: "like", Count: 2}}) ||
+		rows[1].ReactionRevision != 0 || len(rows[1].Reactions) != 0 {
+		t.Fatalf("history = %+v, want message 1 with bob's 2 likes at rev 2 and message 2 bare", rows)
 	}
 }

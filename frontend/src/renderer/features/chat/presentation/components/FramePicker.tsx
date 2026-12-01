@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
+import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import type { ChatViewReact, ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, hueOf } from '../utils/model';
 import { usePillSeen } from '../hooks/use-pill-seen';
@@ -115,11 +116,11 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
     const r = chip.current.getBoundingClientRect();
     setBurstAt({ nonce: bigNonce, x: r.left + r.width / 2, y: r.top + r.height / 2 });
   }, [bigNonce, drawn]);
-  if (total === 0 && !reacts.failed) return null;
+  if (total === 0 && !reacts.failed && !reacts.sending) return null;
   const end = (nonce: number) => () => (nonce < 0 ? playing.done() : setEnded(nonce));
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
-    <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.failed ? 'failed' : 'confirmed'}>
+    <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.sending ? 'sending' : reacts.failed ? 'failed' : 'confirmed'}>
       {total > 0 && (
         <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
@@ -130,6 +131,8 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
         </button>
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
+      {/* A8: a tap kept from before a restart is being resent; it is not in the database yet and is not counted. */}
+      {reacts.sending && <small className="chat-meta chat-sending" data-testid="react-sending"> sending…</small>}
       {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
       {live?.size === 'big' && burstAt?.nonce === live.nonce && createPortal(
         <span className="chat-react-burst" data-testid="reaction-burst" aria-hidden="true" style={{ left: `${burstAt.x}px`, top: `${burstAt.y}px` }}>
@@ -223,26 +226,31 @@ interface ReactPickerProps {
   /** My most tapped react on the message: the like button shows it, as Zalo PC does. */
   myKey?: string;
   /** One tap; `big` for a long press, which the message author's pill plays big too. */
-  onTap(reactId: string, effect?: 'big'): void;
+  onTap(reactKey: string, effect?: 'big'): void;
   onClear(): void;
   /** A tap was sent from the picker: `small` for a click, `big` for a long press. The row plays it on the pill. */
   onPlayed?(reactKey: string, size: 'small' | 'big'): void;
+  /**
+   * A1: the bubble asked for the bar (hover, right-click or double-click on it). A new number opens it; 0 is "never asked".
+   * Opening plays each choice's hover clip once and sends nothing (A0 → A1).
+   */
+  openSignal?: number;
 }
 
-/** Holding a choice this long sends one tap with the big play (spec §5.5). */
-const LONG_PRESS_MS = 500;
+/** Holding a choice this long sends one tap with the big play (spec §5.5, A3). */
+const LONG_PRESS_MS = REACT_LONG_PRESS_MS;
 /** How long the bar plays out after a long press before it closes; matches `chat-frame-out` in thread.css. */
 const CLOSE_MS = 220;
 
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
- * so taps can follow each other (the engine sums them). Each time it opens, every choice plays its hover clip once. Hovering or focusing a choice loops its hover play on this
+ * so taps can follow each other (the lane sums them). Hovering the bubble, a right-click or a double-click on it opens it too. Each time it opens, every choice plays its hover clip once. Hovering or focusing a choice loops its hover play on this
  * device only; nothing is sent until it is picked. A click sends a tap with a small play on the pill; a held
- * choice grows, and at 500 ms it sends one tap and the big play shows over the pill while the choice keeps growing
+ * choice grows, and at 400 ms it sends one tap and the big play shows over the pill while the choice keeps growing
  * and the bar fades out.
  * Leaving the choice (or a cancelled press) before then sends nothing. A press anywhere outside it, or Escape, closes it.
  */
-export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }: ReactPickerProps) {
+export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, openSignal = 0 }: ReactPickerProps) {
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
   // The choice being held: it grows until the long press fires.
@@ -274,6 +282,17 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
     setLaunch(null);
   };
   useEffect(() => () => { cancelPress(); cancelClosing(); }, []);
+  // A0 → A1 from the bubble: open (once per request), play each choice's hover clip once; nothing is sent.
+  const asked = useRef(openSignal);
+  useEffect(() => {
+    if (openSignal === asked.current) return;
+    asked.current = openSignal;
+    if (disabled || open) return;
+    cancelClosing();
+    setIntro(new Set(list.map((r) => r.id)));
+    setOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSignal]);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
@@ -323,7 +342,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
                   press.current = null;
                   setHolding(null);
                   setPlaying(null);
-                  onTap(r.id, 'big');
+                  onTap(r.key, 'big');
                   onPlayed?.(r.key, 'big');
                   // The bar gives way to the big play: the choice keeps growing as the bar fades (it takes no pointer
                   // meanwhile, so the release's click lands on no choice), then it closes.
@@ -339,7 +358,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed }:
               onPointerUp={cancelPress} onPointerCancel={cancelPress}
               onClick={() => {
                 cancelPress();
-                onTap(r.id);
+                onTap(r.key);
                 onPlayed?.(r.key, 'small');
               }}>
               <ReactionLottie reactKey={r.key} size={24} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}

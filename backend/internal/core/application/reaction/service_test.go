@@ -6,93 +6,98 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
 )
 
-func TestMemoryStoreContract(t *testing.T) {
-	RunStoreContract(t, func(*testing.T) (FrameStore, StoreFixture) {
-		m := NewMemoryStore(map[string]string{ReactLike: "like", ReactHeart: "heart"})
-		return m, m
-	})
+// fakeStore answers a batch with canned results and counts its calls.
+type fakeStore struct {
+	FrameStore
+	calls int
+	res   []reaction.ItemResult
+	err   error
+}
+
+func (f *fakeStore) ApplyBatch(context.Context, reaction.Actor, int64, []reaction.Item) ([]reaction.ItemResult, error) {
+	f.calls++
+	return f.res, f.err
 }
 
 type recorder struct {
-	mu     sync.Mutex
-	events []reaction.Event
+	mu   sync.Mutex
+	runs [][]chat.ReactPush
 }
 
-func (r *recorder) ScheduleEvent(_ context.Context, e reaction.Event) {
+func (r *recorder) ScheduleReact(_ context.Context, rs ...chat.ReactPush) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.events = append(r.events, e)
-}
-
-func newService() (*Service, *MemoryStore, *recorder) {
-	m := NewMemoryStore(map[string]string{ReactLike: "like", ReactHeart: "heart"})
-	m.AddMember(1, "alice")
-	m.AddMember(1, "bob")
-	m.AddMessage(1, 1)
-	rec := &recorder{}
-	return NewService(Deps{Store: m, Events: rec}), m, rec
+	r.runs = append(r.runs, rs)
 }
 
 var alice = reaction.Actor{User: "alice", Device: "phone"}
 
-// TestApplySchedulesFanOutOncePerWrite: every committed event (no-op included) is handed to
-// fan-out once; a replay or a refusal hands nothing.
-func TestApplySchedulesFanOutOncePerWrite(t *testing.T) {
-	s, _, rec := newService()
-	ctx := context.Background()
-	op := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o1", Conv: 1, Seq: 1, ReactID: ReactLike, Delta: 3}
-	for range 2 {
-		if _, err := s.Apply(ctx, alice, op); err != nil {
-			t.Fatal(err)
+func item(id string) reaction.Item {
+	return reaction.Item{ClientReactID: id, ServerID: 1, ReactKey: "like", Op: reaction.OpAdd}
+}
+
+// TestApplyBatchSchedulesFanOutOncePerAppliedItem: one fan-out job per batch, holding only the
+// items that were applied now, in order: a replayed id and a rejected item push nothing.
+func TestApplyBatchSchedulesFanOutOncePerAppliedItem(t *testing.T) {
+	st := &fakeStore{res: []reaction.ItemResult{
+		{ClientReactID: "a", Item: item("a"), Status: reaction.StatusOK, Rev: 1, Pts: map[string]chat.UserPts{"alice": {Pts: 3, PtsCount: 1}}},
+		{ClientReactID: "b", Item: item("b"), Status: reaction.StatusOK, Rev: 1, Replay: true},
+		{ClientReactID: "c", Item: item("c"), Status: reaction.StatusRejected, Code: reaction.CodeLimit},
+		{ClientReactID: "d", Item: item("d"), Status: reaction.StatusOK, Rev: 2},
+	}}
+	rec := &recorder{}
+	s := NewService(Deps{Store: st, Fanout: rec})
+	got, err := s.ApplyBatch(context.Background(), alice, 7, []reaction.Item{item("a"), item("b"), item("c"), item("d")})
+	if err != nil || len(got) != 4 {
+		t.Fatalf("ApplyBatch = %+v, %v", got, err)
+	}
+	if len(rec.runs) != 1 || len(rec.runs[0]) != 2 {
+		t.Fatalf("fan-out runs = %+v, want one job of the 2 applied items", rec.runs)
+	}
+	p := rec.runs[0][0]
+	if p.ConvID != 7 || p.React.ServerID != 1 || p.React.Rev != 1 || p.React.Op == nil || p.React.Op.ClientReactID != "a" ||
+		p.React.Op.User != "alice" || p.React.Op.Device != "phone" || p.React.Op.Op != "add" || p.Pts["alice"].Pts != 3 {
+		t.Fatalf("first push = %+v", p)
+	}
+	if rec.runs[0][1].React.Op.ClientReactID != "d" {
+		t.Fatalf("second push = %+v, want item d", rec.runs[0][1])
+	}
+}
+
+// TestApplyBatchRefusesMalformed: an empty or oversized batch, a bad item or a missing identity is
+// a bad request and never reaches the store.
+func TestApplyBatchRefusesMalformed(t *testing.T) {
+	st := &fakeStore{}
+	s := NewService(Deps{Store: st})
+	big := make([]reaction.Item, reaction.MaxBatch+1)
+	for i := range big {
+		big[i] = item(string(rune('a' + i)))
+	}
+	for name, run := range map[string]func() error{
+		"no items": func() error { _, err := s.ApplyBatch(context.Background(), alice, 7, nil); return err },
+		"13 items": func() error { _, err := s.ApplyBatch(context.Background(), alice, 7, big); return err },
+		"a bad item": func() error {
+			_, err := s.ApplyBatch(context.Background(), alice, 7, []reaction.Item{{ClientReactID: "x"}})
+			return err
+		},
+		"no device": func() error {
+			_, err := s.ApplyBatch(context.Background(), reaction.Actor{User: "a"}, 7, []reaction.Item{item("a")})
+			return err
+		},
+		"no conv": func() error {
+			_, err := s.ApplyBatch(context.Background(), alice, 0, []reaction.Item{item("a")})
+			return err
+		},
+	} {
+		if err := run(); !errors.Is(err, ErrBadRequest) {
+			t.Errorf("%s: err = %v, want ErrBadRequest", name, err)
 		}
 	}
-	empty := reaction.ReactOp{Kind: reaction.OpClear, OpID: "o2", Conv: 1, Seq: 1}
-	if d, _ := s.Apply(ctx, reaction.Actor{User: "bob", Device: "laptop"}, empty); d.Code != reaction.Noop {
-		t.Fatalf("clear with nothing to clear = %s, want NOOP", d.Code)
-	}
-	unknown := reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o3", Conv: 1, Seq: 9, ReactID: ReactLike, Delta: 1}
-	if d, _ := s.Apply(ctx, alice, unknown); d.Code != reaction.UnknownMessage {
-		t.Fatalf("add on a missing message = %s, want UNKNOWN_MESSAGE", d.Code)
-	}
-	if len(rec.events) != 2 || rec.events[0].OpID != "o1" || !rec.events[1].Noop {
-		t.Fatalf("scheduled = %+v, want o1 then bob's no-op clear o2", rec.events)
-	}
-}
-
-func TestApplyRefusesMalformedOps(t *testing.T) {
-	s, _, rec := newService()
-	_, err := s.Apply(context.Background(), alice, reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o1", Conv: 1, Seq: 1, Delta: 1})
-	if !errors.Is(err, ErrBadRequest) || len(rec.events) != 0 {
-		t.Fatalf("add without react: err %v, events %d", err, len(rec.events))
-	}
-	_, err = s.Apply(context.Background(), alice, reaction.ReactOp{Kind: reaction.OpAdd, OpID: "o2", Conv: 1, Seq: 1, ReactID: ReactLike})
-	if !errors.Is(err, ErrBadRequest) {
-		t.Fatalf("add with no taps: err %v", err)
-	}
-}
-
-func TestEventsAfterNeedsMembershipAndPages(t *testing.T) {
-	s, m, _ := newService()
-	ctx := context.Background()
-	for i := int64(2); i <= 5; i++ {
-		m.AddMessage(1, i)
-	}
-	if _, err := s.EventsAfter(ctx, reaction.Actor{User: "mallory", Device: "x"}, 1, 0, 0, 10); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("non-member: err %v, want ErrForbidden", err)
-	}
-	page, err := s.EventsAfter(ctx, alice, 1, 0, 0, 2)
-	if err != nil || len(page.Events) != 2 || !page.HasMore || page.HighWater != 5 {
-		t.Fatalf("first page = %+v err %v, want 2 events, more, high water 5", page, err)
-	}
-	page, _ = s.EventsAfter(ctx, alice, 1, 2, 4, 10)
-	if len(page.Events) != 2 || page.HasMore || page.Events[1].EventSeq != 4 {
-		t.Fatalf("page through 4 = %+v, want events 3 and 4 and no more", page)
-	}
-	page, _ = s.EventsAfter(ctx, alice, 1, 0, 0, 0)
-	if len(page.Events) != 5 {
-		t.Fatalf("limit 0 = %d events, want the default page", len(page.Events))
+	if st.calls != 0 {
+		t.Fatalf("store called %d times for malformed batches", st.calls)
 	}
 }

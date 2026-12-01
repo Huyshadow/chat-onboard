@@ -10,16 +10,18 @@ import (
 	"github.com/google/uuid"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/jackc/pgx/v5"
 )
 
-// DoneOutbox deletes the outbox row once fan-out for (conv, eventSeq) succeeded. Deleting a row
-// that is already gone (the sweeper got there first, or a retry re-ran fan-out) is a no-op. It
-// does not check the lease token: the fast path just delivered the event, so the row is done
-// whoever holds a lease on it.
-func (p *Pool) DoneOutbox(ctx context.Context, convID, eventSeq int64) error {
-	_, err := p.pgx.Exec(ctx, `DELETE FROM outbox WHERE conv_id = $1 AND event_seq = $2`, convID, eventSeq)
+// DoneOutbox deletes the outbox row (conv, serverID, kind, rev) once fan-out for it succeeded
+// (kind is "message", "recall" or "react"; rev is 0 except for a react row). Deleting a row that
+// is already gone (the sweeper got there first, or a retry re-ran fan-out) is a no-op. It does not
+// check the lease token: the fast path just delivered the row, so it is done whoever holds a lease
+// on it.
+func (p *Pool) DoneOutbox(ctx context.Context, convID, serverID int64, kind string, rev int64) error {
+	_, err := p.pgx.Exec(ctx,
+		`DELETE FROM outbox WHERE conv_id = $1 AND server_id = $2 AND kind = $3 AND rev = $4`,
+		convID, serverID, kind, rev)
 	return err
 }
 
@@ -30,13 +32,14 @@ const OutboxLease = 30 * time.Second
 // maxLastError caps the text kept in outbox.last_error so one huge error can't bloat the row.
 const maxLastError = 500
 
-// claimed is one outbox row a sweeper holds a lease on: the message to deliver plus the token
-// that proves the lease at delete time.
+// claimed is one outbox row a sweeper holds a lease on: the message (or, for a react row, the
+// react update) to deliver, the row's key and the token that proves the lease at delete time.
 type claimed struct {
-	msg      chat.Message
-	event    *reaction.Event // set when the row is a react event (MR-1)
-	eventSeq int64
-	token    uuid.UUID
+	msg   chat.Message
+	react *chat.ReactPush // set when the row is a react row
+	kind  string
+	rev   int64
+	token uuid.UUID
 }
 
 // ClaimStale is the sweeper's unit of work. It:
@@ -61,50 +64,40 @@ type claimed struct {
 // Returns how many rows were delivered and deleted by this call.
 func (p *Pool) ClaimStale(ctx context.Context, olderThan time.Duration, limit int, fn func(chat.Message) error) (int, error) {
 	return p.ClaimOutbox(ctx, olderThan, limit, func(o appdelivery.Outboxed) error {
-		if o.Event != nil {
+		if o.React != nil {
 			return errNotAMessage
 		}
 		return fn(o.Msg)
 	})
 }
 
-// errNotAMessage backs off a frame event's row when a message-only caller claimed it: never
-// delivered as the message it is about, never dropped.
-var errNotAMessage = errors.New("outbox row is a frame event; ClaimOutbox delivers it")
+// errNotAMessage backs off a react row when a message-only caller claimed it: never delivered as
+// the message it is about, never dropped.
+var errNotAMessage = errors.New("outbox row is a react update; ClaimOutbox delivers it")
 
-// ClaimOutbox is ClaimStale for every kind of row (RF-1): each claimed row comes back as the
-// message it created or, for a frame change, as its observation event, looked up by the row's
-// own (conv_id, event_seq). The lease, token and back-off rules are ClaimStale's.
+// ClaimOutbox is ClaimStale for every kind of row: each claimed row comes back as the message or
+// recall it stands for or, for a react row, as the react update at its rev with the message's full
+// reaction set and the tap. Each carries the members' ORIGINAL pts. The lease, token and back-off
+// rules are ClaimStale's.
 func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit int, fn func(appdelivery.Outboxed) error) (int, error) {
 	rows, err := p.pgx.Query(ctx,
 		`WITH claimed AS (
 		     UPDATE outbox
 		        SET locked_until = clock_timestamp() + make_interval(secs => $3),
 		            lock_token   = gen_random_uuid()
-		      WHERE (conv_id, event_seq) IN (
-		            SELECT conv_id, event_seq FROM outbox
+		      WHERE (conv_id, server_id, kind, rev) IN (
+		            SELECT conv_id, server_id, kind, rev FROM outbox
 		             WHERE created_at < now() - make_interval(secs => $1)
 		               AND next_try <= now()
 		               AND (locked_until IS NULL OR locked_until < now())
 		             ORDER BY next_try
 		             LIMIT $2
 		               FOR UPDATE SKIP LOCKED)
-		  RETURNING conv_id, server_id, event_seq, lock_token, next_try)
-		 SELECT `+msgColumns+`, c.event_seq, c.lock_token,
-		        COALESCE(e.ev_kind, ''), COALESCE(e.ev_user, ''), COALESCE(e.ev_device, ''),
-		        COALESCE(e.ev_op, ''), COALESCE(e.ev_react, ''), COALESCE(e.ev_key, ''), COALESCE(e.ev_count, 0),
-		        COALESCE(e.ev_delta, 0), COALESCE(e.ev_rev, 0), COALESCE(e.ev_noop, false), COALESCE(e.ev_effect, '')
+		  RETURNING conv_id, server_id, kind AS okind, rev AS orev, lock_token, next_try)
+		 SELECT `+msgColumns+`, c.okind, c.orev, c.lock_token
 		   FROM claimed c
 		   JOIN messages USING (conv_id, server_id)
-		   -- The row's own event (RF-1): a frame change is delivered as it, not as the message. Its
-		   -- columns are renamed so they can't collide with the unqualified msgColumns.
-		   LEFT JOIN LATERAL (SELECT o.kind AS ev_kind, o.actor_user AS ev_user, o.actor_device AS ev_device,
-		                             o.client_event_id AS ev_op, o.react_id::text AS ev_react,
-		                             o.react_key AS ev_key, o.count AS ev_count, o.delta AS ev_delta,
-		                             o.reaction_revision AS ev_rev, o.is_noop AS ev_noop, o.effect AS ev_effect
-		                        FROM observation_events o
-		                       WHERE o.conv_id = c.conv_id AND o.event_seq = c.event_seq) e ON true
-		  ORDER BY c.next_try, conv_id, c.event_seq`,
+		  ORDER BY c.next_try, conv_id, c.server_id, c.orev`,
 		olderThan.Seconds(), limit, OutboxLease.Seconds())
 	if err != nil {
 		return 0, err
@@ -112,39 +105,41 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 	batch, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (claimed, error) {
 		var c claimed
 		var err error
-		var e reaction.Event
-		c.msg, err = scanMessageWith(r, &c.eventSeq, &c.token,
-			&e.Kind, &e.ActorUser, &e.ActorDevice, &e.OpID, &e.ReactID, &e.ReactKey, &e.Count, &e.Delta, &e.Revision, &e.Noop, &e.Effect)
-		// fan-out clears the row by (conv, event_seq), so the message must carry the row's own
-		// event_seq, not one derived from its seq.
-		c.msg.EventSeq = c.eventSeq
-		if reaction.IsReaction(e.Kind) {
-			e.Conv, e.EventSeq, e.MessageSeq = c.msg.ConvID, c.eventSeq, c.msg.ServerID
-			c.event = &e
-		}
+		c.msg, err = scanMessageWith(r, &c.kind, &c.rev, &c.token)
 		return c, err
 	})
 	if err != nil {
 		return 0, err
 	}
-	// The messages' per-user pts (v1, spec §6.1): user_updates by (conv_id, server_id, kind), the
-	// same rows the commits wrote, so a redelivery carries each member's ORIGINAL pts and the CS and
-	// the client can drop it as already seen. One read for the whole batch. A frame event has none:
-	// it is not in the log.
-	var keys []updateKey
-	for _, c := range batch {
-		if c.event == nil {
-			keys = append(keys, updateKey{c.msg.ConvID, c.msg.ServerID, updateKindOf(c.msg.Kind)})
-		}
+	// The members' per-user pts (v1, spec §6.1): user_updates by (conv_id, server_id, kind, rev),
+	// the same rows the commits wrote, so a redelivery carries each member's ORIGINAL pts and the
+	// CS and the client can drop it as already seen. One read for the whole batch.
+	keys := make([]updateKey, len(batch))
+	for i, c := range batch {
+		keys[i] = updateKey{c.msg.ConvID, c.msg.ServerID, c.kind, c.rev}
 	}
 	pts, err := writtenUpdatesMany(ctx, p.pgx, keys)
 	if err != nil {
 		return 0, err
 	}
+	var refs []reactRef
+	for _, c := range batch {
+		if c.kind == UpdateReact {
+			refs = append(refs, reactRef{c.msg.ConvID, c.msg.ServerID, c.rev})
+		}
+	}
+	payloads, err := reactPayloads(ctx, p.pgx, refs)
+	if err != nil {
+		return 0, err
+	}
 	for i := range batch {
-		if batch[i].event == nil {
-			m := &batch[i].msg
-			m.Pts = pts[updateKey{m.ConvID, m.ServerID, updateKindOf(m.Kind)}]
+		c := &batch[i]
+		got := pts[updateKey{c.msg.ConvID, c.msg.ServerID, c.kind, c.rev}]
+		if c.kind == UpdateReact {
+			c.react = &chat.ReactPush{ConvID: c.msg.ConvID, Pts: got,
+				React: payloads[reactRef{c.msg.ConvID, c.msg.ServerID, c.rev}]}
+		} else {
+			c.msg.Pts = got
 		}
 	}
 	return p.deliverClaimed(ctx, batch, fn)
@@ -154,7 +149,7 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 func (p *Pool) deliverClaimed(ctx context.Context, batch []claimed, fn func(appdelivery.Outboxed) error) (int, error) {
 	done := 0
 	for _, c := range batch {
-		if ferr := fn(appdelivery.Outboxed{Msg: c.msg, Event: c.event}); ferr != nil {
+		if ferr := fn(appdelivery.Outboxed{Msg: c.msg, React: c.react}); ferr != nil {
 			// Back off this row (1s, 2s, … capped at 30s, plus up to 1s of jitter so rows that
 			// failed together don't all come due together) so it can't hog the head of every
 			// sweep while newer rows wait (review 2, finding #7). The lease is dropped so the
@@ -170,19 +165,19 @@ func (p *Pool) deliverClaimed(ctx context.Context, batch []claimed, fn func(appd
 				msg = msg[:end]
 			}
 			if _, err := p.pgx.Exec(ctx,
-				`UPDATE outbox SET attempts = attempts + 1, last_error = $4,
+				`UPDATE outbox SET attempts = attempts + 1, last_error = $6,
 				        locked_until = NULL, lock_token = NULL,
 				        next_try = clock_timestamp() + make_interval(secs => LEAST(attempts + 1, 30))
 				                   + random() * interval '1 second'
-				  WHERE conv_id = $1 AND event_seq = $2 AND lock_token = $3`,
-				c.msg.ConvID, c.eventSeq, c.token, msg); err != nil {
+				  WHERE conv_id = $1 AND server_id = $2 AND kind = $3 AND rev = $4 AND lock_token = $5`,
+				c.msg.ConvID, c.msg.ServerID, c.kind, c.rev, c.token, msg); err != nil {
 				return done, err
 			}
 			continue
 		}
 		tag, err := p.pgx.Exec(ctx,
-			`DELETE FROM outbox WHERE conv_id = $1 AND event_seq = $2 AND lock_token = $3`,
-			c.msg.ConvID, c.eventSeq, c.token)
+			`DELETE FROM outbox WHERE conv_id = $1 AND server_id = $2 AND kind = $3 AND rev = $4 AND lock_token = $5`,
+			c.msg.ConvID, c.msg.ServerID, c.kind, c.rev, c.token)
 		if err != nil {
 			return done, err
 		}
@@ -191,23 +186,27 @@ func (p *Pool) deliverClaimed(ctx context.Context, batch []claimed, fn func(appd
 	return done, nil
 }
 
-// OutboxKey names one outbox row.
-type OutboxKey struct{ ConvID, EventSeq int64 }
+// OutboxRow names one outbox row: (conv_id, server_id, kind, rev).
+type OutboxRow struct {
+	ConvID, ServerID int64
+	Kind             string
+	Rev              int64
+}
 
 // DeleteOutbox removes completed rows in one statement, after fan-out succeeds (OutboxBatcher
 // batches the calls). Rows already gone are skipped, so a retry is harmless.
-func (p *Pool) DeleteOutbox(ctx context.Context, keys []OutboxKey) error {
+func (p *Pool) DeleteOutbox(ctx context.Context, keys []OutboxRow) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	convs := make([]int64, len(keys))
-	evs := make([]int64, len(keys))
+	convs, ids, kinds, revs := make([]int64, len(keys)), make([]int64, len(keys)), make([]string, len(keys)), make([]int64, len(keys))
 	for i, k := range keys {
-		convs[i], evs[i] = k.ConvID, k.EventSeq
+		convs[i], ids[i], kinds[i], revs[i] = k.ConvID, k.ServerID, k.Kind, k.Rev
 	}
 	_, err := p.pgx.Exec(ctx,
-		`DELETE FROM outbox o USING unnest($1::bigint[], $2::bigint[]) AS k(conv_id, event_seq)
-		  WHERE o.conv_id = k.conv_id AND o.event_seq = k.event_seq`, convs, evs)
+		`DELETE FROM outbox o USING unnest($1::bigint[], $2::bigint[], $3::text[], $4::bigint[]) AS k(conv_id, server_id, kind, rev)
+		  WHERE o.conv_id = k.conv_id AND o.server_id = k.server_id AND o.kind = k.kind AND o.rev = k.rev`,
+		convs, ids, kinds, revs)
 	return err
 }
 
@@ -223,7 +222,7 @@ func (p *Pool) OutboxSize(ctx context.Context) (int64, error) {
 // bounded; failed cleanup leaves the durable rows for the sweeper, so no delivery is lost.
 type OutboxBatcher struct {
 	p      *Pool
-	queue  chan OutboxKey
+	queue  chan OutboxRow
 	stop   chan struct{}
 	done   chan struct{}
 	mu     sync.RWMutex
@@ -233,7 +232,7 @@ type OutboxBatcher struct {
 // NewOutboxBatcher starts one worker with a 1024-hint queue and 128-hint steady-state batch;
 // a full queue falls back to the original synchronous delete rather than growing memory.
 func NewOutboxBatcher(p *Pool) *OutboxBatcher {
-	b := &OutboxBatcher{p: p, queue: make(chan OutboxKey, 1024), stop: make(chan struct{}), done: make(chan struct{})}
+	b := &OutboxBatcher{p: p, queue: make(chan OutboxRow, 1024), stop: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
@@ -244,7 +243,7 @@ func NewOutboxBatcher(p *Pool) *OutboxBatcher {
 
 // Enqueue accepts a completion only after fan-out succeeded. A cancelled caller or closed
 // worker cannot discard a durable row; the caller reports the error and recovery still works.
-func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, eventSeq int64) error {
+func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, serverID int64, kind string, rev int64) error {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.closed {
@@ -254,10 +253,10 @@ func (b *OutboxBatcher) Enqueue(ctx context.Context, conv, eventSeq int64) error
 		return err
 	}
 	select {
-	case b.queue <- OutboxKey{ConvID: conv, EventSeq: eventSeq}:
+	case b.queue <- OutboxRow{ConvID: conv, ServerID: serverID, Kind: kind, Rev: rev}:
 		return nil
 	default:
-		return b.p.DoneOutbox(ctx, conv, eventSeq)
+		return b.p.DoneOutbox(ctx, conv, serverID, kind, rev)
 	}
 }
 
@@ -275,7 +274,7 @@ func (b *OutboxBatcher) Close() {
 // run flushes every 10ms or 128 hints. Shutdown gathers the bounded remainder into one query.
 func (b *OutboxBatcher) run(ticks <-chan time.Time) {
 	defer close(b.done)
-	batch := make([]OutboxKey, 0, 128)
+	batch := make([]OutboxRow, 0, 128)
 	for {
 		select {
 		case key := <-b.queue:
@@ -303,7 +302,7 @@ func (b *OutboxBatcher) run(ticks <-chan time.Time) {
 
 // flush deletes only successful delivery keys. One failed batch needs no in-memory retry:
 // its rows stay in Postgres and the ordinary sweeper will deliver and clear them again.
-func (b *OutboxBatcher) flush(batch []OutboxKey) {
+func (b *OutboxBatcher) flush(batch []OutboxRow) {
 	if len(batch) == 0 {
 		return
 	}

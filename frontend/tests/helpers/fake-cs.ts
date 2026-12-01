@@ -4,8 +4,8 @@ import { encodeFrame, FrameDecoder, FrameType } from '../../src/chat/adapters/se
 import { messageFromWire, updateFromWire } from '../../src/chat/adapters/server/engine';
 import type { DifferencePort } from '../../src/chat/application/chat-engine';
 import type { HistoryPageIn } from '../../src/chat/application/history-sync';
-import { PROTOCOL_VERSION, type AckItem, type WireUpdate } from '../../src/chat/adapters/server/protocol';
-import { BATCH_MAX } from '../../src/shared/limits';
+import { PROTOCOL_VERSION, type AckItem, type ReactAckBatch, type WireUpdate } from '../../src/chat/adapters/server/protocol';
+import { BATCH_MAX, REACT_BATCH_MAX } from '../../src/shared/limits';
 import { listen } from './listen';
 import { sendItemsOf, type SendItem } from './send-batch';
 
@@ -36,6 +36,8 @@ type WireAttachment = { media_id: string; name: string; size: number; mime: stri
 /** ts: the message's server time (epoch ms); without it ts = seq. */
 type FakeMessage = { seq: number; body: string; id?: string; sender?: string; senderDevice?: string; ts?: number; attachment?: WireAttachment };
 
+type ReactAckItem = NonNullable<ReactAckBatch['items']>[number];
+
 /** media: the HELLO_OK media URL. record: the media service's own record, which a SEND's attachment is filled from (ZL-M3 decision 9).
  * clock: the server's time for live ACK/MSG_BATCH ts, as backend stamps them (epoch ms); without it ts = seq. */
 export function fakeServer(
@@ -60,7 +62,7 @@ export function fakeServer(
   } = {},
 ) {
   const liveTs = (seq: number) => (opts.clock ? opts.clock() : seq);
-  const failNext = new Set<'difference' | 'send'>();
+  const failNext = new Set<'difference' | 'send' | 'react'>();
   const sockets = new Set<net.Socket>();
   /** Every frame a client sent. `user`: who the socket said it was in HELLO (absent for the HELLO itself); `asks`: how many
    * GET /difference calls that user had made by then, so a test can order a frame against the user's getDifference. */
@@ -93,11 +95,22 @@ export function fakeServer(
   };
   const who = new Map<net.Socket, { user: string; device: string }>();
   let httpBase: string | null = null;
+  // Reactions: each message's counts per user and react with its rev, the verdicts by (user, device, client_react_id),
+  // and the recalled messages.
+  type ReactSet = { rev: number; counts: Map<string, Map<string, number>> };
+  const reactSets = new Map<string, ReactSet>();
+  const reactVerdicts = new Map<string, ReactAckItem>();
+  const recalled = new Set<string>();
+  const reactRows = (set: ReactSet) =>
+    [...set.counts].flatMap(([user_id, byKey]) => [...byKey].map(([react_key, count]) => ({ user_id, react_key, count: String(count) })));
   const wire = (conv: number, m: FakeMessage, ts = m.ts ?? m.seq) => ({
     conv_id: conv, server_id: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts,
     ...(m.senderDevice && { sender_device: m.senderDevice }),
     ...(m.id && { client_msg_id: m.id }),
     ...(m.attachment && { attachment: m.attachment }),
+    ...(reactSets.has(`${conv}/${m.seq}`) && {
+      reactions: reactRows(reactSets.get(`${conv}/${m.seq}`)!), reaction_revision: String(reactSets.get(`${conv}/${m.seq}`)!.rev),
+    }),
   });
   // The update log: the preloaded history first (by conversation, then seq), then every new message.
   const log: WireUpdate[] = [];
@@ -151,7 +164,7 @@ export function fakeServer(
   const historyPage = (conv: number, before?: number): HistoryPageIn => {
     historyAsked.push([conv, before]);
     const rows = [...(history.get(conv) ?? [])].sort((a, b) => a.seq - b.seq).filter((m) => before === undefined || m.seq < before).slice(-50);
-    return { messages: rows.map((m) => messageFromWire(wire(conv, m), conv)), reactions: [], receipts: [] };
+    return { messages: rows.map((m) => messageFromWire(wire(conv, m), conv)), receipts: [] };
   };
 
   /** One getDifference page in the wire shape (GET /difference). */
@@ -292,6 +305,64 @@ export function fakeServer(
         if (f.type === FrameType.Send || f.type === FrameType.Ack) {
           reply(FrameType.Error, { code: 'bad_request', message: 'frame removed in protocol v6' });
         }
+        if (f.type === FrameType.React) {
+          const conv = p.conv_id as number;
+          const items = p.items as { client_react_id: string; op: 'add' | 'clear'; server_id: number; react_key?: string; effect?: 'big' }[];
+          if (!Number.isSafeInteger(conv) || conv < 1 || !Array.isArray(items) || items.length < 1 || items.length > REACT_BATCH_MAX) {
+            reply(FrameType.Error, { code: 'bad_request', message: 'bad REACT' });
+            continue;
+          }
+          if (failNext.delete('react')) {
+            reply(FrameType.ReactAckBatch, { conv_id: conv, status: 'retry' });
+            continue;
+          }
+          const updates: WireUpdate[] = [];
+          const verdicts: ReactAckItem[] = [];
+          for (const item of items) {
+            const id = `${actor.user}/${actor.device}/${item.client_react_id}`;
+            const seen = reactVerdicts.get(id);
+            if (seen) {
+              verdicts.push(seen);
+              continue;
+            }
+            const mk = `${conv}/${item.server_id}`;
+            const stored = (history.get(conv) ?? []).some((m) => m.seq === item.server_id);
+            const set = reactSets.get(mk) ?? { rev: 0, counts: new Map() };
+            const mine = set.counts.get(actor.user) ?? new Map<string, number>();
+            let verdict: ReactAckItem;
+            if (!stored || recalled.has(mk)) verdict = { client_react_id: item.client_react_id, status: 'rejected', code: 'unknown_message' };
+            else if (item.op === 'clear' && mine.size === 0) verdict = { client_react_id: item.client_react_id, status: 'rejected', code: 'nothing_to_clear' };
+            else if (item.op === 'add' && !item.react_key) verdict = { client_react_id: item.client_react_id, status: 'rejected', code: 'unknown_react' };
+            else {
+              if (item.op === 'add') mine.set(item.react_key!, (mine.get(item.react_key!) ?? 0) + 1);
+              else mine.clear();
+              if (mine.size > 0) set.counts.set(actor.user, mine);
+              else set.counts.delete(actor.user);
+              set.rev++;
+              reactSets.set(mk, set);
+              const update: WireUpdate = {
+                pts: log.length + 1, pts_count: 1, kind: 'react', conv_id: conv, server_id: item.server_id,
+                react: {
+                  server_id: item.server_id, rev: set.rev, rows: reactRows(set),
+                  op: {
+                    user: actor.user, device: actor.device, client_react_id: item.client_react_id, op: item.op, rev: set.rev,
+                    ...(item.react_key && { react_key: item.react_key }), ...(item.effect && { effect: item.effect }),
+                  },
+                },
+              };
+              log.push(update);
+              updates.push(update);
+              verdict = { client_react_id: item.client_react_id, status: 'ok', rev: set.rev, pts: update.pts, pts_count: 1 };
+            }
+            reactVerdicts.set(id, verdict);
+            verdicts.push(verdict);
+          }
+          if (!swallowFor.has(actor.user)) reply(FrameType.ReactAckBatch, { conv_id: conv, items: verdicts });
+          if (opts.fanout && updates.length) {
+            for (const peer of sockets) if (who.has(peer)) pushTo(peer, encodeFrame(FrameType.MsgBatch, { updates }));
+          }
+          continue;
+        }
         if (f.type !== FrameType.SendBatch) continue;
 
         const conv = p.conv_id as number;
@@ -377,7 +448,7 @@ export function fakeServer(
       for (const [s, w] of who) if (w.user === user) s.destroy();
     },
     online(user: string) { offlineUsers.delete(user); },
-    /** Test hook: `user`'s batches are written but their ACK_BATCH never arrives, until `swallowAcks(user, false)`. */
+    /** Test hook: `user`'s SEND and REACT batches are written but their ack never arrives, until `swallowAcks(user, false)`. */
     swallowAcks(user: string, on = true) { if (on) swallowFor.add(user); else swallowFor.delete(user); },
     /** How many SEND_BATCH frames the send limiter refused (with `sendRate`). */
     get rateLimited() { return rateLimited; },
@@ -385,6 +456,22 @@ export function fakeServer(
     get batches() {
       return received.filter((f) => f.type === FrameType.SendBatch).map((f) => (f.payload.items as SendItem[]).map((i) => i.client_msg_id));
     },
+    /** The REACT frames as they arrived: each one's client_react_ids, in item order. */
+    get reactBatches() {
+      return received.filter((f) => f.type === FrameType.React).map((f) => (f.payload.items as { client_react_id: string }[]).map((i) => i.client_react_id));
+    },
+    /** The REACT frames with who sent them and how many GET /difference calls that user had made by then. */
+    get reactFrames() {
+      return received.filter((f) => f.type === FrameType.React)
+        .map((f) => ({ user: f.user, asks: f.asks ?? 0, items: f.payload.items as { client_react_id: string; server_id: number; op: string; react_key?: string; effect?: string }[] }));
+    },
+    /** The reaction set the server holds for a message: its rev and every member's count per react. */
+    reactions(conv: number, seq: number) {
+      const set = reactSets.get(`${conv}/${seq}`);
+      return { rev: set?.rev ?? 0, rows: set ? reactRows(set).map((r) => ({ user: r.user_id, key: r.react_key, count: Number(r.count) })) : [] };
+    },
+    /** Test hook: the message is recalled for good, so every later tap on it is rejected `unknown_message`. */
+    recall(conv: number, seq: number) { recalled.add(`${conv}/${seq}`); },
     /** The messages the server holds for a conversation, oldest first. */
     stored(conv: number) { return [...(history.get(conv) ?? [])].sort((a, b) => a.seq - b.seq); },
     /** Every connected socket's HELLO identity. */

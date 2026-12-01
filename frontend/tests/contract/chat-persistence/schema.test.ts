@@ -84,6 +84,33 @@ async function v5Profile(factory: IDBFactory, name: string): Promise<void> {
   db.close();
 }
 
+// Literal shipped v7 layout (v1/3): messageReacts is keyed by [convId, seq, userId, reactKey] and carries a rev per row.
+// v8 wipes it: a message's reactions are one full set at the message's reactionRev (spec §8.8).
+async function v7Profile(factory: IDBFactory, name: string): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = factory.open(name, 7);
+    req.onupgradeneeded = () => {
+      const messages = req.result.createObjectStore('messages', { keyPath: ['sender', 'senderDeviceId', 'clientMsgId'] });
+      messages.createIndex('byServer', ['convId', 'serverId'], { unique: true });
+      messages.createIndex('unsent', ['status', 'clientMsgId']);
+      for (const [store, keyPath] of [
+        ['convs', 'convId'], ['meta', 'k'], ['conversations', 'convId'], ['reacts', 'reactId'], ['messageReacts', ['convId', 'seq', 'userId', 'reactKey']],
+        ['members', ['convId', 'userId']], ['accountStore', 'userId'], ['convState', 'convId'], ['convReceipts', ['convId', 'userId']],
+      ] as const) req.result.createObjectStore(store, { keyPath: keyPath as string | string[] });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const tx = db.transaction(['messages', 'convs', 'messageReacts', 'accountStore', 'convState'], 'readwrite');
+  tx.objectStore('messages').put({ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'alice', senderDeviceId: '', clientMsgId: '~1:1', status: 'sent', body: 'history', ts: 100, reactionRev: 4 });
+  tx.objectStore('convs').put({ convId: 1, cursor: 1, lastSeq: 1 });
+  tx.objectStore('messageReacts').put({ convId: 1, seq: 1, userId: 'tom', reactKey: 'heart', count: 2, rev: 4 });
+  tx.objectStore('accountStore').put({ userId: 'bob', deviceId: 'd1', pts: 5, serverOffset: 0 });
+  tx.objectStore('convState').put({ convId: 1, syncedId: 1, historyFrom: null });
+  await committed(tx);
+  db.close();
+}
+
 function openDb(factory: IDBFactory, name = 'x'): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = factory.open(name, CHAT_DB_VERSION);
@@ -100,10 +127,10 @@ describe('chat IndexedDB schema', () => {
 
   it('creates the ten stores with their key paths', async () => {
     const db = await openDb(new IDBFactory());
-    expect(CHAT_DB_VERSION).toBe(7);
+    expect(CHAT_DB_VERSION).toBe(8);
     expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'reacts']);
     const tx = db.transaction(['messages', 'convs', 'meta', 'conversations', 'reacts', 'messageReacts', 'members', 'accountStore', 'convState', 'convReceipts']);
-    expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'seq', 'userId', 'reactKey']);
+    expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'serverId', 'userId', 'reactKey']);
     expect(tx.objectStore('members').keyPath).toEqual(['convId', 'userId']);
     expect(tx.objectStore('conversations').keyPath).toBe('convId');
     expect(tx.objectStore('reacts').keyPath).toBe('reactId');
@@ -142,7 +169,7 @@ describe('chat IndexedDB schema', () => {
     db.close();
   });
 
-  it.each([['v1', v1Profile, 1], ['v3', v3Profile, 3], ['v5', v5Profile, 5]] as const)('wipes a real %s profile: every store is recreated empty at the current version', async (_name, make, version) => {
+  it.each([['v1', v1Profile, 1], ['v3', v3Profile, 3], ['v5', v5Profile, 5], ['v7', v7Profile, 7]] as const)('wipes a real %s profile: every store is recreated empty at the current version', async (_name, make, version) => {
     const factory = new IDBFactory();
     await make(factory, 'chat-old');
     // The old data really is there before the open.

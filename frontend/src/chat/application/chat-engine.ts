@@ -1,15 +1,18 @@
-import type { ConvState, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ConvState, ReactAckItem, ReactEvent, ReactSaved, ReactTap, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
 import type { SendQueueRow, SendState } from './send-queue';
+import type { ReactsSaved } from './react-apply';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
   | { type: 'sendBatch'; convId: number; items: SendQueueRow[] }
   | { type: 'read'; convId: number; upTo: number }
   // One frame for many chats (at most DELIVERED_MAX_CHATS).
-  | { type: 'delivered'; items: { convId: number; upTo: number }[] };
+  | { type: 'delivered'; items: { convId: number; upTo: number }[] }
+  // v1/4: the Page's REACT batch, relayed unchanged (≤ 12 taps of one chat, tap order, the same ids on a resend).
+  | { type: 'react'; convId: number; items: ReactTap[] };
 
 /** One member's progress in a conversation (ZL-M4): every message up to deliveredId is on a device of theirs, up to readId read at readAt (ms, null: never said). */
 export interface Receipt {
@@ -41,6 +44,8 @@ export type ChatEvent =
   // v7: where my READ landed in my own log; pts 0 means nothing moved.
   | { type: 'readAck'; convId: number; upTo: number; pts: number; ptsCount: number }
   | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
+  // v1/4: the answer to my REACT batch, relayed unchanged to the Page's lane. It saves nothing (D1, R5).
+  | { type: 'reactAck'; convId: number; items: ReactAckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
   // v5: pushed updates of my log, in pts order (MSG_BATCH).
   | { type: 'msgBatch'; updates: Update[] }
   // v5: the server dropped pushes up to pts that it could not write; call getDifference from my own pts.
@@ -116,7 +121,7 @@ export interface ChatEngineDeps {
   random?: () => number;
   now?(): number;
   /** One inbound page in ONE transaction: messages, synced_id, pts, the view columns and my read id. Must be idempotent. */
-  applyUpdates(page: SyncPage): Promise<void>;
+  applyUpdates(page: SyncPage): Promise<ReactSaved[] | void>;
   /** The getDifference client of the current connection; null while no HELLO_OK has named the HTTP base. */
   difference(): DifferencePort | null;
   /** HELLO_OK's server clock minus the device clock (F3), into account_store. */
@@ -129,6 +134,10 @@ export interface ChatEngineDeps {
   sessionEnded?(): void;
   /** The updates of a page that was just saved (the react path learns conversations and counts from them). */
   received?(updates: Update[]): void;
+  /** A page committed new reaction sets (§8.8): the Page removes the +1 of the taps in them (D1). After the commit, before `changed`. */
+  reactsSaved?(saved: ReactsSaved[]): void;
+  /** v1/4: what else the Page's reaction lane hears: a REACT batch's ACK, a getDifference loop that ended caught up, my message's server_id. */
+  react?(event: Extract<ReactEvent, { type: 'ack' | 'caughtUp' | 'messageAcked' }>): void;
   /** too_far (F6, D2) was saved and a new getDifference loop runs from its pts: the cleared chats reload 50 per page. */
   tooFar?(applied: TooFarApplied): void;
 }
@@ -167,6 +176,11 @@ export interface ChatEngine {
   /** Puts a failed message back in its queue: an attachment with no media id uploads again, anything else resends. */
   retry(clientMsgId: string): boolean;
   recordAttachmentHash(clientMsgId: string, sha256: string): Promise<boolean>;
+  /**
+   * v1/4: sends the Page's REACT batch as it is. False when the socket is not up: the lane's 10 s timer resends it with the
+   * same ids. The engine keeps nothing of it (pending_reacts is the Page's, §8.5).
+   */
+  sendReacts(convId: number, items: ReactTap[]): boolean;
   markRead(convId: number): number;
   /** The others' receipts in this conversation, null until the server has said (getDifference pages, RECEIPT frames). */
   receipts(convId: number): PeerReceipts | null;

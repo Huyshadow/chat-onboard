@@ -1,9 +1,9 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReact, chatClearReacts, chatMarkReactionPlayed, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatMarkReactionPlayed, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
-import type { chatChanged, chatMessageReacts, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
+import type { chatChanged, chatReactEvent, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
 
 export type Unsubscribe = () => void;
 
@@ -41,8 +41,8 @@ export interface DesktopApi {
     receipts(convId: number): Promise<ResultOf<typeof chatReceipts>>;
     /** History paging (G7): the chat process loads a page from the server into the local database. */
     history(req: RequestIn<typeof chatHistory>): Promise<ResultOf<typeof chatHistory>>;
-    react(req: RequestIn<typeof chatReact>): Promise<ResultOf<typeof chatReact>>;
-    clearReacts(req: RequestIn<typeof chatClearReacts>): Promise<ResultOf<typeof chatClearReacts>>;
+    /** One REACT batch of the Page's sender lane (spec 6.5); its answer comes back as a `reactEvent`. */
+    reactBatch(req: RequestIn<typeof chatReactBatch>): Promise<ResultOf<typeof chatReactBatch>>;
     /** My message's pill was seen and its unplayed tap played (spec 5.6). */
     markReactionPlayed(req: RequestIn<typeof chatMarkReactionPlayed>): Promise<ResultOf<typeof chatMarkReactionPlayed>>;
     attach(req: RequestIn<typeof chatAttach>): Promise<ResultOf<typeof chatAttach>>;
@@ -53,6 +53,6 @@ export interface DesktopApi {
     onUploadProgress(listener: (event: PayloadOf<typeof chatUploadProgress>) => void): Unsubscribe;
     onStatus(listener: (status: PayloadOf<typeof chatStatusChanged>) => void): Unsubscribe;
     onChanged(listener: (event: PayloadOf<typeof chatChanged>) => void): Unsubscribe;
-    onMessageReacts(listener: (event: PayloadOf<typeof chatMessageReacts>) => void): Unsubscribe;
+    onReactEvent(listener: (event: PayloadOf<typeof chatReactEvent>) => void): Unsubscribe;
   };
 }

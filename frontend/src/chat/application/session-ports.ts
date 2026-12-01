@@ -1,5 +1,4 @@
-import type { FrameEngine } from './frames';
-import type { OutboxAttachment } from '@shared/domain/chat-domain';
+import type { OutboxAttachment, ReactTap } from '@shared/domain/chat-domain';
 import type { ChatEngine, PeerReceipts } from './chat-engine';
 
 export interface SessionIdentity {
@@ -23,17 +22,17 @@ export type SessionCommand =
   | { op: 'history'; convId: number; older: boolean; beforeSeq?: number }
   | { op: 'discard'; clientMsgId: string }
   | { op: 'retry'; clientMsgId: string }
-  | { op: 'react'; convId: number; seq: number; reactId: string; effect?: 'big' }
-  | { op: 'clearReacts'; convId: number; seq: number }
+  /** v1/4: the Page's REACT batch (≤ 12 taps of one chat, tap order); the engine relays it as it is. */
+  | { op: 'reactBatch'; convId: number; items: ReactTap[] }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { reacted: boolean } | { played: boolean } | { loaded: number; more: boolean };
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { played: boolean } | { loaded: number; more: boolean };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
-  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit'>;
-  /** Multi-react (MR-1): tap a react on a message, clear my reacts on it, read what each message shows. */
-  frames?: Pick<FrameEngine, 'tap' | 'clear' | 'reactsOf' | 'restore' | 'markPlayed'>;
+  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit' | 'sendReacts'>;
+  /** The author's pill played an unplayed tap through `rev` (spec 5.6): the device keeps it. A store with no reactions does nothing. */
+  markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
   connected(): boolean;
   mediaAvailable(): boolean;
   inspectAttachment(file: SelectedAttachment): Promise<OutboxAttachment | null>;

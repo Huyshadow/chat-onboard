@@ -156,7 +156,7 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
     const heads = [{ convId: 1, lastServerId: 60, readId: 58 }];
     const t = tooFarSession(heads);
     const rows = Array.from({ length: 50 }, (_, i) => ({ convId: 1, serverId: 11 + i, serverMsgId: `s${11 + i}`, sender: 'alice', body: `m${11 + i}`, ts: 11 + i }));
-    t.difference.historyPages.push({ messages: rows, reactions: [], receipts: [] });
+    t.difference.historyPages.push({ messages: rows, receipts: [] });
     const resources = await t.opener(IDENTITY, () => true);
     resources.start();
     t.client().onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
@@ -189,7 +189,7 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
     const asked: number[] = [];
     const t = tooFarSession(heads, async (convId) => {
       asked.push(convId);
-      return { messages: [], reactions: [], receipts: [] };
+      return { messages: [], receipts: [] };
     });
     const resources = await t.opener(IDENTITY, () => true);
     resources.start();
@@ -210,7 +210,7 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
     const asked: number[] = [];
     const t = tooFarSession(heads, async (convId) => {
       asked.push(convId);
-      return { messages: [], reactions: [], receipts: [] };
+      return { messages: [], receipts: [] };
     });
     const resources = await t.opener(IDENTITY, () => true);
     resources.start();
@@ -233,7 +233,7 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
       most = Math.max(most, inFlight);
       await new Promise((r) => setTimeout(r, 1));
       inFlight--;
-      return { messages: [{ convId, serverId: convId * 10, serverMsgId: `s${convId}`, sender: 'alice', body: `last of ${convId}`, ts: 1 }], reactions: [], receipts: [] };
+      return { messages: [{ convId, serverId: convId * 10, serverMsgId: `s${convId}`, sender: 'alice', body: `last of ${convId}`, ts: 1 }], receipts: [] };
     });
     const getDifference = t.difference.getDifference.bind(t.difference);
     t.difference.getDifference = (pts) => { events.push(`difference ${pts}`); return getDifference(pts); };

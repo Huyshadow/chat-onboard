@@ -10,7 +10,6 @@ import (
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
 	appdelivery "github.com/huydang/backend/internal/core/application/delivery"
 	"github.com/huydang/backend/internal/domain/chat"
-	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/observability/trace"
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -38,14 +37,8 @@ func (p *Publisher) PublishReceipt(ctx context.Context, rc chat.ReceiptState, by
 	return p.publish(ctx, byNode, proto.Envelope{Receipt: &r})
 }
 
-// PublishEvent sends a frame event (RF-1).
-func (p *Publisher) PublishEvent(ctx context.Context, e reaction.Event, byNode map[string][]appdelivery.Target) error {
-	ev := httpchat.EventToContract(e)
-	return p.publish(ctx, byNode, proto.Envelope{Event: &ev, Trace: trace.From(ctx)})
-}
-
-// PublishUpdate sends each node's targets with their own log update (v1/3: my READ). Every
-// target of one call carries the same update, at its own pts.
+// PublishUpdate sends each node's targets with their own log update (v1/3: my READ; v1/4: a react
+// update). Every target of one call carries the same update, at its own pts.
 func (p *Publisher) PublishUpdate(ctx context.Context, byNode map[string][]appdelivery.Target) error {
 	for _, ts := range byNode {
 		if len(ts) > 0 {

@@ -82,6 +82,16 @@ export function createSqliteBackend(): Backend {
         return (raw.prepare('SELECT unread FROM conv_state WHERE conv_id = ?').get(convId) as { unread: number } | undefined)?.unread ?? 0;
       } finally { raw.close(); }
     },
+    async reacts(convId, serverId) {
+      const raw = new DatabaseSync(join(dir, 'chat.db'));
+      try {
+        const row = raw.prepare('SELECT reaction_rev FROM messages WHERE conv_id = ? AND server_id = ?').get(convId, serverId) as { reaction_rev: number } | undefined;
+        if (!row) return null;
+        const rows = raw.prepare('SELECT user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND server_id = ? ORDER BY user_id, react_key').all(convId, serverId) as
+          { user_id: string; react_key: string; count: number }[];
+        return { rev: row.reaction_rev, rows: rows.map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: r.count })) };
+      } finally { raw.close(); }
+    },
     breakNextWrite() {
       broken = true;
     },

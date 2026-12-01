@@ -23,6 +23,7 @@ function fakeApi() {
     titleCache: () => ({ save: () => undefined, load: () => [] }),
     onStatus: (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
     onProgress: () => () => undefined,
+    onReact: () => () => undefined,
     reattach: () => undefined,
     // The Worker's engine is ready at once (v1/2): the page's id clock is armed.
     onEngine: (cb) => { cb({ type: 'ready', last: 0, serverOffset: 0, unsent: [] }); return () => undefined; },

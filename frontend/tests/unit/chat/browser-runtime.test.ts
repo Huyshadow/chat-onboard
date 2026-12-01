@@ -555,7 +555,7 @@ describe('browser runtime', () => {
     await waitFor(() => viewOf(a.posted).length === 1, 'the message');
     a.send({ type: 'signOut', clearLocal: false });
     await waitFor(() => a.statuses().at(-1) === 'off', 'status off');
-    // What earlier sessions saved: bob's 3 hearts, and carol's like that a later clear of hers removed.
+    // What earlier sessions saved: bob's 3 hearts, as one full set at the message's reaction_rev (v8).
     const [dbName] = t.dbNames();
     const request = t.base.open(dbName!);
     const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
@@ -564,9 +564,7 @@ describe('browser runtime', () => {
       const messages = tx.objectStore('messages');
       const got = messages.index('byServer').get([1, 1]);
       got.onsuccess = () => messages.put({ ...got.result, reactionRev: 7 });
-      const reacts = tx.objectStore('messageReacts');
-      reacts.put({ convId: 1, seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 5 });
-      reacts.put({ convId: 1, seq: 1, userId: 'carol', reactKey: '', count: 0, rev: 7 });
+      tx.objectStore('messageReacts').put({ convId: 1, serverId: 1, userId: 'bob', reactKey: 'heart', count: 3 });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -576,60 +574,6 @@ describe('browser runtime', () => {
     t.attach(b);
     await waitFor(() => b.posted.some((m) => m.type === 'snapshot' && Object.keys(m.byConv).length > 0), 'a snapshot');
     expect(viewOf(b.posted).find((m) => m.body === 'kept')?.reacts).toEqual({ rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }], pending: false, failed: false });
-  });
-
-  it('markReactionPlayed from the page reaches the react engine and the stored played revision (spec 5.6)', async () => {
-    const t = await setup();
-    const a = t.peer();
-    t.attach(a);
-    await waitFor(() => a.statuses().includes('syncing'), 'status syncing');
-    t.server.push(1, 1, 'kept');
-    await waitFor(() => viewOf(a.posted).length === 1, 'the message');
-    a.send({ type: 'signOut', clearLocal: false });
-    await waitFor(() => a.statuses().at(-1) === 'off', 'status off');
-    // What an earlier session saved: bob's 3 hearts at revision 5, never played on this device.
-    const [dbName] = t.dbNames();
-    const openDb = async () => {
-      const request = t.base.open(dbName!);
-      return new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
-    };
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(['messages', 'messageReacts'], 'readwrite');
-      const messages = tx.objectStore('messages');
-      const got = messages.index('byServer').get([1, 1]);
-      got.onsuccess = () => messages.put({ ...got.result, reactionRev: 5, reactionPlayedRev: 0 });
-      tx.objectStore('messageReacts').put({ convId: 1, seq: 1, userId: 'bob', reactKey: 'heart', count: 3, rev: 5 });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-
-    const b = t.peer();
-    t.attach(b);
-    const reactsOf = () => b.posted.filter((m): m is Extract<FromWorker, { type: 'messageReacts' }> => m.type === 'messageReacts' && m.seq === 1).at(-1)?.reacts;
-    await waitFor(() => reactsOf()?.unplayed?.rev === 5, 'the unplayed tap');
-    expect(reactsOf()?.unplayed).toEqual({ reactKey: 'heart', rev: 5 });
-
-    b.send({ type: 'action', id: 41, action: { type: 'markReactionPlayed', convId: 1, seq: 1, rev: 5 } });
-    await waitFor(() => b.posted.some((m) => m.type === 'reply' && m.id === 41), 'the reply');
-    expect(b.posted.find((m) => m.type === 'reply' && m.id === 41)).toEqual({ type: 'reply', id: 41, ok: true });
-    expect(reactsOf()?.unplayed).toBeNull();
-
-    // The durable write follows the engine's; read the row until it lands (or the time runs out).
-    const storedPlayedRev = async () => {
-      const conn = await openDb();
-      try {
-        return await new Promise<number | undefined>((resolve, reject) => {
-          const got = conn.transaction('messages', 'readonly').objectStore('messages').index('byServer').get([1, 1]);
-          got.onsuccess = () => resolve((got.result as { reactionPlayedRev?: number }).reactionPlayedRev);
-          got.onerror = () => reject(got.error);
-        });
-      } finally { conn.close(); }
-    };
-    let playedRev = await storedPlayedRev();
-    for (const until = Date.now() + 2000; playedRev !== 5 && Date.now() < until; playedRev = await storedPlayedRev()) await sleep(5);
-    expect(playedRev).toBe(5);
   });
 
   describe('attachments', () => {
