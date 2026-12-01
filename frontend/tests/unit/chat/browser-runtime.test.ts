@@ -271,8 +271,9 @@ describe('browser runtime', () => {
     });
     t.attach(p);
     await waitFor(() => p.statuses().includes('online'), 'chat online');
-    const file = new File([Uint8Array.of(0x89, 80, 78, 71, 13, 10, 26, 10)], 'react.png', { type: 'image/png' });
-    p.send({ type: 'action', id: 62, action: { type: 'reactUpload', file, name: 'React' } });
+    const file = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'react.svg', { type: 'image/svg+xml' });
+    const still = new File([Uint8Array.of(0x89, 80, 78, 71, 13, 10, 26, 10)], 'react.png', { type: 'image/png' });
+    p.send({ type: 'action', id: 62, action: { type: 'reactUpload', file, still, name: 'React' } });
     await waitFor(() => t.media.requests.length === 1, 'the media upload to start');
     p.send({ type: 'signOut', clearLocal: false });
     await waitFor(() => t.media.requests[0]!.signal.aborted, 'the media request to abort', 1000);

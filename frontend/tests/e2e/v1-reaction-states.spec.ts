@@ -307,16 +307,17 @@ for (const platform of ['desktop', 'web'] as const) {
       }
     });
 
-    test('custom reacts: a 9 MB GIF appears in My reacts and bob sees it after a placeholder; 11 MB is refused; the same file twice is one react; a replace is downloaded again', async () => {
+    test('custom reacts: a 9 MB SVG appears in My reacts and bob sees it after a placeholder; 11 MB is refused; the same file twice is one react; a replace is downloaded again', async () => {
       test.setTimeout(240_000);
       const s = await stack();
       try {
         const alice = await s.open(platform, 'alice');
         const bob = await s.open(platform, 'bob');
-        const gif = (size: number, fill: number) => {
-          const b = Buffer.alloc(size, fill);
-          b.write('GIF89a', 0, 'ascii');
-          return b;
+        // An SVG of one coloured square, padded to size with a comment.
+        const svg = (size: number, fill: number) => {
+          const head = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#${String(fill).repeat(6)}"/><!--`;
+          const tail = '--></svg>';
+          return Buffer.concat([Buffer.from(head), Buffer.alloc(size - head.length - tail.length, 'a'), Buffer.from(tail)]);
         };
         const mine = async (msg: Locator) => {
           await openPicker(alice.page, msg);
@@ -334,14 +335,14 @@ for (const platform of ['desktop', 'web'] as const) {
         };
         const target = message(alice.page, TARGET);
         const add = () => alice.page.getByRole('menuitem', { name: 'Add custom react' }).click();
-        const wave = gif(9 * MB, 1);
+        const wave = svg(9 * MB, 1);
 
-        // A 9 MB GIF: uploaded in chunks with purpose react, then POST /reacts/custom; it shows in My reacts.
-        let dialog = await pick(target, add, { name: 'wave.gif', mimeType: 'image/gif', buffer: wave });
+        // A 9 MB SVG: uploaded in chunks with purpose react, then POST /reacts/custom; it shows in My reacts.
+        let dialog = await pick(target, add, { name: 'wave.svg', mimeType: 'image/svg+xml', buffer: wave });
         await dialog.getByRole('button', { name: 'Upload' }).click();
         await expect.poll(() => s.fake.reactCatalogue.length, { timeout: 90_000 }).toBe(1);
         const react = s.fake.reactCatalogue[0]!;
-        expect(react).toMatchObject({ owner: 'alice', name: 'wave', rev: 1, renderer: 'gif' });
+        expect(react).toMatchObject({ owner: 'alice', name: 'wave', rev: 1, renderer: 'svg' });
         await mine(target);
         await expect(alice.page.getByRole('menuitem', { name: 'wave' })).toBeVisible({ timeout: 30_000 });
 
@@ -356,7 +357,7 @@ for (const platform of ['desktop', 'web'] as const) {
 
         // 11 MB: refused before a byte leaves the device.
         const uploadsBefore = s.fake.customPosts.length;
-        dialog = await pick(target, add, { name: 'big.gif', mimeType: 'image/gif', buffer: gif(11 * MB, 2) });
+        dialog = await pick(target, add, { name: 'big.svg', mimeType: 'image/svg+xml', buffer: svg(11 * MB, 2) });
         await expect(dialog.getByRole('alert')).toContainText('larger than 10 MB');
         await expect(dialog.getByRole('button', { name: 'Upload' })).toBeDisabled();
         await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -364,7 +365,7 @@ for (const platform of ['desktop', 'web'] as const) {
         expect(s.fake.reactCatalogue).toHaveLength(1);
 
         // The same file again (another name): the server answers with the react it already has.
-        dialog = await pick(target, add, { name: 'wave again.gif', mimeType: 'image/gif', buffer: wave });
+        dialog = await pick(target, add, { name: 'wave again.svg', mimeType: 'image/svg+xml', buffer: wave });
         await dialog.getByRole('button', { name: 'Upload' }).click();
         await expect.poll(() => s.fake.customPosts.length, { timeout: 60_000 }).toBe(uploadsBefore + 1);
         await expect(dialog).toHaveCount(0, { timeout: 30_000 });
@@ -374,7 +375,7 @@ for (const platform of ['desktop', 'web'] as const) {
 
         // Replace: the same key at rev 2 with new bytes; bob learns it on his next catalogue fetch and downloads the new still.
         const replace = () => alice.page.getByRole('button', { name: 'Replace wave' }).click();
-        dialog = await pick(target, replace, { name: 'wave.gif', mimeType: 'image/gif', buffer: gif(8 * MB, 3) });
+        dialog = await pick(target, replace, { name: 'wave.svg', mimeType: 'image/svg+xml', buffer: svg(8 * MB, 3) });
         await dialog.getByRole('button', { name: 'Upload' }).click();
         await expect.poll(() => s.fake.reactCatalogue[0]!.rev, { timeout: 90_000 }).toBe(2);
         const replaced = s.fake.reactCatalogue[0]!;

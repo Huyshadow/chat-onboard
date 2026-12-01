@@ -22,7 +22,8 @@ export function buildCsp(opts: { devServerUrl?: string | undefined }): string {
     ['script-src', script],
     ['style-src', style],
     // media: is our own scheme (media://m/<id>), served from main's cache; no remote image or video origin.
-    ['img-src', ["'self'", 'media:']],
+    // blob: is a file the user picked (the custom react preview, an SVG drawn into its still), as on the web.
+    ['img-src', ["'self'", 'media:', 'blob:']],
     ['font-src', ["'self'"]],
     ['connect-src', connect],
     ['worker-src', ["'self'"]],

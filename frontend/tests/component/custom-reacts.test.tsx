@@ -7,11 +7,13 @@ import { CustomReacts, FrameCatalogue, ReactIcon, ReactStillUrl } from '../../sr
 import { CustomReactDialog, CUSTOM_REACT_ACCEPT } from '../../src/renderer/features/chat/presentation/components/CustomReactDialog';
 import { MAX_REACT_BYTES } from '../../src/shared/limits';
 import { renderLottieStill } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
+import { renderSvgStill } from '../../src/renderer/features/chat/adapters/reaction-anim/svg-still';
 
 vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets', () => ({ reactionAsset: () => null }));
 vi.mock('../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer', () => ({
   renderLottieStill: vi.fn(),
 }));
+vi.mock('../../src/renderer/features/chat/adapters/reaction-anim/svg-still', () => ({ renderSvgStill: vi.fn() }));
 afterEach(cleanup);
 
 const MEDIA = '00000000-0000-4000-8000-00000000000a';
@@ -82,20 +84,28 @@ describe('custom react dialog', () => {
   };
   const choose = (label: RegExp, f: File) => fireEvent.change(screen.getByLabelText(label), { target: { files: [f] } });
 
-  it('PNG/GIF/JSON only', () => {
+  it('SVG/JSON only', async () => {
     const onSubmit = vi.fn();
     render(<CustomReactDialog onSubmit={onSubmit} onClose={() => undefined} />);
     expect((screen.getByLabelText(/^File/) as HTMLInputElement).accept).toBe(CUSTOM_REACT_ACCEPT);
     choose(/^File/, file('photo.jpg', 'image/jpeg'));
-    expect(screen.getByRole('alert').textContent).toBe('Pick a PNG, GIF or Lottie JSON file.');
-    choose(/^File/, file('huge.gif', 'image/gif', MAX_REACT_BYTES + 1));
+    expect(screen.getByRole('alert').textContent).toBe('Pick an SVG or Lottie JSON file.');
+    for (const old of [file('party.png', 'image/png'), file('party.gif', 'image/gif')]) {
+      choose(/^File/, old);
+      expect(screen.getByRole('alert').textContent).toBe('Pick an SVG or Lottie JSON file.');
+    }
+    choose(/^File/, file('huge.svg', 'image/svg+xml', MAX_REACT_BYTES + 1));
     expect(screen.getByRole('alert').textContent).toBe('The file is larger than 10 MB.');
     expect((screen.getByRole('button', { name: 'Upload' }) as HTMLButtonElement).disabled).toBe(true);
-    const gif = file('party.gif', 'image/gif');
-    choose(/^File/, gif);
+    const svg = file('party.svg', 'image/svg+xml');
+    const still = file('party.png', 'image/png');
+    vi.mocked(renderSvgStill).mockResolvedValueOnce(still);
+    choose(/^File/, svg);
     expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    expect(onSubmit).toHaveBeenCalledWith({ file: gif, name: 'party' });
+    // An SVG brings its still too, rendered here (the server renders no SVG).
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ file: svg, name: 'party', still }));
+    expect(renderSvgStill).toHaveBeenCalledWith(svg, expect.any(AbortSignal));
   });
 
   it('renders a Lottie still automatically and submits it with the animation', async () => {
@@ -123,7 +133,7 @@ describe('custom react dialog', () => {
   it('checks the UTF-8 name length before uploading', () => {
     const onSubmit = vi.fn();
     render(<CustomReactDialog onSubmit={onSubmit} onClose={() => undefined} />);
-    choose(/^File/, file('party.png', 'image/png'));
+    choose(/^File/, file('party.svg', 'image/svg+xml'));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: '猫'.repeat(22) } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
     expect(screen.getByRole('alert').textContent).toBe('Use a name of at most 64 bytes.');

@@ -46,7 +46,7 @@ const WireReact = z.object({
 });
 const WireCatalogue = z.object({ reacts: z.array(WireReact).max(5_000), rev: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
 
-/** A still is a PNG: the file itself, a GIF's first frame, or a Lottie's rendered frame 0 (≤ 10 MB like its react). */
+/** A still is a PNG: an SVG's or a Lottie's client-rendered still, or the file itself of an older PNG / GIF react (≤ 10 MB like its react). */
 export const MAX_REACT_STILL_FETCH = 10 * 1024 * 1024;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const STILL_PATH = /^media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

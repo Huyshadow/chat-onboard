@@ -152,7 +152,7 @@ export type ChatViewAction =
   | { type: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */
   | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
-  /** v1/5: a custom react from a picked file (PNG / GIF / Lottie JSON ≤ 10 MB); a Lottie brings its still PNG. */
+  /** v1/5: a custom react from a picked file (SVG / Lottie JSON ≤ 10 MB) with its rendered still PNG. */
   | { type: 'reactUpload'; file: File; name: string; still?: File; replacesKey?: string }
   /** A rejected upload the user dismisses. */
   | { type: 'reactDismiss'; uploadId: string }

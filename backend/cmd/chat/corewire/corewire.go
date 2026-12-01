@@ -6,10 +6,7 @@
 package corewire
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -243,7 +240,7 @@ type ReactsConfig struct {
 // "POST /reacts" relay still reaches the chat API under "/".
 func MountReacts(mux *http.ServeMux, cfg ReactsConfig) {
 	blobs := filesystem.NewBlobs(cfg.Dir)
-	media := reactMedia{st: cfg.Store, blobs: blobs, upload: appmedia.NewUploadService(cfg.Store, blobs)}
+	media := reactMedia{st: cfg.Store, blobs: blobs}
 	h := httpchat.NewReacts(httpchat.ReactsConfig{
 		Catalogue:  appreaction.NewCatalogueService(cfg.Store),
 		Custom:     appreaction.NewCustomService(cfg.Store, media),
@@ -255,12 +252,10 @@ func MountReacts(mux *http.ServeMux, cfg ReactsConfig) {
 }
 
 // reactMedia bridges the custom react use case to the media service (the two applications do not
-// import each other): uploads are media rows, their bytes the blob files, and a GIF's still goes
-// through the same chunked upload as any file, so it is hashed, assembled and scanned the same way.
+// import each other): uploads are media rows, their bytes the blob files.
 type reactMedia struct {
-	st     *postgres.Pool
-	blobs  *filesystem.Blobs
-	upload *appmedia.UploadService
+	st    *postgres.Pool
+	blobs *filesystem.Blobs
 }
 
 func (m reactMedia) CustomMedia(ctx context.Context, id string) (appreaction.CustomMedia, error) {
@@ -282,30 +277,6 @@ func (m reactMedia) ReadMedia(_ context.Context, id string, limit int64) ([]byte
 	}
 	defer f.Close()
 	return io.ReadAll(io.LimitReader(f, limit))
-}
-
-func (m reactMedia) PutStill(ctx context.Context, owner string, png []byte) (string, error) {
-	c := appmedia.Caller{User: owner, Device: "server"}
-	sum := sha256.Sum256(png)
-	x, err := m.upload.Init(ctx, c, appmedia.InitInput{Size: int64(len(png)), SHA256: hex.EncodeToString(sum[:]),
-		Mime: "image/png", Name: "still.png", Purpose: appmedia.PurposeReact})
-	if err != nil {
-		return "", err
-	}
-	if !x.Complete {
-		for n := range appmedia.ChunkCount(x) {
-			from := int64(n) * int64(x.ChunkSize)
-			part := png[from : from+appmedia.ChunkLen(x, n)]
-			ps := sha256.Sum256(part)
-			if err := m.upload.PutChunk(ctx, c, x.ID, n, hex.EncodeToString(ps[:]), bytes.NewReader(part)); err != nil {
-				return "", err
-			}
-		}
-		if _, err := m.upload.Complete(ctx, c, x.ID); err != nil {
-			return "", err
-		}
-	}
-	return x.ID, nil
 }
 
 // NewUpdatePruner builds the update-log retention job (v1, spec §10 F6) over the Postgres store.

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogueReact } from '../../../src/chat/application/react-catalogue';
 import { createCustomReactClient } from '../../../src/chat/adapters/server/reacts-api';
-import { checkReact, createReactUploads, MAX_REACT_BYTES as LANE_MAX, sniffReact, type CustomReactResult, type PickedReact, type ReactUploadsDeps } from '../../../src/chat/application/react-uploads';
+import { checkReact, createReactUploads, isPngHead, MAX_REACT_BYTES as LANE_MAX, sniffReact, type CustomReactResult, type PickedReact, type ReactUploadsDeps } from '../../../src/chat/application/react-uploads';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 import type { ReactUploadRecord } from '../../../src/shared/domain/chat-domain';
@@ -18,6 +18,8 @@ afterEach(() => { for (const c of cleanups.splice(0)) c(); });
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const GIF = new TextEncoder().encode('GIF89a\x01\x00');
+const SVG = new TextEncoder().encode('<svg xmlns="http');
+const XML_SVG = new TextEncoder().encode('\ufeff  <?xml version=');
 const LOTTIE = new TextEncoder().encode('{"v":"5.7.4","fr":30');
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46]);
 
@@ -59,7 +61,7 @@ function setup(db: ChatDatabase, answer: (req: { mediaId: string; replacesKey?: 
   return { deps, lane: createReactUploads(deps), discarded };
 }
 
-const picked = (over: Partial<PickedReact> = {}): PickedReact => ({ name: 'Party', filePath: '/kept/f1', size: 1_000, sha256: 'a'.repeat(64), head: PNG, ...over });
+const picked = (over: Partial<PickedReact> = {}): PickedReact => ({ name: 'Party', filePath: '/kept/f1', size: 1_000, sha256: 'a'.repeat(64), head: SVG, ...over });
 
 describe('react uploads', () => {
   it('uploading → processing → ready in one tx (reacts upserted, upload row gone)', async () => {
@@ -107,9 +109,12 @@ describe('react uploads', () => {
     expect(t.deps.upload).not.toHaveBeenCalled();
     expect(t.deps.api.custom).not.toHaveBeenCalled();
     expect(db.reactions.reactUploads().map((u) => [u.status, u.error, u.filePath])).toEqual([['rejected', 'bad_format', null], ['rejected', 'too_big', null]]);
-    expect(checkReact({ size: MAX_REACT_BYTES, head: GIF })).toBeNull();
+    expect(checkReact({ size: MAX_REACT_BYTES, head: LOTTIE })).toBeNull();
     expect(LANE_MAX).toBe(MAX_REACT_BYTES);
-    expect([sniffReact(PNG), sniffReact(GIF), sniffReact(LOTTIE), sniffReact(JPEG)]).toEqual(['png', 'gif', 'lottie', null]);
+    // SVG or Lottie only (1 Dec): PNG and GIF are bad_format like any other type.
+    expect([sniffReact(SVG), sniffReact(XML_SVG), sniffReact(LOTTIE), sniffReact(PNG), sniffReact(GIF), sniffReact(JPEG)])
+      .toEqual(['svg', 'svg', 'lottie', null, null, null]);
+    expect([isPngHead(PNG), isPngHead(SVG)]).toEqual([true, false]);
   });
 
   it('restart resumes uploading and re-posts processing', async () => {

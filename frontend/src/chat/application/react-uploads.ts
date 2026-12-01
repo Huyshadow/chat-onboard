@@ -10,7 +10,8 @@ import type { ReactionCache } from './reaction-cache';
 /** One custom react file, at most 10 MB (shared/limits MAX_REACT_BYTES; SRC/backend proto.MaxReactBytes). */
 export { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
 
-export type ReactFormat = 'png' | 'gif' | 'lottie';
+/** SVG or Lottie JSON (the user decided 1 Dec); both bring a client-rendered PNG still (Ruling R4). */
+export type ReactFormat = 'svg' | 'lottie';
 export type ReactRejection = 'too_big' | 'bad_format';
 
 /** The answer of POST /reacts/custom. */
@@ -29,13 +30,13 @@ export interface PickedReact {
   filePath: string | null;
   size: number;
   sha256: string;
-  /** The first bytes of the file, enough to tell PNG / GIF / JSON apart. */
+  /** The first bytes of the file, enough to tell SVG / JSON apart. */
   head: Uint8Array;
   replacesKey?: string;
 }
 
 /**
- * Where the platform keeps a Lottie's rendered frame 0 (a PNG, Ruling R4) beside its file. The ERD has no column for
+ * Where the platform keeps a react's rendered still (a PNG, Ruling R4: an SVG's image, a Lottie's frame 0) beside its file. The ERD has no column for
  * it, so it is named after the file: the upload port finds it there, and discard forgets both.
  */
 export const stillPathOf = (filePath: string): string => `${filePath}.still.png`;
@@ -45,7 +46,7 @@ export interface ReactUploadsDeps {
   api: CustomReactApi;
   /**
    * Uploads a kept file with purpose "react" and returns its media id (resumable: an interrupted upload continues from
-   * the server's bitmap, a finished one answers at once). Lottie: also uploads the still.
+   * the server's bitmap, a finished one answers at once). Also uploads the still.
    */
   upload(row: ReactUploadRecord): Promise<{ mediaId: string; stillMediaId?: string }>;
   /** Forgets a kept file (ready or dismissed). */
@@ -57,7 +58,7 @@ export interface ReactUploadsDeps {
 }
 
 export interface ReactUploads {
-  /** Checks the file locally (≤ 10 MB, PNG / GIF / Lottie JSON), saves the row and starts it. */
+  /** Checks the file locally (≤ 10 MB, SVG / Lottie JSON), saves the row and starts it. */
   add(file: PickedReact): Promise<ReactUploadRecord>;
   /** Start of a session or reconnect: every `uploading` / `processing` row runs again. */
   resume(): Promise<void>;
@@ -73,14 +74,19 @@ export interface ReactUploads {
   settled(): Promise<void>;
 }
 
-/** PNG / GIF by magic bytes; Lottie is JSON (an object). Anything else is bad_format, before any byte is uploaded. */
+/** SVG is markup (`<svg`, `<?xml` or a comment first), Lottie is JSON (an object); the server checks the whole file.
+ *  Anything else is bad_format, before any byte is uploaded. */
 export function sniffReact(head: Uint8Array): ReactFormat | null {
-  const ascii = String.fromCharCode(...head.slice(0, 8));
-  if (ascii === '\x89PNG\r\n\x1a\n') return 'png';
-  if (ascii.startsWith('GIF87a') || ascii.startsWith('GIF89a')) return 'gif';
-  const first = String.fromCharCode(...head).trimStart()[0];
-  return first === '{' ? 'lottie' : null;
+  const first = String.fromCharCode(...head).replace(/^\xef\xbb\xbf/, '').trimStart()[0];
+  return first === '<' ? 'svg' : first === '{' ? 'lottie' : null;
 }
+
+/** The upload's mime type and file extension of each format. */
+export const REACT_MIME: Record<ReactFormat, string> = { svg: 'image/svg+xml', lottie: 'application/json' };
+export const REACT_EXT: Record<ReactFormat, string> = { svg: 'svg', lottie: 'json' };
+
+/** A still is a PNG, by its magic bytes. */
+export const isPngHead = (head: Uint8Array): boolean => String.fromCharCode(...head.slice(0, 8)) === '\x89PNG\r\n\x1a\n';
 
 /** The local check: the rejection, or null when the file may be uploaded. */
 export function checkReact(file: Pick<PickedReact, 'size' | 'head'>): ReactRejection | null {

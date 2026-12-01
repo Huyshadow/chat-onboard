@@ -10,7 +10,7 @@ describe('buildCsp', () => {
         "default-src 'self'",
         "script-src 'self' 'wasm-unsafe-eval'",
         "style-src 'self'",
-        "img-src 'self' media:",
+        "img-src 'self' media: blob:",
         "font-src 'self'",
         "connect-src 'self'",
         "worker-src 'self'",
@@ -27,13 +27,15 @@ describe('buildCsp', () => {
     );
   });
 
-  it('dev: wasm allowed next to the inline preamble; no Trusted Types; no blob: or CDN anywhere', () => {
+  it('dev: wasm allowed next to the inline preamble; no Trusted Types; blob: only for images, no CDN anywhere', () => {
     const csp = buildCsp({ devServerUrl: 'http://localhost:5173/' });
     const d = directives(csp);
     expect(d.get('script-src')).toBe("'self' 'wasm-unsafe-eval' 'unsafe-inline'");
     expect(d.get('connect-src')).toBe("'self' ws://localhost:5173");
     expect(d.get('worker-src')).toBe("'self'");
     expect(d.has('trusted-types')).toBe(false);
-    expect(csp).not.toMatch(/blob:|jsdelivr|unpkg|'unsafe-eval'/);
+    // blob: draws a picked file (img-src); a blob: worker or script stays refused.
+    expect(csp.split('; ').filter((x) => x.includes('blob:'))).toEqual(["img-src 'self' media: blob:"]);
+    expect(csp).not.toMatch(/jsdelivr|unpkg|'unsafe-eval'/);
   });
 });

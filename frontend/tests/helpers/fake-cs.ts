@@ -234,7 +234,7 @@ export function fakeServer(
   const stillBytes = noisePng(8, 8, 7);
   const wireReact = (r: FakeReact) => ({
     react_key: r.key, react_id: r.id, name: r.name, owner_id: r.owner, rev: r.rev, deleted: r.deleted, renderer: r.renderer,
-    static_path: `media/${r.still}`, animation_path: r.renderer === 'png' ? null : `media/${r.media}`, sha256: r.sha256,
+    static_path: `media/${r.still}`, animation_path: r.renderer === 'svg' ? null : `media/${r.media}`, sha256: r.sha256,
   });
   const readBody = async (req: http.IncomingMessage) => {
     const parts: Buffer[] = [];
@@ -248,7 +248,7 @@ export function fakeServer(
     customPosts.push({ user, mediaId: body.media_id ?? '', name, ...(body.replaces_key !== undefined && { replacesKey: body.replaces_key }) });
     if (!name || !rec) return json(res, 400, { error: 'bad_request' });
     if (rec.size > 10 << 20) return json(res, 422, { status: 'rejected', error: 'too_big' });
-    const head = rec.mime === 'application/json' ? 'lottie' : rec.mime === 'image/gif' ? 'gif' : rec.mime === 'image/png' ? 'png' : null;
+    const head = rec.mime === 'application/json' ? 'lottie' : rec.mime === 'image/svg+xml' ? 'svg' : null;
     if (!head) return json(res, 422, { status: 'rejected', error: 'bad_format' });
     const same = [...reacts.values()].find((r) => r.owner === user && !r.deleted && r.sha256 === rec.sha256);
     if (same) return json(res, 200, { status: 'ready', react_key: same.key, rev: same.rev, react: wireReact(same) });
