@@ -201,23 +201,42 @@ export interface ReactOp {
   rev: number;
 }
 
-/** One tap of a REACT batch as the Page hands it to the chat process (`client_react_id` ... `server_id` on the wire). */
-export interface ReactTap {
-  clientReactId: string;
-  /** null for `clear` (remove all my reacts on the message, R6). */
-  reactKey: string | null;
+/**
+ * One op of a REACT batch, in the wire's names (protocol v10): the Page's sender lane hands it to the chat process, which
+ * relays it unchanged. `msg` is the message's server_id, `emoji` its react_key. `clear` with an emoji removes that emoji
+ * of mine, `clear` without one removes all of mine on the message. `effect` is `big` for a long press.
+ */
+export interface ReactOpWire {
+  client_react_id: string;
+  msg: number;
   op: 'add' | 'clear';
+  emoji?: string;
   effect?: 'big';
-  serverId: number;
 }
 
-/** The verdict on one tap of a REACT batch (REACT_ACK_BATCH). */
-export interface ReactAckItem {
-  clientReactId: string;
-  status: 'ok' | 'rejected';
-  code?: string;
-  /** The message's reaction_rev that my tap produced (a seen id returns the original rev). */
-  rev?: number;
+/** One message's reaction state after a batch (REACT_ACK_BATCH `msgs`, and a pull answer without `who`). */
+export interface ReactMsgState {
+  msg: number;
+  rev: number;
+  counts: Record<string, number>;
+  mine: string[];
+}
+
+/**
+ * The answer to one REACT batch (REACT_ACK_BATCH). `ids` are the batch's client_react_ids. OK: the batch was decided,
+ * `msgs` has one state per message and `rejected` the ops that cannot apply (final, never resent). RATE_LIMITED / RETRY
+ * decided nothing: resend the same batch (after `retry_after_ms` for RATE_LIMITED).
+ */
+export type ReactAck =
+  | { conv: number; ids: string[]; status: 'OK'; msgs: ReactMsgState[]; rejected?: { client_react_id: string; code: string }[] }
+  | { conv: number; ids: string[]; status: 'RATE_LIMITED'; retry_after_ms: number }
+  | { conv: number; ids: string[]; status: 'RETRY' };
+
+/** REACT_SIGNAL (S to C push, no counts): these messages' reactions changed; the receiver pulls them by rev. */
+export interface ReactSignal {
+  type: 'REACT_SIGNAL';
+  conv: number;
+  msgs: { msg: number; rev: number; by: string; effect?: 'big' }[];
 }
 
 /**
@@ -227,7 +246,8 @@ export interface ReactAckItem {
  * server_id (the F7 gate of taps on it opens).
  */
 export type ReactEvent =
-  | { type: 'ack'; convId: number; status?: 'rate_limited' | 'retry'; retryAfterMs?: number; items: ReactAckItem[] }
+  /** The batch's answer. `applied`: per message of an OK ack, whether its state was newer than the store's (false: a newer pull already held it). */
+  | { type: 'ack'; ack: ReactAck; applied?: { msg: number; applied: boolean }[] }
   | { type: 'saved'; convId: number; serverId: number; rev: number; ops: ReactOp[] }
   /**
    * The receiver state of my message after a saved set or a `react_read` (spec 6.6, G13): `unread` is C2 (or, false, C6 / REACTION

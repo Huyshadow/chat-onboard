@@ -45,17 +45,20 @@ export const ACK_TIMEOUT_MS = 10_000;
 export const RESEND_LADDER = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 export const MAX_FAILS = 5;
 
-/** Reactions (v1/4, spec 6.5): a chat's taps go out in one REACT batch on this step, at most this many per batch. */
+/** Reactions (protocol v10): a chat's pending ops go out in one REACT batch on this step; there is no item cap (the 1 MiB frame is the bound). */
 export const REACT_FLUSH_MS = 300;
-export const REACT_BATCH_MAX = 12;
+/** No REACT_ACK_BATCH in this long: the same batch goes out again after the backoff. */
+export const REACT_ACK_TIMEOUT_MS = 5_000;
+/** The backoff 1, 2, 4 ... s never waits longer than this (before ±20 % jitter). */
+export const REACT_BACKOFF_MAX_MS = 30_000;
+/** The receiver collects REACT_SIGNALs this long, then makes ONE pull for all of them. */
+export const REACT_PULL_DEBOUNCE_MS = 300;
 /**
- * REACT_READ (v1/5, spec 6.6): the Engine sends what the Page has read every 100 ms, at most 50 messages per frame (Zalo's
- * react_seen); SRC/backend proto.ReactReadMax / ReactReadMs. A notification for one message is at most once per hour.
+ * My local "seen" marker of a message's reactions (no frame goes out any more: REACT_READ is gone). It stays until the
+ * read UI is removed; this is only the bound of its IPC request.
  */
-export const REACT_READ_FLUSH_MS = 100;
-export const REACT_READ_MAX = 50;
-export const REACT_NOTIFY_MS = 3_600_000;
-/** A tap the server has not ACKed is dropped after a day, sent or not. */
+export const REACT_SEEN_MAX = 50;
+/** An op the server has not ACKed is dropped after a day, sent or not. */
 export const PENDING_REACT_TTL_MS = 86_400_000;
 /** Holding a react choice this long sends one tap with the big play (spec 5.5, 6.6 A1 → A2 + A3). */
 export const REACT_LONG_PRESS_MS = 400;

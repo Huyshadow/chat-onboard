@@ -3,7 +3,7 @@ import {
   createPendingReacts,
   PENDING_REACT_TTL_MS,
   pendingReactsKey,
-  type PendingTap,
+  type PendingOp,
   type PendingReactsStorage,
 } from '../../../src/renderer/features/chat/application/pending-reacts';
 
@@ -28,52 +28,61 @@ function blockedStorage(): PendingReactsStorage {
   return { getItem: fail, setItem: fail, removeItem: fail };
 }
 
-const tap = (id: string, over: Partial<PendingTap> = {}): PendingTap => ({
+let nextSeq = 0;
+const tap = (id: string, over: Partial<PendingOp> = {}): PendingOp => ({
   clientReactId: id,
-  convId: 7,
+  conv: 7,
   serverId: 100,
-  reactKey: 'heart',
+  emoji: '❤️',
   op: 'add',
   at: NOW,
+  seq: ++nextSeq,
   ...over,
 });
 
-describe('pending_reacts (Page localStorage, §6.5 / §8.5)', () => {
+describe('pending_reacts (Page localStorage)', () => {
   it('uses one key per user and device', () => {
     expect(pendingReactsKey('alice', 'dev-1')).toBe('pending_reacts:alice:dev-1');
     expect(pendingReactsKey('alice', 'dev-2')).not.toBe(pendingReactsKey('alice', 'dev-1'));
     expect(pendingReactsKey('bob', 'dev-1')).not.toBe(pendingReactsKey('alice', 'dev-1'));
   });
 
-  it('load keeps tap order', () => {
+  it('keeps tap order and effect across reload', () => {
     const storage = memoryStorage();
     const a = createPendingReacts(storage, KEY);
-    a.put(tap('r3', { at: NOW }));
-    a.put(tap('r1', { at: NOW + 1, convId: 8 }));
-    a.put(tap('r2', { at: NOW + 2, op: 'clear', reactKey: null }));
-    // A fresh store (the Page after a restart) reads the same order back from localStorage.
+    a.put(tap('r3', { at: NOW, seq: 1 }));
+    a.put(tap('r1', { at: NOW + 1, conv: 8, effect: 'big', seq: 2 }));
+    a.put(tap('r2', { at: NOW + 2, op: 'clear', seq: 3 }));
+    // A fresh store (the Page after a restart) reads the same order, and the same content, back from localStorage.
     const b = createPendingReacts(storage, KEY);
     expect(b.load(NOW + 10).map((t) => t.clientReactId)).toEqual(['r3', 'r1', 'r2']);
-    expect(b.load(NOW + 10)[2]).toEqual(tap('r2', { at: NOW + 2, op: 'clear', reactKey: null }));
+    expect(b.load(NOW + 10)[1]).toEqual(tap('r1', { at: NOW + 1, conv: 8, effect: 'big', seq: 2 }));
+    expect(b.load(NOW + 10)[2]).toEqual(tap('r2', { at: NOW + 2, op: 'clear', seq: 3 }));
+  });
+
+  it('load orders by seq even when the stored array is not in that order', () => {
+    const storage = memoryStorage();
+    storage.data.set(KEY, JSON.stringify([tap('b', { seq: 5 }), tap('a', { seq: 2 }), tap('c', { seq: 9 })]));
+    expect(createPendingReacts(storage, KEY).load(NOW).map((t) => t.clientReactId)).toEqual(['a', 'b', 'c']);
   });
 
   it('put of a known id replaces it in place (no duplicate, order kept)', () => {
     const s = createPendingReacts(memoryStorage(), KEY);
-    s.put(tap('r1'));
-    s.put(tap('r2'));
-    s.put(tap('r1', { serverId: 555 }));
+    s.put(tap('r1', { seq: 1 }));
+    s.put(tap('r2', { seq: 2 }));
+    s.put(tap('r1', { serverId: 555, seq: 1 }));
     expect(s.load(NOW).map((t) => [t.clientReactId, t.serverId])).toEqual([
       ['r1', 555],
       ['r2', 100],
     ]);
   });
 
-  it('older than 1 day dropped on load, and the drop is saved', () => {
+  it('drops ops older than 1 day', () => {
     const storage = memoryStorage();
     const s = createPendingReacts(storage, KEY);
-    s.put(tap('old', { at: NOW - PENDING_REACT_TTL_MS - 1 }));
-    s.put(tap('edge', { at: NOW - PENDING_REACT_TTL_MS }));
-    s.put(tap('new', { at: NOW }));
+    s.put(tap('old', { at: NOW - PENDING_REACT_TTL_MS - 1, seq: 1 }));
+    s.put(tap('edge', { at: NOW - PENDING_REACT_TTL_MS, seq: 2 }));
+    s.put(tap('new', { at: NOW, seq: 3 }));
     expect(s.load(NOW).map((t) => t.clientReactId)).toEqual(['edge', 'new']);
     expect(createPendingReacts(storage, KEY).load(NOW).map((t) => t.clientReactId)).toEqual(['edge', 'new']);
   });
@@ -88,7 +97,7 @@ describe('pending_reacts (Page localStorage, §6.5 / §8.5)', () => {
     expect(createPendingReacts(storage, KEY).load(NOW).map((t) => t.clientReactId)).toEqual(['r2']);
   });
 
-  it('blocked localStorage → works in memory', () => {
+  it('pending works in memory when storage throws', () => {
     const s = createPendingReacts(blockedStorage(), KEY);
     expect(s.load(NOW)).toEqual([]);
     s.put(tap('r1'));
@@ -113,7 +122,7 @@ describe('pending_reacts (Page localStorage, §6.5 / §8.5)', () => {
     expect(createPendingReacts(storage, KEY).load(NOW).map((t) => t.clientReactId)).toEqual(['ok']);
   });
 
-  it('a failing write keeps the tap in memory', () => {
+  it('a failing write keeps the op in memory', () => {
     const storage = memoryStorage();
     const s = createPendingReacts(
       { getItem: storage.getItem, removeItem: storage.removeItem, setItem: () => { throw new Error('QuotaExceededError'); } },
@@ -123,12 +132,12 @@ describe('pending_reacts (Page localStorage, §6.5 / §8.5)', () => {
     expect(s.load(NOW).map((t) => t.clientReactId)).toEqual(['r1']);
   });
 
-  it('mapMessage fills server_id for F7 taps', () => {
+  it('mapMessage fills server_id for ops waiting on a message ACK', () => {
     const storage = memoryStorage();
     const s = createPendingReacts(storage, KEY);
-    s.put(tap('f7a', { serverId: null, clientMsgId: 'c-1' }));
-    s.put(tap('other', { serverId: null, clientMsgId: 'c-2' }));
-    s.put(tap('f7b', { serverId: null, clientMsgId: 'c-1', op: 'clear', reactKey: null }));
+    s.put(tap('f7a', { serverId: null, clientMsgId: 'c-1', seq: 1 }));
+    s.put(tap('other', { serverId: null, clientMsgId: 'c-2', seq: 2 }));
+    s.put(tap('f7b', { serverId: null, clientMsgId: 'c-1', op: 'clear', seq: 3 }));
     s.mapMessage('c-1', 901);
     const after = createPendingReacts(storage, KEY).load(NOW);
     expect(after.map((t) => [t.clientReactId, t.serverId])).toEqual([
@@ -138,7 +147,7 @@ describe('pending_reacts (Page localStorage, §6.5 / §8.5)', () => {
     ]);
   });
 
-  it('logout clears the key (G2)', () => {
+  it('logout clears the key', () => {
     const storage = memoryStorage();
     storage.data.set('pending_reacts:bob:dev-9', '[]');
     const s = createPendingReacts(storage, KEY);

@@ -7,9 +7,11 @@
 //   C2 ── Mark all read / read on another device (state: unread false) ──▶ C6, no animation
 //   C2–C5 ── more taps ──▶ same state (the count changes only; 10 taps → one animation, one read)
 //   C6 ── a new reaction (state: unread, higher rev) ──▶ C2
-//
+
+/** A notification for one message is shown at most once per hour (the read UI, and with it this module, goes in a later PR). */
+const NOTIFY_MS = 3_600_000;
+
 // It keeps `lastNotified` in memory only (R9, the diagram marks C3 optional): after a restart one extra notification per message is possible.
-import { REACT_NOTIFY_MS } from '@shared/limits';
 
 export interface UnreadReaction {
   convId: number;
@@ -90,7 +92,7 @@ export function createReactAttention(deps: ReactAttentionDeps): ReactAttention {
     const k = keyOf(u.convId, u.serverId);
     const last = lastNotified.get(k);
     // At most one per message per hour (a 2nd within 59 minutes is none, one after 60 is allowed).
-    if (last !== undefined && deps.now() - last < REACT_NOTIFY_MS) return;
+    if (last !== undefined && deps.now() - last < NOTIFY_MS) return;
     // The person is looking at this chat: its pill is about to be seen, a notification would only repeat it.
     if (deps.windowActive() && shown.has(u.convId)) return;
     if (deps.notify(u)) lastNotified.set(k, deps.now());

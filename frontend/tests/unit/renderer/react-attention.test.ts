@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createReactAttention, type ReactAttentionDeps, type UnreadReaction } from '../../../src/renderer/features/chat/application/react-attention';
 import { createReactNotify, type NotificationApi } from '../../../src/renderer/features/chat/adapters/notify/web-notify';
-import { REACT_NOTIFY_MS } from '../../../src/shared/limits';
 
 // Spec §6.6 receiver table, the Page's edges (C2 → C3 → C4 → C5 → C6). The pure diff's edges are react-receiver.test.ts; the
 // store's are react-receiver-storage.test.ts; C0 is engine.test.ts.
@@ -44,7 +43,6 @@ describe('receiver, the Page (spec 6.6)', () => {
     r.t.now += 60_000;
     r.unread(4, 3);
     expect(r.notified).toHaveLength(2);
-    expect(REACT_NOTIFY_MS).toBe(3_600_000);
   });
 
   it('another message of the same chat is its own hour', () => {
