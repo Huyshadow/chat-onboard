@@ -285,6 +285,12 @@ func NewUpdatePruner(st *postgres.Pool) *appchat.UpdatePruner {
 	return appchat.NewUpdatePruner(st, time.Now)
 }
 
+// NewReactLogPruner builds the react log retention job (reactions SIGNAL + pull, spec §4): react_ops
+// rows older than 7 days, hourly.
+func NewReactLogPruner(st *postgres.Pool) *appreaction.ReactLogPrune {
+	return appreaction.NewReactLogPrune(postgres.NewFrames(st), time.Now)
+}
+
 // receiptMetrics counts receipt events under the metric names the dashboards know.
 type receiptMetrics struct{}
 

@@ -185,7 +185,7 @@ func advertiseFor(listen string) string {
 
 // startBackground starts the loops that run beside the HTTP server: idle-counter eviction,
 // membership cache invalidation, the outbox sweeper, the observation-event prune (RC-30) and the
-// update-log prune (v1, F6). The lease loop is NOT here: it must
+// update-log prune (v1, F6) and the react log prune (v10). The lease loop is NOT here: it must
 // outlive the HTTP drain (see runCore). Wait on the returned group during shutdown, before
 // releasing leases.
 func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, mem *appconv.MembershipCache, fan *appdelivery.Fanout,
@@ -198,6 +198,7 @@ func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, me
 		wg.Go(func() { corewire.ListenOutbox(ctx, st, sweeper, nil) })
 	}
 	wg.Go(func() { sweeper.Run(ctx) })
-	wg.Go(func() { corewire.NewUpdatePruner(st).Run(ctx) }) // v1 update-log retention, hourly (F6)
+	wg.Go(func() { corewire.NewUpdatePruner(st).Run(ctx) })   // v1 update-log retention, hourly (F6)
+	wg.Go(func() { corewire.NewReactLogPruner(st).Run(ctx) }) // react log (react_ops) retention, 7 days, hourly
 	return &wg
 }

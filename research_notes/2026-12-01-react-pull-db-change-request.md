@@ -58,14 +58,13 @@ CREATE INDEX IF NOT EXISTS message_reactions_by_user_time
 
 Why: the react log is `react_ops` (delta pulls read `created_at > since`; older than 7 days answers
 `LOG_EXPIRED`). Dedupe beyond 7 days is not needed because the client gives up a pending op after 1 day.
-The index `react_ops_conv (conv_id, created_at)` already exists. The prune is a job (or an on-write
-prune), written in PR 5 (`5-scheduled`), so this migration has no DDL for it. The statement it will run:
+The index `react_ops_conv (conv_id, created_at)` already exists. The prune is an hourly job in the core (`Frames.PruneReactLog`, batches of 5000, PR 1), so this migration has no DDL for it. The statement it runs:
 
 ```sql
-DELETE FROM react_ops WHERE created_at < now() - interval '7 days';
+DELETE FROM react_ops WHERE ctid IN (SELECT ctid FROM react_ops WHERE created_at < $1 LIMIT 5000);  -- $1 = now - 7 days, repeated until a batch is short
 ```
 
-Until PR 5 lands nothing is pruned (as today).
+It scans react_ops by created_at without an index of its own (`react_ops_conv` starts with conv_id); once an hour that is acceptable, add `(created_at)` if the table gets big.
 
 ## 6. react_ops records an empty clear (migration 003)
 
