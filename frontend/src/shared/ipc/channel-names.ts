@@ -23,6 +23,7 @@ export const CHANNELS = {
   chatHistory: 'chat:history',
   chatReactBatch: 'chat:reactBatch',
   chatReactView: 'chat:reactView',
+  chatReactPull: 'chat:reactPull',
   chatReactRead: 'chat:reactRead',
   chatMarkReactionPlayed: 'chat:markReactionPlayed',
   chatReactUpload: 'chat:reactUpload',

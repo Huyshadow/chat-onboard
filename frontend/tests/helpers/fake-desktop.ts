@@ -81,6 +81,7 @@ function createFake() {
       history: unavailable,
       reactBatch: unavailable,
       reactView: unavailable,
+      reactPull: unavailable,
       reactRead: unavailable,
       markReactionPlayed: unavailable,
       reactUpload: unavailable,

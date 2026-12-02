@@ -68,6 +68,7 @@ const WorkerAction = z.discriminatedUnion('type', [
     type: z.literal('reactView'), active: z.nullable(Id), open: z.array(Id).check(z.maxLength(MAX_REACT_VIEW_CHATS)),
     visible: z.record(z.string().check(z.regex(/^[1-9][0-9]{0,15}$/)), z.array(Id).check(z.maxLength(MAX_REACT_VIEW_MSGS))),
   }),
+  z.object({ type: z.literal('reactPull') }),
   z.object({ type: z.literal('reactRead'), convId: Id, items: z.optional(z.array(z.object({ serverId: Id, rev: Id })).check(z.minLength(1), z.maxLength(REACT_SEEN_MAX))) }),
   z.object({ type: z.literal('markReactionPlayed'), convId: Id, seq: Id, rev: Id }),
   // v1/5 custom reacts: the size and type are the Worker's to check (and refuse with a reason row), like sendFile.

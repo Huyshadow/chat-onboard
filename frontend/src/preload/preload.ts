@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared/desktop-api';
 import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
-import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactRead, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
+import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatReactRead, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
 import type { PortChannel } from '../shared/ipc/chat-port';
 import type { ResultOf } from '../shared/ipc/contract';
 import type { RequestEnvelopeShape } from '../shared/ipc/errors';
@@ -165,6 +165,7 @@ const desktop: DesktopApi = {
     history: ({ convId, older, beforeSeq }) => chatCall(chatHistory, { convId, older, ...(beforeSeq !== undefined && { beforeSeq }) }),
     reactBatch: ({ convId, ops }) => chatCall(chatReactBatch, { convId, ops }),
     reactView: ({ active, open, visible }) => chatCall(chatReactView, { active, open, visible }),
+    reactPull: () => chatCall(chatReactPull, undefined),
     reactRead: ({ convId, items }) => chatCall(chatReactRead, { convId, ...(items && { items }) }),
     markReactionPlayed: ({ convId, seq, rev }) => chatCall(chatMarkReactionPlayed, { convId, seq, rev }),
     reactUpload: (pick) => chatCall(chatReactUpload, pick),

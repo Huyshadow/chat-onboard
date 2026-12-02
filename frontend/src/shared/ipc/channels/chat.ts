@@ -390,6 +390,20 @@ export const chatReactView = defineChannel({
   log: [],
 });
 
+/**
+ * The priority pull of a reconnect or app start (the open chats' visible messages and stale ones, the active chat first). The reply
+ * comes when the pull is done or failed: the sender lane waits for it before it resends. It gives up waiting after
+ * REACT_PULL_TIMEOUT_MS on its own, so this channel's timeout only has to be longer.
+ */
+export const chatReactPull = defineChannel({
+  name: CHANNELS.chatReactPull,
+  request: z.undefined(),
+  response: z.object({ pulled: z.literal(true) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 8_000,
+  log: [],
+});
+
 /** What the chat process tells the Page's reaction lane (see ReactEvent in the domain). */
 export const ReactEventWire = z.discriminatedUnion('type', [
   z.object({

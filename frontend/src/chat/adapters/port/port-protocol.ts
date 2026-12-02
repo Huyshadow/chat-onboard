@@ -52,6 +52,7 @@ export const ChatOp = z.discriminatedUnion('op', [
   // v1/4: one REACT batch of the Page's sender lane (≤ 12 taps of one chat, tap order, ids kept on a resend).
   z.object({ op: z.literal('reactBatch'), convId: ConvId, ops: z.array(ReactOpWire).min(1) }).strict(),
   ReactViewWire.extend({ op: z.literal('reactView') }).strict(),
+  z.object({ op: z.literal('reactPull') }).strict(),
   z.object({ op: z.literal('reactRead'), convId: ConvId, items: z.array(z.object({ serverId: z.number().int().positive(), rev: z.number().int().positive() }).strict()).min(1).max(REACT_SEEN_MAX).optional() }).strict(),
   z.object({ op: z.literal('markReactionPlayed'), convId: ConvId, seq: z.number().int().positive(), rev: z.number().int().positive() }).strict(),
   z.object({ op: z.literal('reactUpload'), pick: ReactFilePick }).strict(),

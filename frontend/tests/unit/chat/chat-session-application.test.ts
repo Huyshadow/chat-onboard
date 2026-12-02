@@ -70,6 +70,20 @@ function rig() {
 }
 
 describe('worker session application', () => {
+  it('reactPull settles when the receiver\'s priority pull is done, and at once when the session has no receiver', async () => {
+    const t = rig();
+    await t.begin();
+    expect(await t.app.execute({ op: 'reactPull' })).toEqual({ pulled: true });
+    const pull = gate<void>();
+    t.resources[0]!.reactPull = () => pull.promise;
+    let done = false;
+    const request = t.app.execute({ op: 'reactPull' }).then((r) => { done = true; return r; });
+    await settle();
+    expect(done).toBe(false);
+    pull.resolve();
+    expect(await request).toEqual({ pulled: true });
+  });
+
   it('cancels an attachment queued during startup when stop is requested before opening finishes', async () => {
     const t = rig();
     const opening = gate<void>();

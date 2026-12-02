@@ -163,3 +163,15 @@ describe('preload reactBatch', () => {
     expect(port.sent.map((r) => [r.channel, r.envelope.payload])).toEqual([['chat:reactBatch', { convId: 7, ops }]]);
   });
 });
+
+describe('preload reactPull', () => {
+  it('asks the chat port for the priority pull of a reconnect or app start and settles with its answer', async () => {
+    const port = portEnd();
+    emit(EVENTS.chatPort, { portId: 'p1' }, port);
+    const pulled = api.reactPull();
+    await vi.waitFor(() => expect(port.sent).toHaveLength(1));
+    expect(port.sent.map((r) => [r.channel, r.envelope.payload])).toEqual([['chat:reactPull', undefined]]);
+    port.answer(0, { pulled: true });
+    expect(await pulled).toMatchObject({ ok: true });
+  });
+});

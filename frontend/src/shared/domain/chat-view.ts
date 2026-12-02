@@ -150,6 +150,8 @@ export type ChatViewAction =
   | { type: 'reactBatch'; convId: number; ops: ReactOpWire[] }
   /** What the Page shows (open chats and the messages in view): the receiver pulls their reactions by rev. */
   | { type: 'reactView'; active: number | null; open: number[]; visible: Record<number, number[]> }
+  /** The priority pull of a reconnect or app start: settles when it is done (the sender lane resends after it). */
+  | { type: 'reactPull' }
   /** My local seen marker of the reactions of my messages (`items` absent: every unread one of the chat, Mark all read); no frame goes out. */
   | { type: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */

@@ -447,7 +447,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const s = current;
     return {
       engine,
-      ...(puller && { reactView: (view: ReactView) => puller.view(view) }),
+      ...(puller && { reactView: (view: ReactView) => puller.view(view), reactPull: () => puller.pullPriority() }),
       markReactionPlayed: async (convId, seq, rev) => {
         if (isReactionCache(persistence)) await persistence.markReactionPlayed(convId, seq, rev);
       },

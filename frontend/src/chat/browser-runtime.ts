@@ -784,6 +784,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       } else if (action.type === 'reactView') {
         await application.execute({ op: 'reactView', active: action.active, open: action.open, visible: action.visible });
         reply(true);
+      } else if (action.type === 'reactPull') {
+        await application.execute({ op: 'reactPull' });
+        reply(true);
       } else if (action.type === 'reactRead') {
         await application.execute({ op: 'reactRead', convId: action.convId, ...(action.items && { items: action.items }) });
         reply(true);

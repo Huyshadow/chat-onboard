@@ -166,6 +166,10 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         s.reactView?.(view);
         return { accepted: true };
       }
+      case 'reactPull':
+        // Settles when the pull is done; a pull that failed already marked its messages stale, so the lane goes on to resend either way.
+        await s.reactPull?.();
+        return { pulled: true };
       case 'reactRead':
         // v10: there is no local seen marker any more (the badge clears when the chat is opened and its reactions are pulled).
         return { read: 0 };

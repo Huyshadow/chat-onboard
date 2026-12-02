@@ -38,6 +38,8 @@ export type SessionCommand =
   | { op: 'reactBatch'; convId: number; ops: ReactOpWire[] }
   /** v10: what the Page shows (open chats, messages in view): the receiver pulls their reactions by rev. */
   | ({ op: 'reactView' } & ReactView)
+  /** v10: the priority pull of a reconnect or app start; settles when it is done (or failed). */
+  | { op: 'reactPull' }
   /** My local seen marker of reactions (`items` absent: every unread one of the chat); the engine writes it at once, no frame goes out. */
   | { op: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   | { op: 'reactUpload'; pick: SelectedReact }
@@ -46,7 +48,7 @@ export type SessionCommand =
   | { op: 'reactDelete'; reactKey: string }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { read: number } | { played: boolean } | { loaded: number; more: boolean }
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { pulled: true } | { read: number } | { played: boolean } | { loaded: number; more: boolean }
   | { uploadId: string } | { catalogue: ChatViewReact[]; uploads: ChatViewReactUpload[] } | { accepted: true };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
@@ -54,6 +56,8 @@ export interface SessionResources {
   engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit' | 'sendReacts'>;
   /** The Page's view for the receiver's pulls; a store or server without reactions ignores it. */
   reactView?(view: ReactView): void;
+  /** The receiver's priority pull (`pullPriority`); a store or server without reactions has none. */
+  reactPull?(): Promise<void>;
   /** The author's pill played an unplayed tap through `rev` (spec 5.6): the device keeps it. A store with no reactions does nothing. */
   markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
   connected(): boolean;

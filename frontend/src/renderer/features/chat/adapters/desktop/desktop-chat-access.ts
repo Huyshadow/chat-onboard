@@ -52,6 +52,8 @@ function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendRes
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.chat.reactBatch({ convId, ops }).catch(() => undefined); },
     view: (v) => { void api.chat.reactView(v).catch(() => undefined); },
+    // The lane waits for this before it resends; a refused or failed pull is not an error for it.
+    pull: () => api.chat.reactPull().then(() => undefined, () => undefined),
     read: (convId, items) => { void api.chat.reactRead({ convId, ...(items && { items }) }).catch(() => undefined); },
     markPlayed: (convId, seq, rev) => { void api.chat.markReactionPlayed({ convId, seq, rev }).catch(() => undefined); },
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
