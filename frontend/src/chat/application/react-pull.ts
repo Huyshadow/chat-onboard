@@ -1,5 +1,5 @@
 import type { AppliedReact, PullReq, PullRes, ReactSignal, ReactView } from '@shared/domain/chat-domain';
-import { REACT_PULL_DEBOUNCE_MS, REACT_PULL_MAX_CHATS, REACT_PULL_MAX_MSGS } from '@shared/limits';
+import { REACT_PULL_DEBOUNCE_MS, REACT_PULL_MAX_MSGS } from '@shared/limits';
 import { createReactQueues, type ReactQueues } from './react-queues';
 import type { ReactionCache } from './reaction-cache';
 
@@ -17,19 +17,12 @@ export type { ReactView };
  * otherwise skip what this one did not ask about).
  *
  * Two queues (react-queues): everything above for a chat that is open is priority work and runs at once; `pullPriority()` is the one
- * a reconnect or app start waits for before it resends. Chats that are not open can be handed to `background()`: their stale messages
- * (and, with `since`, every change since) go out in calls of at most 20 chats, 1 s apart, and only while priority has no work. A chat
- * that gets opened leaves the background queue and is pulled as priority.
+ * a reconnect or app start waits for before it resends. The chats that are not open are the scheduled sync's (react-sync-schedule):
+ * its calls run on the background queue, which does not start while priority has work.
  */
 
 export interface ReactPullApi {
   pull(req: PullReq): Promise<PullRes>;
-}
-
-/** A chat for the background queue: `since` is the chat's `last_react_sync_at` (null: it asks only for what is stale, no delta). */
-export interface BackgroundChat {
-  conv: number;
-  since: number | null;
 }
 
 export interface ReactPuller {
@@ -39,8 +32,6 @@ export interface ReactPuller {
   view(v: ReactView): void;
   /** Reconnect / app start: the same pull for the view the Page last gave, and settles when it is done. */
   pullPriority(): Promise<void>;
-  /** Chats that are not open: queued for the background pulls. A chat that is open is left to the priority pull. */
-  background(chats: BackgroundChat[]): void;
   /** The two pull queues. The scheduled sync (react-sync-schedule) runs its calls on the background one, so they share the pause. */
   readonly queues: ReactQueues;
   /** The chat is on screen: the priority pull owns it, the scheduled sync leaves it alone. */
@@ -86,10 +77,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   let open = new Set<number>();
   let active: number | null = null;
   let lastView: ReactView = { active: null, open: [], visible: {} };
-  // The background queue's work: chat -> its `since`, in the order they were handed over. One job is queued while this holds chats.
-  const waiting = new Map<number, number | null>();
-  let backgroundQueued = false;
-  const queues = createReactQueues({ setTimer: deps.setTimer, promoted: (conv) => { waiting.delete(conv); } });
+  const queues = createReactQueues({ setTimer: deps.setTimer });
 
   const chatOf = (conv: number): Chat => {
     let c = chats.get(conv);
@@ -204,66 +192,6 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     void markStale(conv, items, me);
   }
 
-  /** One background call: the next chats (at most 20) that are still closed, each with what is stale there and its `since`. */
-  async function pullBackground(): Promise<void> {
-    const taken = [...waiting].filter(([conv]) => !open.has(conv)).slice(0, REACT_PULL_MAX_CHATS);
-    for (const [conv] of taken) waiting.delete(conv);
-    const asked: { conv: number; since: number | null; msgs: { msg: number; rev: number }[] }[] = [];
-    for (const [conv, since] of taken) {
-      try {
-        const msgs = (await deps.store.staleReacts(conv)).slice(0, REACT_PULL_MAX_MSGS).map((s) => ({ msg: s.serverId, rev: s.rev }));
-        // A chat with nothing stale and no delta has nothing to ask.
-        if (msgs.length > 0 || since !== null) asked.push({ conv, since, msgs });
-      } catch (err) {
-        deps.failed?.(conv, err);
-      }
-    }
-    if (asked.length === 0) return;
-    let res: PullRes;
-    try {
-      res = await deps.api.pull({
-        queue: 'background',
-        chats: asked.map((a) => ({ conv: a.conv, ...(a.since !== null && { since: new Date(a.since).toISOString() }), msgs: a.msgs })),
-      });
-    } catch (err) {
-      // Nothing was applied: the messages are still stale and the chats are handed over again by whoever schedules them.
-      for (const a of asked) deps.failed?.(a.conv, err);
-      return;
-    }
-    const syncedAt = Date.parse(res.synced_at);
-    const applied: AppliedReact[] = [];
-    for (const a of asked) {
-      const answer = res.chats.find((x) => x.conv === a.conv);
-      // FORBIDDEN, or LOG_EXPIRED (the delta is older than the server's log: the scheduled sync snapshots that chat): nothing to apply.
-      if (!answer || !('msgs' in answer)) continue;
-      try {
-        applied.push(...await deps.store.applyReactState(a.conv, answer.msgs, {
-          // Only a delta asked for every change since, so only it may move last_react_sync_at.
-          ...(a.since !== null && Number.isFinite(syncedAt) && { syncedAt }),
-          ...(answer.latest_on_mine && { latestOnMine: answer.latest_on_mine }),
-          checked: a.msgs.map((m) => m.msg),
-        }));
-      } catch (err) {
-        deps.failed?.(a.conv, err);
-      }
-    }
-    if (applied.length > 0) deps.applied(applied, new Map());
-  }
-
-  /** One job in the background queue while chats wait; it queues the next one when it is done (1 s later at the earliest). */
-  function scheduleBackground(): void {
-    if (backgroundQueued || waiting.size === 0) return;
-    backgroundQueued = true;
-    queues.background(async () => {
-      backgroundQueued = false;
-      try {
-        await pullBackground();
-      } finally {
-        scheduleBackground();
-      }
-    });
-  }
-
   function viewAll(v: ReactView): Promise<void> {
     const me = deps.me();
     const next = new Set([...v.open, ...(v.active === null ? [] : [v.active])]);
@@ -275,8 +203,6 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     const order = [...next].sort((a, b) => Number(b === v.active) - Number(a === v.active));
     const flights: Promise<void>[] = [];
     for (const conv of order) {
-      // An opened chat that was waiting in the background is pulled here, as priority.
-      queues.promote(conv);
       const c = chatOf(conv);
       const visible = v.visible[conv] ?? [];
       for (const id of visible.slice(-REACT_PULL_MAX_MSGS)) c.view.add(id);
@@ -311,10 +237,6 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     },
     pullPriority() {
       return viewAll(lastView);
-    },
-    background(chats) {
-      for (const c of chats) if (!open.has(c.conv)) waiting.set(c.conv, c.since);
-      scheduleBackground();
     },
     queues,
     isOpen: (conv) => open.has(conv),

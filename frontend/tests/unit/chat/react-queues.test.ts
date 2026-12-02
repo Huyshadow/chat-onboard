@@ -18,9 +18,9 @@ function held(log: string[], name: string) {
   return { job, finish: () => finish(), fail: (e: Error) => fail(e) };
 }
 
-function setup(promoted: number[] = []) {
+function setup() {
   const clock = createFakeScheduler();
-  const queues = createReactQueues({ setTimer: clock.schedule, promoted: (conv) => promoted.push(conv) });
+  const queues = createReactQueues({ setTimer: clock.schedule });
   return { clock, queues, log: [] as string[] };
 }
 
@@ -106,14 +106,7 @@ describe('background', () => {
   });
 });
 
-describe('promote and idle', () => {
-  it('promote tells the owner of the queued work that the chat moved to priority', () => {
-    const promoted: number[] = [];
-    const t = setup(promoted);
-    t.queues.promote(7);
-    expect(promoted).toEqual([7]);
-  });
-
+describe('idle', () => {
   it('idle settles when no priority job runs and no background job runs or waits', async () => {
     const t = setup();
     await t.queues.idle(); // nothing queued: already idle

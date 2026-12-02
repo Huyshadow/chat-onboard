@@ -58,16 +58,7 @@ function fakeApi() {
     if (!resolve) throw new Error('no pull is waiting');
     resolve({ status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: [{ conv, msgs: msgs.map((m) => ({ msg: m.msg, rev: m.rev, counts: m.counts ?? { '👍': 1 }, mine: [] })) }] });
   };
-  /** One answer for several chats (a background call): a chat with `status` answers LOG_EXPIRED / FORBIDDEN. */
-  const answerChats = (chats: ({ conv: number; msgs?: { msg: number; rev: number }[]; status?: 'LOG_EXPIRED' | 'FORBIDDEN' })[]) => {
-    const resolve = waiting.shift();
-    if (!resolve) throw new Error('no pull is waiting');
-    resolve({
-      status: 'OK', synced_at: '2026-12-02T08:00:00Z',
-      chats: chats.map((c) => (c.status ? { conv: c.conv, status: c.status } : { conv: c.conv, msgs: (c.msgs ?? []).map((m) => ({ msg: m.msg, rev: m.rev, counts: { '👍': 1 }, mine: [] })) })),
-    });
-  };
-  return { api, calls, answer, answerChats, inFlight: () => waiting.length, failNext: () => { failing = true; } };
+  return { api, calls, answer, inFlight: () => waiting.length, failNext: () => { failing = true; } };
 }
 
 function setup(held: Record<number, Record<number, number>> = { 1: { 901: 2, 905: 0, 910: 4 } }) {
@@ -81,9 +72,8 @@ function setup(held: Record<number, Record<number, number>> = { 1: { 901: 2, 905
     applied: (a, effects) => applied.push({ applied: a, effects }), failed: (_c, err) => failed.push(err),
   });
   const signal = (conv: number, msgs: ReactSignal['msgs']) => puller.signal({ type: 'REACT_SIGNAL', conv, msgs }, 'bob');
-  const background = (chats: { conv: number; since: number | null }[]) => puller.background(chats);
   const show = (open: number[], visible: Record<number, number[]> = {}, active: number | null = open[0] ?? null) => puller.view({ active, open, visible });
-  return { clock, store, net, applied, failed, puller, signal, show, background };
+  return { clock, store, net, applied, failed, puller, signal, show };
 }
 
 describe('a chat on screen', () => {
@@ -321,115 +311,6 @@ describe('reconnect and app start (the priority queue)', () => {
     const t = setup();
     await t.puller.pullPriority();
     expect(t.net.calls).toEqual([]);
-  });
-});
-
-describe('the background queue', () => {
-  const SINCE = Date.parse('2026-12-01T00:00:00Z');
-  const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, { 10: 3 }]));
-  const markAll = async (t: ReturnType<typeof setup>, n: number) => {
-    for (let c = 1; c <= n; c++) await t.store.markReactStale(c, [{ serverId: 10, badge: false }]);
-  };
-
-  it('asks for the stale messages of chats that are not open, with since, at most 20 chats per call, 1 s apart', async () => {
-    const t = setup(many(25));
-    await markAll(t, 25);
-    t.background(Array.from({ length: 25 }, (_, i) => ({ conv: i + 1, since: SINCE })));
-    await flush();
-    expect(t.net.calls).toHaveLength(1);
-    expect(t.net.calls[0]!.queue).toBe('background');
-    expect(t.net.calls[0]!.chats).toHaveLength(20);
-    expect(t.net.calls[0]!.chats[0]).toEqual({ conv: 1, since: '2026-12-01T00:00:00.000Z', msgs: [{ msg: 10, rev: 3 }] });
-    t.net.answerChats([]);
-    await flush();
-    t.clock.advance(999);
-    await flush();
-    expect(t.net.calls).toHaveLength(1);
-    t.clock.advance(1);
-    await flush();
-    expect(t.net.calls).toHaveLength(2);
-    expect(t.net.calls[1]!.chats.map((c) => c.conv)).toEqual([21, 22, 23, 24, 25]);
-  });
-
-  it('waits while a priority pull is in flight', async () => {
-    const t = setup({ 1: { 901: 2 }, 2: { 10: 3 } });
-    await t.store.markReactStale(2, [{ serverId: 10, badge: false }]);
-    t.show([1], { 1: [901] });
-    await flush();
-    t.background([{ conv: 2, since: SINCE }]);
-    t.clock.advance(60_000);
-    await flush();
-    expect(t.net.calls.map((c) => c.queue)).toEqual(['priority']);
-    t.net.answer(1, []);
-    await flush();
-    expect(t.net.calls.map((c) => c.queue)).toEqual(['priority', 'background']);
-  });
-
-  it('a chat opened while it is queued moves to priority and leaves the background call', async () => {
-    const t = setup({ 1: { 901: 2 }, 2: { 10: 3 }, 3: { 10: 3 } });
-    await t.store.markReactStale(2, [{ serverId: 10, badge: false }]);
-    await t.store.markReactStale(3, [{ serverId: 10, badge: false }]);
-    t.show([1], { 1: [901] });
-    await flush();
-    t.background([{ conv: 2, since: SINCE }, { conv: 3, since: SINCE }]);
-    t.show([1, 2], { 1: [901] }, 2);
-    await flush();
-    // Chat 2 is pulled as priority now (its stale message), not later in the background.
-    expect(t.net.calls.map((c) => [c.queue, c.chats.map((x) => x.conv)])).toEqual([['priority', [1]], ['priority', [2]]]);
-    // Chat 1's first pull ends, its second (the new view) goes out; all priority work done, the background call follows.
-    t.net.answer(1, []);
-    t.net.answer(2, []);
-    await flush();
-    t.net.answer(1, []);
-    await flush();
-    const background = t.net.calls.filter((c) => c.queue === 'background');
-    expect(background).toHaveLength(1);
-    expect(background[0]!.chats.map((c) => c.conv)).toEqual([3]);
-  });
-
-  it('a delta (since) moves last_react_sync_at to the answer; LOG_EXPIRED and FORBIDDEN keep it; no since never moves it', async () => {
-    const t = setup(many(4));
-    await markAll(t, 4);
-    t.background([{ conv: 1, since: SINCE }, { conv: 2, since: SINCE }, { conv: 3, since: SINCE }, { conv: 4, since: null }]);
-    await flush();
-    expect(t.net.calls[0]!.chats[3]).toEqual({ conv: 4, msgs: [{ msg: 10, rev: 3 }] });
-    t.net.answerChats([{ conv: 1, msgs: [{ msg: 10, rev: 4 }] }, { conv: 2, status: 'LOG_EXPIRED' }, { conv: 3, status: 'FORBIDDEN' }, { conv: 4, msgs: [] }]);
-    await flush();
-    expect(t.store.applyOpts).toEqual([{ conv: 1, syncedAt: Date.parse('2026-12-02T08:00:00Z') }, { conv: 4 }]);
-    expect(t.applied.map((a) => a.applied.map((x) => x.serverId))).toEqual([[10]]);
-  });
-
-  it('a chat with nothing stale and no since is not asked for; with since it is (the delta names what changed)', async () => {
-    const t = setup({ 1: { 10: 3 }, 2: { 10: 3 } });
-    t.background([{ conv: 1, since: null }, { conv: 2, since: SINCE }]);
-    await flush();
-    expect(t.net.calls).toEqual([{ queue: 'background', chats: [{ conv: 2, since: '2026-12-01T00:00:00.000Z', msgs: [] }] }]);
-  });
-
-  it('a failed call is reported, the chats stay stale, and the queue goes on with the rest', async () => {
-    const t = setup(many(22));
-    await markAll(t, 22);
-    t.net.failNext();
-    t.background(Array.from({ length: 22 }, (_, i) => ({ conv: i + 1, since: SINCE })));
-    await flush();
-    expect(t.failed).toHaveLength(20);
-    expect(t.store.stale.get(1)?.has(10)).toBe(true);
-    t.clock.advance(1_000);
-    await flush();
-    expect(t.net.calls).toHaveLength(2);
-    expect(t.net.calls[1]!.chats.map((c) => c.conv)).toEqual([21, 22]);
-  });
-
-  it('a chat that is open is left to the priority pull', async () => {
-    const t = setup({ 1: { 901: 2 }, 2: { 10: 3 } });
-    await t.store.markReactStale(2, [{ serverId: 10, badge: false }]);
-    t.show([1], { 1: [901] });
-    await flush();
-    t.background([{ conv: 1, since: SINCE }, { conv: 2, since: SINCE }]);
-    t.net.answer(1, []);
-    await flush();
-    expect(t.net.calls[1]).toMatchObject({ queue: 'background' });
-    expect(t.net.calls[1]!.chats.map((c) => c.conv)).toEqual([2]);
   });
 });
 

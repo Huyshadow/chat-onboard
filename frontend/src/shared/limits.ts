@@ -55,8 +55,7 @@ export const REACT_BACKOFF_MAX_MS = 30_000;
 export const REACT_PULL_DEBOUNCE_MS = 300;
 /** The sender lane waits this long for the priority pull of a reconnect or app start; after it the resend goes out and the pull finishes on its own. */
 export const REACT_PULL_TIMEOUT_MS = 5_000;
-/** Pull limits (plan: <= 20 chats per call, <= 200 messages per chat in a request). */
-export const REACT_PULL_MAX_CHATS = 20;
+/** Pull limit (plan: <= 200 messages per chat in a request; the scheduled sync's <= 20 chats per call is in react-sync-schedule). */
 export const REACT_PULL_MAX_MSGS = 200;
 /** The Page's view of reactions: the chats open and the messages of each in view. */
 export const MAX_REACT_VIEW_CHATS = 20;
