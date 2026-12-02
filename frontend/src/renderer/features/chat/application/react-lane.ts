@@ -19,7 +19,7 @@
 // overlay is cleared and they are never resent. A late ACK (a newer pull already holds the message) is skipped by the store's rev
 // rule: the overlay is cleared at once, there is nothing left to wait for.
 
-import { PENDING_REACT_TTL_MS, REACT_ACK_TIMEOUT_MS, REACT_BACKOFF_MAX_MS, REACT_FLUSH_MS } from '@shared/limits';
+import { PENDING_REACT_TTL_MS, REACT_ACK_TIMEOUT_MS, REACT_BACKOFF_MAX_MS, REACT_FLUSH_MS, REACT_PULL_TIMEOUT_MS } from '@shared/limits';
 import type { ReactAck, ReactMsgState, ReactOpWire } from '@shared/domain/chat-view';
 import { mergePending } from './react-merge-ops';
 import type { PendingOp, PendingReacts } from './pending-reacts';
@@ -55,7 +55,7 @@ export interface ReactLaneDeps {
   mine(conv: number, serverId: number): ReadonlySet<string>;
   /** Puts an ACK's message states into the store (rev rule); per message: was it newer than what the store held. */
   applyAck(conv: number, msgs: ReactMsgState[]): Promise<{ msg: number; applied: boolean }[]>;
-  /** Priority pull of the open chats (the receiver owns it); the lane waits for it before it resends. */
+  /** Priority pull of the open chats (the receiver owns it); the lane waits for it before it resends, at most REACT_PULL_TIMEOUT_MS. */
   pull(): Promise<void>;
   /** A message's overlay or "sending" mark changed. */
   overlayChanged(conv: number): void;
@@ -326,13 +326,15 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     }
   };
 
-  const settle = async (p: Promise<void>) => {
-    try {
-      await p;
-    } catch {
-      // A failed pull must not hold the resend back: the server's ACK carries the current state anyway.
-    }
-  };
+  /** Waits for the priority pull, but never longer than REACT_PULL_TIMEOUT_MS, and a failed pull does not hold the resend back either: the server's ACK carries the current state anyway. */
+  const settle = (p: Promise<void>) => new Promise<void>((resolve) => {
+    const stop = d.setTimer(resolve, REACT_PULL_TIMEOUT_MS);
+    const done = () => {
+      stop();
+      resolve();
+    };
+    p.then(done, done);
+  });
 
   return {
     tap(input) {

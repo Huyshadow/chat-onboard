@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createPendingReacts, PENDING_REACT_TTL_MS, type PendingOp, type PendingReacts, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
+import { REACT_PULL_TIMEOUT_MS } from '../../../src/shared/limits';
 import { createReactLane, type LaneState, type ReactLane, type ReactLaneDeps } from '../../../src/renderer/features/chat/application/react-lane';
 import type { ReactAck, ReactMsgState, ReactOpWire } from '../../../src/shared/domain/chat-domain';
 
@@ -392,6 +393,49 @@ describe('sender lane: disconnect, reconnect, app start', () => {
     finish();
     await reconnect;
     expect(t.sent).toHaveLength(1);
+  });
+
+  it('a pull that hangs holds the resend back only REACT_PULL_TIMEOUT_MS, then the batch goes out', async () => {
+    const t = setup({ pull: () => new Promise<void>(() => undefined) });
+    t.lane.tap(add(1, 100, '❤️'));
+    t.clock.advance(300);
+    t.lane.onDisconnect();
+    const reconnect = t.lane.onReconnect();
+    t.lane.tap(add(2, 200, '👍'));
+    t.clock.advance(REACT_PULL_TIMEOUT_MS - 1);
+    expect(t.sent).toHaveLength(1);
+    t.clock.advance(1);
+    await reconnect;
+    expect(t.sent.map((s) => s.conv)).toEqual([1, 1, 2]);
+  });
+
+  it('a slow first pull at app start does not block sending after the timeout either', async () => {
+    const t = setup({ pull: () => new Promise<void>(() => undefined) }, [{ clientReactId: 'old', conv: 1, serverId: 100, op: 'add', emoji: '❤️', at: START - 1, seq: 1 }]);
+    const start = t.lane.onAppStart();
+    t.clock.advance(REACT_PULL_TIMEOUT_MS);
+    await start;
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('a pull that answers in time cancels its timeout', async () => {
+    const t = setup();
+    await t.lane.onAppStart();
+    expect(t.clock.pendingTimers()).toBe(0);
+  });
+
+  it('ACK lost and socket dropped: the reconnect pull holds the new rev, the resend is deduped and clears the overlay', async () => {
+    const t = setup();
+    t.lane.tap(add(1, 100, '❤️'));
+    t.clock.advance(300);
+    expect(t.lane.overlay(1, 100)).toHaveLength(1);
+    t.lane.onDisconnect(); // the server applied the batch (rev 2) but its ACK never came
+    await t.lane.onReconnect();
+    t.set({ applied: () => false }); // the pull stored rev 2 first, so the ACK's state is not newer than the store's
+    await t.lane.onAck(ok(1, ['r1'], [state(100, 2, { '❤️': 1 }, ['❤️'])]));
+    expect(t.sent).toHaveLength(2);
+    expect(t.sent[1]!.ops).toEqual(t.sent[0]!.ops);
+    expect(t.lane.overlay(1, 100)).toEqual([]);
+    expect(t.pending.load(t.clock.now())).toEqual([]);
   });
 
   it('a pull that fails does not stop the resend', async () => {

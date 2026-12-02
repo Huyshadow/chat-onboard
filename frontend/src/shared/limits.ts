@@ -53,6 +53,8 @@ export const REACT_ACK_TIMEOUT_MS = 5_000;
 export const REACT_BACKOFF_MAX_MS = 30_000;
 /** The receiver collects REACT_SIGNALs this long, then makes ONE pull for all of them. */
 export const REACT_PULL_DEBOUNCE_MS = 300;
+/** The sender lane waits this long for the priority pull of a reconnect or app start; after it the resend goes out and the pull finishes on its own. */
+export const REACT_PULL_TIMEOUT_MS = 5_000;
 /**
  * My local "seen" marker of a message's reactions (no frame goes out any more: REACT_READ is gone). It stays until the
  * read UI is removed; this is only the bound of its IPC request.
