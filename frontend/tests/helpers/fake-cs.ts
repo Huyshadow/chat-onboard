@@ -309,7 +309,8 @@ export function fakeServer(
       setTimeout(() => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(stillBytes); }, catalogue.stillDelayMs);
       return;
     }
-    if (url.pathname === '/reacts' || url.pathname.startsWith('/reacts/')) {
+    // POST /reacts/pull is the pull below, not a catalogue key (it used to be shadowed here and answered 404).
+    if ((url.pathname === '/reacts' || url.pathname.startsWith('/reacts/')) && url.pathname !== '/reacts/pull') {
       if (!user || !device) return json(res, 401, { error: 'no identity' });
       if (req.method === 'GET' && url.pathname === '/reacts') {
         const since = Number(url.searchParams.get('since_rev'));
