@@ -21,6 +21,7 @@ const ReactAckMsg = z.discriminatedUnion('status', [
     conv: Id, ids: z.array(Text(64)), status: z.literal('OK'),
     msgs: z.array(z.object({ msg: Id, rev: Rev, counts: z.record(z.string(), Id), mine: z.array(Text(64)), mine_counts: z.optional(z.record(z.string(), Id)) })),
     rejected: z.optional(z.array(z.object({ client_react_id: Text(64), code: Text(64) }))),
+    server_ts: z.optional(Ts),
   }),
   z.object({ conv: Id, ids: z.array(Text(64)), status: z.literal('RATE_LIMITED'), retry_after_ms: Rev }),
   z.object({ conv: Id, ids: z.array(Text(64)), status: z.literal('RETRY') }),

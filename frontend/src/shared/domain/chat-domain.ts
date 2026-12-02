@@ -237,7 +237,7 @@ export interface LatestOnMine {
  * decided nothing: resend the same batch (after `retry_after_ms` for RATE_LIMITED).
  */
 export type ReactAck =
-  | { conv: number; ids: string[]; status: 'OK'; msgs: ReactMsgState[]; rejected?: { client_react_id: string; code: string }[] }
+  | { conv: number; ids: string[]; status: 'OK'; msgs: ReactMsgState[]; rejected?: { client_react_id: string; code: string }[]; /** The core's clock, Unix ms, after the commit (observability only). */ server_ts?: number }
   | { conv: number; ids: string[]; status: 'RATE_LIMITED'; retry_after_ms: number }
   | { conv: number; ids: string[]; status: 'RETRY' };
 
@@ -287,7 +287,8 @@ export interface PullRes {
 export interface ReactSignal {
   type: 'REACT_SIGNAL';
   conv: number;
-  msgs: { msg: number; rev: number; by: string; effect?: 'big' }[];
+  /** `commit_ms`: the core's clock, Unix ms, after that rev committed (observability only). */
+  msgs: { msg: number; rev: number; by: string; effect?: 'big'; commit_ms?: number }[];
 }
 
 /**
