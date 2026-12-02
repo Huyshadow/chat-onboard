@@ -109,6 +109,10 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
           {m.reacts && (
             <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
+              {...(m.frameTarget && actions.react && {
+                onTap: (reactKey: string, effect?: 'big') => actions.react!(m.frameTarget!, reactKey, effect),
+                onPlayed: (reactKey: string, size: 'small' | 'big') => setFlash((f) => ({ reactKey, size, nonce: (f?.nonce ?? 0) + 1 })),
+              })}
               onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined} />
           )}
           {m.frameTarget && actions.react && (

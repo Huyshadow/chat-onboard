@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
-import { avatarInitial, hueOf } from '../utils/model';
+import { avatarInitial, capCount, hueOf } from '../utils/model';
 import { usePillSeen } from '../hooks/use-pill-seen';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
@@ -89,7 +89,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
  * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way. `flash` plays once per nonce;
  * if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight }: {
+export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight, onTap, onPlayed }: {
   reacts: ChatViewReacts;
   viewer: string | null;
   /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
@@ -100,9 +100,20 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   onUnplayedSeen?(rev: number): void;
   /** Another member's long press started its big play here: the row puts the message in the spotlight. */
   onSpotlight?(): void;
+  /**
+   * I4-I6: a press on the chip is one more of the react under the pointer (the most tapped one when none is), `big` after 400 ms.
+   * Without it the chip cannot be tapped and a click opens the dialog of who reacted.
+   */
+  onTap?(reactKey: string, effect?: 'big'): void;
+  /** The tap went out: `small` for a press under 400 ms, `big` for a long press. The row plays it on the pill. */
+  onPlayed?(reactKey: string, size: 'small' | 'big'): void;
 }) {
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
+  // I3: the pointer is over the chip (a mouse; there is no touch client) or it has focus: who reacted shows. Hover never sends.
+  const [hover, setHover] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const press = usePressOnChip(onTap, onPlayed);
   const [ended, setEnded] = useState<number | null>(null);
   const [burstAt, setBurstAt] = useState<{ nonce: number; x: number; y: number } | null>(null);
   const authorsPill = viewer !== null && sender === viewer;
@@ -131,15 +142,24 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   const end = (nonce: number) => () => (nonce < 0 ? playing.done() : setEnded(nonce));
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
-    <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.sending ? 'sending' : reacts.failed ? 'failed' : 'confirmed'}>
+    <span className="chat-frame" data-testid="message-reacts" onPointerEnter={(e) => { if (e.pointerType !== 'touch') setHover(true); }}
+      onPointerLeave={() => setHover(false)}
+      onFocus={() => setFocused(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}
+      data-status={reacts.pending ? 'pending' : reacts.sending ? 'sending' : reacts.failed ? 'failed' : 'confirmed'}>
       {total > 0 && (
-        <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
-          aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
+        <button ref={chip} type="button" className="chat-react-chip" aria-haspopup={onTap ? undefined : 'dialog'} aria-expanded={onTap ? undefined : open} data-holding={press.holding || undefined}
+          aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`}
+          onPointerDown={onTap ? (e) => { if (e.button === 0) press.down(keyUnder(e.target, totals[0]?.key ?? null)); } : undefined}
+          onPointerUp={press.up} onPointerCancel={press.cancel} onPointerLeave={press.cancel}
+          onClick={onTap ? (e) => press.click(keyUnder(e.target, totals[0]?.key ?? null)) : () => setOpen((o) => !o)}>
           {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
             ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
             : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
-          <span className="chat-react-total" data-testid="react-total">{total}</span>
+          <span className="chat-react-total" data-testid="react-total">{capCount(total)}</span>
         </button>
+      )}
+      {total > 0 && onTap && (hover || focused) && (
+        <WhoReacted reacts={reacts} viewer={viewer} onAll={() => setOpen(true)} />
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
       {/* A8: a tap kept from before a restart is being resent; it is not in the database yet and is not counted. */}
@@ -151,6 +171,100 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
         </span>,
         document.body,
       )}
+    </span>
+  );
+}
+
+/** The react a press landed on: an icon of the chip names its own, anywhere else on it is the most tapped. */
+function keyUnder(target: EventTarget, fallback: string | null): string | null {
+  const icon = target instanceof Element ? target.closest('[data-react-key]') : null;
+  return icon?.getAttribute('data-react-key') ?? fallback;
+}
+
+/**
+ * I4-I7 on the chip: a press starts a 400 ms timer. Released earlier, the click that follows is a tap (I5); held that long it is one
+ * tap with the big play (I6) and the click of the release is swallowed. Moving off the chip, a scroll or Escape before then cancels it
+ * and nothing is sent (I7).
+ */
+function usePressOnChip(onTap: ((reactKey: string, effect?: 'big') => void) | undefined, onPlayed: ((reactKey: string, size: 'small' | 'big') => void) | undefined) {
+  const [holding, setHolding] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fired = useRef(false);
+  const tap = useRef(onTap);
+  tap.current = onTap;
+  const played = useRef(onPlayed);
+  played.current = onPlayed;
+  const stopTimer = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    setHolding(false);
+  }, []);
+  // The press is over for good (moved off, scrolled, Esc, pointer cancelled): no tap comes out of it, not even the click.
+  const cancel = useCallback(() => {
+    stopTimer();
+    fired.current = false;
+  }, [stopTimer]);
+  useEffect(() => {
+    if (!holding) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') cancel(); };
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', cancel, true);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', cancel, true);
+    };
+  }, [holding, cancel]);
+  useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
+  return {
+    holding,
+    down(key: string | null) {
+      cancel();
+      if (key === null) return;
+      setHolding(true);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        setHolding(false);
+        fired.current = true;
+        tap.current?.(key, 'big');
+        played.current?.(key, 'big');
+      }, LONG_PRESS_MS);
+    },
+    up: stopTimer,
+    cancel,
+    click(key: string | null) {
+      if (fired.current) {
+        fired.current = false;
+        return;
+      }
+      stopTimer();
+      if (key === null) return;
+      tap.current?.(key);
+      played.current?.(key, 'small');
+    },
+  };
+}
+
+/** I3: who reacted, in a small list next to the chip while the pointer is on it (or it has focus): one line per person, a count above 99 is "99+". */
+function WhoReacted({ reacts, viewer, onAll }: { reacts: ChatViewReacts; viewer: string | null; onAll(): void }) {
+  const users = new Map<string, { key: string; count: number }[]>();
+  for (const r of reacts.rows) {
+    const list = users.get(r.userId) ?? [];
+    list.push({ key: r.reactKey, count: r.count });
+    users.set(r.userId, list);
+  }
+  const sum = (list: { count: number }[]) => list.reduce((n, x) => n + x.count, 0);
+  const rows = [...users].sort((a, b) => sum(b[1]) - sum(a[1]) || (a[0] < b[0] ? -1 : 1));
+  return (
+    <span role="tooltip" className="chat-react-who">
+      {rows.map(([userId, list]) => (
+        <span key={userId} className="chat-react-who-row" data-testid="react-who">
+          <span className="chat-react-who-name">{userId === viewer ? 'You' : userId}</span>
+          {[...list].sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
+            <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}><ReactIcon reactKey={x.key} size={14} />×{capCount(x.count)}</span>
+          ))}
+        </span>
+      ))}
+      <button type="button" className="chat-react-who-all" onClick={onAll}>See all reactions</button>
     </span>
   );
 }
@@ -467,7 +581,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                 {r.custom
                   ? <ReactIcon reactKey={r.key} size={32} />
                   : <ReactionLottie reactKey={r.key} size={32} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
-                    loop={playing === r.id} onDone={playing === r.id ? undefined : () => endIntro(r.id)} />}
+                    onDone={playing === r.id ? undefined : () => endIntro(r.id)} />}
               </button>
               {tab === 'mine' && custom?.onDelete && (
                 // Small round badges on the tile's top corners: Replace on the left, Delete on the right.

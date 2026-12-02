@@ -768,6 +768,14 @@
 .chat-react-chip > * + * { margin-left: 4px; }
 .chat-react-chip > [data-react-key], .chat-react-chip > .chat-react-lottie { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; font-size: 14px; line-height: 16px; }
 .chat-react-chip > .chat-react-total { margin-left: 6px; font-size: 12px; color: var(--rx-sub); }
+/* A press on the chip (I4): it grows a little until the long press fires or the press is cancelled. */
+.chat-react-chip[data-holding] { transform: scale(1.08); }
+/* I3: who reacted, above the chip while the pointer is on it or it has focus. It sits inside the chip's wrapper, so the pointer can reach it. */
+.chat-react-who { position: absolute; right: 0; bottom: 100%; display: grid; gap: 2px; padding: 6px 8px; min-width: 120px; border: 1px solid var(--rx-border, var(--border)); border-radius: 10px; background: var(--rx-card, var(--surface)); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); font-size: 12px; z-index: 2; }
+.chat-react-who-row { display: flex; align-items: center; gap: 6px; }
+.chat-react-who-row > [aria-label] { display: inline-flex; align-items: center; gap: 2px; }
+.chat-react-who-name { flex: 1; font-weight: 500; margin-right: 8px; }
+.chat-react-who-all { margin-top: 2px; padding: 2px 0; border: 0; background: none; color: var(--link); font: inherit; text-align: left; cursor: pointer; }
 /* <ReactionLottie>: the renderer's surfaces stack in one host centred on the still icon (a big play spills over). */
 .chat-react-lottie { position: relative; display: inline-block; }
 .chat-react-lottie-host { position: absolute; top: 50%; left: 50%; z-index: 2; display: grid; place-items: center; transform: translate(-50%, -50%); pointer-events: none; }

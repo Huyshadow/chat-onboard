@@ -216,13 +216,19 @@ describe('reacts on the bubble', () => {
 });
 
 describe('reactions dialog', () => {
+  // A tap on the chip is +1 now (I5); the dialog opens from the list that shows while the pointer is on the chip.
+  const openDialog = () => {
+    fireEvent.pointerEnter(screen.getByTestId('message-reacts'), { pointerType: 'mouse' });
+    fireEvent.click(within(screen.getByRole('tooltip')).getByRole('button', { name: 'See all reactions' }));
+  };
+
   it('has an All tab and one per react, rows of names and taps, most first; I am "You"', () => {
     renderThread([message({ reacts: reacts([
       { userId: 'alice', reactKey: 'heart', count: 1 },
       { userId: 'tom', reactKey: 'heart', count: 2 },
       { userId: 'tom', reactKey: 'haha', count: 1 },
     ]) })]);
-    fireEvent.click(screen.getByRole('button', { name: /^Reactions:/ }));
+    openDialog();
     const dialog = screen.getByRole('dialog', { name: 'Reactions' });
     expect(within(dialog).getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 4', '❤️ 3', '😆 1']);
     // Each row: the avatar's initial, the name, then the taps.
@@ -237,14 +243,14 @@ describe('reactions dialog', () => {
   it('is a modal like Zalo PC: Escape or a press on the backdrop closes it and focus goes back to the chip', () => {
     renderThread([message({ reacts: reacts([{ userId: 'tom', reactKey: 'heart', count: 2 }]) })]);
     const chip = screen.getByRole('button', { name: /^Reactions:/ });
-    fireEvent.click(chip);
+    openDialog();
     const dialog = screen.getByRole('dialog', { name: 'Reactions' });
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(document.activeElement).toBe(dialog);
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(chip);
-    fireEvent.click(chip);
+    openDialog();
     fireEvent.mouseDown(screen.getByRole('dialog').parentElement!);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -300,7 +306,7 @@ describe('react icons (static idle.webp, glyph fallback)', () => {
   });
 });
 
-describe('sender plays: hover loop, click small, long press big', () => {
+describe('sender plays: hover once, click small, long press big', () => {
   const HEART_KEY = FRAME_REACTS[1]!.key;
   const withFiles = () => {
     for (const f of ['idle.webp', 'hover.json', 'center.json', 'effect.json', 'activate.json']) assets.urls.set(`${HEART_KEY}/${f}`, `/assets/${HEART_KEY}/${f}`);
@@ -332,19 +338,27 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(act).not.toHaveBeenCalled();
   });
 
-  it('hover plays hover clip in loop, taking over the opening play', () => {
+  it('hover plays the hover clip once (I2): the opening play is not doubled, and a later hover plays it once, never looped', async () => {
     const { act, heart } = openPicker();
-    const opening = renderer.plays[0]!;
+    expect(renderer.plays).toHaveLength(1);
+    // The opening play is still running: the pointer on the choice does not start a second one.
     fireEvent.pointerEnter(heart);
-    expect(opening.stop).toHaveBeenCalledTimes(1);
-    expect(renderer.plays.slice(1).map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: true, size: 'small', width: 32 }]);
-    // Left again: still, the opening play is not resumed.
+    expect(renderer.plays).toHaveLength(1);
+    expect(renderer.plays[0]!.req.loop).toBe(false);
+    await actReact(async () => { renderer.plays[0]!.finish('ended'); });
+    // Left and entered again once it is over: one more play, one shot.
     fireEvent.pointerLeave(heart);
-    expect(renderer.plays[1]!.stop).toHaveBeenCalledTimes(1);
+    fireEvent.pointerEnter(heart);
     expect(renderer.plays).toHaveLength(2);
+    expect(renderer.plays[1]!.req).toMatchObject({ reactKey: HEART_KEY, file: 'hover.json', loop: false, size: 'small', width: 32 });
+    await actReact(async () => { renderer.plays[1]!.finish('ended'); });
+    expect(renderer.plays).toHaveLength(2);
+    // Focus is a hover too.
+    fireEvent.pointerLeave(heart);
+    fireEvent.blur(heart);
     fireEvent.focus(heart);
     expect(renderer.plays).toHaveLength(3);
-    expect(renderer.plays[2]!.req.loop).toBe(true);
+    expect(renderer.plays[2]!.req.loop).toBe(false);
     fireEvent.blur(heart);
     expect(renderer.plays[2]!.stop).toHaveBeenCalledTimes(1);
     expect(act).not.toHaveBeenCalled();
@@ -645,5 +659,142 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
     expect(screen.getByTestId('react-sending').textContent).toContain('sending…');
     expect(screen.getByTestId('react-total').textContent).toBe('1');
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('sending');
+  });
+});
+
+// The input machine of the diagram (I0-I7): hovering only shows things, a press is a tap or a long press, and anything that takes the
+// pointer away before 400 ms cancels it. The pill is a chip: a tap on it is +1 of the react under the pointer.
+describe('input machine I0-I7', () => {
+  const HEART_KEY = FRAME_REACTS[1]!.key;
+  const withFiles = () => {
+    for (const f of ['idle.webp', 'hover.json', 'center.json', 'effect.json', 'activate.json']) assets.urls.set(`${HEART_KEY}/${f}`, `/assets/${HEART_KEY}/${f}`);
+  };
+  const bubble = () => screen.getByTestId('chat-message').querySelector('.chat-bubble') as HTMLElement;
+  const advance = (ms: number) => actReact(() => { vi.advanceTimersByTime(ms); });
+  const chip = () => screen.getByRole('button', { name: /^Reactions:/ });
+  const wrap = () => screen.getByTestId('message-reacts');
+  const heartAndHaha = () => reacts([{ userId: 'tom', reactKey: 'heart', count: 2 }, { userId: 'tom', reactKey: 'haha', count: 1 }, { userId: 'huy', reactKey: 'heart', count: 1 }]);
+  const bigPlays = () => renderer.plays.filter((p) => p.req.size === 'big');
+  const smallOnPill = () => renderer.plays.filter((p) => p.req.file === 'center.json' && p.req.size === 'small' && p.onPill);
+
+  it('hover shows the reaction bar and never sends', () => {
+    vi.useFakeTimers();
+    const { act } = renderThread([message({ reacts: heartAndHaha() })], undefined, true);
+    fireEvent.pointerEnter(bubble(), { pointerType: 'mouse' });
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.pointerEnter(screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label }));
+    fireEvent.pointerEnter(chip());
+    advance(5_000);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('hover on an emoji plays its preview once', () => {
+    withFiles();
+    renderThread([message()]);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    const heart = screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label });
+    fireEvent.pointerEnter(heart);
+    const hover = renderer.plays.filter((p) => p.req.file === 'hover.json');
+    // The opening play was taken over by the pointer's: one play, and it does not loop.
+    expect(hover.at(-1)!.req.loop).toBe(false);
+    actReact(() => { hover.at(-1)!.finish('ended'); });
+    expect(renderer.plays.filter((p) => p.req.file === 'hover.json')).toHaveLength(hover.length);
+  });
+
+  it('hover on a chip shows who reacted, 99+ cap', () => {
+    renderThread([message({ reacts: reacts([{ userId: 'tom', reactKey: 'heart', count: 150 }, { userId: 'tom', reactKey: 'haha', count: 1 }, { userId: 'alice', reactKey: 'heart', count: 2 }]) })]);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerEnter(wrap(), { pointerType: 'mouse' });
+    const who = within(screen.getByRole('tooltip')).getAllByTestId('react-who').map((r) => r.textContent);
+    expect(who).toEqual(['tom❤️×99+😆×1', 'You❤️×2']);
+    // The sum on the chip is capped too; its name keeps the real numbers.
+    expect(screen.getByTestId('react-total').textContent).toBe('99+');
+    expect(chip().getAttribute('aria-label')).toBe('Reactions: Heart 152, Haha 1');
+    fireEvent.pointerLeave(wrap(), { pointerType: 'mouse' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('a touch pointer on a chip shows no who list (no mobile client)', () => {
+    renderThread([message({ reacts: heartAndHaha() })]);
+    fireEvent.pointerEnter(wrap(), { pointerType: 'touch' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('release before 400 ms = tap: small animation, one add of the react under the pointer', () => {
+    withFiles();
+    vi.useFakeTimers();
+    const { act, tap } = renderThread([message({ reacts: heartAndHaha() })]);
+    fireEvent.pointerDown(chip());
+    advance(399);
+    fireEvent.pointerUp(chip());
+    fireEvent.click(chip());
+    expect(act).toHaveBeenCalledTimes(1);
+    // No icon under the pointer: the most tapped react.
+    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'heart', op: 'add' });
+    expect(smallOnPill()).toHaveLength(1);
+    expect(bigPlays()).toHaveLength(0);
+    advance(2_000);
+    expect(act).toHaveBeenCalledTimes(1);
+  });
+
+  it('click on an existing chip = +1 of that react', () => {
+    const { tap } = renderThread([message({ reacts: heartAndHaha() })]);
+    const haha = chip().querySelector('[data-react-key="haha"]')!;
+    fireEvent.pointerDown(haha);
+    fireEvent.pointerUp(haha);
+    fireEvent.click(haha);
+    expect(tap).toHaveBeenCalledTimes(1);
+    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'haha', op: 'add' });
+    // It does not open the dialog any more.
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('held 400 ms = long press: big animation, one add with effect big', () => {
+    withFiles();
+    vi.useFakeTimers();
+    const { act, tap } = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })]);
+    vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON: () => ({}) });
+    fireEvent.pointerDown(chip());
+    advance(399);
+    expect(act).not.toHaveBeenCalled();
+    advance(1);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'heart', op: 'add', effect: 'big' });
+    expect(bigPlays().length).toBeGreaterThan(0);
+    // The release's click is not a second tap, and holding on sends nothing more.
+    fireEvent.pointerUp(chip());
+    fireEvent.click(chip());
+    advance(3_000);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(smallOnPill()).toHaveLength(0);
+  });
+
+  it('move off, scroll or Esc cancels: nothing sent', () => {
+    vi.useFakeTimers();
+    const { act } = renderThread([message({ reacts: heartAndHaha() })]);
+    fireEvent.pointerDown(chip());
+    advance(200);
+    fireEvent.pointerLeave(chip(), { pointerType: 'mouse' });
+    advance(1_000);
+    fireEvent.pointerDown(chip());
+    advance(200);
+    fireEvent.scroll(document.body);
+    advance(1_000);
+    fireEvent.pointerDown(chip());
+    advance(200);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    advance(1_000);
+    expect(act).not.toHaveBeenCalled();
+    // A cancelled press leaves the next one working.
+    fireEvent.pointerDown(chip());
+    advance(400);
+    expect(act).toHaveBeenCalledTimes(1);
+  });
+
+  it('the dialog of who reacted opens from the hover list, not from a tap', () => {
+    renderThread([message({ reacts: heartAndHaha() })]);
+    fireEvent.pointerEnter(wrap(), { pointerType: 'mouse' });
+    fireEvent.click(within(screen.getByRole('tooltip')).getByRole('button', { name: 'See all reactions' }));
+    expect(screen.getByRole('dialog', { name: 'Reactions' })).toBeTruthy();
   });
 });
