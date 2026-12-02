@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
 import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from '../utils/rail-rows';
 import { LoadingState } from './LoadingState';
+import { ReactIcon } from './ReactIcon';
 
 export type { RailHit };
 
@@ -72,6 +73,11 @@ function EmptyList({ tab, onNew }: { tab: RailTab; onNew?: () => void }) {
   );
 }
 
+/** A reaction on my message newer than the last message: the row says who reacted in the preview's place. It never moves the row. */
+const reactIsNewer = (c: RailRow) => c.lastReact !== undefined && c.lastReact.at > (c.lastTs ?? 0);
+/** The row's time: the newer of the last message and the newest reaction on my messages. */
+const latestTime = (c: RailRow) => (c.lastReact ? Math.max(c.lastTs ?? 0, c.lastReact.at) : c.lastTs);
+
 /** The conversation list both apps draw: a search box with New chat, the All / Unread / Groups tabs, then the rows or the search hits. */
 export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, presence }: ConversationRailProps) {
   const [tab, setTab] = useState<RailTab>('all');
@@ -126,8 +132,13 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
               <button type="button" aria-current={selected === c.convId ? 'true' : undefined} onClick={() => onSelect(c.convId)}>
                 <span className="chat-avatar" aria-hidden="true">{c.title ? avatarInitial(c.title) : c.convId}</span>
                 <span className="chat-conv-title">{c.title ?? `Conversation ${c.convId}`}</span>
-                <span className="chat-conv-time" aria-hidden="true">{listTime(c.lastTs)}</span>
-                {c.preview && <span className="chat-conv-preview">{c.preview}</span>}
+                <span className="chat-conv-time" aria-hidden="true">{listTime(latestTime(c))}</span>
+                {reactIsNewer(c) && c.lastReact ? (
+                  <span className="chat-conv-preview chat-conv-react">
+                    <ReactIcon reactKey={c.lastReact.emoji} size={14} className="chat-conv-react-icon" />
+                    <span data-testid="react-line">{c.lastReact.by} reacted to your message</span>
+                  </span>
+                ) : c.preview && <span className="chat-conv-preview">{c.preview}</span>}
                 {(c.unread > 0 || (c.reactUnread !== undefined && c.reactUnread > 0)) && (
                   <span className="chat-conv-badges">
                     {c.unread > 0 && (

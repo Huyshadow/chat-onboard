@@ -92,7 +92,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
   const titleOf = useMemo(() => new Map<number, ConversationTitle>(titles.map((t) => [t.convId, t])), [titles]);
   // A conversation the chat process has not heard a message of yet (a new one) is listed from the account service.
   const rows = useMemo(
-    () => mergeRows(conversations?.map((c) => ({ convId: c.convId, preview: c.preview, lastTs: c.lastTs, unread: c.unread, ...(c.reactUnread && { reactUnread: c.reactUnread }) })) ?? null, titles),
+    () => mergeRows(conversations?.map((c) => ({ convId: c.convId, preview: c.preview, lastTs: c.lastTs, unread: c.unread, ...(c.reactUnread && { reactUnread: c.reactUnread }), ...(c.lastReact && { lastReact: c.lastReact }) })) ?? null, titles),
     [conversations, titles],
   );
   const unread = totalUnread(rows);

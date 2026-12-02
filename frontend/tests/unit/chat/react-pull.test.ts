@@ -67,13 +67,14 @@ function setup(held: Record<number, Record<number, number>> = { 1: { 901: 2, 905
   const net = fakeApi();
   const applied: { applied: AppliedReact[]; effects: Map<string, 'big'> }[] = [];
   const failed: unknown[] = [];
+  const marked: number[] = [];
   const puller = createReactPuller({
     api: net.api, store, setTimer: clock.schedule, me: () => 'bob',
-    applied: (a, effects) => applied.push({ applied: a, effects }), failed: (_c, err) => failed.push(err),
+    applied: (a, effects) => applied.push({ applied: a, effects }), failed: (_c, err) => failed.push(err), marked: (conv) => marked.push(conv),
   });
   const signal = (conv: number, msgs: ReactSignal['msgs']) => puller.signal({ type: 'REACT_SIGNAL', conv, msgs }, 'bob');
   const show = (open: number[], visible: Record<number, number[]> = {}, active: number | null = open[0] ?? null) => puller.view({ active, open, visible });
-  return { clock, store, net, applied, failed, puller, signal, show };
+  return { clock, store, net, applied, failed, marked, puller, signal, show };
 }
 
 describe('a chat on screen', () => {
@@ -166,6 +167,16 @@ describe('a chat that is not on screen', () => {
     await flush();
     expect(t.net.calls).toEqual([]);
     expect(t.store.marks).toEqual([{ conv: 1, items: [{ serverId: 901, badge: true }, { serverId: 905, badge: false }] }]); // 999 is not held
+  });
+
+  it('says which chat it marked, so the list reads its badge again; a mark that changed nothing says nothing', async () => {
+    const t = setup();
+    t.signal(1, [{ msg: 901, rev: 3, by: 'alice' }]);
+    await flush();
+    expect(t.marked).toEqual([1]);
+    t.signal(1, [{ msg: 901, rev: 2, by: 'alice' }]);
+    await flush();
+    expect(t.marked).toEqual([1]);
   });
 
   it('a message whose rev this device already holds is not marked', async () => {

@@ -281,3 +281,23 @@ describe('indexeddb only', () => {
     store.close();
   });
 });
+
+describe('indexeddb only: the chat list reaction line (v12)', () => {
+  it('reactLatest is the newest reaction by someone else on my messages, per chat', async () => {
+    const idb = new IDBFactory();
+    const store = await openIndexedDbStore({ ...deps(idb, 'chat-react-latest'), account: { userId: 'bob', deviceId: 'd1' } });
+    const mine = (convId: number, seq: number) => ({ ...msg(convId, seq), sender: 'bob' });
+    expect((await store.append(batch(1, [mine(1, 1), mine(1, 2), msg(1, 3)], 3, 1))).ok).toBe(true);
+    expect((await store.append(batch(2, [mine(2, 1)], 1, 2))).ok).toBe(true);
+    const at = (reacted_at: string) => ({ reacted_at });
+    await store.applyReactState(1, [
+      { msg: 1, rev: 1, counts: { heart: 1 }, mine: [], who: [{ user: 'alice', emoji: 'heart', ...at('2026-12-02T10:00:00Z') }] },
+      // My own reaction is never someone else's; carol's is the newest of the others.
+      { msg: 2, rev: 1, counts: { wow: 2 }, mine: ['wow'], who: [{ user: 'bob', emoji: 'wow', ...at('2026-12-02T12:00:00Z') }, { user: 'carol', emoji: 'wow', ...at('2026-12-02T11:00:00Z') }] },
+      // Somebody else's message says nothing about mine.
+      { msg: 3, rev: 1, counts: { like: 1 }, mine: [], who: [{ user: 'dave', emoji: 'like', ...at('2026-12-02T13:00:00Z') }] },
+    ]);
+    expect([...(await store.reactLatest())]).toEqual([[1, { at: Date.parse('2026-12-02T11:00:00Z'), by: 'carol', emoji: 'wow' }]]);
+    store.close();
+  });
+});

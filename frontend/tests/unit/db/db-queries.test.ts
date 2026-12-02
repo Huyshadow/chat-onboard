@@ -57,6 +57,25 @@ describe('chat database queries', () => {
     expect(items[1]).toMatchObject({ preview: 'x'.repeat(PREVIEW_CHARS), lastTs: 10, unread: 3, lastSeq: 4, readSeq: 1 });
   });
 
+  it('lists the newest reaction by someone else on my messages: who, which react and when (v12)', () => {
+    db.close();
+    db = openChatDatabase({ file, key, log, account: { userId: 'me', deviceId: 'pc' } });
+    seed(1, [1, 2, 3], { cursor: 3, lastSeq: 3, readSeq: 0 }, (s) => msg(1, s, { sender: s === 3 ? 'bob' : 'me', ts: s }));
+    seed(2, [1], { cursor: 1, lastSeq: 1, readSeq: 0 }, (s) => msg(2, s, { sender: 'me', ts: 10 }));
+    const at = (t: string) => ({ reacted_at: t });
+    db.reactions.applyReactState(1, [
+      { msg: 1, rev: 1, counts: { heart: 1 }, mine: [], who: [{ user: 'alice', emoji: 'heart', ...at('2026-12-02T10:00:00Z') }] },
+      // My own reaction is never "someone else's"; the newest of the others is carol's.
+      { msg: 2, rev: 1, counts: { wow: 2 }, mine: ['wow'], who: [{ user: 'me', emoji: 'wow', ...at('2026-12-02T12:00:00Z') }, { user: 'carol', emoji: 'wow', ...at('2026-12-02T11:00:00Z') }] },
+      // Somebody else's message: its reactions say nothing about mine.
+      { msg: 3, rev: 1, counts: { like: 1 }, mine: [], who: [{ user: 'dave', emoji: 'like', ...at('2026-12-02T13:00:00Z') }] },
+    ]);
+    const { items } = db.conversations();
+    expect(items.find((i) => i.convId === 1)?.lastReact).toEqual({ at: Date.parse('2026-12-02T11:00:00Z'), by: 'carol', emoji: 'wow' });
+    expect(items.find((i) => i.convId === 2)?.lastReact).toBeUndefined();
+    expect(chatConversations.response.safeParse({ items }).success).toBe(true);
+  });
+
   it('lists a stored attachment as its id, name, size and kind, never its hash', () => {
     const mediaId = randomUUID();
     seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) =>

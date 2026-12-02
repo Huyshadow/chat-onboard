@@ -35,6 +35,13 @@ export interface ChatViewMessage {
   requestKey?: string;
 }
 
+/** The newest reaction by someone else on a message of mine in a chat: when (ms), who, and which react (its key). */
+export interface ReactLast {
+  at: number;
+  by: string;
+  emoji: string;
+}
+
 /**
  * What a message's reacts show: each member's count per react key, with my unanswered taps already added.
  * pending: some of my taps are on their way; failed: my last op here was refused.
@@ -121,6 +128,8 @@ export interface ChatViewSnapshot {
   unread?: Record<string, number>;
   /** v1/5 (R8): my messages with a reaction not read yet, by conversation id (only above zero): the reaction badge. */
   reactUnread?: Record<string, number>;
+  /** v12: the newest reaction by someone else on a message of mine, by conversation id: the chat list's reaction line and time. */
+  reactLast?: Record<string, ReactLast>;
   /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */
   reacts?: ChatViewReact[];
   /** v1/5: my custom react uploads still in flight or rejected; absent until the store has been read. */

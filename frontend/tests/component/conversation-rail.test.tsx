@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConversationRail, type ConversationRailProps } from '../../src/renderer/features/chat/presentation/components/ConversationRail';
-import type { RailRow } from '../../src/renderer/features/chat/presentation/utils/rail-rows';
+import { knownFromLoaded, mergeRows, type RailRow } from '../../src/renderer/features/chat/presentation/utils/rail-rows';
 import { listTime } from '../../src/renderer/features/chat/presentation/utils/model';
 
 afterEach(cleanup);
@@ -217,5 +217,47 @@ describe('ConversationRail', () => {
     expect(within(items[0]!).getByText('2').className).toBe('chat-unread');
     expect(within(items[1]!).getByText('1 unread reaction').className).toBe('sr-only');
     expect(within(items[2]!).queryByTestId('react-badge')).toBeNull();
+  });
+
+  it('shows the newer of the last message time and the newest reacted_at on my messages, with a reaction line when the reaction is newer', () => {
+    const msgAt = Date.parse('2026-12-02T09:00:00Z');
+    const reactAt = Date.parse('2026-12-02T10:30:00Z');
+    render(<ConversationRail {...props({ rows: [
+      row(1, { title: 'Bob Tran', preview: 'see you', lastTs: msgAt, lastReact: { at: reactAt, by: 'alice', emoji: 'heart' } }),
+      row(2, { title: 'Team', preview: 'standup?', lastTs: reactAt, lastReact: { at: msgAt, by: 'carol', emoji: 'wow' } }),
+      row(3, { title: 'Quiet', lastTs: null, lastReact: { at: reactAt, by: 'dave', emoji: 'like' } }),
+    ] })} />);
+    const items = nav().getAllByRole('listitem');
+    // The reaction came after the last message: its time, and a line that says who reacted instead of the message preview.
+    expect(within(items[0]!).getByText(listTime(reactAt))).toBeTruthy();
+    expect(within(items[0]!).getByTestId('react-line').textContent).toBe('alice reacted to your message');
+    expect(within(items[0]!).queryByText('see you')).toBeNull();
+    // The message is newer: its time and its preview, no reaction line.
+    expect(within(items[1]!).getByText(listTime(reactAt))).toBeTruthy();
+    expect(within(items[1]!).getByText('standup?')).toBeTruthy();
+    expect(within(items[1]!).queryByTestId('react-line')).toBeNull();
+    // No message loaded yet: the reaction still gives the row a time and a line.
+    expect(within(items[2]!).getByText(listTime(reactAt))).toBeTruthy();
+    expect(within(items[2]!).getByTestId('react-line').textContent).toBe('dave reacted to your message');
+  });
+
+  it('a reaction does not move the chat up: the order is the last message time', () => {
+    const t = (hour: number) => Date.parse(`2026-12-02T0${hour}:00:00Z`);
+    const msg = (convId: number, ts: number) => ({ key: `s-${convId}`, convId, seq: 1, sender: 'bob', body: `m${convId}`, ts, state: 'sent' as const, attachment: null });
+    const known = knownFromLoaded([1, 2], [msg(1, t(1)), msg(2, t(2))], {}, {}, { 1: { at: t(9), by: 'alice', emoji: 'heart' } });
+    expect(known.map((k) => k.convId)).toEqual([2, 1]);
+    expect(known[1]!.lastReact).toEqual({ at: t(9), by: 'alice', emoji: 'heart' });
+    // The desktop list keeps the order the store gave (last message time) and carries the reaction through.
+    const rows = mergeRows([{ convId: 2, preview: 'm2', lastTs: t(2), unread: 0 }, { convId: 1, preview: 'm1', lastTs: t(1), unread: 0, lastReact: { at: t(9), by: 'alice', emoji: 'heart' } }], []);
+    expect(rows!.map((r) => r.convId)).toEqual([2, 1]);
+    expect(rows![1]!.lastReact).toEqual({ at: t(9), by: 'alice', emoji: 'heart' });
+  });
+
+  it('the badge counts my messages changed while the chat was closed, and goes when the chat is opened and pulled', () => {
+    const view = render(<ConversationRail {...props({ rows: [row(1, { title: 'Bob Tran', reactUnread: 2 })] })} />);
+    expect(nav().getByTestId('react-badge').textContent).toBe('2');
+    // Opening the chat pulls the stale messages: the store's count drops to 0 and the list is read again.
+    view.rerender(<ConversationRail {...props({ rows: [row(1, { title: 'Bob Tran' })], selected: 1 })} />);
+    expect(nav().queryByTestId('react-badge')).toBeNull();
   });
 });

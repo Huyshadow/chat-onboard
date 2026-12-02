@@ -45,6 +45,8 @@ export interface ReactPullDeps {
   me(): string;
   /** What a pull applied, and which messages carry the SIGNAL's big effect (`${conv}:${serverId}`). Called only when something applied. */
   applied(applied: AppliedReact[], effects: Map<string, 'big'>): void;
+  /** Messages of this chat were marked stale (the badge may have moved): the list reads its counts again. */
+  marked?(conv: number): void;
   /** A pull or a write failed (the ids are stale again, so the next view or SIGNAL pulls them). */
   failed?(conv: number, err: unknown): void;
 }
@@ -94,7 +96,10 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     try {
       const known = new Map((await deps.store.knownRevs(conv, items.map((i) => i.msg))).map((k) => [k.msg, k.rev]));
       const stale = items.filter((i) => known.has(i.msg) && known.get(i.msg)! < i.rev).map((i) => ({ serverId: i.msg, badge: i.by !== me }));
-      if (stale.length > 0) await deps.store.markReactStale(conv, stale);
+      if (stale.length > 0) {
+        await deps.store.markReactStale(conv, stale);
+        deps.marked?.(conv);
+      }
     } catch (err) {
       deps.failed?.(conv, err);
     }

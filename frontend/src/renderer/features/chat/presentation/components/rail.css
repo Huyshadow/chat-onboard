@@ -187,6 +187,14 @@
   font-size: var(--text-md);
   line-height: 18px;
 }
+/* The reaction line: who reacted to my message, in the preview's place, with the react's icon in front. */
+.chat-convs .chat-conv-react {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.chat-convs .chat-conv-react-icon { flex: none; display: inline-flex; line-height: 0; }
+.chat-convs .chat-conv-react [data-testid='react-line'] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The unread count and the reaction badge share the row's second line, right-aligned under the time. */
 .chat-convs .chat-conv-badges {
   grid-column: 3;

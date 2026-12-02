@@ -163,7 +163,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         receipts.set(message.convId, mergeReceipts(receipts.get(message.convId), message.receipts));
         return;
       case 'unread':
-        head = { ...head, unread: message.counts, reactUnread: message.reactCounts ?? {} };
+        head = { ...head, unread: message.counts, reactUnread: message.reactCounts ?? {}, reactLast: message.reactLast ?? {} };
         return;
       case 'reactEvent':
         for (const cb of reactListeners) cb(message.event);

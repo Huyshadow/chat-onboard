@@ -264,6 +264,21 @@ describe('worker chat api', () => {
     expect((await api.snapshot()).unread).toBeUndefined();
   });
 
+  it('keeps the reaction badge and the reaction line the worker posts with the counts', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([]));
+    const last = { 1: { at: 1_700_000_000_000, by: 'alice', emoji: 'heart' } };
+    const message = { type: 'unread', counts: { 1: 3 }, reactCounts: { 1: 2 }, reactLast: last } satisfies FromWorker;
+    expect(FromWorker.safeParse(message).success).toBe(true);
+    worker.emit(message);
+    const snap = await api.snapshot();
+    expect(snap.reactUnread).toEqual({ 1: 2 });
+    expect(snap.reactLast).toEqual(last);
+    // A later post without them (the badge cleared, no reaction) leaves none.
+    worker.emit({ type: 'unread', counts: { 1: 3 } });
+    expect((await api.snapshot()).reactLast).toEqual({});
+  });
+
   it.each(['error', 'messageerror'] as const)('turns a worker %s into an error status and fails waiting actions', async (type) => {
     const { worker, api } = setup();
     const seen: Extract<FromWorker, { type: 'status' }>[] = [];

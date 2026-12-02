@@ -63,6 +63,12 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
        ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
     )
     .all(user, user, CHAT_PAGE) as unknown as ConvListRow[];
+  // v12: the newest reaction by someone else on a message of mine, newest `reacted_at` first (the `who` rows of my own messages only).
+  const newestReact = q.db.prepare(
+    `SELECT r.user_id, r.react_key, r.reacted_at FROM message_reacts r JOIN messages s ON s.conv_id = r.conv_id AND s.server_id = r.server_id
+     WHERE r.conv_id = ? AND s.sender = ? AND s.recalled = 0 AND r.user_id NOT IN ('', ?) AND r.reacted_at IS NOT NULL
+     ORDER BY r.reacted_at DESC LIMIT 1`,
+  );
   let skipped = 0;
   let first: { convId: number; serverId: number } | undefined;
   const items: Conversation[] = [];
@@ -83,6 +89,7 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
         first ??= { convId: r.conv_id, serverId: r.server_id };
       }
     }
+    const react = newestReact.get(r.conv_id, user, user) as { user_id: string; react_key: string; reacted_at: number } | undefined;
     const item = Conversation.safeParse({
       convId: r.conv_id,
       lastSeq: r.last_seq,
@@ -91,6 +98,7 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
       unread: r.unread,
       // v12: my messages with a newer reaction known but not pulled yet (`react_stale = 2`), the chat's badge.
       ...(r.react_unread > 0 && { reactUnread: r.react_unread }),
+      ...(react && { lastReact: { at: react.reacted_at, by: react.user_id, emoji: react.react_key } }),
       preview,
       lastTs,
     });

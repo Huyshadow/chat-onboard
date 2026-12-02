@@ -294,6 +294,12 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           setTimer: schedule,
           me: () => user,
           applied: postApplied,
+          // A stale mark can raise the chat's reaction badge: the window reads the list again once the write is durable.
+          marked: (conv) => {
+            void store.flush().then((durable) => {
+              if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId: conv });
+            }).catch(() => undefined);
+          },
         })
       : null;
     // §6: the safety net under SIGNALs, on the receiver's background queue. Starts with the session, stops with it.

@@ -37,6 +37,7 @@ export const WebReceipts = z.object({
     readAt: z.nullable(z.number().check(z.int(), z.minimum(0))),
   })).check(z.maxLength(1000)),
 });
+export const WebReactLast = z.object({ at: z.number().check(z.int(), z.minimum(0)), by: z.string().check(z.minLength(1), z.maxLength(64)), emoji: z.string().check(z.minLength(1), z.maxLength(64)) });
 export const WebChatSnapshot = z.object({
   state: z.enum(['off', 'offline', 'connecting', 'syncing', 'online']),
   user: z.nullable(z.string()), displayName: z.optional(z.nullable(z.string())), server: z.nullable(z.string()), node: z.nullable(z.string()),
@@ -47,6 +48,8 @@ export const WebChatSnapshot = z.object({
   reacts: z.optional(WebReacts),
   receipts: z.optional(z.nullable(WebReceipts)),
   unread: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(1)))),
+  reactUnread: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(1)))),
+  reactLast: z.optional(z.record(z.string(), WebReactLast)),
 });
 export type WebChatSnapshot = ChatViewSnapshot;
 const snapshotConforms: z.ZodMiniType<ChatViewSnapshot> = WebChatSnapshot;

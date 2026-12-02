@@ -6,6 +6,7 @@ import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import { byClientMsgId, fromUnsentRow, outboxOps, type AppendBatch, type AppendResult, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type SaveResult, type UnsentStorage } from '@chat/application/persistence';
 import type { ReactionCache } from '@chat/application/reaction-cache';
 import type { SyncStorage } from '@chat/application/sync-storage';
+import type { ReactLast } from '@shared/domain/chat-view';
 import type { AppliedReact, ConvHead, MessageReacts, PulledMsg, ReactSaved, StoredMessage, UnsentRow, UnsentStatus, WriteOp } from '@shared/domain/chat-domain';
 import { addedEmojis, checkPulledMsg, reactViewRows, stateOfSet, storedRowsOf, TOTAL_USER } from '@shared/domain/react-state';
 import { CHAT_PAGE, MAX_DAL_CONVS } from '@shared/limits';
@@ -54,6 +55,8 @@ export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionCache & Syn
   unreadCounts(): Promise<Map<number, number>>;
   /** v10: the reaction badge per conversation: my messages with `reactStale = 2` (a newer reaction known, not pulled yet). */
   reactUnreadCounts(): Promise<Map<number, number>>;
+  /** v12: per conversation, the newest reaction by someone else on a message of mine (the chat list's reaction line and time). */
+  reactLatest(): Promise<Map<number, ReactLast>>;
   /** v1/5 (Ruling R5): a custom react upload's file (and a Lottie still) kept by blob key until ready or dismissed. */
   putReactBlob(key: string, blob: Blob): Promise<void>;
   reactBlob(key: string): Promise<Blob | undefined>;
@@ -1026,6 +1029,30 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const counts = new Map<number, number>();
       for (const r of rows) if (r.reactStale === 2 && r.sender === account.userId && !r.recalled) counts.set(r.convId, (counts.get(r.convId) ?? 0) + 1);
       return counts;
+    },
+    async reactLatest() {
+      return new Promise<Map<number, ReactLast>>((resolve, reject) => {
+        const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'));
+        const latest = new Map<number, ReactLast>();
+        const all = tx.objectStore('messageReacts').getAll() as IDBRequest<MessageReactRow[]>;
+        all.onsuccess = () => {
+          // Only the `who` rows of my own messages carry a time; newest first, so the first one that still counts wins its chat.
+          const rows = all.result.filter((r) => r.reactedAt !== undefined && r.userId !== '' && r.userId !== account.userId).sort((a, b) => b.reactedAt! - a.reactedAt!);
+          const next = (i: number): void => {
+            const r = rows[i];
+            if (!r) { resolve(latest); return; }
+            if (latest.has(r.convId)) { next(i + 1); return; }
+            const m = tx.objectStore('messages').index('byServer').get([r.convId, r.serverId]) as IDBRequest<MessageRow | undefined>;
+            m.onsuccess = () => {
+              if (m.result?.sender === account.userId && !m.result.recalled) latest.set(r.convId, { at: r.reactedAt!, by: r.userId, emoji: r.reactKey });
+              next(i + 1);
+            };
+          };
+          next(0);
+        };
+      });
     },
     async loadPts() {
       return (await read('accountStore', (s) => s.get(account.userId) as IDBRequest<AccountRow | undefined>))?.pts ?? 0;
