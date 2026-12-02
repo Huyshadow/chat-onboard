@@ -3,18 +3,16 @@ import { recordCheck } from '../../helpers/reaction/report';
 import { maxInRollingWindow } from '../../helpers/reaction/stats';
 import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, everyMs, liveEnv, messageRows, nonZero,
-  openBar, openWebDevice, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, startCsProxy, startLiveWeb, totalOf, watchTotals,
+  openBar, openWebDevice, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, startCsProxy, startLiveWeb, watchTotals,
 } from './live';
 
 // OKR criterion 2 (spam): the viewer taps 20 times a second for 10 s on one message (50 ms apart, mixed emoji, real pointer
-// clicks): the first 6 s on the bar's six reacts, the last 4 s on the chip (a press on the chip is one more of its most tapped
-// react). The REACT frames the page sends are counted at the chat server's door (a TCP proxy), resends included.
+// clicks), all on the bar's six reacts: the chip only shows (a click opens the reactions dialog), so it takes no taps. The REACT frames the page sends are counted at the chat server's door (a TCP proxy), resends included.
 // Run: bash scripts/test-live.sh ui tests/e2e/reaction/live-spam.spec.ts  (HEADED=1 opens a visible window)
 
 const TAPS_PER_SEC = 20;
 const STEP_MS = 1000 / TAPS_PER_SEC;
-const BAR_TAPS = 120;
-const CHIP_TAPS = 80;
+const BAR_TAPS = 200;
 const REQ_MAX = 2;
 const FPS_MIN = 50;
 const WAIVER = 'waived by user 1 Dec (300 ms flush)';
@@ -51,8 +49,6 @@ test.describe('live OKR 2: reaction spam', () => {
       // What the person intended, tap by tap: the model the server's counts are compared with.
       const ledger: Record<string, number> = {};
       const tapped = (key: string) => { ledger[key] = (ledger[key] ?? 0) + 1; };
-      const leader = () => Object.entries(ledger).sort(([ka, a], [kb, b]) => b - a || (ka < kb ? -1 : 1))[0]![0];
-      const tie = () => { const counts = Object.values(ledger).sort((a, b) => b - a); return counts[0] === counts[1]; };
 
       // Open the bar and learn where the six reacts are; the pointer is then moved from react to react by the taps themselves.
       await openBar(page, msg);
@@ -66,25 +62,6 @@ test.describe('live OKR 2: reaction spam', () => {
         const key = KEY_OF[first[i]!]!;
         await page.mouse.click(at[key]!.x, at[key]!.y);
         tapped(key);
-        clicks += 1;
-      });
-      // The chip then takes the taps. Its press is one more of its most tapped react, so the leader must be unique for the model to know it:
-      // on a tie one more tap on the first of the tied reacts (on the bar, in the same rhythm) breaks it.
-      let chipTaps = CHIP_TAPS;
-      if (tie()) {
-        const key = Object.entries(ledger).sort(([ka, a], [kb, b]) => b - a || (ka < kb ? -1 : 1))[0]![0];
-        await pause(STEP_MS);
-        await page.mouse.click(at[key]!.x, at[key]!.y);
-        tapped(key);
-        clicks += 1;
-        chipTaps -= 1;
-      }
-      const lead = leader();
-      await everyMs(chipTaps, STEP_MS, async () => {
-        const box = await totalOf(msg).boundingBox();
-        if (!box) throw new Error('the chip has no total to press');
-        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-        tapped(lead);
         clicks += 1;
       });
       const end = await pageNow(page);
@@ -158,7 +135,7 @@ test.describe('live OKR 2: reaction spam', () => {
       });
 
       const fpsOk = measured.fps.length >= 9 && measured.minFps >= FPS_MIN && measured.longTasks === 0;
-      const valid = clicks === BAR_TAPS + CHIP_TAPS && rate >= 18;
+      const valid = clicks === BAR_TAPS && rate >= 18;
       recordCheck({
         row: 'spam', name: 'fps-during-spam', tier: 'playwright',
         measured: `${mode}; min ${measured.minFps} / p5 ${measured.p5Fps} fps over ${measured.fps.length} x 1 s [${measured.fps.join(', ')}]; ${measured.longTasks} long tasks > ${LONG_TASK_MS} ms (worst ${Math.round(measured.worstTaskMs)} ms); `
