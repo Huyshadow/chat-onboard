@@ -6,7 +6,15 @@ BACKEND=${CHAT_CLONE_DIR:-$(cd "$APP/../backend" && pwd)}
 export COMPOSE_PROJECT_NAME=chat-learning-live
 export COMPOSE_FILE="$BACKEND/docker-compose.yml:$APP/tests/live/docker-compose.override.yml"
 export CHAT_CLONE_DIR="$BACKEND" DESKFLOW_DIR="$APP"
-export CHAT_PG=postgres://chat:chat@127.0.0.1:55442/chat
+# Credentials come from backend/.env (never a literal here). The worktree has no .env of its own, so fall back to the
+# main checkout. Only the host port and database differ from the demo stack: the live override publishes Postgres on 55442.
+env_file=${CHAT_ENV_FILE:-$BACKEND/.env}
+[ -f "$env_file" ] || env_file="$(dirname "$(git -C "$APP" rev-parse --path-format=absolute --git-common-dir)")/backend/.env"
+[ -f "$env_file" ] || { echo "no backend/.env found; set CHAT_ENV_FILE" >&2; exit 1; }
+set -a; . "$env_file"; set +a
+: "${CHAT_PG:?CHAT_PG missing from $env_file}"
+live_pg() { printf '%s' "$CHAT_PG" | sed -E "s#@[^/]+/[^/?]*#@127.0.0.1:55442/$1#"; }
+export CHAT_PG="$(live_pg chat)"
 export CHAT_REDIS=127.0.0.1:56389
 export CHAT_TEST_DB=chat_test CHAT_TEST_REDIS_DB=1
 mkdir -p "$APP/.run/live"
@@ -28,7 +36,7 @@ case ${1:-all} in
     if ! docker compose exec -T postgres psql -U chat -tAc "SELECT 1 FROM pg_database WHERE datname='chat_ui_test'" | grep -q 1; then
       docker compose exec -T postgres createdb -U chat chat_ui_test
     fi
-    export CHAT_PG=postgres://chat:chat@127.0.0.1:55442/chat_ui_test
+    export CHAT_PG="$(live_pg chat_ui_test)"
     export CHAT_REDIS_DB=4
     "$APP/.run/live/chat" migrate
     # Membership alone does not list an empty conversation in INBOX. Match the UI

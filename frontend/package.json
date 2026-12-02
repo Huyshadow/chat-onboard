@@ -31,6 +31,12 @@
     "test:idb-browser": "vite build --config vite.idb-conformance.config.ts && playwright test tests/e2e/idb-conformance.spec.ts",
     "test:live": "bash scripts/test-live.sh",
     "test:okr:a": "bash scripts/test-live.sh ui tests/e2e/reaction/live-animation-noise.spec.ts tests/e2e/reaction/live-spam.spec.ts tests/e2e/reaction/live-sync.spec.ts",
+    "test:okr:1": "bash scripts/okr/kr1-animation.sh",
+    "test:okr:2": "bash scripts/okr/kr2-spam.sh",
+    "test:okr:3": "bash scripts/okr/kr3-sync.sh",
+    "test:okr:4": "bash scripts/okr/kr4-o2o.sh",
+    "test:okr:5": "bash scripts/okr/kr5-dal.sh",
+    "test:okr": "bash scripts/okr/all.sh",
     "assets:reactions": "node scripts/import-reaction-assets.mjs"
   },
   "pnpm": {
