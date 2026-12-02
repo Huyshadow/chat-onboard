@@ -18,7 +18,7 @@ tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
 # (26 Nov 2026) are built in these worktrees, and the owner reviews their DB changes in the stacked
 # PRs. Only paths inside one of them, or shell commands run from one that name no path outside it,
 # are let through.
-for wt in '/.claude/worktrees/onboard-v2/' '/.claude/worktrees/onboard-v1/'; do
+for wt in '/.claude/worktrees/onboard-v2/' '/.claude/worktrees/onboard-v1/' '/.claude/worktrees/react-pull/'; do
   case "$tool" in
     Write|Edit|MultiEdit|NotebookEdit)
       target=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')
