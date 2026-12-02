@@ -2,7 +2,7 @@ import type { Logger } from '../platform/logger';
 import { createChatClientCore, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createEngine, type Engine } from './adapters/server/engine';
-import type { ReactRecord, ReactView } from '../shared/domain/chat-domain';
+import type { AppliedReact, ReactRecord, ReactView } from '../shared/domain/chat-domain';
 import { wireReactCatalogue, type ReactCatalogueWiring } from './react-catalogue';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionFailure, SessionOpenUnavailable } from './application/session';
@@ -16,6 +16,7 @@ import { createDifferenceClient } from './adapters/server/difference-api';
 import { createCustomReactClient, createReactsClient, ReactsError, type ReactsApi } from './adapters/server/reacts-api';
 import { createReactPullClient } from './adapters/server/react-pull-api';
 import { createReactPuller, type ReactPullApi, type ReactPuller } from './application/react-pull';
+import { createReactSyncSchedule, type ReactSyncSchedule } from './application/react-sync-schedule';
 import type { ReactStateStore } from './application/react-apply';
 import { createReactCatalogue } from './application/react-catalogue';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/react-uploads';
@@ -74,6 +75,11 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
    * the page origin's /api, where the web server adds the session's identity from its cookie.
    */
   createDifference?(raw: string | undefined, who: { user: string; device: string }): DifferencePort | null;
+  /**
+   * The platform's say on the scheduled reaction sync (spec §6): false while the app is in the background, on low power or on a
+   * metered link. Absent: allowed. The session adds its own conditions (online, no priority pull running).
+   */
+  reactSyncAllowed?(): boolean;
   /** The react catalogue client per connection (default: HELLO_OK.media with the device token); the browser uses /api. */
   createReacts?(raw: string | undefined, who: { user: string; device: string }): ReactsApi | null;
   /** POST /reacts/pull per connection; the same base and identity as createReacts (the browser uses /api). */
@@ -266,20 +272,30 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       const base = mediaBaseUrl(raw);
       return base === null ? null : createReactPullClient({ base, ...who, token: deps.getToken });
     });
+    const reactPullNow: ReactPullApi = { pull: (req) => (reactPullApi ? reactPullApi.pull(req) : Promise.reject(new ReactsError('unavailable', null))) };
+    // What a pull applied: the Page plays it, and the window re-reads the chats whose counts changed once the writes are durable.
+    const postApplied = (applied: AppliedReact[], effects: Map<string, 'big'>) => {
+      if (!isCurrent()) return;
+      deps.post({ type: 'reactEvent', event: { type: 'reactsApplied', applied: applied.map((a) => ({ conv: a.conv, serverId: a.serverId, rev: a.rev, added: a.added, ...(effects.has(`${a.conv}:${a.serverId}`) && { effect: 'big' as const }) })) } });
+      void store.flush().then((durable) => {
+        if (durable !== false && isCurrent()) for (const conv of new Set(applied.map((a) => a.conv))) deps.post({ type: 'changed', convId: conv });
+      }).catch(() => undefined);
+    };
     const puller: ReactPuller | null = isReactionCache(persistence)
-      ? createReactPuller({
-          api: { pull: (req) => (reactPullApi ? reactPullApi.pull(req) : Promise.reject(new ReactsError('unavailable', null))) },
-          store: persistence,
+      ? createReactPuller({ api: reactPullNow, store: persistence, setTimer: schedule, me: () => user, applied: postApplied })
+      : null;
+    // §6: the safety net under SIGNALs, on the receiver's background queue. Starts with the session, stops with it.
+    const reactSync: ReactSyncSchedule | null = puller && isDueStore(persistence)
+      ? createReactSyncSchedule({
+          store: { dueReactChats: (n, limit) => persistence.dueReactChats(n, limit), staleReacts: (c) => persistence.staleReacts(c), applyReactState: applyState },
+          queues: puller.queues,
+          api: reactPullNow,
+          now,
           setTimer: schedule,
-          me: () => user,
-          applied: (applied, effects) => {
-            if (!isCurrent()) return;
-            deps.post({ type: 'reactEvent', event: { type: 'reactsApplied', applied: applied.map((a) => ({ conv: a.conv, serverId: a.serverId, rev: a.rev, added: a.added, ...(effects.has(`${a.conv}:${a.serverId}`) && { effect: 'big' as const }) })) } });
-            // The window re-reads the chats whose counts changed once the writes are durable.
-            void store.flush().then((durable) => {
-              if (durable !== false && isCurrent()) for (const conv of new Set(applied.map((a) => a.conv))) deps.post({ type: 'changed', convId: conv });
-            }).catch(() => undefined);
-          },
+          canRun: () => isCurrent() && conn.state === 'online' && !puller.queues.priorityBusy() && (deps.reactSyncAllowed?.() ?? true),
+          isOpen: (conv) => puller.isOpen(conv),
+          applied: (applied) => postApplied(applied, new Map()),
+          failed: (err, conv) => deps.log.warn('chat.react_sync_failed', { ...(conv !== undefined && { conv }), reason: err instanceof Error ? err.message : String(err) }),
         })
       : null;
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
@@ -460,9 +476,10 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         lastStatus = '';
         postStatus(s);
         s.client.start();
+        reactSync?.start();
         void postEngineReady();
       },
-      halt: () => { reactLifetime.abort(); uploads.stop(); s.client.stop(); },
+      halt: () => { reactLifetime.abort(); reactSync?.stop(); uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
       front: () => engine.front(),
       history: (convId, older, beforeSeq) => (older ? history.older(convId, beforeSeq) : history.open(convId)),
@@ -486,6 +503,10 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
 
   return Object.assign(openSession, { postOffline, postUnavailable });
 }
+
+/** The store lists the chats due for the scheduled reaction sync (both storage adapters do; test fakes may not). */
+const isDueStore = (x: unknown): x is Pick<ReactionCache, 'dueReactChats' | 'staleReacts'> =>
+  typeof x === 'object' && x !== null && 'dueReactChats' in x && 'staleReacts' in x;
 
 /** The session's persistence keeps the v1 react catalogue (both storage adapters do; test fakes may not). */
 function isCatalogueStore(x: unknown): boolean {

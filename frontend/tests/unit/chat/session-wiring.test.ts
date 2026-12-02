@@ -10,6 +10,9 @@ import { createBlobSourceRegistry, type BlobSourceRegistry } from '../../../src/
 import type { ChatPersistence, OutboxEntry, PersistenceSnapshot } from '../../../src/chat/application/persistence';
 import { createSessionResources, type AttachmentWiring, type SessionUploadDeps } from '../../../src/chat/session-wiring';
 import { createLogger } from '../../../src/platform/logger';
+import type { ReactPullApi } from '../../../src/chat/application/react-pull';
+import type { PullReq } from '../../../src/shared/domain/chat-domain';
+import { createFakeScheduler } from '../../helpers/fake-scheduler';
 import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 import { fakeDifference, memorySync } from '../../helpers/memory-sync';
@@ -254,5 +257,111 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
     for (const convId of asked) expect(t.posts).toContainEqual({ type: 'changed', convId });
     // A chat past the 20 still loads its newest page when opened.
     expect(await resources.history?.(3, false)).toEqual({ loaded: 1, more: false });
+  });
+});
+
+describe('session wiring: the scheduled reaction sync (spec §6)', () => {
+  const NOW = Date.parse('2026-12-02T12:00:00Z');
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  /** A store with reactions: chat 7 was last synced 3 d ago. Applying a delta moves it, like the real stores. */
+  function reactionStore() {
+    const base = memoryStore();
+    const chats = new Map<number, number | null>([[7, NOW - 3 * 86_400_000]]);
+    const applied: { conv: number; syncedAt?: number }[] = [];
+    return {
+      store: Object.assign(base, {
+        markReactionPlayed: async () => undefined,
+        markReactStale: async () => undefined,
+        knownRevs: async () => [],
+        staleReacts: async () => [],
+        dueReactChats: async (now: number, limit: number) => [...chats].filter(([, at]) => at === null || at < now - 86_400_000).slice(0, limit).map(([conv, lastReactSyncAt]) => ({ conv, lastReactSyncAt })),
+        applyReactState: async (conv: number, _msgs: unknown[], opts?: { syncedAt?: number }) => {
+          applied.push({ conv, ...(opts?.syncedAt !== undefined && { syncedAt: opts.syncedAt }) });
+          if (opts?.syncedAt !== undefined) chats.set(conv, opts.syncedAt);
+          return [{ conv, serverId: 10, rev: 2, added: ['👍'] }];
+        },
+      }),
+      applied,
+    };
+  }
+
+  async function session(allowed?: () => boolean) {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    const { store, applied } = reactionStore();
+    const calls: PullReq[] = [];
+    const reactPull: ReactPullApi = { pull: async (req) => { calls.push(req); return { status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: req.chats.map((c) => ({ conv: c.conv, msgs: [{ msg: 10, rev: 2, counts: { '👍': 1 }, mine: [] }] })) }; } };
+    const posts: { type: string }[] = [];
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReactPull: () => reactPull,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      log: createLogger([]),
+      post: (m) => posts.push(m as { type: string }),
+      schedule: clock.schedule,
+      now: () => NOW + clock.now(),
+      ...(allowed && { reactSyncAllowed: allowed }),
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    const online = async () => {
+      client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+      client.engine.onConnected();
+      await settle();
+    };
+    return { clock, calls, applied, posts, resources, online };
+  }
+
+  it('30 s after start, online: a due chat gets a scheduled delta, applied with the server time, and the Page hears it', async () => {
+    const t = await session();
+    await t.online();
+    t.clock.advance(29_999);
+    await settle();
+    expect(t.calls).toEqual([]);
+    t.clock.advance(1);
+    await settle();
+    expect(t.calls).toEqual([{ queue: 'scheduled', chats: [{ conv: 7, since: new Date(NOW - 3 * 86_400_000).toISOString(), msgs: [] }] }]);
+    expect(t.applied).toEqual([{ conv: 7, syncedAt: Date.parse('2026-12-02T08:00:00Z') }]);
+    expect(t.posts.some((p) => p.type === 'reactEvent')).toBe(true);
+  });
+
+  it('offline at the first run: nothing is asked; the next run (10 min) is', async () => {
+    const t = await session();
+    t.clock.advance(30_000);
+    await settle();
+    expect(t.calls).toEqual([]);
+    await t.online();
+    t.clock.advance(600_000);
+    await settle();
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it('the platform can hold it back (background, low power, metered)', async () => {
+    let allowed = false;
+    const t = await session(() => allowed);
+    await t.online();
+    t.clock.advance(30_000);
+    await settle();
+    expect(t.calls).toEqual([]);
+    allowed = true;
+    t.clock.advance(600_000);
+    await settle();
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it('halt stops it', async () => {
+    const t = await session();
+    await t.online();
+    t.resources.halt();
+    t.clock.advance(30_000 + 600_000);
+    await settle();
+    expect(t.calls).toEqual([]);
   });
 });
