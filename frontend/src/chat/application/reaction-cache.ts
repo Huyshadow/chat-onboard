@@ -1,9 +1,9 @@
-import type { ConversationRecord, MemberRecord, MessageReacts, ReactRecord, ReactSaved, ReactUploadRecord } from '@shared/domain/chat-domain';
+import type { AppliedReact, ConversationRecord, LatestOnMine, MemberRecord, MessageReacts, PulledMsg, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
 
 /**
  * What a device keeps beside the v1 ERD tables: a message's stored reactions and played revision, member names and the
- * chat list for offline, and the react catalogue. Both storage adapters implement it. The reaction rows themselves are
- * written only by `SyncStorage.applyUpdates` / `saveHistory` (a full set at a newer rev, §8.8), never from here.
+ * chat list for offline, and the react catalogue. Both storage adapters implement it. Reaction states are written by
+ * `applyReactState` (an ACK, a pull) and by `SyncStorage.applyUpdates` / `saveHistory` (a message row that carries its reactions).
  */
 export interface ReactionCache {
   /** Null when the message is not stored. `playedRev` is always set. */
@@ -11,12 +11,23 @@ export interface ReactionCache {
   /** Raises the message's played revision to `rev` (never lowers it); a message that is not stored is a no-op. */
   markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
   /**
-   * C4/C5 → C6 on this device (spec 6.6): my READ of a message's reactions (`reaction_seen_rev = max(old, rev)`) is written at
-   * once, the badge recounted, and the receiver state after it is returned (null when the message is not stored).
+   * One rule for an ACK, a pull answer and a snapshot (`rev <= local` skips, a message this device does not store is skipped, the
+   * rest applies): counts and mine are replaced, `who` too on my messages, `react_stale` is cleared, and `last_react_sync_at`
+   * moves to `syncedAt`, all in ONE transaction. A state that cannot be stored rejects and writes nothing. Answers what was kept,
+   * with the emojis whose count went up. `checked` names asked messages the answer did not return (already current): their stale
+   * mark goes too. A snapshot also replaces the `who` list of my message that is at the same rev.
    */
-  markReactRead(convId: number, serverId: number, rev: number): Promise<ReactSaved | null>;
-  /** My messages of a chat with a reaction not read yet, with the rev to read (Mark all read). */
-  unreadReacts(convId: number): Promise<{ serverId: number; rev: number }[]>;
+  applyReactState(conv: number, msgs: PulledMsg[], opts?: { syncedAt?: number; snapshot?: boolean; latestOnMine?: LatestOnMine; checked?: number[] }): Promise<AppliedReact[]>;
+  /** SIGNALs for messages not on screen: stale (at least 1), or 2 when `badge` is set and the message is mine; a message not stored is skipped. */
+  markReactStale(conv: number, items: { serverId: number; badge: boolean }[]): Promise<void>;
+  /** The chat's stale messages with the rev held for each. */
+  staleReacts(conv: number): Promise<{ serverId: number; rev: number }[]>;
+  /** My messages of the chat with `react_stale = 2`: the chat's reaction badge. */
+  reactBadge(conv: number): Promise<number>;
+  /** Chats due for the scheduled sync: never synced first, then the oldest, only those last synced more than 24 h ago. */
+  dueReactChats(now: number, limit: number): Promise<{ conv: number; lastReactSyncAt: number | null }[]>;
+  /** The stored `reaction_rev` of each of these messages the device holds (a message it does not store is left out). */
+  knownRevs(conv: number, serverIds: number[]): Promise<{ msg: number; rev: number }[]>;
   upsertMembers(convId: number, rows: MemberRecord[]): Promise<void>;
   /** Ordered by userId. */
   members(convId: number): Promise<MemberRecord[]>;

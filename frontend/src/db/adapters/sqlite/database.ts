@@ -20,7 +20,8 @@ import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
 import { listConversations, listMessages } from './queries';
-import { createReactionStore, createReactSetWriter, type SqliteReactionStore } from './reactions';
+import { stateOfSet } from '@shared/domain/react-state';
+import { createReactionStore, createReactStateWriter, type SqliteReactionStore } from './reactions';
 import { applySchema } from './schema';
 
 export interface ChatDatabase {
@@ -41,10 +42,6 @@ export interface ChatDatabase {
    * Returns the reaction sets that were stored (a newer rev for a stored message), for the engine's `reactsSaved`.
    */
   applyUpdates(page: SyncPage): ReactSaved[];
-  /** C4/C5 → C6 on this device: my READ of a message's reactions, written at once (`seen = max(old, rev)`) with the badge recounted. */
-  markReactRead(convId: number, serverId: number, rev: number): ReactSaved | null;
-  /** My messages of a chat with a reaction not read yet, with the rev to read (Mark all read). */
-  unreadReacts(convId: number): { serverId: number; rev: number }[];
   /** conv_state.history_from: null when no history was loaded, 0 when nothing older is left on the server. */
   loadHistoryFrom(convId: number): number | null;
   /** One history page (G7): rows, history_from, the view head and unread in one transaction; never synced_id or pts. */
@@ -201,16 +198,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
          COALESCE((SELECT r.read_id FROM conv_receipts r WHERE r.conv_id = conv_state.conv_id AND r.user_id = ?), 0)
        AND m.sender <> ? AND m.recalled = 0) WHERE conv_id = ?`,
   );
-  // v11 (R8): the reaction badge is the count of my messages with a reaction not read yet (G13); recounted in every transaction
-  // that moves a set or a read.
-  const recountReactUnread = db.prepare(
-    `UPDATE conv_state SET react_unread = (SELECT COUNT(*) FROM messages m WHERE m.conv_id = conv_state.conv_id AND m.sender = ?
-       AND m.server_id IS NOT NULL AND m.recalled = 0 AND m.reaction_other_rev > m.reaction_seen_rev) WHERE conv_id = ?`,
-  );
-  const selectUnreadReacts = db.prepare(
-    `SELECT server_id, reaction_other_rev FROM messages WHERE conv_id = ? AND sender = ? AND server_id IS NOT NULL AND recalled = 0
-       AND reaction_other_rev > reaction_seen_rev ORDER BY server_id`,
-  );
   // My read id is my own conv_receipts row (v9): there is no read_seq column any more.
   const selectMyRead = db.prepare('SELECT read_id FROM conv_receipts WHERE conv_id = ? AND user_id = ?');
   // too_far (D2): a conversation whose head moved past my synced_id loses its sent rows and their reactions.
@@ -229,7 +216,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
        history_from = CASE WHEN history_from IS NULL THEN excluded.history_from ELSE MIN(history_from, excluded.history_from) END`,
   );
   const selectHistoryFrom = db.prepare('SELECT history_from FROM conv_state WHERE conv_id = ?');
-  const { replaceReactSet, replaceHistorySet, applyRead } = createReactSetWriter(db, account.userId);
+  const writeReactState = createReactStateWriter(db, account.userId);
   const selectConvs = db.prepare(
     `SELECT c.conv_id, c.cursor, c.last_seq, COALESCE(r.read_id, 0) AS read_seq FROM conv_state c
      LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ? ORDER BY c.conv_id LIMIT ?`,
@@ -377,7 +364,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
 
   function recount(convId: number): void {
     recountUnread.run(account.userId, account.userId, convId);
-    recountReactUnread.run(account.userId, convId);
   }
 
   /** One conv_receipts row: delivered, read and read_at only go up, and a read implies delivered. */
@@ -422,15 +408,10 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       // §8.8: after the messages, so a set for a message of this very page finds its row.
       const saved: ReactSaved[] = [];
       for (const set of page.reactSets ?? []) {
-        const r = replaceReactSet(set);
-        if (r) { saved.push(r); touched.add(set.convId); }
+        const r = writeReactState(set.convId, stateOfSet(account.userId, set), { history: true });
+        if (r) { saved.push({ convId: set.convId, serverId: set.serverId, rev: set.rev }); touched.add(set.convId); }
       }
-      // C2 → C6 from my other device (react_read): seen up to `rev`, the badge recounted below.
-      for (const rd of page.reactReads ?? []) {
-        const r = applyRead(rd.convId, rd.serverId, rd.rev);
-        if (r) { saved.push(r); touched.add(rd.convId); }
-      }
-      // G6: in the same transaction as every apply (and the reaction badge with it).
+      // G6: in the same transaction as every apply.
       for (const convId of touched) recount(convId);
       return saved;
     });
@@ -453,7 +434,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         // Recalled on the server already: a new row is stored blank and marked, a stored one loses its body now.
         if (m.recalled) blank(convId, m.serverId);
         // F8: the row's full reaction set at its revision replaces the stored one when newer.
-        if (m.reactions && m.reactionRev) replaceHistorySet({ convId, serverId: m.serverId, rev: m.reactionRev, rows: m.reactions });
+        if (m.reactions && m.reactionRev) writeReactState(convId, stateOfSet(account.userId, { convId, serverId: m.serverId, rev: m.reactionRev, rows: m.reactions }), { history: true });
         top = Math.max(top, m.serverId);
       }
       lowerHistoryFrom.run(convId, historyFrom);
@@ -476,18 +457,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       finally { writerEpoch = previous; }
     },
     ...createDraftStore(db, key, transaction),
-    reactions: createReactionStore(db, key, log, transaction),
-    markReactRead(convId, serverId, rev) {
-      return transaction(() => {
-        const r = applyRead(convId, serverId, rev);
-        if (r) recount(convId);
-        return r;
-      });
-    },
-    unreadReacts(convId) {
-      return (selectUnreadReacts.all(convId, account.userId) as unknown as { server_id: number; reaction_other_rev: number }[])
-        .map((r) => ({ serverId: r.server_id, rev: r.reaction_other_rev }));
-    },
+    reactions: createReactionStore(db, key, log, transaction, account.userId),
     load() {
       const convs: ConvMeta[] = [];
       let badConvs = 0;

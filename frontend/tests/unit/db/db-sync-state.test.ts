@@ -86,7 +86,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
       const poisoned = { convId: 1, serverId: 2, rev: 1, rows: [{ userId: 'bob', reactKey: 'like', count: Symbol('x') }] } as unknown as ReactSet;
       // The first set is valid and written before the second one throws.
       expect(() => db.applyUpdates({ messages: [msg(1, 3)], syncedIds: new Map([[1, 3]]), pts: 9, reactSets: [{ convId: 1, serverId: 1, rev: 2, rows: heart(2) }, poisoned] })).toThrow();
-      expect(db.reactions.messageReacts(1, 1)).toMatchObject({ rows: heart(1), reactionRev: 1 });
+      expect(db.reactions.messageReacts(1, 1)).toMatchObject({ rows: [{ userId: '', reactKey: 'heart', count: 1 }, { userId: 'alice', reactKey: 'heart', count: 1 }], reactionRev: 1 });
       expect(db.reactions.messageReacts(1, 3)).toBeNull();
       expect(db.loadPts()).toBe(3);
     } finally { db.close(); }

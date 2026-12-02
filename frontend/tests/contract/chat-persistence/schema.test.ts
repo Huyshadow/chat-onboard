@@ -155,7 +155,7 @@ describe('chat IndexedDB schema', () => {
 
   it('creates the twelve stores with their key paths', async () => {
     const db = await openDb(new IDBFactory());
-    expect(CHAT_DB_VERSION).toBe(9);
+    expect(CHAT_DB_VERSION).toBe(10);
     expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'reactUploadBlobs', 'reactUploads', 'reacts']);
     expect(db.transaction('reactUploads').objectStore('reactUploads').keyPath).toBe('uploadId');
     const tx = db.transaction(['messages', 'convs', 'meta', 'conversations', 'reacts', 'messageReacts', 'members', 'accountStore', 'convState', 'convReceipts']);
@@ -167,7 +167,7 @@ describe('chat IndexedDB schema', () => {
     // v6 (spec §6.2, Ruling R9): one store for sent and unsent rows, keyed like the SQLite table.
     const messages = tx.objectStore('messages');
     expect(messages.keyPath).toEqual(['sender', 'senderDeviceId', 'clientMsgId']);
-    expect([...messages.indexNames].sort()).toEqual(['byServer', 'unsent']);
+    expect([...messages.indexNames].sort()).toEqual(['byReactStale', 'byServer', 'unsent']);
     expect([messages.index('byServer').keyPath, messages.index('byServer').unique]).toEqual([['convId', 'serverId'], true]);
     expect([messages.index('unsent').keyPath, messages.index('unsent').unique]).toEqual([['status', 'clientMsgId'], false]);
     expect(tx.objectStore('convs').keyPath).toBe('convId');

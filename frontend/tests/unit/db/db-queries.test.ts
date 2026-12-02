@@ -190,7 +190,7 @@ describe('chat database queries', () => {
     });
     const page = db.messages('me', { convId: 1, limit: 10 });
     expect(page.messages.map((m) => [m.reacts, m.reactionRev])).toEqual([
-      [{ rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }, { userId: 'me', reactKey: 'like', count: 1 }], pending: false, failed: false }, 2],
+      [{ rows: [{ userId: '', reactKey: 'heart', count: 3 }, { userId: '', reactKey: 'like', count: 1 }], pending: false, failed: false }, 2],
       [undefined, undefined],
       [undefined, 4],
     ]);

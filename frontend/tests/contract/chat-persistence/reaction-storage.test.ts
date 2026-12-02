@@ -16,7 +16,7 @@ import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-stor
 import { openIndexedDbStore, type IndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
-import type { ConversationRecord, ReactRecord, ReactSet, ReactUploadRecord, StoredMessage } from '../../../src/shared/domain/chat-domain';
+import type { ConversationRecord, PulledMsg, ReactRecord, ReactSet, ReactUploadRecord, StoredMessage } from '../../../src/shared/domain/chat-domain';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import { batch, msg } from './cases';
 
@@ -36,7 +36,7 @@ function sqlite(): Harness & { file: string } {
   const dir = mkdtempSync(join(tmpdir(), 'chat-reactions-'));
   const file = join(dir, 'chat.db');
   const key = randomBytes(32);
-  let db: ChatDatabase = openChatDatabase({ file, key, log });
+  let db: ChatDatabase = openChatDatabase({ file, key, log, account: { userId: 'bob', deviceId: 'd1' } });
   const store: ReactionCache = {
     messageReacts: async (c, s) => db.reactions.messageReacts(c, s),
     upsertMembers: async (c, rows) => db.reactions.upsertMembers(c, rows),
@@ -53,8 +53,12 @@ function sqlite(): Harness & { file: string } {
     deleteReactUpload: async (id) => db.reactions.deleteReactUpload(id),
     finishReactUpload: async (id, react) => db.reactions.finishReactUpload(id, react),
     markReactionPlayed: async (c, s, rev) => db.reactions.markReactionPlayed(c, s, rev),
-    markReactRead: async (c, s, rev) => db.markReactRead(c, s, rev),
-    unreadReacts: async (c) => db.unreadReacts(c),
+    applyReactState: async (c, msgs, opts) => db.reactions.applyReactState(c, msgs, opts),
+    markReactStale: async (c, items) => db.reactions.markReactStale(c, items),
+    staleReacts: async (c) => db.reactions.staleReacts(c),
+    reactBadge: async (c) => db.reactions.reactBadge(c),
+    dueReactChats: async (now, limit) => db.reactions.dueReactChats(now, limit),
+    knownRevs: async (c, ids) => db.reactions.knownRevs(c, ids),
   };
   return {
     file,
@@ -67,7 +71,7 @@ function sqlite(): Harness & { file: string } {
     },
     async reopen() {
       db.close();
-      db = openChatDatabase({ file, key, log });
+      db = openChatDatabase({ file, key, log, account: { userId: 'bob', deviceId: 'd1' } });
     },
     async dispose() {
       db.close();
@@ -78,7 +82,7 @@ function sqlite(): Harness & { file: string } {
 
 async function indexeddb(): Promise<Harness> {
   const idb = new IDBFactory();
-  const open = () => openIndexedDbStore({ idb, keyRange: IDBKeyRange, dbName: 'chat-reactions', sources: createBlobSourceRegistry(), log });
+  const open = () => openIndexedDbStore({ idb, keyRange: IDBKeyRange, dbName: 'chat-reactions', sources: createBlobSourceRegistry(), log, account: { userId: 'bob', deviceId: 'd1' } });
   let current: IndexedDbStore = await open();
   const store: ReactionCache = {
     messageReacts: (c, s) => current.messageReacts(c, s),
@@ -96,8 +100,12 @@ async function indexeddb(): Promise<Harness> {
     deleteReactUpload: (id) => current.deleteReactUpload(id),
     finishReactUpload: (id, react) => current.finishReactUpload(id, react),
     markReactionPlayed: (c, s, rev) => current.markReactionPlayed(c, s, rev),
-    markReactRead: (c, s, rev) => current.markReactRead(c, s, rev),
-    unreadReacts: (c) => current.unreadReacts(c),
+    applyReactState: (c, msgs, opts) => current.applyReactState(c, msgs, opts),
+    markReactStale: (c, items) => current.markReactStale(c, items),
+    staleReacts: (c) => current.staleReacts(c),
+    reactBadge: (c) => current.reactBadge(c),
+    dueReactChats: (now, limit) => current.dueReactChats(now, limit),
+    knownRevs: (c, ids) => current.knownRevs(c, ids),
   };
   return {
     store,
@@ -143,8 +151,12 @@ async function dal(): Promise<Harness> {
     deleteReactUpload: (id) => reaction().deleteReactUpload(id),
     finishReactUpload: (id, react) => reaction().finishReactUpload(id, react),
     markReactionPlayed: (c, s, rev) => reaction().markReactionPlayed(c, s, rev),
-    markReactRead: (c, s, rev) => reaction().markReactRead(c, s, rev),
-    unreadReacts: (c) => reaction().unreadReacts(c),
+    applyReactState: (c, msgs, opts) => reaction().applyReactState(c, msgs, opts),
+    markReactStale: (c, items) => reaction().markReactStale(c, items),
+    staleReacts: (c) => reaction().staleReacts(c),
+    reactBadge: (c) => reaction().reactBadge(c),
+    dueReactChats: (now, limit) => reaction().dueReactChats(now, limit),
+    knownRevs: (c, ids) => reaction().knownRevs(c, ids),
   };
   return {
     store,
@@ -218,8 +230,9 @@ describe.each([
     await h.applySets([{ convId: 1, serverId: 42, rev: 4, rows: [{ userId: 'tom', reactKey: 'heart', count: 7 }, { userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'laugh', count: 1 }] }]);
     await h.append(1, [msg(1, 42)], 42);
     await h.reopen();
+    // A set a message row carries is kept as totals (user ''), and mine (bob) when I am among the reactors.
     expect(await h.store.messageReacts(1, 42)).toEqual({
-      rows: [{ userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'heart', count: 7 }, { userId: 'tom', reactKey: 'laugh', count: 1 }],
+      rows: [{ userId: '', reactKey: 'heart', count: 8 }, { userId: '', reactKey: 'laugh', count: 1 }],
       reactionRev: 4,
       playedRev: 0,
     });
@@ -275,7 +288,7 @@ describe.each([
     await h.applySets([{ convId: 1, serverId: 42, rev: 5, rows: heart(1) }]);
     await h.applySets([{ convId: 1, serverId: 42, rev: 6, rows: heart(2) }]);
     await h.store.markReactionPlayed(1, 42, 5);
-    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: heart(2), reactionRev: 6, playedRev: 5 });
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 2 }], reactionRev: 6, playedRev: 5 });
   });
 
   it('rejects an invalid played revision', async () => {
@@ -283,6 +296,136 @@ describe.each([
     await h.append(1, [msg(1, 42)], 42);
     await expect(h.store.markReactionPlayed(1, 42, -1)).rejects.toThrow();
     await expect(h.store.markReactionPlayed(1, 42, 1.5)).rejects.toThrow();
+  });
+
+  // ---- applyReactState (plan P5): one rule for an ACK, a pull and a snapshot ----
+
+  const pulled = (msg: number, rev: number, counts: Record<string, number>, mine: string[] = [], who?: PulledMsg['who']): PulledMsg => ({ msg, rev, counts, mine, ...(who && { who }) });
+  const other = (seq: number) => msg(1, seq);
+  const mineMsg = (seq: number): StoredMessage => ({ ...msg(1, seq), sender: 'bob' });
+  const at = (iso: string) => ({ reacted_at: iso });
+
+  it('applyReactState replaces counts and mine when rev is newer', async () => {
+    const h = await setup();
+    await h.append(1, [other(42)], 42);
+    expect(await h.store.applyReactState(1, [pulled(42, 3, { heart: 2, laugh: 1 }, ['heart'])])).toEqual([{ conv: 1, serverId: 42, rev: 3, added: ['heart', 'laugh'] }]);
+    expect(await h.store.messageReacts(1, 42)).toEqual({
+      rows: [{ userId: '', reactKey: 'heart', count: 2 }, { userId: '', reactKey: 'laugh', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 }].sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : a.reactKey < b.reactKey ? -1 : 1)),
+      reactionRev: 3,
+      playedRev: 0,
+    });
+    await h.store.applyReactState(1, [pulled(42, 5, { heart: 1 }, [])]);
+    const after = await h.store.messageReacts(1, 42);
+    expect(after?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 1 }]);
+    expect(after?.reactionRev).toBe(5);
+    await h.reopen();
+    expect((await h.store.messageReacts(1, 42))?.reactionRev).toBe(5);
+  });
+
+  it('applyReactState skips when rev is not newer than the local one', async () => {
+    const h = await setup();
+    await h.append(1, [other(42)], 42);
+    await h.store.applyReactState(1, [pulled(42, 5, { heart: 3 })]);
+    expect(await h.store.applyReactState(1, [pulled(42, 5, { heart: 9 })])).toEqual([]);
+    expect(await h.store.applyReactState(1, [pulled(42, 4, { laugh: 1 })])).toEqual([]);
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 3 }], reactionRev: 5, playedRev: 0 });
+  });
+
+  it('applyReactState skips unknown messages and applies the rest of the call', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), other(44)], 44);
+    const applied = await h.store.applyReactState(1, [pulled(42, 2, { heart: 1 }), pulled(43, 2, { heart: 1 }), pulled(44, 7, { fire: 4 })]);
+    expect(applied.map((a) => a.serverId)).toEqual([42, 44]);
+    expect(await h.store.messageReacts(1, 43)).toBeNull();
+    expect((await h.store.messageReacts(1, 44))?.reactionRev).toBe(7);
+  });
+
+  it('who rows only on my messages, and a snapshot replaces the who list', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), mineMsg(43)], 43);
+    const who = [{ user: 'alice', emoji: 'heart', ...at('2026-12-01T10:00:00Z') }, { user: 'bob', emoji: 'heart', ...at('2026-12-01T10:01:00Z') }];
+    await h.store.applyReactState(1, [pulled(42, 1, { heart: 2 }, ['heart'], who), pulled(43, 1, { heart: 2 }, ['heart'], who)]);
+    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 2 }, { userId: 'bob', reactKey: 'heart', count: 1 }]);
+    expect((await h.store.messageReacts(1, 43))?.rows).toEqual([
+      { userId: '', reactKey: 'heart', count: 2 }, { userId: 'alice', reactKey: 'heart', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 },
+    ]);
+    // A snapshot at the same rev brings the full who list again: it replaces the stored one (carol is new, alice is gone).
+    const next = [{ user: 'carol', emoji: 'heart', ...at('2026-12-01T11:00:00Z') }, { user: 'bob', emoji: 'heart', ...at('2026-12-01T10:01:00Z') }];
+    await h.store.applyReactState(1, [pulled(43, 1, { heart: 2 }, ['heart'], next)], { snapshot: true });
+    expect((await h.store.messageReacts(1, 43))?.rows.map((r) => r.userId)).toEqual(['', 'bob', 'carol']);
+    // Without the snapshot flag the same answer is "not newer": nothing changes.
+    await h.store.applyReactState(1, [pulled(43, 1, { heart: 2 }, ['heart'], who)]);
+    expect((await h.store.messageReacts(1, 43))?.rows.map((r) => r.userId)).toEqual(['', 'bob', 'carol']);
+  });
+
+  it('sets last_react_sync_at in the same transaction: a state that cannot be written leaves both unchanged', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), other(43)], 43);
+    await expect(h.store.applyReactState(1, [pulled(42, 2, { heart: 1 }), pulled(43, 2, { heart: -1 })], { syncedAt: 1_700_000_000_000 })).rejects.toThrow();
+    expect((await h.store.messageReacts(1, 42))?.reactionRev).toBe(0);
+    expect(await h.store.dueReactChats(1_800_000_000_000, 10)).toEqual([{ conv: 1, lastReactSyncAt: null }]);
+    await h.store.applyReactState(1, [pulled(42, 2, { heart: 1 })], { syncedAt: 1_700_000_000_000 });
+    expect(await h.store.dueReactChats(1_800_000_000_000, 10)).toEqual([{ conv: 1, lastReactSyncAt: 1_700_000_000_000 }]);
+    await h.reopen();
+    expect(await h.store.dueReactChats(1_800_000_000_000, 10)).toEqual([{ conv: 1, lastReactSyncAt: 1_700_000_000_000 }]);
+  });
+
+  it('returns added emojis: a count that went up, nothing for a clear or a rev already played', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), wire(44, 6)], 44);
+    await h.store.applyReactState(1, [pulled(42, 1, { '👍': 2 })]);
+    expect(await h.store.applyReactState(1, [pulled(42, 2, { '👍': 3 })])).toEqual([{ conv: 1, serverId: 42, rev: 2, added: ['👍'] }]);
+    expect(await h.store.applyReactState(1, [pulled(42, 3, { '👍': 3, '😂': 1 })])).toMatchObject([{ added: ['😂'] }]);
+    expect(await h.store.applyReactState(1, [pulled(42, 4, {})])).toEqual([{ conv: 1, serverId: 42, rev: 4, added: [] }]);
+    expect(await h.store.applyReactState(1, [pulled(42, 5, { '👍': 1 })])).toEqual([{ conv: 1, serverId: 42, rev: 5, added: ['👍'] }]);
+    // Message 44 arrived with its reactions at rev 6 (played baseline): a state at rev 6 or below is not newer, rev 7 may play.
+    expect(await h.store.applyReactState(1, [pulled(44, 7, { '👍': 1 })])).toEqual([{ conv: 1, serverId: 44, rev: 7, added: ['👍'] }]);
+    await h.store.markReactionPlayed(1, 42, 9);
+    expect(await h.store.applyReactState(1, [pulled(42, 8, { '👍': 5 })])).toEqual([{ conv: 1, serverId: 42, rev: 8, added: [] }]);
+  });
+
+  it('markReactStale: badge only counts my messages with a reaction by someone else; applyReactState clears react_stale', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), mineMsg(43), mineMsg(44)], 44);
+    await h.store.applyReactState(1, [pulled(43, 1, { heart: 1 }), pulled(44, 1, { heart: 1 })]);
+    await h.store.markReactStale(1, [{ serverId: 42, badge: true }, { serverId: 43, badge: true }, { serverId: 44, badge: false }, { serverId: 99, badge: true }]);
+    expect(await h.store.reactBadge(1)).toBe(1);
+    expect(await h.store.staleReacts(1)).toEqual([{ serverId: 42, rev: 0 }, { serverId: 43, rev: 1 }, { serverId: 44, rev: 1 }]);
+    // A plain stale mark never lowers the badge.
+    await h.store.markReactStale(1, [{ serverId: 43, badge: false }]);
+    expect(await h.store.reactBadge(1)).toBe(1);
+    await h.store.applyReactState(1, [pulled(43, 2, { heart: 2 })]);
+    expect(await h.store.reactBadge(1)).toBe(0);
+    expect((await h.store.staleReacts(1)).map((r) => r.serverId)).toEqual([42, 44]);
+    // A message the answer did not return (already current) is cleared by `checked`.
+    await h.store.applyReactState(1, [], { checked: [42, 44] });
+    expect(await h.store.staleReacts(1)).toEqual([]);
+  });
+
+  it('knownRevs answers the stored rev of the messages this device holds', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), other(43)], 43);
+    await h.store.applyReactState(1, [pulled(43, 6, { heart: 1 })]);
+    expect((await h.store.knownRevs(1, [42, 43, 99])).sort((a, b) => a.msg - b.msg)).toEqual([{ msg: 42, rev: 0 }, { msg: 43, rev: 6 }]);
+  });
+
+  it('dueReactChats: never-synced first, then the oldest, only those last synced more than 24 h ago', async () => {
+    const h = await setup();
+    const now = 1_800_000_000_000;
+    const DAY = 86_400_000;
+    await h.append(1, [msg(1, 1)], 1);
+    await h.append(2, [msg(2, 1)], 1);
+    await h.append(3, [msg(3, 1)], 1);
+    await h.append(4, [msg(4, 1)], 1);
+    await h.append(5, [msg(5, 1)], 1);
+    await h.store.applyReactState(2, [], { syncedAt: now - 3 * DAY });
+    await h.store.applyReactState(3, [], { syncedAt: now - DAY - 1 });
+    await h.store.applyReactState(4, [], { syncedAt: now - 2 * DAY });
+    await h.store.applyReactState(5, [], { syncedAt: now - DAY + 1_000 });
+    expect(await h.store.dueReactChats(now, 10)).toEqual([
+      { conv: 1, lastReactSyncAt: null }, { conv: 2, lastReactSyncAt: now - 3 * DAY }, { conv: 4, lastReactSyncAt: now - 2 * DAY }, { conv: 3, lastReactSyncAt: now - DAY - 1 },
+    ]);
+    expect((await h.store.dueReactChats(now, 2)).map((c) => c.conv)).toEqual([1, 2]);
   });
 
   it('members upsert per conversation and round-trip after reopen', async () => {

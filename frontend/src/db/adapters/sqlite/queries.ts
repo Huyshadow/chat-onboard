@@ -1,9 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Logger } from '@platform/logger';
-import { CHAT_PAGE, ChatMessage, Conversation, type ChatAttachment, type ChatMessageReacts } from '@shared/ipc/channels/chat';
+import { CHAT_PAGE, ChatMessage, Conversation, type ChatAttachment } from '@shared/ipc/channels/chat';
 import { OutboxAttachment, StoredAttachment } from '@shared/ipc/dal';
 import { MAX_UNSENT_LISTED, PREVIEW_CHARS } from '@shared/limits';
 import { attachmentKind } from '@shared/media';
+import { reactViewRows } from '@shared/domain/react-state';
 import { open } from '../crypto/crypto';
 import { aad } from '../crypto/aad';
 
@@ -55,12 +56,13 @@ const decodeStoredAttachment = (key: Buffer, enc: Uint8Array, aad: string): Stor
 export function listConversations(q: QueryContext, user: string): { items: Conversation[] } {
   const rows = q.db
     .prepare(
-      `SELECT c.conv_id, c.last_seq, COALESCE(r.read_id, 0) AS read_seq, c.unread, c.react_unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
+      `SELECT c.conv_id, c.last_seq, COALESCE(r.read_id, 0) AS read_seq, c.unread,
+         (SELECT COUNT(*) FROM messages s WHERE s.conv_id = c.conv_id AND s.sender = ? AND s.recalled = 0 AND s.react_stale = 2) AS react_unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
        FROM conv_state c LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ?
        LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.server_id = c.cursor
        ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
     )
-    .all(user, CHAT_PAGE) as unknown as ConvListRow[];
+    .all(user, user, CHAT_PAGE) as unknown as ConvListRow[];
   let skipped = 0;
   let first: { convId: number; serverId: number } | undefined;
   const items: Conversation[] = [];
@@ -87,7 +89,7 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
       readSeq: r.read_seq,
       // G6: the exact count kept in conv_state, recounted in every transaction that changes the rows or my read id.
       unread: r.unread,
-      // v1/5 (R8): kept in conv_state, recounted with every react apply and READ.
+      // v12: my messages with a newer reaction known but not pulled yet (`react_stale = 2`), the chat's badge.
       ...(r.react_unread > 0 && { reactUnread: r.react_unread }),
       preview,
       lastTs,
@@ -119,15 +121,16 @@ function attachReacts(q: QueryContext, convId: number, messages: ChatMessage[]) 
       .prepare('SELECT server_id, reaction_rev FROM messages WHERE conv_id = ? AND server_id BETWEEN ? AND ? AND reaction_rev > 0')
       .all(convId, first, last) as unknown as { server_id: number; reaction_rev: number }[]).map((r) => [r.server_id, r.reaction_rev]),
   );
-  const bySeq = new Map<number, ChatMessageReacts['rows']>();
+  const stored = new Map<number, { userId: string; reactKey: string; count: number }[]>();
   for (const r of rows) {
-    const list = bySeq.get(r.server_id) ?? [];
+    const list = stored.get(r.server_id) ?? [];
     list.push({ userId: r.user_id, reactKey: r.react_key, count: r.count });
-    bySeq.set(r.server_id, list);
+    stored.set(r.server_id, list);
   }
   for (const m of messages) {
-    const list = m.seq !== null ? bySeq.get(m.seq) : undefined;
-    if (list) m.reacts = { rows: list, pending: false, failed: false };
+    // The stored rows (an aggregate per emoji, mine, who) become the rows the view draws.
+    const list = m.seq !== null ? reactViewRows(stored.get(m.seq) ?? []) : [];
+    if (list.length > 0) m.reacts = { rows: list, pending: false, failed: false };
     const rev = m.seq !== null ? revs.get(m.seq) : undefined;
     if (rev !== undefined) m.reactionRev = rev;
   }
