@@ -55,8 +55,11 @@ function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendRes
   }), observer);
   api.chat.onReactEvent((event) => reacts.event(event));
   const sender = createPageSubmission<DesktopSendResult>({
+    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint }),
     dispatch: (m) => api.chat.send({ convId: m.convId, body: m.body, clientMsgId: m.clientMsgId, ts: m.ts, ...(m.held && { held: true }) }),
   });
+  observer.queues.react = () => reacts.queue();
+  observer.queues.send = () => sender.counts();
   let readyId: number | null = null;
   let counted = new Set<number>();
   const feed = (status: ChatStatus) => {

@@ -3,7 +3,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/common.sh"
-trap 'bash "$APP/scripts/test-live.sh" down' EXIT
+trap 'bash "$APP/scripts/test-live.sh" down; okr_observe_stop' EXIT
 export OKR_KEEP_STACK=1
 for kr in kr1-animation kr2-spam kr3-sync kr4-o2o; do bash "$here/$kr.sh"; done
 bash "$here/kr5-dal.sh"

@@ -30,8 +30,10 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
     newId: () => crypto.randomUUID(),
   }), observer);
   api.onReact?.((event) => reacts.event(event));
+  observer.queues.react = () => reacts.queue();
   return {
     reacts,
+    ...(observer.observe && { observer }),
     kind: 'browser',
     snapshot: (convId) => api.snapshot(convId),
     action: (action, convId) => api.action(action, convId),

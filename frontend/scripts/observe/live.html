@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observe live</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --ink: #1c2330; --dim: #6b7585; --line: #dfe3ea; --ok: #1a7f4b; --warn: #b36b00; --bad: #c0392b; --accent: #2f5fd0;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11151c; --panel: #181e28; --ink: #e6e9ef; --dim: #8b95a7; --line: #2a3242; --ok: #4cc38a; --warn: #e0a243; --bad: #ef6b5b; --accent: #7aa2ff; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+  header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; }
+  select { font: inherit; padding: 3px 6px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+  #conn { margin-left: auto; color: var(--dim); font-size: 12px; }
+  #conn[data-on="1"] { color: var(--ok); }
+  main { padding: 12px 16px; display: grid; gap: 12px; flex: 1; min-height: 0; min-width: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  main > section { min-width: 0; }
+  .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+  .cell { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .cell small { display: block; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .cell b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .cell b.na { color: var(--dim); font-weight: 400; }
+  .cell b.warn { color: var(--warn); } .cell b.bad { color: var(--bad); }
+  .cell em { font-style: normal; font-size: 12px; color: var(--dim); }
+  .log { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: auto; min-height: 120px; font: 12px/1.5 ui-monospace, Menlo, monospace; }
+  .log div { padding: 1px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .log .t { color: var(--dim); } .log .dev { color: var(--accent); } .log .ev { font-weight: 600; }
+  .log .react { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  h2 { margin: 0 0 6px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+  @media (max-width: 600px) { header, main { padding-left: 12px; padding-right: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Observe live</h1>
+  <label>Device <select id="device"><option value="">all devices</option></select></label>
+  <label>Run <select id="run"><option value="">all runs</option></select></label>
+  <span id="conn" data-on="0">connecting...</span>
+</header>
+<main>
+  <section>
+    <h2>Load</h2>
+    <div class="strip" id="load"></div>
+  </section>
+  <section>
+    <h2>Queues and limits</h2>
+    <div class="strip" id="queues"></div>
+  </section>
+  <section style="display:flex;flex-direction:column;min-height:0">
+    <h2>Actions <span id="counts" style="font-weight:400"></span></h2>
+    <div class="log" id="log" style="flex:1"></div>
+  </section>
+</main>
+<script>
+(function () {
+  'use strict';
+  var LOG_MAX = 400;
+  var state = {};          // device -> merged latest perf.sample fields
+  var counts = {};         // event name -> n (for the filter)
+  var rows = [];           // {dev, run, ev, text, at, kind}
+  var deviceSel = document.getElementById('device');
+  var runSel = document.getElementById('run');
+  var logEl = document.getElementById('log');
+
+  function el(id) { return document.getElementById(id); }
+  function has(v) { return typeof v === 'number' && isFinite(v); }
+  function show(v, d) { return has(v) ? (d === undefined ? String(Math.round(v * 10) / 10) : v.toFixed(d)) : null; }
+  function cell(label, value, unit, cls, hint) {
+    var na = value === null || value === undefined;
+    return '<div class="cell"><small>' + label + '</small><b class="' + (na ? 'na' : cls || '') + '">' + (na ? '-' : value) + '</b>' +
+      (unit && !na ? ' <em>' + unit + '</em>' : '') + (hint ? ' <em>' + hint + '</em>' : '') + '</div>';
+  }
+  function addOption(sel, value) {
+    for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === value) return;
+    var o = document.createElement('option'); o.value = value; o.textContent = value; sel.appendChild(o);
+  }
+  function summary(ev) {
+    var skip = { event: 1, event_id: 1, ts_client: 1, ts_server: 1, schema_version: 1, device_id: 1, session_id: 1, user_hash: 1, run_id: 1, app_version: 1, proto_version: 1, obs_event: 1 };
+    var out = [];
+    Object.keys(ev).forEach(function (k) {
+      if (skip[k]) return;
+      var v = ev[k];
+      if (v && typeof v === 'object') v = JSON.stringify(v);
+      out.push(k + '=' + v);
+    });
+    return out.join(' ');
+  }
+  function merge(dev, ev) {
+    var s = state[dev] || (state[dev] = {});
+    ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95'].forEach(function (k) { if (has(ev[k])) s[k] = ev[k]; });
+    if (ev.cpu) { s.cpu = s.cpu || {}; Object.keys(ev.cpu).forEach(function (k) { if (has(ev.cpu[k])) s.cpu[k] = ev.cpu[k]; }); }
+    if (ev.react_q) s.react_q = ev.react_q;
+    if (ev.send_q) s.send_q = ev.send_q;
+    s.at = Date.now();
+  }
+  function current() {
+    var dev = deviceSel.value;
+    if (dev) return state[dev] || {};
+    // "all devices": the most recently updated one.
+    var best = null;
+    Object.keys(state).forEach(function (k) { if (!best || state[k].at > best.at) best = state[k]; });
+    return best || {};
+  }
+  function render() {
+    var s = current();
+    var cpu = s.cpu || {};
+    el('load').innerHTML =
+      cell('CPU main', show(cpu.main), '%') + cell('CPU renderer', show(cpu.renderer), '%') + cell('CPU gpu proc', show(cpu.gpu), '%') + cell('CPU workers', show(cpu.workers), '%') +
+      cell('GPU util', show(s.gpu_util), '%') + cell('MEM', show(s.mem_mb, 0), 'MB') + cell('JS heap', show(s.heap_mb, 0), 'MB') +
+      cell('FPS', show(s.fps, 0), '', has(s.fps) && s.fps < 30 ? 'bad' : has(s.fps) && s.fps < 50 ? 'warn' : '', has(s.fps_min) ? 'min ' + Math.round(s.fps_min) : '') +
+      cell('Long tasks', show(s.long_tasks, 0), '/s', has(s.long_tasks) && s.long_tasks > 0 ? 'warn' : '') +
+      cell('Tap to paint p95', show(s.tap_to_paint_p95, 0), 'ms', has(s.tap_to_paint_p95) && s.tap_to_paint_p95 > 100 ? 'warn' : '') +
+      cell('Receive p95', show(s.receive_p95, 0), 'ms');
+    var rq = s.react_q || {}, sq = s.send_q || {};
+    el('queues').innerHTML =
+      cell('React pending', show(rq.pending, 0)) + cell('React in flight', show(rq.inflight, 0)) +
+      cell('Send pending', show(sq.pending, 0), has(sq.cap) ? '/ ' + sq.cap : '', has(sq.pending) && has(sq.cap) && sq.pending >= sq.cap ? 'bad' : '') + cell('Send in flight', show(sq.inflight, 0));
+    var parts = [];
+    Object.keys(counts).sort().forEach(function (k) { if (k !== 'perf.sample') parts.push(k + ' ' + counts[k]); });
+    el('counts').textContent = parts.length ? '(' + parts.join(', ') + ')' : '';
+  }
+  function drawLog() {
+    var dev = deviceSel.value, run = runSel.value;
+    var html = [];
+    rows.forEach(function (r) {
+      if ((dev && r.dev !== dev) || (run && r.run !== run)) return;
+      html.push('<div class="' + (r.kind === 'react' ? 'react' : '') + '"><span class="t">' + r.at + '</span> <span class="dev">' + esc(r.dev) + '</span> <span class="ev">' + esc(r.ev) + '</span> ' + esc(r.text) + '</div>');
+    });
+    var stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
+    logEl.innerHTML = html.join('');
+    if (stick) logEl.scrollTop = logEl.scrollHeight;
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  var pending = false;
+  function schedule() { if (pending) return; pending = true; setTimeout(function () { pending = false; render(); drawLog(); }, 150); }
+
+  function onEvent(ev) {
+    var dev = ev.device_id || 'unknown';
+    addOption(deviceSel, dev);
+    if (ev.run_id) addOption(runSel, ev.run_id);
+    counts[ev.event] = (counts[ev.event] || 0) + 1;
+    if (ev.event === 'perf.sample') merge(dev, ev);
+    else {
+      var d = new Date(ev.ts_server || (ev.ts_client && ev.ts_client.wall) || Date.now());
+      var kind = ev.event === 'react.tap' || has(ev.tap_to_paint_ms) ? 'react' : '';
+      rows.push({ dev: dev, run: ev.run_id || '', ev: ev.event, text: summary(ev), at: d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0'), kind: kind });
+      if (rows.length > LOG_MAX) rows.shift();
+    }
+    schedule();
+  }
+
+  deviceSel.addEventListener('change', schedule);
+  runSel.addEventListener('change', schedule);
+  var conn = el('conn');
+  var es = new EventSource('/stream');
+  es.onopen = function () { conn.textContent = 'live'; conn.dataset.on = '1'; };
+  es.onerror = function () { conn.textContent = 'reconnecting...'; conn.dataset.on = '0'; };
+  es.onmessage = function (m) { try { onEvent(JSON.parse(m.data)); } catch (e) { /* skip a bad frame */ } };
+  render();
+})();
+</script>
+</body>
+</html>

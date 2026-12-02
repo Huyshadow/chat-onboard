@@ -7,6 +7,7 @@ import { ConversationView } from './ConversationView';
 import { mergeRows, totalUnread } from '../utils/rail-rows';
 import { useConversationTitles } from '../hooks/useConversationTitles';
 import { useDesktopOnline } from '../hooks/useDesktopOnline';
+import { useOpenConvObserve } from '../hooks/useOpenConvObserve';
 import { usePresence } from '../hooks/usePresence';
 import { NewConversationDialog } from './NewConversationDialog';
 import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
@@ -83,6 +84,7 @@ export interface ChatBodyProps {
 export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy, connection, onUnreadChange }: ChatBodyProps) {
   const conversations = useConversations(access, identity);
   const [selected, setSelected] = useState<number | null>(null);
+  useOpenConvObserve(selected);
   const [query, setQuery] = useState('');
   const hits = useMessageSearch(access, identity, query);
   const online = useDesktopOnline(access);

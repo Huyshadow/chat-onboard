@@ -115,7 +115,12 @@ export function createObserver(opts: ObserveOptions): ReactObserver {
 /** What turns observing on: the run it belongs to, when the harness named one. Presence of the object is the switch. */
 export interface ObserveSwitch {
   runId?: string;
+  /** The collector's base URL (`?observe_url=` / CHAT_OBSERVE_URL); absent: the sink's default (http://127.0.0.1:7090). */
+  url?: string;
 }
+
+/** Only an http(s) URL is taken: the sink never posts to a scheme the harness did not mean. */
+const collectorUrl = (raw: string | null | undefined): string | undefined => (raw && /^https?:\/\//i.test(raw) ? raw : undefined);
 
 /** Web / renderer: `?observe=1` (and `?run_id=`) in the page URL. Anything else leaves it off. */
 export function observeFromSearch(search: string | undefined): ObserveSwitch | undefined {
@@ -123,7 +128,8 @@ export function observeFromSearch(search: string | undefined): ObserveSwitch | u
   const params = new URLSearchParams(search);
   if (params.get('observe') !== '1') return undefined;
   const runId = params.get('run_id');
-  return runId ? { runId } : {};
+  const url = collectorUrl(params.get('observe_url'));
+  return { ...(runId && { runId }), ...(url && { url }) };
 }
 
 /** The variables that switch observing on or tune it. A packaged build removes them from what its child processes inherit. */
@@ -136,7 +142,8 @@ const OBSERVE_ENV_KEYS = ['CHAT_OBSERVE', 'CHAT_OBSERVE_URL', 'OKR_RUN_ID'] as c
 export function observeFromEnv(env: Record<string, string | undefined>, packaged = false): ObserveSwitch | undefined {
   if (packaged || env.CHAT_OBSERVE !== '1') return undefined;
   const runId = env.OKR_RUN_ID;
-  return runId ? { runId } : {};
+  const url = collectorUrl(env.CHAT_OBSERVE_URL);
+  return { ...(runId && { runId }), ...(url && { url }) };
 }
 
 /** A copy of `env` without the observe variables: what the main process of a packaged build gives the chat process it forks. */

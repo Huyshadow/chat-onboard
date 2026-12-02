@@ -63,6 +63,8 @@ export interface PageReacts {
   viewing(convId: number, serverIds: readonly number[] | null): void;
   /** The pill played the unplayed tap through `rev`. */
   played(convId: number, serverId: number, rev: number): void;
+  /** The lane's queue depth (pending, inflight), for the harness's queue panel; zeros before the lane runs. */
+  queue(): { pending: number; inflight: number };
   /** A message's drawing changed in this chat (overlay, sending mark, unplayed). */
   subscribe(listener: (convId: number) => void): () => void;
   dispose(): void;
@@ -330,6 +332,10 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
         notify(convId);
       }
       d.markPlayed?.(convId, serverId, rev);
+    },
+
+    queue() {
+      return lane?.counts() ?? { pending: 0, inflight: 0 };
     },
 
     subscribe(listener) {

@@ -1,25 +1,63 @@
 import { createObserver, observeFromSearch, type ReactObserver } from '@shared/observe/event';
+import { createHttpSink } from '@shared/observe/sink';
+import { MAX_PENDING_PER_CHAT } from '@renderer/features/chat/application/message-submission';
+import { createPerfSampler } from '@renderer/observe/perf-sampler';
+import { setPageProbe } from '@renderer/observe/probe';
 
 /**
  * The Page's observer for the reaction lane (react.tap, coalesced, sent, acked). On only when the page URL says `?observe=1` (the
  * test harness; the desktop main process adds it when CHAT_OBSERVE=1), otherwise `observe` is undefined and the lane emits nothing.
- * Events go to the console as one JSON line at debug, the same shape the chat process logs (`chat.react_obs`), so a run reads both.
+ * Events go to the console as one JSON line at debug, the same shape the chat process logs (`chat.react_obs`), so a run reads both,
+ * and to the collector over HTTP (batched; `?observe_url=`, default http://127.0.0.1:7090). Observing on also starts the 1 Hz perf
+ * sampler and the click rows; off, none of it is built and nothing is fetched.
  */
 export interface PageObserver {
   observe: ReactObserver | undefined;
   /** The signed-in account, for `user_hash` and `device_id` (the Page learns it after the observer is built). */
   identity(who: { user: string; device: string } | null): void;
+  /** What the sampler reads each second: each owner of a queue registers its own (the lane, the sender). */
+  queues: { react?: () => { pending: number; inflight: number }; send?: () => { pending: number; inflight: number } };
+  /** Runs `cb` after the next paint; the sender uses it for `ui.send.draw_ms`. */
+  afterPaint(cb: () => void): void;
 }
 
-export function createPageObserver(search: string | undefined = globalThis.location?.search): PageObserver {
+const afterPaint = (cb: () => void): void => {
+  const raf = (globalThis as { requestAnimationFrame?: (f: () => void) => number }).requestAnimationFrame;
+  if (raf) raf(() => { setTimeout(cb, 0); });
+  else setTimeout(cb, 0);
+};
+
+// The page's URL query (`location` is typed away so the node projects that import this file in tests compile without the DOM lib).
+const pageSearch = (): string | undefined => (globalThis as { location?: { search?: string } }).location?.search;
+
+export function createPageObserver(search: string | undefined = pageSearch()): PageObserver {
   const on = observeFromSearch(search);
   let who: { user: string; device: string } | null = null;
+  const queues: PageObserver['queues'] = {};
+  const http = on && createHttpSink({ ...(on.url && { url: on.url }), warn: (event, fields) => console.warn(event, fields ?? '') });
   const observe = on && createObserver({
     who: () => who ?? undefined,
     ...(on.runId && { run_id: on.runId }),
-    sink: ({ event, ...rest }) => console.debug(JSON.stringify({ ts: new Date().toISOString(), level: 'debug', event: 'chat.react_obs', obs_event: event, proc: 'page', ...rest })),
+    sink: (ev) => {
+      const { event, ...rest } = ev;
+      console.debug(JSON.stringify({ ts: new Date().toISOString(), level: 'debug', event: 'chat.react_obs', obs_event: event, proc: 'page', ...rest }));
+      http?.push(ev);
+    },
   });
-  return { observe, identity: (next) => { who = next; } };
+  if (observe) {
+    setPageProbe(observe);
+    // Only in a browser page (rAF exists): the unit tests that build an observer run in node and start no sampler.
+    if (typeof (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame === 'function') {
+      createPerfSampler({
+        observe,
+        queues: () => ({
+          ...(queues.react && { react_q: queues.react() }),
+          ...(queues.send && { send_q: { ...queues.send(), cap: MAX_PENDING_PER_CHAT } }),
+        }),
+      }).start();
+    }
+  }
+  return { observe, identity: (next) => { who = next; }, queues, afterPaint };
 }
 
 /** The Page's reactions with the observer told who is signed in; unchanged when observing is off. */

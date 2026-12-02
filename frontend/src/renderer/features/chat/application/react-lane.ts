@@ -102,6 +102,8 @@ export interface ReactLane {
   /** A restored operation may already be committed, so the page shows "sending" while it awaits its ACK. */
   sendingMark(conv: number, serverId: number | null, clientMsgId?: string): boolean;
   state(clientReactId: string): LaneState;
+  /** Ops that still have to be sent (`pending`) and ops sent and not ACKed (`inflight`); an ACKed op that only holds its overlay is neither. For the harness's queue panel. */
+  counts(): { pending: number; inflight: number };
   /** Stops every timer. */
   dispose(): void;
 }
@@ -544,6 +546,17 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
 
     state(clientReactId) {
       return ops.get(clientReactId)?.state ?? 'A0';
+    },
+
+    counts() {
+      let pending = 0;
+      let inflight = 0;
+      for (const o of ops.values()) {
+        if (o.state === 'A8') continue;
+        if (chats.get(o.p.conv)?.inFlight?.ops.includes(o)) inflight += 1;
+        else pending += 1;
+      }
+      return { pending, inflight };
     },
 
     dispose() {

@@ -61,6 +61,18 @@ describe('loopback web server', () => {
     expect((await fetch(`${server.url}/assets/dotlottie-player-abc.wasm`)).headers.get('content-type')).toBe('application/wasm');
   });
 
+  it('opens connect-src to the observe collector only when the harness names it', async () => {
+    const csp = (await fetch(server.url)).headers.get('content-security-policy') ?? '';
+    expect(csp).toContain(`connect-src 'self' ws://${new URL(server.url).host};`);
+    const observed = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList('localhost:7001'), authUrl: 'http://127.0.0.1:1', createAuth: () => fakeAuth, observeOrigin: 'http://127.0.0.1:7090' });
+    try {
+      const withObserve = (await fetch(observed.url)).headers.get('content-security-policy') ?? '';
+      expect(withObserve).toContain(`connect-src 'self' ws://${new URL(observed.url).host} http://127.0.0.1:7090;`);
+    } finally {
+      await observed.close();
+    }
+  });
+
   it('exposes only the configured chat servers, in order', async () => {
     expect(await (await fetch(`${server.url}/api/config`)).json()).toEqual({ chatServers: ['127.0.0.1:7001', '127.0.0.1:7002'] });
   });

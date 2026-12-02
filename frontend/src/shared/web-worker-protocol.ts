@@ -80,7 +80,7 @@ const WorkerAction = z.discriminatedUnion('type', [
 
 export type ToWorker =
   // `observe`: the page was opened with ?observe=1 (the test harness); the Worker then writes its reaction events to its log.
-  | { type: 'attach'; user: string; observe?: { runId?: string } }
+  | { type: 'attach'; user: string; observe?: { runId?: string; url?: string } }
   | { type: 'action'; id: number; action: ChatViewAction; convId?: number }
   | { type: 'useHere' }
   | { type: 'signOut'; clearLocal: boolean }
@@ -96,7 +96,7 @@ export type ToWorker =
   | { type: 'older'; id: number; convId: number; beforeSeq: number };
 
 export const ToWorker = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)), observe: z.optional(z.object({ runId: z.optional(Text(64)) })) }),
+  z.object({ type: z.literal('attach'), user: z.string().check(z.regex(CHAT_NAME_PATTERN)), observe: z.optional(z.object({ runId: z.optional(Text(64)), url: z.optional(Text(256)) })) }),
   z.object({ type: z.literal('action'), id: z.number().check(z.int(), z.minimum(0)), action: WorkerAction, convId: z.optional(Id) }),
   z.object({ type: z.literal('useHere') }),
   z.object({ type: z.literal('signOut'), clearLocal: z.boolean() }),

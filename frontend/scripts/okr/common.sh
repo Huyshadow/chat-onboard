@@ -19,6 +19,37 @@ if [[ ${new_run:-0} == 1 && $KR1_DIR == ".run/okr-runs/$OKR_RUN_ID/checks" ]]; t
   ln -sfn "okr-runs/$OKR_RUN_ID/checks" .run/kr1
 fi
 
+# The observe collector (scripts/observe/collector.mjs): events of the run go to .run/observe/runs/$OKR_RUN_ID.ndjson, and the live page
+# is at $CHAT_OBSERVE_URL/. The app emits them because CHAT_OBSERVE=1 (the Electron app reads it from the environment; a web page
+# needs ?observe=1 and a web server told the collector's origin). The first script of a run starts it; the ones it calls find it
+# running and leave it. OKR_OBSERVE=0 turns all of this off.
+okr_observe_start() {
+  [[ ${OKR_OBSERVE:-1} == 1 ]] || return 0
+  export CHAT_OBSERVE=1
+  export CHAT_OBSERVE_PORT=${CHAT_OBSERVE_PORT:-7090}
+  export CHAT_OBSERVE_URL=${CHAT_OBSERVE_URL:-http://127.0.0.1:$CHAT_OBSERVE_PORT}
+  if curl --silent --fail --max-time 1 "$CHAT_OBSERVE_URL/metrics" >/dev/null 2>&1; then return 0; fi
+  mkdir -p .run/observe
+  node scripts/observe/collector.mjs > .run/observe/collector.log 2>&1 &
+  OKR_OBSERVE_PID=$!
+  local i
+  for ((i = 0; i < 40; i++)); do
+    curl --silent --fail --max-time 1 "$CHAT_OBSERVE_URL/metrics" >/dev/null 2>&1 && return 0
+    sleep 0.1
+  done
+  echo "observe collector did not start; see .run/observe/collector.log (the run goes on without it)" >&2
+}
+# Only the shell that started the collector stops it.
+okr_observe_stop() {
+  [[ -n ${OKR_OBSERVE_PID:-} ]] || return 0
+  kill "$OKR_OBSERVE_PID" 2>/dev/null || true
+  wait "$OKR_OBSERVE_PID" 2>/dev/null || true
+  OKR_OBSERVE_PID=
+}
+okr_observe_start
+# A later `trap ... EXIT` (okr_live, all.sh) replaces this one, so each of those calls okr_observe_stop too.
+trap okr_observe_stop EXIT
+
 # A private copy of the web client (.run/okr-b/web-client): another runner's `pnpm web:build` empties the shared
 # .run/web-chat/client folder, which would change the files under a running spec.
 okr_build() {
@@ -29,6 +60,6 @@ okr_build() {
 # which all.sh uses between KRs). ONE live runner at a time: the stack, chat_ui_test and Redis DB 4 are exclusive.
 okr_live() {
   bash scripts/test-live.sh up
-  [[ ${OKR_KEEP_STACK:-0} == 1 ]] || trap 'bash "$APP/scripts/test-live.sh" down' EXIT
+  [[ ${OKR_KEEP_STACK:-0} == 1 ]] || trap 'bash "$APP/scripts/test-live.sh" down; okr_observe_stop' EXIT
   bash scripts/test-live.sh ui "$@"
 }

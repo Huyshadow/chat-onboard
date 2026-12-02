@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog } from 'electron';
 import { composeChat } from './compose/chat';
 import { composeIpc } from './compose/ipc';
 import { composeLogging } from './compose/logging';
+import { composeObserve } from './compose/observe';
 import { composeSecurity, registerSchemes } from './compose/security';
 import { composeSettings } from './compose/settings';
 import { composeWindows } from './compose/windows';
@@ -48,6 +49,8 @@ async function bootstrap(): Promise<void> {
   // Settings load before the first window so its background and first paint already use the saved theme.
   const settings = await composeSettings({ log, broadcast: ipc.broadcast });
   const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname, servers: parseServerList(process.env.CHAT_SERVER ?? '127.0.0.1:7001,127.0.0.1:7002'), authUrl: process.env.CHAT_AUTH_URL ?? 'http://127.0.0.1:8100' }));
+  // Test harness only (CHAT_OBSERVE=1): CPU, memory and GPU of the app to the collector; the device is the signed-in one.
+  services.use(composeObserve({ log, device: () => settings.service.view().settings.chat?.device }));
   const shown = composeWindows({
     log,
     readyAt,

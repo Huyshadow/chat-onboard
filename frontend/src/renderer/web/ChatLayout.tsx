@@ -6,6 +6,7 @@ import { ConversationRail } from '../features/chat/presentation/components/Conve
 import { NewConversationDialog } from '../features/chat/presentation/components/NewConversationDialog';
 import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';
 import { totalUnread } from '../features/chat/presentation/utils/rail-rows';
+import { useOpenConvObserve } from '../features/chat/presentation/hooks/useOpenConvObserve';
 import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
 import { BrowserThread, type ThreadControls } from './BrowserThread';
 
@@ -28,6 +29,7 @@ interface ChatLayoutProps {
 
 export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder, reacts }: ChatLayoutProps) {
   const { snapshot, loaded, selected, busy, progress } = chat;
+  useOpenConvObserve(selected);
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
     directory, user, snapshot, loaded, setDirectoryIds,
   });

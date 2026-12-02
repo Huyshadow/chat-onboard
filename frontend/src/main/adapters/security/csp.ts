@@ -2,7 +2,8 @@ import type { Session } from 'electron';
 import { WORKER_POLICY_NAME } from '@shared/trusted-types';
 import { originOf } from './origins';
 
-export function buildCsp(opts: { devServerUrl?: string | undefined }): string {
+/** `observeOrigin`: test harness only (CHAT_OBSERVE=1): the collector the page's sink posts to. Unset, the policy is the shipped one. */
+export function buildCsp(opts: { devServerUrl?: string | undefined; observeOrigin?: string | undefined }): string {
   const dev = opts.devServerUrl ? originOf(opts.devServerUrl) : null;
   // 'wasm-unsafe-eval' lets the reaction animation worker compile the bundled ThorVG wasm (same origin, via
   // connect-src 'self'); it does not allow eval() or new Function().
@@ -15,6 +16,7 @@ export function buildCsp(opts: { devServerUrl?: string | undefined }): string {
     style.push("'unsafe-inline'");
     connect.push(dev.replace(/^http/, 'ws'));
   }
+  if (opts.observeOrigin) connect.push(opts.observeOrigin);
   // Every fetch directive is named, even when it equals default-src: a later loosening of default-src
   // must not silently open frames, media or manifests the app has never used.
   const directives: [string, string[]][] = [

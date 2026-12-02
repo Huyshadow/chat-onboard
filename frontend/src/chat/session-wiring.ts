@@ -19,6 +19,8 @@ import { createReactPullClient } from './adapters/server/react-pull-api';
 import { createReactPuller, type ReactPullApi, type ReactPuller } from './application/react-pull';
 import { createReactSyncSchedule, type ReactSyncSchedule } from './application/react-sync-schedule';
 import { createReactObserver, noopObserver, type ObserveSwitch } from './application/react-observe';
+import { createReceiveProbe } from './application/receive-observe';
+import { createHttpSink } from '@shared/observe/sink';
 import type { ReactStateStore } from './application/react-apply';
 import { createReactCatalogue } from './application/react-catalogue';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/react-uploads';
@@ -306,7 +308,11 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         deps.post({ type: 'reactEvent', event });
       }
     };
-    const observer = deps.observe ? createReactObserver({ log: deps.log, user: () => user, device, runId: deps.observe.runId }) : noopObserver;
+    // The events also go to the collector (HTTP, batched, never throws); the sink is built only when observing is on.
+    const observeSink = deps.observe ? createHttpSink({ ...(deps.observe.url && { url: deps.observe.url }), warn: (event, fields) => deps.log.warn(event, fields) }) : null;
+    const observer = deps.observe ? createReactObserver({ log: deps.log, user: () => user, device, runId: deps.observe.runId, ...(observeSink && { sink: (e) => observeSink.push(e) }) }) : noopObserver;
+    // ui.recv rows and receive_p95: a message another member sent, as it arrives.
+    const receiveProbe = deps.observe ? createReceiveProbe({ observe: observer, me: () => user, now: () => Date.now(), setTimer: schedule }) : null;
     const puller: ReactPuller | null = isReactionCache(persistence)
       ? createReactPuller({
           api: reactPullNow,
@@ -380,7 +386,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         saveServerOffset: (offsetMs) => persistence.saveServerOffset(offsetMs),
         saveReceipts: (rows) => persistence.saveReceipts(rows),
         // v1/4: committed reaction sets (with the taps behind them), a REACT batch's ACK, caught up, my message ACKed: the Page's lane.
-        received: (updates) => reactWiring?.updates(updates),
+        received: (updates) => { receiveProbe?.received(updates); reactWiring?.updates(updates); },
         // v10: an ACK's counts go through the same store rule as a pull's; a store with no reactions keeps nothing.
         ...(isReactionCache(persistence) && { applyReactState: applyState }),
         // v10: REACT_SIGNAL goes to the receiver (dirty set, throttled pull, or react_stale).
