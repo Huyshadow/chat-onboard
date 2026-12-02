@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
 func testSession() *session {
@@ -110,5 +111,39 @@ func TestSignalFullOutboxDropsNotCuts(t *testing.T) {
 	case <-s.done:
 		t.Fatal("the session was cut for a dropped signal")
 	default:
+	}
+}
+
+// TestMergeKeepsNewestCommit: a merged item keeps the newest rev AND that rev's commit_ms, never the
+// older one's, and the merge is counted (react_signals_merged). A stale rev folded in changes neither.
+func TestMergeKeepsNewestCommit(t *testing.T) {
+	before := metrics.ReactSignalsMerged.Value()
+	p := mergeSignals(nil, []proto.ReactSignalItem{{Msg: 3, Rev: 4, By: "a", CommitMs: 100}})
+	p = mergeSignals(p, []proto.ReactSignalItem{{Msg: 3, Rev: 5, By: "b", CommitMs: 200}})
+	if len(p) != 1 || p[0].Rev != 5 || p[0].CommitMs != 200 {
+		t.Fatalf("merged = %+v, want one item at rev 5 with commit_ms 200", p)
+	}
+	if got := metrics.ReactSignalsMerged.Value() - before; got != 1 {
+		t.Fatalf("react_signals_merged grew by %d, want 1", got)
+	}
+	p = mergeSignals(p, []proto.ReactSignalItem{{Msg: 3, Rev: 4, By: "a", CommitMs: 100}}) // stale: ignored
+	if p[0].Rev != 5 || p[0].CommitMs != 200 {
+		t.Fatalf("a stale rev replaced the newer: %+v", p)
+	}
+}
+
+// TestDroppedSignalCounted: a signal for a socket whose outbox is full is dropped and counted
+// (react_signals_dropped); one that is queued is counted as sent.
+func TestDroppedSignalCounted(t *testing.T) {
+	th := newSignalThrottle(time.Second, 20, time.Now)
+	dropped, sent := metrics.ReactSignalsDropped.Value(), metrics.ReactSignalsSent.Value()
+	s := &session{out: make(chan outFrame, 1), done: make(chan struct{})}
+	th.offer(s, sig(7, proto.ReactSignalItem{Msg: 1, Rev: 1}), 3) // queued
+	th.offer(s, sig(7, proto.ReactSignalItem{Msg: 1, Rev: 2}), 3) // outbox full
+	if got := metrics.ReactSignalsDropped.Value() - dropped; got != 1 {
+		t.Fatalf("react_signals_dropped grew by %d, want 1", got)
+	}
+	if got := metrics.ReactSignalsSent.Value() - sent; got != 1 {
+		t.Fatalf("react_signals_sent grew by %d, want 1", got)
 	}
 }

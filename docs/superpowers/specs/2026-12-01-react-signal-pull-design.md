@@ -55,6 +55,10 @@ Dedupe runs before the rate limit, so a resend of an applied batch gets its firs
 Sent on every commit for DMs / small chats; groups > 20 members (tbd): first at once, then ≤ 1 per 500 ms
 covering everything since the last one.
 
+*Observability fields:* `server_ts` on an OK ACK and `commit_ms` on each SIGNAL item are the core's clock
+(Unix ms) after the commit: additive optional fields, no version bump (protocol stays v10, golden frames
+unchanged). A merged SIGNAL item keeps the newest rev's `commit_ms`.
+
 **GET reacts** (HTTP; one response shape for every call):
 `{status, synced_at, chats:[{conv, msgs:[{msg, rev, counts, mine, who?}], latest_on_mine?} | {conv, status:"LOG_EXPIRED"}]}`.
 Request variants: dirty ids `{conv, msgs:[{msg, rev}]}`; ① priority `{queue:"priority", chats:[{conv, active?, msgs}]}`;

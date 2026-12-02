@@ -84,4 +84,8 @@ var (
 	AckLatency = NewHistogram("ack_ms")
 	// SendLatency is the core's own handling of POST /send (authorize → sequence → commit).
 	SendLatency = NewHistogram("send_ms")
+	// ReactAckLatency is REACT frame read → REACT_ACK_BATCH queued, measured on the CS.
+	ReactAckLatency = NewHistogram("react_ack_ms")
+	// ReactPullLatency is the core's handling of POST /reacts/pull.
+	ReactPullLatency = NewHistogram("react_pull_ms")
 )

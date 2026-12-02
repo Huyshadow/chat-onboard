@@ -77,7 +77,7 @@ func reactIDs(ops []proto.ReactOp) []string {
 // ReactAckBatchToContract maps a batch's result to its REACT_ACK_BATCH: ids in op order, one state per
 // message, the rejected ops. Counts and mine are never null.
 func ReactAckBatchToContract(conv int64, ops []proto.ReactOp, res appreaction.BatchResult) proto.ReactAckBatchMsg {
-	out := proto.ReactAckBatchMsg{Conv: conv, IDs: reactIDs(ops), Status: res.Status}
+	out := proto.ReactAckBatchMsg{Conv: conv, IDs: reactIDs(ops), Status: res.Status, ServerTs: res.ServerTs}
 	if res.Status == appreaction.StatusRateLimited {
 		out.RetryAfterMs = max(1, res.RetryAfter.Milliseconds())
 		return out

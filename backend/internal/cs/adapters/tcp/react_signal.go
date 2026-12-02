@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
 // Signal throttle defaults (v10, spec §7 C3): a chat of more than signalBigGroup members gets its
@@ -43,7 +44,7 @@ func newSignalThrottle(window time.Duration, bigGroup int, now func() time.Time)
 // offer hands one signal for sess; members is the conversation's active member count.
 func (t *signalThrottle) offer(sess *session, sig proto.ReactSignalMsg, members int) {
 	if members <= t.bigGroup {
-		sess.enqueueDroppable(proto.ReactSignal, sig)
+		sendSignal(sess, sig)
 		return
 	}
 	sess.sigMu.Lock()
@@ -59,7 +60,7 @@ func (t *signalThrottle) offer(sess *session, sig proto.ReactSignalMsg, members 
 	now := t.now()
 	if st.timer == nil && (st.lastSent.IsZero() || now.Sub(st.lastSent) >= t.window) {
 		st.lastSent = now
-		sess.enqueueDroppable(proto.ReactSignal, sig)
+		sendSignal(sess, sig)
 		return
 	}
 	st.pending = mergeSignals(st.pending, sig.Msgs)
@@ -84,7 +85,17 @@ func (t *signalThrottle) flush(sess *session, conv int64) {
 	}
 	msgs := st.pending
 	st.pending, st.lastSent = nil, t.now()
-	sess.enqueueDroppable(proto.ReactSignal, proto.ReactSignalMsg{Type: proto.ReactSignalType, Conv: conv, Msgs: msgs})
+	sendSignal(sess, proto.ReactSignalMsg{Type: proto.ReactSignalType, Conv: conv, Msgs: msgs})
+}
+
+// sendSignal queues one REACT_SIGNAL best-effort and counts it: sent when queued, dropped when the
+// socket's outbox is full (react_signals_sent / react_signals_dropped).
+func sendSignal(sess *session, sig proto.ReactSignalMsg) {
+	if sess.enqueueDroppable(proto.ReactSignal, sig) {
+		metrics.ReactSignalsSent.Add(1)
+	} else {
+		metrics.ReactSignalsDropped.Add(1)
+	}
 }
 
 // stopSignals drops a closed socket's pending signals and timers.
@@ -99,8 +110,10 @@ func (s *session) stopSignals() {
 	s.sigs = nil
 }
 
-// mergeSignals folds in into pending: one item per message, the newest rev wins, and a long press
-// (effect) is kept when a later click on the same message carries none.
+// mergeSignals folds in into pending: one item per message, the newest rev wins (with that rev's
+// commit_ms: the item is replaced whole, so the commit time is never an older rev's), and a long press
+// (effect) is kept when a later click on the same message carries none. Every item folded into an
+// existing one counts in react_signals_merged.
 func mergeSignals(pending, in []proto.ReactSignalItem) []proto.ReactSignalItem {
 	for _, it := range in {
 		i := indexOfMsg(pending, it.Msg)
@@ -108,10 +121,13 @@ func mergeSignals(pending, in []proto.ReactSignalItem) []proto.ReactSignalItem {
 		case i < 0:
 			pending = append(pending, it)
 		case it.Rev >= pending[i].Rev:
+			metrics.ReactSignalsMerged.Add(1)
 			if it.Effect == "" {
 				it.Effect = pending[i].Effect
 			}
 			pending[i] = it
+		default:
+			metrics.ReactSignalsMerged.Add(1) // a stale rev folded away
 		}
 	}
 	return pending

@@ -47,6 +47,24 @@ var (
 	ReceiptSenderLoads = expvar.NewInt("receipt_sender_loads")
 	// RateLimited counts SENDs refused by the per-device rate limit (ZL-M6 WP10).
 	RateLimited = expvar.NewInt("rate_limited")
+	// ReactAcks counts REACT_ACK_BATCH answers by status on the CS: OK, RATE_LIMITED, RETRY, or "error"
+	// when the batch was answered with an ERROR frame instead (react observability).
+	ReactAcks = expvar.NewMap("react_acks")
+	// ReactRateLimited counts RATE_LIMITED REACT answers by who limited: "device" (the socket's react
+	// bucket), "account" (the account's Redis window) or "core" (the core refused with no CS budget
+	// exceeded). It is in addition to RateLimited, which still counts REACT limits for `chat slo`.
+	ReactRateLimited = expvar.NewMap("react_rate_limited")
+	// ReactSignalsSent counts REACT_SIGNAL frames queued to a socket (after any throttle merge).
+	ReactSignalsSent = expvar.NewInt("react_signals_sent")
+	// ReactSignalsMerged counts signal items folded into a pending item of the same message by the
+	// big-group throttle: the frames the throttle saved.
+	ReactSignalsMerged = expvar.NewInt("react_signals_merged")
+	// ReactSignalsDropped counts signals dropped because the socket's outbox was full (a pull repairs them).
+	ReactSignalsDropped = expvar.NewInt("react_signals_dropped")
+	// ReactPulls counts POST /reacts/pull answers on the core by status: OK, bad_request, or the error code.
+	ReactPulls = expvar.NewMap("react_pulls")
+	// ReactPullBytes counts the response bytes of /reacts/pull.
+	ReactPullBytes = expvar.NewInt("react_pull_bytes")
 	// BreakerOpen counts calls skipped because a peer's circuit breaker was open (ZL-M6 WP5).
 	BreakerOpen = expvar.NewInt("breaker_open")
 	// RetryBudgetExhausted counts CS calls that stopped failing over because retries already

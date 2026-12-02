@@ -77,6 +77,9 @@ func state(sid, rev int64) *reaction.MsgState {
 	return &reaction.MsgState{Msg: sid, Rev: rev, Counts: map[string]int{"like": 1}, Mine: []string{"like"}}
 }
 
+// commitClock is the fixed core clock (Unix ms) the commit-time tests inject through Deps.Now.
+const commitClock int64 = 1764633600000
+
 // TestApplyBatchSignalsChangedMessagesOnce: one signal job per batch, one item per message that really
 // changed, carrying the final rev, the actor and the last add's effect; an unchanged message signals
 // nothing. One result per message, in first-appearance order.
@@ -86,7 +89,7 @@ func TestApplyBatchSignalsChangedMessagesOnce(t *testing.T) {
 		2: {State: state(2, 7)}, // an empty clear: same rev, no signal
 	}}
 	rec := &recorder{}
-	s := NewService(Deps{Store: st, Fanout: rec})
+	s := NewService(Deps{Store: st, Fanout: rec, Now: func() time.Time { return time.UnixMilli(commitClock) }})
 	res, err := s.ApplyBatch(context.Background(), alice, 7,
 		[]reaction.Item{item("a", 1), item("b", 2), item("c", 1)}, 0)
 	if err != nil || res.Status != StatusOK || len(res.Msgs) != 2 || res.Msgs[0].Msg != 1 || res.Msgs[1].Msg != 2 {
@@ -99,7 +102,7 @@ func TestApplyBatchSignalsChangedMessagesOnce(t *testing.T) {
 		t.Fatalf("signal runs = %+v, want one", rec.runs)
 	}
 	run := rec.runs[0]
-	want := chat.ReactSignalItem{Msg: 1, Rev: 3, By: "alice", Effect: "big"}
+	want := chat.ReactSignalItem{Msg: 1, Rev: 3, By: "alice", Effect: "big", CommitMs: commitClock}
 	if run.conv != 7 || run.members != 5 || run.except != alice || len(run.items) != 1 || run.items[0] != want {
 		t.Fatalf("signal = %+v, want conv 7, 5 members, except alice, [%+v]", run, want)
 	}
@@ -198,5 +201,25 @@ func TestApplyBatchNoCap(t *testing.T) {
 	}
 	if _, err := NewService(Deps{Store: st}).ApplyBatch(context.Background(), alice, 7, items, 0); err != nil {
 		t.Fatalf("a 40 op batch: %v", err)
+	}
+}
+
+// TestApplyBatchStampsCommitTime (react observability): every signalled message carries the core's clock
+// read after that message's transaction (commit_ms), and an OK batch carries one for its ACK (server_ts).
+// A client joins tap, ACK, SIGNAL and pull on (msg, rev); these are the timestamps of the commit itself.
+func TestApplyBatchStampsCommitTime(t *testing.T) {
+	st := &fakeStore{members: 3, outcomes: map[int64]reaction.MsgOutcome{1: {State: state(1, 2), Changed: true}}}
+	rec := &recorder{}
+	tick := commitClock
+	now := func() time.Time { tick += 5; return time.UnixMilli(tick) }
+	res, err := NewService(Deps{Store: st, Fanout: rec, Now: now}).ApplyBatch(context.Background(), alice, 7, []reaction.Item{item("a", 1)}, 0)
+	if err != nil || len(res.Signals) != 1 {
+		t.Fatalf("ApplyBatch = %+v, %v", res, err)
+	}
+	if got := res.Signals[0].CommitMs; got != commitClock+5 {
+		t.Errorf("signal CommitMs = %d, want the clock after the transaction (%d)", got, commitClock+5)
+	}
+	if res.ServerTs < res.Signals[0].CommitMs || res.ServerTs == 0 {
+		t.Errorf("ServerTs = %d, want a clock read at or after the commit (%d)", res.ServerTs, res.Signals[0].CommitMs)
 	}
 }

@@ -80,22 +80,28 @@ type ReactRejected struct {
 // With Status OK, Msgs holds one state per message of the batch (first appearance order) and
 // Rejected the ops that could not apply. RATE_LIMITED and RETRY decided nothing: resend the same
 // batch (RetryAfterMs for RATE_LIMITED). It is never dropped by SYNC_NEEDED.
+//
+// ServerTs (optional, additive: protocol stays v10) is the core's clock in Unix ms read after the batch's
+// transactions committed, on an OK batch only. It is test and observability data: a client may ignore it.
 type ReactAckBatchMsg struct {
 	Conv         int64           `json:"conv"`
 	IDs          []string        `json:"ids"`
 	Status       string          `json:"status"`
 	RetryAfterMs int64           `json:"retry_after_ms,omitempty"`
+	ServerTs     int64           `json:"server_ts,omitempty"`
 	Msgs         []ReactMsgState `json:"msgs,omitempty"`
 	Rejected     []ReactRejected `json:"rejected,omitempty"`
 }
 
 // ReactSignalItem is one message of a REACT_SIGNAL: its reaction_rev now, who changed it and, for a
-// long press, the effect the receiver plays once its pull applies that rev.
+// long press, the effect the receiver plays once its pull applies that rev. CommitMs (optional, additive)
+// is the core's clock in Unix ms after that rev committed: (msg, rev) names the commit, CommitMs says when.
 type ReactSignalItem struct {
-	Msg    int64  `json:"msg"`
-	Rev    int64  `json:"rev"`
-	By     string `json:"by"`
-	Effect string `json:"effect,omitempty"`
+	Msg      int64  `json:"msg"`
+	Rev      int64  `json:"rev"`
+	By       string `json:"by"`
+	Effect   string `json:"effect,omitempty"`
+	CommitMs int64  `json:"commit_ms,omitempty"`
 }
 
 // ReactSignalMsg (REACT_SIGNAL, S to C push, v10) says "these messages' reactions changed": no

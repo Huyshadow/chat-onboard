@@ -74,3 +74,23 @@ func TestGaugeReplacesInsteadOfPanicking(t *testing.T) {
 		t.Fatalf("gauge = %s after change, want 6 (computed per read)", got)
 	}
 }
+
+// TestReactVarsPublished (react observability): the REACT counters and histograms are on /debug/vars
+// under the names the harness and `curl` read.
+func TestReactVarsPublished(t *testing.T) {
+	ReactAcks.Add("OK", 1)
+	ReactRateLimited.Add("device", 1)
+	ReactPulls.Add("OK", 1)
+	ReactAckLatency.Observe(3 * time.Millisecond)
+	ReactPullLatency.Observe(3 * time.Millisecond)
+	for _, name := range []string{"react_acks", "react_rate_limited", "react_signals_sent", "react_signals_merged",
+		"react_signals_dropped", "react_pulls", "react_pull_bytes", "react_ack_ms", "react_pull_ms"} {
+		if expvar.Get(name) == nil {
+			t.Errorf("no %q var on /debug/vars", name)
+		}
+	}
+	var snap HistSnapshot
+	if err := json.Unmarshal([]byte(expvar.Get("react_ack_ms").String()), &snap); err != nil || snap.Count < 1 {
+		t.Errorf("react_ack_ms = %v (%v), want a histogram with a count", expvar.Get("react_ack_ms"), err)
+	}
+}

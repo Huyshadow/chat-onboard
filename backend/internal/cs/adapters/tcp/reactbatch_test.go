@@ -2,6 +2,7 @@ package tcp
 
 import (
 	"encoding/json"
+	"expvar"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	csredis "github.com/huydang/backend/internal/cs/adapters/redis"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/testenv"
 )
 
@@ -155,6 +157,84 @@ func TestReactBatchOverBudgetCoreDownIsRateLimited(t *testing.T) {
 	}
 }
 
+// mapCount reads one key of an expvar.Map counter (0 when absent).
+func mapCount(m *expvar.Map, key string) int64 {
+	if v, ok := m.Get(key).(*expvar.Int); ok {
+		return v.Value()
+	}
+	return 0
+}
+
+// TestReactBatchCountsBucketAndStatus: the device bucket over budget with the core unreachable is
+// RATE_LIMITED by the CS itself; it counts once under react_rate_limited{device} and once under
+// react_acks{RATE_LIMITED}, still counts in rate_limited (chat slo reads it), and the ACK latency
+// histogram sees the batch. A RETRY counts under its own status.
+func TestReactBatchCountsBucketAndStatus(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/react_batch" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(down.Close)
+	addr := startStubCS(t, down.URL, func(c *Config) { c.ReactRate, c.ReactBurst = 0.01, 1 })
+	c := dial(t, addr, "alice", "phone")
+	dev, lim, retry := mapCount(metrics.ReactRateLimited, "device"), mapCount(metrics.ReactAcks, "RATE_LIMITED"), mapCount(metrics.ReactAcks, "RETRY")
+	slo, lat := metrics.RateLimited.Value(), metrics.ReactAckLatency.Snapshot().Count
+	if a := c.reactBatch(1, reactOps("w", 1)); a.Status != proto.ReactStatusRetry {
+		t.Fatalf("within budget, core down: %+v, want RETRY", a)
+	}
+	if a := c.reactBatch(1, reactOps("x", 2)); a.Status != proto.ReactStatusRateLimited {
+		t.Fatalf("over budget, core down: %+v, want RATE_LIMITED", a)
+	}
+	if got := mapCount(metrics.ReactRateLimited, "device") - dev; got != 1 {
+		t.Errorf(`react_rate_limited["device"] grew by %d, want 1`, got)
+	}
+	if got := mapCount(metrics.ReactAcks, "RATE_LIMITED") - lim; got != 1 {
+		t.Errorf(`react_acks["RATE_LIMITED"] grew by %d, want 1`, got)
+	}
+	if got := mapCount(metrics.ReactAcks, "RETRY") - retry; got != 1 {
+		t.Errorf(`react_acks["RETRY"] grew by %d, want 1`, got)
+	}
+	if got := metrics.RateLimited.Value() - slo; got != 1 {
+		t.Errorf("rate_limited grew by %d, want 1 (chat slo still counts REACT limits)", got)
+	}
+	if got := metrics.ReactAckLatency.Snapshot().Count - lat; got != 2 {
+		t.Errorf("react_ack_ms observed %d batches, want 2", got)
+	}
+}
+
+// TestReactBatchCoreRateLimitCountsCore: a batch within both buckets that the core itself answers
+// RATE_LIMITED counts under react_rate_limited{core}; an OK answer counts under react_acks{OK}.
+func TestReactBatchCoreRateLimitCountsCore(t *testing.T) {
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/react_batch" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var in proto.ReactBatchMsg
+		json.NewDecoder(r.Body).Decode(&in)
+		out := proto.ReactAckBatchMsg{Conv: in.Conv, Status: proto.ReactStatusRateLimited, RetryAfterMs: 100}
+		if in.Ops[0].ClientReactID == "ok-0" {
+			out = proto.ReactAckBatchMsg{Conv: in.Conv, Status: proto.ReactStatusOK}
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	t.Cleanup(core.Close)
+	addr := startStubCS(t, core.URL, func(c *Config) { c.ReactRate = -1 })
+	c := dial(t, addr, "alice", "phone")
+	coreN, okN := mapCount(metrics.ReactRateLimited, "core"), mapCount(metrics.ReactAcks, "OK")
+	c.reactBatch(1, reactOps("rl", 1))
+	c.reactBatch(1, reactOps("ok", 1))
+	if got := mapCount(metrics.ReactRateLimited, "core") - coreN; got != 1 {
+		t.Errorf(`react_rate_limited["core"] grew by %d, want 1`, got)
+	}
+	if got := mapCount(metrics.ReactAcks, "OK") - okN; got != 1 {
+		t.Errorf(`react_acks["OK"] grew by %d, want 1`, got)
+	}
+}
+
 // TestReactReadIsReserved (v10): REACT_READ (32) is a reserved number; the CS answers bad_request and
 // never calls a core. REACT_SIGNAL (33) is server to client only.
 func TestReactReadIsReserved(t *testing.T) {
@@ -187,7 +267,12 @@ func TestReactAckCarriesCountsAndSignalsOthers(t *testing.T) {
 			t.Fatalf("%s got %+v, want the message", who, got)
 		}
 	}
+	before := time.Now().UnixMilli()
 	a := phone.reactBatch(1, []proto.ReactOp{{ClientReactID: "t-1", Msg: msg.ServerID, Op: proto.ReactOpAdd, Emoji: "like", Effect: "big"}})
+	after := time.Now().UnixMilli()
+	if a.ServerTs < before || a.ServerTs > after {
+		t.Fatalf("REACT_ACK_BATCH server_ts = %d, want the core's commit clock in [%d, %d]", a.ServerTs, before, after)
+	}
 	if a.Status != proto.ReactStatusOK || len(a.IDs) != 1 || len(a.Msgs) != 1 || a.Msgs[0].Msg != msg.ServerID || a.Msgs[0].Rev != 1 ||
 		a.Msgs[0].Counts["like"] != 1 || len(a.Msgs[0].Mine) != 1 || a.Msgs[0].Mine[0] != "like" {
 		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with like at rev 1, mine [like]", a)
@@ -196,6 +281,13 @@ func TestReactAckCarriesCountsAndSignalsOthers(t *testing.T) {
 	for who, c := range map[string]*client{"bob": bob, "laptop": laptop} {
 		var got proto.ReactSignalMsg
 		c.expect(proto.ReactSignal, &got)
+		// commit_ms is the core's clock after the commit (between the tap and its ACK); every other field is exact.
+		if len(got.Msgs) == 1 && (got.Msgs[0].CommitMs < before || got.Msgs[0].CommitMs > after) {
+			t.Fatalf("%s signal commit_ms = %d, want in [%d, %d]", who, got.Msgs[0].CommitMs, before, after)
+		}
+		if len(got.Msgs) == 1 {
+			got.Msgs[0].CommitMs = 0
+		}
 		if got.Type != proto.ReactSignalType || got.Conv != 1 || len(got.Msgs) != 1 || got.Msgs[0] != want {
 			t.Fatalf("%s signal = %+v, want %+v", who, got, want)
 		}

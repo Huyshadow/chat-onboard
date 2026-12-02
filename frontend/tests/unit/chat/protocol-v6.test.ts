@@ -130,6 +130,16 @@ describe('v10 REACT frames', () => {
     expect(eventFromFrame(...frame(FrameType.ReactAckBatch, wire))).toEqual({ type: 'reactAck', ack: wire });
   });
 
+  it('REACT_ACK_BATCH parses with and without the optional server_ts, and with a field it does not know', () => {
+    const base = { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 3, rev: 5, counts: {}, mine: [] }] };
+    // newer server, this client: server_ts is kept (the harness reads it).
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { ...base, server_ts: 1764633600000 }))).toEqual({ type: 'reactAck', ack: { ...base, server_ts: 1764633600000 } });
+    // older server: no server_ts at all.
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, base))).toEqual({ type: 'reactAck', ack: base });
+    // a field of a still newer server is ignored, not fatal: the schema is not strict.
+    expect(parseInbound(FrameType.ReactAckBatch, { ...base, server_ts: 1, from_the_future: true })).not.toBe('invalid');
+  });
+
   it('a Go nil slice / map is read as empty', () => {
     expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 3, rev: 0, counts: null, mine: null }] }))).toEqual({
       type: 'reactAck', ack: { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 3, rev: 0, counts: {}, mine: [] }] },
@@ -157,6 +167,14 @@ describe('v10 REACT frames', () => {
       type: 'reactSignal', signal: { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 3, by: 'alice', effect: 'big' }, { msg: 6, rev: 1, by: 'bob' }] },
     });
     expect(parseInbound(FrameType.ReactSignal, { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 0, by: 'alice' }] })).toBe('invalid');
+  });
+
+  it('REACT_SIGNAL items parse with and without the optional commit_ms, and with a field it does not know', () => {
+    const withMs = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 3, by: 'alice', commit_ms: 1764633600000 }] };
+    expect(eventFromFrame(...frame(FrameType.ReactSignal, withMs))).toEqual({ type: 'reactSignal', signal: withMs });
+    const without = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 3, by: 'alice' }] };
+    expect(eventFromFrame(...frame(FrameType.ReactSignal, without))).toEqual({ type: 'reactSignal', signal: without });
+    expect(parseInbound(FrameType.ReactSignal, { ...without, msgs: [{ msg: 5, rev: 3, by: 'alice', from_the_future: 1 }] })).not.toBe('invalid');
   });
 });
 

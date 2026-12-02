@@ -7,12 +7,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/platform/httpx"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
 // ReactsConfig is what the catalogue handler needs.
@@ -108,16 +110,26 @@ const maxPullBody = 1 << 20
 
 // handlePull serves POST /reacts/pull (spec §3, proto/reacts.go). 400 for a malformed body or a request
 // over a limit (chats, snapshot chats, msgs, max); 503 retry when a read fails. Otherwise 200 with the
-// one response shape: per chat its msgs, or a LOG_EXPIRED / FORBIDDEN status.
+// one response shape: per chat its msgs, or a LOG_EXPIRED / FORBIDDEN status. Each pull that reaches the
+// handler counts in react_pulls by status, its response bytes in react_pull_bytes and its time in react_pull_ms.
 func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 	a, ok := h.caller(w, r)
 	if !ok {
 		return
 	}
+	start := time.Now()
+	cw := &countingWriter{ResponseWriter: w}
+	status := proto.ReactPullOK
+	defer func() {
+		metrics.ReactPulls.Add(status, 1)
+		metrics.ReactPullBytes.Add(cw.n)
+		metrics.ReactPullLatency.Observe(time.Since(start))
+	}()
 	var in proto.ReactPullRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPullBody)).Decode(&in) != nil ||
 		(in.MaxBytes != 0 && (in.MaxBytes < 1024 || in.MaxBytes > 4096)) {
-		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
+		status = proto.CodeBadRequest
+		writeErr(cw, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
 	res, err := h.cfg.Pull.Pull(r.Context(), a, pullToDomain(in))
@@ -125,12 +137,13 @@ func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 		if !errors.Is(err, appreaction.ErrBadRequest) {
 			slog.Error("react pull failed", "user", a.User, "err", err)
 		}
-		writeReactErr(w, err)
+		status = pullErrStatus(err)
+		writeReactErr(cw, err)
 		return
 	}
 	out := pullToContract(res)
 	if in.MaxBytes == 0 {
-		httpx.WriteJSON(w, http.StatusOK, out)
+		httpx.WriteJSON(cw, http.StatusOK, out)
 		return
 	}
 	body, oversized := encodeReactPullPage(out, in.MaxBytes)
@@ -138,7 +151,31 @@ func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Chat-React-Oversized", "1")
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(body)
+	_, _ = cw.Write(body)
+}
+
+// pullErrStatus names a failed pull for react_pulls: the error code the client sees.
+func pullErrStatus(err error) string {
+	switch {
+	case errors.Is(err, appreaction.ErrBadRequest):
+		return proto.CodeBadRequest
+	case errors.Is(err, appreaction.ErrNoReact), errors.Is(err, appreaction.ErrNoUpload), errors.Is(err, appreaction.ErrNotOwner):
+		return proto.CodeForbidden
+	default:
+		return proto.CodeRetry
+	}
+}
+
+// countingWriter counts the body bytes a handler writes (react_pull_bytes).
+type countingWriter struct {
+	http.ResponseWriter
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // pullToDomain maps the wire request to the use case's.

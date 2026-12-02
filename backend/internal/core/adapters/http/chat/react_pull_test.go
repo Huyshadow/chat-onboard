@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"expvar"
 	"fmt"
 	"net/http"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/domain/reaction"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
 // TestPullWireNamesMatchDomain: the strings the wire and the use case share are spelled the same.
@@ -124,5 +126,57 @@ func TestPullHTTPEndToEnd(t *testing.T) {
 	post(t, srv.URL, "/reacts/pull", "bob", "pc", proto.ReactPullRequest{Chats: []proto.PullChat{{Conv: 1, Msgs: []proto.PullKnown{{Msg: sid, Rev: 2}}}}}, &upToDate)
 	if len(upToDate.Chats) != 1 || len(upToDate.Chats[0].Msgs) != 0 {
 		t.Fatalf("up to date pull = %+v", upToDate)
+	}
+}
+
+// pullCount reads one key of the react_pulls expvar map (0 when absent).
+func pullCount(key string) int64 {
+	if v, ok := metrics.ReactPulls.Get(key).(*expvar.Int); ok {
+		return v.Value()
+	}
+	return 0
+}
+
+// TestReactAckServerTsAndPullCounters (react observability): the core stamps server_ts on an OK
+// REACT_ACK_BATCH (its clock after the commit, Unix ms) and counts each pull by status with the bytes it
+// sent and its latency. A malformed pull counts as bad_request, a good one as OK.
+func TestReactAckServerTsAndPullCounters(t *testing.T) {
+	e := newEnv(t)
+	core, _ := e.startCore(t, "core-1")
+	srv := e.startReacts(t)
+	var ack proto.AckBatchMsg
+	post(t, core.URL, "/send_batch", "alice", "phone", proto.SendBatchMsg{ConvID: 1, Items: textItems("ts-1")}, &ack)
+	if len(ack.Items) != 1 || ack.Items[0].Status != proto.AckOK {
+		t.Fatalf("send = %+v", ack)
+	}
+	sid := ack.Items[0].ServerID
+
+	before := time.Now().UnixMilli()
+	var rack proto.ReactAckBatchMsg
+	post(t, core.URL, "/react_batch", "bob", "pc", proto.ReactBatchMsg{Conv: 1, Ops: []proto.ReactOp{{ClientReactID: "ts-r1", Msg: sid, Op: "add", Emoji: "like"}}}, &rack)
+	after := time.Now().UnixMilli()
+	if rack.Status != proto.ReactStatusOK || rack.ServerTs < before || rack.ServerTs > after {
+		t.Fatalf("ACK = %+v, want OK with server_ts in [%d, %d]", rack, before, after)
+	}
+
+	ok, bad, bytes, lat := pullCount("OK"), pullCount("bad_request"), metrics.ReactPullBytes.Value(), metrics.ReactPullLatency.Snapshot().Count
+	req := proto.ReactPullRequest{Chats: []proto.PullChat{{Conv: 1, Msgs: []proto.PullKnown{{Msg: sid}}}}}
+	if code := post(t, srv.URL, "/reacts/pull", "alice", "pc", req, nil); code != http.StatusOK {
+		t.Fatalf("pull = %d", code)
+	}
+	if code := post(t, srv.URL, "/reacts/pull", "alice", "pc", "not an object", nil); code != http.StatusBadRequest {
+		t.Fatalf("malformed pull = %d", code)
+	}
+	if got := pullCount("OK") - ok; got != 1 {
+		t.Errorf(`react_pulls["OK"] grew by %d, want 1`, got)
+	}
+	if got := pullCount("bad_request") - bad; got != 1 {
+		t.Errorf(`react_pulls["bad_request"] grew by %d, want 1`, got)
+	}
+	if metrics.ReactPullBytes.Value() <= bytes {
+		t.Errorf("react_pull_bytes did not grow")
+	}
+	if got := metrics.ReactPullLatency.Snapshot().Count - lat; got != 2 {
+		t.Errorf("react_pull_ms observed %d pulls, want 2", got)
 	}
 }

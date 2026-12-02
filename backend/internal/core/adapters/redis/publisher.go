@@ -42,7 +42,7 @@ func (p *Publisher) PublishReceipt(ctx context.Context, rc chat.ReceiptState, by
 func (p *Publisher) PublishSignal(ctx context.Context, conv int64, members int, items []chat.ReactSignalItem, byNode map[string][]appdelivery.Target) error {
 	sig := proto.ReactSignalMsg{Type: proto.ReactSignalType, Conv: conv, Msgs: make([]proto.ReactSignalItem, len(items))}
 	for i, it := range items {
-		sig.Msgs[i] = proto.ReactSignalItem{Msg: it.Msg, Rev: it.Rev, By: it.By, Effect: it.Effect}
+		sig.Msgs[i] = proto.ReactSignalItem{Msg: it.Msg, Rev: it.Rev, By: it.By, Effect: it.Effect, CommitMs: it.CommitMs}
 	}
 	return p.publish(ctx, byNode, proto.Envelope{Signal: &sig, Members: members, Trace: trace.From(ctx)})
 }

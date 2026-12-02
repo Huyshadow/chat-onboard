@@ -19,7 +19,7 @@ var ErrBadRequest = errors.New("bad request")
 type Deps struct {
 	Store  FrameStore
 	Fanout ReactScheduler
-	// Now is the clock of a pull's synced_at; nil is time.Now.
+	// Now is the clock of a pull's synced_at and of the commit times on ACKs and signals; nil is time.Now.
 	Now func() time.Time
 }
 
@@ -46,6 +46,8 @@ type BatchResult struct {
 	Msgs       []reaction.MsgState
 	Rejected   []reaction.Rejected
 	Signals    []chat.ReactSignalItem
+	// ServerTs is the core's clock (Unix ms) after the last transaction of an OK batch: the ACK's server_ts.
+	ServerTs int64
 }
 
 // ApplyBatch decides a REACT batch, one transaction per message, and answers with each message's
@@ -120,7 +122,8 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 		outcomes[sid] = out
 		res.Rejected = append(res.Rejected, out.Rejected...)
 		if out.Changed && out.State != nil {
-			res.Signals = append(res.Signals, chat.ReactSignalItem{Msg: sid, Rev: out.State.Rev, By: a.User, Effect: out.Effect})
+			// The clock is read after the message's transaction returned: the commit time of this rev.
+			res.Signals = append(res.Signals, chat.ReactSignalItem{Msg: sid, Rev: out.State.Rev, By: a.User, Effect: out.Effect, CommitMs: s.now().UnixMilli()})
 		}
 	}
 	s.signal(ctx, a, conv, res.Signals)
@@ -148,7 +151,16 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 			res.Msgs = append(res.Msgs, st)
 		}
 	}
+	res.ServerTs = s.now().UnixMilli()
 	return res, nil
+}
+
+// now is the core's clock (Deps.Now; nil is time.Now), shared by commit times and a pull's synced_at.
+func (s *Service) now() time.Time {
+	if s.d.Now != nil {
+		return s.d.Now()
+	}
+	return time.Now()
 }
 
 // signal pushes the REACT_SIGNAL of the changed messages, best-effort and after the commit.

@@ -163,6 +163,8 @@ export const ReactAckBatch = z.discriminatedUnion('status', [
   z.object({
     conv: ConvId, ids: z.array(z.string().min(1).max(64)).nullable().transform((i) => i ?? []), status: z.literal('OK'),
     msgs: z.array(ReactMsgState).nullable().transform((m) => m ?? []),
+    // Additive optional (observability): the core's clock, Unix ms, after the commit. Objects are not strict: older and newer peers both parse.
+    server_ts: z.number().int().nonnegative().optional(),
     rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) })).nullable().optional()
       .transform((r) => r ?? undefined),
   }),
@@ -181,6 +183,8 @@ export const ReactSignal = z.object({
   conv: ConvId,
   msgs: z.array(z.object({
     msg: Seq.min(1), rev: Seq.min(1), by: z.string().max(128), effect: z.literal('big').optional().catch(undefined),
+    // Additive optional (observability): the core's clock, Unix ms, after that rev committed.
+    commit_ms: z.number().int().nonnegative().optional().catch(undefined),
   })).max(20_000),
 });
 export type ReactSignal = z.infer<typeof ReactSignal>;

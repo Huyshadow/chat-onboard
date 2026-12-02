@@ -346,6 +346,13 @@ func TestApplyBatchSignalEffectIsLastAdd(t *testing.T) {
 	f, _ := reactSetup(t)
 	big := reaction.Item{ClientReactID: "a", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd, Effect: reaction.EffectBig}
 	res := apply(t, f, reactAlice, big)
+	// CommitMs is the core's clock after the commit (react observability): set, then every other field is exact.
+	if len(res.Signals) == 1 && res.Signals[0].CommitMs == 0 {
+		t.Fatalf("signal without commit_ms: %+v", res.Signals)
+	}
+	if len(res.Signals) == 1 {
+		res.Signals[0].CommitMs = 0
+	}
 	if len(res.Signals) != 1 || res.Signals[0] != (chat.ReactSignalItem{Msg: 1, Rev: 1, By: "alice", Effect: "big"}) {
 		t.Fatalf("signals = %+v", res.Signals)
 	}

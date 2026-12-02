@@ -622,7 +622,12 @@ func (s *Server) sendBatch(ctx context.Context, sess *session, body []byte) {
 // cannot be reached while over budget, the CS answers RATE_LIMITED itself (nothing was decided, the
 // client resends the same batch). Like a SEND it runs on the reader goroutine, so one device's batches
 // reach the core in the order it sent them. The ACK is a control frame (never dropped for SYNC_NEEDED).
+//
+// Observability: every answer counts in react_acks by status and in react_ack_ms (read → ACK queued); a
+// RATE_LIMITED also counts in react_rate_limited by who limited (device bucket, account window, or the
+// core itself), and in rate_limited as before, which `chat slo` reads.
 func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
+	start := time.Now()
 	ctx = trace.With(ctx, trace.New())
 	var in proto.ReactBatchMsg
 	if err := json.Unmarshal(body, &in); err != nil {
@@ -636,15 +641,20 @@ func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
 	}
 	in.OverBudgetMs = 0 // only the CS sets it
 	var over time.Duration
+	bucket := "core" // who limits a RATE_LIMITED answer: the bucket that was over, else the core itself
 	if sess.reacts != nil {
 		if ok, wait := sess.reacts.TakeN(n); !ok {
-			over = wait
+			over, bucket = wait, "device"
 		}
 	}
 	if over == 0 && s.cfg.ReactAccounts != nil {
 		if ok, wait := s.cfg.ReactAccounts.Take(ctx, sess.user, n); !ok {
-			over = wait
+			over, bucket = wait, "account"
 		}
+	}
+	answered := func(status string) {
+		metrics.ReactAcks.Add(status, 1)
+		metrics.ReactAckLatency.Observe(time.Since(start))
 	}
 	if over > 0 {
 		in.OverBudgetMs = max(1, over.Milliseconds())
@@ -655,21 +665,27 @@ func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
 		switch {
 		case over > 0:
 			s.reactRateLimited(sess, in, over)
+			metrics.ReactRateLimited.Add(bucket, 1)
+			answered(proto.ReactStatusRateLimited)
 		case errors.As(err, &ce) && finalBatchCodes[ce.Code]:
 			sess.enqueue(proto.Error, proto.ErrorMsg{Code: ce.Code})
+			answered("error")
 		default:
 			sess.enqueue(proto.ReactAckBatch, proto.ReactAckBatchMsg{Conv: in.Conv, IDs: reactOpIDs(in), Status: proto.ReactStatusRetry})
+			answered(proto.ReactStatusRetry)
 		}
 		return
 	}
 	if reply.Status == proto.ReactStatusRateLimited {
 		metrics.RateLimited.Add(1)
+		metrics.ReactRateLimited.Add(bucket, 1)
 	}
 	reply.Conv = in.Conv
 	if reply.IDs == nil {
 		reply.IDs = reactOpIDs(in)
 	}
 	sess.enqueue(proto.ReactAckBatch, reply)
+	answered(reply.Status)
 }
 
 // reactRateLimited answers a whole REACT RATE_LIMITED from the CS (the core could not be asked).

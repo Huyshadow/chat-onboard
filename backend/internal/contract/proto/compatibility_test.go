@@ -38,9 +38,12 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"react batch", 30, &proto.ReactBatchMsg{}, `{"conv":7,"ops":[{"client_react_id":"t-1","msg":3,"op":"add","emoji":"heart"},{"client_react_id":"t-2","msg":3,"op":"clear"},{"client_react_id":"t-3","msg":4,"op":"add","emoji":"like","effect":"big"},{"client_react_id":"t-4","msg":4,"op":"clear","emoji":"like"}]}`},
 		{"react batch over budget", 30, &proto.ReactBatchMsg{}, `{"conv":7,"ops":[{"client_react_id":"t-1","msg":3,"op":"add","emoji":"heart"}],"over_budget_ms":1500}`},
 		{"react ack batch", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1","t-2","t-3"],"status":"OK","msgs":[{"msg":3,"rev":5,"counts":{"heart":2,"like":1},"mine":["heart"]},{"msg":4,"rev":1,"counts":{},"mine":[]}],"rejected":[{"client_react_id":"t-3","code":"limit"}]}`},
+		// additive optional fields (react observability): the core's commit clock, Unix ms; no version bump.
+		{"react ack batch with server_ts", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"OK","server_ts":1764633600000,"msgs":[{"msg":3,"rev":5,"counts":{},"mine":[]}]}`},
 		{"react ack batch rate limited", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"RATE_LIMITED","retry_after_ms":250}`},
 		{"react ack batch retry", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"RETRY"}`},
 		{"react signal", 33, &proto.ReactSignalMsg{}, `{"type":"REACT_SIGNAL","conv":7,"msgs":[{"msg":3,"rev":5,"by":"bob","effect":"big"},{"msg":4,"rev":1,"by":"carol"}]}`},
+		{"react signal with commit_ms", 33, &proto.ReactSignalMsg{}, `{"type":"REACT_SIGNAL","conv":7,"msgs":[{"msg":3,"rev":5,"by":"bob","commit_ms":1764633600000}]}`},
 		{"react op error ref", 13, &proto.ErrorMsg{}, `{"code":"rate_limited","ref":"d1:a","message":"slow down","conv_id":7,"retry_after_ms":50}`},
 		{"event sync error no ref", 13, &proto.ErrorMsg{}, `{"code":"retry","conv_id":7}`},
 		{"id reused", 13, &proto.ErrorMsg{}, `{"code":"id_reused","ref":"c-4"}`},
