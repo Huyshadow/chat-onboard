@@ -10,7 +10,7 @@
 
 **Spec:** `reports/Chat reaction observability logs.md` (repo root of the react-pull worktree) and the artifact https://claude.ai/artifact/69JhsC2CCQvS9sqdQhuuUA (sections "Next steps", "Live tool", "Approach A").
 
-**Base:** stacked on draft PR #239 (`react-pull/7-okr-harness`). Each task below is one branch and one stacked draft PR: `react-pull/8-…` on top of #239, `react-pull/9-…` on 8, and so on.
+**Base:** stacked on draft PR #239 (`react-pull/7-okr-harness`). Each task below is one branch and one stacked draft PR: `react-obs/1-…` on top of #239, `react-obs/2-…` on 1, and so on.
 
 ## Global Constraints
 
@@ -36,7 +36,7 @@
 
 ### Task 1: Harness saves numbers and series per run (no product change)
 
-Branch `react-pull/8-okr-series` on #239.
+Branch `react-obs/1-okr-series` on #239.
 
 **Files:**
 - Modify: `frontend/tests/helpers/reaction/report.ts` (`Check`, `recordCheck`, `reportDir`)
@@ -57,7 +57,7 @@ Branch `react-pull/8-okr-series` on #239.
 
 ### Task 2: Commit time on the wire and REACT counters (backend)
 
-Branch `react-pull/9-react-metrics`.
+Branch `react-obs/2-react-metrics`.
 
 **Files:**
 - Modify: `backend/internal/contract/proto/frames.go` (`ReactAckBatchMsg.ServerTs int64 json:"server_ts,omitempty"`, `ReactSignalItem.CommitMs int64 json:"commit_ms,omitempty"`)
@@ -95,7 +95,7 @@ Branch `react-pull/9-react-metrics`.
 
 ### Task 3: One summary line per REACT batch and per pull
 
-Branch `react-pull/10-react-lines`.
+Branch `react-obs/3-react-lines`.
 
 **Files:**
 - Modify: `backend/internal/cs/adapters/tcp/server.go` (`reactBatch`), `backend/internal/core/adapters/http/chat/frames.go` (`handleReactBatch`), `backend/internal/core/adapters/http/chat/reacts.go` (`handlePull`)
@@ -116,7 +116,7 @@ Branch `react-pull/10-react-lines`.
 
 ### Task 4: Client action and sync events
 
-Branch `react-pull/11-client-events`.
+Branch `react-obs/4-client-events`.
 
 **Files:**
 - Create: `frontend/src/shared/observe/event.ts` (envelope type + `makeEvent`)
@@ -142,7 +142,7 @@ Branch `react-pull/11-client-events`.
 
 ### Task 5: Observe collector, perf sampler and live page
 
-Branch `react-pull/12-observe-live`.
+Branch `react-obs/5-observe-live`.
 
 **Files:**
 - Create: `frontend/scripts/observe/collector.mjs` (Node `http`, no new deps)
@@ -167,7 +167,7 @@ Branch `react-pull/12-observe-live`.
 
 ### Task 6: Grafana stack and the backend `/metrics` endpoint
 
-Branch `react-pull/13-observe-grafana`.
+Branch `react-obs/6-observe-grafana`.
 
 **Files:**
 - Create: `backend/internal/platform/observability/metrics/prom.go` (`Handler() http.Handler`: walks `expvar.Do`, writing Int as gauge, Map as `name{key="…"}`, `HistSnapshot` as `_bucket{le}` / `_sum` / `_count`)
@@ -188,7 +188,7 @@ Branch `react-pull/13-observe-grafana`.
 
 ### Task 7: OKR report reads the event stream
 
-Branch `react-pull/14-okr-ledger`.
+Branch `react-obs/7-okr-ledger`.
 
 **Files:**
 - Create: `frontend/scripts/okr/ledger.mjs` (reads `.run/observe/runs/<run_id>.ndjson` and the backend logs)
