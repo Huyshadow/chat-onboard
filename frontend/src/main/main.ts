@@ -12,9 +12,20 @@ import { APP_ORIGIN } from './adapters/security/origins';
 import { createDialogs } from './adapters/shell/dialogs';
 import { parseServerList } from '@chat/adapters/server/server-list';
 import { runPreReady } from './startup';
+import { observeFromEnv } from '@shared/observe/event';
 import { createWindowTracker } from './adapters/windows/window-tracker';
 
 const devServerUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined;
+
+/** Test harness only: with CHAT_OBSERVE=1 the window's URL carries ?observe=1 (and the run id) so the Page's reaction lane emits its events too. */
+function withObserveQuery(url: string): string {
+  const observe = observeFromEnv(process.env);
+  if (!observe) return url;
+  const withQuery = new URL(url);
+  withQuery.searchParams.set('observe', '1');
+  if (observe.runId) withQuery.searchParams.set('run_id', observe.runId);
+  return withQuery.toString();
+}
 const windows = createWindowTracker<BrowserWindow>({
   allWindows: () => BrowserWindow.getAllWindows(),
   focusedWindow: () => BrowserWindow.getFocusedWindow(),
@@ -43,7 +54,7 @@ async function bootstrap(): Promise<void> {
     windows,
     dialogs,
     preloadPath: path.join(__dirname, 'preload.cjs'),
-    startUrl: devServerUrl ?? `${APP_ORIGIN}/index.html`,
+    startUrl: withObserveQuery(devServerUrl ?? `${APP_ORIGIN}/index.html`),
   });
 
   ipc.register({

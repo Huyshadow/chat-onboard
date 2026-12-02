@@ -1,6 +1,7 @@
 import type { AppliedReact, PullChatReq, PullRes } from '@shared/domain/chat-domain';
 import { MAX_REACT_VIEW_CHATS, REACT_PULL_MAX_MSGS } from '@shared/limits';
 import type { ReactPullApi } from './react-pull';
+import { noopObserver, type ReactObserver } from './react-observe';
 import type { ReactQueues } from './react-queues';
 import type { ReactionCache, ReactionSyncCheckpoint } from './reaction-cache';
 
@@ -49,6 +50,8 @@ export interface ReactSyncDeps {
   applied(applied: AppliedReact[]): void;
   /** A call or an apply failed; `conv` is set when only that chat's apply did. */
   failed?(err: unknown, conv?: number): void;
+  /** Sync events for the test harness (pull_start / pull_end of each call). Absent: nothing is emitted. */
+  observe?: ReactObserver;
 }
 
 type Kind = 'delta' | 'snapshot';
@@ -63,6 +66,8 @@ interface Outcome {
 }
 
 export function createReactSyncSchedule(deps: ReactSyncDeps): ReactSyncSchedule {
+  const observe = deps.observe ?? noopObserver;
+  const observing = observe !== noopObserver;
   let cancel: (() => void) | null = null;
   let stopped = false;
   let running: Promise<void> | null = null;
@@ -96,13 +101,22 @@ export function createReactSyncSchedule(deps: ReactSyncDeps): ReactSyncSchedule 
         msgs,
       }));
       let res: PullRes;
+      const reason = `scheduled_${kind}`;
+      const asking = asked.reduce((n, a) => n + a.msgs.length, 0);
+      const began = deps.now();
+      observe.emit('react.pull_start', { reason, msgs_asked: asking });
       try {
         res = await deps.api.pull({ queue: 'scheduled', ...(kind === 'snapshot' && { mode: 'snapshot' as const }), chats: reqChats });
         if (res.chats.length === 0) throw new Error('empty reaction sync page');
       } catch (err) {
+        observe.emit('react.pull_end', { reason, msgs_asked: asking, msgs_answered: 0, bytes: 0, status: 'error', ms: deps.now() - began });
         deps.failed?.(err);
         return { ended: true, expired };
       }
+      observe.emit('react.pull_end', {
+        reason, msgs_asked: asking, msgs_answered: res.chats.reduce((n, c) => n + ('msgs' in c ? c.msgs.length : 0), 0),
+        bytes: observing ? JSON.stringify(res).length : 0, status: 'ok', ms: deps.now() - began,
+      });
       let progressed = false;
       const updates: AppliedReact[] = [];
       for (const answer of res.chats) {

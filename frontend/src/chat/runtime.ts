@@ -10,6 +10,7 @@ import { createPortServer } from './adapters/port/port-server';
 import { ToChat, type ChatOp, type FromChat } from './adapters/port/port-protocol';
 import { createChatSession, SessionFailure } from './application/session';
 import { createSessionResources } from './session-wiring';
+import { observeFromEnv } from './application/react-observe';
 import { IpcError } from '../shared/ipc/errors';
 import type { SessionStore, SessionWiringDeps } from './session-wiring';
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './adapters/media/attachment-source-registry';
@@ -33,6 +34,8 @@ export interface ChatRuntimeDeps {
   createClient?(opts: ClientOptions): ChatClient;
   /** Test seam: the getDifference client per connection (default: HELLO_OK.media with the device token). */
   createDifference?: SessionWiringDeps['createDifference'];
+  /** Test seam for the harness switch; default: CHAT_OBSERVE=1 / OKR_RUN_ID in this process's environment. */
+  observe?: SessionWiringDeps['observe'];
   createMediaClient?(opts: MediaClientOptions): MediaClient;
   upload?(opts: UploadOptions): Promise<{ mediaId: string }>;
   hashFile?(file: string): Promise<string>;
@@ -73,6 +76,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
       deps.post({ type: 'tokenRequest', id });
     });
 
+  const observe = deps.observe ?? observeFromEnv(process.env);
   const wiring = createSessionResources({
     // The desktop always supplies attachments, so the registry it is handed is its own AttachmentSourceRegistry.
     openStore: (sources) => openStore(dal!, sources as AttachmentSourceRegistry),
@@ -80,6 +84,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     getToken,
     ...(deps.createClient && { createClient: deps.createClient }),
     ...(deps.createDifference && { createDifference: deps.createDifference }),
+    ...(observe && { observe }),
     reactFiles: createDesktopReactFiles({ makeMedia, upload, hash, getToken }),
     reactUploadsChanged: () => deps.post({ type: 'reactLibraryChanged' }),
     reactsChanged: () => deps.post({ type: 'reactLibraryChanged' }),

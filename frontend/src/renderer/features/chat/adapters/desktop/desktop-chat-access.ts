@@ -7,6 +7,7 @@ import { withOfflineTitles, type TitleCache } from '@renderer/features/chat/appl
 import { createDesktopDirectory } from './desktop-directory';
 import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/message-submission';
 import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/page-reacts';
+import { createPageObserver, withObserverIdentity } from '../page-observer';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
 
 export type DesktopSendResult = Awaited<ReturnType<DesktopApi['chat']['send']>>;
@@ -38,8 +39,10 @@ function windowStorage(): Storage | null {
  * pending_reacts, G2), and what the chat process says about reactions from `reactEvent`.
  */
 function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendResult>; reacts: PageReacts; feed(status: ChatStatus): void } {
-  const reacts: PageReacts = createPageReacts({
+  const observer = createPageObserver();
+  const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: windowStorage(),
+    ...(observer.observe && { observe: observer.observe }),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.chat.reactBatch({ convId, ops }).catch(() => undefined); },
     view: (v) => { void api.chat.reactView(v).catch(() => undefined); },
@@ -49,7 +52,7 @@ function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendRes
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),
-  });
+  }), observer);
   api.chat.onReactEvent((event) => reacts.event(event));
   const sender = createPageSubmission<DesktopSendResult>({
     dispatch: (m) => api.chat.send({ convId: m.convId, body: m.body, clientMsgId: m.clientMsgId, ts: m.ts, ...(m.held && { held: true }) }),

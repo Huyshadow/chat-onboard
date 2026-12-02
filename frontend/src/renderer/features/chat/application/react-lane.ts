@@ -21,6 +21,7 @@
 
 import { PENDING_REACT_TTL_MS, REACT_ACK_TIMEOUT_MS, REACT_BACKOFF_MAX_MS, REACT_FLUSH_MS, REACT_PULL_TIMEOUT_MS } from '@shared/limits';
 import type { ReactAck, ReactMsgState, ReactOpWire } from '@shared/domain/chat-view';
+import { noopObserver, type ReactObserver } from '@shared/observe/event';
 import { mergePending } from './react-merge-ops';
 import type { PendingOp, PendingReacts } from './pending-reacts';
 
@@ -63,6 +64,8 @@ export interface ReactLaneDeps {
   newId?(): string;
   /** Every state an op enters, for logs and tests. */
   trace?(clientReactId: string, state: LaneState): void;
+  /** Action events for the test harness (react.tap, coalesced, sent, acked). Absent: nothing is emitted. */
+  observe?: ReactObserver;
 }
 
 export interface TapInput {
@@ -73,6 +76,8 @@ export interface TapInput {
   op: 'add' | 'clear';
   emoji?: string;
   effect?: 'big';
+  /** Where the tap came from (the bar, the picker, ...), for the harness only. Absent: 'ui'. */
+  source?: string;
 }
 
 export interface ReactLane {
@@ -119,6 +124,9 @@ interface InFlight {
   wire: ReactOpWire[];
   ids: string[];
   attempts: number;
+  /** Observability: the same id for every send of this batch, and how many times it went out (attempt 1 is the first). */
+  batchId: string;
+  sends: number;
   ackTimer?: () => void;
   retryTimer?: () => void;
 }
@@ -126,6 +134,8 @@ interface InFlight {
 interface Chat {
   conv: number;
   flushTimer?: () => void;
+  /** Observability: the tap that armed the flush timer; a tap that lands while it runs is coalesced into it. */
+  head?: string;
   inFlight?: InFlight;
   acked: Acked[];
 }
@@ -141,6 +151,7 @@ const wireOf = (p: PendingOp): ReactOpWire => ({
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
 
 export function createReactLane(d: ReactLaneDeps): ReactLane {
+  const observe = d.observe ?? noopObserver;
   const chats = new Map<number, Chat>();
   const ops = new Map<string, Op>();
   // `connected` is false from a disconnect until the reconnect's pull has finished: nothing is sent in between (pull first).
@@ -222,6 +233,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
   };
 
   const flush = (c: Chat) => {
+    c.head = undefined;
     if (!connected || c.inFlight) return;
     expire(c);
     const waiting = unsent(c);
@@ -239,7 +251,8 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     if (kept.length === 0) return;
     const batch = kept.map((p) => ops.get(p.clientReactId)!);
     for (const o of batch) enter(o, 'A5');
-    c.inFlight = { ops: batch, wire: kept.map(wireOf), ids: kept.map((p) => p.clientReactId), attempts: 0 };
+    const ids = kept.map((p) => p.clientReactId);
+    c.inFlight = { ops: batch, wire: kept.map(wireOf), ids, attempts: 0, batchId: ids[0]!, sends: 0 };
     send(c);
   };
 
@@ -259,6 +272,8 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       retry(c);
       return;
     }
+    f.sends += 1;
+    observe.emit('react.sent', { conv_id: c.conv, batch_id: f.batchId, op_ids: f.ids, n_ops: f.ids.length, attempt: f.sends });
     f.ackTimer = d.setTimer(() => {
       f.ackTimer = undefined;
       retry(c);
@@ -381,7 +396,15 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       enter(o, 'A1');
       if (p.serverId === null) enter(o, 'A2');
       d.overlayChanged(p.conv);
-      scheduleFlush(chatOf(p.conv));
+      const c = chatOf(p.conv);
+      observe.emit('react.tap', {
+        conv_id: p.conv, op_id: p.clientReactId, msg_id: p.serverId, emoji_id: p.emoji ?? null, action: p.op,
+        source: input.source ?? 'ui', was_online: connected, queue_depth: unsent(c).length,
+      });
+      // A tap that lands while the flush timer runs joins the batch the first one started: that is the coalescing.
+      if (c.flushTimer && c.head !== undefined) observe.emit('react.coalesced', { conv_id: p.conv, op_id: p.clientReactId, merged_into_op: c.head, flush_ms: REACT_FLUSH_MS });
+      else c.head = p.clientReactId;
+      scheduleFlush(c);
       return p.clientReactId;
     },
 
@@ -398,6 +421,11 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     },
 
     async onAck(ack) {
+      observe.emit('react.acked', {
+        conv_id: ack.conv, op_ids: ack.ids, status: ack.status,
+        ...(ack.status === 'OK' && { revs: ack.msgs.map((m) => [m.msg, m.rev]), server_ts: ack.server_ts }),
+        ...(ack.status === 'RATE_LIMITED' && { retry_after_ms: ack.retry_after_ms }),
+      });
       const c = chats.get(ack.conv);
       const f = c?.inFlight;
       if (!c || !f || !sameIds(ack.ids, f.ids)) return; // late or duplicate

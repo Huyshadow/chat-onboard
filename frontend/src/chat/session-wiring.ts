@@ -18,6 +18,7 @@ import { createCustomReactClient, createReactsClient, ReactsError, type ReactsAp
 import { createReactPullClient } from './adapters/server/react-pull-api';
 import { createReactPuller, type ReactPullApi, type ReactPuller } from './application/react-pull';
 import { createReactSyncSchedule, type ReactSyncSchedule } from './application/react-sync-schedule';
+import { createReactObserver, noopObserver, type ObserveSwitch } from './application/react-observe';
 import type { ReactStateStore } from './application/react-apply';
 import { createReactCatalogue } from './application/react-catalogue';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/react-uploads';
@@ -76,6 +77,11 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
    * the page origin's /api, where the web server adds the session's identity from its cookie.
    */
   createDifference?(raw: string | undefined, who: { user: string; device: string }): DifferencePort | null;
+  /**
+   * Test harness only: present when CHAT_OBSERVE=1 (desktop env) or the page was opened with ?observe=1 (web). Each session then builds a
+   * reaction observer that writes the sync events to `log` at debug (`chat.react_obs`). Absent: `noopObserver`, nothing is emitted.
+   */
+  observe?: ObserveSwitch;
   /**
    * The platform's say on the scheduled reaction sync (spec §6): false while the app is in the background, on low power or on a
    * metered link. Absent: allowed. The session adds its own conditions (online, no priority pull running).
@@ -300,9 +306,11 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         deps.post({ type: 'reactEvent', event });
       }
     };
+    const observer = deps.observe ? createReactObserver({ log: deps.log, user: () => user, device, runId: deps.observe.runId }) : noopObserver;
     const puller: ReactPuller | null = isReactionCache(persistence)
       ? createReactPuller({
           api: reactPullNow,
+          observe: observer,
           // The same wrapped rule as the schedule's: an emoji that only a pull brings is looked up in the catalogue too.
           store: {
             applyReactState: applyState,
@@ -337,6 +345,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           queues: puller.queues,
           api: reactPullNow,
           now,
+          observe: observer,
           setTimer: schedule,
           canRun: () => isCurrent() && conn.state === 'online' && !puller.queues.priorityBusy() && (deps.reactSyncAllowed?.() ?? true),
           isOpen: (conv) => puller.isOpen(conv),

@@ -20,6 +20,7 @@ import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
+import type { ObserveSwitch } from './application/react-observe';
 import { createCustomReactClient, createReactsClient } from './adapters/server/reacts-api';
 import { createReactPullClient } from './adapters/server/react-pull-api';
 import { hashBlob, readBlobChunk } from './adapters/media/blob-chunks';
@@ -169,6 +170,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   // Names this bridge's chat servers in the lock and the local session store: the same account on another bridge is another session.
   const serverLabel = deps.servers.map((a) => `${a.host}:${a.port}`).join(',');
   let identity: { user: string; server: string } | null = null;
+  // Test harness only: the page was opened with ?observe=1, so each session logs its reaction events (set by `attach`).
+  let observe: ObserveSwitch | undefined;
   let holding: Holding | null = null;
   // The conversation the page shows, kept across tenures: a session that starts later still posts its receipts.
   let shownConv: number | null = null;
@@ -627,6 +630,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         mediaBase: (raw) => (mediaBaseUrl(raw) !== null ? '/api' : null),
       };
       const wiring = createSessionResources({
+        ...(observe && { observe }),
         openStore: async () => {
           if (h.preopened) {
             const first = h.preopened;
@@ -879,6 +883,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         case 'attach':
           if (identity) { log.warn('chat.attach_ignored', {}); return; }
           identity = { user: msg.user, server: serverLabel };
+          observe = msg.observe;
           acquire(false);
           return;
         case 'useHere':

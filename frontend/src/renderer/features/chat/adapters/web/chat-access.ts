@@ -1,6 +1,7 @@
 import type { BrowserChatAccess } from '@renderer/features/chat/application/chat-access';
 import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/page-reacts';
 import type { WebChatApi } from './api';
+import { createPageObserver, withObserverIdentity } from '../page-observer';
 
 /** The page's localStorage, or null when the browser blocks it (pending_reacts then lives in memory). */
 function pageStorage(): Storage | null {
@@ -14,8 +15,10 @@ function pageStorage(): Storage | null {
 /** Composition root for the browser page: the HTTP bridge is the only capability it owns. */
 export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
   // v1/4: the page owns the reaction lane and pending_reacts (§8.5); the Worker relays its REACT batches and says what came back.
-  const reacts: PageReacts = createPageReacts({
+  const observer = createPageObserver();
+  const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: pageStorage(),
+    ...(observer.observe && { observe: observer.observe }),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.action({ type: 'reactBatch', convId, ops }).catch(() => undefined); },
     view: (v) => { void api.action({ type: 'reactView', ...v }).catch(() => undefined); },
@@ -25,7 +28,7 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),
-  });
+  }), observer);
   api.onReact?.((event) => reacts.event(event));
   return {
     reacts,

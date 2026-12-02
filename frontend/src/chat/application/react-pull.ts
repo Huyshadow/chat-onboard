@@ -1,6 +1,7 @@
 import type { AppliedReact, PulledMsg, PullReq, PullRes, ReactSignal, ReactView } from '@shared/domain/chat-domain';
 import { REACT_BACKOFF_MAX_MS, REACT_PULL_MAX_MSGS, REACT_PULL_MIN_INTERVAL_MS, REACT_PULL_RETRY_MS } from '@shared/limits';
 import { createReactQueues, type ReactQueues } from './react-queues';
+import { noopObserver, type ReactObserver } from './react-observe';
 import type { ReactionCache } from './reaction-cache';
 
 export type { ReactView };
@@ -59,9 +60,11 @@ export interface ReactPullDeps {
   marked?(conv: number): void;
   /** A pull or its store write failed. */
   failed?(conv: number, err: unknown): void;
+  /** Sync events for the test harness (signal_recv, signal_skipped, pull_start/end, verify, converged). Absent: nothing is emitted. */
+  observe?: ReactObserver;
 }
 
-interface Dirty { rev: number; effect: 'big' | undefined; by: string }
+interface Dirty { rev: number; effect: 'big' | undefined; by: string; /** The core's clock when that rev committed (observability). */ commit: number | undefined }
 
 interface Chat {
   /** R0: what SIGNALs named, newest rev (and the effect of that one) per message. */
@@ -100,6 +103,8 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   let lastView: ReactView = { active: null, open: [], visible: {} };
   const now = deps.now;
   const queues = createReactQueues({ setTimer: deps.setTimer });
+  const observe = deps.observe ?? noopObserver;
+  const observing = observe !== noopObserver;
 
   const chatOf = (conv: number): Chat => {
     let c = chats.get(conv);
@@ -166,12 +171,15 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       // A SIGNAL for a rev this device already holds (its own ACK, an earlier pull) needs no call.
       const msgs = known.filter((k) => {
         const d = dirty.get(k.msg);
-        return wantView.has(k.msg) || !d || d.rev > k.rev;
+        const asked = wantView.has(k.msg) || !d || d.rev > k.rev;
+        if (!asked && d) observe.emit('react.signal_skipped', { conv_id: conv, msg_id: k.msg, rev: d.rev, reason: 'rev_held' });
+        return asked;
       });
       if (msgs.length === 0) {
         answered(c);
         return;
       }
+      const reason = dirty.size > 0 ? 'signal' : 'view';
       for (const part of chunk(msgs, REACT_PULL_MAX_MSGS)) {
         let after: number | undefined;
         let anchor: string | undefined;
@@ -188,16 +196,36 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
             return;
           }
           c.nextStart = now() + REACT_PULL_MIN_INTERVAL_MS;
-          const res = await deps.api.pull({
-            ...(viewing && { queue: 'priority' as const }),
-            chats: [{ conv, ...(active === conv && { active: true }), msgs: part, ...(after !== undefined && { after, anchor: anchor! }) }],
-          });
+          // One pull_start / pull_end pair per call, so a paged answer (max_bytes, next_after) shows as its pages.
+          const began = now();
+          observe.emit('react.pull_start', { conv_id: conv, reason, msgs_asked: part.length });
+          let res: PullRes;
+          try {
+            res = await deps.api.pull({
+              ...(viewing && { queue: 'priority' as const }),
+              chats: [{ conv, ...(active === conv && { active: true }), msgs: part, ...(after !== undefined && { after, anchor: anchor! }) }],
+            });
+          } catch (err) {
+            observe.emit('react.pull_end', { conv_id: conv, reason, msgs_asked: part.length, msgs_answered: 0, bytes: 0, status: 'error', ms: now() - began });
+            throw err;
+          }
           const answer = res.chats.find((x) => x.conv === conv);
+          observe.emit('react.pull_end', {
+            conv_id: conv, reason, msgs_asked: part.length, msgs_answered: answer && 'msgs' in answer ? answer.msgs.length : 0,
+            bytes: observing ? JSON.stringify(res).length : 0,
+            status: !answer ? 'error' : 'msgs' in answer ? 'ok' : answer.status.toLowerCase(), ms: now() - began,
+          });
           if (!answer) throw new Error('reaction pull omitted its chat');
           if (!('msgs' in answer)) break;
           const next = answer.next_after;
           if (next !== undefined && next <= (after ?? 0)) throw new Error('reaction pull cursor did not advance');
           const checked = part.filter(({ msg }) => msg > (after ?? 0) && (next === undefined || msg <= next)).map(({ msg }) => msg);
+          // VERIFY: what was on screen, against what the server holds now (a message the answer leaves out is current).
+          for (const k of part) {
+            if (!wantView.has(k.msg) || !checked.includes(k.msg)) continue;
+            const serverRev = answer.msgs.find((m) => m.msg === k.msg)?.rev ?? k.rev;
+            observe.emit('react.verify', { conv_id: conv, msg_id: k.msg, local_rev: k.rev, server_rev: serverRev, match: serverRev <= k.rev });
+          }
           if (deps.early) {
             // A message this device does not store is not drawn, and a rev it already holds is not news: the store's rule, in memory.
             const held = new Map(known.map((k) => [k.msg, k.rev]));
@@ -216,6 +244,12 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
             return a;
           });
           if (rendered.length > 0) deps.applied(rendered, effects);
+          // The store holds the rev: the window draws from it (an early draw came first, so this is the conservative end), against the commit the SIGNAL named.
+          const painted = now();
+          for (const a of applied) {
+            const d = dirty.get(a.serverId);
+            if (d?.commit !== undefined && a.rev >= d.rev) observe.emit('react.converged', { conv_id: a.conv, msg_id: a.serverId, rev: d.rev, converge_ms: painted - d.commit, same_host: true });
+          }
           for (const msg of checked) {
             wantView.delete(msg);
             dirty.delete(msg);
@@ -333,7 +367,8 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
 
   return {
     signal(s, me) {
-      const items = s.msgs.map((m) => ({ msg: m.msg, rev: m.rev, by: m.by, effect: m.effect }));
+      const items = s.msgs.map((m) => ({ msg: m.msg, rev: m.rev, by: m.by, effect: m.effect, commit: m.commit_ms }));
+      for (const i of items) observe.emit('react.signal_recv', { conv_id: s.conv, msg_id: i.msg, rev: i.rev, commit_ms: i.commit });
       if (!open.has(s.conv)) {
         // R1: not on screen. If a pull of this chat is applying, its answer may clear the mark: it is repeated after.
         const c = chats.get(s.conv);
@@ -344,8 +379,10 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       const c = chatOf(s.conv);
       for (const i of items) {
         const held = c.dirty.get(i.msg);
-        // The newest rev wins, with its own effect (a merged SIGNAL keeps the last effect per message).
-        if (!held || i.rev >= held.rev) c.dirty.set(i.msg, { rev: i.rev, effect: i.effect, by: i.by });
+        // A SIGNAL for a message that is already waiting for its pull is folded into it: the older rev is throttled (never pulled for itself).
+        if (held) observe.emit('react.signal_skipped', { conv_id: s.conv, msg_id: i.msg, rev: Math.min(i.rev, held.rev), reason: 'throttled' });
+        // The newest rev wins, with its own effect and commit time (a merged SIGNAL keeps the last effect per message).
+        if (!held || i.rev >= held.rev) c.dirty.set(i.msg, { rev: i.rev, effect: i.effect, by: i.by, commit: i.commit });
       }
       kick(s.conv);
     },

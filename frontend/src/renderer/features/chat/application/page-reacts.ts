@@ -4,6 +4,7 @@
 // when the page has read the ACK's rev (or the ACK found a newer state), never by a rollback.
 
 import type { ChatViewReacts, ReactEvent, ReactOpWire, ReactView } from '@shared/domain/chat-view';
+import type { ReactObserver } from '@shared/observe/event';
 import { createPendingReacts, pendingReactsKey, type PendingReacts, type PendingReactsStorage } from './pending-reacts';
 import { createReactLane, type OverlayEntry, type ReactLane } from './react-lane';
 
@@ -32,6 +33,8 @@ export interface PageReactsDeps {
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
   newId(): string;
+  /** The test harness's observer (built only for ?observe=1); the lane emits its action events to it. */
+  observe?: ReactObserver;
 }
 
 /** What a tap is: an `add` names its react; a `clear` with a react removes that one, without one all of mine on the message. */
@@ -39,6 +42,8 @@ export interface PageTap {
   reactKey: string | null;
   op: 'add' | 'clear';
   effect?: 'big';
+  /** Where the tap came from, for the harness only. */
+  source?: string;
 }
 
 export interface PageReacts {
@@ -158,6 +163,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       pull: () => d.pull?.() ?? Promise.resolve(),
       overlayChanged: (convId) => { if (inView === 0) notify(convId); },
       newId: d.newId,
+      ...(d.observe && { observe: d.observe }),
     });
     lane.hydrate();
     if (up) connectLane();
@@ -258,7 +264,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       if (!lane || (m.seq === null && !(m.mine && m.clientMsgId !== null))) return false;
       lane.tap({
         conv: m.convId, serverId: m.seq, ...(clientIdOf(m) !== undefined && { clientMsgId: clientIdOf(m)! }),
-        op: t.op, ...(t.reactKey !== null && { emoji: t.reactKey }), ...(t.effect && { effect: t.effect }),
+        op: t.op, ...(t.reactKey !== null && { emoji: t.reactKey }), ...(t.effect && { effect: t.effect }), ...(t.source && { source: t.source }),
       });
       return true;
     },

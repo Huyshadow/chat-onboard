@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import { createReactPuller, type ReactPullApi } from '../../../src/chat/application/react-pull';
+import { createReactSyncSchedule } from '../../../src/chat/application/react-sync-schedule';
+import { createReactQueues } from '../../../src/chat/application/react-queues';
+import { noopObserver, type ReactObserver } from '../../../src/shared/observe/event';
+import type { AppliedReact, PullReq, PullRes, PulledMsg } from '../../../src/shared/domain/chat-domain';
+import { createFakeScheduler } from '../../helpers/fake-scheduler';
+
+// The receiver's sync events: signal_recv, signal_skipped, pull_start/end, verify, converged. A SIGNAL's commit_ms and the
+// rev it names are the join key; converge_ms is the paint time minus commit_ms (same host only).
+
+const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+const WALL = 1_800_000_000_000;
+
+function setup(held: Record<number, number> = { 901: 2, 905: 5 }, opts: { observe?: ReactObserver; reply?: (req: PullReq) => PulledMsg[] } = {}) {
+  const clock = createFakeScheduler();
+  const events: { event: string; [k: string]: unknown }[] = [];
+  const recorder: ReactObserver = { emit: (event, fields) => events.push({ event, ...fields }) };
+  const revs = new Map(Object.entries(held).map(([k, v]) => [Number(k), v]));
+  const calls: PullReq[] = [];
+  const api: ReactPullApi = {
+    async pull(req) {
+      calls.push(req);
+      const conv = req.chats[0]!.conv;
+      return { status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: [{ conv, msgs: opts.reply ? opts.reply(req) : [] }] } satisfies PullRes;
+    },
+  };
+  const applied: AppliedReact[][] = [];
+  const puller = createReactPuller({
+    api,
+    store: {
+      knownRevs: async (_c, ids) => ids.filter((id) => revs.has(id)).map((id) => ({ msg: id, rev: revs.get(id)! })),
+      staleReacts: async () => [],
+      markReactStale: async () => undefined,
+      applyReactState: async (conv, msgs) => {
+        const out: AppliedReact[] = [];
+        for (const m of msgs) {
+          if (m.rev <= (revs.get(m.msg) ?? Infinity)) continue;
+          revs.set(m.msg, m.rev);
+          out.push({ conv, serverId: m.msg, rev: m.rev, added: Object.keys(m.counts) });
+        }
+        return out;
+      },
+    },
+    setTimer: clock.schedule,
+    me: () => 'bob',
+    now: () => WALL + clock.now(),
+    applied: (a) => applied.push(a),
+    observe: opts.observe ?? recorder,
+  });
+  return { clock, events, calls, puller, applied, revs };
+}
+type Seen = { event: string; [k: string]: unknown };
+const find = (events: Seen[], name: string) => events.filter((e) => e.event === name);
+
+describe('signals', () => {
+  it('a SIGNAL for a rev already held: signal_recv, then signal_skipped rev_held, and no pull', async () => {
+    const t = setup();
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 905, rev: 5, by: 'alice', commit_ms: WALL - 40 }] }, 'bob');
+    t.clock.advance(300);
+    await flush();
+    expect(find(t.events, 'react.signal_recv')).toEqual([{ event: 'react.signal_recv', conv_id: 1, msg_id: 905, rev: 5, commit_ms: WALL - 40 }]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, msg_id: 905, rev: 5, reason: 'rev_held' }]);
+    expect(t.calls).toEqual([]);
+    expect(find(t.events, 'react.pull_start')).toEqual([]);
+  });
+
+  it('a SIGNAL superseded by a newer one for the same message in the window is skipped as throttled', async () => {
+    const t = setup({ 901: 2 }, { reply: () => [{ msg: 901, rev: 4, counts: { '👍': 2 }, mine: [] }] });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, rev: 3, by: 'alice', commit_ms: WALL - 90 }] }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, rev: 4, by: 'alice', commit_ms: WALL - 60 }] }, 'bob');
+    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, msg_id: 901, rev: 3, reason: 'throttled' }]);
+    t.clock.advance(300);
+    await flush();
+    expect(t.calls).toHaveLength(1);
+  });
+});
+
+describe('pulls', () => {
+  it('pull_start and pull_end bracket one call with what was asked and answered, and converged follows with paint minus commit_ms', async () => {
+    const t = setup({ 901: 2 }, { reply: () => [{ msg: 901, rev: 3, counts: { '👍': 1 }, mine: [] }] });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, rev: 3, by: 'alice', commit_ms: WALL + 300 - 25 }] }, 'bob');
+    t.clock.advance(300);
+    await flush();
+    expect(find(t.events, 'react.pull_start')).toEqual([{ event: 'react.pull_start', conv_id: 1, reason: 'signal', msgs_asked: 1 }]);
+    const end = find(t.events, 'react.pull_end')[0]!;
+    expect(end).toMatchObject({ conv_id: 1, reason: 'signal', msgs_asked: 1, msgs_answered: 1, status: 'ok' });
+    expect(end.bytes as number).toBeGreaterThan(0);
+    expect(typeof end.ms).toBe('number');
+    expect(find(t.events, 'react.converged')).toEqual([{ event: 'react.converged', conv_id: 1, msg_id: 901, rev: 3, converge_ms: 25, same_host: true }]);
+  });
+
+  it('a failed call ends with status error', async () => {
+    const events: Seen[] = [];
+    const clock = createFakeScheduler();
+    const puller = createReactPuller({
+      api: { pull: async () => { throw new Error('offline'); } },
+      store: { knownRevs: async (_c, ids) => ids.map((id) => ({ msg: id, rev: 0 })), staleReacts: async () => [], markReactStale: async () => undefined, applyReactState: async () => [] },
+      setTimer: clock.schedule, me: () => 'bob', now: () => WALL + clock.now(), applied: () => undefined, observe: { emit: (event, fields) => events.push({ event, ...fields }) },
+    });
+    puller.view({ active: 1, open: [1], visible: { 1: [901] } });
+    await flush();
+    expect(find(events, 'react.pull_end')[0]).toMatchObject({ status: 'error' });
+  });
+
+  it('a view pull verifies what is on screen: local rev, server rev, match', async () => {
+    // 901 is behind on the server (answered at rev 7); 905 is current (not in the answer).
+    const t = setup({ 901: 2, 905: 5 }, { reply: () => [{ msg: 901, rev: 7, counts: { '👍': 1 }, mine: [] }] });
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901, 905] } });
+    await flush();
+    const verifies = find(t.events, 'react.verify');
+    expect(verifies).toEqual([
+      { event: 'react.verify', conv_id: 1, msg_id: 901, local_rev: 2, server_rev: 7, match: false },
+      { event: 'react.verify', conv_id: 1, msg_id: 905, local_rev: 5, server_rev: 5, match: true },
+    ]);
+    expect(find(t.events, 'react.pull_start')[0]).toMatchObject({ reason: 'view' });
+  });
+});
+
+describe('the scheduled sync', () => {
+  it('brackets each call with pull_start / pull_end, reason scheduled_delta', async () => {
+    const clock = createFakeScheduler();
+    const events: Seen[] = [];
+    const NOW = 1_800_000_000_000;
+    const schedule = createReactSyncSchedule({
+      store: {
+        dueReactChats: async () => [{ conv: 3, lastReactSyncAt: NOW - 2 * 86_400_000 }],
+        staleReacts: async () => [{ serverId: 10, rev: 1 }],
+        applyReactState: async () => [],
+      },
+      queues: createReactQueues({ setTimer: clock.schedule }),
+      api: { pull: async () => ({ status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: [{ conv: 3, msgs: [] }] }) },
+      now: () => NOW + clock.now(), setTimer: clock.schedule, canRun: () => true, isOpen: () => false, applied: () => undefined,
+      observe: { emit: (event, fields) => events.push({ event, ...fields }) },
+    });
+    let done = false;
+    void schedule.runOnce().then(() => { done = true; });
+    for (let i = 0; i < 20 && !done; i++) { await flush(); clock.advance(1_000); }
+    expect(find(events, 'react.pull_start')).toEqual([{ event: 'react.pull_start', reason: 'scheduled_delta', msgs_asked: 1 }]);
+    expect(find(events, 'react.pull_end')[0]).toMatchObject({ reason: 'scheduled_delta', msgs_asked: 1, msgs_answered: 0, status: 'ok' });
+  });
+});
+
+describe('observation off', () => {
+  it('noopObserver emits nothing and the pull behaves the same', async () => {
+    const t = setup({ 901: 2 }, { observe: noopObserver, reply: () => [{ msg: 901, rev: 3, counts: { '👍': 1 }, mine: [] }] });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, rev: 3, by: 'alice', commit_ms: WALL }] }, 'bob');
+    t.clock.advance(300);
+    await flush();
+    expect(t.events).toEqual([]);
+    expect(t.applied).toHaveLength(1);
+  });
+});
