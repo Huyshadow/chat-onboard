@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
+import { recordSeries } from '../../helpers/reaction/series';
 import { LIVE_SKIP, LONG_TASK_MS, accountName, liveEnv, messageRows, nonZero, probeControl, readWindow, runId } from './live';
 import {
   KEYS, O2oWire, chipCounts, clockOffset, o2oWorld, openO2oDevice, pick, plain, playsOn, readPlayLog, reopen, wait, waitForCounts, waitOnline,
@@ -157,6 +158,7 @@ test.describe('live OKR 4: O2O catch-up', () => {
           + `${win.longTasks} long tasks > ${LONG_TASK_MS} ms (worst ${Math.round(win.worstTaskMs)} ms), rAF min ${win.minFps} / p5 ${win.p5Fps} fps over ${win.fps.length} x 1 s [${win.fps.join(', ')}]; `
           + `long-task observer control ${longControl ? 'saw a 120 ms block' : 'DID NOT see a 120 ms block'}`,
         threshold: `C shows the server's counts within ${CATCHUP_MS} ms of the link coming back, 0 long tasks > ${LONG_TASK_MS} ms, every 1 s window >= ${FPS_MIN} fps`,
+        ...(correctMs !== null && { value: correctMs }), unit: 'ms', samples: ROUND1_OPS,
         status: correctMs !== null && correctMs <= CATCHUP_MS && win.longTasks === 0 && fpsOk && longControl ? 'pass' : 'fail',
       });
       // no-replay-animation
@@ -168,6 +170,7 @@ test.describe('live OKR 4: O2O catch-up', () => {
           + `${onTouched} on the ${r1.touched.size} changed messages (max ${maxPer} per message); live control after the catch-up: ${controlPlays} play(s) on the message reacted live; `
           + `after a reload with ${MESSAGES} reacted messages on screen: ${afterReload.length} plays${reloaded === null ? ' (the counts did not come back after the reload either)' : ''}`,
         threshold: 'untouched messages play 0 times on the catch-up, no message plays more than once, a reload plays 0; controls: live reactions do play (before the outage and after the catch-up)',
+        value: caught.length, unit: 'catch-up plays', samples: MESSAGES,
         status: !controlled ? 'deferred' : clean ? 'pass' : 'fail',
       });
       if (!controlled) console.log(`[okr o2o] no-replay-animation unmeasurable: prePlays=${prePlays} controlPlays=${controlPlays} (no animation ran, are the reaction assets built? pnpm assets:reactions)`);
@@ -191,8 +194,14 @@ test.describe('live OKR 4: O2O catch-up', () => {
           + `${mismatch2.length === 0 ? '' : ` (${mismatch2.slice(0, 3).join('; ')}${mismatch2.length > 3 ? '; ...' : ''})`}, ${lostOrDup2 === 0 ? 'server holds every op once' : `server minus ops sent: ${lostOrDup2}`}; `
           + `pull answers after the link came back: ${status2.join(',') || 'none'}, the core's answer to a full pull of the ${MESSAGES} messages is ${r2.answerBytes} bytes (normal pull pages are capped at 4096 bytes)`,
         threshold: "C's counts equal the server's on every message after each catch-up; no reaction lost or doubled",
+        value: mismatch1.length + mismatch2.length + Math.abs(lostOrDup1) + Math.abs(lostOrDup2), unit: 'differences', samples: ops,
         status: mismatch1.length === 0 && mismatch2.length === 0 && lostOrDup1 === 0 && lostOrDup2 === 0 && serverTotal1 === total(r1.expected) ? 'pass' : 'fail',
       });
+
+      if (LIVE) {
+        recordSeries('kr4-pulls', pullStatus.map((p) => ({ at: p.at, status: p.status })));
+        recordSeries('kr4-fps', win.fps.map((fps, second) => ({ second: second + 1, fps })));
+      }
 
       expect(correctMs, `round 1: C never showed the server's counts (mismatch: ${mismatch1.join('; ')})`).not.toBeNull();
       expect(correctMs!, 'round 1: ms from the link coming back to the correct counts').toBeLessThanOrEqual(CATCHUP_MS);

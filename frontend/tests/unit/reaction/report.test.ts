@@ -41,6 +41,11 @@ describe('report', () => {
     expect(JSON.parse(readFileSync(join(dir, 'spam--req-per-sec.json'), 'utf8'))).toMatchObject({ status: 'pass', measured: 'latest' });
   });
 
+  it('recordCheck round-trips value, unit and samples', () => {
+    recordCheck({ ...check('sync', 'p95-convergence', 'pass'), value: 556, unit: 'ms', samples: 72 });
+    expect(JSON.parse(readFileSync(join(dir, 'sync--p95-convergence.json'), 'utf8'))).toMatchObject({ value: 556, unit: 'ms', samples: 72 });
+  });
+
   it('summarizes pass, fail, missing and deferred', () => {
     expect(summarize(all('pass'), expected).every((r) => r.status === 'pass')).toBe(true);
     expect(summarize(all('deferred'), expected).every((r) => r.status === 'deferred')).toBe(true);

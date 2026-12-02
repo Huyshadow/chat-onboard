@@ -6,6 +6,7 @@ import { chromium, expect, type Browser, type BrowserContext, type Locator, type
 import { startWebServer } from '../../../scripts/web/server';
 import { parseServerList } from '../../../scripts/web/relay';
 import { FrameDecoder, FrameType, encodeFrame, type Frame } from '../../../src/chat/adapters/server/frame';
+import { recordSeries } from '../../helpers/reaction/series';
 import { fpsWindows, percentile } from '../../helpers/reaction/stats';
 import { signInWeb, webOptions } from '../../helpers/web-accounts';
 import { installProbes, readProbes, type Probes } from './probes';
@@ -170,6 +171,7 @@ export interface TruthMsg { rev: number; counts: Record<string, number>; mine: s
  * reaction is absent from the answer, so it reads as empty). */
 export async function pullTruth(live: LiveEnv, user: string, conv: number, msgs: number[]): Promise<Map<number, TruthMsg>> {
   const token = await login(live, user, 'truth');
+  const askedAt = Date.now();
   const res = await fetch(`${live.coreUrl}/reacts/pull`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({ queue: 'priority', chats: [{ conv, msgs: msgs.map((msg) => ({ msg, rev: 0 })) }] }),
@@ -178,7 +180,22 @@ export async function pullTruth(live: LiveEnv, user: string, conv: number, msgs:
   const out = (await res.json()) as { chats: { conv: number; msgs?: { msg: number; rev: number; counts: Record<string, number> | null; mine: string[] | null }[] }[] };
   const truth = new Map<number, TruthMsg>(msgs.map((m) => [m, { rev: 0, counts: {}, mine: [] }]));
   for (const c of out.chats) for (const m of c.msgs ?? []) truth.set(m.msg, { rev: m.rev, counts: m.counts ?? {}, mine: [...(m.mine ?? [])].sort() });
+  // Kept for the run's `pull-trace` series: what each device (user) was told, and when (see saveLiveSeries).
+  for (const [msg, t] of truth) pullTrace.push({ asked_at: askedAt, answered_at: Date.now(), user, conv, msg, rev: t.rev, counts: nonZero(t.counts), mine: t.mine });
   return truth;
+}
+
+const pullTrace: object[] = [];
+
+/** Writes what the proxy saw and what the server answered to the run's series (.run/okr-runs/<run_id>/series/):
+ *   proxy-frames   one row per REACT op the clients sent, with its client_react_id (the key that joins a tap to its ACK, signal and pull)
+ *   proxy-answers  one row per REACT_ACK_BATCH
+ *   pull-trace     one row per message of every POST /reacts/pull this spec made as a user (rev, counts, mine)
+ * `kr` names the criterion (kr2, kr3...) so specs of one run share the files. Clears the pull trace it wrote. */
+export function saveLiveSeries(kr: string, proxy: CsProxy): void {
+  recordSeries('proxy-frames', proxy.frames.flatMap((f) => (f.ops ?? []).map((o) => ({ kr, at: f.at, user: f.user, client_react_id: o.id, msg: o.msg, op: o.op, ...(o.emoji && { emoji: o.emoji }) }))));
+  recordSeries('proxy-answers', proxy.answers.map((a) => ({ kr, ...a })));
+  recordSeries('pull-trace', pullTrace.splice(0).map((r) => ({ kr, ...r })));
 }
 
 /** Counts without the zero entries, as a plain comparable record. */

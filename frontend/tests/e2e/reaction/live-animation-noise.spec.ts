@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
+import { recordSeries } from '../../helpers/reaction/series';
 import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, liveEnv, messageRows, openBar, pageNow,
-  pause, probeControl, readPlays, readWindow, runId, runNoise, startCsProxy, startLiveWeb, openWebDevice,
+  pause, probeControl, readPlays, readWindow, runId, runNoise, saveLiveSeries, startCsProxy, startLiveWeb, openWebDevice,
 } from './live';
 
 // OKR criterion 1 (animation, under noise): the viewer has a conversation open with a reacted message while NOISE_DEVICES other
@@ -108,14 +109,18 @@ test.describe('live OKR 1: reaction animation under noise', () => {
         row: 'animation', name: 'fps-noise', tier: 'playwright',
         measured: `${mode}; min ${measured.minFps} / p5 ${measured.p5Fps} fps over ${measured.fps.length} x 1 s [${measured.fps.join(', ')}]; ${scenario}${valid ? '' : `; NOT VALID: ${why}`}`,
         threshold: `every 1 s rAF window >= ${FPS_MIN} fps with >= ${NOISE_MIN_PER_SEC} msg/s of noise for ${NOISE_SECONDS} s`,
+        value: measured.minFps, unit: 'fps', samples: measured.fps.length,
         status: !valid ? 'deferred' : fpsOk ? 'pass' : 'fail',
       });
       recordCheck({
         row: 'animation', name: 'longtasks-noise', tier: 'playwright',
         measured: `${mode}; ${measured.longTasks} long tasks > ${LONG_TASK_MS} ms, worst task ${Math.round(measured.worstTaskMs)} ms in the window; ${scenario}${valid ? '' : `; NOT VALID: ${why}`}`,
         threshold: `0 long tasks > ${LONG_TASK_MS} ms with >= ${NOISE_MIN_PER_SEC} msg/s of noise for ${NOISE_SECONDS} s`,
+        value: measured.longTasks, unit: 'long tasks', samples: measured.fps.length,
         status: !valid ? 'deferred' : measured.longTasks === 0 ? 'pass' : 'fail',
       });
+      recordSeries('kr1-fps', measured.fps.map((fps, second) => ({ second: second + 1, fps })));
+      saveLiveSeries('kr1', proxy);
       console.log(`[okr 1] ${mode}: min ${measured.minFps} p5 ${measured.p5Fps} fps [${measured.fps.join(', ')}]; long tasks ${measured.longTasks}, worst ${Math.round(measured.worstTaskMs)} ms; ${scenario}`);
 
       expect(valid, why).toBe(true);

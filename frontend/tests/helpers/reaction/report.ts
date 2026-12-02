@@ -1,4 +1,5 @@
 // Standalone: no relative imports, erasable TypeScript only (runs with node --experimental-strip-types).
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
@@ -12,6 +13,11 @@ export interface Check {
   threshold: string;
   status: CheckStatus;
   tier: 'vitest' | 'playwright';
+  /** The number behind `measured` (the prose stays for people), so runs can be compared: e.g. 556 with unit 'ms'. */
+  value?: number;
+  unit?: string;
+  /** How many samples the value stands on (72 latencies for a p95). */
+  samples?: number;
 }
 
 export interface RowSummary {
@@ -22,8 +28,19 @@ export interface RowSummary {
 
 const ROW_ORDER: Row[] = ['animation', 'spam', 'sync', 'o2o', 'dal'];
 
-function reportDir(): string {
-  return process.env.KR1_DIR ?? '.run/kr1';
+/** The run this process belongs to: OKR_RUN_ID from the runner (common.sh), else a new `YYYY-MM-DDTHH-MM-SS-<4hex>`.
+ * The 4 random hex keep two runs started in the same second from overwriting each other's folder. */
+export function runId(): string {
+  return process.env.OKR_RUN_ID || `${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}-${randomBytes(2).toString('hex')}`;
+}
+
+/** Where the checks of this run go: KR1_DIR when the runner sets it, else .run/okr-runs/<runId>/checks.
+ * .run/kr1 is a symlink to the latest run's checks (common.sh), so a reader of the old path still finds them. */
+export function reportDir(): string {
+  if (process.env.KR1_DIR) return process.env.KR1_DIR;
+  // Keep a made-up id for the rest of the process, or the next call (and series.ts) would pick another folder.
+  process.env.OKR_RUN_ID = runId();
+  return join('.run', 'okr-runs', process.env.OKR_RUN_ID, 'checks');
 }
 
 export function recordCheck(c: Check): void {
@@ -62,7 +79,8 @@ export function writeReport(outDir: string, rows: RowSummary[], checks: Check[])
 }
 
 function main(): void {
-  const dir = reportDir();
+  // Run by hand with no runner env: read the latest run through the .run/kr1 symlink, do not start a new empty run.
+  const dir = process.env.KR1_DIR || process.env.OKR_RUN_ID ? reportDir() : '.run/kr1';
   let files: string[] = [];
   try {
     files = readdirSync(dir).filter((f) => f.endsWith('.json'));

@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
+import { recordSeries } from '../../helpers/reaction/series';
 import { percentile } from '../../helpers/reaction/stats';
 import {
   KEY_OF, LIVE_SKIP, readStoredReacts, barItem, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, liveEnv, messageWith, nonZero, openBar, openWebDevice, pause, pullTruth,
-  readReacts, readTotals, runId, startCsProxy, startLiveWeb, watchTotals, type TruthMsg, type WebDevice,
+  readReacts, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals, type TruthMsg, type WebDevice,
 } from './live';
 
 // OKR criterion 3 (multi-device): four web devices, four different people in one group, tap at once for 10 s on three shared
@@ -179,6 +180,7 @@ test.describe('live OKR 3: reactions across devices', () => {
           + `server mine != ledger: ${wrongMine.length ? wrongMine.join('; ') : 'none'}; `
           + `screens != server after ${(screenMs / 1000).toFixed(0)} s: ${screens.length ? `${screens.slice(0, 8).join('; ')}${screens.length > 8 ? `; +${screens.length - 8} more` : ''}` : 'none'} (${DEVICES * SHARED} device x message pairs read)`,
         threshold: 'after quiescence every device shows the server counts and its own reacts; no reaction lost or doubled against the ledger',
+        value: lost.length + doubled.length + wrongMine.length + screens.length, unit: 'differences', samples: stats.taps + stats.clears,
         status: simOk ? 'pass' : 'fail',
       });
       console.log(`[okr 3] sim: ${stats.taps} taps, ${stats.clears} clears; lost ${lost.length}, doubled ${doubled.length}, wrong mine ${wrongMine.length}, screen differences ${screens.length}`);
@@ -199,6 +201,9 @@ test.describe('live OKR 3: reactions across devices', () => {
       const latencies: number[] = [];
       const timedOut: string[] = [];
       const samples: { from: string; to: WebDevice; clickedAt: number; seenAt: number }[] = [];
+      // kr3-legs: one row per (tap, receiver) sample; kr3-trace: one row per tap with the receivers' arrival times.
+      const legRows: object[] = [];
+      const trace: object[] = [];
       for (let k = 0; k < SAMPLE_TAPS; k += 1) {
         const from = devices[k % DEVICES]!;
         const expected = String(k + 1);
@@ -206,6 +211,7 @@ test.describe('live OKR 3: reactions across devices', () => {
         await openBar(from.page, row);
         await barItem(row, REACT_LABELS[k % REACT_LABELS.length]!).click({ timeout: 4_000 });
         const clickedAt = await from.page.evaluate(() => (window as unknown as { __okrClicks: number[] }).__okrClicks.at(-1)!);
+        const arrivals: Record<string, number | null> = {};
         await Promise.all(devices.filter((d) => d !== from).map(async (to) => {
           let at: number | undefined;
           for (const by = Date.now() + SAMPLE_TIMEOUT_MS; Date.now() < by && at === undefined;) {
@@ -213,7 +219,10 @@ test.describe('live OKR 3: reactions across devices', () => {
             if (at === undefined) await pause(20);
           }
           if (at === undefined) { timedOut.push(`${short(to.user)} tap ${k + 1}`); latencies.push(SAMPLE_TIMEOUT_MS); } else { latencies.push(at - clickedAt); samples.push({ from: from.user, to, clickedAt, seenAt: at }); }
+          arrivals[short(to.user)] = at ?? null;
+          legRows.push({ tap: k + 1, msg: targetId, from: short(from.user), to: short(to.user), label: REACT_LABELS[k % REACT_LABELS.length], clicked_at: clickedAt, seen_at: at ?? null, latency_ms: at === undefined ? SAMPLE_TIMEOUT_MS : at - clickedAt, timed_out: at === undefined });
         }));
+        trace.push({ tap: k + 1, msg: targetId, from: short(from.user), label: REACT_LABELS[k % REACT_LABELS.length], clicked_at: clickedAt, seen_at: arrivals });
         await pause(500);
       }
       // Where the time goes, per sample: click -> REACT leaves the bridge -> SIGNAL reaches the receiver's socket -> the receiver's pull
@@ -238,8 +247,12 @@ test.describe('live OKR 3: reactions across devices', () => {
         measured: `${mode}; ${latencies.length} samples (${SAMPLE_TAPS} taps x ${DEVICES - 1} receivers): p50 ${Math.round(p50)} ms, p95 ${Math.round(p95)} ms, min ${Math.round(sorted[0]!)} ms, max ${Math.round(sorted.at(-1)!)} ms; `
           + `${timedOut.length} not seen within ${SAMPLE_TIMEOUT_MS} ms (counted as ${SAMPLE_TIMEOUT_MS} ms)${timedOut.length ? `: ${timedOut.slice(0, 5).join(', ')}` : ''}; server holds ${finalTotal}/${SAMPLE_TAPS} taps on the message`,
         threshold: `p95 <= ${P95_MAX_MS} ms over >= 60 samples`,
+        value: Math.round(p95), unit: 'ms', samples: latencies.length,
         status: !enough ? 'deferred' : p95 <= P95_MAX_MS ? 'pass' : 'fail',
       });
+      recordSeries('kr3-legs', legRows);
+      recordSeries('kr3-trace', trace);
+      saveLiveSeries('kr3', proxy);
       console.log(`[okr 3] p95: ${latencies.length} samples, p50 ${Math.round(p50)} ms, p95 ${Math.round(p95)} ms, max ${Math.round(sorted.at(-1)!)} ms; timed out ${timedOut.length}; server total ${finalTotal}`);
 
       expect(lost, 'reactions lost').toEqual([]);

@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
+import { recordSeries } from '../../helpers/reaction/series';
 import { maxInRollingWindow } from '../../helpers/reaction/stats';
 import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, everyMs, liveEnv, messageRows, nonZero,
-  openBar, openWebDevice, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, startCsProxy, startLiveWeb, watchTotals,
+  openBar, openWebDevice, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals,
 } from './live';
 
 // OKR criterion 2 (spam): the viewer taps 20 times a second for 10 s on one message (50 ms apart, mixed emoji, real pointer
@@ -93,8 +94,8 @@ test.describe('live OKR 2: reaction spam', () => {
         shown = await readCounts(msg).catch(() => shown);
       }
       const series = await readTotals(page);
-      const timeline = series.map((p) => `${p.t - began}:${p.v}`);
-      console.log(`[okr 2] page total over time (ms since the first tap: value): ${timeline.length > 40 ? [...timeline.slice(0, 3), '...', ...timeline.slice(-30)].join(' ') : timeline.join(' ')}`);
+      // kr2-totals: the page's total for the message over time (ms since the first tap), kept whole in the run's series.
+      recordSeries('kr2-totals', series.map((p) => ({ t_ms: p.t - began, total: p.v === '' ? null : Number(p.v) })));
       console.log(`[okr 2] page errors: ${errors.slice(0, 8).join(' | ')}`);
       // The page's live view is one thing, what its store holds another: a reload reads the store, so both are reported.
       const liveView = (await chipOf(msg).count()) > 0 ? await chipOf(msg).getAttribute('aria-label', { timeout: 5_000 }) : '(no chip)';
@@ -121,6 +122,7 @@ test.describe('live OKR 2: reaction spam', () => {
         row: 'spam', name: 'req-per-sec', tier: 'playwright',
         measured: `${mode}; max ${perSec} REACT frames in any rolling 1 s (${frames.length} frames, ${ids.length} ops sent, ${new Set(ids).size} distinct ids) for ${clicks} taps in ${(spamMs / 1000).toFixed(1)} s (${rate.toFixed(1)} taps/s)${reqStatus === 'fail' ? `; ${WAIVER}` : ''}`,
         threshold: `<= ${REQ_MAX} requests/s at ${TAPS_PER_SEC} taps/s`,
+        value: perSec, unit: 'frames/s', samples: frames.length,
         status: reqStatus,
       });
       if (reqStatus === 'fail') test.info().annotations.push({ type: 'waived', description: `req-per-sec ${perSec}/s > ${REQ_MAX}: ${WAIVER}` });
@@ -131,6 +133,7 @@ test.describe('live OKR 2: reaction spam', () => {
         row: 'spam', name: 'taps-counted', tier: 'playwright',
         measured: `${mode}; ${clicks} taps clicked, ledger ${JSON.stringify(want)}; server ${JSON.stringify(server)} (rev ${truth.rev}, caught up ${(settledMs / 1000).toFixed(1)} s after the last tap); page live view after settling: ${liveView}${domEqual ? '' : ' (DOES NOT show the server counts)'}; after a reload ${reloadEqual ? 'shows the server counts' : `shows ${JSON.stringify(nonZero(reloaded))}`}; wire ops ${JSON.stringify(wire)}`,
         threshold: 'server per-emoji counts == the net taps the model applied (none lost, none doubled)',
+        value: Math.abs(Object.values(server).reduce((a, b) => a + b, 0) - wantTotal), unit: 'taps lost or doubled', samples: clicks,
         status: equal ? 'pass' : 'fail',
       });
 
@@ -141,9 +144,13 @@ test.describe('live OKR 2: reaction spam', () => {
         measured: `${mode}; min ${measured.minFps} / p5 ${measured.p5Fps} fps over ${measured.fps.length} x 1 s [${measured.fps.join(', ')}]; ${measured.longTasks} long tasks > ${LONG_TASK_MS} ms (worst ${Math.round(measured.worstTaskMs)} ms); `
           + `probe control saw an injected 120 ms block; ${clicks} taps at ${rate.toFixed(1)}/s; plays started tap ${plays.tap}, big ${plays.big}${valid ? '' : '; NOT VALID: taps fewer or slower than 20/s'}`,
         threshold: `every 1 s rAF window >= ${FPS_MIN} fps and 0 long tasks > ${LONG_TASK_MS} ms during the spam`,
+        value: measured.minFps, unit: 'fps', samples: measured.fps.length,
         status: !valid ? 'deferred' : fpsOk ? 'pass' : 'fail',
       });
       console.log(`[okr 2] ${mode}: max ${perSec} REACT frames/s; ledger ${JSON.stringify(want)} server ${JSON.stringify(server)}; min ${measured.minFps} fps [${measured.fps.join(', ')}], ${measured.longTasks} long tasks`);
+
+      recordSeries('kr2-fps', measured.fps.map((fps, second) => ({ second: second + 1, fps })));
+      saveLiveSeries('kr2', proxy);
 
       expect(valid, `${clicks} taps at ${rate.toFixed(1)}/s`).toBe(true);
       expect(server, 'server counts per emoji').toEqual(want);
