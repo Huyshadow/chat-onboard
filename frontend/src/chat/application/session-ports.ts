@@ -40,8 +40,6 @@ export type SessionCommand =
   | ({ op: 'reactView' } & ReactView)
   /** v10: the priority pull of a reconnect or app start; settles when it is done (or failed). */
   | { op: 'reactPull' }
-  /** My local seen marker of reactions (`items` absent: every unread one of the chat); the engine writes it at once, no frame goes out. */
-  | { op: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   | { op: 'reactUpload'; pick: SelectedReact }
   | { op: 'reactUploads' }
   | { op: 'reactDismiss'; uploadId: string }

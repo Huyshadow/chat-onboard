@@ -25,8 +25,6 @@ export interface RowActions {
   clearReacts?(target: MessageRef): void;
   /** My message's pill was seen and its unplayed tap played through `rev` (spec 5.6). */
   markReactionPlayed?(convId: number, seq: number, rev: number): void;
-  /** My message's unread reaction was seen (C4): the Page sends the READ once (spec 6.6). */
-  reactSeen?(convId: number, seq: number): void;
 }
 
 export interface MessageRowProps {
@@ -111,8 +109,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
           {m.reacts && (
             <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
-              onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined}
-              onUnreadSeen={m.frameTarget?.seq != null && actions.reactSeen ? () => actions.reactSeen!(m.frameTarget!.convId, m.frameTarget!.seq!) : undefined} />
+              onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined} />
           )}
           {m.frameTarget && actions.react && (
             <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}

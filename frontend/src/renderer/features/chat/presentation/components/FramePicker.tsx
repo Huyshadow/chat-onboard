@@ -64,11 +64,9 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * at most once per mount even before the view drops it. Its nonce is the negative revision, so it never meets one of
  * my own taps' nonces.
  */
-function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined, onUnread: ((rev: number) => void) | undefined) {
+function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined) {
   const unplayed = onSeen ? (reacts.unplayed ?? null) : null;
-  // v1/5 (spec 6.6): an unread reaction is seen when its pill is (C4); the READ goes out once per rev, after the play above started.
-  const unreadRev = onUnread ? (reacts.unread?.rev ?? null) : null;
-  const seen = usePillSeen(pill, drawn && (unplayed !== null || unreadRev !== null));
+  const seen = usePillSeen(pill, drawn && unplayed !== null);
   const [play, setPlay] = useState<ReactFlash | null>(null);
   const markedRev = useRef(0);
   const report = useRef(onSeen);
@@ -82,14 +80,6 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     setPlay({ reactKey, size: big ? 'big' : 'small', nonce: -rev });
     report.current?.(rev);
   }, [seen, reactKey, rev, big]);
-  const readMarked = useRef(0);
-  const reportUnread = useRef(onUnread);
-  reportUnread.current = onUnread;
-  useEffect(() => {
-    if (!seen || unreadRev === null || unreadRev <= readMarked.current) return;
-    readMarked.current = unreadRev;
-    reportUnread.current?.(unreadRev);
-  }, [seen, unreadRev]);
   const done = useCallback(() => setPlay(null), []);
   return { play, done };
 }
@@ -99,7 +89,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
  * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way. `flash` plays once per nonce;
  * if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnreadSeen, onSpotlight }: {
+export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight }: {
   reacts: ChatViewReacts;
   viewer: string | null;
   /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
@@ -108,8 +98,6 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnr
   sender?: string;
   /** The unplayed tap started playing (or could not): mark it played through `rev`. Without it nothing plays. */
   onUnplayedSeen?(rev: number): void;
-  /** The unread reaction's pill is in view with the window active (C4): the READ of it goes out through `rev`. */
-  onUnreadSeen?(rev: number): void;
   /** Another member's long press started its big play here: the row puts the message in the spotlight. */
   onSpotlight?(): void;
 }) {
@@ -120,7 +108,7 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnr
   const authorsPill = viewer !== null && sender === viewer;
   // The pill's button exists only while something is counted: the seen-observer must wait for it, not attach to nothing.
   const hasTaps = reacts.rows.some((r) => r.count > 0);
-  const playing = useUnplayedPlay(chip, hasTaps, reacts, authorsPill ? onUnplayedSeen : undefined, authorsPill ? onUnreadSeen : undefined);
+  const playing = useUnplayedPlay(chip, hasTaps, reacts, authorsPill ? onUnplayedSeen : undefined);
   const spotlight = useRef(onSpotlight);
   spotlight.current = onSpotlight;
   const receivedBig = playing.play?.size === 'big' ? playing.play.nonce : null;

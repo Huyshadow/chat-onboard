@@ -8,7 +8,6 @@ import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/des
 import type { UploadProgress } from '../utils/attachment-display';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import { CustomReactControls } from './CustomReactControls';
-import { MarkReactionsRead } from './MarkReactionsRead';
 import type { CustomReactSubmit } from './CustomReactDialog';
 import { Composer } from './Composer';
 import { ThreadHeader } from './thread/ThreadHeader';
@@ -20,7 +19,6 @@ import { fromViewMessage, keepSame } from '../utils/thread-message';
 import { chatBanner, connectionOf, toastFor } from '../utils/send-status';
 import { useConversationMessages } from '../hooks/useConversationMessages';
 import { useScrollAnchor } from '../hooks/useScrollAnchor';
-import { useReactAttention } from '../hooks/useReactAttention';
 import { useReactEpoch } from '../hooks/useReactView';
 import { createReactMerge } from '../utils/react-merge';
 import { useToasts } from '../hooks/useToasts';
@@ -44,13 +42,11 @@ export interface ConversationViewProps {
   presence?: boolean | undefined;
   /** Unread messages in the other conversations, badged on Back. */
   backUnread?: number | undefined;
-  /** v1/5 (R8): my messages of this chat with a reaction not read yet, from the list (the store's badge). */
-  reactUnread?: number | undefined;
   /** The chat process's state (`ChatStatus.state`): "Waiting for network" and the stopped-engine banner read it. */
   connection?: ChatStatus['state'] | undefined;
 }
 
-export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence, backUnread, reactUnread = 0, connection = 'online' }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence, backUnread, connection = 'online' }: ConversationViewProps) {
   const [error, setError] = useState<string | null>(null);
   const { toasts, show } = useToasts();
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
@@ -64,8 +60,6 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   // restart. The lane tells when a row draws differently; a message of mine that was ACKed since a tap was kept leaves its gate.
   const { reacts } = access;
   const epoch = useReactEpoch(reacts, convId);
-  useReactAttention(reacts, convId);
-  const unreadReacts = Math.max(reactUnread, reacts.attention.count(convId));
   useEffect(() => {
     reacts.observe(messages.flatMap((m) => (m.mine && m.seq !== null && m.clientMsgId !== null ? [{ convId: m.convId, seq: m.seq, clientMsgId: m.clientMsgId, mine: true }] : [])));
   }, [reacts, messages]);
@@ -174,7 +168,6 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
       // A receiver play's mark (spec 5.6) is fire and forget: it neither clears nor shows an error, so an animation never
       // touches the alert. A refused mark may play once more later.
       markReactionPlayed: (conv, seq, rev) => access.reacts.played(conv, seq, rev),
-      reactSeen: (conv, seq) => void access.reacts.attention.seen(conv, seq),
       discard: (clientMsgId) => void report(access.chat.discard(clientMsgId)),
       save: (mediaId) => void report(access.chat.saveAttachment(mediaId)),
       onMediaLoad: scroll.onMediaLoad,
@@ -184,7 +177,6 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   return (
     <section aria-label={title ?? `Conversation ${convId}`} className="chat-conv">
       <ThreadHeader convId={convId} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
-      {unreadReacts > 0 && <MarkReactionsRead count={unreadReacts} onClick={() => reacts.attention.markAllRead(convId)} />}
       <CustomReactControls me={identity} catalogue={reactLibrary?.catalogue} uploads={reactLibrary?.uploads}
         submit={submitReact} dismiss={dismissReact} remove={deleteReact}>
         <MessageList

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
-import { MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_SEEN_MAX } from '@shared/limits';
+import { MAX_CHAT_BODY, MAX_DAL_UNSENT } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '@shared/ipc/primitives';
 import { ReactEventWire, ReactFilePick, ReactOpWire, ReactViewWire } from '@shared/ipc/channels/chat';
 
@@ -53,7 +53,6 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('reactBatch'), convId: ConvId, ops: z.array(ReactOpWire).min(1) }).strict(),
   ReactViewWire.extend({ op: z.literal('reactView') }).strict(),
   z.object({ op: z.literal('reactPull') }).strict(),
-  z.object({ op: z.literal('reactRead'), convId: ConvId, items: z.array(z.object({ serverId: z.number().int().positive(), rev: z.number().int().positive() }).strict()).min(1).max(REACT_SEEN_MAX).optional() }).strict(),
   z.object({ op: z.literal('markReactionPlayed'), convId: ConvId, seq: z.number().int().positive(), rev: z.number().int().positive() }).strict(),
   z.object({ op: z.literal('reactUpload'), pick: ReactFilePick }).strict(),
   z.object({ op: z.literal('reactUploads') }).strict(),

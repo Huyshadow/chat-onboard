@@ -174,20 +174,6 @@ export interface ReactSet {
 }
 
 /**
- * The tap behind a `react` update (§6.5): who tapped what. The tapping device matches its +1 overlay by `clientReactId`
- * (D1); the author's pill plays another member's `add` (spec 5.6). `reactKey` is null for a `clear`.
- */
-export interface ReactOp {
-  user: string;
-  device: string;
-  clientReactId: string;
-  reactKey: string | null;
-  op: 'add' | 'clear';
-  effect?: 'big';
-  rev: number;
-}
-
-/**
  * One op of a REACT batch, in the wire's names (protocol v10): the Page's sender lane hands it to the chat process, which
  * relays it unchanged. `msg` is the message's server_id, `emoji` its react_key. `clear` with an emoji removes that emoji
  * of mine, `clear` without one removes all of mine on the message. `effect` is `big` for a long press.
@@ -298,19 +284,12 @@ export interface ReactSignal {
 
 /**
  * What the chat process (Engine) tells the Page about reactions, in the order things happened: the answer to a REACT
- * batch (`ack`: saves nothing), a committed reaction set with the taps behind it (`saved`: the only thing that writes
- * `message_reacts`, after its commit), a getDifference loop that ended caught up, and my own message getting its
- * server_id (the F7 gate of taps on it opens).
+ * batch (`ack`: saves nothing), a getDifference loop that ended caught up, my own message getting its server_id (the F7 gate
+ * of taps on it opens), and the states a pull stored (`reactsApplied`).
  */
 export type ReactEvent =
   /** The batch's answer. `applied`: per message of an OK ack, whether its state was newer than the store's (false: a newer pull already held it). */
   | { type: 'ack'; ack: ReactAck; applied?: { msg: number; applied: boolean }[] }
-  | { type: 'saved'; convId: number; serverId: number; rev: number; ops: ReactOp[] }
-  /**
-   * The receiver state of my message after a saved set or a `react_read` (spec 6.6, G13): `unread` is C2 (or, false, C6 / REACTION
-   * REMOVED / my own reaction); `reactKey`, `from` and `effect` name the newest reaction by someone else that this set added.
-   */
-  | { type: 'state'; convId: number; serverId: number; unread: boolean; rev: number; reactKey?: string; effect?: 'big'; from?: string }
   | { type: 'caughtUp' }
   | { type: 'messageAcked'; clientMsgId: string; serverId: number }
   /**

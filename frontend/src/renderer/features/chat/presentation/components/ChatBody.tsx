@@ -83,8 +83,6 @@ export interface ChatBodyProps {
 export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy, connection, onUnreadChange }: ChatBodyProps) {
   const conversations = useConversations(access, identity);
   const [selected, setSelected] = useState<number | null>(null);
-  // C3 → C4 (spec 6.6): a tapped reaction notification shows its chat.
-  useEffect(() => access.reacts.subscribeOpen((convId) => setSelected(convId)), [access.reacts]);
   const [query, setQuery] = useState('');
   const hits = useMessageSearch(access, identity, query);
   const online = useDesktopOnline(access);
@@ -129,7 +127,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} reactUnread={rows?.find((r) => r.convId === selected)?.reactUnread ?? 0} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
       )}
       {creating && (
         <NewConversationDialog

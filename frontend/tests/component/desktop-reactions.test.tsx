@@ -26,9 +26,9 @@ const chip = () => screen.queryByTestId('react-total');
 const KEY = pendingReactsKey('bob', 'electron-abc');
 /** One access per test: its Page lane subscribes to the events the fake desktop emits. */
 const access = () => createDesktopChatAccess(api);
-const heartOf = (convId: number, serverId: number, rev: number, ops: { user: string; clientReactId: string; reactKey?: string; effect?: 'big' }[] = []) => ({
-  type: 'saved' as const, convId, serverId, rev,
-  ops: ops.map((o) => ({ user: o.user, device: 'd', clientReactId: o.clientReactId, reactKey: o.reactKey ?? 'heart', op: 'add' as const, rev, ...(o.effect && { effect: o.effect }) })),
+/** What a pull stored for one message: its rev and the emoji that went up (an empty `added` is a clear: it never plays). */
+const heartOf = (convId: number, serverId: number, rev: number, effect?: 'big') => ({
+  type: 'reactsApplied' as const, applied: [{ conv: convId, serverId, rev, added: ['heart'], ...(effect && { effect }) }],
 });
 
 // The window's Page owns the lane (protocol v10). The rows show the database set, the lane adds the +1 of taps on their way,
@@ -134,16 +134,15 @@ describe('multi-react on the desktop', () => {
       api.chat.markReactionPlayed.mockResolvedValue(ok({ played: true }));
       render(<ChatPanel access={access()} />);
       await openConversation(1);
-      // Someone else's message with an unplayed tap is not mine to play; my own tap on any device is never played.
-      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 2, 2, [{ user: 'carol', clientReactId: 'c1' }])));
-      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 3, [{ user: 'bob', clientReactId: 'mine-elsewhere' }])));
+      // Someone else's message with an unplayed tap is not mine to play.
+      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 2, 2)));
       expect(api.chat.markReactionPlayed).not.toHaveBeenCalled();
-      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 4, [{ user: 'alice', clientReactId: 'c2', effect: 'big' }])));
+      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 4, 'big')));
       await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 4 }));
       expect(api.chat.markReactionPlayed).toHaveBeenCalledTimes(1);
       // A refused mark is silent: an animation never puts up the error line.
       api.chat.markReactionPlayed.mockResolvedValue({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true } } as never);
-      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 5, [{ user: 'alice', clientReactId: 'c3' }])));
+      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 5)));
       await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 5 }));
       await act(async () => undefined);
       expect(screen.queryByRole('alert')).toBeNull();

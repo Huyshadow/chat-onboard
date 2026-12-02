@@ -50,11 +50,6 @@ export interface ChatViewReacts {
    * the pill is seen, then sends `markReactionPlayed`. Absent or null: nothing to play (history, or already played).
    */
   unplayed?: { reactKey: string; rev: number; effect?: 'big' } | null;
-  /**
-   * v1/5 (spec 6.6 C2/C3): a reaction by someone else on my message that is not read yet, at `rev`. The pill reports when it is
-   * seen (in view, window active): that is C4, and the READ goes out once (C6). Absent or null: nothing unread.
-   */
-  unread?: { rev: number } | null;
 }
 
 /** One other member's progress (G12): every message up to `deliveredId` is on a device of theirs, up to `readId` read at `readAt` (ms; null: never said). */
@@ -152,8 +147,6 @@ export type ChatViewAction =
   | { type: 'reactView'; active: number | null; open: number[]; visible: Record<number, number[]> }
   /** The priority pull of a reconnect or app start: settles when it is done (the sender lane resends after it). */
   | { type: 'reactPull' }
-  /** My local seen marker of the reactions of my messages (`items` absent: every unread one of the chat, Mark all read); no frame goes out. */
-  | { type: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */
   | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
   /** v1/5: a custom react from a picked file (SVG / Lottie JSON ≤ 10 MB) with its rendered still PNG. */

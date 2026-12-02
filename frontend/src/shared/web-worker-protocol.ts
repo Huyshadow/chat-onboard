@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
 import type { ReactEvent, ReactOpWire } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_APPLIED, MAX_REACT_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, REACT_SEEN_MAX } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_APPLIED, MAX_REACT_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS } from './limits';
 import { WebChatSnapshot, WebMessage, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -28,16 +28,6 @@ const ReactAckMsg = z.discriminatedUnion('status', [
 // What the Worker's engine tells the page's reaction lane (see ReactEvent in the domain); the same shapes as the desktop's.
 const ReactEventMsg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ack'), ack: ReactAckMsg, applied: z.optional(z.array(z.object({ msg: Id, applied: z.boolean() }))) }),
-  z.object({
-    type: z.literal('saved'), convId: Id, serverId: Id, rev: Id,
-    ops: z.array(z.object({
-      user: z.string().check(z.maxLength(64)), device: z.string().check(z.maxLength(64)), clientReactId: Text(64), reactKey: z.nullable(z.string().check(z.maxLength(64))),
-      op: z.enum(['add', 'clear']), effect: z.optional(z.literal('big')), rev: Rev,
-    })).check(z.maxLength(1000)),
-  }),
-  z.object({
-    type: z.literal('state'), convId: Id, serverId: Id, unread: z.boolean(), rev: Id, reactKey: z.optional(Text(64)), effect: z.optional(z.literal('big')), from: z.optional(Text(64)),
-  }),
   z.object({ type: z.literal('caughtUp') }),
   z.object({ type: z.literal('messageAcked'), clientMsgId: Text(64), serverId: Id }),
   z.object({
@@ -69,7 +59,6 @@ const WorkerAction = z.discriminatedUnion('type', [
     visible: z.record(z.string().check(z.regex(/^[1-9][0-9]{0,15}$/)), z.array(Id).check(z.maxLength(MAX_REACT_VIEW_MSGS))),
   }),
   z.object({ type: z.literal('reactPull') }),
-  z.object({ type: z.literal('reactRead'), convId: Id, items: z.optional(z.array(z.object({ serverId: Id, rev: Id })).check(z.minLength(1), z.maxLength(REACT_SEEN_MAX))) }),
   z.object({ type: z.literal('markReactionPlayed'), convId: Id, seq: Id, rev: Id }),
   // v1/5 custom reacts: the size and type are the Worker's to check (and refuse with a reason row), like sendFile.
   z.object({

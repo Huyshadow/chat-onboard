@@ -490,13 +490,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     } else if (message.type === 'uploadProgress') {
       post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
     } else if (message.type === 'reactEvent') {
-      // v1/4: the Page's lane hears it. A saved set also marks its message for the delta that follows the engine's `changed`.
-      // A pull that stored newer reactions marks its messages the same way: they are older than the page's head.
-      if (message.event.type === 'saved') {
-        const set = h.reactDirty.get(message.event.convId) ?? new Set<number>();
-        set.add(message.event.serverId);
-        h.reactDirty.set(message.event.convId, set);
-      } else if (message.event.type === 'reactsApplied') {
+      // v1/4: the Page's lane hears it. A pull that stored newer reactions marks its messages for the delta that follows
+      // the engine's `changed`: they are older than the page's head.
+      if (message.event.type === 'reactsApplied') {
         for (const a of message.event.applied) {
           const set = h.reactDirty.get(a.conv) ?? new Set<number>();
           set.add(a.serverId);
@@ -786,9 +782,6 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         reply(true);
       } else if (action.type === 'reactPull') {
         await application.execute({ op: 'reactPull' });
-        reply(true);
-      } else if (action.type === 'reactRead') {
-        await application.execute({ op: 'reactRead', convId: action.convId, ...(action.items && { items: action.items }) });
         reply(true);
       } else if (action.type === 'markReactionPlayed') {
         const result = await application.execute({ op: 'markReactionPlayed', convId: action.convId, seq: action.seq, rev: action.rev });

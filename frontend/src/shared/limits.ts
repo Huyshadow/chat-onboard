@@ -55,11 +55,6 @@ export const REACT_BACKOFF_MAX_MS = 30_000;
 export const REACT_PULL_DEBOUNCE_MS = 300;
 /** The sender lane waits this long for the priority pull of a reconnect or app start; after it the resend goes out and the pull finishes on its own. */
 export const REACT_PULL_TIMEOUT_MS = 5_000;
-/**
- * My local "seen" marker of a message's reactions (no frame goes out any more: REACT_READ is gone). It stays until the
- * read UI is removed; this is only the bound of its IPC request.
- */
-export const REACT_SEEN_MAX = 50;
 /** Pull limits (plan: <= 20 chats per call, <= 200 messages per chat in a request). */
 export const REACT_PULL_MAX_CHATS = 20;
 export const REACT_PULL_MAX_MSGS = 200;

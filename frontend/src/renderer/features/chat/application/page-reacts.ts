@@ -5,7 +5,6 @@
 
 import type { ChatViewReacts, ReactEvent, ReactOpWire, ReactView } from '@shared/domain/chat-view';
 import { createPendingReacts, pendingReactsKey, type PendingReacts, type PendingReactsStorage } from './pending-reacts';
-import { createReactAttention, type ReactAttention, type UnreadReaction } from './react-attention';
 import { createReactLane, type OverlayEntry, type ReactLane } from './react-lane';
 
 /** Where a tap goes: a sent message by its server_id, my own by its client_msg_id too (it keeps it after the ACK). */
@@ -30,12 +29,6 @@ export interface PageReactsDeps {
   random?(): number;
   /** The author's pill played an unplayed tap through `rev`: the device keeps it (spec 5.6). */
   markPlayed?(convId: number, serverId: number, rev: number): void;
-  /** My local seen marker of the reactions of my messages (C5 → C6, Mark all read: `items` absent): the chat process writes it; no frame goes out. */
-  read?(convId: number, items?: { serverId: number; rev: number }[]): void;
-  /** C3 (spec 6.6): shows a notification when the platform allows it; false when not (the message stays unread, C2). Absent: never. */
-  notify?(n: UnreadReaction): boolean;
-  /** The window is visible and focused (C4 needs it). Absent: always active. */
-  windowActive?(): boolean;
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
   newId(): string;
@@ -61,10 +54,6 @@ export interface PageReacts {
   observe(messages: readonly MessageRef[]): void;
   /** The database set (null: none stored) of a message, at `dbRev`, with the lane's overlay and marks on top. */
   view(m: MessageRef, db: ChatViewReacts | undefined, dbRev: number | undefined): ChatViewReacts | undefined;
-  /** The receiver's side (C2–C6): notify, seen, play once, read, Mark all read. */
-  readonly attention: ReactAttention;
-  /** A tapped notification asks to show this chat on a message. */
-  subscribeOpen(listener: (convId: number, serverId: number) => void): () => void;
   /** The chat the window shows and the messages in view (null: the chat closed). The receiver pulls these (stale ones too). */
   viewing(convId: number, serverIds: readonly number[] | null): void;
   /** The pill played the unplayed tap through `rev`. */
@@ -127,19 +116,6 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
     shownSent = key;
     d.view(view);
   };
-  const openers = new Set<(convId: number, serverId: number) => void>();
-  // The receiver (spec 6.6): what the chat process says about the reactions of my messages, and what the Page does about it.
-  const attention = createReactAttention({
-    now: d.now,
-    notify: (n) => d.notify?.(n) ?? false,
-    windowActive: () => d.windowActive?.() ?? true,
-    sendRead: (convId, items) => d.read?.(convId, items),
-    markPlayed: (convId, serverId, rev) => d.markPlayed?.(convId, serverId, rev),
-    // Read elsewhere, removed or Mark all read: the animation this Page was holding for it never plays.
-    dropPlay: (convId, serverId) => { if (unplayed.delete(revKey(convId, serverId))) notify(convId); },
-    openChat: (convId, serverId) => { for (const l of [...openers]) l(convId, serverId); },
-    changed: (convId) => notify(convId),
-  });
   let who: { user: string; device: string } | null = null;
   let pending: PendingReacts | null = null;
   let lane: ReactLane | null = null;
@@ -206,7 +182,6 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
         playedRevs.clear();
         shown.clear();
         shownSent = '';
-        attention.clear();
         mineByMsg.clear();
       }
       if (next) startLane(next);
@@ -236,17 +211,6 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
           void done;
           return;
         }
-        case 'saved': {
-          // Another member's newest add is what my pill plays (spec 5.6); my own taps and clears are not played.
-          const mineBy = who?.user;
-          for (const op of e.ops) {
-            if (op.user === mineBy || op.op !== 'add' || op.reactKey === null) continue;
-            const k = revKey(e.convId, e.serverId);
-            if (op.rev > (unplayed.get(k)?.rev ?? 0)) unplayed.set(k, { reactKey: op.reactKey, rev: op.rev, ...(op.effect && { effect: op.effect }) });
-          }
-          notify(e.convId);
-          return;
-        }
         case 'reactsApplied': {
           // R5 / R6: a pull stored newer states. An emoji that went up plays once, at the newest rev, when that rev was not played yet;
           // a clear (nothing added) or an older rev never plays. The SIGNAL's big effect rides along (D4).
@@ -259,10 +223,6 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
           for (const conv of new Set(e.applied.map((a) => a.conv))) notify(conv);
           return;
         }
-        case 'state':
-          // The store's diff said what this saved set means for my message (G13): C2 unread, or not (C6, removed, my own).
-          attention.state(e);
-          return;
         case 'caughtUp':
           // A getDifference loop ended: the engine is online. A window opened late learns it here.
           if (!up) {
@@ -305,22 +265,13 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       const entries = lane?.overlay(m.convId, m.seq, clientId) ?? [];
       const sending = lane?.sendingMark(m.convId, m.seq, clientId) ?? false;
       const play = m.seq === null ? undefined : unplayed.get(revKey(m.convId, m.seq));
-      const unreadRev = m.seq === null ? null : attention.unreadRev(m.convId, m.seq);
       if (!db && entries.length === 0 && !sending && !play) return undefined;
       const rows = who && entries.length > 0 ? withOverlay(db?.rows ?? [], who.user, entries) : (db?.rows ?? []);
       return {
         rows, pending: entries.length > 0, failed: false,
         ...(sending && { sending: true }),
         ...(play && { unplayed: play }),
-        ...(unreadRev !== null && { unread: { rev: unreadRev } }),
       };
-    },
-
-    attention,
-
-    subscribeOpen(listener) {
-      openers.add(listener);
-      return () => { openers.delete(listener); };
     },
 
     viewing(convId, serverIds) {
@@ -352,9 +303,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
 
     dispose() {
       stopLane();
-      attention.clear();
       listeners.clear();
-      openers.clear();
     },
   };
 }

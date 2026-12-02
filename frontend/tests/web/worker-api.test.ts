@@ -340,7 +340,7 @@ describe('worker chat api: reacts', () => {
     const stop = api.onReact((e) => seen.push(e));
     const events: ReactEvent[] = [
       { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 2, rev: 4, counts: { heart: 1 }, mine: ['heart'] }] }, applied: [{ msg: 2, applied: true }] },
-      { type: 'saved', convId: 1, serverId: 2, rev: 4, ops: [{ user: 'bob', device: 'd', clientReactId: 'r1', reactKey: 'heart', op: 'add', rev: 4 }] },
+      { type: 'reactsApplied', applied: [{ conv: 1, serverId: 2, rev: 4, added: ['heart'] }] },
       { type: 'caughtUp' },
       { type: 'messageAcked', clientMsgId: '1700000000001', serverId: 5 },
     ];
@@ -408,7 +408,7 @@ describe('web worker and desktop IPC carry the same messages (v1/4)', () => {
     { type: 'ack', ack: { conv: 1, ids: ['r1', 'r2'], status: 'OK', msgs: [{ msg: 2, rev: 4, counts: { heart: 1 }, mine: ['heart'] }], rejected: [{ client_react_id: 'r2', code: 'unknown_message' }] } },
     { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 500 } },
     { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'RETRY' } },
-    { type: 'saved', convId: 1, serverId: 2, rev: 4, ops: [{ user: 'bob', device: 'd', clientReactId: 'r1', reactKey: 'heart', op: 'add', effect: 'big', rev: 4 }] },
+    { type: 'reactsApplied', applied: [{ conv: 1, serverId: 2, rev: 4, added: ['heart'], effect: 'big' }, { conv: 1, serverId: 3, rev: 2, added: [] }] },
     { type: 'caughtUp' },
     { type: 'messageAcked', clientMsgId: 'c1', serverId: 9 },
   ];

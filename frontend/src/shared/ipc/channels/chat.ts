@@ -1,14 +1,11 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, REACT_SEEN_MAX } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS } from '@shared/limits';
 import type { ReactEvent } from '@shared/domain/chat-domain';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
 export { CHAT_PAGE, MAX_CHAT_BODY };
-
-/** Taps one `saved` event may name: a page of getDifference holds at most this many updates of one message. */
-const MAX_REACT_OPS = 1_000;
 
 export const ChatUser = ChatName;
 
@@ -411,17 +408,6 @@ export const ReactEventWire = z.discriminatedUnion('type', [
     // Per message of an OK ack: its state was newer than the store's (false: a newer pull already held it).
     applied: z.array(z.object({ msg: z.number().int().positive(), applied: z.boolean() }).strict()).optional(),
   }).strict(),
-  z.object({
-    type: z.literal('saved'), convId: ConvId, serverId: z.number().int().positive(), rev: z.number().int().positive(),
-    ops: z.array(z.object({
-      user: z.string().max(64), device: z.string().max(64), clientReactId: z.string().min(1).max(64), reactKey: z.string().max(64).nullable(),
-      op: z.enum(['add', 'clear']), effect: z.literal('big').optional(), rev: z.number().int().nonnegative(),
-    }).strict()).max(MAX_REACT_OPS),
-  }).strict(),
-  z.object({
-    type: z.literal('state'), convId: ConvId, serverId: z.number().int().positive(), unread: z.boolean(), rev: z.number().int().positive(),
-    reactKey: z.string().min(1).max(64).optional(), effect: z.literal('big').optional(), from: z.string().min(1).max(64).optional(),
-  }).strict(),
   z.object({ type: z.literal('caughtUp') }).strict(),
   z.object({ type: z.literal('messageAcked'), clientMsgId: ClientMsgId.min(1), serverId: z.number().int().positive() }).strict(),
   z.object({
@@ -432,23 +418,6 @@ export const ReactEventWire = z.discriminatedUnion('type', [
     }).strict()).max(MAX_REACT_APPLIED),
   }).strict(),
 ]) satisfies z.ZodType<ReactEvent>;
-
-/**
- * My local "seen" marker of the reactions of my messages (spec 6.6 C5 → C6, and Mark all read: C2 → C6): the chat process
- * writes `reaction_seen_rev` at once. Since v10 no frame goes out (REACT_READ is reserved). `items` absent: every message of the
- * chat with a reaction not read yet. `read` is how many it took.
- */
-export const chatReactRead = defineChannel({
-  name: CHANNELS.chatReactRead,
-  request: z.object({
-    convId: ConvId,
-    items: z.array(z.object({ serverId: z.number().int().positive(), rev: z.number().int().positive() }).strict()).min(1).max(REACT_SEEN_MAX).optional(),
-  }).strict(),
-  response: z.object({ read: z.number().int().nonnegative() }).strict(),
-  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
-  timeoutMs: 3_000,
-  log: ['convId'],
-});
 
 /** The pill of my message was seen and its unplayed tap played through `rev` (spec 5.6): it never plays again. */
 export const chatMarkReactionPlayed = defineChannel({

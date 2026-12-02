@@ -4,8 +4,6 @@ import type { ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
 import type { PageReacts } from '../features/chat/application/page-reacts';
 import { CustomReactControls } from '../features/chat/presentation/components/CustomReactControls';
-import { MarkReactionsRead } from '../features/chat/presentation/components/MarkReactionsRead';
-import { useReactAttention } from '../features/chat/presentation/hooks/useReactAttention';
 import type { CustomReactSubmit } from '../features/chat/presentation/components/CustomReactDialog';
 import { ReactStillUrl } from '../features/chat/presentation/components/ReactIcon';
 import { ComposerView } from '../features/chat/presentation/components/thread/ComposerView';
@@ -45,8 +43,6 @@ interface BrowserThreadProps {
   onBack(): void;
   /** Unread messages in the other conversations, badged on Back. */
   backUnread?: number | undefined;
-  /** v1/5 (R8): my messages of this chat with a reaction not read yet (the list's badge). */
-  reactUnread?: number | undefined;
   /** "Load older" (G7), as on the desktop: shown while the chat may have older rows. */
   older?: { has: boolean; load(beforeShow: () => void): Promise<void> } | undefined;
   /** v1/4: the page's reaction lane; without it rows draw the database set and offer no picker. */
@@ -63,8 +59,7 @@ function download(mediaId: string, name: string) {
   link.click();
 }
 
-export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, reactUnread = 0, older, reacts }: BrowserThreadProps) {
-  useReactAttention(reacts, selected);
+export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older, reacts }: BrowserThreadProps) {
   const { title, kind, memberCount, presence } = conversation;
   const { draft, setDraft, act, sendFile } = controls;
   const input = useRef<HTMLInputElement>(null);
@@ -116,7 +111,6 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
       react: (target, reactKey, effect) => void reacts.tap(target, { reactKey, op: 'add', ...(effect && { effect }) }),
       clearReacts: (target) => void reacts.tap(target, { reactKey: null, op: 'clear' }),
       markReactionPlayed: (convId, seq, rev) => reacts.played(convId, seq, rev),
-      reactSeen: (convId, seq) => void reacts.attention.seen(convId, seq),
     }),
     save: download,
     mediaUrl: webMediaUrl,
@@ -144,9 +138,6 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   return (
     <section className="chat-conv" aria-label="Conversation">
       <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
-      {reacts && Math.max(reactUnread, reacts.attention.count(selected)) > 0 && (
-        <MarkReactionsRead count={Math.max(reactUnread, reacts.attention.count(selected))} onClick={() => reacts.attention.markAllRead(selected)} />
-      )}
       <ReactStillUrl.Provider value={reactStillUrls.url}>
         <CustomReactControls key={snapshot.user} me={snapshot.user} catalogue={snapshot.reacts} uploads={snapshot.reactUploads}
           submit={submitReact} dismiss={dismissReact} remove={deleteReact}>
