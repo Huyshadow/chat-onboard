@@ -14,7 +14,9 @@ import (
 	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/auth"
 	"github.com/huydang/backend/internal/platform/httpx"
+	"github.com/huydang/backend/internal/platform/observability"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
+	"github.com/huydang/backend/internal/platform/observability/trace"
 )
 
 // ReactsConfig is what the catalogue handler needs.
@@ -111,7 +113,8 @@ const maxPullBody = 1 << 20
 // handlePull serves POST /reacts/pull (spec §3, proto/reacts.go). 400 for a malformed body or a request
 // over a limit (chats, snapshot chats, msgs, max); 503 retry when a read fails. Otherwise 200 with the
 // one response shape: per chat its msgs, or a LOG_EXPIRED / FORBIDDEN status. Each pull that reaches the
-// handler counts in react_pulls by status, its response bytes in react_pull_bytes and its time in react_pull_ms.
+// handler counts in react_pulls by status, its response bytes in react_pull_bytes and its time in react_pull_ms,
+// and leaves one react.pull line (info when not OK, debug when OK) with the user as user_hash.
 func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 	a, ok := h.caller(w, r)
 	if !ok {
@@ -120,12 +123,25 @@ func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	cw := &countingWriter{ResponseWriter: w}
 	status := proto.ReactPullOK
+	var in proto.ReactPullRequest
+	answered := 0 // messages the answer carries
 	defer func() {
+		took := time.Since(start)
 		metrics.ReactPulls.Add(status, 1)
 		metrics.ReactPullBytes.Add(cw.n)
-		metrics.ReactPullLatency.Observe(time.Since(start))
+		metrics.ReactPullLatency.Observe(took)
+		level := slog.LevelDebug
+		if status != proto.ReactPullOK {
+			level = slog.LevelInfo
+		}
+		asked := 0
+		for _, c := range in.Chats {
+			asked += len(c.Msgs)
+		}
+		slog.Log(r.Context(), level, "react.pull", "trace_id", trace.ID(trace.From(r.Context())),
+			"user_hash", observability.UserHash(a.User), "msgs_asked", asked, "msgs_answered", answered,
+			"bytes", cw.n, "status", status, "ms", took.Milliseconds())
 	}()
-	var in proto.ReactPullRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPullBody)).Decode(&in) != nil ||
 		(in.MaxBytes != 0 && (in.MaxBytes < 1024 || in.MaxBytes > 4096)) {
 		status = proto.CodeBadRequest
@@ -142,6 +158,9 @@ func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := pullToContract(res)
+	for _, c := range out.Chats {
+		answered += len(c.Msgs)
+	}
 	if in.MaxBytes == 0 {
 		httpx.WriteJSON(cw, http.StatusOK, out)
 		return
@@ -150,8 +169,25 @@ func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 	if oversized {
 		w.Header().Set("X-Chat-React-Oversized", "1")
 	}
+	// A byte-limited page may carry fewer messages than the use case read; msgs_answered is what the page carries.
+	if paged := pageMsgs(body); paged >= 0 {
+		answered = paged
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = cw.Write(body)
+}
+
+// pageMsgs counts the messages in an encoded pull page, or -1 when the body does not decode.
+func pageMsgs(body []byte) int {
+	var page proto.ReactPullResponse
+	if json.Unmarshal(body, &page) != nil {
+		return -1
+	}
+	n := 0
+	for _, c := range page.Chats {
+		n += len(c.Msgs)
+	}
+	return n
 }
 
 // pullErrStatus names a failed pull for react_pulls: the error code the client sees.

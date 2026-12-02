@@ -1,15 +1,19 @@
 package chat
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/httpx"
+	"github.com/huydang/backend/internal/platform/observability/trace"
 )
 
 // handleReactBatch implements REACT → REACT_ACK_BATCH (v10, spec §3). Any core may take it: each message
@@ -22,6 +26,9 @@ import (
 //     (over_budget_ms) and some op is new. Nothing was written.
 //   - 200 REACT_ACK_BATCH{status: OK}: one state per message (rev, counts, mine) and the rejected ops.
 //     A resend of an applied batch gets the messages' current state, also when over budget.
+//
+// Every batch that reaches the use case leaves one react.applied line (logReactApplied), keyed by the trace
+// id withTrace restored from the CS's traceparent header, so it joins the CS's react.batch line.
 func (rt *Handler) handleReactBatch(w http.ResponseWriter, r *http.Request) {
 	user, device, ok := identity(r)
 	var in proto.ReactBatchMsg
@@ -35,17 +42,41 @@ func (rt *Handler) handleReactBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := reaction.Actor{User: user, Device: device}
+	dbStart := time.Now()
 	res, err := rt.cfg.Frames.ApplyBatch(r.Context(), actor, in.Conv, items, time.Duration(in.OverBudgetMs)*time.Millisecond)
+	dbMs := time.Since(dbStart).Milliseconds()
 	switch {
 	case errors.Is(err, appreaction.ErrBadRequest):
+		logReactApplied(r.Context(), in, appreaction.BatchResult{Status: proto.CodeBadRequest}, dbMs)
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	case err != nil:
 		slog.Error("react batch failed", "conv", in.Conv, "err", err)
+		logReactApplied(r.Context(), in, appreaction.BatchResult{Status: appreaction.StatusRetry}, dbMs)
 		writeJSON(w, http.StatusOK, proto.ReactAckBatchMsg{Conv: in.Conv, IDs: reactIDs(in.Ops), Status: proto.ReactStatusRetry})
 		return
 	}
+	logReactApplied(r.Context(), in, res, dbMs)
 	writeJSON(w, http.StatusOK, ReactAckBatchToContract(in.Conv, in.Ops, res))
+}
+
+// logReactApplied writes the react.applied summary line of one batch (keys fixed: Loki queries and the
+// observation collector parse them): its size, the status, each message's new rev as msg:rev (the join key
+// with the ACK, the SIGNAL item and the pull), how many ops were rejected, how many signal items went to the
+// scheduler, the commit time the ACK carries and the time spent in the use case. A batch that was not OK is
+// info, an OK one is debug (CHAT_LOG=debug). No user, no emoji, no text.
+func logReactApplied(ctx context.Context, in proto.ReactBatchMsg, res appreaction.BatchResult, dbMs int64) {
+	level := slog.LevelDebug
+	if res.Status != appreaction.StatusOK {
+		level = slog.LevelInfo
+	}
+	msgs := make([]string, len(res.Msgs))
+	for i, m := range res.Msgs {
+		msgs[i] = fmt.Sprintf("%d:%d", m.Msg, m.Rev)
+	}
+	slog.Log(ctx, level, "react.applied", "trace_id", trace.ID(trace.From(ctx)), "conv", in.Conv,
+		"batch_n", len(in.Ops), "status", res.Status, "msgs", strings.Join(msgs, ","), "rejected", len(res.Rejected),
+		"signals_enqueued", len(res.Signals), "server_ts", res.ServerTs, "db_ms", dbMs)
 }
 
 // reactOpsToDomain maps the wire ops to domain items; false when an op is neither add nor clear.

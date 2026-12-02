@@ -38,6 +38,9 @@ case ${1:-all} in
     fi
     export CHAT_PG="$(live_pg chat_ui_test)"
     export CHAT_REDIS_DB=4
+    # debug level so the OK react.batch / react.applied / react.pull lines reach .run/live/ui-*.log: the
+    # reaction observability harness joins them by trace id (grep <trace-id> .run/live/*.log).
+    export CHAT_LOG=debug
     "$APP/.run/live/chat" migrate
     # Membership alone does not list an empty conversation in INBOX. Match the UI
     # fixture's initial Conversation 1 without inserting a synthetic chat message.

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -625,7 +626,8 @@ func (s *Server) sendBatch(ctx context.Context, sess *session, body []byte) {
 //
 // Observability: every answer counts in react_acks by status and in react_ack_ms (read → ACK queued); a
 // RATE_LIMITED also counts in react_rate_limited by who limited (device bucket, account window, or the
-// core itself), and in rate_limited as before, which `chat slo` reads.
+// core itself), and in rate_limited as before, which `chat slo` reads. Each batch also leaves one
+// react.batch line (logReactBatch) keyed by the trace id the core gets in the traceparent header.
 func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
 	start := time.Now()
 	ctx = trace.With(ctx, trace.New())
@@ -652,40 +654,71 @@ func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
 			over, bucket = wait, "account"
 		}
 	}
-	answered := func(status string) {
+	var coreMs int64
+	// answered is the one exit of a batch that got a verdict: the counters, then the summary line.
+	// retryAfter is the wait the ACK carries; limitedBy is who limited it ("" when nobody did).
+	answered := func(status string, retryAfter int64, limitedBy string) {
 		metrics.ReactAcks.Add(status, 1)
 		metrics.ReactAckLatency.Observe(time.Since(start))
+		logReactBatch(ctx, in, status, limitedBy, retryAfter, coreMs, time.Since(start))
 	}
 	if over > 0 {
 		in.OverBudgetMs = max(1, over.Milliseconds())
 	}
 	var reply proto.ReactAckBatchMsg
-	if err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/react_batch", &in, &reply); err != nil {
+	callStart := time.Now()
+	err := s.cfg.Core.Call(ctx, sess.user, sess.device, "/react_batch", &in, &reply)
+	coreMs = time.Since(callStart).Milliseconds()
+	if err != nil {
 		var ce *corehttp.CallError
 		switch {
 		case over > 0:
 			s.reactRateLimited(sess, in, over)
 			metrics.ReactRateLimited.Add(bucket, 1)
-			answered(proto.ReactStatusRateLimited)
+			answered(proto.ReactStatusRateLimited, max(1, over.Milliseconds()), bucket)
 		case errors.As(err, &ce) && finalBatchCodes[ce.Code]:
 			sess.enqueue(proto.Error, proto.ErrorMsg{Code: ce.Code})
-			answered("error")
+			answered("error", 0, "")
 		default:
 			sess.enqueue(proto.ReactAckBatch, proto.ReactAckBatchMsg{Conv: in.Conv, IDs: reactOpIDs(in), Status: proto.ReactStatusRetry})
-			answered(proto.ReactStatusRetry)
+			answered(proto.ReactStatusRetry, 0, "")
 		}
 		return
 	}
+	limitedBy := ""
 	if reply.Status == proto.ReactStatusRateLimited {
 		metrics.RateLimited.Add(1)
 		metrics.ReactRateLimited.Add(bucket, 1)
+		limitedBy = bucket
 	}
 	reply.Conv = in.Conv
 	if reply.IDs == nil {
 		reply.IDs = reactOpIDs(in)
 	}
 	sess.enqueue(proto.ReactAckBatch, reply)
-	answered(reply.Status)
+	answered(reply.Status, reply.RetryAfterMs, limitedBy)
+}
+
+// maxLoggedOps bounds the ops a react.batch line lists: a tap storm is one line, not a page.
+const maxLoggedOps = 20
+
+// logReactBatch writes the react.batch summary line of one REACT: the keys are fixed because Loki queries
+// and the observation collector parse them. trace_id is the id the core received in the traceparent header,
+// so `grep <trace-id>` finds this line and the core's react.applied for the same batch. A batch that was
+// not OK (RATE_LIMITED, RETRY, error) is info; an OK one is debug (CHAT_LOG=debug). It names ops by
+// client_react_id only: no user, no emoji, no text.
+func logReactBatch(ctx context.Context, in proto.ReactBatchMsg, status, bucket string, retryAfterMs, coreMs int64, total time.Duration) {
+	level := slog.LevelDebug
+	if status != proto.ReactStatusOK {
+		level = slog.LevelInfo
+	}
+	ids := reactOpIDs(in)
+	if len(ids) > maxLoggedOps {
+		ids = append(ids[:maxLoggedOps:maxLoggedOps], fmt.Sprintf("+%d", len(in.Ops)-maxLoggedOps))
+	}
+	slog.Log(ctx, level, "react.batch", "trace_id", trace.ID(trace.From(ctx)), "conv", in.Conv,
+		"ops", strings.Join(ids, ","), "batch_n", len(in.Ops), "status", status, "bucket", bucket,
+		"retry_after_ms", retryAfterMs, "core_ms", coreMs, "total_ms", total.Milliseconds())
 }
 
 // reactRateLimited answers a whole REACT RATE_LIMITED from the CS (the core could not be asked).
