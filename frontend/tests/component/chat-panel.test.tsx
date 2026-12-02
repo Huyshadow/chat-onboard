@@ -46,7 +46,7 @@ describe('ChatPanel sign-in', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     await waitFor(() => expect(api.chat.login).toHaveBeenCalledWith({ login: 'bob', password: 'pw' }));
     expect((await screen.findByTestId('chat-status')).textContent).toContain('bob');
-    expect(await screen.findByText('No conversations yet.')).toBeTruthy();
+    expect(await screen.findByText('No conversations yet')).toBeTruthy();
   });
 
   it.each([

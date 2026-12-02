@@ -247,10 +247,47 @@
   font-size: var(--text-md);
   text-align: center;
 }
+/* An empty tab: icon, title, hint (and Start a chat on All), centred in the list. */
+.chat-convs .chat-empty {
+  gap: var(--space-2);
+  padding: 64px 40px;
+}
+.chat-convs .chat-empty p {
+  margin: 0;
+}
+.chat-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin-bottom: var(--space-2);
+  border-radius: 50%;
+  background: var(--surface-selected);
+  color: var(--brand);
+}
+.chat-empty-title {
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.chat-empty-hint {
+  max-width: 260px;
+  line-height: 20px;
+}
+/* Not a row: drop the avatar | text | time grid that .chat-convs button gives every row. */
 .chat-convs .chat-empty .chat-empty-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  grid-template-columns: none;
+  grid-template-rows: none;
   width: auto;
-  min-height: 40px;
-  padding: 0 var(--space-4);
+  min-height: 44px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-5);
+  white-space: nowrap;
+  text-align: center;
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--brand);

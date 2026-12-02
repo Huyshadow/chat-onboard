@@ -43,12 +43,12 @@ describe('ConversationRail', () => {
     expect(within(items[1]!).getByRole('button').getAttribute('aria-current')).toBeNull();
   });
 
-  it('shows the loading state for null rows and "No conversations yet." for an empty list', () => {
+  it('shows the loading state for null rows and "No conversations yet" for an empty list', () => {
     const { rerender } = render(<ConversationRail {...props({ rows: null })} />);
     expect(screen.getByText('Loading conversations…')).toBeTruthy();
     rerender(<ConversationRail {...props({ rows: [] })} />);
     expect(screen.queryByText('Loading conversations…')).toBeNull();
-    expect(screen.getByText('No conversations yet.')).toBeTruthy();
+    expect(screen.getByText('No conversations yet')).toBeTruthy();
   });
 
   it('hides the search box when search is null', () => {
@@ -153,11 +153,11 @@ describe('ConversationRail', () => {
   it('with no conversations at all, says so and offers Start a chat', () => {
     const onNew = vi.fn();
     render(<ConversationRail {...props({ rows: [], onNew })} />);
-    expect(screen.getByText('No conversations yet.')).toBeTruthy();
+    expect(screen.getByText('No conversations yet')).toBeTruthy();
     fireEvent.click(nav().getByRole('button', { name: 'Start a chat' }));
     expect(onNew).toHaveBeenCalledTimes(1);
     fireEvent.click(tab('Unread'));
-    expect(screen.getByText('No conversations yet.')).toBeTruthy();
+    expect(screen.getByText('No conversations yet')).toBeTruthy();
   });
 
   it('draws no Start a chat button while loading or when rows exist', () => {
@@ -171,10 +171,12 @@ describe('ConversationRail', () => {
     render(<ConversationRail {...props({ rows: [row(1, { title: 'Bob', kind: 'direct' })] })} />);
     fireEvent.click(tab('Unread'));
     expect(screen.getByText('No unread conversations')).toBeTruthy();
-    expect(screen.queryByText('No conversations yet.')).toBeNull();
+    expect(screen.getByText('You are all caught up.')).toBeTruthy();
+    expect(screen.queryByText('No conversations yet')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Start a chat' })).toBeNull();
     fireEvent.click(tab('Groups'));
     expect(screen.getByText('No groups yet')).toBeTruthy();
+    expect(screen.getByText('Start a chat with two or more people to make a group.')).toBeTruthy();
     expect(nav().queryAllByRole('listitem').some((li) => li.querySelector('.chat-conv-title'))).toBe(false);
   });
 

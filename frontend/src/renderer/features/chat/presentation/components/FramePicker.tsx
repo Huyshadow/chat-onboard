@@ -267,6 +267,8 @@ interface ReactPickerProps {
 const LONG_PRESS_MS = REACT_LONG_PRESS_MS;
 /** How long the bar plays out after a long press before it closes; matches `chat-frame-out` in thread.css. */
 const CLOSE_MS = 220;
+/** Room a react's name needs above the bar (thread.css: the label sits 34 px above its react). */
+const TIP_ROOM = 34;
 
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
@@ -385,16 +387,23 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   // The full panel opens upward, where the bar was, so the pointer that pressed the chevron is already on it (below, reaching it would
   // cross the next message, whose hover opens its own bar and closes this one). With less room above than the panel is tall, and more
   // below, it opens downward instead; the thread's scroll box clips it at the composer, so room below counts only up to there.
+  // The bar's react names show above each react; on the top message the scroll box clips them there, so they show below (tipBelow).
   const menu = useRef<HTMLSpanElement>(null);
   const [flip, setFlip] = useState(false);
+  const [tipBelow, setTipBelow] = useState(false);
   useLayoutEffect(() => {
     const panel = menu.current;
     const bubble = panel?.offsetParent;
-    if (!open || !wide || !panel || !(bubble instanceof HTMLElement)) { setFlip(false); return; }
+    if (!open || !panel || !(bubble instanceof HTMLElement)) { setFlip(false); setTipBelow(false); return; }
     let box: HTMLElement | null = panel.parentElement;
     while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
     if (!box) return;
     const room = box.getBoundingClientRect();
+    if (!wide) {
+      setFlip(false);
+      setTipBelow(panel.getBoundingClientRect().top - room.top < TIP_ROOM);
+      return;
+    }
     const at = bubble.getBoundingClientRect();
     const above = at.top + 8 - room.top;
     const below = room.bottom - (at.bottom + 22);
@@ -415,7 +424,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
         </svg>}
       </button>
       {open && (
-        <span ref={menu} role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-flip={flip || undefined} data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
+        <span ref={menu} role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-flip={flip || undefined} data-tip-below={(!wide && tipBelow) || undefined} data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
           data-wide={wide || undefined} data-manage={(wide && manage) || undefined}>
           {wide && (
             <span className="chat-frame-head">

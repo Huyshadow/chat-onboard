@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
 import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from '../utils/rail-rows';
 import { LoadingState } from './LoadingState';
@@ -32,10 +32,45 @@ const TABS: { id: RailTab; label: string }[] = [
   { id: 'groups', label: 'Groups' },
 ];
 
-const EMPTY_TAB: Record<Exclude<RailTab, 'all'>, string> = {
-  unread: 'No unread conversations',
-  groups: 'No groups yet',
+/** What an empty list says, per tab: an icon, a title and a hint. All also offers Start a chat. */
+const EMPTY: Record<RailTab, { title: string; hint: string; icon: ReactNode }> = {
+  all: {
+    title: 'No conversations yet',
+    hint: 'Find a friend by name or account and say hi.',
+    icon: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.8A8 8 0 1 1 21 12zM8.5 12h.01M12 12h.01M15.5 12h.01" />,
+  },
+  unread: {
+    title: 'No unread conversations',
+    hint: 'You are all caught up.',
+    icon: <><circle cx="12" cy="12" r="9" /><path d="m8 12.5 2.7 2.7L16 9.8" /></>,
+  },
+  groups: {
+    title: 'No groups yet',
+    hint: 'Start a chat with two or more people to make a group.',
+    icon: <><circle cx="9" cy="8.5" r="3.2" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17.5 14a5.5 5.5 0 0 1 3 5" /></>,
+  },
 };
+
+function EmptyList({ tab, onNew }: { tab: RailTab; onNew?: () => void }) {
+  const { title, hint, icon } = EMPTY[tab];
+  return (
+    <li className="chat-empty" data-tab={tab}>
+      <span className="chat-empty-icon">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
+      </span>
+      <p className="chat-empty-title">{title}</p>
+      <p className="chat-empty-hint">{hint}</p>
+      {onNew && (
+        <button type="button" className="chat-empty-action" onClick={onNew}>
+          <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M10 4v12M4 10h12" />
+          </svg>
+          Start a chat
+        </button>
+      )}
+    </li>
+  );
+}
 
 /** The conversation list both apps draw: a search box with New chat, the All / Unread / Groups tabs, then the rows or the search hits. */
 export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, presence }: ConversationRailProps) {
@@ -84,13 +119,8 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
       ) : (
         <ul className="chat-convs">
           {rows === null && <li><LoadingState label="Loading conversations…" rows={3} /></li>}
-          {rows?.length === 0 && (
-            <li className="chat-empty">
-              <p>No conversations yet.</p>
-              <button type="button" className="chat-empty-action" onClick={onNew}>Start a chat</button>
-            </li>
-          )}
-          {rows !== null && rows.length > 0 && shown?.length === 0 && tab !== 'all' && <li className="chat-empty"><p>{EMPTY_TAB[tab]}</p></li>}
+          {rows?.length === 0 && <EmptyList tab="all" onNew={onNew} />}
+          {rows !== null && rows.length > 0 && shown?.length === 0 && tab !== 'all' && <EmptyList tab={tab} />}
           {shown?.map((c) => (
             <li key={c.convId} data-hue={hueOf(c.convId)} data-unread={c.unread > 0} data-kind={c.kind}>
               <button type="button" aria-current={selected === c.convId ? 'true' : undefined} onClick={() => onSelect(c.convId)}>
