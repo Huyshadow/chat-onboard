@@ -35,7 +35,7 @@ import { sendItemsOf, type SendItem } from './send-batch';
  * page (no `before`) those of its conversation; a too_far snapshot carries none, as in difference.go.
  *
  * v10: REACT {conv, ops} is answered with REACT_ACK_BATCH {conv, ids, status, msgs, rejected?}; with `fanout` the other sockets get a
- * REACT_SIGNAL. Reactions are not in the log and REACT_READ is gone. The react catalogue answers over HTTP as the core
+ * REACT_SIGNAL. Reactions are not in the log and REACT_READ is gone; POST /reacts/pull answers the counts by rev. The react catalogue answers over HTTP as the core
  * does (GET /reacts, GET /reacts/{key}, POST /reacts/custom with per-owner sha256 dedupe and `replaces_key`, DELETE /reacts/{key});
  * a custom react's still is a PNG the fake serves itself at `/media/<still id>`, `stillDelayMs` slows it so a spec can see the placeholder.
  */
@@ -105,10 +105,43 @@ export function fakeServer(
   let httpBase: string | null = null;
   // Reactions: each message's counts per user and react with its rev, the verdicts by (user, device, client_react_id),
   // and the recalled messages.
-  type ReactSet = { rev: number; counts: Map<string, Map<string, number>> };
+  // `at`: when each (user, react) pair was last added, for the pull's `who` and `latest_on_mine`; `changedAt`: when the set last changed (a delta's `since`).
+  type ReactSet = { rev: number; counts: Map<string, Map<string, number>>; at: Map<string, number>; changedAt: number };
   const reactSets = new Map<string, ReactSet>();
   const reactVerdicts = new Map<string, ReactVerdict>();
   const recalled = new Set<string>();
+  /** POST /reacts/pull as the core answers it (spec §3): by rev for the named messages, a delta for `since`, a snapshot for mode `snapshot`. */
+  type PullBody = { queue?: string; mode?: string; chats: { conv: number; active?: boolean; since?: string; max?: number; msgs?: { msg: number; rev: number }[] }[] };
+  const reactPulls: { user: string; device: string; body: PullBody }[] = [];
+  const pullState = (user: string, conv: number, msg: number) => {
+    const set = reactSets.get(`${conv}/${msg}`);
+    if (!set) return null;
+    const counts: Record<string, number> = {};
+    for (const byKey of set.counts.values()) for (const [k, n] of byKey) counts[k] = (counts[k] ?? 0) + n;
+    const author = (history.get(conv) ?? []).find((m) => m.seq === msg)?.sender ?? 'alice';
+    // `who` (every reaction with its time) only on my own messages.
+    const who = author === user
+      ? [...set.at].flatMap(([key, at]) => {
+          const [u, emoji] = key.split('\0') as [string, string];
+          return (set.counts.get(u)?.has(emoji) ? [{ user: u, emoji, reacted_at: new Date(at).toISOString() }] : []);
+        })
+      : undefined;
+    return { author, state: { msg, rev: set.rev, counts, mine: [...(set.counts.get(user)?.keys() ?? [])].sort(), ...(who && { who }) }, at: Math.max(0, ...[...set.at.values()]) };
+  };
+  const pullAnswer = (user: string, body: PullBody) => ({
+    status: 'OK',
+    synced_at: new Date().toISOString(),
+    chats: body.chats.map((c) => {
+      const known = new Map((c.msgs ?? []).map((m) => [m.msg, m.rev]));
+      const since = c.since ? Date.parse(c.since) : null;
+      const candidates = body.mode === 'snapshot'
+        ? (history.get(c.conv) ?? []).map((m) => m.seq).slice(-(c.max ?? 200))
+        : [...new Set([...known.keys(), ...[...reactSets].filter(([k, s]) => k.startsWith(`${c.conv}/`) && since !== null && s.changedAt >= since).map(([k]) => Number(k.split('/')[1]))])];
+      const found = candidates.flatMap((msg) => { const p = pullState(user, c.conv, msg); return p && p.state.rev > (known.get(msg) ?? 0) ? [p] : []; });
+      const mineNewest = found.filter((p) => p.author === user).flatMap((p) => (p.state.who ?? []).filter((w) => w.user !== user)).sort((a, b) => (a.reacted_at < b.reacted_at ? 1 : -1))[0];
+      return { conv: c.conv, msgs: found.map((p) => p.state), ...(mineNewest && { latest_on_mine: { msg: found.find((p) => p.state.who?.includes(mineNewest))!.state.msg, ...mineNewest } }) };
+    }),
+  });
   const reactRows = (set: ReactSet) =>
     [...set.counts].flatMap(([user_id, byKey]) => [...byKey].map(([react_key, count]) => ({ user_id, react_key, count: String(count) })));
   const wire = (conv: number, m: FakeMessage, ts = m.ts ?? m.seq) => ({
@@ -301,6 +334,15 @@ export function fakeServer(
       }
       return json(res, 404, { error: 'not_found' });
     }
+    if (req.method === 'POST' && url.pathname === '/reacts/pull') {
+      if (!user || !device) return json(res, 401, { error: 'no identity' });
+      void readBody(req).then((raw) => {
+        const body = JSON.parse(raw) as PullBody;
+        reactPulls.push({ user, device, body });
+        return json(res, 200, pullAnswer(user, body));
+      });
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/difference') {
       if (!user || !device) return json(res, 401, { error: 'no identity' });
       const pts = Number(url.searchParams.get('pts'));
@@ -416,14 +458,17 @@ export function fakeServer(
             }
             const mk = `${conv}/${item.msg}`;
             const stored = (history.get(conv) ?? []).some((m) => m.seq === item.msg);
-            const set = reactSets.get(mk) ?? { rev: 0, counts: new Map() };
+            const set = reactSets.get(mk) ?? { rev: 0, counts: new Map(), at: new Map(), changedAt: 0 };
             const mine = set.counts.get(actor.user) ?? new Map<string, number>();
             let verdict: ReactVerdict = {};
             if (!stored || recalled.has(mk)) verdict = { rejected: { client_react_id: item.client_react_id, code: 'unknown_message' } };
             else if (item.op === 'add' && !item.emoji) verdict = { rejected: { client_react_id: item.client_react_id, code: 'unknown_react' } };
             else {
               const before = JSON.stringify([...mine]);
-              if (item.op === 'add') mine.set(item.emoji!, (mine.get(item.emoji!) ?? 0) + 1);
+              if (item.op === 'add') {
+                mine.set(item.emoji!, (mine.get(item.emoji!) ?? 0) + 1);
+                set.at.set(`${actor.user}\0${item.emoji!}`, Date.now());
+              }
               else if (item.emoji) mine.delete(item.emoji);
               else mine.clear();
               // An empty clear changes nothing: same rev, no SIGNAL.
@@ -431,6 +476,7 @@ export function fakeServer(
                 if (mine.size > 0) set.counts.set(actor.user, mine);
                 else set.counts.delete(actor.user);
                 set.rev++;
+                set.changedAt = Date.now();
                 reactSets.set(mk, set);
                 touched.set(item.msg, { rev: set.rev, ...(item.effect && { effect: item.effect }) });
               }
@@ -548,8 +594,8 @@ export function fakeServer(
     get reactBatches() {
       return received.filter((f) => f.type === FrameType.React).map((f) => (f.payload.ops as { client_react_id: string }[]).map((i) => i.client_react_id));
     },
-    /** REACT_READ is reserved since v10 and the fake never receives one: always empty (kept so older specs still read). */
-    get reactReadFrames(): { user: string; device: string; items: { conv_id: number; server_id: number; rev: number }[] }[] { return []; },
+    /** The POST /reacts/pull calls as they arrived: who asked and the body (queue, mode, chats). */
+    get reactPulls() { return reactPulls; },
     /** The react catalogue as the server holds it (custom reacts only), the still downloads (who, which), and the custom POSTs. */
     get reactCatalogue() { return [...reacts.values()].map((r) => ({ ...r })); },
     get stillGets() { return stillGets; },

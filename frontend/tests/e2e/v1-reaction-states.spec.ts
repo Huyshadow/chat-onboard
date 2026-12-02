@@ -7,21 +7,20 @@ import { fakeZlM3 } from '../helpers/fake-zl-m3';
 import { signInWeb, webOptions } from '../helpers/web-accounts';
 import { launchApp, signInDesktop } from './helpers';
 
-// v1/5 reaction states (spec §6.6 C2–C6, G13, F8) and custom reacts (§6.5, §8.14), as a person sees them. Alice wrote the message,
+// Reaction states under protocol v10 (SIGNAL + pull) and custom reacts (§6.5, §8.14), as a person sees them. Alice wrote the message,
 // bob reacts to it. Every flow runs on the desktop (Electron chat process + SQLite) and on the web (the page's Worker + IndexedDB).
 //
-// What a test can see: the rail's reaction badge (`react-badge`), the notifications the page raised (`window.Notification` is a
-// recording stub that says "granted", §8.7), the plays on the pill (a tap's play host mounting, one per play), and the REACT_READ
-// frames the fake chat server received (who sent them, which message, which rev). "The window is hidden" is a stub of
-// `document.visibilityState` / `hasFocus()` that a test flips, with the same `visibilitychange` / `focus` events the page listens to.
-// The fake CS is at protocol v9: REACT_READ is answered with READ_ACK {react} and lands as a `react_read` update in the reader's
-// own log (their other devices apply it as read, everyone else sees an empty read); its HTTP API holds the react catalogue.
+// What a test can see: the rail's reaction badge (`react-badge`: my messages changed while their chat was closed), the plays on the
+// pill (a tap's play host mounting, one per play), and the POST /reacts/pull calls the fake chat server received (who asked, which
+// queue, which messages). There is no read marker any more: opening the chat pulls the stale messages and the badge goes. The
+// fake CS is at protocol v10: REACT is answered with REACT_ACK_BATCH, the other sockets get REACT_SIGNAL, and its HTTP API holds
+// the react catalogue and POST /reacts/pull.
 
 type Platform = 'desktop' | 'web';
 
 const assetsDir = path.resolve('.run/web-chat/client');
 const TARGET = 'chào bob';
-const SECOND = 'zwei';
+const ELSEWHERE = 'ở chat khác';
 const MB = 1024 * 1024;
 
 interface Client {
@@ -29,24 +28,10 @@ interface Client {
   close(): Promise<void>;
 }
 
-/** Runs before the app's own scripts on every page: the window stub, the notification recorder and the play counter. */
+/** Runs before the app's own scripts on every page: the play counter. */
 function installProbes(): void {
-  const w = window as unknown as { __hidden: boolean; __notes: { title: string; tag?: string }[]; __plays: number };
-  w.__hidden = false;
-  w.__notes = [];
+  const w = window as unknown as { __plays: number };
   w.__plays = 0;
-  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (w.__hidden ? 'hidden' : 'visible') });
-  Object.defineProperty(document, 'hidden', { configurable: true, get: () => w.__hidden });
-  document.hasFocus = () => !w.__hidden;
-  class Note {
-    static permission = 'granted' as const;
-    onclick: (() => void) | null = null;
-    constructor(title: string, options?: { tag?: string }) {
-      w.__notes.push({ title, ...(options?.tag && { tag: options.tag }) });
-    }
-    close() {}
-  }
-  Object.defineProperty(window, 'Notification', { configurable: true, writable: true, value: Note });
   const isPlay = (n: Node) => n instanceof Element && (n.matches('[data-testid=reaction-lottie-host][data-clip=tap]') || n.querySelector('[data-testid=reaction-lottie-host][data-clip=tap]') !== null);
   new MutationObserver((records) => {
     for (const r of records) for (const n of Array.from(r.addedNodes)) if (isPlay(n)) w.__plays += 1;
@@ -57,7 +42,7 @@ async function stack() {
   const media = fakeZlM3();
   await new Promise<void>((resolve) => media.server.listen(0, '127.0.0.1', resolve));
   const mediaUrl = `http://127.0.0.1:${(media.server.address() as AddressInfo).port}`;
-  const fake = fakeServer('cs-v1-reaction-states', new Map([[1, [{ seq: 1, body: TARGET }]]]), {
+  const fake = fakeServer('cs-v1-reaction-states', new Map([[1, [{ seq: 1, body: TARGET }]], [2, [{ seq: 1, body: ELSEWHERE }]]]), {
     http: true, fanout: true, tooFar: true, media: mediaUrl, record: media.record,
   });
   const port = await fake.listen();
@@ -104,23 +89,13 @@ async function stack() {
 type Stack = Awaited<ReturnType<typeof stack>>;
 
 const statusOf = (platform: Platform, page: Page) => page.getByTestId(platform === 'desktop' ? 'chat-status' : 'web-status');
-const conversation = (page: Page) => page.getByRole('button', { name: /^Conversation 1\b/ });
+const conversation = (page: Page, conv = 1) => page.getByRole('button', { name: new RegExp(`^Conversation ${conv}\\b`) });
 const messages = (page: Page) => page.getByTestId('chat-message');
 const message = (page: Page, body: string) => messages(page).filter({ has: page.getByText(body, { exact: true }) });
 const total = (msg: Locator) => msg.getByTestId('react-total');
 const badge = (page: Page) => page.getByTestId('react-badge');
 
-const notes = (page: Page) => page.evaluate(() => (window as unknown as { __notes: unknown[] }).__notes.length);
 const plays = (page: Page) => page.evaluate(() => (window as unknown as { __plays: number }).__plays);
-
-/** The window is on screen and focused (true) or hidden behind another one (false): what the page reads and the events it listens to. */
-async function setActive(page: Page, active: boolean) {
-  await page.evaluate((a) => {
-    (window as unknown as { __hidden: boolean }).__hidden = !a;
-    document.dispatchEvent(new Event('visibilitychange'));
-    window.dispatchEvent(new Event(a ? 'focus' : 'blur'));
-  }, active);
-}
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -141,167 +116,95 @@ async function tapHeart(page: Page, msg: Locator, times = 1) {
   await expect(page.getByRole('menu', { name: 'Pick a reaction' })).toBeHidden();
 }
 
-async function removeMine(page: Page, msg: Locator) {
-  await openPicker(page, msg);
-  await page.getByRole('menuitem', { name: 'Remove my reactions' }).click();
-}
-
-const readsFrom = (s: Stack, device?: string) => s.fake.reactReadFrames.filter((f) => device === undefined || f.device === device);
+/** Pulls the fake chat server got from one user, in order. */
+const pullsOf = (s: Stack, user: string) => s.fake.reactPulls.filter((p) => p.user === user);
 
 for (const platform of ['desktop', 'web'] as const) {
   test.describe(`v1/5 reaction states on the ${platform}`, () => {
-    test('ten taps while the window is hidden: one badge, one notify, no play; opened: one play, badge 0, one READ; a later tap starts again', async () => {
+    test('taps while the chat is closed: one badge and no pull; opened: the pull brings the count, the badge goes, one play', async () => {
       test.setTimeout(150_000);
       const s = await stack();
       try {
         const alice = await s.open(platform, 'alice');
         const bob = await s.open(platform, 'bob');
-        await setActive(alice.page, false);
+        // Alice leaves the chat for another one: its SIGNALs now only mark the message stale (R1).
+        await conversation(alice.page, 2).click();
         await tapHeart(bob.page, message(bob.page, TARGET), 10);
         await expect(total(message(bob.page, TARGET))).toHaveText('10', { timeout: 15_000 });
-        // C2: unread, +1 on the badge (not +10), one notification (C3), nothing played or read while nobody looks.
+        // One message changed, so +1 on the badge (not +10), and nothing is pulled or played for a chat nobody looks at.
         await expect(badge(alice.page)).toHaveText('1', { timeout: 15_000 });
-        await expect(badge(alice.page)).toHaveCount(1);
-        await expect.poll(() => notes(alice.page)).toBe(1);
         await pause(1_500);
-        expect(await notes(alice.page)).toBe(1);
+        expect(pullsOf(s, 'alice').filter((p) => p.body.chats.some((c) => c.conv === 1))).toHaveLength(0);
         expect(await plays(alice.page)).toBe(0);
-        expect(readsFrom(s)).toHaveLength(0);
-        const rev = s.fake.reactions(1, 1).rev;
-        expect(rev).toBe(10);
-        // C4 → C5 → C6: the window comes back, the pill is seen: one play, the badge goes, one READ for the newest rev.
-        await setActive(alice.page, true);
+        // Opening it pulls the stale message on the priority queue: the count shows, the badge goes, the tap plays once.
+        await conversation(alice.page, 1).click();
+        await expect(total(message(alice.page, TARGET))).toHaveText('10', { timeout: 15_000 });
         await expect(badge(alice.page)).toHaveCount(0, { timeout: 15_000 });
         await expect.poll(() => plays(alice.page)).toBe(1);
-        await expect.poll(() => readsFrom(s).length).toBe(1);
-        expect(readsFrom(s)[0]!.items).toEqual([{ conv_id: 1, server_id: 1, rev }]);
+        const opened = pullsOf(s, 'alice').filter((p) => p.body.chats.some((c) => c.conv === 1));
+        expect(opened.length).toBeGreaterThan(0);
+        expect(opened[0]!.body.queue).toBe('priority');
         await pause(1_500);
         expect(await plays(alice.page)).toBe(1);
-        expect(readsFrom(s)).toHaveLength(1);
-        // After read: a new reaction is unread again (C6 → C2), with no second notification inside the hour (R9).
-        await setActive(alice.page, false);
-        await tapHeart(bob.page, message(bob.page, TARGET), 1);
-        await expect(badge(alice.page)).toHaveText('1', { timeout: 15_000 });
-        await pause(1_000);
-        expect(await notes(alice.page)).toBe(1);
-        await setActive(alice.page, true);
-        await expect(badge(alice.page)).toHaveCount(0, { timeout: 15_000 });
-        await expect.poll(() => plays(alice.page)).toBe(2);
-        await expect.poll(() => readsFrom(s).length).toBe(2);
-        expect(readsFrom(s)[1]!.items).toEqual([{ conv_id: 1, server_id: 1, rev: rev + 1 }]);
       } finally {
         await s.dispose();
       }
     });
 
-    test('a removed reaction takes its badge away, with no play and no READ', async () => {
+    test('taps while the chat is open: the SIGNALs become one pull of the dirty message, no badge, one play', async () => {
       test.setTimeout(150_000);
       const s = await stack();
       try {
         const alice = await s.open(platform, 'alice');
         const bob = await s.open(platform, 'bob');
-        s.fake.push(1, 2, SECOND);
-        await expect(message(alice.page, SECOND)).toBeVisible({ timeout: 15_000 });
-        await expect(message(bob.page, SECOND)).toBeVisible({ timeout: 15_000 });
-        await setActive(alice.page, false);
-        await tapHeart(bob.page, message(bob.page, TARGET), 1);
-        await tapHeart(bob.page, message(bob.page, SECOND), 1);
-        await expect(badge(alice.page)).toHaveText('2', { timeout: 15_000 });
-        await removeMine(bob.page, message(bob.page, SECOND));
-        await expect(badge(alice.page)).toHaveText('1', { timeout: 15_000 });
-        await setActive(alice.page, true);
-        await expect(badge(alice.page)).toHaveCount(0, { timeout: 15_000 });
+        const before = pullsOf(s, 'alice').length;
+        await tapHeart(bob.page, message(bob.page, TARGET), 10);
+        await expect(total(message(alice.page, TARGET))).toHaveText('10', { timeout: 15_000 });
+        await expect(badge(alice.page)).toHaveCount(0);
         await expect.poll(() => plays(alice.page)).toBe(1);
-        await expect.poll(() => readsFrom(s).length).toBe(1);
-        // Only the message that still has bob's reaction is read; the removed one has nothing to read.
-        expect(readsFrom(s)[0]!.items.map((i) => i.server_id)).toEqual([1]);
-        await pause(1_500);
-        expect(await plays(alice.page)).toBe(1);
-        expect(readsFrom(s)).toHaveLength(1);
+        const pulled = pullsOf(s, 'alice').slice(before).flatMap((p) => p.body.chats).filter((c) => c.conv === 1);
+        expect(pulled.length).toBeGreaterThan(0);
+        expect(pulled.every((c) => (c.msgs ?? []).every((m) => m.msg === 1))).toBe(true);
+        // The server sees no read marker from anyone: REACT_READ is gone.
+        expect(s.fake.received.some((f) => f.type === 32)).toBe(false);
       } finally {
         await s.dispose();
       }
     });
 
-    test('read on my other device first: the laptop clears its badge from the react_read update (via getDifference), plays nothing and never sends the READ', async () => {
+    test('my own reaction from my other device shows on the pill only: no badge, even while the chat is closed', async () => {
       test.setTimeout(150_000);
       const s = await stack();
       try {
         const laptop = await s.open(platform, 'alice');
         const phone = await s.open(platform, 'alice');
-        const bob = await s.open(platform, 'bob');
-        await setActive(laptop.page, false);
-        await setActive(phone.page, false);
-        await tapHeart(bob.page, message(bob.page, TARGET), 1);
-        // Both of my devices saw the reaction as unread; nobody has read it yet.
-        await expect(badge(laptop.page)).toHaveText('1', { timeout: 15_000 });
-        await expect(badge(phone.page)).toHaveText('1', { timeout: 15_000 });
-        expect(readsFrom(s)).toHaveLength(0);
-        const asks = s.fake.httpAsked.filter((a) => a.user === 'alice').length;
-        // The next push to alice is the laptop's copy of the phone's react_read (the phone itself is answered by READ_ACK, not a push):
-        // it is lost on the way, so only getDifference can bring it (a later push shows the gap).
-        s.fake.dropNextBatch('alice', 1);
-        // The phone comes on screen: it plays and reads.
-        await setActive(phone.page, true);
-        await expect.poll(() => readsFrom(s).length).toBe(1);
-        await expect.poll(() => plays(phone.page)).toBe(1);
-        const phoneDevice = readsFrom(s)[0]!.device;
-        await pause(1_000);
-        await expect(badge(laptop.page)).toHaveCount(1);
-        // One more event, so a gap shows in the laptop's pts.
-        s.fake.push(1, 2, SECOND);
-        await expect(badge(laptop.page)).toHaveCount(0, { timeout: 20_000 });
-        expect(s.fake.httpAsked.filter((a) => a.user === 'alice').length).toBeGreaterThanOrEqual(asks);
-        await setActive(laptop.page, true);
-        await pause(2_000);
-        expect(await plays(laptop.page)).toBe(0);
-        // The laptop never sent a READ: the only one came from the phone.
-        expect(readsFrom(s)).toHaveLength(1);
-        expect(readsFrom(s).every((f) => f.device === phoneDevice)).toBe(true);
-        expect(await plays(phone.page)).toBe(1);
-      } finally {
-        await s.dispose();
-      }
-    });
-
-    test('my own reaction from my other device shows on the pill only: no badge, no notify, no play, no READ', async () => {
-      test.setTimeout(150_000);
-      const s = await stack();
-      try {
-        const laptop = await s.open(platform, 'alice');
-        const phone = await s.open(platform, 'alice');
-        await setActive(laptop.page, false);
+        await conversation(laptop.page, 2).click();
         await tapHeart(phone.page, message(phone.page, TARGET), 1);
-        await expect(total(message(laptop.page, TARGET))).toHaveText('1', { timeout: 15_000 });
-        await pause(1_500);
+        await expect(total(message(phone.page, TARGET))).toHaveText('1', { timeout: 15_000 });
+        await pause(2_000);
         await expect(badge(laptop.page)).toHaveCount(0);
-        expect(await notes(laptop.page)).toBe(0);
-        await setActive(laptop.page, true);
-        await pause(1_500);
-        expect(await plays(laptop.page)).toBe(0);
-        expect(readsFrom(s)).toHaveLength(0);
+        await conversation(laptop.page, 1).click();
+        await expect(total(message(laptop.page, TARGET))).toHaveText('1', { timeout: 15_000 });
+        await expect(badge(laptop.page)).toHaveCount(0);
       } finally {
         await s.dispose();
       }
     });
 
-    test('a new device of the author finds the reactions in history: nothing replays, no badge, nothing is read', async () => {
+    test('a new device of the author finds the reactions in history: nothing replays and there is no badge', async () => {
       test.setTimeout(150_000);
       const s = await stack();
       try {
         const bob = await s.open(platform, 'bob');
         await tapHeart(bob.page, message(bob.page, TARGET), 3);
         await expect(total(message(bob.page, TARGET))).toHaveText('3', { timeout: 15_000 });
-        // Bob's screen counts at once; his taps reach the server one op per 600 ms. History is only history once all three are saved:
-        // a tap still on its way when alice signs in is a new reaction to her (unread, notified), which is another test.
+        // All three taps are in one batch; history is only history once the server has them.
         await expect.poll(() => s.fake.reactions(1, 1).rev, { timeout: 15_000 }).toBe(3);
         const fresh = await s.open(platform, 'alice');
         await expect(total(message(fresh.page, TARGET))).toHaveText('3', { timeout: 30_000 });
         await pause(2_000);
         await expect(badge(fresh.page)).toHaveCount(0);
-        expect(await notes(fresh.page)).toBe(0);
         expect(await plays(fresh.page)).toBe(0);
-        expect(readsFrom(s)).toHaveLength(0);
       } finally {
         await s.dispose();
       }
