@@ -27,6 +27,7 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
     windowActive: () => document.visibilityState === 'visible' && document.hasFocus(),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.action({ type: 'reactBatch', convId, ops }).catch(() => undefined); },
+    view: (v) => { void api.action({ type: 'reactView', ...v }).catch(() => undefined); },
     read: (convId, items) => { void api.action({ type: 'reactRead', convId, ...(items && { items }) }).catch(() => undefined); },
     markPlayed: (convId, seq, rev) => { void api.action({ type: 'markReactionPlayed', convId, seq, rev }).catch(() => undefined); },
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },

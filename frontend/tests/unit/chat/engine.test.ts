@@ -4,7 +4,6 @@ import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/applicat
 import type { ChatCommand, ChatEngineDeps, ChatEngineState, DifferencePageIn, DifferencePort } from '../../../src/chat/application/chat-engine';
 import type { Update } from '../../../src/chat/application/inbound-queue';
 import type { ReactSaved, StoredMessage, SyncPage } from '../../../src/shared/domain/chat-domain';
-import type { ReactsSaved } from '../../../src/chat/application/react-apply';
 import type { OutboxEntry } from '../../../src/chat/application/persistence';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
@@ -40,7 +39,6 @@ function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Pr
   const pendingAsks: ((a: Answer) => void)[] = [];
   const offsets: number[] = [];
   const tooFar: unknown[] = [];
-  const reacts: ReactsSaved[][] = [];
   const states: unknown[] = [];
   let ended = 0;
   let resets = 0;
@@ -71,12 +69,11 @@ function setup(opts: { initial?: ChatEngineState; apply?: (page: SyncPage) => Pr
     saveServerOffset: (ms) => { offsets.push(ms); return Promise.resolve(); },
     sessionEnded: () => { ended++; },
     tooFar: (s) => { tooFar.push(s); },
-    reactsSaved: (r) => { reacts.push(r); },
     sendState: (convId, status) => { states.push({ convId, ...status }); },
   };
   const engine = createChatEngine(deps, opts.initial);
   return {
-    engine, clock, sent, applied, changed, phases, asked, answers, pendingAsks, offsets, tooFar, reacts, states,
+    engine, clock, sent, applied, changed, phases, asked, answers, pendingAsks, offsets, tooFar, states,
     ended: () => ended, resets: () => resets,
     sends: () => sent.flatMap((c) => c.type === 'sendBatch' ? c.items.map((item) => item.clientMsgId) : []),
   };
@@ -843,78 +840,50 @@ describe('engine: clock offset (F3)', () => {
   });
 });
 
-describe('engine: react updates (spec §6.5, §8.8, F8)', () => {
+describe('engine: reaction sets of a page (spec §6.5, §8.8, F8)', () => {
   const rows = (...r: [string, string, number][]) => r.map(([userId, reactKey, count]) => ({ userId, reactKey, count }));
-  const op = (clientReactId: string, rev: number, user = 'bob') => ({ user, device: 'pc', clientReactId, reactKey: 'heart', op: 'add' as const, rev });
-  const react = (pts: number, serverId: number, rev: number, set: ReturnType<typeof rows>, o?: ReturnType<typeof op>): Update => ({
-    pts, ptsCount: 1, kind: 'react', convId: 1, serverId, react: { serverId, rev, rows: set, ...(o && { op: o }) },
+  // Since v10 reactions are not in the pts log: only a message row (getDifference, push) carries its current set at its rev.
+  const withSet = (pts: number, serverId: number, rev: number, set: ReturnType<typeof rows>): Update => ({
+    pts, ptsCount: 1, kind: 'message', convId: 1, serverId, message: msg(1, serverId, 'bob', { reactionRev: rev, reactions: set }),
   });
 
-  it('a react update goes into its page\'s one applyUpdates as a set, and reactsSaved follows the commit with the tap behind it', async () => {
+  it('a message update that carries reactions goes into its page\'s one applyUpdates as a set, and its stored copy does not carry them twice', async () => {
     let commit!: (saved: ReactSaved[]) => void;
     const t = setup({ apply: () => new Promise<ReactSaved[]>((resolve) => { commit = resolve; }) });
     t.engine.onConnected();
-    t.engine.handle({ type: 'msgBatch', updates: [react(1, 4, 7, rows(['alice', 'heart', 2]), op('r1', 7, 'alice'))] });
+    t.engine.handle({ type: 'msgBatch', updates: [withSet(1, 4, 3, rows(['alice', 'like', 1]))] });
     await flush();
     expect(t.applied).toHaveLength(1);
-    expect(t.applied[0]!.reactSets).toEqual([{ convId: 1, serverId: 4, rev: 7, rows: rows(['alice', 'heart', 2]) }]);
-    expect(t.applied[0]!.syncedIds.size).toBe(0);
-    expect(t.reacts).toEqual([]);
-    commit([{ convId: 1, serverId: 4, rev: 7 }]);
+    expect(t.applied[0]!.reactSets).toEqual([{ convId: 1, serverId: 4, rev: 3, rows: rows(['alice', 'like', 1]) }]);
+    expect(t.applied[0]!.messages[0]).not.toHaveProperty('reactions');
+    expect(t.applied[0]!.messages[0]).toMatchObject({ serverId: 4, reactionRev: 3 });
+    commit([{ convId: 1, serverId: 4, rev: 3 }]);
     await flush();
-    expect(t.reacts).toEqual([[{ convId: 1, serverId: 4, rev: 7, ops: [op('r1', 7, 'alice')] }]]);
     expect(t.changed).toContain(1);
     expect(t.engine.pts).toBe(1);
   });
 
-  it('several updates of one message in a page apply its newest set once; every tap in the page is reported', async () => {
+  it('several updates of one message in a page apply its newest set once', async () => {
     const t = setup({ apply: async () => [{ convId: 1, serverId: 4, rev: 9 }] });
     t.engine.onConnected();
-    t.engine.handle({ type: 'msgBatch', updates: [
-      react(1, 4, 8, rows(['bob', 'heart', 1]), op('r1', 8)),
-      react(2, 4, 9, rows(['bob', 'heart', 2]), op('r2', 9)),
-    ] });
+    t.engine.handle({ type: 'msgBatch', updates: [withSet(1, 4, 8, rows(['bob', 'heart', 1])), withSet(2, 4, 9, rows(['bob', 'heart', 2]))] });
     await flush();
     expect(t.applied[0]!.reactSets).toEqual([{ convId: 1, serverId: 4, rev: 9, rows: rows(['bob', 'heart', 2]) }]);
-    expect(t.reacts[0]).toEqual([{ convId: 1, serverId: 4, rev: 9, ops: [op('r1', 8), op('r2', 9)] }]);
     expect(t.engine.pts).toBe(2);
   });
 
-  it('a message update that carries reactions is a set too, and its stored copy does not carry them twice', async () => {
-    const t = setup({ apply: async () => [{ convId: 1, serverId: 4, rev: 3 }] });
-    t.engine.onConnected();
-    const message = msg(1, 4, 'bob', { reactionRev: 3, reactions: rows(['alice', 'like', 1]) });
-    t.engine.handle({ type: 'msgBatch', updates: [{ pts: 1, ptsCount: 1, kind: 'message', convId: 1, serverId: 4, message }] });
-    await flush();
-    expect(t.applied[0]!.reactSets).toEqual([{ convId: 1, serverId: 4, rev: 3, rows: rows(['alice', 'like', 1]) }]);
-    expect(t.applied[0]!.messages[0]).not.toHaveProperty('reactions');
-    expect(t.applied[0]!.messages[0]).toMatchObject({ serverId: 4, reactionRev: 3 });
-    expect(t.reacts[0]).toEqual([{ convId: 1, serverId: 4, rev: 3, ops: [] }]);
-  });
-
-  it('a set the store skipped (not newer, or a message it does not hold) is not reported', async () => {
-    const t = setup({ apply: async () => [] });
-    t.engine.onConnected();
-    t.engine.handle({ type: 'msgBatch', updates: [react(1, 4, 2, rows(['alice', 'heart', 1]), op('r1', 2, 'alice'))] });
-    await flush();
-    expect(t.applied).toHaveLength(1);
-    expect(t.reacts).toEqual([]);
-    expect(t.engine.pts).toBe(1);
-  });
-
-  it('a page whose save fails reports nothing and the same page is handed again', async () => {
+  it('a page whose save fails is handed again and applies once the save works', async () => {
     let fail = true;
     const t = setup({ apply: () => (fail ? Promise.reject(new Error('disk')) : Promise.resolve([{ convId: 1, serverId: 4, rev: 2 }])) });
     t.engine.onConnected({ serverTs: 0 });
-    t.pendingAsks.shift()!(page([react(1, 4, 2, rows(['alice', 'heart', 1]), op('r1', 2, 'alice'))], 1));
+    t.pendingAsks.shift()!(page([withSet(1, 4, 2, rows(['alice', 'heart', 1]))], 1));
     await flush();
-    expect(t.reacts).toEqual([]);
     expect(t.engine.pts).toBe(0);
     fail = false;
-    t.answers.push(page([react(1, 4, 2, rows(['alice', 'heart', 1]), op('r1', 2, 'alice'))], 1));
+    t.answers.push(page([withSet(1, 4, 2, rows(['alice', 'heart', 1]))], 1));
     t.clock.advance(20_000);
     await flush();
-    expect(t.reacts).toHaveLength(1);
+    expect(t.applied.length).toBeGreaterThanOrEqual(2);
     expect(t.engine.pts).toBe(1);
   });
 });
@@ -926,7 +895,7 @@ describe('engine: REACT relay (v10)', () => {
   ];
   const okAck = { conv: 1, ids: ['r1', 'r2'], status: 'OK' as const, msgs: [{ msg: 3, rev: 7, counts: { heart: 2 }, mine: ['heart'] }], rejected: [{ client_react_id: 'r2', code: 'limit' }] };
 
-  function rig(extra: { applyReactState?: (conv: number, msgs: { msg: number; rev: number; counts: Record<string, number>; mine: string[] }[]) => Promise<{ serverId: number }[]> } = {}) {
+  function rig(extra: Pick<ChatEngineDeps, 'applyReactState'> = {}) {
     const lane: unknown[] = [];
     const t = setup();
     const sent: ChatCommand[] = [];
@@ -951,7 +920,7 @@ describe('engine: REACT relay (v10)', () => {
 
   it('an OK ack puts the counts into the store first, then the lane hears it with what was applied', async () => {
     const calls: unknown[] = [];
-    const t = rig({ applyReactState: async (conv, msgs) => { calls.push([conv, msgs]); return [{ serverId: 3 }]; } });
+    const t = rig({ applyReactState: async (conv, msgs) => { calls.push([conv, msgs]); return [{ conv, serverId: 3, rev: 7, added: ['heart'] }]; } });
     t.engine.handle({ type: 'reactAck', ack: okAck });
     expect(t.lane).toEqual([]); // not before the store has it
     await flush();
@@ -994,85 +963,40 @@ describe('engine: REACT relay (v10)', () => {
   });
 });
 
-describe('engine: receiver state and REACT_READ (v1/5, spec 6.6)', () => {
-  /** An engine with the receiver hooks: what the store tells (`apply`), what is written locally (`reads`) and what the Page hears. */
-  function rig(opts: { apply?: (p: SyncPage) => Promise<ReactSaved[]>; unread?: { serverId: number; rev: number }[] } = {}) {
+describe('engine: REACT_SIGNAL (v10)', () => {
+  const signal = { type: 'REACT_SIGNAL' as const, conv: 1, msgs: [{ msg: 4, rev: 7, by: 'alice', effect: 'big' as const }] };
+
+  function rig() {
     const clock = createFakeScheduler();
     const sent: ChatCommand[] = [];
-    const page: unknown[] = [];
-    const applied: SyncPage[] = [];
-    const reads: [number, number, number][] = [];
-    const order: string[] = [];
+    const heard: unknown[] = [];
     const engine = createChatEngine({
-      user: 'bob', send: (c) => { sent.push(c); order.push(`send:${c.type}`); }, persistState: () => Promise.resolve(true), changed: () => undefined, phase: () => undefined,
-      schedule: clock.schedule, random: () => 0.5, now: () => 5_000,
-      applyUpdates: (p) => { applied.push(p); return opts.apply ? opts.apply(p) : Promise.resolve([]); },
+      user: 'bob', send: (c) => sent.push(c), persistState: () => Promise.resolve(true), changed: () => undefined, phase: () => undefined,
+      schedule: clock.schedule, random: () => 0.5, now: () => 5_000, applyUpdates: () => Promise.resolve([]),
       difference: () => ({ getDifference: () => new Promise(() => undefined), reset: () => undefined }),
       saveServerOffset: () => Promise.resolve(), sessionEnded: () => undefined, tooFar: () => undefined,
-      react: (e) => page.push(e), reactsSaved: (r) => page.push({ saved: r }),
-      markReactRead: async (c, s, r) => { reads.push([c, s, r]); order.push('write'); return { convId: c, serverId: s, rev: r, read: true, unread: false }; },
-      unreadReacts: async () => opts.unread ?? [],
+      reactSignal: (s) => heard.push(s),
     });
-    return { engine, clock, sent, page, applied, reads, order };
+    return { engine, sent, heard };
   }
-  const reactUpd = (pts: number, serverId: number, rev: number, user = 'alice', effect?: 'big'): Update => ({
-    pts, ptsCount: 1, kind: 'react', convId: 1, serverId,
-    react: { serverId, rev, rows: [{ userId: user, reactKey: 'heart', count: 2 }], op: { user, device: 'pc', clientReactId: `r${pts}`, reactKey: 'heart', op: 'add', rev, ...(effect && { effect }) } },
-  });
 
-  it('the Page hears one state event per message after the commit: unread, with who reacted with what (and the long press)', async () => {
-    const t = rig({ apply: async () => [{ convId: 1, serverId: 4, rev: 7, unread: true, added: [{ userId: 'alice', reactKey: 'heart', count: 2 }] }] });
-    t.engine.onConnected();
-    t.engine.handle({ type: 'msgBatch', updates: [reactUpd(1, 4, 7, 'alice', 'big')] });
-    await flush();
-    expect(t.page).toContainEqual({ type: 'state', convId: 1, serverId: 4, unread: true, rev: 7, reactKey: 'heart', from: 'alice', effect: 'big' });
-  });
-
-  it('a message the store tells no state for (not mine) gets no state event', async () => {
-    const t = rig({ apply: async () => [{ convId: 1, serverId: 4, rev: 7 }] });
-    t.engine.onConnected();
-    t.engine.handle({ type: 'msgBatch', updates: [reactUpd(1, 4, 7)] });
-    await flush();
-    expect(t.page.filter((e) => (e as { type?: string }).type === 'state')).toEqual([]);
-  });
-
-  it('react_read from another device: applied in the pts transaction as a read, state unread false, nothing replays', async () => {
-    const t = rig({ apply: async () => [{ convId: 1, serverId: 4, rev: 7, read: true, unread: false }] });
-    t.engine.onConnected();
-    t.engine.handle({ type: 'msgBatch', updates: [{ pts: 1, ptsCount: 1, kind: 'react_read', convId: 1, serverId: 4, reactRead: { serverId: 4, rev: 7 } }] });
-    await flush();
-    expect(t.applied[0]!.reactReads).toEqual([{ convId: 1, serverId: 4, rev: 7 }]);
-    expect(t.applied[0]!.pts).toBe(1);
-    expect(t.page).toEqual([{ type: 'state', convId: 1, serverId: 4, unread: false, rev: 7 }]);
-    expect(t.sent).toEqual([]); // nothing goes to the server
-  });
-
-  it('the seen marker is written locally at once and nothing goes to the server (v10: REACT_READ is reserved)', async () => {
+  it('hands a SIGNAL to the receiver as it is: no pts, no frame goes out', () => {
     const t = rig();
     t.engine.onConnected();
-    for (let s = 1; s <= 3; s++) await t.engine.reactRead(1, s, 5);
-    expect(t.order).toEqual(['write', 'write', 'write']);
-    t.clock.advance(1_000);
+    t.engine.handle({ type: 'reactSignal', signal });
+    expect(t.heard).toEqual([signal]);
+    expect(t.engine.pts).toBe(0);
     expect(t.sent).toEqual([]);
-    expect(t.reads).toEqual([[1, 1, 5], [1, 2, 5], [1, 3, 5]]);
-    expect(t.page).toEqual([1, 2, 3].map((s) => ({ type: 'state', convId: 1, serverId: s, unread: false, rev: 5 })));
   });
 
-  it('a marker made offline is written too', async () => {
+  it('a SIGNAL without a receiver (a store with no reactions) is dropped', () => {
     const t = rig();
-    await t.engine.reactRead(1, 9, 3);
-    expect(t.reads).toEqual([[1, 9, 3]]);
-    t.engine.onConnected();
-    t.clock.advance(1_000);
-    expect(t.sent).toEqual([]);
-  });
-
-  it('mark all read writes the marker for each unread message in the chat, with the rev to read', async () => {
-    const t = rig({ unread: [{ serverId: 2, rev: 4 }, { serverId: 5, rev: 9 }] });
-    t.engine.onConnected();
-    expect(await t.engine.reactReadChat(1)).toBe(2);
-    expect(t.reads).toEqual([[1, 2, 4], [1, 5, 9]]);
-    expect(t.sent).toEqual([]);
+    const engine = createChatEngine({
+      user: 'bob', send: () => undefined, persistState: () => Promise.resolve(true), changed: () => undefined, phase: () => undefined,
+      applyUpdates: () => Promise.resolve([]), difference: () => null,
+    });
+    engine.handle({ type: 'reactSignal', signal });
+    expect(t.heard).toEqual([]);
   });
 });
 

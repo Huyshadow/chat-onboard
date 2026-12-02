@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, REACT_SEEN_MAX } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, REACT_SEEN_MAX } from '@shared/limits';
 import type { ReactEvent } from '@shared/domain/chat-domain';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
@@ -80,7 +80,7 @@ export type ChatAttachment = z.infer<typeof ChatAttachment>;
 /** What a message's reacts show (multi-react): each member's taps per react; pending/failed are about my own taps. */
 export const ChatMessageReacts = z
   .object({
-    rows: z.array(z.object({ userId: z.string().min(1).max(64), reactKey: z.string().min(1).max(64), count: z.number().int().positive() }).strict()).max(MAX_REACT_ROWS),
+    rows: z.array(z.object({ userId: z.string().max(64), reactKey: z.string().min(1).max(64), count: z.number().int().positive() }).strict()).max(MAX_REACT_ROWS),
     pending: z.boolean(),
     failed: z.boolean(),
     // The newest tap by another member not played yet (spec 5.6); only live changes carry it, never a history page.
@@ -372,6 +372,24 @@ export const chatReactBatch = defineChannel({
   log: ['convId'],
 });
 
+/**
+ * The chats and messages the Page shows now (an open chat, a scroll): the receiver pulls the visible messages (stale ones
+ * included) of the open chats at once, the active chat first. The reply only says the view was taken.
+ */
+export const ReactViewWire = z.object({
+  active: ConvId.nullable(),
+  open: z.array(ConvId).max(MAX_REACT_VIEW_CHATS),
+  visible: z.record(z.string().regex(/^[1-9][0-9]{0,15}$/), z.array(z.number().int().positive()).max(MAX_REACT_VIEW_MSGS)).refine((v) => Object.keys(v).length <= MAX_REACT_VIEW_CHATS),
+}).strict();
+export const chatReactView = defineChannel({
+  name: CHANNELS.chatReactView,
+  request: ReactViewWire,
+  response: z.object({ accepted: z.literal(true) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: [],
+});
+
 /** What the chat process tells the Page's reaction lane (see ReactEvent in the domain). */
 export const ReactEventWire = z.discriminatedUnion('type', [
   z.object({
@@ -392,6 +410,13 @@ export const ReactEventWire = z.discriminatedUnion('type', [
   }).strict(),
   z.object({ type: z.literal('caughtUp') }).strict(),
   z.object({ type: z.literal('messageAcked'), clientMsgId: ClientMsgId.min(1), serverId: z.number().int().positive() }).strict(),
+  z.object({
+    type: z.literal('reactsApplied'),
+    applied: z.array(z.object({
+      conv: ConvId, serverId: z.number().int().positive(), rev: z.number().int().positive(),
+      added: z.array(z.string().min(1).max(64)).max(MAX_REACT_ROWS), effect: z.literal('big').optional(),
+    }).strict()).max(MAX_REACT_APPLIED),
+  }).strict(),
 ]) satisfies z.ZodType<ReactEvent>;
 
 /**

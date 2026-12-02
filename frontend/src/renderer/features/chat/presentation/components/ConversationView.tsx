@@ -69,6 +69,11 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   useEffect(() => {
     reacts.observe(messages.flatMap((m) => (m.mine && m.seq !== null && m.clientMsgId !== null ? [{ convId: m.convId, seq: m.seq, clientMsgId: m.clientMsgId, mine: true }] : [])));
   }, [reacts, messages]);
+  // R2: the messages the view holds are what the receiver pulls (stale ones with them); closing the chat takes them back.
+  useEffect(() => {
+    reacts.viewing(convId, messages.flatMap((m) => (m.seq !== null ? [m.seq] : [])));
+  }, [reacts, convId, messages]);
+  useEffect(() => () => reacts.viewing(convId, null), [reacts, convId]);
   const merge = useRef(createReactMerge<ViewMessage>());
   const threadMessages = useMemo(
     () => messages.map((m) => fromViewMessage(merge.current(m, reacts.view({ convId: m.convId, seq: m.seq, clientMsgId: m.clientMsgId, mine: m.mine }, m.reacts, m.reactionRev)), identity)),

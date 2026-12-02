@@ -37,8 +37,7 @@ export function wireReactCatalogue(deps: {
     },
     updates(updates) {
       for (const u of updates) {
-        if (u.kind === 'react' && u.react) need(u.react.rows);
-        else if (u.kind === 'message' && u.message?.reactions) need(u.message.reactions);
+        if (u.kind === 'message' && u.message?.reactions) need(u.message.reactions);
       }
     },
     rows(rows) {

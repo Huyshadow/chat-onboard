@@ -32,11 +32,11 @@ describe('the react catalogue on the connection (spec §6.5)', () => {
     expect(own).toHaveBeenCalledTimes(2);
   });
 
-  it('asks about every react key a page of updates shows (react updates and message updates with reactions)', () => {
+  it('asks about every react key a page of updates shows (message updates with reactions)', () => {
     const catalogue = fakeCatalogue();
     const wiring = wireReactCatalogue({ catalogue, log: quiet });
     wiring.updates([
-      { kind: 'react', convId: 7, react: { serverId: 1, rev: 3, rows: [{ userId: 'alice', reactKey: 'custom-x', count: 2 }] } },
+      { kind: 'message', convId: 7, message: { serverId: 1, reactionRev: 3, reactions: [{ userId: 'alice', reactKey: 'custom-x', count: 2 }] } },
       { kind: 'message', convId: 7, message: { serverId: 2, reactionRev: 1, reactions: [{ userId: 'carol', reactKey: 'like', count: 1 }] } },
       { kind: 'message', convId: 7, message: { serverId: 3 } },
     ] as unknown as Update[]);

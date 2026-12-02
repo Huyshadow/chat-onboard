@@ -90,6 +90,11 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
     if (!reacts) return;
     reacts.observe(snapshot.messages.flatMap((m) => (m.convId === selected && m.seq !== null && m.sender === snapshot.user ? [{ convId: m.convId, seq: m.seq, clientMsgId: m.key, mine: true }] : [])));
   }, [reacts, snapshot.messages, snapshot.user, selected]);
+  // R2: the messages the page holds are what the receiver pulls (stale ones with them); leaving the chat takes them back.
+  useEffect(() => {
+    reacts?.viewing(selected, snapshot.messages.flatMap((m) => (m.convId === selected && m.seq !== null ? [m.seq] : [])));
+  }, [reacts, snapshot.messages, selected]);
+  useEffect(() => () => reacts?.viewing(selected, null), [reacts, selected]);
   const banner = chatBanner(connectionOf(snapshot.state).phase);
   // Like the desktop: a reader at the bottom follows new messages; one scrolled up to read stays put.
   const list = useRef<HTMLOListElement>(null);

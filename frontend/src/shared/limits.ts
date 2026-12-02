@@ -58,6 +58,14 @@ export const REACT_PULL_DEBOUNCE_MS = 300;
  * read UI is removed; this is only the bound of its IPC request.
  */
 export const REACT_SEEN_MAX = 50;
+/** Pull limits (plan: <= 20 chats per call, <= 200 messages per chat in a request). */
+export const REACT_PULL_MAX_CHATS = 20;
+export const REACT_PULL_MAX_MSGS = 200;
+/** The Page's view of reactions: the chats open and the messages of each in view. */
+export const MAX_REACT_VIEW_CHATS = 20;
+export const MAX_REACT_VIEW_MSGS = REACT_PULL_MAX_MSGS;
+/** `reactsApplied` events carry one entry per message a pull applied (a delta can return many). */
+export const MAX_REACT_APPLIED = 5_000;
 /** An op the server has not ACKed is dropped after a day, sent or not. */
 export const PENDING_REACT_TTL_MS = 86_400_000;
 /** Holding a react choice this long sends one tap with the big play (spec 5.5, 6.6 A1 → A2 + A3). */

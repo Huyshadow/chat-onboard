@@ -598,7 +598,7 @@ describe('browser runtime', () => {
     expect(t.server.historyAsked).toContainEqual([1, 21]);
   });
 
-  it('a reload shows the reactions the device stored, with every member\'s counts', async () => {
+  it('a reload shows the reactions the device stored, as totals', async () => {
     const t = await setup();
     const a = t.peer();
     t.attach(a);
@@ -607,7 +607,7 @@ describe('browser runtime', () => {
     await waitFor(() => viewOf(a.posted).length === 1, 'the message');
     a.send({ type: 'signOut', clearLocal: false });
     await waitFor(() => a.statuses().at(-1) === 'off', 'status off');
-    // What earlier sessions saved: bob's 3 hearts, as one full set at the message's reaction_rev (v8).
+    // What earlier sessions saved: 3 hearts, as the aggregate row (user '') at the message's reaction_rev (v10).
     const [dbName] = t.dbNames();
     const request = t.base.open(dbName!);
     const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
@@ -616,7 +616,7 @@ describe('browser runtime', () => {
       const messages = tx.objectStore('messages');
       const got = messages.index('byServer').get([1, 1]);
       got.onsuccess = () => messages.put({ ...got.result, reactionRev: 7 });
-      tx.objectStore('messageReacts').put({ convId: 1, serverId: 1, userId: 'bob', reactKey: 'heart', count: 3 });
+      tx.objectStore('messageReacts').put({ convId: 1, serverId: 1, userId: '', reactKey: 'heart', count: 3 });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -625,7 +625,7 @@ describe('browser runtime', () => {
     const b = t.peer();
     t.attach(b);
     await waitFor(() => b.posted.some((m) => m.type === 'snapshot' && Object.keys(m.byConv).length > 0), 'a snapshot');
-    expect(viewOf(b.posted).find((m) => m.body === 'kept')?.reacts).toEqual({ rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }], pending: false, failed: false });
+    expect(viewOf(b.posted).find((m) => m.body === 'kept')?.reacts).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 3 }], pending: false, failed: false });
   });
 
   describe('attachments', () => {

@@ -1,7 +1,7 @@
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import type { ReactUploads } from './react-uploads';
 import type { ReactCatalogue } from './react-catalogue';
-import type { OutboxAttachment, ReactOpWire } from '@shared/domain/chat-domain';
+import type { OutboxAttachment, ReactOpWire, ReactView } from '@shared/domain/chat-domain';
 import type { ChatEngine, PeerReceipts } from './chat-engine';
 
 export interface SessionIdentity {
@@ -36,6 +36,8 @@ export type SessionCommand =
   | { op: 'retry'; clientMsgId: string }
   /** v10: the Page's REACT batch (every merged op of one chat, tap order); the engine relays it as it is. */
   | { op: 'reactBatch'; convId: number; ops: ReactOpWire[] }
+  /** v10: what the Page shows (open chats, messages in view): the receiver pulls their reactions by rev. */
+  | ({ op: 'reactView' } & ReactView)
   /** My local seen marker of reactions (`items` absent: every unread one of the chat); the engine writes it at once, no frame goes out. */
   | { op: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   | { op: 'reactUpload'; pick: SelectedReact }
@@ -49,7 +51,9 @@ export type SessionReply = { clientMsgId: string } | { readSeq: number } | { rec
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
-  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit' | 'sendReacts' | 'reactRead' | 'reactReadChat'>;
+  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit' | 'sendReacts'>;
+  /** The Page's view for the receiver's pulls; a store or server without reactions ignores it. */
+  reactView?(view: ReactView): void;
   /** The author's pill played an unplayed tap through `rev` (spec 5.6): the device keeps it. A store with no reactions does nothing. */
   markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
   connected(): boolean;

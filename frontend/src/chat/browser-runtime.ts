@@ -21,6 +21,7 @@ import { createChatSession, SessionFailure, type ChatSession } from './applicati
 import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
 import { createCustomReactClient, createReactsClient } from './adapters/server/reacts-api';
+import { createReactPullClient } from './adapters/server/react-pull-api';
 import { hashBlob, readBlobChunk } from './adapters/media/blob-chunks';
 import { isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from './application/react-uploads';
 import { createDifferenceClient } from './adapters/server/difference-api';
@@ -108,7 +109,7 @@ interface Holding {
   reactDirty: Map<number, Set<number>>;
   /** The unread counts last posted, as JSON, so only a change is posted again. */
   unreadPosted: string | null;
-  /** v1/5 (R8): the stored reaction badge per conversation (IndexedDB `convs.reactUnread`), read with the unread counts. */
+  /** v1/5 (R8): the stored reaction badge per conversation (my messages with `reactStale = 2`), read with the unread counts. */
   reactUnread: Map<number, number>;
   /** G6: the stored unread count per conversation (IndexedDB `convs.unread`), read again after every change. */
   unread: Map<number, number>;
@@ -490,10 +491,17 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
     } else if (message.type === 'reactEvent') {
       // v1/4: the Page's lane hears it. A saved set also marks its message for the delta that follows the engine's `changed`.
+      // A pull that stored newer reactions marks its messages the same way: they are older than the page's head.
       if (message.event.type === 'saved') {
         const set = h.reactDirty.get(message.event.convId) ?? new Set<number>();
         set.add(message.event.serverId);
         h.reactDirty.set(message.event.convId, set);
+      } else if (message.event.type === 'reactsApplied') {
+        for (const a of message.event.applied) {
+          const set = h.reactDirty.get(a.conv) ?? new Set<number>();
+          set.add(a.serverId);
+          h.reactDirty.set(a.conv, set);
+        }
       }
       post({ type: 'reactEvent', event: message.event });
     } else if (message.type === 'status') {
@@ -628,6 +636,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
         createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who, saveStill: keepStill, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         createCustomReacts: (_raw, who) => createCustomReactClient({ base: '/api', ...who }),
+        createReactPull: (_raw, who) => createReactPullClient({ base: '/api', ...who, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         // Custom react files are kept in IndexedDB until ready (Ruling R5: file_path = the blob key).
         reactFiles: {
           saveStill: (_identity, mediaId, bytes) => keepStill(mediaId, bytes),
@@ -771,6 +780,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       } else if (action.type === 'reactBatch') {
         // Relayed as it is. A batch the socket could not take is not an error: the Page's lane resends the same ids.
         await application.execute({ op: 'reactBatch', convId: action.convId, ops: action.ops });
+        reply(true);
+      } else if (action.type === 'reactView') {
+        await application.execute({ op: 'reactView', active: action.active, open: action.open, visible: action.visible });
         reply(true);
       } else if (action.type === 'reactRead') {
         await application.execute({ op: 'reactRead', convId: action.convId, ...(action.items && { items: action.items }) });

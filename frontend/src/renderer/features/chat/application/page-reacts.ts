@@ -3,7 +3,7 @@
 // the database set with the lane's overlay on top. The overlay is the only place a tap shows before the store has it; it goes
 // when the page has read the ACK's rev (or the ACK found a newer state), never by a rollback.
 
-import type { ChatViewReacts, ReactEvent, ReactOpWire } from '@shared/domain/chat-view';
+import type { ChatViewReacts, ReactEvent, ReactOpWire, ReactView } from '@shared/domain/chat-view';
 import { createPendingReacts, pendingReactsKey, type PendingReacts, type PendingReactsStorage } from './pending-reacts';
 import { createReactAttention, type ReactAttention, type UnreadReaction } from './react-attention';
 import { createReactLane, type OverlayEntry, type ReactLane } from './react-lane';
@@ -24,6 +24,8 @@ export interface PageReactsDeps {
   transmit(convId: number, ops: ReactOpWire[]): void;
   /** The priority pull of the open chats, run before the lane resends after a reconnect or a start (the receiver's; absent: nothing to pull). */
   pull?(): Promise<void>;
+  /** What the Page shows (open chat, messages in view): the chat process pulls their reactions (the receiver's R2). Absent: nothing pulled. */
+  view?(v: ReactView): void;
   /** [0, 1) for the backoff jitter; absent: Math.random. */
   random?(): number;
   /** The author's pill played an unplayed tap through `rev`: the device keeps it (spec 5.6). */
@@ -63,6 +65,8 @@ export interface PageReacts {
   readonly attention: ReactAttention;
   /** A tapped notification asks to show this chat on a message. */
   subscribeOpen(listener: (convId: number, serverId: number) => void): () => void;
+  /** The chat the window shows and the messages in view (null: the chat closed). The receiver pulls these (stale ones too). */
+  viewing(convId: number, serverIds: readonly number[] | null): void;
   /** The pill played the unplayed tap through `rev`. */
   played(convId: number, serverId: number, rev: number): void;
   /** A message's drawing changed in this chat (overlay, sending mark, unplayed). */
@@ -107,6 +111,22 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
   let inView = 0;
   // The newest tap by another member not played yet, by message. Live only: a restart does not replay it.
   const unplayed = new Map<string, { reactKey: string; rev: number; effect?: 'big' }>();
+  // The newest rev this Page has played per message (R5): a pull that jumps 5 to 7 plays 7 once, and never 6.
+  const playedRevs = new Map<string, number>();
+  // What the window shows, for the receiver's pulls; sent when it changes.
+  const shown = new Map<number, number[]>();
+  let shownSent = '';
+  const sendView = () => {
+    if (!d.view) return;
+    const open = [...shown.keys()];
+    const visible: Record<number, number[]> = {};
+    for (const [conv, ids] of shown) visible[conv] = ids;
+    const view: ReactView = { active: open.at(-1) ?? null, open, visible };
+    const key = JSON.stringify(view);
+    if (key === shownSent) return;
+    shownSent = key;
+    d.view(view);
+  };
   const openers = new Set<(convId: number, serverId: number) => void>();
   // The receiver (spec 6.6): what the chat process says about the reactions of my messages, and what the Page does about it.
   const attention = createReactAttention({
@@ -183,6 +203,9 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
         pending?.clear();
         stopLane();
         unplayed.clear();
+        playedRevs.clear();
+        shown.clear();
+        shownSent = '';
         attention.clear();
         mineByMsg.clear();
       }
@@ -222,6 +245,18 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
             if (op.rev > (unplayed.get(k)?.rev ?? 0)) unplayed.set(k, { reactKey: op.reactKey, rev: op.rev, ...(op.effect && { effect: op.effect }) });
           }
           notify(e.convId);
+          return;
+        }
+        case 'reactsApplied': {
+          // R5 / R6: a pull stored newer states. An emoji that went up plays once, at the newest rev, when that rev was not played yet;
+          // a clear (nothing added) or an older rev never plays. The SIGNAL's big effect rides along (D4).
+          for (const a of e.applied) {
+            const k = revKey(a.conv, a.serverId);
+            const reactKey = a.added.at(-1);
+            if (reactKey === undefined || a.rev <= (playedRevs.get(k) ?? 0)) continue;
+            if (a.rev > (unplayed.get(k)?.rev ?? 0)) unplayed.set(k, { reactKey, rev: a.rev, ...(a.effect && { effect: a.effect }) });
+          }
+          for (const conv of new Set(e.applied.map((a) => a.conv))) notify(conv);
           return;
         }
         case 'state':
@@ -288,8 +323,19 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       return () => { openers.delete(listener); };
     },
 
+    viewing(convId, serverIds) {
+      if (serverIds === null) shown.delete(convId);
+      else {
+        // The newest 200 are what a request may name; the active chat is the one shown last.
+        shown.delete(convId);
+        shown.set(convId, serverIds.slice(-200));
+      }
+      sendView();
+    },
+
     played(convId, serverId, rev) {
       const k = revKey(convId, serverId);
+      playedRevs.set(k, Math.max(playedRevs.get(k) ?? 0, rev));
       const held = unplayed.get(k);
       // A play of an older rev leaves a newer tap alone.
       if (held && rev >= held.rev) {

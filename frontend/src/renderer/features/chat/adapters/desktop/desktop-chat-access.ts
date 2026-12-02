@@ -51,6 +51,7 @@ function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendRes
     windowActive: () => document.visibilityState === 'visible' && document.hasFocus(),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.chat.reactBatch({ convId, ops }).catch(() => undefined); },
+    view: (v) => { void api.chat.reactView(v).catch(() => undefined); },
     read: (convId, items) => { void api.chat.reactRead({ convId, ...(items && { items }) }).catch(() => undefined); },
     markPlayed: (convId, seq, rev) => { void api.chat.markReactionPlayed({ convId, seq, rev }).catch(() => undefined); },
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },

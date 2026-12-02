@@ -2,7 +2,7 @@ import type { Logger } from '../platform/logger';
 import { createChatClientCore, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createEngine, type Engine } from './adapters/server/engine';
-import type { ReactRecord } from '../shared/domain/chat-domain';
+import type { ReactRecord, ReactView } from '../shared/domain/chat-domain';
 import { wireReactCatalogue, type ReactCatalogueWiring } from './react-catalogue';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionFailure, SessionOpenUnavailable } from './application/session';
@@ -14,6 +14,9 @@ import type { ReactionCache } from './application/reaction-cache';
 import type { DifferencePort } from './application/chat-engine';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import { createCustomReactClient, createReactsClient, ReactsError, type ReactsApi } from './adapters/server/reacts-api';
+import { createReactPullClient } from './adapters/server/react-pull-api';
+import { createReactPuller, type ReactPullApi, type ReactPuller } from './application/react-pull';
+import type { ReactStateStore } from './application/react-apply';
 import { createReactCatalogue } from './application/react-catalogue';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/react-uploads';
 import type { ReactUploadRecord } from '../shared/domain/chat-domain';
@@ -57,7 +60,8 @@ export interface AttachmentWiring<S extends SourceRegistry = SourceRegistry> {
   mediaBase(raw: string | undefined): string | null;
 }
 
-const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed' | 'markReactRead' | 'unreadReacts'> => typeof x === 'object' && x !== null && 'markReactionPlayed' in x && 'markReactRead' in x && 'unreadReacts' in x;
+const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed' | 'applyReactState' | 'markReactStale' | 'staleReacts' | 'knownRevs'> =>
+  typeof x === 'object' && x !== null && 'markReactionPlayed' in x && 'applyReactState' in x && 'markReactStale' in x && 'staleReacts' in x && 'knownRevs' in x;
 
 /** What a session's store must do: the outbox/view saves and the v1 sync tables (account_store, conv_state, conv_receipts). */
 export type SessionStore = ChatPersistence & SyncStorage;
@@ -72,6 +76,8 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
   createDifference?(raw: string | undefined, who: { user: string; device: string }): DifferencePort | null;
   /** The react catalogue client per connection (default: HELLO_OK.media with the device token); the browser uses /api. */
   createReacts?(raw: string | undefined, who: { user: string; device: string }): ReactsApi | null;
+  /** POST /reacts/pull per connection; the same base and identity as createReacts (the browser uses /api). */
+  createReactPull?(raw: string | undefined, who: { user: string; device: string }): ReactPullApi | null;
   /** POST /reacts/custom and DELETE /reacts/{key} per connection; the same base and identity as createReacts. */
   createCustomReacts?(raw: string | undefined, who: { user: string; device: string }): CustomReactApi | null;
   /**
@@ -249,6 +255,33 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       // The new react is in the store: the catalogue reads it so the picker lists it and a tap knows its id.
       if (ready) void catalogue.refresh().then(() => catalogue.need(ready.reactKey)).catch(() => undefined);
     });
+    // The store's one rule for a reaction state (ACK or pull); every emoji it names is looked up in the catalogue.
+    const applyState: ReactStateStore['applyReactState'] = (conv, msgs, opts) => {
+      for (const m of msgs) for (const key of Object.keys(m.counts)) catalogue.need(key);
+      return (persistence as unknown as ReactionCache).applyReactState(conv, msgs, opts);
+    };
+    // v10: the receiver pulls by rev over HTTP and hears the Page's view; absent when the store keeps no reactions.
+    let reactPullApi: ReactPullApi | null = null;
+    const makeReactPull = deps.createReactPull ?? ((raw: string | undefined, who: { user: string; device: string }) => {
+      const base = mediaBaseUrl(raw);
+      return base === null ? null : createReactPullClient({ base, ...who, token: deps.getToken });
+    });
+    const puller: ReactPuller | null = isReactionCache(persistence)
+      ? createReactPuller({
+          api: { pull: (req) => (reactPullApi ? reactPullApi.pull(req) : Promise.reject(new ReactsError('unavailable', null))) },
+          store: persistence,
+          setTimer: schedule,
+          me: () => user,
+          applied: (applied, effects) => {
+            if (!isCurrent()) return;
+            deps.post({ type: 'reactEvent', event: { type: 'reactsApplied', applied: applied.map((a) => ({ conv: a.conv, serverId: a.serverId, rev: a.rev, added: a.added, ...(effects.has(`${a.conv}:${a.serverId}`) && { effect: 'big' as const }) })) } });
+            // The window re-reads the chats whose counts changed once the writes are durable.
+            void store.flush().then((durable) => {
+              if (durable !== false && isCurrent()) for (const conv of new Set(applied.map((a) => a.conv))) deps.post({ type: 'changed', convId: conv });
+            }).catch(() => undefined);
+          },
+        })
+      : null;
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
     // After a too_far snapshot: the chats whose newest page loads once catch-up is done.
     let prefetchOwed: number[] | null = null;
@@ -277,12 +310,10 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         saveReceipts: (rows) => persistence.saveReceipts(rows),
         // v1/4: committed reaction sets (with the taps behind them), a REACT batch's ACK, caught up, my message ACKed: the Page's lane.
         received: (updates) => reactWiring?.updates(updates),
-        // v1/5: my READ of reactions is written at once (C5 → C6); a store with no reactions keeps nothing.
-        ...(isReactionCache(persistence) && {
-          markReactRead: (convId, serverId, rev) => persistence.markReactRead(convId, serverId, rev),
-          unreadReacts: (convId) => persistence.unreadReacts(convId),
-        }),
-        reactsSaved: (saved) => { for (const r of saved) deps.post({ type: 'reactEvent', event: { type: 'saved', convId: r.convId, serverId: r.serverId, rev: r.rev, ops: r.ops } }); },
+        // v10: an ACK's counts go through the same store rule as a pull's; a store with no reactions keeps nothing.
+        ...(isReactionCache(persistence) && { applyReactState: applyState }),
+        // v10: REACT_SIGNAL goes to the receiver (dirty set, one debounced pull, or react_stale).
+        reactSignal: (signal) => puller?.signal(signal, user),
         react: (event) => deps.post({ type: 'reactEvent', event }),
         // G3: the device session ended (HTTP 401 on getDifference): queues stopped, rows kept, the host shows the login.
         sessionEnded: () => signOut(),
@@ -374,6 +405,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         // Before onConnected: the engine's 'login'/'reconnect' getDifference uses this connection's base.
         difference = state === 'syncing' ? makeDifference(mediaUrl, { user, device }) : null;
         reactsApi = state === 'syncing' ? makeReacts(mediaUrl, { user, device }) : null;
+        reactPullApi = state === 'syncing' ? makeReactPull(mediaUrl, { user, device }) : null;
         customApi = state === 'syncing' ? makeCustomReacts(mediaUrl, { user, device }) : null;
         reactMediaBase = state === 'syncing' && media ? media.wiring.mediaBase(mediaUrl) : null;
         // 'syncing' and 'online' come from the engine's phase; the client only knows the socket.
@@ -415,6 +447,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const s = current;
     return {
       engine,
+      ...(puller && { reactView: (view: ReactView) => puller.view(view) }),
       markReactionPlayed: async (convId, seq, rev) => {
         if (isReactionCache(persistence)) await persistence.markReactionPlayed(convId, seq, rev);
       },

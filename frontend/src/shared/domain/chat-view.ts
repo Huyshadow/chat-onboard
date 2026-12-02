@@ -1,7 +1,7 @@
 import type { ReactOpWire } from './chat-domain';
 
 // The plain values of the reaction lane's hand-over with the chat process: the renderer's application imports them from here.
-export type { ReactAck, ReactEvent, ReactMsgState, ReactOpWire } from './chat-domain';
+export type { ReactAck, ReactEvent, ReactMsgState, ReactOpWire, ReactView } from './chat-domain';
 
 /** Plain view values shared by the browser bridge and its renderer; schemas conform to them, never the reverse. */
 export type ChatViewState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online';
@@ -148,6 +148,8 @@ export type ChatViewAction =
   | { type: 'discard'; clientMsgId: string }
   /** One REACT batch of the Page's sender lane (every merged op of one chat, tap order, ids and content kept on a resend). */
   | { type: 'reactBatch'; convId: number; ops: ReactOpWire[] }
+  /** What the Page shows (open chats and the messages in view): the receiver pulls their reactions by rev. */
+  | { type: 'reactView'; active: number | null; open: number[]; visible: Record<number, number[]> }
   /** My local seen marker of the reactions of my messages (`items` absent: every unread one of the chat, Mark all read); no frame goes out. */
   | { type: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
   /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */

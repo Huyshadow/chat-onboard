@@ -29,6 +29,8 @@ const SYNC_STATUS = new Set([400, 401, 403, 404]);
 /** The chunk size ceiling the media client accepts from the service (`chunk_size`); no chunk the page sends is bigger. */
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
 const MAX_START_BYTES = 16 * 1024;
+/** A pull body: up to 20 chats of 200 `{msg, rev}` each. */
+const MAX_PULL_BODY_BYTES = 256 * 1024;
 const MAX_JSON_REPLY = 4_096;
 const SHA256 = /^[0-9a-f]{64}$/i;
 const RANGE = /^bytes=(\d+-\d*|-\d+)$/;
@@ -141,13 +143,13 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
    * v1/5: POST /reacts/custom and DELETE /reacts/{key}, with the session's identity. A 422 is an answer (rejected, with
    * its reason), so its body passes on like a 200's.
    */
-  async function reactWrite(req: http.IncomingMessage, res: http.ServerResponse, path: string, method: 'POST' | 'DELETE', cookies: BridgeRequest) {
+  async function reactWrite(req: http.IncomingMessage, res: http.ServerResponse, path: string, method: 'POST' | 'DELETE', cookies: BridgeRequest, limit = MAX_START_BYTES) {
     if (deps.base === null) return send(res, unavailable());
     const who = await identify(cookies);
     if ('status' in who) return send(res, who);
     let body: string | undefined;
     if (method === 'POST') {
-      const raw = await readBody(req, MAX_START_BYTES);
+      const raw = await readBody(req, limit);
       if (raw === null) return tooLarge(res, who.cookies);
       body = raw.toString('utf8');
     }
@@ -260,6 +262,9 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
         if (DIGITS.test(since) && (keys === null || REACT_KEYS.test(keys))) path = `/reacts?since_rev=${Number(since)}${keys === null ? '' : `&keys=${keys}`}`;
       } else if (route === '/api/reacts/custom' && req.method === 'POST') {
         return reactWrite(req, res, '/reacts/custom', 'POST', cookies);
+      } else if (route === '/api/reacts/pull' && req.method === 'POST') {
+        // v10: the receiver's and the scheduled sync's pull by reaction_rev; the body is the core's own (it validates every limit).
+        return reactWrite(req, res, '/reacts/pull', 'POST', cookies, MAX_PULL_BODY_BYTES);
       } else if (route.startsWith('/api/reacts/')) {
         const key = route.slice('/api/reacts/'.length);
         if (req.method === 'DELETE') return REACT_KEY.test(key) ? reactWrite(req, res, `/reacts/${key}`, 'DELETE', cookies) : send(res, fail(400, 'bad_request'));

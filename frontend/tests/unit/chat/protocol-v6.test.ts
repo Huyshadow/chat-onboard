@@ -234,14 +234,14 @@ describe('protocol v10: REACT_READ is gone', () => {
     expect(eventFromFrame(...frame(FrameType.ReadAck, { conv_id: 1, up_to: 4, pts: 9, pts_count: 1 }))).toEqual({ type: 'readAck', convId: 1, upTo: 4, pts: 9, ptsCount: 1 });
   });
 
-  it('marking reactions read sends nothing to the server', () => {
+  it('the engine has no way to mark reactions read: nothing is sent as REACT or REACT_READ', () => {
     const sent: [number, unknown][] = [];
     const engine = createEngine({
       user: 'bob', send: (type, payload) => { sent.push([type, payload]); }, persistState: () => Promise.resolve(true), changed: () => undefined, phase: () => undefined,
       applyUpdates: () => Promise.resolve(), difference: () => null,
     });
     engine.onConnected();
-    void engine.reactRead(1, 4, 7);
+    expect('reactRead' in engine).toBe(false);
     return new Promise<void>((resolve) => setTimeout(() => {
       expect(sent.filter(([t]) => t === 30 || t === 32)).toEqual([]);
       resolve();

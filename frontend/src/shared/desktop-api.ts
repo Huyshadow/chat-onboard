@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactRead, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactRead, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -43,6 +43,7 @@ export interface DesktopApi {
     history(req: RequestIn<typeof chatHistory>): Promise<ResultOf<typeof chatHistory>>;
     /** One REACT batch of the Page's sender lane (protocol v10); its answer comes back as a `reactEvent`. */
     reactBatch(req: RequestIn<typeof chatReactBatch>): Promise<ResultOf<typeof chatReactBatch>>;
+    reactView(req: RequestIn<typeof chatReactView>): Promise<ResultOf<typeof chatReactView>>;
     /** My READ of the reactions of my messages (C5 → C6, Mark all read): seen rev written at once, no frame goes out (v10). */
     reactRead(req: RequestIn<typeof chatReactRead>): Promise<ResultOf<typeof chatReactRead>>;
     /** My message's pill was seen and its unplayed tap played (spec 5.6). */

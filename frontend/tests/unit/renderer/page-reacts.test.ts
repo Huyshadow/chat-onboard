@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createPageReacts, type MessageRef, type PageReacts } from '../../../src/renderer/features/chat/application/page-reacts';
 import { pendingReactsKey, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
-import type { ReactAck, ReactEvent, ReactMsgState, ReactOpWire } from '../../../src/shared/domain/chat-domain';
+import type { ReactAck, ReactEvent, ReactMsgState, ReactOpWire, ReactView } from '../../../src/shared/domain/chat-domain';
 import type { ChatViewReacts } from '../../../src/shared/domain/chat-view';
 
 // The Page's side of reactions (protocol v10): it owns the sender lane and pending_reacts, hands REACT batches to the chat
@@ -45,6 +45,7 @@ function setup(storage: PendingReactsStorage | null = memoryStorage(), clock = f
   const sent: { convId: number; ops: ReactOpWire[] }[] = [];
   const pulls: string[] = [];
   const played: [number, number, number][] = [];
+  const views: ReactView[] = [];
   const changed: number[] = [];
   let n = 0;
   const reacts: PageReacts = createPageReacts({
@@ -52,10 +53,11 @@ function setup(storage: PendingReactsStorage | null = memoryStorage(), clock = f
     transmit: (convId, ops) => sent.push({ convId, ops }),
     pull: async () => { pulls.push('pull'); },
     markPlayed: (c, s, r) => played.push([c, s, r]),
+    view: (v) => views.push(v),
     schedule: clock.schedule, now: clock.now, newId: () => `r${++n}`,
   });
   reacts.subscribe((c) => changed.push(c));
-  return { reacts, sent, played, changed, clock, storage, pulls };
+  return { reacts, sent, played, changed, clock, storage, pulls, views };
 }
 
 /** Signed in and connected: taps go out. */
@@ -398,6 +400,87 @@ describe('the author\'s pill (spec 5.6): unplayed comes from saved events, live 
     // A play of an older rev does not clear a newer tap.
     t.reacts.played(1, 3, 7);
     expect(t.reacts.view(mine(3), db(['carol', 'like', 1]), 8)?.unplayed).toMatchObject({ rev: 8 });
+  });
+});
+
+describe('the author\'s pill: unplayed comes from pulls (R5, R6), live only', () => {
+  const applied = (...items: { rev: number; added: string[]; effect?: 'big'; serverId?: number }[]): ReactEvent => ({
+    type: 'reactsApplied', applied: items.map((i) => ({ conv: 1, serverId: i.serverId ?? 3, rev: i.rev, added: i.added, ...(i.effect && { effect: i.effect }) })),
+  });
+  const play = (t: ReturnType<typeof setup>) => t.reacts.view(mine(3), db(['alice', 'heart', 1]), 9)?.unplayed;
+
+  it('animates only when an emoji was added and its rev was not played yet', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(applied({ rev: 5, added: ['heart'] }));
+    expect(play(t)).toEqual({ reactKey: 'heart', rev: 5 });
+    t.reacts.played(1, 3, 5);
+    expect(play(t)).toBeUndefined();
+    // The same or an older rev again does not play.
+    t.reacts.event(applied({ rev: 5, added: ['heart'] }));
+    t.reacts.event(applied({ rev: 4, added: ['wow'] }));
+    expect(play(t)).toBeUndefined();
+    t.reacts.event(applied({ rev: 6, added: ['wow'] }));
+    expect(play(t)).toEqual({ reactKey: 'wow', rev: 6 });
+  });
+
+  it('a jump from rev 5 to 7 plays once, at 7', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(applied({ rev: 7, added: ['heart', 'wow'] }));
+    expect(play(t)).toEqual({ reactKey: 'wow', rev: 7 });
+    t.reacts.played(1, 3, 7);
+    expect(play(t)).toBeUndefined();
+    expect(t.played).toEqual([[1, 3, 7]]);
+  });
+
+  it('a clear (nothing added) never animates', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(applied({ rev: 8, added: [] }));
+    expect(play(t)).toBeUndefined();
+  });
+
+  it('plays the big effect the SIGNAL carried, and a newer rev replaces an unplayed older one', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(applied({ rev: 5, added: ['heart'], effect: 'big' }));
+    expect(play(t)).toEqual({ reactKey: 'heart', rev: 5, effect: 'big' });
+    t.reacts.event(applied({ rev: 6, added: ['wow'] }));
+    expect(play(t)).toEqual({ reactKey: 'wow', rev: 6 });
+  });
+
+  it('tells the subscribers which chats a pull changed', async () => {
+    const t = setup();
+    await ready(t);
+    t.changed.length = 0;
+    t.reacts.event({ type: 'reactsApplied', applied: [{ conv: 1, serverId: 3, rev: 2, added: [] }, { conv: 2, serverId: 4, rev: 2, added: [] }, { conv: 1, serverId: 5, rev: 2, added: [] }] });
+    expect(t.changed.sort()).toEqual([1, 2]);
+  });
+});
+
+describe('what the Page shows is what the receiver pulls (R2)', () => {
+  it('sends the open chats and the messages in view, the chat shown last is the active one', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.viewing(1, [10, 11]);
+    t.reacts.viewing(2, [20]);
+    expect(t.views.at(-1)).toEqual({ active: 2, open: [1, 2], visible: { 1: [10, 11], 2: [20] } });
+    t.reacts.viewing(2, null);
+    expect(t.views.at(-1)).toEqual({ active: 1, open: [1], visible: { 1: [10, 11] } });
+    t.reacts.viewing(1, null);
+    expect(t.views.at(-1)).toEqual({ active: null, open: [], visible: {} });
+  });
+
+  it('names at most the newest 200 messages of a chat, and sends nothing when the view did not change', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.viewing(1, Array.from({ length: 300 }, (_, i) => i + 1));
+    expect(t.views.at(-1)!.visible[1]).toHaveLength(200);
+    expect(t.views.at(-1)!.visible[1]![0]).toBe(101);
+    const n = t.views.length;
+    t.reacts.viewing(1, Array.from({ length: 300 }, (_, i) => i + 1));
+    expect(t.views).toHaveLength(n);
   });
 });
 

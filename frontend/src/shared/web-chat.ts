@@ -14,7 +14,7 @@ export const WebMessage = z.object({
   // The reactions the database has for this message (one full set at `reactionRev`); the page adds its +1 overlay.
   reacts: z.optional(z.object({
     rows: z.array(z.object({
-      userId: z.string().check(z.minLength(1), z.maxLength(64)), reactKey: z.string().check(z.minLength(1), z.maxLength(64)), count: z.number().check(z.int(), z.minimum(1)),
+      userId: z.string().check(z.maxLength(64)), reactKey: z.string().check(z.minLength(1), z.maxLength(64)), count: z.number().check(z.int(), z.minimum(1)),
     })).check(z.maxLength(MAX_REACT_ROWS)),
     pending: z.boolean(), failed: z.boolean(),
   })),

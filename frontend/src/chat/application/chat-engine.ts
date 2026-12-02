@@ -3,7 +3,7 @@ import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
 import type { SendQueueRow, SendState } from './send-queue';
-import type { ReactsSaved, ReactStateStore } from './react-apply';
+import type { ReactStateStore } from './react-apply';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
@@ -137,19 +137,12 @@ export interface ChatEngineDeps {
   sessionEnded?(): void;
   /** The updates of a page that was just saved (the react path learns conversations and counts from them). */
   received?(updates: Update[]): void;
-  /** A page committed new reaction sets (§8.8): the Page removes the +1 of the taps in them (D1). After the commit, before `changed`. */
-  reactsSaved?(saved: ReactsSaved[]): void;
-  /** v1/4: what else the Page's reaction lane hears: a REACT batch's ACK, a getDifference loop that ended caught up, my message's server_id. */
-  react?(event: Extract<ReactEvent, { type: 'ack' | 'state' | 'caughtUp' | 'messageAcked' }>): void;
+  /** What the Page's reaction lane hears: a REACT batch's ACK, a getDifference loop that ended caught up, my message's server_id. */
+  react?(event: Extract<ReactEvent, { type: 'ack' | 'caughtUp' | 'messageAcked' }>): void;
+  /** v10: a REACT_SIGNAL (other devices' reaction changes, no counts): the receiver collects the ids and pulls them by rev. */
+  reactSignal?(signal: ReactSignal): void;
   /** v10: writes a REACT_ACK_BATCH's message states (replace counts + mine when rev is newer, one tx); the messages it kept. A store with no reactions may omit it. */
   applyReactState?: ReactStateStore['applyReactState'];
-  /**
-   * v1/5: my READ of a message's reactions, written at once (`reaction_seen_rev = max(old, rev)`, the badge recounted); the receiver
-   * state after it, or null when the message is not stored. A store with no reactions may omit it.
-   */
-  markReactRead?(convId: number, serverId: number, rev: number): Promise<ReactSaved | null>;
-  /** My messages of a chat with a reaction not read yet, with the rev to read (Mark all read). */
-  unreadReacts?(convId: number): Promise<{ serverId: number; rev: number }[]>;
   /** too_far (F6, D2) was saved and a new getDifference loop runs from its pts: the cleared chats reload 50 per page. */
   tooFar?(applied: TooFarApplied): void;
 }
@@ -194,13 +187,6 @@ export interface ChatEngine {
    */
   sendReacts(convId: number, ops: ReactOpWire[]): boolean;
   markRead(convId: number): number;
-  /**
-   * C5 → C6 (spec 6.6): my READ of this message's reactions up to `rev`. Written at once on this device. Since v10 nothing
-   * goes to the server (REACT_READ is reserved): it stays a local marker until the read UI is removed.
-   */
-  reactRead(convId: number, serverId: number, rev: number): Promise<boolean>;
-  /** Mark all read: the local marker for every message of the chat with a reaction not read yet. How many. */
-  reactReadChat(convId: number): Promise<number>;
   /** The others' receipts in this conversation, null until the server has said (getDifference pages, RECEIPT frames). */
   receipts(convId: number): PeerReceipts | null;
   snapshot(): ChatEngineState;
