@@ -282,7 +282,19 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       }).catch(() => undefined);
     };
     const puller: ReactPuller | null = isReactionCache(persistence)
-      ? createReactPuller({ api: reactPullNow, store: persistence, setTimer: schedule, me: () => user, applied: postApplied })
+      ? createReactPuller({
+          api: reactPullNow,
+          // The same wrapped rule as the schedule's: an emoji that only a pull brings is looked up in the catalogue too.
+          store: {
+            applyReactState: applyState,
+            markReactStale: (conv, items) => persistence.markReactStale(conv, items),
+            staleReacts: (conv) => persistence.staleReacts(conv),
+            knownRevs: (conv, ids) => persistence.knownRevs(conv, ids),
+          },
+          setTimer: schedule,
+          me: () => user,
+          applied: postApplied,
+        })
       : null;
     // §6: the safety net under SIGNALs, on the receiver's background queue. Starts with the session, stops with it.
     const reactSync: ReactSyncSchedule | null = puller && isDueStore(persistence)

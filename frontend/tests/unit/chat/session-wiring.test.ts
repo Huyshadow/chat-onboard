@@ -365,3 +365,52 @@ describe('session wiring: the scheduled reaction sync (spec §6)', () => {
     expect(t.calls).toEqual([]);
   });
 });
+
+describe('session wiring: a pull asks the catalogue for the emoji it brings', () => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  it('an emoji that only a pull brings reaches catalogue.need', async () => {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    const base = memoryStore();
+    const store = Object.assign(base, {
+      // The catalogue store (it knows no emoji yet) and the reaction store (a pull stores the state and says what went up).
+      reacts: async () => [],
+      reactsRev: async () => 0,
+      upsertReacts: async () => undefined,
+      setReactStill: async () => false,
+      markReactionPlayed: async () => undefined,
+      markReactStale: async () => undefined,
+      knownRevs: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0 })),
+      staleReacts: async () => [],
+      applyReactState: async (conv: number) => [{ conv, serverId: 10, rev: 2, added: ['🆕'] }],
+    });
+    const byKey = vi.fn(async () => null);
+    const reactPull: ReactPullApi = { pull: async (req) => ({ status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: req.chats.map((c) => ({ conv: c.conv, msgs: [{ msg: 10, rev: 2, counts: { '🆕': 1 }, mine: [] }] })) }) };
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey, still: async () => '' }),
+      createReactPull: () => reactPull,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      log: createLogger([]),
+      post: () => undefined,
+      schedule: clock.schedule,
+      now: () => 0,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    client.engine.onConnected();
+    await settle();
+    // The Page shows chat 7 with message 10: the receiver pulls it, and the store keeps what comes back.
+    resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    expect(byKey).toHaveBeenCalledWith('🆕');
+  });
+});
