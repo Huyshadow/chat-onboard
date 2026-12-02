@@ -30,6 +30,7 @@
     "build:mac": "electron-forge make --platform=darwin",
     "test:idb-browser": "vite build --config vite.idb-conformance.config.ts && playwright test tests/e2e/idb-conformance.spec.ts",
     "test:live": "bash scripts/test-live.sh",
+    "test:okr:a": "bash scripts/test-live.sh ui tests/e2e/reaction/live-animation-noise.spec.ts tests/e2e/reaction/live-spam.spec.ts tests/e2e/reaction/live-sync.spec.ts",
     "assets:reactions": "node scripts/import-reaction-assets.mjs"
   },
   "pnpm": {
