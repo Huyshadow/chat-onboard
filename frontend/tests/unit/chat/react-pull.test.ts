@@ -432,3 +432,20 @@ describe('the background queue', () => {
     expect(t.net.calls[1]!.chats.map((c) => c.conv)).toEqual([2]);
   });
 });
+
+describe('what the scheduled sync asks of the receiver', () => {
+  it('says which chats are open, and shares the queues the pulls run on', async () => {
+    const t = setup({ 1: { 901: 2 } });
+    expect(t.puller.isOpen(1)).toBe(false);
+    t.show([1], { 1: [901] });
+    expect(t.puller.isOpen(1)).toBe(true);
+    // A priority pull of an open chat is work on the same queues: the schedule sees it as busy.
+    await flush();
+    expect(t.puller.queues.priorityBusy()).toBe(true);
+    t.net.answer(1, []);
+    await flush();
+    expect(t.puller.queues.priorityBusy()).toBe(false);
+    t.show([]);
+    expect(t.puller.isOpen(1)).toBe(false);
+  });
+});

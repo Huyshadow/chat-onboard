@@ -1,6 +1,6 @@
 import type { AppliedReact, PullReq, PullRes, ReactSignal, ReactView } from '@shared/domain/chat-domain';
 import { REACT_PULL_DEBOUNCE_MS, REACT_PULL_MAX_CHATS, REACT_PULL_MAX_MSGS } from '@shared/limits';
-import { createReactQueues } from './react-queues';
+import { createReactQueues, type ReactQueues } from './react-queues';
 import type { ReactionCache } from './reaction-cache';
 
 export type { ReactView };
@@ -41,6 +41,10 @@ export interface ReactPuller {
   pullPriority(): Promise<void>;
   /** Chats that are not open: queued for the background pulls. A chat that is open is left to the priority pull. */
   background(chats: BackgroundChat[]): void;
+  /** The two pull queues. The scheduled sync (react-sync-schedule) runs its calls on the background one, so they share the pause. */
+  readonly queues: ReactQueues;
+  /** The chat is on screen: the priority pull owns it, the scheduled sync leaves it alone. */
+  isOpen(conv: number): boolean;
 }
 
 export interface ReactPullDeps {
@@ -312,5 +316,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       for (const c of chats) if (!open.has(c.conv)) waiting.set(c.conv, c.since);
       scheduleBackground();
     },
+    queues,
+    isOpen: (conv) => open.has(conv),
   };
 }

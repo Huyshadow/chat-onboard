@@ -129,4 +129,22 @@ describe('promote and idle', () => {
     expect(t.log).toEqual(['start:a', 'bg']);
     expect(idle).toBe(true);
   });
+
+  it('priorityBusy is true only while a priority job runs (a background job or a pending gap does not count)', async () => {
+    const t = setup();
+    expect(t.queues.priorityBusy()).toBe(false);
+    const p = held(t.log, 'p');
+    void t.queues.priority(p.job);
+    expect(t.queues.priorityBusy()).toBe(true);
+    p.finish();
+    await flush();
+    expect(t.queues.priorityBusy()).toBe(false);
+    const b = held(t.log, 'b');
+    t.queues.background(b.job);
+    await flush();
+    expect(t.queues.priorityBusy()).toBe(false);
+    b.finish();
+    await flush();
+    expect(t.queues.priorityBusy()).toBe(false);
+  });
 });

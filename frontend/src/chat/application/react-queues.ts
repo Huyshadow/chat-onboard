@@ -15,6 +15,8 @@ export interface ReactQueues {
   background(job: () => Promise<void>): void;
   /** A chat that was opened: whatever the owner holds for it in the background goes to priority instead. */
   promote(conv: number): void;
+  /** A priority job runs now: the scheduled sync does not start a run then. */
+  priorityBusy(): boolean;
   /** Settles when no priority job runs and no background job runs or waits (a pending gap does not count). */
   idle(): Promise<void>;
 }
@@ -77,6 +79,10 @@ export function createReactQueues(deps: ReactQueuesDeps): ReactQueues {
 
     promote(conv) {
       deps.promoted?.(conv);
+    },
+
+    priorityBusy() {
+      return busy > 0;
     },
 
     idle() {
