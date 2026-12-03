@@ -20,7 +20,7 @@ import { createReactPuller, type ReactPullApi, type ReactPuller } from './applic
 import { createReactSyncSchedule, type ReactSyncSchedule } from './application/react-sync-schedule';
 import { createReactObserver, noopObserver, type ObserveSwitch } from './application/react-observe';
 import { createReceiveProbe } from './application/receive-observe';
-import { createHttpSink } from '@shared/observe/sink';
+import { createHttpSink, type HttpSink, type HttpSinkOptions } from '@shared/observe/sink';
 import type { ReactStateStore } from './application/react-apply';
 import { createReactCatalogue } from './application/react-catalogue';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/react-uploads';
@@ -84,6 +84,8 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
    * reaction observer that writes the sync events to `log` at debug (`chat.react_obs`). Absent: `noopObserver`, nothing is emitted.
    */
   observe?: ObserveSwitch;
+  /** Test seam: the collector sink of a session (default: the HTTP sink). */
+  createObserveSink?(opts: HttpSinkOptions): HttpSink;
   /**
    * The platform's say on the scheduled reaction sync (spec §6): false while the app is in the background, on low power or on a
    * metered link. Absent: allowed. The session adds its own conditions (online, no priority pull running).
@@ -309,7 +311,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       }
     };
     // The events also go to the collector (HTTP, batched, never throws); the sink is built only when observing is on.
-    const observeSink = deps.observe ? createHttpSink({ ...(deps.observe.url && { url: deps.observe.url }), warn: (event, fields) => deps.log.warn(event, fields) }) : null;
+    const observeSink = deps.observe ? (deps.createObserveSink ?? createHttpSink)({ ...(deps.observe.url && { url: deps.observe.url }), warn: (event, fields) => deps.log.warn(event, fields) }) : null;
     const observer = deps.observe ? createReactObserver({ log: deps.log, user: () => user, device, runId: deps.observe.runId, ...(observeSink && { sink: (e) => observeSink.push(e) }) }) : noopObserver;
     // ui.recv rows and receive_p95: a message another member sent, as it arrives.
     const receiveProbe = deps.observe ? createReceiveProbe({ observe: observer, me: () => user, now: () => Date.now(), setTimer: schedule }) : null;
@@ -558,7 +560,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         }
       } }),
       flush: () => store.flush(),
-      dispose: () => { store.invalidate(); sources.clear(); },
+      // The session is over: what the sink still holds goes out now (it also stops its timer), or the last second of events is lost.
+      dispose: () => { store.invalidate(); sources.clear(); void observeSink?.dispose(); },
     };
   }
 

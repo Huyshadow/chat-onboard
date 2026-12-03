@@ -137,3 +137,33 @@ describe('observer to the collector', () => {
     expect(JSON.parse(init.body.trim())).toMatchObject({ event: 'react.tap', run_id: 'r9', device_id: 'web-alice', op_id: 'a' });
   });
 });
+
+describe('the page sink on pagehide', () => {
+  const rig = (search: string | undefined) => {
+    const listeners = new Map<string, () => void>();
+    const target = { addEventListener: (type: string, fn: () => void) => { listeners.set(type, fn); } };
+    const beacons: { url: string; body: string }[] = [];
+    const observer = createPageObserver(search, {
+      target,
+      sink: { beacon: (url, body) => (beacons.push({ url, body }), true), fetch: (async () => new Response(null, { status: 204 })) as typeof fetch, setTimer: () => 0, clearTimer: () => undefined, warn: () => undefined },
+    });
+    return { observer, listeners, beacons };
+  };
+
+  it('hands the events still buffered to the beacon when the page is hidden, so a reload does not lose them', () => {
+    vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const { observer, listeners, beacons } = rig('?observe=1&run_id=r1&observe_url=http%3A%2F%2F127.0.0.1%3A7191');
+    observer.observe!.emit('react.tap', { op_id: 'r1' });
+    expect(beacons).toHaveLength(0);
+    listeners.get('pagehide')!();
+    expect(beacons).toHaveLength(1);
+    expect(beacons[0]!.url).toBe('http://127.0.0.1:7191/events');
+    expect(JSON.parse(beacons[0]!.body.trim())).toMatchObject({ event: 'react.tap', op_id: 'r1', run_id: 'r1' });
+  });
+
+  it('listens for nothing when observing is off', () => {
+    const { observer, listeners } = rig('');
+    expect(observer.observe).toBeUndefined();
+    expect(listeners.size).toBe(0);
+  });
+});

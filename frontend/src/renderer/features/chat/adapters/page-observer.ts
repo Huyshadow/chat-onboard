@@ -1,5 +1,5 @@
 import { createObserver, observeFromSearch, type ReactObserver } from '@shared/observe/event';
-import { createHttpSink } from '@shared/observe/sink';
+import { createHttpSink, type HttpSinkOptions } from '@shared/observe/sink';
 import { MAX_PENDING_PER_CHAT } from '@renderer/features/chat/application/message-submission';
 import { createPerfSampler } from '@renderer/observe/perf-sampler';
 import { setPageProbe } from '@renderer/observe/probe';
@@ -30,11 +30,20 @@ const afterPaint = (cb: () => void): void => {
 // The page's URL query (`location` is typed away so the node projects that import this file in tests compile without the DOM lib).
 const pageSearch = (): string | undefined => (globalThis as { location?: { search?: string } }).location?.search;
 
-export function createPageObserver(search: string | undefined = pageSearch()): PageObserver {
+/** Test seams: where `pagehide` is heard (default: the window) and the sink's own (beacon, fetch, timers). */
+export interface PageObserverSeams {
+  target?: { addEventListener(type: 'pagehide', listener: () => void): void };
+  sink?: Partial<HttpSinkOptions>;
+}
+
+export function createPageObserver(search: string | undefined = pageSearch(), seams: PageObserverSeams = {}): PageObserver {
   const on = observeFromSearch(search);
   let who: { user: string; device: string } | null = null;
   const queues: PageObserver['queues'] = {};
-  const http = on && createHttpSink({ ...(on.url && { url: on.url }), warn: (event, fields) => console.warn(event, fields ?? '') });
+  const http = on && createHttpSink({ ...(on.url && { url: on.url }), warn: (event, fields) => console.warn(event, fields ?? ''), ...seams.sink });
+  // A reload or a closed tab ends the page before the 1 s batch timer: what is buffered goes out through the beacon as it hides.
+  const hearer = seams.target ?? (typeof (globalThis as { addEventListener?: unknown }).addEventListener === 'function' ? (globalThis as unknown as NonNullable<PageObserverSeams['target']>) : undefined);
+  if (http) hearer?.addEventListener('pagehide', () => http.flushNow());
   const observe = on && createObserver({
     who: () => who ?? undefined,
     ...(on.runId && { run_id: on.runId }),

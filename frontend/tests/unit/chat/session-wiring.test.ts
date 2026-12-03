@@ -486,3 +486,40 @@ describe('session wiring: a pull draws before it saves', () => {
     expect(posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 7 }]);
   });
 });
+
+describe('the observe sink of a session', () => {
+  async function session(observe: boolean) {
+    const sink = { push: vi.fn(), flush: vi.fn(async () => undefined), flushNow: vi.fn(), dispose: vi.fn(async () => undefined), buffered: () => 0 };
+    const made = vi.fn(() => sink);
+    const opener = createSessionResources({
+      openStore: async () => memoryStore(),
+      createDifference: () => fakeDifference(),
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: () => ({ start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true }),
+      ...(observe && { observe: {}, createObserveSink: made }),
+      log: createLogger([() => undefined]),
+      post: () => undefined,
+      schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
+      now: Date.now,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    return { resources, sink, made };
+  }
+
+  it('is flushed and disposed when the session ends, so the events of its last second reach the collector', async () => {
+    const { resources, sink, made } = await session(true);
+    expect(made).toHaveBeenCalledTimes(1);
+    resources.start();
+    resources.halt();
+    expect(sink.dispose).not.toHaveBeenCalled();
+    resources.dispose();
+    expect(sink.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not built when observing is off', async () => {
+    const { resources, made } = await session(false);
+    resources.dispose();
+    expect(made).not.toHaveBeenCalled();
+  });
+});
