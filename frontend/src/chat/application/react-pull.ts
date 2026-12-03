@@ -162,6 +162,13 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     c.viewing = false;
     c.catchUp = false;
     c.late.clear();
+    /** A SIGNAL's one outcome besides a paint: it leaves `dirty`, so no later path (close, retry, failure) names it again. */
+    const skip = (msg: number, reason: string): void => {
+      const d = dirty.get(msg);
+      if (!d) return;
+      dirty.delete(msg);
+      observe.emit('react.signal_skipped', { conv_id: conv, msg_id: msg, rev: d.rev, reason });
+    };
     try {
       // The messages in view bring the chat's stale ones along (R2: open chat / scroll).
       const ids = new Set<number>([...dirty.keys(), ...wantView]);
@@ -170,12 +177,12 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       const known = allKnown ?? await deps.store.knownRevs(conv, [...ids]);
       // A SIGNAL for a message this device does not store has nothing to refresh: no pull is owed for it.
       const stored = new Set(known.map((k) => k.msg));
-      for (const [msg, d] of dirty) if (!stored.has(msg)) observe.emit('react.signal_skipped', { conv_id: conv, msg_id: msg, rev: d.rev, reason: 'not_held' });
+      for (const msg of [...dirty.keys()]) if (!stored.has(msg)) skip(msg, 'not_held');
       // A SIGNAL for a rev this device already holds (its own ACK, an earlier pull) needs no call.
       const msgs = known.filter((k) => {
         const d = dirty.get(k.msg);
         const asked = wantView.has(k.msg) || !d || d.rev > k.rev;
-        if (!asked && d) observe.emit('react.signal_skipped', { conv_id: conv, msg_id: k.msg, rev: d.rev, reason: 'rev_held' });
+        if (!asked) skip(k.msg, 'rev_held');
         return asked;
       });
       if (msgs.length === 0) {
@@ -196,8 +203,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
           c.resume = null;
           if (!open.has(conv)) {
             // The chat left the screen while this pull waited: what it still owed is stale now, and no paint follows.
-            for (const [msg, d] of dirty) observe.emit('react.signal_skipped', { conv_id: conv, msg_id: msg, rev: d.rev, reason: 'chat_closed' });
-            await markStale(conv, [...dirty].map(([msg, d]) => ({ msg, rev: d.rev, by: d.by })), me);
+            const owed = [...dirty].map(([msg, d]) => ({ msg, rev: d.rev, by: d.by }));
+            for (const { msg } of owed) skip(msg, 'chat_closed');
+            await markStale(conv, owed, me);
             return;
           }
           c.nextStart = now() + REACT_PULL_MIN_INTERVAL_MS;
@@ -221,7 +229,11 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
             status: !answer ? 'error' : 'msgs' in answer ? 'ok' : answer.status.toLowerCase(), ms: now() - began,
           });
           if (!answer) throw new Error('reaction pull omitted its chat');
-          if (!('msgs' in answer)) break;
+          if (!('msgs' in answer)) {
+            // LOG_EXPIRED / FORBIDDEN: there is no state to apply, so no paint of what this chunk was owed.
+            for (const { msg } of part) skip(msg, `pull_${answer.status.toLowerCase()}`);
+            break;
+          }
           const next = answer.next_after;
           if (next !== undefined && next <= (after ?? 0)) throw new Error('reaction pull cursor did not advance');
           const checked = part.filter(({ msg }) => msg > (after ?? 0) && (next === undefined || msg <= next)).map(({ msg }) => msg);
@@ -250,12 +262,25 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
           });
           if (rendered.length > 0) deps.applied(rendered, effects);
           // The store holds the rev: the window draws from it (an early draw came first, so this is the conservative end), against the commit the SIGNAL named.
+          // Every SIGNAL this page answers ends here in one event: converged, or signal_skipped with the reason there is no paint to time.
           const painted = now();
-          for (const a of applied) {
-            const d = dirty.get(a.serverId);
-            if (d?.commit !== undefined && a.rev >= d.rev) observe.emit('react.converged', { conv_id: a.conv, msg_id: a.serverId, rev: d.rev, converge_ms: painted - d.commit, same_host: true });
-          }
+          const appliedRev = new Map(applied.map((a) => [a.serverId, a.rev]));
           for (const msg of checked) {
+            const d = dirty.get(msg);
+            if (d) {
+              const got = appliedRev.get(msg);
+              if (got !== undefined && got >= d.rev) {
+                // A SIGNAL that names no commit time (an older core, the test server) is painted but cannot be timed.
+                if (d.commit !== undefined) {
+                  dirty.delete(msg);
+                  observe.emit('react.converged', { conv_id: conv, msg_id: msg, rev: d.rev, converge_ms: painted - d.commit, same_host: true });
+                } else skip(msg, 'no_commit_time');
+              } else {
+                // Nothing newer was applied: the store already holds the rev (another pull got there first), or the answer is behind the SIGNAL.
+                const seen = Math.max(got ?? 0, answer.msgs.find((m) => m.msg === msg)?.rev ?? 0, known.find((k) => k.msg === msg)?.rev ?? 0);
+                skip(msg, seen >= d.rev ? 'rev_held' : 'answer_older');
+              }
+            }
             wantView.delete(msg);
             dirty.delete(msg);
           }
@@ -266,6 +291,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       answered(c);
     } catch (err) {
       deps.failed?.(conv, err);
+      // What it still owed, named before the SIGNALs are skipped: a chat that is closed marks these stale below.
+      const marks = [...new Set([...dirty.keys(), ...wantView])].map((msg) => ({ msg, rev: dirty.get(msg)?.rev ?? Number.MAX_SAFE_INTEGER, by: dirty.get(msg)?.by ?? me }));
+      if (!open.has(conv)) for (const msg of [...dirty.keys()]) skip(msg, 'chat_closed');
       if (open.has(conv)) {
         for (const [msg, d] of dirty) {
           const pending = c.dirty.get(msg);
@@ -276,7 +304,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         c.catchUp ||= catchUp;
         retryLater(conv, c);
       }
-      await markStale(conv, [...new Set([...dirty.keys(), ...wantView])].map((msg) => ({ msg, rev: dirty.get(msg)?.rev ?? Number.MAX_SAFE_INTEGER, by: dirty.get(msg)?.by ?? me })), me);
+      await markStale(conv, marks, me);
     }
     // Signals that came while this chat was closed and the pull was applying: the apply cleared their stale mark.
     const late = [...c.late].map(([msg, v]) => ({ msg, ...v }));

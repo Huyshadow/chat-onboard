@@ -140,6 +140,121 @@ describe('signals that no pull will answer are skipped with a reason (the ledger
   });
 });
 
+describe('every SIGNAL ends in exactly one of converged or signal_skipped', () => {
+  /** The outcome events of one (msg, rev), as the ledger joins them. */
+  const outcomes = (events: Seen[], msg: number, rev: number) =>
+    events.filter((e) => (e.event === 'react.converged' || e.event === 'react.signal_skipped') && e.msg_id === msg && e.rev === rev);
+  const sig = (msgs: { msg: number; rev: number; commit_ms?: number }[]) => ({ type: 'REACT_SIGNAL' as const, conv: 1, msgs: msgs.map((m) => ({ by: 'alice', ...m })) });
+  /** Every signal_recv has one outcome. */
+  const expectOneEach = (events: Seen[]) => {
+    for (const r of find(events, 'react.signal_recv')) expect(outcomes(events, r.msg_id as number, r.rev as number), `msg ${r.msg_id} rev ${r.rev}`).toHaveLength(1);
+  };
+
+  it('a SIGNAL without commit_ms (a core or a fake CS that does not send it) is painted, and says so: signal_skipped no_commit_time', async () => {
+    // The desktop KR5 W2 case: 200 held messages, a burst of SIGNALs that carry no commit time, answered by pulls.
+    const ids = Array.from({ length: 200 }, (_, i) => 2 + i);
+    const t = setup(Object.fromEntries(ids.map((id) => [id, 1])), {
+      reply: (req) => req.chats[0]!.msgs.map((m) => ({ msg: m.msg, rev: 2, counts: { '👍': 1 }, mine: [] })),
+    });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal(sig(ids.map((msg) => ({ msg, rev: 2 }))), 'bob');
+    t.clock.advance(300);
+    await flush();
+    expect(find(t.events, 'react.signal_recv')).toHaveLength(200);
+    expect(find(t.events, 'react.converged')).toEqual([]); // no commit time, no convergence sample
+    expect(find(t.events, 'react.signal_skipped')).toHaveLength(200);
+    expect(find(t.events, 'react.signal_skipped').every((e) => e.reason === 'no_commit_time')).toBe(true);
+    expectOneEach(t.events);
+  });
+
+  it('a mix of SIGNALs with and without commit_ms: one outcome each', async () => {
+    const t = setup({ 901: 1, 902: 1 }, { reply: (req) => req.chats[0]!.msgs.map((m) => ({ msg: m.msg, rev: 2, counts: { '👍': 1 }, mine: [] })) });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal(sig([{ msg: 901, rev: 2, commit_ms: WALL - 5 }, { msg: 902, rev: 2 }]), 'bob');
+    t.clock.advance(300);
+    await flush();
+    expect(find(t.events, 'react.converged').map((e) => e.msg_id)).toEqual([901]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 902, rev: 2, reason: 'no_commit_time' })]);
+    expectOneEach(t.events);
+  });
+
+  it('a SIGNAL for a rev the view pull finds held (nothing applied): signal_skipped rev_held', async () => {
+    const t = setup({ 901: 5 });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal(sig([{ msg: 901, rev: 5, commit_ms: WALL }]), 'bob');
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901] } }); // 901 is on screen: asked whatever its rev
+    t.clock.advance(300);
+    await flush();
+    expect(find(t.events, 'react.pull_start').length).toBeGreaterThan(0);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 901, rev: 5, reason: 'rev_held' })]);
+    expectOneEach(t.events);
+  });
+
+  it('an answer older than the SIGNAL: signal_skipped answer_older', async () => {
+    const t = setup({ 901: 2 }, { reply: () => [{ msg: 901, rev: 3, counts: { '👍': 1 }, mine: [] }] });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal(sig([{ msg: 901, rev: 4, commit_ms: WALL }]), 'bob');
+    t.clock.advance(300);
+    await flush();
+    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 901, rev: 4, reason: 'answer_older' })]);
+    expectOneEach(t.events);
+  });
+
+  it('a chat the server answers FORBIDDEN: signal_skipped pull_forbidden', async () => {
+    const clock = createFakeScheduler();
+    const events: Seen[] = [];
+    const puller = createReactPuller({
+      api: { pull: async (req) => ({ status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: [{ conv: req.chats[0]!.conv, status: 'FORBIDDEN' }] }) },
+      store: { knownRevs: async (_c, ids) => ids.map((id) => ({ msg: id, rev: 1 })), staleReacts: async () => [], markReactStale: async () => undefined, applyReactState: async () => [], allKnownReactRevs: undefined },
+      setTimer: clock.schedule, me: () => 'bob', now: () => WALL + clock.now(), applied: () => undefined, observe: { emit: (event, fields) => events.push({ event, ...fields }) },
+    });
+    puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    puller.signal(sig([{ msg: 901, rev: 2, commit_ms: WALL }]), 'bob');
+    clock.advance(300);
+    await flush();
+    expect(find(events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 901, rev: 2, reason: 'pull_forbidden' })]);
+    expectOneEach(events);
+  });
+
+  it('a pull that fails after its chat closed: signal_skipped chat_closed, once', async () => {
+    const clock = createFakeScheduler();
+    const events: Seen[] = [];
+    let fail: (e: Error) => void = () => undefined;
+    const puller = createReactPuller({
+      api: { pull: () => new Promise((_, reject) => { fail = reject; }) },
+      store: { knownRevs: async (_c, ids) => ids.map((id) => ({ msg: id, rev: 1 })), staleReacts: async () => [], markReactStale: async () => undefined, applyReactState: async () => [] },
+      setTimer: clock.schedule, me: () => 'bob', now: () => WALL + clock.now(), applied: () => undefined, observe: { emit: (event, fields) => events.push({ event, ...fields }) },
+    });
+    puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    puller.signal(sig([{ msg: 901, rev: 2, commit_ms: WALL }]), 'bob');
+    clock.advance(300);
+    await flush();
+    puller.view({ active: null, open: [], visible: {} }); // the chat leaves while the call is out
+    fail(new Error('offline'));
+    await flush();
+    expect(find(events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 901, rev: 2, reason: 'chat_closed' })]);
+    expectOneEach(events);
+  });
+
+  it('a chat that closes before the pull starts: each SIGNAL, held or not, has one outcome', async () => {
+    const t = setup({ 901: 1 });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal(sig([{ msg: 901, rev: 2, commit_ms: WALL }, { msg: 777, rev: 1, commit_ms: WALL }]), 'bob');
+    t.puller.view({ active: null, open: [], visible: {} }); // closes before the microtask's pull starts
+    await flush();
+    t.clock.advance(300);
+    await flush();
+    expectOneEach(t.events);
+  });
+});
+
 describe('pulls', () => {
   it('pull_start and pull_end bracket one call with what was asked and answered, and converged follows with paint minus commit_ms', async () => {
     const t = setup({ 901: 2 }, { reply: () => [{ msg: 901, rev: 3, counts: { '👍': 1 }, mine: [] }] });
