@@ -107,7 +107,7 @@ async function tapHeart(page: Page, msg: Locator, times = 1) {
   }
 }
 
-/** Opens the picker and taps the heart `times` times in one task, faster than the 300 ms step that flushes a chat's taps. */
+/** Opens the picker and taps the heart `times` times in one task, faster than the 500 ms step that flushes a chat's taps. */
 async function tapHeartFast(page: Page, msg: Locator, times: number) {
   const heart = page.getByRole('menuitem', { name: 'Heart' });
   await msg.locator('.chat-bubble').hover();
