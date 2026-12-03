@@ -29,9 +29,8 @@ const SYNC_STATUS = new Set([400, 401, 403, 404]);
 /** The chunk size ceiling the media client accepts from the service (`chunk_size`); no chunk the page sends is bigger. */
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
 const MAX_START_BYTES = 16 * 1024;
-/** A pull body: up to 20 chats of 200 `{msg, rev}` each. */
-const MAX_PULL_BODY_BYTES = 256 * 1024;
-const MAX_JSON_REPLY = 4_096;
+/** The service's JSON answers: a 422/403 body, a catalogue page, and a react log page (500 rows of about 120 bytes is 60 KB). */
+const MAX_JSON_REPLY = 1024 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/i;
 const RANGE = /^bytes=(\d+-\d*|-\d+)$/;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -166,13 +165,6 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
       await up.body?.cancel();
       return send(res, fail(401, 'session_ended', who.cookies));
     }
-    if (path === '/reacts/pull' && up.ok && up.headers.get('X-Chat-React-Oversized') === '1' && up.body) {
-      // A single state exceeds the normal page budget. Relay it with backpressure.
-      if (who.cookies.length > 0) res.setHeader('Set-Cookie', who.cookies);
-      res.writeHead(up.status, { 'Content-Type': 'application/json; charset=utf-8' });
-      await pipeline(Readable.fromWeb(up.body as import('node:stream/web').ReadableStream), res).catch(() => undefined);
-      return;
-    }
     return relay(res, up, who.cookies);
   }
 
@@ -269,9 +261,14 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
         if (DIGITS.test(since) && (keys === null || REACT_KEYS.test(keys))) path = `/reacts?since_rev=${Number(since)}${keys === null ? '' : `&keys=${keys}`}`;
       } else if (route === '/api/reacts/custom' && req.method === 'POST') {
         return reactWrite(req, res, '/reacts/custom', 'POST', cookies);
-      } else if (route === '/api/reacts/pull' && req.method === 'POST') {
-        // v10: the receiver's and the scheduled sync's pull by reaction_rev; the body is the core's own (it validates every limit).
-        return reactWrite(req, res, '/reacts/pull', 'POST', cookies, MAX_PULL_BODY_BYTES);
+      } else if (route === '/api/reacts/log') {
+        // v11: the receiver's, the sender's (for its own taps) and the scheduled sync's pull of a chat's react log; the core checks every limit.
+        const conv = target.searchParams.get('conv') ?? '';
+        const since = target.searchParams.get('since') ?? '';
+        const limit = target.searchParams.get('limit');
+        if (DIGITS.test(conv) && DIGITS.test(since) && (limit === null || DIGITS.test(limit))) {
+          path = `/reacts/log?conv=${Number(conv)}&since=${Number(since)}${limit === null ? '' : `&limit=${Number(limit)}`}`;
+        }
       } else if (route.startsWith('/api/reacts/')) {
         const key = route.slice('/api/reacts/'.length);
         if (req.method === 'DELETE') return REACT_KEY.test(key) ? reactWrite(req, res, `/reacts/${key}`, 'DELETE', cookies) : send(res, fail(400, 'bad_request'));

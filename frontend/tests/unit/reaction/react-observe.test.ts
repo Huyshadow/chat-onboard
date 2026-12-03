@@ -132,7 +132,7 @@ describe('the web Worker protocol carries the harness switch and the ACK time', 
   });
 
   it('a relayed ACK keeps server_ts (and parses without it)', () => {
-    const ack = { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 5, rev: 2, counts: { '👍': 1 }, mine: ['👍'] }] };
+    const ack = { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 2 }] };
     const withTs = FromWorker.safeParse({ type: 'reactEvent', event: { type: 'ack', ack: { ...ack, server_ts: 1_800_000_000_000 } } });
     expect(withTs.success && withTs.data.type === 'reactEvent' && withTs.data.event.type === 'ack' && 'server_ts' in withTs.data.event.ack && withTs.data.event.ack.server_ts).toBe(1_800_000_000_000);
     expect(FromWorker.safeParse({ type: 'reactEvent', event: { type: 'ack', ack } }).success).toBe(true);

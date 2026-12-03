@@ -14,14 +14,13 @@ import {
   type WriteOp,
 } from '@shared/ipc/dal';
 import { IpcError } from '@shared/ipc/errors';
-import type { ReactSaved, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import { MAX_DAL_CONVS, MAX_DAL_UNSENT } from '@shared/limits';
 import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
 import { listConversations, listMessages } from './queries';
-import { stateOfSet } from '@shared/domain/react-state';
-import { createReactionStore, createReactStateWriter, type SqliteReactionStore } from './reactions';
+import { createReactionStore, type SqliteReactionStore } from './reactions';
 import { applySchema } from './schema';
 
 export interface ChatDatabase {
@@ -38,10 +37,10 @@ export interface ChatDatabase {
   saveDraft(convId: number, text: string): { saved: true };
   clearDrafts(): void;
   /**
-   * v1 ERD: messages, `synced_id`, `pts` and the page's reaction sets in ONE transaction; none changes if any write throws.
-   * Returns the reaction sets that were stored (a newer rev for a stored message), for the engine's `reactsSaved`.
+   * v1 ERD: messages, `synced_id` and `pts` in ONE transaction; none changes if any write throws. Reactions are not in it:
+   * they come from the react log (`reactions.applyReactLog`).
    */
-  applyUpdates(page: SyncPage): ReactSaved[];
+  applyUpdates(page: SyncPage): void;
   /** conv_state.history_from: null when no history was loaded, 0 when nothing older is left on the server. */
   loadHistoryFrom(convId: number): number | null;
   /** One history page (G7): rows, history_from, the view head and unread in one transaction; never synced_id or pts. */
@@ -157,15 +156,15 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   }
 
   const insertMessage = db.prepare(
-    // Only the first copy sets reaction_played_rev: a re-sent copy is ignored whole (same key, or same conv_id/server_id).
-    `INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, sender_device_id, client_msg_id, status, body_enc, ts, attachment_enc, media_id, reaction_played_rev)
-     VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)`,
+    // A re-sent copy is ignored whole (same key, or same conv_id/server_id).
+    `INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, sender_device_id, client_msg_id, status, body_enc, ts, attachment_enc, media_id)
+     VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?)`,
   );
   // v8: my unsent row (same key) is turned sent in place, sealed again as a sent message; a sent row is never touched.
   const selectStatusByKey = db.prepare('SELECT status FROM messages WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ?');
   const selectByServer = db.prepare('SELECT 1 FROM messages WHERE conv_id = ? AND server_id = ?');
   const turnSent = db.prepare(
-    `UPDATE messages SET conv_id = ?, server_id = ?, server_msg_id = ?, status = 'sent', body_enc = ?, ts = ?, attachment_enc = ?, media_id = ?, reaction_played_rev = ?
+    `UPDATE messages SET conv_id = ?, server_id = ?, server_msg_id = ?, status = 'sent', body_enc = ?, ts = ?, attachment_enc = ?, media_id = ?
      WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ? AND status <> 'sent'`,
   );
   const upsertUnsent = db.prepare(
@@ -208,15 +207,19 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   const deleteReactsOf = db.prepare('DELETE FROM message_reacts WHERE conv_id = ?');
   const resetToHead = db.prepare(
     `INSERT INTO conv_state (conv_id, synced_id, history_from, cursor, last_seq) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
-       synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq`,
+       synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq,
+       react_last_seq = 0`,
   );
+  // A history page that stores messages this device did not have: their reactions are in log rows the cursor may already be past (no
+  // message was there to take them), so the chat's cursor goes back to the start. The next pull replays the log, and every message skips
+  // the rows at or below its own reaction_rev, so replaying is safe.
+  const rewindReactCursor = db.prepare('UPDATE conv_state SET react_last_seq = 0 WHERE conv_id = ?');
   // History (G7) only lowers history_from (0: nothing older is left); it never touches synced_id or pts.
   const lowerHistoryFrom = db.prepare(
     `INSERT INTO conv_state (conv_id, history_from) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET
        history_from = CASE WHEN history_from IS NULL THEN excluded.history_from ELSE MIN(history_from, excluded.history_from) END`,
   );
   const selectHistoryFrom = db.prepare('SELECT history_from FROM conv_state WHERE conv_id = ?');
-  const writeReactState = createReactStateWriter(db, account.userId);
   const selectConvs = db.prepare(
     `SELECT c.conv_id, c.cursor, c.last_seq, COALESCE(r.read_id, 0) AS read_seq FROM conv_state c
      LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ? ORDER BY c.conv_id LIMIT ?`,
@@ -299,10 +302,10 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         deleteUnsent.run(...k);
         return 0;
       }
-      turnSent.run(m.convId, m.serverId, m.serverMsgId, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.reactionRev ?? 0, ...k);
+      turnSent.run(m.convId, m.serverId, m.serverMsgId, body, m.ts, attachment, m.attachment?.mediaId ?? null, ...k);
       return 1;
     }
-    const params: SQLInputValue[] = [m.convId, m.serverId, m.serverMsgId, ...k, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.reactionRev ?? 0];
+    const params: SQLInputValue[] = [m.convId, m.serverId, m.serverMsgId, ...k, body, m.ts, attachment, m.attachment?.mediaId ?? null];
     return Number(insertMessage.run(...params).changes);
   }
 
@@ -386,7 +389,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     }
   }
 
-  function applyUpdates(page: SyncPage): ReactSaved[] {
+  function applyUpdates(page: SyncPage): void {
     // pts and synced_id go first: a throw from any later write must roll all of it back, and the tests rely on that order.
     return transaction(() => {
       (page.snapshot ? setPts : upsertPts).run(account.userId, account.deviceId, page.pts);
@@ -405,15 +408,8 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       for (const { convId, serverId } of page.recalls ?? []) {
         if (blank(convId, serverId)) touched.add(convId);
       }
-      // §8.8: after the messages, so a set for a message of this very page finds its row.
-      const saved: ReactSaved[] = [];
-      for (const set of page.reactSets ?? []) {
-        const r = writeReactState(set.convId, stateOfSet(account.userId, set), { history: true });
-        if (r) { saved.push({ convId: set.convId, serverId: set.serverId, rev: set.rev }); touched.add(set.convId); }
-      }
       // G6: in the same transaction as every apply.
       for (const convId of touched) recount(convId);
-      return saved;
     });
   }
 
@@ -428,16 +424,16 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   function saveHistory(convId: number, messages: StoredMessage[], historyFrom: number): void {
     transaction(() => {
       let top = 0;
+      let added = 0;
       for (const m of messages) {
         if (m.convId !== convId) continue;
-        storeMessage(m);
+        added += storeMessage(m);
         // Recalled on the server already: a new row is stored blank and marked, a stored one loses its body now.
         if (m.recalled) blank(convId, m.serverId);
-        // F8: the row's full reaction set at its revision replaces the stored one when newer.
-        if (m.reactions && m.reactionRev) writeReactState(convId, stateOfSet(account.userId, { convId, serverId: m.serverId, rev: m.reactionRev, rows: m.reactions }), { history: true });
         top = Math.max(top, m.serverId);
       }
       lowerHistoryFrom.run(convId, historyFrom);
+      if (added > 0) rewindReactCursor.run(convId);
       // The view head covers what history brought, so the rows are listed; synced_id stays where getDifference left it.
       if (top > 0) raiseHead.run(convId, top, top);
       recount(convId);

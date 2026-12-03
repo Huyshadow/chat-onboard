@@ -32,17 +32,9 @@ export function messageFromWire(message: WireMessage, convId = message.conv_id):
     body: message.sealed && message.body === '' ? SEALED_PLACEHOLDER : message.body,
     ts: message.ts,
     ...(attachment && { attachment: { mediaId: attachment.media_id, name: attachment.name, size: attachment.size, mime: attachment.mime, sha256: attachment.sha256 } }),
-    // The baseline of the stored played revision: reactions the message already had when it arrived never play. A
-    // history row stores its whole set with it (F8, §8.8).
-    ...(message.reaction_revision !== undefined && { reactionRev: Number(message.reaction_revision), reactions: reactionsFromWire(message) ?? [] }),
     // G5: already recalled on the server (a history page): stored blank and marked, so it is never counted unread.
     ...(message.recalled && { recalled: true }),
   };
-}
-
-/** A message's reacts as the wire carries them (F8): every member's count, numbers instead of decimal strings. */
-export function reactionsFromWire(message: WireMessage): { userId: string; reactKey: string; count: number }[] | undefined {
-  return message.reactions?.map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: Number(r.count) }));
 }
 
 /** One update of my log (MSG_BATCH or a getDifference page) in the inbound queue's shape. */

@@ -176,7 +176,6 @@ export function createDifferenceClient(opts: DifferenceClientOptions): Differenc
       if (page.conv_id !== convId) throw new DifferenceError('unavailable', res.status);
       const wire = page.messages ?? [];
       return {
-        // F8: each row carries its reactions and reaction_revision (messageFromWire).
         messages: wire.map((m) => messageFromWire(m, convId)),
         receipts: (page.receipts ?? []).map((r) => ({ user: r.user, deliveredId: r.delivered_id, readId: r.read_id, readAt: r.read_at > 0 ? r.read_at : null })),
       };

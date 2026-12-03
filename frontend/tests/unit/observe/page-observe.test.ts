@@ -21,7 +21,6 @@ describe('lane queue counts (the live page\'s react_q)', () => {
       pending: createPendingReacts(memoryStorage(), 'k'),
       now: () => 1_800_000_000_000 + clock.now(), random: () => 0.5, setTimer: clock.schedule,
       transmit: () => true, mine: () => new Set(),
-      applyAck: async (_c, msgs) => msgs.map((m) => ({ msg: m.msg, applied: true })),
       pull: async () => undefined, overlayChanged: () => undefined, newId: () => `r${++n}`,
     });
     expect(lane.counts()).toEqual({ pending: 0, inflight: 0 });
@@ -30,7 +29,7 @@ describe('lane queue counts (the live page\'s react_q)', () => {
     expect(lane.counts()).toEqual({ pending: 2, inflight: 0 });
     clock.advance(REACT_FLUSH_MS);
     expect(lane.counts()).toEqual({ pending: 0, inflight: 2 });
-    await lane.onAck({ conv: 1, ids: ['r1', 'r2'], status: 'OK', msgs: [{ msg: 100, rev: 2, counts: { '👍': 1, '❤': 1 }, mine: ['👍', '❤'] }] });
+    lane.onAck({ conv: 1, ids: ['r1', 'r2'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 100 }, { clientReactId: 'r2', seq: 101 }] });
     expect(lane.counts()).toEqual({ pending: 0, inflight: 0 });
   });
 });

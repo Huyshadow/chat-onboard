@@ -39,7 +39,7 @@ class Reactor {
     await new Promise<void>((resolve, reject) => {
       sock.on('error', reject);
       sock.on('data', (chunk) => { for (const f of decoder.push(chunk)) if (f.type === FrameType.HelloOK) resolve(); });
-      sock.on('connect', () => sock.write(encodeFrame(FrameType.Hello, { v: 10, user, device: 'reactor', token: 'x', pts: 0 })));
+      sock.on('connect', () => sock.write(encodeFrame(FrameType.Hello, { v: 11, user, device: 'reactor', token: 'x', pts: 0 })));
     });
     return new Reactor(sock);
   }

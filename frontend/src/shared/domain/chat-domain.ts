@@ -165,6 +165,8 @@ export interface AppliedReact {
   serverId: number;
   rev: number;
   added: string[];
+  /** Clears in this write that asked for more than the rows held (clamped to 0): the observer's `react.clear_mismatch`. */
+  mismatch?: number;
 }
 
 /** One row of the react log (`GET /reacts/log`): who did what to which message. `seq` orders the rows of a chat; `at` is the commit time (ISO). */

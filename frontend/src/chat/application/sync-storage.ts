@@ -1,6 +1,6 @@
-import type { ReactSaved, ReceiptRow, StoredMessage, SyncPage } from '@shared/domain/chat-domain';
+import type { ReceiptRow, StoredMessage, SyncPage } from '@shared/domain/chat-domain';
 
-export type { ReactSaved, ReceiptRow, SyncPage };
+export type { ReceiptRow, SyncPage };
 
 /**
  * The v1 ERD's `account_store`, `conv_state` and `conv_receipts`, as the client stores see them (SQLite behind the DAL,
@@ -13,17 +13,15 @@ export interface SyncStorage {
    * Rejects when nothing was written; a full disk rejects with a QuotaExceededError / E_STORAGE_FULL.
    * Unread (G6: the others' messages above my read id, recalled ones not counted) is recounted in the same transaction.
    * With `snapshot` + `heads` it is the too_far reload (spec D2).
-   * `reactSets` (F8, §8.8) are written in the same transaction: each replaces its message's rows when its rev is newer. The
-   * result lists the sets that were stored, for `reactsSaved`; a store (or a test fake) that keeps no reactions may resolve
-   * with nothing.
+   * Reactions are not in it (a message carries none since v11): they come from the react log (ReactionCache.applyReactLog).
    */
-  applyUpdates(page: SyncPage): Promise<ReactSaved[] | void>;
+  applyUpdates(page: SyncPage): Promise<void>;
   /** conv_state.history_from: the oldest server_id history loaded; null when none yet, 0 when nothing older is left. */
   loadHistoryFrom(convId: number): Promise<number | null>;
   /**
-   * One history page (G7) in one transaction: the rows (first copy kept, `reactionRev` as their played baseline, F8) and
-   * their reaction sets (`reactions` at `reactionRev`, replacing the stored set when newer),
-   * history_from (lowered to `historyFrom`, never raised), the view head and unread. Never synced_id or pts.
+   * One history page (G7) in one transaction: the rows (first copy kept), history_from (lowered to `historyFrom`, never raised),
+   * the view head and unread. Never synced_id or pts. A row this device did not have sends the chat's react cursor back to 0, so
+   * the next log pull gives it the counts its reactions already made.
    */
   saveHistory(convId: number, messages: StoredMessage[], historyFrom: number): Promise<void>;
   /** The committed pts; 0 on a new file. */

@@ -101,7 +101,7 @@ export class WireDevice {
       wire.failed = reject;
       sock.on('error', reject);
       sock.on('data', (chunk) => wire.onData(chunk));
-      sock.on('connect', () => sock.write(encodeFrame(FrameType.Hello, { v: 10, user, device, token, pts: 0 })));
+      sock.on('connect', () => sock.write(encodeFrame(FrameType.Hello, { v: 11, user, device, token, pts: 0 })));
     });
     return wire;
   }

@@ -62,14 +62,15 @@ describe('chat database queries', () => {
     db = openChatDatabase({ file, key, log, account: { userId: 'me', deviceId: 'pc' } });
     seed(1, [1, 2, 3], { cursor: 3, lastSeq: 3, readSeq: 0 }, (s) => msg(1, s, { sender: s === 3 ? 'bob' : 'me', ts: s }));
     seed(2, [1], { cursor: 1, lastSeq: 1, readSeq: 0 }, (s) => msg(2, s, { sender: 'me', ts: 10 }));
-    const at = (t: string) => ({ reacted_at: t });
-    db.reactions.applyReactState(1, [
-      { msg: 1, rev: 1, counts: { heart: 1 }, mine: [], who: [{ user: 'alice', emoji: 'heart', ...at('2026-12-02T10:00:00Z') }] },
+    const add = (seq: number, m: number, user: string, key: string, at: string) => ({ seq, msg: m, user, key, op: 'add' as const, amount: 1, at });
+    db.reactions.applyReactLog(1, [
+      add(1, 1, 'alice', 'heart', '2026-12-02T10:00:00Z'),
       // My own reaction is never "someone else's"; the newest of the others is carol's.
-      { msg: 2, rev: 1, counts: { wow: 2 }, mine: ['wow'], who: [{ user: 'me', emoji: 'wow', ...at('2026-12-02T12:00:00Z') }, { user: 'carol', emoji: 'wow', ...at('2026-12-02T11:00:00Z') }] },
+      add(2, 2, 'me', 'wow', '2026-12-02T12:00:00Z'),
+      add(3, 2, 'carol', 'wow', '2026-12-02T11:00:00Z'),
       // Somebody else's message: its reactions say nothing about mine.
-      { msg: 3, rev: 1, counts: { like: 1 }, mine: [], who: [{ user: 'dave', emoji: 'like', ...at('2026-12-02T13:00:00Z') }] },
-    ]);
+      add(4, 3, 'dave', 'like', '2026-12-02T13:00:00Z'),
+    ], 4);
     const { items } = db.conversations();
     expect(items.find((i) => i.convId === 1)?.lastReact).toEqual({ at: Date.parse('2026-12-02T11:00:00Z'), by: 'carol', emoji: 'wow' });
     expect(items.find((i) => i.convId === 2)?.lastReact).toBeUndefined();
@@ -195,23 +196,21 @@ describe('chat database queries', () => {
     expect(db.messages('me', { convId: 1, limit: 10 }).messages.map((m) => m.mine)).toEqual([true, false]);
   });
 
-  it('a page carries the counts the server confirmed per message and the rev of each set, without other conversations', () => {
+  it('a page carries the counts the log gave per message and the seq of the last row applied to each, without other conversations', () => {
     seed(1, [1, 2, 3], { cursor: 3, lastSeq: 3, readSeq: 0 });
     seed(2, [1], { cursor: 1, lastSeq: 1, readSeq: 0 });
-    db.applyUpdates({
-      messages: [], syncedIds: new Map(), pts: 5,
-      reactSets: [
-        { convId: 1, serverId: 1, rev: 2, rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }, { userId: 'me', reactKey: 'like', count: 1 }] },
-        // Set, then cleared: no rows but the rev is kept.
-        { convId: 1, serverId: 3, rev: 4, rows: [] },
-        { convId: 2, serverId: 1, rev: 1, rows: [{ userId: 'bob', reactKey: 'wow', count: 1 }] },
-      ],
-    });
+    const row = (seq: number, c: number, m: number, user: string, key: string, op: 'add' | 'clear' = 'add', amount = 1) => ({ seq, msg: m, user, key, op, amount, at: '2026-12-03T10:00:00Z' });
+    db.reactions.applyReactLog(1, [
+      row(1, 1, 1, 'bob', 'heart'), row(2, 1, 1, 'bob', 'heart'), row(3, 1, 1, 'bob', 'heart'), row(4, 1, 1, 'me', 'like'),
+      // Set, then cleared: no rows but the seq is kept.
+      row(5, 1, 3, 'bob', 'wow'), row(6, 1, 3, 'bob', 'wow', 'clear', 1),
+    ], 6);
+    db.reactions.applyReactLog(2, [row(7, 2, 1, 'bob', 'wow')], 7);
     const page = db.messages('me', { convId: 1, limit: 10 });
     expect(page.messages.map((m) => [m.reacts, m.reactionRev])).toEqual([
-      [{ rows: [{ userId: '', reactKey: 'heart', count: 3 }, { userId: '', reactKey: 'like', count: 1 }], pending: false, failed: false }, 2],
+      [{ rows: [{ userId: '', reactKey: 'heart', count: 3 }, { userId: '', reactKey: 'like', count: 1 }], pending: false, failed: false }, 4],
       [undefined, undefined],
-      [undefined, 4],
+      [undefined, 6],
     ]);
     expect(chatMessages.response.safeParse(page).success).toBe(true);
   });

@@ -354,7 +354,7 @@ describe('worker chat api: reacts', () => {
     const seen: unknown[] = [];
     const stop = api.onReact((e) => seen.push(e));
     const events: ReactEvent[] = [
-      { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 2, rev: 4, counts: { heart: 1 }, mine: ['heart'] }] }, applied: [{ msg: 2, applied: true }] },
+      { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 4 }] } },
       { type: 'reactsPulled', conv: 1, msgs: [{ msg: 2, rev: 4, rows: [{ userId: '', reactKey: 'heart', count: 1 }, { userId: 'alice', reactKey: 'heart', count: 1 }] }] },
       { type: 'reactsApplied', applied: [{ conv: 1, serverId: 2, rev: 4, added: ['heart'] }] },
       { type: 'caughtUp' },
@@ -422,7 +422,7 @@ describe('worker chat api: reacts', () => {
 
 describe('web worker and desktop IPC carry the same messages (v1/4)', () => {
   const events: ReactEvent[] = [
-    { type: 'ack', ack: { conv: 1, ids: ['r1', 'r2'], status: 'OK', msgs: [{ msg: 2, rev: 4, counts: { heart: 1 }, mine: ['heart'] }], rejected: [{ client_react_id: 'r2', code: 'unknown_message' }] } },
+    { type: 'ack', ack: { conv: 1, ids: ['r1', 'r2'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 4 }], rejected: [{ client_react_id: 'r2', code: 'unknown_message' }] } },
     { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 500 } },
     { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'RETRY' } },
     { type: 'reactsApplied', applied: [{ conv: 1, serverId: 2, rev: 4, added: ['heart'], effect: 'big' }, { conv: 1, serverId: 3, rev: 2, added: [] }] },
@@ -443,6 +443,14 @@ describe('web worker and desktop IPC carry the same messages (v1/4)', () => {
       expect(ipc.success).toBe(true);
       expect(ipc.data).toEqual(event);
       expect(worker.success && worker.data.type === 'reactEvent' ? worker.data.event : null).toEqual(event);
+    }
+  });
+
+  it('a clear\'s amount hint is accepted by both, and a negative one is refused by both', () => {
+    const clear = (amount: number) => [{ client_react_id: 'r1', msg: 2, op: 'clear' as const, emoji: 'heart', amount }];
+    for (const [amount, accepted] of [[3, true], [0, true], [-1, false]] as const) {
+      expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, ops: clear(amount) } }).success, `worker ${amount}`).toBe(accepted);
+      expect(chatReactBatch.request.safeParse({ convId: 1, ops: clear(amount) }).success, `ipc ${amount}`).toBe(accepted);
     }
   });
 
