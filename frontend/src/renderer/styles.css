@@ -10,5 +10,6 @@
 @import './features/chat/presentation/components/new-chat.css';
 @import './features/chat/presentation/components/loading.css';
 @import './features/chat/presentation/components/login.css';
+@import './features/chat/presentation/components/error-screen.css';
 @import './web/tab-notice.css';
 @import './features/chat/presentation/components/presence.css';

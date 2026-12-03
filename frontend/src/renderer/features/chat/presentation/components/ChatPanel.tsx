@@ -4,7 +4,8 @@ import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/des
 import { loginFailureCopy, SESSION_ENDED } from '@shared/domain/auth-copy';
 import { ChatBody } from './ChatBody';
 import { ChatShell } from './ChatShell';
-import { BLOCKED_STATES, chatMessageFor, chatStateCopy, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
+import { BLOCKED_STATES, chatMessageFor, chatStateCopy, chatStateScreen, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
+import { ErrorScreen } from './ErrorScreen';
 import { describeStatus, identityOf, statusTone } from '../utils/model';
 import { useChatCache } from '../hooks/useChatCache';
 import { useChatStatus } from '../hooks/useChatStatus';
@@ -84,8 +85,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
     const state = status.state;
     return (
       <section aria-label="Chat" className="chat">
-        <div className="chat-signin" data-testid="chat-status" data-state={state}>
-          <p>{chatStateCopy(state)}</p>
+        <ErrorScreen testId="chat-status" code={state} message={chatStateCopy(state)} error={error} {...chatStateScreen(state)}>
           {state !== 'db_newer' && (
             <button type="button" className="btn-primary" onClick={() => void tryAgain()}>
               Try again
@@ -95,8 +95,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
           <button type="button" className="btn-ghost" onClick={() => void signOut()}>
             Sign out
           </button>
-          {error && <p role="alert">{error}</p>}
-        </div>
+        </ErrorScreen>
       </section>
     );
   }
@@ -163,17 +162,17 @@ function ResetChatData({ access, onReset }: { access: DesktopRendererAccess; onR
   return (
     <>
       {confirming ? (
-        <>
+        <div className="error-confirm">
           <p>{RESET_CONFIRM}</p>
-          <button type="button" className="btn-primary" disabled={busy} onClick={() => void reset()}>
+          <button type="button" className="btn-danger" disabled={busy} onClick={() => void reset()}>
             Confirm
           </button>
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirming(false)}>
             Cancel
           </button>
-        </>
+        </div>
       ) : (
-        <button type="button" className="btn-primary" onClick={() => setConfirming(true)}>
+        <button type="button" className="btn-danger-ghost" onClick={() => setConfirming(true)}>
           Reset chat data
         </button>
       )}

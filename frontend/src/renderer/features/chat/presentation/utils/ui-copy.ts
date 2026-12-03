@@ -43,6 +43,21 @@ export function chatStateCopy(state: BlockedState): string {
   return STATE_COPY[state];
 }
 
+export type ErrorTone = 'info' | 'warning' | 'danger';
+export type ErrorIcon = 'lock' | 'key' | 'update' | 'database';
+
+/** The heading, tint and icon of each blocked state on the error screen; the sentence under the heading is STATE_COPY. */
+const STATE_SCREEN = {
+  keystore_unavailable: { title: 'Keychain not available', tone: 'warning', icon: 'lock' },
+  key_lost: { title: 'Chat data is locked', tone: 'danger', icon: 'key' },
+  db_newer: { title: 'Update DeskFlow', tone: 'info', icon: 'update' },
+  db_failed: { title: 'Chat data could not be opened', tone: 'danger', icon: 'database' },
+} as const satisfies Record<BlockedState, { title: string; tone: ErrorTone; icon: ErrorIcon }>;
+
+export function chatStateScreen(state: BlockedState): { title: string; tone: ErrorTone; icon: ErrorIcon } {
+  return STATE_SCREEN[state];
+}
+
 export const RESET_CONFIRM = 'Delete local chat data?';
 
 const RESET_FAILED = 'Chat data could not be reset. Try again.';
