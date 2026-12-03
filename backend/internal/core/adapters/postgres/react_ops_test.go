@@ -167,9 +167,9 @@ func TestHistoryRowsWithoutEventSeq(t *testing.T) {
 	}
 }
 
-// TestReactOpsKeepsRejectedWithCode: react_ops holds every decided op. An applied one has a rev, a
-// rejected one a code and no rev, and the schema refuses the mixes. A rev is used once per message
-// and an id once per device.
+// TestReactOpsKeepsRejectedWithCode: react_ops holds every decided op. An applied one has a rev (or,
+// since migration 004, none: a react-log row), a rejected one a code and never a rev, and the schema
+// refuses that mix. A rev is used once per message and an id once per device.
 func TestReactOpsKeepsRejectedWithCode(t *testing.T) {
 	st := open(t)
 	if _, _, err := st.Append(context.Background(), msg(1, 1, "ops-1")); err != nil {
@@ -184,8 +184,11 @@ func TestReactOpsKeepsRejectedWithCode(t *testing.T) {
 	if err := reactOp(t, st, "r-no2", 1, 1, 0, "rejected", "limit"); err != nil {
 		t.Fatalf("a second rejected op on the same message (both rev NULL): %v", err)
 	}
+	// Migration 004 (react log): an ok op may carry no rev; it replaces the rule that forced one.
+	if err := reactOp(t, st, "r-ok-log", 1, 1, 0, "ok", ""); err != nil {
+		t.Fatalf("an ok op with no rev after migration 004: %v", err)
+	}
 	for why, fn := range map[string]func() error{
-		"an ok op with no rev":        func() error { return reactOp(t, st, "x1", 1, 1, 0, "ok", "") },
 		"a rejected op with a rev":    func() error { return reactOp(t, st, "x2", 1, 1, 9, "rejected", "limit") },
 		"a rev used twice":            func() error { return reactOp(t, st, "x3", 1, 1, 1, "ok", "") },
 		"the same id again":           func() error { return reactOp(t, st, "r-ok", 1, 1, 2, "ok", "") },

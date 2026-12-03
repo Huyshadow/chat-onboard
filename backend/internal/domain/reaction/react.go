@@ -3,6 +3,7 @@ package reaction
 import (
 	"math"
 	"strings"
+	"time"
 )
 
 // Reactions in v1 (spec §6.5, §8.8). A tap is an Item in a REACT batch: add 1 to my count of one
@@ -53,6 +54,39 @@ const maxID = 64
 const (
 	EffectTap = ""
 	EffectBig = "big"
+)
+
+// The react log (spec 2026-12-03-react-log-design): react_ops is an append-only log and a client
+// pulls "the rows after seq N" of a chat instead of counters. A row is one op of one user on one
+// message; counts are summed from rows, so nothing is updated in place and a hot message locks no row.
+
+// LogRow is one row of a chat's react log as a pull returns it. Seq is react_ops.id: increasing in
+// a chat but with holes (the sequence is global). Amount is 1 for an add and, for a clear, how many
+// taps of the emoji it removed (the server counts it; 0 is a no-op that is still a row).
+type LogRow struct {
+	Seq, ServerID int64
+	User, Key     string
+	Op            OpKind
+	Amount        int64
+	At            time.Time
+}
+
+// LogPage is one answer of the log pull. Status is LogStatusOK, or the chat's refusal (then Rows is
+// empty). LastSeq is the seq of the last row in Rows (the client's next since); More says the page
+// was cut at the limit; LogStartSeq is the oldest seq the log still keeps, so a client whose since is
+// older than that has lost rows and must take a fresh start (RESYNC_REQUIRED).
+type LogPage struct {
+	Status               string
+	Rows                 []LogRow
+	LastSeq, LogStartSeq int64
+	More                 bool
+}
+
+// Statuses of a LogPage. The strings are the wire's.
+const (
+	LogStatusOK        = ""
+	LogStatusResync    = "RESYNC_REQUIRED" // since is older than the log keeps
+	LogStatusForbidden = "FORBIDDEN"       // the caller is not an active member of the chat
 )
 
 // Actor is the member's device that sent the batch. Dedupe is per (user, device, client_react_id).

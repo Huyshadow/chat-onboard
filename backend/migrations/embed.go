@@ -21,6 +21,12 @@ var ReactPull string
 //go:embed 003_react_empty_clear.sql
 var ReactEmptyClear string
 
+// ReactLog is the additive half of the react log: react_ops gets its seq (id) and txid, two
+// indexes, and may hold an ok row without a rev. Nothing the old write path uses is dropped.
+//
+//go:embed 004_react_log.sql
+var ReactLog string
+
 // SQL is the whole schema plus seed data. Every file is idempotent (IF NOT EXISTS, ON CONFLICT,
 // guarded DO blocks), so running migrate twice is harmless.
-var SQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear
+var SQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactLog
