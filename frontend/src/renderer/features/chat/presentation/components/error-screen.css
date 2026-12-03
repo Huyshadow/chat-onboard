@@ -1,0 +1,107 @@
+/* The full-pane error drawn by ErrorScreen: a centred card, an icon tinted by data-tone, the actions stacked full width. */
+
+.error-screen {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  padding: var(--space-6) var(--space-4);
+  background: var(--background);
+  overflow: auto;
+  --tone: var(--informative);
+}
+.error-screen[data-tone='warning'] {
+  --tone: var(--warning);
+}
+.error-screen[data-tone='danger'] {
+  --tone: var(--danger);
+}
+.error-card {
+  display: grid;
+  width: min(420px, 100%);
+  gap: var(--space-3);
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+}
+.error-icon {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+}
+.error-card h2 {
+  font-size: var(--text-xl);
+  line-height: 28px;
+  font-weight: 700;
+}
+.error-message {
+  font-size: var(--text-md);
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+.error-actions {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.error-actions button {
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  font-size: 15px;
+  font-weight: 600;
+}
+.error-actions .btn-ghost {
+  color: var(--text-secondary);
+}
+.error-actions .btn-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+/* Reset deletes local data, so its confirm step sits in a danger box and its Confirm is red. */
+.error-confirm {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-md);
+  background: var(--danger-subtle);
+}
+.error-confirm p {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--danger-text);
+}
+/* --danger is red-55 / red-40, under 4.5:1 with white text in either theme; the raw red-70 step passes in both. */
+.error-confirm .btn-danger {
+  border-color: var(--red-70);
+  background: var(--red-70);
+  color: var(--text-on-color);
+}
+.error-confirm .btn-danger:hover:not(:disabled) {
+  background: var(--red-85);
+}
+.error-card [role='alert'] {
+  padding: 10px 14px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-md);
+  background: var(--danger-subtle);
+  color: var(--danger-text);
+  font-size: var(--text-md);
+  line-height: 20px;
+}
+.error-code {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  user-select: text;
+}
+.error-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

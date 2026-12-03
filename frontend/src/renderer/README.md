@@ -22,7 +22,7 @@ which loads `app/theme.css` and then one stylesheet per area, in this order (it 
 the cascade is the same in both apps): `components/shared.css` (metadata line, avatar and sender hues, text actions,
 platform tag), `shell.css` (grid, account header, theme menu, pane switching), `rail.css` (conversation list),
 `thread/thread.css`, `attachment.css`, `thread/composer.css`, `new-chat.css`, `loading.css`, `login.css`,
-`web/tab-notice.css`, `presence.css`. A rule's narrow- and medium-window media queries live in its area's file. Make a
+`error-screen.css`, `web/tab-notice.css`, `presence.css`. A rule's narrow- and medium-window media queries live in its area's file. Make a
 visual change in the file of the area it changes so browser and desktop stay aligned.
 
 Tokens live in `app/theme.css` and use the ZaUI names the design canvas uses (`--background`, `--surface`, `--surface-pressed`,
