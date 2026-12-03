@@ -93,24 +93,13 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// TestApplyAddInsertsOneRow: one add is one react_ops row (a seq above 0, amount 1, no rev) and nothing
-// else: the message's reaction_revision does not move and no message_reactions row appears.
+// TestApplyAddInsertsOneRow: one add is one react_ops row (a seq above 0, amount 1).
 func TestApplyAddInsertsOneRow(t *testing.T) {
 	f, fx := reactSetup(t)
-	revBefore := fx.reactionRev(1)
 	apply(t, f, reactBob, tap("b1", 1, "like"))
 	rows := fx.opRows("bob", 1)
 	if len(rows) != 1 || rows[0].ID <= 0 || rows[0].Op != "add" || rows[0].Key != "like" || rows[0].Count != 1 {
 		t.Fatalf("react_ops rows = %+v, want one add of like, amount 1, seq > 0", rows)
-	}
-	if got := fx.n(`SELECT count(*) FROM react_ops WHERE client_react_id = 'b1' AND rev IS NULL`); got != 1 {
-		t.Fatalf("rows with no rev = %d, want 1 (log rows have no per-message revision)", got)
-	}
-	if got := fx.reactionRev(1); got != revBefore {
-		t.Fatalf("reaction_revision %d -> %d, a tap must not touch the message row", revBefore, got)
-	}
-	if got := fx.n(`SELECT count(*) FROM message_reactions`); got != 0 {
-		t.Fatalf("message_reactions rows = %d, want 0 (the server keeps no totals)", got)
 	}
 }
 

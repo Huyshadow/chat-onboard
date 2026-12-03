@@ -125,19 +125,58 @@ func requireConstraints(t *testing.T, conn *pgx.Conn, want map[string]string) {
 func TestMigrateTwiceIsNoop(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), migrations.SQL)
 	requireConstraints(t, conn, map[string]string{
-		"conv_members_user_fk":             "conv_members",
-		"messages_sender_device_fk":        "messages",
-		"conv_members_conv_fk":             "conv_members",
-		"messages_conv_fk":                 "messages",
-		"conv_members_role_check":          "conv_members",
-		"conv_members_left_check":          "conv_members",
-		"conv_members_receipt_check":       "conv_members",
-		"messages_reaction_revision_check": "messages",
+		"conv_members_user_fk":       "conv_members",
+		"messages_sender_device_fk":  "messages",
+		"conv_members_conv_fk":       "conv_members",
+		"messages_conv_fk":           "messages",
+		"conv_members_role_check":    "conv_members",
+		"conv_members_left_check":    "conv_members",
+		"conv_members_receipt_check": "conv_members",
 	})
 	before := constraintSnapshot(t, conn)
 	mustExec(t, conn, migrations.SQL)
 	if after := constraintSnapshot(t, conn); after != before {
 		t.Fatalf("second migration run changed the schema:\n--- before\n%s\n--- after\n%s", before, after)
+	}
+}
+
+// TestMigration006Idempotent: after 006 has removed rev, the whole embedded SQL must still be
+// safe to execute. The rerun preserves both the reaction log and the seeded catalogue.
+func TestMigration006Idempotent(t *testing.T) {
+	conn := applyIn(t, schemaFor(t), migrations.SQL)
+	ctx := context.Background()
+	for _, q := range []string{
+		`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'messages' AND column_name = 'reaction_revision'`,
+		`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'react_ops' AND column_name = 'rev'`,
+		`SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'message_reactions'`,
+		`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'conv_events' AND column_name = 'rev'`,
+	} {
+		var n int
+		if err := conn.QueryRow(ctx, q).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("legacy schema object remains: %s => %d, %v", q, n, err)
+		}
+	}
+	var n int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'conv_events' AND column_name = 'id'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("conv_events.id count = %d, %v; want 1", n, err)
+	}
+	mustExec(t, conn, `INSERT INTO devices (user_id, device_id) VALUES ('alice', 'migration') ON CONFLICT DO NOTHING`)
+	mustExec(t, conn, `INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
+		VALUES ('alice', 'migration', 'kept', 1, 1, 'like', 'add', 'ok', 1)`)
+	var seeded int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM reacts WHERE owner_id IS NULL`).Scan(&seeded); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, conn, migrations.SQL)
+	var kept, seededAfter int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM react_ops WHERE client_react_id = 'kept'`).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM reacts WHERE owner_id IS NULL`).Scan(&seededAfter); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 1 || seededAfter != seeded {
+		t.Fatalf("rerun changed data: kept ops=%d seed reacts=%d want 1/%d", kept, seededAfter, seeded)
 	}
 }
 
@@ -183,14 +222,13 @@ func TestUpgradeBackfillsIdentity(t *testing.T) {
 		t.Fatalf("backfilled platform = %q, want unknown", platform)
 	}
 	requireConstraints(t, conn, map[string]string{
-		"conv_members_user_fk":             "conv_members",
-		"messages_sender_device_fk":        "messages",
-		"conv_members_conv_fk":             "conv_members",
-		"messages_conv_fk":                 "messages",
-		"conv_members_role_check":          "conv_members",
-		"conv_members_left_check":          "conv_members",
-		"conv_members_receipt_check":       "conv_members",
-		"messages_reaction_revision_check": "messages",
+		"conv_members_user_fk":       "conv_members",
+		"messages_sender_device_fk":  "messages",
+		"conv_members_conv_fk":       "conv_members",
+		"messages_conv_fk":           "messages",
+		"conv_members_role_check":    "conv_members",
+		"conv_members_left_check":    "conv_members",
+		"conv_members_receipt_check": "conv_members",
 	})
 }
 
@@ -228,19 +266,17 @@ func TestUpgradeBackfillsConversations(t *testing.T) {
 		t.Fatalf("conversations = %v, want %s", got, want)
 	}
 	requireConstraints(t, conn, map[string]string{
-		"conv_members_conv_fk":             "conv_members",
-		"messages_conv_fk":                 "messages",
-		"conv_members_role_check":          "conv_members",
-		"conv_members_left_check":          "conv_members",
-		"conv_members_receipt_check":       "conv_members",
-		"messages_reaction_revision_check": "messages",
+		"conv_members_conv_fk":       "conv_members",
+		"messages_conv_fk":           "messages",
+		"conv_members_role_check":    "conv_members",
+		"conv_members_left_check":    "conv_members",
+		"conv_members_receipt_check": "conv_members",
 	})
 }
 
-// TestUpgradeAddsReactionRevision: messages that predate ZL-M9 get reaction_revision 0 and keep
-// everything else, recalled_at included; the reacts tables arrive seeded, and a second run adds
-// nothing.
-func TestUpgradeAddsReactionRevision(t *testing.T) {
+// TestMigration006DropsTotals: the cutover removes old counts and revisions while preserving
+// message recall state and the built-in catalogue.
+func TestMigration006DropsTotals(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), preM9)
 	mustExec(t, conn, `INSERT INTO messages (conv_id, seq, server_msg_id, sender_user, sender_device,
 		client_msg_id, body, epoch, recalled_at) VALUES (1, 1, gen_random_uuid(), 'alice', 'phone', 'r-1', '', 0,
@@ -249,18 +285,14 @@ func TestUpgradeAddsReactionRevision(t *testing.T) {
 	mustExec(t, conn, migrations.SQL)
 	mustExec(t, conn, migrations.SQL)
 
-	var rev1, rev2 int64
 	var recalled1 *time.Time
 	var recalled2 *time.Time
 	ctx := context.Background()
-	if err := conn.QueryRow(ctx, `SELECT reaction_revision, recalled_at FROM messages WHERE server_id = 1`).Scan(&rev1, &recalled1); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT recalled_at FROM messages WHERE server_id = 1`).Scan(&recalled1); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.QueryRow(ctx, `SELECT reaction_revision, recalled_at FROM messages WHERE server_id = 2`).Scan(&rev2, &recalled2); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT recalled_at FROM messages WHERE server_id = 2`).Scan(&recalled2); err != nil {
 		t.Fatal(err)
-	}
-	if rev1 != 0 || rev2 != 0 {
-		t.Fatalf("reaction_revision = %d, %d, want 0, 0", rev1, rev2)
 	}
 	if recalled1 == nil || !recalled1.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) || recalled2 != nil {
 		t.Fatalf("recalled_at = %v, %v, want the original timestamp and NULL", recalled1, recalled2)
@@ -269,7 +301,10 @@ func TestUpgradeAddsReactionRevision(t *testing.T) {
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM reacts WHERE status = 'published' AND asset_version = 1`).Scan(&seeded); err != nil || seeded != 6 {
 		t.Fatalf("seeded published reacts = %d (err %v), want 6", seeded, err)
 	}
-	requireConstraints(t, conn, map[string]string{"messages_reaction_revision_check": "messages"})
+	var n int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'messages' AND column_name = 'reaction_revision'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("reaction_revision columns = %d, %v, want 0", n, err)
+	}
 }
 
 // TestUpgradeKeepsPendingOutbox: an outbox row still pending when the migration runs must survive

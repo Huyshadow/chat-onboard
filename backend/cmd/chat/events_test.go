@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,8 +33,9 @@ func TestEventsPrintsConvEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, `INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, rev, react_key, op, status, count)
-	                             VALUES ('alice', 'phone', 'ev-r1', 1, 1, 1, 'heart', 'add', 'ok', 1)`); err != nil {
+	var logID int64
+	if err := conn.QueryRow(ctx, `INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
+	                              VALUES ('alice', 'phone', 'ev-r1', 1, 1, 'heart', 'add', 'ok', 1) RETURNING id`).Scan(&logID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.Exec(ctx, `INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, code)
@@ -47,7 +49,7 @@ func TestEventsPrintsConvEvents(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 3 || !strings.Contains(lines[0], "message") || !strings.Contains(lines[0], "ev-m1") ||
-		!strings.Contains(lines[1], "react") || !strings.Contains(lines[1], "rev 1") ||
+		!strings.Contains(lines[1], "react") || !strings.Contains(lines[1], "id "+strconv.FormatInt(logID, 10)+"  ok") ||
 		!strings.Contains(lines[2], "rejected") || !strings.Contains(lines[2], "unknown_message") {
 		t.Fatalf("chat events 1 =\n%s", out.String())
 	}

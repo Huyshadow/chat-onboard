@@ -63,10 +63,7 @@ func setupReactsDB(t *testing.T) *pgx.Conn {
 // object is left.
 func requireReactsSchema(t *testing.T, conn *pgx.Conn) {
 	t.Helper()
-	requireConstraints(t, conn, map[string]string{
-		"message_reactions_count_check": "message_reactions",
-	})
-	for _, gone := range []string{"message_frames", "observation_events", "conv_event_counter"} {
+	for _, gone := range []string{"message_frames", "observation_events", "conv_event_counter", "message_reactions"} {
 		if regclass(t, conn, gone) {
 			t.Errorf("%s is left over", gone)
 		}
@@ -78,27 +75,14 @@ func requireReactsSchema(t *testing.T, conn *pgx.Conn) {
 	}
 }
 
-// TestReactsSchemaRules: a member's count of a react is one row of at least one tap. (The rules of
-// the ops log are in TestReactOpsKeepsRejectedWithCode.)
+// TestReactsSchemaRules: current schema stores reaction history only in react_ops.
 func TestReactsSchemaRules(t *testing.T) {
 	conn := setupReactsDB(t)
 	requireReactsSchema(t, conn)
-	seedMessage5(t, conn, 0)
-
-	// One row per member per react, at least one tap.
-	mustExec(t, conn, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
-		VALUES (5, 1, 'alice', 'like', $1, 7)`, likeID)
-	mustExec(t, conn, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
-		VALUES (5, 1, 'alice', 'heart', $1, 1)`, heartID)
-	expectFail(t, conn, "a second row for the same member and react",
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count) VALUES (5, 1, 'alice', 'like', $1, 1)`, likeID)
-	expectFail(t, conn, "a row with no taps",
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count) VALUES (5, 1, 'bob', 'like', $1, 0)`, likeID)
 }
 
-// TestUpgradeFromPreFramesCountsExistingReactions: a database from before RF-1 keeps its per-user
-// reaction (counted as one tap). Its event log is dropped with the MR-1 log.
-func TestUpgradeFromPreFramesCountsExistingReactions(t *testing.T) {
+// TestUpgradeFromPreFramesDropsLegacyTotals: migration 006 drops counters and retains messages.
+func TestUpgradeFromPreFramesDropsLegacyTotals(t *testing.T) {
 	conn := applyIn(t, schemaFor(t), preFrames)
 	seedMessage5As(t, conn, 1, "seq")
 	mustExec(t, conn, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id)
@@ -108,13 +92,9 @@ func TestUpgradeFromPreFramesCountsExistingReactions(t *testing.T) {
 	mustExec(t, conn, migrations.SQL)
 	requireReactsSchema(t, conn)
 
-	var count int64
-	if err := conn.QueryRow(context.Background(),
-		`SELECT count FROM message_reactions WHERE user_id = 'alice' AND react_key = 'like'`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 1 {
-		t.Fatalf("after upgrade: count=%d, want 1", count)
+	var messages int
+	if err := conn.QueryRow(context.Background(), `SELECT count(*) FROM messages WHERE conv_id = 5`).Scan(&messages); err != nil || messages != 1 {
+		t.Fatalf("messages after upgrade = %d, %v; want 1", messages, err)
 	}
 }
 
@@ -144,8 +124,7 @@ func TestUpgradeFromRF1DraftDropsFrames(t *testing.T) {
 	}
 }
 
-// TestTestenvResetClearsReactions: the shared test reset must wipe message_reactions with the
-// messages they point at, or the next test's TRUNCATE of messages fails on the foreign key.
+// TestTestenvResetClearsReactions: the shared test reset wipes react log rows between tests.
 func TestTestenvResetClearsReactions(t *testing.T) {
 	url := testenv.PGURL(t)
 	ctx := context.Background()
@@ -154,13 +133,13 @@ func TestTestenvResetClearsReactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	seedMessage5(t, conn, 0)
-	mustExec(t, conn, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
-		VALUES (5, 1, 'alice', 'like', $1, 2)`, likeID)
+	mustExec(t, conn, `INSERT INTO devices (user_id, device_id) VALUES ('alice', 'reset') ON CONFLICT DO NOTHING`)
+	mustExec(t, conn, `INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
+		VALUES ('alice', 'reset', 'reset-op', 1, 1, 'like', 'add', 'ok', 1)`)
 
 	testenv.PGURL(t)
 	var n int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM message_reactions`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("message_reactions after reset: %d rows (err %v), want 0", n, err)
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM react_ops`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("react_ops after reset: %d rows (err %v), want 0", n, err)
 	}
 }

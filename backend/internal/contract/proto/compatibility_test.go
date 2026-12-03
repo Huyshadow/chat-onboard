@@ -55,7 +55,7 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"read ack", 29, &proto.ReadAckMsg{}, `{"conv_id":7,"up_to":62,"pts":104,"pts_count":1}`},
 		{"read ack nothing moved", 29, &proto.ReadAckMsg{}, `{"conv_id":7,"up_to":62,"pts":0,"pts_count":0}`},
 		{"msg batch read", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":104,"pts_count":1,"kind":"read","conv_id":7,"server_id":62,"read":{"up_to":62,"read_at":1762230000123}}]}`},
-		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123,"reactions":[{"user_id":"alice","react_key":"heart","count":"2"}],"reaction_revision":"9"}`},
+		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123}`},
 		// v5 (v1/1): pushes are MSG_BATCH; SYNC_NEEDED.
 		{"msg batch", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":41,"pts_count":1,"kind":"message","conv_id":7,"server_id":3,"message":{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123}},{"pts":42,"pts_count":1,"kind":"recall","conv_id":7,"server_id":4,"message":{"conv_id":7,"server_id":4,"server_msg_id":"s-4","sender":"alice","sender_device":"phone","body":"","ts":1762230000124,"kind":"recall","ref_seq":3}}]}`},
 		{"sync needed", 26, &proto.SyncNeededMsg{}, `{"pts":45}`},

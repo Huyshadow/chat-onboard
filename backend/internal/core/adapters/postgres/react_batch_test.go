@@ -76,16 +76,6 @@ func (f pgFixture) n(query string, args ...any) int {
 	return n
 }
 
-func (f pgFixture) reactionRev(sid int64) int64 {
-	f.t.Helper()
-	var rev int64
-	if err := f.p.pgx.QueryRow(context.Background(),
-		`SELECT reaction_revision FROM messages WHERE conv_id = $1 AND server_id = $2`, reactConv, sid).Scan(&rev); err != nil {
-		f.t.Fatal(err)
-	}
-	return rev
-}
-
 // seqs are the seqs of a batch's answers, in op order.
 func seqs(res appreaction.BatchResult) []int64 {
 	out := make([]int64, len(res.Ops))
@@ -159,9 +149,8 @@ func TestApplyBatchOneResultPerOp(t *testing.T) {
 	}
 }
 
-// TestApplyBatchEmptyClearRecordedNoSignal: a clear with none of mine is OK, writes a row of amount 0 (so a
-// resend replays) and signals nothing; same for a clear of an emoji I do not have. No message_reactions row
-// and no revision move.
+// TestApplyBatchEmptyClearRecordedNoSignal: an empty clear is OK, writes an amount-0 row (so a resend
+// replays), and signals nothing.
 func TestApplyBatchEmptyClearRecordedNoSignal(t *testing.T) {
 	f, fx := reactSetup(t)
 	apply(t, f, reactBob, tap("b", 1, "like"))
@@ -171,14 +160,8 @@ func TestApplyBatchEmptyClearRecordedNoSignal(t *testing.T) {
 			t.Fatalf("empty clear %+v = %+v", it, res)
 		}
 	}
-	if got := fx.n(`SELECT count(*) FROM react_ops WHERE user_id = 'alice' AND status = 'ok' AND op = 'clear' AND count = 0 AND rev IS NULL`); got != 2 {
+	if got := fx.n(`SELECT count(*) FROM react_ops WHERE user_id = 'alice' AND status = 'ok' AND op = 'clear' AND count = 0`); got != 2 {
 		t.Fatalf("react_ops rows of alice = %d, want 2 (both empty clears recorded, amount 0)", got)
-	}
-	if got := fx.n(`SELECT count(*) FROM message_reactions`); got != 0 {
-		t.Fatalf("message_reactions rows = %d, want 0", got)
-	}
-	if fx.reactionRev(1) != 0 {
-		t.Fatalf("revision moved to %d", fx.reactionRev(1))
 	}
 }
 
@@ -293,7 +276,7 @@ func TestApplyBatchRejectedListed(t *testing.T) {
 	if len(again.Rejected) != 1 || again.Rejected[0].Code != reaction.CodeUnknownReact {
 		t.Fatalf("resend = %+v, want the same rejection", again)
 	}
-	if fx.n(`SELECT count(*) FROM react_ops WHERE client_react_id = 'x' AND status = 'rejected' AND code = 'unknown_react' AND rev IS NULL`) != 1 {
+	if fx.n(`SELECT count(*) FROM react_ops WHERE client_react_id = 'x' AND status = 'rejected' AND code = 'unknown_react'`) != 1 {
 		t.Fatal("the rejected op is not one react_ops row with its code")
 	}
 }
@@ -337,7 +320,7 @@ func TestApplyBatchOverBudget(t *testing.T) {
 	if res.Status != appreaction.StatusRateLimited || res.RetryAfter != 1500*time.Millisecond || len(res.Ops) != 0 {
 		t.Fatalf("result = %+v", res)
 	}
-	if fx.n(`SELECT count(*) FROM react_ops`) != 0 || fx.n(`SELECT count(*) FROM message_reactions`) != 0 || fx.reactionRev(1) != 0 {
+	if fx.n(`SELECT count(*) FROM react_ops`) != 0 {
 		t.Fatal("a rate limited batch wrote")
 	}
 }
@@ -358,7 +341,7 @@ func TestReactBatchOverBudgetReplayGetsAck(t *testing.T) {
 }
 
 // TestApplyMessageOneTx: a failure before COMMIT leaves nothing of the message: no react_ops row (the ops
-// are all in one transaction), and still no totals.
+// are all in one transaction).
 func TestApplyMessageOneTx(t *testing.T) {
 	f, fx := reactSetup(t)
 	boom := errors.New("injected failure before commit")
@@ -368,11 +351,7 @@ func TestApplyMessageOneTx(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Fatalf("ApplyMessage err = %v, want the injected one", err)
 	}
-	for what, q := range map[string]string{
-		"react_ops rows":           `SELECT count(*) FROM react_ops`,
-		"message_reactions rows":   `SELECT count(*) FROM message_reactions`,
-		"messages with a revision": `SELECT count(*) FROM messages WHERE reaction_revision <> 0`,
-	} {
+	for what, q := range map[string]string{"react_ops rows": `SELECT count(*) FROM react_ops`} {
 		if got := fx.n(q); got != 0 {
 			t.Errorf("%s after a failed message = %d, want 0", what, got)
 		}
@@ -439,8 +418,8 @@ func TestReactSeenIDOtherContentIDReused(t *testing.T) {
 			t.Fatalf("id reused for %+v = %+v, want rejected id_reused", other, got)
 		}
 	}
-	if fx.n(`SELECT count(*) FROM react_ops`) != 1 || fx.n(`SELECT count(*) FROM message_reactions`) != 0 {
-		t.Fatal("a reused id changed the stored op or wrote a total")
+	if fx.n(`SELECT count(*) FROM react_ops`) != 1 {
+		t.Fatal("a reused id changed the stored op")
 	}
 }
 
@@ -472,7 +451,7 @@ func TestReactNotMemberRejectsAll(t *testing.T) {
 			t.Errorf("rejected = %+v, want forbidden", r)
 		}
 	}
-	if fx.n(`SELECT count(*) FROM react_ops WHERE status = 'ok'`) != 0 || fx.reactionRev(1) != 0 {
+	if fx.n(`SELECT count(*) FROM react_ops WHERE status = 'ok'`) != 0 {
 		t.Fatal("a non-member's batch changed state")
 	}
 }
