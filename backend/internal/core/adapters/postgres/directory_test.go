@@ -7,7 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/huydang/backend/internal/testenv"
 )
 
 // word returns a token no other test's accounts contain. Accounts, conversations and memberships
@@ -15,7 +16,7 @@ import (
 // meaningful over names this test made.
 func word(t *testing.T) string {
 	t.Helper()
-	return fmt.Sprintf("q%dz", time.Now().UnixNano()%1_000_000_000)
+	return testenv.Tag()
 }
 
 // account makes one that can log in, and returns its account name.
@@ -354,5 +355,20 @@ func TestSharedActivePeersIsHeldToTheCallersOwnMembership(t *testing.T) {
 	must(t, err)
 	if len(got) != 0 {
 		t.Fatalf("peers = %v after the caller left", got)
+	}
+}
+
+// word must never repeat: the users table is not truncated between tests or runs, so a repeated
+// token makes CreateUser answer ErrUserExists (the flake this guards). The old word was
+// UnixNano()%1e9, and macOS's clock ticks in microseconds, so it had only 1e6 values and
+// repeated within a thousand tight calls.
+func TestWordNeverRepeats(t *testing.T) {
+	seen := make(map[string]bool)
+	for i := 0; i < 5000; i++ {
+		w := word(t)
+		if seen[w] {
+			t.Fatalf("word repeated %q after %d calls", w, i)
+		}
+		seen[w] = true
 	}
 }

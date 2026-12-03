@@ -39,7 +39,7 @@ func newEnvWith(t *testing.T, reader PresenceReader) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	return &env{t: t, st: st, url: url, h: New(Config{Store: st, Secret: secret, Presence: reader}), tag: fmt.Sprintf("q%dz", time.Now().UnixNano()%1_000_000_000)}
+	return &env{t: t, st: st, url: url, h: New(Config{Store: st, Secret: secret, Presence: reader}), tag: testenv.Tag()}
 }
 
 // exec runs SQL the store has no method for (a member leaving), on its own connection.

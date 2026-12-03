@@ -7,6 +7,8 @@ package testenv
 
 import (
 	"context"
+	"fmt"
+	"math/rand/v2"
 	"net/url"
 	"os"
 	"strconv"
@@ -152,4 +154,16 @@ func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// Tag returns a token ("q<digits>z") that no earlier call, in this or any previous test run,
+// has returned in practice. Tests use it to name accounts and search words, because the users
+// table is never truncated: a repeated name makes CreateUser fail with "user already exists".
+//
+// It is random, not a clock: UnixNano()%1e9 looked unique but macOS's clock ticks in
+// microseconds, so it had only 1e6 values, and the thousands of rows that pile up in the test
+// database made a repeat a matter of weeks. 50 random bits make a repeat negligible; the fixed
+// width keeps one tag from containing another, which the search tests rely on.
+func Tag() string {
+	return fmt.Sprintf("q%015dz", rand.Uint64N(1_000_000_000_000_000))
 }
