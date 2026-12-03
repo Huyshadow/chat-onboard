@@ -14,6 +14,7 @@ import (
 
 	"github.com/huydang/backend/cmd/chat/corewire"
 	"github.com/huydang/backend/internal/contract/proto"
+	"github.com/huydang/backend/internal/core/adapters/postgres"
 	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
 	"github.com/huydang/backend/internal/testenv"
@@ -170,16 +171,19 @@ func TestHandlerLogResync(t *testing.T) {
 	core, _ := e.startCore(t, "core-1")
 	srv := e.startReacts(t)
 	_, since := reactLog(t, e, core.URL)
-	// Drop the oldest row the way retention does: it is the log's first row, so a client at `since` is fine
-	// until it goes, and one before it has lost a row after.
+	// Drop the oldest row with the real retention job (it also moves the chat's prune watermark): the row is
+	// the log's first, so a client at `since` is fine until it goes, and one before it has lost a row after.
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, testenv.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, `DELETE FROM react_ops WHERE id = $1`, since+1); err != nil {
+	if _, err := conn.Exec(ctx, `UPDATE react_ops SET created_at = now() - interval '8 days' WHERE id = $1`, since+1); err != nil {
 		t.Fatal(err)
+	}
+	if n, err := postgres.NewFrames(e.st).PruneReactLog(ctx, time.Now().Add(-reaction.LogRetention), 5000); err != nil || n != 1 {
+		t.Fatalf("prune = %d, %v, want 1", n, err)
 	}
 	var reply logReply
 	var code int

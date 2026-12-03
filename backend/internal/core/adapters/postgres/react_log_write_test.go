@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -12,6 +13,8 @@ import (
 
 	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/reaction"
+	"github.com/huydang/backend/internal/testenv"
+	"github.com/jackc/pgx/v5"
 )
 
 // The REACT write path as an append-only log (spec 2026-12-03-react-log-design): a tap is one INSERT
@@ -283,5 +286,137 @@ func TestAdvisoryLockIsPerUserPerMessage(t *testing.T) {
 	}
 	if err := try(reactAlice, tap("a1", 1, "like")); err == nil {
 		t.Fatal("alice's tap on the locked message did not wait for her advisory lock")
+	}
+}
+
+// idParts reads the ok and rejected react_ops rows of the actor in id order, with the xid that wrote each.
+func (f pgFixture) idParts(user string) (ids, xids []int64) {
+	f.t.Helper()
+	rows, err := f.p.pgx.Query(context.Background(),
+		`SELECT id, txid::text::bigint FROM react_ops WHERE user_id = $1 ORDER BY id`, user)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, x int64
+		if err := rows.Scan(&id, &x); err != nil {
+			f.t.Fatal(err)
+		}
+		ids, xids = append(ids, id), append(xids, x)
+	}
+	return ids, xids
+}
+
+// TestApplyMessageIDsFollowTxid: a new row's id is txid * 4096 + its ordinal in the transaction, so the
+// seq order of the log is the order the transactions started writing (the log read relies on it). Every
+// row of a message's transaction takes the next ordinal: adds, a rejected op and each row of a clear of
+// everything. A later transaction has a higher id than every row of an earlier one, and a resend
+// answers the stored ids without writing.
+func TestApplyMessageIDsFollowTxid(t *testing.T) {
+	f, fx := reactSetup(t)
+	batch := []reaction.Item{tap("o-1", 1, "like"), tap("o-2", 1, "no-such-react"), tap("o-3", 1, "heart"), clearTaps("o-4", 1)}
+	first := apply(t, f, reactBob, batch...)
+	ids, xids := fx.idParts("bob")
+	if len(ids) != 5 { // add like, rejected, add heart, a clear row per emoji (2)
+		t.Fatalf("rows = %d, want 5 (%v)", len(ids), ids)
+	}
+	for i, id := range ids {
+		if want := xids[i]*4096 + int64(i); id != want || xids[i] != xids[0] {
+			t.Fatalf("row %d: id %d txid %d, want id %d = txid*4096+%d in ONE transaction", i, id, xids[i], want, i)
+		}
+	}
+	second := apply(t, f, reactBob, tap("o-5", 2, "like"))
+	if second.Ops[0].Seq <= ids[len(ids)-1] {
+		t.Fatalf("a later transaction's seq %d must be above the earlier one's %d", second.Ops[0].Seq, ids[len(ids)-1])
+	}
+	again := apply(t, f, reactBob, batch...)
+	// (A rejected op's first answer has no seq; its replay answers the stored row's id.)
+	for i, id := range []int{0, 2, 3} {
+		if again.Ops[id].Seq != first.Ops[id].Seq {
+			t.Fatalf("op %d: resend answered seq %d, first %d", i, again.Ops[id].Seq, first.Ops[id].Seq)
+		}
+	}
+	if again.Ops[1].Seq != ids[1] || fx.n(`SELECT count(*) FROM react_ops WHERE user_id = 'bob'`) != 6 {
+		t.Fatalf("resend answered %v (rejected op %d), want the stored ids and no new rows", seqs(again), ids[1])
+	}
+}
+
+// TestApplyBatchRowLimit: one transaction numbers its rows 0..4095, so a message's ops in one batch are
+// capped at 4096. The use case refuses more as a bad request before anything is decided; the store refuses a
+// transaction that would write more rows (a clear of everything is one row per emoji) the same way and
+// writes none of them. Exactly 4096 is fine.
+func TestApplyBatchRowLimit(t *testing.T) {
+	f, fx := reactSetup(t)
+	svc := appreaction.NewService(appreaction.Deps{Store: f})
+	items := func(n int) []reaction.Item {
+		out := make([]reaction.Item, n)
+		for i := range out {
+			out[i] = tap(fmt.Sprint("lim-", i), 1, "like")
+		}
+		return out
+	}
+	if _, err := svc.ApplyBatch(context.Background(), reactBob, reactConv, items(reaction.MaxRowsPerTx+1), 0); !errors.Is(err, appreaction.ErrBadRequest) {
+		t.Fatalf("4097 ops on one message: err = %v, want ErrBadRequest", err)
+	}
+	if n := fx.n(`SELECT count(*) FROM react_ops`); n != 0 {
+		t.Fatalf("a refused batch wrote %d rows", n)
+	}
+	// The store's own guard, past the use case.
+	if _, err := f.ApplyMessage(context.Background(), reactBob, reactConv, 1, items(reaction.MaxRowsPerTx+1)); !errors.Is(err, appreaction.ErrBadRequest) {
+		t.Fatalf("store, 4097 rows: err = %v, want ErrBadRequest", err)
+	}
+	if n := fx.n(`SELECT count(*) FROM react_ops`); n != 0 {
+		t.Fatalf("the store wrote %d rows of a transaction it refused", n)
+	}
+	if _, err := svc.ApplyBatch(context.Background(), reactBob, reactConv, items(reaction.MaxRowsPerTx), 0); err != nil {
+		t.Fatalf("4096 ops: %v", err)
+	}
+	ids, xids := fx.idParts("bob")
+	if len(ids) != reaction.MaxRowsPerTx || ids[len(ids)-1] != xids[0]*4096+reaction.MaxRowsPerTx-1 {
+		t.Fatalf("4096 ops: %d rows, last id %d", len(ids), ids[len(ids)-1])
+	}
+}
+
+// TestApplyMessageTakesLockBeforeXid: the id order of ONE user's rows on one message must be the order their
+// transactions decided, because a clear counts the adds before it by id. The advisory lock is what orders
+// them, and the xid (so the id) is taken at the first write: if anything wrote before the lock, a transaction
+// could get the lower xid and the later turn, and its rows would sort before rows it was decided after.
+// So the lock is the first thing a transaction does. A held lock leaves ApplyMessage waiting; at that moment
+// it must have no xid yet.
+func TestApplyMessageTakesLockBeforeXid(t *testing.T) {
+	f, fx := reactSetup(t)
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, testenv.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, fmt.Sprintf("bob:%d:1", reactConv)); err != nil {
+		t.Fatal(err)
+	}
+	// A device never seen before: registering it is a write, the case where an xid would come early.
+	fresh := reaction.Actor{User: "bob", Device: fmt.Sprint("fresh-", time.Now().UnixNano())}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.ApplyMessage(ctx, fresh, reactConv, 1, []reaction.Item{tap("lk-1", 1, "like")})
+		done <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for waiting := 0; waiting == 0; {
+		waiting = fx.n(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`)
+		if time.Now().After(deadline) {
+			t.Fatal("ApplyMessage never waited for the advisory lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := fx.n(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory' AND backend_xid IS NOT NULL`); n != 0 {
+		t.Fatalf("%d transaction(s) hold an xid while waiting for the lock: they wrote before locking", n)
+	}
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, fmt.Sprintf("bob:%d:1", reactConv)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

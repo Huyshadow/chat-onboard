@@ -57,7 +57,8 @@ type BatchResult struct {
 // ApplyBatch decides a REACT batch, one transaction per message, and answers with each op's seq. The
 // order of work is the rate limit's contract (spec §4, plan P3):
 //
-//  1. every op must be well formed (no cap on the number of ops), else ErrBadRequest and nothing is decided;
+//  1. every op must be well formed and one message may have at most reaction.MaxRowsPerTx ops (no other cap
+//     on the number of ops), else ErrBadRequest and nothing is decided;
 //  2. dedupe: the ops' earlier answers (Priors). When the CS found the device over its budget
 //     (overBudget > 0) and some op is NEW, the whole batch is RATE_LIMITED with that wait and nothing is
 //     written; when every op is already known (a resend whose ACK was lost) the budget does not matter,
@@ -75,8 +76,11 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 		return BatchResult{}, ErrBadRequest
 	}
 	ids := make([]string, len(items))
+	perMessage := map[int64]int{}
 	for i, it := range items {
-		if !it.Valid() {
+		// A message's ops are one transaction and a transaction numbers its rows 0..MaxRowsPerTx-1 (the
+		// seq is txid * 4096 + ordinal), so more ops than that on one message cannot be written.
+		if perMessage[it.ServerID]++; !it.Valid() || perMessage[it.ServerID] > reaction.MaxRowsPerTx {
 			return BatchResult{}, ErrBadRequest
 		}
 		ids[i] = it.ClientReactID

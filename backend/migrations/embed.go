@@ -27,6 +27,12 @@ var ReactEmptyClear string
 //go:embed 004_react_log.sql
 var ReactLog string
 
+// ReactLogWatermark gives every conversation react_pruned_seq: the newest react_ops id the retention job
+// deleted for it, so the log read can tell pruned rows from a cursor that never read anything.
+//
+//go:embed 005_react_log_watermark.sql
+var ReactLogWatermark string
+
 // SQL is the whole schema plus seed data. Every file is idempotent (IF NOT EXISTS, ON CONFLICT,
 // guarded DO blocks), so running migrate twice is harmless.
-var SQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactLog
+var SQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactLog + "\n" + ReactLogWatermark

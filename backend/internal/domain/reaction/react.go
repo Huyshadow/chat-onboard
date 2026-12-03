@@ -61,8 +61,9 @@ const (
 // pulls "the rows after seq N" of a chat instead of counters. A row is one op of one user on one
 // message; counts are summed from rows, so nothing is updated in place and a hot message locks no row.
 
-// LogRow is one row of a chat's react log as a pull returns it. Seq is react_ops.id: increasing in
-// a chat but with holes (the sequence is global). Amount is 1 for an add and, for a clear, how many
+// LogRow is one row of a chat's react log as a pull returns it. Seq is react_ops.id: txid * 4096 + the
+// row's ordinal in its transaction, so increasing in a chat in the order the writing transactions started,
+// with holes. Amount is 1 for an add and, for a clear, how many
 // taps of the emoji it removed (the server counts it; 0 is a no-op that is still a row).
 type LogRow struct {
 	Seq, ServerID int64

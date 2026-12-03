@@ -19,14 +19,15 @@ import (
 // real Frames.Log; the open-transaction test uses two real connections, because the whole point of the
 // txid filter is what Postgres does with a transaction that has not committed.
 
-// logRows inserts n ok rows of user bob on message 1 of reactConv in ONE statement, so their ids are
-// consecutive, and returns the ids in order.
+// logRows inserts n ok rows of user bob on message 1 of reactConv in ONE statement, with ids made the way
+// the writer makes them (txid * 4096 + ordinal), so they are consecutive, and returns the ids in order.
 func (f pgFixture) logRows(n int) []int64 {
 	f.t.Helper()
 	f.exec(`INSERT INTO devices (user_id, device_id) VALUES ('bob', 'laptop') ON CONFLICT DO NOTHING`)
 	rows, err := f.p.pgx.Query(context.Background(),
-		`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
-		 SELECT 'bob', 'laptop', 'lr-' || gen_random_uuid(), $1, 1, 'like', 'add', 'ok', 1 FROM generate_series(1, $2)
+		`INSERT INTO react_ops (id, user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
+		 SELECT `+opIDExpr+` + (g - 1), 'bob', 'laptop', 'lr-' || gen_random_uuid(), $1, 1, 'like', 'add', 'ok', 1
+		   FROM generate_series(1, $2) g
 		 RETURNING id`, reactConv, n)
 	if err != nil {
 		f.t.Fatal(err)
@@ -177,8 +178,8 @@ func TestLogHoldsBackOpenTx(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer txA.Rollback(ctx) // no-op once committed
-	const ins = `INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
-	             VALUES ($1, $2, $3, $4, 1, 'like', 'add', 'ok', 1) RETURNING id`
+	const ins = `INSERT INTO react_ops (id, user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
+	             VALUES (` + opIDExpr + ` + 0, $1, $2, $3, $4, 1, 'like', 'add', 'ok', 1) RETURNING id`
 	var n, n1 int64
 	if err := txA.QueryRow(ctx, ins, "carol", "pc", "open-1", reactConv).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -222,6 +223,10 @@ func TestLogResyncWhenPruned(t *testing.T) {
 	fx.exec(`UPDATE react_ops SET created_at = now() - interval '8 days' WHERE id = ANY ($1)`, ids[:5])
 	if n, err := f.PruneReactLog(context.Background(), time.Now().Add(-reaction.LogRetention), 5000); err != nil || n != 5 {
 		t.Fatalf("prune = %d, %v, want 5", n, err)
+	}
+
+	if got := fx.n(`SELECT react_pruned_seq FROM conversations WHERE conv_id = $1`, reactConv); int64(got) != ids[4] {
+		t.Fatalf("react_pruned_seq = %d, want %d (the newest row pruned)", got, ids[4])
 	}
 
 	page := readLog(t, f, "alice", ids[1], 500, 0)
@@ -280,5 +285,102 @@ func TestReactLoggedIsDebug(t *testing.T) {
 	apply(t, f, reactBob, tap("dbg-2", 1, "like"))
 	if !strings.Contains(logs.String(), "level=DEBUG msg=react.logged") {
 		t.Fatalf("react.logged is not a debug line:\n%s", logs.String())
+	}
+}
+
+// TestLogNeverPrunedChatSinceZero: the seq is a global number, so the first row of a chat is nowhere near 1.
+// A client that has read nothing (since 0) of a chat that was never pruned gets a normal page, not a
+// RESYNC_REQUIRED: only a prune moves the chat's watermark (react_pruned_seq).
+func TestLogNeverPrunedChatSinceZero(t *testing.T) {
+	f, fx := reactSetup(t)
+	ids := fx.logRows(3)
+	if ids[0] < 1000 {
+		t.Fatalf("setup: first id %d is not far from 1", ids[0])
+	}
+	page := readLog(t, f, "alice", 0, 500, 3)
+	if page.Status != reaction.LogStatusOK || fmt.Sprint(seqsOf(page)) != fmt.Sprint(ids) || page.LogStartSeq != ids[0] {
+		t.Fatalf("since 0 on a never-pruned chat: %+v, want OK with the 3 rows and log_start_seq %d", page, ids[0])
+	}
+}
+
+// TestLogNoLossWhenLowerXidCommitsFirst: transaction A takes its xid first and B second. B inserts its row
+// and A then inserts three, so with a sequence B would hold the LOWER number; A commits first. A reader
+// that returned A's rows and moved its cursor past them would skip B's row for good. With ids made from
+// the xid (txid * 4096 + ordinal) every row that appears later has a higher seq than everything already
+// returned, so the cursor is safe: each row comes back exactly once across the pulls.
+func TestLogNoLossWhenLowerXidCommitsFirst(t *testing.T) {
+	f, fx := reactSetup(t)
+	ctx := context.Background()
+	fx.logRows(1)
+	fx.exec(`INSERT INTO devices (user_id, device_id) VALUES ('carol', 'pc') ON CONFLICT DO NOTHING`)
+
+	open := func() pgx.Tx {
+		conn, err := pgx.Connect(ctx, testenv.URL(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close(ctx) })
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tx.Rollback(ctx) })
+		return tx
+	}
+	const ins = `INSERT INTO react_ops (id, user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
+	             VALUES (` + opIDExpr + ` + $1::bigint, $2, $3, $4, $5, 1, 'like', 'add', 'ok', 1) RETURNING id`
+	txA := open()
+	var xa, xb int64
+	if err := txA.QueryRow(ctx, `SELECT pg_current_xact_id()::text::bigint`).Scan(&xa); err != nil { // A's xid, first
+		t.Fatal(err)
+	}
+	txB := open()
+	var seqB int64
+	if err := txB.QueryRow(ctx, ins, 0, "bob", "laptop", "b-1", reactConv).Scan(&seqB); err != nil { // B's row first
+		t.Fatal(err)
+	}
+	if err := txB.QueryRow(ctx, `SELECT pg_current_xact_id()::text::bigint`).Scan(&xb); err != nil || xb <= xa {
+		t.Fatalf("setup: B's xid %d must come after A's %d (%v)", xb, xa, err)
+	}
+	var seqA []int64
+	for i := 0; i < 3; i++ {
+		var id int64
+		if err := txA.QueryRow(ctx, ins, i, "carol", "pc", fmt.Sprint("a-", i), reactConv).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		seqA = append(seqA, id)
+	}
+	for _, a := range seqA {
+		if a >= seqB {
+			t.Fatalf("A's seqs %v must all be below B's %d: ids follow the xid, not the order of the INSERTs", seqA, seqB)
+		}
+	}
+
+	if err := txA.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := readLog(t, f, "alice", 0, 500, 4) // the baseline row and A's three; B is still open
+	got := seqsOf(first)
+	if first.Status != reaction.LogStatusOK || len(got) != 4 || fmt.Sprint(got[1:]) != fmt.Sprint(seqA) {
+		t.Fatalf("after A commits: %+v, want OK with the baseline row and A's rows %v", first, seqA)
+	}
+	if err := txB.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second := readLog(t, f, "alice", first.LastSeq, 500, 1)
+	if second.Status != reaction.LogStatusOK || fmt.Sprint(seqsOf(second)) != fmt.Sprint([]int64{seqB}) {
+		t.Fatalf("after B commits, from last_seq %d: %+v, want exactly B's row %d (a lost row)", first.LastSeq, second, seqB)
+	}
+	seen := map[int64]int{}
+	for _, s := range append(got, seqsOf(second)...) {
+		seen[s]++
+	}
+	if len(seen) != 5 {
+		t.Fatalf("rows seen = %v, want 5 distinct", seen)
+	}
+	for s, n := range seen {
+		if n != 1 {
+			t.Errorf("seq %d came back %d times", s, n)
+		}
 	}
 }

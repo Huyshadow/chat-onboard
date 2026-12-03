@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"log/slog"
 	"slices"
 
@@ -17,25 +18,30 @@ import (
 //
 //  0. Register the device (its row is react_ops' foreign key; a disabled user or revoked device is
 //     refused like a non-member, nothing written).
-//  1. Read, without locking, whether the actor is an active member and whether the message exists and
+//  1. Take pg_advisory_xact_lock on (user, conv, message), BEFORE anything else, so before the
+//     transaction has an xid. It is held until COMMIT and serialises only the SAME user on the SAME
+//     message, which is the one place order matters: a clear's amount is "my adds since my last clear",
+//     so my laptop's add and my phone's clear must run one after the other or the clear would miss the
+//     add and that +1 would stick forever. Other members hash to other keys and run in parallel. It goes
+//     first because a row's id is built from the xid (see insertOp) and "my adds since my last clear" is
+//     read in id order: if anything wrote before the lock, a transaction could get the lower xid but the
+//     later turn, and its rows would sort before the rows it was decided after. Taking the lock first
+//     makes xid order equal lock order for one user's ops on one message.
+//  2. Read, without locking, whether the actor is an active member and whether the message exists and
 //     is not recalled. No FOR UPDATE or FOR SHARE on the message row: a tap does not touch it, so
 //     twenty members tapping one message never wait for each other. (A recall that lands between this
 //     read and the COMMIT leaves a row on a recalled message; the rows of a recalled message stop
 //     mattering and the client hides them.)
-//  2. Take pg_advisory_xact_lock on (user, conv, message). It is held until COMMIT and serialises only
-//     the SAME user on the SAME message, which is the one place order matters: a clear's amount is
-//     "my adds since my last clear", so my laptop's add and my phone's clear must run one after the
-//     other or the clear would miss the add and that +1 would stick forever. Other members hash to
-//     other keys and run in parallel.
 //  3. Read what Decide needs once: the published react ids and the actor's own held counts per emoji
 //     (adds since the last clear of it, from react_ops itself). The in-memory copy follows the ops'
 //     own writes.
 //  4. Per item, in order: look up its react_ops row (a seen id replays its answer and its seq), Decide
 //     (domain/reaction), then append ONE row to react_ops: an add (amount 1), a clear (the amount the
 //     server counted; a clear of everything is one row per emoji I hold, or one row of amount 0 when I
-//     hold none), or a rejection (a code, no seq worth returning). A row is never updated; the INSERT
-//     hands it the next id from react_ops_id_seq, its seq in the chat's log. A replay writes nothing, an
-//     id_reused is not stored.
+//     hold none), or a rejection (a code, no seq worth returning). A row is never updated; its id, its
+//     seq in the chat's log, is txid * 4096 + its ordinal in this transaction (0, 1, 2, ... one per row
+//     written, at most reaction.MaxRowsPerTx: past that the batch is a bad request). A replay writes
+//     nothing, an id_reused is not stored.
 //
 // There is no message_reactions write and no messages.reaction_revision update: the server keeps no
 // totals, a client sums the rows it pulls. Nothing goes to user_updates or the outbox either
@@ -49,6 +55,12 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+
+	// First thing, before register (which writes and so takes the xid): see step 1 above.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		fmt.Sprintf("%s:%d:%d", a.User, conv, serverID)); err != nil {
+		return out, fmt.Errorf("react lock: %w", err)
+	}
 
 	switch err := register(ctx, tx, a.User, a.Device, conv); {
 	case errors.Is(err, chat.ErrUserDisabled), errors.Is(err, chat.ErrDeviceRevoked):
@@ -75,11 +87,6 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 	exists := kind != nil && *kind == "msg"
 	isRecalled := recalled != nil && *recalled
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		fmt.Sprintf("%s:%d:%d", a.User, conv, serverID)); err != nil {
-		return out, fmt.Errorf("react lock: %w", err)
-	}
-
 	keys := map[string]bool{}
 	for _, it := range items {
 		if it.ReactKey != "" {
@@ -95,6 +102,7 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 		return out, err
 	}
 
+	ord := 0 // the next row's ordinal in this transaction (insertOp)
 	var logged []loggedRow
 	var mismatches []clearMismatch
 	var maxSeq int64
@@ -112,11 +120,11 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 		case d.Replay, d.Code == reaction.CodeIDReused:
 			// A repeated answer is already a row (its seq is Decide's); a reused id belongs to the first op.
 		case d.Status == reaction.StatusRejected:
-			if _, err := insertOp(ctx, tx, a, conv, it, it.ClientReactID, it.ReactKey, d, 0); err != nil {
+			if _, err := insertOp(ctx, tx, a, conv, it, it.ClientReactID, it.ReactKey, d, 0, &ord); err != nil {
 				return out, err
 			}
 		case it.Op == reaction.OpAdd:
-			if res.Seq, err = insertOp(ctx, tx, a, conv, it, it.ClientReactID, it.ReactKey, d, 1); err != nil {
+			if res.Seq, err = insertOp(ctx, tx, a, conv, it, it.ClientReactID, it.ReactKey, d, 1, &ord); err != nil {
 				return out, err
 			}
 			held[it.ReactKey]++
@@ -153,7 +161,7 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 				if i < len(cleared)-1 {
 					id += "#" + k
 				}
-				seq, err := insertOp(ctx, tx, a, conv, it, id, k, d, amt)
+				seq, err := insertOp(ctx, tx, a, conv, it, id, k, d, amt, &ord)
 				if err != nil {
 					return out, err
 				}
@@ -312,11 +320,30 @@ func seenReact(ctx context.Context, tx pgx.Tx, a reaction.Actor, it reaction.Ite
 	return &p, nil
 }
 
+// opIDExpr is the SQL of a new react_ops row's id before its ordinal is added: the writing transaction's
+// xid times 4096. xid8 is 64 bits (epoch << 32 | xid); the text round trip is how Postgres converts it to
+// bigint. The product stays below 2^53 (so a JavaScript client can hold a seq exactly) while the xid is below
+// 2^41, about 2.2 trillion transactions.
+const opIDExpr = `pg_current_xact_id()::text::bigint * 4096`
+
 // insertOp appends one row to react_ops and returns its id (the seq). id is the row's client_react_id (the
 // op's own, or derived for the extra rows of a clear of everything), key its emoji (NULL when empty),
 // amount the add's 1 or the clear's count. A rejected decision stores its code and no amount. rev stays
 // NULL: log rows have no per-message revision. The effect is not stored (it only rides on the signal).
-func insertOp(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it reaction.Item, id, key string, d reaction.Decision, amount int64) (int64, error) {
+//
+// The row's id is not the sequence's: it is opIDExpr + *ord, the xid and the row's ordinal in the
+// transaction, and *ord goes up by one. Why: a reader of the log moves a cursor past what it has read and
+// relies on "a row that shows up later has a higher seq than everything already returned". With a sequence
+// a transaction can take ids 51..62 while another with a HIGHER xid takes 55; the first commits, the reader
+// returns 51..62, and 55 is passed for good. With the xid in the id, seq order is xid order, and the
+// reader's txid horizon (Log) is then exact. 4096 ordinals per transaction is the cap
+// (reaction.MaxRowsPerTx); the column's sequence default stays only for rows written before this.
+func insertOp(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it reaction.Item, id, key string, d reaction.Decision, amount int64, ord *int) (int64, error) {
+	if *ord >= reaction.MaxRowsPerTx {
+		return 0, fmt.Errorf("react op: more than %d rows in one transaction: %w", reaction.MaxRowsPerTx, appreaction.ErrBadRequest)
+	}
+	n := *ord
+	*ord++
 	var k, code, count any
 	if key != "" {
 		k = key
@@ -328,9 +355,9 @@ func insertOp(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it r
 	}
 	var seq int64
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, code, count)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-		a.User, a.Device, id, conv, it.ServerID, k, it.Op.String(), string(d.Status), code, count).Scan(&seq); err != nil {
+		`INSERT INTO react_ops (id, user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, code, count)
+		 VALUES (`+opIDExpr+` + $11::bigint, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+		a.User, a.Device, id, conv, it.ServerID, k, it.Op.String(), string(d.Status), code, count, n).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("react op: %w", err)
 	}
 	return seq, nil

@@ -19,20 +19,25 @@ import (
 // transaction in each of them. In order:
 //
 //  1. the caller must be an active member, else LogStatusForbidden and nothing else is read;
-//  2. the log's start is the oldest ok row the chat still has (retention deletes from the old end). A
-//     since older than the row before it has lost rows: LogStatusResync with that start and the newest
-//     row, and no page;
+//  2. the chat's prune watermark (conversations.react_pruned_seq, migration 005): the newest id retention
+//     ever deleted for it, 0 if it never did. A since below a nonzero watermark has lost rows:
+//     LogStatusResync with log_start_seq = watermark + 1 and the newest row, and no page. A since of 0 on
+//     a chat that was never pruned is an ordinary read (the seq is global, so the first row of a chat
+//     is not 1, and only the watermark can say "pruned" from "never read");
 //  3. the page is the ok rows with id > since in id order, plus ONE more row to learn whether the page
 //     was cut (More) without a second query.
 //
-// Why the page is filtered by txid. A row's id comes from a sequence at INSERT time but the row only
-// becomes visible at COMMIT, so a row with a LOWER id can commit AFTER a row with a higher one. A reader
-// that returned the higher row and moved its cursor past the lower one would never see it. So the page
-// holds only rows whose txid is below pg_snapshot_xmin(pg_current_snapshot()), the oldest transaction
-// still running: nothing below that can still appear. A row at or above it is held back until the
-// transaction that holds the horizon back ends, which is a few milliseconds for a tap. The cursor then
-// follows the rule that makes the hold-back safe: LastSeq is the seq of the last row RETURNED, and with
-// no row returned it is `since`, never a number past a row that was held back.
+// Why the page is filtered by txid, and why that is exact. A row becomes visible at COMMIT, not when it is
+// written, so a transaction that wrote a row earlier can commit after one that wrote later. A reader that
+// returned the later row and moved its cursor past the earlier one would never see it. So the page holds
+// only rows whose txid is below pg_snapshot_xmin(pg_current_snapshot()), the oldest transaction still
+// running: nothing from a transaction below that horizon can still appear, and a row at or above it is
+// held back until the horizon moves on (a few milliseconds for a tap). That alone is not enough if the
+// seq order and the xid order differ (a transaction with a lower xid but higher ids, committing first,
+// would still be passed by a cursor): so a row's id is txid * 4096 + its ordinal in the transaction (see
+// insertOp), which makes the seq order the xid order. Then a row that appears later always has a higher seq
+// than everything already returned. The cursor follows the rule that completes it: LastSeq is the seq of
+// the last row RETURNED, and with no row returned it is `since`, never a number past a held row.
 //
 // react.pull_held_by_xmin (debug) says when rows after since were visible to this snapshot and still
 // held back. Finding out costs one more query, made only when the page came back short (a full page
@@ -45,28 +50,21 @@ func (f *Frames) Log(ctx context.Context, user string, conv, since int64, limit 
 	defer tx.Rollback(ctx)
 
 	var member bool
+	var pruned int64 // the chat's prune watermark: 0, it never lost a row
 	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL)`,
-		conv, user).Scan(&member); err != nil {
+		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL),
+		        COALESCE((SELECT react_pruned_seq FROM conversations WHERE conv_id = $1), 0)`,
+		conv, user).Scan(&member, &pruned); err != nil {
 		return reaction.LogPage{}, fmt.Errorf("log member: %w", err)
 	}
 	if !member {
 		return reaction.LogPage{Status: reaction.LogStatusForbidden}, nil
 	}
 
-	var start int64 // 0: the chat has no log rows
-	switch err := tx.QueryRow(ctx,
-		`SELECT id FROM react_ops WHERE conv_id = $1 AND status = 'ok' ORDER BY id LIMIT 1`, conv).Scan(&start); err {
-	case nil, pgx.ErrNoRows:
-	default:
-		return reaction.LogPage{}, fmt.Errorf("log start: %w", err)
-	}
-
-	if start != 0 && since < start-1 {
-		// Rows between since and start were pruned. last_seq is the newest row the reader may take as
-		// read (visible and not held); with none it is start-1, the row before the log: a held row has
-		// an id of start or more, so the number is never past one.
-		end := start - 1
+	if pruned > 0 && since < pruned {
+		// Rows after since were pruned. last_seq is the newest row the reader may take as read (visible
+		// and not held); with none it is the watermark, the last row before the log.
+		end := pruned
 		switch err := tx.QueryRow(ctx,
 			`SELECT id FROM react_ops
 			  WHERE conv_id = $1 AND status = 'ok' AND txid < pg_snapshot_xmin(pg_current_snapshot())
@@ -75,7 +73,7 @@ func (f *Frames) Log(ctx context.Context, user string, conv, since int64, limit 
 		default:
 			return reaction.LogPage{}, fmt.Errorf("log end: %w", err)
 		}
-		return reaction.LogPage{Status: reaction.LogStatusResync, LogStartSeq: start, LastSeq: end}, tx.Commit(ctx)
+		return reaction.LogPage{Status: reaction.LogStatusResync, LogStartSeq: pruned + 1, LastSeq: end}, tx.Commit(ctx)
 	}
 
 	rows, err := tx.Query(ctx,
@@ -119,9 +117,22 @@ func (f *Frames) Log(ctx context.Context, user string, conv, since int64, limit 
 	if n := len(page.Rows); n > 0 {
 		page.LastSeq = page.Rows[n-1].Seq
 	}
-	page.LogStartSeq = start
-	if start == 0 {
-		page.LogStartSeq = page.LastSeq + 1 // an empty log keeps nothing: no cursor is older than it
+	// log_start_seq: the oldest seq the log keeps. After a prune that is the row after the watermark; for a
+	// chat never pruned it is its first row, and with no rows at all nothing is older than last_seq + 1.
+	switch {
+	case pruned > 0:
+		page.LogStartSeq = pruned + 1
+	default:
+		var first int64
+		switch err := tx.QueryRow(ctx,
+			`SELECT id FROM react_ops WHERE conv_id = $1 AND status = 'ok' ORDER BY id LIMIT 1`, conv).Scan(&first); err {
+		case nil:
+			page.LogStartSeq = first
+		case pgx.ErrNoRows:
+			page.LogStartSeq = page.LastSeq + 1
+		default:
+			return reaction.LogPage{}, fmt.Errorf("log start: %w", err)
+		}
 	}
 	return page, tx.Commit(ctx)
 }
