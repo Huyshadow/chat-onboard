@@ -111,7 +111,7 @@
 
   .cols { display: grid; gap: var(--u3); grid-template-columns: minmax(0, 1fr); align-items: start; }
   @media (min-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr) 340px; } }
-  .rail { display: grid; gap: var(--u3); min-width: 0; }
+  .rail { display: flex; flex-direction: column; gap: var(--u3); min-width: 0; }
 
   /* Tap list */
   .seg { display: inline-flex; padding: 2px; background: var(--surface-2); border-radius: var(--r-sm); gap: 2px; }
