@@ -701,6 +701,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       });
     },
     async flush() { await writeQueue.flush(); await writes; },
+    writeQueueStats: () => writeQueue.stats(),
     readHistory: readPage,
     async messageReacts(convId, seq): Promise<MessageReacts | null> {
       const [row, rows] = await new Promise<[MessageRow | undefined, MessageReactRow[]]>((resolve, reject) => {

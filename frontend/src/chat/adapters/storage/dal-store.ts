@@ -127,6 +127,7 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
       });
     },
     async flush() { await writeQueue.flush(); await writes; },
+    writeQueueStats: () => writeQueue.stats(),
     applyUpdates: (page) => afterBatch(async () => void (await ask(dalApplyUpdates, {
       messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}),
       ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }), ...(page.heads && { heads: page.heads }),

@@ -140,7 +140,7 @@ describe('reconcile', () => {
   });
 
   it('is empty and null for no events', () => {
-    expect(reconcile([])).toEqual({ taps: 0, applied: 0, lost: [], doubled: [], neverConverged: [], convergeP: { p50: null, p95: null, p99: null }, backendLines: 0 });
+    expect(reconcile([])).toEqual({ taps: 0, applied: 0, lost: [], doubled: [], neverConverged: [], diverged: [], convergeP: { p50: null, p95: null, p99: null }, backendLines: 0 });
   });
 });
 
@@ -164,8 +164,35 @@ describe('parseSlogLine', () => {
   });
 });
 
+describe('diverged', () => {
+  const diverged = (device: string, msg: number, local: number, server: number): Ev => ({ ...dev(device), event: 'react.diverged', conv_id: 1, msg_id: msg, local_rev: local, server_rev: server });
+
+  it('counts each react.diverged: which device, which message, at which revs', () => {
+    const l = reconcile([diverged('A', 7, 2, 7), diverged('B', 9, 4, 4)]);
+    expect(l.diverged).toEqual([
+      { device: 'A', msg: 7, local_rev: 2, server_rev: 7 },
+      { device: 'B', msg: 9, local_rev: 4, server_rev: 4 },
+    ]);
+  });
+
+  it('the same device, message and server rev reported twice is one', () => {
+    expect(reconcile([diverged('A', 7, 2, 7), diverged('A', 7, 3, 7)]).diverged).toHaveLength(1);
+    expect(reconcile([diverged('A', 7, 2, 7), diverged('A', 7, 2, 8)]).diverged).toHaveLength(2);
+  });
+
+  it('is empty for a run with none, and does not disturb the other counts', () => {
+    const l = reconcile([tap('op1', 7), acked(['op1'], [[7, 4]]), batch('t1', ['op1']), applied('t1', '7:4')]);
+    expect(l.diverged).toEqual([]);
+    expect(l.lost).toEqual([]);
+  });
+});
+
 describe('ledgerLine', () => {
-  it('prints the three counts', () => {
-    expect(ledgerLine(reconcile([]))).toBe('lost 0 · doubled 0 · never converged 0');
+  it('prints the four counts', () => {
+    expect(ledgerLine(reconcile([]))).toBe('lost 0 · doubled 0 · never converged 0 · diverged 0');
+  });
+
+  it('says how many diverged', () => {
+    expect(ledgerLine(reconcile([{ ...dev('A'), event: 'react.diverged', msg_id: 7, local_rev: 2, server_rev: 7 }]))).toBe('lost 0 · doubled 0 · never converged 0 · diverged 1');
   });
 });

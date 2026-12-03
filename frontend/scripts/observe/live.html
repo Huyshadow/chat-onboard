@@ -195,6 +195,9 @@
   .spark .ar { fill: var(--brand-soft); stroke: none; }
   .tile.warn .spark .ln { stroke: var(--warn); } .tile.bad .spark .ln { stroke: var(--bad); }
   .tile .range { font: 400 11px/14px var(--font-cond); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .sysl { max-height: 280px; overflow: auto; }
+  .sysl .ev.bad .n { color: var(--bad-ink); } .sysl .ev.warn .n { color: var(--warn); }
+  .sysl .none { padding: var(--u3) var(--u4); color: var(--ink-2); font: 400 13px/18px var(--font-sans); }
   .counts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--u3); padding: var(--u2) var(--u4) var(--u3); font: 400 13px/24px var(--font-cond); }
   .counts span:nth-child(odd) { color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .counts span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
@@ -265,6 +268,10 @@
         <div class="card-h"><h2 id="c-h">Events received</h2></div>
         <div class="counts" id="counts"></div>
       </section>
+      <section class="card" aria-labelledby="s-h">
+        <div class="card-h"><h2 id="s-h">Transport and errors</h2><span class="sub">errors, connection, offline, replay, resyncs, divergences, long tasks</span></div>
+        <div class="sysl" id="sys"></div>
+      </section>
       <p class="foot">Lost, doubled and not-converged are estimated live from client events. The OKR ledger (<code>scripts/okr/ledger.mjs</code>) also reads the core logs and has the final word.</p>
     </aside>
   </div>
@@ -291,6 +298,10 @@
   var byMsg = new Map();           // run, conversation and message -> signal, paint and skip records
   var pulls = new Map();           // device -> [{t, ev}] (pull_start and pull_end)
   var perf = {};                   // device -> {cur, hist: {key: number[]}}
+  var sys = [];                    // the newest events that are not about one tap: {t, dev, run, ev}
+  var SYS_EVENTS = { 'error': 1, 'ws.connect': 1, 'ws.disconnect': 1, 'offline.enter': 1, 'offline.exit': 1, 'replay': 1, 'react.resync_required': 1, 'react.diverged': 1, 'longtask': 1 };
+  var SYS_BAD = { 'error': 1, 'react.diverged': 1 }, SYS_WARN = { 'react.resync_required': 1, 'offline.enter': 1, 'ws.disconnect': 1, 'longtask': 1 };
+  var SYS_MAX = 200;
   var counts = {};
   var filter = 'all', expanded = new Set(), paused = false, mode = 'connecting';
   var deviceSel = document.getElementById('device'), runSel = document.getElementById('run');
@@ -379,26 +390,35 @@
           else x.rejected = String(ev.status);
         });
         break;
+      case 'react.latency': case 'resend':
+        tap = taps.get(ev.op_id); if (tap) tap.evs.push({ t: t, dev: dev, ev: ev });
+        break;
+      case 'react.refused':
+        opsOf(ev.op_ids).forEach(function (op) { var x = taps.get(op); if (x) x.evs.push({ t: t, dev: dev, ev: ev }); });
+        break;
       case 'react.merged_away':
         tap = taps.get(ev.op_id); if (tap) { tap.merged = true; tap.evs.push({ t: t, dev: dev, ev: ev }); }
         break;
       case 'react.signal_recv': pushMsg({ kind: 'signal', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
       case 'react.converged': pushMsg({ kind: 'paint', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
       case 'react.signal_skipped': pushMsg({ kind: 'skip', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.diverged': pushMsg({ kind: 'diverged', dev: dev, rev: ev.server_rev, t: t, ev: ev }); break;
       case 'react.pull_start': case 'react.pull_end':
         var p = pulls.get(dev); if (!p) pulls.set(dev, p = []); p.push({ t: t, ev: ev }); if (p.length > 400) p.shift();
         break;
       default:
     }
+    if (SYS_EVENTS[ev.event]) { sys.push({ t: t, dev: dev, run: ev.run_id || '', ev: ev }); if (sys.length > SYS_MAX) sys.shift(); }
     schedule();
   }
 
-  var PERF_KEYS = ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95'];
+  var PERF_KEYS = ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95', 'loop_lag_ms'];
   function mergePerf(dev, ev) {
     var s = perf[dev] || (perf[dev] = { cur: {}, hist: {}, at: 0 });
     function put(k, v) { if (!has(v)) return; s.cur[k] = v; var h = s.hist[k] || (s.hist[k] = []); h.push(v); if (h.length > SPARK_N) h.shift(); }
     PERF_KEYS.forEach(function (k) { put(k, ev[k]); });
     if (ev.cpu) Object.keys(ev.cpu).forEach(function (k) { put('cpu_' + k, ev.cpu[k]); });
+    if (ev.dal_q) { put('dal_depth', ev.dal_q.depth); put('dal_oldest_ms', ev.dal_q.oldest_ms); }
     if (ev.react_q) { put('rq_pending', ev.react_q.pending); put('rq_inflight', ev.react_q.inflight); }
     if (ev.send_q) { put('sq_pending', ev.send_q.pending); put('sq_inflight', ev.send_q.inflight); if (has(ev.send_q.cap)) s.cur.sq_cap = ev.send_q.cap; }
     s.at = Date.now();
@@ -443,11 +463,14 @@
     var doubled = x.revs.size > 1;
     var notConv = owed.length > painted.length && now - since > WINDOW_MS;
     var slow = convMs !== null && convMs > SLOW_MS;
+    // A device that reported react.diverged for this message at (or past) this op's rev kept a state the server does not hold.
+    var diverged = (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).filter(function (r) { return r.kind === 'diverged' && (rev === null || r.rev >= rev); });
     var inflight = !lost && !x.merged && !x.rejected && (x.ack === null || owed.length > painted.length && !notConv);
 
     var v;
     if (lost) v = { level: 'bad', label: 'Lost', why: 'Tapped ' + ms(now - x.t0) + ' ago and never got an OK ACK' + (x.sends ? ' (' + x.sends + ' send' + (x.sends > 1 ? 's' : '') + ')' : ', and was never sent') + '.' };
     else if (doubled) v = { level: 'bad', label: 'Doubled', why: 'One op was committed at ' + x.revs.size + ' revs of message ' + x.msg + ' (' + Array.from(x.revs).join(', ') + ').' };
+    else if (diverged.length) v = { level: 'bad', label: 'Diverged', why: shortDev(diverged[0].dev) + ' still showed rev ' + diverged[0].ev.local_rev + ' of message ' + x.msg + ' after the server was at ' + diverged[0].ev.server_rev + ' (checked by a verify pull).' };
     else if (notConv) v = { level: 'bad', label: 'Not converged', why: (owed.length - painted.length) + ' of ' + owed.length + ' signalled device' + (owed.length > 1 ? 's' : '') + ' did not paint rev ' + rev + ' within 6 s of the ACK.' };
     else if (x.rejected) v = { level: 'warn', label: 'Rejected', why: 'The core answered ' + x.rejected + '.' };
     else if (x.retries) v = { level: 'warn', label: 'Retried ×' + x.retries, why: 'The CS answered RETRY ' + x.retries + ' time' + (x.retries > 1 ? 's' : '') + ' before the OK ACK.' };
@@ -592,13 +615,23 @@
       tile(s, 'long_tasks', 'Long tasks', '/s', has(c.long_tasks) && c.long_tasks > 0 ? 'warn' : '', 0) +
       tile(s, 'tap_to_paint_p95', 'Tap to paint p95', 'ms', has(c.tap_to_paint_p95) && c.tap_to_paint_p95 > 100 ? 'warn' : '', 0) +
       tile(s, 'receive_p95', 'Receive p95', 'ms', has(c.receive_p95) && c.receive_p95 > 500 ? 'warn' : '', 0) +
-      tile(s, 'event_p95', 'Event p95', 'ms', '', 0);
+      tile(s, 'event_p95', 'Event p95', 'ms', '', 0) +
+      tile(s, 'loop_lag_ms', 'Loop lag', 'ms', has(c.loop_lag_ms) && c.loop_lag_ms > 200 ? 'bad' : has(c.loop_lag_ms) && c.loop_lag_ms > 50 ? 'warn' : '', 0);
     var full = has(c.sq_pending) && has(c.sq_cap) && c.sq_pending >= c.sq_cap;
     $('queues').innerHTML =
       tile(s, 'rq_pending', 'React pending', '', '', 0) + tile(s, 'rq_inflight', 'React in flight', '', '', 0) +
-      tile(s, 'sq_pending', 'Send pending', '', full ? 'bad' : '', 0, has(c.sq_cap) ? '<em>/ ' + c.sq_cap + '</em>' : '') + tile(s, 'sq_inflight', 'Send in flight', '', '', 0);
+      tile(s, 'sq_pending', 'Send pending', '', full ? 'bad' : '', 0, has(c.sq_cap) ? '<em>/ ' + c.sq_cap + '</em>' : '') + tile(s, 'sq_inflight', 'Send in flight', '', '', 0) +
+      tile(s, 'dal_depth', 'DAL writes waiting', '', '', 0) + tile(s, 'dal_oldest_ms', 'DAL oldest wait', 'ms', has(c.dal_oldest_ms) && c.dal_oldest_ms > 200 ? 'warn' : '', 0);
     var names = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); });
     $('counts').innerHTML = names.length ? names.map(function (k) { return '<span title="' + esc(k) + '">' + esc(k) + '</span><span>' + counts[k] + '</span>'; }).join('') : '<span>No events yet</span><span></span>';
+  }
+
+  function renderSys(dev, run) {
+    var shown = sys.filter(function (e) { return (!dev || e.dev === dev) && (!run || e.run === run); }).slice(-30).reverse();
+    $('sys').innerHTML = shown.length ? shown.map(function (e) {
+      var cls = SYS_BAD[e.ev.event] ? ' bad' : SYS_WARN[e.ev.event] ? ' warn' : '';
+      return '<div class="ev' + cls + '"><span class="t">' + clock(e.t) + '</span><span class="d" title="' + esc(e.dev) + '">' + esc(shortDev(e.dev)) + '</span><span class="n">' + esc(e.ev.event) + '</span><span class="f">' + fields(e.ev) + '</span></div>';
+    }).join('') : '<div class="none">None so far.</div>';
   }
 
   function render() {
@@ -607,6 +640,7 @@
     renderDevices();
     renderLedger(rows, now);
     renderRail();
+    renderSys(dev, run);
     var problems = rows.filter(function (r) { return r.v.level === 'bad' || r.v.level === 'warn'; });
     var inflight = rows.filter(function (r) { return r.v.level === 'wait'; });
     $('n-all').textContent = rows.length;
@@ -742,6 +776,15 @@
       });
     }
     var start = Date.now() - 52000;
+    // Transport and errors: a drop and the way back, a resync after a pruned log, one divergence, an uncaught error.
+    at(start + 9000, DEVS[1], 'ws.disconnect', { reason: 'offline' });
+    at(start + 9000, DEVS[1], 'offline.enter', { queued_ops: 2 });
+    at(start + 16000, DEVS[1], 'ws.connect', { reason: 'reconnect' });
+    at(start + 16000, DEVS[1], 'offline.exit', { duration: 7000, queued_ops: 3 });
+    at(start + 16600, DEVS[1], 'replay', { n_ops: 3, outcome: 'sent' });
+    at(start + 24000, DEVS[0], 'react.resync_required', { conv_id: CONV, since: 6, log_start_seq: 40, last_seq: 90 });
+    at(start + 31000, DEVS[1], 'react.diverged', { conv_id: CONV, msg_id: 1138, local_rev: 2, server_rev: 3 });
+    at(start + 38000, DEVS[0], 'error', { type: 'window_error', component: 'renderer', retryable: false, stack_hash: '9c1d03aa' });
     var SEED = ['ok', 'ok', 'retry', 'ok', 'skip', 'ok', 'ok', 'slow', 'ok', 'merged', 'ok', 'ok', 'lost', 'ok', 'ok', 'skip', 'ok', 'never', 'ok', 'ok', 'doubled', 'ok', 'ok', 'retry', 'ok', 'ok', 'skip', 'ok', 'ok', 'ok', 'slow', 'ok', 'ok', 'ok'];
     SEED.forEach(function (k, i) { sim(start + i * 1400, k); });
     for (var i = 0; i < 52; i++) perfAt(start + i * 1000, i);

@@ -35,6 +35,8 @@ export interface PageReactsDeps {
   newId(): string;
   /** The test harness's observer (built only for ?observe=1); the lane emits its action events to it. */
   observe?: ReactObserver;
+  /** Runs `cb` after the next paint (the harness's hook, given only while observing): the lane stamps `t_paint_optimistic` / `t_paint_ack` with it. */
+  afterPaint?(cb: () => void): void;
 }
 
 /** What a tap is: an `add` names its react; a `clear` with a react removes that one, without one all of mine on the message. */
@@ -163,11 +165,11 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       pull: () => d.pull?.() ?? Promise.resolve(),
       overlayChanged: (convId) => { if (inView === 0) notify(convId); },
       newId: d.newId,
-      ...(d.observe && { observe: d.observe }),
+      ...(d.observe && { observe: d.observe, ...(d.afterPaint && { afterPaint: d.afterPaint }) }),
     });
     lane.hydrate();
     if (up) connectLane();
-    else lane.onDisconnect();
+    else lane.onDisconnect('not_connected');
   };
 
   const stopLane = () => {
@@ -205,7 +207,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       up = now;
       if (!lane) return;
       if (now) connectLane();
-      else lane.onDisconnect();
+      else lane.onDisconnect(state);
     },
 
     event(e) {

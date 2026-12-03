@@ -3,9 +3,16 @@ import { foldLogRows, reactViewRows } from '@shared/domain/react-state';
 import { REACT_BACKOFF_MAX_MS, REACT_PULL_MAX_MSGS, REACT_PULL_MIN_INTERVAL_MS, REACT_PULL_RETRY_MS } from '@shared/limits';
 import { createReactQueues, type ReactQueues } from './react-queues';
 import { noopObserver, type ReactObserver } from './react-observe';
+import { errorFields } from '@shared/observe/counts-hash';
 import type { ReactionCache } from './reaction-cache';
 
 export type { ReactView };
+
+/**
+ * `react.diverged` deadline: a verify mismatch gets this long to be repaired (the same pull's apply, or the SIGNAL's follow-up pull).
+ * When it runs out, the store is read again: still older than the seq the log showed at the mismatch is a divergence.
+ */
+export const REACT_DIVERGE_MS = 3_000;
 
 /**
  * The receiver (protocol v11, the react log). A chat's reactions are its log: every pull asks `GET /reacts/log` for the rows after the
@@ -79,8 +86,10 @@ export interface ReactPullDeps {
   early?(conv: number, msgs: { msg: number; rev: number; rows: ReactCount[] }[]): void;
   /** A pull or its store write failed. */
   failed?(conv: number, err: unknown): void;
-  /** Sync events for the test harness (signal_recv, signal_skipped, pull_start/end, verify, converged, resync_required, restore, clear_mismatch). Absent: nothing is emitted. */
+  /** Sync events for the test harness (signal_recv, signal_skipped, pull_start/end, verify, diverged, apply.batch, converged, resync_required, restore, clear_mismatch, error). Absent: nothing is emitted. */
   observe?: ReactObserver;
+  /** Observability only: how many writes wait in the store's queue (`apply.batch`). Absent: 0. */
+  queueDepth?(): number;
 }
 
 interface Dirty { seq: number; effect: 'big' | undefined; by: string; /** The core's clock when that seq committed (observability). */ commit: number | undefined }
@@ -147,6 +156,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       if (stale.length > 0) await deps.store.markReactStale(conv, stale);
     } catch (err) {
       deps.failed?.(conv, err);
+      observe.emit('error', { conv_id: conv, ...errorFields(err, { type: 'mark_stale_failed', component: 'react-pull', retryable: true }) });
     }
   }
 
@@ -155,6 +165,24 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     c.fails = 0;
     c.retry?.();
     c.retry = null;
+  }
+
+  // The deadline timers of verify mismatches, cancelled with the receiver.
+  const checks = new Set<() => void>();
+
+  /**
+   * A verify mismatch has REACT_DIVERGE_MS to be repaired. Then the store is read again against the seq the log showed at the mismatch:
+   * still older than it is `react.diverged` (this device never caught up with what the server holds); at or past it is not.
+   */
+  function watchDivergence(conv: number, msg: number, serverSeq: number): void {
+    const cancel = deps.setTimer(() => {
+      checks.delete(cancel);
+      void deps.store.knownRevs(conv, [msg]).then((held) => {
+        const rev = held[0]?.rev;
+        if (rev !== undefined && rev < serverSeq) observe.emit('react.diverged', { conv_id: conv, msg_id: msg, local_rev: rev, server_rev: serverSeq });
+      }, () => undefined);
+    }, REACT_DIVERGE_MS);
+    checks.add(cancel);
   }
 
   /** A failed pull of a chat on screen asks again after 1 s, 2 s, 4 s ... (REACT_BACKOFF_MAX_MS at most); the cursor names what it asks. */
@@ -242,7 +270,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         if (drawn.length > 0) deps.early(conv, drawn);
       }
       const final = page.status === 'OK' && !page.more;
+      const storeBegan = now();
       const applied = await deps.store.applyReactLog(conv, rows, last, { play, ...(o.stamp && final && { syncedAt: now() }) });
+      observe.emit('apply.batch', { conv_id: conv, n_msgs: msgs.size, store_ms: now() - storeBegan, queue_depth: deps.queueDepth?.() ?? 0 });
       for (const a of applied) {
         if (a.mismatch) observe.emit('react.clear_mismatch', { conv_id: conv, msg_id: a.serverId, clamped: a.mismatch });
       }
@@ -311,7 +341,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       // VERIFY: what was on screen, against what the log says now (a message the rows leave out is current).
       for (const [msg, local] of before) {
         const server = Math.max(local, result.seen.get(msg) ?? 0);
-        observe.emit('react.verify', { conv_id: conv, msg_id: msg, local_rev: local, server_rev: server, match: server <= local });
+        const match = server <= local;
+        observe.emit('react.verify', { conv_id: conv, msg_id: msg, local_rev: local, server_rev: server, match });
+        if (!match && observing) watchDivergence(conv, msg, server);
       }
       // Every SIGNAL this pull answers ends here in one event: converged, or signal_skipped with the reason there is no paint to time.
       const painted = now();
@@ -343,6 +375,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       }
     } catch (err) {
       deps.failed?.(conv, err);
+      observe.emit('error', { conv_id: conv, ...errorFields(err, { type: 'pull_failed', component: 'react-pull', retryable: true }) });
       // What it still owed, named before the SIGNALs are skipped: a chat that is closed marks these stale below.
       const marks = [...dirty].map(([msg, d]) => ({ msg, seq: d.seq, by: d.by }));
       if (!open.has(conv)) for (const msg of [...dirty.keys()]) skip(msg, 'chat_closed');
@@ -464,6 +497,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         });
       } catch (err) {
         deps.failed?.(conv, err);
+        observe.emit('error', { conv_id: conv, ...errorFields(err, { type: 'closed_catch_up_failed', component: 'react-pull', retryable: true }) });
       }
     });
   }
@@ -471,7 +505,11 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   return {
     signal(s, me) {
       const items = s.msgs.map((m) => ({ msg: m.msg, seq: m.seq, by: m.by, effect: m.effect, commit: m.commit_ms }));
-      for (const i of items) observe.emit('react.signal_recv', { conv_id: s.conv, msg_id: i.msg, rev: i.seq, seq: i.seq, commit_ms: i.commit });
+      for (const i of items) {
+        observe.emit('react.signal_recv', {
+          conv_id: s.conv, msg_id: i.msg, rev: i.seq, seq: i.seq, commit_ms: i.commit, by: i.by, effect: i.effect, enqueued_ms: s.enqueued_ms, written_ms: s.written_ms,
+        });
+      }
       if (!open.has(s.conv)) {
         // Not on screen: the SIGNAL only marks the message stale, so no paint of this seq is owed.
         for (const i of items) observe.emit('react.signal_skipped', { conv_id: s.conv, msg_id: i.msg, rev: i.seq, seq: i.seq, reason: 'chat_closed' });
@@ -510,6 +548,8 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     },
     stop() {
       halted = true;
+      for (const cancel of checks) cancel();
+      checks.clear();
       const previous = open;
       open = new Set();
       for (const conv of previous) close(conv, deps.me());

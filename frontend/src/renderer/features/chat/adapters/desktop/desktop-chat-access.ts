@@ -42,7 +42,7 @@ function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendRes
   const observer = createPageObserver();
   const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: windowStorage(),
-    ...(observer.observe && { observe: observer.observe }),
+    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint }),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.chat.reactBatch({ convId, ops }).catch(() => undefined); },
     view: (v) => { void api.chat.reactView(v).catch(() => undefined); },

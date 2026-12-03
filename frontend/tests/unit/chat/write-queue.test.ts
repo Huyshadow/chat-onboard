@@ -68,4 +68,22 @@ describe('DAL write queue', () => {
     expect(commit.mock.calls).toEqual([[['a', 'b']], [['a', 'b', 'c']]]);
     expect(queue.size).toBe(0);
   });
+
+  it('stats(): how many writes wait (the one in flight included) and how old the oldest is, for the harness', async () => {
+    let t = 1_000;
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    const queue = createWriteQueue({ commit: async () => { await held; }, schedule, now: () => t });
+    expect(queue.stats()).toEqual({ depth: 0, oldest_ms: 0 });
+    const a = queue.push(1);
+    t = 1_040;
+    const b = queue.push(2);
+    t = 1_100;
+    expect(queue.stats()).toEqual({ depth: 2, oldest_ms: 100 });
+    await vi.advanceTimersByTimeAsync(5); // the commit starts and stays in flight: its writes still count
+    expect(queue.stats()).toEqual({ depth: 2, oldest_ms: 100 });
+    finish();
+    await Promise.all([a, b]);
+    expect(queue.stats()).toEqual({ depth: 0, oldest_ms: 0 });
+  });
 });

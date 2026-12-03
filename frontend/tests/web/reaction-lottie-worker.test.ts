@@ -182,4 +182,33 @@ describe('reaction lottie worker', () => {
     player.handle(null);
     expect(replies).toEqual([]);
   });
+
+  it('ended carries what the worker measured for the harness: draw_ms (time inside setFrame) and max_frame_ms (the longest gap between frames)', async () => {
+    class SlowLottie extends FakeLottie {
+      calls = 0;
+      override setFrame(frame: number) {
+        super.setFrame(frame);
+        this.calls += 1;
+        // The 10th frame takes 40 ms to draw (the clock moves while it draws); every other one is free.
+        if (this.calls === 10) vi.setSystemTime(Date.now() + 40);
+      }
+    }
+    const { replies, play } = setup({ create: (config) => new SlowLottie(config) });
+    play(1);
+    await vi.advanceTimersByTimeAsync(1500);
+    const ended = replies[0]!;
+    if (ended.type !== 'ended') throw new Error('unreachable');
+    expect(ended.draw_ms).toBeGreaterThanOrEqual(40);
+    expect(ended.draw_ms).toBeLessThan(45);
+    // that frame's draw delayed the next tick: the longest gap is about 40 ms past the 16.7 ms frame
+    expect(ended.max_frame_ms).toBeGreaterThanOrEqual(40);
+    expect(ended.max_frame_ms).toBeLessThan(70);
+  });
+
+  it('a play that drew nothing has neither (the zeros of a stop before load stay as they were)', async () => {
+    const { replies, player, play } = setup();
+    play(1);
+    player.handle({ type: 'stop', id: 1 });
+    expect(replies).toEqual([{ type: 'ended', id: 1, frames: 0, ms: 0 }]);
+  });
 });

@@ -34,6 +34,8 @@ export interface LedgerSummary {
   lost: string[];
   doubled: string[];
   neverConverged: Array<[number, number]>;
+  /** Absent from a ledger of an older reconcile. */
+  diverged?: Array<{ device: string; msg: number; local_rev: number; server_rev: number }>;
   convergeP: { p50: number | null; p95: number | null; p99: number | null };
   backendLines: number;
 }
@@ -77,9 +79,9 @@ export function summarize(checks: Check[], expected: Record<Row, string[]>): Row
   });
 }
 
-/** `lost 0 · doubled 0 · never converged 0`: the line a runner prints after the KR table. */
+/** `lost 0 · doubled 0 · never converged 0 · diverged 0`: the line a runner prints after the KR table. */
 export function ledgerLine(l: LedgerSummary): string {
-  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length}`;
+  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length}${l.diverged ? ` · diverged ${l.diverged.length}` : ''}`;
 }
 
 const SHOWN_IDS = 5;
@@ -97,6 +99,7 @@ export function renderLedger(l: LedgerSummary): string {
     `| lost | ${withIds(l.lost.length, l.lost)} |`,
     `| doubled | ${withIds(l.doubled.length, l.doubled)} |`,
     `| never converged | ${withIds(l.neverConverged.length, l.neverConverged.map(([m, r]) => `${m}@${r}`))} |`,
+    ...(l.diverged ? [`| diverged | ${withIds(l.diverged.length, l.diverged.map((d) => `${d.device}:${d.msg}@${d.local_rev}→${d.server_rev}`))} |`] : []),
     `| converge p50 / p95 / p99 | ${ms(l.convergeP.p50)} / ${ms(l.convergeP.p95)} / ${ms(l.convergeP.p99)} ms |`,
   ];
   if (l.backendLines === 0) lines.push('', 'no backend log lines were read: `applied` counts the ACKs, and a commit no core wrote cannot show as lost');

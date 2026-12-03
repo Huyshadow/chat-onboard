@@ -504,6 +504,66 @@ describe('session wiring: a pull draws before it saves', () => {
   });
 });
 
+describe('the observe rows of a session (storage side)', () => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  async function observed(over: Record<string, unknown> = {}) {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    const pushed: { event: string; [k: string]: unknown }[] = [];
+    const sink = { push: (e: { event: string }) => { pushed.push(e as never); }, flush: async () => undefined, flushNow: () => undefined, dispose: async () => undefined, buffered: () => 0 };
+    const { store: base } = reactionStore(0);
+    const store = Object.assign(base, { writeQueueStats: () => ({ depth: 4, oldest_ms: 55 }), ...over });
+    const log = fakeLog();
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '' }),
+      createReactLog: () => log.api,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      observe: {},
+      createObserveSink: () => sink as never,
+      log: createLogger([]),
+      post: () => undefined,
+      schedule: clock.schedule,
+      now: () => 0,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    client.engine.onConnected();
+    await settle();
+    return { resources, clock, pushed };
+  }
+
+  it('a view pull: apply.batch names the writer queue depth', async () => {
+    const t = await observed();
+    t.resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    expect(t.pushed.find((e) => e.event === 'apply.batch')).toMatchObject({ conv_id: 7, n_msgs: 1, queue_depth: 4 });
+  });
+
+  it('once a second: perf.sample {dal_q} from the store\'s writer queue, until the session halts', async () => {
+    const t = await observed();
+    t.clock.advance(1000);
+    expect(t.pushed.filter((e) => e.event === 'perf.sample')).toMatchObject([{ dal_q: { depth: 4, oldest_ms: 55 } }]);
+    t.resources.halt();
+    t.clock.advance(5000);
+    expect(t.pushed.filter((e) => e.event === 'perf.sample')).toHaveLength(1);
+  });
+
+  it('a store with no writer queue to read gives no dal_q row (and queue_depth 0)', async () => {
+    const t = await observed({ writeQueueStats: undefined });
+    t.clock.advance(1000);
+    expect(t.pushed.filter((e) => e.event === 'perf.sample')).toEqual([]);
+  });
+});
+
 describe('the observe sink of a session', () => {
   async function session(observe: boolean) {
     const sink = { push: vi.fn(), flush: vi.fn(async () => undefined), flushNow: vi.fn(), dispose: vi.fn(async () => undefined), buffered: () => 0 };

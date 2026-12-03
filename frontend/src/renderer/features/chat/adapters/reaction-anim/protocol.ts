@@ -12,7 +12,8 @@ export type WorkerRequest = PlayMsg | StopMsg | StillMsg;
 
 // ended: played through (loop false) or stopped; frames/ms = frames drawn and time since the first frame.
 export const WorkerReply = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('ended'), id: z.number(), frames: z.number(), ms: z.number() }),
+  // draw_ms / max_frame_ms: what the worker measured of the play (left out when it drew nothing).
+  z.object({ type: z.literal('ended'), id: z.number(), frames: z.number(), ms: z.number(), draw_ms: z.optional(z.number()), max_frame_ms: z.optional(z.number()) }),
   z.object({ type: z.literal('failed'), id: z.number(), reason: z.string() }),
   z.object({ type: z.literal('still'), id: z.number(), png: z.instanceof(Blob) }),
 ]);

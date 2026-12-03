@@ -7,6 +7,8 @@ export type { ReceiptRow, SyncPage };
  * IndexedDB in the browser). The engine's inbound queue writes every page through `applyUpdates`.
  */
 export interface SyncStorage {
+  /** The writer queue's depth and the oldest write's wait, read once a second by the harness (`perf.sample.dal_q`). A store with no queue may omit it. */
+  writeQueueStats?(): { depth: number; oldest_ms: number };
   /**
    * One transaction: messages (first copy kept), synced_id and pts (raised), the view head (cursor, last_seq) of every
    * conversation a message lands in, my read id (`readIds`) and recalls. Idempotent: the queue re-applies after a rewind.

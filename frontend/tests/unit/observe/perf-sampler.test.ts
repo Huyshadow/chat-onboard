@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPerfSampler, describeTarget, p95, type PerfObserverCtor, type PerfSamplerEnv, type TargetElement } from '../../../src/renderer/observe/perf-sampler';
+import { createPerfSampler, describeTarget, LONGTASK_EVENTS_PER_SEC, p95, type PerfObserverCtor, type PerfSamplerEnv, type TargetElement } from '../../../src/renderer/observe/perf-sampler';
 import { pageConvOpened, setPageProbe } from '../../../src/renderer/observe/probe';
 
 interface Row { event: string; [k: string]: unknown }
@@ -11,10 +11,13 @@ function page(over: { hidden?: boolean; heap?: number; withObserver?: boolean } 
   let tick: (() => void) | null = null;
   let paint: (() => void)[] = [];
   const clicks: ((e: { target?: unknown }) => void)[] = [];
-  const watchers = new Map<string, (entries: { duration: number }[]) => void>();
+  type Entry = { duration: number; attribution?: { name?: string; containerType?: string }[] };
+  const watchers = new Map<string, (entries: Entry[]) => void>();
+  // The loop-lag timer: the test fires it when it says the browser would, so a late fire is a blocked loop.
+  let lagFn: (() => void) | null = null;
   class FakeObserver {
-    private cb: (list: { getEntries(): { duration: number }[] }) => void;
-    constructor(cb: (list: { getEntries(): { duration: number }[] }) => void) { this.cb = cb; }
+    private cb: (list: { getEntries(): Entry[] }) => void;
+    constructor(cb: (list: { getEntries(): Entry[] }) => void) { this.cb = cb; }
     observe(init: { type: string }) { watchers.set(init.type, (entries) => this.cb({ getEntries: () => entries })); }
     disconnect() { /* nothing */ }
   }
@@ -25,6 +28,8 @@ function page(over: { hidden?: boolean; heap?: number; withObserver?: boolean } 
     cancelRaf: () => { frameCb = null; },
     setInterval: (fn) => { tick = fn; return 1; },
     clearInterval: () => { tick = null; },
+    setTimer: (fn) => { lagFn = fn; return 2; },
+    clearTimer: () => { lagFn = null; },
     afterPaint: (cb) => { paint.push(cb); },
     heapMb: () => over.heap,
     hidden: () => over.hidden ?? false,
@@ -41,6 +46,9 @@ function page(over: { hidden?: boolean; heap?: number; withObserver?: boolean } 
     click(el: TargetElement) { clicks.forEach((c) => c({ target: el })); },
     painted(ms: number) { now += ms; const p = paint; paint = []; p.forEach((cb) => cb()); },
     longTask(n: number) { for (let i = 0; i < n; i++) watchers.get('longtask')?.([{ duration: 60 }]); },
+    longTaskOf(duration: number, attribution?: { name?: string; containerType?: string }[]) { watchers.get('longtask')?.([{ duration, ...(attribution && { attribution }) }]); },
+    /** The lag timer fires `ms` after it was set (100 ms is on time). */
+    lagFires(ms: number) { now += ms; const fn = lagFn; fn?.(); },
     eventTiming(durations: number[]) { watchers.get('event')?.(durations.map((duration) => ({ duration }))); },
   };
 }
@@ -70,8 +78,10 @@ describe('perf sampler', () => {
     p.frames(1, 66); // one slow frame: 100 ms after the one before
     p.longTask(2);
     p.second();
-    expect(p.rows).toHaveLength(1);
-    const s = p.rows[0]!;
+    // The two long tasks are also one `longtask` row each; the sample is the one perf.sample row.
+    expect(p.rows.filter((r) => r.event === 'longtask')).toHaveLength(2);
+    expect(p.rows.filter((r) => r.event === 'perf.sample')).toHaveLength(1);
+    const s = p.rows.find((r) => r.event === 'perf.sample')!;
     expect(s.event).toBe('perf.sample');
     expect(s.fps).toBe(60);
     expect(s.fps_min).toBe(10);
@@ -91,7 +101,7 @@ describe('perf sampler', () => {
     p.second();
     p.frames(30, 1000);
     p.second();
-    expect(p.rows.map((r) => r.long_tasks)).toEqual([1, 0]);
+    expect(p.rows.filter((r) => r.event === 'perf.sample').map((r) => r.long_tasks)).toEqual([1, 0]);
     const hidden = page({ hidden: true });
     createPerfSampler({ observe: hidden.observe, env: hidden.env }).start();
     hidden.frames(5, 1000);
@@ -201,3 +211,70 @@ async function until(ok: () => boolean) {
   const t0 = Date.now();
   while (!ok()) { if (Date.now() - t0 > 1000) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 5)); }
 }
+
+describe('loop lag and the long task rows', () => {
+  const samples = (p: ReturnType<typeof page>) => p.rows.filter((r) => r.event === 'perf.sample');
+
+  it('loop_lag_ms is the largest setTimeout drift in the second, and the window resets', () => {
+    const p = page();
+    createPerfSampler({ observe: p.observe, env: p.env }).start();
+    p.lagFires(100); // on time
+    p.lagFires(137); // 37 ms late
+    p.lagFires(110); // 10 ms late
+    p.second();
+    expect(samples(p)[0]!.loop_lag_ms).toBe(37);
+    p.lagFires(100);
+    p.second();
+    expect(samples(p)[1]!.loop_lag_ms).toBe(0);
+  });
+
+  it('a blocked loop shows as the lag of the next tick', () => {
+    const p = page();
+    createPerfSampler({ observe: p.observe, env: p.env }).start();
+    p.lagFires(100 + 850);
+    p.second();
+    expect(samples(p)[0]!.loop_lag_ms).toBe(850);
+  });
+
+  it('a hidden tab has no loop_lag_ms (its timers are throttled by the browser, which is not the page\'s lag)', () => {
+    const p = page({ hidden: true });
+    createPerfSampler({ observe: p.observe, env: p.env }).start();
+    p.lagFires(100 + 900);
+    p.second();
+    expect('loop_lag_ms' in (samples(p)[0] ?? {})).toBe(false);
+  });
+
+  it('each long task is a `longtask` row: duration_ms and the attribution name/containerType', () => {
+    const p = page();
+    createPerfSampler({ observe: p.observe, env: p.env }).start();
+    p.longTaskOf(120.34, [{ name: 'script', containerType: 'iframe' }]);
+    p.longTaskOf(75);
+    const rows = p.rows.filter((r) => r.event === 'longtask');
+    expect(rows).toEqual([
+      { event: 'longtask', duration_ms: 120.3, attribution: 'script/iframe' },
+      { event: 'longtask', duration_ms: 75, attribution: 'unknown' },
+    ]);
+  });
+
+  it('longtask rows are capped per second; perf.sample long_tasks still counts every one', () => {
+    const p = page();
+    createPerfSampler({ observe: p.observe, env: p.env }).start();
+    p.longTask(LONGTASK_EVENTS_PER_SEC + 7);
+    expect(p.rows.filter((r) => r.event === 'longtask')).toHaveLength(LONGTASK_EVENTS_PER_SEC);
+    p.frames(30, 900);
+    p.second();
+    expect(samples(p)[0]!.long_tasks).toBe(LONGTASK_EVENTS_PER_SEC + 7);
+    p.longTask(2); // a new second
+    expect(p.rows.filter((r) => r.event === 'longtask')).toHaveLength(LONGTASK_EVENTS_PER_SEC + 2);
+  });
+
+  it('stop() clears the lag timer', () => {
+    const p = page();
+    const sampler = createPerfSampler({ observe: p.observe, env: p.env });
+    sampler.start();
+    sampler.stop();
+    p.lagFires(100);
+    p.second();
+    expect(p.rows).toEqual([]);
+  });
+});

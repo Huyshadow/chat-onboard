@@ -197,7 +197,7 @@ export type LogPage =
  * come with it. RATE_LIMITED / RETRY decided nothing: resend the same batch (after `retry_after_ms` for RATE_LIMITED).
  */
 export type ReactAck =
-  | { conv: number; ids: string[]; status: 'OK'; seqs: { clientReactId: string; seq: number }[]; rejected?: { client_react_id: string; code: string }[]; /** The core's clock, Unix ms, after the commit (observability only). */ server_ts?: number }
+  | { conv: number; ids: string[]; status: 'OK'; seqs: { clientReactId: string; seq: number }[]; rejected?: { client_react_id: string; code: string }[]; /** The core's clock, Unix ms, after the commit (observability only). */ server_ts?: number; /** The CS clock when it queued the ACK for the socket (observability only). */ ack_enqueued_ms?: number }
   | { conv: number; ids: string[]; status: 'RATE_LIMITED'; retry_after_ms: number }
   | { conv: number; ids: string[]; status: 'RETRY' };
 
@@ -217,6 +217,9 @@ export interface ReactSignal {
   conv: number;
   /** `commit_ms`: the core's clock, Unix ms, after that seq committed (observability only). */
   msgs: { msg: number; seq: number; by: string; effect?: 'big'; commit_ms?: number }[];
+  /** The CS clock, Unix ms, when it queued the frame and when the writer wrote it to the socket (observability only; either may be absent). */
+  enqueued_ms?: number;
+  written_ms?: number;
 }
 
 /**

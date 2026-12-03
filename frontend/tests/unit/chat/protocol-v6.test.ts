@@ -179,6 +179,23 @@ describe('v11 REACT frames', () => {
     expect(eventFromFrame(...frame(FrameType.ReactSignal, without))).toEqual({ type: 'reactSignal', signal: without });
     expect(parseInbound(FrameType.ReactSignal, { ...without, msgs: [{ msg: 5, seq: 98, by: 'alice', from_the_future: 1 }] })).not.toBe('invalid');
   });
+
+  it('REACT_SIGNAL keeps the frame\'s optional enqueued_ms and written_ms (the CS adds them; either may be absent)', () => {
+    const both = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 3, by: 'alice', commit_ms: 10 }], enqueued_ms: 11, written_ms: 12 };
+    expect(eventFromFrame(...frame(FrameType.ReactSignal, both))).toEqual({ type: 'reactSignal', signal: both });
+    const one = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 3, by: 'alice' }], enqueued_ms: 11 };
+    expect(eventFromFrame(...frame(FrameType.ReactSignal, one))).toEqual({ type: 'reactSignal', signal: one });
+    // a bad value is dropped, never fatal
+    const bad = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 3, by: 'alice' }], written_ms: 'soon' };
+    expect(eventFromFrame(...frame(FrameType.ReactSignal, bad))).toEqual({ type: 'reactSignal', signal: { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 3, by: 'alice' }] } });
+  });
+
+  it('REACT_ACK_BATCH keeps the optional ack_enqueued_ms, and parses without it', () => {
+    const wire = { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ client_react_id: 'r1', seq: 5 }] };
+    const ack = { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 5 }] };
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { ...wire, server_ts: 9, ack_enqueued_ms: 8 }))).toEqual({ type: 'reactAck', ack: { ...ack, server_ts: 9, ack_enqueued_ms: 8 } });
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, wire))).toEqual({ type: 'reactAck', ack });
+  });
 });
 
 describe('HELLO v11 handshake', () => {

@@ -69,8 +69,12 @@ export interface ReactLaneDeps {
   newId?(): string;
   /** Every state an op enters, for logs and tests. */
   trace?(clientReactId: string, state: LaneState): void;
-  /** Action events for the test harness (react.tap, coalesced, sent, acked). Absent: nothing is emitted. */
+  /** Action events for the test harness (react.tap, coalesced, sent, acked, latency, refused, resend, replay, ws.* and offline.*). Absent: nothing is emitted. */
   observe?: ReactObserver;
+  /** performance.now() for the latency stamps; absent: `globalThis.performance.now()`. */
+  mono?(): number;
+  /** Runs `cb` after the next paint (the harness's `afterPaint`); absent: the latency row has no paint times. */
+  afterPaint?(cb: () => void): void;
 }
 
 export interface TapInput {
@@ -92,8 +96,8 @@ export interface ReactLane {
   messageAcked(clientMsgId: string, serverId: number): void;
   /** REACT_ACK_BATCH: nothing is saved by it; each OK op waits for its seq in the message's counts. */
   onAck(ack: ReactAck): void;
-  /** The socket dropped (A10): in-flight and pending are kept, timers stopped. */
-  onDisconnect(): void;
+  /** The socket dropped (A10): in-flight and pending are kept, timers stopped. `reason` is for the harness (`ws.disconnect`). */
+  onDisconnect(reason?: string): void;
   /** The socket is back: pull first, then resend the in-flight batch, then flush. */
   onReconnect(): Promise<void>;
   /** Hydrate saved operations without touching the network. */
@@ -113,11 +117,25 @@ export interface ReactLane {
   dispose(): void;
 }
 
+/** performance.now() stamps of one op (observability): what is not known is left out of the `react.latency` row. */
+interface Stamps {
+  tap?: number;
+  enqueue?: number;
+  sent?: number;
+  ack?: number;
+  paintOpt?: number;
+}
+
 interface Op {
   p: PendingOp;
   state: LaneState;
   /** Loaded at start. An operation that might already be committed stays out of the optimistic count. */
   restored: boolean;
+  t: Stamps;
+  /** Its `react.latency` row is out (or on its way, behind the paint). */
+  rowed?: boolean;
+  /** Waiting for the next paint to stamp `paintOpt`. */
+  painting?: boolean;
 }
 
 interface Acked {
@@ -160,6 +178,8 @@ const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.l
 
 export function createReactLane(d: ReactLaneDeps): ReactLane {
   const observe = d.observe ?? noopObserver;
+  const mono = d.mono ?? (() => globalThis.performance.now());
+  const round1 = (n: number) => Math.round(n * 10) / 10;
   const chats = new Map<number, Chat>();
   const ops = new Map<string, Op>();
   // `connected` is false from a disconnect until the reconnect's pull has finished: nothing is sent in between (pull first).
@@ -167,6 +187,10 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
   // Bumped by every disconnect, reconnect and start: a pull that finishes after a newer one began does not go on to resend.
   let epoch = 0;
   let lastSeq = d.pending.load(d.now()).reduce((m, p) => Math.max(m, p.seq), 0);
+  // Observability: when the current outage began (d.now()), and what a reconnect's flush sent (the `replay` row).
+  let offlineSince: number | null = null;
+  let tally: { n: number; ok: number } | null = null;
+  let paintQueue: Op[] = [];
 
   const chatOf = (conv: number): Chat => {
     let c = chats.get(conv);
@@ -181,6 +205,64 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
   /** The ops of a chat that still have to be sent or answered (A8 is ACKed: only its overlay is held, in `acked`). */
   const live = (c: Chat) => [...ops.values()].filter((o) => o.p.conv === c.conv && o.state !== 'A8');
   const unsent = (c: Chat) => live(c).filter((o) => !c.inFlight?.ops.includes(o));
+
+  const queuedOps = () => {
+    let n = 0;
+    for (const o of ops.values()) if (o.state !== 'A8') n += 1;
+    return n;
+  };
+
+  /** The op's `react.latency` row, once, when it is acked. `paintAck`: wait for the next paint to stamp what the page drew of the read-back. */
+  const latencyRow = (o: Op, paintAck: boolean) => {
+    if (o.rowed || o.t.ack === undefined) return;
+    o.rowed = true;
+    const out = (paintedAck?: number) => observe.emit('react.latency', {
+      conv_id: o.p.conv, op_id: o.p.clientReactId, ...(o.p.serverId !== null && { msg_id: o.p.serverId }),
+      ...(o.t.tap !== undefined && { t_tap: round1(o.t.tap) }),
+      ...(o.t.enqueue !== undefined && { t_enqueue: round1(o.t.enqueue) }),
+      ...(o.t.sent !== undefined && { t_sent: round1(o.t.sent) }),
+      t_ack: round1(o.t.ack!),
+      ...(o.t.paintOpt !== undefined && { t_paint_optimistic: round1(o.t.paintOpt) }),
+      ...(paintedAck !== undefined && { t_paint_ack: round1(paintedAck) }),
+    });
+    if (paintAck && d.afterPaint) d.afterPaint(() => out(mono()));
+    else out();
+  };
+
+  /** The page drew this op's +1: the next paint is `t_paint_optimistic` (one callback for every op drawn in the same frame). */
+  const notePainting = (o: Op) => {
+    if (!d.afterPaint || o.painting || o.t.paintOpt !== undefined) return;
+    o.painting = true;
+    paintQueue.push(o);
+    if (paintQueue.length > 1) return;
+    d.afterPaint(() => {
+      const at = mono();
+      for (const q of paintQueue) {
+        q.painting = false;
+        q.t.paintOpt = at;
+      }
+      paintQueue = [];
+    });
+  };
+
+  /** The socket is up again (or for the first time): the outage, if there was one, is over. */
+  const leaveOffline = () => {
+    if (offlineSince === null) return;
+    observe.emit('offline.exit', { duration: d.now() - offlineSince, queued_ops: queuedOps() });
+    offlineSince = null;
+  };
+
+  /** The reconnect's resend and flush, counted: how many ops went out and whether the socket took them. */
+  const replayBatch = (go: () => void) => {
+    tally = { n: 0, ok: 0 };
+    try {
+      go();
+    } finally {
+      const t = tally;
+      tally = null;
+      if (t && t.n > 0) observe.emit('replay', { n_ops: t.n, outcome: t.ok === t.n ? 'sent' : t.ok === 0 ? 'refused' : 'partial' });
+    }
+  };
 
   /** An op leaves the lane for good: pending, overlay, state (A9 -> A0). `via` is the state it ended in when that is not A9. */
   const finish = (o: Op, via?: LaneState) => {
@@ -260,7 +342,10 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     if (dropped.length > 0) d.overlayChanged(c.conv);
     if (kept.length === 0) return;
     const batch = kept.map((p) => ops.get(p.clientReactId)!);
-    for (const o of batch) enter(o, 'A5');
+    for (const o of batch) {
+      enter(o, 'A5');
+      o.t.enqueue ??= mono();
+    }
     const ids = kept.map((p) => p.clientReactId);
     c.inFlight = { ops: batch, wire: withClearAmounts(c, kept), ids, attempts: 0, batchId: ids[0]!, sends: 0 };
     send(c);
@@ -278,11 +363,17 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       enter(o, 'A6');
     }
     const taken = d.transmit(c.conv, f.wire.map((w) => ({ ...w })));
+    if (tally) {
+      tally.n += f.ids.length;
+      if (taken) tally.ok += f.ids.length;
+    }
     if (!taken) {
       retry(c);
       return;
     }
     f.sends += 1;
+    const sentAt = mono();
+    for (const o of f.ops) o.t.sent = sentAt; // the send that gets answered is the last one
     observe.emit('react.sent', { conv_id: c.conv, batch_id: f.batchId, op_ids: f.ids, n_ops: f.ids.length, attempt: f.sends });
     f.ackTimer = d.setTimer(() => {
       f.ackTimer = undefined;
@@ -342,6 +433,8 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       wait = backoff(f.attempts);
     }
     for (const o of f.ops) enter(o, 'A7');
+    // The batch's head op names it (as `batch_id` does in react.sent); `attempt` is the send this wait leads to.
+    observe.emit('resend', { conv_id: c.conv, op_id: f.batchId, attempt: f.sends + 1, backoff_ms: wait });
     f.retryTimer = d.setTimer(() => {
       f.retryTimer = undefined;
       // Give up on what is older than 1 day; the rest goes out again with the same ids and content.
@@ -376,7 +469,10 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       c.acked = c.acked.filter((a) => !entries.includes(a));
       for (const a of entries) {
         const o = ops.get(a.op.clientReactId);
-        if (o && o.state === 'A8') finish(o);
+        if (o && o.state === 'A8') {
+          latencyRow(o, false);
+          finish(o);
+        }
       }
       if (c.acked.length !== before) d.overlayChanged(c.conv);
     }, ACKED_HOLD_MS);
@@ -416,7 +512,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     for (const p of d.pending.load(d.now())) {
       if (ops.has(p.clientReactId)) continue;
       lastSeq = Math.max(lastSeq, p.seq);
-      const o: Op = { p, state: 'A0', restored: true };
+      const o: Op = { p, state: 'A0', restored: true, t: {} };
       ops.set(p.clientReactId, o);
       enter(o, p.serverId === null ? 'A2' : 'A1');
       chatOf(p.conv);
@@ -439,7 +535,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
         attempted: false,
         seq: ++lastSeq,
       };
-      const o: Op = { p, state: 'A0', restored: false };
+      const o: Op = { p, state: 'A0', restored: false, t: { tap: mono() } };
       ops.set(p.clientReactId, o);
       d.pending.put(p);
       enter(o, 'A1');
@@ -470,6 +566,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     },
 
     onAck(ack) {
+      const ackedAt = mono();
       const seqOf = ack.status === 'OK' ? new Map(ack.seqs.map((x) => [x.clientReactId, x.seq])) : new Map<string, number>();
       observe.emit('react.acked', {
         conv_id: ack.conv, op_ids: ack.ids, status: ack.status,
@@ -477,14 +574,16 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
         ...(ack.status === 'OK' && {
           seqs: ack.seqs.map((x) => [x.clientReactId, x.seq]),
           revs: ack.seqs.flatMap((x) => { const o = ops.get(x.clientReactId); return o && o.p.serverId !== null ? [[o.p.serverId, x.seq]] : []; }),
-          server_ts: ack.server_ts,
+          server_ts: ack.server_ts, ack_enqueued_ms: ack.ack_enqueued_ms,
         }),
         ...(ack.status === 'RATE_LIMITED' && { retry_after_ms: ack.retry_after_ms }),
       });
       const c = chats.get(ack.conv);
       const f = c?.inFlight;
       if (!c || !f || !sameIds(ack.ids, f.ids)) return; // late or duplicate
+      for (const o of f.ops) o.t.ack = ackedAt;
       if (ack.status === 'RATE_LIMITED') {
+        observe.emit('react.refused', { conv_id: ack.conv, op_ids: ack.ids, reason: 'RATE_LIMITED', retry_after_ms: ack.retry_after_ms, q: live(c).length });
         retry(c, ack.retry_after_ms);
         return;
       }
@@ -500,6 +599,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       const hold: Acked[] = [];
       for (const o of f.ops) {
         if (rejected.has(o.p.clientReactId) || o.p.serverId === null) {
+          latencyRow(o, false);
           finish(o);
           continue;
         }
@@ -507,6 +607,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
         const seq = seqOf.get(o.p.clientReactId);
         if (seq === undefined) {
           // The server named no seq for it (and did not reject it): nothing to wait for.
+          latencyRow(o, false);
           finish(o);
           continue;
         }
@@ -518,12 +619,17 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       release(c);
     },
 
-    onDisconnect() {
+    onDisconnect(reason = 'closed') {
       connected = false;
       epoch += 1;
       for (const c of chats.values()) {
         stopTimers(c);
         for (const o of c.inFlight?.ops ?? []) enter(o, 'A10');
+      }
+      observe.emit('ws.disconnect', { reason });
+      if (offlineSince === null) {
+        offlineSince = d.now();
+        observe.emit('offline.enter', { queued_ops: queuedOps() });
       }
     },
 
@@ -531,11 +637,15 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       const mine = ++epoch;
       connected = false;
       const before = new Map([...chats].filter(([, c]) => c.inFlight).map(([conv, c]) => [conv, c.inFlight!]));
+      observe.emit('ws.connect', { reason: 'reconnect' });
+      leaveOffline();
       await settle(d.pull());
       if (mine !== epoch) return; // the socket dropped again, or a newer start took over
       connected = true;
-      resendAll(before);
-      flushAll();
+      replayBatch(() => {
+        resendAll(before);
+        flushAll();
+      });
     },
 
     hydrate,
@@ -544,11 +654,15 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       const mine = ++epoch;
       connected = false;
       hydrate();
+      observe.emit('ws.connect', { reason: 'app_start' });
+      leaveOffline();
       await settle(d.pull());
       if (mine !== epoch) return;
       connected = true;
-      resendAll(new Map());
-      flushAll();
+      replayBatch(() => {
+        resendAll(new Map());
+        flushAll();
+      });
     },
 
     overlay(conv, serverId, clientMsgId) {
@@ -558,6 +672,8 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       const list = [...c.acked.map((a) => a.op), ...live(c).filter((o) => !o.restored || o.p.attempted === false).map((o) => o.p)]
         .filter(hit)
         .sort((a, b) => a.seq - b.seq);
+      // The page is drawing these ops' +1 now: the next paint is their `t_paint_optimistic`.
+      if (d.afterPaint) for (const o of live(c)) if (hit(o.p) && (!o.restored || o.p.attempted === false)) notePainting(o);
       const out: OverlayEntry[] = [];
       for (const p of list) {
         const last = out.at(-1);
@@ -575,7 +691,10 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       c.acked = c.acked.filter((a) => !gone.includes(a));
       for (const a of gone) {
         const o = ops.get(a.op.clientReactId);
-        if (o && o.state === 'A8') finish(o);
+        if (o && o.state === 'A8') {
+          latencyRow(o, true);
+          finish(o);
+        }
       }
       d.overlayChanged(conv);
     },

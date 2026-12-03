@@ -3,6 +3,7 @@ import { createObserver, makeEvent, noopObserver, observeFromEnv, observeFromSea
 import { createReactObserver } from '../../../src/chat/application/react-observe';
 import { createLogger } from '../../../src/platform/logger';
 import { FromWorker, ToWorker } from '../../../src/shared/web-worker-protocol';
+import { ReactEventWire } from '../../../src/shared/ipc/channels/chat';
 
 // The observer is the test harness's eye on reactions (spec families 1 and 2). It is off unless CHAT_OBSERVE=1 / ?observe=1, and
 // an event never carries message text.
@@ -136,5 +137,13 @@ describe('the web Worker protocol carries the harness switch and the ACK time', 
     const withTs = FromWorker.safeParse({ type: 'reactEvent', event: { type: 'ack', ack: { ...ack, server_ts: 1_800_000_000_000 } } });
     expect(withTs.success && withTs.data.type === 'reactEvent' && withTs.data.event.type === 'ack' && 'server_ts' in withTs.data.event.ack && withTs.data.event.ack.server_ts).toBe(1_800_000_000_000);
     expect(FromWorker.safeParse({ type: 'reactEvent', event: { type: 'ack', ack } }).success).toBe(true);
+  });
+
+  it('a relayed ACK keeps ack_enqueued_ms, on the desktop relay and the Worker relay alike', () => {
+    const ack = { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 2 }], ack_enqueued_ms: 1_800_000_000_050 };
+    const viaWorker = FromWorker.safeParse({ type: 'reactEvent', event: { type: 'ack', ack } });
+    expect(viaWorker.success && viaWorker.data.type === 'reactEvent' && viaWorker.data.event.type === 'ack' && 'ack_enqueued_ms' in viaWorker.data.event.ack && viaWorker.data.event.ack.ack_enqueued_ms).toBe(1_800_000_000_050);
+    const viaIpc = ReactEventWire.safeParse({ type: 'ack', ack });
+    expect(viaIpc.success && viaIpc.data.type === 'ack' && 'ack_enqueued_ms' in viaIpc.data.ack && viaIpc.data.ack.ack_enqueued_ms).toBe(1_800_000_000_050);
   });
 });

@@ -120,7 +120,7 @@ test.describe('live OKR 1: reaction animation under noise', () => {
         status: !valid ? 'deferred' : measured.longTasks === 0 ? 'pass' : 'fail',
       });
       recordSeries('kr1-fps', measured.fps.map((fps, second) => ({ second: second + 1, fps })));
-      saveLiveSeries('kr1', proxy);
+      await saveLiveSeries('kr1', proxy);
       console.log(`[okr 1] ${mode}: min ${measured.minFps} p5 ${measured.p5Fps} fps [${measured.fps.join(', ')}]; long tasks ${measured.longTasks}, worst ${Math.round(measured.worstTaskMs)} ms; ${scenario}`);
 
       expect(valid, why).toBe(true);

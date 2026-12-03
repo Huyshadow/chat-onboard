@@ -19,6 +19,7 @@ import { createReactPuller, type ReactLogPort, type ReactPuller } from './applic
 import { createReactSyncSchedule, type ReactSyncSchedule } from './application/react-sync-schedule';
 import { createReactObserver, noopObserver, type ObserveSwitch } from './application/react-observe';
 import { createReceiveProbe } from './application/receive-observe';
+import { createDalProbe, observeApply } from './application/dal-observe';
 import { createHttpSink, type HttpSink, type HttpSinkOptions } from '@shared/observe/sink';
 import { createReactCatalogue } from './application/react-catalogue';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/react-uploads';
@@ -312,10 +313,15 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const observer = deps.observe ? createReactObserver({ log: deps.log, user: () => user, device, runId: deps.observe.runId, ...(observeSink && { sink: (e) => observeSink.push(e) }) }) : noopObserver;
     // ui.recv rows and receive_p95: a message another member sent, as it arrives.
     const receiveProbe = deps.observe ? createReceiveProbe({ observe: observer, me: () => user, now: () => Date.now(), setTimer: schedule }) : null;
+    // The DAL writer queue's depth (`perf.sample.dal_q`, once a second) and each applied page (`apply.batch`); harness only.
+    const dalStats = () => persistence.writeQueueStats?.();
+    const dalProbe = deps.observe ? createDalProbe({ observe: observer, stats: dalStats, setTimer: schedule }) : null;
     const puller: ReactPuller | null = isReactionCache(persistence)
       ? createReactPuller({
           api: reactLogNow,
           observe: observer,
+          // apply.batch names the writer queue's depth (harness only).
+          ...(deps.observe && { queueDepth: () => dalStats()?.depth ?? 0 }),
           // The same wrapped rule as the schedule's: an emoji that only a pull brings is looked up in the catalogue too.
           store: {
             applyReactLog: applyLog,
@@ -348,6 +354,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           isOpen: (conv) => puller.isOpen(conv),
           applied: (applied) => postApplied(applied, new Map()),
           failed: (err, conv) => deps.log.warn('chat.react_sync_failed', { ...(conv !== undefined && { conv }), reason: err instanceof Error ? err.message : String(err) }),
+          observe: observer,
         })
       : null;
     const saveApplicationState = (hash?: { clientMsgId: string; sha256: string }) => store.saveState(hash);
@@ -372,7 +379,9 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         stage: (entry, stage, fields) => deps.log.info('chat.send_stage', { clientMsgId: entry.clientMsgId, stage, ...fields }),
         schedule,
         now,
-        applyUpdates: (page) => persistence.applyUpdates(page),
+        applyUpdates: (page) => deps.observe
+          ? observeApply({ observe: observer, now, queueDepth: () => dalStats()?.depth ?? 0 }, page.messages.length, () => persistence.applyUpdates(page))
+          : persistence.applyUpdates(page),
         difference: () => difference,
         saveServerOffset: (offsetMs) => persistence.saveServerOffset(offsetMs),
         saveReceipts: (rows) => persistence.saveReceipts(rows),
@@ -525,9 +534,10 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         postStatus(s);
         s.client.start();
         reactSync?.start();
+        dalProbe?.start();
         void postEngineReady();
       },
-      halt: () => { reactLifetime.abort(); puller?.stop(); reactSync?.stop(); uploads.stop(); s.client.stop(); },
+      halt: () => { reactLifetime.abort(); puller?.stop(); reactSync?.stop(); dalProbe?.stop(); uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
       front: () => engine.front(),
       history: (convId, older, beforeSeq) => (older ? history.older(convId, beforeSeq) : history.open(convId)),

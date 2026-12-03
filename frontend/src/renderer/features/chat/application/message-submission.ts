@@ -106,6 +106,13 @@ export function createPageSubmission<R>(deps: PageSubmissionDeps<R>): PageSubmis
     });
   }
 
+  // The page's own cap on unsent messages (R5), the send side's counterpart of a RATE_LIMITED reaction ACK: `react.refused`. No server
+  // wait is named (nothing was asked of the server), so retry_after_ms is 0; `q` is how many the chat already has queued.
+  function refuse(convId: number) {
+    deps.sendRefused?.({ convId, reason: 'too_fast' });
+    deps.observe?.emit('react.refused', { conv_id: convId, op_ids: [], reason: 'too_fast', retry_after_ms: 0, q: pending(convId) });
+  }
+
   const bump = (map: Map<number, number>, convId: number, by: number) => {
     const next = (map.get(convId) ?? 0) + by;
     if (next > 0) map.set(convId, next);
@@ -155,7 +162,7 @@ export function createPageSubmission<R>(deps: PageSubmissionDeps<R>): PageSubmis
     },
     submit({ convId, body }) {
       if (pending(convId) >= MAX_PENDING_PER_CHAT) {
-        deps.sendRefused?.({ convId, reason: 'too_fast' });
+        refuse(convId);
         return { ok: false, reason: 'too_fast' };
       }
       const key = `p${++keys}`;
@@ -175,7 +182,7 @@ export function createPageSubmission<R>(deps: PageSubmissionDeps<R>): PageSubmis
     },
     reserve(convId) {
       if (pending(convId) >= MAX_PENDING_PER_CHAT) {
-        deps.sendRefused?.({ convId, reason: 'too_fast' });
+        refuse(convId);
         return { ok: false, reason: 'too_fast' };
       }
       if (!clock) return { ok: false, reason: 'not_ready' };

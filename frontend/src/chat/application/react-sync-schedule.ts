@@ -1,6 +1,8 @@
 import type { AppliedReact } from '@shared/domain/chat-domain';
 import { MAX_REACT_VIEW_CHATS } from '@shared/limits';
 import type { ReactPuller } from './react-pull';
+import { noopObserver, type ReactObserver } from './react-observe';
+import { errorFields } from '@shared/observe/counts-hash';
 import type { ReactQueues } from './react-queues';
 import type { ReactionCache } from './reaction-cache';
 
@@ -45,9 +47,17 @@ export interface ReactSyncDeps {
   applied(applied: AppliedReact[]): void;
   /** A catch-up or its apply failed; `conv` is the chat. */
   failed?(err: unknown, conv?: number): void;
+  /** Observability events (the `error` row of a failed catch-up). */
+  observe?: ReactObserver;
 }
 
 export function createReactSyncSchedule(deps: ReactSyncDeps): ReactSyncSchedule {
+  const observe = deps.observe ?? noopObserver;
+  /** A failure of the sync: the host hears it, and the harness gets an `error` row (the stack's hash, never its message). */
+  const failed = (err: unknown, conv?: number): void => {
+    deps.failed?.(err, conv);
+    observe.emit('error', { ...(conv !== undefined && { conv_id: conv }), ...errorFields(err, { type: 'sync_failed', component: 'react-sync', retryable: true }) });
+  };
   let cancel: (() => void) | null = null;
   let stopped = false;
   let running: Promise<void> | null = null;
@@ -69,7 +79,7 @@ export function createReactSyncSchedule(deps: ReactSyncDeps): ReactSyncSchedule 
         if (result.status === 'forbidden') left.add(conv);
         resolve(result.status !== 'aborted' || (!stopped && deps.canRun()));
       } catch (err) {
-        deps.failed?.(err, conv);
+        failed(err, conv);
         resolve(false);
       }
     });
@@ -90,7 +100,7 @@ export function createReactSyncSchedule(deps: ReactSyncDeps): ReactSyncSchedule 
 
   function runOnce(): Promise<void> {
     if (!running) {
-      running = run().catch((err) => { deps.failed?.(err); }).finally(() => { running = null; });
+      running = run().catch((err) => { failed(err); }).finally(() => { running = null; });
     }
     return running;
   }

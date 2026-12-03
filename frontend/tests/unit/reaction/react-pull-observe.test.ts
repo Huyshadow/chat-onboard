@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createReactPuller, type ReactLogPort } from '../../../src/chat/application/react-pull';
+import { createReactPuller, REACT_DIVERGE_MS, type ReactLogPort, type ReactPullDeps } from '../../../src/chat/application/react-pull';
 import { createReactSyncSchedule } from '../../../src/chat/application/react-sync-schedule';
 import { createReactQueues } from '../../../src/chat/application/react-queues';
 import { foldLogRows, type MsgReactRows } from '../../../src/shared/domain/react-state';
@@ -21,6 +21,12 @@ interface Opts {
   observe?: ReactObserver;
   /** The pages the server answers, by call (default: nothing new). */
   serve?: (conv: number, since: number, call: number) => LogPage | Error;
+  /** Extra receiver deps (queueDepth). */
+  deps?: Partial<ReactPullDeps>;
+  /** The store takes this long (fake ms) to apply a page. */
+  storeMs?: number;
+  /** A store that does not take the page: what a divergence looks like (the rows are not applied, the rev stays). */
+  keep?: boolean;
 }
 
 function setup(held: Record<number, number> = { 901: 2, 905: 5 }, opts: Opts = {}) {
@@ -50,6 +56,8 @@ function setup(held: Record<number, number> = { 901: 2, 905: 5 }, opts: Opts = {
       reactStates: async () => [],
       applyReactLog: async (conv, rows, lastSeq, o) => {
         const out: AppliedReact[] = [];
+        if (opts.storeMs) clock.advance(opts.storeMs);
+        if (opts.keep) return out;
         for (const id of new Set(rows.map((r) => r.msg))) {
           const m = state.get(id);
           if (!m) continue;
@@ -68,6 +76,7 @@ function setup(held: Record<number, number> = { 901: 2, 905: 5 }, opts: Opts = {
     now: () => WALL + clock.now(),
     applied: (a) => applied.push(a),
     observe: opts.observe ?? recorder,
+    ...opts.deps,
   });
   return { clock, events, calls, puller, applied, state, cursor, resyncs };
 }
@@ -84,7 +93,7 @@ describe('signals', () => {
     t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice', commit_ms: WALL + 200 - 40 }] }, 'bob');
     t.clock.advance(200);
     await flush();
-    expect(find(t.events, 'react.signal_recv')).toEqual([{ event: 'react.signal_recv', conv_id: 1, msg_id: 901, rev: 3, seq: 3, commit_ms: WALL + 200 - 40 }]);
+    expect(find(t.events, 'react.signal_recv')).toEqual([{ event: 'react.signal_recv', conv_id: 1, msg_id: 901, rev: 3, seq: 3, commit_ms: WALL + 200 - 40, by: 'alice' }]);
     expect(find(t.events, 'react.converged')).toEqual([{ event: 'react.converged', conv_id: 1, msg_id: 901, rev: 3, seq: 3, converge_ms: 40, same_host: true }]);
   });
 
@@ -346,6 +355,141 @@ describe('the log\'s own events', () => {
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     expect(find(t.events, 'react.clear_mismatch')).toEqual([{ event: 'react.clear_mismatch', conv_id: 1, msg_id: 901, clamped: 1 }]);
+  });
+});
+
+describe('signal_recv carries who and the server stages', () => {
+  it('by and effect, and the frame\'s enqueued_ms / written_ms when the server sent them', async () => {
+    const t = setup({ 901: 2 });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice', effect: 'big', commit_ms: WALL - 9 }], enqueued_ms: WALL - 8, written_ms: WALL - 7 }, 'bob');
+    expect(find(t.events, 'react.signal_recv')).toEqual([
+      { event: 'react.signal_recv', conv_id: 1, msg_id: 901, rev: 3, seq: 3, by: 'alice', effect: 'big', commit_ms: WALL - 9, enqueued_ms: WALL - 8, written_ms: WALL - 7 },
+    ]);
+  });
+
+  it('a server that sends neither leaves them out (never null)', async () => {
+    const t = setup({ 901: 2 });
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice' }] }, 'bob');
+    const e = find(t.events, 'react.signal_recv')[0]!;
+    expect(e).toMatchObject({ by: 'alice' });
+    expect(Object.keys(e).filter((k) => ['enqueued_ms', 'written_ms'].includes(k) && e[k] !== undefined)).toEqual([]);
+  });
+});
+
+describe('react.diverged', () => {
+  const behind = { serve: () => ok([row(7, 901)]) };
+
+  it('a mismatch the pull fixed (the store took the newer seq) is not a divergence', async () => {
+    const t = setup({ 901: 2 }, behind);
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901] } });
+    await flush();
+    t.clock.advance(REACT_DIVERGE_MS + 1);
+    await flush();
+    expect(find(t.events, 'react.verify')[0]).toMatchObject({ match: false });
+    expect(find(t.events, 'react.diverged')).toEqual([]);
+  });
+
+  it('a mismatch still there at the deadline: react.diverged with the local rev and the server seq seen at the mismatch, once', async () => {
+    const t = setup({ 901: 2 }, { ...behind, keep: true });
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901] } });
+    await flush();
+    t.clock.advance(REACT_DIVERGE_MS - 1);
+    await flush();
+    expect(find(t.events, 'react.diverged')).toEqual([]); // not before the deadline
+    t.clock.advance(2);
+    await flush();
+    expect(find(t.events, 'react.diverged')).toEqual([{ event: 'react.diverged', conv_id: 1, msg_id: 901, local_rev: 2, server_rev: 7 }]);
+    t.clock.advance(60_000);
+    await flush();
+    expect(find(t.events, 'react.diverged')).toHaveLength(1);
+  });
+
+  it('a device that moved past the server seq meanwhile is not diverged', async () => {
+    const t = setup({ 901: 2 }, { ...behind, keep: true });
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901] } });
+    await flush();
+    t.state.get(901)!.rev = 9; // another pull (a newer SIGNAL) got there first
+    t.clock.advance(REACT_DIVERGE_MS + 1);
+    await flush();
+    expect(find(t.events, 'react.diverged')).toEqual([]);
+  });
+
+  it('a match schedules no check at all', async () => {
+    const t = setup({ 905: 5 }, { keep: true });
+    t.puller.view({ active: 1, open: [1], visible: { 1: [905] } });
+    await flush();
+    t.clock.advance(REACT_DIVERGE_MS + 1);
+    await flush();
+    expect(find(t.events, 'react.verify')[0]).toMatchObject({ match: true });
+    expect(find(t.events, 'react.diverged')).toEqual([]);
+  });
+
+  it('stop() cancels the pending checks', async () => {
+    const t = setup({ 901: 2 }, { ...behind, keep: true });
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901] } });
+    await flush();
+    t.puller.stop();
+    t.clock.advance(REACT_DIVERGE_MS + 1);
+    await flush();
+    expect(find(t.events, 'react.diverged')).toEqual([]);
+  });
+});
+
+describe('error events from the pull', () => {
+  it('a failed call: error {type, component, retryable, stack_hash, conv_id}, never the message', async () => {
+    const boom = new Error('token secret-abc is bad');
+    const t = setup({ 901: 2 }, { serve: () => boom });
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901] } });
+    await flush();
+    const errors = find(t.events, 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ type: 'pull_failed', component: 'react-pull', retryable: true, conv_id: 1 });
+    expect(errors[0]!.stack_hash).toMatch(/^[0-9a-f]{8}$/);
+    expect(JSON.stringify(errors)).not.toContain('secret-abc');
+  });
+});
+
+describe('error events from the scheduled sync', () => {
+  it('a failed scheduled catch-up: error {type: sync_failed, component: react-sync}', async () => {
+    const clock = createFakeScheduler();
+    const events: Seen[] = [];
+    const NOW = 1_800_000_000_000;
+    const schedule = createReactSyncSchedule({
+      store: { dueReactChats: async () => [{ conv: 3, lastReactSyncAt: NOW - 2 * 86_400_000 }] },
+      queues: createReactQueues({ setTimer: clock.schedule }),
+      catchUp: async () => { throw new Error('private body'); },
+      now: () => NOW + clock.now(), setTimer: clock.schedule, canRun: () => true, isOpen: () => false, applied: () => undefined,
+      observe: { emit: (event, fields) => events.push({ event, ...fields }) },
+    });
+    let done = false;
+    void schedule.runOnce().then(() => { done = true; });
+    for (let i = 0; i < 20 && !done; i++) { await flush(); clock.advance(1_000); }
+    const errors = find(events, 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ conv_id: 3, type: 'sync_failed', component: 'react-sync', retryable: true });
+    expect(JSON.stringify(errors)).not.toContain('private body');
+  });
+});
+
+describe('apply.batch', () => {
+  it('one event per applied page: how many messages, how long the store took, how deep its queue was', async () => {
+    const t = setup({ 901: 2, 902: 2 }, {
+      storeMs: 12,
+      serve: () => ok([row(3, 901), row(4, 902)]),
+      deps: { queueDepth: () => 4 },
+    });
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901, 902] } });
+    await flush();
+    expect(find(t.events, 'apply.batch')).toEqual([{ event: 'apply.batch', conv_id: 1, n_msgs: 2, store_ms: 12, queue_depth: 4 }]);
+  });
+
+  it('queue_depth is 0 when the store has no queue to report', async () => {
+    const t = setup({ 901: 2 }, { serve: () => ok([row(3, 901)]) });
+    t.puller.view({ active: 1, open: [1], visible: { 1: [901] } });
+    await flush();
+    expect(find(t.events, 'apply.batch')[0]).toMatchObject({ n_msgs: 1, queue_depth: 0 });
   });
 });
 

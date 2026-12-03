@@ -71,6 +71,13 @@ describe('ThorvgWorkerRenderer', () => {
     expect(r.host.querySelector('canvas')).toBeNull();
   });
 
+  it('the worker\'s draw_ms and max_frame_ms reach the result as drawMs / maxFrameMs (and are absent when it sent none)', async () => {
+    const { renderer, workers } = setup();
+    const handle = renderer.play(req())!;
+    workers[0]!.reply({ type: 'ended', id: workers[0]!.plays()[0]!.id, frames: 60, ms: 1000, draw_ms: 120.5, max_frame_ms: 33.4 });
+    await expect(handle.done).resolves.toEqual({ outcome: 'ended', frames: 60, ms: 1000, drawMs: 120.5, maxFrameMs: 33.4 });
+  });
+
   it('round-robins across 2 workers, started lazily', () => {
     let started = 0;
     const workers: FakeWorker[] = [];

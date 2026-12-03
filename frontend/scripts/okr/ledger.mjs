@@ -7,6 +7,7 @@
 //             `replayed` names the ops that line only answered from an earlier commit, at the message's current rev)
 //   row      react.logged {msg_id, seq}                      (core after commit, including no-op clears)
 //   SIGNAL    react.signal_recv {msg_id, rev}                  (each other device)
+//   diverged  react.diverged {msg_id, local_rev, server_rev}  (client: a verify mismatch still there after its deadline; see react-pull.ts)
 //   paint     react.converged {msg_id, rev, converge_ms}       (the same device), or react.signal_skipped {reason} when no pull was owed:
 //             rev_held (it already had the rev), throttled (folded into a newer SIGNAL), chat_closed, not_held
 // Protocol v11 (react log): `rev` in these events is the log seq of the row (the client's ACK `seqs`, SIGNAL `seq`, and the core's
@@ -50,6 +51,7 @@ export function reconcile(events) {
   const signals = new Map(); // "device|msg|rev" -> {msg, rev, device}
   const painted = new Map(); // "device|msg" -> [{rev, ms}]
   const held = new Set(); // "device|msg|rev" the device already had or folded into a newer rev
+  const diverged = new Map(); // "device|msg|server_rev" -> {device, msg, local_rev, server_rev}
 
   for (const e of events) {
     switch (e.event) {
@@ -105,6 +107,13 @@ export function reconcile(events) {
         if (msg === undefined || rev === undefined || ms === undefined) break;
         const k = `${deviceOf(e)}|${msg}`;
         painted.set(k, [...(painted.get(k) ?? []), { rev, ms }]);
+        break;
+      }
+      case 'react.diverged': {
+        const msg = num(e.msg_id), local = num(e.local_rev), server = num(e.server_rev);
+        if (msg === undefined || local === undefined || server === undefined) break;
+        const k = `${deviceOf(e)}|${msg}|${server}`;
+        if (!diverged.has(k)) diverged.set(k, { device: deviceOf(e), msg, local_rev: local, server_rev: server });
         break;
       }
       case 'react.signal_skipped': {
@@ -173,6 +182,7 @@ export function reconcile(events) {
     lost,
     doubled,
     neverConverged,
+    diverged: [...diverged.values()],
     convergeP: { p50: percentile(samples, 50), p95: percentile(samples, 95), p99: percentile(samples, 99) },
     backendLines,
   };
@@ -250,7 +260,7 @@ function backendLogs(runId) {
 }
 
 export function ledgerLine(l) {
-  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length}`;
+  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length} · diverged ${l.diverged.length}`;
 }
 
 const main = () => {

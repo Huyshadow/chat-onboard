@@ -158,6 +158,8 @@ export const ReactAckBatch = z.discriminatedUnion('status', [
       .transform((s) => (s ?? []).map((x) => ({ clientReactId: x.client_react_id, seq: x.seq }))),
     // Additive optional (observability): the core's clock, Unix ms, after the commit. Objects are not strict: older and newer peers both parse.
     server_ts: z.number().int().nonnegative().optional(),
+    // Additive optional (observability): the core's clock when this ACK was queued for the CS (Unix ms).
+    ack_enqueued_ms: z.number().int().nonnegative().optional().catch(undefined),
     rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) })).nullable().optional()
       .transform((r) => r ?? undefined),
   }),
@@ -179,6 +181,9 @@ export const ReactSignal = z.object({
     // Additive optional (observability): the core's clock, Unix ms, after that seq committed.
     commit_ms: z.number().int().nonnegative().optional().catch(undefined),
   })).max(20_000),
+  // Additive optional (observability): the CS clock (Unix ms) when it queued this frame for the socket and when the writer wrote it.
+  enqueued_ms: z.number().int().nonnegative().optional().catch(undefined),
+  written_ms: z.number().int().nonnegative().optional().catch(undefined),
 });
 export type ReactSignal = z.infer<typeof ReactSignal>;
 

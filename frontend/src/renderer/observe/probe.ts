@@ -15,6 +15,11 @@ export function setPageProbe(next: ReactObserver | undefined): void {
   observer = next;
 }
 
+/** The page's observer for the pieces that are built lazily and have no access object (the reaction renderer); undefined while observing is off. */
+export function pageProbe(): ReactObserver | undefined {
+  return observer;
+}
+
 /**
  * A conversation was opened: `ui.open_conv {conv_id, switch_ms}`, where switch_ms runs from the click that chose it (when it was
  * within the last 2 s; else from now) to the next paint of the switched view. The messages load after it; this is the switch.

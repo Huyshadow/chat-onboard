@@ -352,6 +352,7 @@ const ReactAckWire = z.discriminatedUnion('status', [
     rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) }).strict()).optional(),
     // Observability: the core's clock after the commit. The wire carries it on every ACK, so the relay must accept it.
     server_ts: z.number().int().nonnegative().optional(),
+    ack_enqueued_ms: z.number().int().nonnegative().optional(),
   }).strict(),
   z.object({ conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('RATE_LIMITED'), retry_after_ms: z.number().int().nonnegative().max(60_000) }).strict(),
   z.object({ conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('RETRY') }).strict(),

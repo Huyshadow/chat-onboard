@@ -108,6 +108,14 @@ describe('report', () => {
       expect(md.trimEnd().split('\n').at(-1)).toBe('lost 1 · doubled 0 · never converged 2');
     });
 
+    it('a ledger that counted divergences prints them on the line and as a row', () => {
+      const withDiverged: LedgerSummary = { ...ledger, diverged: [{ device: 'A', msg: 7, local_rev: 2, server_rev: 7 }] };
+      expect(ledgerLine(withDiverged)).toBe('lost 1 · doubled 0 · never converged 2 · diverged 1');
+      expect(renderLedger(withDiverged)).toContain('| diverged | 1 (A:7@2→7) |');
+      expect(renderLedger(withDiverged).trimEnd().split('\n').at(-1)).toBe('lost 1 · doubled 0 · never converged 2 · diverged 1');
+      expect(renderLedger({ ...ledger, diverged: [] })).toContain('| diverged | 0 |');
+    });
+
     it('says so when the backend logs were not read', () => {
       expect(renderLedger({ ...ledger, backendLines: 0 })).toContain('no backend log lines');
     });

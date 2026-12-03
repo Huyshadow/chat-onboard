@@ -18,7 +18,7 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
   const observer = createPageObserver();
   const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: pageStorage(),
-    ...(observer.observe && { observe: observer.observe }),
+    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint }),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.action({ type: 'reactBatch', convId, ops }).catch(() => undefined); },
     view: (v) => { void api.action({ type: 'reactView', ...v }).catch(() => undefined); },

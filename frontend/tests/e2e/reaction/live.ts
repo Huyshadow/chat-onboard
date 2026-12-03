@@ -8,6 +8,7 @@ import { parseServerList } from '../../../scripts/web/relay';
 import { FrameDecoder, FrameType, encodeFrame, type Frame } from '../../../src/chat/adapters/server/frame';
 import type { LogRow } from '../../../src/shared/domain/chat-domain';
 import { foldLogRows, TOTAL_USER, type MsgReactRows } from '../../../src/shared/domain/react-state';
+import { devicePulls, readRunEvents } from '../../helpers/reaction/pull-trace';
 import { recordSeries } from '../../helpers/reaction/series';
 import { fpsWindows, percentile } from '../../helpers/reaction/stats';
 import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
@@ -215,12 +216,25 @@ const pullTrace: object[] = [];
  *   proxy-frames   one row per REACT op the clients sent, with its client_react_id (the key that joins a tap to its ACK, signal and pull)
  *   proxy-answers  one row per REACT_ACK_BATCH
  *   pull-trace     one row per message of every truth read (GET /reacts/log folded) this spec made as a user (rev = newest seq, counts, mine)
+ *   device-pulls   one row per react.pull_end a device reported to the collector (device, msgs, bytes, status, ts): what each device
+ *                  asked and got, where pull-trace is the server's truth. Read from the run's collector file after the page sink's
+ *                  1 s batch has had time to arrive; nothing when observing is off for the run (no OKR_RUN_ID or no collector file).
  * `kr` names the criterion (kr2, kr3...) so specs of one run share the files. Clears the pull trace it wrote. */
-export function saveLiveSeries(kr: string, proxy: CsProxy): void {
+export async function saveLiveSeries(kr: string, proxy: CsProxy): Promise<void> {
   recordSeries('proxy-frames', proxy.frames.flatMap((f) => (f.ops ?? []).map((o) => ({ kr, at: f.at, user: f.user, client_react_id: o.id, msg: o.msg, op: o.op, ...(o.emoji && { emoji: o.emoji }) }))));
   recordSeries('proxy-answers', proxy.answers.map((a) => ({ kr, ...a })));
   recordSeries('pull-trace', pullTrace.splice(0).map((r) => ({ kr, ...r })));
+  const run = process.env.OKR_RUN_ID;
+  if (!run) return;
+  // The page's sink sends every second: the last pulls of the spec are still on their way.
+  await new Promise((resolve) => setTimeout(resolve, SINK_BATCH_MS + 500));
+  recordSeries('device-pulls', devicePulls(readRunEvents(run), { seen: savedPullEvents, since: processStart }).map((r) => ({ kr, ...r })));
 }
+
+const SINK_BATCH_MS = 1000;
+/** Events already saved by this process, and when it started: a run holds the events of every KR, each KR's process takes its own. */
+const savedPullEvents = new Set<string>();
+const processStart = Date.now();
 
 /** Counts without the zero entries, as a plain comparable record. */
 export const nonZero = (counts: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0).sort(([a], [b]) => (a < b ? -1 : 1)));

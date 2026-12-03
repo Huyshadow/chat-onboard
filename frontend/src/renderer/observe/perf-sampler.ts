@@ -1,6 +1,7 @@
 // The Page's 1 Hz perf sampler (test harness only: built when observing is on, never otherwise). Each second it emits one
 // `perf.sample` with what the page can see of itself: FPS from requestAnimationFrame (and the slowest frame), long tasks, the JS heap
-// where the browser exposes it, Event Timing durations, tap-to-paint p95, and the reaction and send queue depths. CPU, GPU and the
+// where the browser exposes it, Event Timing durations, tap-to-paint p95, the loop lag (a 100 ms timer's drift, worst in the second), and
+// the reaction and send queue depths. Each long task is also its own `longtask {duration_ms, attribution}` row, a few per second at most. CPU, GPU and the
 // process memory are not here: the desktop's main process posts those (`src/main/observe`), and the web has none at all, so a web
 // sample simply has no `cpu`, `gpu_util` or `mem_mb` key (never null).
 //
@@ -23,7 +24,7 @@ export interface TargetElement {
 }
 
 // The browser's types are written out here, not imported: this file is also compiled by the node projects that import it in tests.
-interface PerfEntry { duration: number }
+interface PerfEntry { duration: number; attribution?: readonly { name?: string; containerType?: string }[] }
 interface PerfObserverLike { observe(init: Record<string, unknown>): void; disconnect(): void }
 export type PerfObserverCtor = new (cb: (list: { getEntries(): PerfEntry[] }) => void) => PerfObserverLike;
 interface ClickEvent { target?: unknown }
@@ -34,6 +35,9 @@ export interface PerfSamplerEnv {
   cancelRaf(id: number): void;
   setInterval(fn: () => void, ms: number): unknown;
   clearInterval(handle: unknown): void;
+  /** One-shot timer for the loop-lag probe. */
+  setTimer(fn: () => void, ms: number): unknown;
+  clearTimer(handle: unknown): void;
   /** Runs `cb` after the next paint (a double frame: the first frame is when the page is about to draw). */
   afterPaint(cb: () => void): void;
   /** `performance.memory.usedJSHeapSize` in MB where Chromium exposes it. */
@@ -57,6 +61,10 @@ export interface PerfSampler {
 }
 
 export const SAMPLE_MS = 1000;
+/** The loop-lag probe's tick: a timer asked for 100 ms that fires later than that measures how long the event loop was blocked. */
+export const LAG_TICK_MS = 100;
+/** A burst of long tasks is one fact: this many `longtask` rows a second, the sample's `long_tasks` still counts all of them. */
+export const LONGTASK_EVENTS_PER_SEC = 5;
 
 /** The 95th percentile (nearest rank) of a window of numbers; undefined when it is empty. */
 export function p95(values: readonly number[]): number | undefined {
@@ -99,6 +107,9 @@ function defaultEnv(): PerfSamplerEnv {
     cancelRaf: (id) => (g.cancelAnimationFrame ? g.cancelAnimationFrame(id) : clearTimeout(id)),
     setInterval: (fn, ms) => setInterval(fn, ms),
     clearInterval: (h) => clearInterval(h as ReturnType<typeof setInterval>),
+    // Not unref'd in a browser (a number); in node an idle probe must not hold the process open.
+    setTimer: (fn, ms) => { const h = setTimeout(fn, ms); (h as { unref?: () => void }).unref?.(); return h; },
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     afterPaint: (cb) => { raf(() => { setTimeout(cb, 0); }); },
     heapMb: () => { const used = g.performance.memory?.usedJSHeapSize; return typeof used === 'number' ? used / 1_048_576 : undefined; },
     hidden: () => g.document?.visibilityState === 'hidden',
@@ -119,6 +130,10 @@ export function createPerfSampler(deps: PerfSamplerDeps): PerfSampler {
   let slowest = 0;
   let windowStart = 0;
   let longTasks = 0;
+  let longRows = 0;
+  let lagTimer: unknown;
+  let lagDue = 0;
+  let lagMax = 0;
   let eventMs: number[] = [];
   let tapMs: number[] = [];
   const observers: PerfObserverLike[] = [];
@@ -140,6 +155,26 @@ export function createPerfSampler(deps: PerfSamplerDeps): PerfSampler {
     } catch {
       // This browser has no such entry type (Event Timing and long tasks are Chromium's): the field is simply left out.
     }
+  };
+
+  const lagTick = () => {
+    const t = env.now();
+    lagMax = Math.max(lagMax, t - lagDue);
+    lagDue = t + LAG_TICK_MS;
+    lagTimer = env.setTimer(lagTick, LAG_TICK_MS);
+  };
+
+  /** `<name>/<containerType>` of the first attribution (the browser names the frame that ran the task), else 'unknown'. */
+  const attributionOf = (e: PerfEntry): string => {
+    const a = e.attribution?.[0];
+    return a ? `${a.name || 'unknown'}/${a.containerType || 'unknown'}` : 'unknown';
+  };
+
+  const onLongTask = (e: PerfEntry) => {
+    longTasks += 1;
+    if (longRows >= LONGTASK_EVENTS_PER_SEC) return;
+    longRows += 1;
+    deps.observe.emit('longtask', { duration_ms: round1(e.duration), attribution: attributionOf(e) });
   };
 
   const onClick = (e: ClickEvent) => {
@@ -168,6 +203,8 @@ export function createPerfSampler(deps: PerfSamplerDeps): PerfSampler {
       if (slowest > 0) fields.fps_min = Math.round(1000 / slowest);
     }
     if (env.observer) fields.long_tasks = longTasks;
+    // A hidden tab's timers are throttled by the browser: that drift is not the page's lag.
+    if (!env.hidden()) fields.loop_lag_ms = round1(lagMax);
     const heap = env.heapMb();
     if (heap !== undefined) fields.heap_mb = round1(heap);
     const tap = p95(tapMs);
@@ -175,7 +212,7 @@ export function createPerfSampler(deps: PerfSamplerDeps): PerfSampler {
     const ev = p95(eventMs);
     if (ev !== undefined) fields.event_p95 = round1(ev);
     try { Object.assign(fields, deps.queues?.()); } catch { /* a queue that cannot be read is left out */ }
-    frames = 0; slowest = 0; windowStart = now; longTasks = 0; eventMs = []; tapMs = [];
+    frames = 0; slowest = 0; windowStart = now; longTasks = 0; longRows = 0; lagMax = 0; eventMs = []; tapMs = [];
     if (Object.keys(fields).length > 0) deps.observe.emit('perf.sample', fields);
   };
 
@@ -186,7 +223,10 @@ export function createPerfSampler(deps: PerfSamplerDeps): PerfSampler {
       windowStart = env.now();
       lastFrame = 0;
       rafId = env.raf(frame);
-      watch('longtask', () => { longTasks += 1; });
+      watch('longtask', onLongTask);
+      lagDue = env.now() + LAG_TICK_MS;
+      lagMax = 0;
+      lagTimer = env.setTimer(lagTick, LAG_TICK_MS);
       // Event Timing: input to next paint of every event over 16 ms (the browser's floor), the reaction tap, send and switch included.
       watch('event', (e) => { eventMs.push(e.duration); }, { durationThreshold: 16 });
       env.doc?.addEventListener('click', onClick, true);
@@ -199,6 +239,8 @@ export function createPerfSampler(deps: PerfSamplerDeps): PerfSampler {
       for (const o of observers.splice(0)) o.disconnect();
       env.doc?.removeEventListener('click', onClick, true);
       if (timer !== undefined) env.clearInterval(timer);
+      if (lagTimer !== undefined) env.clearTimer(lagTimer);
+      lagTimer = undefined;
     },
   };
 }

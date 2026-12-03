@@ -253,7 +253,7 @@ test.describe('live OKR 3: reactions across devices', () => {
       });
       recordSeries('kr3-legs', legRows);
       recordSeries('kr3-trace', trace);
-      saveLiveSeries('kr3', proxy);
+      await saveLiveSeries('kr3', proxy);
       console.log(`[okr 3] p95: ${latencies.length} samples, p50 ${Math.round(p50)} ms, p95 ${Math.round(p95)} ms, max ${Math.round(sorted.at(-1)!)} ms; timed out ${timedOut.length}; server total ${finalTotal}`);
 
       expect(lost, 'reactions lost').toEqual([]);
