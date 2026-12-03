@@ -2,9 +2,11 @@
 //   tap       react.tap {op_id, msg_id}                       (client)
 //   merged    react.merged_away {op_id}                        (client: the lane folded the op into a later one before sending, so it has no ACK)
 //   ACK       react.acked {op_ids, status, revs: [msg, rev][]} (client, from the CS's REACT_ACK_BATCH)
-//   commit    react.applied {trace_id, msgs: "msg:rev,..."}    (core log line; its trace_id joins the CS's react.batch {trace_id, ops})
+//   commit    react.applied {trace_id, msgs: "msg:rev,...", replayed}  (core log line; its trace_id joins the CS's react.batch {trace_id, ops};
+//             `replayed` names the ops that line only answered from an earlier commit, at the message's current rev)
 //   SIGNAL    react.signal_recv {msg_id, rev}                  (each other device)
-//   paint     react.converged {msg_id, rev, converge_ms}       (the same device), or react.signal_skipped when it already held the rev
+//   paint     react.converged {msg_id, rev, converge_ms}       (the same device), or react.signal_skipped {reason} when no pull was owed:
+//             rev_held (it already had the rev), throttled (folded into a newer SIGNAL), chat_closed, not_held
 // `(msg, rev)` identifies a commit exactly, so an op joins to its rows through the ACK's revs, and a SIGNAL joins to its paint on
 // (device, msg, rev). The core's react.applied line names msg:rev pairs, not op ids; op ids reach it through the batch's trace_id.
 // Reads .run/observe/runs/<run_id>.ndjson (client events, written by scripts/observe/collector.mjs) and the backend text logs the live
@@ -39,6 +41,7 @@ export function reconcile(events) {
   const batchOps = new Map(); // trace -> Set(op)
   const commits = new Map(); // trace -> Map(msg -> Set(rev))
   const committed = new Set(); // "msg:rev" of every OK react.applied row
+  const replayedIn = new Map(); // trace -> Set(op) the core answered from an earlier commit (its `replayed` field)
   let backendLines = 0;
   const signals = new Map(); // "device|msg|rev" -> {msg, rev, device}
   const painted = new Map(); // "device|msg" -> [{rev, ms}]
@@ -69,6 +72,7 @@ export function reconcile(events) {
         backendLines += 1;
         const t = String(e.trace_id ?? '');
         const byMsg = commits.get(t) ?? new Map();
+        replayedIn.set(t, new Set([...(replayedIn.get(t) ?? []), ...opsOf(e.replayed)]));
         for (const [m, r] of pairsOf(e.msgs)) {
           committed.add(`${m}:${r}`);
           byMsg.set(m, (byMsg.get(m) ?? new Set()).add(r));
@@ -117,13 +121,15 @@ export function reconcile(events) {
     else lost.push(op); // acked at a rev no core line wrote
   }
 
-  // Doubled: one op, committed at two revs of its message. A deduped resend answers with the first rev again, so it is not one.
+  // Doubled: one op, committed at two revs of its message. A resend of an applied op is answered from the message's CURRENT state, so
+  // its line can name a later rev (another device moved the message on); the core lists such ops in `replayed`, and those lines are
+  // not commits of that op. Lines without the field (an older core) are all taken as commits, as before.
   const opRevs = new Map(); // op -> Set(rev)
   for (const [trace, ops] of batchOps) {
     const byMsg = commits.get(trace);
     if (!byMsg) continue;
     for (const op of ops) {
-      if (!taps.has(op)) continue;
+      if (!taps.has(op) || replayedIn.get(trace)?.has(op)) continue;
       const msg = msgOf(op) ?? (byMsg.size === 1 ? [...byMsg.keys()][0] : null);
       if (msg === null || !byMsg.has(msg)) continue;
       const set = opRevs.get(op) ?? new Set();
@@ -158,7 +164,7 @@ export function reconcile(events) {
 }
 
 // Keys that stay text even when they look like a number (a trace id made of digits only).
-const TEXT_KEYS = new Set(['time', 'level', 'msg', 'node', 'role', 'trace_id', 'ops', 'msgs', 'status', 'bucket', 'user_hash']);
+const TEXT_KEYS = new Set(['time', 'level', 'msg', 'node', 'role', 'trace_id', 'ops', 'msgs', 'replayed', 'status', 'bucket', 'user_hash']);
 
 /** One line of the backend's text logger (`time=… level=DEBUG msg=react.applied key=value …`); only react.* lines are kept. */
 export function parseSlogLine(line) {

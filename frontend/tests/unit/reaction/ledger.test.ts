@@ -8,7 +8,7 @@ const dev = (device: string): Ev => ({ device_id: device, ts_client: { wall: 1_0
 const tap = (op: string, msg: number, device = 'A'): Ev => ({ ...dev(device), event: 'react.tap', op_id: op, msg_id: msg, action: 'add' });
 const acked = (ops: string[], revs: Array<[number, number]>, device = 'A', status = 'OK'): Ev => ({ ...dev(device), event: 'react.acked', op_ids: ops, status, revs });
 const batch = (trace: string, ops: string[]): Ev => ({ event: 'react.batch', trace_id: trace, ops: ops.join(','), status: 'OK' });
-const applied = (trace: string, msgs: string): Ev => ({ event: 'react.applied', trace_id: trace, msgs, status: 'OK' });
+const applied = (trace: string, msgs: string, replayed = ''): Ev => ({ event: 'react.applied', trace_id: trace, msgs, status: 'OK', replayed });
 const signal = (msg: number, rev: number, device: string): Ev => ({ ...dev(device), event: 'react.signal_recv', msg_id: msg, rev, commit_ms: 5_000 });
 const converged = (msg: number, rev: number, ms: number, device: string): Ev => ({ ...dev(device), event: 'react.converged', msg_id: msg, rev, converge_ms: ms });
 
@@ -53,11 +53,41 @@ describe('reconcile', () => {
     expect(l.doubled).toEqual(['op1']);
   });
 
-  it('does not call a deduped resend doubled: the same rev comes back', () => {
+  it('does not call a deduped resend doubled, also when another device moved the message on: the resend is answered with the CURRENT rev', () => {
+    // op1 committed at rev 4; another device changed the message to rev 5; the resend of op1 (its ACK was lost) is answered from the
+    // message's current state, so the second react.applied line says 7:5, and names op1 as replayed.
+    const l = reconcile([
+      tap('op1', 7), acked(['op1'], [[7, 5]]),
+      batch('t1', ['op1']), applied('t1', '7:4'),
+      batch('t2', ['op1']), applied('t2', '7:5', 'op1'),
+    ]);
+    expect(l.doubled).toEqual([]);
+    expect(l.lost).toEqual([]);
+  });
+
+  it('a resend that replays and carries new ops: only the replayed op is exempt', () => {
+    const l = reconcile([
+      tap('op1', 7), tap('op2', 7), acked(['op1'], [[7, 5]]), acked(['op2'], [[7, 6]]),
+      batch('t1', ['op1']), applied('t1', '7:4'),
+      batch('t2', ['op1', 'op2']), applied('t2', '7:6', 'op1'),
+    ]);
+    expect(l.doubled).toEqual([]);
+  });
+
+  it('still lists an op committed twice when no line says it replayed (a real double apply)', () => {
+    const l = reconcile([
+      tap('op1', 7), acked(['op1'], [[7, 5]]),
+      batch('t1', ['op1']), applied('t1', '7:4'),
+      batch('t2', ['op1']), applied('t2', '7:5', 'op9'),
+    ]);
+    expect(l.doubled).toEqual(['op1']);
+  });
+
+  it('a deduped resend whose rev did not move is not doubled either', () => {
     const l = reconcile([
       tap('op1', 7), acked(['op1'], [[7, 4]]),
       batch('t1', ['op1']), applied('t1', '7:4'),
-      batch('t2', ['op1']), applied('t2', '7:4'),
+      batch('t2', ['op1']), applied('t2', '7:4', 'op1'),
     ]);
     expect(l.doubled).toEqual([]);
     expect(l.lost).toEqual([]);
@@ -104,6 +134,11 @@ describe('reconcile', () => {
 });
 
 describe('parseSlogLine', () => {
+  it('keeps the replayed op ids as text, +N included', () => {
+    expect(parseSlogLine('time=t level=DEBUG msg=react.applied trace_id=ab12 conv=1 batch_n=2 status=OK msgs=7:5 replayed=1234,+3 db_ms=2'))
+      .toMatchObject({ event: 'react.applied', replayed: '1234,+3' });
+  });
+
   it('reads a text-logger line, quoted values included', () => {
     expect(parseSlogLine('time=2026-12-02T22:55:54.556+07:00 level=DEBUG msg=react.batch node=ui-cs role=cs trace_id=c7f4 conv=73 ops=a,b batch_n=2 status=OK bucket="" core_ms=31'))
       .toMatchObject({ event: 'react.batch', trace_id: 'c7f4', ops: 'a,b', status: 'OK', bucket: '', core_ms: 31 });
