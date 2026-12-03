@@ -24,8 +24,8 @@ export function registerSchemes(): void {
 
 export function composeSecurity({ log, devServerUrl, rendererDir }: SecurityDeps): { origins: readonly string[] } {
   const origins = trustedOrigins(devServerUrl);
-  // Test harness only: with CHAT_OBSERVE=1 the page may post its events to the local collector (and nowhere else).
-  const csp = buildCsp({ devServerUrl, observeOrigin: observeOriginOf(observeFromEnv(process.env)) });
+  // Test harness only, never in a packaged build: with CHAT_OBSERVE=1 the page may post its events to the local collector (and nowhere else).
+  const csp = buildCsp({ devServerUrl, observeOrigin: observeOriginOf(observeFromEnv(process.env, app.isPackaged)) });
   app.on('web-contents-created', (_event, contents) => {
     applyNavigationPolicy(contents, { origins, openLink: (url) => openExternalChecked(url, log), log });
   });

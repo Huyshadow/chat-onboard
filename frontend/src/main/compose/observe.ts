@@ -6,11 +6,11 @@ import { createHttpSink } from '@shared/observe/sink';
 import { createMainPerf } from '../adapters/observe/main-perf';
 
 /**
- * Test harness only: with CHAT_OBSERVE=1 the main process samples its own cost (CPU by process kind, memory, macOS GPU) once a
+ * Test harness only, never in a packaged build: with CHAT_OBSERVE=1 the main process samples its own cost (CPU by process kind, memory, macOS GPU) once a
  * second and posts it to the local collector. Without it nothing is built and nothing is fetched. Returns a disposer.
  */
 export function composeObserve({ log, device }: { log: Logger; device: () => string | undefined }): { dispose(): void } {
-  const on = observeFromEnv(process.env);
+  const on = observeFromEnv(process.env, app.isPackaged);
   if (!on) return { dispose: () => undefined };
   const sink = createHttpSink({ ...(on.url && { url: on.url }), warn: (event, fields) => log.warn(event, fields) });
   const observe = createObserver({
