@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 49 members of one group tap reactions on ONE message through the real client wire (protocol PROTO, default 10: HELLO, then REACT
+// 49 members of one group tap reactions on ONE message through the real client wire (protocol PROTO, default 11: HELLO, then REACT
 // batches of up to 12 taps, one batch in flight per chat, a flush every 500 ms), against the CS on 127.0.0.1:7001. It gives a viewer page and an
 // offline device a real crowd. Needs the ./run.sh stack and the named users from ./scripts/seed-named-users.sh. The group and the
 // message come from the caller:
@@ -20,7 +20,7 @@ const SERVER_ID = Number(process.env.SERVER_ID ?? 1);
 const MEMBERS = Number(process.env.MEMBERS ?? 49);
 const TAPS = Number(process.env.TAPS ?? 20);
 const FLUSH_MS = Number(process.env.FLUSH_MS ?? 500);
-const PROTO = Number(process.env.PROTO ?? 10);
+const PROTO = Number(process.env.PROTO ?? 11);
 const BATCH_MAX = 12;
 const CS = (process.env.CS ?? '127.0.0.1:7001').split(':');
 // The default catalogue: every member taps a random one, the worst case for a client that only merges the same react.

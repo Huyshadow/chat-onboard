@@ -354,7 +354,7 @@ func TestSignalNotStoredNotInDifference(t *testing.T) {
 		{ClientReactID: "df-r1", ServerID: 2, ReactKey: "like", Op: reaction.OpAdd},
 		{ClientReactID: "df-r2", ServerID: 2, ReactKey: "heart", Op: reaction.OpAdd, Effect: reaction.EffectBig}})
 	must(t, err)
-	if len(out.Ops) != 2 || out.Ops[0].Seq <= 0 || out.Ops[1].Seq <= out.Ops[0].Seq || out.Signal == nil || out.Signal.Rev != out.Ops[1].Seq {
+	if len(out.Ops) != 2 || out.Ops[0].Seq <= 0 || out.Ops[1].Seq <= out.Ops[0].Seq || out.Signal == nil || out.Signal.Seq != out.Ops[1].Seq {
 		t.Fatalf("outcome = %+v, want two ok ops and a signal at the highest seq", out)
 	}
 

@@ -40,7 +40,7 @@ const (
 // in the batch's order: the seq of its react_ops row (a replay: the seq of its first commit) or its
 // rejection code. Rejected lists the rejected ones. RATE_LIMITED decided nothing (RetryAfter says when to
 // resend the same batch). Signals are what was pushed to the other devices: one item per message that
-// really changed, its Rev field carrying the highest seq written.
+// really changed, its Seq field carrying the highest seq that changed reactions.
 type BatchResult struct {
 	Status     string
 	RetryAfter time.Duration

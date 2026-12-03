@@ -16,16 +16,16 @@ import (
 	"github.com/huydang/backend/internal/platform/observability/trace"
 )
 
-// handleReactBatch implements REACT → REACT_ACK_BATCH (v10, spec §3). Any core may take it: each message
-// is decided under its row lock, so it needs no partition owner. Answers:
+// handleReactBatch implements REACT → REACT_ACK_BATCH (v11). Any core may take it: each message
+// is decided under an advisory lock scoped to the user and message, with no partition owner. Answers:
 //   - 400 bad_request: a malformed batch (no ops, a malformed op, an unknown op). Final; nothing decided.
-//     There is no cap on the number of ops.
+//     The frame size and the maximum number of log rows per message bound the batch.
 //   - 200 REACT_ACK_BATCH{status: RETRY}: a transaction failed. The messages decided before it are
 //     committed and safe to resend (their ids dedupe), the batch is not answered as a whole.
 //   - 200 REACT_ACK_BATCH{status: RATE_LIMITED, retry_after_ms}: the CS found the device over budget
 //     (over_budget_ms) and some op is new. Nothing was written.
-//   - 200 REACT_ACK_BATCH{status: OK}: one state per message (rev, counts, mine) and the rejected ops.
-//     A resend of an applied batch gets the messages' current state, also when over budget.
+//   - 200 REACT_ACK_BATCH{status: OK}: one log seq per applied op and a code per rejected op.
+//     A resend of an applied batch gets the first commit's seqs, also when over budget.
 //
 // Every batch that reaches the use case leaves one react.applied line (logReactApplied), keyed by the trace
 // id withTrace restored from the CS's traceparent header, so it joins the CS's react.batch line.
@@ -61,22 +61,19 @@ func (rt *Handler) handleReactBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // logReactApplied writes the react.applied summary line of one batch (keys fixed: Loki queries and the
-// observation collector parse them): its size, the status, each message's new rev as msg:rev (the join key
-// with the ACK, the SIGNAL item and the pull), how many ops were rejected, how many signal items went to the
-// scheduler, the commit time the ACK carries and the time spent in the use case. `replayed` lists the ops
-// (client_react_ids, cut at 20 then +N) that were answered from an earlier commit: a resend gets the message's
-// current rev, which another device may have moved on, so its msg:rev is not a commit of that op. A batch that was not OK is
-// info, an OK one is debug (CHAT_LOG=debug). No user, no emoji, no text.
+// observation collector parse them): the batch size, status, the highest changed seq per message
+// as msg:seq (also carried in SIGNAL), rejection and signal counts, and commit and processing times.
+// `replayed` lists the ops answered from an earlier commit (client_react_ids, cut at 20 then +N).
+// A batch that was not OK is info, an OK one is debug (CHAT_LOG=debug). No user, emoji, or text.
 func logReactApplied(ctx context.Context, in proto.ReactBatchMsg, res appreaction.BatchResult, dbMs int64) {
 	level := slog.LevelDebug
 	if res.Status != appreaction.StatusOK {
 		level = slog.LevelInfo
 	}
-	// msgs is msg:seq of each message that really changed (the highest seq the batch wrote for it), the
-	// same value the SIGNAL item carries in its rev field, so the line still joins the signal.
+	// Each msg:seq pair matches the corresponding SIGNAL item.
 	msgs := make([]string, len(res.Signals))
 	for i, sig := range res.Signals {
-		msgs[i] = fmt.Sprintf("%d:%d", sig.Msg, sig.Rev)
+		msgs[i] = fmt.Sprintf("%d:%d", sig.Msg, sig.Seq)
 	}
 	replayed := res.Replayed
 	more := 0
@@ -103,6 +100,7 @@ func reactOpsToDomain(in []proto.ReactOp) ([]reaction.Item, bool) {
 			out[i].Op = reaction.OpAdd
 		case proto.ReactOpClear:
 			out[i].Op = reaction.OpClear
+			out[i].Amount = op.Amount
 		default:
 			return nil, false
 		}
@@ -118,14 +116,18 @@ func reactIDs(ops []proto.ReactOp) []string {
 	return ids
 }
 
-// ReactAckBatchToContract maps a batch's result to its REACT_ACK_BATCH: ids in op order and the rejected
-// ops. The ACK carries no per-message state any more (the server keeps no totals): Msgs stays empty and the
-// per-op seqs (BatchResult.Ops) join the ACK with the protocol v11 wire change, which is a later step.
+// ReactAckBatchToContract maps a batch's result to its REACT_ACK_BATCH: ids in op order,
+// committed seqs for the applied ops (including replays), and codes for the rejected ones.
 func ReactAckBatchToContract(conv int64, ops []proto.ReactOp, res appreaction.BatchResult) proto.ReactAckBatchMsg {
 	out := proto.ReactAckBatchMsg{Conv: conv, IDs: reactIDs(ops), Status: res.Status, ServerTs: res.ServerTs}
 	if res.Status == appreaction.StatusRateLimited {
 		out.RetryAfterMs = max(1, res.RetryAfter.Milliseconds())
 		return out
+	}
+	for _, op := range res.Ops {
+		if op.Status == reaction.StatusOK {
+			out.Seqs = append(out.Seqs, proto.ReactOpSeq{ClientReactID: op.ClientReactID, Seq: op.Seq})
+		}
 	}
 	for _, r := range res.Rejected {
 		out.Rejected = append(out.Rejected, proto.ReactRejected{ClientReactID: r.ClientReactID, Code: r.Code})

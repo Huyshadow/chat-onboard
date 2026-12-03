@@ -176,7 +176,7 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 		out.Ops = append(out.Ops, res)
 	}
 	if maxSeq > 0 {
-		out.Signal = &chat.ReactSignalItem{Msg: serverID, Rev: maxSeq, By: a.User, Effect: effect}
+		out.Signal = &chat.ReactSignalItem{Msg: serverID, Seq: maxSeq, By: a.User, Effect: effect}
 	}
 	if f.beforeCommit != nil {
 		if err := f.beforeCommit(ctx, tx); err != nil {

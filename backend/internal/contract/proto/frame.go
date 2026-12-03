@@ -67,7 +67,7 @@ const (
 	// v8 (v1/4, spec §6.5). Payloads in frames.go. The seven MR-1 frames (REACT_ADD .. EVENT_SYNC_RESULT,
 	// 16-22) keep their numbers, reserved: the CS answers them with bad_request.
 	React         // C→S ReactBatchMsg: the ops of one conversation (v10: no cap)
-	ReactAckBatch // S→C ReactAckBatchMsg: counts per message, or the whole batch RATE_LIMITED / RETRY
+	ReactAckBatch // S→C ReactAckBatchMsg: seq per applied op and rejections, or the whole batch RATE_LIMITED / RETRY
 	// v9 (v1/5, spec §6.5). REACTS (23) and REACTS_RESULT (24) keep their numbers, reserved: the
 	// catalogue is HTTP only and the CS answers them with bad_request. REACT_READ is answered by
 	// READ_ACK with its `react` field (Ruling R6).

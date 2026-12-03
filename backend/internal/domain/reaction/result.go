@@ -13,7 +13,7 @@ type OpResult struct {
 
 // MsgOutcome is what applying one message's ops committed: one OpResult per item, in item order. Signal
 // is what the other devices are told: nil unless an op really changed a count (an add, or a clear that
-// removed taps); its Rev carries the highest seq this commit wrote for the message and its Effect is the
+// removed taps); its Seq carries the highest seq that changed the message's reactions and its Effect is the
 // last applied add's effect (EffectTap or EffectBig). The caller adds the commit time.
 type MsgOutcome struct {
 	Ops    []OpResult

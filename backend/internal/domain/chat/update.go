@@ -16,12 +16,12 @@ type Update struct {
 	Read          *ReadInfo
 }
 
-// ReactSignalItem is one message of a REACT_SIGNAL (v10): its reaction_rev now, who changed it and,
-// for a long press, the effect the receivers play once their pull applies that rev. A signal is
+// ReactSignalItem is one message of a REACT_SIGNAL: the highest seq that changed its reactions,
+// who changed it and, for a long press, the effect receivers play when they read that seq. A signal is
 // pushed, never stored: it is not in the pts log. CommitMs is the core's clock (Unix ms) after the
 // message's transaction committed.
 type ReactSignalItem struct {
-	Msg, Rev int64
+	Msg, Seq int64
 	By       string
 	Effect   string
 	CommitMs int64

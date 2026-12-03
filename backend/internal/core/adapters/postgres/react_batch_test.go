@@ -154,7 +154,7 @@ func TestApplyBatchOneResultPerOp(t *testing.T) {
 			t.Fatalf("op %s answers seq %d, its row is %d", o.ClientReactID, o.Seq, fx.seqOfRow(o.ClientReactID))
 		}
 	}
-	if len(res.Signals) != 2 || res.Signals[0].Msg != 2 || res.Signals[0].Rev != res.Ops[2].Seq || res.Signals[1].Msg != 1 || res.Signals[1].Rev != res.Ops[1].Seq {
+	if len(res.Signals) != 2 || res.Signals[0].Msg != 2 || res.Signals[0].Seq != res.Ops[2].Seq || res.Signals[1].Msg != 1 || res.Signals[1].Seq != res.Ops[1].Seq {
 		t.Fatalf("signals = %+v, want message 2 at seq %d then message 1 at seq %d", res.Signals, res.Ops[2].Seq, res.Ops[1].Seq)
 	}
 }
@@ -266,8 +266,8 @@ func TestReplayOfClearAllAnswersSameSeq(t *testing.T) {
 	if err := fx.p.pgx.QueryRow(context.Background(), `SELECT max(id) FROM react_ops WHERE user_id = 'alice' AND op = 'clear'`).Scan(&maxClear); err != nil {
 		t.Fatal(err)
 	}
-	if first.Ops[0].Seq != maxClear || first.Signals[0].Rev != maxClear {
-		t.Fatalf("clear answers seq %d, signal %d; want the highest row %d", first.Ops[0].Seq, first.Signals[0].Rev, maxClear)
+	if first.Ops[0].Seq != maxClear || first.Signals[0].Seq != maxClear {
+		t.Fatalf("clear answers seq %d, signal %d; want the highest row %d", first.Ops[0].Seq, first.Signals[0].Seq, maxClear)
 	}
 	apply(t, f, reactAlice2, tap("l", 1, "heart"))
 	again := apply(t, f, reactAlice, clearTaps("c", 1))
@@ -403,7 +403,7 @@ func TestApplyBatchSignalSeqIsHighestWritten(t *testing.T) {
 	if len(res.Signals) != 2 || res.Signals[0].Msg != 1 || res.Signals[1].Msg != 2 {
 		t.Fatalf("signals = %+v, want message 1 then 2", res.Signals)
 	}
-	if res.Signals[0].Rev != res.Ops[3].Seq || res.Signals[1].Rev != res.Ops[2].Seq {
+	if res.Signals[0].Seq != res.Ops[3].Seq || res.Signals[1].Seq != res.Ops[2].Seq {
 		t.Fatalf("signals = %+v, want the highest seqs %d and %d", res.Signals, res.Ops[3].Seq, res.Ops[2].Seq)
 	}
 	if got := fx.n(`SELECT count(*) FROM react_ops WHERE status = 'ok'`); got != 5 { // a, b, c and d's two rows
@@ -423,7 +423,7 @@ func TestApplyBatchSignalEffectIsLastAdd(t *testing.T) {
 	if len(res.Signals) == 1 {
 		res.Signals[0].CommitMs = 0
 	}
-	if len(res.Signals) != 1 || res.Signals[0] != (chat.ReactSignalItem{Msg: 1, Rev: fx.seqOfRow("a"), By: "alice", Effect: "big"}) {
+	if len(res.Signals) != 1 || res.Signals[0] != (chat.ReactSignalItem{Msg: 1, Seq: fx.seqOfRow("a"), By: "alice", Effect: "big"}) {
 		t.Fatalf("signals = %+v", res.Signals)
 	}
 }

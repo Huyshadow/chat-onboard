@@ -72,7 +72,7 @@ func item(id string, sid int64) reaction.Item {
 
 // signalOf is the signal a store returns for a message that really changed, up to seq.
 func signalOf(sid, seq int64, effect string) *chat.ReactSignalItem {
-	return &chat.ReactSignalItem{Msg: sid, Rev: seq, By: "alice", Effect: effect}
+	return &chat.ReactSignalItem{Msg: sid, Seq: seq, By: "alice", Effect: effect}
 }
 
 // commitClock is the fixed core clock (Unix ms) the commit-time tests inject through Deps.Now.
@@ -109,7 +109,7 @@ func TestApplyBatchSignalsChangedMessagesOnce(t *testing.T) {
 		t.Fatalf("signal runs = %+v, want one", rec.runs)
 	}
 	run := rec.runs[0]
-	want := chat.ReactSignalItem{Msg: 1, Rev: 103, By: "alice", Effect: "big", CommitMs: commitClock}
+	want := chat.ReactSignalItem{Msg: 1, Seq: 103, By: "alice", Effect: "big", CommitMs: commitClock}
 	if run.conv != 7 || run.members != 5 || run.except != alice || len(run.items) != 1 || run.items[0] != want {
 		t.Fatalf("signal = %+v, want conv 7, 5 members, except alice, [%+v]", run, want)
 	}

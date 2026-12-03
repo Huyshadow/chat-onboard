@@ -1,16 +1,15 @@
 package proto
 
-// React payloads (protocol v10; spec docs/superpowers/specs/2026-12-01-react-signal-pull-design.md §3).
-// Reactions are off the pts log: REACT is answered by REACT_ACK_BATCH with the counts, and everyone
-// else gets a small REACT_SIGNAL and pulls the counts over HTTP. REACT_READ (32) is reserved. The
-// published catalogue (REACTS) is unchanged.
+// React payloads for protocol v11 (spec docs/superpowers/specs/2026-12-03-react-log-design.md).
+// Reactions have their own log: REACT_ACK_BATCH names the sender's committed rows, and REACT_SIGNAL
+// tells other devices when to read the log over HTTP. REACT_READ (32) is reserved.
 
-// ReactFlushMs is how often a client flushes its pending ops (one batch in flight per chat). There
-// is no cap on a batch's ops: the frame size limit (MaxFrame) is the only bound.
-// shared/limits.ts has the same number.
+// ReactFlushMs is how often a client flushes its pending ops (one batch in flight per chat). The frame
+// size bounds a batch, and the core allows up to 4096 log rows per message transaction.
+// shared/limits.ts has the same flush interval.
 const ReactFlushMs = 500
 
-// Statuses of a REACT_ACK_BATCH. OK: the batch was decided (Msgs, Rejected). RateLimited: nothing was
+// Statuses of a REACT_ACK_BATCH. OK: the batch was decided (Seqs, Rejected). RateLimited: nothing was
 // decided, resend the SAME batch after RetryAfterMs. Retry: the server could not decide it, resend.
 const (
 	ReactStatusOK          = "OK"
@@ -34,9 +33,10 @@ const (
 )
 
 // ReactOp is one op of a REACT batch. ClientReactID is drawn by the client and reused on every
-// resend of the same op: the server answers a resend with the message's current state and never
+// resend of the same op: the server answers with the seq of its first commit and never
 // counts it twice. Op is "add" (Emoji names the react, its react_key) or "clear" (that emoji only
-// when Emoji is set, all of mine on the message when it is not). Effect is how the sender tapped:
+// when Emoji is set, all of mine on the message when it is not). Amount is an optional clear hint;
+// the server computes the amount to remove. Effect is how the sender tapped:
 // omitted for a click, "big" for a long press; the server does not store it, it only copies it into
 // the REACT_SIGNAL. Msg is the message's server_id: an op on a message with no server_id yet is held
 // back by the client until its ACK.
@@ -46,6 +46,7 @@ type ReactOp struct {
 	Op            string `json:"op"`
 	Emoji         string `json:"emoji,omitempty"`
 	Effect        string `json:"effect,omitempty"`
+	Amount        int64  `json:"amount,omitempty"`
 }
 
 // ReactBatchMsg is a REACT: all pending ops of one conversation, in tap order. The server decides
@@ -59,15 +60,11 @@ type ReactBatchMsg struct {
 	OverBudgetMs int64     `json:"over_budget_ms,omitempty"`
 }
 
-// ReactMsgState is one message's reaction state after a batch: Rev is its reaction_rev, Counts the
-// total per emoji, Mine the emojis I have on it, MineCounts my taps on each. Counts and Mine are
-// never null on the wire; MineCounts is left out when empty, so an older frame relays unchanged.
-type ReactMsgState struct {
-	Msg        int64          `json:"msg"`
-	Rev        int64          `json:"rev"`
-	Counts     map[string]int `json:"counts"`
-	Mine       []string       `json:"mine"`
-	MineCounts map[string]int `json:"mine_counts,omitempty"` // my own taps per emoji in Mine
+// ReactOpSeq identifies the committed log row for an applied op. For a clear that writes multiple
+// rows, Seq is the last row of the op. A resend gets the same Seq.
+type ReactOpSeq struct {
+	ClientReactID string `json:"client_react_id"`
+	Seq           int64  `json:"seq"`
 }
 
 // ReactRejected is an op that cannot apply (final, never retried): Code says why.
@@ -77,11 +74,11 @@ type ReactRejected struct {
 }
 
 // ReactAckBatchMsg answers a REACT, one per batch. IDs are the batch's client_react_ids in op order.
-// With Status OK, Msgs holds one state per message of the batch (first appearance order) and
+// With Status OK, Seqs holds one log sequence per applied op in batch order and
 // Rejected the ops that could not apply. RATE_LIMITED and RETRY decided nothing: resend the same
 // batch (RetryAfterMs for RATE_LIMITED). It is never dropped by SYNC_NEEDED.
 //
-// ServerTs (optional, additive: protocol stays v10) is the core's clock in Unix ms read after the batch's
+// ServerTs (optional) is the core's clock in Unix ms read after the batch's
 // transactions committed, on an OK batch only. It is test and observability data: a client may ignore it.
 type ReactAckBatchMsg struct {
 	Conv         int64           `json:"conv"`
@@ -89,23 +86,23 @@ type ReactAckBatchMsg struct {
 	Status       string          `json:"status"`
 	RetryAfterMs int64           `json:"retry_after_ms,omitempty"`
 	ServerTs     int64           `json:"server_ts,omitempty"`
-	Msgs         []ReactMsgState `json:"msgs,omitempty"`
+	Seqs         []ReactOpSeq    `json:"seqs,omitempty"`
 	Rejected     []ReactRejected `json:"rejected,omitempty"`
 }
 
-// ReactSignalItem is one message of a REACT_SIGNAL: its reaction_rev now, who changed it and, for a
-// long press, the effect the receiver plays once its pull applies that rev. CommitMs (optional, additive)
-// is the core's clock in Unix ms after that rev committed: (msg, rev) names the commit, CommitMs says when.
+// ReactSignalItem is one message of a REACT_SIGNAL: the highest seq that changed its reactions,
+// who changed it and, for a long press, the effect the receiver plays once its log read applies
+// that seq. CommitMs (optional) is the core's clock in Unix ms after that seq committed.
 type ReactSignalItem struct {
 	Msg      int64  `json:"msg"`
-	Rev      int64  `json:"rev"`
+	Seq      int64  `json:"seq"`
 	By       string `json:"by"`
 	Effect   string `json:"effect,omitempty"`
 	CommitMs int64  `json:"commit_ms,omitempty"`
 }
 
-// ReactSignalMsg (REACT_SIGNAL, S to C push, v10) says "these messages' reactions changed": no
-// counts, the receiver pulls them by rev over HTTP. It is not in the pts log and not stored: a
+// ReactSignalMsg (REACT_SIGNAL, S to C push, v11) says "these messages' reactions changed": no
+// counts, the receiver reads the reaction log over HTTP. It is not in the pts log and not stored: a
 // device that misses it learns the change from the next pull.
 type ReactSignalMsg struct {
 	Type string            `json:"type"`
