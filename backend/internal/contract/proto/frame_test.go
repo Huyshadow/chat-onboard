@@ -118,8 +118,8 @@ func TestTypeStringNamesFrames(t *testing.T) {
 	if ReactSignal != 33 || ReactSignal.String() != "REACT_SIGNAL" {
 		t.Fatalf("v10 react signal type moved or misnamed: %d %s", ReactSignal, ReactSignal)
 	}
-	if ProtocolVersion != 10 || MinProtocolVersion != 10 {
-		t.Fatalf("protocol %d..%d, want 10..10 (v10: no compat)", MinProtocolVersion, ProtocolVersion)
+	if ProtocolVersion != 11 || MinProtocolVersion != 11 {
+		t.Fatalf("protocol %d..%d, want 11..11", MinProtocolVersion, ProtocolVersion)
 	}
 	if got := Type(200).String(); got != "Type(200)" {
 		t.Fatalf("unknown type = %q", got)

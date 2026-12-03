@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
+	"log/slog"
 	"slices"
 
 	"github.com/huydang/backend/internal/domain/chat"
@@ -11,32 +13,41 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// msgState is what ApplyMessage holds about the locked message.
-type msgState struct {
-	exists, recalled bool
-	rev              int64
-}
-
-// ApplyMessage is one transaction for the ops of ONE message of a REACT batch (spec §4), in this
-// order:
+// ApplyMessage is one transaction for the ops of ONE message of a REACT batch (spec: the react log), in
+// this order:
 //
 //  0. Register the device (its row is react_ops' foreign key; a disabled user or revoked device is
 //     refused like a non-member, nothing written).
-//  1. Lock the message row FOR UPDATE. Two batches on one message are decided one after the other, so
-//     two devices of one user, or two members, both count and the revision moves by one per real
-//     change. Recall takes the same lock (lockRecallable), so a tap can't land on a message being
-//     recalled.
-//  2. Read what Decide needs once: membership, the members' reaction rows of the message, the
-//     published react ids. The in-memory copy follows the ops' own writes.
-//  3. Per item, in order: look up its react_ops row (a seen id replays its answer), Decide
-//     (domain/reaction), and for an applied op write message_reactions (the actor's absolute count,
-//     or no rows for a clear) and a react_ops row (applied: rev and count; rejected: code, no rev).
-//     A replay writes nothing, an id_reused is not stored, a clear with nothing to remove
-//     writes only its react_ops row (so a resend replays) and does not move the rev.
-//  4. The message's reaction_revision, once.
+//  1. Take pg_advisory_xact_lock on (user, conv, message), BEFORE anything else, so before the
+//     transaction has an xid. It is held until COMMIT and serialises only the SAME user on the SAME
+//     message, which is the one place order matters: a clear's amount is "my adds since my last clear",
+//     so my laptop's add and my phone's clear must run one after the other or the clear would miss the
+//     add and that +1 would stick forever. Other members hash to other keys and run in parallel. It goes
+//     first because a row's id is built from the xid (see insertOp) and "my adds since my last clear" is
+//     read in id order: if anything wrote before the lock, a transaction could get the lower xid but the
+//     later turn, and its rows would sort before the rows it was decided after. Taking the lock first
+//     makes xid order equal lock order for one user's ops on one message.
+//  2. Read, without locking, whether the actor is an active member and whether the message exists and
+//     is not recalled. No FOR UPDATE or FOR SHARE on the message row: a tap does not touch it, so
+//     twenty members tapping one message never wait for each other. (A recall that lands between this
+//     read and the COMMIT leaves a row on a recalled message; the rows of a recalled message stop
+//     mattering and the client hides them.)
+//  3. Read what Decide needs once: the published react ids and the actor's own held counts per emoji
+//     (adds since the last clear of it, from react_ops itself). The in-memory copy follows the ops'
+//     own writes.
+//  4. Per item, in order: look up its react_ops row (a seen id replays its answer and its seq), Decide
+//     (domain/reaction), then append ONE row to react_ops: an add (amount 1), a clear (the amount the
+//     server counted; a clear of everything is one row per emoji I hold, or one row of amount 0 when I
+//     hold none), or a rejection (a code, no seq worth returning). A row is never updated; its id, its
+//     seq in the chat's log, is txid * 4096 + its ordinal in this transaction (0, 1, 2, ... one per row
+//     written, at most reaction.MaxRowsPerTx: past that the batch is a bad request). A replay writes
+//     nothing, an id_reused is not stored.
 //
-// Nothing is written to user_updates or the outbox: reactions are off the pts log (v10). The caller
-// signals the other devices after COMMIT; a device that misses it learns from its next pull.
+// There is no message_reactions write and no messages.reaction_revision update: the server keeps no
+// totals, a client sums the rows it pulls. Nothing goes to user_updates or the outbox either
+// (reactions are off the pts log). After COMMIT the lines react.logged (one per row written) and
+// react.clear_mismatch (the client's amount hint was wrong) are logged and the caller signals the
+// other devices; a device that misses the signal learns from its next pull.
 func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serverID int64, items []reaction.Item) (reaction.MsgOutcome, error) {
 	var out reaction.MsgOutcome
 	tx, err := f.p.pgx.Begin(ctx)
@@ -45,33 +56,37 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 	}
 	defer tx.Rollback(ctx)
 
+	// First thing, before register (which writes and so takes the xid): see step 1 above.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		fmt.Sprintf("%s:%d:%d", a.User, conv, serverID)); err != nil {
+		return out, fmt.Errorf("react lock: %w", err)
+	}
+
 	switch err := register(ctx, tx, a.User, a.Device, conv); {
 	case errors.Is(err, chat.ErrUserDisabled), errors.Is(err, chat.ErrDeviceRevoked):
 		o := reaction.MsgOutcome{}
 		for _, it := range items {
-			o.Rejected = append(o.Rejected, reaction.Rejected{ClientReactID: it.ClientReactID, Code: reaction.CodeForbidden})
+			o.Ops = append(o.Ops, reaction.OpResult{ClientReactID: it.ClientReactID, Status: reaction.StatusRejected, Code: reaction.CodeForbidden})
 		}
 		return o, nil
 	case err != nil:
 		return out, err
 	}
 
-	msgs, err := lockMessages(ctx, tx, conv, []int64{serverID})
-	if err != nil {
-		return out, err
-	}
-	m := msgs[serverID]
 	var member bool
+	var kind *string
+	var recalled *bool
 	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL)`,
-		conv, a.User).Scan(&member); err != nil {
-		return out, fmt.Errorf("member: %w", err)
+		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL),
+		        m.kind, m.recalled_at IS NOT NULL
+		   FROM (SELECT 1) one LEFT JOIN messages m ON m.conv_id = $1 AND m.server_id = $3`,
+		conv, a.User, serverID).Scan(&member, &kind, &recalled); err != nil {
+		return out, fmt.Errorf("member and message: %w", err)
 	}
-	sets, err := reactionSets(ctx, tx, conv, []int64{serverID})
-	if err != nil {
-		return out, err
-	}
-	set := sets[serverID]
+	// A recall row is a message of its own but not one anybody can react to.
+	exists := kind != nil && *kind == "msg"
+	isRecalled := recalled != nil && *recalled
+
 	keys := map[string]bool{}
 	for _, it := range items {
 		if it.ReactKey != "" {
@@ -82,70 +97,86 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 	if err != nil {
 		return out, err
 	}
-
-	rev := int64(0)
-	if m != nil {
-		rev = m.rev
+	held, err := heldCounts(ctx, tx, conv, serverID, a.User)
+	if err != nil {
+		return out, err
 	}
-	touched := false
+
+	ord := 0 // the next row's ordinal in this transaction (insertOp)
+	var logged []loggedRow
+	var mismatches []clearMismatch
+	var maxSeq int64
+	effect := ""
 	for _, it := range items {
-		st := reaction.ItemState{Conv: conv, Member: member, Revision: rev}
-		if m != nil {
-			st.Exists, st.Recalled = m.exists, m.recalled
-		}
+		st := reaction.ItemState{Conv: conv, Member: member, Exists: exists, Recalled: isRecalled, ClearAmounts: held}
 		if st.Prior, err = seenReact(ctx, tx, a, it); err != nil {
 			return out, err
 		}
 		_, st.KnownReact = ids[it.ReactKey]
-		for _, r := range set {
-			if r.User == a.User {
-				st.HasReacts = true
-				if r.ReactKey == it.ReactKey {
-					st.Count, st.HasReactKey = r.Count, true
-				}
-			}
-		}
+		st.Count = held[it.ReactKey] + f.tapsBefore
 		d := reaction.Decide(st, it)
-		if d.Status == reaction.StatusRejected {
-			out.Rejected = append(out.Rejected, reaction.Rejected{ClientReactID: it.ClientReactID, Code: d.Code})
-		}
+		res := reaction.OpResult{ClientReactID: it.ClientReactID, Status: d.Status, Code: d.Code, Seq: d.Seq}
 		switch {
 		case d.Replay, d.Code == reaction.CodeIDReused:
-			// A repeated answer is already a row; a reused id belongs to the first op.
-		case d.Status == reaction.StatusOK && !d.Write:
-			// A clear with nothing to remove: OK at the same rev, no reaction row, no signal. The op is
-			// recorded all the same, so a lost-ACK resend replays and cannot clear what another device
-			// of the actor added in between.
-			if err := recordOp(ctx, tx, a, conv, it, d); err != nil {
+			// A repeated answer is already a row (its seq is Decide's); a reused id belongs to the first op.
+		case d.Status == reaction.StatusRejected:
+			if _, err := insertOp(ctx, tx, a, conv, it, it.ClientReactID, it.ReactKey, d, 0, &ord); err != nil {
 				return out, err
 			}
-		case d.Write:
-			if set, err = writeTap(ctx, tx, a, conv, it, d, ids[it.ReactKey], set); err != nil {
+		case it.Op == reaction.OpAdd:
+			if res.Seq, err = insertOp(ctx, tx, a, conv, it, it.ClientReactID, it.ReactKey, d, 1, &ord); err != nil {
 				return out, err
 			}
-			rev, touched = d.Rev, true
-			out.Changed = true
-			if it.Op == reaction.OpAdd {
-				out.Effect = it.Effect
-			}
-			if err := recordOp(ctx, tx, a, conv, it, d); err != nil {
-				return out, err
-			}
+			held[it.ReactKey]++
+			effect = it.Effect
+			maxSeq = max(maxSeq, res.Seq)
+			logged = append(logged, loggedRow{res.Seq, "add", it.ReactKey, 1})
 		default:
-			if err := recordOp(ctx, tx, a, conv, it, d); err != nil {
-				return out, err
+			// A clear. The amount is the server's count, whatever the client hinted.
+			if it.Amount != 0 && it.Amount != d.Amount {
+				mismatches = append(mismatches, clearMismatch{it.ClientReactID, it.Amount, d.Amount})
+			}
+			cleared := []string{it.ReactKey} // one emoji, or:
+			if it.ReactKey == "" {
+				cleared = cleared[:0]
+				for k := range held {
+					if held[k] > 0 {
+						cleared = append(cleared, k)
+					}
+				}
+				slices.Sort(cleared)
+			}
+			if len(cleared) == 0 {
+				cleared = []string{it.ReactKey} // nothing held: one row of amount 0 keeps the op's id
+			}
+			// One row per emoji. client_react_id is the op's primary key, so the rows before the last take
+			// a derived id and the LAST one keeps the op's own id: it is inserted last, its seq is the op's
+			// highest, and a replay of the op finds it.
+			for i, k := range cleared {
+				amt := held[k]
+				if it.ReactKey != "" {
+					amt = d.Amount
+				}
+				id := it.ClientReactID
+				if i < len(cleared)-1 {
+					id += "#" + k
+				}
+				seq, err := insertOp(ctx, tx, a, conv, it, id, k, d, amt, &ord)
+				if err != nil {
+					return out, err
+				}
+				res.Seq = seq
+				if amt > 0 {
+					maxSeq = max(maxSeq, seq)
+				}
+				logged = append(logged, loggedRow{seq, "clear", k, amt})
+				delete(held, k)
 			}
 		}
+		out.Ops = append(out.Ops, res)
 	}
-	if touched {
-		if _, err := tx.Exec(ctx, `UPDATE messages SET reaction_revision = $3 WHERE conv_id = $1 AND server_id = $2`,
-			conv, serverID, rev); err != nil {
-			return out, fmt.Errorf("react revision: %w", err)
-		}
-	}
-	if member && m != nil && m.exists && !m.recalled {
-		st := stateOf(serverID, rev, set, a.User)
-		out.State = &st
+	if maxSeq > 0 {
+		out.Signal = &chat.ReactSignalItem{Msg: serverID, Seq: maxSeq, By: a.User, Effect: effect}
 	}
 	if f.beforeCommit != nil {
 		if err := f.beforeCommit(ctx, tx); err != nil {
@@ -155,69 +186,59 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 	if err := tx.Commit(ctx); err != nil {
 		return reaction.MsgOutcome{}, err
 	}
+	// Logged after the commit, so a rolled back message leaves no line. Keys fixed: Loki queries parse them.
+	// Debug, not info: it is one line per tap, and a hot message would make the log the cost.
+	for _, r := range logged {
+		slog.DebugContext(ctx, "react.logged", "conv", conv, "msg", serverID, "seq", r.seq, "op", r.op, "amount", r.amount, "user", a.User)
+	}
+	for _, m := range mismatches {
+		slog.WarnContext(ctx, "react.clear_mismatch", "conv", conv, "msg", serverID, "id", m.id, "hint", m.hint, "computed", m.computed, "user", a.User)
+	}
 	return out, nil
 }
 
-// stateOf folds a message's reaction rows into its wire state: the total count per emoji over every
-// member, the emojis user has on it, sorted, and user's own taps per emoji. All are non-nil.
-func stateOf(serverID, rev int64, set []chat.Reaction, user string) reaction.MsgState {
-	st := reaction.MsgState{Msg: serverID, Rev: rev, Counts: map[string]int{}, Mine: []string{}, MineCounts: map[string]int{}}
-	for _, r := range set {
-		st.Counts[r.ReactKey] += int(r.Count)
-		if r.User == user {
-			st.Mine = append(st.Mine, r.ReactKey)
-			st.MineCounts[r.ReactKey] = int(r.Count)
-		}
-	}
-	slices.Sort(st.Mine)
-	return st
+// loggedRow is a row ApplyMessage appended, for the react.logged line after COMMIT.
+type loggedRow struct {
+	seq    int64
+	op     string
+	key    string
+	amount int64
 }
 
-// MsgStates implements appreaction.FrameStore: the state (rev, counts, mine) of conv's messages ids
-// for user. A message user cannot see is left out: user is not an active member, the message does
-// not exist, or it is a recall row or recalled.
-func (f *Frames) MsgStates(ctx context.Context, user string, conv int64, ids []int64) ([]reaction.MsgState, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var member bool
-	if err := f.p.pgx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = $1 AND user_id = $2 AND left_at IS NULL)`,
-		conv, user).Scan(&member); err != nil {
-		return nil, fmt.Errorf("member: %w", err)
-	}
-	if !member {
-		return nil, nil
-	}
-	rows, err := f.p.pgx.Query(ctx,
-		`SELECT server_id, reaction_revision FROM messages
-		  WHERE conv_id = $1 AND server_id = ANY ($2) AND kind = 'msg' AND recalled_at IS NULL ORDER BY server_id`, conv, ids)
+// clearMismatch is a clear whose client hint differs from the amount the server counted.
+type clearMismatch struct {
+	id             string
+	hint, computed int64
+}
+
+// heldCounts is, per react key, how many taps of it user holds on the message: their ok adds since their
+// last ok clear of that key (a clear row with no key, written by an older server for "everything", counts
+// as a clear of every key). It reads react_ops through react_ops_user_msg (conv, message, user, id) and
+// is only correct under the user's advisory lock on the message.
+func heldCounts(ctx context.Context, tx pgx.Tx, conv, sid int64, user string) (map[string]int64, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT a.react_key, count(*) FROM react_ops a
+		  WHERE a.conv_id = $1 AND a.server_id = $2 AND a.user_id = $3
+		    AND a.op = 'add' AND a.status = 'ok' AND a.react_key IS NOT NULL
+		    AND a.id > COALESCE((SELECT max(c.id) FROM react_ops c
+		                          WHERE c.conv_id = $1 AND c.server_id = $2 AND c.user_id = $3
+		                            AND c.op = 'clear' AND c.status = 'ok'
+		                            AND (c.react_key = a.react_key OR c.react_key IS NULL)), 0)
+		  GROUP BY a.react_key`, conv, sid, user)
 	if err != nil {
-		return nil, fmt.Errorf("msg states: %w", err)
+		return nil, fmt.Errorf("held counts: %w", err)
 	}
-	revs := map[int64]int64{}
-	var visible []int64
+	defer rows.Close()
+	out := map[string]int64{}
 	for rows.Next() {
-		var sid, rev int64
-		if err := rows.Scan(&sid, &rev); err != nil {
-			rows.Close()
+		var k string
+		var n int64
+		if err := rows.Scan(&k, &n); err != nil {
 			return nil, err
 		}
-		revs[sid] = rev
-		visible = append(visible, sid)
+		out[k] = n
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sets, err := reactionSets(ctx, f.p.pgx, conv, visible)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]reaction.MsgState, 0, len(visible))
-	for _, sid := range visible {
-		out = append(out, stateOf(sid, revs[sid], sets[sid], user))
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // Priors implements appreaction.FrameStore: the react_ops rows of the actor's ids, in one query.
@@ -227,7 +248,7 @@ func (f *Frames) Priors(ctx context.Context, a reaction.Actor, ids []string) (ma
 		return out, nil
 	}
 	rows, err := f.p.pgx.Query(ctx,
-		`SELECT client_react_id, conv_id, server_id, COALESCE(react_key, ''), op, status, COALESCE(code, ''), COALESCE(rev, 0), COALESCE(count, 0)
+		`SELECT client_react_id, conv_id, server_id, COALESCE(react_key, ''), op, status, COALESCE(code, ''), COALESCE(id, 0), COALESCE(count, 0)
 		   FROM react_ops WHERE user_id = $1 AND device_id = $2 AND client_react_id = ANY ($3)`,
 		a.User, a.Device, ids)
 	if err != nil {
@@ -237,7 +258,7 @@ func (f *Frames) Priors(ctx context.Context, a reaction.Actor, ids []string) (ma
 	for rows.Next() {
 		var p reaction.Prior
 		var id, op, status string
-		if err := rows.Scan(&id, &p.Conv, &p.Item.ServerID, &p.Item.ReactKey, &op, &status, &p.Code, &p.Rev, &p.Count); err != nil {
+		if err := rows.Scan(&id, &p.Conv, &p.Item.ServerID, &p.Item.ReactKey, &op, &status, &p.Code, &p.Seq, &p.Count); err != nil {
 			return nil, err
 		}
 		p.Item.ClientReactID, p.Status = id, reaction.Status(status)
@@ -253,52 +274,6 @@ func opOf(op string) reaction.OpKind {
 		return reaction.OpClear
 	}
 	return reaction.OpAdd
-}
-
-// lockMessages locks conv's messages sids (sorted) FOR UPDATE and reads their state. A missing
-// server_id is simply absent from the map.
-func lockMessages(ctx context.Context, tx pgx.Tx, conv int64, sids []int64) (map[int64]*msgState, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT server_id, kind, recalled_at IS NOT NULL, reaction_revision FROM messages
-		  WHERE conv_id = $1 AND server_id = ANY ($2) ORDER BY server_id FOR UPDATE`, conv, sids)
-	if err != nil {
-		return nil, fmt.Errorf("lock messages: %w", err)
-	}
-	defer rows.Close()
-	out := map[int64]*msgState{}
-	for rows.Next() {
-		var sid int64
-		var kind string
-		m := &msgState{}
-		if err := rows.Scan(&sid, &kind, &m.recalled, &m.rev); err != nil {
-			return nil, err
-		}
-		// A recall row is a message of its own but not one anybody can react to.
-		m.exists = kind == "msg"
-		out[sid] = m
-	}
-	return out, rows.Err()
-}
-
-// reactionSets reads every member's reaction rows of the messages, sorted by (user, react).
-func reactionSets(ctx context.Context, tx querier, conv int64, sids []int64) (map[int64][]chat.Reaction, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT message_seq, user_id, react_key, count FROM message_reactions
-		  WHERE conv_id = $1 AND message_seq = ANY ($2) ORDER BY message_seq, user_id, react_key`, conv, sids)
-	if err != nil {
-		return nil, fmt.Errorf("reaction sets: %w", err)
-	}
-	defer rows.Close()
-	out := map[int64][]chat.Reaction{}
-	for rows.Next() {
-		var sid int64
-		var r chat.Reaction
-		if err := rows.Scan(&sid, &r.User, &r.ReactKey, &r.Count); err != nil {
-			return nil, err
-		}
-		out[sid] = append(out[sid], r)
-	}
-	return out, rows.Err()
 }
 
 // publishedReactIDs maps each of keys that is in the published catalogue to its react_id.
@@ -331,9 +306,9 @@ func seenReact(ctx context.Context, tx pgx.Tx, a reaction.Actor, it reaction.Ite
 	var p reaction.Prior
 	var op, status string
 	err := tx.QueryRow(ctx,
-		`SELECT conv_id, server_id, COALESCE(react_key, ''), op, status, COALESCE(code, ''), COALESCE(rev, 0), COALESCE(count, 0)
+		`SELECT conv_id, server_id, COALESCE(react_key, ''), op, status, COALESCE(code, ''), COALESCE(id, 0), COALESCE(count, 0)
 		   FROM react_ops WHERE user_id = $1 AND device_id = $2 AND client_react_id = $3`,
-		a.User, a.Device, it.ClientReactID).Scan(&p.Conv, &p.Item.ServerID, &p.Item.ReactKey, &op, &status, &p.Code, &p.Rev, &p.Count)
+		a.User, a.Device, it.ClientReactID).Scan(&p.Conv, &p.Item.ServerID, &p.Item.ReactKey, &op, &status, &p.Code, &p.Seq, &p.Count)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -345,76 +320,45 @@ func seenReact(ctx context.Context, tx pgx.Tx, a reaction.Actor, it reaction.Ite
 	return &p, nil
 }
 
-// writeTap stores an APPLIED tap: the actor's absolute count of the react (an add) or none of
-// their rows (a clear), and returns the message's new full set.
-func writeTap(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it reaction.Item, d reaction.Decision,
-	reactID string, set []chat.Reaction) ([]chat.Reaction, error) {
-	if it.Op == reaction.OpClear {
-		// ReactKey set: that emoji only; empty: everything of mine on the message.
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM message_reactions WHERE conv_id = $1 AND message_seq = $2 AND user_id = $3
-			    AND ($4 = '' OR react_key = $4)`,
-			conv, it.ServerID, a.User, it.ReactKey); err != nil {
-			return nil, fmt.Errorf("react row: %w", err)
-		}
-		return slices.DeleteFunc(set, func(r chat.Reaction) bool {
-			return r.User == a.User && (it.ReactKey == "" || r.ReactKey == it.ReactKey)
-		}), nil
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
-		 VALUES ($1, $2, $3, $4, $5, $6)
-		 ON CONFLICT (conv_id, message_seq, user_id, react_key) DO UPDATE
-		    SET react_id = EXCLUDED.react_id, count = EXCLUDED.count, updated_at = now()`,
-		conv, it.ServerID, a.User, it.ReactKey, reactID, d.Count); err != nil {
-		return nil, fmt.Errorf("react row: %w", err)
-	}
-	row := chat.Reaction{User: a.User, ReactKey: it.ReactKey, Count: d.Count}
-	i, found := slices.BinarySearchFunc(set, row, func(x, y chat.Reaction) int {
-		if c := cmpString(x.User, y.User); c != 0 {
-			return c
-		}
-		return cmpString(x.ReactKey, y.ReactKey)
-	})
-	if found {
-		set[i] = row
-	} else {
-		set = slices.Insert(set, i, row)
-	}
-	return set, nil
-}
+// opIDExpr is the SQL of a new react_ops row's id before its ordinal is added: the writing transaction's
+// xid times 4096. xid8 is 64 bits (epoch << 32 | xid); the text round trip is how Postgres converts it to
+// bigint. The product stays below 2^53 (so a JavaScript client can hold a seq exactly) while the xid is below
+// 2^41, about 2.2 trillion transactions.
+const opIDExpr = `pg_current_xact_id()::text::bigint * 4096`
 
-func cmpString(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
+// insertOp appends one row to react_ops and returns its id (the seq). id is the row's client_react_id (the
+// op's own, or derived for the extra rows of a clear of everything), key its emoji (NULL when empty),
+// amount the add's 1 or the clear's count. A rejected decision stores its code and no amount. rev stays
+// NULL: log rows have no per-message revision. The effect is not stored (it only rides on the signal).
+//
+// The row's id is not the sequence's: it is opIDExpr + *ord, the xid and the row's ordinal in the
+// transaction, and *ord goes up by one. Why: a reader of the log moves a cursor past what it has read and
+// relies on "a row that shows up later has a higher seq than everything already returned". With a sequence
+// a transaction can take ids 51..62 while another with a HIGHER xid takes 55; the first commits, the reader
+// returns 51..62, and 55 is passed for good. With the xid in the id, seq order is xid order, and the
+// reader's txid horizon (Log) is then exact. 4096 ordinals per transaction is the cap
+// (reaction.MaxRowsPerTx); the column's sequence default stays only for rows written before this.
+func insertOp(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it reaction.Item, id, key string, d reaction.Decision, amount int64, ord *int) (int64, error) {
+	if *ord >= reaction.MaxRowsPerTx {
+		return 0, fmt.Errorf("react op: more than %d rows in one transaction: %w", reaction.MaxRowsPerTx, appreaction.ErrBadRequest)
 	}
-	return 0
-}
-
-// recordOp writes the item's react_ops row: an applied tap with its rev and the actor's count after
-// it, an empty clear OK at rev 0, a rejected one with its code and no rev. react_key is NULL for a clear of everything. The
-// effect is not stored (it only rides on the REACT_SIGNAL).
-func recordOp(ctx context.Context, tx pgx.Tx, a reaction.Actor, conv int64, it reaction.Item, d reaction.Decision) error {
-	var key, code, rev, count any
-	if it.ReactKey != "" {
-		key = it.ReactKey
+	n := *ord
+	*ord++
+	var k, code, count any
+	if key != "" {
+		k = key
 	}
 	if d.Status == reaction.StatusOK {
-		rev, count = d.Rev, d.Count
-		if !d.Write {
-			rev = int64(0) // an empty clear has no revision of its own (migration 003): a replay answers the current state
-		}
+		count = amount
 	} else {
 		code = d.Code
 	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, rev, react_key, op, status, code, count)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		a.User, a.Device, it.ClientReactID, conv, it.ServerID, rev, key, it.Op.String(), string(d.Status), code, count); err != nil {
-		return fmt.Errorf("react op: %w", err)
+	var seq int64
+	if err := tx.QueryRow(ctx,
+		`INSERT INTO react_ops (id, user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, code, count)
+		 VALUES (`+opIDExpr+` + $11::bigint, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+		a.User, a.Device, id, conv, it.ServerID, k, it.Op.String(), string(d.Status), code, count, n).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("react op: %w", err)
 	}
-	return nil
+	return seq, nil
 }

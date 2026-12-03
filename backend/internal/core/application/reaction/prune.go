@@ -20,9 +20,11 @@ type ReactLogPruner interface {
 	PruneReactLog(ctx context.Context, before time.Time, limit int) (int64, error)
 }
 
-// ReactLogPrune is the react log retention job (spec §4): react_ops rows older than
-// reaction.LogRetention (7 days) are deleted. Every core runs one; two at once only delete the same rows
-// twice, which is harmless.
+// ReactLogPrune is the react log retention job: react_ops rows older than
+// reaction.LogRetention (7 days) are deleted, the old end of every chat's log (the log read answers a
+// cursor older than what is left with RESYNC_REQUIRED). Each run that deleted rows logs
+// react_log.retention. Every core runs one; two at once only delete the same rows twice, which is
+// harmless.
 type ReactLogPrune struct {
 	log ReactLogPruner
 	now func() time.Time
@@ -42,7 +44,7 @@ func (p *ReactLogPrune) Run(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("react log prune failed", "pruned", n, "err", err)
 		} else if n > 0 {
-			slog.Info("react log pruned", "count", n, "retention", reaction.LogRetention)
+			slog.Info("react_log.retention", "pruned", n, "retention", reaction.LogRetention)
 		}
 		select {
 		case <-ctx.Done():

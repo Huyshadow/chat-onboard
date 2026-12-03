@@ -1,7 +1,10 @@
 package reaction
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,5 +38,34 @@ func TestReactLogPruneCutoffAndBatches(t *testing.T) {
 	}
 	if reaction.LogRetention != 7*24*time.Hour || PruneBatch != 5000 || PruneEvery != time.Hour {
 		t.Fatalf("knobs: %v %d %v", reaction.LogRetention, PruneBatch, PruneEvery)
+	}
+}
+
+// TestReactLogPruneLogsRetention: a run that deleted rows leaves one react_log.retention line with the
+// count and the retention; a run that deleted nothing is silent.
+func TestReactLogPruneLogsRetention(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	run := func(batches ...int64) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			NewReactLogPrune(&fakePrune{batches: batches}, time.Now).Run(ctx)
+			close(done)
+		}()
+		time.Sleep(50 * time.Millisecond) // Run prunes once at start, then waits an hour
+		cancel()
+		<-done
+	}
+	run(0)
+	if buf.Len() != 0 {
+		t.Fatalf("a run that deleted nothing wrote:\n%s", buf.String())
+	}
+	run(17)
+	if out := buf.String(); !strings.Contains(out, "msg=react_log.retention") || !strings.Contains(out, "pruned=17") || !strings.Contains(out, "retention=168h0m0s") {
+		t.Fatalf("react_log.retention line missing or wrong:\n%s", out)
 	}
 }

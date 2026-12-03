@@ -9,16 +9,21 @@ import (
 
 var _ appreaction.FrameStore = (*Frames)(nil)
 
-// Frames is the react store: each member's count per react in message_reactions, the message's
-// revision in messages.reaction_revision, every decided op a row of react_ops. Schema: the MR-1
-// and v1/4 sections of migrations/001_init.sql. (The name is from the shared-frame design it
-// replaced.)
+// Frames is the react store: an append-only log. Every decided op is one row of react_ops (its id is
+// the seq of the chat's log: txid * 4096 + the row's ordinal in its transaction, see insertOp; migration
+// 004); a tap is an INSERT, with no lock on the message row and no totals written (message_reactions and messages.reaction_revision are no longer written by REACT; the
+// history still reads them until it is rewritten). Schema: the v1/4 section of migrations/001_init.sql
+// and migrations/004_react_log.sql. (The name is from the shared-frame design it replaced.)
 type Frames struct {
 	p *Pool
 
 	// beforeCommit, when set (tests only), runs before COMMIT; an error from it rolls the message's
 	// transaction back (TestApplyMessageOneTx).
 	beforeCommit func(context.Context, pgx.Tx) error
+
+	// tapsBefore (tests only) is added to an actor's held count in the TapCap check, so the rule can be
+	// exercised without inserting 2^31 rows (TestTapCapStillRejects).
+	tapsBefore int64
 }
 
 // NewFrames returns the react store over p.

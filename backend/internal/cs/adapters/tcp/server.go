@@ -202,7 +202,7 @@ func (s *Server) deliver(env proto.Envelope) {
 		return
 	}
 	if env.Signal != nil {
-		// A REACT_SIGNAL (v10): no pts, not in the log. The throttle decides when it leaves.
+		// A REACT_SIGNAL (v11): no pts, not in the log. The throttle decides when it leaves.
 		for _, t := range env.Targets {
 			if sess := s.lookup(t.User, t.Device); sess != nil {
 				s.signals.offer(sess, *env.Signal, env.Members)
@@ -453,7 +453,7 @@ func (s *Server) dispatch(ctx context.Context, sess *session, typ proto.Type, bo
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v8"})
 	case proto.ReactRead, proto.ReactSignal:
 		// REACT_READ is reserved since v10 (the cross-device reaction read is gone); REACT_SIGNAL is S to C only.
-		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " is not a client frame in protocol v10"})
+		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " is not a client frame in protocol v11"})
 	case proto.Reacts, proto.ReactsResult:
 		// Reserved numbers since v9 (v1/5): the catalogue is HTTP only.
 		sess.enqueue(proto.Error, proto.ErrorMsg{Code: proto.CodeBadRequest, Message: typ.String() + " was removed in protocol v9"})
@@ -614,8 +614,8 @@ func (s *Server) sendBatch(ctx context.Context, sess *session, body []byte) {
 	metrics.AckLatency.Observe(time.Since(start)) // ZL-M7 A13: the SLI `chat slo` reads
 }
 
-// reactBatch relays one REACT (v10, spec §3) to a core and answers with a REACT_ACK_BATCH, always. There
-// is no cap on the ops of a batch (the frame size limit bounds it). Before any core call it spends the
+// reactBatch relays one REACT (v11) to a core and answers with a REACT_ACK_BATCH, always. The CS
+// bounds the batch by frame size; the core limits log rows per message. Before any core call it spends the
 // batch's ops from the device's react bucket, then from the account's react window (Ruling R3). When
 // either is over, the batch is NOT answered here: it is forwarded to the core with over_budget_ms set,
 // and the core answers RATE_LIMITED unless every op is already known (a resend of an applied batch whose

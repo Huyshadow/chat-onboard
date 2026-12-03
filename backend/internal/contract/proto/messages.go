@@ -21,14 +21,14 @@ package proto
 // `react` field and writes a `react_read` update to MY log only; REACTS and REACTS_RESULT are
 // reserved (the catalogue is HTTP).
 // v10 (react SIGNAL + pull, 1 Dec 2026): reactions leave the pts log. REACT {conv, ops} is answered by
-// REACT_ACK_BATCH {conv, ids, status, msgs: {msg, rev, counts, mine}}; every other device gets a
-// REACT_SIGNAL (33) and pulls the counts by reaction_rev (POST /reacts/pull). REACT_READ (32), the
-// `react` and `react_read` update kinds and READ_ACK's `react` field are gone.
-const ProtocolVersion = 10
+// REACT_ACK_BATCH with per-message counts. Other devices get REACT_SIGNAL (33) and fetch counts over
+// HTTP. REACT_READ (32), the react and react_read update kinds and READ_ACK's react field are gone.
+// v11 (react log): a REACT clear can carry an amount hint, REACT_ACK_BATCH carries seqs per applied
+// op, and REACT_SIGNAL carries the latest changed seq per message. Clients fold GET /reacts/log rows.
+const ProtocolVersion = 11
 
-// MinProtocolVersion is the oldest version the CS still accepts. v8 removed the react op frames
-// v9 the catalogue frames and v10 the react update kinds (no compat), so the CS speaks v10 only.
-const MinProtocolVersion = 10
+// MinProtocolVersion is the oldest version the CS accepts. The CS speaks v11 only.
+const MinProtocolVersion = ProtocolVersion
 
 // Receipt limits (v1/3; shared/limits.ts has the same numbers). A client debounces READ 300 ms
 // per chat and batches DELIVERED every 150 ms (Zalo's delivered queue), at most 50 chats per

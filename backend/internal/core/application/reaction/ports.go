@@ -6,29 +6,28 @@ package reaction
 
 import (
 	"context"
-	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
 )
 
-// FrameStore keeps each member's react counts and the log of ops. Postgres satisfies it
-// (core/adapters/postgres frames.go). (The name is from the shared-frame design it replaced.)
+// FrameStore keeps the log of react ops. Postgres satisfies it (core/adapters/postgres frames.go). (The
+// name is from the shared-frame design it replaced.)
 type FrameStore interface {
 	// Priors returns what the actor's earlier ops with these client_react_ids were answered (their
-	// react_ops rows), keyed by id. An id never seen is absent.
+	// react_ops rows, with the row's id as Seq), keyed by id. An id never seen is absent.
 	Priors(ctx context.Context, a reaction.Actor, ids []string) (map[string]reaction.Prior, error)
-	// ApplyMessage decides and writes the ops of ONE message in ONE transaction: it locks the message
-	// row FOR UPDATE, decides the items in order (a seen id replays its answer), writes the counts, one
-	// react_ops row per decided op and the message's new reaction_revision (+1 per real change), and
-	// nothing else: no pts-log row, no outbox row. A failure rolls the message back.
+	// ApplyMessage decides and writes the ops of ONE message in ONE transaction: it takes no lock on
+	// the message row, serialises only the actor's own ops on the message (an advisory lock), decides
+	// the items in order (a seen id replays its answer and seq) and appends one react_ops row per
+	// op (a clear of everything: one per emoji held), and nothing else: no counts, no revision, no
+	// pts-log row, no outbox row. A failure rolls the message back.
 	ApplyMessage(ctx context.Context, a reaction.Actor, conv, serverID int64, items []reaction.Item) (reaction.MsgOutcome, error)
-	// MsgStates returns the current state (rev, counts, mine) of conv's messages ids for user, in one
-	// read. A message user cannot see (user not an active member, no such message, recalled) is left out.
-	MsgStates(ctx context.Context, user string, conv int64, ids []int64) ([]reaction.MsgState, error)
-	// Pull answers POST /reacts/pull for user, all chats in one read-only transaction (see postgres
-	// Frames.Pull). now is the server time of the call (synced_at); it bounds how old a delta may be.
-	Pull(ctx context.Context, user string, now time.Time, req reaction.PullRequest) ([]reaction.PulledChat, error)
+	// Log answers GET /reacts/log for user: the rows of conv's react log after since (an react_ops id), at
+	// most limit, in id order, as of one snapshot and without any row an older open transaction could still
+	// be passed by (see postgres Frames.Log). Not a member is a LogStatusForbidden page; a since older
+	// than the log keeps is LogStatusResync.
+	Log(ctx context.Context, user string, conv, since int64, limit int) (reaction.LogPage, error)
 	// IsMember: is user an active member of conv?
 	IsMember(ctx context.Context, conv int64, user string) (bool, error)
 	// MemberCount is how many active members conv has (the CS throttles a big group's signals).
@@ -58,7 +57,7 @@ type React struct {
 
 // ReactScheduler starts the REACT_SIGNAL fan-out of a committed batch (v10). Like chat's
 // DeliveryScheduler it must not tie delivery to the caller's context. A signal is best-effort and
-// has no outbox row: a device that misses it learns the change from its next pull.
+// has no outbox row: a device that misses it learns the change from its next log read.
 type ReactScheduler interface {
 	// ScheduleReactSignal tells every device of every member of conv (members is how many there are,
 	// for the CS's throttle) except the device of except, which has the counts in its ACK.

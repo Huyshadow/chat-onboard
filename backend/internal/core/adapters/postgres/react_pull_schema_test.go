@@ -96,9 +96,106 @@ func TestReactEmptyClearSchema(t *testing.T) {
 	if err := insert("e", -1); !errors.As(err, &pe) || pe.Code != "23514" {
 		t.Fatalf("rev -1: err = %v, want a check violation", err)
 	}
+	// This database stopped at 003; bring it to the latest schema first (004 adds columns and
+	// indexes), so the snapshot below compares two runs of the SAME, complete schema.
+	mustExec(t, conn, migrations.SQL)
 	before := constraintSnapshot(t, conn)
 	mustExec(t, conn, migrations.SQL)
 	if after := constraintSnapshot(t, conn); after != before {
 		t.Fatalf("second migration run changed the schema:\n--- before\n%s\n--- after\n%s", before, after)
+	}
+}
+
+// TestMigration004Idempotent: migration 004 gives react_ops the log's order (id, a global sequence
+// that is ordered inside one chat) and the transaction id the pull reads by (txid), plus the two
+// indexes the log reads use. Running the whole schema twice changes nothing.
+func TestMigration004Idempotent(t *testing.T) {
+	ctx := context.Background()
+	conn := applyIn(t, schemaFor(t), migrations.SQL)
+
+	for _, col := range []string{"id", "txid"} {
+		var n int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = 'react_ops' AND column_name = $1`, col).Scan(&n); err != nil || n != 1 {
+			t.Errorf("react_ops.%s columns = %d (err %v), want 1", col, n, err)
+		}
+	}
+	for name, cols := range map[string]string{
+		"react_ops_conv_id":  "(conv_id, id)",
+		"react_ops_user_msg": "(conv_id, server_id, user_id, id)",
+	} {
+		var n int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_indexes
+			WHERE schemaname = current_schema() AND tablename = 'react_ops' AND indexname = $1
+			  AND indexdef LIKE '%' || $2`, name, cols).Scan(&n); err != nil || n != 1 {
+			t.Errorf("index %s on %s = %d (err %v), want 1", name, cols, n, err)
+		}
+	}
+
+	before := constraintSnapshot(t, conn)
+	mustExec(t, conn, migrations.SQL)
+	if after := constraintSnapshot(t, conn); after != before {
+		t.Fatalf("second migration run changed the schema:\n--- before\n%s\n--- after\n%s", before, after)
+	}
+}
+
+// TestMigration004Upgrade: a database that stopped at 003 and already holds ops upgrades. Old rows
+// get ids in created_at order (not insert order), new rows continue after them, id is NOT NULL and
+// UNIQUE, an ok row without a rev is accepted (the log's shape), and the rev rules that still
+// matter to the old write path (rev >= 0, a real rev unique per message) are untouched.
+func TestMigration004Upgrade(t *testing.T) {
+	ctx := context.Background()
+	conn := applyIn(t, schemaFor(t), migrations.Init, migrations.ReactPull, migrations.ReactEmptyClear)
+	mustExec(t, conn, `INSERT INTO users (user_id, display_name) VALUES ('u', 'u') ON CONFLICT DO NOTHING`)
+	mustExec(t, conn, `INSERT INTO devices (user_id, device_id) VALUES ('u', 'd') ON CONFLICT DO NOTHING`)
+	// Inserted newest first, so physical order is the reverse of time order.
+	mustExec(t, conn, `INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, rev, react_key, op, status, created_at) VALUES
+		('u', 'd', 'c', 1, 5, 3, 'x', 'add', 'ok', now() - interval '1 minute'),
+		('u', 'd', 'b', 1, 5, 2, 'x', 'add', 'ok', now() - interval '2 minutes'),
+		('u', 'd', 'a', 1, 5, 1, 'x', 'add', 'ok', now() - interval '3 minutes')`)
+
+	mustExec(t, conn, migrations.ReactLog)
+
+	var order string
+	if err := conn.QueryRow(ctx, `SELECT string_agg(client_react_id || id::text, ',' ORDER BY id) FROM react_ops`).Scan(&order); err != nil || order != "a1,b2,c3" {
+		t.Errorf("backfilled ids = %q (err %v), want a1,b2,c3 (created_at order)", order, err)
+	}
+
+	insert := func(id string, rev any, status string) error {
+		_, err := conn.Exec(ctx,
+			`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, rev, react_key, op, status)
+			 VALUES ('u', 'd', $1, 1, 5, $2, 'x', 'add', $3)`, id, rev, status)
+		return err
+	}
+	// The log writes an ok row with no rev: 001's (status = ok) = (rev IS NOT NULL) is gone.
+	if err := insert("d", nil, "ok"); err != nil {
+		t.Fatalf("ok row with rev NULL after 004: %v", err)
+	}
+	if err := insert("e", nil, "ok"); err != nil {
+		t.Fatalf("a second ok row with rev NULL on the same message: %v", err)
+	}
+	var next, nullTx int
+	if err := conn.QueryRow(ctx, `SELECT id FROM react_ops WHERE client_react_id = 'd'`).Scan(&next); err != nil || next != 4 {
+		t.Errorf("first new id = %d (err %v), want 4 (the sequence continues after the backfill)", next, err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM react_ops WHERE txid IS NULL`).Scan(&nullTx); err != nil || nullTx != 0 {
+		t.Errorf("rows without txid = %d (err %v), want 0", nullTx, err)
+	}
+
+	var pe *pgconn.PgError
+	if err := insert("f", 3, "ok"); !errors.As(err, &pe) || pe.Code != "23505" {
+		t.Errorf("a repeated real rev: err = %v, want a unique violation (react_ops_rev_unique kept)", err)
+	}
+	if err := insert("h", 9, "rejected"); !errors.As(err, &pe) || pe.Code != "23514" {
+		t.Errorf("a rejected row with a rev: err = %v, want a check violation (react_ops_rejected_no_rev)", err)
+	}
+	if err := insert("g", -1, "ok"); !errors.As(err, &pe) || pe.Code != "23514" {
+		t.Errorf("rev -1: err = %v, want a check violation (rev >= 0 kept)", err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE react_ops SET id = 1 WHERE client_react_id = 'b'`); !errors.As(err, &pe) || pe.Code != "23505" {
+		t.Errorf("a duplicate id: err = %v, want a unique violation", err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE react_ops SET id = NULL WHERE client_react_id = 'b'`); !errors.As(err, &pe) || pe.Code != "23502" {
+		t.Errorf("a NULL id: err = %v, want a not-null violation", err)
 	}
 }

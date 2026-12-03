@@ -17,7 +17,7 @@ func TestSignalTargetsAllMemberDevicesButSender(t *testing.T) {
 	pub := &fakePublisher{}
 	rc := &fakeRecipients{}
 	f := NewFanout(fakeMembers{"alice", "bob", "carol"}, rc, pub)
-	items := []chat.ReactSignalItem{{Msg: 3, Rev: 5, By: "alice", Effect: "big"}}
+	items := []chat.ReactSignalItem{{Msg: 3, Seq: 5, By: "alice", Effect: "big"}}
 	if err := f.DeliverReactSignal(context.Background(), 7, 3, reaction.Actor{User: "alice", Device: "phone"}, items); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestSignalTargetsAllMemberDevicesButSender(t *testing.T) {
 func TestSignalNobodyElseOnline(t *testing.T) {
 	pub := &fakePublisher{}
 	f := NewFanout(fakeMembers{"bob"}, &onlyPhone{}, pub)
-	if err := f.DeliverReactSignal(context.Background(), 7, 1, reaction.Actor{User: "alice", Device: "phone"}, []chat.ReactSignalItem{{Msg: 1, Rev: 1}}); err != nil {
+	if err := f.DeliverReactSignal(context.Background(), 7, 1, reaction.Actor{User: "alice", Device: "phone"}, []chat.ReactSignalItem{{Msg: 1, Seq: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	if pub.byNode != nil {

@@ -64,7 +64,9 @@ func newReactCore(t *testing.T) *reactCore {
 		if in.OverBudgetMs > 0 && !known {
 			out.Status, out.RetryAfterMs = proto.ReactStatusRateLimited, in.OverBudgetMs
 		} else {
-			out.Msgs = []proto.ReactMsgState{{Msg: 1, Rev: 1, Counts: map[string]int{"heart": 1}, Mine: []string{"heart"}}}
+			for i, op := range in.Ops {
+				out.Seqs = append(out.Seqs, proto.ReactOpSeq{ClientReactID: op.ClientReactID, Seq: int64(i + 1)})
+			}
 		}
 		json.NewEncoder(w).Encode(out)
 	}))
@@ -78,16 +80,16 @@ func (rc *reactCore) seen() []proto.ReactBatchMsg {
 	return append([]proto.ReactBatchMsg(nil), rc.batches...)
 }
 
-// TestReactBatchNoCap (D1): a batch of 40 ops is relayed whole; there is no item cap any more, and
-// the ACK lists every id in order.
+// TestReactBatchNoCap (D1): a batch of 40 ops is relayed whole, and the ACK lists its ids and seqs in order.
 func TestReactBatchNoCap(t *testing.T) {
 	rc := newReactCore(t)
 	addr := startStubCS(t, rc.srv.URL, func(c *Config) { c.ReactRate = -1 })
 	c := dial(t, addr, "alice", "phone")
 	a := c.reactBatch(1, reactOps("n", 40))
 	if a.Status != proto.ReactStatusOK || len(a.IDs) != 40 || a.IDs[0] != "n-0" || a.IDs[39] != "n-39" || a.Conv != 1 ||
-		len(a.Msgs) != 1 || a.Msgs[0].Counts["heart"] != 1 {
-		t.Fatalf("ACK = %+v, want OK for 40 ids with the message's state", a)
+		len(a.Seqs) != 40 || a.Seqs[0] != (proto.ReactOpSeq{ClientReactID: "n-0", Seq: 1}) ||
+		a.Seqs[39] != (proto.ReactOpSeq{ClientReactID: "n-39", Seq: 40}) {
+		t.Fatalf("ACK = %+v, want OK for 40 ids with 40 sequences", a)
 	}
 	if got := rc.seen(); len(got) != 1 || len(got[0].Ops) != 40 || got[0].OverBudgetMs != 0 {
 		t.Fatalf("core saw %+v, want one batch of 40 ops, not over budget", got)
@@ -108,7 +110,7 @@ func TestReactBatchOverBucketForwardsOverBudget(t *testing.T) {
 	c.write(proto.React, proto.ReactBatchMsg{Conv: 1, Ops: over, OverBudgetMs: 1}) // a client's own value is ignored
 	var a proto.ReactAckBatchMsg
 	c.expect(proto.ReactAckBatch, &a)
-	if a.Status != proto.ReactStatusRateLimited || a.RetryAfterMs < 1 || a.Conv != 1 || len(a.IDs) != 12 || len(a.Msgs) != 0 {
+	if a.Status != proto.ReactStatusRateLimited || a.RetryAfterMs < 1 || a.Conv != 1 || len(a.IDs) != 12 || len(a.Seqs) != 0 {
 		t.Fatalf("over the bucket: %+v, want RATE_LIMITED for conv 1 with retry_after_ms >= 1", a)
 	}
 	got := rc.seen()
@@ -128,10 +130,11 @@ func TestReactBatchOverBucketKnownBatchGetsAnswer(t *testing.T) {
 	rc.knownOverBudget = true
 	addr := startStubCS(t, rc.srv.URL, func(c *Config) { c.ReactRate, c.ReactBurst = 0.01, 1 })
 	c := dial(t, addr, "alice", "phone")
-	c.reactBatch(1, reactOps("a", 1))
+	first := c.reactBatch(1, reactOps("a", 1))
 	a := c.reactBatch(1, reactOps("a", 1)) // bucket empty now
-	if a.Status != proto.ReactStatusOK || len(a.Msgs) != 1 {
-		t.Fatalf("resend over the bucket = %+v, want the core's OK", a)
+	if first.Status != proto.ReactStatusOK || len(first.Seqs) != 1 || a.Status != proto.ReactStatusOK ||
+		len(a.Seqs) != 1 || a.Seqs[0] != first.Seqs[0] {
+		t.Fatalf("resend over the bucket = %+v, want the core's original sequence %+v", a, first.Seqs)
 	}
 }
 
@@ -254,11 +257,12 @@ func TestReactReadIsReserved(t *testing.T) {
 	}
 }
 
-// TestReactAckCarriesCountsAndSignalsOthers (real stack, diagram 2b): a REACT is answered with
-// REACT_ACK_BATCH carrying the message's counts and mine at its rev. The other devices (the sender's
-// laptop and bob) get a REACT_SIGNAL {msg, rev, by, effect} and no pts-log update; the sending phone
-// gets no signal (its ACK has the counts).
-func TestReactAckCarriesCountsAndSignalsOthers(t *testing.T) {
+// TestReactAckCarriesSeqAndSignalsOthers (real stack, diagram 2b): a REACT is answered with
+// REACT_ACK_BATCH: OK for its ids and no message state (the server keeps no totals; the per-op seqs join
+// the ACK with the v11 wire change). The other devices (the sender's laptop and bob) get a REACT_SIGNAL
+// {msg, rev, by, effect} (rev carries the seq of the row the tap wrote) and no pts-log update; the
+// sending phone gets no signal.
+func TestReactAckCarriesSeqAndSignalsOthers(t *testing.T) {
 	s := startStackFull(t)
 	phone, laptop, bob := dial(t, s.addr, "alice", "phone"), dial(t, s.addr, "alice", "laptop"), dial(t, s.addr, "bob", "pc")
 	msg := phone.sendOne(1, proto.SendItem{ClientMsgID: "c-1", Body: "hi"})
@@ -273,11 +277,11 @@ func TestReactAckCarriesCountsAndSignalsOthers(t *testing.T) {
 	if a.ServerTs < before || a.ServerTs > after {
 		t.Fatalf("REACT_ACK_BATCH server_ts = %d, want the core's commit clock in [%d, %d]", a.ServerTs, before, after)
 	}
-	if a.Status != proto.ReactStatusOK || len(a.IDs) != 1 || len(a.Msgs) != 1 || a.Msgs[0].Msg != msg.ServerID || a.Msgs[0].Rev != 1 ||
-		a.Msgs[0].Counts["like"] != 1 || len(a.Msgs[0].Mine) != 1 || a.Msgs[0].Mine[0] != "like" {
-		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with like at rev 1, mine [like]", a)
+	if a.Status != proto.ReactStatusOK || len(a.IDs) != 1 || a.IDs[0] != "t-1" || len(a.Seqs) != 1 || a.Seqs[0].ClientReactID != "t-1" ||
+		a.Seqs[0].Seq <= 0 || len(a.Rejected) != 0 {
+		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with a sequence for t-1, nothing rejected", a)
 	}
-	want := proto.ReactSignalItem{Msg: msg.ServerID, Rev: 1, By: "alice", Effect: "big"}
+	want := proto.ReactSignalItem{Msg: msg.ServerID, Seq: a.Seqs[0].Seq, By: "alice", Effect: "big"}
 	for who, c := range map[string]*client{"bob": bob, "laptop": laptop} {
 		var got proto.ReactSignalMsg
 		c.expect(proto.ReactSignal, &got)

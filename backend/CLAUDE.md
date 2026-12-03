@@ -64,12 +64,14 @@ deploy/, scripts/, migrations/ local infrastructure and operations
   remain recoverable by the outbox sweeper (core/application/delivery).
 - `migrations/001_init.sql` is the single idempotent schema file. Append guarded statements with a
   milestone header; do not create a second migration system.
-- The CS speaks protocol v10 only (v10: reactions off the pts log; there is no compatibility rewriting).
+- The CS speaks protocol v11 only. Reactions have their own log.
   Frame numbers are append-only; removed frames (DELIVER, SYNC, SYNC_RESULT, INBOX, INBOX_RESULT, SEND,
   ACK, REACT_ADD, REACT_CLEAR, REACT_ACK, REACT_REJECT, EVENT, EVENT_SYNC, EVENT_SYNC_RESULT, REACTS,
   REACTS_RESULT, REACT_READ) keep their numbers, answered with bad_request. Ops go in REACT, answered by
-  REACT_ACK_BATCH with each message's rev, counts and mine (decided one tx per message by
-  `Frames.ApplyMessage` via `reaction.Service.ApplyBatch`; no `user_updates` and no outbox row). The CS
+  REACT_ACK_BATCH with one log seq per applied op and a code per rejected op. REACT_SIGNAL carries the
+  highest changed seq per message. Clients compute counts from `GET /reacts/log`.
+  `Frames.ApplyMessage` via `reaction.Service.ApplyBatch` decides one transaction per message and
+  writes to neither `user_updates` nor the outbox. The CS
   react limits are the device bucket and Redis `rl:react:acct:{user}`; a batch over either is forwarded
   to the core with `over_budget_ms` so a resend of an applied batch still gets its ACK.
 - Auth, E2EE and TLS are opt-in. Server code (`internal/core`, `internal/cs`) must not import `internal/client/adapters/e2ee` or `cryptosession`; `internal/architecture` enforces it.
