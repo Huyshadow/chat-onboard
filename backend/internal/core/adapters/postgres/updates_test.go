@@ -457,7 +457,7 @@ func TestNoDeadlockMixedTx(t *testing.T) {
 					if _, _, err := st.Append(ctx, rc); err != nil && !errors.Is(err, chat.ErrNotAllowed) {
 						errs <- fmt.Errorf("recall w%d r%d: %w", w, r, err)
 					}
-				case 1: // a react batch (message row lock, react rows, react_ops, outbox, then user_pts) and my own READ
+				case 1: // a react batch (member read, per-user advisory lock, react_ops rows, no message lock) and my own READ
 					who := ms[(w+r+1)%len(ms)]
 					if _, err := frames.ApplyMessage(ctx, reaction.Actor{User: who, Device: "pc"}, conv, sid, []reaction.Item{
 						{ClientReactID: fmt.Sprintf("dl-op-%d-%d", w, r), ServerID: sid, ReactKey: "like", Op: reaction.OpAdd},
@@ -658,7 +658,7 @@ func TestRemovedMemberGetsNoPushAfterRemove(t *testing.T) {
 	res, err := NewFrames(st.Pool).ApplyMessage(ctx, reaction.Actor{User: "pts-bob", Device: "pc"}, 7013, m2.ServerID,
 		[]reaction.Item{{ClientReactID: "g1-op", ServerID: m2.ServerID, ReactKey: "like", Op: reaction.OpAdd}})
 	must(t, err)
-	if len(res.Rejected) != 0 || !res.Changed {
+	if len(res.Ops) != 1 || res.Ops[0].Status != reaction.StatusOK || res.Signal == nil {
 		t.Fatalf("react after remove = %+v, want ok", res)
 	}
 	if _, _, err := st.AppendRead(ctx, "alice", 7013, m2.ServerID, time.Now()); err != nil {

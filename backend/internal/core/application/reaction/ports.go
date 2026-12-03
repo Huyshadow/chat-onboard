@@ -12,20 +12,18 @@ import (
 	"github.com/huydang/backend/internal/domain/reaction"
 )
 
-// FrameStore keeps each member's react counts and the log of ops. Postgres satisfies it
-// (core/adapters/postgres frames.go). (The name is from the shared-frame design it replaced.)
+// FrameStore keeps the log of react ops. Postgres satisfies it (core/adapters/postgres frames.go). (The
+// name is from the shared-frame design it replaced.)
 type FrameStore interface {
 	// Priors returns what the actor's earlier ops with these client_react_ids were answered (their
-	// react_ops rows), keyed by id. An id never seen is absent.
+	// react_ops rows, with the row's id as Seq), keyed by id. An id never seen is absent.
 	Priors(ctx context.Context, a reaction.Actor, ids []string) (map[string]reaction.Prior, error)
-	// ApplyMessage decides and writes the ops of ONE message in ONE transaction: it locks the message
-	// row FOR UPDATE, decides the items in order (a seen id replays its answer), writes the counts, one
-	// react_ops row per decided op and the message's new reaction_revision (+1 per real change), and
-	// nothing else: no pts-log row, no outbox row. A failure rolls the message back.
+	// ApplyMessage decides and writes the ops of ONE message in ONE transaction: it takes no lock on
+	// the message row, serialises only the actor's own ops on the message (an advisory lock), decides
+	// the items in order (a seen id replays its answer and seq) and appends one react_ops row per
+	// op (a clear of everything: one per emoji held), and nothing else: no counts, no revision, no
+	// pts-log row, no outbox row. A failure rolls the message back.
 	ApplyMessage(ctx context.Context, a reaction.Actor, conv, serverID int64, items []reaction.Item) (reaction.MsgOutcome, error)
-	// MsgStates returns the current state (rev, counts, mine) of conv's messages ids for user, in one
-	// read. A message user cannot see (user not an active member, no such message, recalled) is left out.
-	MsgStates(ctx context.Context, user string, conv int64, ids []int64) ([]reaction.MsgState, error)
 	// Pull answers POST /reacts/pull for user, all chats in one read-only transaction (see postgres
 	// Frames.Pull). now is the server time of the call (synced_at); it bounds how old a delta may be.
 	Pull(ctx context.Context, user string, now time.Time, req reaction.PullRequest) ([]reaction.PulledChat, error)

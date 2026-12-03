@@ -72,9 +72,11 @@ func logReactApplied(ctx context.Context, in proto.ReactBatchMsg, res appreactio
 	if res.Status != appreaction.StatusOK {
 		level = slog.LevelInfo
 	}
-	msgs := make([]string, len(res.Msgs))
-	for i, m := range res.Msgs {
-		msgs[i] = fmt.Sprintf("%d:%d", m.Msg, m.Rev)
+	// msgs is msg:seq of each message that really changed (the highest seq the batch wrote for it), the
+	// same value the SIGNAL item carries in its rev field, so the line still joins the signal.
+	msgs := make([]string, len(res.Signals))
+	for i, sig := range res.Signals {
+		msgs[i] = fmt.Sprintf("%d:%d", sig.Msg, sig.Rev)
 	}
 	replayed := res.Replayed
 	more := 0
@@ -116,26 +118,14 @@ func reactIDs(ops []proto.ReactOp) []string {
 	return ids
 }
 
-// ReactAckBatchToContract maps a batch's result to its REACT_ACK_BATCH: ids in op order, one state per
-// message, the rejected ops. Counts and mine are never null.
+// ReactAckBatchToContract maps a batch's result to its REACT_ACK_BATCH: ids in op order and the rejected
+// ops. The ACK carries no per-message state any more (the server keeps no totals): Msgs stays empty and the
+// per-op seqs (BatchResult.Ops) join the ACK with the protocol v11 wire change, which is a later step.
 func ReactAckBatchToContract(conv int64, ops []proto.ReactOp, res appreaction.BatchResult) proto.ReactAckBatchMsg {
 	out := proto.ReactAckBatchMsg{Conv: conv, IDs: reactIDs(ops), Status: res.Status, ServerTs: res.ServerTs}
 	if res.Status == appreaction.StatusRateLimited {
 		out.RetryAfterMs = max(1, res.RetryAfter.Milliseconds())
 		return out
-	}
-	for _, m := range res.Msgs {
-		st := proto.ReactMsgState{Msg: m.Msg, Rev: m.Rev, Counts: m.Counts, Mine: m.Mine, MineCounts: m.MineCounts}
-		if st.Counts == nil {
-			st.Counts = map[string]int{}
-		}
-		if st.Mine == nil {
-			st.Mine = []string{}
-		}
-		if st.MineCounts == nil {
-			st.MineCounts = map[string]int{}
-		}
-		out.Msgs = append(out.Msgs, st)
 	}
 	for _, r := range res.Rejected {
 		out.Rejected = append(out.Rejected, proto.ReactRejected{ClientReactID: r.ClientReactID, Code: r.Code})

@@ -341,8 +341,8 @@ func TestDifferenceClientAhead(t *testing.T) {
 }
 
 // TestSignalNotStoredNotInDifference (v10): a react is not in the pts log. After bob reacts, alice's
-// getDifference has no update and her pts did not move: the message rows alone carry the reaction
-// (history's reactions and reaction_revision), and other devices learn from the REACT_SIGNAL.
+// getDifference has no update and her pts did not move: the reaction is two rows of the react log
+// (react_ops), and other devices learn from the REACT_SIGNAL.
 func TestSignalNotStoredNotInDifference(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
@@ -354,8 +354,8 @@ func TestSignalNotStoredNotInDifference(t *testing.T) {
 		{ClientReactID: "df-r1", ServerID: 2, ReactKey: "like", Op: reaction.OpAdd},
 		{ClientReactID: "df-r2", ServerID: 2, ReactKey: "heart", Op: reaction.OpAdd, Effect: reaction.EffectBig}})
 	must(t, err)
-	if !out.Changed || out.State == nil || out.State.Rev != 2 {
-		t.Fatalf("outcome = %+v, want two changes at rev 2", out)
+	if len(out.Ops) != 2 || out.Ops[0].Seq <= 0 || out.Ops[1].Seq <= out.Ops[0].Seq || out.Signal == nil || out.Signal.Rev != out.Ops[1].Seq {
+		t.Fatalf("outcome = %+v, want two ok ops and a signal at the highest seq", out)
 	}
 
 	page, err := st.Difference(ctx, "alice", 2, 10)
@@ -378,9 +378,12 @@ func TestTooFarHistoryCarriesReactions(t *testing.T) {
 	resetConvs(t, st, 7204)
 	addMembers(t, st, 7204, "alice", "df-bob")
 	sendN(t, st, 7204, 0, 2)
-	_, err := NewFrames(st.Pool).ApplyMessage(ctx, reaction.Actor{User: "df-bob", Device: "pc"}, 7204, 1, []reaction.Item{
-		{ClientReactID: "tf-1", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd},
-		{ClientReactID: "tf-2", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd}})
+	// History still reads the totals (message_reactions, reaction_revision) until its reactions are
+	// rewritten; REACT no longer writes them, so seed what two likes used to leave.
+	_, err := st.pgx.Exec(ctx, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
+	                            VALUES (7204, 1, 'df-bob', 'like', $1, 2)`, likeReactID)
+	must(t, err)
+	_, err = st.pgx.Exec(ctx, `UPDATE messages SET reaction_revision = 2 WHERE conv_id = 7204 AND server_id = 1`)
 	must(t, err)
 
 	page, err := st.Difference(ctx, "alice", 0, 10)

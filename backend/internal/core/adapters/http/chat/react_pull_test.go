@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"context"
 	"expvar"
 	"fmt"
 	"net/http"
@@ -10,7 +11,30 @@ import (
 	"github.com/huydang/backend/internal/contract/proto"
 	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/platform/observability/metrics"
+	"github.com/jackc/pgx/v5"
 )
+
+// seedTotals writes what REACT used to leave behind for the totals-based pull: user's count of key on
+// message sid in message_reactions, and the message's reaction_revision. REACT now appends log rows
+// instead, but /reacts/pull still reads the totals until the log pull replaces it, so its tests seed
+// them. react_ops rows come from the real /react_batch call each test makes.
+func (e *env) seedTotals(t *testing.T, sid int64, user, key string, count int, rev int64) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, e.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
+	                             SELECT 1, $1, $2, react_key, react_id, $4 FROM reacts WHERE react_key = $3 AND status = 'published'`,
+		sid, user, key, count); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE messages SET reaction_revision = $2 WHERE conv_id = 1 AND server_id = $1`, sid, rev); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // TestPullWireNamesMatchDomain: the strings the wire and the use case share are spelled the same.
 func TestPullWireNamesMatchDomain(t *testing.T) {
@@ -97,6 +121,7 @@ func TestPullHTTPEndToEnd(t *testing.T) {
 		rack.Status != proto.ReactStatusOK {
 		t.Fatalf("react = %d %+v", code, rack)
 	}
+	e.seedTotals(t, sid, "bob", "like", 2, 2)
 
 	before := time.Now()
 	var res proto.ReactPullResponse

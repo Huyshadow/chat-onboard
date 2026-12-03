@@ -82,7 +82,7 @@ func postWithTrace(t *testing.T, base, path, user, device, tp string, in, out an
 
 // TestReactAppliedLine: a REACT batch that reaches the core leaves one react.applied line carrying the
 // trace id the CS sent (so `grep <trace-id>` joins the CS's react.batch to it), the batch size, the
-// status, each message's new rev (msg:rev) and the commit time the ACK carries. An OK batch is debug;
+// status, each changed message's highest new seq (msg:seq) and the commit time the ACK carries. An OK batch is debug;
 // no message text and no user id is on the line.
 func TestReactAppliedLine(t *testing.T) {
 	e := newEnv(t)
@@ -97,8 +97,8 @@ func TestReactAppliedLine(t *testing.T) {
 	postWithTrace(t, core.URL, "/react_batch", "bob", "pc", tp, proto.ReactBatchMsg{Conv: 1, Ops: []proto.ReactOp{
 		{ClientReactID: "rl-r1", Msg: sid, Op: "add", Emoji: "like"},
 		{ClientReactID: "rl-r2", Msg: sid, Op: "add", Emoji: "heart"}}}, &rack)
-	if rack.Status != proto.ReactStatusOK || len(rack.Msgs) != 1 {
-		t.Fatalf("ACK = %+v", rack)
+	if rack.Status != proto.ReactStatusOK || len(rack.IDs) != 2 || len(rack.Msgs) != 0 {
+		t.Fatalf("ACK = %+v, want OK for 2 ids and no message state", rack)
 	}
 
 	rec := logLine(t, buf, "react.applied")
@@ -108,8 +108,10 @@ func TestReactAppliedLine(t *testing.T) {
 	if rec["level"] != "DEBUG" || rec["status"] != "OK" || rec["conv"] != float64(1) || rec["batch_n"] != float64(2) {
 		t.Errorf("level/status/conv/batch_n = %v/%v/%v/%v, want DEBUG/OK/1/2", rec["level"], rec["status"], rec["conv"], rec["batch_n"])
 	}
-	if want := fmt.Sprintf("%d:%d", sid, rack.Msgs[0].Rev); rec["msgs"] != want {
-		t.Errorf("msgs = %v, want %q", rec["msgs"], want)
+	// The batch wrote two rows of the react log; the changed message is listed with the highest seq (the
+	// sequence is global, so the number itself is not fixed).
+	if !regexp.MustCompile(fmt.Sprintf(`^%d:[1-9][0-9]*$`, sid)).MatchString(fmt.Sprint(rec["msgs"])) {
+		t.Errorf("msgs = %v, want %d:<seq>", rec["msgs"], sid)
 	}
 	if rec["server_ts"] != float64(rack.ServerTs) || rack.ServerTs == 0 {
 		t.Errorf("server_ts = %v, want the ACK's %d", rec["server_ts"], rack.ServerTs)
@@ -124,9 +126,9 @@ func TestReactAppliedLine(t *testing.T) {
 	}
 }
 
-// TestReactAppliedLineNamesReplayedOps: a resend of an applied op is answered from the message's CURRENT state, so when another
-// device changed the message in between, the resend's line names a higher rev than the commit did. The line names the ops it
-// only replayed (`replayed`), so a reader joining ops to commits can tell a replay from a second commit.
+// TestReactAppliedLineNamesReplayedOps: a resend of an applied op is answered from its stored row and changes
+// nothing, so its line names the op (`replayed`) and lists no message and no signal: a reader joining ops to
+// commits can tell a replay from a second commit.
 func TestReactAppliedLineNamesReplayedOps(t *testing.T) {
 	e := newEnv(t)
 	core, _ := e.startCore(t, "core-1")
@@ -138,11 +140,11 @@ func TestReactAppliedLineNamesReplayedOps(t *testing.T) {
 	var rack proto.ReactAckBatchMsg
 	postWithTrace(t, core.URL, "/react_batch", "bob", "pc", trace.New(), proto.ReactBatchMsg{Conv: 1, Ops: []proto.ReactOp{
 		{ClientReactID: "rl-r4", Msg: sid, Op: "add", Emoji: "like"}}}, &rack)
-	if rack.Status != proto.ReactStatusOK || len(rack.Msgs) != 1 {
+	if rack.Status != proto.ReactStatusOK || len(rack.IDs) != 1 {
 		t.Fatalf("first ACK = %+v", rack)
 	}
-	if rec := logLine(t, first, "react.applied"); rec["replayed"] != "" {
-		t.Errorf("first commit: replayed = %q, want empty", rec["replayed"])
+	if rec := logLine(t, first, "react.applied"); rec["replayed"] != "" || rec["signals_enqueued"] != float64(1) {
+		t.Errorf("first commit: replayed/signals_enqueued = %q/%v, want empty/1", rec["replayed"], rec["signals_enqueued"])
 	}
 
 	// Another device changes the message, then bob's ACK-less resend arrives.
@@ -152,15 +154,12 @@ func TestReactAppliedLineNamesReplayedOps(t *testing.T) {
 	var resend proto.ReactAckBatchMsg
 	postWithTrace(t, core.URL, "/react_batch", "bob", "pc", trace.New(), proto.ReactBatchMsg{Conv: 1, Ops: []proto.ReactOp{
 		{ClientReactID: "rl-r4", Msg: sid, Op: "add", Emoji: "like"}}}, &resend)
-	if resend.Status != proto.ReactStatusOK || len(resend.Msgs) != 1 || resend.Msgs[0].Rev <= 1 {
-		t.Fatalf("resend ACK = %+v, want the message's later rev", resend)
+	if resend.Status != proto.ReactStatusOK || len(resend.IDs) != 1 || len(resend.Rejected) != 0 {
+		t.Fatalf("resend ACK = %+v, want OK", resend)
 	}
 	rec := logLine(t, second, "react.applied")
-	if rec["replayed"] != "rl-r4" || rec["signals_enqueued"] != float64(0) {
-		t.Errorf("resend: replayed/signals_enqueued = %v/%v, want rl-r4/0", rec["replayed"], rec["signals_enqueued"])
-	}
-	if want := fmt.Sprintf("%d:%d", sid, resend.Msgs[0].Rev); rec["msgs"] != want {
-		t.Errorf("msgs = %v, want %q (the current rev)", rec["msgs"], want)
+	if rec["replayed"] != "rl-r4" || rec["signals_enqueued"] != float64(0) || rec["msgs"] != "" {
+		t.Errorf("resend: replayed/signals_enqueued/msgs = %v/%v/%q, want rl-r4/0/empty", rec["replayed"], rec["signals_enqueued"], rec["msgs"])
 	}
 }
 
@@ -197,6 +196,7 @@ func TestReactPullLine(t *testing.T) {
 	sid := ack.Items[0].ServerID
 	post(t, core.URL, "/react_batch", "bob", "pc", proto.ReactBatchMsg{Conv: 1,
 		Ops: []proto.ReactOp{{ClientReactID: "rl-r4", Msg: sid, Op: "add", Emoji: "like"}}}, nil)
+	e.seedTotals(t, sid, "bob", "like", 1, 1) // the totals the pull still reads (see seedTotals)
 
 	buf := captureLogs(t)
 	var res proto.ReactPullResponse

@@ -14,6 +14,11 @@ func TestPruneReactLogDeletesOlderThan7d(t *testing.T) {
 		tap("mid", 2, "heart"), tap("new", 1, "like"))
 	fx.exec(`UPDATE react_ops SET created_at = now() - interval '8 days' WHERE client_react_id LIKE 'old%'`)
 	fx.exec(`UPDATE react_ops SET created_at = now() - interval '6 days' WHERE client_react_id = 'mid'`)
+	// message_reactions is not written by REACT any more; seed totals so the check that pruning leaves them
+	// alone (below) still means something.
+	fx.exec(`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
+	         SELECT $1, m, 'alice', k.react_key, k.react_id, 1 FROM reacts k, (VALUES (1), (2)) v(m)
+	          WHERE k.react_key IN ('like', 'heart') AND k.status = 'published'`, reactConv)
 	cut := time.Now().Add(-7 * 24 * time.Hour)
 
 	n, err := f.PruneReactLog(context.Background(), cut, 2)

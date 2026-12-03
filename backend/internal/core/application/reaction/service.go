@@ -36,35 +36,37 @@ const (
 	StatusRetry       = "RETRY"
 )
 
-// BatchResult is the answer to one REACT batch. With Status OK, Msgs has one state per message of the
-// batch (in first-appearance order; a message the actor cannot see has none) and Rejected the ops
-// that could not apply. RATE_LIMITED decided nothing (RetryAfter says when to resend the same batch).
-// Signals are what was pushed to the other devices: one item per message that really changed.
+// BatchResult is the answer to one REACT batch. With Status OK, Ops has one result per op of the batch,
+// in the batch's order: the seq of its react_ops row (a replay: the seq of its first commit) or its
+// rejection code. Rejected lists the rejected ones. RATE_LIMITED decided nothing (RetryAfter says when to
+// resend the same batch). Signals are what was pushed to the other devices: one item per message that
+// really changed, its Rev field carrying the highest seq written.
 type BatchResult struct {
 	Status     string
 	RetryAfter time.Duration
-	Msgs       []reaction.MsgState
+	Ops        []reaction.OpResult
 	Rejected   []reaction.Rejected
 	Signals    []chat.ReactSignalItem
 	// ServerTs is the core's clock (Unix ms) after the last transaction of an OK batch: the ACK's server_ts.
 	ServerTs int64
-	// Replayed lists the client_react_ids of ops answered before (a resend): their ACK carries the message's CURRENT
-	// rev, which may be later than the rev the op committed at. For observation only; the wire ACK does not carry it.
+	// Replayed lists the client_react_ids of ops answered before (a resend): they answer the seq of their
+	// first commit and write nothing. For observation only; the wire ACK does not carry it.
 	Replayed []string
 }
 
-// ApplyBatch decides a REACT batch, one transaction per message, and answers with each message's
-// counts. The order of work is the rate limit's contract (spec §4, plan P3):
+// ApplyBatch decides a REACT batch, one transaction per message, and answers with each op's seq. The
+// order of work is the rate limit's contract (spec §4, plan P3):
 //
 //  1. every op must be well formed (no cap on the number of ops), else ErrBadRequest and nothing is decided;
 //  2. dedupe: the ops' earlier answers (Priors). When the CS found the device over its budget
 //     (overBudget > 0) and some op is NEW, the whole batch is RATE_LIMITED with that wait and nothing is
 //     written; when every op is already known (a resend whose ACK was lost) the budget does not matter,
 //     the resend gets its answer;
-//  3. per message, in first-appearance order: all ops already answered (a replay) are answered from the
-//     message's current state, the others go to ApplyMessage (one tx: FOR UPDATE, ops in order, rev + 1
-//     per real change). A transaction failure answers the whole batch with an error (the handler turns
-//     it into RETRY): the messages committed before it are safe to resend, their ids dedupe.
+//  3. per message, in first-appearance order: all ops already answered (a replay) are answered from their
+//     stored row (Priors: status, code and seq), the others go to ApplyMessage (one tx: no message lock,
+//     the actor's advisory lock, one row per op). A transaction failure answers the whole batch with an
+//     error (the handler turns it into RETRY): the messages committed before it are safe to resend,
+//     their ids dedupe.
 //
 // After the commit, the REACT_SIGNAL of every changed message goes out through the scheduler, also
 // for a batch that failed halfway (a resend would only replay and signal nothing).
@@ -107,18 +109,14 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 			res.Replayed = append(res.Replayed, id)
 		}
 	}
-	outcomes := make(map[int64]reaction.MsgOutcome, len(order))
-	var replayOnly []int64 // messages whose ops were all answered before: read their current state at once
+	answers := make(map[string]reaction.OpResult, len(items)) // by client_react_id
 	var failure error
 	for _, sid := range order {
 		grp := groups[sid]
 		if allSeen(grp, priors) {
-			replayOnly = append(replayOnly, sid)
 			for _, it := range grp {
-				st := reaction.Decide(reaction.ItemState{Prior: ptr(priors[it.ClientReactID]), Conv: conv}, it)
-				if st.Status == reaction.StatusRejected {
-					res.Rejected = append(res.Rejected, reaction.Rejected{ClientReactID: it.ClientReactID, Code: st.Code})
-				}
+				d := reaction.Decide(reaction.ItemState{Prior: ptr(priors[it.ClientReactID]), Conv: conv}, it)
+				answers[it.ClientReactID] = reaction.OpResult{ClientReactID: it.ClientReactID, Seq: d.Seq, Status: d.Status, Code: d.Code}
 			}
 			continue
 		}
@@ -127,11 +125,14 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 			failure = fmt.Errorf("apply react message %d: %w", sid, err)
 			break
 		}
-		outcomes[sid] = out
-		res.Rejected = append(res.Rejected, out.Rejected...)
-		if out.Changed && out.State != nil {
-			// The clock is read after the message's transaction returned: the commit time of this rev.
-			res.Signals = append(res.Signals, chat.ReactSignalItem{Msg: sid, Rev: out.State.Rev, By: a.User, Effect: out.Effect, CommitMs: s.now().UnixMilli()})
+		for _, op := range out.Ops {
+			answers[op.ClientReactID] = op
+		}
+		if out.Signal != nil {
+			// The clock is read after the message's transaction returned: the commit time of this seq.
+			sig := *out.Signal
+			sig.CommitMs = s.now().UnixMilli()
+			res.Signals = append(res.Signals, sig)
 		}
 	}
 	s.signal(ctx, a, conv, res.Signals)
@@ -139,24 +140,11 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 		return BatchResult{}, failure
 	}
 
-	var replayed map[int64]reaction.MsgState
-	if len(replayOnly) > 0 {
-		states, err := s.d.Store.MsgStates(ctx, a.User, conv, replayOnly)
-		if err != nil {
-			return BatchResult{}, fmt.Errorf("react states: %w", err)
-		}
-		replayed = make(map[int64]reaction.MsgState, len(states))
-		for _, st := range states {
-			replayed[st.Msg] = st
-		}
-	}
-	for _, sid := range order {
-		if out, ok := outcomes[sid]; ok {
-			if out.State != nil {
-				res.Msgs = append(res.Msgs, *out.State)
-			}
-		} else if st, ok := replayed[sid]; ok {
-			res.Msgs = append(res.Msgs, st)
+	for _, it := range items {
+		op := answers[it.ClientReactID]
+		res.Ops = append(res.Ops, op)
+		if op.Status == reaction.StatusRejected {
+			res.Rejected = append(res.Rejected, reaction.Rejected{ClientReactID: op.ClientReactID, Code: op.Code})
 		}
 	}
 	res.ServerTs = s.now().UnixMilli()

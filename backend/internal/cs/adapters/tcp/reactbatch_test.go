@@ -255,9 +255,10 @@ func TestReactReadIsReserved(t *testing.T) {
 }
 
 // TestReactAckCarriesCountsAndSignalsOthers (real stack, diagram 2b): a REACT is answered with
-// REACT_ACK_BATCH carrying the message's counts and mine at its rev. The other devices (the sender's
-// laptop and bob) get a REACT_SIGNAL {msg, rev, by, effect} and no pts-log update; the sending phone
-// gets no signal (its ACK has the counts).
+// REACT_ACK_BATCH: OK for its ids and no message state (the server keeps no totals; the per-op seqs join
+// the ACK with the v11 wire change). The other devices (the sender's laptop and bob) get a REACT_SIGNAL
+// {msg, rev, by, effect} (rev carries the seq of the row the tap wrote) and no pts-log update; the
+// sending phone gets no signal.
 func TestReactAckCarriesCountsAndSignalsOthers(t *testing.T) {
 	s := startStackFull(t)
 	phone, laptop, bob := dial(t, s.addr, "alice", "phone"), dial(t, s.addr, "alice", "laptop"), dial(t, s.addr, "bob", "pc")
@@ -273,11 +274,11 @@ func TestReactAckCarriesCountsAndSignalsOthers(t *testing.T) {
 	if a.ServerTs < before || a.ServerTs > after {
 		t.Fatalf("REACT_ACK_BATCH server_ts = %d, want the core's commit clock in [%d, %d]", a.ServerTs, before, after)
 	}
-	if a.Status != proto.ReactStatusOK || len(a.IDs) != 1 || len(a.Msgs) != 1 || a.Msgs[0].Msg != msg.ServerID || a.Msgs[0].Rev != 1 ||
-		a.Msgs[0].Counts["like"] != 1 || len(a.Msgs[0].Mine) != 1 || a.Msgs[0].Mine[0] != "like" {
-		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with like at rev 1, mine [like]", a)
+	if a.Status != proto.ReactStatusOK || len(a.IDs) != 1 || a.IDs[0] != "t-1" || len(a.Msgs) != 0 || len(a.Rejected) != 0 {
+		t.Fatalf("REACT_ACK_BATCH = %+v, want OK for t-1, no message state, nothing rejected", a)
 	}
-	want := proto.ReactSignalItem{Msg: msg.ServerID, Rev: 1, By: "alice", Effect: "big"}
+	want := proto.ReactSignalItem{Msg: msg.ServerID, By: "alice", Effect: "big"}
+	var seq int64
 	for who, c := range map[string]*client{"bob": bob, "laptop": laptop} {
 		var got proto.ReactSignalMsg
 		c.expect(proto.ReactSignal, &got)
@@ -287,6 +288,15 @@ func TestReactAckCarriesCountsAndSignalsOthers(t *testing.T) {
 		}
 		if len(got.Msgs) == 1 {
 			got.Msgs[0].CommitMs = 0
+			// rev is the new row's seq: the sequence is global, so only "positive, and the same for both
+			// devices" is exact.
+			if seq == 0 {
+				seq = got.Msgs[0].Rev
+			}
+			if got.Msgs[0].Rev <= 0 || got.Msgs[0].Rev != seq {
+				t.Fatalf("%s signal rev = %d, want a seq above 0 (%d)", who, got.Msgs[0].Rev, seq)
+			}
+			got.Msgs[0].Rev = 0
 		}
 		if got.Type != proto.ReactSignalType || got.Conv != 1 || len(got.Msgs) != 1 || got.Msgs[0] != want {
 			t.Fatalf("%s signal = %+v, want %+v", who, got, want)

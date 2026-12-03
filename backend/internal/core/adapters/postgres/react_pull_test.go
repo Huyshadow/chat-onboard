@@ -56,6 +56,53 @@ func wantIDs(t *testing.T, c reaction.PulledChat, want ...int64) {
 	}
 }
 
+// legacyApply writes what the REACT path wrote BEFORE the react log: each member's absolute count in
+// message_reactions, +1 on the message's reaction_revision per real change, and a react_ops row with that
+// rev. REACT no longer writes any of that (it appends log rows), but the totals-based pull and history still
+// read these tables until the log pull replaces them, so their tests seed them with this helper. It is
+// deleted with them.
+func legacyApply(t *testing.T, f *Frames, a reaction.Actor, items ...reaction.Item) {
+	t.Helper()
+	legacyApplyIn(t, pgFixture{t: t, p: f.p}, reactConv, a, items...)
+}
+
+func legacyApplyIn(t *testing.T, fx pgFixture, conv int64, a reaction.Actor, items ...reaction.Item) {
+	t.Helper()
+	fx.exec(`INSERT INTO users (user_id, display_name) VALUES ($1, $1) ON CONFLICT DO NOTHING`, a.User)
+	fx.exec(`INSERT INTO devices (user_id, device_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, a.User, a.Device)
+	for _, it := range items {
+		var rev int64
+		var count any
+		switch it.Op {
+		case reaction.OpAdd:
+			fx.exec(`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
+			         SELECT $1, $2, $3, react_key, react_id, 1 FROM reacts WHERE react_key = $4 AND status = 'published'
+			         ON CONFLICT (conv_id, message_seq, user_id, react_key) DO UPDATE SET count = message_reactions.count + 1, updated_at = now()`,
+				conv, it.ServerID, a.User, it.ReactKey)
+			count = fx.n(`SELECT count FROM message_reactions WHERE conv_id = $1 AND message_seq = $2 AND user_id = $3 AND react_key = $4`,
+				conv, it.ServerID, a.User, it.ReactKey)
+		default:
+			if fx.n(`SELECT count(*) FROM message_reactions WHERE conv_id = $1 AND message_seq = $2 AND user_id = $3 AND ($4 = '' OR react_key = $4)`,
+				conv, it.ServerID, a.User, it.ReactKey) == 0 {
+				break // an empty clear changes nothing: its react_ops row has rev 0
+			}
+			fx.exec(`DELETE FROM message_reactions WHERE conv_id = $1 AND message_seq = $2 AND user_id = $3 AND ($4 = '' OR react_key = $4)`,
+				conv, it.ServerID, a.User, it.ReactKey)
+			count = 0
+		}
+		if count != nil {
+			rev = int64(fx.n(`UPDATE messages SET reaction_revision = reaction_revision + 1 WHERE conv_id = $1 AND server_id = $2 RETURNING reaction_revision`, conv, it.ServerID))
+		}
+		var key any
+		if it.ReactKey != "" {
+			key = it.ReactKey
+		}
+		fx.exec(`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, rev, react_key, op, status, count, created_at)
+		         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ok', $9, clock_timestamp())`,
+			a.User, a.Device, it.ClientReactID, conv, it.ServerID, rev, key, it.Op.String(), count)
+	}
+}
+
 // dbNow is the database clock, what created_at / updated_at are stamped with.
 func (f pgFixture) dbNow() time.Time {
 	f.t.Helper()
@@ -70,8 +117,8 @@ func (f pgFixture) dbNow() time.Time {
 // -> only m1 comes back, with the counts of everybody and the caller's own emojis.
 func TestPullOnlyNewerRevs(t *testing.T) {
 	f, _ := reactSetup(t)
-	apply(t, f, reactBob, tap("b1", 1, "like"), tap("b2", 1, "like"))
-	apply(t, f, reactCarol, tap("c1", 2, "heart"))
+	legacyApply(t, f, reactBob, tap("b1", 1, "like"), tap("b2", 1, "like"))
+	legacyApply(t, f, reactCarol, tap("c1", 2, "heart"))
 	got := pullOne(t, f, "bob", reaction.PullChat{Conv: reactConv, Msgs: known(1, 1, 2, 1)})
 	wantIDs(t, got, 1)
 	m := got.Msgs[0]
@@ -85,7 +132,7 @@ func TestPullOnlyNewerRevs(t *testing.T) {
 func TestPullRevZeroMeansNothingLocal(t *testing.T) {
 	f, fx := reactSetup(t)
 	fx.AddMessage(reactConv, 3)
-	apply(t, f, reactBob, tap("b", 2, "like"))
+	legacyApply(t, f, reactBob, tap("b", 2, "like"))
 	got := pullOne(t, f, "carol", reaction.PullChat{Conv: reactConv, Msgs: known(2, 0, 3, 0)})
 	wantIDs(t, got, 2)
 	if got.Msgs[0].Rev != 1 || len(got.Msgs[0].Mine) != 0 || got.Msgs[0].Mine == nil || len(got.Msgs[0].MineCounts) != 0 || got.Msgs[0].MineCounts == nil {
@@ -97,8 +144,8 @@ func TestPullRevZeroMeansNothingLocal(t *testing.T) {
 // carries the new rev with no counts, so the client can drop its chips.
 func TestPullReturnsClearedMessageWithEmptyCounts(t *testing.T) {
 	f, _ := reactSetup(t)
-	apply(t, f, reactBob, tap("b", 1, "like"))
-	apply(t, f, reactBob, clearTaps("c", 1))
+	legacyApply(t, f, reactBob, tap("b", 1, "like"))
+	legacyApply(t, f, reactBob, clearTaps("c", 1))
 	got := pullOne(t, f, "carol", reaction.PullChat{Conv: reactConv, Msgs: known(1, 1)})
 	wantIDs(t, got, 1)
 	if m := got.Msgs[0]; m.Rev != 2 || len(m.Counts) != 0 || m.Counts == nil {
@@ -110,9 +157,9 @@ func TestPullReturnsClearedMessageWithEmptyCounts(t *testing.T) {
 func TestPullWhoOnlyOnMyMsgs(t *testing.T) {
 	f, fx := reactSetup(t)
 	fx.append(chat.NewMessage{ConvID: reactConv, ServerID: 3, SenderUser: "bob", SenderDevice: "laptop", ClientMsgID: "bob-3", Body: "yo"})
-	apply(t, f, reactBob, tap("b1", 1, "like"))
-	apply(t, f, reactCarol, tap("c1", 1, "heart"), tap("c2", 3, "like"))
-	apply(t, f, reactAlice, tap("a1", 3, "heart"))
+	legacyApply(t, f, reactBob, tap("b1", 1, "like"))
+	legacyApply(t, f, reactCarol, tap("c1", 1, "heart"), tap("c2", 3, "like"))
+	legacyApply(t, f, reactAlice, tap("a1", 3, "heart"))
 	before := time.Now().Add(-time.Minute)
 
 	got := pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv, Msgs: known(1, 0, 3, 0)})
@@ -135,21 +182,21 @@ func TestPullWhoOnlyOnMyMsgs(t *testing.T) {
 func TestPullDeltaSinceAddsChangedMsgs(t *testing.T) {
 	f, fx := reactSetup(t)
 	fx.AddMessage(reactConv, 3)
-	apply(t, f, reactBob, tap("b1", 1, "like")) // m1 rev 1, before since
+	legacyApply(t, f, reactBob, tap("b1", 1, "like")) // m1 rev 1, before since
 	t0 := fx.dbNow()
-	apply(t, f, reactCarol, tap("c1", 3, "heart")) // m3 changes after t0, not in msgs
+	legacyApply(t, f, reactCarol, tap("c1", 3, "heart")) // m3 changes after t0, not in msgs
 	got := pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv, Since: &t0, Msgs: known(1, 1)})
 	wantIDs(t, got, 3)
 	if got.Msgs[0].Rev != 1 || fmt.Sprint(got.Msgs[0].Counts) != "map[heart:1]" {
 		t.Fatalf("m3 = %+v", got.Msgs[0])
 	}
 	// A listed message that is newer than the client's rev still comes back (once).
-	apply(t, f, reactCarol, tap("c2", 1, "like"))
+	legacyApply(t, f, reactCarol, tap("c2", 1, "like"))
 	got = pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv, Since: &t0, Msgs: known(1, 1)})
 	wantIDs(t, got, 1, 3)
 	// An empty clear after since changes nothing and is not a change.
 	t1 := fx.dbNow()
-	apply(t, f, reactCarol, clearKey("c3", 2, "like"))
+	legacyApply(t, f, reactCarol, clearKey("c3", 2, "like"))
 	wantIDs(t, pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv, Since: &t1}))
 }
 
@@ -159,11 +206,8 @@ func TestPullSinceOlderThan7dIsLogExpired(t *testing.T) {
 	fx.AddMember(92, "alice")
 	fx.AddMember(92, "bob")
 	fx.AddMessage(92, 1)
-	apply(t, f, reactAlice, tap("a1", 1, "like"))
-	if _, err := appreaction.NewService(appreaction.Deps{Store: f}).ApplyBatch(context.Background(), reactBob, 92,
-		[]reaction.Item{tap("b1", 1, "like")}, 0); err != nil {
-		t.Fatal(err)
-	}
+	legacyApply(t, f, reactAlice, tap("a1", 1, "like"))
+	legacyApplyIn(t, fx, 92, reactBob, tap("b1", 1, "like"))
 	old := time.Now().Add(-reaction.LogRetention - time.Hour)
 	recent := time.Now().Add(-reaction.LogRetention + time.Hour)
 	res := pull(t, f, "alice", reaction.PullRequest{Chats: []reaction.PullChat{
@@ -189,13 +233,13 @@ func TestPullSnapshotNewest200WithReactionsOnly(t *testing.T) {
 	for sid := int64(3); sid <= 250; sid++ {
 		fx.AddMessage(reactConv, sid)
 	}
-	apply(t, f, reactBob, tap("old", 10, "like")) // outside the newest 200 (51..250)
+	legacyApply(t, f, reactBob, tap("old", 10, "like")) // outside the newest 200 (51..250)
 	var items []reaction.Item
 	for sid := int64(100); sid < 130; sid++ {
 		items = append(items, tap(fmt.Sprintf("n%d", sid), sid, "heart"))
 	}
-	apply(t, f, reactBob, items...)
-	apply(t, f, reactBob, tap("gone", 200, "like"), clearTaps("gone-c", 200)) // rev 2, no reactions left
+	legacyApply(t, f, reactBob, items...)
+	legacyApply(t, f, reactBob, tap("gone", 200, "like"), clearTaps("gone-c", 200)) // rev 2, no reactions left
 
 	res := pull(t, f, "carol", reaction.PullRequest{Queue: reaction.PullQueueScheduled, Mode: reaction.PullModeSnapshot,
 		Chats: []reaction.PullChat{{Conv: reactConv, Max: 200, Msgs: known(100, 99)}}})
@@ -216,7 +260,7 @@ func TestPullSnapshotNewest200WithReactionsOnly(t *testing.T) {
 // TestPullOmitsRecalled (C6): a recalled message and the recall row are not answered, in a dirty pull or a snapshot.
 func TestPullOmitsRecalled(t *testing.T) {
 	f, fx := reactSetup(t)
-	apply(t, f, reactBob, tap("b1", 1, "like"), tap("b2", 2, "like"))
+	legacyApply(t, f, reactBob, tap("b1", 1, "like"), tap("b2", 2, "like"))
 	fx.Recall(reactConv, 1) // the recall is row 3
 	wantIDs(t, pullOne(t, f, "carol", reaction.PullChat{Conv: reactConv, Msgs: known(1, 0, 2, 0, 3, 0)}), 2)
 	c := pull(t, f, "carol", reaction.PullRequest{Mode: reaction.PullModeSnapshot, Chats: []reaction.PullChat{{Conv: reactConv}}}).Chats[0]
@@ -228,7 +272,7 @@ func TestPullOmitsRecalled(t *testing.T) {
 // TestPullNotMemberForbidden (P8): a stranger and a member who left get FORBIDDEN for that chat, nothing else of it.
 func TestPullNotMemberForbidden(t *testing.T) {
 	f, fx := reactSetup(t)
-	apply(t, f, reactBob, tap("b1", 1, "like"))
+	legacyApply(t, f, reactBob, tap("b1", 1, "like"))
 	for _, user := range []string{"dave", "carol"} {
 		if user == "carol" {
 			fx.RemoveMember(reactConv, "carol")
@@ -247,15 +291,15 @@ func TestPullLatestOnMineIsNewestByOthers(t *testing.T) {
 	if got := pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv}); got.LatestOnMine != nil {
 		t.Fatalf("no reactions yet: latest_on_mine = %+v", got.LatestOnMine)
 	}
-	apply(t, f, reactBob, tap("b1", 1, "like"))
-	apply(t, f, reactCarol, tap("c1", 2, "heart"))
-	apply(t, f, reactAlice, tap("a1", 1, "heart")) // mine, newest of all: does not count
+	legacyApply(t, f, reactBob, tap("b1", 1, "like"))
+	legacyApply(t, f, reactCarol, tap("c1", 2, "heart"))
+	legacyApply(t, f, reactAlice, tap("a1", 1, "heart")) // mine, newest of all: does not count
 	got := pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv})
 	l := got.LatestOnMine
 	if l == nil || l.Msg != 2 || l.User != "carol" || l.Emoji != "heart" || l.ReactedAt.IsZero() {
 		t.Fatalf("latest_on_mine = %+v, want carol's heart on 2", l)
 	}
-	apply(t, f, reactBob, tap("b2", 1, "like")) // bob again: his row is newer now
+	legacyApply(t, f, reactBob, tap("b2", 1, "like")) // bob again: his row is newer now
 	l = pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv}).LatestOnMine
 	if l == nil || l.Msg != 1 || l.User != "bob" {
 		t.Fatalf("latest_on_mine = %+v, want bob on 1", l)
@@ -263,7 +307,7 @@ func TestPullLatestOnMineIsNewestByOthers(t *testing.T) {
 	if got := pullOne(t, f, "bob", reaction.PullChat{Conv: reactConv}); got.LatestOnMine != nil {
 		t.Fatalf("bob sent nothing: latest_on_mine = %+v", got.LatestOnMine)
 	}
-	apply(t, f, reactCarol, tap("c2", 1, "like"))
+	legacyApply(t, f, reactCarol, tap("c2", 1, "like"))
 	f.p.pgx.Exec(context.Background(), `UPDATE messages SET recalled_at = now() WHERE conv_id = $1 AND server_id = 1`, reactConv)
 	if l := pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv}).LatestOnMine; l == nil || l.Msg != 2 {
 		t.Fatalf("after recalling 1: latest_on_mine = %+v, want 2", l)
@@ -277,8 +321,8 @@ func TestPullLatestOnMineOnlyNewest200(t *testing.T) {
 	for sid := int64(3); sid <= 250; sid++ {
 		fx.AddMessage(reactConv, sid)
 	}
-	apply(t, f, reactBob, tap("in", 240, "like"))
-	apply(t, f, reactCarol, tap("out", 10, "heart")) // newest in time, but 10 is outside the newest 200 (51..250)
+	legacyApply(t, f, reactBob, tap("in", 240, "like"))
+	legacyApply(t, f, reactCarol, tap("out", 10, "heart")) // newest in time, but 10 is outside the newest 200 (51..250)
 	l := pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv}).LatestOnMine
 	if l == nil || l.Msg != 240 || l.User != "bob" {
 		t.Fatalf("latest_on_mine = %+v, want bob's like on 240", l)
