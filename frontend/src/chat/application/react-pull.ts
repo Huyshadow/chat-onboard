@@ -10,7 +10,7 @@ export type { ReactView };
 /**
  * The receiver (protocol v11, the react log). A chat's reactions are its log: every pull asks `GET /reacts/log` for the rows after the
  * chat's cursor (`react_last_seq`) and the store adds them up per message (`foldLogRows`, in one transaction with the cursor), so a pull is
- * the same thing whoever asked: a REACT_SIGNAL, my own ACK, opening the chat, a reconnect, a saved history page or the scheduled sync.
+ * the same thing whoever asked: a REACT_SIGNAL, my own ACK, opening the chat, a reconnect or the scheduled sync.
  * What differs is only what a caller wants to learn from it (which signals converged, which view messages verified).
  *
  * A REACT_SIGNAL carries no counts. For a chat that is open its message ids go into that chat's dirty set and ONE pull follows in the
@@ -43,8 +43,6 @@ export interface ReactPuller {
   signal(s: ReactSignal, me: string): void;
   /** The ACK of my own REACT batch named `seq` (the highest of its ops): the chat is pulled until its cursor reaches it. */
   acked(conv: number, seq: number): void;
-  /** A history page was saved for the chat (it may hold messages new to this device): the chat is pulled again. */
-  saved(conv: number): void;
   /** Open chat / scroll: pulls the chats that are open, the active chat first. */
   view(v: ReactView): void;
   /** Reconnect / app start: the same pull for the view the Page last gave, and settles when it is done. */
@@ -470,9 +468,6 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       c.needSeq = Math.max(c.needSeq, seq);
       c.needTries = 0;
       kick(conv);
-    },
-    saved(conv) {
-      if (open.has(conv)) kick(conv);
     },
     view(v) {
       void viewAll(v);

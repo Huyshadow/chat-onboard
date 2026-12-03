@@ -429,7 +429,7 @@ describe('opening a chat and scrolling', () => {
   });
 });
 
-describe('my own taps and saved history', () => {
+describe('my own taps', () => {
   it('an ACK names its highest seq: the chat is pulled, and asked again while the cursor is below it (a row can be held back a moment)', async () => {
     const t = setup();
     await t.opened();
@@ -453,20 +453,6 @@ describe('my own taps and saved history', () => {
   it('an ACK for a chat that is not on screen pulls nothing', async () => {
     const t = setup();
     t.puller.acked(1, 9);
-    await flush();
-    expect(t.net.calls).toEqual([]);
-  });
-
-  it('a saved history page pulls the chat again (the cursor was sent back for the new rows)', async () => {
-    const t = setup();
-    await t.opened();
-    t.puller.saved(1);
-    await flush();
-    expect(t.net.calls).toEqual([{ conv: 1, since: 0 }]);
-    t.net.answer(page([]));
-    await flush();
-    t.net.calls.length = 0;
-    t.puller.saved(2); // not on screen
     await flush();
     expect(t.net.calls).toEqual([]);
   });

@@ -20,8 +20,8 @@ export interface SyncStorage {
   loadHistoryFrom(convId: number): Promise<number | null>;
   /**
    * One history page (G7) in one transaction: the rows (first copy kept), history_from (lowered to `historyFrom`, never raised),
-   * the view head and unread. Never synced_id or pts. A row this device did not have sends the chat's react cursor back to 0, so
-   * the next log pull gives it the counts its reactions already made.
+   * the view head and unread. Never synced_id or pts. A new row starts at the chat's react cursor (the counts its
+   * reactions made are in message_reacts already: the log folds unknown messages), and drops the who rows unless it is mine.
    */
   saveHistory(convId: number, messages: StoredMessage[], historyFrom: number): Promise<void>;
   /** The committed pts; 0 on a new file. */

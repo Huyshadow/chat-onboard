@@ -430,22 +430,26 @@ describe.each([
     expect(await h.store.reactLastSeq(1)).toBe(101);
   });
 
-  it('a history page that stores a message this device did not have sends the cursor back to 0, and replaying the log then counts it without doubling the others', async () => {
+  it('a log row for a message stored later: history shows its count at the cursor, nothing is pulled again, and a replayed page does not double it', async () => {
     const h = await setup();
     await h.append(1, [other(42)], 42);
     const log = [add(1, 'tom', 'heart', 40), add(2, 'tom', 'heart', 42), add(3, 'huy', 'heart', 42)];
     await h.store.applyReactLog(1, log, 3);
-    expect(await h.store.reactLastSeq(1)).toBe(3);
-    // The same page again brings nothing new: the cursor stays.
-    await h.history(1, [other(42)], 42);
-    expect(await h.store.reactLastSeq(1)).toBe(3);
-    // Message 40 is new to this device: its rows were consumed while it was not stored.
+    expect(await h.store.messageReacts(1, 40)).toBeNull();
+    // Message 40 is new to this device: its rows were folded while it was not stored. The cursor stays.
     await h.history(1, [other(40), other(42)], 40);
-    expect(await h.store.reactLastSeq(1)).toBe(0);
+    expect(await h.store.reactLastSeq(1)).toBe(3);
+    expect(await h.store.messageReacts(1, 40)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 1 }], reactionRev: 3, playedRev: 0 });
     await h.store.applyReactLog(1, log, 3);
     expect((await h.store.messageReacts(1, 40))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 1 }]);
     expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 2 }]);
-    expect(await h.store.reactLastSeq(1)).toBe(3);
+  });
+
+  it('rows for an unknown message never animate and are not reported as applied', async () => {
+    const h = await setup();
+    await h.append(1, [other(42)], 42);
+    const applied = await h.store.applyReactLog(1, [add(5, 'tom', 'heart', 777), add(6, 'tom', 'heart', 42)], 6, { play: true });
+    expect(applied).toEqual([{ conv: 1, serverId: 42, rev: 6, added: ['heart'] }]);
   });
 
   it('knownRevs answers the stored rev (seq of the last applied row) of the messages this device holds', async () => {

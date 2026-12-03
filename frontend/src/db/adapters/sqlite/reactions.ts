@@ -53,8 +53,11 @@ function requireRevision(n: number): void {
 /**
  * The one writer of `message_reacts` (react log, v13): the log rows of a chat are grouped per message and folded into that message's
  * stored rows (`foldLogRows`, in seq order): a row whose seq is not above the message's `reaction_rev` was applied before and is
- * skipped, a message that is not stored here is skipped, and `reaction_rev` becomes the seq of the last row applied. It opens no
- * transaction: `applyReactLog` wraps it.
+ * skipped, and `reaction_rev` becomes the seq of the last row applied. A message that is not stored here is folded too (message_reacts
+ * has no foreign key to messages): every row up to the chat's cursor is already in message_reacts whether or not the message existed,
+ * so the cursor is the rev of an unknown message; its who rows are kept, and its row, when it is stored later, starts at the cursor
+ * (database.ts `storeMessage`) and drops the who rows unless the message is mine. Unknown messages are never reported as applied
+ * (they draw nothing and never animate). It opens no transaction: `applyReactLog` wraps it.
  */
 export function createReactLogWriter(db: DatabaseSync, me: string) {
   const selectMessage = db.prepare('SELECT sender, reaction_rev, reaction_played_rev, react_stale FROM messages WHERE conv_id = ? AND server_id = ?');
@@ -63,6 +66,7 @@ export function createReactLogWriter(db: DatabaseSync, me: string) {
   const insertRow = db.prepare('INSERT INTO message_reacts (conv_id, server_id, user_id, react_key, count, reacted_at) VALUES (?, ?, ?, ?, ?, ?)');
   const setRev = db.prepare('UPDATE messages SET reaction_rev = ?, react_stale = 0 WHERE conv_id = ? AND server_id = ?');
   const clearStale = db.prepare('UPDATE messages SET react_stale = 0 WHERE conv_id = ? AND server_id = ? AND react_stale <> 0');
+  const selectCursor = db.prepare('SELECT react_last_seq FROM conv_state WHERE conv_id = ?');
   const storedOf = (convId: number, serverId: number): StoredReactRow[] =>
     (selectRows.all(convId, serverId) as unknown as { user_id: string; react_key: string; count: number; reacted_at: number | null }[])
       .map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: r.count, reactedAt: r.reacted_at }));
@@ -74,9 +78,18 @@ export function createReactLogWriter(db: DatabaseSync, me: string) {
     const byMsg = new Map<number, LogRow[]>();
     for (const r of rows) byMsg.set(r.msg, [...(byMsg.get(r.msg) ?? []), r]);
     const applied: AppliedReact[] = [];
+    const cursor = (selectCursor.get(convId) as { react_last_seq: number } | undefined)?.react_last_seq ?? 0;
     for (const [msg, list] of byMsg) {
       const row = selectMessage.get(convId, msg) as { sender: string; reaction_rev: number; reaction_played_rev: number; react_stale: number } | undefined;
-      if (!row) continue;
+      if (!row) {
+        // Not stored (yet): fold it anyway, from the cursor; who rows are kept in case it turns out to be mine.
+        const unknown = foldLogRows(storedOf(convId, msg), cursor, list, me, true);
+        if (unknown.rev > cursor) {
+          deleteRows.run(convId, msg);
+          for (const r of unknown.rows) insertRow.run(convId, msg, r.userId, r.reactKey, r.count, r.reactedAt);
+        }
+        continue;
+      }
       const fold = foldLogRows(storedOf(convId, msg), row.reaction_rev, list, me, row.sender === me);
       if (fold.rev <= row.reaction_rev) {
         // Nothing newer for this message: it is current as far as these rows go, so its stale mark goes.
