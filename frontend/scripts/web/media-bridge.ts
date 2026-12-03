@@ -20,6 +20,7 @@ export interface MediaBridge {
 const MAX_SYNC_REPLY = 4 * 1024 * 1024;
 /** Ids and pts of at most 15 digits: all below Number.MAX_SAFE_INTEGER, so Number() never rounds one. */
 const DIGITS = /^\d{1,15}$/;
+const SAFE_CURSOR = /^\d{1,16}$/;
 /** A react key as the server makes them (builtins' names, custom `c<hex>`); the list is comma-separated, ≤ 500 of them. */
 const REACT_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 const REACT_KEYS = /^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,499}$/;
@@ -266,7 +267,7 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
         const conv = target.searchParams.get('conv') ?? '';
         const since = target.searchParams.get('since') ?? '';
         const limit = target.searchParams.get('limit');
-        if (DIGITS.test(conv) && DIGITS.test(since) && (limit === null || DIGITS.test(limit))) {
+        if (DIGITS.test(conv) && SAFE_CURSOR.test(since) && Number.isSafeInteger(Number(since)) && (limit === null || DIGITS.test(limit))) {
           path = `/reacts/log?conv=${Number(conv)}&since=${Number(since)}${limit === null ? '' : `&limit=${Number(limit)}`}`;
         }
       } else if (route.startsWith('/api/reacts/')) {
