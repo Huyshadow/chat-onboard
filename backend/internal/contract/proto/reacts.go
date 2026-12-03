@@ -152,7 +152,7 @@ type PulledMsg struct {
 }
 
 // LatestOnMine is the newest reaction by somebody else on a message of the caller's (the chat list's
-// "reacted at").
+// "reacted at"), among the chat's newest 200 messages only.
 type LatestOnMine struct {
 	Msg       int64     `json:"msg"`
 	User      string    `json:"user"`

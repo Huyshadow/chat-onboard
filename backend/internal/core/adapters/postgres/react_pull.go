@@ -25,7 +25,8 @@ import (
 //   - recalled messages and recall rows are never returned (a recall reaches the client as a message);
 //   - `who` (every reaction row: user, emoji, reacted_at = message_reactions.updated_at) only on
 //     messages the caller sent;
-//   - `latest_on_mine`: the newest reaction by somebody else on a message the caller sent.
+//   - `latest_on_mine`: the newest reaction by somebody else on a message the caller sent, among the chat's
+//     newest SnapshotMax messages.
 func (f *Frames) Pull(ctx context.Context, user string, now time.Time, req reaction.PullRequest) ([]reaction.PulledChat, error) {
 	tx, err := f.p.pgx.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -128,14 +129,20 @@ func pullChat(ctx context.Context, tx pgx.Tx, user string, now time.Time, snapsh
 		}
 	}
 
+	// Only the chat's newest SnapshotMax messages are looked at, the snapshot's window: without it the query reads
+	// every reaction ever left on my messages in the chat, so its cost would grow with the chat's history.
 	var l reaction.LatestOnMine
 	err = tx.QueryRow(ctx,
-		`SELECT r.message_seq, r.user_id, r.react_key, r.updated_at
-		   FROM message_reactions r
-		   JOIN messages m ON m.conv_id = r.conv_id AND m.server_id = r.message_seq
-		  WHERE r.conv_id = $1 AND m.sender_user = $2 AND r.user_id <> $2 AND m.kind = 'msg' AND m.recalled_at IS NULL
+		`WITH newest AS (
+		    SELECT server_id, sender_user FROM messages
+		     WHERE conv_id = $1 AND kind = 'msg' AND recalled_at IS NULL
+		     ORDER BY server_id DESC LIMIT $3)
+		 SELECT r.message_seq, r.user_id, r.react_key, r.updated_at
+		   FROM newest m
+		   JOIN message_reactions r ON r.conv_id = $1 AND r.message_seq = m.server_id
+		  WHERE m.sender_user = $2 AND r.user_id <> $2
 		  ORDER BY r.updated_at DESC, r.message_seq DESC, r.user_id, r.react_key LIMIT 1`,
-		c.Conv, user).Scan(&l.Msg, &l.User, &l.Emoji, &l.ReactedAt)
+		c.Conv, user, reaction.SnapshotMax).Scan(&l.Msg, &l.User, &l.Emoji, &l.ReactedAt)
 	switch {
 	case err == nil:
 		out.LatestOnMine = &l

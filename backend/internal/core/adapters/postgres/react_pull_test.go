@@ -270,6 +270,21 @@ func TestPullLatestOnMineIsNewestByOthers(t *testing.T) {
 	}
 }
 
+// TestPullLatestOnMineOnlyNewest200: latest_on_mine looks at the chat's newest SnapshotMax messages only, so its
+// cost stays bounded in a long chat; a newer reaction on an older message of mine is not the chat list's line.
+func TestPullLatestOnMineOnlyNewest200(t *testing.T) {
+	f, fx := reactSetup(t)
+	for sid := int64(3); sid <= 250; sid++ {
+		fx.AddMessage(reactConv, sid)
+	}
+	apply(t, f, reactBob, tap("in", 240, "like"))
+	apply(t, f, reactCarol, tap("out", 10, "heart")) // newest in time, but 10 is outside the newest 200 (51..250)
+	l := pullOne(t, f, "alice", reaction.PullChat{Conv: reactConv}).LatestOnMine
+	if l == nil || l.Msg != 240 || l.User != "bob" {
+		t.Fatalf("latest_on_mine = %+v, want bob's like on 240", l)
+	}
+}
+
 // TestPullSyncedAtIsServerTime: synced_at is the clock read before the data, in UTC; the client's own
 // clock plays no part.
 func TestPullSyncedAtIsServerTime(t *testing.T) {
