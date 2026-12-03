@@ -17,9 +17,9 @@ import { createWindowTracker } from './adapters/windows/window-tracker';
 
 const devServerUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined;
 
-/** Test harness only: with CHAT_OBSERVE=1 the window's URL carries ?observe=1 (and the run id) so the Page's reaction lane emits its events too. */
+/** Test harness only (never in a packaged build): with CHAT_OBSERVE=1 the window's URL carries ?observe=1 (and the run id) so the Page's reaction lane emits its events too. */
 function withObserveQuery(url: string): string {
-  const observe = observeFromEnv(process.env);
+  const observe = observeFromEnv(process.env, app.isPackaged);
   if (!observe) return url;
   const withQuery = new URL(url);
   withQuery.searchParams.set('observe', '1');

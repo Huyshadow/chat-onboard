@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createObserver, makeEvent, noopObserver, observeFromEnv, observeFromSearch, type ObserveEvent } from '../../../src/shared/observe/event';
+import { createObserver, makeEvent, noopObserver, observeFromEnv, observeFromSearch, stripObserveEnv, type ObserveEvent } from '../../../src/shared/observe/event';
 import { createReactObserver } from '../../../src/chat/application/react-observe';
 import { createLogger } from '../../../src/platform/logger';
 import { FromWorker, ToWorker } from '../../../src/shared/web-worker-protocol';
@@ -107,6 +107,20 @@ describe('observing is opt-in', () => {
     expect(observeFromEnv({ CHAT_OBSERVE: '1' })).toEqual({});
     expect(observeFromEnv({ CHAT_OBSERVE: '0' })).toBeUndefined();
     expect(observeFromEnv({})).toBeUndefined();
+  });
+
+  it('a packaged build never observes, whatever the environment says', () => {
+    const env = { CHAT_OBSERVE: '1', OKR_RUN_ID: 'run-2', CHAT_OBSERVE_URL: 'http://127.0.0.1:7090' };
+    expect(observeFromEnv(env, true)).toBeUndefined();
+    expect(observeFromEnv(env, false)).toMatchObject({ runId: 'run-2' });
+  });
+
+  it('the environment a packaged build hands to its chat process has no observe variables left', () => {
+    const env = { CHAT_OBSERVE: '1', OKR_RUN_ID: 'run-2', CHAT_OBSERVE_URL: 'http://127.0.0.1:7090', PATH: '/usr/bin', CHAT_SERVER: 'x:1' };
+    const clean = stripObserveEnv(env);
+    expect(clean).toEqual({ PATH: '/usr/bin', CHAT_SERVER: 'x:1' });
+    expect(observeFromEnv(clean)).toBeUndefined();
+    expect(env.CHAT_OBSERVE).toBe('1');
   });
 });
 

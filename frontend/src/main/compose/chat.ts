@@ -77,7 +77,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
       throw err;
     }
   };
-  const host = createChatHost({ spawn: () => spawnChatWorker(path.join(buildDir, 'chat-worker.cjs'), log), log, getToken });
+  const host = createChatHost({ spawn: () => spawnChatWorker(path.join(buildDir, 'chat-worker.cjs'), log, app.isPackaged), log, getToken });
   const db = createDbHost({ spawn: () => spawnDbWorker(path.join(buildDir, 'db-worker.cjs'), log), log });
   const keys = createKeyStore({ safeStorage, log });
   host.onChanged((convId) => broadcast(chatChanged, { convId }));

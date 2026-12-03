@@ -126,9 +126,22 @@ export function observeFromSearch(search: string | undefined): ObserveSwitch | u
   return runId ? { runId } : {};
 }
 
-/** Desktop chat process: CHAT_OBSERVE=1 (and OKR_RUN_ID) in its environment. */
-export function observeFromEnv(env: Record<string, string | undefined>): ObserveSwitch | undefined {
-  if (env.CHAT_OBSERVE !== '1') return undefined;
+/** The variables that switch observing on or tune it. A packaged build removes them from what its child processes inherit. */
+const OBSERVE_ENV_KEYS = ['CHAT_OBSERVE', 'CHAT_OBSERVE_URL', 'OKR_RUN_ID'] as const;
+
+/**
+ * Desktop: CHAT_OBSERVE=1 (and OKR_RUN_ID) in the environment. A packaged build (`app.isPackaged`, passed by the main process, which is
+ * the only one that knows) never observes: the variables alone must not turn a shipped app into one that samples itself and posts events.
+ */
+export function observeFromEnv(env: Record<string, string | undefined>, packaged = false): ObserveSwitch | undefined {
+  if (packaged || env.CHAT_OBSERVE !== '1') return undefined;
   const runId = env.OKR_RUN_ID;
   return runId ? { runId } : {};
+}
+
+/** A copy of `env` without the observe variables: what the main process of a packaged build gives the chat process it forks. */
+export function stripObserveEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const copy = { ...env };
+  for (const key of OBSERVE_ENV_KEYS) delete copy[key];
+  return copy;
 }
