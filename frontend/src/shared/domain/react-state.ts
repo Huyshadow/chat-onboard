@@ -28,7 +28,7 @@ const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isS
 export function checkLogRow(r: LogRow): void {
   if (!Number.isSafeInteger(r.seq) || r.seq <= 0) throw new Error('invalid seq');
   if (!Number.isSafeInteger(r.msg) || r.msg <= 0) throw new Error('invalid message id');
-  if (r.user === '' || r.key === '') throw new Error('invalid react row');
+  if (r.user === '' || (r.key === '' && (r.op !== 'clear' || r.amount !== 0))) throw new Error('invalid react row');
   if (r.op !== 'add' && r.op !== 'clear') throw new Error('invalid react op');
   if (!isCount(r.amount)) throw new Error('invalid react amount');
   if (!Number.isFinite(Date.parse(r.at))) throw new Error('invalid react time');
@@ -70,6 +70,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
   for (const r of ordered) {
     if (r.seq <= cur) continue;
     cur = r.seq;
+    if (r.key === '') continue;
     const had = total.get(r.key) ?? 0;
     if (r.op === 'add') {
       total.set(r.key, had + 1);

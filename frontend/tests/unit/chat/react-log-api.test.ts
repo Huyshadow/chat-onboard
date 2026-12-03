@@ -39,6 +39,12 @@ describe('createReactLogClient', () => {
     });
   });
 
+  it('accepts the zero-amount empty-key clear row used when clearing no reactions', async () => {
+    const noop = row(100, { key: '', op: 'clear', amount: 0, user: 'bob' });
+    const t = fakeFetch(reply({ status: 'OK', rows: [noop], last_seq: 100, log_start_seq: 1, more: false }));
+    expect(await t.api.log(1, 99)).toMatchObject({ status: 'OK', rows: [{ seq: 100, key: '', op: 'clear', amount: 0 }] });
+  });
+
   it('a null rows (Go nil slice) is an empty page', async () => {
     const t = fakeFetch(reply({ status: 'OK', rows: null, last_seq: 5, log_start_seq: 1, more: false }));
     expect(await t.api.log(1, 5)).toEqual({ status: 'OK', rows: [], lastSeq: 5, logStartSeq: 1, more: false });
@@ -58,6 +64,13 @@ describe('createReactLogClient', () => {
     }
     const odd = fakeFetch(reply({ status: 'NOPE' }));
     await expect(odd.api.log(1, 0)).rejects.toBeInstanceOf(ReactsError);
+  });
+
+  it('rejects an empty-key add and a nonzero empty-key clear', async () => {
+    for (const bad of [row(1, { key: '', op: 'add', amount: 1 }), row(1, { key: '', op: 'clear', amount: 1 })]) {
+      const t = fakeFetch(reply({ status: 'OK', rows: [bad], last_seq: 1, log_start_seq: 1, more: false }));
+      await expect(t.api.log(1, 0), JSON.stringify(bad)).rejects.toMatchObject({ kind: 'unavailable' });
+    }
   });
 
   it('maps the HTTP status to the error kind: 401 session ended, 400 bad request, 503 retryable', async () => {

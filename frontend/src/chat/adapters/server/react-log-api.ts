@@ -10,7 +10,7 @@ import { reactsRequester, type ReactsClientOptions } from './reacts-api';
 
 export type { LogPage, LogRow };
 
-const Key = z.string().min(1).max(64);
+const Key = z.string().max(64);
 const Safe = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const WireRow = z.object({
   seq: Safe.min(1),
@@ -21,7 +21,7 @@ const WireRow = z.object({
   // A negative amount would add to a count by clearing it; the server never sends one.
   amount: Safe,
   at: z.string().max(64).refine((t) => Number.isFinite(Date.parse(t)), 'invalid time'),
-});
+}).refine((r) => r.key !== '' || (r.op === 'clear' && r.amount === 0), 'invalid react row');
 const WireLog = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('OK'),
