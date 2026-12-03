@@ -97,6 +97,17 @@ describe('browser sync bridge', () => {
     expect(seen).toHaveLength(before);
   });
 
+  it('forwards safe 16-digit react log cursors and rejects out-of-range or non-digit cursors', async () => {
+    const cookie = await signIn();
+    const maxSafe = '9007199254740991';
+    expect((await fetch(`${web.url}/api/reacts/log?conv=3&since=${maxSafe}`, { headers: { cookie } })).status).toBe(200);
+    expect(seen.at(-1)!.url).toBe(`/reacts/log?conv=3&since=${maxSafe}`);
+    const before = seen.length;
+    expect((await fetch(`${web.url}/api/reacts/log?conv=3&since=9007199254740992`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${web.url}/api/reacts/log?conv=3&since=12x`, { headers: { cookie } })).status).toBe(400);
+    expect(seen).toHaveLength(before);
+  });
+
   it('takes ids of at most 15 digits, so Number() never rounds them on the way up', async () => {
     const cookie = await signIn();
     expect((await fetch(`${web.url}/api/difference?pts=999999999999999`, { headers: { cookie } })).status).toBe(200);
