@@ -7,6 +7,8 @@
 //   SIGNAL    react.signal_recv {msg_id, rev}                  (each other device)
 //   paint     react.converged {msg_id, rev, converge_ms}       (the same device), or react.signal_skipped {reason} when no pull was owed:
 //             rev_held (it already had the rev), throttled (folded into a newer SIGNAL), chat_closed, not_held
+// Protocol v11 (react log): `rev` in these events is the log seq of the row (the client's ACK `seqs`, SIGNAL `seq`, and the core's
+// react.applied pairs all carry it under the old name), so the joins below are unchanged.
 // `(msg, rev)` identifies a commit exactly, so an op joins to its rows through the ACK's revs, and a SIGNAL joins to its paint on
 // (device, msg, rev). The core's react.applied line names msg:rev pairs, not op ids; op ids reach it through the batch's trace_id.
 // Reads .run/observe/runs/<run_id>.ndjson (client events, written by scripts/observe/collector.mjs) and the backend text logs the live

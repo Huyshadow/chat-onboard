@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # KR4, O2O: catch-up after offline, no replay animation, own taps made offline. Usage: kr4-o2o.sh [live|fake]
 #   live  (default)  the live stack
-#   fake             the protocol-v10 fake server (develop the specs; records nothing: KR1_DIR points to a scratch dir)
+#   fake             the protocol-v11 fake server (develop the specs; records nothing: KR1_DIR points to a scratch dir)
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 specs=(tests/e2e/reaction/live-o2o-catchup.spec.ts tests/e2e/reaction/live-o2o-offline-taps.spec.ts)

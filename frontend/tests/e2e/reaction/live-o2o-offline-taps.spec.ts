@@ -9,7 +9,7 @@ import { O2oWire, chipCounts, o2oWorld, openO2oDevice, reopen, tapReact, until, 
 //                                 exactly once.
 //   offline-taps-survive-reload   C taps while offline, reloads the page still offline, then the link comes back: the taps are delivered once.
 // A tap is a real click on the picker bar. "Offline" is the gate in front of the chat socket cut and the core's HTTP calls failing.
-// Run: bash scripts/okr-b.sh o2o   (OKR_O2O_FAKE=1 runs it on the protocol-v10 fake server to develop the spec: nothing is recorded then)
+// Run: bash scripts/okr-b.sh o2o   (OKR_O2O_FAKE=1 runs it on the protocol-v11 fake server to develop the spec: nothing is recorded then)
 
 const LIVE = liveEnv() !== null;
 const SETTLE_MS = 60_000;

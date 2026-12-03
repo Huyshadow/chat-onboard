@@ -156,6 +156,19 @@ describe('a chat on screen', () => {
     expect(t.applied.map((a) => a.applied.map((x) => x.added))).toEqual([[[]]]);
   });
 
+  it('after a first catch-up, even of an empty log, what comes later is news and animates (a tap made while the chat was closed plays once on opening)', async () => {
+    const t = setup();
+    await t.opened(); // the first pull of chat 1: empty, from cursor 0
+    t.show([]);
+    await flush();
+    t.show([1]);
+    await flush();
+    t.net.answer(page([row(1, 901, 'carol')]));
+    await flush();
+    expect(t.store.writes[0]!.play).toBe(true);
+    expect(t.applied[0]!.applied[0]!.added).toEqual(['👍']);
+  });
+
   it('one pull in flight per chat: the signals that come during it give exactly one more pull after it', async () => {
     const t = setup();
     await t.opened();
