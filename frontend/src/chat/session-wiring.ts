@@ -439,7 +439,6 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId });
         }).catch(() => undefined);
       },
-      saved: (convId) => puller?.saved(convId),
       log: deps.log,
     });
     // The v1 react catalogue (HTTP, §6.5) is synced on every connect and asked about every react key a message shows.

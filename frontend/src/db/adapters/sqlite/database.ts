@@ -156,15 +156,17 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   }
 
   const insertMessage = db.prepare(
-    // A re-sent copy is ignored whole (same key, or same conv_id/server_id).
-    `INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, sender_device_id, client_msg_id, status, body_enc, ts, attachment_enc, media_id)
-     VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?)`,
+    // A re-sent copy is ignored whole (same key, or same conv_id/server_id). A new row starts at the chat's react cursor: every log row
+    // up to it has been folded into message_reacts already (whether or not this row existed), so `seq <= reaction_rev` stays exact.
+    `INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, sender_device_id, client_msg_id, status, body_enc, ts, attachment_enc, media_id, reaction_rev)
+     VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, COALESCE((SELECT react_last_seq FROM conv_state WHERE conv_id = ?), 0))`,
   );
   // v8: my unsent row (same key) is turned sent in place, sealed again as a sent message; a sent row is never touched.
   const selectStatusByKey = db.prepare('SELECT status FROM messages WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ?');
   const selectByServer = db.prepare('SELECT 1 FROM messages WHERE conv_id = ? AND server_id = ?');
   const turnSent = db.prepare(
-    `UPDATE messages SET conv_id = ?, server_id = ?, server_msg_id = ?, status = 'sent', body_enc = ?, ts = ?, attachment_enc = ?, media_id = ?
+    `UPDATE messages SET conv_id = ?, server_id = ?, server_msg_id = ?, status = 'sent', body_enc = ?, ts = ?, attachment_enc = ?, media_id = ?,
+       reaction_rev = COALESCE((SELECT react_last_seq FROM conv_state WHERE conv_id = ?), 0)
      WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ? AND status <> 'sent'`,
   );
   const upsertUnsent = db.prepare(
@@ -210,10 +212,8 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
        synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq,
        react_last_seq = 0`,
   );
-  // A history page that stores messages this device did not have: their reactions are in log rows the cursor may already be past (no
-  // message was there to take them), so the chat's cursor goes back to the start. The next pull replays the log, and every message skips
-  // the rows at or below its own reaction_rev, so replaying is safe.
-  const rewindReactCursor = db.prepare('UPDATE conv_state SET react_last_seq = 0 WHERE conv_id = ?');
+  // The log wrote who rows (other members' taps) for a message before it was stored; only my own messages keep them.
+  const dropWho = db.prepare("DELETE FROM message_reacts WHERE conv_id = ? AND server_id = ? AND user_id NOT IN ('', ?)");
   // History (G7) only lowers history_from (0: nothing older is left); it never touches synced_id or pts.
   const lowerHistoryFrom = db.prepare(
     `INSERT INTO conv_state (conv_id, history_from) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET
@@ -302,11 +302,14 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         deleteUnsent.run(...k);
         return 0;
       }
-      turnSent.run(m.convId, m.serverId, m.serverMsgId, body, m.ts, attachment, m.attachment?.mediaId ?? null, ...k);
+      turnSent.run(m.convId, m.serverId, m.serverMsgId, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.convId, ...k);
       return 1;
     }
-    const params: SQLInputValue[] = [m.convId, m.serverId, m.serverMsgId, ...k, body, m.ts, attachment, m.attachment?.mediaId ?? null];
-    return Number(insertMessage.run(...params).changes);
+    const params: SQLInputValue[] = [m.convId, m.serverId, m.serverMsgId, ...k, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.convId];
+    const stored = Number(insertMessage.run(...params).changes);
+    // The log wrote who rows for this message while it was unknown; they are only kept on my own messages.
+    if (stored > 0 && m.sender !== account.userId) dropWho.run(m.convId, m.serverId, account.userId);
+    return stored;
   }
 
   /** My key for one of my unsent rows. */
@@ -424,16 +427,14 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   function saveHistory(convId: number, messages: StoredMessage[], historyFrom: number): void {
     transaction(() => {
       let top = 0;
-      let added = 0;
       for (const m of messages) {
         if (m.convId !== convId) continue;
-        added += storeMessage(m);
+        storeMessage(m);
         // Recalled on the server already: a new row is stored blank and marked, a stored one loses its body now.
         if (m.recalled) blank(convId, m.serverId);
         top = Math.max(top, m.serverId);
       }
       lowerHistoryFrom.run(convId, historyFrom);
-      if (added > 0) rewindReactCursor.run(convId);
       // The view head covers what history brought, so the rows are listed; synced_id stays where getDifference left it.
       if (top > 0) raiseHead.run(convId, top, top);
       recount(convId);
