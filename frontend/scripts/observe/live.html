@@ -296,6 +296,7 @@
 
   var taps = new Map();            // op_id -> tap
   var byMsg = new Map();           // run, conversation and message -> signal, paint and skip records
+  var SKEW_MS = 1000;              // a receiver record older than its tap by more than this belongs to something else
   var pulls = new Map();           // device -> [{t, ev}] (pull_start and pull_end)
   var perf = {};                   // device -> {cur, hist: {key: number[]}}
   var sys = [];                    // the newest events that are not about one tap: {t, dev, run, ev}
@@ -428,8 +429,9 @@
   function derive(x, now) {
     var rev = x.revs.size ? Math.min.apply(null, Array.from(x.revs)) : null;
     var devs = new Map(), extra = [];
+    var recs = (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).filter(function (r) { return r.t >= x.t0 - SKEW_MS; });
     if (rev !== null) {
-      (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).forEach(function (r) {
+      recs.forEach(function (r) {
         if (!has(r.rev) || r.rev < rev || r.dev === x.dev) return; // the sender's own records are not convergence
         var d = devs.get(r.dev); if (!d) devs.set(r.dev, d = {});
         if (!d[r.kind] || r.t < d[r.kind].t) d[r.kind] = r;
@@ -464,7 +466,7 @@
     var notConv = owed.length > painted.length && now - since > WINDOW_MS;
     var slow = convMs !== null && convMs > SLOW_MS;
     // A device that reported react.diverged for this message at (or past) this op's rev kept a state the server does not hold.
-    var diverged = (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).filter(function (r) { return r.kind === 'diverged' && (rev === null || r.rev >= rev); });
+    var diverged = recs.filter(function (r) { return r.kind === 'diverged' && (rev === null || r.rev >= rev); });
     var inflight = !lost && !x.merged && !x.rejected && (x.ack === null || owed.length > painted.length && !notConv);
 
     var v;
