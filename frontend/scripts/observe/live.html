@@ -288,7 +288,7 @@
   function icon(k) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + ICON[k] + '</svg>'; }
 
   var taps = new Map();            // op_id -> tap
-  var byMsg = new Map();           // msg_id -> [{kind: signal|paint|skip, dev, rev, t, ev}]
+  var byMsg = new Map();           // run, conversation and message -> signal, paint and skip records
   var pulls = new Map();           // device -> [{t, ev}] (pull_start and pull_end)
   var perf = {};                   // device -> {cur, hist: {key: number[]}}
   var counts = {};
@@ -331,7 +331,15 @@
     }).join('');
     if (deviceSel.innerHTML !== html) { deviceSel.innerHTML = html; deviceSel.value = pick; }
   }
-  function pushMsg(msg, rec) { if (!has(msg)) return; var a = byMsg.get(msg); if (!a) byMsg.set(msg, a = []); a.push(rec); if (a.length > 400) a.shift(); }
+  function msgKey(run, conv, msg) { return JSON.stringify([run || '', conv, msg]); }
+  function pushMsg(rec) {
+    var ev = rec.ev;
+    if (!has(ev.msg_id)) return;
+    var key = msgKey(ev.run_id, ev.conv_id, ev.msg_id), a = byMsg.get(key);
+    if (!a) byMsg.set(key, a = []);
+    a.push(rec);
+    if (a.length > 400) a.shift();
+  }
 
   // ---- ingest ----
   function onEvent(ev) {
@@ -360,6 +368,10 @@
           x.evs.push({ t: t, dev: dev, ev: ev });
           if (ev.status === undefined || ev.status === 'OK') {
             var revs = pairsOf(ev.revs);
+            if (Array.isArray(ev.seqs)) {
+              var matched = ev.seqs.find(function (p) { return Array.isArray(p) && p[0] === op && has(p[1]); });
+              revs = matched ? revs.filter(function (p) { return p[1] === matched[1]; }) : [];
+            }
             if (x.msg === null && revs.length) x.msg = revs[0][0];
             revs.forEach(function (p) { if (p[0] === x.msg) x.revs.add(p[1]); });
             if (x.ack === null) x.ack = t;
@@ -370,9 +382,9 @@
       case 'react.merged_away':
         tap = taps.get(ev.op_id); if (tap) { tap.merged = true; tap.evs.push({ t: t, dev: dev, ev: ev }); }
         break;
-      case 'react.signal_recv': pushMsg(ev.msg_id, { kind: 'signal', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
-      case 'react.converged': pushMsg(ev.msg_id, { kind: 'paint', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
-      case 'react.signal_skipped': pushMsg(ev.msg_id, { kind: 'skip', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.signal_recv': pushMsg({ kind: 'signal', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.converged': pushMsg({ kind: 'paint', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.signal_skipped': pushMsg({ kind: 'skip', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
       case 'react.pull_start': case 'react.pull_end':
         var p = pulls.get(dev); if (!p) pulls.set(dev, p = []); p.push({ t: t, ev: ev }); if (p.length > 400) p.shift();
         break;
@@ -397,7 +409,7 @@
     var rev = x.revs.size ? Math.min.apply(null, Array.from(x.revs)) : null;
     var devs = new Map(), extra = [];
     if (rev !== null) {
-      (byMsg.get(x.msg) || []).forEach(function (r) {
+      (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).forEach(function (r) {
         if (!has(r.rev) || r.rev < rev || r.dev === x.dev) return; // the sender's own records are not convergence
         var d = devs.get(r.dev); if (!d) devs.set(r.dev, d = {});
         if (!d[r.kind] || r.t < d[r.kind].t) d[r.kind] = r;
@@ -406,14 +418,15 @@
         if (!d.signal) return;
         var list = pulls.get(dev) || [];
         for (var i = 0; i < list.length; i++) {
-          if (list[i].ev.event === 'react.pull_start' && list[i].t >= d.signal.t) {
+          if (list[i].ev.event === 'react.pull_start' && list[i].t >= d.signal.t && sameChat(list[i].ev)) {
             d.pull = list[i];
-            for (var j = i + 1; j < list.length; j++) if (list[j].ev.event === 'react.pull_end') { d.pullEnd = list[j]; break; }
+            for (var j = i + 1; j < list.length; j++) if (list[j].ev.event === 'react.pull_end' && sameChat(list[j].ev)) { d.pullEnd = list[j]; break; }
             break;
           }
         }
       });
     }
+    function sameChat(ev) { return (ev.run_id || '') === x.run && ev.conv_id === x.conv; }
     var signalled = [], owed = [], painted = [], skipped = [];
     devs.forEach(function (d, dev) {
       if (!d.signal && !d.paint) return;

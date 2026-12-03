@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { OBSERVE_BATCH_MS } from '../../../src/shared/observe/sink';
 import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import { percentile } from '../../helpers/reaction/stats';
@@ -262,6 +263,8 @@ test.describe('live OKR 3: reactions across devices', () => {
       expect(enough, 'samples').toBe(true);
       expect(p95, 'p95 ms').toBeLessThanOrEqual(P95_MAX_MS);
       expect(finalTotal, 'taps on the sampled message').toBe(SAMPLE_TAPS);
+      // The last measured tap can paint before its buffered ACK reaches the collector.
+      if (process.env.CHAT_OBSERVE_URL) await pause(OBSERVE_BATCH_MS);
     } finally {
       authorWire.close();
       await web.close();
