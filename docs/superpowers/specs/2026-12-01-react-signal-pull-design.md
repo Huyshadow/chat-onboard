@@ -31,9 +31,9 @@ Anti-goals (a failure even if it works)
 
 ## 2. Decisions taken in conversation (1 Dec)
 
-- **D1 One REACT batch per chat, no item cap.** Each 300 ms flush sends all merged ops of the chat; 1 batch
+- **D1 One REACT batch per chat, no item cap.** Each 500 ms flush sends all merged ops of the chat; 1 batch
   in flight per chat. `ReactBatchMax = 12` goes (server + client). The pseudo-code line
-  "inFlight = first 12 of kept" in the diagram is stale. Spam is bounded by the 300 ms flush, the merge, and
+  "inFlight = first 12 of kept" in the diagram is stale. Spam is bounded by the 500 ms flush, the merge, and
   the server RATE_LIMITED bucket. "over cap" in the give-up rule is about pending age/size, not batch size.
 - **D2 Reaction read is dropped.** `REACT_READ` frame, `react_read` update kind, `READ_ACK.react`,
   client `reaction_seen_rev` / `reaction_other_rev` go. The badge clears only on the device where the chat
@@ -42,7 +42,7 @@ Anti-goals (a failure even if it works)
 
 ## 3. Protocol (diagram payloads, verbatim names)
 
-**REACT** (C→S, 1 batch per chat, flush 300 ms):
+**REACT** (C→S, 1 batch per chat, flush 500 ms):
 `{conv, ops:[{client_react_id, msg, op: add|clear, emoji?, effect?}]}` — `clear`+emoji = that emoji only,
 `clear` without emoji = clear all of mine on the message. Resend = byte-for-byte the same body.
 
@@ -79,7 +79,7 @@ Delta with `since` also returns msgs changed since that are not in `msgs` (from 
 - Stop writing `react` / `react_read` rows to `user_updates`; remove those kinds from getDifference.
 - React log = `react_ops` (already has user, emoji, op, rev, created_at = reacted_at). Retention 7 d.
 - `latest_on_mine` per chat in the pull response (newest reacted_at on my messages).
-- Spam taps: 300 ms batch + rate limit · receivers get ≤ 1 SIGNAL per 1–2 s (diagram target).
+- Spam taps: 500 ms batch + rate limit · receivers get ≤ 1 SIGNAL per 1–2 s (diagram target).
 
 **DB change request (needs user approval before PR 1 merges — no-direct-DB-changes rule):**
 1. `react_ops` retention: delete rows older than 7 d (job or on-write prune) + index `(conv_id, created_at)`
@@ -107,7 +107,7 @@ Give up > 1 day or over cap → drop from pending, clear overlay.
 
 Send queue per chat (diagram pseudo-code; batch cap removed by D1):
 ```
-flush()  every 300 ms
+flush()  every 500 ms
   if inFlight: return              // 1 batch in flight
   drop expired (> 1 day, over cap) → clear overlay
   kept, dropped = merge(pending)
