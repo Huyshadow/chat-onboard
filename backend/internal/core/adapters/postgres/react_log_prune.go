@@ -7,8 +7,8 @@ import (
 )
 
 // PruneReactLog deletes at most limit react_ops rows written before `before` and returns how many
-// went (spec §4, C4). react_ops is the react log: a delta pull reads it for the last 7 days, and a
-// `since` older than that is answered LOG_EXPIRED, so older rows have no reader. Dedupe past the
+// went. react_ops is the react log: Log serves a chat's rows from the last 7 days, and a cursor older
+// than the oldest row left is answered RESYNC_REQUIRED, so older rows have no reader. Dedupe past the
 // retention is not needed either: a client gives up a pending op after 1 day, long before a resend of
 // it could reach a pruned row.
 //

@@ -6,7 +6,6 @@ package reaction
 
 import (
 	"context"
-	"time"
 
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
@@ -24,9 +23,11 @@ type FrameStore interface {
 	// op (a clear of everything: one per emoji held), and nothing else: no counts, no revision, no
 	// pts-log row, no outbox row. A failure rolls the message back.
 	ApplyMessage(ctx context.Context, a reaction.Actor, conv, serverID int64, items []reaction.Item) (reaction.MsgOutcome, error)
-	// Pull answers POST /reacts/pull for user, all chats in one read-only transaction (see postgres
-	// Frames.Pull). now is the server time of the call (synced_at); it bounds how old a delta may be.
-	Pull(ctx context.Context, user string, now time.Time, req reaction.PullRequest) ([]reaction.PulledChat, error)
+	// Log answers GET /reacts/log for user: the rows of conv's react log after since (an react_ops id), at
+	// most limit, in id order, as of one snapshot and without any row an older open transaction could still
+	// be passed by (see postgres Frames.Log). Not a member is a LogStatusForbidden page; a since older
+	// than the log keeps is LogStatusResync.
+	Log(ctx context.Context, user string, conv, since int64, limit int) (reaction.LogPage, error)
 	// IsMember: is user an active member of conv?
 	IsMember(ctx context.Context, conv int64, user string) (bool, error)
 	// MemberCount is how many active members conv has (the CS throttles a big group's signals).
@@ -56,7 +57,7 @@ type React struct {
 
 // ReactScheduler starts the REACT_SIGNAL fan-out of a committed batch (v10). Like chat's
 // DeliveryScheduler it must not tie delivery to the caller's context. A signal is best-effort and
-// has no outbox row: a device that misses it learns the change from its next pull.
+// has no outbox row: a device that misses it learns the change from its next log read.
 type ReactScheduler interface {
 	// ScheduleReactSignal tells every device of every member of conv (members is how many there are,
 	// for the CS's throttle) except the device of except, which has the counts in its ACK.

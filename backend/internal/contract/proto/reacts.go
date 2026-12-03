@@ -75,104 +75,51 @@ type CustomReactResult struct {
 	Error    string          `json:"error,omitempty"`
 }
 
-// POST /reacts/pull (protocol v10, spec §3): the receiver's and the scheduled sync's way to learn the
-// reactions of messages by reaction_rev, on the core's public mux with the same Bearer device token.
-// One request shape for every variant (plan P1); one response shape.
+// GET /reacts/log?conv=&since=&limit= (spec 2026-12-03-react-log-design): the react log of one chat, the
+// rows after a cursor, on the core's public mux with the same Bearer device token. It replaces POST
+// /reacts/pull, which answered counts by reaction_rev: the server keeps no counts now, a client sums the
+// rows it reads. since is the seq of the last row the client applied (default 0); limit is at most
+// ReactLogMaxLimit (default and cap). A malformed conv, since or limit is 400; every other answer is 200
+// with a status:
 //
-//	dirty ids   {chats:[{conv, msgs:[{msg, rev}]}]}
-//	priority    {queue:"priority",   chats:[{conv, active?, msgs}]}
-//	background  {queue:"background", chats:[{conv, since, msgs}]}
-//	delta       {queue:"scheduled",  chats:[{conv, since, msgs}]}
-//	snapshot    {queue:"scheduled", mode:"snapshot", chats:[{conv, max}]}
+//	OK                rows in seq order after since; last_seq is the seq of the last row (the next
+//	                  since), or since when there are none; more says the page was cut at limit
+//	RESYNC_REQUIRED   since is older than the oldest row the log keeps (retention pruned rows the client
+//	                  never read): no rows; the client marks the chat's counts stale and reads again from
+//	                  log_start_seq - 1; last_seq is the newest row
+//	FORBIDDEN         the caller is not an active member of the chat
 //
-// Only messages with a newer rev than the one sent come back. A delta (since) also returns the
-// messages changed since that are not in msgs.
+// log_start_seq is the oldest seq the log keeps for the chat (last_seq + 1 when it has no rows).
+// Seqs of one chat increase but have holes: the sequence is shared by all chats.
 
-// Pull queues (ReactPullRequest.Queue) and the snapshot mode.
+// Statuses of the log answer.
 const (
-	PullQueuePriority   = "priority"
-	PullQueueBackground = "background"
-	PullQueueScheduled  = "scheduled"
-	PullModeSnapshot    = "snapshot"
+	ReactLogOK        = "OK"
+	ReactLogResync    = "RESYNC_REQUIRED" // since is older than the react log keeps
+	ReactLogForbidden = "FORBIDDEN"       // the caller is not an active member of the chat
 )
 
-// Statuses of the pull answer: the call's (OK) and a chat's (PulledChat.Status).
-const (
-	ReactPullOK        = "OK"
-	PullChatLogExpired = "LOG_EXPIRED" // since is older than the react log keeps: take a snapshot
-	PullChatForbidden  = "FORBIDDEN"   // the caller is not an active member of the chat
-)
+// ReactLogMaxLimit is the most rows one read returns, and the default limit.
+const ReactLogMaxLimit = 500
 
-// PullKnown is a message the client holds and the reaction_rev it holds it at (0: no reactions yet).
-type PullKnown struct {
-	Msg int64 `json:"msg"`
-	Rev int64 `json:"rev"`
+// ReactLogRow is one op of one user on one message. Op is "add" (amount 1) or "clear" (amount: how many
+// taps of Key it removed; 0 is a no-op that is still a row). Key is the emoji; a clear that found nothing
+// to remove has an empty one.
+type ReactLogRow struct {
+	Seq    int64     `json:"seq"`
+	Msg    int64     `json:"msg"`
+	User   string    `json:"user"`
+	Key    string    `json:"key"`
+	Op     string    `json:"op"`
+	Amount int64     `json:"amount"`
+	At     time.Time `json:"at"`
 }
 
-// PullChat asks for one chat. Since (a delta) is the synced_at of the client's last sync of the chat;
-// Max (a snapshot) is how many of the newest messages to look at, SnapshotMax when 0. Active marks the
-// chat on screen (the server treats it like any other).
-type PullChat struct {
-	Conv   int64       `json:"conv"`
-	Active bool        `json:"active,omitempty"`
-	Since  *time.Time  `json:"since,omitempty"`
-	Max    int         `json:"max,omitempty"`
-	Msgs   []PullKnown `json:"msgs"`
-	After  int64       `json:"after,omitempty"`
-	Anchor *time.Time  `json:"anchor,omitempty"`
-}
-
-// ReactPullRequest is the body of POST /reacts/pull.
-type ReactPullRequest struct {
-	Queue    string     `json:"queue,omitempty"` // priority | background | scheduled
-	Mode     string     `json:"mode,omitempty"`  // snapshot
-	Chats    []PullChat `json:"chats"`
-	MaxBytes int        `json:"max_bytes,omitempty"`
-}
-
-// WhoEntry is one reaction row of a message of the caller: who reacted with which emoji, how many
-// taps, and when.
-type WhoEntry struct {
-	User      string    `json:"user"`
-	Emoji     string    `json:"emoji"`
-	Count     int       `json:"count,omitempty"`
-	ReactedAt time.Time `json:"reacted_at"`
-}
-
-// PulledMsg is one message's current reactions: rev, the total count per emoji, the emojis the caller
-// has with the caller's own taps per emoji (mine_counts), and (on the caller's own messages only) the
-// full who list.
-type PulledMsg struct {
-	Msg        int64          `json:"msg"`
-	Rev        int64          `json:"rev"`
-	Counts     map[string]int `json:"counts"`
-	Mine       []string       `json:"mine"`
-	MineCounts map[string]int `json:"mine_counts,omitempty"`
-	Who        []WhoEntry     `json:"who,omitempty"`
-}
-
-// LatestOnMine is the newest reaction by somebody else on a message of the caller's (the chat list's
-// "reacted at"), among the chat's newest 200 messages only.
-type LatestOnMine struct {
-	Msg       int64     `json:"msg"`
-	User      string    `json:"user"`
-	Emoji     string    `json:"emoji"`
-	ReactedAt time.Time `json:"reacted_at"`
-}
-
-// PulledChat is the answer for one chat: msgs (and latest_on_mine), or only a status.
-type PulledChat struct {
-	Conv         int64         `json:"conv"`
-	Status       string        `json:"status,omitempty"` // LOG_EXPIRED | FORBIDDEN
-	Msgs         []PulledMsg   `json:"msgs,omitempty"`
-	LatestOnMine *LatestOnMine `json:"latest_on_mine,omitempty"`
-	NextAfter    int64         `json:"next_after,omitempty"`
-}
-
-// ReactPullResponse answers POST /reacts/pull. SyncedAt is the server's time read before the data:
-// the client stores it as the chat's last sync and sends it as `since` next time.
-type ReactPullResponse struct {
-	Status   string       `json:"status"` // OK
-	SyncedAt time.Time    `json:"synced_at"`
-	Chats    []PulledChat `json:"chats"`
+// ReactLogResponse answers GET /reacts/log. Rows is never null.
+type ReactLogResponse struct {
+	Status      string        `json:"status"`
+	Rows        []ReactLogRow `json:"rows"`
+	LastSeq     int64         `json:"last_seq"`
+	LogStartSeq int64         `json:"log_start_seq"`
+	More        bool          `json:"more"`
 }

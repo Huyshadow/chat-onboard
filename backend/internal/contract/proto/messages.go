@@ -22,7 +22,7 @@ package proto
 // reserved (the catalogue is HTTP).
 // v10 (react SIGNAL + pull, 1 Dec 2026): reactions leave the pts log. REACT {conv, ops} is answered by
 // REACT_ACK_BATCH {conv, ids, status, msgs: {msg, rev, counts, mine}}; every other device gets a
-// REACT_SIGNAL (33) and pulls the counts by reaction_rev (POST /reacts/pull). REACT_READ (32), the
+// REACT_SIGNAL (33) and pulls the counts by reaction_rev (POST /reacts/pull, since replaced by GET /reacts/log, the react log). REACT_READ (32), the
 // `react` and `react_read` update kinds and READ_ACK's `react` field are gone.
 const ProtocolVersion = 10
 

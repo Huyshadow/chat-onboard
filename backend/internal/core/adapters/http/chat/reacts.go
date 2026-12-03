@@ -24,8 +24,8 @@ type ReactsConfig struct {
 	Catalogue *appreaction.CatalogueService
 	// Custom serves POST /reacts/custom and DELETE /reacts/{key}; nil leaves them unrouted.
 	Custom *appreaction.CustomService
-	// Pull serves POST /reacts/pull; nil leaves it unrouted.
-	Pull *appreaction.Service
+	// Log serves GET /reacts/log; nil leaves it unrouted.
+	Log *appreaction.Service
 	// AuthSecret, when set, makes identity come from a Bearer device token only, like /difference.
 	AuthSecret []byte
 }
@@ -40,7 +40,7 @@ func NewReacts(cfg ReactsConfig) *ReactsHandler { return &ReactsHandler{cfg: cfg
 
 // Routes are the method patterns the handler serves; the core's mux mounts each of them, so the
 // CS-facing "POST /reacts" (the REACTS frame relay) still reaches the chat Handler.
-var ReactsRoutes = []string{"GET /reacts", "GET /reacts/{key}", "POST /reacts/custom", "DELETE /reacts/{key}", "POST /reacts/pull"}
+var ReactsRoutes = []string{"GET /reacts", "GET /reacts/{key}", "POST /reacts/custom", "DELETE /reacts/{key}", "GET /reacts/log"}
 
 // Handler routes the endpoints.
 func (h *ReactsHandler) Handler() http.Handler {
@@ -51,8 +51,8 @@ func (h *ReactsHandler) Handler() http.Handler {
 		mux.HandleFunc("POST /reacts/custom", h.handleCustom)
 		mux.HandleFunc("DELETE /reacts/{key}", h.handleDelete)
 	}
-	if h.cfg.Pull != nil {
-		mux.HandleFunc("POST /reacts/pull", h.handlePull)
+	if h.cfg.Log != nil {
+		mux.HandleFunc("GET /reacts/log", h.handleLog)
 	}
 	return withTrace(mux)
 }
@@ -107,91 +107,69 @@ func (h *ReactsHandler) handleByKey(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, CatalogueReactToContract(x))
 }
 
-// maxPullBody bounds a pull request: 20 chats of 200 (msg, rev) pairs is about 150 KB.
-const maxPullBody = 1 << 20
-
-// handlePull serves POST /reacts/pull (spec §3, proto/reacts.go). 400 for a malformed body or a request
-// over a limit (chats, snapshot chats, msgs, max); 503 retry when a read fails. Otherwise 200 with the
-// one response shape: per chat its msgs, or a LOG_EXPIRED / FORBIDDEN status. Each pull that reaches the
-// handler counts in react_pulls by status, its response bytes in react_pull_bytes and its time in react_pull_ms,
-// and leaves one react.pull line (info when not OK, debug when OK) with the user as user_hash.
-func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
+// handleLog serves GET /reacts/log?conv=&since=&limit= (react log, proto/reacts.go). 400 for a malformed or
+// missing conv, since or limit (conv is required, since defaults to 0, limit to 500 and is capped at 500);
+// 503 retry when the read fails. Otherwise 200 with the one response shape: its status is OK,
+// RESYNC_REQUIRED or FORBIDDEN, and the rows are never null. Each read that reaches the handler counts in
+// react_pulls by status, its response bytes in react_pull_bytes and its time in react_pull_ms (the names of
+// the pull this replaced, so the dashboards keep working), and leaves one react.pull line (info when not
+// OK, debug when OK) with the user as user_hash. A RESYNC_REQUIRED also leaves react.resync_required.
+func (h *ReactsHandler) handleLog(w http.ResponseWriter, r *http.Request) {
 	a, ok := h.caller(w, r)
 	if !ok {
 		return
 	}
 	start := time.Now()
 	cw := &countingWriter{ResponseWriter: w}
-	status := proto.ReactPullOK
-	var in proto.ReactPullRequest
-	answered := 0 // messages the answer carries
+	status := proto.ReactLogOK
+	var conv, since int64
+	rows, more := 0, false // what the answer carries
 	defer func() {
 		took := time.Since(start)
 		metrics.ReactPulls.Add(status, 1)
 		metrics.ReactPullBytes.Add(cw.n)
 		metrics.ReactPullLatency.Observe(took)
 		level := slog.LevelDebug
-		if status != proto.ReactPullOK {
+		if status != proto.ReactLogOK {
 			level = slog.LevelInfo
 		}
-		asked := 0
-		for _, c := range in.Chats {
-			asked += len(c.Msgs)
-		}
 		slog.Log(r.Context(), level, "react.pull", "trace_id", trace.ID(trace.From(r.Context())),
-			"user_hash", observability.UserHash(a.User), "msgs_asked", asked, "msgs_answered", answered,
+			"user_hash", observability.UserHash(a.User), "conv", conv, "since", since, "rows", rows, "more", more,
 			"bytes", cw.n, "status", status, "ms", took.Milliseconds())
 	}()
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPullBody)).Decode(&in) != nil ||
-		(in.MaxBytes != 0 && (in.MaxBytes < 1024 || in.MaxBytes > 4096)) {
+	q := r.URL.Query()
+	conv, err := optInt(q.Get("conv"))
+	since, err2 := optInt(q.Get("since"))
+	limit, err3 := optInt(q.Get("limit"))
+	if q.Get("limit") == "" {
+		limit = reaction.LogMaxLimit
+	}
+	if err != nil || err2 != nil || err3 != nil || q.Get("conv") == "" || conv <= 0 || since < 0 || limit <= 0 {
 		status = proto.CodeBadRequest
 		writeErr(cw, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
-	res, err := h.cfg.Pull.Pull(r.Context(), a, pullToDomain(in))
+	page, err := h.cfg.Log.Log(r.Context(), a, conv, since, int(min(limit, reaction.LogMaxLimit)))
 	if err != nil {
 		if !errors.Is(err, appreaction.ErrBadRequest) {
-			slog.Error("react pull failed", "user", a.User, "err", err)
+			slog.Error("react log failed", "user", a.User, "err", err)
 		}
-		status = pullErrStatus(err)
+		status = logErrStatus(err)
 		writeReactErr(cw, err)
 		return
 	}
-	out := pullToContract(res)
-	for _, c := range out.Chats {
-		answered += len(c.Msgs)
+	out := logToContract(page)
+	status, rows, more = out.Status, len(out.Rows), out.More
+	if status == proto.ReactLogResync {
+		slog.InfoContext(r.Context(), "react.resync_required", "trace_id", trace.ID(trace.From(r.Context())),
+			"user_hash", observability.UserHash(a.User), "conv", conv, "since", since,
+			"log_start_seq", out.LogStartSeq, "last_seq", out.LastSeq)
 	}
-	if in.MaxBytes == 0 {
-		httpx.WriteJSON(cw, http.StatusOK, out)
-		return
-	}
-	body, oversized := encodeReactPullPage(out, in.MaxBytes)
-	if oversized {
-		w.Header().Set("X-Chat-React-Oversized", "1")
-	}
-	// A byte-limited page may carry fewer messages than the use case read; msgs_answered is what the page carries.
-	if paged := pageMsgs(body); paged >= 0 {
-		answered = paged
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = cw.Write(body)
+	httpx.WriteJSON(cw, http.StatusOK, out)
 }
 
-// pageMsgs counts the messages in an encoded pull page, or -1 when the body does not decode.
-func pageMsgs(body []byte) int {
-	var page proto.ReactPullResponse
-	if json.Unmarshal(body, &page) != nil {
-		return -1
-	}
-	n := 0
-	for _, c := range page.Chats {
-		n += len(c.Msgs)
-	}
-	return n
-}
-
-// pullErrStatus names a failed pull for react_pulls: the error code the client sees.
-func pullErrStatus(err error) string {
+// logErrStatus names a failed log read for react_pulls: the error code the client sees.
+func logErrStatus(err error) string {
 	switch {
 	case errors.Is(err, appreaction.ErrBadRequest):
 		return proto.CodeBadRequest
@@ -214,44 +192,17 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// pullToDomain maps the wire request to the use case's.
-func pullToDomain(in proto.ReactPullRequest) reaction.PullRequest {
-	out := reaction.PullRequest{Queue: in.Queue, Mode: in.Mode, Chats: make([]reaction.PullChat, len(in.Chats))}
-	for i, c := range in.Chats {
-		out.Chats[i] = reaction.PullChat{Conv: c.Conv, Active: c.Active, Since: c.Since, Max: c.Max, After: c.After, Anchor: c.Anchor,
-			Msgs: make([]reaction.PullKnown, len(c.Msgs))}
-		for j, k := range c.Msgs {
-			out.Chats[i].Msgs[j] = reaction.PullKnown{Msg: k.Msg, Rev: k.Rev}
-		}
+// logToContract maps the use case's page to the wire's; the rows are never null.
+func logToContract(p reaction.LogPage) proto.ReactLogResponse {
+	status := p.Status
+	if status == reaction.LogStatusOK {
+		status = proto.ReactLogOK
 	}
-	return out
-}
-
-// pullToContract maps the use case's answer to the wire's: counts and mine are never null.
-func pullToContract(res reaction.PullResult) proto.ReactPullResponse {
-	out := proto.ReactPullResponse{Status: proto.ReactPullOK, SyncedAt: res.SyncedAt, Chats: make([]proto.PulledChat, len(res.Chats))}
-	for i, c := range res.Chats {
-		pc := proto.PulledChat{Conv: c.Conv, Status: c.Status}
-		for _, m := range c.Msgs {
-			pm := proto.PulledMsg{Msg: m.Msg, Rev: m.Rev, Counts: m.Counts, Mine: m.Mine, MineCounts: m.MineCounts}
-			if pm.Counts == nil {
-				pm.Counts = map[string]int{}
-			}
-			if pm.Mine == nil {
-				pm.Mine = []string{}
-			}
-			if pm.MineCounts == nil {
-				pm.MineCounts = map[string]int{}
-			}
-			for _, w := range m.Who {
-				pm.Who = append(pm.Who, proto.WhoEntry{User: w.User, Emoji: w.Emoji, Count: w.Count, ReactedAt: w.ReactedAt})
-			}
-			pc.Msgs = append(pc.Msgs, pm)
-		}
-		if l := c.LatestOnMine; l != nil {
-			pc.LatestOnMine = &proto.LatestOnMine{Msg: l.Msg, User: l.User, Emoji: l.Emoji, ReactedAt: l.ReactedAt}
-		}
-		out.Chats[i] = pc
+	out := proto.ReactLogResponse{Status: status, Rows: make([]proto.ReactLogRow, len(p.Rows)),
+		LastSeq: p.LastSeq, LogStartSeq: p.LogStartSeq, More: p.More}
+	for i, r := range p.Rows {
+		out.Rows[i] = proto.ReactLogRow{Seq: r.Seq, Msg: r.ServerID, User: r.User, Key: r.Key, Op: r.Op.String(),
+			Amount: r.Amount, At: r.At}
 	}
 	return out
 }

@@ -179,8 +179,9 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 		return reaction.MsgOutcome{}, err
 	}
 	// Logged after the commit, so a rolled back message leaves no line. Keys fixed: Loki queries parse them.
+	// Debug, not info: it is one line per tap, and a hot message would make the log the cost.
 	for _, r := range logged {
-		slog.InfoContext(ctx, "react.logged", "conv", conv, "msg", serverID, "seq", r.seq, "op", r.op, "amount", r.amount, "user", a.User)
+		slog.DebugContext(ctx, "react.logged", "conv", conv, "msg", serverID, "seq", r.seq, "op", r.op, "amount", r.amount, "user", a.User)
 	}
 	for _, m := range mismatches {
 		slog.WarnContext(ctx, "react.clear_mismatch", "conv", conv, "msg", serverID, "id", m.id, "hint", m.hint, "computed", m.computed, "user", a.User)

@@ -15,11 +15,11 @@ import (
 var ErrBadRequest = errors.New("bad request")
 
 // Deps are the ports the Service runs on. Fanout may be nil (no signals: other devices learn from
-// their next pull).
+// their next log read).
 type Deps struct {
 	Store  FrameStore
 	Fanout ReactScheduler
-	// Now is the clock of a pull's synced_at and of the commit times on ACKs and signals; nil is time.Now.
+	// Now is the clock of the commit times on ACKs and signals; nil is time.Now.
 	Now func() time.Time
 }
 
@@ -151,7 +151,7 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 	return res, nil
 }
 
-// now is the core's clock (Deps.Now; nil is time.Now), shared by commit times and a pull's synced_at.
+// now is the core's clock (Deps.Now; nil is time.Now), used for the commit times on ACKs and signals.
 func (s *Service) now() time.Time {
 	if s.d.Now != nil {
 		return s.d.Now()

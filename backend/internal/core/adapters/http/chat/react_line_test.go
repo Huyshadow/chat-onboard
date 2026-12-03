@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/huydang/backend/internal/contract/proto"
 	httpchat "github.com/huydang/backend/internal/core/adapters/http/chat"
@@ -185,31 +186,34 @@ func TestReactAppliedLineNotOKIsInfo(t *testing.T) {
 	}
 }
 
-// TestReactPullLine: a pull leaves one react.pull line: the user as user_hash (never the id), how many
-// messages the client asked about and how many came back, the response bytes, the status and the time.
-func TestReactPullLine(t *testing.T) {
+// TestReactLogLine: a log read leaves one react.pull line: the user as user_hash (never the id), the chat,
+// the cursor it read from, how many rows came back and whether more wait, the response bytes, the status
+// and the time. A refused read is an info line with its status.
+func TestReactLogLine(t *testing.T) {
 	e := newEnv(t)
 	core, _ := e.startCore(t, "core-1")
 	srv := e.startReacts(t)
-	var ack proto.AckBatchMsg
-	post(t, core.URL, "/send_batch", "alice", "phone", proto.SendBatchMsg{ConvID: 1, Items: textItems("rl-3")}, &ack)
-	sid := ack.Items[0].ServerID
-	post(t, core.URL, "/react_batch", "bob", "pc", proto.ReactBatchMsg{Conv: 1,
-		Ops: []proto.ReactOp{{ClientReactID: "rl-r4", Msg: sid, Op: "add", Emoji: "like"}}}, nil)
-	e.seedTotals(t, sid, "bob", "like", 1, 1) // the totals the pull still reads (see seedTotals)
+	_, since := reactLog(t, e, core.URL)
 
-	buf := captureLogs(t)
-	var res proto.ReactPullResponse
-	if code := post(t, srv.URL, "/reacts/pull", "alice", "pc",
-		proto.ReactPullRequest{Chats: []proto.PullChat{{Conv: 1, Msgs: []proto.PullKnown{{Msg: sid}}}}}, &res); code != http.StatusOK {
-		t.Fatalf("pull = %d", code)
+	var buf *lockedBuf
+	var rec map[string]any
+	// Rows show up once no older transaction of the server is open; retry the read until all 3 are there.
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		buf = captureLogs(t)
+		if code, _ := getLog(t, srv.URL, fmt.Sprintf("?conv=1&since=%d", since), "alice"); code != http.StatusOK {
+			t.Fatalf("log = %d", code)
+		}
+		rec = logLine(t, buf, "react.pull")
+		if rec["rows"] == float64(3) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	rec := logLine(t, buf, "react.pull")
 	if rec["level"] != "DEBUG" || rec["status"] != "OK" || rec["user_hash"] != observability.UserHash("alice") {
 		t.Errorf("level/status/user_hash = %v/%v/%v", rec["level"], rec["status"], rec["user_hash"])
 	}
-	if rec["msgs_asked"] != float64(1) || rec["msgs_answered"] != float64(1) {
-		t.Errorf("msgs_asked/msgs_answered = %v/%v, want 1/1", rec["msgs_asked"], rec["msgs_answered"])
+	if rec["conv"] != float64(1) || rec["since"] != float64(since) || rec["rows"] != float64(3) || rec["more"] != false {
+		t.Errorf("conv/since/rows/more = %v/%v/%v/%v, want 1/%d/3/false", rec["conv"], rec["since"], rec["rows"], rec["more"], since)
 	}
 	if b, _ := rec["bytes"].(float64); b < 10 {
 		t.Errorf("bytes = %v, want the response size", rec["bytes"])
@@ -224,10 +228,10 @@ func TestReactPullLine(t *testing.T) {
 		t.Errorf("the line names the user: %s", line)
 	}
 
-	// A refused pull is an info line with its status.
+	// A refused read is an info line with its status.
 	buf2 := captureLogs(t)
-	post(t, srv.URL, "/reacts/pull", "alice", "pc", proto.ReactPullRequest{}, nil)
-	if rec := logLine(t, buf2, "react.pull"); rec["level"] != "INFO" || rec["status"] != proto.CodeBadRequest || rec["msgs_answered"] != float64(0) {
-		t.Errorf("bad pull line = %v, want INFO bad_request with 0 answered", rec)
+	getLog(t, srv.URL, "?conv=oops", "alice")
+	if rec := logLine(t, buf2, "react.pull"); rec["level"] != "INFO" || rec["status"] != proto.CodeBadRequest || rec["rows"] != float64(0) {
+		t.Errorf("bad read line = %v, want INFO bad_request with 0 rows", rec)
 	}
 }

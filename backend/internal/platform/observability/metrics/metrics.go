@@ -61,9 +61,9 @@ var (
 	ReactSignalsMerged = expvar.NewInt("react_signals_merged")
 	// ReactSignalsDropped counts signals dropped because the socket's outbox was full (a pull repairs them).
 	ReactSignalsDropped = expvar.NewInt("react_signals_dropped")
-	// ReactPulls counts POST /reacts/pull answers on the core by status: OK, bad_request, or the error code.
+	// ReactPulls counts GET /reacts/log answers on the core by status: OK, RESYNC_REQUIRED, FORBIDDEN, bad_request, or the error code.
 	ReactPulls = expvar.NewMap("react_pulls")
-	// ReactPullBytes counts the response bytes of /reacts/pull.
+	// ReactPullBytes counts the response bytes of /reacts/log.
 	ReactPullBytes = expvar.NewInt("react_pull_bytes")
 	// BreakerOpen counts calls skipped because a peer's circuit breaker was open (ZL-M6 WP5).
 	BreakerOpen = expvar.NewInt("breaker_open")
