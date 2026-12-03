@@ -7,8 +7,8 @@ import { byClientMsgId, fromUnsentRow, outboxOps, type AppendBatch, type AppendR
 import type { ReactionCache } from '@chat/application/reaction-cache';
 import type { SyncStorage } from '@chat/application/sync-storage';
 import type { ReactLast } from '@shared/domain/chat-view';
-import type { AppliedReact, ConvHead, MessageReacts, PulledMsg, ReactSaved, StoredMessage, UnsentRow, UnsentStatus, WriteOp } from '@shared/domain/chat-domain';
-import { addedEmojis, checkPulledMsg, reactViewRows, stateOfSet, storedRowsOf, TOTAL_USER } from '@shared/domain/react-state';
+import type { AppliedReact, ConvHead, LogRow, MessageReacts, StoredMessage, UnsentRow, UnsentStatus, WriteOp } from '@shared/domain/chat-domain';
+import { checkLogRow, foldLogRows, reactViewRows, type StoredReactRow } from '@shared/domain/react-state';
 import { CHAT_PAGE, MAX_DAL_CONVS } from '@shared/limits';
 import type { BlobSourceRegistry } from './blob-source-registry';
 import {
@@ -130,9 +130,9 @@ function onConstraint(request: IDBRequest, onConflict?: () => void): void {
 function storeMessages(messages: IDBObjectStore, batch: StoredMessage[], me: Account, stored?: (m: StoredMessage) => void): void {
   for (const m of batch) {
     const key = keyOf(m, me);
-    const { reactionRev, reactions: _reactions, senderDeviceId: _device, clientMsgId: _id, ...rest } = m;
-    // The wire baseline becomes the played revision; the row's own reactionRev starts at 0, as in SQLite.
-    const row: MessageRow = { ...rest, senderDeviceId: key[1], clientMsgId: key[2], status: 'sent', reactionPlayedRev: reactionRev ?? 0 };
+    const { senderDeviceId: _device, clientMsgId: _id, ...rest } = m;
+    // A message carries no reactions (the react log brings them): reactionRev and reactionPlayedRev start at 0, as in SQLite.
+    const row: MessageRow = { ...rest, senderDeviceId: key[1], clientMsgId: key[2], status: 'sent' };
     if (key[0] !== me.userId || key[1] !== me.deviceId) {
       const add = messages.add(row);
       onConstraint(add);
@@ -255,70 +255,49 @@ function requireRevision(n: number): void {
 }
 
 /**
- * The one writer of `messageReacts`: one rule for every source (a REACT ACK, a pull answer, a message row that carries its
- * reactions). A state whose `rev` is not newer than the stored `reactionRev` is skipped, a message not stored here (F8) is
- * skipped, and a newer one replaces the message's rows as a whole (aggregates, mine, and `who` on my own message; plan P5). The
- * states run one after another, each read after the previous put, and after every request already placed in the transaction (a
- * barrier request): rows `storeMessages` adds from a callback are in by then. `applied` gets what was kept; `after` runs last.
- *
-XX `checked` names
- * messages a pull asked for and the answer did not return (already current): their stale mark goes. A snapshot also replaces
- * the `who` list of my message at the same rev.
+ * The one writer of `messageReacts` (react log, v13): the log rows of a chat are grouped per message and folded into that message's
+ * stored rows (`foldLogRows`, in seq order). A row whose seq is not above the message's `reactionRev` was applied before and is skipped,
+ * a message not stored here is skipped, and `reactionRev` becomes the seq of the last row applied. The messages run one after another,
+ * each read after the previous put, and after every request already placed in the transaction (a barrier request): rows `storeMessages`
+ * adds from a callback are in by then. `applied` gets what was kept (with `mismatch` clamped clears); `after` runs last.
  */
-function writeReactStates(
-  tx: IDBTransaction, keyRange: typeof IDBKeyRange, me: string, items: { convId: number; state: PulledMsg }[],
-  opts: { snapshot?: boolean; history?: boolean; checked?: { convId: number; msg: number }[] } = {}, applied?: AppliedReact[], after: () => void = () => undefined,
+function writeReactLog(
+  tx: IDBTransaction, keyRange: typeof IDBKeyRange, me: string, convId: number, rows: readonly LogRow[], play: boolean,
+  applied: AppliedReact[], after: () => void = () => undefined,
 ): void {
-  for (const it of items) checkPulledMsg(it.state);
   const messages = tx.objectStore('messages');
   const reacts = tx.objectStore('messageReacts');
+  const byMsg = new Map<number, LogRow[]>();
+  for (const r of rows) byMsg.set(r.msg, [...(byMsg.get(r.msg) ?? []), r]);
+  const groups = [...byMsg];
   const fresh = (row: MessageRow): MessageRow => { const { reactStale: _stale, ...rest } = row; return rest; };
-  const rowOf = (convId: number, msg: number, r: ReturnType<typeof storedRowsOf>[number]): MessageReactRow =>
+  const rowOf = (msg: number, r: StoredReactRow): MessageReactRow =>
     ({ convId, serverId: msg, userId: r.userId, reactKey: r.reactKey, count: r.count, ...(r.reactedAt !== null && { reactedAt: r.reactedAt }) });
-  const checkAt = (i: number): void => {
-    const c = opts.checked?.[i];
-    if (!c) { after(); return; }
-    const request = messages.index('byServer').get([c.convId, c.msg]) as IDBRequest<MessageRow | undefined>;
-    request.onsuccess = () => {
-      const row = request.result;
-      if (row?.reactStale) messages.put(fresh(row));
-      checkAt(i + 1);
-    };
-  };
   const run = (i: number): void => {
-    const it = items[i];
-    if (!it) { checkAt(0); return; }
-    const { convId, state: m } = it;
-    const request = messages.index('byServer').get([convId, m.msg]) as IDBRequest<MessageRow | undefined>;
+    const group = groups[i];
+    if (!group) { after(); return; }
+    const [msg, list] = group;
+    const request = messages.index('byServer').get([convId, msg]) as IDBRequest<MessageRow | undefined>;
     request.onsuccess = () => {
       const row = request.result;
       if (!row) { run(i + 1); return; }
-      const mineMessage = row.sender === me;
-      const range = keyRange.bound([convId, m.msg], [convId, m.msg, []]);
-      const local = row.reactionRev ?? 0;
-      if (m.rev <= local) {
-        // Not newer: nothing to replace. A snapshot still holds the full who list of my message, so that is replaced; the answer
-        // shows the message is current, so its stale mark goes.
-        const settle = () => { if (row.reactStale) messages.put(fresh(row)); run(i + 1); };
-        if (!(opts.snapshot && mineMessage && m.rev === local && m.who)) { settle(); return; }
-        const named = reacts.getAll(range) as IDBRequest<MessageReactRow[]>;
-        named.onsuccess = () => {
-          for (const r of named.result) if (r.userId !== TOTAL_USER) reacts.delete([convId, m.msg, r.userId, r.reactKey]);
-          for (const r of storedRowsOf(me, m, true)) if (r.userId !== TOTAL_USER) reacts.put(rowOf(convId, m.msg, r));
-          settle();
-        };
-        return;
-      }
-      const stored = reacts.getAll(range) as IDBRequest<MessageReactRow[]>;
+      const stored = reacts.getAll(keyRange.bound([convId, msg], [convId, msg, []])) as IDBRequest<MessageReactRow[]>;
       stored.onsuccess = () => {
-        const before = stored.result.filter((r) => r.userId === TOTAL_USER);
-        reacts.delete(range);
-        for (const r of storedRowsOf(me, m, mineMessage)) reacts.put(rowOf(convId, m.msg, r));
-        const played = row.reactionPlayedRev ?? 0;
-        // R5/R6: only an emoji that went up, and only above the rev already played, may play; a clear adds nothing.
-        const added = opts.history || m.rev <= played ? [] : addedEmojis(before, m.counts);
-        messages.put({ ...fresh(row), reactionRev: m.rev, reactionPlayedRev: played } satisfies MessageRow);
-        applied?.push({ conv: convId, serverId: m.msg, rev: m.rev, added });
+        const local = row.reactionRev ?? 0;
+        const before: StoredReactRow[] = stored.result.map((r) => ({ userId: r.userId, reactKey: r.reactKey, count: r.count, reactedAt: r.reactedAt ?? null }));
+        const fold = foldLogRows(before, local, list, me, row.sender === me);
+        if (fold.rev <= local) {
+          // Nothing newer for this message: it is current as far as these rows go, so its stale mark goes.
+          if (row.reactStale) messages.put(fresh(row));
+          run(i + 1);
+          return;
+        }
+        reacts.delete(keyRange.bound([convId, msg], [convId, msg, []]));
+        for (const r of fold.rows) reacts.put(rowOf(msg, r));
+        messages.put({ ...fresh(row), reactionRev: fold.rev, reactionPlayedRev: row.reactionPlayedRev ?? 0 } satisfies MessageRow);
+        // R5/R6: only an emoji others raised, and only above the seq already played, may play; a clear adds nothing.
+        const added = play && fold.rev > (row.reactionPlayedRev ?? 0) ? fold.up : [];
+        applied.push({ conv: convId, serverId: msg, rev: fold.rev, added, ...(fold.mismatches > 0 && { mismatch: fold.mismatches }) });
         run(i + 1);
       };
     };
@@ -707,30 +686,68 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         return () => undefined;
       });
     },
-    async applyReactState(convId, msgs, opts = {}) {
-      for (const m of msgs) checkPulledMsg(m);
+    async applyReactLog(convId, rows, lastSeq, opts = {}) {
+      for (const r of rows) checkLogRow(r);
+      if (!Number.isSafeInteger(lastSeq) || lastSeq < 0) throw new Error('invalid last seq');
       if (opts.syncedAt !== undefined && !Number.isFinite(opts.syncedAt)) throw new Error('invalid synced_at');
       const applied: AppliedReact[] = [];
       await writeTx(['messages', 'messageReacts', 'convState'], (tx) => {
-        const syncedAt = opts.syncedAt;
-        writeReactStates(tx, keyRange, account.userId, msgs.map((state) => ({ convId, state })),
-          { ...(opts.snapshot && { snapshot: true }), checked: (opts.checked ?? []).map((msg) => ({ convId, msg })) }, applied,
-          () => {
-            if (syncedAt === undefined && opts.checkpoint === undefined) return;
-            const states = tx.objectStore('convState');
-            const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
-            request.onsuccess = () => {
-              const row = request.result;
-              const next: ConvStateRow = { convId, syncedId: 0, historyFrom: null, ...row };
-              if (syncedAt !== undefined) next.lastReactSyncAt = Math.max(row?.lastReactSyncAt ?? 0, syncedAt);
-              if (opts.checkpoint === null) delete next.reactionCheckpoint;
-              else if (opts.checkpoint !== undefined) next.reactionCheckpoint = opts.checkpoint;
-              states.put(next);
-            };
-          });
+        // The rows, `reactionRev` of their messages and the chat's cursor are one transaction: if any request fails none is kept.
+        writeReactLog(tx, keyRange, account.userId, convId, rows, opts.play ?? false, applied, () => {
+          const states = tx.objectStore('convState');
+          const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
+          request.onsuccess = () => {
+            const row = request.result;
+            const next: ConvStateRow = { convId, syncedId: 0, historyFrom: null, ...row, reactLastSeq: Math.max(row?.reactLastSeq ?? 0, lastSeq) };
+            if (opts.syncedAt !== undefined) next.lastReactSyncAt = Math.max(row?.lastReactSyncAt ?? 0, opts.syncedAt);
+            states.put(next);
+          };
+        });
         return () => undefined;
       });
       return applied;
+    },
+    async reactLastSeq(convId) {
+      return (await read('convState', (st) => st.get(convId) as IDBRequest<ConvStateRow | undefined>))?.reactLastSeq ?? 0;
+    },
+    async markReactResync(convId, logStartSeq) {
+      if (!Number.isSafeInteger(logStartSeq) || logStartSeq < 0) throw new Error('invalid log start');
+      await writeTx(['messages', 'convState'], (tx) => {
+        const messages = tx.objectStore('messages');
+        // Every sent message of the chat becomes stale (1; a badge 2 stays).
+        const sent = messages.index('byServer').openCursor(keyRange.bound([convId, 0], [convId, []]));
+        sent.onsuccess = () => {
+          const cursor = sent.result;
+          if (!cursor) return;
+          const row = cursor.value as MessageRow;
+          if (!row.reactStale) cursor.update({ ...row, reactStale: 1 } satisfies MessageRow);
+          cursor.continue();
+        };
+        const states = tx.objectStore('convState');
+        const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
+        request.onsuccess = () => {
+          const row = request.result;
+          states.put({ convId, syncedId: 0, historyFrom: null, ...row, reactLastSeq: Math.max(0, logStartSeq - 1) } satisfies ConvStateRow);
+        };
+        return () => undefined;
+      });
+    },
+    async reactStates(convId, serverIds) {
+      const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
+      const messages = tx.objectStore('messages');
+      const reacts = tx.objectStore('messageReacts');
+      const found = await Promise.all(serverIds.map(async (id) => {
+        const [row, rows] = await Promise.all([
+          done(messages.index('byServer').get([convId, id]) as IDBRequest<MessageRow | undefined>),
+          done(reacts.getAll(reactRange(convId, id)) as IDBRequest<MessageReactRow[]>),
+        ]);
+        if (!row) return null;
+        return {
+          msg: id, rev: row.reactionRev ?? 0, mine: row.sender === account.userId,
+          rows: rows.map((r): StoredReactRow => ({ userId: r.userId, reactKey: r.reactKey, count: r.count, reactedAt: r.reactedAt ?? null })),
+        };
+      }));
+      return found.filter((f) => f !== null);
     },
     async markReactStale(convId, items) {
       await writeTx(['messages'], (tx) => {
@@ -759,17 +776,12 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const tx = db.transaction(['convs', 'convState'], 'readonly');
       const states = await done(tx.objectStore('convState').getAll() as IDBRequest<ConvStateRow[]>);
       const convs = await done(tx.objectStore('convs').getAll() as IDBRequest<ConvRow[]>);
-      const checkpoints = new Map(states.filter((st) => st.reactionCheckpoint).map((st) => [st.convId, st.reactionCheckpoint!]));
       const last = new Map<number, number | null>();
       for (const c of convs) last.set(c.convId, null);
       for (const st of states) last.set(st.convId, st.lastReactSyncAt ?? null);
       return [...last].filter(([, at]) => at === null || at < now - REACT_SYNC_DUE_MS)
         .sort(([ca, a], [cb, b]) => (a === null ? (b === null ? 0 : -1) : b === null ? 1 : a - b) || ca - cb)
-        .slice(0, limit).map(([conv, lastReactSyncAt]) => ({ conv, lastReactSyncAt, ...(checkpoints.has(conv) && { checkpoint: checkpoints.get(conv)! }) }));
-    },
-    async allKnownReactRevs(convId) {
-      const rows = await read('messages', (st) => st.index('byServer').getAll(keyRange.bound([convId, 0], [convId, []])) as IDBRequest<MessageRow[]>);
-      return rows.filter((r) => r.serverId !== undefined && !r.recalled).map((r) => ({ msg: r.serverId!, rev: r.reactionRev ?? 0 }));
+        .slice(0, limit).map(([conv, lastReactSyncAt]) => ({ conv, lastReactSyncAt }));
     },
     async knownRevs(convId, serverIds) {
       const rows = await read('messages', (st) => st.index('byServer').getAll(keyRange.bound([convId, 0], [convId, []])) as IDBRequest<MessageRow[]>);
@@ -888,7 +900,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     },
     async applyUpdates(page) {
       await writeQueue.flush().catch(() => undefined);
-      const savedSets: ReactSaved[] = [];
       await writeTx(['messages', 'messageReacts', 'accountStore', 'convState', 'convs', 'convReceipts'], (tx) => {
         // Messages, synced_id, pts, the view and unread are one transaction: if any request throws or fails, none is kept.
         // Requests run in the order they are placed; the view rows (and their unread counts) are placed last.
@@ -918,7 +929,8 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
                 cursor.continue();
               };
               tx.objectStore('messageReacts').delete(keyRange.bound([h.convId], [h.convId, []]));
-              states.put({ ...row, convId: h.convId, syncedId: h.lastServerId, historyFrom: null } satisfies ConvStateRow);
+              // The messages are gone, so the react cursor goes back to the start of the log too.
+              states.put({ ...row, convId: h.convId, syncedId: h.lastServerId, historyFrom: null, reactLastSeq: 0 } satisfies ConvStateRow);
             };
             putReceipt(scopeOf(tx), { convId: h.convId, userId: account.userId, deliveredId: h.readId, readId: h.readId, readAt: null }, () => undefined);
           }
@@ -959,11 +971,8 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
           const row = request.result;
           accounts.put({ userId: account.userId, deviceId: row?.deviceId ?? account.deviceId, pts: page.snapshot ? page.pts : Math.max(row?.pts ?? 0, page.pts), serverOffset: row?.serverOffset ?? 0 } satisfies AccountRow);
         };
-        // F8: the reaction sets a message row carries, after the page's messages and everything placed above; their views
-        // are written in `finish` once the last put is in.
-        for (const set of page.reactSets ?? []) touched.add(set.convId);
         // The view head, my read id and unread (G6: recounted with every apply, and the reaction badge with it), once the
-        // reaction sets and reads above are written: they are made from callbacks, after every request placed before them.
+        // reads above are written: they are made from callbacks, after every request placed before them.
         const finish = () => {
           // The view head, my read id and unread (G6: recounted with every apply), after everything above.
           const convs = tx.objectStore('convs');
@@ -983,14 +992,11 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
             };
           }
         };
-        const applied: AppliedReact[] = [];
-        writeReactStates(tx, keyRange, account.userId, (page.reactSets ?? []).map((set) => ({ convId: set.convId, state: stateOfSet(account.userId, set) })), { history: true }, applied, () => {
-          for (const a of applied) savedSets.push({ convId: a.conv, serverId: a.serverId, rev: a.rev });
-          finish();
-        });
+        // After every request placed above (a barrier request), so rows `storeMessages` adds from a callback are in.
+        const barrier = tx.objectStore('messages').count();
+        barrier.onsuccess = () => finish();
         return () => undefined;
       });
-      return savedSets;
     },
     async loadHistoryFrom(convId) {
       return (await read('convState', (st) => st.get(convId) as IDBRequest<ConvStateRow | undefined>))?.historyFrom ?? null;
@@ -1000,9 +1006,9 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       await writeTx(['messages', 'messageReacts', 'convState', 'convs', 'convReceipts'], (tx) => {
         // G7: rows, history_from, the view head and unread; never synced_id or pts.
         const messages = tx.objectStore('messages');
-        storeMessages(messages, rows, account);
-        // F8: each row's full reaction set at its revision replaces the stored one when newer.
-        const historySets = rows.flatMap((m) => (m.reactions && m.reactionRev ? [{ convId, state: stateOfSet(account.userId, { convId, serverId: m.serverId, rev: m.reactionRev, rows: m.reactions }) }] : []));
+        // A row this device did not have has its reactions in log rows the chat's cursor may be past: the cursor goes back to 0 below.
+        let added = false;
+        storeMessages(messages, rows, account, () => { added = true; });
         // G5: a row the server already recalled. A new one was added marked; a stored one loses its body now. Placed
         // before the conv row, so the unread count below sees it.
         for (const m of rows) {
@@ -1023,9 +1029,18 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
           states.put({ ...row, convId, syncedId: row?.syncedId ?? 0, historyFrom: from === null ? historyFrom : Math.min(from, historyFrom) } satisfies ConvStateRow);
         };
         const top = rows.reduce((n, m) => Math.max(n, m.serverId), 0);
-        // After the history sets are written (they are made from callbacks): the unread counts see them.
-        writeReactStates(tx, keyRange, account.userId, historySets, { history: true }, undefined,
-          () => putConvRow(tx.objectStore('convs'), scopeOf(tx), { convId, cursor: top, lastSeq: top, readSeq: 0 }, true));
+        // After every request placed above (a barrier request): the rows added from callbacks are in, and the unread count sees them.
+        const barrier = messages.count();
+        barrier.onsuccess = () => {
+          if (added) {
+            const rewind = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
+            rewind.onsuccess = () => {
+              const row = rewind.result;
+              if (row) states.put({ ...row, reactLastSeq: 0 } satisfies ConvStateRow);
+            };
+          }
+          putConvRow(tx.objectStore('convs'), scopeOf(tx), { convId, cursor: top, lastSeq: top, readSeq: 0 }, true);
+        };
         return () => undefined;
       });
     },

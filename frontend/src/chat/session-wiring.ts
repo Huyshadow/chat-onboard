@@ -3,8 +3,7 @@ import { createChatClientCore, type ChatClient, type ClientOptions, type ConnSta
 import type { Connect } from './adapters/server/socket';
 import { createEngine, type Engine } from './adapters/server/engine';
 import type { AppliedReact, ReactEvent, ReactRecord, ReactView } from '../shared/domain/chat-domain';
-import { reactViewRows, storedRowsOf } from '../shared/domain/react-state';
-import { wireReactCatalogue, type ReactCatalogueWiring } from './react-catalogue';
+import { wireReactCatalogue } from './react-catalogue';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionFailure, SessionOpenUnavailable } from './application/session';
 import type { SelectedReact, SessionIdentity, SessionResources } from './application/session-ports';
@@ -15,13 +14,12 @@ import type { ReactionCache } from './application/reaction-cache';
 import type { DifferencePort } from './application/chat-engine';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import { createCustomReactClient, createReactsClient, ReactsError, type ReactsApi } from './adapters/server/reacts-api';
-import { createReactPullClient } from './adapters/server/react-pull-api';
-import { createReactPuller, type ReactPullApi, type ReactPuller } from './application/react-pull';
+import { createReactLogClient } from './adapters/server/react-log-api';
+import { createReactPuller, type ReactLogPort, type ReactPuller } from './application/react-pull';
 import { createReactSyncSchedule, type ReactSyncSchedule } from './application/react-sync-schedule';
 import { createReactObserver, noopObserver, type ObserveSwitch } from './application/react-observe';
 import { createReceiveProbe } from './application/receive-observe';
 import { createHttpSink, type HttpSink, type HttpSinkOptions } from '@shared/observe/sink';
-import type { ReactStateStore } from './application/react-apply';
 import { createReactCatalogue } from './application/react-catalogue';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/react-uploads';
 import type { ReactUploadRecord } from '../shared/domain/chat-domain';
@@ -65,8 +63,8 @@ export interface AttachmentWiring<S extends SourceRegistry = SourceRegistry> {
   mediaBase(raw: string | undefined): string | null;
 }
 
-const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed' | 'applyReactState' | 'markReactStale' | 'staleReacts' | 'knownRevs' | 'allKnownReactRevs'> =>
-  typeof x === 'object' && x !== null && 'markReactionPlayed' in x && 'applyReactState' in x && 'markReactStale' in x && 'staleReacts' in x && 'knownRevs' in x;
+const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed' | 'applyReactLog' | 'reactLastSeq' | 'markReactResync' | 'reactStates' | 'markReactStale' | 'knownRevs'> =>
+  typeof x === 'object' && x !== null && 'markReactionPlayed' in x && 'applyReactLog' in x && 'reactLastSeq' in x && 'markReactResync' in x && 'reactStates' in x && 'markReactStale' in x && 'knownRevs' in x;
 
 /** What a session's store must do: the outbox/view saves and the v1 sync tables (account_store, conv_state, conv_receipts). */
 export type SessionStore = ChatPersistence & SyncStorage;
@@ -93,8 +91,8 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
   reactSyncAllowed?(): boolean;
   /** The react catalogue client per connection (default: HELLO_OK.media with the device token); the browser uses /api. */
   createReacts?(raw: string | undefined, who: { user: string; device: string }): ReactsApi | null;
-  /** POST /reacts/pull per connection; the same base and identity as createReacts (the browser uses /api). */
-  createReactPull?(raw: string | undefined, who: { user: string; device: string }): ReactPullApi | null;
+  /** GET /reacts/log per connection; the same base and identity as createReacts (the browser uses /api). */
+  createReactLog?(raw: string | undefined, who: { user: string; device: string }): ReactLogPort | null;
   /** POST /reacts/custom and DELETE /reacts/{key} per connection; the same base and identity as createReacts. */
   createCustomReacts?(raw: string | undefined, who: { user: string; device: string }): CustomReactApi | null;
   /**
@@ -245,8 +243,6 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       download: (r) => reactsNow().still(r),
       log: deps.log,
     });
-    // Kept only when the store keeps the catalogue (both storage adapters do; test fakes may not).
-    let reactWiring: ReactCatalogueWiring | null = null;
     const offline = () => new ReactsError('unavailable', null);
     const files = deps.reactFiles;
     const reactLifetime = new AbortController();
@@ -272,20 +268,19 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       // The new react is in the store: the catalogue reads it so the picker lists it and a tap knows its id.
       if (ready) void catalogue.refresh().then(() => catalogue.need(ready.reactKey)).catch(() => undefined);
     });
-    // The store's one rule for a reaction state (ACK or pull); every emoji it names is looked up in the catalogue.
-    const applyState: ReactStateStore['applyReactState'] = (conv, msgs, opts) => {
-      for (const m of msgs) for (const key of Object.keys(m.counts)) catalogue.need(key);
-      return (persistence as unknown as ReactionCache).applyReactState(conv, msgs, opts);
+    // The store's one rule for a react log page; every emoji it names is looked up in the catalogue.
+    const applyLog: ReactionCache['applyReactLog'] = (conv, rows, lastSeq, opts) => {
+      for (const r of rows) catalogue.need(r.key);
+      return (persistence as unknown as ReactionCache).applyReactLog(conv, rows, lastSeq, opts);
     };
-    // v10: the receiver pulls by rev over HTTP and hears the Page's view; absent when the store keeps no reactions.
-    let reactPullApi: ReactPullApi | null = null;
-    const makeReactPull = deps.createReactPull ?? ((raw: string | undefined, who: { user: string; device: string }) => {
+    // v11: the receiver pulls the react log over HTTP and hears the Page's view; absent when the store keeps no reactions.
+    let reactLogApi: ReactLogPort | null = null;
+    const makeReactLog = deps.createReactLog ?? ((raw: string | undefined, who: { user: string; device: string }) => {
       const base = mediaBaseUrl(raw);
-      return base === null ? null : createReactPullClient({ base, ...who, token: deps.getToken });
+      return base === null ? null : createReactLogClient({ base, ...who, token: deps.getToken });
     });
-    const reactPullNow: ReactPullApi = { pull: (req) => (reactPullApi ? reactPullApi.pull(req) : Promise.reject(new ReactsError('unavailable', null))) };
-    // The source of a reaction state does not matter to the window: whenever the store took a newer one (a pull, an ACK), the window
-    // re-reads those chats once the write is durable.
+    const reactLogNow: ReactLogPort = { log: (conv, since, limit) => (reactLogApi ? reactLogApi.log(conv, since, limit) : Promise.reject(new ReactsError('unavailable', null))) };
+    // Whenever the store took newer reactions (a log pull), the window re-reads those chats once the write is durable.
     const postReactionChange = (event: ReactEvent, convs: Iterable<number>) => {
       const unique = new Set(convs);
       void store.flush().then((durable) => {
@@ -304,11 +299,13 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       }, applied.map((a) => a.conv));
     };
     const postReactEvent = (event: ReactEvent) => {
+      // An ACK writes nothing (it names each op's log seq): it goes to the Page's lane as it came, and the chat's log is pulled
+      // until the cursor reaches the highest seq, which is what puts my own taps into the counts.
       if (event.type === 'ack' && event.ack.status === 'OK') {
-        postReactionChange(event, event.ack.msgs.length ? [event.ack.conv] : []);
-      } else {
-        deps.post({ type: 'reactEvent', event });
+        const top = event.ack.seqs.reduce((n, s) => Math.max(n, s.seq), 0);
+        if (top > 0) puller?.acked(event.ack.conv, top);
       }
+      deps.post({ type: 'reactEvent', event });
     };
     // The events also go to the collector (HTTP, batched, never throws); the sink is built only when observing is on.
     const observeSink = deps.observe ? (deps.createObserveSink ?? createHttpSink)({ ...(deps.observe.url && { url: deps.observe.url }), warn: (event, fields) => deps.log.warn(event, fields) }) : null;
@@ -317,26 +314,25 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     const receiveProbe = deps.observe ? createReceiveProbe({ observe: observer, me: () => user, now: () => Date.now(), setTimer: schedule }) : null;
     const puller: ReactPuller | null = isReactionCache(persistence)
       ? createReactPuller({
-          api: reactPullNow,
+          api: reactLogNow,
           observe: observer,
           // The same wrapped rule as the schedule's: an emoji that only a pull brings is looked up in the catalogue too.
           store: {
-            applyReactState: applyState,
+            applyReactLog: applyLog,
+            reactLastSeq: (conv) => persistence.reactLastSeq(conv),
+            markReactResync: (conv, logStart) => persistence.markReactResync(conv, logStart),
+            reactStates: (conv, ids) => persistence.reactStates(conv, ids),
             markReactStale: (conv, items) => persistence.markReactStale(conv, items),
-            staleReacts: (conv) => persistence.staleReacts(conv),
             knownRevs: (conv, ids) => persistence.knownRevs(conv, ids),
-            ...(persistence.allKnownReactRevs && { allKnownReactRevs: persistence.allKnownReactRevs.bind(persistence) }),
           },
           setTimer: schedule,
           now,
           me: () => user,
           applied: postApplied,
-          // R4: the window draws the pulled state now; the write, the animation and the re-read follow once it is durable.
-          // `who` only comes on my own messages, so the state decides whether the named rows are kept.
+          // R4: the window draws the folded state now; the write, the animation and the re-read follow once it is durable.
           early: (conv, msgs) => {
             if (!isCurrent()) return;
-            const drawn = msgs.map((m) => ({ msg: m.msg, rev: m.rev, rows: reactViewRows(storedRowsOf(user, m, true)) }));
-            deps.post({ type: 'reactEvent', event: { type: 'reactsPulled', conv, msgs: drawn } });
+            deps.post({ type: 'reactEvent', event: { type: 'reactsPulled', conv, msgs } });
           },
           // A stale mark can raise the chat's reaction badge: the window reads the list again once the write is durable.
           marked: (conv) => {
@@ -349,11 +345,10 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     // §6: the safety net under SIGNALs, on the receiver's background queue. Starts with the session, stops with it.
     const reactSync: ReactSyncSchedule | null = puller && isDueStore(persistence)
       ? createReactSyncSchedule({
-          store: { dueReactChats: (n, limit) => persistence.dueReactChats(n, limit), staleReacts: (c) => persistence.staleReacts(c), applyReactState: applyState },
+          store: { dueReactChats: (n, limit) => persistence.dueReactChats(n, limit) },
           queues: puller.queues,
-          api: reactPullNow,
+          catchUp: (conv, opts) => puller.catchUp(conv, opts),
           now,
-          observe: observer,
           setTimer: schedule,
           canRun: () => isCurrent() && conn.state === 'online' && !puller.queues.priorityBusy() && (deps.reactSyncAllowed?.() ?? true),
           isOpen: (conv) => puller.isOpen(conv),
@@ -387,11 +382,9 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         difference: () => difference,
         saveServerOffset: (offsetMs) => persistence.saveServerOffset(offsetMs),
         saveReceipts: (rows) => persistence.saveReceipts(rows),
-        // v1/4: committed reaction sets (with the taps behind them), a REACT batch's ACK, caught up, my message ACKed: the Page's lane.
-        received: (updates) => { receiveProbe?.received(updates); reactWiring?.updates(updates); },
-        // v10: an ACK's counts go through the same store rule as a pull's; a store with no reactions keeps nothing.
-        ...(isReactionCache(persistence) && { applyReactState: applyState }),
-        // v10: REACT_SIGNAL goes to the receiver (dirty set, throttled pull, or react_stale).
+        // The receive probe sees each saved page; a REACT batch's ACK, caught up and my message ACKed go to the Page's lane (`react`).
+        received: (updates) => { receiveProbe?.received(updates); },
+        // v11: REACT_SIGNAL goes to the receiver (dirty set, throttled pull, or react_stale).
         reactSignal: (signal) => puller?.signal(signal, user),
         react: postReactEvent,
         // G3: the device session ended (HTTP 401 on getDifference): queues stopped, rows kept, the host shows the login.
@@ -446,14 +439,13 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId });
         }).catch(() => undefined);
       },
-      reactions: (rows) => reactWiring?.rows(rows),
+      saved: (convId) => puller?.saved(convId),
       log: deps.log,
     });
     // The v1 react catalogue (HTTP, §6.5) is synced on every connect and asked about every react key a message shows.
     if (isCatalogueStore(persistence)) {
       if (deps.reactsChanged) catalogue.onReady(deps.reactsChanged);
-      reactWiring = wireReactCatalogue({ catalogue, log: deps.log });
-      reactWiring.attach(engine);
+      wireReactCatalogue({ catalogue, log: deps.log }).attach(engine);
     }
     const uploads: Uploads = media
       ? media.wiring.createUploads({
@@ -484,7 +476,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         // Before onConnected: the engine's 'login'/'reconnect' getDifference uses this connection's base.
         difference = state === 'syncing' ? makeDifference(mediaUrl, { user, device }) : null;
         reactsApi = state === 'syncing' ? makeReacts(mediaUrl, { user, device }) : null;
-        reactPullApi = state === 'syncing' ? makeReactPull(mediaUrl, { user, device }) : null;
+        reactLogApi = state === 'syncing' ? makeReactLog(mediaUrl, { user, device }) : null;
         customApi = state === 'syncing' ? makeCustomReacts(mediaUrl, { user, device }) : null;
         reactMediaBase = state === 'syncing' && media ? media.wiring.mediaBase(mediaUrl) : null;
         // 'syncing' and 'online' come from the engine's phase; the client only knows the socket.
@@ -569,8 +561,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
 }
 
 /** The store lists the chats due for the scheduled reaction sync (both storage adapters do; test fakes may not). */
-const isDueStore = (x: unknown): x is Pick<ReactionCache, 'dueReactChats' | 'staleReacts'> =>
-  typeof x === 'object' && x !== null && 'dueReactChats' in x && 'staleReacts' in x;
+const isDueStore = (x: unknown): x is Pick<ReactionCache, 'dueReactChats'> =>
+  typeof x === 'object' && x !== null && 'dueReactChats' in x;
 
 /** The session's persistence keeps the v1 react catalogue (both storage adapters do; test fakes may not). */
 function isCatalogueStore(x: unknown): boolean {

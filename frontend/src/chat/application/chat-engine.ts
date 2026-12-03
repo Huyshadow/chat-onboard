@@ -1,9 +1,8 @@
-import type { ConvState, ReactAck, ReactEvent, ReactOpWire, ReactSaved, ReactSignal, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ConvState, ReactAck, ReactEvent, ReactOpWire, ReactSignal, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
 import type { SendQueueRow, SendState } from './send-queue';
-import type { ReactStateStore } from './react-apply';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
@@ -46,7 +45,7 @@ export type ChatEvent =
   | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
   // v10: the answer to my REACT batch: the counts of its messages go into the store (rev rule), then the Page's lane hears it.
   | { type: 'reactAck'; ack: ReactAck }
-  // v10: other devices' reaction changes (no counts): the receiver collects them and pulls by rev.
+  // v11: other devices' reaction changes (no counts): the receiver pulls the chat's react log.
   | { type: 'reactSignal'; signal: ReactSignal }
   // v5: pushed updates of my log, in pts order (MSG_BATCH).
   | { type: 'msgBatch'; updates: Update[] }
@@ -124,7 +123,7 @@ export interface ChatEngineDeps {
   random?: () => number;
   now?(): number;
   /** One inbound page in ONE transaction: messages, synced_id, pts, the view columns and my read id. Must be idempotent. */
-  applyUpdates(page: SyncPage): Promise<ReactSaved[] | void>;
+  applyUpdates(page: SyncPage): Promise<void>;
   /** The getDifference client of the current connection; null while no HELLO_OK has named the HTTP base. */
   difference(): DifferencePort | null;
   /** HELLO_OK's server clock minus the device clock (F3), into account_store. */
@@ -139,10 +138,8 @@ export interface ChatEngineDeps {
   received?(updates: Update[]): void;
   /** What the Page's reaction lane hears: a REACT batch's ACK, a getDifference loop that ended caught up, my message's server_id. */
   react?(event: Extract<ReactEvent, { type: 'ack' | 'caughtUp' | 'messageAcked' }>): void;
-  /** v10: a REACT_SIGNAL (other devices' reaction changes, no counts): the receiver collects the ids and pulls them by rev. */
+  /** v11: a REACT_SIGNAL (other devices' reaction changes, no counts): the receiver marks the chat dirty and pulls its log. */
   reactSignal?(signal: ReactSignal): void;
-  /** v10: writes a REACT_ACK_BATCH's message states (replace counts + mine when rev is newer, one tx); the messages it kept. A store with no reactions may omit it. */
-  applyReactState?: ReactStateStore['applyReactState'];
   /** too_far (F6, D2) was saved and a new getDifference loop runs from its pts: the cleared chats reload 50 per page. */
   tooFar?(applied: TooFarApplied): void;
 }

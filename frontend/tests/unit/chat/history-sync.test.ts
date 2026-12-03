@@ -19,6 +19,7 @@ function setup(initial: Record<number, number | null> = {}) {
   const savedRows: StoredMessage[][] = [];
   let online = true;
   const order: string[] = [];
+  const reactPulls: number[] = [];
   const sync = createHistorySync({
     store: {
       loadHistoryFrom: async (convId) => historyFrom.get(convId) ?? null,
@@ -39,8 +40,9 @@ function setup(initial: Record<number, number | null> = {}) {
       },
     } : null),
     changed: (convId) => changed.push(convId),
+    saved: (convId) => { order.push('saved'); reactPulls.push(convId); },
   });
-  return { sync, historyFrom, asked, answers, saved, savedRows, changed, order, offline: () => { online = false; }, online: () => { online = true; } };
+  return { sync, historyFrom, asked, answers, saved, savedRows, changed, order, reactPulls, offline: () => { online = false; }, online: () => { online = true; } };
 }
 
 const pageOf = (messages: StoredMessage[]): HistoryPageIn => ({ messages, receipts: [] });
@@ -85,13 +87,16 @@ describe('history paging', () => {
     expect(t.saved).toHaveLength(1);
   });
 
-  it('a row\'s reactions and reaction_rev go into the one history save (F8, §8.8)', async () => {
+  it('tells the receiver once the page is saved, so the chat\'s react log is pulled for the new rows; a failed page tells nothing', async () => {
     const t = setup();
-    const reactions = [{ userId: 'carol', reactKey: 'like', count: 2 }];
-    t.answers.push(pageOf([msg(1, 1), msg(1, 2, { reactionRev: 7, reactions })]));
+    t.answers.push(pageOf([msg(1, 1), msg(1, 2)]));
     await t.sync.open(1);
-    expect(t.order).toEqual(['save']);
-    expect(t.savedRows[0]!.map((m) => [m.serverId, m.reactionRev, m.reactions])).toEqual([[1, undefined, undefined], [2, 7, reactions]]);
+    expect(t.order).toEqual(['save', 'saved']);
+    expect(t.reactPulls).toEqual([1]);
+    expect(t.savedRows[0]!.map((m) => Object.keys(m).filter((k) => k.startsWith('reaction')))).toEqual([[], []]);
+    t.answers.push(new Error('unavailable'));
+    await t.sync.older(1);
+    expect(t.reactPulls).toEqual([1]);
   });
 
   it('offline or a failed request saves nothing and keeps history_from', async () => {

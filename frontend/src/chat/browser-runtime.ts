@@ -22,7 +22,7 @@ import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
 import type { ObserveSwitch } from './application/react-observe';
 import { createCustomReactClient, createReactsClient } from './adapters/server/reacts-api';
-import { createReactPullClient } from './adapters/server/react-pull-api';
+import { createReactLogClient } from './adapters/server/react-log-api';
 import { hashBlob, readBlobChunk } from './adapters/media/blob-chunks';
 import { isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from './application/react-uploads';
 import { createDifferenceClient } from './adapters/server/difference-api';
@@ -650,7 +650,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
         createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who, saveStill: keepStill, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         createCustomReacts: (_raw, who) => createCustomReactClient({ base: '/api', ...who }),
-        createReactPull: (_raw, who) => createReactPullClient({ base: '/api', ...who, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
+        createReactLog: (_raw, who) => createReactLogClient({ base: '/api', ...who, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         // Custom react files are kept in IndexedDB until ready (Ruling R5: file_path = the blob key).
         reactFiles: {
           saveStill: (_identity, mediaId, bytes) => keepStill(mediaId, bytes),

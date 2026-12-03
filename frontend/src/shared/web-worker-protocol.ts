@@ -13,13 +13,13 @@ const Digits = z.string().check(z.regex(/^\d{1,20}$/));
 const Ts = z.number().check(z.int(), z.minimum(0));
 const Rev = z.number().check(z.int(), z.minimum(0));
 const ReactOpMsg = z.object({
-  client_react_id: Text(64), msg: Id, op: z.enum(['add', 'clear']), emoji: z.optional(Text(64)), effect: z.optional(z.literal('big')),
+  client_react_id: Text(64), msg: Id, op: z.enum(['add', 'clear']), emoji: z.optional(Text(64)), effect: z.optional(z.literal('big')), amount: z.optional(Rev),
 }).check(z.refine((o) => o.op === 'clear' || o.emoji !== undefined, 'an add names its react'));
 // The answer to a REACT batch as the Worker's engine relays it (the same shapes as the desktop's).
 const ReactAckMsg = z.discriminatedUnion('status', [
   z.object({
     conv: Id, ids: z.array(Text(64)), status: z.literal('OK'),
-    msgs: z.array(z.object({ msg: Id, rev: Rev, counts: z.record(z.string(), Id), mine: z.array(Text(64)), mine_counts: z.optional(z.record(z.string(), Id)) })),
+    seqs: z.array(z.object({ clientReactId: Text(64), seq: Id })),
     rejected: z.optional(z.array(z.object({ client_react_id: Text(64), code: Text(64) }))),
     server_ts: z.optional(Ts),
   }),
@@ -34,7 +34,7 @@ const ReactPulledMsg = z.object({
 // What the Worker's engine tells the page's reaction lane (see ReactEvent in the domain); the same shapes as the desktop's.
 const ReactEventMsg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reactsPulled'), conv: Id, msgs: z.array(ReactPulledMsg).check(z.maxLength(MAX_REACT_VIEW_MSGS)) }),
-  z.object({ type: z.literal('ack'), ack: ReactAckMsg, applied: z.optional(z.array(z.object({ msg: Id, applied: z.boolean() }))) }),
+  z.object({ type: z.literal('ack'), ack: ReactAckMsg }),
   z.object({ type: z.literal('caughtUp') }),
   z.object({ type: z.literal('messageAcked'), clientMsgId: Text(64), serverId: Id }),
   z.object({

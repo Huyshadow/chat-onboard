@@ -34,8 +34,11 @@ import { sendItemsOf, type SendItem } from './send-batch';
  * GET /difference carries the other members' cursors in the conversations its updates touch, GET /history's first
  * page (no `before`) those of its conversation; a too_far snapshot carries none, as in difference.go.
  *
- * v10: REACT {conv, ops} is answered with REACT_ACK_BATCH {conv, ids, status, msgs, rejected?}; with `fanout` the other sockets get a
- * REACT_SIGNAL. Reactions are not in the log and REACT_READ is gone; POST /reacts/pull answers the counts by rev. The react catalogue answers over HTTP as the core
+ * v11 (react log): REACT {conv, ops} writes one row per op to the fake's react log (an add is amount 1, a clear's amount is what the
+ * user's adds of that emoji on the message come to, the server's own count) and is answered with REACT_ACK_BATCH {conv, ids, status,
+ * seqs: [{client_react_id, seq}], rejected?}; with `fanout` the other sockets get a REACT_SIGNAL {conv, msgs: [{msg, seq, by, ...}]}.
+ * GET /reacts/log?conv=&since=&limit= answers the rows after `since` (`pruneReactLog` makes it answer RESYNC_REQUIRED). Messages carry
+ * no reactions and REACT_READ is gone. The react catalogue answers over HTTP as the core
  * does (GET /reacts, GET /reacts/{key}, POST /reacts/custom with per-owner sha256 dedupe and `replaces_key`, DELETE /reacts/{key});
  * a custom react's still is a PNG the fake serves itself at `/media/<still id>`, `stillDelayMs` slows it so a spec can see the placeholder.
  */
@@ -43,8 +46,11 @@ type WireAttachment = { media_id: string; name: string; size: number; mime: stri
 /** ts: the message's server time (epoch ms); without it ts = seq. */
 type FakeMessage = { seq: number; body: string; id?: string; sender?: string; senderDevice?: string; ts?: number; attachment?: WireAttachment };
 
-/** One op's verdict as the fake keeps it for a resend: the same ids get the message's current state again. */
-type ReactVerdict = { rejected?: { client_react_id: string; code: string } };
+/** One op's verdict as the fake keeps it for a resend: the same ids get the same seq (or rejection) again. */
+type ReactVerdict = { rejected?: { client_react_id: string; code: string }; seq?: number };
+
+/** One row of the fake's react log, as GET /reacts/log sends it. */
+type ReactLogRow = { seq: number; msg: number; user: string; key: string; op: 'add' | 'clear'; amount: number; at: string };
 
 /** media: the HELLO_OK media URL. record: the media service's own record, which a SEND's attachment is filled from (ZL-M3 decision 9).
  * clock: the server's time for live ACK/MSG_BATCH ts, as backend stamps them (epoch ms); without it ts = seq. */
@@ -70,7 +76,7 @@ export function fakeServer(
   } = {},
 ) {
   const liveTs = (seq: number) => (opts.clock ? opts.clock() : seq);
-  const failNext = new Set<'difference' | 'send' | 'react'>();
+  const failNext = new Set<'difference' | 'send' | 'react' | 'reactlog'>();
   const sockets = new Set<net.Socket>();
   /** Every frame a client sent. `user`: who the socket said it was in HELLO (absent for the HELLO itself); `asks`: how many
    * GET /difference calls that user had made by then, so a test can order a frame against the user's getDifference. */
@@ -103,55 +109,41 @@ export function fakeServer(
   };
   const who = new Map<net.Socket, { user: string; device: string }>();
   let httpBase: string | null = null;
-  // Reactions: each message's counts per user and react with its rev, the verdicts by (user, device, client_react_id),
-  // and the recalled messages.
-  // `at`: when each (user, react) pair was last added, for the pull's `who` and `latest_on_mine`; `changedAt`: when the set last changed (a delta's `since`).
-  type ReactSet = { rev: number; counts: Map<string, Map<string, number>>; at: Map<string, number>; changedAt: number };
-  const reactSets = new Map<string, ReactSet>();
+  // Reactions: the react log per conversation (one global seq counter, rows in seq order), the verdicts by (user, device,
+  // client_react_id), the recalled messages, and what the pruned part of a log last held (`logStart`).
+  const reactLog = new Map<number, ReactLogRow[]>();
+  let reactSeq = 0;
+  const logStart = new Map<number, number>();
   const reactVerdicts = new Map<string, ReactVerdict>();
   const recalled = new Set<string>();
-  /** POST /reacts/pull as the core answers it (spec §3): by rev for the named messages, a delta for `since`, a snapshot for mode `snapshot`. */
-  type PullBody = { queue?: string; mode?: string; chats: { conv: number; active?: boolean; since?: string; max?: number; msgs?: { msg: number; rev: number }[] }[] };
-  const reactPulls: { user: string; device: string; body: PullBody }[] = [];
-  const pullState = (user: string, conv: number, msg: number) => {
-    const set = reactSets.get(`${conv}/${msg}`);
-    if (!set) return null;
-    const counts: Record<string, number> = {};
-    for (const byKey of set.counts.values()) for (const [k, n] of byKey) counts[k] = (counts[k] ?? 0) + n;
-    const author = (history.get(conv) ?? []).find((m) => m.seq === msg)?.sender ?? 'alice';
-    // `who` (every reaction with its time) only on my own messages.
-    const who = author === user
-      ? [...set.at].flatMap(([key, at]) => {
-          const [u, emoji] = key.split('\0') as [string, string];
-          return (set.counts.get(u)?.has(emoji) ? [{ user: u, emoji, reacted_at: new Date(at).toISOString() }] : []);
-        })
-      : undefined;
-    return { author, state: { msg, rev: set.rev, counts, mine: [...(set.counts.get(user)?.keys() ?? [])].sort(), ...(who && { who }) }, at: Math.max(0, ...[...set.at.values()]) };
+  /** GET /reacts/log calls as they arrived: who asked, for which chat, from where, how many rows the page could hold. */
+  const reactLogCalls: { user: string; device: string; conv: number; since: number; limit: number }[] = [];
+  /** A user's taps of one emoji on a message: its adds minus its clears, in the log. */
+  const tapsOf = (conv: number, msg: number, user: string, key: string): number =>
+    (reactLog.get(conv) ?? []).filter((r) => r.msg === msg && r.user === user && r.key === key).reduce((n, r) => n + (r.op === 'add' ? 1 : -r.amount), 0);
+  const logPage = (conv: number, since: number, limit: number) => {
+    const rows = reactLog.get(conv) ?? [];
+    const first = rows[0]?.seq;
+    const last = rows.at(-1)?.seq ?? 0;
+    const pruned = logStart.get(conv);
+    // The log starts at its first kept row (or just after the last one when it is empty): a `since` below that, with rows pruned, is lost.
+    const start = first ?? (pruned ?? 0) + 1;
+    if (pruned !== undefined && since < start - 1) return { status: 'RESYNC_REQUIRED', since, log_start_seq: start, last_seq: last };
+    const after = rows.filter((r) => r.seq > since);
+    return { status: 'OK', rows: after.slice(0, limit), last_seq: last, log_start_seq: start, more: after.length > limit };
   };
-  const pullAnswer = (user: string, body: PullBody) => ({
-    status: 'OK',
-    synced_at: new Date().toISOString(),
-    chats: body.chats.map((c) => {
-      const known = new Map((c.msgs ?? []).map((m) => [m.msg, m.rev]));
-      const since = c.since ? Date.parse(c.since) : null;
-      const candidates = body.mode === 'snapshot'
-        ? (history.get(c.conv) ?? []).map((m) => m.seq).slice(-(c.max ?? 200))
-        : [...new Set([...known.keys(), ...[...reactSets].filter(([k, s]) => k.startsWith(`${c.conv}/`) && since !== null && s.changedAt >= since).map(([k]) => Number(k.split('/')[1]))])];
-      const found = candidates.flatMap((msg) => { const p = pullState(user, c.conv, msg); return p && p.state.rev > (known.get(msg) ?? 0) ? [p] : []; });
-      const mineNewest = found.filter((p) => p.author === user).flatMap((p) => (p.state.who ?? []).filter((w) => w.user !== user)).sort((a, b) => (a.reacted_at < b.reacted_at ? 1 : -1))[0];
-      return { conv: c.conv, msgs: found.map((p) => p.state), ...(mineNewest && { latest_on_mine: { msg: found.find((p) => p.state.who?.includes(mineNewest))!.state.msg, ...mineNewest } }) };
-    }),
-  });
-  const reactRows = (set: ReactSet) =>
-    [...set.counts].flatMap(([user_id, byKey]) => [...byKey].map(([react_key, count]) => ({ user_id, react_key, count: String(count) })));
+  /** The messages' reactions as a fold of the log, for a spec's check: the newest row's seq and every user's taps per emoji. */
+  const foldOf = (conv: number, msg: number) => {
+    const rows = (reactLog.get(conv) ?? []).filter((r) => r.msg === msg);
+    const taps = new Map<string, number>();
+    for (const r of rows) taps.set(`${r.user}\0${r.key}`, (taps.get(`${r.user}\0${r.key}`) ?? 0) + (r.op === 'add' ? 1 : -r.amount));
+    return { rev: rows.at(-1)?.seq ?? 0, rows: [...taps].filter(([, n]) => n > 0).map(([k, count]) => { const [user, key] = k.split('\0') as [string, string]; return { user, key, count }; }) };
+  };
   const wire = (conv: number, m: FakeMessage, ts = m.ts ?? m.seq) => ({
     conv_id: conv, server_id: m.seq, server_msg_id: `s${m.seq}`, sender: m.sender ?? 'alice', body: m.body, ts,
     ...(m.senderDevice && { sender_device: m.senderDevice }),
     ...(m.id && { client_msg_id: m.id }),
     ...(m.attachment && { attachment: m.attachment }),
-    ...(reactSets.has(`${conv}/${m.seq}`) && {
-      reactions: reactRows(reactSets.get(`${conv}/${m.seq}`)!), reaction_revision: String(reactSets.get(`${conv}/${m.seq}`)!.rev),
-    }),
   });
   // The update log: the preloaded history first (by conversation, then seq), then every new message.
   const log: WireUpdate[] = [];
@@ -309,8 +301,8 @@ export function fakeServer(
       setTimeout(() => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(stillBytes); }, catalogue.stillDelayMs);
       return;
     }
-    // POST /reacts/pull is the pull below, not a catalogue key (it used to be shadowed here and answered 404).
-    if ((url.pathname === '/reacts' || url.pathname.startsWith('/reacts/')) && url.pathname !== '/reacts/pull') {
+    // GET /reacts/log is the react log below, not a catalogue key.
+    if ((url.pathname === '/reacts' || url.pathname.startsWith('/reacts/')) && url.pathname !== '/reacts/log') {
       if (!user || !device) return json(res, 401, { error: 'no identity' });
       if (req.method === 'GET' && url.pathname === '/reacts') {
         const since = Number(url.searchParams.get('since_rev'));
@@ -335,14 +327,15 @@ export function fakeServer(
       }
       return json(res, 404, { error: 'not_found' });
     }
-    if (req.method === 'POST' && url.pathname === '/reacts/pull') {
+    if (req.method === 'GET' && url.pathname === '/reacts/log') {
       if (!user || !device) return json(res, 401, { error: 'no identity' });
-      void readBody(req).then((raw) => {
-        const body = JSON.parse(raw) as PullBody;
-        reactPulls.push({ user, device, body });
-        return json(res, 200, pullAnswer(user, body));
-      });
-      return;
+      const conv = Number(url.searchParams.get('conv'));
+      const since = Number(url.searchParams.get('since') ?? 0);
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 500)));
+      if (!Number.isSafeInteger(conv) || conv < 1 || !Number.isSafeInteger(since) || since < 0) return json(res, 400, { error: 'bad_request' });
+      reactLogCalls.push({ user, device, conv, since, limit });
+      if (failNext.delete('reactlog')) return json(res, 503, { error: 'retry' });
+      return json(res, 200, logPage(conv, since, limit));
     }
     if (req.method === 'GET' && url.pathname === '/difference') {
       if (!user || !device) return json(res, 401, { error: 'no identity' });
@@ -436,9 +429,9 @@ export function fakeServer(
           reply(FrameType.Error, { code: 'bad_request', message: 'frame removed in protocol v6' });
         }
         if (f.type === FrameType.React) {
-          // Protocol v10: one batch of ops per chat, answered with each message's counts; the others get a REACT_SIGNAL.
+          // Protocol v11: one batch of ops per chat; every op is a row of the react log, answered with its seq; the others get a REACT_SIGNAL.
           const conv = p.conv as number;
-          const ops = p.ops as { client_react_id: string; msg: number; op: 'add' | 'clear'; emoji?: string; effect?: 'big' }[];
+          const ops = p.ops as { client_react_id: string; msg: number; op: 'add' | 'clear'; emoji?: string; effect?: 'big'; amount?: number }[];
           if (!Number.isSafeInteger(conv) || conv < 1 || !Array.isArray(ops) || ops.length < 1) {
             reply(FrameType.Error, { code: 'bad_request', message: 'bad REACT' });
             continue;
@@ -449,53 +442,52 @@ export function fakeServer(
             continue;
           }
           const rejected: { client_react_id: string; code: string }[] = [];
-          const touched = new Map<number, { rev: number; effect?: 'big' }>();
+          const seqs: { client_react_id: string; seq: number }[] = [];
+          const touched = new Map<number, { seq: number; effect?: 'big' }>();
+          const rows = reactLog.get(conv) ?? [];
+          reactLog.set(conv, rows);
+          const push = (item: (typeof ops)[number], key: string, op: 'add' | 'clear', amount: number): number => {
+            const row: ReactLogRow = { seq: ++reactSeq, msg: item.msg, user: actor.user, key, op, amount, at: new Date().toISOString() };
+            rows.push(row);
+            touched.set(item.msg, { seq: row.seq, ...(item.effect && { effect: item.effect }) });
+            return row.seq;
+          };
           for (const item of ops) {
             const id = `${actor.user}/${actor.device}/${item.client_react_id}`;
             const seen = reactVerdicts.get(id);
             if (seen) {
               if (seen.rejected) rejected.push(seen.rejected);
+              else if (seen.seq !== undefined) seqs.push({ client_react_id: item.client_react_id, seq: seen.seq });
               continue;
             }
             const mk = `${conv}/${item.msg}`;
             const stored = (history.get(conv) ?? []).some((m) => m.seq === item.msg);
-            const set = reactSets.get(mk) ?? { rev: 0, counts: new Map(), at: new Map(), changedAt: 0 };
-            const mine = set.counts.get(actor.user) ?? new Map<string, number>();
             let verdict: ReactVerdict = {};
             if (!stored || recalled.has(mk)) verdict = { rejected: { client_react_id: item.client_react_id, code: 'unknown_message' } };
             else if (item.op === 'add' && !item.emoji) verdict = { rejected: { client_react_id: item.client_react_id, code: 'unknown_react' } };
-            else {
-              const before = JSON.stringify([...mine]);
-              if (item.op === 'add') {
-                mine.set(item.emoji!, (mine.get(item.emoji!) ?? 0) + 1);
-                set.at.set(`${actor.user}\0${item.emoji!}`, Date.now());
+            else if (item.op === 'add') verdict = { seq: push(item, item.emoji!, 'add', 1) };
+            else if (item.emoji) {
+              // The server's own count of the user's taps (the client's `amount` is a hint); 0 still writes a row, which keeps the replay.
+              verdict = { seq: push(item, item.emoji, 'clear', Math.max(0, tapsOf(conv, item.msg, actor.user, item.emoji))) };
+            } else {
+              // A clear of everything of mine on the message: one row per emoji I hold.
+              const held = new Set(rows.filter((r) => r.msg === item.msg && r.user === actor.user).map((r) => r.key));
+              let last: number | undefined;
+              for (const key of [...held].sort()) {
+                const n = tapsOf(conv, item.msg, actor.user, key);
+                if (n > 0) last = push(item, key, 'clear', n);
               }
-              else if (item.emoji) mine.delete(item.emoji);
-              else mine.clear();
-              // An empty clear changes nothing: same rev, no SIGNAL.
-              if (item.op === 'add' || JSON.stringify([...mine]) !== before) {
-                if (mine.size > 0) set.counts.set(actor.user, mine);
-                else set.counts.delete(actor.user);
-                set.rev++;
-                set.changedAt = Date.now();
-                reactSets.set(mk, set);
-                touched.set(item.msg, { rev: set.rev, ...(item.effect && { effect: item.effect }) });
-              }
+              if (last !== undefined) verdict = { seq: last };
             }
             if (verdict.rejected) rejected.push(verdict.rejected);
+            else if (verdict.seq !== undefined) seqs.push({ client_react_id: item.client_react_id, seq: verdict.seq });
             reactVerdicts.set(id, verdict);
           }
-          const msgs = [...new Set(ops.filter((o) => !rejected.some((r) => r.client_react_id === o.client_react_id)).map((o) => o.msg))].map((msg) => {
-            const set = reactSets.get(`${conv}/${msg}`);
-            const counts: Record<string, number> = {};
-            for (const byKey of set?.counts.values() ?? []) for (const [k, n] of byKey) counts[k] = (counts[k] ?? 0) + n;
-            return { msg, rev: set?.rev ?? 0, counts, mine: [...(set?.counts.get(actor.user)?.keys() ?? [])].sort() };
-          });
-          if (!swallowFor.has(actor.user)) reply(FrameType.ReactAckBatch, { conv, ids, status: 'OK', msgs, ...(rejected.length > 0 && { rejected }) });
+          if (!swallowFor.has(actor.user)) reply(FrameType.ReactAckBatch, { conv, ids, status: 'OK', ...(seqs.length > 0 && { seqs }), ...(rejected.length > 0 && { rejected }) });
           if (opts.fanout && touched.size > 0) {
             // commit_ms: this fake commits in memory, so "after the commit" is now (the core stamps it after COMMIT).
             const commitMs = Date.now();
-            const signal = { type: 'REACT_SIGNAL', conv, msgs: [...touched].map(([msg, t]) => ({ msg, rev: t.rev, by: actor.user, ...(t.effect && { effect: t.effect }), commit_ms: commitMs })) };
+            const signal = { type: 'REACT_SIGNAL', conv, msgs: [...touched].map(([msg, t]) => ({ msg, seq: t.seq, by: actor.user, ...(t.effect && { effect: t.effect }), commit_ms: commitMs })) };
             for (const peer of sockets) if (peer !== sock && who.has(peer)) pushTo(peer, encodeFrame(FrameType.ReactSignal, signal));
           }
           continue;
@@ -597,8 +589,27 @@ export function fakeServer(
     get reactBatches() {
       return received.filter((f) => f.type === FrameType.React).map((f) => (f.payload.ops as { client_react_id: string }[]).map((i) => i.client_react_id));
     },
-    /** The POST /reacts/pull calls as they arrived: who asked and the body (queue, mode, chats). */
-    get reactPulls() { return reactPulls; },
+    /** The GET /reacts/log calls as they arrived: who asked, for which chat, from which seq, with what page limit. */
+    get reactLogCalls() { return reactLogCalls; },
+    /**
+     * The GET /reacts/log calls in the shape the e2e specs written for POST /reacts/pull read (`body.chats`, `msgs`, `queue`): one
+     * entry per call, with no message list (a log call asks for a chat, not for messages). Those specs and the live stack's
+     * `/reacts/pull` truth probes (tests/e2e/reaction/live*.ts) still have to be moved to the log; this only keeps them compiling.
+     */
+    get reactPulls() {
+      return reactLogCalls.map((c) => ({
+        user: c.user, device: c.device,
+        body: { queue: undefined as string | undefined, mode: undefined as string | undefined, chats: [{ conv: c.conv, msgs: [] as { msg: number; rev: number }[] }] },
+      }));
+    },
+    /** The rows of a chat's react log, as the server holds them (oldest first). */
+    reactLogRows(conv: number) { return [...(reactLog.get(conv) ?? [])]; },
+    /** Test hook: the rows of the chat's log up to `upTo` are pruned; a `since` below the first kept row then answers RESYNC_REQUIRED. */
+    pruneReactLog(conv: number, upTo: number) {
+      const rows = reactLog.get(conv) ?? [];
+      reactLog.set(conv, rows.filter((r) => r.seq > upTo));
+      logStart.set(conv, Math.max(logStart.get(conv) ?? 0, upTo));
+    },
     /** The react catalogue as the server holds it (custom reacts only), the still downloads (who, which), and the custom POSTs. */
     get reactCatalogue() { return [...reacts.values()].map((r) => ({ ...r })); },
     get stillGets() { return stillGets; },
@@ -608,12 +619,11 @@ export function fakeServer(
     /** The REACT frames with who sent them and how many GET /difference calls that user had made by then. */
     get reactFrames() {
       return received.filter((f) => f.type === FrameType.React)
-        .map((f) => ({ user: f.user, asks: f.asks ?? 0, ops: f.payload.ops as { client_react_id: string; msg: number; op: string; emoji?: string; effect?: string }[] }));
+        .map((f) => ({ user: f.user, asks: f.asks ?? 0, ops: f.payload.ops as { client_react_id: string; msg: number; op: string; emoji?: string; effect?: string; amount?: number }[] }));
     },
-    /** The reaction set the server holds for a message: its rev and every member's count per react. */
+    /** The reactions the server holds for a message, as a fold of its log: the seq of its newest row and every member's count per react. */
     reactions(conv: number, seq: number) {
-      const set = reactSets.get(`${conv}/${seq}`);
-      return { rev: set?.rev ?? 0, rows: set ? reactRows(set).map((r) => ({ user: r.user_id, key: r.react_key, count: Number(r.count) })) : [] };
+      return foldOf(conv, seq);
     },
     /** Test hook: the message is recalled for good, so every later tap on it is rejected `unknown_message`. */
     recall(conv: number, seq: number) { recalled.add(`${conv}/${seq}`); },

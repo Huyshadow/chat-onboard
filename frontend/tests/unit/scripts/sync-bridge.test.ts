@@ -80,6 +80,23 @@ describe('browser sync bridge', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it('relays the react log (GET /api/reacts/log) with the session\'s identity, builds the path itself, and refuses anything but digits', async () => {
+    const cookie = await signIn();
+    expect((await fetch(`${web.url}/api/reacts/log?conv=3&since=120&limit=500`, { headers: { cookie } })).status).toBe(200);
+    expect(seen.at(-1)!.url).toBe('/reacts/log?conv=3&since=120&limit=500');
+    expect(seen.at(-1)!.headers['x-chat-user']).toBe('alice');
+    expect((await fetch(`${web.url}/api/reacts/log?conv=3&since=0`, { headers: { cookie } })).status).toBe(200);
+    expect(seen.at(-1)!.url).toBe('/reacts/log?conv=3&since=0');
+    const before = seen.length;
+    expect((await fetch(`${web.url}/api/reacts/log?conv=3&since=1%26x=2`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${web.url}/api/reacts/log?conv=../media&since=0`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${web.url}/api/reacts/log?since=0`, { headers: { cookie } })).status).toBe(400);
+    expect(seen).toHaveLength(before);
+    // The old pull is gone: POST /api/reacts/pull is refused and never reaches the core.
+    expect((await fetch(`${web.url}/api/reacts/pull`, { method: 'POST', headers: { cookie, origin: web.url }, body: '{}' })).status).toBe(405);
+    expect(seen).toHaveLength(before);
+  });
+
   it('takes ids of at most 15 digits, so Number() never rounds them on the way up', async () => {
     const cookie = await signIn();
     expect((await fetch(`${web.url}/api/difference?pts=999999999999999`, { headers: { cookie } })).status).toBe(200);

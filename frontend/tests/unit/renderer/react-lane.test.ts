@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createPendingReacts, PENDING_REACT_TTL_MS, type PendingOp, type PendingReacts, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
 import { REACT_PULL_TIMEOUT_MS } from '../../../src/shared/limits';
 import { createReactLane, type LaneState, type ReactLane, type ReactLaneDeps } from '../../../src/renderer/features/chat/application/react-lane';
-import type { ReactAck, ReactMsgState, ReactOpWire } from '../../../src/shared/domain/chat-domain';
+import type { ReactAck, ReactOpWire } from '../../../src/shared/domain/chat-domain';
 
 // The sender lane (A0-A10): taps become pending ops, one merged batch per chat goes out every 500 ms, one batch is in flight
-// per chat, an ACK that does not come (5 s) or RATE_LIMITED resends the same batch after a backoff, the ACK's counts go to the
-// store (rev rule) and the overlay stays until the page has read that rev.
+// per chat, an ACK that does not come (5 s) or RATE_LIMITED resends the same batch after a backoff. The ACK (protocol v11) names the
+// log seq of each op and carries no counts, so nothing is stored by it: the overlay of an ACKed op stays until the page has read the
+// message at a seq (its reaction_rev, the last log row applied to it) that has reached the op's ACK seq.
 
 const START = 1_800_000_000_000;
 
@@ -45,8 +46,6 @@ function fakeClock() {
   };
 }
 
-const state = (msg: number, rev: number, counts: Record<string, number>, mine: string[]): ReactMsgState => ({ msg, rev, counts, mine });
-
 interface Rig {
   lane: ReactLane;
   clock: ReturnType<typeof fakeClock>;
@@ -55,12 +54,11 @@ interface Rig {
   sent: { at: number; conv: number; ops: ReactOpWire[] }[];
   log: string[];
   changed: number[];
-  acked: { conv: number; msgs: ReactMsgState[] }[];
   traces: [string, LaneState][];
   mine: Map<string, Set<string>>;
-  /** What applyAck answers; default: every message applied. */
-  applied: (msg: number) => boolean;
-  set(over: { applied?: (msg: number) => boolean; transmit?: boolean; random?: number }): void;
+  /** My taps of an emoji as the local DB has them, by `${conv}:${msg}:${emoji}`; what a clear's amount hint starts from. */
+  taps: Map<string, number>;
+  set(over: { transmit?: boolean; random?: number }): void;
 }
 
 function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
@@ -70,10 +68,10 @@ function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
   const sent: Rig['sent'] = [];
   const log: string[] = [];
   const changed: number[] = [];
-  const acked: Rig['acked'] = [];
   const traces: Rig['traces'] = [];
   const mine = new Map<string, Set<string>>();
-  const knobs = { applied: (_msg: number) => true, transmit: true, random: 0.5 };
+  const taps = new Map<string, number>();
+  const knobs = { transmit: true, random: 0.5 };
   let n = 0;
   const deps: ReactLaneDeps = {
     pending, now: clock.now, random: () => knobs.random, setTimer: clock.setTimer,
@@ -83,10 +81,7 @@ function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
       return knobs.transmit;
     },
     mine: (conv, serverId) => mine.get(`${conv}:${serverId}`) ?? new Set(),
-    applyAck: async (conv, msgs) => {
-      acked.push({ conv, msgs });
-      return msgs.map((m) => ({ msg: m.msg, applied: knobs.applied(m.msg) }));
-    },
+    mineCount: (conv, serverId, emoji) => taps.get(`${conv}:${serverId}:${emoji}`) ?? 0,
     pull: async () => { log.push('pull'); },
     overlayChanged: (conv) => changed.push(conv),
     newId: () => `r${++n}`,
@@ -95,10 +90,8 @@ function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
   };
   const lane = createReactLane(deps);
   const rig: Rig = {
-    lane, clock, pending, storage, sent, log, changed, acked, traces, mine,
-    get applied() { return knobs.applied; },
+    lane, clock, pending, storage, sent, log, changed, traces, mine, taps,
     set(o) {
-      if (o.applied) knobs.applied = o.applied;
       if (o.transmit !== undefined) knobs.transmit = o.transmit;
       if (o.random !== undefined) knobs.random = o.random;
     },
@@ -109,8 +102,12 @@ function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
 const add = (conv: number, serverId: number | null, emoji: string, extra: { clientMsgId?: string; effect?: 'big' } = {}) =>
   ({ conv, serverId, op: 'add' as const, emoji, ...extra });
 const clear = (conv: number, serverId: number | null, emoji?: string) => ({ conv, serverId, op: 'clear' as const, ...(emoji && { emoji }) });
-const ok = (conv: number, ids: string[], msgs: ReactMsgState[], rejected?: { client_react_id: string; code: string }[]): ReactAck =>
-  ({ conv, ids, status: 'OK', msgs, ...(rejected && { rejected }) });
+/** An OK ACK: `seqs` is the first seq (the ids get it and the ones after) or the list of seqs, one per id from the first; [] names none. */
+const ok = (conv: number, ids: string[], seqs: number | number[], rejected?: { client_react_id: string; code: string }[]): ReactAck => ({
+  conv, ids, status: 'OK',
+  seqs: (typeof seqs === 'number' ? ids.map((_, i) => seqs + i) : seqs).map((seq, i) => ({ clientReactId: ids[i]!, seq })),
+  ...(rejected && { rejected }),
+});
 
 describe('sender lane: batches', () => {
   let t: Rig;
@@ -155,7 +152,7 @@ describe('sender lane: batches', () => {
     t.clock.advance(500);
     t.lane.tap(add(1, 100, '👍'));
     t.clock.advance(500);
-    await t.lane.onAck(ok(1, ['r1'], [state(100, 1, { '❤️': 1 }, ['❤️'])]));
+    t.lane.onAck(ok(1, ['r1'], 1));
     t.clock.advance(500);
     expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r2']]);
   });
@@ -212,9 +209,9 @@ describe('sender lane: resend and backoff', () => {
     expect(hi.sent).toHaveLength(2);
   });
 
-  it('RATE_LIMITED waits retry_after_ms then resends the same batch, never re-merged', async () => {
+  it('RATE_LIMITED waits retry_after_ms then resends the same batch, never re-merged', () => {
     t.clock.advance(500);
-    await t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 2_000 });
+    t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 2_000 });
     t.lane.tap(add(1, 100, '👍'));
     t.clock.advance(1_999);
     expect(t.sent).toHaveLength(1);
@@ -224,9 +221,9 @@ describe('sender lane: resend and backoff', () => {
     expect(t.sent[1]!.ops.map((o) => o.client_react_id)).toEqual(['r1']);
   });
 
-  it('RETRY resends the same batch after the backoff', async () => {
+  it('RETRY resends the same batch after the backoff', () => {
     t.clock.advance(500);
-    await t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RETRY' });
+    t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RETRY' });
     t.clock.advance(999);
     expect(t.sent).toHaveLength(1);
     t.clock.advance(1);
@@ -262,21 +259,20 @@ describe('sender lane: ACK', () => {
   let t: Rig;
   beforeEach(() => { t = setup(); t.lane.tap(add(1, 100, '❤️')); t.clock.advance(500); });
 
-  it('ACK with other ids is ignored', async () => {
-    await t.lane.onAck(ok(1, ['other'], [state(100, 9, { '❤️': 1 }, ['❤️'])]));
-    expect(t.acked).toEqual([]);
+  it('ACK with other ids is ignored', () => {
+    t.lane.onAck(ok(1, ['other'], 9));
     expect(t.pending.load(t.clock.now())).toHaveLength(1);
     expect(t.lane.state('r1')).toBe('A6');
   });
 
-  it('ACK for another chat is ignored', async () => {
-    await t.lane.onAck(ok(2, ['r1'], []));
-    expect(t.acked).toEqual([]);
+  it('ACK for another chat is ignored', () => {
+    t.lane.onAck(ok(2, ['r1'], []));
+    expect(t.pending.load(t.clock.now())).toHaveLength(1);
+    expect(t.lane.state('r1')).toBe('A6');
   });
 
-  it('ACK OK removes ops from pending and keeps overlay until reaction_rev ≥ ack rev', async () => {
-    await t.lane.onAck(ok(1, ['r1'], [state(100, 5, { '❤️': 1 }, ['❤️'])]));
-    expect(t.acked).toEqual([{ conv: 1, msgs: [state(100, 5, { '❤️': 1 }, ['❤️'])] }]);
+  it('ACK OK removes ops from pending and keeps the overlay until the message has applied the ACK seq (reaction_rev >= seq)', () => {
+    t.lane.onAck(ok(1, ['r1'], 5));
     expect(t.pending.load(t.clock.now())).toEqual([]);
     expect(t.lane.overlay(1, 100)).toEqual([{ reactKey: '❤️', op: 'add', delta: 1 }]);
     expect(t.lane.state('r1')).toBe('A8');
@@ -289,52 +285,100 @@ describe('sender lane: ACK', () => {
     expect(t.lane.state('r1')).toBe('A0');
   });
 
-  it('an overlay no page read ever clears is not drawn for ever', async () => {
-    await t.lane.onAck(ok(1, ['r1'], [state(100, 5, { '❤️': 1 }, ['❤️'])]));
+  it('the overlay stays while the page reads another message, or the same message below the seq', () => {
+    t.lane.onAck(ok(1, ['r1'], 5));
+    t.lane.observed(1, 101, 99);
+    t.lane.observed(2, 100, 99);
+    t.lane.observed(1, 100, 0);
+    expect(t.lane.overlay(1, 100)).toHaveLength(1);
+  });
+
+  it('an overlay no page read ever clears is not drawn for ever', () => {
+    t.lane.onAck(ok(1, ['r1'], 5));
     t.clock.advance(4_999);
     expect(t.lane.overlay(1, 100)).toHaveLength(1);
     t.clock.advance(1);
     expect(t.lane.overlay(1, 100)).toEqual([]);
   });
 
-  it('late ACK after a newer pull is skipped', async () => {
-    t.set({ applied: () => false });
-    await t.lane.onAck(ok(1, ['r1'], [state(100, 3, { '❤️': 1 }, ['❤️'])]));
+  it('an ACK after the page already read the message past its seq clears the overlay at that read (the pull got there first)', () => {
+    t.lane.onAck(ok(1, ['r1'], 3));
+    t.lane.observed(1, 100, 7);
     expect(t.lane.overlay(1, 100)).toEqual([]);
     expect(t.pending.load(t.clock.now())).toEqual([]);
     expect(t.lane.state('r1')).toBe('A0');
   });
 
-  it('rejected op clears overlay and never resends', async () => {
-    await t.lane.onAck(ok(1, ['r1'], [], [{ client_react_id: 'r1', code: 'unknown_message' }]));
+  it('an op the OK ACK names no seq for (and does not reject) has nothing to wait for: its overlay goes at once', () => {
+    t.lane.onAck(ok(1, ['r1'], []));
+    expect(t.lane.overlay(1, 100)).toEqual([]);
+    expect(t.pending.load(t.clock.now())).toEqual([]);
+    expect(t.lane.state('r1')).toBe('A0');
+  });
+
+  it('rejected op clears overlay and never resends', () => {
+    t.lane.onAck(ok(1, ['r1'], [], [{ client_react_id: 'r1', code: 'unknown_message' }]));
     expect(t.lane.overlay(1, 100)).toEqual([]);
     expect(t.pending.load(t.clock.now())).toEqual([]);
     t.clock.advance(300_000);
     expect(t.sent).toHaveLength(1);
   });
 
-  it('the overlay shows the ACKed op and the ones that wait behind it', async () => {
+  it('the overlay shows the ACKed op and the ones that wait behind it', () => {
     t.lane.tap(add(1, 100, '👍'));
-    await t.lane.onAck(ok(1, ['r1'], [state(100, 2, { '❤️': 1 }, ['❤️'])]));
+    t.lane.onAck(ok(1, ['r1'], 2));
     expect(t.lane.overlay(1, 100).map((e) => e.reactKey)).toEqual(['❤️', '👍']);
   });
 
-  it('the ACK of a resend starts the next batch', async () => {
+  it('the ACK of a resend starts the next batch', () => {
     t.lane.tap(add(1, 100, '👍'));
     t.clock.advance(500);
-    await t.lane.onAck(ok(1, ['r1'], [state(100, 1, { '❤️': 1 }, ['❤️'])]));
+    t.lane.onAck(ok(1, ['r1'], 1));
     t.clock.advance(500);
     expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r2']]);
   });
+});
 
-  it('a store write that fails is not an ACK: the batch is resent', async () => {
-    const t2 = setup({ applyAck: async () => { throw new Error('disk'); } });
-    t2.lane.tap(add(1, 100, '❤️'));
-    t2.clock.advance(500);
-    await t2.lane.onAck(ok(1, ['r1'], [state(100, 1, { '❤️': 1 }, ['❤️'])]));
-    expect(t2.pending.load(t2.clock.now())).toHaveLength(1);
-    t2.clock.advance(1_000);
-    expect(t2.sent).toHaveLength(2);
+describe('sender lane: a clear carries my tap count as a hint', () => {
+  it('amount = the DB count of mine + the ACKed ops it still holds', () => {
+    const t = setup();
+    t.taps.set('1:100:❤️', 2);
+    t.mine.set('1:100', new Set(['❤️']));
+    t.lane.tap(add(1, 100, '❤️'));
+    t.clock.advance(500);
+    t.lane.onAck(ok(1, ['r1'], 9)); // my third tap is ACKed, its row not applied yet
+    t.lane.tap(add(1, 100, '😂'));
+    t.lane.tap(clear(1, 100, '❤️'));
+    t.clock.advance(500);
+    const ops = t.sent.at(-1)!.ops;
+    expect(ops.find((o) => o.op === 'clear')).toEqual({ client_react_id: 'r3', msg: 100, op: 'clear', emoji: '❤️', amount: 3 });
+    expect(ops.filter((o) => o.op === 'add').every((o) => o.amount === undefined)).toBe(true);
+  });
+
+  it('a clear of everything on the message has no amount, and a lane without a count source sends none', () => {
+    const t = setup();
+    t.mine.set('1:100', new Set(['❤️']));
+    t.lane.tap(clear(1, 100));
+    t.clock.advance(500);
+    expect(t.sent[0]!.ops).toEqual([{ client_react_id: 'r1', msg: 100, op: 'clear' }]);
+    const bare = setup({ mineCount: undefined });
+    bare.mine.set('1:100', new Set(['❤️']));
+    bare.lane.tap(clear(1, 100, '❤️'));
+    bare.clock.advance(500);
+    expect(bare.sent[0]!.ops).toEqual([{ client_react_id: 'r1', msg: 100, op: 'clear', emoji: '❤️' }]);
+  });
+
+  it('a resend carries the same amount, byte for byte', () => {
+    const t = setup();
+    t.taps.set('1:100:❤️', 4);
+    t.mine.set('1:100', new Set(['❤️']));
+    t.lane.tap(clear(1, 100, '❤️'));
+    t.clock.advance(500);
+    t.taps.set('1:100:❤️', 0); // the DB moved on meanwhile
+    t.clock.advance(5_000 + 1_000);
+    expect(t.sent).toHaveLength(2);
+    expect(t.sent[1]!.ops).toEqual(t.sent[0]!.ops);
+    expect(t.sent[0]!.ops[0]!.amount).toBe(4);
   });
 });
 
@@ -423,17 +467,19 @@ describe('sender lane: disconnect, reconnect, app start', () => {
     expect(t.clock.pendingTimers()).toBe(0);
   });
 
-  it('ACK lost and socket dropped: the reconnect pull holds the new rev, the resend is deduped and clears the overlay', async () => {
+  it('ACK lost and socket dropped: the reconnect pull holds the row, the resend is deduped (same seq) and the page read clears the overlay', async () => {
     const t = setup();
     t.lane.tap(add(1, 100, '❤️'));
     t.clock.advance(500);
     expect(t.lane.overlay(1, 100)).toHaveLength(1);
-    t.lane.onDisconnect(); // the server applied the batch (rev 2) but its ACK never came
+    t.lane.onDisconnect(); // the server applied the batch (seq 2) but its ACK never came
     await t.lane.onReconnect();
-    t.set({ applied: () => false }); // the pull stored rev 2 first, so the ACK's state is not newer than the store's
-    await t.lane.onAck(ok(1, ['r1'], [state(100, 2, { '❤️': 1 }, ['❤️'])]));
+    t.lane.observed(1, 100, 2); // the pull stored the row first: the page reads the message at seq 2 while the op is still in flight
+    expect(t.lane.overlay(1, 100)).toHaveLength(1);
+    t.lane.onAck(ok(1, ['r1'], 2));
     expect(t.sent).toHaveLength(2);
     expect(t.sent[1]!.ops).toEqual(t.sent[0]!.ops);
+    t.lane.observed(1, 100, 2);
     expect(t.lane.overlay(1, 100)).toEqual([]);
     expect(t.pending.load(t.clock.now())).toEqual([]);
   });
@@ -453,7 +499,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
     t.clock.advance(500);
     t.lane.onDisconnect();
     await t.lane.onReconnect();
-    await t.lane.onAck(ok(1, ['r1'], [state(100, 2, { '❤️': 1 }, ['❤️'])]));
+    t.lane.onAck(ok(1, ['r1'], 2));
     expect(t.pending.load(t.clock.now())).toEqual([]);
   });
 
@@ -473,7 +519,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
     // A restored op is not drawn as a +1: the pull may already hold it.
     expect(t.lane.overlay(1, 100)).toEqual([]);
     expect(t.lane.sendingMark(1, 100)).toBe(true);
-    await t.lane.onAck(ok(1, ['old1', 'old2'], [state(100, 4, { '❤️': 1, '👍': 1 }, ['❤️', '👍'])]));
+    t.lane.onAck(ok(1, ['old1', 'old2'], 4));
     expect(t.lane.sendingMark(1, 100)).toBe(false);
     expect(t.pending.load(t.clock.now())).toEqual([]);
   });
@@ -529,11 +575,12 @@ describe('sender lane: spam', () => {
     const t = setup();
     const answers: { at: number; ids: string[] }[] = [];
     let taps = 0;
+    let seq = 0;
     for (let ms = 0; ms < 10_000; ms += 50) {
       for (const a of answers.filter((x) => x.at <= t.clock.now() + 50)) {
         answers.splice(answers.indexOf(a), 1);
         t.clock.advance(Math.max(0, a.at - t.clock.now()));
-        await t.lane.onAck(ok(1, a.ids, [state(100, a.at, { '❤️': taps }, ['❤️'])]));
+        t.lane.onAck(ok(1, a.ids, (seq += a.ids.length) - a.ids.length + 1));
       }
       const before = t.sent.length;
       t.lane.tap(add(1, 100, '❤️'));

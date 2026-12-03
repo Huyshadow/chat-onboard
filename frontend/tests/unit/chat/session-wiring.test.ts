@@ -10,8 +10,8 @@ import { createBlobSourceRegistry, type BlobSourceRegistry } from '../../../src/
 import type { ChatPersistence, OutboxEntry, PersistenceSnapshot } from '../../../src/chat/application/persistence';
 import { createSessionResources, type AttachmentWiring, type SessionUploadDeps } from '../../../src/chat/session-wiring';
 import { createLogger } from '../../../src/platform/logger';
-import type { ReactPullApi } from '../../../src/chat/application/react-pull';
-import type { PullReq } from '../../../src/shared/domain/chat-domain';
+import type { ReactLogPort } from '../../../src/chat/application/react-pull';
+import type { LogPage, LogRow } from '../../../src/shared/domain/chat-domain';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
@@ -260,43 +260,68 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
   });
 });
 
+const logRow = (seq: number, msg = 10, key = '👍', user = 'alice'): LogRow => ({ seq, msg, user, key, op: 'add', amount: 1, at: '2026-12-03T10:00:00Z' });
+
+/** A react log API that answers every chat's log from `since` 0 with one row (seq 1 on message 10), and nothing after. */
+function fakeLog(rows: (since: number) => LogRow[] = (since) => (since === 0 ? [logRow(1)] : [])) {
+  const calls: { conv: number; since: number }[] = [];
+  const api: ReactLogPort = {
+    log: async (conv, since): Promise<LogPage> => {
+      calls.push({ conv, since });
+      const out = rows(since);
+      return { status: 'OK', rows: out, lastSeq: out.at(-1)?.seq ?? since, logStartSeq: 1, more: false };
+    },
+  };
+  return { api, calls };
+}
+
+/** A store with reactions: chat 7 was last synced 3 d ago. A catch-up that stamps moves it, like the real stores. */
+function reactionStore(NOW: number, over: { gate?: Promise<void> } = {}) {
+  const base = memoryStore();
+  const chats = new Map<number, number | null>([[7, NOW - 3 * 86_400_000]]);
+  const cursor = new Map<number, number>();
+  const writes: { conv: number; rows: LogRow[]; lastSeq: number; syncedAt?: number; play?: boolean }[] = [];
+  return {
+    store: Object.assign(base, {
+      ...(over.gate && { flush: async () => { await over.gate; return true; } }),
+      reacts: async () => [],
+      reactsRev: async () => 0,
+      upsertReacts: async () => undefined,
+      setReactStill: async () => false,
+      markReactionPlayed: async () => undefined,
+      markReactStale: async () => undefined,
+      knownRevs: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0 })),
+      staleReacts: async () => [],
+      reactStates: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0, mine: false, rows: [] })),
+      reactLastSeq: async (conv: number) => cursor.get(conv) ?? 0,
+      markReactResync: async () => undefined,
+      dueReactChats: async (now: number, limit: number) => [...chats].filter(([, at]) => at === null || at < now - 86_400_000).slice(0, limit).map(([conv, lastReactSyncAt]) => ({ conv, lastReactSyncAt })),
+      applyReactLog: async (conv: number, rows: LogRow[], lastSeq: number, opts?: { syncedAt?: number; play?: boolean }) => {
+        if (over.gate) await over.gate;
+        writes.push({ conv, rows, lastSeq, ...(opts?.syncedAt !== undefined && { syncedAt: opts.syncedAt }), ...(opts?.play !== undefined && { play: opts.play }) });
+        if (opts?.syncedAt !== undefined) chats.set(conv, opts.syncedAt);
+        cursor.set(conv, Math.max(cursor.get(conv) ?? 0, lastSeq));
+        return rows.length === 0 ? [] : [{ conv, serverId: rows[0]!.msg, rev: lastSeq, added: opts?.play ? [rows[0]!.key] : [] }];
+      },
+    }),
+    writes, cursor,
+  };
+}
+
 describe('session wiring: the scheduled reaction sync (spec §6)', () => {
   const NOW = Date.parse('2026-12-02T12:00:00Z');
   const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 
-  /** A store with reactions: chat 7 was last synced 3 d ago. Applying a delta moves it, like the real stores. */
-  function reactionStore() {
-    const base = memoryStore();
-    const chats = new Map<number, number | null>([[7, NOW - 3 * 86_400_000]]);
-    const applied: { conv: number; syncedAt?: number }[] = [];
-    return {
-      store: Object.assign(base, {
-        markReactionPlayed: async () => undefined,
-        markReactStale: async () => undefined,
-        knownRevs: async () => [],
-        staleReacts: async () => [],
-        dueReactChats: async (now: number, limit: number) => [...chats].filter(([, at]) => at === null || at < now - 86_400_000).slice(0, limit).map(([conv, lastReactSyncAt]) => ({ conv, lastReactSyncAt })),
-        applyReactState: async (conv: number, _msgs: unknown[], opts?: { syncedAt?: number }) => {
-          applied.push({ conv, ...(opts?.syncedAt !== undefined && { syncedAt: opts.syncedAt }) });
-          if (opts?.syncedAt !== undefined) chats.set(conv, opts.syncedAt);
-          return [{ conv, serverId: 10, rev: 2, added: ['👍'] }];
-        },
-      }),
-      applied,
-    };
-  }
-
   async function session(allowed?: () => boolean) {
     let client!: ClientOptions;
     const clock = createFakeScheduler();
-    const { store, applied } = reactionStore();
-    const calls: PullReq[] = [];
-    const reactPull: ReactPullApi = { pull: async (req) => { calls.push(req); return { status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: req.chats.map((c) => ({ conv: c.conv, msgs: [{ msg: 10, rev: 2, counts: { '👍': 1 }, mine: [] }] })) }; } };
+    const { store, writes } = reactionStore(NOW);
+    const log = fakeLog();
     const posts: { type: string }[] = [];
     const opener = createSessionResources({
       openStore: async () => store as never,
       createDifference: () => fakeDifference(),
-      createReactPull: () => reactPull,
+      createReactLog: () => log.api,
       connect: () => { throw new Error('not dialed'); },
       getToken: async () => 'token',
       createClient: (opts) => {
@@ -316,10 +341,10 @@ describe('session wiring: the scheduled reaction sync (spec §6)', () => {
       client.engine.onConnected();
       await settle();
     };
-    return { clock, calls, applied, posts, resources, online, client: () => client };
+    return { clock, calls: log.calls, writes, posts, resources, online, client: () => client };
   }
 
-  it('30 s after start, online: a due chat gets a scheduled delta, applied with the server time, and the Page hears it', async () => {
+  it('30 s after start, online: a due chat is caught up from its cursor, stamped with this device\'s clock in the last page\'s write, and the Page hears it', async () => {
     const t = await session();
     await t.online();
     t.clock.advance(29_999);
@@ -327,26 +352,41 @@ describe('session wiring: the scheduled reaction sync (spec §6)', () => {
     expect(t.calls).toEqual([]);
     t.clock.advance(1);
     await settle();
-    expect(t.calls).toEqual([{ queue: 'scheduled', chats: [{ conv: 7, since: new Date(NOW - 3 * 86_400_000).toISOString(), msgs: [] }] }]);
-    expect(t.applied).toEqual([{ conv: 7, syncedAt: Date.parse('2026-12-02T08:00:00Z') }]);
+    expect(t.calls).toEqual([{ conv: 7, since: 0 }]);
+    expect(t.writes).toEqual([{ conv: 7, rows: [logRow(1)], lastSeq: 1, syncedAt: NOW + 30_000, play: false }]);
     expect(t.posts.some((p) => p.type === 'reactEvent')).toBe(true);
   });
 
-  it('an OK REACT ACK tells the window to re-read after persistence even when the revision is already stored', async () => {
+  it('an OK REACT ACK goes to the window at once as it came and writes nothing; the chat on screen is pulled until its cursor reaches the ACK seq', async () => {
     const t = await session();
     await t.online();
-    const ack = (msg: number) => t.client().engine.handle(FrameType.ReactAckBatch, { conv: 7, ids: ['r1'], status: 'OK', msgs: [{ msg, rev: 2, counts: { '👍': 1 }, mine: ['👍'] }], rejected: undefined });
-    ack(11); // another writer already holds this revision
+    t.resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
     await settle();
-    expect(t.posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 7 }]);
+    t.calls.length = 0;
+    t.writes.length = 0;
     t.posts.length = 0;
-    ack(10);
+    t.client().engine.handle(FrameType.ReactAckBatch, { conv: 7, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 1 }], rejected: undefined });
+    const kinds = () => t.posts.map((p) => (p.type === 'reactEvent' ? `reactEvent:${(p as unknown as { event: { type: string } }).event.type}` : p.type));
+    // The ACK itself changes nothing in the store: it is posted before any pull answers.
+    expect(kinds()[0]).toBe('reactEvent:ack');
+    expect(t.writes).toEqual([]);
+    t.clock.advance(100); // a chat's next request is at least 100 ms after the last one
     await settle();
-    const kinds = t.posts.map((p) => (p.type === 'reactEvent' ? `reactEvent:${(p as unknown as { event: { type: string } }).event.type}` : p.type));
-    expect(kinds.filter((k) => k === 'reactEvent:ack')).toHaveLength(1);
-    expect(t.posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 7 }]);
-    // The window hears the ACK first (which messages), then the read of the chat that the write made out of date.
-    expect(kinds.lastIndexOf('changed')).toBeGreaterThan(kinds.lastIndexOf('reactEvent:ack'));
+    // The pull it triggered: the log from the cursor (the open pull already took row 1, so the cursor is there).
+    expect(t.calls.length).toBeGreaterThanOrEqual(1);
+    expect(t.calls[0]).toEqual({ conv: 7, since: 1 });
+  });
+
+  it('an ACK that names no seq (everything was rejected) starts no pull', async () => {
+    const t = await session();
+    await t.online();
+    t.resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    t.calls.length = 0;
+    t.client().engine.handle(FrameType.ReactAckBatch, { conv: 7, ids: ['r1'], status: 'OK', seqs: [], rejected: [{ client_react_id: 'r1', code: 'unknown_message' }] });
+    t.clock.advance(100);
+    await settle();
+    expect(t.calls).toEqual([]);
   });
 
   it('offline at the first run: nothing is asked; the next run (10 min) is', async () => {
@@ -386,29 +426,17 @@ describe('session wiring: the scheduled reaction sync (spec §6)', () => {
 describe('session wiring: a pull asks the catalogue for the emoji it brings', () => {
   const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 
-  it('an emoji that only a pull brings reaches catalogue.need', async () => {
+  it('an emoji that only a log page brings reaches catalogue.need', async () => {
     let client!: ClientOptions;
     const clock = createFakeScheduler();
-    const base = memoryStore();
-    const store = Object.assign(base, {
-      // The catalogue store (it knows no emoji yet) and the reaction store (a pull stores the state and says what went up).
-      reacts: async () => [],
-      reactsRev: async () => 0,
-      upsertReacts: async () => undefined,
-      setReactStill: async () => false,
-      markReactionPlayed: async () => undefined,
-      markReactStale: async () => undefined,
-      knownRevs: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0 })),
-      staleReacts: async () => [],
-      applyReactState: async (conv: number) => [{ conv, serverId: 10, rev: 2, added: ['🆕'] }],
-    });
+    const { store } = reactionStore(0);
     const byKey = vi.fn(async () => null);
-    const reactPull: ReactPullApi = { pull: async (req) => ({ status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: req.chats.map((c) => ({ conv: c.conv, msgs: [{ msg: 10, rev: 2, counts: { '🆕': 1 }, mine: [] }] })) }) };
+    const log = fakeLog((since) => (since === 0 ? [logRow(1, 10, '🆕')] : []));
     const opener = createSessionResources({
       openStore: async () => store as never,
       createDifference: () => fakeDifference(),
       createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey, still: async () => '' }),
-      createReactPull: () => reactPull,
+      createReactLog: () => log.api,
       connect: () => { throw new Error('not dialed'); },
       getToken: async () => 'token',
       createClient: (opts) => {
@@ -425,7 +453,7 @@ describe('session wiring: a pull asks the catalogue for the emoji it brings', ()
     client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
     client.engine.onConnected();
     await settle();
-    // The Page shows chat 7 with message 10: the receiver pulls it, and the store keeps what comes back.
+    // The Page shows chat 7 with message 10: the receiver pulls its log, and the store keeps what comes back.
     resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
     await settle();
     expect(byKey).toHaveBeenCalledWith('🆕');
@@ -435,30 +463,19 @@ describe('session wiring: a pull asks the catalogue for the emoji it brings', ()
 describe('session wiring: a pull draws before it saves', () => {
   const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 
-  it('posts the pulled state at once; the saved event and the re-read wait for the write', async () => {
+  it('posts the folded state at once; the saved event and the re-read wait for the write', async () => {
     let client!: ClientOptions;
     const clock = createFakeScheduler();
     let release!: () => void;
     const written = new Promise<void>((resolve) => { release = resolve; });
-    const store = Object.assign(memoryStore(), {
-      flush: async () => { await written; return true; },
-      reacts: async () => [],
-      reactsRev: async () => 0,
-      upsertReacts: async () => undefined,
-      setReactStill: async () => false,
-      markReactionPlayed: async () => undefined,
-      markReactStale: async () => undefined,
-      knownRevs: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0 })),
-      staleReacts: async () => [],
-      applyReactState: async (conv: number) => { await written; return [{ conv, serverId: 10, rev: 2, added: ['👍'] }]; },
-    });
-    const reactPull: ReactPullApi = { pull: async (req) => ({ status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: req.chats.map((c) => ({ conv: c.conv, msgs: [{ msg: 10, rev: 2, counts: { '👍': 1 }, mine: [] }] })) }) };
+    const { store } = reactionStore(0, { gate: written });
+    const log = fakeLog();
     const posts: { type: string; event?: { type: string } }[] = [];
     const opener = createSessionResources({
       openStore: async () => store as never,
       createDifference: () => fakeDifference(),
       createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '' }),
-      createReactPull: () => reactPull,
+      createReactLog: () => log.api,
       connect: () => { throw new Error('not dialed'); },
       getToken: async () => 'token',
       createClient: (opts) => {
@@ -478,7 +495,7 @@ describe('session wiring: a pull draws before it saves', () => {
     resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
     await settle();
     const reactEvents = () => posts.filter((p) => p.type === 'reactEvent' && p.event?.type !== 'caughtUp');
-    expect(reactEvents()).toEqual([{ type: 'reactEvent', event: { type: 'reactsPulled', conv: 7, msgs: [{ msg: 10, rev: 2, rows: [{ userId: '', reactKey: '👍', count: 1 }] }] } }]);
+    expect(reactEvents()).toEqual([{ type: 'reactEvent', event: { type: 'reactsPulled', conv: 7, msgs: [{ msg: 10, rev: 1, rows: [{ userId: '', reactKey: '👍', count: 1 }] }] } }]);
     expect(posts.filter((p) => p.type === 'changed')).toEqual([]);
     release();
     await settle();

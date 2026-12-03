@@ -5,8 +5,8 @@
 // Privacy: an event names ids, the react key, counts and times. Never a message body or a file name; the user is a short hash.
 
 export const OBSERVE_SCHEMA_VERSION = 1;
-/** The wire version the client speaks (v10). Informational; the envelope says it so a run's events can be told apart. */
-export const OBSERVE_PROTO_VERSION = 10;
+/** The wire version the client speaks (v11). Informational; the envelope says it so a run's events can be told apart. */
+export const OBSERVE_PROTO_VERSION = 11;
 
 /** The envelope fields of the spec. `op_id` is the client_react_id; `(msg_id, rev)` identifies one commit exactly. */
 export interface Envelope {

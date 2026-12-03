@@ -327,7 +327,7 @@ export const chatHistory = defineChannel({
 });
 
 /**
- * One op of a REACT batch (protocol v10, the wire's names): the Page's sender lane keeps the id and the content for every
+ * One op of a REACT batch (protocol v11, the wire's names): the Page's sender lane keeps the id and the content for every
  * resend. `emoji` is the react_key: an add names it, a clear may (that emoji only) or may not (all of mine on the message).
  */
 export const ReactOpWire = z
@@ -337,22 +337,20 @@ export const ReactOpWire = z
     op: z.enum(['add', 'clear']),
     emoji: z.string().min(1).max(64).optional(),
     effect: z.literal('big').optional(),
+    // A clear's hint (protocol v11): the sender's count of its own taps on that emoji.
+    amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict()
   .refine((o) => o.op === 'clear' || o.emoji !== undefined, 'an add names its react');
 
 /**
- * The answer to one REACT batch (REACT_ACK_BATCH), as the chat process relays it. OK: one state per message and the ops
- * the server rejected; RATE_LIMITED / RETRY decided nothing.
+ * The answer to one REACT batch (REACT_ACK_BATCH), as the chat process relays it. OK: the log seq of each decided op and the ops
+ * the server rejected (no counts); RATE_LIMITED / RETRY decided nothing.
  */
 const ReactAckWire = z.discriminatedUnion('status', [
   z.object({
     conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('OK'),
-    msgs: z.array(z.object({
-      msg: z.number().int().positive(), rev: z.number().int().nonnegative(),
-      counts: z.record(z.string().min(1).max(64), z.number().int().positive()), mine: z.array(z.string().min(1).max(64)),
-      mine_counts: z.record(z.string().min(1).max(64), z.number().int().positive()).optional(),
-    }).strict()),
+    seqs: z.array(z.object({ clientReactId: z.string().min(1).max(64), seq: z.number().int().positive() }).strict()),
     rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) }).strict()).optional(),
     // Observability: the core's clock after the commit. The wire carries it on every ACK, so the relay must accept it.
     server_ts: z.number().int().nonnegative().optional(),
@@ -410,12 +408,10 @@ export const chatReactPull = defineChannel({
 export const ReactEventWire = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('ack'), ack: ReactAckWire,
-    // Per message of an OK ack: its state was newer than the store's (false: a newer pull already held it).
-    applied: z.array(z.object({ msg: z.number().int().positive(), applied: z.boolean() }).strict()).optional(),
   }).strict(),
   z.object({ type: z.literal('caughtUp') }).strict(),
   z.object({ type: z.literal('messageAcked'), clientMsgId: ClientMsgId.min(1), serverId: z.number().int().positive() }).strict(),
-  // R4: a pull answer's newer states, sent before the store has written them (the Page draws them under the rev rule).
+  // R4: a log page's folded states, sent before the store has written them (the Page draws them under the rev rule: rev = the seq of the last row folded).
   z.object({
     type: z.literal('reactsPulled'), conv: ConvId,
     msgs: z.array(z.object({

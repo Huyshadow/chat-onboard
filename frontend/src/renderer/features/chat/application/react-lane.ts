@@ -1,6 +1,7 @@
 // The reaction sender lane (A0-A10). It lives in the Page, which owns pending_reacts, and hands one REACT batch per chat to the
-// chat process through `transmit`. The server answers with the counts of every message in the batch (REACT_ACK_BATCH), so
-// the sender needs no pull for its own taps.
+// chat process through `transmit`. The server answers with the log seq of every op in the batch (REACT_ACK_BATCH, protocol v11) and
+// no counts: my own taps reach the store like everybody's, as rows of the chat's react log, so the overlay holds each ACKed op until
+// the message has applied that seq.
 //
 //   A0  idle
 //   A1  tapped: +1 overlay, saved to pending_reacts
@@ -11,16 +12,17 @@
 //   A6  sending: in the chat's one in-flight batch, ACK timer 5 s
 //   A7  retry wait: no ACK in 5 s, RATE_LIMITED or RETRY; the SAME batch goes out again after 1, 2, 4 ... <= 30 s +-20 %
 //       (or retry_after_ms), never re-merged
-//   A8  ACKed: counts went into the store (rev rule), removed from pending; the overlay stays until the page has read rev >= ack rev
+//   A8  ACKed (a seq per op): removed from pending; the overlay stays until the page has read the message at seq >= the op's ACK seq
+//       (the store's log pull applied the row). The ACK writes nothing and never moves the message's rev
 //   A9  overlay cleared (the next state is A0)
 //   A10 socket dropped: in-flight batch and pending are kept, timers stopped; on reconnect: pull, resend, flush
 //
 // Give up: an op older than 1 day is dropped from pending and its overlay is cleared. Rejected ops (ACK `rejected`) are final: the
-// overlay is cleared and they are never resent. A late ACK (a newer pull already holds the message) is skipped by the store's rev
-// rule: the overlay is cleared at once, there is nothing left to wait for.
+// overlay is cleared and they are never resent. An op the ACK gives no seq (neither rejected nor numbered) has nothing to wait for:
+// its overlay is cleared at once.
 
 import { PENDING_REACT_TTL_MS, REACT_ACK_TIMEOUT_MS, REACT_BACKOFF_MAX_MS, REACT_FLUSH_MS, REACT_PULL_TIMEOUT_MS } from '@shared/limits';
-import type { ReactAck, ReactMsgState, ReactOpWire } from '@shared/domain/chat-view';
+import type { ReactAck, ReactOpWire } from '@shared/domain/chat-view';
 import { noopObserver, type ReactObserver } from '@shared/observe/event';
 import { mergePending } from './react-merge-ops';
 import type { PendingOp, PendingReacts } from './pending-reacts';
@@ -54,8 +56,11 @@ export interface ReactLaneDeps {
   transmit(conv: number, ops: ReactOpWire[]): boolean;
   /** What I already have on a message: the local DB and the ACKed ops. The lane adds the ops it sent. */
   mine(conv: number, serverId: number): ReadonlySet<string>;
-  /** Puts an ACK's message states into the store (rev rule); per message: was it newer than what the store held. */
-  applyAck(conv: number, msgs: ReactMsgState[]): Promise<{ msg: number; applied: boolean }[]>;
+  /**
+   * My taps of `emoji` on a message as the local DB has them (the stored row of mine), for a clear's `amount` hint. The lane adds
+   * the ACKed ops it still holds. Absent: a clear carries no amount.
+   */
+  mineCount?(conv: number, serverId: number, emoji: string): number;
   /** Priority pull of the open chats (the receiver owns it); the lane waits for it before it resends, at most REACT_PULL_TIMEOUT_MS. */
   pull(): Promise<void>;
   /** A message's overlay or "sending" mark changed. */
@@ -85,8 +90,8 @@ export interface ReactLane {
   tap(input: TapInput): string;
   /** My message got its server_id: the ops waiting on it leave A2. */
   messageAcked(clientMsgId: string, serverId: number): void;
-  /** REACT_ACK_BATCH. */
-  onAck(ack: ReactAck): Promise<void>;
+  /** REACT_ACK_BATCH: nothing is saved by it; each OK op waits for its seq in the message's counts. */
+  onAck(ack: ReactAck): void;
   /** The socket dropped (A10): in-flight and pending are kept, timers stopped. */
   onDisconnect(): void;
   /** The socket is back: pull first, then resend the in-flight batch, then flush. */
@@ -97,7 +102,7 @@ export interface ReactLane {
   onAppStart(): Promise<void>;
   /** The ops of a message that are drawn as +1 / clear: unsent, in flight, ACKed and not yet read back. By server_id, or for my own unsent message by client_msg_id. */
   overlay(conv: number, serverId: number | null, clientMsgId?: string): OverlayEntry[];
-  /** The page read this message's reactions at `rev`: the ACKed overlay up to it goes. */
+  /** The page read this message's reactions at `rev` (the seq of the last log row the store applied to it): the ACKed overlay with an ACK seq up to it goes. */
   observed(conv: number, serverId: number, rev: number): void;
   /** A restored operation may already be committed, so the page shows "sending" while it awaits its ACK. */
   sendingMark(conv: number, serverId: number | null, clientMsgId?: string): boolean;
@@ -117,7 +122,8 @@ interface Op {
 
 interface Acked {
   op: PendingOp;
-  rev: number;
+  /** The log seq the ACK named for this op: its row is in the message's counts once the message's rev reaches it. */
+  seq: number;
 }
 
 interface InFlight {
@@ -256,7 +262,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     const batch = kept.map((p) => ops.get(p.clientReactId)!);
     for (const o of batch) enter(o, 'A5');
     const ids = kept.map((p) => p.clientReactId);
-    c.inFlight = { ops: batch, wire: kept.map(wireOf), ids, attempts: 0, batchId: ids[0]!, sends: 0 };
+    c.inFlight = { ops: batch, wire: withClearAmounts(c, kept), ids, attempts: 0, batchId: ids[0]!, sends: 0 };
     send(c);
   };
 
@@ -282,6 +288,45 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       f.ackTimer = undefined;
       retry(c);
     }, REACT_ACK_TIMEOUT_MS);
+  };
+
+  /**
+   * The batch as it goes on the wire. A clear of one emoji carries `amount`: how many taps of mine on it this device counts at that
+   * point (what the DB holds, plus the ACKed ops it still holds, plus the adds of this batch before it). It is a hint: the server counts
+   * the rows itself and logs `react.clear_mismatch` when they differ. Built once; a resend is byte for byte this.
+   */
+  const withClearAmounts = (c: Chat, kept: readonly PendingOp[]): ReactOpWire[] => {
+    if (!d.mineCount) return kept.map(wireOf);
+    const held = new Map<string, number>();
+    const taps = (p: PendingOp): number => {
+      const k = `${p.serverId}\0${p.emoji}`;
+      let n = held.get(k);
+      if (n === undefined) {
+        n = d.mineCount!(c.conv, p.serverId!, p.emoji!);
+        for (const a of c.acked) {
+          if (a.op.serverId !== p.serverId) continue;
+          if (a.op.op === 'add' && a.op.emoji === p.emoji) n += 1;
+          else if (a.op.op === 'clear' && (a.op.emoji === undefined || a.op.emoji === p.emoji)) n = 0;
+        }
+      }
+      held.set(k, n);
+      return n;
+    };
+    return kept.map((p) => {
+      const wire = wireOf(p);
+      if (p.emoji === undefined) {
+        // A clear of everything on the message: whatever was counted is gone (no hint, the server clears every emoji I hold).
+        if (p.op === 'clear') for (const k of [...held.keys()]) if (k.startsWith(`${p.serverId}\0`)) held.set(k, 0);
+        return wire;
+      }
+      if (p.op === 'add') {
+        held.set(`${p.serverId}\0${p.emoji}`, taps(p) + 1);
+        return wire;
+      }
+      const amount = taps(p);
+      held.set(`${p.serverId}\0${p.emoji}`, 0);
+      return { ...wire, amount };
+    });
   };
 
   /** A7: wait, then send the same batch again. `waitMs` is the server's retry_after_ms. */
@@ -424,10 +469,16 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       for (const conv of touched) scheduleFlush(chatOf(conv));
     },
 
-    async onAck(ack) {
+    onAck(ack) {
+      const seqOf = ack.status === 'OK' ? new Map(ack.seqs.map((x) => [x.clientReactId, x.seq])) : new Map<string, number>();
       observe.emit('react.acked', {
         conv_id: ack.conv, op_ids: ack.ids, status: ack.status,
-        ...(ack.status === 'OK' && { revs: ack.msgs.map((m) => [m.msg, m.rev]), server_ts: ack.server_ts }),
+        // `seqs`: each op's log seq. `revs` keeps the (msg, seq) pairs under the name the OKR ledger joins on.
+        ...(ack.status === 'OK' && {
+          seqs: ack.seqs.map((x) => [x.clientReactId, x.seq]),
+          revs: ack.seqs.flatMap((x) => { const o = ops.get(x.clientReactId); return o && o.p.serverId !== null ? [[o.p.serverId, x.seq]] : []; }),
+          server_ts: ack.server_ts,
+        }),
         ...(ack.status === 'RATE_LIMITED' && { retry_after_ms: ack.retry_after_ms }),
       });
       const c = chats.get(ack.conv);
@@ -445,18 +496,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       f.ackTimer = undefined;
       f.retryTimer?.();
       f.retryTimer = undefined;
-      let applied: { msg: number; applied: boolean }[];
-      try {
-        applied = await d.applyAck(ack.conv, ack.msgs);
-      } catch {
-        // Nothing was saved: this is not an ACK yet. The same batch goes out again and the server answers with the state.
-        if (c.inFlight === f && connected) retry(c);
-        return;
-      }
-      if (c.inFlight !== f) return; // given up meanwhile
       const rejected = new Set((ack.rejected ?? []).map((r) => r.client_react_id));
-      const wasApplied = new Map(applied.map((a) => [a.msg, a.applied]));
-      const revOf = new Map(ack.msgs.map((m) => [m.msg, m.rev]));
       const hold: Acked[] = [];
       for (const o of f.ops) {
         if (rejected.has(o.p.clientReactId) || o.p.serverId === null) {
@@ -464,14 +504,14 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
           continue;
         }
         d.pending.remove([o.p.clientReactId]);
-        const rev = revOf.get(o.p.serverId);
-        if (rev === undefined || wasApplied.get(o.p.serverId) === false) {
-          // A newer state is already in the store (or the server named no state for it): nothing to wait for.
+        const seq = seqOf.get(o.p.clientReactId);
+        if (seq === undefined) {
+          // The server named no seq for it (and did not reject it): nothing to wait for.
           finish(o);
           continue;
         }
         enter(o, 'A8');
-        hold.push({ op: o.p, rev });
+        hold.push({ op: o.p, seq });
       }
       holdAcked(c, hold);
       d.overlayChanged(c.conv);
@@ -530,7 +570,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     observed(conv, serverId, rev) {
       const c = chats.get(conv);
       if (!c) return;
-      const gone = c.acked.filter((a) => a.op.serverId === serverId && a.rev <= rev);
+      const gone = c.acked.filter((a) => a.op.serverId === serverId && a.seq <= rev);
       if (gone.length === 0) return;
       c.acked = c.acked.filter((a) => !gone.includes(a));
       for (const a of gone) {

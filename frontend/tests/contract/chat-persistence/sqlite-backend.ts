@@ -8,7 +8,7 @@ import { createAttachmentSourceRegistry } from '../../../src/chat/adapters/media
 import { DatabaseSync } from 'node:sqlite';
 import { aad } from '../../../src/db/adapters/crypto/aad';
 import { open } from '../../../src/db/adapters/crypto/crypto';
-import { dalAppendPage, dalApplyUpdates, dalSaveState, dalWriteBatch } from '../../../src/shared/ipc/dal';
+import { dalAppendPage, dalApplyReactLog, dalApplyUpdates, dalSaveState, dalWriteBatch } from '../../../src/shared/ipc/dal';
 import type { PortClient } from '../../../src/shared/ipc/port-client';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import type { Backend, Store } from './cases';
@@ -27,7 +27,7 @@ export function createSqliteBackend(): Backend {
     detach: () => client.detach(),
     close: () => client.close(),
     call: async (channel, payload, id) => {
-      if (broken && (channel.name === dalAppendPage.name || channel.name === dalSaveState.name || channel.name === dalApplyUpdates.name || channel.name === dalWriteBatch.name)) {
+      if (broken && (channel.name === dalAppendPage.name || channel.name === dalSaveState.name || channel.name === dalApplyUpdates.name || channel.name === dalApplyReactLog.name || channel.name === dalWriteBatch.name)) {
         broken = false;
         return { ok: false, error: { code: 'E_DB_UNAVAILABLE', message: 'broken by test', retryable: true }, correlationId: id } as never;
       }
