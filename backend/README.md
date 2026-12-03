@@ -169,6 +169,7 @@ Every core serves, on its own port (8001, 8002, 8003), and every CS on its `--ad
 |---|---|---|
 | `GET /healthz` | 200 while the process runs | Liveness: restart the process if this fails |
 | `GET /readyz` | 200, or 503 with the failing dependency: `{"ok":false,"postgres":"ok","redis":"dial tcp …"}` | Readiness: send traffic only when 200. Core: Postgres, Redis. CS: Redis and its delivery subscription |
+| `GET /metrics` | The same counters in the Prometheus text format (`metrics.Handler`, stdlib only: Int → gauge, Map → `name{key="…"}`, histogram → `_bucket{le}`/`_sum`/`_count`) | Scraping by the local stack in [Observe](#observe-reactions-in-grafana-test-and-dev-only) |
 | `GET /debug/vars` | JSON counters (`internal/platform/observability/metrics`) | `sends` by result, `fanout_inflight`, `fanout_ms_sum`/`fanout_count`, `fanout_spilled`, `partitions_owned`, `outbox_size`, `sync_pages_cut`, `cs_sessions`, `cs_outbox_full`, `cs_maxconns_rejects`, `cs_resubscribes`, `breaker_open`, `rate_limited` |
 | `/debug/pprof/` | The Go profiler | `go tool pprof http://127.0.0.1:8001/debug/pprof/profile` |
 | REACT vars (v10) | CS: `react_acks` by status (`OK`/`RATE_LIMITED`/`RETRY`/`error`), `react_rate_limited` by who limited (`device`/`account`/`core`; `rate_limited` still counts them too), `react_signals_sent`/`_merged`/`_dropped`, `react_ack_ms` histogram. Core: `react_pulls` by status, `react_pull_bytes`, `react_pull_ms` histogram. On the wire, an OK REACT_ACK_BATCH carries `server_ts` and each REACT_SIGNAL item `commit_ms` (the core's clock after the commit, Unix ms): additive optional fields, protocol stays v10 | `curl :9101/debug/vars` |
@@ -183,6 +184,34 @@ Startup guards (ZL-M6): a second core or CS with a `--node` name already live el
 `seq:cores`, a CS checks `PUBSUB NUMSUB cs:<node>`), and a core refuses a database whose `partition_epoch` row count
 differs from `conversation.Partitions`. Running cores skip the per-message outbox `pg_notify` and poll the durable rows
 every 100ms; membership invalidations still use NOTIFY.
+
+## Observe: reactions in Grafana (test and dev only)
+
+Every tap of a reaction leaves numbers (counters and histograms on `/metrics`), log lines keyed by `trace_id`
+(`react.batch` on the CS, `react.applied` and `react.pull` on the core) and, when the client runs with
+`CHAT_OBSERVE=1` / `?observe=1`, client events and gauges from the collector (`pnpm observe` in `frontend/`, port 7090).
+`deploy/observe/` shows them all in one place. It is its own compose project (`chat-observe`, containers named
+`chat-observe-*`), so the Postgres/Redis compose, `scripts/demo.sh down` and the chaos suites never start or stop it.
+It is for a laptop: Grafana lets anyone open it as admin, and everything binds 127.0.0.1.
+
+```bash
+scripts/demo.sh up && scripts/demo.sh observe up    # Grafana :3000, Prometheus :9090, Loki :3100, Alloy :12345
+pnpm --dir ../frontend observe                       # optional: client events and gauges (collector :7090)
+scripts/demo.sh observe down
+```
+
+| Piece | What it does |
+|---|---|
+| Prometheus (`prometheus.yml`) | Scrapes `/metrics` of the cores (8001-8003), the CS admin ports (9101, 9102), the live harness (18001, 19101) and the collector (7090) every 5 s. A node that is not running shows as down |
+| Alloy (`alloy.river`) | Tails `backend/.run/*.log`, `frontend/.run/live/*.log` and `frontend/.run/observe/runs/*.ndjson` into Loki. Labels stay low-cardinality (`job`, `node`, `role`, `level`, `run_id`, `event`); `trace_id` stays in the line |
+| Grafana (`grafana/`) | Provisions both data sources and the **Reactions** dashboard: ack p50/p99, rate limited by bucket, signals sent/merged/dropped, pull ms and bytes, client FPS and CPU per device, tap-to-paint p95, and a table of `react.batch` lines you filter with the `trace_id` box |
+
+What to read from it: the counters (`react_acks`, `react_rate_limited`, `react_signals_*`, `react_pulls`) are cumulative, so the
+panels show their `rate()`. The latency histograms keep the fixed buckets of `metrics.bounds` (1 ms ... 5 s), so a p99 is an upper
+bucket bound, not an exact time (see `histogram_quantile`). The `/metrics` text has no client library behind it: `prom.go` walks
+`expvar.Do`, so a new `expvar` var shows up without touching the exporter, but anything that is not a number, a map of numbers or
+a histogram is skipped. Live harness runs set `CHAT_LOG=debug`; without it the OK lines of `react.batch` are not written, and the
+table only shows the lines whose status is not OK.
 
 ## Security (ZL-M7)
 

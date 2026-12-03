@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/huydang/backend/internal/platform/httpx"
+	"github.com/huydang/backend/internal/platform/observability/metrics"
 )
 
 // check is one readiness dependency: nil means usable right now.
@@ -23,6 +24,7 @@ type check func(ctx context.Context) error
 //	/readyz         200 only if every dependency answers within 1s, else 503 + which one failed
 //	                (readiness: send me traffic only if this passes)
 //	/debug/vars     expvar counters (internal/platform/observability/metrics) as JSON
+//	/metrics        the same counters in the Prometheus text format (metrics.Handler), for deploy/observe
 //	/debug/pprof/   the Go profiler
 //
 // Liveness and readiness are separate on purpose: a core whose Redis is down is alive (killing
@@ -33,6 +35,7 @@ func addOps(mux *http.ServeMux, checks map[string]check) {
 	})
 	mux.Handle("GET /readyz", readyHandler(checks))
 	mux.Handle("GET /debug/vars", expvar.Handler())
+	mux.Handle("GET /metrics", metrics.Handler())
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
 	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)

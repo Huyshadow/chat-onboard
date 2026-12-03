@@ -1,0 +1,55 @@
+// Alloy: tail the files the reaction work writes and ship them to Loki.
+//   /logs/demo     backend/.run/*.log                       demo nodes (scripts/demo.sh), slog text lines
+//   /logs/live     frontend/.run/live/*.log                 live harness nodes (CHAT_LOG=debug), slog text lines
+//   /logs/observe  frontend/.run/observe/runs/*.ndjson      the collector's per-run client events, one JSON per line
+// Only low-cardinality labels are kept (job, node, role, level, run_id). trace_id stays in the line:
+// the dashboard finds it with a line filter, which is what a grep of the same file would do.
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// Backend lines are `time=… level=INFO msg=react.batch node=cs-1 role=cs trace_id=… …` (logfmt).
+local.file_match "backend" {
+  path_targets = [
+    {__path__ = "/logs/demo/*.log", job = "chat-backend", stack = "demo"},
+    {__path__ = "/logs/live/*.log", job = "chat-backend", stack = "live"},
+  ]
+}
+
+loki.source.file "backend" {
+  targets    = local.file_match.backend.targets
+  forward_to = [loki.process.backend.receiver]
+}
+
+loki.process "backend" {
+  stage.logfmt {
+    mapping = { level = "", node = "", role = "", msg = "" }
+  }
+  stage.labels {
+    values = { level = "", node = "", role = "" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+// Client events: the envelope is JSON; run_id and event become labels (a run is a bounded set).
+local.file_match "client" {
+  path_targets = [{__path__ = "/logs/observe/*.ndjson", job = "chat-client"}]
+}
+
+loki.source.file "client" {
+  targets    = local.file_match.client.targets
+  forward_to = [loki.process.client.receiver]
+}
+
+loki.process "client" {
+  stage.json {
+    expressions = { event = "event", run_id = "run_id" }
+  }
+  stage.labels {
+    values = { event = "", run_id = "" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
