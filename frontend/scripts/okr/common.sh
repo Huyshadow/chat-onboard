@@ -3,6 +3,14 @@ APP=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$APP"
 mkdir -p .run/okr-b
 
+# The reaction animations are gitignored (src/renderer/assets/reactions, filled by `pnpm assets:reactions`), so a fresh
+# worktree has none: the icons fall back to glyphs and KR1 is deferred with "no animation played". Fill the folder before
+# any build of the run; if the source is missing too, say so here instead of only in KR1's row.
+if [[ -z $(ls -A src/renderer/assets/reactions 2>/dev/null) ]]; then
+  node scripts/import-reaction-assets.mjs \
+    || echo "okr: no reaction animations (src/renderer/assets/reactions is empty); KR1 will be deferred. Run pnpm assets:reactions --src <dir>." >&2
+fi
+
 # One run id per `all.sh` (or per single kr*.sh): every check and series of the run goes under .run/okr-runs/<id>/, and two runs
 # never share a folder (ISO time + 4 random hex). all.sh sources this first, so the kr*.sh it calls inherit the same id.
 if [[ -z ${OKR_RUN_ID:-} ]]; then
