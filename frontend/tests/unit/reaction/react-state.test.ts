@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foldLogRows, reactViewRows, type StoredReactRow } from '@shared/domain/react-state';
+import { checkLogRow, foldLogRows, reactViewRows, type StoredReactRow } from '@shared/domain/react-state';
 import type { LogRow } from '@shared/domain/chat-domain';
 
 // How a message's reactions are split between "You", the named people and the unnamed rest: every row counts taps,
@@ -9,6 +9,17 @@ const add = (seq: number, user: string, key = 'heart'): LogRow => ({ seq, msg: 1
 const taps = (n: number, user: string, key = 'heart', from = 1): LogRow[] => Array.from({ length: n }, (_, i) => add(from + i, user, key));
 
 describe('react state rows', () => {
+  it('validates and advances over a no-op clear without changing stored counts', () => {
+    const noOp: LogRow = { seq: 1, msg: 1, user: 'bob', key: '', op: 'clear', amount: 0, at };
+    expect(() => checkLogRow(noOp)).not.toThrow();
+    expect(foldLogRows([], 0, [noOp], 'bob', false)).toEqual({ rows: [], rev: 1, up: [], mismatches: 0 });
+  });
+
+  it('rejects empty-key adds and nonzero empty-key clears in shared validation', () => {
+    expect(() => checkLogRow({ ...add(1, 'bob'), key: '' })).toThrow('invalid react row');
+    expect(() => checkLogRow({ ...add(1, 'bob'), key: '', op: 'clear', amount: 1 })).toThrow('invalid react row');
+  });
+
   it('my row counts my taps, so the unnamed rest is only the others\' taps', () => {
     const { rows } = foldLogRows([], 0, taps(3, 'bob'), 'bob', false);
     expect(reactViewRows(rows)).toEqual([{ userId: 'bob', reactKey: 'heart', count: 3 }]);
