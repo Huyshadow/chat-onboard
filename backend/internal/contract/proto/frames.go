@@ -8,7 +8,7 @@ package proto
 // ReactFlushMs is how often a client flushes its pending ops (one batch in flight per chat). There
 // is no cap on a batch's ops: the frame size limit (MaxFrame) is the only bound.
 // shared/limits.ts has the same number.
-const ReactFlushMs = 300
+const ReactFlushMs = 500
 
 // Statuses of a REACT_ACK_BATCH. OK: the batch was decided (Msgs, Rejected). RateLimited: nothing was
 // decided, resend the SAME batch after RetryAfterMs. Retry: the server could not decide it, resend.
